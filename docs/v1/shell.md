@@ -725,7 +725,12 @@ its host is a new call of `struct sh_host`'s, each optional: without it the comm
   volume label` for `* ? / \ | . , ; : + = < > [ ] "`) is said and the question asked, as MS-DOS does with one given
   on its command line too. `Invalid drive specification`. With nobody at a keyboard nothing is asked: the label is
   shown and left (exit code 1 if the one given was bad). The host's `serial` (the kernel's: INT 21h 6900h) gives the
-  serial number, `setlabel` sets the label (`""` takes it away).
+  serial number, `setlabel` sets the label (`""` takes it away). The kernel's `setlabel` (2026-11-28) does what
+  MS-DOS 7.1's LABEL.EXE does, by DOS: the old label deleted (13h, an extended FCB with attribute 08h and the name
+  `???????????`), the new one made (16h, then 10h); GLOS's own DOS keeps the root's entry and the boot sector's copy
+  together (ROSS's `fsv_setlabel`). FreeDOS's kernel answers those calls without making or deleting a label, so
+  beside FreeDOS (INT 21h 3000h's OEM number FDh) LABEL says `LABEL: FreeDOS's kernel can't set a volume's label by
+  DOS's calls: its own LABEL.EXE can` (exit code 1), and the label stays.
   - *Not done in the kernel:* `setlabel`. A hosted DOS would do it through extended FCBs (delete, then create with
     attribute 08h) and the boot sector's copy through 440Dh 0846h; a native GLOS's own DOS has neither yet (its
     label is the boot sector's alone, kernel/ndos/find.c). So a label is shown everywhere, and changed only where a

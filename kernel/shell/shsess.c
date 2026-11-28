@@ -964,6 +964,56 @@ static int h_serial(void *ctx, int drive, unsigned long *serial)
     return 0;
 }
 
+/* (C1c, LABEL) A drive's label set, as MS-DOS 7.1's LABEL.EXE sets it, by DOS: the old one deleted (13h with an
+   extended FCB, attribute 08h, the name "???????????"), then the new one made (16h, the name blank-padded, then 10h
+   to close it); "" deletes alone. FCB calls answer in AL (FFh: failed), not CF, so all of them run, and the answer
+   is the last one that matters: 16h's (a new label), 13h's (none). The extended FCBs at PATH_AT and PATH2_AT
+   (44 bytes each): FFh, five reserved, the attribute, the drive (1: A:), the name. GLOS's own DOS makes and deletes
+   the boot sector's copy with the root's entry, as MS-DOS 7.1 does (ROSS's fsv_setlabel under 16h and 13h; DOSDIFF
+   5's L lines). The shell has checked the label (LABEL's rules) and made it capitals. */
+static int dos_oem(struct shsess *s);
+
+static int h_setlabel(void *ctx, int drive, const char *label)
+{
+    struct shsess *s = ctx;
+    u32 i;
+    u8 *f;
+    if (dos_oem(s) == 0xFD)
+        return -2;
+    if (drive < 0 || drive > 25 || paths(s, "", 0) != 0)
+        return -1;
+    for (i = 0; i < 2; i++) {
+        f = s->xfer + (i ? PATH2_AT : PATH_AT);
+        f[0] = 0xFF, f[6] = 0x08, f[7] = (u8)(drive + 1);
+        memset(f + 8, i ? ' ' : '?', 11);
+    }
+    for (i = 0; label[i] && i < 11; i++)
+        s->xfer[PATH2_AT + 8 + i] = (u8)label[i];
+    call(s, 0, 0x1300, 0, 0, PATH_AT);
+    if (label[0]) {
+        call(s, 1, 0x1600, 0, 0, PATH2_AT);
+        call(s, 2, 0x1000, 0, 0, PATH2_AT);
+    }
+    if (made(s) != 0)
+        return -1;
+    return (s->q.r[label[0] ? 1 : 0].ax & 0xFF) == 0 ? 0 : -1;
+}
+
+/* DOS's OEM number (INT 21h 3000h's BH), asked once: FDh is FreeDOS's kernel, which answers LABEL's extended-FCB
+   16h with AL=00h and makes no label, nor deletes one by 13h (Loop A, 2026-11-28: VOL the same after, nothing in
+   the current folder touched). GLOS's own DOS says FFh, as MS-DOS does. -1: not known. */
+static int dos_oem(struct shsess *s)
+{
+    static int oem = -1;
+    if (oem < 0) {
+        req(s);
+        call(s, 0, 0x3000, 0, 0, 0);
+        if (made(s) == 0)
+            oem = s->q.r[0].bx >> 8;
+    }
+    return oem;
+}
+
 /* (MODE CON) The terminal's size; -1 with none (a line run for SSH alone). */
 static int h_term_size(void *ctx, int *cols, int *lines)
 {
@@ -1978,7 +2028,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
     static const struct sh_host host = { 0, h_write, h_clear, h_prompted, h_input, h_quit, h_dir_read, h_dir_free,
         h_is_dir, h_stat, h_open, h_read, h_put, h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space,
         h_run, h_as_typed,
-        own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, 0, h_mem,
+        own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
         h_mem_blocks, h_term_size, h_setting, h_fsinfo };
     struct shsess *s;
     if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))

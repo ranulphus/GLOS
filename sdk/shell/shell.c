@@ -2669,7 +2669,13 @@ static int label_set(struct sh *s, int d, const char *l)
         err(s, "LABEL: GLOS can't change a volume's label here\r\n");
         return 1;
     }
-    if (s->h->setlabel(s->h->ctx, d, up) != 0) {
+    switch (s->h->setlabel(s->h->ctx, d, up)) {
+    case 0:
+        return 0;
+    case -2:
+        err(s, "LABEL: FreeDOS's kernel can't set a volume's label by DOS's calls: its own LABEL.EXE can\r\n");
+        return 1;
+    default:
         err(s, l[0] ? "Cannot make directory entry\r\n" : "Error deleting old volume label\r\n");
         return 1;
     }

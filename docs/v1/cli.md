@@ -33,10 +33,11 @@ GLOS the DOS's own commands still run, but the shell's built-ins answer first fo
 | Command | Today | Proposed |
 |---|---|---|
 | ATTRIB, XCOPY, MOVE, DELTREE, MORE, CHOICE, START | built-in | as is |
+| DIR's switches | built-in DIR without /A (2026-11-28: `Invalid switch - /a`) | MS-DOS 7.1's /A[:attrs] /O[:order] /S /B /L /W /P /V, their DIRCMD defaults |
 | FIND, SORT | built-in (C1a, 2026-11-27: [shell.md](shell.md)) | FIND's /V /C /N /I; SORT's /R /+n, pipe-friendly |
 | FC, COMP | built-in (C1b, 2026-11-27: [shell.md](shell.md)) | FC (text: /C /N /W; binary /B), COMP as FC /B's other face |
 | TREE | built-in (C1c, 2026-11-27: [shell.md](shell.md)) | built-in (/F, /A) |
-| LABEL | built-in (C1c; setting a label needs the kernel's host's `setlabel`) | built-in (FAT volume label) |
+| LABEL | built-in (C1c; set by the kernel's `setlabel`, 2026-11-28: GLOS's own DOS and MS-DOS; beside FreeDOS it refuses, FreeDOS's kernel making no label by DOS's calls) | built-in (FAT volume label) |
 | SUBST | missing | built-in, if GLOS's drive table can map a letter to a folder (native first) |
 | MEM | built-in (C1c; its figures need the kernel's host's `mem`, `mem_blocks`), SYSMEM | MEM as a name for SYSMEM, MS-DOS's /C /F output where it makes sense |
 | CHKDSK, SCANDISK | built-in (C1d, 2026-11-27: [shell.md](shell.md); the summary: no FAT checker yet), Disk Tools | CHKDSK [d:] [/F] on the kernel's checker; SCANDISK an alias |

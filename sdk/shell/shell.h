@@ -126,7 +126,8 @@ struct sh_host {
        ATTRIB then only lists. */
     int (*setattr)(void *ctx, const char *path, unsigned attr);
     /* (C1c, 2026-11-27: TREE, LABEL, MEM, MODE, KEYB; each may be 0, and the command then says what it can't do)
-       A drive's volume serial number (drive 0: A:), and its label set ("": none). 0, or -1. */
+       A drive's volume serial number (drive 0: A:), and its label set ("": none). 0, or -1; setlabel -2: the DOS
+       can't set labels for GLOS (FreeDOS's kernel, by DOS's calls). */
     int (*serial)(void *ctx, int drive, unsigned long *serial);
     int (*setlabel)(void *ctx, int drive, const char *label);
     /* MEM: DOS's memory (0, or -1); its blocks, conventional memory's then upper memory's (how many, or -1; the

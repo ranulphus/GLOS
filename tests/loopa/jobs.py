@@ -2188,6 +2188,11 @@ def cli_case(profile, card):
                                            or "No subdirectories exist" in out)
         rc, out = run("label c:")
         checks["label"] = "Volume Serial Number is" in out
+        was = re.search(r"Volume in drive C is (.*?)\s*\r?$", out, re.M)
+        rc, out = run("label c:glos cli")          # (FreeDOS's kernel makes no label by DOS's FCB calls: refused)
+        rc2, out2 = run("vol c:")
+        checks["label-refused"] = rc != 0 and "FreeDOS" in out and "GLOS CLI" not in out2 \
+            and (not was or ("Volume in drive C is " + was.group(1)) in out2)
         rc, out = run("keyb")
         checks["keyb"] = "Current keyboard code" in out
         rc, out = run("mode con")
@@ -8089,6 +8094,13 @@ def nboot_dos_case(profile, card, bios=False):
                 info += " dosdiff(%d)=%r" % (len(diffs), diffs[:8] if diffs else dd[1][-200:])
             if not checks["djgpp"] or not checks["app"]:
                 info += " doscalls=%r/%d app=%r/%d" % ((dc[1] + dc[2])[-160:], dc[0], (dca[1] + dca[2])[-160:], dca[0])
+            # LABEL by the shell, through GLOS's own DOS's extended-FCB 13h/16h (fsv_setlabel): VOL shows it. Last,
+            # after DOSDIFF (its F11h lines find the disk's own label, and this disk has none to put back).
+            lab = agent.ssh("label C:GLOS NAT")
+            vol1 = agent.ssh("vol C:")
+            checks["label"] = lab[0] == 0 and vol1[0] == 0 and "Volume in drive C is GLOS NAT" in vol1[1]
+            if not checks["label"]:
+                info += " label=%r" % ((lab[1] + lab[2])[:80] + "|" + vol1[1][:80])
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     agent.proc.kill()
