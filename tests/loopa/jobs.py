@@ -8473,6 +8473,10 @@ def nboot_setup_text_case(profile, card):
             checks["settings"] = "hostname = setuppc" in cfg and "layout = uk" in cfg
             if not checks["settings"]:
                 info += " cfg=%r" % cfg[-300:]
+            ed = agent.ssh("dir C:\\GLOS\\EDIT.EXE")[1]   # (the editor, from the 1440 KB floppy: no network needed)
+            checks["editor"] = "EDIT     EXE" in ed
+            if not checks["editor"]:
+                info += " edit=%r" % ed[-200:]
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():

@@ -9,9 +9,13 @@ out and formats the disk and copies GLOS there, then the programs go over SFTP).
 
   tools/ndos/nfloppy.py build/floppy/nglos1440.img --keys build/floppy/keys [--name glos-setup] [--size 1440]
 
-In the dev container, from the repository's root, after `make all native-loader build/kernel/GLOSK.PAK`
+In the dev container, from the repository's root, after `make all native-loader build/kernel/GLOSK.PAK
+build/apps/EDIT.EXE`
 (`make native-floppy` does it). Sizes: 1440 (3.5", the default), 1200 (5.25"); 720 KB is no longer made: the
-packed kernel and GLOSLDR.SYS outgrew it (docs/v1-route.md, G3: not a target since 2026-11-25)."""
+packed kernel and GLOSLDR.SYS outgrew it (docs/v1-route.md, G3: not a target since 2026-11-25). The 1440 KB floppy
+also carries EDIT.EXE (C2's editor: SETUP's DISK INSTALL copies it with the rest, so a PC with no network has an
+editor for GLOS.CFG and STARTUP.BAT); the 1200 KB one doesn't, its room kept for the kernel's growth (the owner,
+2026-11-28: 659 KB free on the 1440 KB floppy, 410 KB with EDIT; 421 KB on the 1200 KB one, 172 KB with it)."""
 import argparse
 import os
 import subprocess
@@ -40,9 +44,12 @@ def main():
     files = [("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS"), ("build/kernel/GLOSK.PAK", "GLOS/GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "GLOS/COMMAND.COM"), ("build/glos/KEYS/PKG/GLOS.PUB", "GLOS/KEYS/PKG/GLOS.PUB"),
              (hostkey, "GLOS/KEYS/HOSTKEY"), (authkeys, "GLOS/KEYS/AUTHKEYS")]
+    if a.size == 1440:
+        files.append(("build/apps/EDIT.EXE", "GLOS/EDIT.EXE"))
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
-        sys.exit("nfloppy: not built: %s (make all native-loader build/kernel/GLOSK.PAK)" % ", ".join(missing))
+        sys.exit("nfloppy: not built: %s (make all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE)"
+                 % ", ".join(missing))
     sectors, heads = SHAPES[a.size]
     out = os.path.abspath(a.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)

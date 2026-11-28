@@ -785,7 +785,7 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
-loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK check-deps
+loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
 # N4's CD-ROM (docs/v1/native-dos.md, C1-C7), native: a disc in 86Box's drive (RetroGPU's run.py --cdrom), its
 # audio, and images as drives (glos cdrom mount); CDTEST's MSCDEX checks, DISKRD's DJGPP read.
@@ -1261,7 +1261,7 @@ floppy: all build/kernel/GLOSK.PAK build/floppy/keys/HOSTKEY check-deps
 # GLOS's setup floppy with no DOS on it (tools/ndos/nfloppy.py; docs/floppy.md, "With no DOS"):
 # build/floppy/nglos$(FLOPPY_SIZE).img, with the setup floppy's host key and FLOPPY_AUTHKEYS; then
 # tools/floppy/install.py --native.
-native-floppy: all native-loader build/kernel/GLOSK.PAK build/floppy/keys/HOSTKEY check-deps
+native-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/floppy/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "native-floppy: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/floppy/keys/AUTHKEYS
