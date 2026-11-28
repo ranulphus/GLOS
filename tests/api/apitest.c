@@ -201,6 +201,7 @@ static void events(void)
     unsigned char ev[GLOS_EV_MAX];
     struct glos_ev_post *p = (struct glos_ev_post *)ev;
     struct glos_wait w;
+    unsigned t0, t1;
     int n, r, i;
 
     check("post", glos_post(7, 1, 2, 3) == 0, 0);
@@ -237,6 +238,15 @@ static void events(void)
 
     n = glos_event(ev, sizeof ev, 150, 0);
     check("event-wait", n == 0, "n=%d", n);
+    /* (2026-11-28) a wait for one area's events with another's queued ends when its time is up (it went round
+       with the whole wait again for ever: EDIT, asking for SYS's, hung once the clipboard changed) */
+    glos_post(10, 0, 0, 0);
+    t0 = glos_ticks();
+    n = glos_event(ev, sizeof ev, 150, 1u << GLOS_AREA_WIN);
+    t1 = glos_ticks();
+    check("event-wait-other", n == 0 && t1 - t0 < 1000, "n=%d ms=%u", n, t1 - t0);
+    n = glos_event(ev, sizeof ev, 0, 0);
+    check("event-wait-kept", n == (int)sizeof *p && p->code == 10, "n=%d", n);
 }
 
 static void timers(void)

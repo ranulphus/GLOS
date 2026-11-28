@@ -571,10 +571,17 @@ static int event_call(struct app *a, struct trapframe *tf)
             return a2_wr(tf, &w, sizeof w, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
         }
         left = app_sleep(a, ms == GLOS_FOREVER ? 0x7FFFFFFFu : ticks_of(ms));
-        if (a->v2->qt != a->v2->qh)
-            continue;
         if (!left) {
             ms = 0;                             /* (it has waited that long: one more look) */
+            continue;
+        }
+        if (a->v2->qt != a->v2->qh) {           /* (woken by an event: the rest of the wait, not all of it again. An
+                                                   event of an area not asked for stays queued: going round with
+                                                   the whole wait each time, the wait never ended, and an app that
+                                                   asks for SYS alone hung once the clipboard changed, EDIT's own
+                                                   copy telling it so, 2026-11-28) */
+            if (ms != GLOS_FOREVER)
+                ms = ms_of(left);
             continue;
         }
         if (a->kill)
