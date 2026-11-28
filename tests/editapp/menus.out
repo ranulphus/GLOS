@@ -170,7 +170,7 @@ state: running, file "A.TXT", as saved
 |│                                                          │
 |│                                                          │
 |└──────────────────────────────────────────────────────────┘
-| F10=Menu  ^O=Save  ^X=Exit  ^C=Where   Line:1     Col:1
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:1
 ---
 state: running, file "SUB/IN.TXT", as saved
 > keys X
@@ -215,7 +215,7 @@ state: running, file "SUB/IN.TXT", as saved
 |│                                                          │
 |│                                                          │
 |└──────────────────────────────────────────────────────────┘
-| F10=Menu  ^O=Save  ^X=Exit  ^C=Where   Line:1     Col:1
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:1
 ---
 state: running, file "", as saved
 > keys hello

@@ -41,6 +41,30 @@ static void to_term(void *ctx, const char *d, int n)
     }
 }
 
+/* GLOS's clipboard (text, UTF-8): shared with Notepad and the other apps. */
+static int clip_put(void *ctx, const char *utf8, int n)
+{
+    (void)ctx;
+    return glos_clip_put(GLOS_CLIP_TEXT, utf8, (unsigned)n) == 0 ? 0 : -1;
+}
+
+static char *clip_get(void *ctx, int *n)
+{
+    unsigned len = 0, got = 0;
+    char *t;
+    (void)ctx;
+    glos_clip_get(GLOS_CLIP_TEXT, 0, 0, &len);  /* (its length: all of it "cut") */
+    if (!len || !(t = malloc(len + 1)))
+        return 0;
+    if (glos_clip_get(GLOS_CLIP_TEXT, t, len, &got) != 0 || got > len) {
+        free(t);
+        return 0;
+    }
+    t[got] = 0;
+    *n = (int)got;
+    return t;
+}
+
 int main(int argc, char **argv)
 {
     static struct ed ed;
@@ -79,9 +103,10 @@ int main(int argc, char **argv)
         return 1;
     }
     ed.where = here;
+    ed.clip_put = clip_put, ed.clip_get = clip_get;
     while (!ed.done && !gone) {
         ed_draw(&ed);
-        glos_event(ev, sizeof ev, 50, 1u << GLOS_AREA_SYS);
+        glos_event(ev, sizeof ev, 50, 0);       /* (any area's: the clipboard's are taken and left) */
         if (glos_terminal_size(&c2, &r2) == 0 && c2 && r2 && (c2 != cols || r2 != rows)) {
             cols = c2, rows = r2;
             ed_resize(&ed, (int)cols, (int)rows);

@@ -51,6 +51,18 @@ struct ed {
     struct ed_name { char n[64]; int dir; } *names;     /* Open's list: its folder's ".." and folders, then files */
     int nnames, sel, ltop;
     char box[3][100], box_title[40];    /* a message's lines */
+    char field2[128];                   /* (E3) Change's second field: what goes in */
+    int nfield2, field2_new;
+    /* (E3) a selection: from (sy, sx) to the cursor; the editor's own clipboard (when the host has none), the
+       code page's bytes with \n between lines; whether the last key was Ctrl+K (another adds its line) */
+    int sel_on, sy, sx;
+    char *clip;
+    int nclip, last_cut;
+    char find[128];                     /* the last Find's text, and how it matched */
+    int find_case, find_word, help_top, changes;
+    /* the host's clipboard (0: the editor's own): text in UTF-8, \n between lines; get's is malloc()ed, or 0 */
+    int (*clip_put)(void *ctx, const char *utf8, int n);
+    char *(*clip_get)(void *ctx, int *n);
     /* the folder a dialog shows as "here" (0: none shown; the host test's is the same everywhere) */
     void (*where)(void *ctx, char *buf, int room);
     unsigned char kb[32];               /* a key's bytes, not all come yet */
@@ -58,6 +70,7 @@ struct ed {
     unsigned u8, u8_left;               /* a typed UTF-8 character being read */
     int fresh;                          /* the terminal has nothing of ours: all is sent */
     int ox, oy, ofg, obg;               /* where the terminal's cursor and colours are as we left them (-1: not known) */
+    int cur_x, cur_y, cur_on;           /* the cursor as last shown (nothing new to draw, nothing sent) */
     char obuf[2048];
     int on;
     struct ed_cell want_scr[ED_COLS * ED_ROWS], shown[ED_COLS * ED_ROWS];

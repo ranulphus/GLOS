@@ -2234,10 +2234,11 @@ def cli_case(profile, card):
 
 
 def edit_case(profile, card):
-    """EDIT (apps/edit; docs/v1/edit.md, C2 step E1) at an SSH login's terminal: started by its name from another
+    """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E3) at an SSH login's terminal: started by its name from another
     folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
     acute in UTF-8: the code page's 82h in the file), saved by Ctrl+O and left by Ctrl+X; opened again, changed,
-    and Ctrl+X's question answered N: the file as it was; the shell's prompt back each time."""
+    and Ctrl+X's question answered N: the file as it was; a line copied to GLOS's clipboard (glos clip reads it)
+    and what the agent puts there pasted; the shell's prompt back each time."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -2258,8 +2259,8 @@ def edit_case(profile, card):
         checks["saved"] = rc == 0 and out == "first line\r\nsecond \x82"
         t.send("\x18")
         checks["back"] = t.expect("C:\\>")
-        t.send("edit c:\\test\\new.txt\r")
-        checks["again"] = t.expect("new.txt")
+        t.send("edit c:\\test\\new.txt\r")             # ("Col:1": EDIT's status line is up, so its keys are its)
+        checks["again"] = t.expect("Col:1")
         t.send("changed \x18")
         time.sleep(3)
         checks["asked"] = "EDIT" in agent.ssh("glos ps")[1].upper()     # (Ctrl+X asked, so EDIT still runs)
@@ -2267,8 +2268,21 @@ def edit_case(profile, card):
         checks["back2"] = t.expect("C:\\>")
         rc, out3, _ = agent.ssh("type c:\\test\\new.txt")
         checks["not-saved"] = out3 == out
-        if not checks["saved"] or not checks["not-saved"]:
-            info += " file=%r again=%r" % (out, out3)
+        # (E3) GLOS's clipboard: a line copied by Shift+End and Ctrl+Ins is the agent's glos clip's; what the agent
+        # puts there Shift+Ins pastes
+        t.send("edit c:\\test\\new.txt\r")
+        checks["third"] = t.expect("Col:1")
+        t.send("\x1b[1;2F\x1b[2;5~")
+        time.sleep(3)
+        clip = agent.ssh("glos clip")[1]
+        checks["copied"] = clip == "first line"
+        agent.ssh("glos clip from-the-agent")
+        t.send("\x1b[1;5F\r\x1b[2;2~\x0f\x18")
+        checks["back3"] = t.expect("C:\\>")
+        rc, out4, _ = agent.ssh("type c:\\test\\new.txt")
+        checks["pasted"] = out4 == "first line\r\nsecond \x82\r\nfrom-the-agent"
+        if not checks["saved"] or not checks["not-saved"] or not checks["copied"] or not checks["pasted"]:
+            info += " file=%r again=%r clip=%r pasted=%r" % (out, out3, clip, out4)
         t.send("exit\r")
         t.end()
         checks["exit"] = agent.ssh("glos exit")[0] == 0

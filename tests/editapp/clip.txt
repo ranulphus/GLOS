@@ -1,0 +1,63 @@
+# EDIT E3: selection, the clipboard (the host's: UTF-8), Ctrl+K and Ctrl+U, Find, Change, Help.
+size 60 16
+file T.TXT one two three\r\nfour five\r\nsix one seven\r\nOne more\r\n
+start T.TXT
+clipboard
+# Shift+Right three times: "one" selected; Ctrl+Ins copies (to the host's clipboard, in UTF-8)
+keys \e[1;2C\e[1;2C\e[1;2C
+screen
+colours 2
+keys \e[2;5~
+clip
+# End, Shift+Ins: pasted; a selection over two lines cut by Shift+Del; typing over a selection
+keys \e[F\e[2;2~
+keys \e[B\e[H\e[1;2B\e[1;2C\e[3;2~
+screen
+clip
+keys \e[1;2D\e[1;2Dxy
+screen
+# Ctrl+K twice: two lines cut together; Ctrl+U puts them back elsewhere
+keys \e[1;5H\x0b\x0b
+screen
+clip
+keys \e[1;5F\x15
+screen
+# the clipboard from elsewhere (Notepad's), with a character code page 437 hasn't got
+host-clip pasted \xc3\xa9 \xe2\x82\xac end\n
+keys \x15
+screen
+# Find: Ctrl+W, "one", whole word, case: matches; F3 again; not found
+keys \e[1;5H\x17
+screen
+keys one\r
+screen
+keys \eOR
+screen
+keys \eOR\eOR
+screen
+keys \x17\t \t \r
+screen
+keys \x17zzz\r
+screen
+keys \r
+# Change All: "one" (any case) to "1"
+keys \x1c
+keys one\t1\t\t\t\t\r
+screen
+keys \r
+# Find and Verify: "1": Change, Skip, Cancel
+keys \e[1;5H\x1c1\t2\r
+screen
+keys c
+screen
+keys s
+keys \e
+idle
+screen
+# Help: F1, PgDn, Enter
+keys \eOP
+screen
+keys \e[6~
+screen
+keys \r\x0f
+cat T.TXT

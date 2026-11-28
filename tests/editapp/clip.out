@@ -1,0 +1,355 @@
+> start T.TXT: 0
+> keys \e[1;2C\e[1;2C\e[1;2C
+--- screen 60x16, cursor at row 3 column 5
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│one two three                                             │
+|│four five                                                 │
+|│six one seven                                             │
+|│One more                                                  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:4
+---
+colours 2: 71 17 17 17 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 
+> keys \e[2;5~
+clip: one
+> keys \e[F\e[2;2~
+> keys \e[B\e[H\e[1;2B\e[1;2C\e[3;2~
+--- screen 60x16, cursor at row 4 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeone                                          │
+|│ix one seven                                              │
+|│One more                                                  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:2     Col:1
+---
+clip: four five\ns
+> keys \e[1;2D\e[1;2Dxy
+--- screen 60x16, cursor at row 3 column 19
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:18
+---
+> keys \e[1;5H\x0b\x0b
+--- screen 60x16, cursor at row 3 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:1
+---
+clip: one two threeonxyix one seven\nOne more\n
+> keys \e[1;5F\x15
+--- screen 60x16, cursor at row 5 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:3     Col:1
+---
+> keys \x15
+--- screen 60x16, cursor at row 6 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| 1 character not in code page 437: ?    Line:4     Col:1
+---
+> keys \e[1;5H\x17
+--- screen 60x16, cursor at row 6 column 20
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│On┌─────────────────────── Find ───────────────────────┐  │
+|│pa│                                                    │  │
+|│  │ Find What: one                                     │  │
+|│  │                                                    │  │
+|│  │ [ ] Match Upper/Lowercase                          │  │
+|│  │ [ ] Whole Word                                     │  │
+|│  │                                                    │  │
+|│  │                < OK >   < Cancel >                 │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys one\r
+--- screen 60x16, cursor at row 3 column 5
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:4
+---
+> keys \eOR
+--- screen 60x16, cursor at row 3 column 25
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:24
+---
+> keys \eOR\eOR
+--- screen 60x16, cursor at row 3 column 5
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:4
+---
+> keys \x17\t \t \r
+--- screen 60x16, cursor at row 3 column 25
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:24
+---
+> keys \x17zzz\r
+--- screen 60x16, cursor at row 10 column 30
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│one two threeonxyix one seven                             │
+|│One more                                                  │
+|│pa┌─────────────────────── Find ───────────────────────┐  │
+|│  │                                                    │  │
+|│  │                  Match not found                   │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │                       < OK >                       │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: OK  Esc: Cancel
+---
+> keys \r
+> keys \x1c
+> keys one\t1\t\t\t\t\r
+--- screen 60x16, cursor at row 10 column 30
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│1 two threeonxyix 1 seven                                 │
+|│One more                                                  │
+|│pa┌────────────────────── Change ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │                  Change complete                   │  │
+|│  │                  Changed 2 times                   │  │
+|│  │                                                    │  │
+|│  │                       < OK >                       │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: OK  Esc: Cancel
+---
+> keys \r
+> keys \e[1;5H\x1c1\t2\r
+--- screen 60x16, cursor at row 14 column 16
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│1 two threeonxyix 1 seven                                 │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│  ┌────────────────────── Change ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │                  Change this one?                  │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │         < Change >   < Skip >   < Cancel >         │  │
+|└──└────────────────────────────────────────────────────┘──┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys c
+--- screen 60x16, cursor at row 14 column 16
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│2 two threeonxyix 1 seven                                 │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│  ┌────────────────────── Change ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │                  Change this one?                  │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │         < Change >   < Skip >   < Cancel >         │  │
+|└──└────────────────────────────────────────────────────┘──┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys s
+> keys \e
+--- screen 60x16, cursor at row 3 column 21
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│2 two threeonxyix 1 seven                                 │
+|│One more                                                  │
+|│pasted é ? end                                            │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:20
+---
+> keys \eOP
+--- screen 60x16, cursor at row 13 column 30
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│2┌──────────────────────── Keys ────────────────────────┐ │
+|│O│ Moving                                               │ │
+|│p│   Arrows, Home, End, PgUp, PgDn    by a character, a │ │
+|│ │   Ctrl+Left, Ctrl+Right            by a word         │ │
+|│ │   Ctrl+Home, Ctrl+End              to the file's star│ │
+|│ │   Ctrl+C                           where the cursor i│ │
+|│ │ Selecting and the clipboard (GLOS's, shared with Note│ │
+|│ │   Shift with a moving key          selects           │ │
+|│ │   Shift+Del, Ctrl+Ins, Shift+Ins   cut, copy, paste  │ │
+|│ │                                                      │ │
+|│ │                        < OK >             PgDn: more │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e[6~
+--- screen 60x16, cursor at row 13 column 30
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── T.TXT * ─────────────────────────┐
+|│2┌──────────────────────── Keys ────────────────────────┐ │
+|│O│   Ctrl+K, Ctrl+U                   cut the line (agai│ │
+|│p│   Del, Backspace                   take the selection│ │
+|│ │ Files                                                │ │
+|│ │   Ctrl+O, Ctrl+S                   save              │ │
+|│ │   Ctrl+X                           exit (a changed fi│ │
+|│ │   F10 or Alt+F                     the File menu: New│ │
+|│ │ Finding                                              │ │
+|│ │   Ctrl+W                           find              │ │
+|│ │                                                      │ │
+|│ │                        < OK >             PgDn: more │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \r\x0f
+cat T.TXT: 2 two threeonxyix 1 seven\r\nOne more\r\npasted \x82 ? end\r\n

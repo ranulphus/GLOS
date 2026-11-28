@@ -135,7 +135,7 @@ state: running, file "COPY.TXT", as saved
 |│19                                    │
 |│20                                    │
 |└──────────────────────────────────────┘
-| F10=Menu  ^O=Save  Line:11    Col:1
+| F1=Help  F10=Menu  Line:11    Col:1
 ---
 > keys \e[1;5F
 --- screen 40x14, cursor at row 12 column 2
@@ -152,7 +152,7 @@ state: running, file "COPY.TXT", as saved
 |│20                                    │
 |│                                      │
 |└──────────────────────────────────────┘
-| F10=Menu  ^O=Save  Line:21    Col:1
+| F1=Help  F10=Menu  Line:21    Col:1
 ---
 > size 30 12
 --- screen 30x12, cursor at row 10 column 2
@@ -167,7 +167,7 @@ state: running, file "COPY.TXT", as saved
 |│20                          │
 |│                            │
 |└────────────────────────────┘
-| F10=Menu Line:21    Col:1
+| F1=Help  Line:21    Col:1
 ---
 > keys \e[1;5H
 --- screen 30x12, cursor at row 3 column 2
@@ -182,7 +182,7 @@ state: running, file "COPY.TXT", as saved
 |│7                           │
 |│8                           │
 |└────────────────────────────┘
-| F10=Menu Line:1     Col:1
+| F1=Help  Line:1     Col:1
 ---
 > keys \x03
 --- screen 30x12, cursor at row 3 column 2

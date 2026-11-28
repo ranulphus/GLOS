@@ -33,6 +33,30 @@ static void here(void *ctx, char *buf, int room)     /* (the same in every tree:
     snprintf(buf, (size_t)room, "C:\\TEST");
 }
 
+/* The host's clipboard, as GLOS's would be (UTF-8): "clipboard" in a script gives it to the editor. */
+static char host_clip[4096];
+static int host_n = -1;
+
+static int clip_put(void *ctx, const char *utf8, int n)
+{
+    (void)ctx;
+    host_n = n < (int)sizeof host_clip ? n : (int)sizeof host_clip - 1;
+    memcpy(host_clip, utf8, (size_t)host_n);
+    host_clip[host_n] = 0;
+    return 0;
+}
+
+static char *clip_get(void *ctx, int *n)
+{
+    char *t;
+    (void)ctx;
+    if (host_n < 0 || !(t = malloc((size_t)host_n + 1)))
+        return 0;
+    memcpy(t, host_clip, (size_t)host_n + 1);
+    *n = host_n;
+    return t;
+}
+
 static void to_vt(void *ctx, const char *d, int n)
 {
     (void)ctx;
@@ -197,6 +221,22 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "colours")) {
             ed_draw(&ed);
             colours(atoi(arg));
+        } else if (!strcmp(a, "clipboard")) {
+            ed.clip_put = clip_put, ed.clip_get = clip_get;
+        } else if (!strcmp(a, "host-clip")) {
+            host_n = unescape(arg, host_clip, sizeof host_clip - 1);
+            host_clip[host_n] = 0;
+        } else if (!strcmp(a, "clip")) {
+            int i;
+            printf("clip: ");
+            for (i = 0; i < host_n; i++)
+                if (host_clip[i] == '\n')
+                    printf("\\n");
+                else if ((unsigned char)host_clip[i] >= 0x80)
+                    printf("\\x%02X", (unsigned char)host_clip[i]);
+                else
+                    putchar(host_clip[i]);
+            printf("\n");
         } else if (!strcmp(a, "cat")) {
             cat(arg);
         } else if (!strcmp(a, "state")) {

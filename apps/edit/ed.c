@@ -368,12 +368,322 @@ static void word_right(struct ed *e)
         e->cx++;
 }
 
+/* ---- the selection and the clipboard (E3) */
+
+/* The selection's ends in order: 0 if there is none (or it is empty). */
+static int sel_bounds(const struct ed *e, int *y0, int *x0, int *y1, int *x1)
+{
+    if (!e->sel_on || (e->sy == e->cy && e->sx == e->cx))
+        return 0;
+    if (e->sy < e->cy || (e->sy == e->cy && e->sx < e->cx))
+        *y0 = e->sy, *x0 = e->sx, *y1 = e->cy, *x1 = e->cx;
+    else
+        *y0 = e->cy, *x0 = e->cx, *y1 = e->sy, *x1 = e->sx;
+    return 1;
+}
+
+static int has_sel(const struct ed *e)
+{
+    int a, b, c, d;
+    return sel_bounds(e, &a, &b, &c, &d);
+}
+
+/* What is between two places, with \n between lines: malloc()ed (n its length), or 0. */
+static char *range_copy(const struct ed *e, int y0, int x0, int y1, int x1, int *n)
+{
+    long len = 0;
+    int y, at = 0;
+    char *t;
+    for (y = y0; y <= y1; y++)
+        len += (y == y1 ? x1 : e->l[y].n) - (y == y0 ? x0 : 0) + (y < y1);
+    if (!(t = malloc((size_t)len + 1)))
+        return 0;
+    for (y = y0; y <= y1; y++) {
+        int from = y == y0 ? x0 : 0, to = y == y1 ? x1 : e->l[y].n;
+        memcpy(t + at, e->l[y].t + from, (size_t)(to - from));
+        at += to - from;
+        if (y < y1)
+            t[at++] = '\n';
+    }
+    t[at] = 0;
+    *n = at;
+    return t;
+}
+
+/* What is between two places taken away: the cursor where it began. */
+static void range_cut(struct ed *e, int y0, int x0, int y1, int x1)
+{
+    struct ed_line *a = &e->l[y0];
+    if (y0 == y1) {
+        cut_bytes(a, x0, x1 - x0);
+    } else {
+        struct ed_line *b = &e->l[y1];
+        a->n = x0;
+        if (put_bytes(a, x0, b->t + x1, b->n - x1) != 0) {
+            snprintf(e->msg, sizeof e->msg, "Out of memory");
+            return;
+        }
+        while (y1 > y0)
+            line_gone(e, y1--);
+    }
+    e->cy = y0, e->cx = x0;
+    e->sel_on = 0;
+    changed(e);
+}
+
+static void sel_delete(struct ed *e)
+{
+    int y0, x0, y1, x1;
+    if (sel_bounds(e, &y0, &x0, &y1, &x1))
+        range_cut(e, y0, x0, y1, x1);
+    e->sel_on = 0;
+}
+
+/* Text put in at the cursor (\n or \r\n between lines, the code page's bytes): the cursor after it. */
+static void text_in(struct ed *e, const char *t, int n)
+{
+    int i, from = 0;
+    for (i = 0; i <= n; i++) {
+        if (i < n && t[i] != '\n')
+            continue;
+        {
+            int end = i > from && t[i - 1] == '\r' && i < n ? i - 1 : i;
+            if (put_bytes(&e->l[e->cy], e->cx, t + from, end - from) != 0) {
+                snprintf(e->msg, sizeof e->msg, "Out of memory");
+                return;
+            }
+            e->cx += end - from;
+        }
+        if (i < n) {                            /* (a line's end: the rest of this line goes to a new one) */
+            struct ed_line *l;
+            if (line_new(e, e->cy + 1) != 0) {
+                snprintf(e->msg, sizeof e->msg, "Out of memory");
+                return;
+            }
+            l = &e->l[e->cy];
+            if (put_bytes(&e->l[e->cy + 1], 0, l->t + e->cx, l->n - e->cx) != 0)
+                return;
+            l->n = e->cx;
+            e->cy++, e->cx = 0;
+        }
+        from = i + 1;
+    }
+    changed(e);
+}
+
+/* The clipboard: the host's (GLOS's, shared with Notepad: UTF-8) or the editor's own. */
+static void clip_set(struct ed *e, const char *t, int n)
+{
+    char *u, *c;
+    int i;
+    free(e->clip);
+    e->clip = 0, e->nclip = 0;
+    if ((c = malloc((size_t)n + 1)) != 0) {
+        memcpy(c, t, (size_t)n);
+        c[n] = 0;
+        e->clip = c, e->nclip = n;
+    }
+    if (!e->clip_put || !c)
+        return;
+    if (!(u = malloc((size_t)n * 3 + 1)))
+        return;
+    for (i = 0; i < n; i++)                     /* (a NUL can't go through: a space) */
+        if (!c[i])
+            c[i] = ' ';
+    n = cp_to_utf8(e->page, c, u, n * 3 + 1);
+    e->clip_put(e->ctx, u, n);
+    free(u);
+}
+
+static char *clip_take(struct ed *e, int *n)
+{
+    char *u, *t;
+    int got, bad;
+    if (!e->clip_get) {
+        if (!e->clip)
+            return 0;
+        if ((t = malloc((size_t)e->nclip + 1)) != 0)
+            memcpy(t, e->clip, (size_t)e->nclip + 1);
+        *n = e->nclip;
+        return t;
+    }
+    if (!(u = e->clip_get(e->ctx, &got)))
+        return 0;
+    if (!(t = malloc((size_t)got + 1))) {
+        free(u);
+        return 0;
+    }
+    if ((bad = cp_from_utf8(e->page, u, t, got + 1)) > 0)
+        snprintf(e->msg, sizeof e->msg, "%d character%s not in code page %d: ?", bad, bad == 1 ? "" : "s", e->page);
+    free(u);
+    *n = (int)strlen(t);
+    return t;
+}
+
+static void do_copy(struct ed *e, int cut)
+{
+    int y0, x0, y1, x1, n;
+    char *t;
+    if (!sel_bounds(e, &y0, &x0, &y1, &x1))
+        return;
+    if (!(t = range_copy(e, y0, x0, y1, x1, &n))) {
+        snprintf(e->msg, sizeof e->msg, "Out of memory");
+        return;
+    }
+    clip_set(e, t, n);
+    free(t);
+    if (cut)
+        range_cut(e, y0, x0, y1, x1);
+}
+
+static void do_paste(struct ed *e)
+{
+    int n;
+    char *t = clip_take(e, &n);
+    if (!t) {
+        snprintf(e->msg, sizeof e->msg, "The clipboard has no text");
+        return;
+    }
+    sel_delete(e);
+    text_in(e, t, n);
+    free(t);
+}
+
+/* Ctrl+K (nano's): the selection cut, or the line; Ctrl+K again adds the next line to what was cut. */
+static void cut_line(struct ed *e, int again)
+{
+    struct ed_line *l = &e->l[e->cy];
+    char *t;
+    int n, last = e->cy + 1 == e->nl;
+    if (has_sel(e)) {
+        do_copy(e, 1);
+        return;
+    }
+    if (last && !l->n)
+        return;
+    n = (again ? e->nclip : 0) + l->n + !last;
+    if (!(t = malloc((size_t)n + 1)))
+        return;
+    if (again && e->clip)
+        memcpy(t, e->clip, (size_t)e->nclip);
+    memcpy(t + (again ? e->nclip : 0), l->t, (size_t)l->n);
+    if (!last)
+        t[n - 1] = '\n';
+    clip_set(e, t, n);
+    free(t);
+    if (last)
+        l->n = 0;
+    else
+        line_gone(e, e->cy);
+    e->cx = 0;
+    changed(e);
+}
+
+/* ---- Find and Change (E3) */
+
+static int lower_c(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+static int match_at(const struct ed *e, const struct ed_line *l, int x, const char *w, int n)
+{
+    int i;
+    if (x + n > l->n)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (e->find_case ? l->t[x + i] != w[i] : lower_c((unsigned char)l->t[x + i]) != lower_c((unsigned char)w[i]))
+            return 0;
+    if (e->find_word && ((x > 0 && is_word(l->t[x - 1])) || (x + n < l->n && is_word(l->t[x + n]))))
+        return 0;
+    return 1;
+}
+
+/* The next match from (y, x) on (wrap: from the top again after the end, up to where it began): 1 and where. */
+static int find_from(const struct ed *e, int y, int x, int wrap, int *fy, int *fx)
+{
+    int n = (int)strlen(e->find), pass, yy, xx;
+    if (!n)
+        return 0;
+    for (pass = 0; pass < (wrap ? 2 : 1); pass++)
+        for (yy = pass ? 0 : y; yy < e->nl && (!pass || yy <= y); yy++)
+            for (xx = (!pass && yy == y) ? x : 0; xx + n <= e->l[yy].n; xx++) {
+                if (pass && yy == y && xx >= x)
+                    return 0;
+                if (match_at(e, &e->l[yy], xx, e->find, n)) {
+                    *fy = yy, *fx = xx;
+                    return 1;
+                }
+            }
+    return 0;
+}
+
+static int find_next(struct ed *e, int wrap)
+{
+    int fy, fx;
+    if (!find_from(e, e->cy, e->cx, wrap, &fy, &fx))
+        return 0;
+    e->sel_on = 1, e->sy = fy, e->sx = fx;      /* (the match selected, the cursor at its end) */
+    e->cy = fy, e->cx = fx + (int)strlen(e->find);
+    e->want = col_of(&e->l[e->cy], e->cx);
+    show_cursor(e);
+    return 1;
+}
+
+/* The match selected now changed: the cursor after what went in. */
+static void change_one(struct ed *e)
+{
+    int y0, x0, y1, x1;
+    if (!sel_bounds(e, &y0, &x0, &y1, &x1))
+        return;
+    range_cut(e, y0, x0, y1, x1);
+    text_in(e, e->field2, e->nfield2);
+    e->changes++;
+}
+
+static int change_all(struct ed *e)
+{
+    int y, x, n = (int)strlen(e->find), m = e->nfield2, count = 0;
+    if (!n)
+        return 0;
+    for (y = 0; y < e->nl; y++)
+        for (x = 0; x + n <= e->l[y].n;) {
+            if (!match_at(e, &e->l[y], x, e->find, n)) {
+                x++;
+                continue;
+            }
+            cut_bytes(&e->l[y], x, n);
+            if (put_bytes(&e->l[y], x, e->field2, m) != 0) {
+                snprintf(e->msg, sizeof e->msg, "Out of memory");
+                return count;
+            }
+            x += m;
+            count++;
+        }
+    if (count) {
+        changed(e);
+        e->sel_on = 0;
+        if (e->cx > e->l[e->cy].n)
+            e->cx = e->l[e->cy].n;
+    }
+    return count;
+}
+
+/* The word at the cursor, for Find's field (as EDIT.COM's). */
+static void word_here(const struct ed *e, char *out, int room)
+{
+    const struct ed_line *l = &e->l[e->cy];
+    int a = e->cx, b = e->cx;
+    while (a > 0 && is_word(l->t[a - 1]))
+        a--;
+    while (b < l->n && is_word(l->t[b]))
+        b++;
+    snprintf(out, (size_t)room, "%.*s", b - a, l->t + a);
+}
+
 /* ---- the menus and the dialogs (E2): EDIT.COM's */
 
 enum { CMD_NONE, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXIT, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_CLEAR,
        CMD_FIND, CMD_REPEAT, CMD_CHANGE, CMD_SHORTCUTS, CMD_KEYS, CMD_ABOUT };
 enum { ACT_NONE, ACT_EXIT, ACT_NEW, ACT_OPEN };
-enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_ASK, DLG_MSG, DLG_REPLACE };
+enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_ASK, DLG_MSG, DLG_REPLACE, DLG_FIND, DLG_CHANGE, DLG_VERIFY, DLG_HELP };
 
 struct mitem {
     const char *label;                  /* 0: a line between items */
@@ -421,8 +731,17 @@ static int nitems(int m)
     return n;
 }
 
-/* (E3 and E4 bring the others) */
-static int cmd_ready(int cmd) { return cmd <= CMD_EXIT || cmd == CMD_ABOUT; }
+/* An item that does something now (Cut and Copy: a selection; Repeat Last Find: a Find before it). */
+static int has_sel(const struct ed *e);
+
+static int cmd_ready(const struct ed *e, int cmd)
+{
+    if (cmd == CMD_CUT || cmd == CMD_COPY || cmd == CMD_CLEAR)
+        return has_sel(e);
+    if (cmd == CMD_REPEAT)
+        return e->find[0] != 0;
+    return cmd != CMD_SHORTCUTS;                /* (E4) */
+}
 
 static int upper_c(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
@@ -665,6 +984,33 @@ static void do_cmd(struct ed *e, int cmd)
     case CMD_ABOUT:
         dlg_msg(e, "About", "GLOS Editor 1.0: EDIT's look, nano's keys", "For GLOS's console, the Terminal and SSH");
         break;
+    case CMD_CUT: do_copy(e, 1); break;
+    case CMD_COPY: do_copy(e, 0); break;
+    case CMD_PASTE: do_paste(e); break;
+    case CMD_CLEAR: sel_delete(e); break;
+    case CMD_FIND:
+    case CMD_CHANGE:
+        e->dlg = cmd == CMD_FIND ? DLG_FIND : DLG_CHANGE, e->focus = 0;
+        if (has_sel(e) && e->sy == e->cy) {     /* (a selection on one line, or the word here: what to find) */
+            int a = e->sx < e->cx ? e->sx : e->cx, b = e->sx < e->cx ? e->cx : e->sx;
+            snprintf(e->field, sizeof e->field, "%.*s", b - a, e->l[e->cy].t + a);
+        } else {
+            word_here(e, e->field, sizeof e->field);
+            if (!e->field[0])
+                snprintf(e->field, sizeof e->field, "%s", e->find);
+        }
+        e->nfield = (int)strlen(e->field);
+        e->field_new = 1;
+        if (cmd == CMD_CHANGE)
+            e->nfield2 = (int)strlen(e->field2);
+        break;
+    case CMD_REPEAT:
+        if (!find_next(e, 1))
+            dlg_msg(e, "Find", "Match not found", 0);
+        break;
+    case CMD_KEYS:
+        e->dlg = DLG_HELP, e->focus = 0, e->help_top = 0;
+        break;
     default: break;
     }
 }
@@ -707,7 +1053,7 @@ static void menu_key(struct ed *e, int k)
         return;
     }
     if (k == 13) {
-        if (cmd_ready(menus[e->menu].items[e->mi].cmd))
+        if (cmd_ready(e, menus[e->menu].items[e->mi].cmd))
             do_cmd(e, menus[e->menu].items[e->mi].cmd);
         return;
     }
@@ -719,15 +1065,24 @@ static void menu_key(struct ed *e, int k)
     }
     for (i = 0; i < n; i++)                     /* (an item's letter) */
         if (menus[e->menu].items[i].label && upper_c(kk) == upper_c(menus[e->menu].items[i].hot)
-            && cmd_ready(menus[e->menu].items[i].cmd)) {
+            && cmd_ready(e, menus[e->menu].items[i].cmd)) {
             do_cmd(e, menus[e->menu].items[i].cmd);
             return;
         }
 }
 
 /* -- the keys in a dialog. focus: 0 the field (or the first button), 1 the list, then the buttons */
-static int dlg_buttons(const struct ed *e) { return e->dlg == DLG_ASK ? 3 : e->dlg == DLG_MSG ? 1 : e->dlg == DLG_REPLACE ? 2 : 2; }
-static int dlg_first_button(const struct ed *e) { return e->dlg == DLG_OPEN ? 2 : e->dlg == DLG_SAVEAS ? 1 : 0; }
+static int dlg_buttons(const struct ed *e)
+{
+    return e->dlg == DLG_ASK || e->dlg == DLG_CHANGE || e->dlg == DLG_VERIFY ? 3
+           : e->dlg == DLG_MSG || e->dlg == DLG_HELP ? 1 : 2;
+}
+
+/* (focus: Open's 0 field, 1 list; Find's 0 field, 1 and 2 its boxes; Change's 0 and 1 fields, 2 and 3 boxes) */
+static int dlg_first_button(const struct ed *e)
+{
+    return e->dlg == DLG_OPEN ? 2 : e->dlg == DLG_SAVEAS ? 1 : e->dlg == DLG_FIND ? 3 : e->dlg == DLG_CHANGE ? 4 : 0;
+}
 
 static void field_key(struct ed *e, int k)
 {
@@ -818,6 +1173,71 @@ static void saveas_enter(struct ed *e)
         dlg_msg(e, "Error", e->msg, 0);
 }
 
+static const char *const help_text[] = {
+    "Moving",
+    "  Arrows, Home, End, PgUp, PgDn    by a character, a line's end, a screen",
+    "  Ctrl+Left, Ctrl+Right            by a word",
+    "  Ctrl+Home, Ctrl+End              to the file's start or end",
+    "  Ctrl+C                           where the cursor is",
+    "Selecting and the clipboard (GLOS's, shared with Notepad)",
+    "  Shift with a moving key          selects",
+    "  Shift+Del, Ctrl+Ins, Shift+Ins   cut, copy, paste",
+    "  Ctrl+K, Ctrl+U                   cut the line (again: the next one too), paste",
+    "  Del, Backspace                   take the selection away",
+    "Files",
+    "  Ctrl+O, Ctrl+S                   save",
+    "  Ctrl+X                           exit (a changed file: save it? asked)",
+    "  F10 or Alt+F                     the File menu: New, Open, Save As",
+    "Finding",
+    "  Ctrl+W                           find",
+    "  F3, Alt+W                        find again",
+    "  Ctrl+\\                           change (find, and put other text in)",
+    "Other keys",
+    "  Ins                              overwrite, or put in",
+    "  F10, Alt+a menu's letter         the menus",
+    "  F1, Ctrl+G                       these keys",
+    "  Esc                              a menu or a dialog closed",
+};
+
+static int help_lines(void) { return (int)(sizeof help_text / sizeof help_text[0]); }
+static int help_rows(const struct ed *e) { return e->rows - 8 > 3 ? e->rows - 8 : 3; }
+
+/* Find's and Change's buttons: Find's OK (-1: Enter), Change's Find and Verify (0), Change All (1); Cancel. */
+static void find_go(struct ed *e, int button)
+{
+    int cancel = e->dlg == DLG_FIND ? button == 1 : button == 2;
+    if (cancel) {
+        e->dlg = DLG_NONE;
+        return;
+    }
+    if (!e->nfield)
+        return;
+    snprintf(e->find, sizeof e->find, "%s", e->field);
+    if (e->dlg == DLG_FIND) {
+        e->dlg = DLG_NONE;
+        if (!find_next(e, 1))
+            dlg_msg(e, "Find", "Match not found", 0);
+        return;
+    }
+    e->changes = 0;
+    if (button == 1) {                          /* Change All */
+        int n = change_all(e);
+        char t[60];
+        snprintf(t, sizeof t, "Changed %d time%s", n, n == 1 ? "" : "s");
+        if (n)
+            dlg_msg(e, "Change", "Change complete", t);
+        else
+            dlg_msg(e, "Change", "Match not found", 0);
+        return;
+    }
+    e->sel_on = 0;                              /* Find and Verify: from the cursor to the end */
+    if (!find_next(e, 0)) {
+        dlg_msg(e, "Change", "Match not found", 0);
+        return;
+    }
+    e->dlg = DLG_VERIFY, e->focus = 0;
+}
+
 static void dlg_key(struct ed *e, int k)
 {
     int nb = dlg_buttons(e), fb = dlg_first_button(e), last = fb + nb - 1, button = e->focus - fb;
@@ -833,6 +1253,83 @@ static void dlg_key(struct ed *e, int k)
     if (k == 9 || k == (9 | ED_SHIFT)) {        /* Tab, Shift+Tab: the next or last thing */
         e->focus = k == 9 ? (e->focus >= last ? 0 : e->focus + 1) : (e->focus <= 0 ? last : e->focus - 1);
         e->field_new = e->focus == 0;
+        e->field2_new = e->dlg == DLG_CHANGE && e->focus == 1;
+        return;
+    }
+    if (e->dlg == DLG_HELP) {
+        int n = help_lines(), rows = help_rows(e);
+        if (k == ED_K_DOWN && e->help_top + rows < n)
+            e->help_top++;
+        else if (k == ED_K_UP && e->help_top > 0)
+            e->help_top--;
+        else if (k == ED_K_PGDN)
+            e->help_top = e->help_top + rows < n - rows ? e->help_top + rows : (n > rows ? n - rows : 0);
+        else if (k == ED_K_PGUP)
+            e->help_top = e->help_top > rows ? e->help_top - rows : 0;
+        else if (k == 13 || k == ' ')
+            e->dlg = DLG_NONE;
+        return;
+    }
+    if (e->dlg == DLG_VERIFY) {                 /* Change this one? Change, Skip, Cancel */
+        int kk = upper_c(k);
+        if (k == ED_K_LEFT || k == ED_K_RIGHT) {
+            e->focus = (e->focus + (k == ED_K_LEFT ? 2 : 1)) % 3;
+            return;
+        }
+        if (k == 13 || k == ' ')
+            kk = "CSN"[e->focus];
+        if (kk == 'C')
+            change_one(e);
+        if (kk == 'C' || kk == 'S') {
+            if (!find_next(e, 0)) {
+                char t[60];
+                snprintf(t, sizeof t, "Changed %d time%s", e->changes, e->changes == 1 ? "" : "s");
+                dlg_msg(e, "Change", "Change complete", t);
+            }
+        } else if (kk == 'N') {
+            e->dlg = DLG_NONE;
+        }
+        return;
+    }
+    if ((e->dlg == DLG_FIND && (e->focus == 1 || e->focus == 2))
+        || (e->dlg == DLG_CHANGE && (e->focus == 2 || e->focus == 3))) {  /* a box: Space ticks it */
+        int which = e->focus - (e->dlg == DLG_FIND ? 1 : 2);
+        if (k == ' ') {
+            if (which)
+                e->find_word = !e->find_word;
+            else
+                e->find_case = !e->find_case;
+        } else if (k == 13) {
+            find_go(e, e->dlg == DLG_CHANGE ? 0 : -1);
+        }
+        return;
+    }
+    if (e->dlg == DLG_FIND || e->dlg == DLG_CHANGE) {
+        if (e->focus >= fb) {
+            if (k == 13 || k == ' ')
+                find_go(e, button);
+            else if (k == ED_K_LEFT || k == ED_K_RIGHT)
+                e->focus = fb + (button + (k == ED_K_LEFT ? nb - 1 : 1)) % nb;
+            return;
+        }
+        if (k == 13) {
+            find_go(e, e->dlg == DLG_CHANGE ? 0 : -1);
+            return;
+        }
+        if (e->dlg == DLG_CHANGE && e->focus == 1) {    /* (Change To's field) */
+            if (e->field2_new && (k == 8 || (k >= 0x20 && k < 0x100 && k != 0x7F)))
+                e->nfield2 = 0, e->field2[0] = 0;
+            e->field2_new = 0;
+            if (k == 8) {
+                if (e->nfield2)
+                    e->field2[--e->nfield2] = 0;
+            } else if (k >= 0x20 && k < 0x100 && k != 0x7F && e->nfield2 < (int)sizeof e->field2 - 1) {
+                e->field2[e->nfield2++] = (char)k;
+                e->field2[e->nfield2] = 0;
+            }
+            return;
+        }
+        field_key(e, k);
         return;
     }
     if (e->dlg == DLG_ASK || e->dlg == DLG_REPLACE || e->dlg == DLG_MSG) {
@@ -920,11 +1417,19 @@ static void dlg_key(struct ed *e, int k)
 
 /* ---- the keys */
 
+/* A key that moves the cursor (with Shift: it selects). */
+static int moves(int k)
+{
+    k &= ~(ED_SHIFT | ED_CTRL);
+    return k >= ED_K_UP && k <= ED_K_PGDN;
+}
+
 void ed_key(struct ed *e, int k)
 {
-    int h = text_rows(e), moved_v = 0;
+    int h = text_rows(e), moved_v = 0, again = e->last_cut;
     struct ed_line *l;
     e->msg[0] = 0;
+    e->last_cut = 0;
     if (e->dlg) {
         dlg_key(e, k);
         return;
@@ -940,10 +1445,39 @@ void ed_key(struct ed *e, int k)
     if ((k & ~0xFF) == ED_ALT) {                /* Alt+a title's letter: its menu */
         int i;
         for (i = 0; i < NMENUS; i++)
-            if (upper_c(k & 0xFF) == menus[i].hot)
+            if (upper_c(k & 0xFF) == menus[i].hot) {
                 e->menu = i, e->drop = 1, e->mi = 0;
+                return;
+            }
+        if (upper_c(k & 0xFF) != 'W')           /* (Alt+W: find again, nano's) */
+            return;
+    }
+    if (moves(k)) {                             /* (Shift: the selection from where the cursor was) */
+        if ((k & ED_SHIFT) && !e->sel_on)
+            e->sel_on = 1, e->sy = e->cy, e->sx = e->cx;
+        else if (!(k & ED_SHIFT))
+            e->sel_on = 0;
+    }
+    switch (k) {                                /* (the clipboard's, Find's and Help's keys) */
+    case ED_K_DEL | ED_SHIFT: do_cmd(e, CMD_CUT); show_cursor(e); return;
+    case ED_K_INS | ED_CTRL: do_cmd(e, CMD_COPY); return;
+    case ED_K_INS | ED_SHIFT: case 21: do_cmd(e, CMD_PASTE); show_cursor(e); return;     /* (Ctrl+U: nano's) */
+    case 11: cut_line(e, again); e->last_cut = 1; show_cursor(e); return;               /* (Ctrl+K: nano's) */
+    case 23: do_cmd(e, CMD_FIND); return;                                                /* (Ctrl+W) */
+    case 28: do_cmd(e, CMD_CHANGE); return;                                              /* (Ctrl+\) */
+    case ED_K_F1 + 2: case ED_ALT | 'W': do_cmd(e, CMD_REPEAT); return;
+    case ED_K_F1: case 7: do_cmd(e, CMD_KEYS); return;                                   /* (F1, Ctrl+G) */
+    default: break;
+    }
+    if (has_sel(e) && (k == 8 || k == ED_K_DEL)) {
+        sel_delete(e);
+        show_cursor(e);
         return;
     }
+    if (has_sel(e) && ((k >= 0x20 && k < 0x100) || k == 13 || k == 9))
+        sel_delete(e);                          /* (typed over the selection) */
+    else if (!moves(k))
+        e->sel_on = 0;
     l = &e->l[e->cy];
     switch (k & ~ED_SHIFT) {
     case ED_K_UP:
@@ -1190,6 +1724,13 @@ static int text_at(struct ed *e, int x, int y, const char *s, int fg, int bg)   
     return x;
 }
 
+static void text_upto(struct ed *e, int x, int y, const char *s, int fg, int bg, int end)   /* (up to column end) */
+{
+    const char *p = s;
+    while (*p && x < end && x < e->cols)
+        cell(e, x++, y, cp_utf8_next(&p), fg, bg);
+}
+
 /* -- the menus' and the dialogs' cells */
 
 static void shade(struct ed *e, int x, int y)   /* (EDIT.COM's shadow: what is there, dark) */
@@ -1258,7 +1799,7 @@ static void draw_menus(struct ed *e)
     box_at(e, x, 1, w, n + 2, 0);
     for (i = 0; i < n; i++) {
         const struct mitem *m = &menus[e->menu].items[i];
-        int y = 2 + i, sel = i == e->mi, ok = m->label && cmd_ready(m->cmd);
+        int y = 2 + i, sel = i == e->mi, ok = m->label && cmd_ready(e, m->cmd);
         int fg = !ok ? DGREY : sel ? GREY : BLACK, bg = sel ? BLACK : GREY;
         if (!m->label) {
             cell(e, x, y, 0x251C, BLACK, GREY), cell(e, x + w - 1, y, 0x2524, BLACK, GREY);
@@ -1281,20 +1822,32 @@ static void draw_menus(struct ed *e)
 }
 
 static const char *const btn_open[] = { "OK", "Cancel", 0 }, *const btn_ask[] = { "Yes", "No", "Cancel", 0 },
-                         *const btn_yesno[] = { "Yes", "No", 0 }, *const btn_ok[] = { "OK", 0 };
+                         *const btn_yesno[] = { "Yes", "No", 0 }, *const btn_ok[] = { "OK", 0 },
+                         *const btn_change[] = { "Find and Verify", "Change All", "Cancel", 0 },
+                         *const btn_verify[] = { "Change", "Skip", "Cancel", 0 };
 
 static const char *const *dlg_btns(const struct ed *e)
 {
-    return e->dlg == DLG_ASK ? btn_ask : e->dlg == DLG_REPLACE ? btn_yesno : e->dlg == DLG_MSG ? btn_ok : btn_open;
+    switch (e->dlg) {
+    case DLG_ASK: return btn_ask;
+    case DLG_REPLACE: return btn_yesno;
+    case DLG_MSG: case DLG_HELP: return btn_ok;
+    case DLG_CHANGE: return btn_change;
+    case DLG_VERIFY: return btn_verify;
+    default: return btn_open;
+    }
 }
 
 static void dlg_geom(const struct ed *e, int *x, int *y, int *w, int *h)
 {
-    int ww = e->dlg == DLG_OPEN || e->dlg == DLG_SAVEAS ? 60 : 54;
+    int ww = e->dlg == DLG_HELP ? 74 : e->dlg == DLG_OPEN || e->dlg == DLG_SAVEAS || e->dlg == DLG_CHANGE ? 60 : 54;
     *w = ww < e->cols - 4 ? ww : e->cols - 4;
-    *h = e->dlg == DLG_OPEN ? list_rows(e) + 9 : e->dlg == DLG_SAVEAS ? 9 : 7;
+    *h = e->dlg == DLG_OPEN ? list_rows(e) + 9 : e->dlg == DLG_SAVEAS || e->dlg == DLG_FIND ? 9
+         : e->dlg == DLG_CHANGE ? 10 : e->dlg == DLG_HELP ? help_rows(e) + 4 : 7;
     *x = (e->cols - *w) / 2;
     *y = (e->rows - *h) / 2 > 1 ? (e->rows - *h) / 2 : 1;
+    if (e->dlg == DLG_VERIFY)                   /* (low on the screen: the match stays in sight) */
+        *y = e->rows - *h - 1 > 1 ? e->rows - *h - 1 : 1;
 }
 
 /* Where a dialog's button i is (its "<"). */
@@ -1313,7 +1866,8 @@ static int button_x(const struct ed *e, int i)
 
 static void draw_dialog(struct ed *e)
 {
-    static const char *const titles[] = { "", "Open", "Save As", "Editor", "", "Save As" };
+    static const char *const titles[] = { "", "Open", "Save As", "Editor", "", "Save As", "Find", "Change", "Change",
+                                          "Keys" };
     const char *const *b = dlg_btns(e);
     char t[300], d[300];
     int x, y, w, h, i, fb = dlg_first_button(e), fw;
@@ -1361,6 +1915,37 @@ static void draw_dialog(struct ed *e)
         for (i = 0; i < lw; i++)
             cell(e, x + 2 + i, y + 4, 0x2500, BLACK, GREY), cell(e, x + 2 + i, y + 5 + rows, 0x2500, BLACK, GREY);
     }
+    if (e->dlg == DLG_FIND || e->dlg == DLG_CHANGE) {
+        int ch = e->dlg == DLG_CHANGE, j;
+        fw = w - 15;
+        text_at(e, x + 2, y + 2, "Find What:", BLACK, GREY);
+        for (j = 0; j <= ch; j++) {
+            const char *f = j ? e->field2 : e->field;
+            int nf = j ? e->nfield2 : e->nfield;
+            if (j)
+                text_at(e, x + 2, y + 3, "Change To:", BLACK, GREY);
+            for (i = 0; i < fw; i++)
+                cell(e, x + 13 + i, y + 2 + j, ' ', WHITE, BLUE);
+            if (nf > fw - 1)
+                f += nf - (fw - 1);
+            cp_to_utf8(e->page, f, t, sizeof t);
+            text_at(e, x + 13, y + 2 + j, t, WHITE, BLUE);
+        }
+        snprintf(t, sizeof t, "[%c] Match Upper/Lowercase", e->find_case ? 'X' : ' ');
+        text_at(e, x + 2, y + 4 + ch, t, e->focus == 1 + ch ? WHITE : BLACK, GREY);
+        snprintf(t, sizeof t, "[%c] Whole Word", e->find_word ? 'X' : ' ');
+        text_at(e, x + 2, y + 5 + ch, t, e->focus == 2 + ch ? WHITE : BLACK, GREY);
+    }
+    if (e->dlg == DLG_VERIFY)
+        text_at(e, x + (w - 16) / 2, y + 2, "Change this one?", BLACK, GREY);
+    if (e->dlg == DLG_HELP) {
+        int rows = help_rows(e);
+        for (i = 0; i < rows && e->help_top + i < help_lines(); i++)
+            text_upto(e, x + 2, y + 1 + i, help_text[e->help_top + i],
+                      help_text[e->help_top + i][0] == ' ' ? BLACK : WHITE, GREY, x + w - 1);
+        if (help_lines() > rows)
+            text_at(e, x + w - 12, y + h - 2, e->help_top + rows < help_lines() ? "PgDn: more" : "PgUp: back", DGREY, GREY);
+    }
     if (e->dlg == DLG_SAVEAS)
         text_at(e, x + 2, y + 5, w > 40 ? "A name or a path: Enter saves, Esc cancels" : "Enter saves, Esc cancels",
                 DGREY, GREY);
@@ -1393,9 +1978,17 @@ static int cursor_at(const struct ed *e, int *cx, int *cy)
         return 0;
     if (e->dlg) {
         dlg_geom(e, &x, &y, &w, &h);
-        if ((e->dlg == DLG_OPEN || e->dlg == DLG_SAVEAS) && e->focus == 0) {
+        if ((e->dlg == DLG_OPEN || e->dlg == DLG_SAVEAS || e->dlg == DLG_FIND || e->dlg == DLG_CHANGE)
+            && e->focus == 0) {
             int fw = w - 15;
             *cx = x + 13 + (e->nfield < fw - 1 ? e->nfield : fw - 1), *cy = y + 2;
+        } else if (e->dlg == DLG_CHANGE && e->focus == 1) {
+            int fw = w - 15;
+            *cx = x + 13 + (e->nfield2 < fw - 1 ? e->nfield2 : fw - 1), *cy = y + 3;
+        } else if (e->dlg == DLG_FIND || e->dlg == DLG_CHANGE) {
+            *cx = x + 3, *cy = y + 4 + (e->dlg == DLG_CHANGE) + (e->focus - 1 - (e->dlg == DLG_CHANGE));
+            if (e->focus >= dlg_first_button(e))
+                *cx = button_x(e, e->focus - dlg_first_button(e)) + 2, *cy = y + h - 2;
         } else if (e->dlg == DLG_OPEN && e->focus == 1) {
             *cx = x + 3, *cy = y + 5 + e->sel - e->ltop;
         } else {
@@ -1434,22 +2027,27 @@ static void build(struct ed *e)
             cp_utf8_next(&p), n++;
         text_at(e, (e->cols - n) / 2 > 1 ? (e->cols - n) / 2 : 1, 1, line, BLUE, GREY);
     }
-    for (y = 0; y < h && e->top + y < e->nl; y++) {     /* the text */
-        const struct ed_line *l = &e->l[e->top + y];
-        int c = 0;
-        for (i = 0; i < l->n && c < e->left + w; i++) {
-            unsigned char b = (unsigned char)l->t[i];
-            if (b == '\t') {
-                int next = (c / TAB + 1) * TAB;
-                for (; c < next; c++)
-                    if (c >= e->left && c < e->left + w)
-                        cell(e, 1 + c - e->left, 2 + y, ' ', TEXT_FG, TEXT_BG);
-                continue;
+    {
+        int y0 = 0, x0 = 0, y1 = -1, x1 = 0, any = sel_bounds(e, &y0, &x0, &y1, &x1);
+        for (y = 0; y < h && e->top + y < e->nl; y++) {     /* the text, the selection reversed */
+            const struct ed_line *l = &e->l[e->top + y];
+            int c = 0, ly = e->top + y;
+            for (i = 0; i < l->n && c < e->left + w; i++) {
+                unsigned char b = (unsigned char)l->t[i];
+                int sel = any && (ly > y0 || (ly == y0 && i >= x0)) && (ly < y1 || (ly == y1 && i < x1));
+                int fg = sel ? TEXT_BG : TEXT_FG, bg = sel ? TEXT_FG : TEXT_BG;
+                if (b == '\t') {
+                    int next = (c / TAB + 1) * TAB;
+                    for (; c < next; c++)
+                        if (c >= e->left && c < e->left + w)
+                            cell(e, 1 + c - e->left, 2 + y, ' ', fg, bg);
+                    continue;
+                }
+                if (c >= e->left)
+                    cell(e, 1 + c - e->left, 2 + y, b < 0x20 ? ctrl_glyph[b] : b == 0x7F ? 0x2302 : cp_char(e->page, b),
+                         fg, bg);
+                c++;
             }
-            if (c >= e->left)
-                cell(e, 1 + c - e->left, 2 + y, b < 0x20 ? ctrl_glyph[b] : b == 0x7F ? 0x2302 : cp_char(e->page, b),
-                     TEXT_FG, TEXT_BG);
-            c++;
         }
     }
     for (x = 0; x < e->cols; x++)               /* the status line */
@@ -1458,13 +2056,13 @@ static void build(struct ed *e)
         snprintf(line, sizeof line, " Tab: the next  Enter: %s  Esc: Cancel", e->dlg == DLG_MSG ? "OK" : "that one");
     else if (e->menu >= 0 && e->drop)
         snprintf(line, sizeof line, " %s%s", menus[e->menu].items[e->mi].hint,
-                 cmd_ready(menus[e->menu].items[e->mi].cmd) ? "" : " (not yet)");
+                 cmd_ready(e, menus[e->menu].items[e->mi].cmd) ? "" : " (not yet)");
     else if (e->menu >= 0)
         snprintf(line, sizeof line, " Left, Right: a menu  Enter: open it  Esc: back");
     else if (e->msg[0])
         snprintf(line, sizeof line, " %s", e->msg);
     else
-        snprintf(line, sizeof line, " F10=Menu  ^O=Save  ^X=Exit  ^C=Where");      /* (F1, ^W: E3) */
+        snprintf(line, sizeof line, " F1=Help  F10=Menu  ^O=Save  ^X=Exit  ^W=Find  ^K=Cut  ^U=Paste");
     snprintf(right, sizeof right, "%sLine:%-5d Col:%-4d", e->overwrite ? "Ovr  " : "", e->cy + 1,
              col_of(&e->l[e->cy], e->cx) + 1);
     {
@@ -1523,8 +2121,13 @@ static void emit_char(struct ed *e, unsigned u)
 void ed_draw(struct ed *e)
 {
     char t[48];
-    int x, y, cx, cy;
+    int x, y, cx = 0, cy = 0, on, any = e->fresh;
     build(e);
+    on = cursor_at(e, &cx, &cy);
+    for (y = 0; y < e->rows && !any; y++)       /* (nothing changed and the cursor where it was: nothing sent) */
+        any = memcmp(&e->want_scr[y * ED_COLS], &e->shown[y * ED_COLS], (size_t)e->cols * sizeof e->shown[0]) != 0;
+    if (!any && on == e->cur_on && (!on || (cx == e->cur_x && cy == e->cur_y)))
+        return;
     emits(e, "\x1b[?25l");
     if (e->fresh)
         emits(e, "\x1b[0m\x1b[2J");
@@ -1548,11 +2151,12 @@ void ed_draw(struct ed *e)
             e->ox = x + 1 < e->cols ? x + 1 : -1, e->oy = y;
         }
     e->fresh = 0;
-    if (cursor_at(e, &cx, &cy)) {
+    if (on) {
         snprintf(t, sizeof t, "\x1b[%d;%dH\x1b[?25h", cy + 1, cx + 1);
         emits(e, t);
         e->ox = cx, e->oy = cy;
     }
+    e->cur_on = on, e->cur_x = cx, e->cur_y = cy;
     flush(e);
 }
 
@@ -1593,4 +2197,6 @@ void ed_free(struct ed *e)
 {
     text_free(e);
     name_free(e);
+    free(e->clip);
+    e->clip = 0;
 }
