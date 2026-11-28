@@ -46,7 +46,7 @@ GLOS the DOS's own commands still run, but the shell's built-ins answer first fo
 | MODE | built-in (C1c) | MODE CON (columns/lines), MODE COMn (baud), MODE LPT; the rest says so |
 | KEYB | built-in (C1c), CONFIG region | KEYB xx (layout now and saved) |
 | DOSKEY | built-in (C1d: macros), HISTORY | macros (DOSKEY name=text), /HISTORY |
-| EDIT | missing | the editor (section 3) |
+| EDIT | EDIT.EXE (C2 E1, 2026-11-28: [edit.md](edit.md); the core, files, the look; menus, selection, find, help next) | the editor (section 3) |
 | EXPAND, EXTRACT | missing | EXPAND for single .CAB/compressed files; ZIP/UNZIP (section 2) cover archives |
 | REPLACE, UNDELETE, DEFRAG, PRINT | missing | REPLACE built-in; UNDELETE and DEFRAG: no (FAT risks, little use); PRINT: later with printing |
 | DEBUG, QBASIC, MSD | missing | DEBUG: no (a program's, not a shell's); QBASIC: no; MSD: STAT and DEVICES already say it |

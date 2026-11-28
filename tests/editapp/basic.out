@@ -1,0 +1,104 @@
+> start NOTES.TXT: 0
+--- screen 44x10, cursor at row 3 column 2
+|  File  Edit  Search  Options  Help
+|┌─────────────── NOTES.TXT ────────────────┐
+|│first line                                │
+|│        indented                          │
+|│third                                     │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| ^O=Save  ^X=Exit       Line:1     Col:1
+---
+colours 0: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 
+colours 2: 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 
+colours 9: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 
+> keys \e[B\e[B\e[F!
+> keys \e[A\e[F
+> keys \rmore
+--- screen 44x10, cursor at row 5 column 14
+|  File  Edit  Search  Options  Help
+|┌────────────── NOTES.TXT * ───────────────┐
+|│first line                                │
+|│        indented                          │
+|│        more                              │
+|│third!                                    │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| ^O=Save  ^X=Exit       Line:3     Col:13
+---
+> keys \e[H\x7f
+> keys \e[F\e[3~
+--- screen 44x10, cursor at row 4 column 30
+|  File  Edit  Search  Options  Help
+|┌────────────── NOTES.TXT * ───────────────┐
+|│first line                                │
+|│        indented        morethird!        │
+|│                                          │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| ^O=Save  ^X=Exit       Line:2     Col:29
+---
+> keys \e[1;5H\e[2~XY\e[2~
+--- screen 44x10, cursor at row 3 column 4
+|  File  Edit  Search  Options  Help
+|┌────────────── NOTES.TXT * ───────────────┐
+|│XYrst line                                │
+|│        indented        morethird!        │
+|│                                          │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| ^O=Save  ^X=Exit       Line:1     Col:3
+---
+> keys \x0f
+--- screen 44x10, cursor at row 3 column 4
+|  File  Edit  Search  Options  Help
+|┌─────────────── NOTES.TXT ────────────────┐
+|│XYrst line                                │
+|│        indented        morethird!        │
+|│                                          │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| Wrote 3 lines to NOTES.TXT
+---
+cat NOTES.TXT: XYrst line\r\n\tindented\tmorethird!\r\n
+state: running, file "NOTES.TXT", as saved
+> keys Z
+> keys \x18
+--- screen 44x10, cursor at row 3 column 5
+|  File  Edit  Search  Options  Help
+|┌────────────── NOTES.TXT * ───────────────┐
+|│XYZrst line                               │
+|│        indented        morethird!        │
+|│                                          │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| Save changes to NOTES.TXT? (Y)es  (N)o  (Es
+---
+> keys \e
+--- screen 44x10, cursor at row 3 column 5
+|  File  Edit  Search  Options  Help
+|┌────────────── NOTES.TXT * ───────────────┐
+|│XYZrst line                               │
+|│        indented        morethird!        │
+|│                                          │
+|│                                          │
+|│                                          │
+|│                                          │
+|└──────────────────────────────────────────┘
+| ^O=Save  ^X=Exit       Line:1     Col:4
+---
+> keys \x18n
+state: ended, file "NOTES.TXT", changed
+cat NOTES.TXT: XYrst line\r\n\tindented\tmorethird!\r\n
+> end: the main screen back: yes

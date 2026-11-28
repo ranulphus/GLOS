@@ -1,0 +1,35 @@
+# EDIT's core (E1): a CR LF file opened, moved about in, typed into, saved; Ctrl+X's question; the look.
+size 44 10
+file NOTES.TXT first line\r\n\tindented\r\nthird\r\n
+start NOTES.TXT
+screen
+colours 0
+colours 2
+colours 9
+# down twice, to the end, typed: then Enter keeps the indentation of a line that has it
+keys \e[B\e[B\e[F!
+keys \e[A\e[F
+keys \rmore
+screen
+# Backspace at a line's start joins it to the one above; Del at a line's end the next to it
+keys \e[H\x7f
+keys \e[F\e[3~
+screen
+# Ins: overwrite
+keys \e[1;5H\e[2~XY\e[2~
+screen
+keys \x0f
+screen
+cat NOTES.TXT
+state
+# a change, then Ctrl+X: asked; Esc keeps editing; N ends without saving
+keys Z
+keys \x18
+screen
+keys \e
+idle
+screen
+keys \x18n
+state
+cat NOTES.TXT
+end

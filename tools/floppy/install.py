@@ -205,7 +205,7 @@ def glos_files(args):
              ("build/glos/COMMAND.COM", "COMMAND.COM"),         # (GLOS's own, for programs that shell out: S4c)
              ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (the loader with no DOS: DISK n INSTALL p's upgrade
                                                                 #  of a GLOS that DOS starts takes it from here)
-    files += [("build/apps/%s.EXE" % a, a + ".EXE") for a in APPS + ["SSH", "SFTP", "SSHKEY"]]
+    files += [("build/apps/%s.EXE" % a, a + ".EXE") for a in APPS + ["SSH", "SFTP", "SSHKEY", "EDIT"]]
     files += [("build/apps/%s.SCR" % v, v + ".SCR") for v in SAVERS]   # (the savers' programs: phase D)
     files += [("build/glos/WALLS/%s" % w, "WALLS/" + w) for w in WALLS]     # (GLOS's own wallpapers: make apps)
     files += [("build/glos/CERTS.DAT", "CERTS.DAT"), ("sdk/gui/fonts/SMOOTH.DAT", "SMOOTH.DAT"),

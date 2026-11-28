@@ -1014,6 +1014,26 @@ static int dos_oem(struct shsess *s)
     return oem;
 }
 
+/* (C2) GLOS's own programs that take a DOS name, as the built-ins take theirs: EDIT is GLOS's editor
+   (docs/v1/edit.md) wherever the DOS keeps its own (FreeDOS's EDIT.EXE, MS-DOS's EDIT.COM, on PATH); that one is
+   still run by its path. EDIT.EXE beside GLOS.EXE. */
+static int same_word(const char *a, const char *b);
+
+static int h_own_program(void *ctx, const char *name, char *found, unsigned room)
+{
+    static const char *const own[] = { "EDIT", 0 };
+    char home[SH_PATH];
+    struct sh_dirent e;
+    u32 i;
+    for (i = 0; own[i] && !same_word(name, own[i]); i++)
+        ;
+    if (!own[i])
+        return -1;
+    vm_glos_home(home, sizeof home);
+    sh_fmt(found, room, "%s%s%s.EXE", home, home[0] && home[strlen(home) - 1] != '\\' ? "\\" : "", own[i]);
+    return h_stat(ctx, found, &e) == 0 && !e.dir ? 0 : -1;
+}
+
 /* (MODE CON) The terminal's size; -1 with none (a line run for SSH alone). */
 static int h_term_size(void *ctx, int *cols, int *lines)
 {
@@ -1081,9 +1101,12 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                                                    errors kept apart) */
     if (s->local && !detach)
         r.flags |= KRUN_FULL;                   /* (at the PC itself: the screen and the keyboard are the program's) */
-    if (prog && strlen(command) >= strlen(prog)) {      /* the program as it was named, its arguments after: the
-                                                           agent finds it as it always has (a batch file through
-                                                           COMMAND.COM), and its log says what was asked */
+    /* the program as it was named, its arguments after: the agent finds it as it always has (a batch file
+       through COMMAND.COM), and its log says what was asked. Not one of GLOS's own taking a DOS name (EDIT):
+       by its path, the agent starting it itself (GLOS's apps must be the loader's children: GLOS-APP
+       why=parent through COMMAND.COM) */
+    if (prog && strlen(command) >= strlen(prog)
+        && !(h_own_program(s, name, typed, sizeof typed) == 0 && !strcmp(typed, prog))) {
         sh_fmt(typed, sizeof typed, "%s%s", name, command + strlen(prog));
         command = typed;
     }
@@ -2029,7 +2052,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
         h_is_dir, h_stat, h_open, h_read, h_put, h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space,
         h_run, h_as_typed,
         own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
-        h_mem_blocks, h_term_size, h_setting, h_fsinfo };
+        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program };
     struct shsess *s;
     if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))
         return 0;

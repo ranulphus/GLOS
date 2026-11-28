@@ -141,6 +141,9 @@ struct sh_host {
     int (*setting)(void *ctx, const char *section, const char *key, const char *value, char *out, unsigned room);
     /* (C1d) CHKDSK: a drive's volume. 0, or -1 */
     int (*fsinfo)(void *ctx, int drive, struct sh_fsinfo *f);
+    /* (C2) A name that is one of GLOS's own programs (EDIT: GLOS's editor, not the DOS's on PATH): its file, found
+       before the current folder and PATH are looked in. 0, or -1 (none: the usual search). May be 0. */
+    int (*own_program)(void *ctx, const char *name, char *found, unsigned room);
 };
 
 /* A batch file being run (S4): where it is, how far it has got, what it was given. */

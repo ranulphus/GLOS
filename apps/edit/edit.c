@@ -1,0 +1,91 @@
+/* EDIT.EXE (docs/v1/edit.md, C2): GLOS's text editor, run by GLOS's shell at a terminal (API 2.1's
+ * GLOS_INIT_TERMINAL, as SSH.EXE is): the PC's own console, the Terminal app, or an SSH login. The editor itself
+ * is ed.c; this is the terminal round it: its bytes both ways, its size, and the code page the session has.
+ *
+ * EDIT [/N] [file]   (/N: nano's shortcuts at the bottom, from E4) */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <glos/glos.h>
+#include <glos/cp.h>
+
+#include "ed.h"
+
+static int gone;
+
+static void to_term(void *ctx, const char *d, int n)
+{
+    int k;
+    (void)ctx;
+    while (n > 0 && !gone) {
+        if ((k = glos_terminal_write(d, (unsigned)n)) < 0) {
+            gone = 1;                           /* (the terminal is nobody's any more) */
+            return;
+        }
+        d += k, n -= k;
+        if (n)                                  /* (its reader is behind: a moment) */
+            glos_sleep(10);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    static struct ed ed;
+    unsigned char ev[GLOS_EV_MAX], b[512];
+    unsigned cols = 80, rows = 25, c2, r2;
+    const char *path = 0;
+    int i, k, quiet = 0;
+    for (i = 1; i < argc; i++) {
+        if (argv[i][0] == '/' || (argv[i][0] == '-' && argv[i][1])) {
+            if (strchr("nN", argv[i][1]) && !argv[i][2])
+                continue;                       /* (/N: nano's shortcut bar, E4) */
+            if (argv[i][1] == '?' || argv[i][1] == 'h' || argv[i][1] == 'H') {
+                printf("EDIT [/N] [file]: GLOS's text editor.\n");
+                return 0;
+            }
+            printf("EDIT: Invalid switch - %s\n", argv[i]);
+            return 1;
+        }
+        if (path) {
+            printf("EDIT: one file at a time\n");
+            return 1;
+        }
+        path = argv[i];
+    }
+    if (glos_init_as("Editor", "", "", GLOS_INIT_TERMINAL) != 0) {
+        printf("EDIT runs under GLOS.\n");
+        return 2;
+    }
+    if (glos_terminal_size(&cols, &rows) != 0 || !cols || !rows) {
+        printf("EDIT needs a terminal: GLOS's shell at the PC, the Terminal app, or an SSH login with one\n");
+        return 1;
+    }
+    if (ed_start(&ed, (int)cols, (int)rows, cp_active(), path, to_term, 0) != 0) {
+        printf("EDIT: %s\n", ed.msg);
+        ed_free(&ed);
+        return 1;
+    }
+    while (!ed.done && !gone) {
+        ed_draw(&ed);
+        glos_event(ev, sizeof ev, 50, 1u << GLOS_AREA_SYS);
+        if (glos_terminal_size(&c2, &r2) == 0 && c2 && r2 && (c2 != cols || r2 != rows)) {
+            cols = c2, rows = r2;
+            ed_resize(&ed, (int)cols, (int)rows);
+        }
+        quiet = 1;
+        k = 0;
+        while (!ed.done && (k = glos_terminal_read(b, sizeof b)) > 0) {
+            ed_input(&ed, b, k);
+            quiet = 0;
+        }
+        if (k < 0)
+            gone = 1;
+        if (quiet)
+            ed_idle(&ed);
+    }
+    if (!gone)
+        ed_end(&ed);
+    ed_free(&ed);
+    return 0;
+}

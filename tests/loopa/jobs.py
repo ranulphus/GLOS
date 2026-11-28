@@ -2233,6 +2233,55 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def edit_case(profile, card):
+    """EDIT (apps/edit; docs/v1/edit.md, C2 step E1) at an SSH login's terminal: started by its name from another
+    folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
+    acute in UTF-8: the code page's 82h in the file), saved by Ctrl+O and left by Ctrl+X; opened again, changed,
+    and Ctrl+X's question answered N: the file as it was; the shell's prompt back each time."""
+    import time
+    tag = "edit-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
+                                                "--cmd", "SERSAY HX-START edit", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t = Login(agent)
+        checks["prompt"] = t.expect("C:\\TEST>")
+        t.send("cd \\\r")
+        t.expect("C:\\>")
+        t.send("edit c:\\test\\new.txt\r")
+        checks["started"] = t.expect("new.txt") and t.expect("New file")
+        # (EDIT sends only the cells that change, so its screen is not read as text here: what it did is checked)
+        t.send("first line\rsecond \u00e9\x0f")         # (UTF-8 from the terminal)
+        time.sleep(3)
+        rc, out, _ = agent.ssh("type c:\\test\\new.txt")   # (while EDIT runs: Ctrl+O saved; the raw bytes)
+        checks["saved"] = rc == 0 and out == "first line\r\nsecond \x82"
+        t.send("\x18")
+        checks["back"] = t.expect("C:\\>")
+        t.send("edit c:\\test\\new.txt\r")
+        checks["again"] = t.expect("new.txt")
+        t.send("changed \x18")
+        time.sleep(3)
+        checks["asked"] = "EDIT" in agent.ssh("glos ps")[1].upper()     # (Ctrl+X asked, so EDIT still runs)
+        t.send("n")
+        checks["back2"] = t.expect("C:\\>")
+        rc, out3, _ = agent.ssh("type c:\\test\\new.txt")
+        checks["not-saved"] = out3 == out
+        if not checks["saved"] or not checks["not-saved"]:
+            info += " file=%r again=%r" % (out, out3)
+        t.send("exit\r")
+        t.end()
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
+                               info if bad else ""), not bad
+
+
 def idle_case(profile, card):
     """The prompt on the PC's own screen (GLOS with no desktop; kernel/shell/lcon.c, docs/v1/shell.md S2d), the
     screen read as text (glos shot --text) and typed at as at its keyboard (glos type): the start-up lines (how
@@ -14396,6 +14445,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
+            return 0 if all(r[1] for r in matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cli":         # (SSH_ONLY=cli: the command-line tools' cases alone)
             return 0 if all(r[1] for r in matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "batch":       # (SSH_ONLY=batch: the batch files' cases alone; SSH_PROFILE)
@@ -14414,6 +14465,7 @@ def main():
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

@@ -269,6 +269,8 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/edit_test tests/host/edit_test.c sdk/shell/edit.c \
 	  && build/host/edit_test > build/host/edit.out && diff -u tests/shell/edit.out build/host/edit.out \
 	  && echo "edit_test: 0 failures"
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Isdk/gui -o build/host/editapp_test tests/host/editapp_test.c \
+	  apps/edit/ed.c sdk/gui/vt.c $(CP_SRCS) && sh tests/host/editapp_test.sh build/host/editapp_test build/host/editapp
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/calc_test tests/host/calc_test.c apps/calc/calcmath.c -lm \
 	  && build/host/calc_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/lex_test tests/host/lex_test.c apps/notepad/lexers.c \
@@ -811,7 +813,7 @@ loopa-net: all check-deps
 # On the host: ssh is not in the dev container; jobs.py starts Loop A through it.
 # (the member cases copy FETCH.EXE and NETTEST.EXE to the cable's far PC: built here, not by another suite's
 # target first, or a gate in a fresh checkout finds them missing: gate 46, 2026-11-23)
-loopa-ssh: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE check-deps
+loopa-ssh: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE build/apps/EDIT.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py ssh -j $(JOBS)
 # M3's exit: the ssh suite (its 486DX2 + NE2000 and bf6 + RTL8029 cases).
 loopa-m3: loopa-ssh
@@ -1171,6 +1173,14 @@ build/apps/FETCH.EXE: apps/fetch/fetch.c $(NET_LIBS) tools/glosmark.py
 	$(Q)echo "  DJCC    apps/fetch"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -o $@ $< $(NET_LIBS)
 	$(Q)python3 tools/glosmark.py $@
+# EDIT.EXE (apps/edit; docs/v1/edit.md, C2): GLOS's text editor, a program run at a terminal (API 2.1's
+# GLOS_INIT_TERMINAL), its core (ed.c) the host test's too (tests/host/editapp_test.c).
+build/apps/EDIT.EXE: apps/edit/edit.c apps/edit/ed.c apps/edit/ed.h build/sdk/libglos.a tools/glosmark.py
+	@mkdir -p build/apps
+	$(Q)echo "  DJCC    apps/edit"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -o $@ apps/edit/edit.c apps/edit/ed.c \
+	  build/sdk/libglos.a
+	$(Q)python3 tools/glosmark.py $@
 # SSH.EXE, SFTP.EXE and SSHKEY.EXE (apps/ssh; docs/v1/shell.md, S2c): the SSH client as programs run at a
 # terminal (API 2.1's GLOS_INIT_TERMINAL), one source built three ways.
 SSH_EXES := build/apps/SSH.EXE build/apps/SFTP.EXE build/apps/SSHKEY.EXE build/apps/TELNET.EXE build/apps/SERIAL.EXE
@@ -1407,7 +1417,7 @@ build/apps/$(1).SCR: apps/savers/$(2).c apps/savers/saver.h build/sdk/libglos.a 
 endef
 $(foreach s,$(SAVERS),$(eval $(call saver_scr,$(shell echo $(s) | tr a-z A-Z),$(s))))
 savers: $(SAVER_SCRS)
-apps: $(APP_EXES) $(SSH_EXES) $(SAVER_SCRS)
+apps: $(APP_EXES) $(SSH_EXES) $(SAVER_SCRS) build/apps/EDIT.EXE
 # The hovercraft game (phase F): its truth (apps/shared/hv*.c) and a picture drawn with RetroGPU's DOS-GL, as the
 # savers draw (no copy of it). Not a toolkit program: its window is DOS-GL's.
 HVCRAFT_SRCS := apps/hover/hvcraft.c apps/hover/hvsound.c apps/hover/hvlink.c apps/hover/lobby.c apps/shared/hvarena.c apps/shared/hvgame.c \

@@ -4153,6 +4153,8 @@ static int find_program(const struct sh *s, const char *name, char *found, unsig
     const char *path = var_get(s, "PATH"), *dot = strrchr(path_name(name), '.');
     struct sh_dirent e;
     int has_dir = strchr(name, '\\') || strchr(name, ':') || strchr(name, '/');
+    if (!has_dir && s->h->own_program && s->h->own_program(s->h->ctx, name, found, room) == 0)
+        return 0;                               /* (GLOS's own, as the built-ins are: EDIT is GLOS's editor) */
     sh_fmt(dirs, sizeof dirs, "%s;%s", s->cwd[s->drive], has_dir ? "" : path ? path : "");
     for (d = dirs; d && *d; d = next) {
         int i;
