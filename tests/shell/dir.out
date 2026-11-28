@@ -1,0 +1,175 @@
+GLOS shell 1.0. HELP lists its commands.
+
+[[C:\>]]
+cd \d
+[[C:\D>]]
+attrib +h small.dat
+(SETATTR C:\D\SMALL.DAT 22)
+[[C:\D>]]
+dir
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /a
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+SMALL    DAT              3 11-13-2026  12:34
+         3 file(s)             44 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /a:h
+ Directory of C:\D
+
+SMALL    DAT              3 11-13-2026  12:34
+         1 file(s)              3 bytes
+         0 dir(s)
+[[C:\D>]]
+dir /a-d
+ Directory of C:\D
+
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+SMALL    DAT              3 11-13-2026  12:34
+         3 file(s)             44 bytes
+         0 dir(s)
+[[C:\D>]]
+dir /ad
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+         0 file(s)              0 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /a:-h-d
+ Directory of C:\D
+
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+         2 file(s)             41 bytes
+         0 dir(s)
+[[C:\D>]]
+dir /o:s
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /o-s
+ Directory of C:\D
+
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+SUB                   <DIR> 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /oe
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /o
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /o:-n
+ Directory of C:\D
+
+SUB                   <DIR> 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+BIG      TXT             31 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+dir /b
+SUB
+BIG.TXT
+MID.BIN
+[[C:\D>]]
+dir /b /s
+C:\D\SUB
+C:\D\BIG.TXT
+C:\D\MID.BIN
+C:\D\SUB\IN.TXT
+[[C:\D>]]
+dir /s *.txt
+ Directory of C:\D
+
+BIG      TXT             31 11-13-2026  12:34
+         1 file(s)             31 bytes
+
+ Directory of C:\D\SUB
+
+IN       TXT              4 11-13-2026  12:34
+         1 file(s)              4 bytes
+
+     Total files listed:
+         2 file(s)             35 bytes
+         0 dir(s)
+[[C:\D>]]
+dir /l /b
+sub
+big.txt
+mid.bin
+[[C:\D>]]
+dir /w /a
+ Directory of C:\D
+
+[SUB]          BIG.TXT        MID.BIN        SMALL.DAT      
+         3 file(s)             44 bytes
+         1 dir(s)
+[[C:\D>]]
+set DIRCMD=/b /o:-s
+[[C:\D>]]
+dir
+BIG.TXT
+MID.BIN
+SUB
+[[C:\D>]]
+dir /-b
+ Directory of C:\D
+
+BIG      TXT             31 11-13-2026  12:34
+MID      BIN             10 11-13-2026  12:34
+SUB                   <DIR> 11-13-2026  12:34
+         2 file(s)             41 bytes
+         1 dir(s)
+[[C:\D>]]
+set DIRCMD=
+[[C:\D>]]
+dir /a:q
+<<Parameter format not correct - /a:q
+>>[[C:\D>]]
+dir /o:z
+<<Parameter format not correct - /o:z
+>>[[C:\D>]]
+dir /q
+<<Invalid switch - /q
+>>[[C:\D>]]
+dir /s none.*
+<<File not found
+>>[[C:\D>]]
+exit
+(QUIT 0)
+[[C:\D>]]
+

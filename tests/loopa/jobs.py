@@ -2183,6 +2183,11 @@ def cli_case(profile, card):
         checks["mem-c"] = rc == 0 and "COMMAND" in out.upper()
         rc, out = run("chkdsk c:")
         checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out
+        rc, out = run("dir /s /b /o:n c:\\test")     # (C1e: DIR's switches)
+        checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOS.EXE" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
+        rc, out = run("dir /a:-d /o:-s c:\\test")
+        checks["dir-o"] = rc == 0 and 0 <= out.upper().find("GLOSK") < out.upper().find("GLOS     EXE") \
+            and "<DIR>" not in out
         rc, out = run("tree c:\\test")
         checks["tree"] = rc in (0, 1) and ("Folder PATH listing" in out or "Directory PATH listing" in out
                                            or "No subdirectories exist" in out)
@@ -9226,7 +9231,7 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
                 info += " upgrade=%r" % out[-400:]
             rc, out = disk_cmd("1 install 1", 120)
             checks["again"] = rc == 0 and "starts GLOS by itself already" in out
-            ls = agent.ssh("dir C:\\")
+            ls = agent.ssh("dir /a C:\\")
             checks["loader"] = ls[0] == 0 and "GLOSLDR" in ls[1]
             agent.ssh("del C:\\GLOS\\HOSTED.ON")
             agent.ssh("glos exit")
@@ -9377,7 +9382,7 @@ def nboot_dual_case(profile, card, msdos=False):
             kept = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos dd if=a:\\glos\\disk1.mbr of=-"], capture_output=True,
                                   timeout=120).stdout
             # (and the other system's volume is C: here already, as it is when that system runs)
-            other = agent.ssh("dir C:\\")
+            other = agent.ssh("dir /a C:\\")
             checks["c-other"] = other[0] == 0 and ("IO" in other[1] if msdos else "KERNEL" in other[1])
             if not checks["c-other"]:
                 info += " c-other=%r" % (other[1] + other[2])[-200:]
@@ -9417,7 +9422,7 @@ def nboot_dual_case(profile, card, msdos=False):
                 and "; jobs.py nboot: GLOS beside another system" in cfgt[1]
             if not checks["set-copied"]:
                 info += " cfg=%r" % cfgt[1][-200:]
-            other = agent.ssh("dir C:\\")
+            other = agent.ssh("dir /a C:\\")
             cd = agent.ssh("cd")
             checks["letters"] = other[0] == 0 and ("IO" in other[1] if msdos else "KERNEL" in other[1]) \
                 and "GLOSK" not in other[1] and cd[1].strip().upper().startswith("D:")

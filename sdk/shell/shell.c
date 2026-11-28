@@ -395,80 +395,6 @@ static void size_text(unsigned long v, char *b, size_t room)
     b[o] = 0;
 }
 
-static int cmd_dir(struct sh *s, int argc, char **argv)
-{
-    char dir[SH_PATH], pat[64], line[160], sz[24];
-    struct sh_dirent *e;
-    int n, i, wide = 0, bare = 0, files = 0, dirs = 0, col = 0;
-    unsigned long bytes = 0;
-    const char *arg = 0;
-    for (i = 1; i < argc; i++)
-        if (same(argv[i], "/W"))
-            wide = 1;
-        else if (same(argv[i], "/B"))
-            bare = 1;
-    if ((argc = switches(s, argc, argv, "W B O* P -P L")) < 0)   /* (/O: by name, as it is; /P, /L: nothing) */
-        return 1;
-    if (argc > 1)
-        arg = argv[argc - 1];
-    split_pattern(s, arg ? arg : ".", dir, sizeof dir, pat, sizeof pat);
-    if ((n = s->h->dir_read(s->h->ctx, dir, &e)) < 0) {
-        err(s, "File not found\r\n");
-        return 1;
-    }
-    if (!bare) {
-        sh_fmt(line, sizeof line, " Directory of %s\r\n\r\n", dir);
-        say(s, line);
-    }
-    for (i = 0; i < n; i++) {
-        char nm[16], ext[8];
-        const char *dot;
-        if (!match(pat, e[i].name) && !(same(pat, "*.*")))
-            continue;
-        if (bare) {
-            sh_fmt(line, sizeof line, "%s\r\n", e[i].name);
-            say(s, line);
-        } else if (wide) {
-            if (e[i].dir)
-                sh_fmt(line, sizeof line, "[%s]", e[i].name);
-            else
-                sh_fmt(line, sizeof line, "%s", e[i].name);
-            sh_fmt(nm, sizeof nm, "%-15s", line);
-            say(s, nm);
-            if (++col == 5) {
-                say(s, "\r\n");
-                col = 0;
-            }
-        } else {
-            dot = strchr(e[i].name, '.');
-            sh_fmt(nm, sizeof nm, "%.*s", dot ? (int)(dot - e[i].name) : (int)strlen(e[i].name), e[i].name);
-            sh_fmt(ext, sizeof ext, "%s", dot ? dot + 1 : "");
-            size_text(e[i].size, sz, sizeof sz);
-            sh_fmt(line, sizeof line, "%-8s %-3s %14s %02u-%02u-%04u  %2u:%02u\r\n", nm, ext, e[i].dir ? "<DIR>" : sz,
-                   (unsigned)(e[i].date >> 5) & 15, (unsigned)e[i].date & 31, (unsigned)(e[i].date >> 9) + 1980,
-                   (unsigned)e[i].time >> 11, (unsigned)(e[i].time >> 5) & 63);
-            say(s, line);
-        }
-        if (e[i].dir)
-            dirs++;
-        else
-            files++, bytes += e[i].size;
-    }
-    s->h->dir_free(s->h->ctx, e);
-    if (wide && col)
-        say(s, "\r\n");
-    if (!files && !dirs && !same(pat, "*.*")) { /* (a name or a pattern, and nothing of it: as DOS says) */
-        err(s, "File not found\r\n");
-        return 1;
-    }
-    if (!bare) {
-        size_text(bytes, sz, sizeof sz);
-        sh_fmt(line, sizeof line, "%10d file(s) %14s bytes\r\n%10d dir(s)\r\n", files, sz, dirs);
-        say(s, line);
-    }
-    return files + dirs ? 0 : 1;
-}
-
 /* A size in KB as people read it: "720 KB", "347 MB", "16.1 GB". */
 static void kb_text(unsigned long kb, char *b, size_t room)
 {
@@ -1157,18 +1083,32 @@ static int more_page(struct sh *s, int all)
     return left;
 }
 
+/* (MORE's end: DIR /P's file gone) */
+static int more_end(struct sh *s, int code)
+{
+    if (s->tool.temp) {
+        s->h->unlink(s->h->ctx, s->tool.path);
+        s->tool.temp = 0;
+    }
+    return code;
+}
+
+static const char *more_says(const struct sh *s) { return s->tool.says ? s->tool.says : "-- More --"; }
+
+static int more_pages(struct sh *s);
+
 static int more_step(struct sh *s, int key)
 {
     if (key == 3 || key == 27 || upper(key) == 'Q') {
         out(s, "\r\n");
-        return 0;
+        return more_end(s, 0);
     }
     out(s, "\r\n");
     for (;;) {
         int r = more_page(s, 0);
         if (r <= 0)
-            return r < 0;
-        out(s, "-- More --");
+            return more_end(s, r < 0);
+        out(s, more_says(s));
         if (s->h->key && s->h->key(s->h->ctx) == SH_UNDER_WAY)
             return SH_UNDER_WAY;
         out(s, "\r\n");                         /* (nobody to press a key: on) */
@@ -1197,14 +1137,22 @@ static int cmd_more(struct sh *s, int argc, char **argv, const char *source)
         return 1;
     }
     s->h->close(s->h->ctx, f);
+    s->tool.temp = 0;
+    s->tool.says = 0;
+    return more_pages(s);
+}
+
+/* MORE's pages of tool.path from its start (tool.temp: removed at the end; tool.says: the question). */
+static int more_pages(struct sh *s)
+{
     s->tool.pos = 0;
     if (s->redirect || s->discard || !s->h->key)
-        return more_page(s, 1) < 0;
+        return more_end(s, more_page(s, 1) < 0);
     for (;;) {
         int r = more_page(s, 0);
         if (r <= 0)
-            return r < 0;
-        out(s, "-- More --");
+            return more_end(s, r < 0);
+        out(s, more_says(s));
         if (s->h->key(s->h->ctx) == SH_UNDER_WAY) {
             s->tool.step = more_step;
             s->key_for = 3;
@@ -1212,6 +1160,297 @@ static int cmd_more(struct sh *s, int argc, char **argv, const char *source)
         }
         out(s, "\r\n");
     }
+}
+
+static int split_words(char *t, char **argv, int max);
+
+/* DIR [drive:][path][name] [/P] [/W] [/A[[:]attributes]] [/O[[:]order]] [/S] [/B] [/L] [/V] [/4], as MS-DOS 7.1's
+   (C1e, 2026-11-28), its switches from DIRCMD first, then the line's (/-X: X off). /A: the entries with the
+   attributes named (D folders, H hidden, S system, R read-only, A archive; -X: without), all with none named;
+   without /A hidden and system entries are left out. /O: in order of N name, E extension, S size, D date and time,
+   G folders first (-X: the other way; A, the last access, is the date: FAT keeps no time for it), /O alone GN;
+   without /O folders first, then by name, as the host gives them. /S: the folder's subfolders too, each folder
+   with something to show under its own heading and a count, then "Total files listed:"; with /B each a full
+   path. /L: names in lower case. /P: a screen at a time ("Press any key to continue . . .", MORE's keys); with the
+   output in a file all at once, and with nobody at a keyboard the question said between screens and no wait. /V and /4 change nothing: GLOS's lines have
+   four-digit years. The lines themselves are GLOS's (2026-10: a name, its extension, the size or <DIR>, the date
+   and the time). */
+struct dir_opt {
+    unsigned want, unwant;                      /* /A: attributes an entry must have, and must not */
+    char order[12];                             /* /O: N E S D G, capitals; lower case: reversed */
+    int wide, bare, lower, sub, page, col;
+    int files, dirs, shown;                     /* (/S: every folder's) */
+    unsigned long bytes;
+    char line[SH_PATH + 64];
+};
+
+static int dir_switch(struct sh *s, struct dir_opt *o, const char *a)
+{
+    const char *p = a + 1;
+    int no = *p == '-';
+    char line[96];
+    p += no;
+    if (*p && !p[1])
+        switch (upper((unsigned char)*p)) {
+        case 'W': o->wide = !no; return 0;
+        case 'B': o->bare = !no; return 0;
+        case 'L': o->lower = !no; return 0;
+        case 'S': o->sub = !no; return 0;
+        case 'P': o->page = !no; return 0;
+        case 'V': case '4': return 0;
+        default: break;
+        }
+    if (upper((unsigned char)*p) == 'A') {
+        o->want = 0, o->unwant = no ? 0x06u : 0;    /* (/-A: as without /A) */
+        for (p++, p += *p == ':'; !no && *p; p++) {
+            int neg = *p == '-';
+            unsigned bit = 0;
+            p += neg;
+            switch (upper((unsigned char)*p)) {
+            case 'D': bit = 0x10; break;
+            case 'H': bit = 0x02; break;
+            case 'S': bit = 0x04; break;
+            case 'R': bit = 0x01; break;
+            case 'A': bit = 0x20; break;
+            default: break;
+            }
+            if (!bit) {
+                sh_fmt(line, sizeof line, "Parameter format not correct - %s\r\n", a);
+                err(s, line);
+                return -1;
+            }
+            if (neg)
+                o->unwant |= bit;
+            else
+                o->want |= bit;
+        }
+        return 0;
+    }
+    if (upper((unsigned char)*p) == 'O') {
+        unsigned n = 0;
+        o->order[0] = 0;
+        p++, p += *p == ':';
+        if (!no && !*p)
+            sh_fmt(o->order, sizeof o->order, "GN");
+        for (; !no && *p && n < sizeof o->order - 1; p++) {
+            int neg = *p == '-';
+            int c;
+            p += neg;
+            c = upper((unsigned char)*p);
+            if (!c || !strchr("NESDGA", c)) {
+                sh_fmt(line, sizeof line, "Parameter format not correct - %s\r\n", a);
+                err(s, line);
+                return -1;
+            }
+            c = c == 'A' ? 'D' : c;
+            o->order[n++] = (char)(neg ? c + 32 : c);
+            o->order[n] = 0;
+        }
+        return 0;
+    }
+    sh_fmt(line, sizeof line, "Invalid switch - %s\r\n", a);
+    err(s, line);
+    return -1;
+}
+
+static int up_cmp(const char *a, const char *b)
+{
+    for (; *a && upper((unsigned char)*a) == upper((unsigned char)*b); a++, b++)
+        ;
+    return upper((unsigned char)*a) - upper((unsigned char)*b);
+}
+
+/* (a name's part before its dot, then after it) */
+static int dir_name_cmp(const char *a, const char *b, int ext)
+{
+    const char *da = strchr(a, '.'), *db = strchr(b, '.');
+    char x[64], y[64];
+    if (ext)
+        return up_cmp(da ? da + 1 : "", db ? db + 1 : "");
+    sh_fmt(x, sizeof x, "%.*s", da ? (int)(da - a) : (int)strlen(a), a);
+    sh_fmt(y, sizeof y, "%.*s", db ? (int)(db - b) : (int)strlen(b), b);
+    return up_cmp(x, y);
+}
+
+static int dir_cmp(const struct dir_opt *o, const struct sh_dirent *a, const struct sh_dirent *b)
+{
+    const char *k;
+    for (k = o->order; *k; k++) {
+        int rev = *k >= 'a', c = 0;
+        unsigned long ta = (unsigned long)a->date << 16 | a->time, tb = (unsigned long)b->date << 16 | b->time;
+        switch (rev ? *k - 32 : *k) {
+        case 'G': c = (int)(b->dir != 0) - (int)(a->dir != 0); break;
+        case 'N': c = dir_name_cmp(a->name, b->name, 0); if (!c) c = dir_name_cmp(a->name, b->name, 1); break;
+        case 'E': c = dir_name_cmp(a->name, b->name, 1); break;
+        case 'S': c = a->size < b->size ? -1 : a->size > b->size; break;
+        case 'D': c = ta < tb ? -1 : ta > tb; break;
+        default: break;
+        }
+        if (c)
+            return rev ? -c : c;
+    }
+    return 0;
+}
+
+static void dir_entry(struct sh *s, struct dir_opt *o, const char *dir, const struct sh_dirent *e)
+{
+    char nm[64], ext[8], sz[24], *c;
+    const char *dot;
+    char *line = o->line;
+    if (o->bare) {
+        if (o->sub)
+            path_join(line, sizeof o->line, dir, e->name);
+        else
+            sh_fmt(line, sizeof o->line, "%s", e->name);
+        if (o->lower)
+            for (c = line; *c; c++)
+                *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+        sh_fmt(line + strlen(line), (unsigned)(sizeof o->line - strlen(line)), "\r\n");
+        say(s, line);
+        return;
+    }
+    sh_fmt(nm, sizeof nm, "%s", e->name);
+    if (o->lower)
+        for (c = nm; *c; c++)
+            *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
+    if (o->wide) {
+        sh_fmt(line, sizeof o->line, e->dir ? "[%s]" : "%s", nm);
+        sh_fmt(nm, sizeof nm, "%-15s", line);
+        say(s, nm);
+        if (++o->col == 5) {
+            say(s, "\r\n");
+            o->col = 0;
+        }
+        return;
+    }
+    dot = strchr(nm, '.');
+    sh_fmt(ext, sizeof ext, "%s", dot ? dot + 1 : "");
+    if (dot)
+        nm[dot - nm] = 0;
+    size_text(e->size, sz, sizeof sz);
+    sh_fmt(line, sizeof o->line, "%-8s %-3s %14s %02u-%02u-%04u  %2u:%02u\r\n", nm, ext, e->dir ? "<DIR>" : sz,
+           (unsigned)(e->date >> 5) & 15, (unsigned)e->date & 31, (unsigned)(e->date >> 9) + 1980,
+           (unsigned)e->time >> 11, (unsigned)(e->time >> 5) & 63);
+    say(s, line);
+}
+
+/* One folder's entries (path: its name, changed and put back for its subfolders under /S). */
+static void dir_folder(struct sh *s, struct dir_opt *o, char *path, const char *pat, int depth)
+{
+    struct sh_dirent *e, t;
+    size_t len = strlen(path);
+    int n, i, j, k = 0, files = 0, dirs = 0;
+    unsigned long bytes = 0;
+    char sz[24];
+    if ((n = s->h->dir_read(s->h->ctx, path, &e)) < 0)
+        return;
+    for (i = 0; i < n; i++) {                   /* (those to show first, in their order; the others after) */
+        int show = (match(pat, e[i].name) || same(pat, "*.*")) && (e[i].attr & o->want) == o->want
+                   && !(e[i].attr & o->unwant);
+        if (!show)
+            continue;
+        t = e[i];
+        for (j = i; j > k; j--)
+            e[j] = e[j - 1];
+        for (j = k; j && o->order[0] && dir_cmp(o, &t, &e[j - 1]) < 0; j--)
+            e[j] = e[j - 1];
+        e[j] = t;
+        k++;
+    }
+    if (!o->bare && (k || !o->sub)) {
+        if (o->sub && o->shown)
+            say(s, "\r\n");
+        sh_fmt(o->line, sizeof o->line, " Directory of %s\r\n\r\n", path);
+        say(s, o->line);
+    }
+    for (i = 0; i < k; i++) {
+        dir_entry(s, o, path, &e[i]);
+        if (e[i].dir)
+            dirs++;
+        else
+            files++, bytes += e[i].size;
+    }
+    if (o->wide && o->col) {
+        say(s, "\r\n");
+        o->col = 0;
+    }
+    if (k && !o->bare && o->sub) {
+        size_text(bytes, sz, sizeof sz);
+        sh_fmt(o->line, sizeof o->line, "%10d file(s) %14s bytes\r\n", files, sz);
+        say(s, o->line);
+    }
+    o->shown += k;
+    o->files += files, o->dirs += dirs, o->bytes += bytes;
+    for (i = 0; o->sub && i < n; i++)           /* (every subfolder, hidden ones too, as MS-DOS's DIR /S) */
+        if (e[i].dir && depth < 32 && len + strlen(e[i].name) + 2 < SH_PATH) {
+            du_join(path, len, e[i].name);
+            dir_folder(s, o, path, pat, depth + 1);
+            path[len] = 0;
+        }
+    s->h->dir_free(s->h->ctx, e);
+}
+
+static int cmd_dir(struct sh *s, int argc, char **argv)
+{
+    char dir[SH_PATH], pat[64], sz[24], words[SH_LINE], *w[32];
+    const char *arg = 0, *dc = var_get(s, "DIRCMD");
+    struct dir_opt one, *o = &one;              /* (the walk's frames small: its line is here, one for all) */
+    void *keep = s->redirect;
+    int i, nw, r = 0;
+    memset(o, 0, sizeof *o);
+    o->unwant = 0x06;
+    sh_fmt(words, sizeof words, "%s", dc ? dc : "");
+    nw = split_words(words, w, 32);
+    for (i = 0; i < nw && r == 0; i++)
+        if (w[i][0] == '/')
+            r = dir_switch(s, o, w[i]);
+    for (i = 1; i < argc && r == 0; i++)
+        if (argv[i][0] == '/' && argv[i][1])
+            r = dir_switch(s, o, argv[i]);
+        else
+            arg = argv[i];
+    if (r != 0)
+        return 1;
+    split_pattern(s, arg ? arg : ".", dir, sizeof dir, pat, sizeof pat);
+    if (!s->h->is_dir(s->h->ctx, dir)) {
+        err(s, "File not found\r\n");
+        return 1;
+    }
+    if (o->page && !s->redirect && !s->discard && s->h->key) {     /* (/P: into a file, then MORE's pages of it) */
+        const char *tmp = var_get(s, "TEMP");
+        char base[SH_PATH], name[16];
+        if (!tmp)
+            tmp = var_get(s, "TMP");
+        full_path(s, tmp && *tmp ? tmp : "\\", base, sizeof base);
+        sh_fmt(name, sizeof name, "GD%03u%03u.TMP", s->id % 1000, (unsigned)(s->pipes++ % 1000));
+        path_join(s->tool.path, sizeof s->tool.path, base, name);
+        if (!(s->redirect = s->h->open(s->h->ctx, s->tool.path, 'w')))
+            s->redirect = keep, o->page = 0;
+    } else {
+        o->page = 0;
+    }
+    dir_folder(s, o, dir, pat, 0);
+    if (!o->shown && (!same(pat, "*.*") || o->sub)) {   /* (a name or a pattern, and nothing of it: as DOS says) */
+        err(s, "File not found\r\n");
+        r = 1;
+    } else if (!o->bare) {
+        if (o->sub)
+            say(s, "\r\n     Total files listed:\r\n");
+        size_text(o->bytes, sz, sizeof sz);
+        sh_fmt(o->line, sizeof o->line, "%10d file(s) %14s bytes\r\n%10d dir(s)\r\n", o->files, sz, o->dirs);
+        say(s, o->line);
+    }
+    if (!r && !o->shown)
+        r = 1;
+    if (o->page) {
+        s->h->close(s->h->ctx, s->redirect);
+        s->redirect = keep;
+        s->tool.temp = 1;
+        s->tool.says = "Press any key to continue . . .";
+        i = more_pages(s);
+        return i == SH_UNDER_WAY || r == 0 ? i : r;
+    }
+    return r;
 }
 
 /* A file, or a folder with everything in it, deleted (read-only, hidden and system files too): 0, or -1. A folder's

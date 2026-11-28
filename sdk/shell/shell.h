@@ -203,6 +203,8 @@ struct sh {
         char var[64];                   /* SET /P: the variable, ... */
         char edit[128];                 /* ... and the line being typed */
         int nedit;
+        int temp;                       /* MORE: its file is removed at the end (DIR /P's, C1e) ... */
+        const char *says;               /* ... and its question (0: "-- More --") */
     } tool;
     char macros[SH_MACROS];             /* (C1d) DOSKEY's: what a typed line's first word becomes */
 };

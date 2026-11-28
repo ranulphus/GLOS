@@ -833,3 +833,26 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
 
 Tests: `tests/shell/chkdsk.txt` (the reference disk's own figures), `doskey.txt`, `dosdisk.txt` (the test host's
 DISK shows the line it is given).
+
+## DIR's switches (C1e, 2026-11-28)
+
+DIR takes MS-DOS 7.1's switches, DIRCMD's first, then the line's (`/-X` turns X off again):
+
+- **/A[[:]attributes]**: the entries with the attributes named (`D` folders, `H` hidden, `S` system, `R` read-only,
+  `A` archive; `-X` without it); `/A` alone shows all. Without /A hidden and system entries are left out, as MS-DOS
+  leaves them out (so `DIR C:\` no longer shows `GLOSLDR.SYS`, `IO.SYS` or `KERNEL.SYS`: `DIR /A C:\` does).
+- **/O[[:]order]**: `N` name, `E` extension, `S` size, `D` date and time, `G` folders first, each reversed by `-`;
+  `A` (last access) is taken as `D`, FAT keeping no time for it. `/O` alone is `/O:GN`. Without /O the host's order
+  stays: folders first, then by name.
+- **/S**: the subfolders too (every one, hidden ones included, as MS-DOS's), each folder with something to show
+  under its own ` Directory of` and a `file(s)` line, then `Total files listed:`; with **/B** each entry is a full
+  path.
+- **/L** lower case, **/W** wide, **/B** bare; **/V** and **/4** change nothing (GLOS's lines have four-digit years).
+- **/P**: a screen at a time, asking `Press any key to continue . . .` with MORE's keys (Esc, Q or Ctrl+C stop). The
+  listing goes to a file in TEMP first (`GDnnnnnn.TMP`, removed at the end). With the output in a file it is all
+  written at once; with nobody at a keyboard the question is said between screens and nothing waited for.
+
+Errors as MS-DOS's: `Parameter format not correct - /A:Q` for a letter /A or /O doesn't know, `Invalid switch - /Q`
+for any other switch, `File not found` for a name or pattern that matches nothing (with /S: in no folder). The lines
+themselves stay GLOS's (name, extension, size or `<DIR>`, date, time) and so does the end (`file(s)`, `dir(s)`): no
+`bytes free` line yet. Tests: `tests/shell/dir.txt`; over SSH the cli cases' `dir-s` and `dir-o`.

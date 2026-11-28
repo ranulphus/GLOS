@@ -33,7 +33,7 @@ GLOS the DOS's own commands still run, but the shell's built-ins answer first fo
 | Command | Today | Proposed |
 |---|---|---|
 | ATTRIB, XCOPY, MOVE, DELTREE, MORE, CHOICE, START | built-in | as is |
-| DIR's switches | built-in DIR without /A (2026-11-28: `Invalid switch - /a`) | MS-DOS 7.1's /A[:attrs] /O[:order] /S /B /L /W /P /V, their DIRCMD defaults |
+| DIR's switches | built-in (C1e, 2026-11-28: [shell.md](shell.md): /A /O /S /B /L /W /P /V /4, DIRCMD, /-X; hidden and system files left out without /A) | MS-DOS 7.1's lines (volume, serial, `bytes free`) when the shell's look is next changed |
 | FIND, SORT | built-in (C1a, 2026-11-27: [shell.md](shell.md)) | FIND's /V /C /N /I; SORT's /R /+n, pipe-friendly |
 | FC, COMP | built-in (C1b, 2026-11-27: [shell.md](shell.md)) | FC (text: /C /N /W; binary /B), COMP as FC /B's other face |
 | TREE | built-in (C1c, 2026-11-27: [shell.md](shell.md)) | built-in (/F, /A) |

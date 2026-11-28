@@ -82,8 +82,23 @@ NOTES.TXT
 README.MD
 [[C:\WORK>]]
 dir /s
-<<Invalid switch - /s
->>[[C:\WORK>]]
+ Directory of C:\WORK
+
+NEW                   <DIR> 11-13-2026  12:34
+NOTES    TXT             12 11-13-2026  12:34
+README   MD               9 11-13-2026  12:34
+         2 file(s)             21 bytes
+
+ Directory of C:\WORK\NEW
+
+NOTES    TXT             12 11-13-2026  12:34
+README   MD               9 11-13-2026  12:34
+         2 file(s)             21 bytes
+
+     Total files listed:
+         4 file(s)             42 bytes
+         1 dir(s)
+[[C:\WORK>]]
 dir /bogus
 <<Invalid switch - /bogus
 >>[[C:\WORK>]]

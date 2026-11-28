@@ -1,0 +1,34 @@
+# DIR's switches (sdk/shell, C1e, 2026-11-28): /A, /O, /S, /B, /L, /W, DIRCMD, /-X, and the errors.
+mkdir C:\D
+mkdir C:\D\SUB
+file C:\D\BIG.TXT a longer file than the others
+file C:\D\SMALL.DAT x
+file C:\D\MID.BIN middling
+file C:\D\SUB\IN.TXT in
+> cd \d
+> attrib +h small.dat
+> dir
+> dir /a
+> dir /a:h
+> dir /a-d
+> dir /ad
+> dir /a:-h-d
+> dir /o:s
+> dir /o-s
+> dir /oe
+> dir /o
+> dir /o:-n
+> dir /b
+> dir /b /s
+> dir /s *.txt
+> dir /l /b
+> dir /w /a
+> set DIRCMD=/b /o:-s
+> dir
+> dir /-b
+> set DIRCMD=
+> dir /a:q
+> dir /o:z
+> dir /q
+> dir /s none.*
+> exit
