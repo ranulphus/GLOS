@@ -1,0 +1,69 @@
+# EDIT's menus and dialogs (E2): F10 and Alt, the File menu's items, Open's list, Save As, the questions, About.
+size 60 18
+mkdir SUB
+file A.TXT alpha\r\n
+file B.TXT beta\r\n
+file SUB/IN.TXT inside\r\n
+file NOTE.DAT not a txt\r\n
+start A.TXT
+# F10: the bar; Right; Enter opens Edit's menu (its items not yet there: grey); Esc, Esc
+keys \e[21~
+screen
+keys \e[C\r
+screen
+colours 3
+keys \r
+keys \e
+idle
+keys \e
+idle
+state
+# Alt+F: File; Down to Open; Enter: the list (folders first, then files); *.TXT; into SUB; IN.TXT opened
+keys \ef
+screen
+keys \e[B\r
+screen
+keys \t\e[B\e[B
+screen
+# (back to the field: what is typed takes the name's place)
+keys \t\t\t*.TXT\r
+screen
+keys \t\e[B\r
+screen
+keys \e[B\r
+screen
+state
+# a change; File, New: asked; Cancel keeps it; N takes it away for a new file
+keys X
+keys \efn
+screen
+keys \e[C\e[C\r
+keys \efnn
+screen
+state
+# typed, Ctrl+X: asked; Yes on an unnamed file: Save As, in the folder Open was last in (SUB, as it shows)
+keys hello
+keys \x18y
+screen
+keys NEW.TXT\r
+cat SUB/NEW.TXT
+cat NEW.TXT
+state
+# Save As a name that is there: Replace? No, then Yes; the file's own folder
+start A.TXT
+keys \efa
+screen
+keys B.TXT\r
+screen
+keys n
+keys \r\e[D\r
+cat B.TXT
+cat A.TXT
+state
+# About; the Help menu by Alt+H; OK
+start A.TXT
+keys \eh\e[B\r
+screen
+keys \r
+keys \e[21~\e[D\r\e[A\r
+state

@@ -27,6 +27,12 @@ static struct vt vt;
 static struct ed ed;
 static long sent;
 
+static void here(void *ctx, char *buf, int room)     /* (the same in every tree: the transcripts are kept) */
+{
+    (void)ctx;
+    snprintf(buf, (size_t)room, "C:\\TEST");
+}
+
 static void to_vt(void *ctx, const char *d, int n)
 {
     (void)ctx;
@@ -167,6 +173,8 @@ int main(int argc, char **argv)
                 fwrite(b, 1, (size_t)n, f);
                 fclose(f);
             }
+        } else if (!strcmp(a, "mkdir")) {
+            mkdir(arg, 0755);
         } else if (!strcmp(a, "ro")) {
             chmod(arg, 0444);
         } else if (!strcmp(a, "start")) {
@@ -174,6 +182,7 @@ int main(int argc, char **argv)
                 ed_free(&ed);
             vt_init(&vt, cols, rows);
             n = ed_start(&ed, cols, rows, 437, arg, to_vt, 0);
+            ed.where = here;
             started = 1;
             printf("> start %s: %d%s%s\n", arg, n, ed.msg[0] ? ", " : "", ed.msg);
         } else if (!strcmp(a, "keys")) {

@@ -1,5 +1,5 @@
 # EDIT's core (E1): LF and Ctrl+Z kept, a new file named when saved, a read-only one, the code page, resizes.
-size 40 8
+size 40 14
 file UNIX.TXT one\ntwo\n
 file DOSEOF.TXT a\r\nb\x1A
 start UNIX.TXT

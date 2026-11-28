@@ -1,0 +1,319 @@
+> start A.TXT: 0
+> keys \e[21~
+--- screen 60x18, cursor at row 18 column 60 (hidden)
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── A.TXT ──────────────────────────┐
+|│alpha                                                     │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Left, Right: a menu  Enter: open it  Esc: back
+---
+> keys \e[C\r
+--- screen 60x18, cursor at row 18 column 48 (hidden)
+|  File  Edit  Search  Options  Help
+|┌─────┌──────────────────┐ A.TXT ──────────────────────────┐
+|│alpha│ Cut    Shift+Del │                                 │
+|│     │ Copy    Ctrl+Ins │                                 │
+|│     │ Paste  Shift+Ins │                                 │
+|│     │ Clear        Del │                                 │
+|│     └──────────────────┘                                 │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Takes the selection to the clipboard (not yet)
+---
+colours 3: 71 71 71 71 71 71 07 87 87 87 87 87 87 87 87 87 87 87 87 87 87 87 87 87 87 07 80 80 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 
+> keys \r
+> keys \e
+> keys \e
+state: running, file "A.TXT", as saved
+> keys \ef
+--- screen 60x18, cursor at row 18 column 48 (hidden)
+|  File  Edit  Search  Options  Help
+|┌──────────────┐────────── A.TXT ──────────────────────────┐
+|│ New          │                                           │
+|│ Open...      │                                           │
+|│ Save  Ctrl+O │                                           │
+|│ Save As...   │                                           │
+|├──────────────┤                                           │
+|│ Exit  Ctrl+X │                                           │
+|└──────────────┘                                           │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Takes the file away, for a new one
+---
+> keys \e[B\r
+--- screen 60x18, cursor at row 4 column 19
+|  File  Edit  Search  Options  Help
+|┌─┌──────────────────────── Open ────────────────────────┐─┐
+|│a│                                                      │ │
+|│ │ File Name: *.*                                       │ │
+|│ │ C:\TEST\*.*                                          │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │  [..]                                                │ │
+|│ │  [SUB]                                               │ │
+|│ │  A.TXT                                               │ │
+|│ │  B.TXT                                               │ │
+|│ │  NOTE.DAT                                            │ │
+|│ │                                                      │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \t\e[B\e[B
+--- screen 60x18, cursor at row 9 column 6
+|  File  Edit  Search  Options  Help
+|┌─┌──────────────────────── Open ────────────────────────┐─┐
+|│a│                                                      │ │
+|│ │ File Name: A.TXT                                     │ │
+|│ │ C:\TEST\*.*                                          │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │  [..]                                                │ │
+|│ │  [SUB]                                               │ │
+|│ │  A.TXT                                               │ │
+|│ │  B.TXT                                               │ │
+|│ │  NOTE.DAT                                            │ │
+|│ │                                                      │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \t\t\t*.TXT\r
+--- screen 60x18, cursor at row 4 column 21
+|  File  Edit  Search  Options  Help
+|┌─┌──────────────────────── Open ────────────────────────┐─┐
+|│a│                                                      │ │
+|│ │ File Name: *.TXT                                     │ │
+|│ │ C:\TEST\*.TXT                                        │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │  [..]                                                │ │
+|│ │  [SUB]                                               │ │
+|│ │  A.TXT                                               │ │
+|│ │  B.TXT                                               │ │
+|│ │                                                      │ │
+|│ │                                                      │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \t\e[B\r
+--- screen 60x18, cursor at row 7 column 6
+|  File  Edit  Search  Options  Help
+|┌─┌──────────────────────── Open ────────────────────────┐─┐
+|│a│                                                      │ │
+|│ │ File Name: *.TXT                                     │ │
+|│ │ C:\TEST\SUB\*.TXT                                    │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │  [..]                                                │ │
+|│ │  IN.TXT                                              │ │
+|│ │                                                      │ │
+|│ │                                                      │ │
+|│ │                                                      │ │
+|│ │                                                      │ │
+|│ │ ──────────────────────────────────────────────────── │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e[B\r
+--- screen 60x18, cursor at row 3 column 2
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── IN.TXT ─────────────────────────┐
+|│inside                                                    │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F10=Menu  ^O=Save  ^X=Exit  ^C=Where   Line:1     Col:1
+---
+state: running, file "SUB/IN.TXT", as saved
+> keys X
+> keys \efn
+--- screen 60x18, cursor at row 11 column 18
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── IN.TXT * ────────────────────────┐
+|│Xinside                                                   │
+|│                                                          │
+|│                                                          │
+|│  ┌────────────────────── Editor ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │       Loaded file is not saved. Save it now?       │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │           < Yes >   < No >   < Cancel >            │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e[C\e[C\r
+> keys \efnn
+--- screen 60x18, cursor at row 3 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── Untitled ────────────────────────┐
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F10=Menu  ^O=Save  ^X=Exit  ^C=Where   Line:1     Col:1
+---
+state: running, file "", as saved
+> keys hello
+> keys \x18y
+--- screen 60x18, cursor at row 7 column 16
+|  File  Edit  Search  Options  Help
+|┌─────────────────────── Untitled * ───────────────────────┐
+|│hello                                                     │
+|│                                                          │
+|│ ┌────────────────────── Save As ───────────────────────┐ │
+|│ │                                                      │ │
+|│ │ File Name:                                           │ │
+|│ │ C:\TEST\SUB                                          │ │
+|│ │                                                      │ │
+|│ │ A name or a path: Enter saves, Esc cancels           │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys NEW.TXT\r
+cat SUB/NEW.TXT: hello
+cat NEW.TXT: none
+state: ended, file "SUB/NEW.TXT", as saved
+> start A.TXT: 0
+> keys \efa
+--- screen 60x18, cursor at row 7 column 21
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── A.TXT ──────────────────────────┐
+|│alpha                                                     │
+|│                                                          │
+|│ ┌────────────────────── Save As ───────────────────────┐ │
+|│ │                                                      │ │
+|│ │ File Name: A.TXT                                     │ │
+|│ │ C:\TEST                                              │ │
+|│ │                                                      │ │
+|│ │ A name or a path: Enter saves, Esc cancels           │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys B.TXT\r
+--- screen 60x18, cursor at row 11 column 35
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── A.TXT ──────────────────────────┐
+|│alpha                                                     │
+|│                                                          │
+|│                                                          │
+|│  ┌───────────────────── Save As ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │         B.TXT already exists. Replace it?          │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │                  < Yes >   < No >                  │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys n
+> keys \r\e[D\r
+cat B.TXT: alpha\r\n
+cat A.TXT: alpha\r\n
+state: running, file "B.TXT", as saved
+> start A.TXT: 0
+> keys \eh\e[B\r
+--- screen 60x18, cursor at row 11 column 30
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── A.TXT ──────────────────────────┐
+|│alpha                                                     │
+|│                                                          │
+|│                                                          │
+|│  ┌────────────────────── About ───────────────────────┐  │
+|│  │                                                    │  │
+|│  │     GLOS Editor 1.0: EDIT's look, nano's keys      │  │
+|│  │      For GLOS's console, the Terminal and SSH      │  │
+|│  │                                                    │  │
+|│  │                       < OK >                       │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: OK  Esc: Cancel
+---
+> keys \r
+> keys \e[21~\e[D\r\e[A\r
+state: running, file "A.TXT", as saved

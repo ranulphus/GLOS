@@ -27,8 +27,6 @@ struct ed_cell {
     unsigned char fg, bg;               /* 0-15, the PC's colours */
 };
 
-enum { ED_ASK_NONE, ED_ASK_SAVE, ED_ASK_NAME };
-
 struct ed {
     void (*out)(void *ctx, const char *d, int n);       /* bytes for the terminal */
     void *ctx;
@@ -41,10 +39,20 @@ struct ed {
     char path[260];                     /* the file ("": none yet) */
     int crlf, eofz, ro, changed;
     char msg[160];                      /* the status line's message, until the next key */
-    int ask, exit_after;                /* a question on the status line, and whether Ctrl+X asked it */
-    char ans[260];
-    int nans;
     int done;                           /* the editor has ended: ed_end() */
+    /* the menus (E2): the bar in use (-1: not), its menu open, the item chosen */
+    int menu, drop, mi;
+    /* a dialog (E2: ED_DLG_ in ed.c), what has its keyboard, and what is done after it (save it? then exit ...) */
+    int dlg, focus, act;
+    char field[260];                    /* its text field */
+    int nfield, field_new;              /* (field_new: as EDIT.COM's, what is typed first takes its text's place) */
+    char ddir[260];                     /* Open's and Save As's folder: "" the current one, relative, or whole */
+    char filter[64];
+    struct ed_name { char n[64]; int dir; } *names;     /* Open's list: its folder's ".." and folders, then files */
+    int nnames, sel, ltop;
+    char box[3][100], box_title[40];    /* a message's lines */
+    /* the folder a dialog shows as "here" (0: none shown; the host test's is the same everywhere) */
+    void (*where)(void *ctx, char *buf, int room);
     unsigned char kb[32];               /* a key's bytes, not all come yet */
     int kn;
     unsigned u8, u8_left;               /* a typed UTF-8 character being read */

@@ -69,7 +69,11 @@ refused, `GLOS-APP refuse why=parent`). The DOS's editor is still run by its pat
    suite's edit cases on the bf6 and the 486): the text, moving, typing, Enter/Backspace/Del/Tab/Ins, load and save (endings, Ctrl+Z, read
    only, a new file), the look (menu bar drawn, frame, status line), Ctrl+O/Ctrl+S/Ctrl+X with their questions on
    the status line, the terminal's size changes; EDIT.EXE; host tests.
-2. **E2, the menus and dialogs**: File (New, Open, Save, Save As, Exit), Edit, Search, Options, Help by F10 and
+2. **E2, the menus and dialogs** (done 2026-11-28: `tests/editapp/menus.txt`; the items E3 and E4 bring are
+   shown grey, "(not yet)" on the status line; a dialog's field takes what is typed first in place of its text, as
+   EDIT.COM's; Save As saves in the folder it shows, the file's own or, for a new file, the one Open was last in;
+   a name that is there asks "Replace it?", No first; the questions (save it before Exit, New, Open) are
+   EDIT.COM's "Loaded file is not saved. Save it now?" with Yes, No and Cancel, Y, N and Esc as keys): File (New, Open, Save, Save As, Exit), Edit, Search, Options, Help by F10 and
    Alt; the dialogs (Open with a file list, Save As, a question box).
 3. **E3, selection, clipboard, find and help**: Shift+keys, cut/copy/paste (GLOS's clipboard), Ctrl+K/Ctrl+U,
    Find/Find again/Replace (whole word, case), the help screen.

@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <glos/glos.h>
 #include <glos/cp.h>
@@ -13,6 +14,17 @@
 #include "ed.h"
 
 static int gone;
+
+/* The folder Open and Save As show as "here": DOS's, in capitals, with backslashes. */
+static void here(void *ctx, char *buf, int room)
+{
+    char *p;
+    (void)ctx;
+    if (!getcwd(buf, (size_t)room))
+        buf[0] = 0;
+    for (p = buf; *p; p++)
+        *p = *p == '/' ? '\\' : *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+}
 
 static void to_term(void *ctx, const char *d, int n)
 {
@@ -66,6 +78,7 @@ int main(int argc, char **argv)
         ed_free(&ed);
         return 1;
     }
+    ed.where = here;
     while (!ed.done && !gone) {
         ed_draw(&ed);
         glos_event(ev, sizeof ev, 50, 1u << GLOS_AREA_SYS);

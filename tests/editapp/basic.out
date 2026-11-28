@@ -9,7 +9,7 @@
 |│                                          │
 |│                                          │
 |└──────────────────────────────────────────┘
-| ^O=Save  ^X=Exit       Line:1     Col:1
+| F10=Menu  ^O=Save      Line:1     Col:1
 ---
 colours 0: 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 
 colours 2: 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 71 
@@ -27,7 +27,7 @@ colours 9: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 
 |│                                          │
 |│                                          │
 |└──────────────────────────────────────────┘
-| ^O=Save  ^X=Exit       Line:3     Col:13
+| F10=Menu  ^O=Save      Line:3     Col:13
 ---
 > keys \e[H\x7f
 > keys \e[F\e[3~
@@ -41,7 +41,7 @@ colours 9: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 
 |│                                          │
 |│                                          │
 |└──────────────────────────────────────────┘
-| ^O=Save  ^X=Exit       Line:2     Col:29
+| F10=Menu  ^O=Save      Line:2     Col:29
 ---
 > keys \e[1;5H\e[2~XY\e[2~
 --- screen 44x10, cursor at row 3 column 4
@@ -54,7 +54,7 @@ colours 9: 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 03 
 |│                                          │
 |│                                          │
 |└──────────────────────────────────────────┘
-| ^O=Save  ^X=Exit       Line:1     Col:3
+| F10=Menu  ^O=Save      Line:1     Col:3
 ---
 > keys \x0f
 --- screen 44x10, cursor at row 3 column 4
@@ -73,17 +73,17 @@ cat NOTES.TXT: XYrst line\r\n\tindented\tmorethird!\r\n
 state: running, file "NOTES.TXT", as saved
 > keys Z
 > keys \x18
---- screen 44x10, cursor at row 3 column 5
+--- screen 44x10, cursor at row 7 column 10
 |  File  Edit  Search  Options  Help
-|┌────────────── NOTES.TXT * ───────────────┐
-|│XYZrst line                               │
-|│        indented        morethird!        │
-|│                                          │
-|│                                          │
-|│                                          │
-|│                                          │
+|┌─┌─────────────── Editor ───────────────┐─┐
+|│X│                                      │ │
+|│ │Loaded file is not saved. Save it now?│ │
+|│ │                                      │ │
+|│ │                                      │ │
+|│ │    < Yes >   < No >   < Cancel >     │ │
+|│ └──────────────────────────────────────┘ │
 |└──────────────────────────────────────────┘
-| Save changes to NOTES.TXT? (Y)es  (N)o  (Es
+| Tab: the next  Enter: that one  Esc: Cancel
 ---
 > keys \e
 --- screen 44x10, cursor at row 3 column 5
@@ -96,7 +96,7 @@ state: running, file "NOTES.TXT", as saved
 |│                                          │
 |│                                          │
 |└──────────────────────────────────────────┘
-| ^O=Save  ^X=Exit       Line:1     Col:4
+| F10=Menu  ^O=Save      Line:1     Col:4
 ---
 > keys \x18n
 state: ended, file "NOTES.TXT", changed

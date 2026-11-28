@@ -10,10 +10,16 @@ state: ended, file "UNIX.TXT", as saved
 cat DOSEOF.TXT: a\r\nb\r\nc\x1A
 > start : 0
 > keys hello \xc3\xa9t\xc3\xa9 \xe2\x82\xac
---- screen 40x8, cursor at row 3 column 12
+--- screen 40x14, cursor at row 3 column 12
 |  File  Edit  Search  Options  Help
 |┌───────────── Untitled * ─────────────┐
 |│hello été                             │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
 |│                                      │
 |│                                      │
 |│                                      │
@@ -21,33 +27,51 @@ cat DOSEOF.TXT: a\r\nb\r\nc\x1A
 | U+20AC is not in code page 437
 ---
 > keys \x0f
---- screen 40x8, cursor at row 8 column 22
+--- screen 40x14, cursor at row 5 column 16
 |  File  Edit  Search  Options  Help
 |┌───────────── Untitled * ─────────────┐
-|│hello été                             │
-|│                                      │
-|│                                      │
+|│h┌──────────── Save As ─────────────┐ │
+|│ │                                  │ │
+|│ │ File Name:                       │ │
+|│ │ C:\TEST                          │ │
+|│ │                                  │ │
+|│ │ Enter saves, Esc cancels         │ │
+|│ │                                  │ │
+|│ │       < OK >   < Cancel >        │ │
+|│ └──────────────────────────────────┘ │
 |│                                      │
 |└──────────────────────────────────────┘
-| File name to write:
+| Tab: the next  Enter: that one  Esc: Ca
 ---
 > keys \e
 > keys \x0fnew.txt
---- screen 40x8, cursor at row 8 column 29
+--- screen 40x14, cursor at row 5 column 23
 |  File  Edit  Search  Options  Help
 |┌───────────── Untitled * ─────────────┐
-|│hello été                             │
-|│                                      │
-|│                                      │
+|│h┌──────────── Save As ─────────────┐ │
+|│ │                                  │ │
+|│ │ File Name: new.txt               │ │
+|│ │ C:\TEST                          │ │
+|│ │                                  │ │
+|│ │ Enter saves, Esc cancels         │ │
+|│ │                                  │ │
+|│ │       < OK >   < Cancel >        │ │
+|│ └──────────────────────────────────┘ │
 |│                                      │
 |└──────────────────────────────────────┘
-| File name to write: new.txt
+| Tab: the next  Enter: that one  Esc: Ca
 ---
 > keys \r
---- screen 40x8, cursor at row 3 column 12
+--- screen 40x14, cursor at row 3 column 12
 |  File  Edit  Search  Options  Help
 |┌────────────── new.txt ───────────────┐
 |│hello été                             │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
 |│                                      │
 |│                                      │
 |│                                      │
@@ -58,10 +82,16 @@ cat new.txt: hello \x82t\x82
 > keys \x18
 state: ended, file "new.txt", as saved
 > start LOCKED.TXT: 0, LOCKED.TXT is read-only
---- screen 40x8, cursor at row 3 column 2
+--- screen 40x14, cursor at row 3 column 2
 |  File  Edit  Search  Options  Help
 |┌───────────── LOCKED.TXT ─────────────┐
 |│locked                                │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
+|│                                      │
 |│                                      │
 |│                                      │
 |│                                      │
@@ -69,15 +99,21 @@ state: ended, file "new.txt", as saved
 | LOCKED.TXT is read-only
 ---
 > keys x\x0f
---- screen 40x8, cursor at row 8 column 32
+--- screen 40x14, cursor at row 5 column 26
 |  File  Edit  Search  Options  Help
 |┌──────────── LOCKED.TXT * ────────────┐
-|│xlocked                               │
-|│                                      │
-|│                                      │
+|│x┌──────────── Save As ─────────────┐ │
+|│ │                                  │ │
+|│ │ File Name: LOCKED.TXT            │ │
+|│ │ C:\TEST                          │ │
+|│ │                                  │ │
+|│ │ Enter saves, Esc cancels         │ │
+|│ │                                  │ │
+|│ │       < OK >   < Cancel >        │ │
+|│ └──────────────────────────────────┘ │
 |│                                      │
 |└──────────────────────────────────────┘
-| File name to write: LOCKED.TXT
+| Tab: the next  Enter: that one  Esc: Ca
 ---
 > keys \x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7f\x7fCOPY.TXT\r
 cat COPY.TXT: xlocked\r\n
@@ -85,41 +121,53 @@ cat LOCKED.TXT: locked\r\n
 state: running, file "COPY.TXT", as saved
 > start LONG.TXT: 0
 > keys \e[6~
---- screen 40x8, cursor at row 3 column 2
+--- screen 40x14, cursor at row 3 column 2
 |  File  Edit  Search  Options  Help
 |┌────────────── LONG.TXT ──────────────┐
-|│5                                     │
-|│6                                     │
-|│7                                     │
-|│8                                     │
+|│11                                    │
+|│12                                    │
+|│13                                    │
+|│14                                    │
+|│15                                    │
+|│16                                    │
+|│17                                    │
+|│18                                    │
+|│19                                    │
+|│20                                    │
 |└──────────────────────────────────────┘
-| ^O=Save  ^X=Exit   Line:5     Col:1
+| F10=Menu  ^O=Save  Line:11    Col:1
 ---
 > keys \e[1;5F
---- screen 40x8, cursor at row 6 column 2
+--- screen 40x14, cursor at row 12 column 2
 |  File  Edit  Search  Options  Help
 |┌────────────── LONG.TXT ──────────────┐
+|│12                                    │
+|│13                                    │
+|│14                                    │
+|│15                                    │
+|│16                                    │
+|│17                                    │
 |│18                                    │
 |│19                                    │
 |│20                                    │
 |│                                      │
 |└──────────────────────────────────────┘
-| ^O=Save  ^X=Exit   Line:21    Col:1
+| F10=Menu  ^O=Save  Line:21    Col:1
 ---
 > size 30 12
---- screen 30x12, cursor at row 6 column 2
+--- screen 30x12, cursor at row 10 column 2
 |  File  Edit  Search  Options
 |┌───────── LONG.TXT ─────────┐
+|│14                          │
+|│15                          │
+|│16                          │
+|│17                          │
 |│18                          │
 |│19                          │
 |│20                          │
 |│                            │
-|│                            │
-|│                            │
-|│                            │
-|│                            │
 |└────────────────────────────┘
-| ^O=Save  Line:21    Col:1
+| F10=Menu Line:21    Col:1
 ---
 > keys \e[1;5H
 --- screen 30x12, cursor at row 3 column 2
@@ -134,7 +182,7 @@ state: running, file "COPY.TXT", as saved
 |│7                           │
 |│8                           │
 |└────────────────────────────┘
-| ^O=Save  Line:1     Col:1
+| F10=Menu Line:1     Col:1
 ---
 > keys \x03
 --- screen 30x12, cursor at row 3 column 2

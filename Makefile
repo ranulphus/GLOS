@@ -269,7 +269,7 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/edit_test tests/host/edit_test.c sdk/shell/edit.c \
 	  && build/host/edit_test > build/host/edit.out && diff -u tests/shell/edit.out build/host/edit.out \
 	  && echo "edit_test: 0 failures"
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Isdk/gui -o build/host/editapp_test tests/host/editapp_test.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -Isdk/gui -o build/host/editapp_test tests/host/editapp_test.c \
 	  apps/edit/ed.c sdk/gui/vt.c $(CP_SRCS) && sh tests/host/editapp_test.sh build/host/editapp_test build/host/editapp
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/calc_test tests/host/calc_test.c apps/calc/calcmath.c -lm \
 	  && build/host/calc_test
