@@ -770,6 +770,33 @@ static int exec(struct dos_m *m, unsigned parent, const char *dospath, unsigned 
     return exec_src(m, parent, &s, &x, env, tail, fcb1, fcb2, ret, r);
 }
 
+/* DOSLFN (DOSLFN.COM, DOSLFN.EXE) by its name: GLOS's own DOS has the long names, and DOSLFN loaded above it took
+   them over, making them from sectors it reads by 7305h, which this DOS doesn't do (every long-name call failed:
+   N7's apilfn, 2026-11-29). So it isn't run (the owner's choice, 2026-11-29): in its place, from its own file's
+   name (not found: not found), a program of four instructions says why by 09h and ends with 0, so the line goes
+   where the program's own would (a redirection, an agent's capture) and an AUTOEXEC.BAT or a game's batch file
+   goes on. */
+static const char doslfn_note[] = "\xB4\x09\xBA\x0C\x01\xCD\x21\xB8\x00\x4C\xCD\x21"   /* mov ah,9; mov dx,10Ch; int 21h; */
+                                  "DOSLFN: long names are built into GLOS\r\n$";       /* mov ax,4C00h; int 21h */
+
+/* ... DOSLFN's file found, and doslfn_note run under its name instead (builtin_doslfn, below). */
+static int exec_note(struct dos_m *m, unsigned parent, const char *dospath, unsigned env, const char *tail,
+                     const unsigned char *fcb1, const unsigned char *fcb2, unsigned long ret, struct dos_regs86 *r)
+{
+    struct src s;
+    struct dos_exe x;
+    int e;
+
+    if ((e = open_image(m, dospath, &s, &x)) != 0)
+        return e;
+    if (s.f.n)
+        fsv_close(&s.f);
+    s.buf = (const unsigned char *)doslfn_note, s.len = sizeof doslfn_note - 1;
+    if ((e = src_header(&s, &x)) != 0)
+        return e;
+    return exec_src(m, parent, &s, &x, env, tail, fcb1, fcb2, ret, r);
+}
+
 /* 4B03h: an overlay's image at the segment given, relocated by the factor given; no PSP, no memory of its own. */
 static int overlay(struct dos_m *m, const char *dospath, unsigned at, unsigned factor)
 {
@@ -1599,6 +1626,24 @@ static int nls(struct dos_m *m, struct dos_regs86 *r, unsigned al)
     return ok(r);
 }
 
+static int builtin_doslfn(const char *path)
+{
+    const char *b = path, *p;
+    static const char *const names[] = { "DOSLFN.COM", "DOSLFN.EXE" };
+    unsigned k, i;
+
+    for (p = path; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; names[k][i] && b[i] && (b[i] >= 'a' && b[i] <= 'z' ? b[i] - 32 : b[i]) == names[k][i]; i++)
+            ;
+        if (!names[k][i] && !b[i])
+            return 1;
+    }
+    return 0;
+}
+
 static int exec_call(struct dos_m *m, struct dos_regs86 *r, unsigned al)
 {
     unsigned long pb = lin(r->es, r->bx), f1, f2;
@@ -1624,7 +1669,9 @@ static int exec_call(struct dos_m *m, struct dos_regs86 *r, unsigned al)
     /* the parent's SS:SP kept in its PSP, as DOS keeps them, for its child's end */
     wr16(m, lin(parent, 0x2E), r->sp);
     wr16(m, lin(parent, 0x30), r->ss);
-    if ((e = exec(m, parent, path, env, tail, fcb1, fcb2, (unsigned long)r->cs << 16 | r->ip, &child)) != 0)
+    if ((e = al == 0x00 && builtin_doslfn(path)
+             ? exec_note(m, parent, path, env, tail, fcb1, fcb2, (unsigned long)r->cs << 16 | r->ip, &child)
+             : exec(m, parent, path, env, tail, fcb1, fcb2, (unsigned long)r->cs << 16 | r->ip, &child)) != 0)
         return err(m, r, (unsigned)e);
     if (al == 0x01) {                           /* (loaded, not run: its first SS:SP, with AX on its stack, and
                                                     CS:IP in the block; it is the current process) */

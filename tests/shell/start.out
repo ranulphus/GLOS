@@ -1,0 +1,21 @@
+GLOS shell 1.0. HELP lists its commands.
+
+[[C:\>]]
+start C:\BIN\A.COM one
+(RUN command="C:\BIN\A.COM one" prog=C:\BIN\A.COM name=C:\BIN\A.COM cwd=C:\ env= detach=1 -> 0)
+[[C:\>]]
+start /wait C:\BIN\A.COM two
+(RUN command="C:\BIN\A.COM two" prog=C:\BIN\A.COM name=C:\BIN\A.COM cwd=C:\ env= detach=2 -> 1)
+(ENDED 7)
+[[C:\>]]
+echo %errorlevel%
+7
+[[C:\>]]
+start /w C:\BIN\A.COM three
+(RUN command="C:\BIN\A.COM three" prog=C:\BIN\A.COM name=C:\BIN\A.COM cwd=C:\ env= detach=2 -> 1)
+(ENDED 0)
+[[C:\>]]
+echo %errorlevel%
+0
+[[C:\>]]
+
