@@ -429,6 +429,9 @@ def native_collect(name, img):
     os.makedirs(files, exist_ok=True)
     subprocess.run(in_dev(["sh", "-c", "MTOOLS_SKIP_CHECK=1 mcopy -s -n -o -i '%s@@%d' '::OUT/*' '%s/'"
                            % (img, start * 512, files)]), capture_output=True)
+    for fn in os.listdir(files):                # (DOS's names, as run.py's golden disk has them: a DJGPP program's
+        if re.match(r"(?i)^[^.]{1,8}(\.[^.]{1,3})?$", fn) and fn != fn.upper():   # long-name create keeps its
+            os.rename(os.path.join(files, fn), os.path.join(files, fn.upper()))   # case natively, t01_0.PPM)
     sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
     import png as mga_png
     for fn in sorted(os.listdir(files)):
@@ -2100,8 +2103,9 @@ class Agent:
         t0 = time.time()
         while time.time() - t0 < limit:
             text = self.log()
-            if after:
-                text = text[text.index(after):] if after in text else ""
+            if after:                           # (natively the line is RUN.BAT's, after its start's network and
+                k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) if NATIVE and after in text else -1
+                text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""     # SSH: from it)
             if ("GLOS-NET dhcp" in text or "GLOS-NET cable member" in text) and "GLOS-SSH listen" in text \
                     and (not self.autoexec or "GLOS-SHELL autoexec done" in text):
                 return True                     # (an address by a card, or by a cable that is the PC's network;
@@ -6870,7 +6874,8 @@ def apps_run(profile, boot):
     st, serial = run("apps-run-" + tag, args)
     checks = {"status": st == "PASS", "app": "GLOS-APP start id=1 prog=APPTEST.EXE" in serial,
               "end": bool(re.search(r"GLOS-APP end id=1 prog=APPTEST.EXE code=57 how=0", serial)),
-              "exit": "GLOS-EXIT code=57" in serial, "vectors": hx_vecchk(serial),
+              "exit": run_code(serial) == (0 if NATIVE else 57), "vectors": hx_vecchk(serial),
+              # (natively GLOS's shell runs it and has it back once it is an app, code 0; its own 57 is "end"'s)
               "no-panic": "GLOS-PANIC" not in serial}
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("apps-run-" + tag, "PASS" if not bad else "FAIL",
