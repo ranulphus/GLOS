@@ -29,12 +29,14 @@ struct xms {
     u32 a20_local;
     u32 cap_kb;                                 /* (a machine's: what its handles may hold; 0 no cap) */
     struct xms_host h;                          /* (a machine's; h.low 0: the system VM's) */
+    u8 bounce[PAGE_SIZE];                       /* (a machine's moves': its own, never another thread's; GLOS's
+                                                   review) */
 };
 
 static struct xms sys;                          /* the system VM's */
 static struct bootinfo *bi;
 static u16 ver = 0x0300, rev = 0x0001, hma_exists = 1;
-static u8 bounce[PAGE_SIZE];
+static u8 bounce[PAGE_SIZE];                    /* (phys_copy's: the system VM's thread alone, its XMS and INT 15h) */
 
 void xms_init(struct bootinfo *b)
 {
@@ -254,8 +256,9 @@ static int rw(const struct xms *x, int low, u32 at, u8 *buf, u32 n, int write)
     return 0;
 }
 
-static int machine_copy(const struct xms *x, int dlow, u32 dst, int slow, u32 src, u32 len)
+static int machine_copy(struct xms *x, int dlow, u32 dst, int slow, u32 src, u32 len)
 {
+    u8 *bounce = x->bounce;
     u32 n, off;
     if (dlow == slow && dst > src && dst < src + len) {     /* overlapping upwards: from the end */
         while (len) {
@@ -284,7 +287,7 @@ static u32 mrd(const struct xms *x, u32 lin, u32 n)
     return b[0] | (u32)b[1] << 8 | (u32)b[2] << 16 | (u32)b[3] << 24;
 }
 
-static int move(const struct xms *x, u32 lin)
+static int move(struct xms *x, u32 lin)
 {
     u32 len = mrd(x, lin, 4), sh = mrd(x, lin + 4, 2), dh = mrd(x, lin + 10, 2), src, dst;
     int err;
