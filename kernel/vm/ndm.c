@@ -70,6 +70,7 @@
 #define BIOS_RETF 0xF008u
 #define BIOS_INT21 0xF00Au
 #define BIOS_RMCB 0xF010u               /* NRMCB of them */
+#define BIOS_RESET 0xF0F0u              /* FFFF:0000's jump goes here: an ARPL, its end ("reboot") */
 
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
@@ -244,9 +245,10 @@ static void bios_fill(struct ndm *m)
         b[BIOS_RMCB - 0xF000u + 2 * i] = 0x63, b[BIOS_RMCB - 0xF000u + 2 * i + 1] = 0xC0;
     b[BIOS_RETF - 0xF000u] = 0xCB;
     b[BIOS_INT21 - 0xF000u] = 0xCD, b[BIOS_INT21 - 0xF000u + 1] = 0x21;
-    memcpy(b + 0xFF5, "11/29/26", 8);           /* (F000:FFF5: the BIOS's date) */
-    b[0xFF0] = 0xEA, b[0xFF1] = 0x5B, b[0xFF2] = 0xE0, b[0xFF3] = 0x00, b[0xFF4] = 0xF0;
-                                                /* (FFFF:0000, the reset: JMP F000:E05B as a BIOS's, a hole: its end) */
+    memcpy(b + 0xFF5, "01/01/99", 8);           /* (F000:FFF5: the BIOS's date, a plain past one) */
+    b[0xFF0] = 0xEA, b[0xFF1] = (u8)BIOS_RESET, b[0xFF2] = (u8)(BIOS_RESET >> 8), b[0xFF3] = 0x00, b[0xFF4] = 0xF0;
+    b[BIOS_RESET - 0xF000u] = 0x63, b[BIOS_RESET - 0xF000u + 1] = 0xC0;
+                                                /* (FFFF:0000, the reset: JMP F000:F0F0 as a BIOS's, an ARPL there) */
     b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
 }
 
@@ -793,10 +795,14 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         from_regs(tf, &r);
     } else if (n == 0x24)
         tf->eax = (tf->eax & 0xFFFFFF00u) | 3;  /* (a critical error: fail) */
-    else if (n == 0x75) {                       /* (the BIOS's FPU error handler, IRQ 13: both PICs' EOI; N6d) */
+    else if (n == 0x75) {                       /* (the BIOS's FPU error handler, IRQ 13: both PICs' EOI, then
+                                                   INT 02h, where old runtimes look for FPU errors; N6d) */
         vpic_write(&m->pic, 0xA0, 0x20);
         vpic_write(&m->pic, 0x20, 0x20);
-    }
+        if (!is_stub(0x02))
+            reflect(m, tf, 0x02);
+    } else if (n == 0x02)
+        ;                                       /* (the NMI's: nothing of the BIOS's to do) */
     else if (n == 0x10)
         video(m, tf);
     else if (n == 0x1A)
@@ -1626,6 +1632,8 @@ void ndm_exception(struct trapframe *tf)
         answer(m, tf, n);
         return;
     }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
+        end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
         return;                                 /* (the DPMI host's: its mode switch, a nested call's end, the raw
                                                    switch, a client's end, a callback; N6d) */

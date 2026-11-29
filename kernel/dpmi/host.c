@@ -106,8 +106,12 @@ u8 *dl_ptr(u32 lin)
     static u8 sink[65536];                      /* (a machine's address past its memory: nothing of anyone's) */
     u8 *m = mach_low();
 
-    if (m)
-        return ndm_low_ok(lin) ? m + lin : sink;
+    if (m) {
+        if (ndm_low_ok(lin))
+            return m + lin;
+        memset(sink, 0, sizeof sink);           /* (read through: zeros, as dl_rd* give; GLOS's review) */
+        return sink;
+    }
     return vm_ptr(lin);
 }
 
