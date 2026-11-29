@@ -23,7 +23,7 @@ struct dos_regs86 {
 
 #define DOS_FILES     40u               /* the file table's entries ([dos] files' default) */
 
-extern int dos_emm_dev;                 /* EMS is on: EMMXXXX0 a device name (vdos.c) */
+/* (a dos_m's emm_dev: EMS is on, EMMXXXX0 a device name: vdos.c's, a native machine's: N6d) */
 #define DOS_SDA_SIZE  0x30u             /* the swappable data area's bytes (5D06h) */
 
 /* Where a machine's DOS keeps its tables (linear addresses; segments in paragraphs). A native machine's are
@@ -58,6 +58,7 @@ extern const struct dos_layout dos_layout_machine;
 
 struct dos_m {
     unsigned char *mem;                 /* the machine's memory from its address 0 */
+    int emm_dev;                        /* EMS is on: EMMXXXX0 a device name (vdos.c; ndm.c, N6d) */
     unsigned long size;                 /* its bytes (640 KB: nothing at A0000h and above is the machine's yet) */
     struct dos_mem mcb;
     struct dos_files files;

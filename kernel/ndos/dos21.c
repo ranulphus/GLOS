@@ -108,9 +108,8 @@ static int fs_err(int r, int nf)
 /* ---- names and paths */
 
 /* A device's name as the last part of a path, in any folder, with or without an extension: DOS_DEV_*, or 0. */
-int dos_emm_dev;                                /* (EMS is on: EMMXXXX0 a device, as an EMM's name is; vdos.c) */
 
-static int dev_name(const char *path)
+static int dev_name(const struct dos_m *m, const char *path)
 {
     static const struct { const char *n; int dev; } devs[] = {
         { "CON", DOS_DEV_CON }, { "NUL", DOS_DEV_NUL }, { "AUX", DOS_DEV_AUX }, { "COM1", DOS_DEV_AUX },
@@ -129,7 +128,7 @@ static int dev_name(const char *path)
         return 0;
     base[k] = 0;
     for (i = 0; i < sizeof devs / sizeof devs[0]; i++)
-        if (!strcmp(base, devs[i].n) && (devs[i].n[0] != 'E' || dos_emm_dev))
+        if (!strcmp(base, devs[i].n) && (devs[i].n[0] != 'E' || m->emm_dev))
             return devs[i].dev;
     return 0;
 }
@@ -1238,7 +1237,7 @@ static int find(struct dos_m *m, struct dos_regs86 *r, unsigned ah)
         e = resolve_any(m, dir, &v, &cv, &drive, path);
         if (e)
             return err(m, r, e == 0x02 ? 0x03 : (unsigned)e);
-        if (dev_name(last) && !strpbrk(last, "*?")) {   /* (a device's name: found as itself where the folder is,
+        if (dev_name(m, last) && !strpbrk(last, "*?")) {   /* (a device's name: found as itself where the folder is,
                                                    named as the device, attribute 40h, and nothing after it: 4Fh
                                                    says 12h; as MS-DOS 7.1 finds C:\TEST\NUL) */
             if ((e = dev_folder(m, spec)) != 0)
@@ -1334,7 +1333,7 @@ static int ext_open(struct dos_m *m, struct dos_regs86 *r)
 
     if (str_in(m, r->ds, r->si, p, sizeof p) != 0)
         return err(m, r, 0x03);
-    if ((d = dev_name(p)) != 0) {
+    if ((d = dev_name(m, p)) != 0) {
         if ((e = dev_folder(m, p)) != 0 || (e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, mode, &h)) != 0)
             return err(m, r, (unsigned)e);
         r->ax = h, r->cx = 1;
@@ -2075,7 +2074,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
 
         if (str_in(m, r->ds, r->si, m->lfn_in, sizeof m->lfn_in) != 0)
             return err(m, r, 0x03);
-        if ((d = dev_name(m->lfn_in)) != 0) {
+        if ((d = dev_name(m, m->lfn_in)) != 0) {
             if ((e = dev_folder(m, m->lfn_in)) != 0 || (e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, mode, &h)) != 0)
                 return err(m, r, (unsigned)e);
             r->ax = h, r->cx = 1;
@@ -2252,7 +2251,7 @@ static int fcb_bind(struct dos_m *m, unsigned long f, unsigned attr, int create,
     if (!fcb_name(m, f, name, drive, &wild) || (wild && create))
         return -1;
     path[0] = 0;
-    if ((d = dev_name(name)) == 0) {
+    if ((d = dev_name(m, name)) == 0) {
         if (wild) {
             char here[4];
 
@@ -3041,7 +3040,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x3D:
         if (str_in(m, r->ds, r->dx, path2, sizeof path2) != 0)
             return err(m, r, 0x03);
-        if ((d = dev_name(path2)) != 0) {
+        if ((d = dev_name(m, path2)) != 0) {
             if ((e = dev_folder(m, path2)) == 0)        /* (C:\NODIR\NUL: 03h) */
                 e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, ah == 0x3D ? al : 2, &h);
         }
@@ -3245,7 +3244,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x60:
         if (str_in(m, r->ds, r->si, path2, sizeof path2) != 0)
             return err(m, r, 0x03);
-        if (dev_name(path2) && !strchr(path2, '\\') && !strchr(path2, '/') && !strchr(path2, ':')) {
+        if (dev_name(m, path2) && !strchr(path2, '\\') && !strchr(path2, '/') && !strchr(path2, ':')) {
             unsigned k, b;                      /* (a device's bare name: "C:/NUL", as MS-DOS 7.1 gives it) */
 
             path[0] = (char)('A' + m->cds.current), path[1] = ':', path[2] = '/';

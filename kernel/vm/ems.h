@@ -57,6 +57,9 @@ struct ems_regs {                       /* INT 67h's registers, in and out */
 void ems_init(struct ems *e, const struct ems_ops *ops, unsigned total, unsigned frame_seg, unsigned char *mem,
               unsigned long mem_size, void *(*grow)(void *old, unsigned long bytes));
 
+/* Every handle's pages given back (ops.free) and their lists (grow's): a native machine's end (N6d). */
+void ems_done(struct ems *e);
+
 /* INT 67h: AH the function; AH the status on return (00h, or the spec's error codes). */
 void ems_call(struct ems *e, struct ems_regs *r);
 

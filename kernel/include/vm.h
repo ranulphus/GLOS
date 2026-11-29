@@ -243,6 +243,19 @@ void vm_int15_tick(u32 now);
 void xms_init(struct bootinfo *bi);
 void xms_call(struct trapframe *tf);
 void xms_figures(u32 *used_kb, u32 *free_kb);   /* (MEM) handed out, and left */
+/* A native machine's XMS (N6d, ndm.c): its own handles, HMA and A20 over the same frames; handle 0's addresses
+   (seg:off, up to 10FFEFh) its own memory, through low (0, or -1 where it has none); cap_kb what its handles may
+   hold (0: no cap). */
+struct xms;
+struct xms_host {
+    void *ctx;
+    int (*low)(void *ctx, u32 lin, u8 *buf, u32 n, int write);
+    void (*a20_set)(void *ctx, int on);
+    int (*a20_get)(void *ctx);
+};
+struct xms *xms_new(const struct xms_host *h, u32 cap_kb);     /* 0 without memory */
+void xms_free(struct xms *x);                   /* its blocks given back */
+void xms_call_in(struct xms *x, struct trapframe *tf);  /* its entry: AH the function */
 int phys_copy(u32 dst, u32 src, u32 len);       /* physical addresses, any overlap */
 int phys_owned(u32 base, u32 len);              /* 1 if GLOS owns any of it */
 

@@ -40,6 +40,7 @@
 #include "clock.h"
 #include "timer.h"
 #include "../ndos/dos21.h"
+#include "ems.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
@@ -71,6 +72,12 @@
 #define BIOS_INT21 0xF00Au
 #define BIOS_RMCB 0xF010u               /* NRMCB of them */
 #define BIOS_RESET 0xF0F0u              /* FFFF:0000's jump goes here: an ARPL, its end ("reboot") */
+#define BIOS_XMS  0xF060u               /* its XMS driver's entry (INT 2Fh 4310h): a short jump, three NOPs (as
+                                           drivers start, for those that hook them), the ARPL, a RETF */
+#define EMM_SEG   0xFF10u               /* its EMM's device header at FF10:0000 (EMMXXXX0 at 0Ah), INT 67h at the
+                                           ARPL at 14h */
+#define EMS_LIN   0xD0000u              /* its EMS page frame: 64 KB at D000h, nothing of its own there */
+#define EMS_AUTO  512u                  /* its EMS pages at most: 8 MB (and half the PC's free memory) */
 
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
@@ -157,6 +164,15 @@ struct ndm {
     struct rm_state rmn;                /* its DPMI client's real-mode calls (N6d: rm_call on its thread) */
     struct dpmi_ctx *dpmi;              /* its DPMI client's context (N6d), or 0: loaded while its thread runs */
     u32 bframe;                         /* its BIOS page's frame */
+    /* its XMS and EMS (N6d): its own handles over the PC's frames, its program's profile's memory their cap; its
+       HMA's frames (taken when its A20 is first on; 100000h-10FFFFh shows its first 64 KB while A20 is off, as
+       the 1 MB wrap); its EMS's frames, four a 16 KB page */
+    struct xms *xms;
+    u32 hma[16];
+    u8 a20;
+    struct ems *ems;
+    u32 (*emsf)[4];
+    u32 ems_slots;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -168,6 +184,8 @@ static u32 port_in(struct ndm *m, u32 port, u32 width);
 static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
 static void kb_feed(struct ndm *m);
 static void mouse_event(struct ndm *m, struct trapframe *tf);
+static void extended_end(struct ndm *m);
+static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
 static u32 v_cols(struct ndm *m);
 static u32 v_rows(struct ndm *m);
@@ -250,6 +268,18 @@ static void bios_fill(struct ndm *m)
     b[BIOS_RESET - 0xF000u] = 0x63, b[BIOS_RESET - 0xF000u + 1] = 0xC0;
                                                 /* (FFFF:0000, the reset: JMP F000:F0F0 as a BIOS's, an ARPL there) */
     b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
+    {
+        static const u8 xms[] = { 0xEB, 0x03, 0x90, 0x90, 0x90, 0x63, 0xC0, 0xCB };
+        u8 *h = m->mem + EMM_SEG * 16u;
+
+        memcpy(b + (BIOS_XMS - 0xF000u), xms, sizeof xms);
+        memset(h, 0xFF, 4);                     /* (no next driver) */
+        h[4] = 0x00, h[5] = 0xC0;               /* (a character device, IOCTL) */
+        h[6] = 0x12, h[7] = 0, h[8] = 0x12, h[9] = 0;   /* (its strategy and interrupt: a RETF; nothing calls them) */
+        memcpy(h + 10, "EMMXXXX0", 8);
+        h[0x12] = 0xCB;
+        h[0x14] = 0x63, h[0x15] = 0xC0;
+    }
 }
 
 /* ---- the windows */
@@ -549,6 +579,7 @@ static void end(struct ndm *m, int code, const char *why)
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
+    extended_end(m);                            /* (its XMS's blocks, its EMS's pages, its HMA: N6d) */
     if (m->screen && m->mem) {                  /* (its screen kept for its reader's last send) */
         m->last_cols = v_cols(m), m->last_rows = v_rows(m), m->last_h = m->mem[0x485] ? m->mem[0x485] : 16;
         m->last_cx = m->mem[0x450], m->last_cy = m->mem[0x451];
@@ -809,6 +840,13 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         clock_int(m, tf);
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1687)
         dpmi_1687(tf);                          /* (the DPMI host, its entry in its BIOS page: N6d) */
+    else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x4300 && m->xms)
+        tf->eax = (tf->eax & 0xFFFFFF00u) | 0x80;   /* (its XMS: N6d) */
+    else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x4310 && m->xms) {
+        tf->v86_es = NDM_BIOS_SEG;
+        LO16(tf->ebx, BIOS_XMS);
+    } else if (n == 0x67 && m->ems)
+        ems_int(m, tf);                         /* (its EMS: N6d) */
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
         tf->eax &= 0xFFFFFF00u;                 /* (idle: its time slice given up) */
         sti();
@@ -816,6 +854,205 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         cli();
     } else
         unanswered(m, tf, n);                   /* (INT 2Fh's install checks: none installed, as plain DOS) */
+}
+
+/* ---- its XMS and EMS (N6d) */
+
+/* (the XMS's handle 0: its memory, the HMA's (or the wrap's) above 1 MB; -1 where it has none) */
+static int x_low(void *ctx, u32 lin, u8 *buf, u32 n, int write)
+{
+    struct ndm *m = ctx;
+
+    while (n) {
+        u32 k = 4096 - (lin & 0xFFF);
+        u8 *p, *mapped = 0;
+
+        if (k > n)
+            k = n;
+        if (lin < 0x100000 && its(lin))
+            p = m->mem + lin;
+        else if (lin >= 0x100000 && lin < 0x110000 && !m->a20)
+            p = m->mem + (lin - 0x100000);      /* (the wrap: its first 64 KB) */
+        else if (lin >= 0x100000 && lin < 0x110000 && m->hma[(lin - 0x100000) >> 12])
+            p = mapped = kmap(m->hma[(lin - 0x100000) >> 12] + (lin & 0xFFF));
+        else
+            return -1;
+        if (write)
+            memcpy(p, buf, k);
+        else
+            memcpy(buf, p, k);
+        if (mapped)
+            kunmap(mapped);
+        lin += k, buf += k, n -= k;
+    }
+    return 0;
+}
+
+/* Its A20: 100000h-10FFFFh its HMA's frames (taken, zeroed, the first time it is on), or its first 64 KB again. */
+static void a20_map(struct ndm *m, int on)
+{
+    u32 k;
+
+    if (on && !m->hma[0])
+        for (k = 0; k < 16; k++) {
+            u8 *p;
+
+            if (!(m->hma[k] = pmm_alloc())) {
+                while (k--)
+                    pmm_free(m->hma[k]), m->hma[k] = 0;
+                on = 0;
+                break;
+            }
+            p = kmap(m->hma[k]);
+            memset(p, 0, 4096);
+            kunmap(p);
+        }
+    m->a20 = (u8)(on != 0);
+    for (k = 0; k < 16; k++) {                  /* (MM_MAPPED: freed here, not by mm_space_free_low) */
+        mm_space_set(m->space, 0x100000 + (k << 12), (on ? m->hma[k] : m->frame[k]) | 1u | MM_W | MM_U | MM_MAPPED);
+        invlpg(0x100000 + (k << 12));           /* (its client's space may be the loaded one: the same table) */
+    }
+}
+
+static void x_a20_set(void *ctx, int on)
+{
+    struct ndm *m = ctx;
+
+    if ((on != 0) != m->a20)
+        a20_map(m, on);
+}
+
+static int x_a20_get(void *ctx) { return ((struct ndm *)ctx)->a20; }
+
+static void em_map(void *ctx, int phys, unsigned long id)
+{
+    struct ndm *m = ctx;
+    int k;
+
+    for (k = 0; k < 4; k++) {
+        u32 lin = EMS_LIN + (u32)phys * EMS_PAGE + (u32)k * 4096;
+
+        mm_space_set(m->space, lin, id == EMS_UNMAPPED ? 0 : m->emsf[id][k] | 1u | MM_W | MM_U | MM_MAPPED);
+        invlpg(lin);
+    }
+}
+
+static unsigned long em_alloc(void *ctx)
+{
+    struct ndm *m = ctx;
+    unsigned i;
+    int k;
+
+    for (i = 0; i < m->ems_slots && m->emsf[i][0]; i++)
+        ;
+    if (i == m->ems_slots)
+        return EMS_UNMAPPED;
+    for (k = 0; k < 4; k++) {
+        u8 *p;
+
+        if (!(m->emsf[i][k] = pmm_alloc())) {
+            while (k--)
+                pmm_free(m->emsf[i][k]), m->emsf[i][k] = 0;
+            return EMS_UNMAPPED;
+        }
+        p = kmap(m->emsf[i][k]);
+        memset(p, 0, 4096);                     /* (another program's bytes not seen) */
+        kunmap(p);
+    }
+    return i;
+}
+
+static void em_free(void *ctx, unsigned long id)
+{
+    struct ndm *m = ctx;
+    int k;
+
+    for (k = 0; k < 4; k++)
+        if (m->emsf[id][k])
+            pmm_free(m->emsf[id][k]), m->emsf[id][k] = 0;
+}
+
+static unsigned char *em_page_at(void *ctx, unsigned long id, unsigned off)
+{
+    struct ndm *m = ctx;
+
+    return (unsigned char *)kmap(m->emsf[id][off >> 12]) + (off & 0xFFF);     /* (kmap's ring: as emsvm.c's) */
+}
+
+static void *em_grow(void *old, unsigned long bytes)
+{
+    u32 *o = old ? (u32 *)old - 1 : 0, *n;
+
+    if (!bytes) {
+        if (o)
+            kfree(o);
+        return 0;
+    }
+    if (!(n = kmalloc(bytes + 4)))
+        return 0;
+    n[0] = bytes;
+    if (o) {
+        memcpy(n + 1, o + 1, o[0] < bytes ? o[0] : bytes);
+        kfree(o);
+    }
+    return n + 1;
+}
+
+/* Its XMS and EMS, before its program's first instruction (either may be missing: no memory for it). */
+static void extended(struct ndm *m)
+{
+    static const struct ems_ops ops0 = { 0, em_map, em_alloc, em_free, em_page_at };
+    struct xms_host h = { 0, x_low, x_a20_set, x_a20_get };
+    struct ems_ops ops = ops0;
+    u32 cap = session_profile_memory_kb(m->name), total = pmm_free_frames() / 8;
+
+    a20_map(m, 0);                              /* (the wrap, as a PC's with A20 off) */
+    h.ctx = m;
+    m->xms = xms_new(&h, cap);
+    if (total > EMS_AUTO)
+        total = EMS_AUTO;
+    if (cap && total > cap / 16)
+        total = cap / 16;
+    ops.ctx = m;
+    if (total >= 4 && (m->emsf = kmalloc(sizeof *m->emsf * total)) && (m->ems = kmalloc(sizeof *m->ems))) {
+        memset(m->emsf, 0, sizeof *m->emsf * total);
+        m->ems_slots = total;
+        ems_init(m->ems, &ops, total, EMS_LIN >> 4, m->mem, LOW_END, em_grow);
+        m->mem[0x67 * 4] = 0x14, m->mem[0x67 * 4 + 1] = 0;     /* (its INT 67h at the EMM's ARPL, EMMXXXX0 at
+                                                   the segment's 0Ah; m's: not the starting thread's machine()) */
+        m->mem[0x67 * 4 + 2] = (u8)EMM_SEG, m->mem[0x67 * 4 + 3] = (u8)(EMM_SEG >> 8);
+        m->dos.emm_dev = 1;
+    } else if (m->emsf) {
+        kfree(m->emsf), m->emsf = 0;
+    }
+}
+
+static void extended_end(struct ndm *m)
+{
+    u32 k;
+
+    xms_free(m->xms), m->xms = 0;
+    if (m->ems) {
+        ems_done(m->ems);
+        kfree(m->ems), m->ems = 0;
+    }
+    if (m->emsf)
+        kfree(m->emsf), m->emsf = 0;
+    for (k = 0; k < 16; k++)
+        if (m->hma[k])
+            pmm_free(m->hma[k]), m->hma[k] = 0;
+}
+
+static void ems_int(struct ndm *m, struct trapframe *tf)
+{
+    struct ems_regs er;
+
+    er.ax = tf->eax & 0xFFFF, er.bx = tf->ebx & 0xFFFF, er.cx = tf->ecx & 0xFFFF, er.dx = tf->edx & 0xFFFF;
+    er.si = tf->esi & 0xFFFF, er.di = tf->edi & 0xFFFF, er.ds = tf->v86_ds & 0xFFFF, er.es = tf->v86_es & 0xFFFF;
+    ems_call(m->ems, &er);
+    LO16(tf->eax, er.ax), LO16(tf->ebx, er.bx), LO16(tf->ecx, er.cx), LO16(tf->edx, er.dx);
+    LO16(tf->esi, er.si), LO16(tf->edi, er.di);
+    tf->v86_es = er.es & 0xFFFF;
 }
 
 /* ---- its keyboard (N6b) */
@@ -1632,6 +1869,20 @@ void ndm_exception(struct trapframe *tf)
         answer(m, tf, n);
         return;
     }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_XMS + 5 && m->xms) {
+        xms_call_in(m->xms, tf);                /* (its XMS driver's far call; the RETF after the ARPL returns) */
+        tf->eip = (ip + 2) & 0xFFFF;
+        return;
+    }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == EMM_SEG && ip == 0x14 && m->ems) {
+        tf->eip = pop16(tf);                    /* (INT 67h through its table: as its vectors' ARPLs) */
+        tf->cs = pop16(tf);
+        f = pop16(tf);
+        tf->eflags = (tf->eflags & ~0xFFFu) | (f & 0xFFF & ~EFL_IF) | EFL_IF;
+        vif_set(m, tf, (f & EFL_IF) != 0);
+        ems_int(m, tf);
+        return;
+    }
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
         end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
@@ -2033,6 +2284,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->t->ctx = m;
     m->t->space = m->space;
     m->t->vif = 1;
+    extended(m);
     fpu_fork(m->t);
     listed(m, 1);
     kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s\n", m->name, dos_cur_psp(&m->dos), r.cs,

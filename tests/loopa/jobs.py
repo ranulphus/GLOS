@@ -10061,6 +10061,88 @@ def ndos_dpmi_case(profile, card):
         not bad
 
 
+def ndos_ext_case(profile, card):
+    """N6d (docs/v1/native-dos.md, N6): XMS and EMS in native machines, on a native boot. XMSTEST (its lines on
+    stdout) in a machine: its lines the system VM's XMSTEST's (GLOS's own XMS there; free= and largest= aside, and
+    the HMA's and A20's: the system VM's DOS may hold its HMA, a machine's is its own); EMSTEST in a machine: every
+    check passes (the frame at D000h, EMMXXXX0 at its INT 67h segment and as a device, pages through the frame by
+    its page tables, 57h's moves). Then XMSTEST and EMSTEST in two machines each at once, all passing (but XMSTEST's
+    query-after: 08h's free memory is the PC's, with no cap in a profile, and the others move it); twice, GLOS's
+    free memory and its heap together after the second round as after the first (64 KB apart at most: the heap
+    grows to the most machines alive at once and stays). No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndext-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/XMSTEST.EXE=/TEST/XMSTEST.EXE",
+                                        "--file", "build/ow/dos/EMSTEST.EXE=/TEST/EMSTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]    # (four at once: one connection's sessions, as apps_case's; the
+    checks, info = {"listen": agent.listening()}, ""     # sshd's four slots, one still closing, refused a fifth)
+
+    def xlines(t):
+        return sorted(re.sub(r" (free|largest)=\d+", "", l.strip()) for l in t.replace("\r", "").splitlines()
+                      if l.startswith("HX-XMSTEST ") and not re.search(r"(?i)hma|a20", l))
+
+    def free_kb():
+        t = agent.ssh("glos mem")[1]
+        m, h = re.search(r"free_kb=(\d+)", t), re.search(r"heap_kb=(\d+)", t)
+        return int(m.group(1)) + int(h.group(1)) if m and h else -1
+    try:
+        if checks["listen"]:
+            vm = agent.ssh("C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
+            mx = agent.ssh("glos ndos run C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
+            a, b = xlines(vm[1]), xlines(mx[1])
+            checks["xms-lines"] = bool(a) and a == b and "HX-XMSTEST none" not in mx[1]
+            if not checks["xms-lines"]:
+                info += " xms-diff=%s" % " | ".join(["-" + l for l in a if l not in b] + ["+" + l for l in b if l not in a])[:400]
+            info += " xms=%d" % len(b)
+            me = agent.ssh("glos ndos run C:\\TEST\\EMSTEST.EXE", timeout=300)
+            checks["ems"] = me[0] == 0 and "EMSTEST done failures=0" in me[1]
+            if not checks["ems"]:
+                info += " ems=%r" % "; ".join(l for l in me[1].splitlines() if " FAIL " in l)[:300]
+            out, frees = {}, []
+
+            def one(k, prog):
+                out[k] = agent.ssh("glos ndos run C:\\TEST\\" + prog, timeout=300)
+            for rnd in ("one", "two"):
+                ts = [threading.Thread(target=one, args=(k, p)) for k, p in
+                      (("x1", "XMSTEST.EXE stdout"), ("x2", "XMSTEST.EXE stdout"), ("e1", "EMSTEST.EXE"),
+                       ("e2", "EMSTEST.EXE"))]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                bb = [l for l in b if not l.startswith("HX-XMSTEST query-after ")]
+                for k in ("x1", "x2"):
+                    r = out.get(k) or (255, "", "")
+                    x = [l for l in xlines(r[1]) if not l.startswith("HX-XMSTEST query-after ")]
+                    checks["%s-%s" % (rnd, k)] = x == bb
+                    if x != bb:
+                        info += " %s-%s(rc=%d %s%s)" % (rnd, k, r[0], " | ".join(["-" + l for l in bb if l not in x] +
+                                                                                ["+" + l for l in x if l not in bb])[:300],
+                                                       "" if x else " " + repr((r[1] + r[2])[-200:]))
+                for k in ("e1", "e2"):
+                    r = out.get(k) or (255, "", "")
+                    checks["%s-%s" % (rnd, k)] = r[0] == 0 and "EMSTEST done failures=0" in r[1]
+                    if not checks["%s-%s" % (rnd, k)]:
+                        info += " %s-%s(rc=%d %r)" % (rnd, k, r[0], ("; ".join(l for l in r[1].splitlines() if " FAIL " in l)
+                                                                     or (r[1] + r[2])[-200:])[:300])
+                frees.append(free_kb())
+            checks["memory-back"] = frees[0] > 0 and frees[1] >= frees[0] - 64
+            info += " free_kb=%d,%d" % tuple(frees)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
@@ -15516,6 +15598,7 @@ def main():
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
+            res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]

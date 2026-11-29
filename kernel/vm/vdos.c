@@ -700,7 +700,7 @@ static void ems_entry(void)
     vm_wr8(h + 0x14, 0x63), vm_wr8(h + 0x15, 0xC0);
     arpl[V67] = (u32)seg << 16 | 0x14;
     set_vec(0x67, arpl[V67]);
-    dos_emm_dev = 1;
+    vd.emm_dev = 1;
 }
 
 /* ---- interrupts during a call

@@ -1534,6 +1534,32 @@ app's (whose real-mode calls the VM thread makes for it). The steps, each with i
   a machine's Ctrl+C pass-up to its client's handler is ndm's twin of vdos's VC23; the 1687h block allocated before
   the client's first and freed at the client's end; D0000h out of a machine's UMB chain as its EMS frame; its A20
   by its PTEs, the 1 MB wrap as the VM's.
+- **As built (2026-11-29, branch n6d; GLOS reviewed each step):**
+  - **Step 1:** dl_* reach the running thread's machine; struct rm_state per thread (nests, and DOS's terminate
+    addresses pending).
+  - **The real-mode entries** are in a read-only BIOS page of each machine, F000:F000-FFFF, not an MCB block: no
+    conventional memory, nothing to free. It holds:
+    - the mode switch, nest return, raw switch, terminate and 32 callback ARPLs, a RETF and an INT 21h;
+    - the XMS entry at F000:F060 (EB 03 90 90 90, ARPL, RETF);
+    - the EMM's device header at FF10:0000, INT 67h at its ARPL at 14h;
+    - FFFF:0000's JMP to an ARPL that ends the machine ("reboot");
+    - the date 01/01/99 and model byte FCh.
+    dpmi_stub() gives the running thread's stub, the loader's for the system VM.
+  - **The client's page directory** shares PDE 0 with the machine (mm_space_new_beside). The trampoline is mapped
+    MM_MAPPED into each machine's table, and mm_space_free_low skips MM_MAPPED frames.
+  - **One virtual IF** (current->vif). Under VME a machine starts with VIF set: before N6d its interrupts were off
+    until its own STI. IRQ 13 goes to the machine whose thread ran, its line open as an AT BIOS leaves it; INT 75h
+    is followed by INT 02h.
+  - **Not a machine's yet:** 0800h above 1 MB (no device of the PC's until N6f; 0508h/0509h below 1 MB map its own
+    pages), the GLOS vendor API, the upper-memory stack slots.
+  - **XMS:** xms.c's state per instance (xms_new). Handle 0 is the machine's own memory, and its handles hold at most
+    its program's profile memory.
+  - **HMA and A20:** 16 frames of its own, taken when A20 is first on, by PTEs; while A20 is off, 100000h-10FFFFh
+    shows its first 64 KB (the wrap).
+  - **EMS:** ems.c per machine, frame at D000h by its PTEs, at most 8 MB (half the free memory, its profile's cap);
+    ems_done gives the pages back at its end. EMMXXXX0 is a device name per dos_m (emm_dev).
+  - **Loop A (ndos):** ndos_dpmi_case (DPMICONF machine, alone and two pairs at once) and ndos_ext_case (XMSTEST
+    stdout against the system VM's lines, EMSTEST, two of each at once). Free memory is steady between rounds.
 
 ## N7: Loop A and the gate on native boots
 
