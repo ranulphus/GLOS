@@ -40,6 +40,9 @@ void ndm_mix(s32 *acc, u32 frames, u32 rate);
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
 void ndm_free(struct ndm *m);                           /* its reader has done with it (or gone) */
+/* The characters typed for it that it never read (its end: the shell's type-ahead, as DOS's buffer keeps them for
+   COMMAND.COM): how many, taken. */
+u32 ndm_unread(struct ndm *m, u8 *buf, u32 room);
 void ndm_type(struct ndm *m, const u8 *b, u32 n);       /* its terminal's bytes, typed (NS3) */
 void ndm_input_end(struct ndm *m);                      /* nothing more will be typed: a wait for a key ends it */
 void ndm_stop(struct ndm *m);                           /* its command has gone: it ends */

@@ -326,6 +326,21 @@ u32 ndm_id(const struct ndm *m) { return m->id; }
 
 static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons);
 
+u32 ndm_unread(struct ndm *m, u8 *buf, u32 room)
+{
+    u32 n = 0, f = irq_save(), k;
+
+    for (k = m->dos.ktail; k != m->dos.khead && n < room; k++) {
+        u32 key = m->dos.keys[k % (sizeof m->dos.keys / sizeof m->dos.keys[0])];
+
+        if (key & 0xFF)                         /* (a character's: an arrow or a function key has none) */
+            buf[n++] = (u8)key;
+    }
+    m->dos.ktail = m->dos.khead;
+    irq_restore(f);
+    return n;
+}
+
 /* What the machines play (GLOS's mixer, in its card's interrupt: mixer.c's fill), each machine's into acc. */
 void ndm_mix(s32 *acc, u32 frames, u32 rate)
 {

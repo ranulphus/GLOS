@@ -1220,6 +1220,9 @@ static void mjob_turn(struct shsess *s)
         term_bytes(s, s->mbuf, n);
     if (!done)
         return;
+    s->nahead = (u8)ndm_unread(s->mjob, s->ahead, sizeof s->ahead);    /* (typed ahead and never read: the
+                                                   shell's, as an agent job's are) */
+    s->ahead_at = 0;
     ndm_free(s->mjob);
     s->mjob = 0;
     s->job_on = 0;
