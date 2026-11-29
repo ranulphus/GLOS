@@ -154,6 +154,18 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    short ones (4Eh, 3Dh ...): DIR shows PROGRA~1 where Files shows "Program Files", and COPY, DEL and TYPE take
    only the short name. Their calls move to 71xxh where the DOS has them (71A0h asked), and DIR shows the long
    name in a column on the right as MS-DOS 7.1's does under Windows.
+   *Built (2026-11-29):* the shell's `sh.lfn`, set by its host from 71A0h (with the session's first folder; a
+   line that is only a program asks nothing). With it a folder's entries are long names, each with its 8.3 alias
+   (`sh_dirent.sname`), and paths keep the case typed. DIR puts the alias in its columns and the long name on
+   the right; /B gives the long names, /W the aliases. Patterns match either name ("*.HTM" finds index.html).
+   CD stores each part of its path as its folder has it ("program files" and PROGRA~1 are "Program Files"). REN
+   keeps the new name's case, and Tab puts a name with a space in quotes. The kernel's host makes the calls as
+   71xxh: 714Eh/714Fh/71A1h (DOS dates), 716Ch, 7139h, 713Ah, 7141h, 7143h, 7147h, 7156h, 713Bh; a program goes
+   to the agent and to EXEC by its 8.3 path (7160h). SFTP asks 71A0h at its start too: then a path's names may
+   be long, keep their case, and its calls are 71xxh's (a directory's search a handle of 714Eh's, given back by
+   71A1h). Hosted on FreeDOS or MS-DOS 7.1 without DOSLFN nothing changes. Tests: tests/shell/lfn.txt (the
+   host's: aliases as Windows makes them), Loop A's `SSH_ONLY=lfn` natively (the shell and SFTP, bf6 and the
+   486DX2).
 4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
    `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
 

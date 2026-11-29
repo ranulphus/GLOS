@@ -21,9 +21,11 @@
 #define SH_BATCH   16                   /* batch files that CALL one another, deep */
 #define SH_ARGS    32                   /* a batch file's arguments kept (%0 to %9 are the first ten after SHIFTs) */
 #define SH_MACROS  1024                 /* DOSKEY's macros: NAME=text, each ended by a NUL, the last by two */
+#define SH_NAME    256                  /* a name in a folder: a long one (255 and its NUL) where the DOS has them */
 
 struct sh_dirent {
-    char name[64];                      /* DOS's bytes */
+    char name[SH_NAME];                 /* DOS's bytes: the long name where the DOS has long names (sh.lfn), else 8.3 */
+    char sname[14];                     /* (long names) its 8.3 alias; "" where the name is one already */
     unsigned long size;
     unsigned short date, time;          /* DOS's: ((year - 1980) << 9 | month << 5 | day), (h << 11 | m << 5 | s / 2) */
     unsigned char dir;
@@ -157,7 +159,10 @@ struct sh_batch {
 
 struct sh {
     const struct sh_host *h;
-    char cwd[26][80];                   /* each drive's folder: "C:\", "C:\GUI" */
+    char cwd[26][SH_PATH];              /* each drive's folder: "C:\", "C:\GUI" */
+    int lfn;                            /* the DOS has long names (INT 21h 71xxh), set by the host after sh_start():
+                                           paths keep the case typed, and the hosts' entries are long names, each
+                                           with its 8.3 alias (DIR shows both, as MS-DOS 7.1's under Windows) */
     int drive;                          /* 2: C: */
     char *vars[SH_VARS];                /* NAME=VALUE */
     unsigned char changed[SH_VARS];     /* set by this shell: given to the programs it starts */
@@ -194,7 +199,7 @@ struct sh {
         int (*step)(struct sh *s, int key);     /* its next step with the key: its exit code, or SH_UNDER_WAY */
         char path[SH_PATH];             /* MORE: its file; DELTREE: the one asked about */
         char shown[SH_PATH];            /* DELTREE: that one as it is named in the question */
-        char last[64];                  /* DELTREE: the name a pattern matched last (the next is after it) ... */
+        char last[SH_NAME];             /* DELTREE: the name a pattern matched last (the next is after it) ... */
         int last_dir;                   /* ... and whether it is a folder's (the host lists folders first) */
         char args[SH_LINE];             /* DELTREE: the paths still to do, each ended by a NUL, the last by two */
         const char *at;                 /* ... the one being done */

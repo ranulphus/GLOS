@@ -2233,6 +2233,88 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def lfn_case(profile, card):
+    """Long names in GLOS's own shell (docs/v1/cli.md, after C3a; the owner, 2026-11-29), natively: GLOS's DOS has
+    INT 21h 71xxh, so the shell's names are long (sh.lfn, from 71A0h). Over SSH, each line a session of its own:
+    MD of a folder with spaces in its name, a file written into it by >, DIR with the 8.3 alias in its columns
+    and the long name on the right, TYPE and CD by the names in another case (CD says the folder's own), COPY
+    and REN to long names, DIR /B, DEL by a pattern, RD; the root's listing without it after. Then SFTP (its own
+    71A0h): a folder with spaces made, a file with a long name put, listed, got back the same and renamed, the
+    shell's DIR /B finding the new name, and both removed. (The host's tests have the shell's side:
+    tests/shell/lfn.txt.)"""
+    tag = "lfn-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START lfn", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+    folder = "C:\\Long Folder Name"
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=120)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run('md "%s"' % folder)
+        checks["md"] = rc == 0
+        rc, out = run('echo hello from a long name> "%s\\A Long File.txt"' % folder)
+        checks["write"] = rc == 0
+        rc, out = run('dir "%s"' % folder)
+        checks["dir"] = rc == 0 and re.search(r"^\S+~\d +TXT +\d+ .* A Long File\.txt$", out, re.M) is not None
+        rc, out = run('type "c:\\long folder name\\a long file.txt"')
+        checks["type"] = rc == 0 and "hello from a long name" in out
+        rc, out = run('cd "c:\\LONG FOLDER NAME" && cd')
+        checks["cd"] = rc == 0 and folder.replace("\\\\", "\\") in out
+        rc, out = run('copy "%s\\A Long File.txt" "%s\\Second copy.txt"' % (folder, folder))
+        checks["copy"] = rc == 0 and "1 file(s) copied" in out
+        rc, out = run('ren "%s\\second copy.txt" "Renamed Copy.txt"' % folder)
+        checks["ren"] = rc == 0
+        rc, out = run('dir /b "%s"' % folder)
+        checks["dir-b"] = rc == 0 and [l for l in out.split("\n") if l] == ["A Long File.txt", "Renamed Copy.txt"]
+        rc, out = run('del "%s\\*.txt"' % folder)
+        checks["del"] = rc == 0
+        rc, out = run('rd "%s"' % folder)
+        checks["rd"] = rc == 0
+        rc, out = run("dir /b c:\\")
+        checks["gone"] = rc == 0 and "Long Folder Name" not in out and "TEST" in out
+        # SFTP: a folder and a file with long names, put, listed, got back, renamed; the shell sees the name
+        out_dir = os.path.join(ROOT, "out", agent.proc.run_name)
+        local, back = os.path.join(out_dir, "upload.txt"), os.path.join(out_dir, "back.txt")
+        open(local, "wb").write(b"long names over SFTP\r\n" * 100)
+        if os.path.exists(back):
+            os.remove(back)
+        sf = "/C/SFTP Long Folder"
+
+        def sftp(lines):
+            batch = os.path.join(out_dir, "batch")
+            open(batch, "w").write("".join(l + "\n" for l in lines))
+            p = subprocess.run(["sftp", "-P", str(agent.port)] + agent.base[3:] + ["-i", agent.key, "-b", batch,
+                                                                                  "glos@127.0.0.1"],
+                               capture_output=True, timeout=300)
+            text = (p.stdout + p.stderr).decode("latin-1")
+            said.append("sftp: %s  (exit %d)\n%s" % (" ; ".join(lines), p.returncode, text))
+            return p.returncode, text
+        rc, out = sftp(['mkdir "%s"' % sf, 'put %s "%s/Upload Long Name.txt"' % (local, sf), 'ls -1 "%s"' % sf,
+                        'get "%s/Upload Long Name.txt" %s' % (sf, back),
+                        'rename "%s/Upload Long Name.txt" "%s/Renamed Upload.txt"' % (sf, sf), 'ls -1 "%s"' % sf])
+        checks["sftp-put"] = rc == 0 and "Upload Long Name.txt" in out and os.path.exists(back) \
+            and open(back, "rb").read() == open(local, "rb").read()
+        checks["sftp-rename"] = rc == 0 and "Renamed Upload.txt" in out
+        rc, out = run('dir /b "C:\\SFTP Long Folder"')
+        checks["sftp-shell"] = rc == 0 and [l for l in out.split("\n") if l] == ["Renamed Upload.txt"]
+        rc, out = sftp(['rm "%s/Renamed Upload.txt"' % sf, 'rmdir "%s"' % sf])
+        checks["sftp-rm"] = rc == 0
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "lfn.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def netcli_case(profile, card):
     """C3a's network commands (docs/v1/cli.md) on a real GLOS, over SSH, with SLiRP's network (DHCP gives
     10.0.2.15/24, the gateway 10.0.2.2, the name server 10.0.2.3): IPCONFIG, IPCONFIG /ALL, ip addr and ifconfig say
@@ -14541,6 +14623,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
+            return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
             return 0 if all(r[1] for r in matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
@@ -14565,6 +14649,8 @@ def main():
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
+                res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

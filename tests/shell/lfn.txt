@@ -1,0 +1,36 @@
+# Long names (docs/v1/cli.md, after C3a; the owner, 2026-11-29): a DOS with INT 21h 71xxh (GLOS's own natively,
+# DOSLFN's hosted) has the shell's names long. Names keep the case they were typed in; DIR shows each entry's 8.3
+# alias in its columns and the long name on the right, as MS-DOS 7.1's under Windows, and DIR /B the long names;
+# a pattern matches either name; CD, TYPE, COPY, REN, DEL, MD and RD take long names, in quotes with spaces, in
+# any case, or their aliases.
+lfn
+mkdir C:\Program Files
+file "C:\Program Files\Read Me.txt" hello from a long name
+file C:\index.html page
+file C:\AUTOEXEC.BAT @ECHO OFF
+file C:\notes.txt lower case, 8.3
+> DIR
+> DIR /B
+> DIR *.HTM
+> DIR PROGRA~1
+> CD "program files"
+> CD
+> TYPE "read me.txt"
+> COPY "Read Me.txt" "Another long name.txt"
+> REN "another long name.txt" "Renamed File.txt"
+> DIR /B
+> DEL READ*.TXT
+> DIR /B
+> CD ..
+> MD "New Folder"
+> DIR /W
+> RD "new folder"
+> TYPE C:\PROGRA~1\RENAME~1.TXT
+> COPY *.html C:\PROGRA~1
+> DIR "C:\Program Files" /B
+tree C:\
+# Tab: a long name with a space comes in quotes, closed once it is one file's; a folder's stays open
+tab TYPE C:\PROGRA~1\re
+tab TYPE C:\Prog
+tab TYPE "C:\Program Files\Ren
+tab DIR C:\no
