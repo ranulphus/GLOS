@@ -121,6 +121,23 @@ CELLS = [c[0] for c in JOBS] + [p[0] for p in PROGRAMS] + [s[0] for s in SCRIPTS
 # Quake 2 isn't one of the survey's suites: its map run, as DOS-GL's runner does it.
 survey.SUITES.setdefault("quake2", dict(kind="script", cwd=DOSGL, cmd=["tools/quake/run.sh", "quake2", "g450"]))
 
+# --native (N7, docs/v1/native-dos.md; the owner, 2026-11-29: the census gate's games on native GLOS): each program's
+# GLOS runs on a native disk (tests/loopa/jobs.py's native_args: its files and RUN.BAT's lines, GLOS's own shell in
+# place of GLOS as DOS's shell, a game's D: beside it), its baselines still plain DOS's; HIMEMX boots and the script
+# cells but Quake 2 are not native runs (said, not failed). Quake 2 natively is its map run with no DOSLFN (GLOS's
+# own DOS answers 71A0h) and its console to C:\OUT\Q2OUT.TXT, which must not say "Long file name support not
+# detected" (q2dos's Sys_DetectLFN, seen in a hosted FreeDOS run): GLOS's long names, by a real program.
+NATIVE = False
+sys.path.insert(0, os.path.join(ROOT, "tests", "loopa"))
+import jobs as loopa_jobs  # noqa: E402
+Q2_NATIVE = dict(kind="run", cwd=DOSGL, args=[
+    "--games-file", "tools/quake/games.json", "--game", "quake2", "--card", "g450", "--pre", "SET DGL_STATS=1",
+    "--timeout", "3600", "--idle", "300", "--file", "build/quake/Q2DGL.EXE=D:/QUAKE2/Q2DGL.EXE",
+    "--file", "build/quake/GAMEX86.DXE=D:/QUAKE2/BASEQ2/GAMEX86.DXE", "--pre", "SET DGL_EXIT_AFTER=600",
+    "--cmd", "D:", "--cmd", "CD \\QUAKE2",
+    "--cmd", "Q2DGL.EXE +set gl_mode 3 +set s_initsound 0 +map base1 > C:\\OUT\\Q2OUT.TXT"])
+LFN_WARNING = "Long file name support not detected"
+
 TSRS = {"CTMOUSE.EXE", "CTMOUSE.COM"}           # sessions that go resident change vectors on purpose
 
 # ---- normalisation
@@ -289,10 +306,15 @@ def run_program(job, spec, args, dest, during=None):
     env = dict(os.environ, MGA_DOCKER_NETWORK="host")
     env.pop("MGA_CARD", None)
     name = "gate-" + os.path.relpath(dest, OUT).replace(os.sep, "-")      # (unique: runs go in parallel)
+    img = None
     if spec["kind"] == "run":
         out = os.path.join(MGA, "out", "gate", name)
+        run_args = spec["args"] + args
+        if NATIVE and "--boot-cfg" in args:     # (a GLOS run: natively, from GLOS's own disk; a baseline as it is)
+            run_args = loopa_jobs.native_args(name, run_args, own_shell=True, cwd=spec["cwd"])
+            img = run_args[run_args.index("--hdd") + 1]
         cmd = [os.path.join(MGA, "tools/dev"), "python3", os.path.join(MGA, "tools/loopa/run.py"),
-               "--name", name, "--out", out] + spec["args"] + args
+               "--name", name, "--out", out] + run_args
     else:
         out = os.path.join(spec["cwd"], "out", name)
         env.update(MGAHAL_DIR=MGA, NAME=name, LOOPA_EXTRA_ARGS=" ".join(shlex.quote(a) for a in args))
@@ -301,13 +323,16 @@ def run_program(job, spec, args, dest, during=None):
     p = subprocess.Popen(cmd, cwd=spec["cwd"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     extra = during(out) if during else None
     p.wait()
+    if img:
+        loopa_jobs.native_collect(name, img, out=out)   # (its C:\\OUT: run.py takes nothing from a disk given it)
     for fn in ("status", "serial.log", "result.json"):
         if os.path.exists(os.path.join(out, fn)):
             shutil.copyfile(os.path.join(out, fn), os.path.join(dest, fn))
     for sub in ("", "files"):                   # frames the program dumped (not run.py's screenshots)
         d = os.path.join(out, sub)
         for fn in os.listdir(d) if os.path.isdir(d) else []:
-            if fn.lower().endswith((".png", ".ppm")) and not fn.startswith("screen-") and not fn.endswith(".diff.png"):
+            if fn.lower().endswith((".png", ".ppm") + ((".txt",) if NATIVE and sub else ())) \
+                    and not fn.startswith("screen-") and not fn.endswith(".diff.png"):
                 shutil.copyfile(os.path.join(d, fn), os.path.join(dest, fn))
     if spec["kind"] == "script":
         shutil.rmtree(out, ignore_errors=True)  # not ours to leave in DOS-GL's out/
@@ -448,6 +473,11 @@ def jobs_cell(name, args, direct, jobs_n):
 def program_job(cell, job, spec, boot, kill_at, fresh, direct):
     d = os.path.join(OUT, cell, job, boot)
     res = []
+    if NATIVE and cell == "quake2":
+        spec = Q2_NATIVE
+    if NATIVE and (boot != "default" or spec["kind"] != "run"):
+        return [("%s/%s/%s" % (cell, job, boot), True, "not a native run (%s)" % (
+            "a DOS's own set-up, %s" % boot if boot != "default" else "a script's own runs"))]
     how = baseline(job, spec, boot, os.path.join(d, "base"), fresh)
     base_st = read(os.path.join(d, "base", "status")).strip()
     res.append(("%s/%s/%s/base" % (cell, job, boot), base_st == "PASS", "%s (%s)" % (base_st, how)))
@@ -457,6 +487,11 @@ def program_job(cell, job, spec, boot, kill_at, fresh, direct):
         bad, reports = glos_trouble(read(os.path.join(d, variant, "serial.log")))
         res.append(("%s/%s/%s/%s" % (cell, job, boot, variant), not diffs and not bad,
                     "; ".join(diffs + bad + reports) or "same"))
+        if NATIVE and cell == "quake2" and variant == "glos":  # (GLOS's own long names, as q2dos finds them)
+            q2 = read(os.path.join(d, variant, "Q2OUT.TXT"))
+            res.append(("%s/%s/lfn" % (cell, job), bool(q2.strip()) and LFN_WARNING not in q2,
+                        "no console output" if not q2.strip() else "%r said" % LFN_WARNING if LFN_WARNING in q2
+                        else "long names found (%d lines of output)" % len(q2.splitlines())))
     if boot != "default" or kill_at is None:   # (a kill and a probe for one job of a suite, on the raw boot)
         return res
     kspec, kargs = with_keys(spec, kill_keys(kill_at))
@@ -524,7 +559,10 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=3, help="Loop A runs at once")
     ap.add_argument("--fresh", action="store_true", help="run the baselines again, cached or not")
     ap.add_argument("--no-direct", action="store_true", help="leave out the forced-direct runs")
+    ap.add_argument("--native", action="store_true", help="GLOS's runs on native disks (N7; LOOPA_NATIVE=1 too)")
     a = ap.parse_args()
+    global NATIVE
+    NATIVE = a.native or bool(os.environ.get("LOOPA_NATIVE"))
     if a.action == "list":
         for c in JOBS:
             print("  %-16s jobs     %s" % (c[0], c[3]))

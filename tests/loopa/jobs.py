@@ -241,10 +241,10 @@ NATIVE_STARTS = {}                              # a native run's GLOS starts (na
 
 
 def glos_exits(text, n):
-    """GLOS left n times, the last for good: hosted, n GLOS-EXIT code=0 (DOS started it again); natively, glos
-    restart's n - 1 (code 200: the PC restarts and GLOS starts again) and then 0 (N7)."""
-    if NATIVE:
-        return text.count("GLOS-EXIT code=200") == n - 1 and text.count("GLOS-EXIT code=0") == 1
+    """GLOS left n times, the last for good: hosted, n GLOS-EXIT code=0 (DOS started it again); natively, n starts
+    (glos restart's: the PC restarts and GLOS starts again) and then one end, code 0 (N7)."""
+    if NATIVE:                                  # (a native restart says no GLOS-EXIT: the PC starts again, GLOS-BOOT)
+        return text.count("GLOS-BOOT step=start") == n and text.count("GLOS-EXIT code=0") == 1
     return text.count("GLOS-EXIT code=0") == n
 
 
@@ -267,32 +267,54 @@ def freedos_bin():
     return d
 
 
-def native_args(name, args):
+def native_args(name, args, own_shell=False, cwd=None):
     """run.py's arguments for the case's native run: its files, RUN.BAT's lines and GLOS.EXE's flags made a disk
     GLOS starts from (tools/ndos/native-image.sh), given as --hdd. AUTOEXEC.BAT, which GLOS's shell runs at the
     start, sets PATH and calls C:\\RUN.BAT as Loop A's own does: the lines the hosted RUN.BAT has before GLOS.EXE
     (those after it have no DOS to run in: the run ends at GLOS's own end, native_watch), or all of them when the
-    hosted PC starts GLOS as DOS's shell (--boot-cfg glosshell)."""
+    hosted PC starts GLOS as DOS's shell (--boot-cfg glosshell). own_shell: a glosshell run with no COMMAND.COM of
+    GLOS's beside it (the DOS's under GLOS) runs its lines in GLOS's own shell natively (the census gate's programs,
+    tools/gate/run.py --native); cwd: where the run's relative paths are (a survey job's), else this tree."""
     files, cmds, pre, rest, boot, i = [], [], [], [], "default", 0
-    exe, wrap, xargs = None, "", ""
+    exe, wrap, xargs, game, games_file = None, "", "", None, None
+    here = cwd or ROOT
+
+    def path(p):                                # (a file's source, made absolute where the job's tree has it)
+        return p if os.path.isabs(p) or not os.path.exists(os.path.join(here, p)) else os.path.join(here, p)
     while i < len(args):
         a = args[i]
+        if "=" in a and a.split("=", 1)[0] in ("--args", "--wrap", "--exe", "--game", "--games-file", "--ovl"):
+            a, v = a.split("=", 1)              # (run.py's --args=... form: one word)
+            args = args[:i] + [a, v] + args[i + 1:]
         if a in ("--file", "--cmd", "--pre", "--boot-cfg"):
-            {"--file": files, "--cmd": cmds, "--pre": pre}.get(a, []).append(args[i + 1])
+            v = args[i + 1]
+            if a == "--file":
+                v = path(v.split("=", 1)[0]) + ("=" + v.split("=", 1)[1] if "=" in v else "")
+            {"--file": files, "--cmd": cmds, "--pre": pre}.get(a, []).append(v)
             boot = args[i + 1] if a == "--boot-cfg" else boot
             i += 2
         elif a in ("--exe", "--wrap", "--args"):
-            exe, wrap, xargs = (args[i + 1] if a == "--exe" else exe, args[i + 1] if a == "--wrap" else wrap,
+            exe, wrap, xargs = (path(args[i + 1]) if a == "--exe" else exe, args[i + 1] if a == "--wrap" else wrap,
                                 args[i + 1] if a == "--args" else xargs)
             i += 2
         elif a in ("--game", "--games-file"):  # (a game's D: beside the native disk: run.py attaches it, N7)
-            rest += [a, args[i + 1]]
+            game, games_file = (args[i + 1] if a == "--game" else game, path(args[i + 1]) if a == "--games-file"
+                                else games_file)
+            rest += [a, path(args[i + 1]) if a == "--games-file" else args[i + 1]]
+            i += 2
+        elif a == "--ovl" and own_shell:        # (onto the game's D:, run.py's)
+            rest += [a, path(args[i + 1])]
             i += 2
         elif a in ("--ovl", "--net-dos", "--floppy", "--hdd"):
             raise HostedOnly(a[2:])
         else:
             rest.append(a)
             i += 1
+    if game and not cmds and not exe:           # (the game's own lines, as run.py's RUN.BAT has them: games.json)
+        import json
+        g = json.load(open(games_file or os.path.join(MGA, "tools/games/games.json")))[game]
+        cmds = ["D:", "CD \\" + g["cwd"]] + [(wrap + " " if wrap else "") + l + (" " + xargs if xargs else "")
+                                              for l in g["run"]] + ["C:", "SERSAY HX-GAME-EXIT"]
     if boot not in ("default", "glosshell"):
         raise HostedOnly("--boot-cfg " + boot)  # (HIMEMX, UMBPCI ...: a DOS's own set-up under GLOS: none natively)
     if exe:                                     # (run.py's --exe: the program copied to C:\TEST, and run there behind
@@ -306,7 +328,7 @@ def native_args(name, args):
     dst = {f.split("=", 1)[1].upper() for f in files if "=" in f}
     flags, prog = [], []
     if boot == "glosshell":
-        if "/TEST/COMMAND.COM" not in dst:
+        if "/TEST/COMMAND.COM" not in dst and not own_shell:
             raise HostedOnly("the DOS's COMMAND.COM under GLOS")
         lines = pre + cmds + ["VMODE", "SERSAY HX-EXIT program returned without ending the run", "UTEXIT 124"]
     elif boot == "default":
@@ -400,7 +422,10 @@ def native_args(name, args):
         open(os.path.join(work, "EMPTY"), "w").close()
         put.append(os.path.join(work, "EMPTY") + "=\\TEST\\EMPTY")
     img = os.path.join(work, "c.img")
-    mk = subprocess.run(in_dev(["env", "GLOS_CMDLINE=" + " ".join(["\\TEST"] + flags), "sh", "tools/ndos/native-image.sh",
+    # (256 MB, sparse: glwin's 45 frames of 900 KB filled the 64 MB disk native-image.sh makes by default, and Loop
+    # A's own C: is 492 MB; LOOPA_NATIVE_DISK_MB another size)
+    mk = subprocess.run(in_dev(["env", "GLOS_CMDLINE=" + " ".join(["\\TEST"] + flags),
+                                "GLOS_DISK_MB=" + os.environ.get("LOOPA_NATIVE_DISK_MB", "256"), "sh", "tools/ndos/native-image.sh",
                                 img] + put), cwd=ROOT, capture_output=True)
     if mk.returncode != 0:
         raise RuntimeError("native-image.sh for %s: %s" % (name, mk.stderr.decode("latin-1")[-300:]))
@@ -414,12 +439,12 @@ def run_code(text):
     return int(m.group(1)) if m else None
 
 
-def native_collect(name, img):
+def native_collect(name, img, out=None):
     """A native run's C:\\OUT (the harness's tools' and the programs' files) taken from its disk into the run's
     files\\, its PPM frames made PNGs beside them, as run.py does with the golden disk's (it takes nothing from an
     --hdd disk: a native run's pictures, HX-IMG's and a GL test's frames, were never looked at, N7 2026-11-29)."""
     import struct
-    out = os.path.join(ROOT, "out", name)
+    out = out or os.path.join(ROOT, "out", name)   # (the census gate's runs keep theirs elsewhere)
     files = os.path.join(out, "files")
     try:
         with open(img, "rb") as f:
@@ -6731,12 +6756,16 @@ def games_case(profile, vcard, card, desk):
 
     only = os.environ.get("GAMES_GAME", "")            # fw or doom: that one alone (investigations)
     fw_on, doom_on = only in ("", "fw"), only in ("", "doom")
-    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0), as in a window (glwin_case).
+    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0), as in a window (glwin_case). Both runs at 16 bits
+    # (DGL_COLOR_BITS=16): PrBoom-plus asks for 32 (its own default, honoured since RetroGPU 69ff125), which a Matrox
+    # gives full-screen since 177dcfb, while in a window on GLOS's 16-bit desktop it gets 16, so the frames differed
+    # (gate 73, 2026-11-29; DOSBench pins its PrBoom runs the same way, DOS-GL's 8930eeb).
     name = "games-dos-" + tag
     run(name, ["--machine", profile, "--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
                "--timeout", "3600", "--idle", "300", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
                "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK", "--pre", "SET DOOM_SERIAL=1",
-               "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0"] + doom_files + ["--cmd", "SERSAY HX-START games"]
+               "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0", "--pre", "SET DGL_COLOR_BITS=16"] + doom_files
+        + ["--cmd", "SERSAY HX-START games"]
         + (["--cmd", "C:\\TEST\\FWHEEL.EXE " + fw_args] if fw_on else []) + (["--cmd", doom] if doom_on else [])
         + ["--cmd", "SERSAY HX-DONE 0"])
     dos = open(os.path.join(ROOT, "out", name, "serial.log"), "rb").read().decode("latin-1").replace("\r", "") \
@@ -6751,7 +6780,7 @@ def games_case(profile, vcard, card, desk):
     # Windowed, on GLOS.
     cfg = os.path.join(ROOT, "out", "games-%s.cfg" % tag)         # (not in the run's own directory: run.py empties it)
     with open(cfg, "w") as f:
-        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\n")
+        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\nenv = DGL_COLOR_BITS=16\n")
     agent = Agent("games-" + tag, profile, card, ["--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
         "--file", cfg + "=/TEST/GLOS.CFG", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
         "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK"] + doom_files + [
@@ -14620,6 +14649,8 @@ def main():
         if os.environ.get("DESK_ONLY") == "hoverpair":
             return 0 if all(r[1] for r in matrix(hover_pair_case, pairs, a.jobs)) else 1
         tours = [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile]     # ... and Help's tour
+        if os.environ.get("DESK_ONLY") == "saver":     # (DESK_ONLY=saver: the savers' cases alone)
+            return 0 if all(r[1] for r in matrix(saver_case, savers, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "tour":
             return 0 if all(r[1] for r in matrix(tour_case, tours, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
