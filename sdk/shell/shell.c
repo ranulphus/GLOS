@@ -1345,8 +1345,8 @@ static void dir_folder(struct sh *s, struct dir_opt *o, char *path, const char *
     if ((n = s->h->dir_read(s->h->ctx, path, &e)) < 0)
         return;
     for (i = 0; i < n; i++) {                   /* (those to show first, in their order; the others after) */
-        int show = (match(pat, e[i].name) || same(pat, "*.*")) && (e[i].attr & o->want) == o->want
-                   && !(e[i].attr & o->unwant);
+        unsigned at = e[i].attr | (e[i].dir ? 0x10u : 0);   /* (a folder by its flag too, whatever a host says) */
+        int show = (match(pat, e[i].name) || same(pat, "*.*")) && (at & o->want) == o->want && !(at & o->unwant);
         if (!show)
             continue;
         t = e[i];

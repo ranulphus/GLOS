@@ -110,6 +110,9 @@ static void entry(struct sh_dirent *d, const struct gui_dirent *e)
 {
     snprintf(d->name, sizeof d->name, "%s", e->name);
     d->size = e->size, d->date = e->date, d->time = e->time, d->dir = e->dir;
+    d->attr = (unsigned char)(e->attr | (e->dir ? 0x10 : 0));  /* (it was left as malloc() gave it: DIR, which
+                                                   leaves hidden files out since C1e, hid what it happened to
+                                                   say, and the Terminal's golden had DATA.BIN and DOCS gone) */
 }
 
 static int h_dir_read(void *ctx, const char *dir, struct sh_dirent **out)
