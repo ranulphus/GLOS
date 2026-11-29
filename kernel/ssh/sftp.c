@@ -61,6 +61,7 @@ struct handle {
     u16 dos;                                    /* a file's DOS handle */
     u8 dta[43];                                 /* a directory's find state */
     u32 gen;
+    u8 lfn;                                     /* (long names) a directory's search is 714Eh's: */
     u16 find;                                   /* (long names) a directory's search, 714Eh's handle ... */
     u8 found;                                   /* ... given (an empty root has none) */
     char lname[256];                            /* ... and its first entry's name, kept for READDIR */
@@ -78,7 +79,10 @@ struct sftp {
     u8 inited, gone, homing, eof, ended;        /* homing: asking DOS for the drive (1), its long names (2), the
                                                    current directory (3) */
     u8 lfn;                                     /* the DOS has long names (71A0h) */
-    u8 drive;
+    u8 drive, probe;                            /* (the home's drive; the one 71A0h asks of) */
+    u8 cur;                                     /* ... and this request's drive takes 71xxh's calls */
+    u32 nolfn;                                  /* drives whose 71xxh calls it refused ("not supported", 7100h: a
+                                                   CD's under GLOS's DOS): short names there, as DJGPP does */
     u32 pflags, hidx;
     u64 off;                                    /* READ, WRITE */
     u32 len, done;
@@ -197,6 +201,15 @@ static int name_long(const char *c, u32 n)
             || c[i] == '?' || c[i] == '\\' || c[i] == '|')
             return 0;
     return 1;
+}
+
+/* (long names) The drive a request's path is on (its first part, or the home's): its names long, unless its
+   71xxh calls were refused. */
+static int lfn_at(const struct sftp *s, const u8 *p, u32 n)
+{
+    char d = n >= 2 && p[0] == '/' ? p[1] : s->home[1];
+    int k = (d | 32) - 'a';
+    return s->lfn && !(k >= 0 && k < 26 && (s->nolfn >> k & 1));
 }
 
 /* p (relative to home unless it starts with '/') resolved into out as
@@ -515,8 +528,8 @@ static int start(struct sftp *s, const u8 *p, u32 n)
     switch (s->type) {
     case FXP_REALPATH:
         a = getstr(&r, &an);
-        if (r.err || normalise(s->home, a, an, s->path, s->lfn) != 0)
-            return status(s, FX_NO_SUCH_FILE, s->lfn ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
+        if (r.err || normalise(s->home, a, an, s->path, s->cur = (u8)lfn_at(s, a, an)) != 0)
+            return status(s, FX_NO_SUCH_FILE, s->cur ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
         name1(s, s->path, 0, 1);
         return 1;
     case FXP_STAT:
@@ -527,8 +540,8 @@ static int start(struct sftp *s, const u8 *p, u32 n)
     case FXP_RMDIR:
     case FXP_OPEN:
         a = getstr(&r, &an);
-        if (r.err || normalise(s->home, a, an, s->path, s->lfn) != 0)
-            return status(s, FX_NO_SUCH_FILE, s->lfn ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
+        if (r.err || normalise(s->home, a, an, s->path, s->cur = (u8)lfn_at(s, a, an)) != 0)
+            return status(s, FX_NO_SUCH_FILE, s->cur ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
         if (s->path[1] == 0 || ((s->type == FXP_STAT || s->type == FXP_LSTAT) && s->path[2] == 0)) {
             u8 at[32];
             if (s->type == FXP_STAT || s->type == FXP_LSTAT)
@@ -541,13 +554,14 @@ static int start(struct sftp *s, const u8 *p, u32 n)
     case FXP_RENAME:
         a = getstr(&r, &an);
         b = getstr(&r, &bn);
-        if (r.err || normalise(s->home, a, an, s->path, s->lfn) != 0 || normalise(s->home, b, bn, s->path2, s->lfn) != 0
+        if (r.err || normalise(s->home, a, an, s->path, s->cur = (u8)lfn_at(s, a, an)) != 0
+            || normalise(s->home, b, bn, s->path2, s->cur) != 0
             || !s->path[1] || !s->path[2] || !s->path2[1] || !s->path2[2])
-            return status(s, FX_NO_SUCH_FILE, s->lfn ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
+            return status(s, FX_NO_SUCH_FILE, s->cur ? "not a DOS path" : "not a DOS path (8.3 names only)"), 1;
         dos_path(s->path, s->dos1);
         dos_path(s->path2, s->dos2);
         begin(s, s->dos1, s->dos2);
-        call(&s->req, 0, s->lfn ? 0x7156 : 0x5600, 0, 0, PATH_AT);
+        call(&s->req, 0, s->cur ? 0x7156 : 0x5600, 0, 0, PATH_AT);
         s->req.r[0].di = s->lfn ? LPATH2_AT : PATH2_AT;
         post(s);
         return 0;
@@ -576,7 +590,7 @@ static int start(struct sftp *s, const u8 *p, u32 n)
             u32 k = (u32)strlen(s->dos1);
             strcpy((char *)s->req.in + PATH_AT + k, s->dos1[k - 1] == '\\' ? "*.*" : "\\*.*");
         }
-        if (s->lfn)
+        if (s->cur)
             lfind(s, 1, 0);
         else
             find(s, 1, 0);
@@ -588,7 +602,7 @@ static int start(struct sftp *s, const u8 *p, u32 n)
         begin(s, s->dos1, 0);
         {
             u16 fn = s->type == FXP_REMOVE ? 0x41 : s->type == FXP_MKDIR ? 0x39 : 0x3A;
-            call(&s->req, 0, s->lfn ? (u16)(0x7100 | fn) : (u16)(fn << 8), 0, 0, PATH_AT);     /* (long names:
+            call(&s->req, 0, s->cur ? (u16)(0x7100 | fn) : (u16)(fn << 8), 0, 0, PATH_AT);     /* (long names:
                                                    7141h with SI 0, 7139h, 713Ah) */
         }
         post(s);
@@ -598,7 +612,7 @@ static int start(struct sftp *s, const u8 *p, u32 n)
         if (r.err)
             return status(s, FX_BAD_MESSAGE, "short open"), 1;
         begin(s, s->dos1, 0);
-        if (s->lfn) {                           /* (716Ch: the access in BX, what to do in DX) */
+        if (s->cur) {                           /* (716Ch: the access in BX, what to do in DX) */
             u32 f = s->pflags;
             call(&s->req, 0, 0x716C, (f & PF_WRITE) ? ((f & PF_READ) ? 2 : 1) : 0, 0,
                  !(f & PF_CREAT) ? 0x01 : (f & PF_EXCL) ? 0x10 : (f & PF_TRUNC) ? 0x12 : 0x11);
@@ -613,7 +627,7 @@ static int start(struct sftp *s, const u8 *p, u32 n)
         post(s);
         return 0;
     case FXP_CLOSE:
-        if (s->h[s->hidx].dir && s->lfn && s->h[s->hidx].found) {
+        if (s->h[s->hidx].dir && s->h[s->hidx].lfn && s->h[s->hidx].found) {
             lfind_end(s, s->h[s->hidx].find);  /* (its search given back) */
             post(s);
             return 0;
@@ -673,12 +687,12 @@ static int start(struct sftp *s, const u8 *p, u32 n)
                 return status(s, FX_FAILURE, "not a directory"), 1;
             if (h->first) {
                 h->first = 0;
-                name1(s, s->lfn ? h->lname : (const char *)h->dta + 0x1E, h->dta, 0);
+                name1(s, h->lfn ? h->lname : (const char *)h->dta + 0x1E, h->dta, 0);
                 return 1;
             }
-            if (s->lfn && !h->found)
+            if (h->lfn && !h->found)
                 return status(s, FX_EOF, ""), 1;
-            if (s->lfn)
+            if (h->lfn)
                 lfind(s, 0, h->find);
             else
                 find(s, 0, h->dta);
@@ -714,18 +728,24 @@ static int resume(struct sftp *s)
         return 1;
     }
     if (q->error) {
-        if (s->type == FXP_OPEN && q->error == 2 && (s->pflags & PF_CREAT) && s->phase == 0 && !s->lfn) {
+        if (q->error == 0x7100 && s->cur && s->path[1] && s->type != FXP_READDIR && s->type != FXP_CLOSE) {
+            s->nolfn |= 1u << ((s->path[1] | 32) - 'a');    /* (refused there, a CD's drive: short names on it from
+                                                   now, and the request again, made the short way) */
+            return start(s, s->in + s->in_off + 4, s->plen);
+        }
+        if (s->type == FXP_OPEN && q->error == 2 && (s->pflags & PF_CREAT) && s->phase == 0 && !s->cur) {
             s->phase = 1;                       /* not there: create it */
             begin(s, s->dos1, 0);
             call(&s->req, 0, 0x3C00, 0, 0, PATH_AT);
             post(s);
             return 0;
         }
-        if (s->type == FXP_OPENDIR && s->lfn && (q->error == 0x12 || q->error == 2)) {
+        if (s->type == FXP_OPENDIR && s->cur && (q->error == 0x12 || q->error == 2)) {
             i = new_handle(s);                  /* (long names) an empty root: no search to keep */
             if (i < 0)
                 return status(s, FX_FAILURE, "too many handles"), 1;
             s->h[i].dir = 1;
+            s->h[i].lfn = 1;
             return handle_reply(s, (u32)i), 1;
         }
         if (s->type == FXP_OPENDIR && q->error == 0x12 && q->ran == 2) {
@@ -741,7 +761,7 @@ static int resume(struct sftp *s)
             return status(s, FX_EOF, ""), 1;
         return status(s, dos_status(q->error), "DOS refused it"), 1;
     }
-    if (s->lfn)                                 /* (a record's: as a DTA for attrs() and name1()) */
+    if (s->type == FXP_READDIR ? h->lfn : s->cur)   /* (a record's: as a DTA for attrs() and name1()) */
         switch (s->type) {
         case FXP_STAT:
         case FXP_LSTAT:
@@ -763,6 +783,7 @@ static int resume(struct sftp *s)
                 return 0;
             }
             s->h[i].dir = 1;
+            s->h[i].lfn = 1;
             s->h[i].first = 1;
             s->h[i].found = 1;
             s->h[i].find = q->r[0].ax;
@@ -874,16 +895,17 @@ static void home_ask(struct sftp *s)
         memset(&s->req, 0, sizeof s->req);
         call(&s->req, 0, 0x1900, 0, 0, 0);
     } else if (s->homing == 2) {
-        char root[4] = { (char)('A' + s->drive), ':', '\\', 0 };
+        char root[4] = { (char)('A' + s->probe), ':', '\\', 0 };
         begin(s, root, 0);
         call(&s->req, 0, 0x71A0, 0, 32, PATH_AT);       /* (ES:DI 32 bytes for the file system's name) */
         s->req.r[0].di = PATH2_AT;
     } else {
         memset(&s->req, 0, sizeof s->req);
-        call(&s->req, 0, s->lfn ? 0x7147 : 0x4700, 0, 0, 0);
+        s->cur = s->lfn && !(s->nolfn >> s->drive & 1);
+        call(&s->req, 0, s->cur ? 0x7147 : 0x4700, 0, 0, 0);
         s->req.r[0].si = PATH_AT;
         s->req.out = (u8 *)s->dos1;
-        s->req.out_len = s->lfn ? NAMES - 4 : 64;
+        s->req.out_len = s->cur ? NAMES - 4 : 64;
         s->req.out_at = PATH_AT;
     }
     post(s);
@@ -893,12 +915,17 @@ static void home_set(struct sftp *s)
 {
     u32 n = 0, i;
     if (s->homing == 1) {
-        s->drive = s->req.error ? 2 : (u8)(s->req.r[0].ax & 0xFF);
+        s->drive = s->probe = s->req.error ? 2 : (u8)(s->req.r[0].ax & 0xFF);
         s->homing = 2;
         return;
     }
     if (s->homing == 2) {
         s->lfn = !s->req.error && s->req.r[0].ax != 0x7100 && (s->req.r[0].bx & 0x4000);
+        if (!s->lfn && s->req.error == 0x7100 && s->probe != 2) {
+            s->nolfn |= 1u << s->probe;         /* (the home on a CD's drive: C:'s asked, where the DOS may have them) */
+            s->probe = 2;
+            return;
+        }
         s->homing = 3;
         return;
     }
@@ -907,11 +934,11 @@ static void home_set(struct sftp *s)
         return;                                 /* "/C" then */
     s->home[n++] = '/';
     s->home[n++] = (char)('A' + s->drive);
-    s->dos1[(s->lfn ? NAMES - 4 : 64) - 1] = 0;
+    s->dos1[(s->cur ? NAMES - 4 : 64) - 1] = 0;
     for (i = 0; s->dos1[i] && n < sizeof s->home - 2; i++) {
         if (i == 0)
             s->home[n++] = '/';
-        s->home[n++] = s->dos1[i] == '\\' ? '/' : s->lfn ? s->dos1[i] : up(s->dos1[i]);
+        s->home[n++] = s->dos1[i] == '\\' ? '/' : s->cur ? s->dos1[i] : up(s->dos1[i]);
     }
     s->home[n] = 0;
 }
@@ -963,7 +990,7 @@ int sftp_service(struct sftp *s)
     }
     if (s->gone && !s->busy) {                  /* close what the client left open, then go */
         for (i = 0; i < NHANDLES; i++)
-            if (s->h[i].used && s->h[i].dir && s->lfn && s->h[i].found) {
+            if (s->h[i].used && s->h[i].dir && s->h[i].lfn && s->h[i].found) {
                 s->h[i].used = 0;               /* (long names: a directory's search given back) */
                 lfind_end(s, s->h[i].find);
                 s->type = FXP_CLOSE;
