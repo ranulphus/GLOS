@@ -44,7 +44,7 @@ struct ndcmd {
     void (*kick)(void);
     struct ndm *machine;                /* NDOS RUN's, while it runs: what the client types goes to it */
     int exclusive;                      /* FORMAT: no other NDOS command meanwhile (the rest run side by side: N6a) */
-    char tail[130];                     /* RUN's command tail (its own: commands run at once) */
+    char run_tail[130];                 /* RUN's command tail (its own: commands run at once) */
     u8 pre[1024];                       /* ... and what was typed before it started */
     u32 npre;
 };
@@ -464,13 +464,13 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     name[sizeof name - 1] = 0;
     tail = strchr(name, ' ');
     if (tail) {
-        char *t = c->tail;                      /* (DOS's tail keeps the space before it: " abc"; the command's own,
+        char *t = c->run_tail;                  /* (DOS's tail keeps the space before it: " abc"; the command's own,
                                                    not a static: two RUNs at once had one, 2026-11-29) */
 
         *tail++ = 0;
         t[0] = ' ';
-        strncpy(t + 1, tail, sizeof c->tail - 2);
-        t[sizeof c->tail - 1] = 0;
+        strncpy(t + 1, tail, sizeof c->run_tail - 2);
+        t[sizeof c->run_tail - 1] = 0;
         tail = t;
     }
     if (!strcmp(name, "HELLO") || !strcmp(name, "hello")) {
