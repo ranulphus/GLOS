@@ -241,10 +241,10 @@ NATIVE_STARTS = {}                              # a native run's GLOS starts (na
 
 
 def glos_exits(text, n):
-    """GLOS left n times, the last for good: hosted, n GLOS-EXIT code=0 (DOS started it again); natively, glos
-    restart's n - 1 (code 200: the PC restarts and GLOS starts again) and then 0 (N7)."""
-    if NATIVE:
-        return text.count("GLOS-EXIT code=200") == n - 1 and text.count("GLOS-EXIT code=0") == 1
+    """GLOS left n times, the last for good: hosted, n GLOS-EXIT code=0 (DOS started it again); natively, n starts
+    (glos restart's: the PC restarts and GLOS starts again) and then one end, code 0 (N7)."""
+    if NATIVE:                                  # (a native restart says no GLOS-EXIT: the PC starts again, GLOS-BOOT)
+        return text.count("GLOS-BOOT step=start") == n and text.count("GLOS-EXIT code=0") == 1
     return text.count("GLOS-EXIT code=0") == n
 
 
@@ -400,7 +400,10 @@ def native_args(name, args):
         open(os.path.join(work, "EMPTY"), "w").close()
         put.append(os.path.join(work, "EMPTY") + "=\\TEST\\EMPTY")
     img = os.path.join(work, "c.img")
-    mk = subprocess.run(in_dev(["env", "GLOS_CMDLINE=" + " ".join(["\\TEST"] + flags), "sh", "tools/ndos/native-image.sh",
+    # (256 MB, sparse: glwin's 45 frames of 900 KB filled the 64 MB disk native-image.sh makes by default, and Loop
+    # A's own C: is 492 MB; LOOPA_NATIVE_DISK_MB another size)
+    mk = subprocess.run(in_dev(["env", "GLOS_CMDLINE=" + " ".join(["\\TEST"] + flags),
+                                "GLOS_DISK_MB=" + os.environ.get("LOOPA_NATIVE_DISK_MB", "256"), "sh", "tools/ndos/native-image.sh",
                                 img] + put), cwd=ROOT, capture_output=True)
     if mk.returncode != 0:
         raise RuntimeError("native-image.sh for %s: %s" % (name, mk.stderr.decode("latin-1")[-300:]))
