@@ -2141,8 +2141,10 @@ void ed_draw(struct ed *e)
                 emits(e, t);
             }
             if (e->ofg != w->fg || e->obg != w->bg) {
-                snprintf(t, sizeof t, "\x1b[0;%d;%dm", w->fg < 8 ? 30 + w->fg : 90 + w->fg - 8,
-                         w->bg < 8 ? 40 + w->bg : 100 + w->bg - 8);
+                /* (the PC's colours in ANSI's order: blue is 1 on the PC, 4 to a terminal; cyan 3, 6) */
+                static const unsigned char ansi[8] = { 0, 4, 2, 6, 1, 5, 3, 7 };
+                snprintf(t, sizeof t, "\x1b[0;%d;%dm", w->fg < 8 ? 30 + ansi[w->fg] : 90 + ansi[w->fg - 8],
+                         w->bg < 8 ? 40 + ansi[w->bg] : 100 + ansi[w->bg - 8]);
                 emits(e, t);
                 e->ofg = w->fg, e->obg = w->bg;
             }

@@ -119,6 +119,15 @@ static void screen(void)
     printf("---\n");
 }
 
+/* A row's colours as the terminal has them, said as the PC's (1 blue, 3 cyan, 7 grey ...): the terminal's are
+   ANSI's (4 blue, 6 cyan), so an editor that sent the PC's numbers as they are shows here as other digits (it did,
+   2026-11-28: the text on red, the status line yellow, on a real terminal). */
+static int pc_colour(unsigned c)
+{
+    static const unsigned char pc[8] = { 0, 4, 2, 6, 1, 5, 3, 7 };
+    return c < 8 ? pc[c] : c < 16 ? 8 + pc[c - 8] : -1;
+}
+
 static void colours(int y)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -126,8 +135,9 @@ static void colours(int y)
     printf("colours %d: ", y);
     for (x = 0; x < vt.cols && y < vt.rows; x++) {
         const struct vt_cell *c = vt.cell + y * VT_COLS_MAX + x;
-        putchar(c->fg < 16 ? hex[c->fg] : '?');
-        putchar(c->bg < 16 ? hex[c->bg] : '?');
+        int f = pc_colour(c->fg), b = pc_colour(c->bg);
+        putchar(f >= 0 ? hex[f] : '?');
+        putchar(b >= 0 ? hex[b] : '?');
         putchar(' ');
     }
     printf("\n");
