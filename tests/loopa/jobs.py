@@ -1068,9 +1068,9 @@ def cache(profile, boot):
         run("cache-plain-" + tag, common + ["--cmd", (t % (1, ops)) + " > C:\\OUT\\P.TXT", "--cmd", "SERSAY HX-DONE 0"])
         r = {"P": tort(files("cache-plain-" + tag).get("P.TXT", ""))}
         st, serial = run("cache-tort-" + tag, common + [
-            "--cmd", "CONFIG SET cache enabled off", "--cmd", (t % (1, ops)) + " > C:\\OUT\\OFF.TXT",
-            "--cmd", "CONFIG SET cache enabled on", "--cmd", (t % (1, ops)) + " > C:\\OUT\\ON.TXT",
-            "--cmd", "CONFIG SET cache enabled verify", "--cmd", (t % (1, ops)) + " > C:\\OUT\\VER.TXT", "--cmd", end])
+            "--cmd", "CONFIG set cache enabled off", "--cmd", (t % (1, ops)) + " > C:\\OUT\\OFF.TXT",
+            "--cmd", "CONFIG set cache enabled on", "--cmd", (t % (1, ops)) + " > C:\\OUT\\ON.TXT",
+            "--cmd", "CONFIG set cache enabled verify", "--cmd", (t % (1, ops)) + " > C:\\OUT\\VER.TXT", "--cmd", end])
         f = files("cache-tort-" + tag)
         r.update({k: tort(f.get(k + ".TXT", "")) for k in ("OFF", "ON", "VER")})
         e = re.search(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* mismatches=(\d+)", serial)
@@ -1080,8 +1080,8 @@ def cache(profile, boot):
         checks["tort-clean"] = "GLOS-PANIC" not in serial and "GLOS-WARN" not in serial
         cfg = batfile("cache-mem-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "size = 1"])
         st2, s2 = run("cache-small-" + tag, common + ["--file", cfg + "=/TEST/GLOS.CFG",
-            "--cmd", "CONFIG SET cache enabled on", "--cmd", ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SM.TXT",
-            "--cmd", "CONFIG SET cache enabled off",
+            "--cmd", "CONFIG set cache enabled on", "--cmd", ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SM.TXT",
+            "--cmd", "CONFIG set cache enabled off",
             "--cmd", ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SMOFF.TXT", "--cmd", end])
         f2 = files("cache-small-" + tag)
         a, b = tort(f2.get("SM.TXT", "")), tort(f2.get("SMOFF.TXT", ""))
@@ -1092,7 +1092,7 @@ def cache(profile, boot):
             "C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN %d > C:\\OUT\\R%d.TXT" % (lba, i)
             for i, lba in enumerate((0, 32768, 65536))] + ["C:\\TEST\\LAZYCHK.EXE", "C:\\TEST\\XMSBIG.EXE"])
         st3, s3 = run("cache-mem-" + tag, common + ["--file", fill + "=/TEST/FILL.BAT",
-            "--cmd", "CONFIG SET cache enabled on", "--cmd", "CALL C:\\TEST\\FILL.BAT", "--cmd", end])
+            "--cmd", "CONFIG set cache enabled on", "--cmd", "CALL C:\\TEST\\FILL.BAT", "--cmd", end])
         m = re.search(r"HX-LAZY largest=(\d+) first=(\d) second=(\d) zero=(\d) kept=(\d) huge=(\d)", s3)
         x = re.search(r"HX-XMSBIG largest=(\d+) total=(\d+) alloc=(\S+) moved=(\w+)", s3)
         e3 = re.search(r"GLOS-CACHE end mode=\w+ .* reclaims=(\d+) mismatches=0", s3)
@@ -1227,7 +1227,8 @@ def cache(profile, boot):
             checks["agent-modes"] = j2.get("mode") == "verify" and j2.get("mismatches") == 0 \
                 and re.match(r"sectors=[1-9]\d* distinct=[1-9]", lbas) is not None and j3.get("mode") == "off" \
                 and rc4 == 0 and j4.get("mode") == "on" and j4.get("blocks") == 0
-            checks["agent-p7"] = bool(own7) and int(own7.group(1).replace(",", "")) <= 8192
+            if not NATIVE:                      # (P7 is DOS's MEM /C beside GLOS: hosted mode's)
+                checks["agent-p7"] = bool(own7) and int(own7.group(1).replace(",", "")) <= 8192
         agent.ssh("glos exit")
     except (subprocess.TimeoutExpired, KeyError, ValueError):
         checks["agent"] = False
@@ -14987,7 +14988,7 @@ def main():
         cases = [c for c in UMA_CASES if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(umaprobe, cases, a.jobs)) else 1
     if a.suite == "cache":                      # (bf6 with HIMEMX and the 486 raw, unless asked)
-        cc = combos if (a.profile or a.boot) else [("bf6", "himemx"), ("486dx2", "default")]
+        cc = combos if (a.profile or a.boot) else [("bf6", "default" if NATIVE else "himemx"), ("486dx2", "default")]
         return 0 if all(r[1] for r in matrix(cache, cc, a.jobs)) else 1
     if a.suite == "sched":
         return 0 if all(r[1] for r in matrix(lambda p, b: m2(p, b, True), combos, a.jobs)) else 1
