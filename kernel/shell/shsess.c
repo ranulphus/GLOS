@@ -701,7 +701,9 @@ static int mcb_chain(struct shsess *s, struct sh_mem_block *b, int max)
                 sh_fmt(x->name, sizeof x->name, "SYSTEM");
                 x->type = name[0] == 'S' && name[1] == 'C' ? SH_MB_SYSPROG : SH_MB_SYSDATA;
             } else {
-                sh_fmt(x->name, sizeof x->name, "%s", name);
+                /* (GLOS's own, the loader's PSP, has no name in its MCB natively: GLOS's DOS started it, not
+                   DOS's EXEC from GLOS.EXE. "GLOS", as MS-DOS's MEM shows it hosted) */
+                sh_fmt(x->name, sizeof x->name, "%s", !name[0] && owner == vm.loader_psp ? "GLOS" : name);
                 x->type = owner == mem ? SH_MB_PROGRAM : vm_rd16((owner << 4) + 0x2C) == mem ? SH_MB_ENV : SH_MB_DATA;
             }
         }

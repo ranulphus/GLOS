@@ -2368,13 +2368,15 @@ def cli_case(profile, card):
         checks["mem"] = rc == 0 and m is not None and int(m.group(1)) == 640 and big is not None \
             and 400 <= int(big.group(1)) <= 640
         rc, out = run("mem /c")
-        checks["mem-c"] = rc == 0 and "COMMAND" in out.upper()
+        checks["mem-c"] = rc == 0 and ("GLOS" if NATIVE else "COMMAND") in out.upper()     # (natively GLOS's
+        # shell is the shell: no COMMAND.COM stays; GLOS's own block, named as hosted)
         rc, out = run("chkdsk c:")
         checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out
         rc, out = run("dir /s /b /o:n c:\\test")     # (C1e: DIR's switches)
-        checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOS.EXE" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
+        small = "COMMAND  COM" if NATIVE else "GLOS     EXE"    # (natively C:\TEST has no GLOS.EXE)
+        checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOSK.BIN" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
         rc, out = run("dir /a:-d /o:-s c:\\test")
-        checks["dir-o"] = rc == 0 and 0 <= out.upper().find("GLOSK") < out.upper().find("GLOS     EXE") \
+        checks["dir-o"] = rc == 0 and 0 <= out.upper().find("GLOSK") < out.upper().find(small) \
             and "<DIR>" not in out
         rc, out = run("tree c:\\test")
         checks["tree"] = rc in (0, 1) and ("Folder PATH listing" in out or "Directory PATH listing" in out
@@ -2382,10 +2384,15 @@ def cli_case(profile, card):
         rc, out = run("label c:")
         checks["label"] = "Volume Serial Number is" in out
         was = re.search(r"Volume in drive C is (.*?)\s*\r?$", out, re.M)
-        rc, out = run("label c:glos cli")          # (FreeDOS's kernel makes no label by DOS's FCB calls: refused)
-        rc2, out2 = run("vol c:")
-        checks["label-refused"] = rc != 0 and "FreeDOS" in out and "GLOS CLI" not in out2 \
-            and (not was or ("Volume in drive C is " + was.group(1)) in out2)
+        rc, out = run("label c:glos cli")          # (FreeDOS's kernel makes no label by DOS's FCB calls: refused;
+        rc2, out2 = run("vol c:")                  # GLOS's own DOS makes it, natively)
+        if NATIVE:
+            checks["label-set"] = rc == 0 and "Volume in drive C is GLOS CLI" in out2
+        else:
+            checks["label-refused"] = rc != 0 and "FreeDOS" in out and "GLOS CLI" not in out2 \
+                and (not was or ("Volume in drive C is " + was.group(1)) in out2)
+        rc, out = run("CONFIG GET REGION CODEPAGE")    # (glos config's words in capitals, as at a DOS prompt)
+        checks["config-caps"] = rc == 0 and out.strip() != "" and "no such" not in out and "usage" not in out
         rc, out = run("keyb")
         checks["keyb"] = "Current keyboard code" in out
         rc, out = run("mode con")
@@ -2412,7 +2419,7 @@ def cli_case(profile, card):
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     finally:
-        with open(os.path.join(ROOT, "out", "ssh-" + tag, "cli.txt"), "w") as f:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "cli.txt"), "w") as f:     # (LOOPA_SUFFIX's)
             f.write("\n".join(said))
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
