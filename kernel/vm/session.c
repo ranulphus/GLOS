@@ -723,6 +723,21 @@ int session_direct(void)
                           || (ses.prof && (ses.prof->flags & BI_PROF_DIRECT)));
 }
 
+/* The memory a program's profile gives it (a native machine's client's cap, N6d): KB, 0 for none. */
+u32 session_profile_memory_kb(const char *name)
+{
+    char up[16];
+    u32 i;
+    struct bi_profile tmp;
+    const struct bi_profile *p;
+
+    for (i = 0; name[i] && i < sizeof up - 1; i++)
+        up[i] = name[i] >= 'a' && name[i] <= 'z' ? (char)(name[i] - 32) : name[i];
+    up[i] = 0;
+    p = profile_for(up, &tmp);
+    return p ? p->memory_kb : 0;
+}
+
 int session_profile_known(const char *name)
 {
     char up[16];

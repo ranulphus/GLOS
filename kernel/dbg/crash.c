@@ -58,11 +58,11 @@ static void prog_path(char *out, u32 n)
         return;
     a = dctx->env_seg * 16u;
     end = a + 0x8000;
-    while (a + 1 < end && (vm_rd8(a) || vm_rd8(a + 1)))
+    while (a + 1 < end && (dl_rd8(a) || dl_rd8(a + 1)))
         a++;
-    if (a + 1 >= end || vm_rd16(a + 2) == 0)
+    if (a + 1 >= end || dl_rd16(a + 2) == 0)
         return;
-    for (a += 4; i + 1 < n && (c = vm_rd8(a + i)) >= ' ' && c < 0x7F; i++)
+    for (a += 4; i + 1 < n && (c = dl_rd8(a + i)) >= ' ' && c < 0x7F; i++)
         out[i] = (char)c;
     out[i] = 0;
 }
@@ -101,7 +101,7 @@ static int dos(struct trapframe *tf, struct rmregs *r)
 static void put_str(u32 lin, const char *s)
 {
     do
-        vm_wr8(lin++, (u8)*s);
+        dl_wr8(lin++, (u8)*s);
     while (*s++);
 }
 
@@ -118,7 +118,8 @@ static int write_file(struct trapframe *tf, char *name, u32 n, const char *t, u3
         ksnprintf(name, n, "none why=memory");
         return -1;
     }
-    if (!app_cur() && vm.indos && vm_rd8(vm.indos)) {
+    if (!dctx->machine && !app_cur() && vm.indos && vm_rd8(vm.indos)) {   /* (a machine's DOS: never in a call while
+                                                   its client runs, N6d) */
         ksnprintf(name, n, "none why=indos");
         return -1;
     }
@@ -132,7 +133,7 @@ static int write_file(struct trapframe *tf, char *name, u32 n, const char *t, u3
     seg = (u16)r.eax;
     lin = seg * 16u;
     for (i = 0; i < tn; i++)
-        vm_wr8(lin + 64 + i, (u8)t[i]);
+        dl_wr8(lin + 64 + i, (u8)t[i]);
     vm_glos_home(home, sizeof home);            /* (GLOS's own folder, whatever its drive: not C: by name) */
     ksnprintf(dir, sizeof dir, "%s%sCRASH", home, home[strlen(home) - 1] == '\\' ? "" : "\\");
     if (strlen(dir) + 14 > 64) {                /* (the name's room in the block above) */
@@ -232,6 +233,7 @@ void crash_report(struct trapframe *tf, const char *why)
         ksnprintf(note, sizeof note, "A program crashed. Its report: %s", name);
         lcon_note(note);
     }
-    vm.kill_reason = "crash";
+    if (!dctx->machine)
+        vm.kill_reason = "crash";               /* (a machine's client: its machine ends, N6d) */
     dpmi_end(tf, 0xFF, 1);
 }

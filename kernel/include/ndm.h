@@ -51,11 +51,34 @@ void ndm_stop(struct ndm *m);                           /* its command has gone:
 extern const u8 ndm_hello[];
 extern const u32 ndm_hello_len;
 
-/* A machine's DPMI client (N6d): rm_call's nests on its thread (dpmi.h's struct rm_nests; 0 for a machine with
-   no client yet: its thread's ctx is the machine), and the ARPL its nested calls return to. */
-struct rm_nests;
-struct rm_nests *ndm_nests(void *thread_ctx);
-#define NDM_NEST_SEG 0x005Eu
-#define NDM_NEST_OFF 0x0008u
+/* A machine's DPMI client (N6d): its context runs on its machine's thread (thread_ctx: the thread's ctx, the
+   machine), in its machine's memory, its real-mode entries in its BIOS page (F000:F000: ndm_stub), on its own devices.
+   kernel/dpmi's side: */
+struct rm_state;
+struct dpmi_ctx;
+struct dpmi_stub;
+struct vpic;
+struct trapframe;
+#define NDM_BIOS_SEG 0xF000u
+#define NDM_LOW_END  0xA0000u
+static inline int ndm_low_ok(u32 lin) { return lin < NDM_LOW_END || lin - 0xB8000u < 0x8000u; }  /* (and B8000h) */
+struct rm_state *ndm_rm(void *thread_ctx);              /* its thread's real-mode state */
+struct dpmi_ctx *ndm_dpmi(void *thread_ctx);            /* its client's context, or 0 */
+void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c);
+u8 *ndm_low(void *thread_ctx);                          /* its memory from 0 (its window), for ndm_low_ok's */
+u16 ndm_psp(void *thread_ctx);                          /* its DOS's current program */
+const struct dpmi_stub *ndm_stub(void);
+const struct vpic *ndm_pic(void *thread_ctx);
+u32 ndm_memory_kb(void *thread_ctx);                    /* its program's profile's memory, 0 for none */
+/* ... on its thread: */
+void ndm_int(struct trapframe *tf, u8 n, u32 next);     /* INT n through its table, back at next */
+void ndm_end_now(int code, const char *why) __attribute__((noreturn));  /* it ends (its client's context with it) */
+u32 ndm_port_in(u32 port, u32 width);                   /* its devices */
+void ndm_port_out(u32 port, u32 v, u32 width);
+void ndm_idle(void);                                    /* its client's HLT */
+void ndm_fpu_irq(void);                                 /* the FPU's IRQ 13 while its thread ran */
+int ndm_screen_fault(u32 lin, u32 err);                 /* a write to its seamless screen: taken, 1 */
+void ndm_return(struct trapframe *tf);                  /* back into its V86 code */
+void ndm_dpmi_return(struct trapframe *tf);             /* back into its client's protected-mode code */
 
 #endif

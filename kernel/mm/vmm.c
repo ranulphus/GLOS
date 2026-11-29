@@ -8,6 +8,7 @@
  * All of these tables live in the kernel's bss, so their physical addresses
  * are an offset from the image's. Then the frame bitmap and the heap. */
 #include "glos/bootinfo.h"
+#include "arch.h"
 #include "io.h"
 #include "kprintf.h"
 #include "cache.h"
@@ -292,9 +293,28 @@ u32 mm_space_new_low(u32 *frames, u32 n)
     memset(p, 0, PAGE_SIZE);
     for (i = 0; i < n; i++)
         p[i] = frames[i] | PTE_P | PTE_W | PTE_U;
+    if (kpt_low[TRAMP_LIN >> 12] & PTE_P)       /* the DPMI host's trampoline, for its client (N6d): not its own */
+        p[TRAMP_LIN >> 12] = (kpt_low[TRAMP_LIN >> 12] & ~0xFFFu) | PTE_P | PTE_U | MM_MAPPED;
     kunmap(p);
     p = kmap(pd);
     p[0] = pt | PTE_P | PTE_W | PTE_U;
+    kunmap(p);
+    return pd;
+}
+
+/* A DPMI context's space in a native machine (N6d): the kernel's, but for PDE 0, the machine's own table (its first
+   MB and the trampoline); mm_space_free leaves PDE 0 alone. */
+u32 mm_space_new_beside(u32 machine_pd)
+{
+    u32 pd = mm_space_new(), *p, pde0;
+
+    if (!pd)
+        return 0;
+    p = kmap(machine_pd);
+    pde0 = p[0];
+    kunmap(p);
+    p = kmap(pd);
+    p[0] = pde0;
     kunmap(p);
     return pd;
 }
@@ -325,7 +345,7 @@ void mm_ndm_unmap(u32 slot)
 }
 
 /* ... and freed: its first MB's frames and table, then the rest as mm_space_free does (never while it is the
-   loaded one). */
+   loaded one); a frame not its own (MM_MAPPED: the trampoline) stays. */
 void mm_space_free_low(u32 pd)
 {
     u32 *p = kmap(pd), pt = p[0] & ~0xFFFu, i;
@@ -334,7 +354,7 @@ void mm_space_free_low(u32 pd)
     kunmap(p);
     p = kmap(pt);
     for (i = 0; i < 1024; i++)
-        if (p[i] & PTE_P)
+        if ((p[i] & PTE_P) && !(p[i] & MM_MAPPED))
             pmm_free(p[i] & ~0xFFFu);
     kunmap(p);
     pmm_free(pt);

@@ -65,6 +65,7 @@ void mm_ndm_unmap(u32 slot);
 u32 mm_space_new_low(u32 *frames, u32 n);       /* a native machine's: PDE 0 its own table over n fresh zeroed
                                                    frames from 0 (into frames[]); 0 without memory */
 void mm_space_free_low(u32 pd_phys);    /* ... and freed (not while loaded) */
+u32 mm_space_new_beside(u32 machine_pd);        /* a DPMI context's in a native machine: PDE 0 the machine's (N6d) */
 int mm_map(u32 lin, u32 phys, u32 flags);       /* one page in the current space; -1 without memory */
 u32 mm_unmap(u32 lin);                  /* the frame that was there, or 0 */
 u32 mm_lookup(u32 lin);                 /* the PTE, 0 if none */

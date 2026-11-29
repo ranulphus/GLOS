@@ -38,6 +38,7 @@
 #include "timer.h"
 #include "umapage.h"
 #include "v86dec.h"
+#include "ndm.h"
 #include "vm.h"
 #include "vdos.h"
 #include "vsbdev.h"
@@ -480,6 +481,10 @@ static void vm_irq_line(struct trapframe *tf)
     int irq = (int)(tf->vec - IRQ_BASE_MASTER);
     if (irq == 13 && app_cur()) {               /* an FPU error in an app's code: the app's own (app/dev.c) */
         app_fpu_irq(app_cur());
+        return;
+    }
+    if (irq == 13 && current->user == TU_NDOS) {        /* ... in a native machine's: its own (ndm.c, N6d) */
+        ndm_fpu_irq();
         return;
     }
     if (irq == 0) {

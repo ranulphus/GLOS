@@ -26,6 +26,7 @@
 #include "mm.h"
 #include "ndm.h"
 #include "sched.h"
+#include "session.h"
 #include "v86dec.h"
 #include "vpic.h"
 #include "vpit.h"
@@ -58,6 +59,17 @@
                                            dos21.h) */
 #define C23_OFF   0x0004u
 #define MEV_OFF   0x0006u               /* the mouse's event routine's way back: an ARPL at 005E:0006 (misc + 6) */
+#define END_SP    0x0020u               /* (005E:0020: the stack of its DPMI client's end, misc + 1Ah-1Fh) */
+/* Its BIOS page (N6d): F000:F000-FFFF, read-only to it: the DPMI host's real-mode entries as ARPLs (dpmi.h's
+   struct dpmi_stub), a RETF, an INT 21h; the BIOS's date and the PC's model byte (FCh, an AT) where programs look */
+#define BIOS_LIN  0xFF000u
+#define BIOS_DPMI 0xF000u
+#define BIOS_NEST 0xF002u
+#define BIOS_RAW  0xF004u
+#define BIOS_TERM 0xF006u
+#define BIOS_RETF 0xF008u
+#define BIOS_INT21 0xF00Au
+#define BIOS_RMCB 0xF010u               /* NRMCB of them */
 
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
@@ -74,7 +86,6 @@ struct ndm {
     u32 head, tail, lost;
     volatile int done;
     int code, gone;
-    u8 vif;
     void (*kick)(void *ctx);
     void *kick_ctx;
     char name[16];
@@ -142,12 +153,20 @@ struct ndm {
     u8 last[VTEXT_COLS * VTEXT_ROWS * 2];   /* its screen as it ended (its memory goes then), for the last send */
     u32 last_cols, last_rows, last_cx, last_cy, last_h;
     int last_cursor;
-    struct rm_nests rmn;                /* its DPMI client's real-mode calls (N6d: rm_call on its thread) */
+    struct rm_state rmn;                /* its DPMI client's real-mode calls (N6d: rm_call on its thread) */
+    struct dpmi_ctx *dpmi;              /* its DPMI client's context (N6d), or 0: loaded while its thread runs */
+    u32 bframe;                         /* its BIOS page's frame */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
 
 static u8 kb_data(struct ndm *m);             /* (its keyboard: below) */
+static void end(struct ndm *m, int code, const char *why) __attribute__((noreturn));
+static void take_screen(struct ndm *m);
+static u32 port_in(struct ndm *m, u32 port, u32 width);
+static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
+static void kb_feed(struct ndm *m);
+static void mouse_event(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
 static u32 v_cols(struct ndm *m);
 static u32 v_rows(struct ndm *m);
@@ -157,7 +176,7 @@ static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) *
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
 static int its(u32 lin) { return lin < LOW_END || (lin >= TEXT_BASE && lin < TEXT_END); }
-static u8 rd8(u32 lin) { return its(lin) ? machine()->mem[lin] : 0; }
+static u8 rd8(u32 lin) { return its(lin) || (lin >= BIOS_LIN && lin < 0x100000u) ? machine()->mem[lin] : 0; }
 static u32 rd16(u32 lin) { return rd8(lin) | (u32)rd8(lin + 1) << 8; }
 
 static void wr8(u32 lin, u32 v)
@@ -188,6 +207,49 @@ static u32 pop16(struct trapframe *tf)
     return v;
 }
 
+/* ---- its BIOS page (N6d) */
+
+static const struct dpmi_stub bios_stub = {
+    NDM_BIOS_SEG, BIOS_DPMI, BIOS_NEST, BIOS_RAW, BIOS_TERM, BIOS_RMCB, BIOS_RETF, BIOS_INT21, C23_SEG, END_SP,
+};
+
+/* (a fresh frame, zeroed, read-only to it at FF000h; filled through its window: bios_fill) */
+static int bios_take(struct ndm *m)
+{
+    u32 f = pmm_alloc();
+    u8 *p;
+
+    if (!f)
+        return -1;
+    p = kmap(f);
+    memset(p, 0, 4096);
+    kunmap(p);
+    if (mm_space_set(m->space, BIOS_LIN, f | 1u | MM_U) != 0) {
+        pmm_free(f);
+        return -1;
+    }
+    m->bframe = f;
+    return 0;
+}
+
+static void bios_fill(struct ndm *m)
+{
+    u8 *b = m->mem + BIOS_LIN;
+    u32 i;
+    static const u16 arpl[] = { BIOS_DPMI, BIOS_NEST, BIOS_RAW, BIOS_TERM };
+
+    for (i = 0; i < sizeof arpl / sizeof arpl[0]; i++)
+        b[arpl[i] - 0xF000u] = 0x63, b[arpl[i] - 0xF000u + 1] = 0xC0;
+    for (i = 0; i < NRMCB; i++)
+        b[BIOS_RMCB - 0xF000u + 2 * i] = 0x63, b[BIOS_RMCB - 0xF000u + 2 * i + 1] = 0xC0;
+    b[BIOS_RETF - 0xF000u] = 0xCB;
+    b[BIOS_INT21 - 0xF000u] = 0xCD, b[BIOS_INT21 - 0xF000u + 1] = 0x21;
+    memcpy(b + 0xFF5, "11/29/26", 8);           /* (F000:FFF5: the BIOS's date) */
+    b[0xFF0] = 0xEA, b[0xFF1] = 0x5B, b[0xFF2] = 0xE0, b[0xFF3] = 0x00, b[0xFF4] = 0xF0;
+                                                /* (FFFF:0000, the reset: JMP F000:E05B as a BIOS's, a hole: its end) */
+    b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
+}
+
 /* ---- the windows */
 
 static u8 slot_used[NDM_SLOTS];
@@ -204,8 +266,9 @@ static int slot_take(struct ndm *m)
     if (i == NDM_SLOTS)
         return -1;
     m->slot = i;
-    {                                           /* (its 640 KB, a hole, its text screen's 32 KB) */
-        static u32 all[TEXT_END >> 12];
+    {                                           /* (its 640 KB, a hole, its text screen's 32 KB, a hole, its
+                                                   BIOS page) */
+        static u32 all[256];
         u32 k, fl = irq_save();
 
         memset(all, 0, sizeof all);
@@ -213,7 +276,8 @@ static int slot_take(struct ndm *m)
             all[k] = m->frame[k];
         for (k = 0; k < TEXT_PAGES; k++)
             all[(TEXT_BASE >> 12) + k] = m->tframe[k];
-        m->mem = mm_ndm_map(i, all, TEXT_END >> 12);
+        all[BIOS_LIN >> 12] = m->bframe;
+        m->mem = mm_ndm_map(i, all, 256);
         irq_restore(fl);
     }
     return 0;
@@ -272,13 +336,16 @@ static void say(struct ndm *m, const char *s, u32 n)
 
 /* ---- its virtual IF: VIF with VME (its CLI and STI don't trap), GLOS's own without */
 
-static int vif_of(struct ndm *m, const struct trapframe *tf) { return vm.vme ? (tf->eflags & EFL_VIF) != 0 : m->vif; }
+/* (its thread's: the one virtual IF of its V86 code and its DPMI client's, N6d; on each entry from V86 mode with
+   VME, VIF: vm_user_entry) */
+static int vif_of(struct ndm *m, const struct trapframe *tf) { (void)m, (void)tf; return current->vif != 0; }
 
 static void vif_set(struct ndm *m, struct trapframe *tf, int on)
 {
+    (void)m;
     if (vm.vme)
         tf->eflags = on ? tf->eflags | EFL_VIF : tf->eflags & ~EFL_VIF;
-    m->vif = (u8)(on != 0);
+    current->vif = (u8)(on != 0);
 }
 
 static int is_stub(u32 n) { return rd16(n * 4) == 2 * n && rd16(n * 4 + 2) == STUB_SEG; }
@@ -325,7 +392,57 @@ static void listed(struct ndm *m, int in)
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
 
-struct rm_nests *ndm_nests(void *thread_ctx) { return thread_ctx ? &((struct ndm *)thread_ctx)->rmn : 0; }
+struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)thread_ctx)->rmn : 0; }
+
+/* ---- for the DPMI host (ndm.h; N6d): a machine's client runs on its thread */
+
+struct dpmi_ctx *ndm_dpmi(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->dpmi : 0; }
+void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c) { ((struct ndm *)thread_ctx)->dpmi = c; }
+u8 *ndm_low(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->mem : 0; }
+u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_ctx)->dos); }
+const struct dpmi_stub *ndm_stub(void) { return &bios_stub; }
+const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
+u32 ndm_memory_kb(void *thread_ctx) { return session_profile_memory_kb(((struct ndm *)thread_ctx)->name); }
+
+void ndm_int(struct trapframe *tf, u8 n, u32 next)
+{
+    tf->eip = next & 0xFFFF;
+    reflect(machine(), tf, n);
+}
+
+void ndm_end_now(int code, const char *why) { end(machine(), code, why); }
+
+u32 ndm_port_in(u32 port, u32 width) { return port_in(machine(), port & 0xFFFF, width); }
+void ndm_port_out(u32 port, u32 v, u32 width) { port_out(machine(), port & 0xFFFF, v, width); }
+
+/* The FPU's error (IRQ 13, CR0.NE clear) while its thread ran: its own line 13, the latch cleared as the BIOS's
+   handler would (the PC's interrupt, on its thread: v86.c's line handler; N6d). */
+void ndm_fpu_irq(void)
+{
+    struct ndm *m = machine();
+
+    outb(0xF0, 0);
+    vpic_raise(&m->pic, 13);
+    thread_wake(&m->wq);
+}
+
+void ndm_idle(void)
+{
+    struct ndm *m = machine();
+
+    if (!vpic_pending(&m->pic) && !m->owed)
+        thread_wait(&m->wq, timer_ticks() + vpit_until(&m->pit));
+}
+
+int ndm_screen_fault(u32 lin, u32 err)
+{
+    struct ndm *m = machine();
+
+    if (!m->screen || !m->line || !(err & 2) || lin < TEXT_BASE || lin >= TEXT_END)
+        return 0;
+    take_screen(m);                             /* (the write is made again) */
+    return 1;
+}
 
 static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons);
 
@@ -424,6 +541,7 @@ static void end(struct ndm *m, int code, const char *why)
     kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
             m->unanswered, m->lost, m->id, m->sb_irqs);
     listed(m, 0);
+    dpmi_machine_end();                         /* (its DPMI client's context, if it has one: N6d) */
     sti();
     dos_m_close(&m->dos);
     cli();
@@ -482,6 +600,10 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
     u32 ah = (tf->eax >> 8) & 0xFF;
     int res;
 
+    if (m->dpmi && n == 0x21 && (ah == 0x4C || ah == 0x00))
+        dpmi_dos_exit(tf, (u8)n, tf->eip & 0xFFFF);     /* its DPMI client's program ending (may not come back) */
+    if (m->dpmi && n == 0x21 && ah == 0x31)
+        dpmi_tsr_seen();
     to_regs(tf, &r);
     sti();                                      /* (its disk's I/O: from this thread, or the VM thread's work it
                                                    waits for: vdos.c, ndcmd.c) */
@@ -492,6 +614,19 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
     if (res == DOS21_GONE)
         end(m, 255, "gone");
     if (res == DOS21_CTRLC) {
+        if (m->dpmi && is_stub(0x23) && !m->dpmi->ending) {
+            /* A DPMI program's, its real-mode vector still DOS's: INT 23h up to its protected-mode handler, or
+               ignored where it has none (deliver.c's dpmi_passup); back at GLOS's ARPL, the call made again
+               (ctrl_c_back), as vdos.c's VC23 for the system VM. */
+            m->c23 = r;
+            from_regs(tf, &r);
+            m->c23_sp = (tf->esp + 4) & 0xFFFF;     /* (never a RETF's: nothing of GLOS's on its stack) */
+            tf->cs = C23_SEG;
+            if (dpmi_passup(tf, 0x23, C23_OFF))
+                return;
+            r = m->c23;
+            from_regs(tf, &r);
+        }
         if (is_stub(0x23)) {                    /* (no handler of the program's: it ends, as DOS's own does) */
             if (dos_ctrl_c_end(&m->dos, &r) == DOS21_END)
                 end(m, (int)(m->dos.exit_code & 0xFF), "ctrl-c");
@@ -593,6 +728,8 @@ static void timer_int(struct ndm *m, struct trapframe *tf)
     wr16(0x46C, t & 0xFFFF);
     wr16(0x46E, t >> 16);
     vpic_write(&m->pic, 0x20, 0x20);            /* (the BIOS's EOI: its IRQ 0 may come again) */
+    if (m->dpmi && dpmi_passup(tf, 0x1C, tf->eip & 0xFFFF))
+        return;                                 /* (its DPMI client's handler first: N6d) */
     if (!is_stub(0x1C))
         reflect(m, tf, 0x1C);
 }
@@ -656,10 +793,16 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         from_regs(tf, &r);
     } else if (n == 0x24)
         tf->eax = (tf->eax & 0xFFFFFF00u) | 3;  /* (a critical error: fail) */
+    else if (n == 0x75) {                       /* (the BIOS's FPU error handler, IRQ 13: both PICs' EOI; N6d) */
+        vpic_write(&m->pic, 0xA0, 0x20);
+        vpic_write(&m->pic, 0x20, 0x20);
+    }
     else if (n == 0x10)
         video(m, tf);
     else if (n == 0x1A)
         clock_int(m, tf);
+    else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1687)
+        dpmi_1687(tf);                          /* (the DPMI host, its entry in its BIOS page: N6d) */
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
         tf->eax &= 0xFFFFFF00u;                 /* (idle: its time slice given up) */
         sti();
@@ -1134,8 +1277,10 @@ static void take_screen(struct ndm *m)
     if (!m->screen || !m->line)
         return;
     m->line = 0;
-    for (k = 0; k < TEXT_PAGES; k++)
+    for (k = 0; k < TEXT_PAGES; k++) {
         mm_space_set(m->space, TEXT_BASE + (k << 12), m->tframe[k] | 1u | MM_W | MM_U);
+        invlpg(TEXT_BASE + (k << 12));          /* (its DPMI client's space may be the loaded one: the same table) */
+    }
 }
 
 /* What the program writes on its console: on its screen; to its stream as well while its screen isn't what is
@@ -1481,8 +1626,9 @@ void ndm_exception(struct trapframe *tf)
         answer(m, tf, n);
         return;
     }
-    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_NEST_SEG && ip == NDM_NEST_OFF && rm_nest_return(tf))
-        return;                                 /* (a nested real-mode call's end: rm_call comes back; N6d) */
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
+        return;                                 /* (the DPMI host's: its mode switch, a nested call's end, the raw
+                                                   switch, a client's end, a callback; N6d) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == MEV_OFF && m->ms.in_handler) {
         mouse_back(m, tf);                      /* (its event routine's RETF) */
         return;
@@ -1505,7 +1651,7 @@ void ndm_exception(struct trapframe *tf)
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_PUSHF:
-            push16(tf, (tf->eflags & 0xFFFF & ~EFL_IF) | (m->vif ? EFL_IF : 0));
+            push16(tf, (tf->eflags & 0xFFFF & ~EFL_IF) | (vif_of(m, tf) ? EFL_IF : 0));
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_POPF:
@@ -1562,18 +1708,10 @@ void ndm_exception(struct trapframe *tf)
     end(m, 255, "fault");
 }
 
-/* On every way back into the machine: its command gone, it ends; its timer's ticks, as INT 08h while its IF is
-   on (one at a time: the next after the last one's end). */
-/* On every way back into the machine: its command gone, it ends; its timer's periods owed it; an interrupt its
-   PIC has for it, while its IF is on, delivered as the CPU delivers one; with VME, VIP while one waits behind IF
-   off (its STI then traps, and it comes here again). */
-void ndm_return(struct trapframe *tf)
+/* On every way back to its code, either mode: its command gone, it ends; its timer's periods owed it (one at a time:
+   the next once the last one's interrupt has ended); its screen's changes to its reader; its keys to its 8042. */
+static void turn(struct ndm *m)
 {
-    struct ndm *m = machine();
-    int vec;
-
-    if (!m || !(tf->eflags & EFL_VM))
-        return;
     if (m->stop)
         end(m, 255, "stopped");
     m->owed += vpit_tick(&m->pit, timer_ticks());
@@ -1584,18 +1722,71 @@ void ndm_return(struct trapframe *tf)
     if (m->owed > 18)
         m->owed = 18;
     if (m->owed && !(m->pic.p[0].irr & 1) && !(m->pic.p[0].isr & 1)) {
-        m->owed--;                              /* (one at a time: the next once this one has ended) */
+        m->owed--;
         vpic_raise(&m->pic, 0);
     }
     kb_feed(m);
-    if (vif_of(m, tf) && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0)
+}
+
+/* Back into its V86 code: an interrupt its PIC has for it, while its IF is on, to its DPMI client's protected-mode
+   handler first (N6d), else delivered as the CPU delivers one; its mouse's event routine; with VME, VIF as its IF
+   and VIP while one waits behind IF off (its STI then traps, and it comes here again). */
+void ndm_return(struct trapframe *tf)
+{
+    struct ndm *m = machine();
+    int vec;
+
+    if (!m || !(tf->eflags & EFL_VM))
+        return;
+    turn(m);
+    if (vif_of(m, tf) && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0) {
+        if (m->dpmi && dpmi_irq(tf, (u8)vec)) {
+            dpmi_return(tf);                    /* (now in protected mode, in its handler) */
+            return;
+        }
         reflect(m, tf, (u32)vec);
-    else
+    } else {
         mouse_event(m, tf);
+    }
     if (vm.vme) {
-        tf->eflags &= ~EFL_VIP;
-        if (!vif_of(m, tf) && vpic_pending(&m->pic))
+        tf->eflags &= ~(EFL_VIF | EFL_VIP);
+        if (current->vif)
+            tf->eflags |= EFL_VIF;
+        else if (vpic_pending(&m->pic))
             tf->eflags |= EFL_VIP;
+    }
+}
+
+/* Back into its DPMI client's protected-mode code (dpmi_return, N6d): as ndm_return, its interrupts to the client's
+   handlers or, through the host's, its real-mode ones nested; its mouse's event routine nested too (a real-mode
+   one, or the client's callback). */
+void ndm_dpmi_return(struct trapframe *tf)
+{
+    struct ndm *m = machine();
+    int vec;
+
+    turn(m);
+    while (m->dpmi && current->vif && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0) {
+        if (dpmi_irq(tf, (u8)vec))
+            return;                             /* (its handler first, its virtual IF off) */
+        rm_irq(tf, (u8)vec);
+    }
+    if (m->dpmi && current->vif && m->ms.handler && !m->ms.in_handler && (m->ms.pending & m->ms.mask)) {
+        struct rmregs r;
+        u32 ev = m->ms.pending & m->ms.mask;
+
+        m->ms.pending = 0;
+        memset(&r, 0, sizeof r);
+        r.eax = ev, r.ebx = m->ms.buttons, r.ecx = (u32)m->ms.x & 0xFFFF, r.edx = (u32)m->ms.y & 0xFFFF;
+        r.esi = (u32)m->ms.ex & 0xFFFF, r.edi = (u32)m->ms.ey & 0xFFFF;
+        m->ms.ex = m->ms.ey = 0;
+        r.flags = 2;                            /* (interrupts off, as a driver calls it) */
+        r.cs = (u16)(m->ms.handler >> 16), r.ip = (u16)m->ms.handler;
+        m->ms.in_handler = 1;
+        current->vif = 0;
+        rm_call(tf, &r, RM_FAR, 0, 0, 0);
+        current->vif = 1;
+        m->ms.in_handler = 0;
     }
 }
 
@@ -1751,14 +1942,13 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->screen = (flags & NDM_SEAMLESS) ? 2 : (flags & NDM_SCREEN) ? 1 : 0;
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
-    m->vif = 1;
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
     if (!(m->space = mm_space_new_low(m->frame, LOW_PAGES))) {
         kfree(m);
         return 0;
     }
-    if (text_take(m) != 0 || slot_take(m) != 0) {
+    if (text_take(m) != 0 || bios_take(m) != 0 || slot_take(m) != 0) {
         mm_space_free_low(m->space);           /* (the text screen's frames mapped so far with the rest) */
         kfree(m);
         return 0;
@@ -1798,12 +1988,13 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->dos.wait = key_wait, m->dos.idle = key_idle;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
-    m->mem[NDM_NEST_SEG * 16 + NDM_NEST_OFF] = 0x63, m->mem[NDM_NEST_SEG * 16 + NDM_NEST_OFF + 1] = 0xC0;
+    bios_fill(m);
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
     m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */
     v_mode(m, 3);                               /* (its screen as DOS's prompt leaves it: 80 x 25, blank) */
-    vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
+    vpic_reset(&m->pic, 0x08, 0x70, 0xDFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt, and
+                                                   13, the FPU's, as an AT's BIOS leaves it: N6d) */
     vpit_reset(&m->pit, timer_ticks());
     m->kb.cmd = 0x45;
     m->rtc_index = 0x0D;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */
@@ -1822,7 +2013,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->start.esi = r.si, m->start.edi = r.di, m->start.ebp = r.bp;
     m->start.eip = r.ip, m->start.cs = r.cs, m->start.esp = r.sp, m->start.ss = r.ss;
     m->start.v86_ds = r.ds, m->start.v86_es = r.es;
-    m->start.eflags = EFL_VM | EFL_IF | 2;
+    m->start.eflags = EFL_VM | EFL_IF | 2 | (vm.vme ? EFL_VIF : 0);    /* (its IF on, as DOS starts a program: with
+                                                   VME the CPU's VIF is its IF, N6d; it began off before) */
     if (!(m->t = thread_new("ndos", PRIO_NORMAL, ndm_main, m, TU_NDOS))) {
         dos_m_close(&m->dos);
         slot_free(m);

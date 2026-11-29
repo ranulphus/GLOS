@@ -36,23 +36,25 @@
 #define NEST_MAX RM_NEST_MAX
 
 /* (dpmi.h: the system VM's thread's, or the running machine's: N6d) */
-static struct rm_nests vm_nests;
+static struct rm_state vm_nests;
 
-static struct rm_nests *ns(void)
+struct rm_state *rm_state(void)
 {
-    struct rm_nests *m;
+    struct rm_state *m;
 
-    if (current && current->user == TU_NDOS && (m = ndm_nests(current->ctx)) != 0)
+    if (current && current->user == TU_NDOS && (m = ndm_rm(current->ctx)) != 0)
         return m;
     return &vm_nests;
 }
+
+#define ns rm_state
 
 int rm_nesting(void) { return ns()->depth; }
 int rm_nesting_vm(void) { return vm_nests.depth; }
 
 struct trapframe *rm_pm_caller(void)
 {
-    struct rm_nests *n = ns();
+    struct rm_state *n = ns();
 
     return n->depth ? n->n[n->depth - 1].from : 0;
 }
@@ -67,11 +69,11 @@ static void push16(u32 ss, u32 *sp, u32 v)
 int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u16 *words, u32 nwords)
 {
     struct trapframe *f;
-    struct rm_nests *n;
+    struct rm_state *n;
     u32 here, ss, sp, i, flags, ivt, vif = current->vif, ax = r->eax, bx = r->ebx;
     /* (a native machine's client: its own thread runs its V86 code, in its own memory, N6d; none of the system
        VM's hooks below are its) */
-    int mach = current->user == TU_NDOS && ndm_nests(current->ctx) != 0;
+    int mach = current->user == TU_NDOS && ndm_rm(current->ctx) != 0;
 
     if (current != vm.thread && !mach)          /* an app's: the VM thread makes it, when the system VM is idle */
         return app_rm_call(from, r, kind, vec, words, nwords);
@@ -154,13 +156,8 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
     flags = r->flags;
     if (kind != RM_FAR)                         /* an interrupt's frame: FLAGS too */
         push16(ss, &sp, flags);
-    if (mach) {                                 /* (the machine's own nest ARPL: ndm.c passes its #UD here) */
-        push16(ss, &sp, NDM_NEST_SEG);
-        push16(ss, &sp, NDM_NEST_OFF);
-    } else {
-        push16(ss, &sp, vm.loader_cs);
-        push16(ss, &sp, vm.bi->bp_nest_off);
-    }
+    push16(ss, &sp, dpmi_stub()->cs);           /* (a machine's: its own nest ARPL, ndm.c passes its #UD here) */
+    push16(ss, &sp, dpmi_stub()->nest);
     if (kind == RM_INT) {
         ivt = dl_rd32(vec * 4u);
         f->cs = ivt >> 16;
@@ -218,7 +215,7 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
 
 int rm_nest_return(struct trapframe *tf)
 {
-    struct rm_nests *n = ns();
+    struct rm_state *n = ns();
 
     if (!n->depth || tf != n->n[n->depth - 1].f)
         return 0;
@@ -228,7 +225,7 @@ int rm_nest_return(struct trapframe *tf)
 /* The frame of the nested call at depth d (1: the outermost). */
 struct trapframe *rm_nest_frame(int d)
 {
-    struct rm_nests *n = ns();
+    struct rm_state *n = ns();
 
     return d >= 1 && d <= n->depth ? n->n[d - 1].f : 0;
 }
@@ -238,7 +235,7 @@ struct trapframe *rm_nest_frame(int d)
    the call the VM thread made for it, app.c). */
 void rm_nest_end(int d)
 {
-    struct rm_nests *n = ns();
+    struct rm_state *n = ns();
 
     if (n == &vm_nests)
         cache_nest_ended(d);                    /* (a disk cache call among them: the BIOS is free again) */
@@ -252,8 +249,9 @@ void rm_nest_end(int d)
    it is the vector the callback or the PM hook took over (§14.5). */
 u32 rm_vector(u8 vec)
 {
+    const struct dpmi_stub *s = dpmi_stub();
     u32 v = app_ivt_get(vec), ip = v & 0xFFFF;
-    if ((v >> 16) == vm.loader_cs && ip >= vm.bi->rmcb_off && ip < vm.bi->rmcb_off + 2 * NRMCB)
+    if ((v >> 16) == s->cs && ip >= s->rmcb && ip < s->rmcb + 2u * NRMCB)
         return dctx->rm_prev[vec];
     return v;
 }

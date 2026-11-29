@@ -958,7 +958,7 @@ int app_force(struct trapframe *tf)
 u32 app_ivt_get(u8 n)
 {
     const struct app *a = app_cur();
-    return a && mine(a, n) ? a->ivt[n] : vm_rd32(n * 4u);
+    return a && mine(a, n) ? a->ivt[n] : dl_rd32(n * 4u);     /* (a machine's client's: its machine's, N6d) */
 }
 
 void app_ivt_set(u8 n, u32 v)
@@ -968,7 +968,8 @@ void app_ivt_set(u8 n, u32 v)
         a->ivt[n] = v;
         a->ivt_mine[n >> 3] |= (u8)(1u << (n & 7));
     } else {
-        wr32(n * 4u, v);
+        dl_wr16(n * 4u, v);
+        dl_wr16(n * 4u + 2, v >> 16);
     }
 }
 

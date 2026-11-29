@@ -9977,6 +9977,72 @@ def ndos_side_case(profile, card):
         not bad
 
 
+def ndos_dpmi_case(profile, card):
+    """N6d (docs/v1/native-dos.md, N6): a DPMI client in a native machine, on a native boot. DPMICONF machine (DJGPP,
+    its lines on its standard output: a machine has no serial port, nor a device for 0800h) in a machine, through the
+    agent: every
+    check passes (CWSDPMI's and HDPMI32i's: the glos-* ones are the system VM's, where the GLOS API is), its context
+    in the machine's space (GLOS-DPMI start), its child DPMICONF a second level; then two at once, each its own
+    context, every check passing but nest-memory-back (0500h's free memory is the PC's: the other machine's moves
+    it); twice, GLOS's free memory after the second pair as after the first (glos mem: 64 KB apart at most; a
+    machine's 640 KB or its child's blocks lost would be more; the first pair grows the kernel's heap, which stays). No machine faults, no crash report, nothing panics, GLOS ends
+    cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "nddpmi-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/dj/DPMICONF.EXE=/TEST/DPMICONF.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def judged(key, r, beside=False):
+        fails = [f for f in re.findall(r"HX-TEST dpmi-(\S+) FAIL ?([^\r\n]*)", r[1])
+                 if not (beside and f[0] == "nest-memory-back")]
+        ok = (r[0] == 0 or beside) and "HX-TEST dpmi-end fails=" in r[1] and not fails
+        checks[key] = ok
+        if not ok:
+            nonlocal info
+            info += " %s(rc=%d %s %r)" % (key, r[0], "; ".join("%s %s" % f for f in fails[:8]),
+                                          r[1][-160:] if not fails else "")
+    try:
+        if checks["listen"]:
+            judged("alone", agent.ssh("glos ndos run C:\\TEST\\DPMICONF.EXE machine", timeout=600))
+
+            def free_kb():
+                m = re.search(r"free_kb=(\d+)", agent.ssh("glos mem")[1])
+                return int(m.group(1)) if m else -1
+            out = {}
+
+            def one(k):
+                out[k] = agent.ssh("glos ndos run C:\\TEST\\DPMICONF.EXE machine", timeout=600)
+            frees = []
+            for pair in ("two", "again"):
+                ts = [threading.Thread(target=one, args=(k,)) for k in ("a", "b")]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                for k in ("a", "b"):
+                    judged(pair + "-" + k, out.get(k) or (255, "", ""), beside=True)
+                frees.append(free_kb())
+            before, after = frees
+            checks["memory-back"] = before > 0 and after >= before - 64
+            info += " free_kb=%d,%d" % (before, after)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    starts = len(re.findall(r"GLOS-DPMI start bits=32", text))
+    checks["contexts"] = starts >= 5
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text \
+        and "GLOS-CRASH" not in text
+    info += " starts=%d" % starts
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
@@ -15423,6 +15489,7 @@ def main():
             res += matrix(ndos_dev_case, cases, a.jobs)
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
+            res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
