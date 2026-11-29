@@ -1101,16 +1101,20 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     u32 seq, i;
     if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
-    if (!detach && s->tty && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
+    if (!detach && s->tty && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
         /* N6c: a program of its own machine's, as its profile asks (machine = 1: DPMI, EMS and graphics modes
            are the system VM's yet, N6d-N6f), at a terminal: seamless, its output there as text until it takes
-           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible) */
+           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible). Not at the
+           PC's own console (lcon: no alternate screen there; the system VM gives it the PC's screen, as before),
+           nor where the folder or the path doesn't fit a machine's DOS (its CDS holds 64 bytes, its EXEC's
+           path 127: the system VM's then, as before) */
         const char *b = strrchr(prog, '\\');
-        char v[8], dir[80];
+        char v[8], dir[SH_PATH];
         struct ndm *m;
         int e;
 
-        if (kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1') {   /* (1: found) */
+        if (kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1'      /* (1: found) */
+            && strlen(prog) < 127 && strlen(cwd) < 64) {
             if (cwd[0] && cwd[1] == ':')        /* (the shell's folders have their drive: "C:\\GUI") */
                 sh_fmt(dir, sizeof dir, "%s", cwd);
             else
