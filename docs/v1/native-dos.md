@@ -1527,6 +1527,13 @@ app's (whose real-mode calls the VM thread makes for it). The steps, each with i
   the frame.
 - **Loop A:** the dpmi suite's programs (DPMICONF, the DJGPP tests, CWSDPMI's lazy cases), XMSTEST and EMSTEST in
   two machines at once; then the machines the shell's rule (no profile needed) once N6e and N6f give them graphics.
+- **GLOS's review (2026-11-29):** no reason the nests must stay global; the disk cache's `busy_at`, `cache_busy` and
+  `cache_nest_ended` mean the VM thread's depth (read its, not the current thread's); rm_call's top `current !=
+  vm.thread` (an app's) must tell a machine's thread apart (else its mode set is a system session); the BIOS isn't
+  reentrant: a machine's IVT keeps no vector into the PC's ROM (or one lock round any nested call into F000h/C000h);
+  a machine's Ctrl+C pass-up to its client's handler is ndm's twin of vdos's VC23; the 1687h block allocated before
+  the client's first and freed at the client's end; D0000h out of a machine's UMB chain as its EMS frame; its A20
+  by its PTEs, the 1 MB wrap as the VM's.
 
 ## N7: Loop A and the gate on native boots
 
