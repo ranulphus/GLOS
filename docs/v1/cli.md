@@ -138,6 +138,11 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;
    `ROUTE PRINT`, `ROUTE ADD`/`DELETE` and `ip route` (the default gateway, and a few routes more by lwIP's
    route hook, saved as `[net] routes`).
+   **Then, before C3b (the owner, 2026-11-29): long names in GLOS's own shell and SFTP.** GLOS's DOS has answered
+   71xxh since 2026-11-23 and the apps use long names natively, but the shell's and SFTP's file calls are DOS's
+   short ones (4Eh, 3Dh ...): DIR shows PROGRA~1 where Files shows "Program Files", and COPY, DEL and TYPE take
+   only the short name. Their calls move to 71xxh where the DOS has them (71A0h asked), and DIR shows the long
+   name in a column on the right as MS-DOS 7.1's does under Windows.
 4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
    `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
 
