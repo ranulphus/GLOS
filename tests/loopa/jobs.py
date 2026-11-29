@@ -326,6 +326,9 @@ def native_args(name, args, own_shell=False, cwd=None):
         return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
                                                 # on Loop A's own DOS as it is, not GLOS's to start natively)
     dst = {f.split("=", 1)[1].upper() for f in files if "=" in f}
+    if own_shell and boot == "glosshell" and "/TEST/COMMAND.COM" not in dst:     # (natively the shell is GLOS's own
+        files.append(os.path.join(ROOT, "build/glos/COMMAND.COM") + "=/TEST/COMMAND.COM")   # COMSPEC: none, and
+        dst.add("/TEST/COMMAND.COM")            # every line but the programs GLOS runs itself was cannot-run)
     flags, prog = [], []
     if boot == "glosshell":
         if "/TEST/COMMAND.COM" not in dst and not own_shell:

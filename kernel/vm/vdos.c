@@ -766,6 +766,9 @@ int vdos_init(struct bootinfo *bi)
     ide_wait_hook(vd_window, vd_nap);
     set_vec(0x21, arpl[V21]), set_vec(0x20, arpl[V20]), set_vec(0x29, arpl[V29]), set_vec(0x23, arpl[V23]);
     set_vec(0x33, arpl[V33]);                   /* (the mouse's: no CuteMouse; a driver loaded later takes it over) */
+    set_vec(0x74, arpl[V74]);                   /* (its IRQ 12's, here as a driver sets it when it loads: a program's
+                                                   reset changed it, and every session that used the mouse ended with
+                                                   INT 74h not as it began, irq=74: N7, the census gate's Quake 2) */
     old09 = vec(0x09);
     set_vec(0x09, arpl[V09]);                   /* (the layout's, in front of the BIOS's handler: vkeyb.c) */
     set_vec(0x2F, arpl[V21] + 2 * NV);          /* (INT 2Fh's chain ends here: GLOS's int2f_hook answers before it) */
@@ -943,8 +946,8 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     from_regs(tf, &r);
 }
 
-/* The mouse's (vmouse.c): INT 74h to GLOS's ARPL and IRQ 12 unmasked in the VM's PIC, the slave's line on the
-   master too, as a mouse driver sets them; done at the driver's first reset. */
+/* The mouse's (vmouse.c): IRQ 12 unmasked in the VM's PIC, the slave's line on the master too, as a mouse driver
+   sets them at a reset (INT 74h is GLOS's ARPL from the start: above). */
 static struct dos_regs86 m74;                   /* the code a mouse routine's call interrupted */
 static u32 m74_vif;
 
@@ -952,7 +955,6 @@ void vdos_mouse_irq(void)
 {
     if (!ready)
         return;
-    set_vec(0x74, arpl[V74]);
     vpic_write(&vm.pic, 0xA1, (u8)(vpic_read(&vm.pic, 0xA1) & ~0x10));
     vpic_write(&vm.pic, 0x21, (u8)(vpic_read(&vm.pic, 0x21) & ~0x04));
 }
