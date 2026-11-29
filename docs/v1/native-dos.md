@@ -1344,6 +1344,78 @@ The owner's choice of 2026-11-13 ([shell.md](shell.md), "later"): with INT 21h a
 can have a machine of its own (its own 640 KB, its own virtual devices), text programs in separate terminals.
 After N2 works in the one machine; its own plan then.
 
+### The plan (2026-11-29, for the owner's review)
+
+**The owner's choices (2026-11-29, by the question tool):** N6 is built **before v1's UAT**. A graphics program
+gets the real card **full-screen**, and a key switches between it, the desktop and the other machines, its screen
+saved and put back, as DOS's task switchers did; **text, CGA, Hercules and mode 13h also run in windows** on the
+desktop, through a virtual VGA of GLOS's own (planar, mode X and VESA modes go full-screen), and **Alt+Enter**
+toggles a windowed one full-screen with the real card handed over. A machine that isn't on screen: **text
+runs on, graphics pauses** (its timer and sound stop until it is shown again).
+
+**Where it starts** (a survey of the kernel, 2026-11-29): the native-DOS machine of NS1-NS3 (`kernel/vm/ndm.c`) is
+the machine N6 multiplies: its own first MB and address space, a `TU_NDOS` thread, every vector an ARPL, its own
+`struct dos_m` (GLOS's DOS is per machine already), a timer at 18.2 Hz and a ring of keys. It has no video above
+A0000h, no ports or IRQs, no mouse, sound, DPMI, XMS or EMS, no kill key, and at most four of it (`NDM_SLOTS`). The
+system VM holds today what each machine needs its own of: the virtual PIC, the 8042, the RTC's registers, the Sound
+Blaster and its DMA (`vpic`, `vsb` and `vdma` are plain structs already: a copy each), the mouse driver, EMS and XMS,
+the DPMI host's real-mode calls (`rm_call` runs on the VM's thread only, its nest stack and trampoline page one),
+the sessions' one-at-a-time (`session.c`, the agent's jobs). Volumes are mounted with no lock (`fsv_mount`'s lock
+0 everywhere) and a native machine's disk I/O goes through the VM thread's one slot for posted work.
+
+**The steps** (each with its Loop A proof; the benches at the end):
+
+- **N6a, machines side by side.** fsv's per-volume lock given in every mount (vdos, `NDOS`, DISK), so that two
+  machines' DOS calls on one volume take turns per volume; DOS's sharing modes (fsv's) and 5Ch's regions across
+  machines; a machine's disk work from its own thread under the IDE channel's lock (no posted slot); more than four
+  machines (memory allowing); a kill for a machine (the kill hotkey, `glos kill`), a crash ending its machine only.
+  Loop A: two NDOSTESTs at once on one volume, files shared and refused as SHARE refuses them, one killed.
+- **N6b, each machine's devices.** A virtual PIC, PIT (its INT 08h at the rate the program sets), 8042 and mouse
+  (`vmouse`) per machine, fed by whichever has the focus; the RTC's registers per machine over the one clock; a
+  Sound Blaster per machine (`vsb`, `vdma`) into GLOS's mixer, a paused machine's stopped; the game port to the
+  focused machine; every other port refused and logged. Loop A: CONTEST and MOUSETST in two machines, each its keys
+  and moves; two SBBEEPs mixed.
+- **N6c, text machines in windows.** A machine's text screen (modes 0-3 and 7: 40/80 columns, 25/43/50 rows, the
+  cursor, attributes, blink) a buffer GLOS keeps and draws in a desktop window or on a full-screen text console;
+  INT 10h's text services answered by GLOS; the shell's and SSH's DOS programs each run in a machine of their own
+  (the owner's 2026-11-13 "text programs in separate terminals"). Loop A: two text programs in two windows, their
+  pictures against goldens; one closed while the other runs.
+- **N6d, DPMI, XMS and EMS in a machine** (NS4): `rm_call` on the machine's own thread (a nest stack and
+  trampoline page per machine, the page in the machine's own PDE 0), DPMI contexts per machine; XMS from a shared
+  pool, HMA per machine; EMS's frame and pages per machine (`ems.c` is plain C over callbacks). Loop A: the dpmi
+  suite's programs and DJGPP's tests in two machines at once.
+- **N6e, CGA, Hercules and mode 13h in a window** (the owner, 2026-11-29: the modes whose memory holds the pixels
+  themselves, read each frame with nothing trapped). A virtual VGA of GLOS's own per machine: CGA's 4, 5 and 6 (B8000h,
+  its two interleaved halves; the mode and colour registers at 3D8h/3D9h), Hercules' 720 x 348 (B0000h, four
+  interleaved banks; 3B8h/3BFh), mode 13h (A0000h, 64 KB; the DAC at 3C7h-3C9h); INT 10h 00h/0Fh/10h answered;
+  3DAh's retrace as the window's frame; drawn scaled in a desktop window. EGA/VGA's planar modes, mode X and VESA
+  would need every write trapped and the card's work done in software (slow): they go full-screen by themselves
+  (a slow emulated EGA window is a later possibility). Loop A: CGA, Hercules and 13h test programs windowed against
+  their full-screen pictures.
+- **N6f, full-screen: Alt+Enter and switching.** **Alt+Enter** (the owner, 2026-11-29) takes a windowed machine
+  full-screen with the real card handed over: its mode set, its screen and palette copied in, the real video memory
+  mapped into it and its ports given to it, at the card's own speed; Alt+Enter again reads the card's state back
+  into GLOS's copy and puts it in its window again, where its mode can be windowed. A mode that can't (planar, mode
+  X, VESA) takes the real card at once, as a session does today. **Ctrl+Alt+Tab** gives the screen to the desktop
+  or another machine: a full-screen machine pauses, its VGA state saved (the registers, the DAC, the 256 KB of
+  planar memory, or the part of a VESA mode's frame buffer it uses) and put back when it is shown again. A
+  program's profile may say it starts full-screen. Loop A: a 13h program windowed, Alt+Enter, its picture on the
+  card the same, Alt+Enter back; a planar program switched away and back, its picture the same; a game paused (its
+  ticks stopped) and resumed.
+- **N6g, the system VM a BIOS's host.** DOS programs no longer run in the system VM (GLOS's own calls to the BIOS
+  stay there); apps become processes of their own (`serve()`'s swapping of DOS's state goes: [Processes and
+  machines](#processes-and-machines)).
+- **N6h, the suite** (NS5): `loopa-ndos`'s cases above in the gate, natively; the benches: two programs at once on
+  the 486 (no VME) and the P4s.
+
+**Order:** N6a, N6b and N6c first (text programs side by side, what the owner asked for on 2026-11-13), then N6d
+(DJGPP programs), N6e and N6f (games), N6g, with N6h's cases growing at each step.
+
+**Decided the same day (the owner):** the switch key is **Ctrl+Alt+Tab** (Alt+Tab is the desktop's); a background
+text machine's sound **is heard, mixed in** (a paused graphics machine's is silent); a machine's memory is **640 KB,
+with XMS, EMS and DPMI capped by the program's profile** (`[program NAME]`, GLOS.CFG's defaults), as a session's DPMI
+memory is capped today.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
