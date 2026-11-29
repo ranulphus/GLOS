@@ -41,6 +41,7 @@ static unsigned long cbase;
 static int ready, mounted, unanswered;
 
 static void vd_window(void);
+static u8 given_up;                             /* (a kill while the window was open: vd_window, below) */
 
 /* GLOS's clock, read with interrupts off (a call's work runs with them on: vdos_int). */
 static u32 local_now(void)
@@ -207,6 +208,8 @@ static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned cou
     if (n->x)
         return xd_read(n->x, n->base + lba, buf, count);
     vd_window();
+    if (given_up)
+        return 1;                               /* (a kill: the call is being given up) */
     if (!n->dev)
         return bios_rw(n->bd, 0, (u32)(n->base + lba), buf, count) != 0;
     return cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
@@ -219,6 +222,8 @@ static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsig
     if (n->x)
         return xd_write(n->x, n->base + lba, buf, count);
     vd_window();
+    if (given_up)
+        return 1;
     if (n->removable && flop_changed(n)) {      /* (what was meant for the disk taken out: not onto another) */
         n->mounted = 0;
         return 1;
@@ -651,6 +656,18 @@ static struct trapframe *call_tf;               /* the caller's frame while a ca
 static u32 win;                                 /* the three bytes (seg << 16 | off) */
 static u8 in_window;
 static u32 reentered;
+/* A kill while the window is open (N7, 2026-11-29: an app's tick handler that never returns, taken in an app's DOS
+   call's window: the kill's 4Ch there was refused for ever and the PC hung): v86.c's kill ends the window's nested
+   call (rm_nest_end at win_depth) instead of killing into it; the call in progress is then given up: no window
+   opens again, every sector read or written fails, the call not yet begun isn't made, and it comes back as an
+   error (AX 05h, CF) with its own ends tied (InDOS, the disk's patience, call_tf, the interrupt flag), so that the
+   kill lands at the program's own frame. A write cut short is the risk DOS's own kill runs too. */
+static int win_depth;                           /* rm_nesting() as the window's rm_call is made (0: no window) */
+
+int vdos_window_depth(void)
+{
+    return in_window ? win_depth : 0;
+}
 
 /* A disk wait's sleep to the next tick, where the VM's thread sleeps for anything (vm.waitq): an interrupt of
    the PC's wakes it there at once and ahead of other threads (vm_kick), so the wait's next look takes that
@@ -671,7 +688,7 @@ static void vd_window(void)
     struct rmregs r;
     u32 f;
 
-    if (current != vm.thread || !call_tf || in_window || !vpic_pending(&vm.pic))
+    if (current != vm.thread || !call_tf || in_window || given_up || !vpic_pending(&vm.pic))
         return;
     memset(&r, 0, sizeof r);
     if (!dctx) {
@@ -684,9 +701,13 @@ static void vd_window(void)
     r.cs = (u16)(win >> 16), r.ip = (u16)win;
     r.flags = 2;
     f = irq_save();
+    win_depth = rm_nesting();
     in_window = 1;
     rm_call(0, &r, RM_FAR, 0, 0, 0);
     in_window = 0;
+    win_depth = 0;
+    if (vm.kill_req)                            /* (the kill ended the window: the call is given up) */
+        given_up = 1;
     irq_restore(f);
 }
 static struct dos_regs86 c23;                   /* the call Ctrl-C stopped: its registers, where its INT was (a */
@@ -830,7 +851,17 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) + 1));        /* (InDOS, as a DOS has it during a call: the agent's hooks
                                                            and the kill look at it) */
     sti();
-    res = n == 0x20 ? dos20(&vd, &r) : dos21(&vd, &r);
+    {
+        u16 ax0 = r.ax;
+
+        res = given_up ? DOS21_DONE : n == 0x20 ? dos20(&vd, &r) : dos21(&vd, &r);
+        if (given_up) {                         /* (a kill ended the window: an error, and no wait) */
+            kprintf("GLOS-NATIVE dos call given up for a kill int=%02xh ax=%04x\n", n, ax0);
+            r.ax = 0x0005;
+            r.flags |= 1;
+            res = DOS21_DONE;
+        }
+    }
     /* What files' writes left for later (kernel/fs/fsv.c: a written file's entry and the FATs go to the disk at
        its close, as DOS's do) is flushed here when it has waited two seconds, and the volume marked clean: a
        program that keeps a file open and goes on calling DOS loses no more than that to a power cut. */
@@ -850,6 +881,7 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) - 1));
     ide_patient(0);
     call_tf = 0;
+    given_up = 0;
     vm.thread->vif = vif0;
     if (res == DOS21_GONE) {                    /* a key waited for: back to the INT, the VM idling meanwhile */
         if (via_arpl) {
