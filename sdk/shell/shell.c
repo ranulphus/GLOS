@@ -305,7 +305,18 @@ static void full_path(const struct sh *s, const char *p, char *outb, size_t room
     o = (size_t)sh_fmt(outb, (unsigned)room, "%c:\\", 'A' + d);
     for (i = 0; i < n && o < room; i++)
         o += (size_t)sh_fmt(outb + o, (unsigned)(room - o), "%s%s", i ? "\\" : "", parts[i]);
-    upper_all(outb);
+    if (!s->lfn)                                /* (long names keep the case typed: DOS finds them in any, and makes
+                                                   them as typed) */
+        upper_all(outb);
+}
+
+static int match(const char *pat, const char *name);
+
+/* A folder's entry matches a pattern: by its name, or (long names) by its 8.3 alias, as Windows' DOS matches
+   either ("*.HTM" finds "index.html" by INDEX~1.HTM). */
+static int ematch(const char *pat, const struct sh_dirent *e)
+{
+    return match(pat, e->name) || (e->sname[0] && match(pat, e->sname));
 }
 
 /* name matches a DOS pattern (* and ?); as in DOS, ".*" at the pattern's end takes a name with no dot too ("*.*"
@@ -574,7 +585,7 @@ static int copy_file(struct sh *s, const char *from, const char *to)
 /* COPY and MOVE: each file the first names, to the second (a folder, or a file's name). */
 static int cmd_copy(struct sh *s, int argc, char **argv, int move)
 {
-    char dir[SH_PATH], pat[64], to[SH_PATH], from[SH_PATH], dst[SH_PATH], line[80];
+    char dir[SH_PATH], pat[SH_NAME], to[SH_PATH], from[SH_PATH], dst[SH_PATH], line[80];
     struct sh_dirent *e;
     int n, i, done = 0, to_dir;
     if ((argc = switches(s, argc, argv, "Y -Y V A B")) < 0)     /* (what is there is written over, asked or not) */
@@ -591,7 +602,7 @@ static int cmd_copy(struct sh *s, int argc, char **argv, int move)
         return 1;
     }
     for (i = 0; i < n; i++) {
-        if (e[i].dir || !match(pat, e[i].name))
+        if (e[i].dir || !ematch(pat, &e[i]))
             continue;
         path_join(from, sizeof from, dir, e[i].name);
         if (to_dir)
@@ -620,7 +631,7 @@ static int cmd_copy(struct sh *s, int argc, char **argv, int move)
 
 static int cmd_del(struct sh *s, int argc, char **argv)
 {
-    char dir[SH_PATH], pat[64], p[SH_PATH], line[80];
+    char dir[SH_PATH], pat[SH_NAME], p[SH_PATH], line[80];
     struct sh_dirent *e;
     int n, i, done = 0, found = 0;
     if ((argc = switches(s, argc, argv, "Q")) < 0)      /* (it never asks) */
@@ -635,7 +646,7 @@ static int cmd_del(struct sh *s, int argc, char **argv)
         return 1;
     }
     for (i = 0; i < n; i++)
-        if (!e[i].dir && match(pat, e[i].name)) {
+        if (!e[i].dir && ematch(pat, &e[i])) {
             found++;
             path_join(p, sizeof p, dir, e[i].name);
             if (s->h->unlink(s->h->ctx, p) == 0)
@@ -660,7 +671,7 @@ static int cmd_attrib(struct sh *s, int argc, char **argv)
 {
     static const char letters[] = "RHSA";
     static const unsigned bits[] = { 0x01, 0x02, 0x04, 0x20 };
-    char dir[SH_PATH], pat[64], p[SH_PATH], line[SH_PATH + 40];
+    char dir[SH_PATH], pat[SH_NAME], p[SH_PATH], line[SH_PATH + 40];
     const char *path = 0;
     struct sh_dirent one, *e = 0;
     unsigned set = 0, clr = 0;
@@ -705,7 +716,7 @@ static int cmd_attrib(struct sh *s, int argc, char **argv)
     for (i = 0; i < n; i++) {
         char full[SH_PATH];
         unsigned a = e[i].attr;
-        if (!alone && (e[i].dir || !match(pat, e[i].name)))
+        if (!alone && (e[i].dir || !ematch(pat, &e[i])))
             continue;
         done++;
         path_join(full, sizeof full, dir, e[i].name);
@@ -820,13 +831,14 @@ struct xc {
     const char *pat, *typed;            /* the files' pattern; the source's folder as typed (for the names shown) */
     char rel[SH_PATH];                  /* the folder under the source's being copied ("SUB\DEEP\") */
     int files, found, failed, itself, said;
+    struct sh_dirent d;                 /* (a stat's: here, not in each folder's frame under /S) */
 };
 
 /* One folder's files (and, with /S, its folders'), from src to dst (both changed and put back as they were). A
    file to a file (not a folder): dst is its name and to_file 1. -1: stopped (a file that could not be copied). */
 static int xc_walk(struct sh *s, struct xc *x, char *src, char *dst, int to_file, int depth)
 {
-    struct sh_dirent *e, d;
+    struct sh_dirent *e, *dp = &x->d;
     char from[SH_PATH], to[SH_PATH], line[2 * SH_PATH + 16];
     size_t sl = strlen(src), dl = strlen(dst), rl = strlen(x->rel);
     int n, i, made = to_file || s->h->is_dir(s->h->ctx, dst), r = 0;
@@ -839,7 +851,7 @@ static int xc_walk(struct sh *s, struct xc *x, char *src, char *dst, int to_file
     if (!made && (x->flags & (XC_E | XC_L)) == XC_E && make_dirs(s, dst) == 0)
         made = 1;                               /* (/E: every folder, files in it or not) */
     for (i = 0; i < n && r == 0; i++) {
-        if (e[i].dir || !match(x->pat, e[i].name) || ((e[i].attr & 0x06) && !(x->flags & XC_H))
+        if (e[i].dir || !ematch(x->pat, &e[i]) || ((e[i].attr & 0x06) && !(x->flags & XC_H))
             || ((x->flags & (XC_A | XC_M)) && !(e[i].attr & 0x20)) || (x->since && e[i].date < x->since))
             continue;
         x->found++;
@@ -848,8 +860,8 @@ static int xc_walk(struct sh *s, struct xc *x, char *src, char *dst, int to_file
             sh_fmt(to, sizeof to, "%s", dst);
         else
             path_join(to, sizeof to, dst, e[i].name);
-        if ((x->flags & XC_NEWER) && s->h->stat(s->h->ctx, to, &d) == 0
-            && ((unsigned long)d.date << 16 | d.time) >= ((unsigned long)e[i].date << 16 | e[i].time))
+        if ((x->flags & XC_NEWER) && s->h->stat(s->h->ctx, to, dp) == 0
+            && ((unsigned long)dp->date << 16 | dp->time) >= ((unsigned long)e[i].date << 16 | e[i].time))
             continue;
         if (!made && !(x->flags & XC_L)) {
             if (make_dirs(s, dst) != 0) {
@@ -873,8 +885,8 @@ static int xc_walk(struct sh *s, struct xc *x, char *src, char *dst, int to_file
             x->said = 1;
         }
         if (!(x->flags & XC_L)) {
-            if ((x->flags & XC_R) && s->h->setattr && s->h->stat(s->h->ctx, to, &d) == 0 && (d.attr & 0x01))
-                s->h->setattr(s->h->ctx, to, d.attr & 0x26u);
+            if ((x->flags & XC_R) && s->h->setattr && s->h->stat(s->h->ctx, to, dp) == 0 && (dp->attr & 0x01))
+                s->h->setattr(s->h->ctx, to, dp->attr & 0x26u);
             if (copy_file(s, from, to) != 0) {
                 sh_fmt(line, sizeof line, "File creation error - %s%s%s\r\n", x->typed, x->rel, e[i].name);
                 err(s, line);
@@ -919,7 +931,7 @@ static int cmd_xcopy(struct sh *s, int argc, char **argv)
 {
     static const char letters[] = "SEAMHQFLTCRKI";
     static const unsigned bits[] = { XC_S, XC_E, XC_A, XC_M, XC_H, XC_Q, XC_F, XC_L, XC_T, XC_C, XC_R, XC_K, XC_I };
-    char src[SH_PATH], dst[SH_PATH], typed[SH_PATH], pat[64], root[4], line[SH_PATH + 40];
+    char src[SH_PATH], dst[SH_PATH], typed[SH_PATH], pat[SH_NAME], root[4], line[SH_PATH + 40];
     const char *names[2] = { 0, 0 };
     struct xc x;
     int i, n = 0, folder, wild, to_file, r;
@@ -968,7 +980,8 @@ static int cmd_xcopy(struct sh *s, int argc, char **argv)
     wild = strpbrk(names[0], "*?") != 0;
     folder = !wild && s->h->is_dir(s->h->ctx, src);
     sh_fmt(typed, sizeof typed, "%s", names[0]);
-    upper_all(typed);
+    if (!s->lfn)
+        upper_all(typed);
     if (folder) {
         size_t k = strlen(typed);
         sh_fmt(pat, sizeof pat, "*.*");
@@ -1181,7 +1194,8 @@ struct dir_opt {
     int wide, bare, lower, sub, page, col;
     int files, dirs, shown;                     /* (/S: every folder's) */
     unsigned long bytes;
-    char line[SH_PATH + 64];
+    char line[SH_PATH + SH_NAME + 64];
+    struct sh_dirent tmp;                       /* (the sort's: here, not in each folder's frame under /S) */
 };
 
 static int dir_switch(struct sh *s, struct dir_opt *o, const char *a)
@@ -1309,7 +1323,9 @@ static void dir_entry(struct sh *s, struct dir_opt *o, const char *dir, const st
         say(s, line);
         return;
     }
-    sh_fmt(nm, sizeof nm, "%s", e->name);
+    sh_fmt(nm, sizeof nm, "%s", e->sname[0] ? e->sname : e->name);     /* (8.3: the alias of a long name) */
+    if (s->lfn && !e->sname[0])
+        upper_all(nm);                          /* (a long name that is 8.3 already: as its entry has it) */
     if (o->lower)
         for (c = nm; *c; c++)
             *c = (char)(*c >= 'A' && *c <= 'Z' ? *c + 32 : *c);
@@ -1328,16 +1344,17 @@ static void dir_entry(struct sh *s, struct dir_opt *o, const char *dir, const st
     if (dot)
         nm[dot - nm] = 0;
     size_text(e->size, sz, sizeof sz);
-    sh_fmt(line, sizeof o->line, "%-8s %-3s %14s %02u-%02u-%04u  %2u:%02u\r\n", nm, ext, e->dir ? "<DIR>" : sz,
-           (unsigned)(e->date >> 5) & 15, (unsigned)e->date & 31, (unsigned)(e->date >> 9) + 1980,
-           (unsigned)e->time >> 11, (unsigned)(e->time >> 5) & 63);
+    sh_fmt(line, sizeof o->line, "%-8.8s %-3.3s %14s %02u-%02u-%04u  %2u:%02u%s%s\r\n", nm, ext,
+           e->dir ? "<DIR>" : sz, (unsigned)(e->date >> 5) & 15, (unsigned)e->date & 31,
+           (unsigned)(e->date >> 9) + 1980, (unsigned)e->time >> 11, (unsigned)(e->time >> 5) & 63,
+           s->lfn ? " " : "", s->lfn ? e->name : "");  /* (the long name on the right, as MS-DOS 7.1's under Windows) */
     say(s, line);
 }
 
 /* One folder's entries (path: its name, changed and put back for its subfolders under /S). */
 static void dir_folder(struct sh *s, struct dir_opt *o, char *path, const char *pat, int depth)
 {
-    struct sh_dirent *e, t;
+    struct sh_dirent *e, *t = &o->tmp;
     size_t len = strlen(path);
     int n, i, j, k = 0, files = 0, dirs = 0;
     unsigned long bytes = 0;
@@ -1346,15 +1363,15 @@ static void dir_folder(struct sh *s, struct dir_opt *o, char *path, const char *
         return;
     for (i = 0; i < n; i++) {                   /* (those to show first, in their order; the others after) */
         unsigned at = e[i].attr | (e[i].dir ? 0x10u : 0);   /* (a folder by its flag too, whatever a host says) */
-        int show = (match(pat, e[i].name) || same(pat, "*.*")) && (at & o->want) == o->want && !(at & o->unwant);
+        int show = (ematch(pat, &e[i]) || same(pat, "*.*")) && (at & o->want) == o->want && !(at & o->unwant);
         if (!show)
             continue;
-        t = e[i];
+        *t = e[i];
         for (j = i; j > k; j--)
             e[j] = e[j - 1];
-        for (j = k; j && o->order[0] && dir_cmp(o, &t, &e[j - 1]) < 0; j--)
+        for (j = k; j && o->order[0] && dir_cmp(o, t, &e[j - 1]) < 0; j--)
             e[j] = e[j - 1];
-        e[j] = t;
+        e[j] = *t;
         k++;
     }
     if (!o->bare && (k || !o->sub)) {
@@ -1392,7 +1409,7 @@ static void dir_folder(struct sh *s, struct dir_opt *o, char *path, const char *
 
 static int cmd_dir(struct sh *s, int argc, char **argv)
 {
-    char dir[SH_PATH], pat[64], sz[24], words[SH_LINE], *w[32];
+    char dir[SH_PATH], pat[SH_NAME], sz[24], words[SH_LINE], *w[32];
     const char *arg = 0, *dc = var_get(s, "DIRCMD");
     struct dir_opt one, *o = &one;              /* (the walk's frames small: its line is here, one for all) */
     void *keep = s->redirect;
@@ -1522,7 +1539,8 @@ static int deltree_find(struct sh *s, const char *a, int *isdir)
             return 0;                           /* (done, or not there: nothing said, as MS-DOS says nothing) */
         sh_fmt(s->tool.path, sizeof s->tool.path, "%s", full);
         sh_fmt(s->tool.shown, sizeof s->tool.shown, "%s", a);
-        upper_all(s->tool.shown);
+        if (!s->lfn)
+            upper_all(s->tool.shown);
         sh_fmt(s->tool.last, sizeof s->tool.last, "%s", "?");
         *isdir = one.dir;
         return 1;
@@ -1534,14 +1552,15 @@ static int deltree_find(struct sh *s, const char *a, int *isdir)
     if (!(cut = strrchr(a, '\\')))
         cut = a[0] && a[1] == ':' ? a + 1 : 0;
     for (i = 0; i < n && !found; i++) {
-        if (!match(path_name(full), e[i].name))
+        if (!ematch(path_name(full), &e[i]))
             continue;
         if (s->tool.last[0] && (e[i].dir > s->tool.last_dir
                                 || (e[i].dir == s->tool.last_dir && strcmp(e[i].name, s->tool.last) <= 0)))
             continue;                           /* (before the last, or it: asked already) */
         path_join(s->tool.path, sizeof s->tool.path, dir, e[i].name);
         sh_fmt(s->tool.shown, sizeof s->tool.shown, "%.*s%s", cut ? (int)(cut - a + 1) : 0, a, e[i].name);
-        upper_all(s->tool.shown);
+        if (!s->lfn)
+            upper_all(s->tool.shown);
         sh_fmt(s->tool.last, sizeof s->tool.last, "%s", e[i].name);
         s->tool.last_dir = e[i].dir;
         *isdir = e[i].dir;
@@ -1711,7 +1730,7 @@ static int each_file(struct sh *s, const char *word, int (*each)(struct sh *s, v
     if ((n = s->h->dir_read(s->h->ctx, dir, &e)) < 0)
         return 0;
     for (i = 0; i < n; i++) {
-        if (e[i].dir || (e[i].attr & 0x06) || !match(path_name(full), e[i].name))
+        if (e[i].dir || (e[i].attr & 0x06) || !ematch(path_name(full), &e[i]))
             continue;
         path_join(p, sizeof p, dir, e[i].name);
         sh_fmt(shown, sizeof shown, "%.*s%s", (int)(path_name(word) - word), word, e[i].name);
@@ -2475,7 +2494,7 @@ static int cmd_fc(struct sh *s, int argc, char **argv)
 {
     static const char *const bin[] = { ".EXE", ".OBJ", ".LIB", ".COM", ".BIN", ".SYS", 0 };
     struct fc *o = s->h->alloc(s->h->ctx, sizeof *o);
-    char dir[SH_PATH], pat[64], full[SH_PATH], t[SH_PATH * 2 + 64];
+    char dir[SH_PATH], pat[SH_NAME], full[SH_PATH], t[SH_PATH * 2 + 64];
     const char *names[2] = { 0, 0 }, *ext;
     struct sh_dirent *e;
     size_t len;
@@ -2530,7 +2549,7 @@ static int cmd_fc(struct sh *s, int argc, char **argv)
     for (i = 0; i < n; i++) {
         struct fc_file *a = &o->f[0], *b = &o->f[1];
         char second[64], p[SH_PATH];
-        if (e[i].dir || (e[i].attr & 0x06) || !match(pat, e[i].name))
+        if (e[i].dir || (e[i].attr & 0x06) || !ematch(pat, &e[i]))
             continue;
         found = 1;
         typed_dir(a->name, sizeof a->name, names[0], e[i].name);
@@ -2682,7 +2701,7 @@ static int comp_pair(struct sh *s, const char *p1, const char *p2, const char *s
 
 static int cmd_comp(struct sh *s, int argc, char **argv)
 {
-    char dir[SH_PATH], pat[64], full[SH_PATH], p1[SH_PATH], p2[SH_PATH], shown1[SH_PATH], shown2[SH_PATH];
+    char dir[SH_PATH], pat[SH_NAME], full[SH_PATH], p1[SH_PATH], p2[SH_PATH], shown1[SH_PATH], shown2[SH_PATH];
     char t[SH_PATH + 40];
     const char *names[2] = { 0, 0 };
     struct sh_dirent *e;
@@ -2721,7 +2740,7 @@ static int cmd_comp(struct sh *s, int argc, char **argv)
     for (i = 0; i < n; i++) {
         char second[64];
         int got;
-        if (e[i].dir || (e[i].attr & 0x06) || !match(pat, e[i].name))
+        if (e[i].dir || (e[i].attr & 0x06) || !ematch(pat, &e[i]))
             continue;
         found = 1;
         path_join(p1, sizeof p1, dir, e[i].name);
@@ -3835,6 +3854,36 @@ static int cmd_dos_disk(struct sh *s, int argc, char **argv)
     return r;
 }
 
+/* (long names) a folder's path with each part as its folder has it: "C:\\program files" and "C:\\PROGRA~1" are
+   "C:\\Program Files", as Windows' CD has it. A part that isn't found stays as it is. */
+static void long_path(struct sh *s, char *p, size_t room)
+{
+    char done[SH_PATH], part[SH_NAME];
+    const char *q = p + 3;
+    struct sh_dirent *e;
+    int n, i;
+    if (!s->lfn || strlen(p) < 3)
+        return;
+    sh_fmt(done, sizeof done, "%.3s", p);
+    while (*q) {
+        size_t k = 0;
+        while (q[k] && q[k] != '\\')
+            k++;
+        sh_fmt(part, sizeof part, "%.*s", (int)k, q);
+        q += k + (q[k] == '\\');
+        if ((n = s->h->dir_read(s->h->ctx, done, &e)) >= 0) {
+            for (i = 0; i < n; i++)
+                if (e[i].dir && (same(part, e[i].name) || (e[i].sname[0] && same(part, e[i].sname)))) {
+                    sh_fmt(part, sizeof part, "%s", e[i].name);
+                    break;
+                }
+            s->h->dir_free(s->h->ctx, e);
+        }
+        sh_fmt(done + strlen(done), (unsigned)(sizeof done - strlen(done)), "%s%s", done[3] ? "\\" : "", part);
+    }
+    sh_fmt(p, (unsigned)room, "%s", done);
+}
+
 static int cmd_cd(struct sh *s, int argc, char **argv)
 {
     char p[SH_PATH], line[300];
@@ -3854,6 +3903,7 @@ static int cmd_cd(struct sh *s, int argc, char **argv)
         err(s, "Invalid directory\r\n");
         return 1;
     }
+    long_path(s, p, sizeof p);
     sh_fmt(s->cwd[upper((unsigned char)p[0]) - 'A'], sizeof s->cwd[0], "%s", p);
     return 0;
 }
@@ -4515,7 +4565,7 @@ static int run_line(struct sh *s, char *line);
 /* A file, or any file a pattern names, is there (IF EXIST): a folder's NUL is, if the folder is. */
 static int exists(struct sh *s, const char *name)
 {
-    char full[SH_PATH], dir[SH_PATH], pat[64];
+    char full[SH_PATH], dir[SH_PATH], pat[SH_NAME];
     struct sh_dirent e, *list = 0;
     int n, i, yes = 0;
     full_path(s, name, full, sizeof full);
@@ -4529,7 +4579,7 @@ static int exists(struct sh *s, const char *name)
     split_pattern(s, name, dir, sizeof dir, pat, sizeof pat);
     n = s->h->dir_read(s->h->ctx, dir, &list);
     for (i = 0; i < n && !yes; i++)
-        yes = !list[i].dir && match(pat, list[i].name);
+        yes = !list[i].dir && ematch(pat, &list[i]);
     if (n >= 0)
         s->h->dir_free(s->h->ctx, list);
     return yes;
@@ -4606,14 +4656,14 @@ static int cmd_for(struct sh *s, const char *t)
         if (*e)
             *e++ = 0;
         if (strpbrk(w, "*?")) {                 /* the files it names, each with the folder as it was written */
-            char dir[SH_PATH], pat[64];
+            char dir[SH_PATH], pat[SH_NAME];
             struct sh_dirent *list = 0;
             const char *name = strrchr(w, '\\') ? strrchr(w, '\\') + 1 : strchr(w, ':') ? strchr(w, ':') + 1 : w;
             int n, i;
             split_pattern(s, w, dir, sizeof dir, pat, sizeof pat);
             n = s->h->dir_read(s->h->ctx, dir, &list);
             for (i = 0; i < n; i++)
-                if (!list[i].dir && match(pat, list[i].name)
+                if (!list[i].dir && ematch(pat, &list[i])
                     && k + (unsigned)(name - w) + strlen(list[i].name) + 2 < room)
                     k += (unsigned)sh_fmt(items + k, room - k, "%.*s%s", (int)(name - w), w, list[i].name) + 1;
             if (n >= 0)
@@ -4888,7 +4938,8 @@ static int run_line(struct sh *s, char *line)
             sh_fmt(d, sizeof d, "%s", a);
             path_up(d);
             path_join(b, sizeof b, d, argv[2]);
-            upper_all(b);
+            if (!s->lfn)                        /* (a long name as typed) */
+                upper_all(b);
             if (s->h->rename(s->h->ctx, a, b) != 0) {
                 err(s, "Duplicate file name or file not found\r\n");
                 r = 1;
@@ -5385,14 +5436,18 @@ void sh_history(struct sh *s, int by)
 
 void sh_complete(struct sh *s, const char *typed)
 {
-    char line[256], dir[SH_PATH], pre[64], common[64], full[300];
-    const char *word;
+    char line[SH_LINE], dir[SH_PATH], pre[SH_NAME], common[SH_NAME], full[SH_LINE + SH_NAME];
+    const char *word, *c;
     struct sh_dirent *e;
-    int n, i, found = 0;
+    int n, i, found = 0, quoted = 0;
     size_t wl;
     sh_fmt(line, sizeof line, "%s", typed);
     word = strrchr(line, ' ');
     word = word ? word + 1 : line;
+    if (s->lfn)                                 /* (long names: a quote not yet closed begins the word) */
+        for (c = line; *c; c++)
+            if (*c == '"' && (quoted = !quoted))
+                word = c + 1;
     wl = strlen(word);
     {                                           /* the folder it is in, and what of its name is typed */
         const char *slash = strrchr(word, '\\');
@@ -5468,8 +5523,12 @@ void sh_complete(struct sh *s, const char *typed)
     }
     s->h->dir_free(s->h->ctx, e);
     if (found) {
-        size_t keep = (size_t)(word - line) + wl - strlen(pre);
-        sh_fmt(full, sizeof full, "%.*s%s", (int)keep, line, common);
+        size_t at = (size_t)(word - line), keep = at + wl - strlen(pre);
+        /* (long names: a name with a space is put in quotes, closed once it is one file's) */
+        int q = s->lfn && (quoted || strchr(common, ' '));
+        int close = q && found == 1 && common[0] && common[strlen(common) - 1] != '\\';
+        sh_fmt(full, sizeof full, "%.*s%s%.*s%s%s", (int)at, line, q && !quoted ? "\"" : "", (int)(keep - at), word,
+               common, close ? "\"" : "");
         s->h->input(s->h->ctx, full);
     }
 }

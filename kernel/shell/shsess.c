@@ -58,6 +58,9 @@
 #define PATH2_AT 128u                   /* a second, */
 #define DTA_AT   256u                   /* the find's state, */
 #define DATA_AT  512u                   /* a file's bytes */
+#define LPATH2_AT 256u                  /* (long names: paths of 255 bytes, the second here, and a find's record at
+                                           DATA_AT: no DTA) */
+#define P2(s)    ((s)->sh.lfn ? LPATH2_AT : PATH2_AT)
 
 struct shsess {
     struct sh sh;
@@ -132,7 +135,10 @@ struct shsess {
     volatile u8 ext_on, ext_evt, ext_done;
     int ext_code;
     struct dos_req q;
-    u8 xfer[256];                       /* a request's paths */
+    u8 xfer[512];                       /* a request's paths */
+    u8 lfn_known;                       /* (long names) the DOS asked whether it has them (sh.lfn the answer) */
+    u32 nolfn;                          /* ... drives whose 71xxh calls it refused ("not supported", 7100h: a CD's
+                                           under GLOS's DOS, as under MSCDEX with no Windows): short names there */
     u8 dta[43];
     struct shsess *next;                /* (freed by its terminal's side, its thread yet to end) */
 };
@@ -323,15 +329,39 @@ static void call(struct shsess *s, u32 k, u16 ax, u16 bx, u16 cx, u16 dx)
 /* A request that sends a path (and a second) to DOS. -1: too long for DOS anyway. */
 static int paths(struct shsess *s, const char *a, const char *b)
 {
+    u32 two = P2(s), room = s->sh.lfn ? sizeof s->xfer : DTA_AT;
     req(s);
     memset(s->xfer, 0, sizeof s->xfer);
-    if (strlen(a) >= PATH2_AT - PATH_AT || (b && strlen(b) >= DTA_AT - PATH2_AT))
+    if (strlen(a) >= two - PATH_AT || (b && strlen(b) >= room - two))
         return -1;
     strcpy((char *)s->xfer + PATH_AT, a);
     if (b)
-        strcpy((char *)s->xfer + PATH2_AT, b);
-    s->q.in = s->xfer, s->q.in_len = sizeof s->xfer, s->q.in_at = 0;
+        strcpy((char *)s->xfer + two, b);
+    s->q.in = s->xfer, s->q.in_len = room, s->q.in_at = 0;    /* (8.3: not over the DTA at 256) */
     return 0;
+}
+
+/* (long names) A path's drive (its letter, or the shell's own drive). */
+static int drive_of(const struct shsess *s, const char *path)
+{
+    int d = (path[0] | 32) - 'a';
+    return path[0] && path[1] == ':' && d >= 0 && d < 26 ? d : s->sh.drive;
+}
+
+/* (long names) The path's drive takes 71xxh's calls: the DOS has them, and they weren't refused there. */
+static int dl(const struct shsess *s, const char *path)
+{
+    return s->sh.lfn && !(s->nolfn >> drive_of(s, path) & 1);
+}
+
+/* (long names) After a 71xxh call failed: if DOS said "not supported" (7100h), the path's drive is short names'
+   from now on, and 1: the caller makes the call again the short way (DJGPP's way too). */
+static int refused(struct shsess *s, const char *path)
+{
+    if (s->q.error != 0x7100)
+        return 0;
+    s->nolfn |= 1u << drive_of(s, path);
+    return 1;
 }
 
 /* The request made: 0, or -1 (DOS's error in s->q.error). */
@@ -385,11 +415,21 @@ static void cmd_out(struct shsess *s, int stream, const u8 *d, u32 n)
    (COMMAND /C CD X changes the folder for whoever asked, as under DOS). */
 static void cmd_folder(struct shsess *s, const char *cwd)
 {
+    int l = dl(s, cwd);
     if (!cwd[0] || cwd[1] != ':' || paths(s, cwd, 0) != 0)
         return;
     call(s, 0, 0x0E00, 0, 0, (u16)((cwd[0] | 32) - 'a'));
-    call(s, 1, 0x3B00, 0, 0, PATH_AT);
-    made(s);
+    call(s, 1, l ? 0x713B : 0x3B00, 0, 0, PATH_AT);
+    if (made(s) != 0 && l && refused(s, cwd))
+        cmd_folder(s, cwd);
+}
+
+/* (long names) INT 21h 716Ch for the path at PATH_AT: BX the access (0 read, 1 write), DX the action (01h open
+   it, 10h make it, 11h open or make, 12h empty or make); the handle in AX */
+static void lopen(struct shsess *s, u16 access, u16 action)
+{
+    call(s, 0, 0x716C, access, 0, action);
+    s->q.r[0].si = PATH_AT;
 }
 
 /* A file in the place of the program's standard input (which 0) or output (1): the handle as it was is put
@@ -397,16 +437,21 @@ static void cmd_folder(struct shsess *s, const char *cwd)
 static int cmd_std_set(struct shsess *s, int which, const char *path, int append)
 {
     u16 h, kept;
+    int l = dl(s, path);
     if (paths(s, path, 0) != 0)
         return -1;
-    if (which == 0) {
+    if (l) {                                    /* (716Ch: in, or out made new, or added to / made) */
+        lopen(s, which == 0 ? 0 : 1, which == 0 ? 0x01 : append ? 0x11 : 0x12);
+        if (made(s) != 0)
+            return refused(s, path) ? cmd_std_set(s, which, path, append) : -1;
+    } else if (which == 0) {
         call(s, 0, 0x3D00, 0, 0, PATH_AT);
     } else if (append) {
         call(s, 0, 0x3D01, 0, 0, PATH_AT);
     } else {
         call(s, 0, 0x3C00, 0, 0, PATH_AT);
     }
-    if (made(s) != 0) {
+    if (!l && made(s) != 0) {
         if (which == 0 || !append || paths(s, path, 0) != 0)
             return -1;
         call(s, 0, 0x3C00, 0, 0, PATH_AT);     /* (nothing there to add to: made) */
@@ -457,11 +502,69 @@ static void cmd_std_back(struct shsess *s)      /* ... and the handles as they w
 
 /* The program is its COMMAND.COM's to start, in the shell's folder, with the shell's variables for its
    environment and the files named for its standard input and output. 1 (under way), or -1. */
+/* (long names) A path as 8.3 (INT 21h 7160h, CL 1): a program's, for the agent and for EXEC, which take DOS's
+   short names (and the agent's line is split at its first space). 0, or -1 (out as it was). */
+static int is83_path(const char *p)       /* every part of it an 8.3 name in capitals */
+{
+    while (*p) {
+        u32 base = 0, ext = 0, dot = 0;
+        for (; *p && *p != '\\'; p++) {
+            if (*p == ' ' || (*p >= 'a' && *p <= 'z') || *p == '+' || *p == ',' || *p == ';' || *p == '='
+                || *p == '[' || *p == ']' || (*p == '.' && dot++))
+                return 0;
+            if (*p != '.')
+                *(dot ? &ext : &base) += 1;
+        }
+        if (base > 8 || ext > 3)
+            return 0;
+        if (*p)
+            p++;
+    }
+    return 1;
+}
+
+static int short_path(struct shsess *s, const char *path, char *out, u32 room)
+{
+    char b[128];
+    sh_fmt(out, room, "%s", path);
+    if (!dl(s, path))
+        return -1;
+    if (is83_path(path) && strlen(path) < 64)   /* (8.3 already: nothing asked) */
+        return 0;
+    if (paths(s, path, 0) != 0)
+        return -1;
+    call(s, 0, 0x7160, 0, 0x0001, 0);
+    s->q.r[0].si = PATH_AT, s->q.r[0].di = DATA_AT;
+    s->q.out = (u8 *)b, s->q.out_len = sizeof b, s->q.out_at = DATA_AT;
+    if (made(s) != 0) {
+        refused(s, path);                       /* (a CD's: 8.3 there already) */
+        return -1;
+    }
+    b[sizeof b - 1] = 0;
+    sh_fmt(out, room, "%s", b);
+    return 0;
+}
+
 static int cmd_run(struct shsess *s, const char *command, const char *prog, const char *cwd)
 {
     int bad = 0;
+    char sp[128];
     if (!prog || strlen(command) < strlen(prog))
         return -1;
+    if (s->sh.lfn && short_path(s, prog, sp, sizeof sp) == 0 && strcmp(sp, prog)) {    /* (EXEC's 80 bytes, 8.3) */
+        cmd_folder(s, cwd);
+        if (s->io_in[0])
+            bad |= cmd_std_set(s, 0, s->io_in, 0) != 0;
+        if (s->io_out[0] && !bad)
+            bad |= cmd_std_set(s, 1, s->io_out, s->io_append) != 0;
+        s->io_in[0] = s->io_out[0] = 0;
+        if (bad || cmdcom_exec(s->via, s, sp, command + strlen(prog), s->sh.vars, s->sh.nvars) != 0) {
+            cmd_std_back(s);
+            return -1;
+        }
+        s->job_on = 1;
+        return 1;
+    }
     cmd_folder(s, cwd);
     if (s->io_in[0])
         bad |= cmd_std_set(s, 0, s->io_in, 0) != 0;
@@ -504,15 +607,19 @@ static int is_root(const char *p) { return p[0] && p[1] == ':' && p[2] == '\\' &
 static int h_is_dir(void *ctx, const char *path)
 {
     struct shsess *s = ctx;
+    int l;
     if (is_root(path)) {                        /* a drive: its free space is asked for (FFFFh: no such drive) */
         req(s);
         call(s, 0, 0x3600, 0, 0, (u16)((path[0] | 32) - 'a' + 1));
         return made(s) == 0 && s->q.r[0].ax != 0xFFFF;
     }
+    l = dl(s, path);
     if (paths(s, path, 0) != 0)
         return 0;
-    call(s, 0, 0x4300, 0, 0, PATH_AT);
-    return made(s) == 0 && (s->q.r[0].cx & 0x10) != 0;
+    call(s, 0, l ? 0x7143 : 0x4300, 0, 0, PATH_AT);    /* (7143h: BL 0, get them) */
+    if (made(s) != 0)
+        return l && refused(s, path) ? h_is_dir(ctx, path) : 0;
+    return (s->q.r[0].cx & 0x10) != 0;
 }
 
 static void entry(struct sh_dirent *e, const u8 *dta)
@@ -547,6 +654,52 @@ static int find(struct shsess *s, const char *first)
     return made(s);
 }
 
+/* (long names) An entry from a 714Eh/714Fh record (DOS's dates: SI 1): the long name, and the 8.3 one where it
+   isn't that already. */
+static void entry_lfn(struct sh_dirent *e, const u8 *r)
+{
+    u32 i;
+    memset(e, 0, sizeof *e);
+    for (i = 0; i < SH_NAME - 1 && r[0x2C + i]; i++)
+        e->name[i] = (char)r[0x2C + i];
+    for (i = 0; i < sizeof e->sname - 1 && r[0x130 + i]; i++)
+        e->sname[i] = (char)r[0x130 + i];
+    e->attr = r[0];
+    e->dir = (r[0] & 0x10) != 0;
+    e->time = (u16)(r[0x14] | r[0x15] << 8);
+    e->date = (u16)(r[0x16] | r[0x17] << 8);
+    e->size = e->dir ? 0 : (u32)r[0x20] | (u32)r[0x21] << 8 | (u32)r[0x22] << 16 | (u32)r[0x23] << 24;
+}
+
+/* (long names) Find: the first of a path's (714Eh, every kind but the volume's name), its search's handle in
+   *h; or the next (714Fh, h). The record into rec (318 bytes). 0, or -1 (none, or no more). */
+static int lfind(struct shsess *s, const char *first, u16 *h, u8 *rec)
+{
+    if (first) {
+        if (paths(s, first, 0) != 0)
+            return -1;
+        call(s, 0, 0x714E, 0, 0x37, PATH_AT);
+    } else {
+        req(s);
+        call(s, 0, 0x714F, *h, 0, 0);
+    }
+    s->q.r[0].si = 1;                           /* (DOS's dates and times) */
+    s->q.r[0].di = DATA_AT;
+    s->q.out = rec, s->q.out_len = 318, s->q.out_at = DATA_AT;
+    if (made(s) != 0)
+        return -1;
+    if (first)
+        *h = s->q.r[0].ax;
+    return 0;
+}
+
+static void lfind_end(struct shsess *s, u16 h)  /* (71A1h: the search's handle given back) */
+{
+    req(s);
+    call(s, 0, 0x71A1, h, 0, 0);
+    made(s);
+}
+
 static int h_stat(void *ctx, const char *path, struct sh_dirent *e)
 {
     struct shsess *s = ctx;
@@ -554,6 +707,15 @@ static int h_stat(void *ctx, const char *path, struct sh_dirent *e)
         memset(e, 0, sizeof *e);
         e->dir = 1;
         return h_is_dir(ctx, path) ? 0 : -1;
+    }
+    if (dl(s, path)) {
+        u8 rec[318];
+        u16 h;
+        if (lfind(s, path, &h, rec) != 0)
+            return refused(s, path) ? h_stat(ctx, path, e) : -1;
+        lfind_end(s, h);
+        entry_lfn(e, rec);
+        return 0;
     }
     if (find(s, path) != 0)
         return -1;
@@ -766,9 +928,55 @@ static int h_mem(void *ctx, struct sh_mem *m)
     return 0;
 }
 
+static int name_cmp(const char *a, const char *b)       /* (long names: their case aside, as Windows' order) */
+{
+    for (; *a && ((*a | 32) == (*b | 32) || (*a == *b)); a++, b++)
+        ;
+    return (u8)(*a >= 'A' && *a <= 'Z' ? *a | 32 : *a) - (u8)(*b >= 'A' && *b <= 'Z' ? *b | 32 : *b);
+}
+
+static int lfn_sort;                            /* (the session's sh.lfn, for before()) */
+
 static int before(const struct sh_dirent *a, const struct sh_dirent *b)
 {
-    return a->dir != b->dir ? a->dir > b->dir : strcmp(a->name, b->name) < 0;
+    return a->dir != b->dir ? a->dir > b->dir : (lfn_sort ? name_cmp(a->name, b->name) : strcmp(a->name, b->name)) < 0;
+}
+
+/* (long names) h_dir_read's search by 714Eh/714Fh, its handle given back at the end */
+static int lfn_dir_read(struct shsess *s, const char *pat, struct sh_dirent *e, u32 room, struct sh_dirent **out)
+{
+    struct sh_dirent one;
+    u8 rec[318];
+    u16 h = 0;
+    u32 n = 0, i, j;
+    int r, opened = 0;
+    lfn_sort = 1;
+    if ((r = lfind(s, pat, &h, rec)) != 0 && refused(s, pat))
+        return -2;
+    for (; r == 0; r = lfind(s, 0, &h, rec)) {
+        opened = 1;
+        if ((rec[0] & 0x08) || !strcmp((const char *)rec + 0x2C, ".") || !strcmp((const char *)rec + 0x2C, ".."))
+            continue;                           /* (the volume's name; the folder itself and the one above) */
+        if (n == room) {
+            struct sh_dirent *more = kmalloc(room * 2 * sizeof *e);
+            if (!more)
+                break;
+            memcpy(more, e, n * sizeof *e);
+            kfree(e);
+            e = more, room *= 2;
+        }
+        entry_lfn(&one, rec);
+        for (i = n; i && before(&one, &e[i - 1]); i--)  /* folders first, then by name */
+            ;
+        for (j = n; j > i; j--)
+            e[j] = e[j - 1];
+        e[i] = one;
+        n++;
+    }
+    if (opened)
+        lfind_end(s, h);
+    *out = e;
+    return (int)n;
 }
 
 static int h_dir_read(void *ctx, const char *dir, struct sh_dirent **out)
@@ -784,6 +992,9 @@ static int h_dir_read(void *ctx, const char *dir, struct sh_dirent **out)
     sh_fmt(pat, sizeof pat, dir[strlen(dir) - 1] == '\\' ? "%s*.*" : "%s\\*.*", dir);
     if (!(e = kmalloc(room * sizeof *e)))
         return -1;
+    if (dl(s, dir) && (r = lfn_dir_read(s, pat, e, room, out)) != -2)
+        return r;                               /* (-2: refused there, a CD's: the short way below) */
+    lfn_sort = 0;
     for (r = find(s, pat); r == 0; r = find(s, 0)) {
         if ((s->dta[0x15] & 0x08) || !strcmp((const char *)s->dta + 0x1E, ".")
             || !strcmp((const char *)s->dta + 0x1E, ".."))
@@ -822,6 +1033,23 @@ static void *h_open(void *ctx, const char *path, int mode)
     u16 h;
     if (paths(s, path, 0) != 0)
         return 0;
+    if (dl(s, path)) {                          /* (716Ch: read it; empty it or make it; add to it or make it) */
+        lopen(s, mode == 'r' ? 0 : 1, mode == 'r' ? 0x01 : mode == 'w' ? 0x12 : 0x11);
+        if (made(s) != 0)
+            return refused(s, path) ? h_open(ctx, path, mode) : 0;
+        h = s->q.r[0].ax;
+        if (mode == 'a') {
+            req(s);
+            call(s, 0, 0x4202, h, 0, 0);
+            if (made(s) != 0) {
+                req(s);
+                call(s, 0, 0x3E00, h, 0, 0);
+                made(s);
+                return 0;
+            }
+        }
+        return (void *)(u32)(h + 1u);
+    }
     if (mode == 'a') {                          /* there already: opened to write, its end sought */
         call(s, 0, 0x3D02, 0, 0, PATH_AT);
         if (made(s) == 0) {
@@ -938,17 +1166,29 @@ static int one_path(struct shsess *s, u16 ax, const char *path)
     return made(s);
 }
 
-static int h_mkdir(void *ctx, const char *path) { return one_path(ctx, 0x3900, path); }
-static int h_rmdir(void *ctx, const char *path) { return one_path(ctx, 0x3A00, path); }
-static int h_unlink(void *ctx, const char *path) { return one_path(ctx, 0x4100, path); }
+/* (long names: 7139h, 713Ah, 7141h with SI 0, the one file named; the short way where refused) */
+static int one_call(struct shsess *s, u16 fn, const char *path)
+{
+    int l = dl(s, path), r = one_path(s, l ? (u16)(0x7100 | fn) : (u16)(fn << 8), path);
+    if (r != 0 && l && refused(s, path))
+        r = one_path(s, (u16)(fn << 8), path);
+    return r;
+}
+
+static int h_mkdir(void *ctx, const char *path) { return one_call(ctx, 0x39, path); }
+static int h_rmdir(void *ctx, const char *path) { return one_call(ctx, 0x3A, path); }
+static int h_unlink(void *ctx, const char *path) { return one_call(ctx, 0x41, path); }
 
 static int h_setattr(void *ctx, const char *path, unsigned attr)    /* (INT 21h 4301h: CX the attributes) */
 {
     struct shsess *s = ctx;
+    int l = dl(s, path);
     if (paths(s, path, 0) != 0)
         return -1;
-    call(s, 0, 0x4301, 0, (u16)(attr & 0x27), PATH_AT);
-    return made(s);
+    call(s, 0, l ? 0x7143 : 0x4301, l ? 1 : 0, (u16)(attr & 0x27), PATH_AT);   /* (7143h: BL 1) */
+    if (made(s) != 0)
+        return l && refused(s, path) ? h_setattr(ctx, path, attr) : -1;
+    return 0;
 }
 
 /* (C1c, LABEL and TREE) A drive's volume serial number: INT 21h 6900h, DS:DX a buffer whose first word, the info
@@ -1066,11 +1306,14 @@ static int h_setting(void *ctx, const char *section, const char *key, const char
 static int h_rename(void *ctx, const char *from, const char *to)
 {
     struct shsess *s = ctx;
+    int l = dl(s, from);
     if (paths(s, from, to) != 0)
         return -1;
-    call(s, 0, 0x5600, 0, 0, PATH_AT);
-    s->q.r[0].di = PATH2_AT;
-    return made(s);
+    call(s, 0, l ? 0x7156 : 0x5600, 0, 0, PATH_AT);
+    s->q.r[0].di = (u16)P2(s);
+    if (made(s) != 0)
+        return l && refused(s, from) ? h_rename(ctx, from, to) : -1;
+    return 0;
 }
 
 /* ---- programs: the agent's jobs */
@@ -1114,7 +1357,13 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
        why=parent through COMMAND.COM) */
     if (prog && strlen(command) >= strlen(prog)
         && !(h_own_program(s, name, typed, sizeof typed) == 0 && !strcmp(typed, prog))) {
-        sh_fmt(typed, sizeof typed, "%s%s", name, command + strlen(prog));
+        char sp[128];
+        /* (long names: a program whose path isn't 8.3 goes by its 8.3 one: the agent's line is split at its first
+           space, and its search is DOS's short calls') */
+        if (s->sh.lfn && short_path(s, prog, sp, sizeof sp) == 0 && strcmp(sp, prog))
+            sh_fmt(typed, sizeof typed, "%s%s", sp, command + strlen(prog));
+        else
+            sh_fmt(typed, sizeof typed, "%s%s", name, command + strlen(prog));
         command = typed;
     }
     if (strlen(command) < sizeof r.command)
@@ -1393,12 +1642,13 @@ static const struct {
     { "SENDTEXT", "type" }, { "SENDKEYS", "key" }, { "SENDMOUSE", "mouse" }, { "SHUTDOWN", "exit" },
     { "CLOCK", "time" }, { "SYSMEM", "mem" }, { "NETWORK", "net" }, { "DISK", "disk" }, { "DD", "dd" }, { "PCI", "pci" },
     { "MTRR", "mtrr" }, { "SERVICES", "services" }, { "DEVICES", "devices" }, { "NDOS", "ndos" },
-    { "CDROM", "cdrom" } };
+    { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
+    { "HOSTNAME", "hostname" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
-    "NDOS", "CDROM", "DATE", "TIME", "CHCP", 0 };
+    "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1407,6 +1657,7 @@ static const char *const own_help[] = {
     "NDOS RUN HELLO                                  a native machine (GLOS's own DOS): its test program",
     "CDROM, CDROM MOUNT file.ISO, CDROM EJECT X:     the CD drives; an image as one (natively)",
     "NETWORK SERVER|CLIENT COMn [speed], NETWORK CABLE OFF   the network over a serial cable",
+    "IPCONFIG [/ALL|/RENEW|/RELEASE|/SET ...], ip addr, ifconfig, HOSTNAME [name]   the address, live and saved",
     "MTRR, MTRR LFB ON|OFF, MTRR PAGE base [KB]|OFF  the video card's framebuffer, or a page of its own, write-combining",
     "CONFIG, DISPLAY, DESK, AUDIO, CACHE, IDLE, CLIP, SECRETS   settings and the desktop",
     "SENDTEXT text, SENDKEYS codes, SENDMOUSE ...    keys and the mouse, as if at the PC",
@@ -1712,17 +1963,62 @@ static void boot_done(struct shsess *s)
 }
 
 /* The folder DOS is in: the shell's to start with. */
+/* (long names) Does the DOS have them? INT 21h 71A0h for the drive's root: CF clear and BX's bit 14 (the 71xxh
+   calls) say so (GLOS's own DOS; DOSLFN's, hosted); MS-DOS 7.1 with no Windows, or FreeDOS alone, refuse it
+   (AX 7100h). Asked once a session, with its first folder. The answer is the shell's sh.lfn. */
+static void lfn_probe(struct shsess *s, int drive)
+{
+    char root[4] = { (char)('A' + drive), ':', '\\', 0 };
+    if (s->lfn_known)
+        return;
+    s->lfn_known = 1;
+    if (paths(s, root, 0) != 0)
+        return;
+    call(s, 0, 0x71A0, 0, 32, PATH_AT);         /* (DS:DX the root; ES:DI 32 bytes for the file system's name) */
+    s->q.r[0].di = PATH2_AT;
+    if (made(s) == 0 && s->q.r[0].ax != 0x7100 && (s->q.r[0].bx & 0x4000)) {
+        s->sh.lfn = 1;
+    } else if (s->q.error == 0x7100 && drive != 2) {
+        s->nolfn |= 1u << drive;                /* (a CD's drive, say: C:'s asked, where the DOS may have them) */
+        s->lfn_known = 0;
+        lfn_probe(s, 2);
+    }
+}
+
 static void folder(struct shsess *s)
 {
-    char at_dos[80];
+    char at_dos[SH_PATH];
+    int drive;
     req(s);
     call(s, 0, 0x1900, 0, 0, 0);
-    call(s, 1, 0x4700, 0, 0, 0);
-    s->q.r[1].si = DATA_AT;
-    s->q.out = (u8 *)at_dos + 3, s->q.out_len = 64, s->q.out_at = DATA_AT;
-    if (made(s) == 0) {
-        at_dos[0] = (char)('A' + (s->q.r[0].ax & 0xFF)), at_dos[1] = ':', at_dos[2] = '\\';
-        at_dos[67] = 0;
+    if (made(s) != 0) {
+        s->folder = 1;
+        return;
+    }
+    drive = s->q.r[0].ax & 0xFF;
+    lfn_probe(s, drive);
+    {
+        char root[4] = { (char)('A' + drive), ':', '\\', 0 };
+        int l = dl(s, root), r;
+        req(s);                                 /* (7147h: its long names, where the DOS has them) */
+        call(s, 0, l ? 0x7147 : 0x4700, 0, 0, 0);
+        s->q.r[0].si = DATA_AT;
+        s->q.out = (u8 *)at_dos + 3, s->q.out_len = l ? SH_PATH - 4 : 64, s->q.out_at = DATA_AT;
+        if ((r = made(s)) != 0 && l && refused(s, root)) {
+            req(s);
+            call(s, 0, 0x4700, 0, 0, 0);
+            s->q.r[0].si = DATA_AT;
+            s->q.out = (u8 *)at_dos + 3, s->q.out_len = 64, s->q.out_at = DATA_AT;
+            r = made(s);
+        }
+        if (r != 0) {
+            s->folder = 1;
+            return;
+        }
+    }
+    {
+        at_dos[0] = (char)('A' + drive), at_dos[1] = ':', at_dos[2] = '\\';
+        at_dos[SH_PATH - 1] = 0;
         sh_folder(&s->sh, at_dos);
     }
     s->folder = 1;
@@ -1792,6 +2088,8 @@ static void session(void *arg)
         s->dir[1] = ':', s->dir[2] = '\\', s->dir[3] = 0;
     }
     if (s->dir[0]) {
+        if (s->tty || s->via || sh_builtin(&s->sh, s->line))
+            lfn_probe(s, (s->dir[0] | 32) - 'a');       /* (long names: before its first path is made) */
         sh_folder(&s->sh, s->dir);
         s->folder = 1;
     } else if (s->tty || s->via || sh_builtin(&s->sh, s->line))    /* (a line that is a program's alone asks DOS
