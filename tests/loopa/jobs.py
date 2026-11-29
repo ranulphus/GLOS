@@ -237,6 +237,17 @@ class HostedOnly(Exception):
     """A case the native variant can't run: why."""
 
 
+NATIVE_STARTS = {}                              # a native run's GLOS starts (native_args: a hosted run's GLOS.EXE twice)
+
+
+def glos_exits(text, n):
+    """GLOS left n times, the last for good: hosted, n GLOS-EXIT code=0 (DOS started it again); natively, glos
+    restart's n - 1 (code 200: the PC restarts and GLOS starts again) and then 0 (N7)."""
+    if NATIVE:
+        return text.count("GLOS-EXIT code=200") == n - 1 and text.count("GLOS-EXIT code=0") == 1
+    return text.count("GLOS-EXIT code=0") == n
+
+
 def in_dev(cmd):
     """A command that needs the dev container's tools (mtools, a 32-bit gcc): as it is there, else through it."""
     return cmd if IN_CONTAINER else [os.path.join(MGA, "tools/dev")] + cmd
@@ -300,8 +311,12 @@ def native_args(name, args):
         lines = pre + cmds + ["VMODE", "SERSAY HX-EXIT program returned without ending the run", "UTEXIT 124"]
     elif boot == "default":
         at = [k for k, c in enumerate(cmds) if re.match(r"(?i)^\s*(C:\\TEST\\)?GLOS(\.EXE)?(\s|$)", c)]
-        if len(at) != 1:
-            raise HostedOnly("no GLOS in it" if not at else "GLOS started more than once")
+        if not at:
+            raise HostedOnly("no GLOS in it")
+        starts = [cmds[k].split()[1:] for k in at]
+        if len(at) > 1 and (any([f.upper() for f in s] != [f.upper() for f in starts[0]] for s in starts)
+                            or "/RUN" in [f.upper() for f in starts[0]]):
+            raise HostedOnly("GLOS started more than once, with other flags or /RUN")   # (a native variant's)
         flags = cmds[at[0]].split()[1:]
         up = [f.upper() for f in flags]
         if "/RUN" in up:                        # (GLOS.EXE [flags] /RUN PROGRAM [ARGS]: natively the program from GLOS's
@@ -315,6 +330,16 @@ def native_args(name, args):
             flags += [w for l in pre if l.upper().startswith("SET GLOS=") for w in l[9:].split()]
             pre = [l for l in pre if not l.upper().startswith("SET GLOS=")]
         lines = pre + cmds[:at[0]]
+        if len(at) > 1:                         # (N7: GLOS started again by DOS, natively glos restart: RUN.BAT runs at
+            stages = [cmds[:at[0]]] + [[c for c in cmds[at[j - 1] + 1:at[j]]  # each start, a marker in C:\OUT says
+                                        if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)]  # which stage's
+                                       for j in range(1, len(at))]                                 # lines are next;
+            lines = pre + ["IF EXIST C:\\OUT\\N7START.%d GOTO N7S%d" % (j, j) for j in range(len(at), 1, -1)]
+            for j, stage in enumerate(stages, 1):      # Agent.ssh makes the case's glos exit a glos restart but for
+                lines += ([":N7S%d" % j] if j > 1 else []) + stage + (    # the last start's)
+                    ["ECHO stage > C:\\OUT\\N7START.%d" % (j + 1)] if j < len(stages) else []) + ["GOTO N7END"]
+            lines += [":N7END"]
+            NATIVE_STARTS[name] = len(at)
         if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
             lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + [   # the lines after GLOS.EXE run there
                 c for c in cmds[at[0] + 1:] if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
@@ -427,8 +452,10 @@ def native_watch(name, proc):
                 m = re.search(rb"GLOS-EXIT code=(\d+)", open(os.path.join(out, "serial.log"), "rb").read())
             except OSError:
                 m = None
-            if m:
-                code = int(m.group(1))
+            m = [c for c in (m and re.findall(rb"GLOS-EXIT code=(\d+)", open(os.path.join(out, "serial.log"),
+                                                                                  "rb").read()) or []) if c != b"200"]
+            if m:                               # (code 200: glos restart, the PC starting GLOS again: not its end)
+                code = int(m[0])
                 time.sleep(1)
                 power_off(name)
                 break
@@ -471,6 +498,7 @@ def run(name, args, background=False):
     if background or native:
         proc = Background(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
         proc.run_name = name
+        proc.native_starts = NATIVE_STARTS.get(name, 1) if native else 1
         watcher = native_watch(name, proc) if native else None
         if background:
             return proc
@@ -2047,6 +2075,7 @@ class Agent:
                                                                     # boot's disk has them: --hdd takes none)
         self.autoexec = NATIVE and files        # (a native run's RUN.BAT is run by GLOS, after it starts: listening)
         self.serial = os.path.join(ROOT, "out", self.proc.run_name, "serial.log")
+        self.restarts = getattr(self.proc, "native_starts", 1) - 1     # (N7: glos exits to make restarts natively)
         self.tmp = tempfile.mkdtemp()
         self.key, known = os.path.join(self.tmp, "client"), os.path.join(self.tmp, "known")
         open(self.key, "w").write(open(os.path.join(ROOT, "tests/keys/client")).read())
@@ -2078,6 +2107,8 @@ class Agent:
         return False
 
     def ssh(self, cmd, keyfile=None, timeout=180, input=None):
+        if self.restarts and cmd.strip() == "glos exit":    # (N7: natively no DOS starts GLOS again after it: the
+            cmd, self.restarts = "glos restart", self.restarts - 1      # PC restarts, RUN.BAT's next stage: native_args)
         p = subprocess.run((self.base + ["-i", keyfile] if keyfile else self.opts) + ["glos@127.0.0.1", cmd],
                            capture_output=True, timeout=timeout, input=input)
         return p.returncode, p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
@@ -10140,7 +10171,7 @@ def apps_case(profile, card):
     checks["crash-report"] = bool(re.search(r"GLOS-CRASH why=exception vec=0e .*prog=C:\\TEST\\APPTEST.EXE", text)) \
         and bool(re.search(r"GLOS-CRASH file=C:\\TEST\\CRASH\\CRASH\d+\.TXT", text))    # (beside GLOS.EXE: not C:\GLOS by name)
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-APP error" not in text and "GLOS-APP warn" not in text
-    checks["done"] = text.count("GLOS-EXIT code=0") == 2 and hx_done(text) and hx_vecchk(text)
+    checks["done"] = glos_exits(text, 2) and hx_done(text) and hx_vecchk(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("apps-" + tag, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
@@ -14024,7 +14055,7 @@ def config_case(profile, vcard, card):
         checks["timeout"] = False
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
-    checks["done"] = text.count("GLOS-EXIT code=0") == 2 and hx_done(text)
+    checks["done"] = glos_exits(text, 2) and hx_done(text)
     for n in notes:
         print("    config-%s %s" % (tag, n))
     bad = [k for k, v in checks.items() if not v]
