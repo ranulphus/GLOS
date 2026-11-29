@@ -263,19 +263,34 @@ def native_args(name, args):
     (those after it have no DOS to run in: the run ends at GLOS's own end, native_watch), or all of them when the
     hosted PC starts GLOS as DOS's shell (--boot-cfg glosshell)."""
     files, cmds, pre, rest, boot, i = [], [], [], [], "default", 0
+    exe, wrap, xargs = None, "", ""
     while i < len(args):
         a = args[i]
         if a in ("--file", "--cmd", "--pre", "--boot-cfg"):
             {"--file": files, "--cmd": cmds, "--pre": pre}.get(a, []).append(args[i + 1])
             boot = args[i + 1] if a == "--boot-cfg" else boot
             i += 2
-        elif a in ("--exe", "--game", "--ovl", "--args", "--net-dos", "--wrap", "--floppy", "--hdd", "--games-file"):
+        elif a in ("--exe", "--wrap", "--args"):
+            exe, wrap, xargs = (args[i + 1] if a == "--exe" else exe, args[i + 1] if a == "--wrap" else wrap,
+                                args[i + 1] if a == "--args" else xargs)
+            i += 2
+        elif a in ("--game", "--ovl", "--net-dos", "--floppy", "--hdd", "--games-file"):
             raise HostedOnly(a[2:])
         else:
             rest.append(a)
             i += 1
+    if boot not in ("default", "glosshell"):
+        raise HostedOnly("--boot-cfg " + boot)  # (HIMEMX, UMBPCI ...: a DOS's own set-up under GLOS: none natively)
+    if exe:                                     # (run.py's --exe: the program copied to C:\TEST, and run there behind
+        n = os.path.basename(exe).upper()       # --wrap's words when no --cmd says otherwise)
+        files.append(exe + "=/TEST/" + n)
+        if not cmds:
+            cmds = [("%s C:\\TEST\\%s %s" % (wrap, n, xargs)).strip()]
+    if boot == "default" and not any(re.match(r"(?i)^\s*(C:\\TEST\\)?GLOS(\.EXE)?(\s|$)", c) for c in cmds):
+        return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
+                                                # on Loop A's own DOS as it is, not GLOS's to start natively)
     dst = {f.split("=", 1)[1].upper() for f in files if "=" in f}
-    flags = []
+    flags, prog = [], []
     if boot == "glosshell":
         if "/TEST/COMMAND.COM" not in dst:
             raise HostedOnly("the DOS's COMMAND.COM under GLOS")
@@ -285,14 +300,22 @@ def native_args(name, args):
         if len(at) != 1:
             raise HostedOnly("no GLOS in it" if not at else "GLOS started more than once")
         flags = cmds[at[0]].split()[1:]
-        if any(not f.upper().startswith(NATIVE_FLAGS) for f in flags) or "/ROUNDTRIP" in [f.upper() for f in flags]:
+        up = [f.upper() for f in flags]
+        if "/RUN" in up:                        # (GLOS.EXE [flags] /RUN PROGRAM [ARGS]: natively the program from GLOS's
+            k = up.index("/RUN")                # shell, below)
+            flags, prog = flags[:k], flags[k + 1:]
+            if not prog:
+                raise HostedOnly("GLOS.EXE /RUN without a program")
+        if any(not f.upper().startswith(NATIVE_FLAGS) for f in flags) or "/ROUNDTRIP" in up:
             raise HostedOnly("GLOS.EXE " + " ".join(flags))
         if "GLOS" in " ".join(pre).upper() and "SET GLOS=" in " ".join(pre).upper():
             flags += [w for l in pre if l.upper().startswith("SET GLOS=") for w in l[9:].split()]
             pre = [l for l in pre if not l.upper().startswith("SET GLOS=")]
         lines = pre + cmds[:at[0]]
-    else:
-        raise HostedOnly("--boot-cfg " + boot)
+        if prog:                                # (N7: /RUN's program run from GLOS's shell, the lines after GLOS.EXE run
+            lines += [" ".join(prog)] + [c for c in cmds[at[0] + 1:]    # there too, then GLOS's end; but for the
+                                          if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
+                                                # harness's look at what DOS got back, which needs a DOS under GLOS)
     work = os.path.join(ROOT, "out", "native-img", name)
     os.makedirs(work, exist_ok=True)
     # (BLASTER: the hosted RUN.BAT sets it before GLOS.EXE, whose loader reads it to find the Sound Blaster; a native
@@ -375,8 +398,12 @@ def native_watch(name, proc):
                 proc.wait(timeout=60)
             except subprocess.TimeoutExpired:
                 pass
+            try:                                # (an HX-DONE with another code than 0, a /RUN program's run's, fails it
+                done = re.findall(rb"HX-DONE (\d+)", open(os.path.join(out, "serial.log"), "rb").read())  # as run.py
+            except OSError:                                                                         # fails one)
+                done = []
             with open(os.path.join(out, "status"), "w") as f:
-                f.write("PASS" if code == 0 else "FAIL")
+                f.write("PASS" if code == 0 and all(d == b"0" for d in done) else "FAIL")
     t = threading.Thread(target=watch, daemon=True)
     t.start()
     return t
@@ -389,7 +416,11 @@ def run(name, args, background=False):
     out = os.path.join(ROOT, "out", name)       # under a name and in a folder of its own)
     native = NATIVE and "--hdd" not in args
     if native:
-        args = native_args(name, args)
+        conv = native_args(name, args)
+        if conv is None:
+            native = False                      # (a reference run with no GLOS in it: on Loop A's DOS, as it is)
+        else:
+            args = conv
     os.makedirs(out, exist_ok=True)
     for stale in ("serial.log", "status", "result.json"):   # a background run's caller polls these
         if os.path.exists(os.path.join(out, stale)):
