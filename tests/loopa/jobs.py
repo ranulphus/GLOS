@@ -6995,14 +6995,20 @@ def api_lfn_case(profile, boot):
     before GLOS, as a user's own boot would have it. GLOS passes DOS's long-name calls through: the drive says it
     has them; a folder and files made by their long names are listed with both names, and by their 8.3 names
     when asked; INFO takes long paths; a watch of the long-named folder is told of a file made there. DOSLFN
-    stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves)."""
+    stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves).
+    Natively the same checks are of GLOS's own DOS's long names, without DOSLFN."""
     tag = "%s-%s" % (profile, boot)
-    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
-            "--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
-            "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"] + GLOS_FILES
-    for c in ["SERSAY HX-START apilfn", "C:\\TEST\\DOSLFN.COM", "VECCHK save", "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn",
-              "VECCHK check", "SERSAY HX-DONE 0"]:
-        args += ["--cmd", c]
+    # Natively GLOS's own DOS has the long names (kernel/ndos), and they are what is tested: DOSLFN isn't loaded.
+    # (Loaded, it stays resident above GLOS's DOS and makes the long names itself, from the sectors that INT 21h
+    # 7305h reads, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
+    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE"] + GLOS_FILES
+    if not NATIVE:
+        args += ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
+                 "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"]
+    for c in ["SERSAY HX-START apilfn", None if NATIVE else "C:\\TEST\\DOSLFN.COM", "VECCHK save",
+              "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn", "VECCHK check", "SERSAY HX-DONE 0"]:
+        if c:
+            args += ["--cmd", c]
     st, serial = run("apilfn-" + tag, args)
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", serial)
     done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", serial)

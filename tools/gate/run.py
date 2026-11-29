@@ -327,6 +327,8 @@ def run_program(job, spec, args, dest, during=None):
         # (a game's own runner natively: its run.py call written out instead of made (LOOPA_ARGS_OUT), those
         # arguments made a native disk's, and run.py run with them here, its results this gate's own)
         argf = os.path.join(OUT, name + ".args.json")
+        if os.path.exists(argf):
+            os.remove(argf)                     # (a runner that failed before run.py: no earlier run's arguments)
         subprocess.run(cmd, cwd=spec["cwd"], env=dict(env, LOOPA_ARGS_OUT=argf), stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
         got = json.load(open(argf))
