@@ -5027,8 +5027,11 @@ static int run_line(struct sh *s, char *line)
         int how = 1;
         while (*t == ' ')
             t++;
-        if (*t == '/' && (t[1] == 'W' || t[1] == 'w')) {    /* START /WAIT (/W): the program waited for to its end,
-                                                   an app's too, ERRORLEVEL its code (as cmd's; N7's /RUN) */
+        if (*t == '/' && (t[1] == 'W' || t[1] == 'w')
+            && ((!t[2] || t[2] == ' ') || ((t[2] | 32) == 'a' && (t[3] | 32) == 'i' && (t[4] | 32) == 't'
+                                            && (!t[5] || t[5] == ' ')))) {
+            /* START /WAIT (/W, those alone): the program waited for to its end, an app's too, ERRORLEVEL its code
+               (as cmd's; N7's /RUN) */
             while (*t && *t != ' ')
                 t++;
             while (*t == ' ')
