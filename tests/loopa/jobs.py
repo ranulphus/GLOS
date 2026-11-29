@@ -222,15 +222,18 @@ def vm_line():
 
 def hx_vecchk(text):
     """DOS's vectors as they were before GLOS (VECCHK check, after GLOS.EXE): natively there is no DOS to give them
-    back to, and nothing runs after GLOS."""
-    return NATIVE or "HX-VECCHK ok" in text
+    back to, and nothing runs after GLOS, so with no VECCHK check in the run it holds; but where VECCHK did check (a
+    plain DOS reference run, or after a /RUN program inside GLOS natively: N7) its own word counts."""
+    return "HX-VECCHK ok" in text or (NATIVE and "HX-VECCHK changed" not in text)
 
 
 def hx_sbchk(text):
     """The Sound Blaster's DMA stopped once GLOS had gone (SBCHK, after GLOS.EXE): natively nothing runs after GLOS,
     so GLOS's own driver's stop at its leave says it (N7's survey, 2026-11-27: every audio case failed only this)."""
     return re.search(r"HX-SBCHK dma=\d+ stopped", text) is not None or \
-        (NATIVE and re.search(r"GLOS-(SB|ESS) stop irqs=\d+", text) is not None)     # (an ESS AudioDrive: ess.c's)
+        (NATIVE and re.search(r"GLOS-(SB|ESS|SOUND|CMI|ICH|ES|VIA) stop irqs=\d+", text) is not None)
+                                                # (each card's driver's own: ess.c's, crystal.c's GLOS-SOUND for the
+                                                # Crystal, OPTi and AcerMagic cards, cmi8738.c's ...)
 
 
 class HostedOnly(Exception):
@@ -366,10 +369,9 @@ def native_args(name, args, own_shell=False, cwd=None):
             lines += [":N7END"]
             NATIVE_STARTS[name] = len(at)
         if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
-            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + [   # the lines after GLOS.EXE run there
-                c for c in cmds[at[0] + 1:] if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
-                                                # too, then GLOS's end; but for the harness's look at what DOS got back,
-                                                # which needs a DOS under GLOS)
+            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
+                                                # the lines after GLOS.EXE run there too, then GLOS's end: VECCHK,
+                                                # VMODE and SBCHK then look at what GLOS's session put back)
     work = os.path.join(ROOT, "out", "native-img", name)
     os.makedirs(work, exist_ok=True)
     # (BLASTER: the hosted RUN.BAT sets it before GLOS.EXE, whose loader reads it to find the Sound Blaster; a native
@@ -2174,9 +2176,11 @@ class Agent:
         t0 = time.time()
         while time.time() - t0 < limit:
             text = self.log()
-            if after:                           # (natively the line is RUN.BAT's, after its start's network and
-                k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) if NATIVE and after in text else -1
-                text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""     # SSH: from it)
+            if after:                           # (natively a RUN.BAT line, HX-..., comes after its own start's
+                k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) \
+                    if NATIVE and after.startswith("HX-") and after in text else -1   # network and SSH: from that
+                text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""    # start; a
+                                                # command's line, glos reboot's, ends its own start: after it)
             if ("GLOS-NET dhcp" in text or "GLOS-NET cable member" in text) and "GLOS-SSH listen" in text \
                     and (not self.autoexec or "GLOS-SHELL autoexec done" in text):
                 return True                     # (an address by a card, or by a cable that is the PC's network;
