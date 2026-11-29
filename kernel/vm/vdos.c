@@ -738,7 +738,8 @@ static int win_depth;                           /* rm_nesting() as the window's 
 
 int vdos_window_depth(void)
 {
-    return in_window ? win_depth : 0;
+    return in_window ? win_depth + 1 : 0;       /* (the window's own call's depth, rm_nest_end's d: a DOS call made
+                                                   at the top, a session's, has its window at 1, not 0) */
 }
 
 /* A disk wait's sleep to the next tick, where the VM's thread sleeps for anything (vm.waitq): an interrupt of
@@ -865,6 +866,35 @@ static void to_regs(const struct trapframe *tf, struct dos_regs86 *r, u32 ret)
     r->flags = tf->eflags & 0xFFFF;
 }
 
+/* A FLAGS image (a call's result, an INT's frame) into the program's real EFLAGS: its arithmetic flags, TF, DF and
+   OF, and its IF only in direct mode (IOPL 3, where the real IF is the program's own). Otherwise the image's IF is
+   the program's virtual one (vif, VIF), and the real IF stays on: an INT 21h made with interrupts off (a DPMI
+   client's, reflected) left V86 running with the real IF clear until 2026-11-29, so a JMP $ after it (an app's INT
+   1Ch) never saw another interrupt, the kill's keys included (the apps suite's tickhang). */
+static u32 flags_into(u32 eflags, u32 image)
+{
+    if (vm.direct)
+        return (eflags & ~0x0FD5u) | (image & 0x0FD5u);
+    return (eflags & ~0x0DD5u) | (image & 0x0DD5u) | 0x200u;
+}
+
+/* ... and the other way: the FLAGS an interrupt's frame holds, the program's IF the virtual one (but in direct
+   mode); and a handler entered as an interrupt enters it, TF and the program's IF off (the real IF stays on). */
+static u32 flags_image(const struct trapframe *tf)
+{
+    if (vm.direct)
+        return tf->eflags & 0xFFFF;
+    return (tf->eflags & 0xFFFF & ~0x200u) | (vm.thread->vif ? 0x200u : 0);
+}
+
+static void as_interrupt(struct trapframe *tf)
+{
+    tf->eflags &= ~0x0100u;
+    if (vm.direct)
+        tf->eflags &= ~0x0200u;
+    vm.thread->vif = 0;
+}
+
 static void from_regs(struct trapframe *tf, const struct dos_regs86 *r)
 {
     LO16(tf->eax, r->ax), LO16(tf->ebx, r->bx), LO16(tf->ecx, r->cx), LO16(tf->edx, r->dx);
@@ -872,7 +902,7 @@ static void from_regs(struct trapframe *tf, const struct dos_regs86 *r)
     tf->v86_ds = r->ds, tf->v86_es = r->es;
     tf->cs = r->cs, tf->eip = r->ip, tf->ss = r->ss;
     LO16(tf->esp, r->sp);
-    tf->eflags = (tf->eflags & ~0x0FD5u) | (r->flags & 0x0FD5u);
+    tf->eflags = flags_into(tf->eflags, r->flags);
 }
 
 static void push16(struct trapframe *tf, u32 v)
@@ -1005,12 +1035,12 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
             return;
         }
         c23_sp = tf->esp & 0xFFFF;
-        push16(tf, tf->eflags & 0xFFFF);
+        push16(tf, flags_image(tf));
         push16(tf, arpl[VC23] >> 16);
         push16(tf, arpl[VC23] & 0xFFFF);
         tf->cs = vec(0x23) >> 16;
         tf->eip = vec(0x23) & 0xFFFF;
-        tf->eflags &= ~0x0300u;                 /* (IF and TF, as an interrupt clears them) */
+        as_interrupt(tf);                       /* (IF and TF, as an interrupt clears them: the program's IF) */
         return;
     }
     if (res == DOS21_END)
@@ -1500,7 +1530,7 @@ int vdos_arpl(struct trapframe *tf)
     LO16(tf->esp, (tf->esp + 6) & 0xFFFF);
     tf->cs = cs;
     tf->eip = ip;
-    tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u);
+    tf->eflags = flags_into(tf->eflags, f);
     vm.thread->vif = (f >> 9) & 1;              /* (the IRET's: the caller's interrupt flag, as the frame has it;
                                                    left off until 2026-11-24 for a call chained to by a far jump) */
     switch (i) {
@@ -1528,8 +1558,8 @@ int vdos_arpl(struct trapframe *tf)
         LO16(tf->esi, h.si), LO16(tf->edi, h.di);
         tf->cs = handler >> 16;
         tf->eip = handler & 0xFFFF;
-        tf->eflags &= ~0x0300u;                 /* (interrupts off in the routine, as in a driver's IRQ) */
-        vm.thread->vif = 0;
+        as_interrupt(tf);                       /* (interrupts off in the routine, as in a driver's IRQ: the
+                                                   program's IF, the real one on) */
         break;
     }
     case V09:                                   /* (a key GLOS answered: the IRET only) */

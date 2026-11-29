@@ -688,11 +688,29 @@ static int vm_try_kill(struct trapframe *tf, int force)
 /* A kill now, wherever the program is (the DPMI host's end of a client). */
 void vm_kill_now(struct trapframe *tf) { vm_try_kill(tf, 1); }
 
+/* A kill asked for while GLOS's own DOS has a call's window open (vdos.c: pending interrupts' handlers run nested
+   in the call, on this thread): the window's nested call ends first, with all inside it (a handler that never
+   returns, an app's tick: N7's tickhang, 2026-11-29), and DOS gives the call up, so the kill lands where the call
+   was made, with DOS's own state put right (InDOS, the disk's patience, its call frame). Killed into the window
+   instead, the 4Ch from the stub was refused there, DOS being in a call, for ever. Doesn't return when it ends
+   one: the window's rm_call does (vd_window). Before every other kill path, real mode's (vm_return) and protected
+   mode's (dpmi_return): the DPMI host's own end of a client unwinds past DOS's call without its ends tied. */
+void vm_kill_window(void)
+{
+    int d;
+
+    if (!vm.kill_req || current != vm.thread || !(d = vdos_window_depth()) || rm_nesting() < d)
+        return;
+    kprintf("GLOS-KILL window depth=%d nesting=%d: DOS's call is given up first\n", d, rm_nesting());
+    rm_nest_end(d);
+}
+
 void vm_return(struct trapframe *tf)
 {
     int vec;
     if (fpu_msw_dos != ~0u)
         fpu_msw_set(fpu_msw_dos);               /* a client's 0E01h EM is its own */
+    vm_kill_window();                           /* (DOS's open window first: its call given up, then the kill) */
     if (vm.kill_req && !vm_work_running() && !cache_busy())    /* (not into the work's real-mode call: it would never
                                                    return; nor into the BIOS in the middle of a disk write) */
         vm_try_kill(tf, 0);

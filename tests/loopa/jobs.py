@@ -325,10 +325,6 @@ def native_args(name, args, own_shell=False, cwd=None):
         files.append(exe + "=/TEST/" + n)
         if not cmds:
             cmds = [("%s C:\\TEST\\%s %s" % (wrap, n, xargs)).strip()]
-    # DOSLFN left out: GLOS's own DOS has the long names, and DOSLFN loaded above it took them over (its sectors by
-    # INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, apilfn 2026-11-29). A game's runner
-    # loads it for the DOS of its baseline (Half-Life's). (A reference run keeps it: None below, its own arguments.)
-    cmds = [c for c in cmds if not re.match(r"(?i)^\s*([A-Z]:)?(\\?[^ ]*\\)?DOSLFN(\.COM)?(\s|$)", c)]
     if boot == "default" and not any(re.match(r"(?i)^\s*(C:\\TEST\\)?GLOS(\.EXE)?(\s|$)", c) for c in cmds):
         return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
                                                 # on Loop A's own DOS as it is, not GLOS's to start natively)
@@ -373,7 +369,9 @@ def native_args(name, args, own_shell=False, cwd=None):
             lines += [":N7END"]
             NATIVE_STARTS[name] = len(at)
         if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
-            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
+            # (START /WAIT: waited for to its end, as /RUN waits, though it becomes an app, which a terminal's run
+            # lets go on beside: APITEST many was killed by the GLOS EXIT after it, gate 2's api-bf6-default)
+            lines += ["START /WAIT " + " ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
                                                 # the lines after GLOS.EXE run there too, then GLOS's end: VECCHK,
                                                 # VMODE and SBCHK then look at what GLOS's session put back)
     work = os.path.join(ROOT, "out", "native-img", name)
@@ -2372,13 +2370,15 @@ def cli_case(profile, card):
         checks["mem"] = rc == 0 and m is not None and int(m.group(1)) == 640 and big is not None \
             and 400 <= int(big.group(1)) <= 640
         rc, out = run("mem /c")
-        checks["mem-c"] = rc == 0 and "COMMAND" in out.upper()
+        checks["mem-c"] = rc == 0 and ("GLOS" if NATIVE else "COMMAND") in out.upper()     # (natively GLOS's
+        # shell is the shell: no COMMAND.COM stays; GLOS's own block, named as hosted)
         rc, out = run("chkdsk c:")
         checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out
         rc, out = run("dir /s /b /o:n c:\\test")     # (C1e: DIR's switches)
-        checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOS.EXE" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
+        small = "COMMAND  COM" if NATIVE else "GLOS     EXE"    # (natively C:\TEST has no GLOS.EXE)
+        checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOSK.BIN" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
         rc, out = run("dir /a:-d /o:-s c:\\test")
-        checks["dir-o"] = rc == 0 and 0 <= out.upper().find("GLOSK") < out.upper().find("GLOS     EXE") \
+        checks["dir-o"] = rc == 0 and 0 <= out.upper().find("GLOSK") < out.upper().find(small) \
             and "<DIR>" not in out
         rc, out = run("tree c:\\test")
         checks["tree"] = rc in (0, 1) and ("Folder PATH listing" in out or "Directory PATH listing" in out
@@ -2386,10 +2386,15 @@ def cli_case(profile, card):
         rc, out = run("label c:")
         checks["label"] = "Volume Serial Number is" in out
         was = re.search(r"Volume in drive C is (.*?)\s*\r?$", out, re.M)
-        rc, out = run("label c:glos cli")          # (FreeDOS's kernel makes no label by DOS's FCB calls: refused)
-        rc2, out2 = run("vol c:")
-        checks["label-refused"] = rc != 0 and "FreeDOS" in out and "GLOS CLI" not in out2 \
-            and (not was or ("Volume in drive C is " + was.group(1)) in out2)
+        rc, out = run("label c:glos cli")          # (FreeDOS's kernel makes no label by DOS's FCB calls: refused;
+        rc2, out2 = run("vol c:")                  # GLOS's own DOS makes it, natively)
+        if NATIVE:
+            checks["label-set"] = rc == 0 and "Volume in drive C is GLOS CLI" in out2
+        else:
+            checks["label-refused"] = rc != 0 and "FreeDOS" in out and "GLOS CLI" not in out2 \
+                and (not was or ("Volume in drive C is " + was.group(1)) in out2)
+        rc, out = run("CONFIG GET REGION CODEPAGE")    # (glos config's words in capitals, as at a DOS prompt)
+        checks["config-caps"] = rc == 0 and out.strip() != "" and "no such" not in out and "usage" not in out
         rc, out = run("keyb")
         checks["keyb"] = "Current keyboard code" in out
         rc, out = run("mode con")
@@ -2416,7 +2421,7 @@ def cli_case(profile, card):
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     finally:
-        with open(os.path.join(ROOT, "out", "ssh-" + tag, "cli.txt"), "w") as f:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "cli.txt"), "w") as f:     # (LOOPA_SUFFIX's)
             f.write("\n".join(said))
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
@@ -4034,7 +4039,10 @@ def sess_direct(profile, boot):
 
 def sess_kill(profile, boot):
     """Kills (E5): SESSTEST hang under GLOS /RUN COMMAND /C, killed with the hotkey once armed; the batch goes on
-    in the same session, and VECCHK, VMODE and TIMECHK must find everything put back by the kill alone."""
+    in the same session, and VECCHK, VMODE and TIMECHK must find everything put back by the kill alone.
+    Natively %COMSPEC% is GLOS's own COMMAND.COM, which asks "Terminate batch job (Y/N)?" after a kill in a batch
+    file, as DOS does after Ctrl+Break (cmdcom_killed): N is typed, and the batch goes on as under FreeCOM, which
+    never asks (N7, 2026-11-29: the question waited for ever)."""
     tag = "kill-%s-%s" % (profile, boot)
     steps = list(SESS_STEPS)
     steps[2] = "C:\\TEST\\SESSTEST.EXE hang"
@@ -4043,7 +4051,8 @@ def sess_kill(profile, boot):
     for c in ["SERSAY HX-START sess-kill", "C:\\TEST\\GLOS.EXE /RUN %COMSPEC% /C C:\\TEST\\KILL.BAT",
               "SERSAY HX-DONE 0"]:
         args += ["--cmd", c]
-    st, serial = run("sess-" + tag, args + ["--keys", "@HX-SESS armed," + KILL_KEYS])
+    keys = "@HX-SESS armed," + KILL_KEYS + (",@GLOS-KILL psp=,2:0x31" if NATIVE else "")
+    st, serial = run("sess-" + tag, args + ["--keys", keys])
     a = serial.find("HX-SESS armed")
     left = sess_left(serial[:serial.find("HX-KILLBAT end")] if "HX-KILLBAT end" in serial else "")
     checks = {"status": st == "PASS", "ran": a >= 0 and left is not None,
@@ -7000,19 +7009,18 @@ def api_lfn_case(profile, boot):
     has them; a folder and files made by their long names are listed with both names, and by their 8.3 names
     when asked; INFO takes long paths; a watch of the long-named folder is told of a file made there. DOSLFN
     stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves).
-    Natively the same checks are of GLOS's own DOS's long names, without DOSLFN."""
+    Natively the same checks are of GLOS's own DOS's long names: DOSLFN is the AUTOEXEC's still, and GLOS's DOS
+    doesn't run it ("long names are built into GLOS")."""
     tag = "%s-%s" % (profile, boot)
-    # Natively GLOS's own DOS has the long names (kernel/ndos), and they are what is tested: DOSLFN isn't loaded.
-    # (Loaded, it stays resident above GLOS's DOS and makes the long names itself, from the sectors that INT 21h
-    # 7305h reads, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
-    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE"] + GLOS_FILES
-    if not NATIVE:
-        args += ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
-                 "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"]
-    for c in ["SERSAY HX-START apilfn", None if NATIVE else "C:\\TEST\\DOSLFN.COM", "VECCHK save",
+    # Natively the long names are GLOS's own DOS's, and DOSLFN is the user's AUTOEXEC's as before: GLOS's DOS doesn't
+    # run it (EXEC says they are built in: kernel/ndos/dos21.c). (Run above GLOS's DOS, it took them over, making them
+    # from sectors read by INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
+    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+            "--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
+            "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"] + GLOS_FILES
+    for c in ["SERSAY HX-START apilfn", "C:\\TEST\\DOSLFN.COM", "VECCHK save",
               "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn", "VECCHK check", "SERSAY HX-DONE 0"]:
-        if c:
-            args += ["--cmd", c]
+        args += ["--cmd", c]
     st, serial = run("apilfn-" + tag, args)
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", serial)
     done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", serial)
@@ -7702,7 +7710,7 @@ def api_cap_case(profile, vcard, card):
     agent = Agent("apicap-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apicap", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info, p, other = {"listen": agent.listening()}, "", None, None
-    out = os.path.join(ROOT, "out", "apicap-" + tag)
+    out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
 
     def desk():
         return agent.ssh("glos desk")[1].replace("\r", "")
@@ -7784,7 +7792,7 @@ def api_sec_case(profile, vcard, card):
         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-THIRD", "--cmd", "C:\\TEST\\GLOS.EXE",
         "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
     checks, info = {"listen": agent.listening()}, ""
-    out = os.path.join(ROOT, "out", "apisec-" + tag)
+    out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
     app = "C:\\TEST\\APITEST.EXE sec "
 
     def ran(mode, where=app):
@@ -8102,7 +8110,7 @@ def api_midi_case(profile, vcard, card, sound="sb16"):
     m = re.search(r"GLOS-MIDI close app=\d+ port=mpu dir=out played=(\d+) late=(\d+)", text)
     checks["mpu-played"] = bool(m) and m.group(1) == "40" and int(m.group(2)) <= 20
     checks["mpu-in"] = re.search(r"GLOS-MIDI close app=\d+ port=mpu dir=in received=0 lost=0", text) is not None
-    wav = os.path.join(ROOT, "out", "apimidi-" + tag, "audio.wav")
+    wav = os.path.join(ROOT, "out", agent.proc.run_name, "audio.wav")
     res = wavcheck_run([sys.executable, os.path.join(MGA, "tools/loopa/wavcheck.py"), wav_for_check(wav), "--tone", "440", "--tone", "659",
                           "--tone", "523", "--tone", "330", "--tone", "784"], capture_output=True, text=True) \
         if os.path.exists(wav) else None
@@ -8152,14 +8160,18 @@ def api_sched_case(profile, card):
         checks["set"] = rc == 0 and "SCHED set r=0 e=0" in out
         agent.ssh("glos exit")                          # at once: what was set is written before GLOS leaves
         checks["again"] = agent.listening(after="HX-AGAIN")
-        first = agent.log()
-        first = first[:first.index("HX-AGAIN")] if "HX-AGAIN" in first else first
+        def second():                                   # the second start's log on: after HX-AGAIN, or natively
+            t = agent.log()                             # from the boot before it (N7: GLOS starts again at once,
+            cut = t.find("HX-AGAIN")                    # RUN.BAT's HX-AGAIN after that)
+            if NATIVE and cut >= 0:
+                cut = max(t.rfind("GLOS-BOOT step=start", 0, cut), 0)
+            return t[:cut] if cut >= 0 else t, t[cut:] if cut >= 0 else ""
+        first = second()[0]
         checks["written"] = "GLOS-DATA written records=2" in first and runs("boot", first) == 0
         t0 = time.time()                                # (GLOS.DAT is read after GLOS.CFG, by a thread of low priority:
-        while time.time() - t0 < 60 and "HX-AGAIN" in agent.log() \
-                and "GLOS-DATA loaded records=2" not in agent.log().split("HX-AGAIN")[-1]:     # SSH may listen first)
+        while time.time() - t0 < 60 and "GLOS-DATA loaded records=2" not in second()[1]:      # SSH may listen first)
             time.sleep(1)
-        checks["loaded"] = "GLOS-DATA loaded records=2" in agent.log().split("HX-AGAIN")[-1]
+        checks["loaded"] = "GLOS-DATA loaded records=2" in second()[1]
         checks["start"] = wait_runs("boot", 1) and opened("said started")
         checks["not-yet"] = runs("nightly") == 0
         # The clock put years on: its times since it was set were missed, and are made up for by one run.
@@ -9768,7 +9780,8 @@ def ndos_case(profile, card):
     prog = os.path.join(ROOT, "out", "bat", "ndos", "NHELLO.COM")
     os.makedirs(os.path.dirname(prog), exist_ok=True)
     open(prog, "wb").write(ndos_nhello())
-    agent = Agent("ndos-" + tag, profile, card, ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
+    extra = ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM"] if NATIVE else []
+    agent = Agent("ndos-" + tag, profile, card, extra + ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
                                                  "--file", "build/ow/dos/NDOSTEST.EXE=/TEST/NDOSTEST.EXE",
                                                  "--file", "build/ow/dos/DOSDIFF.EXE=/TEST/DOSDIFF.EXE",
                                                  "--file", "build/ow/dos/CONTEST.EXE=/TEST/CONTEST.EXE",
@@ -9795,6 +9808,11 @@ def ndos_case(profile, card):
             before, after = vals[1], vals[-1]   # (the heap grows to its high-water mark in a run or two: seen
                                                 # 2026-11-22 on the bf6, 829 KB to 1021 KB once, then flat)
             ver = agent.ssh("ver")
+            if NATIVE:                          # (DOSLFN, as an AUTOEXEC.BAT has it: GLOS's DOS says why it doesn't run it)
+                dl = agent.ssh("C:\\TEST\\DOSLFN.COM")
+                checks["doslfn"] = dl[0] == 0 and "long names are built into GLOS" in dl[1]
+                if not checks["doslfn"]:
+                    info += " doslfn=%r/%d" % (dl[1][-120:], dl[0])
             # NS1c: a native volume on the scratch disk, a program copied onto it from C:, run from it.
             disks = agent.ssh("glos ndos disks")[1]
             blank = re.search(r"^(\d+) ata \d+ MB .* blank\r?$", disks, re.M)
@@ -10675,8 +10693,11 @@ def apps_case(profile, card):
         t0 = time.time()
         while time.time() - t0 < 300 and "HX-AGAIN" not in agent.log():
             time.sleep(1)
+        before = agent.log().split("HX-AGAIN")[0]
+        if NATIVE:                              # (N7: the second start is a boot's, before RUN.BAT's HX-AGAIN, and
+            before = before[:before.rfind("GLOS-BOOT step=start")]  # starts the service again: the first's alone)
         checks["exit-with-service"] = "HX-AGAIN" in agent.log() \
-            and agent.log().split("HX-AGAIN")[0].count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
+            and before.count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
         agent.opts = plain
         checks["listen-again"] = agent.listening(after="HX-AGAIN")
         checks["svc-at-start"] = svc_said("start name=APPTEST.EXE", 6) and svc(r"^service APPTEST\.EXE running seq=\d+ restarts=0 ") \
@@ -15288,6 +15309,8 @@ def main():
         return 0 if all(r[1] for r in matrix(shot_case, cases, a.jobs)) else 1
     if a.suite == "sess" and os.environ.get("SESS_ONLY") == "direct":   # (the direct-mode cases alone)
         return 0 if all(r[1] for r in matrix(sess_direct, combos, a.jobs)) else 1
+    if a.suite == "sess" and os.environ.get("SESS_ONLY") == "kill":     # (the kill's cases alone)
+        return 0 if all(r[1] for r in matrix(sess_kill, combos, a.jobs)) else 1
     if a.suite == "sess":
         res = matrix(sess, [(p, b, h) for p, b in combos for h in ("base", "run", "shell")], a.jobs)
         res += matrix(sess_prof, combos, a.jobs)
@@ -15335,12 +15358,15 @@ def main():
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
             return 0 if all(r[1] for r in matrix(api_net_case, wins, a.jobs)) else 1
-        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set"):  # (one of the window cases' groups alone)
+        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
-            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,
-                  "set": api_set_case}[os.environ["API_ONLY"]]
+            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,   # the window cases' groups)
+                  "set": api_set_case, "sched": api_sched_case, "cap": api_cap_case, "dbg": api_dbg_case,
+                  "sec": api_sec_case}[os.environ["API_ONLY"]]
             if os.environ["API_ONLY"] in ("audio", "midi"):
                 wins += [w + ("cs4236b",) for w in wins[:1]]
+            if os.environ["API_ONLY"] == "sched":
+                wins = [(c[0], c[2]) for c in wins]
             return 0 if all(r[1] for r in matrix(fn, wins, a.jobs)) else 1
         cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", "himemx")]
         res = matrix(api_case, cases, a.jobs)

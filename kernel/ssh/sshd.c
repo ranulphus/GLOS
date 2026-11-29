@@ -827,6 +827,17 @@ static const char *type_parse(struct input *in, const char *p)
 /* glos config [get SECTION KEY | set SECTION KEY VALUE | unset SECTION KEY | describe SECTION KEY | sections]
    (M9; docs/milestones-m9.md step B): GLOS.CFG's settings as the kernel keeps them. A program's section is
    program:NAME.EXT. With no word: where the file stands, then every setting. */
+/* (glos config's words, sections and keys in any case: CONFIG SET at a DOS prompt comes in capitals, and the
+   word "SET" changed nothing, 2026-11-29; a value stays as typed) */
+static int word_is(const char *w, u32 n, const char *lit)
+{
+    u32 i;
+    for (i = 0; i < n && lit[i]; i++)
+        if ((w[i] >= 'A' && w[i] <= 'Z' ? w[i] + 32 : w[i]) != lit[i])
+            return 0;
+    return i == n && !lit[i];
+}
+
 static void config_cmd(struct ssh_chan *ch, const char *arg)
 {
     static const char *const when[] = { "now", "restart", "program", "desktop", "app" };
@@ -849,7 +860,7 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
         kfree(b);
         return;
     }
-    if (!strcmp(p, "sections")) {
+    if (word_is(p, (u32)strlen(p), "sections")) {
         ssh_chan_write(ch, 0, (const uint8_t *)b, kcfg_sections(b, 0x6000));
         ssh_chan_exit(ch, 0);
         kfree(b);
@@ -862,13 +873,15 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
         n = (u32)(p - w);
         while (*p == ' ')
             p++;
-        for (i = 0; *p && *p != ' ' && i < sizeof sec - 1; p++)
-            sec[i++] = *p == ':' ? ' ' : *p;
+        for (i = 0; *p && *p != ' ' && i < sizeof sec - 1; p++, i++) {    /* (a program's name keeps its case) */
+            int lower = *p >= 'A' && *p <= 'Z' && !(i >= 8 && !strncmp(sec, "program ", 8));
+            sec[i] = *p == ':' ? ' ' : lower ? (char)(*p + 32) : *p;
+        }
         sec[i] = 0;
         while (*p == ' ')
             p++;
         for (i = 0; *p && *p != ' ' && i < sizeof key - 1; p++)
-            key[i++] = *p;
+            key[i++] = *p >= 'A' && *p <= 'Z' ? *p + 32 : *p;
         key[i] = 0;
         while (*p == ' ')
             p++;
@@ -876,14 +889,14 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
         if (!sec[0] || !key[0] || !cfg_find(sec, key)) {
             say(ch, 1, "glos config: no such setting\n");
             ssh_chan_exit(ch, 2);
-        } else if (n == 3 && !strncmp(w, "get", 3)) {
+        } else if (word_is(w, n, "get")) {
             kcfg_get(sec, key, b, 0x6000);
             n = strlen(b);
             b[n++] = '\n';
             ssh_chan_write(ch, 0, (const uint8_t *)b, n);
             ssh_chan_exit(ch, 0);
-        } else if ((n == 3 && !strncmp(w, "set", 3)) || (n == 5 && !strncmp(w, "unset", 5))) {
-            r = kcfg_set(sec, key, w[0] == 's' ? val : 0, why, sizeof why);
+        } else if (word_is(w, n, "set") || word_is(w, n, "unset")) {
+            r = kcfg_set(sec, key, (w[0] | 32) == 's' ? val : 0, why, sizeof why);
             if (r < 0) {
                 ksnprintf(b, 0x6000, "glos config: %s\n", why);
                 say(ch, 1, b);
@@ -893,7 +906,7 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
                 say(ch, 0, b);
                 ssh_chan_exit(ch, 0);
             }
-        } else if (n == 8 && !strncmp(w, "describe", 8)) {
+        } else if (word_is(w, n, "describe")) {
             const struct cfg_key *k = cfg_find(sec, key);
             static const char *const kind[] = { "?", "choice", "number", "text", "mode", "path", "blaster", "env" };
             n = (u32)ksnprintf(b, 0x6000, "[%s] %s: %s; %s%s%s; default \"%s\"; takes effect %s\n", sec, key, k->desc,
@@ -1078,6 +1091,20 @@ static int stat_turn(struct ssh_chan *ch, void *arg)
 }
 
 static u32 reboot_at;                           /* glos reboot: the tick to reset at; 0: no */
+/* glos reboot, and glos restart where GLOS is DOS's shell (natively always): asked at this tick (0: not). The apps
+   end first, as glos exit ends them (app_exit_turn: asked to end, five seconds, then ended), so that their files
+   are closed and written; the PC resets once none is left, or after REBOOT_WAIT. Natively a restart went straight
+   to the reset and the apps' ends were never logged (N7's apps case, balanced: 42 starts, 40 ends, 2026-11-29). */
+static u32 reboot_asked;
+#define REBOOT_WAIT (6 * 1024)
+
+static void reboot_ask(void)
+{
+    if (!reboot_asked && !reboot_at) {
+        reboot_asked = timer_ticks() | 1;
+        kprintf("GLOS-REBOOT asked apps=%u\n", app_count());
+    }
+}
 
 /* glos gdb (kernel/dbg/gdbprog.c): gdb's channel, a direct-tcpip one to GDBP_PORT. */
 static struct ssh_chan *gdb_chan;
@@ -1923,8 +1950,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 1);
         } else {
             ssh_chan_exit(ch, 0);
-            reboot_at = (timer_ticks() + 512) | 1;      /* half a second for the reply to leave */
-            stream_at(reboot_at);
+            reboot_ask();                       /* (the apps' ends first; then half a second for the reply) */
         }
     } else if (!strcmp(cmd, "glos log") || !strcmp(cmd, "glos ps")) {
         char *buf = kmalloc(0x4000);
@@ -1969,8 +1995,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                AUTOEXEC.BAT loaded would be loaded twice: the PC restarts. */
             say(ch, 0, "GLOS is DOS's shell on this PC: the PC restarts.\n");
             ssh_chan_exit(ch, 0);
-            reboot_at = (timer_ticks() + 512) | 1;
-            stream_at(reboot_at);
+            reboot_ask();
         } else {                                /* (restart: GLOS leaves with ERRORLEVEL 200, which AUTOEXEC.BAT */
             ssh_chan_exit(ch, 0);               /* can loop on to start GLOS.EXE again, new files and all) */
             agent_exit(512, strcmp(cmd, "glos restart") ? 0 : AGENT_RESTART);  /* half a second for the reply */
@@ -2371,6 +2396,14 @@ static void ssh_main(void *arg)
                                                    this thread's) */
             conns[i].ending = conns[i].used && conns[i].conn && ssh_conn_ending(conns[i].conn) > 0;
         turns++;                                /* (a turn done: what it found to say is queued, "ending" is of now) */
+        if (reboot_asked && !reboot_at) {       /* (the apps asked to end, ended after five seconds; then the reset) */
+            if (!app_count() || timer_ticks() - reboot_asked > REBOOT_WAIT) {
+                reboot_at = (timer_ticks() + 512) | 1;
+                stream_at(reboot_at);
+            } else {
+                app_exit_turn();
+            }
+        }
         if (reboot_at) {
             if ((s32)(timer_ticks() - reboot_at) >= 0) {
                 kprintf("GLOS-REBOOT\n");

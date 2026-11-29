@@ -4238,7 +4238,7 @@ static int batch_start(struct sh *s, const char *path, const char *line, int cal
    that called it). */
 static int run_program(struct sh *s, const char *line, int how)
 {
-    int detach = how == 1;
+    int detach = how == 1 ? 1 : how == 3 ? 2 : 0;    /* (2: waited for, an app's end too: START /WAIT) */
     char command[1024], env[512];
     char prog[SH_PATH], first[128];
     const char *p = line, *args;
@@ -4257,8 +4257,8 @@ static int run_program(struct sh *s, const char *line, int how)
         sh_fmt(command, sizeof command, "%s", line);
     } else if (find_program(s, first, prog, sizeof prog) == 0) {
         size_t pl = strlen(prog);
-        if (!detach && pl > 4 && same(prog + pl - 4, ".BAT"))    /* a batch file: this shell runs its lines */
-            return batch_start(s, prog, line, how == 2) == 0 ? BATCH_BEGUN : -1;
+        if (detach != 1 && pl > 4 && same(prog + pl - 4, ".BAT"))  /* a batch file: this shell runs its lines */
+            return batch_start(s, prog, line, how == 2 || how == 3) == 0 ? BATCH_BEGUN : -1;
         sh_fmt(command, sizeof command, "%s%s", prog, args);
         found = 1;
     } else {
@@ -5024,9 +5024,25 @@ static int run_line(struct sh *s, char *line)
         }
     } else if (same(argv[0], "START")) {
         const char *t = line + 5;
+        int how = 1;
         while (*t == ' ')
             t++;
-        r = run_program(s, t, 1) < 0;
+        if (*t == '/' && (t[1] == 'W' || t[1] == 'w')
+            && ((!t[2] || t[2] == ' ') || ((t[2] | 32) == 'a' && (t[3] | 32) == 'i' && (t[4] | 32) == 't'
+                                            && (!t[5] || t[5] == ' ')))) {
+            /* START /WAIT (/W, those alone): the program waited for to its end, an app's too, ERRORLEVEL its code
+               (as cmd's; N7's /RUN) */
+            while (*t && *t != ' ')
+                t++;
+            while (*t == ' ')
+                t++;
+            how = 3;
+        }
+        r = run_program(s, t, how);
+        if (how == 1)
+            r = r < 0;
+        else                                    /* (waited for: as a program's line, its end its ERRORLEVEL) */
+            r = r == BATCH_BEGUN ? s->errorlevel : r > 0 ? SH_UNDER_WAY : r < 0 ? 1 : 0;
     } else if (same(argv[0], "SHIFT")) {
         if (s->nbat && s->bat[s->nbat - 1]->shift < SH_ARGS)
             s->bat[s->nbat - 1]->shift++;
