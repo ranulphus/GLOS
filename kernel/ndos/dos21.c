@@ -834,7 +834,15 @@ static void nls_make(struct dos_m *m);
 void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
                 struct fsv_vol *v, int drive, int cp)
 {
-    static const char env[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
+    dos_m_init_env(m, mem, size, lay, v, drive, cp, 0);
+}
+
+void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
+                    struct fsv_vol *v, int drive, int cp, const char *extra)
+{
+    static const char env0[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
+    char env[sizeof env0 + 64];
+    unsigned envlen = sizeof env0 - 1;      /* (the strings and their 0s: then the 0 that ends them) */
     struct dos_psp_init pin;
     unsigned envseg, largest, i;
 
@@ -866,9 +874,15 @@ void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const s
     if (m->lay.tables)
         memset(mem + m->lay.tables, 0, DOS_TABLES);
     nls_make(m);
-    dos_mem_alloc(&m->mcb, (sizeof env + 1 + 15) / 16, m->lay.root_psp, &envseg, &largest);
-    memcpy(mem + lin(envseg, 0), env, sizeof env);      /* (its strings, then the 0 that ends them) */
-    mem[lin(envseg, 0) + sizeof env] = 0;
+    memcpy(env, env0, envlen);
+    if (extra && strlen(extra) < sizeof env - envlen - 1) {    /* (a variable of the machine's: N6b's BLASTER) */
+        strcpy(env + envlen, extra);
+        envlen += (unsigned)strlen(extra) + 1;
+    }
+    env[envlen] = 0;
+    dos_mem_alloc(&m->mcb, (envlen + 1 + 1 + 15) / 16, m->lay.root_psp, &envseg, &largest);
+    memcpy(mem + lin(envseg, 0), env, envlen + 1);      /* (its strings, then the 0 that ends them) */
+    mem[lin(envseg, 0) + envlen + 1] = 0;
     memset(&pin, 0, sizeof pin);
     pin.seg = m->lay.root_psp;
     pin.top = m->lay.low_top;

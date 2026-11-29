@@ -144,6 +144,9 @@ int dos_ctrl_c_end(struct dos_m *m, struct dos_regs86 *r);
    environment, the memory chain; drive (2: C:) volume v, the current drive. */
 void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
                 struct fsv_vol *v, int drive, int cp);
+/* ... with one more variable in the root's environment ("BLASTER=...": a native machine's card, N6b), or none. */
+void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
+                    struct fsv_vol *v, int drive, int cp, const char *extra);
 
 /* The system VM's DOS on a native boot (kernel/vm/vdos.c): the program already there (the loader: its PSP at psp,
    its memory to top) adopted as the running process and its own parent, its PSP made again (its five handles,

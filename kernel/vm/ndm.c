@@ -29,6 +29,9 @@
 #include "v86dec.h"
 #include "vpic.h"
 #include "vpit.h"
+#include "vsb.h"
+#include "vdma.h"
+#include "mixer.h"
 #include "vm.h"
 #include "vdos.h"
 #include "clock.h"
@@ -107,6 +110,14 @@ struct ndm {
         struct trapframe saved;         /* the machine's registers while its event routine runs */
         u8 saved_vif;
     } ms;
+    /* its Sound Blaster 16 (N6b): A220 I5 D1 H5, vsb.c's DSP and mixer chip, vdma.c's channels 1 and 5; GLOS's
+       mixer takes what it plays from its memory (ndm_mix, in the card's interrupt), a block's end raising IRQ 5
+       on its PIC. No FM chip (the PC's one at 388h is the system VM's): its ports read all ones. */
+    struct vsb sb;
+    struct vdma dma;
+    struct vsb_host sbh;
+    u8 sb_on;
+    u32 sb_irqs, sb_said;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -247,6 +258,24 @@ u32 ndm_id(const struct ndm *m) { return m->id; }
 
 static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons);
 
+/* What the machines play (GLOS's mixer, in its card's interrupt: mixer.c's fill), each machine's into acc. */
+void ndm_mix(s32 *acc, u32 frames, u32 rate)
+{
+    static s32 one[512 * 2];
+    struct ndm *m;
+    u32 i, n = frames > 512 ? 512 : frames;
+
+    for (m = machines; m; m = m->next) {
+        if (!m->sb_on || !vsb_playing(&m->sb))
+            continue;
+        memset(one, 0, n * 2 * sizeof one[0]);
+        if (!vsb_mix(&m->sb, one, n, rate))
+            continue;
+        for (i = 0; i < n * 2; i++)
+            acc[i] += one[i];
+    }
+}
+
 int ndm_mouse(u32 id, int dx, int dy, unsigned buttons)
 {
     u32 f = irq_save();
@@ -293,8 +322,8 @@ int ndm_kill(u32 id)
 
 static void end(struct ndm *m, int code, const char *why)
 {
-    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u\n", m->name, code, why, m->unanswered,
-            m->lost, m->id);
+    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
+            m->unanswered, m->lost, m->id, m->sb_irqs);
     listed(m, 0);
     sti();
     dos_m_close(&m->dos);
@@ -795,6 +824,104 @@ static void mouse_back(struct ndm *m, struct trapframe *tf)
     m->ms.in_handler = 0;
 }
 
+/* ---- its Sound Blaster (N6b) */
+
+#define SB_BASE  0x220u
+#define SB_IRQ   5
+#define SB_DMA8  1
+#define SB_DMA16 5
+
+/* The program's bytes under a DMA channel (the card's interrupt time, any thread): through its window; past its
+   640 KB, silence. */
+static u32 sb_dma(void *ctx, int ch, u8 *buf, u32 bytes)
+{
+    struct ndm *m = ctx;
+    u32 got = 0, phys = 0, n;
+
+    while (got < bytes && (n = vdma_take(&m->dma, ch, bytes - got, &phys)) != 0) {
+        if (phys + n <= LOW_END && m->mem)
+            memcpy(buf + got, m->mem + phys, n);
+        else
+            memset(buf + got, 0, n);
+        got += n;
+    }
+    return got;
+}
+
+static void sb_irq(void *ctx)
+{
+    struct ndm *m = ctx;
+
+    m->sb_irqs++;
+    vpic_raise(&m->pic, SB_IRQ);
+    thread_wake(&m->wq);
+}
+
+static void sb_start(struct ndm *m)
+{
+    if (!mixer_found())
+        return;                                 /* (no card under GLOS's mixer: none for the machine either) */
+    m->sbh.ctx = m, m->sbh.dma = sb_dma, m->sbh.irq = sb_irq;
+    vdma_reset(&m->dma, (u8)(1u << SB_DMA8 | 1u << SB_DMA16), 0);
+    vsb_init(&m->sb, &m->sbh, SB_IRQ, SB_DMA8, SB_DMA16);
+    m->sb_on = 1;
+}
+
+static int sb_fm(u32 reg) { return reg <= 3 || reg == 8 || reg == 9; }
+
+/* Its ports, interrupts off (the mixer's interrupt reads the same state). 1 if the port was the card's. */
+static int sb_in(struct ndm *m, u32 port, u8 *v)
+{
+    u32 f;
+    u8 mask = 0;
+    int r;
+
+    if (!m->sb_on)
+        return 0;
+    if (port >= SB_BASE && port < SB_BASE + 16) {
+        f = irq_save();
+        *v = sb_fm(port - SB_BASE) ? 0xFF : vsb_in(&m->sb, port - SB_BASE);
+        irq_restore(f);
+        return 1;
+    }
+    if (!vdma_port((u16)port))
+        return 0;
+    f = irq_save();
+    r = vdma_in(&m->dma, (u16)port, v, &mask);
+    irq_restore(f);
+    if (r != 1)
+        *v = r == 2 ? (u8)(*v & mask) : 0xFF;   /* (another channel's: not its) */
+    return 1;
+}
+
+static int sb_out(struct ndm *m, u32 port, u8 v)
+{
+    struct vdma_real real;
+    u32 f, began;
+
+    if (!m->sb_on)
+        return 0;
+    if (port >= SB_BASE && port < SB_BASE + 16) {
+        if (sb_fm(port - SB_BASE))
+            return 1;
+        f = irq_save();
+        began = m->sb.fresh;
+        vsb_out(&m->sb, port - SB_BASE, v);
+        began = m->sb.fresh != began;
+        irq_restore(f);
+        if (began && m->sb_said++ < 4)
+            kprintf("GLOS-NDOS sb play prog=%s id=%u rate=%u bits=%u channels=%u block=%u auto=%u\n", m->name, m->id,
+                    m->sb.rate, m->sb.wide ? 16 : 8, m->sb.stereo ? 2 : 1, m->sb.block, m->sb.auto_init);
+        return 1;
+    }
+    if (!vdma_port((u16)port))
+        return 0;
+    f = irq_save();
+    vdma_out(&m->dma, (u16)port, v, &real);     /* (what would be the real chip's: no real chip is a machine's) */
+    irq_restore(f);
+    return 1;
+}
+
 /* ---- its ports (N6b): the PIC pair, PIT channel 0, port 61h; every other port reads all ones and takes no
    write, said in the log (the first few) */
 
@@ -806,6 +933,10 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
 
 static u8 in8(struct ndm *m, u32 port)
 {
+    u8 v;
+
+    if (sb_in(m, port, &v))
+        return v;
     switch (port) {
     case 0x20: case 0x21: case 0xA0: case 0xA1:
         return vpic_read(&m->pic, (u16)port);
@@ -826,6 +957,8 @@ static u8 in8(struct ndm *m, u32 port)
 
 static void out8(struct ndm *m, u32 port, u8 v)
 {
+    if (sb_out(m, port, v))
+        return;
     switch (port) {
     case 0x20: case 0x21: case 0xA0: case 0xA1:
         vpic_write(&m->pic, (u16)port, v);
@@ -1166,7 +1299,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         m->mem[STUB_SEG * 16 + 2 * i] = 0x63, m->mem[STUB_SEG * 16 + 2 * i + 1] = 0xC0;
     }
     bda(m);
-    dos_m_init(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437);
+    dos_m_init_env(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437,
+                   mixer_found() ? "BLASTER=A220 I5 D1 H5 T6" : 0);     /* (its card's, as DOS's AUTOEXEC has it) */
     if (vdos) {
         vdos_machine_drives(&m->dos);           /* (the system VM's fixed drives, its boot drive's number) */
         m->dos.boot_drive = (unsigned)drive + 1;
@@ -1177,6 +1311,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
+    sb_start(m);
     vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
     vpit_reset(&m->pit, timer_ticks());
     m->kb.cmd = 0x45;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */

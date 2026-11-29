@@ -26,6 +26,8 @@ u32 ndm_id(const struct ndm *m);
 /* Moves (mickeys) and buttons (bit 0 left, 1 right, 2 middle, as they are now) for machine id's mouse (NDOS MOUSE,
    N6b; a window's focus later): 0, or -1 (no such machine). */
 int ndm_mouse(u32 id, int dx, int dy, unsigned buttons);
+/* What the machines' Sound Blasters play, added to acc (GLOS's mixer's period: its card's interrupt). */
+void ndm_mix(s32 *acc, u32 frames, u32 rate);
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
 void ndm_free(struct ndm *m);                           /* its reader has done with it (or gone) */

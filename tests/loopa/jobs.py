@@ -9984,13 +9984,16 @@ def ndos_dev_case(profile, card):
     count from port 40h; KBDTEST in two machines at once, each typed its own line on its command's input, each
     handler seeing its own set 1 scan codes from port 60h (the shift round capitals) and INT 16h its own line;
     MOUSTST in two machines at once, each given its own moves and buttons (NDOS MOUSE), each its own position,
-    presses and events through INT 33h and its event routine. No machine faults, nothing panics, GLOS ends cleanly."""
+    presses and events through INT 33h and its event routine; SBTEST in two machines at once, each its own Sound
+    Blaster 16 (BLASTER=A220 I5 D1 H5 T6 in its environment), both played through GLOS's mixer together, every
+    case passing in both, the 16-bit one by DMA 5 too. No machine faults, nothing panics, GLOS ends cleanly."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "nddev-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
-    agent = Agent(name, profile, card, ["--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+    agent = Agent(name, profile, card, ["--sound", "sb16", "--file", "build/ow/dos/SBTEST.EXE=/TEST/SBTEST.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
                                         "--file", "build/ow/dos/KBDTEST.EXE=/TEST/KBDTEST.EXE",
                                         "--file", "build/ow/dos/MOUSTST.EXE=/TEST/MOUSTST.EXE",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
@@ -10068,11 +10071,33 @@ def ndos_dev_case(profile, card):
                 checks["mouse-" + tag] = ok
                 info += " mouse-%s=%s" % (tag, " ".join(m.groups()) if m else repr(r[1][-100:]))
             checks["mouse-ids"] = len(ids) == 2
+            # Sound: two SBTESTs at once, each its own card, mixed.
+            sout = {}
+
+            def played(tag):
+                sout[tag] = agent.ssh("glos ndos run C:\\TEST\\SBTEST.EXE", timeout=300)
+            ts = [threading.Thread(target=played, args=(t,)) for t in ("a", "b")]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for tag in ("a", "b"):
+                r = sout.get(tag) or (255, "", "")
+                cases = re.findall(r"SBTEST case=(\S+) ok=(\d) ?([^\r\n]*)", r[1])
+                ok = {"found", "ident", "irq", "single", "auto", "chain", "sb16"} <= {c for c, k, w in cases} \
+                    and all(k == "1" for c, k, w in cases) and "fail=0" in r[1]
+                checks["sb-" + tag] = ok
+                if not ok:
+                    info += " sb-%s=%s" % (tag, " | ".join("%s(%s)" % (c, w) for c, k, w in cases if k != "1")
+                                           or repr(r[1][-120:]))
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     text = agent.wait()
     checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    sb_ids = set(re.findall(r"GLOS-NDOS sb play prog=SBTEST\.EXE id=(\d+)", text))
+    checks["sb-played"] = len(sb_ids) == 2      # (both machines' cards played, through GLOS's mixer)
+    info += " sb_irqs=%s" % ",".join(re.findall(r"GLOS-NDOS end prog=SBTEST\.EXE .* sb_irqs=(\d+)", text))
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
         not bad
