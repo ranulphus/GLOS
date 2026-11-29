@@ -6618,12 +6618,16 @@ def games_case(profile, vcard, card, desk):
 
     only = os.environ.get("GAMES_GAME", "")            # fw or doom: that one alone (investigations)
     fw_on, doom_on = only in ("", "fw"), only in ("", "doom")
-    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0), as in a window (glwin_case).
+    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0), as in a window (glwin_case). Both runs at 16 bits
+    # (DGL_COLOR_BITS=16): PrBoom-plus asks for 32 (its own default, honoured since RetroGPU 69ff125), which a Matrox
+    # gives full-screen since 177dcfb, while in a window on GLOS's 16-bit desktop it gets 16, so the frames differed
+    # (gate 73, 2026-11-29; DOSBench pins its PrBoom runs the same way, DOS-GL's 8930eeb).
     name = "games-dos-" + tag
     run(name, ["--machine", profile, "--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
                "--timeout", "3600", "--idle", "300", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
                "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK", "--pre", "SET DOOM_SERIAL=1",
-               "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0"] + doom_files + ["--cmd", "SERSAY HX-START games"]
+               "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0", "--pre", "SET DGL_COLOR_BITS=16"] + doom_files
+        + ["--cmd", "SERSAY HX-START games"]
         + (["--cmd", "C:\\TEST\\FWHEEL.EXE " + fw_args] if fw_on else []) + (["--cmd", doom] if doom_on else [])
         + ["--cmd", "SERSAY HX-DONE 0"])
     dos = open(os.path.join(ROOT, "out", name, "serial.log"), "rb").read().decode("latin-1").replace("\r", "") \
@@ -6638,7 +6642,7 @@ def games_case(profile, vcard, card, desk):
     # Windowed, on GLOS.
     cfg = os.path.join(ROOT, "out", "games-%s.cfg" % tag)         # (not in the run's own directory: run.py empties it)
     with open(cfg, "w") as f:
-        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\n")
+        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\nenv = DGL_COLOR_BITS=16\n")
     agent = Agent("games-" + tag, profile, card, ["--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
         "--file", cfg + "=/TEST/GLOS.CFG", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
         "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK"] + doom_files + [
@@ -14506,6 +14510,8 @@ def main():
         if os.environ.get("DESK_ONLY") == "hoverpair":
             return 0 if all(r[1] for r in matrix(hover_pair_case, pairs, a.jobs)) else 1
         tours = [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile]     # ... and Help's tour
+        if os.environ.get("DESK_ONLY") == "saver":     # (DESK_ONLY=saver: the savers' cases alone)
+            return 0 if all(r[1] for r in matrix(saver_case, savers, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "tour":
             return 0 if all(r[1] for r in matrix(tour_case, tours, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
