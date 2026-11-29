@@ -1801,13 +1801,18 @@ static void session(void *arg)
                                                                    its standard input is a file, a byte of that
                                                                    (at its end: Enter, and no more keys) */
                     u8 one = 13;
+                    u16 info;
                     s->want_key = 0;
                     req(s);
                     call(s, 0, 0x4400, 0, 0, 0);
                     if (made(s) != 0)
                         break;
+                    /* (read before the next request clears it: tested after, the device bit was always 0, and
+                       the key was read by 3Fh, which on the console waits for a line, Enter and all: N7's
+                       sess-kill, "Terminate batch job (Y/N)?" answered N, waited for ever, 2026-11-29) */
+                    info = s->q.r[0].dx;
                     req(s);
-                    if (s->q.r[0].dx & 0x80) {
+                    if (info & 0x80) {
                         call(s, 0, 0x0800, 0, 0, 0);
                         if (made(s) != 0)
                             break;

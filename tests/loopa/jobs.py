@@ -4037,7 +4037,10 @@ def sess_direct(profile, boot):
 
 def sess_kill(profile, boot):
     """Kills (E5): SESSTEST hang under GLOS /RUN COMMAND /C, killed with the hotkey once armed; the batch goes on
-    in the same session, and VECCHK, VMODE and TIMECHK must find everything put back by the kill alone."""
+    in the same session, and VECCHK, VMODE and TIMECHK must find everything put back by the kill alone.
+    Natively %COMSPEC% is GLOS's own COMMAND.COM, which asks "Terminate batch job (Y/N)?" after a kill in a batch
+    file, as DOS does after Ctrl+Break (cmdcom_killed): N is typed, and the batch goes on as under FreeCOM, which
+    never asks (N7, 2026-11-29: the question waited for ever)."""
     tag = "kill-%s-%s" % (profile, boot)
     steps = list(SESS_STEPS)
     steps[2] = "C:\\TEST\\SESSTEST.EXE hang"
@@ -4046,7 +4049,8 @@ def sess_kill(profile, boot):
     for c in ["SERSAY HX-START sess-kill", "C:\\TEST\\GLOS.EXE /RUN %COMSPEC% /C C:\\TEST\\KILL.BAT",
               "SERSAY HX-DONE 0"]:
         args += ["--cmd", c]
-    st, serial = run("sess-" + tag, args + ["--keys", "@HX-SESS armed," + KILL_KEYS])
+    keys = "@HX-SESS armed," + KILL_KEYS + (",@GLOS-KILL psp=,2:0x31" if NATIVE else "")
+    st, serial = run("sess-" + tag, args + ["--keys", keys])
     a = serial.find("HX-SESS armed")
     left = sess_left(serial[:serial.find("HX-KILLBAT end")] if "HX-KILLBAT end" in serial else "")
     checks = {"status": st == "PASS", "ran": a >= 0 and left is not None,
@@ -7704,7 +7708,7 @@ def api_cap_case(profile, vcard, card):
     agent = Agent("apicap-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apicap", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info, p, other = {"listen": agent.listening()}, "", None, None
-    out = os.path.join(ROOT, "out", "apicap-" + tag)
+    out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
 
     def desk():
         return agent.ssh("glos desk")[1].replace("\r", "")
@@ -7786,7 +7790,7 @@ def api_sec_case(profile, vcard, card):
         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-THIRD", "--cmd", "C:\\TEST\\GLOS.EXE",
         "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
     checks, info = {"listen": agent.listening()}, ""
-    out = os.path.join(ROOT, "out", "apisec-" + tag)
+    out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
     app = "C:\\TEST\\APITEST.EXE sec "
 
     def ran(mode, where=app):
@@ -8104,7 +8108,7 @@ def api_midi_case(profile, vcard, card, sound="sb16"):
     m = re.search(r"GLOS-MIDI close app=\d+ port=mpu dir=out played=(\d+) late=(\d+)", text)
     checks["mpu-played"] = bool(m) and m.group(1) == "40" and int(m.group(2)) <= 20
     checks["mpu-in"] = re.search(r"GLOS-MIDI close app=\d+ port=mpu dir=in received=0 lost=0", text) is not None
-    wav = os.path.join(ROOT, "out", "apimidi-" + tag, "audio.wav")
+    wav = os.path.join(ROOT, "out", agent.proc.run_name, "audio.wav")
     res = wavcheck_run([sys.executable, os.path.join(MGA, "tools/loopa/wavcheck.py"), wav_for_check(wav), "--tone", "440", "--tone", "659",
                           "--tone", "523", "--tone", "330", "--tone", "784"], capture_output=True, text=True) \
         if os.path.exists(wav) else None
@@ -8154,14 +8158,18 @@ def api_sched_case(profile, card):
         checks["set"] = rc == 0 and "SCHED set r=0 e=0" in out
         agent.ssh("glos exit")                          # at once: what was set is written before GLOS leaves
         checks["again"] = agent.listening(after="HX-AGAIN")
-        first = agent.log()
-        first = first[:first.index("HX-AGAIN")] if "HX-AGAIN" in first else first
+        def second():                                   # the second start's log on: after HX-AGAIN, or natively
+            t = agent.log()                             # from the boot before it (N7: GLOS starts again at once,
+            cut = t.find("HX-AGAIN")                    # RUN.BAT's HX-AGAIN after that)
+            if NATIVE and cut >= 0:
+                cut = max(t.rfind("GLOS-BOOT step=start", 0, cut), 0)
+            return t[:cut] if cut >= 0 else t, t[cut:] if cut >= 0 else ""
+        first = second()[0]
         checks["written"] = "GLOS-DATA written records=2" in first and runs("boot", first) == 0
         t0 = time.time()                                # (GLOS.DAT is read after GLOS.CFG, by a thread of low priority:
-        while time.time() - t0 < 60 and "HX-AGAIN" in agent.log() \
-                and "GLOS-DATA loaded records=2" not in agent.log().split("HX-AGAIN")[-1]:     # SSH may listen first)
+        while time.time() - t0 < 60 and "GLOS-DATA loaded records=2" not in second()[1]:      # SSH may listen first)
             time.sleep(1)
-        checks["loaded"] = "GLOS-DATA loaded records=2" in agent.log().split("HX-AGAIN")[-1]
+        checks["loaded"] = "GLOS-DATA loaded records=2" in second()[1]
         checks["start"] = wait_runs("boot", 1) and opened("said started")
         checks["not-yet"] = runs("nightly") == 0
         # The clock put years on: its times since it was set were missed, and are made up for by one run.
@@ -14875,6 +14883,8 @@ def main():
         return 0 if all(r[1] for r in matrix(shot_case, cases, a.jobs)) else 1
     if a.suite == "sess" and os.environ.get("SESS_ONLY") == "direct":   # (the direct-mode cases alone)
         return 0 if all(r[1] for r in matrix(sess_direct, combos, a.jobs)) else 1
+    if a.suite == "sess" and os.environ.get("SESS_ONLY") == "kill":     # (the kill's cases alone)
+        return 0 if all(r[1] for r in matrix(sess_kill, combos, a.jobs)) else 1
     if a.suite == "sess":
         res = matrix(sess, [(p, b, h) for p, b in combos for h in ("base", "run", "shell")], a.jobs)
         res += matrix(sess_prof, combos, a.jobs)
@@ -14922,12 +14932,15 @@ def main():
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
             return 0 if all(r[1] for r in matrix(api_net_case, wins, a.jobs)) else 1
-        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set"):  # (one of the window cases' groups alone)
+        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
-            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,
-                  "set": api_set_case}[os.environ["API_ONLY"]]
+            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,   # the window cases' groups)
+                  "set": api_set_case, "sched": api_sched_case, "cap": api_cap_case, "dbg": api_dbg_case,
+                  "sec": api_sec_case}[os.environ["API_ONLY"]]
             if os.environ["API_ONLY"] in ("audio", "midi"):
                 wins += [w + ("cs4236b",) for w in wins[:1]]
+            if os.environ["API_ONLY"] == "sched":
+                wins = [(c[0], c[2]) for c in wins]
             return 0 if all(r[1] for r in matrix(fn, wins, a.jobs)) else 1
         cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", "himemx")]
         res = matrix(api_case, cases, a.jobs)
