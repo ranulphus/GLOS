@@ -306,7 +306,7 @@ u8 *mm_ndm_map(u32 slot, const u32 *frames, u32 n)
     if (slot >= NDM_SLOTS || n > 256)
         return 0;
     for (i = 0; i < 256; i++) {
-        kpt_ndm[base + i] = i < n ? frames[i] | PTE_P | PTE_W : 0;
+        kpt_ndm[base + i] = i < n && frames[i] ? frames[i] | PTE_P | PTE_W : 0;  /* (0: a hole, not frame 0) */
         invlpg(NDM_BASE + ((base + i) << 12));
     }
     return (u8 *)(NDM_BASE + (slot << 20));

@@ -45,6 +45,7 @@ struct ndcmd {
     struct ndm *machine;                /* NDOS RUN's, while it runs: what the client types goes to it */
     int exclusive;                      /* FORMAT: no other NDOS command meanwhile (the rest run side by side: N6a) */
     char run_tail[130];                 /* RUN's command tail (its own: commands run at once) */
+    char rd[4096];                      /* RUN's reads of its machine (a screen's changes come a row at a time) */
     u8 pre[1024];                       /* ... and what was typed before it started */
     u32 npre;
 };
@@ -458,8 +459,14 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     char name[128], dospath[132], *tail;
     const char *path;
     struct ndm *m;
-    int code = 255, e;
+    int code = 255, e, flags = 0;
 
+    while (*arg == ' ')
+        arg++;
+    if ((arg[0] == '/' || arg[0] == '-') && (arg[1] == 'T' || arg[1] == 't') && arg[2] == ' ') {
+        flags |= NDM_SCREEN;                    /* (/T: its screen, as a terminal shows it: N6c) */
+        arg += 3;
+    }
     strncpy(name, arg, sizeof name - 1);
     name[sizeof name - 1] = 0;
     tail = strchr(name, ' ');
@@ -478,7 +485,7 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     } else if (name[0] && name[1] == ':' && name[0] != 'N' && name[0] != 'n') {
         const char *b = strrchr(name, '\\');  /* (a drive of the system VM's: a machine on its drives, N6a) */
 
-        m = ndm_start_dos(name, b ? b + 1 : name + 2, tail ? tail : "", relay, c, &e);
+        m = ndm_start_dos(name, b ? b + 1 : name + 2, tail ? tail : "", relay, c, flags, &e);
     } else {
         const char *b;
 
@@ -513,11 +520,11 @@ static int cmd_run(struct ndcmd *c, const char *arg)
         return 1;
     }
     for (;;) {                                  /* what it writes, as it writes it; then its end */
-        char b[256];
+        char *b = c->rd;
         int done = ndm_done(m, &code);
         u32 k, i, fl;
 
-        while ((k = ndm_read(m, b, sizeof b)) != 0) {
+        while ((k = ndm_read(m, b, sizeof c->rd)) != 0) {
             fl = irq_save();
             for (i = 0; i < k; i++)
                 if (c->head - c->tail < OUT_RING)
@@ -639,7 +646,8 @@ static int run(struct ndcmd *c)
     /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
        cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
     int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS")
-                 || (word(&q, "RUN") && q[0] && q[1] == ':' && q[0] != 'N' && q[0] != 'n');
+                 || (word(&q, "RUN") && (q = q[0] == '/' && q[1] && q[2] == ' ' ? q + 3 : q, 1) && q[0] && q[1] == ':'
+                     && q[0] != 'N' && q[0] != 'n');
 
     if (!system && !cache_trapping()) {
         say(c, "NDOS: the disk cache is off ([cache] enabled): GLOS's disk work can't be kept from the BIOS's\n");

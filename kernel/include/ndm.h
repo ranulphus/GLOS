@@ -16,8 +16,10 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
                       const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err);
 /* ... on the system VM's own drives instead (N6a): its fixed disks' volumes, the same ones its DOS has (each
    volume's lock between them), path a full DOS path ("C:\TEST\NDOSTEST.EXE"); the machine starts on its drive. */
+#define NDM_SCREEN 1                    /* (flags) its screen is what its reader gets, as xterm has it (N6c: a
+                                           terminal's); else what it writes, as a stream */
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
-                          void *kick_ctx, int *dos_err);
+                          void *kick_ctx, int flags, int *dos_err);
 /* The machines running: a line each, "id prog state" (glos ndos list); and one ended as its command's going ends
    it (glos ndos kill id): 0, or -1 (no such machine). */
 u32 ndm_list(char *buf, u32 room);

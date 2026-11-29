@@ -10116,6 +10116,115 @@ def ndos_dev_case(profile, card):
         not bad
 
 
+CP437_LOW = [0x0020, 0x263A, 0x263B, 0x2665, 0x2666, 0x2663, 0x2660, 0x2022, 0x25D8, 0x25CB, 0x25D9, 0x2642, 0x2640,
+             0x266A, 0x266B, 0x263C, 0x25BA, 0x25C4, 0x2195, 0x203C, 0x00B6, 0x00A7, 0x25AC, 0x21A8, 0x2191, 0x2193,
+             0x2192, 0x2190, 0x221F, 0x2194, 0x25B2, 0x25BC]
+
+
+def xterm_screen(stream, rows=25, cols=80):
+    """A DOS text screen from what kernel/vm/vtext.c sent (N6c): CSI H, m, J, t and ?25 played into a grid of
+    (CP437 byte, VGA attribute); with the cursor and the size. The VGA's colours from ANSI's; SGR 5 as bit 7."""
+    vga = [0, 4, 2, 6, 1, 5, 3, 7]
+    grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+    x = y = 0
+    attr, shown = 0x07, False
+    text = stream.decode("utf-8", "replace") if isinstance(stream, bytes) else stream
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\x1b" and text[i + 1:i + 2] == "[":
+            m = re.match(r"\x1b\[(\??)([0-9;]*)([A-Za-z])", text[i:])
+            if not m:
+                i += 1
+                continue
+            i += len(m.group(0))
+            ps = [int(v) if v else 0 for v in m.group(2).split(";")] if m.group(2) else []
+            f = m.group(3)
+            if f == "H":
+                y, x = (ps[0] - 1 if ps else 0), (ps[1] - 1 if len(ps) > 1 else 0)
+            elif f == "J":
+                grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+            elif f == "t" and len(ps) == 3 and ps[0] == 8:
+                rows, cols = ps[1], ps[2]
+                grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+            elif f in "hl" and m.group(1) and ps == [25]:
+                shown = f == "h"
+            elif f == "m":
+                fg, bg, blink = 7, 0, 0
+                for v in ps:
+                    if v == 5:
+                        blink = 8
+                    elif 30 <= v <= 37:
+                        fg = vga[v - 30]
+                    elif 90 <= v <= 97:
+                        fg = vga[v - 90] | 8
+                    elif 40 <= v <= 47:
+                        bg = vga[v - 40]
+                    elif 100 <= v <= 107:
+                        bg = vga[v - 100] | 8
+                attr = fg | (bg | blink) << 4
+            continue
+        u = ord(c)
+        if u in CP437_LOW[1:]:
+            b = CP437_LOW.index(u)
+        elif u == 0x2302:
+            b = 0x7F
+        else:
+            try:
+                b = c.encode("cp437")[0]
+            except UnicodeEncodeError:
+                b = ord("?")
+        if 0 <= y < rows and 0 <= x < cols:
+            grid[y][x] = (b, attr)
+        x += 1
+        i += 1
+    return grid, (y, x), shown, (rows, cols)
+
+
+def ndos_text_case(profile, card):
+    """N6c (docs/v1/native-dos.md, N6): a native machine's text screen through xterm, on a native boot. SCRDRAW in
+    a machine whose screen is its reader's (NDOS RUN /T): INT 10h 13h's string in its colours, CP437's box and a
+    blinking smiley written into B8000h, DOS's 09h, INT 10h 06h's scroll, the cursor; what came back, played into a
+    terminal (xterm_screen), is that screen. And as a stream (no /T), what it writes by DOS and INT 10h 0Eh comes
+    as before. No machine faults, nothing panics, GLOS ends cleanly."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndtext-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /T C:\\TEST\\SCRDRAW.EXE"],
+                               capture_output=True, timeout=300)
+            grid, cur, shown, size = xterm_screen(p.stdout)
+
+            def row(y, x0, n):
+                return bytes(grid[y][x][0] for x in range(x0, x0 + n))
+            checks["ran"] = p.returncode == 0
+            checks["size"] = size == (25, 80)
+            checks["string"] = row(2, 5, 13) == b"Hello, screen" and grid[2][5][1] == 0x1E
+            checks["direct"] = row(4, 0, 4) == bytes([0xC9, 0xCD, 0xCD, 0xBB]) and grid[4][0][1] == 0x0A \
+                and grid[5][10] == (0x01, 0x8C)
+            checks["dos"] = row(7, 0, 11) == b"DOS says hi"
+            checks["scroll"] = row(10, 0, 3) == b"two" and row(11, 0, 5) == b"three" and row(12, 0, 5) == b"     "
+            checks["cursor"] = cur == (20, 30) and shown
+            info += " bytes=%d cursor=%s" % (len(p.stdout), cur)
+            if not all(checks[k] for k in ("string", "direct", "dos", "scroll")):
+                info += " rows=%r" % [row(y, 0, 20) for y in (2, 4, 5, 7, 10, 11, 12)]
+            st = agent.ssh("glos ndos run C:\\TEST\\SCRDRAW.EXE")
+            checks["stream"] = st[0] == 0 and "DOS says hi" in st[1] and "one" in st[1] and "\x1b[" not in st[1]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def thr_case(profile, card):
     """An app's own threads (API 2.0's THREAD, phase B step 4; tests/api/thrtest.c, docs/supervisor.md 12.7),
     THRTEST through the agent: every case of its own (threads computing, allocating and doing file I/O at once; a
@@ -15240,6 +15349,7 @@ def main():
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
             res += matrix(ndos_dev_case, cases, a.jobs)
+            res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]

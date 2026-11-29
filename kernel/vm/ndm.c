@@ -29,6 +29,7 @@
 #include "v86dec.h"
 #include "vpic.h"
 #include "vpit.h"
+#include "vtext.h"
 #include "vsb.h"
 #include "vdma.h"
 #include "mixer.h"
@@ -41,6 +42,9 @@
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
+#define TEXT_BASE 0xB8000u              /* its text screen (N6c): 32 KB of frames of its own, B8000h-BFFFFh */
+#define TEXT_END  0xC0000u
+#define TEXT_PAGES 8u
 #define STUB_SEG  0x0060u               /* the ARPLs every vector points at: 0060:0000-01FFh */
 #define OUT_RING  8192u
 #define EFL_VM    0x00020000u
@@ -60,6 +64,7 @@ void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 struct ndm {
     u32 space;
     u32 frame[LOW_PAGES];
+    u32 tframe[TEXT_PAGES];             /* its text screen's (in its space at B8000h, and in its window) */
     u32 slot;                           /* its memory's window in the kernel (mm_ndm_map) */
     u8 *mem;
     struct dos_m dos;
@@ -120,21 +125,37 @@ struct ndm {
     u8 sb_on;
     u32 sb_irqs, sb_said;
     u8 rtc_index;                       /* its RTC's (N6b): the PC's clock read, its CMOS never written */
+    /* its text screen (N6c): the cells at B8000h (page 0 from 0), the BIOS's state in its BDA (mode 449h,
+       columns 44Ah, the cursor 450h and its shape 460h, rows 484h), the CRTC's registers and the attribute
+       controller's mode byte (blink); screen: what it writes goes there alone (a terminal shows the screen),
+       else to its stream too, as before (NDOS RUN) */
+    int screen;
+    u8 crtc_index, crtc[0x19], attr_index, attr_flip, attr_mode;
+    struct vtext vt;                    /* (screen: what its reader's terminal has, vtext.c) */
+    u32 vt_at;                          /* the tick it was last sent */
+    u8 last[VTEXT_COLS * VTEXT_ROWS * 2];   /* its screen as it ended (its memory goes then), for the last send */
+    u32 last_cols, last_rows, last_cx, last_cy;
+    int last_cursor;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
 
 static u8 kb_data(struct ndm *m);             /* (its keyboard: below) */
+static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
+static u32 v_cols(struct ndm *m);
+static u32 v_rows(struct ndm *m);
+static void v_out(struct ndm *m, const char *s, u32 n);
 static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) */
 
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
-static u8 rd8(u32 lin) { return lin < LOW_END ? machine()->mem[lin] : 0; }
+static int its(u32 lin) { return lin < LOW_END || (lin >= TEXT_BASE && lin < TEXT_END); }
+static u8 rd8(u32 lin) { return its(lin) ? machine()->mem[lin] : 0; }
 static u32 rd16(u32 lin) { return rd8(lin) | (u32)rd8(lin + 1) << 8; }
 
 static void wr8(u32 lin, u32 v)
 {
-    if (lin < LOW_END)
+    if (its(lin))
         machine()->mem[lin] = (u8)v;
 }
 
@@ -176,7 +197,42 @@ static int slot_take(struct ndm *m)
     if (i == NDM_SLOTS)
         return -1;
     m->slot = i;
-    m->mem = mm_ndm_map(i, m->frame, LOW_PAGES);
+    {                                           /* (its 640 KB, a hole, its text screen's 32 KB) */
+        static u32 all[TEXT_END >> 12];
+        u32 k, fl = irq_save();
+
+        memset(all, 0, sizeof all);
+        for (k = 0; k < LOW_PAGES; k++)
+            all[k] = m->frame[k];
+        for (k = 0; k < TEXT_PAGES; k++)
+            all[(TEXT_BASE >> 12) + k] = m->tframe[k];
+        m->mem = mm_ndm_map(i, all, TEXT_END >> 12);
+        irq_restore(fl);
+    }
+    return 0;
+}
+
+/* Its text screen's frames, zeroed, in its space at B8000h (mm_space_free_low frees them with the rest). */
+static int text_take(struct ndm *m)
+{
+    u32 k;
+
+    for (k = 0; k < TEXT_PAGES; k++) {
+        u32 f = pmm_alloc();
+        u8 *p;
+
+        if (!f)
+            return -1;
+        p = kmap(f);
+        memset(p, 0, 4096);
+        kunmap(p);
+        m->tframe[k] = f;
+        if (mm_space_set(m->space, TEXT_BASE + (k << 12), f | 1u | MM_W | MM_U) != 0) {
+            pmm_free(f);
+            m->tframe[k] = 0;
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -348,6 +404,12 @@ static void end(struct ndm *m, int code, const char *why)
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
+    if (m->screen && m->mem) {                  /* (its screen kept for its reader's last send) */
+        m->last_cols = v_cols(m), m->last_rows = v_rows(m);
+        m->last_cx = m->mem[0x450], m->last_cy = m->mem[0x451];
+        m->last_cursor = !(m->mem[0x461] & 0x20);
+        memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
+    }
     slot_free(m);
     mm_space_free_low(m->space);
     m->space = 0;
@@ -510,27 +572,6 @@ static void timer_int(struct ndm *m, struct trapframe *tf)
         reflect(m, tf, 0x1C);
 }
 
-static void video(struct ndm *m, struct trapframe *tf)
-{
-    u32 ah = (tf->eax >> 8) & 0xFF;
-    char c;
-
-    switch (ah) {
-    case 0x0E:                                  /* teletype: the character to what it writes */
-        c = (char)(tf->eax & 0xFF);
-        say(m, &c, 1);
-        return;
-    case 0x0F:                                  /* mode 3, 80 columns, page 0 */
-        LO16(tf->eax, 0x5003);
-        tf->ebx &= 0xFFFF00FFu;
-        return;
-    case 0x03:                                  /* the cursor: at 0,0, lines 6-7 */
-        LO16(tf->ecx, 0x0607);
-        LO16(tf->edx, 0);
-        return;
-    }
-    unanswered(m, tf, 0x10);
-}
 
 static void clock_int(struct ndm *m, struct trapframe *tf)
 {
@@ -569,7 +610,7 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         keyboard(m, tf);
     else if (n == 0x29) {
         c = (char)(tf->eax & 0xFF);             /* (DOS's fast console output) */
-        say(m, &c, 1);
+        v_out(m, &c, 1);
     } else if (n == 0x33) {
         mouse(m, tf);
     } else if (n == 0x09) {                     /* (the BIOS's keyboard handler: the byte taken, the IRQ ended; the
@@ -954,6 +995,254 @@ static int sb_out(struct ndm *m, u32 port, u8 v)
     return 1;
 }
 
+/* ---- its text screen (N6c) */
+
+static u32 v_cols(struct ndm *m) { u32 c = m->mem[0x44A] | (u32)m->mem[0x44B] << 8; return c == 40 ? 40 : 80; }
+static u32 v_rows(struct ndm *m) { u32 r = m->mem[0x484] + 1u; return r >= 25 && r <= 50 ? r : 25; }
+static u8 *v_cell(struct ndm *m, u32 x, u32 y) { return m->mem + TEXT_BASE + (y * v_cols(m) + x) * 2; }
+
+static void cur_set(struct ndm *m, u32 x, u32 y)
+{
+    u32 at = y * v_cols(m) + x;
+
+    m->mem[0x450] = (u8)x, m->mem[0x451] = (u8)y;
+    m->crtc[0x0E] = (u8)(at >> 8), m->crtc[0x0F] = (u8)at;
+}
+
+/* Rows top..bottom, columns left..right, moved up (or down) n rows, the rows that come in attr's blanks; n 0 or
+   more than the window's height: all blank (INT 10h 06h, 07h). */
+static void v_scroll(struct ndm *m, u32 top, u32 left, u32 bottom, u32 right, u32 n, u8 attr, int up)
+{
+    u32 cols = v_cols(m), rows = v_rows(m), h, y, x;
+
+    if (right >= cols)
+        right = cols - 1;
+    if (bottom >= rows)
+        bottom = rows - 1;
+    if (top > bottom || left > right)
+        return;
+    h = bottom - top + 1;
+    if (!n || n > h)
+        n = h;
+    for (y = 0; y < h; y++) {
+        u32 dst = up ? top + y : bottom - y, src = up ? dst + n : dst - n;
+        int blank = y >= h - n;
+
+        for (x = left; x <= right; x++) {
+            u8 *d = v_cell(m, x, dst);
+
+            if (blank)
+                d[0] = ' ', d[1] = attr;
+            else {
+                u8 *s = v_cell(m, x, src);
+
+                d[0] = s[0], d[1] = s[1];
+            }
+        }
+    }
+}
+
+/* The cursor to (x, y), a scroll first if y is past the bottom (the new row in the attribute of the bottom row's
+   cell the cursor was in, as the BIOS takes it; 07h for a blank one). */
+static void v_move(struct ndm *m, u32 x, u32 y)
+{
+    u32 cols = v_cols(m), rows = v_rows(m);
+
+    if (y >= rows) {
+        u8 a = v_cell(m, x < cols ? x : 0, rows - 1)[1];
+
+        v_scroll(m, 0, 0, rows - 1, cols - 1, 1, a ? a : 0x07, 1);
+        y = rows - 1;
+    }
+    cur_set(m, x, y);
+}
+
+/* A character at the cursor (its attribute given, or the cell's kept: 07h on a blank one), the cursor on. */
+static void v_put(struct ndm *m, u8 c, u8 attr, int with_attr)
+{
+    u32 x = m->mem[0x450], y = m->mem[0x451], cols = v_cols(m);
+    u8 *p;
+
+    if (x >= cols)
+        x = cols - 1;
+    if (y >= v_rows(m))
+        y = v_rows(m) - 1;
+    p = v_cell(m, x, y);
+    p[0] = c;
+    if (with_attr)
+        p[1] = attr;
+    else if (!p[1])
+        p[1] = 0x07;
+    if (++x >= cols)
+        x = 0, y++;
+    v_move(m, x, y);
+}
+
+/* The BIOS's teletype (INT 10h 0Eh; DOS's console output goes the same way): BEL, BS, CR, LF, the rest put. */
+static void v_tty(struct ndm *m, u8 c)
+{
+    u32 x = m->mem[0x450], y = m->mem[0x451];
+
+    switch (c) {
+    case 0x07:
+        return;
+    case 0x08:
+        cur_set(m, x ? x - 1 : 0, y);
+        return;
+    case 0x0D:
+        cur_set(m, 0, y);
+        return;
+    case 0x0A:
+        v_move(m, x, y + 1);
+        return;
+    default:
+        v_put(m, c, 0, 0);
+    }
+}
+
+/* What the program writes on its console: on its screen; to its stream as well unless its screen is what is
+   shown (a terminal's: the renderer sends the screen). */
+static void v_out(struct ndm *m, const char *s, u32 n)
+{
+    u32 i;
+
+    for (i = 0; i < n; i++)
+        v_tty(m, (u8)s[i]);
+    if (!m->screen)
+        say(m, s, n);
+}
+
+/* A text mode set (00h): 0 and 1 40 columns, 2, 3 and 7 80 (7 as 3: a colour screen), 25 rows of 8x16, the screen
+   cleared unless bit 7 says not. 0: not a text mode (graphics: N6e and N6f's). */
+static int v_mode(struct ndm *m, u32 mode)
+{
+    u32 md = mode & 0x7F, cols, k;
+    u8 *b = m->mem + 0x400;
+
+    if (md > 3 && md != 7)
+        return 0;
+    cols = md <= 1 ? 40 : 80;
+    b[0x49] = (u8)md;
+    b[0x4A] = (u8)cols, b[0x4B] = 0;
+    b[0x4C] = 0, b[0x4D] = cols == 40 ? 0x08 : 0x10;
+    b[0x60] = 0x07, b[0x61] = 0x06;
+    b[0x84] = 24, b[0x85] = 16;
+    b[0x62] = 0;
+    cur_set(m, 0, 0);
+    if (!(mode & 0x80))
+        for (k = 0; k < (TEXT_PAGES << 12); k += 2)
+            m->mem[TEXT_BASE + k] = ' ', m->mem[TEXT_BASE + k + 1] = 0x07;
+    return 1;
+}
+
+/* INT 10h's text services (N6c): the BIOS's own answers on its own screen. */
+static void video(struct ndm *m, struct trapframe *tf)
+{
+    u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, x, y, k, n;
+    u8 *p;
+
+    switch (ah) {
+    case 0x00:
+        if (!v_mode(m, al) && m->ports++ < 8)
+            kprintf("GLOS-NDOS video mode=%02x prog=%s (graphics: N6e)\n", al, m->name);
+        return;
+    case 0x01:                                  /* the cursor's shape */
+        m->mem[0x460] = (u8)tf->ecx, m->mem[0x461] = (u8)(tf->ecx >> 8);
+        m->crtc[0x0A] = (u8)(tf->ecx >> 8), m->crtc[0x0B] = (u8)tf->ecx;
+        return;
+    case 0x02:                                  /* (page 0's: the only one) */
+        x = tf->edx & 0xFF, y = (tf->edx >> 8) & 0xFF;
+        if (!((tf->ebx >> 8) & 0xFF))
+            cur_set(m, x < v_cols(m) ? x : v_cols(m) - 1, y < v_rows(m) ? y : v_rows(m) - 1);
+        return;
+    case 0x03:
+        LO16(tf->ecx, m->mem[0x460] | (u32)m->mem[0x461] << 8);
+        LO16(tf->edx, m->mem[0x450] | (u32)m->mem[0x451] << 8);
+        return;
+    case 0x05:                                  /* page: page 0 alone */
+        return;
+    case 0x06:
+    case 0x07:
+        v_scroll(m, (tf->ecx >> 8) & 0xFF, tf->ecx & 0xFF, (tf->edx >> 8) & 0xFF, tf->edx & 0xFF, al,
+                 (u8)(tf->ebx >> 8), ah == 0x06);
+        return;
+    case 0x08:                                  /* the character and attribute at the cursor */
+        p = v_cell(m, m->mem[0x450], m->mem[0x451]);
+        LO16(tf->eax, p[0] | (u32)p[1] << 8);
+        return;
+    case 0x09:                                  /* the character (and attribute) CX times, the cursor where it was */
+    case 0x0A:
+        n = tf->ecx & 0xFFFF;
+        x = m->mem[0x450], y = m->mem[0x451];
+        for (k = 0; k < n && y < v_rows(m); k++) {
+            p = v_cell(m, x, y);
+            p[0] = (u8)al;
+            if (ah == 0x09)
+                p[1] = (u8)tf->ebx;
+            if (++x >= v_cols(m))
+                x = 0, y++;
+        }
+        return;
+    case 0x0E:
+        v_out(m, (const char *)&al, 1);
+        return;
+    case 0x0F:
+        LO16(tf->eax, (u32)v_cols(m) << 8 | m->mem[0x449]);
+        tf->ebx &= 0xFFFF00FFu;
+        return;
+    case 0x10:                                  /* the palette: 1003h the blink bit (BL); the rest taken */
+        if (al == 0x03)
+            m->attr_mode = (u8)((m->attr_mode & ~0x08) | ((tf->ebx & 0xFF) ? 0x08 : 0));
+        return;
+    case 0x11:                                  /* fonts: 8x14 28 rows, 8x8 50, 8x16 25; 1130h the font's height */
+        if (al == 0x11 || al == 0x01)
+            m->mem[0x484] = 27, m->mem[0x485] = 14;
+        else if (al == 0x12 || al == 0x02)
+            m->mem[0x484] = 49, m->mem[0x485] = 8;
+        else if (al == 0x14 || al == 0x04)
+            m->mem[0x484] = 24, m->mem[0x485] = 16;
+        else if (al == 0x30) {
+            LO16(tf->ecx, m->mem[0x485]);
+            tf->edx = (tf->edx & ~0xFFu) | m->mem[0x484];
+            tf->v86_es = 0;                     /* (no ROM font in it: N6c draws in the terminal's) */
+            LO16(tf->ebp, 0);
+        }
+        return;
+    case 0x12:                                  /* 10h: a colour VGA's 256 KB */
+        if ((tf->ebx & 0xFF) == 0x10) {
+            tf->ebx = (tf->ebx & ~0xFFFFu) | 0x0003;
+            LO16(tf->ecx, 0x0009);
+        } else if ((tf->ebx & 0xFF) == 0x34)
+            tf->eax = (tf->eax & ~0xFFu) | 0x12;
+        return;
+    case 0x13: {                                /* a string at ES:BP, CX long, at DH:DL; AL bit 0 the cursor moves,
+                                                   bit 1 attributes between the characters */
+        u32 a = ((tf->v86_es & 0xFFFF) << 4) + (tf->ebp & 0xFFFF), save_x = m->mem[0x450], save_y = m->mem[0x451];
+
+        n = tf->ecx & 0xFFFF;
+        cur_set(m, tf->edx & 0xFF, (tf->edx >> 8) & 0xFF);
+        for (k = 0; k < n; k++) {
+            u8 c = rd8(a++), at = (al & 2) ? rd8(a++) : (u8)tf->ebx;
+
+            if (c == 7 || c == 8 || c == 10 || c == 13)
+                v_tty(m, c);
+            else
+                v_put(m, c, at, 1);
+        }
+        if (!(al & 1))
+            cur_set(m, save_x, save_y);
+        return;
+    }
+    case 0x1A:                                  /* the display combination: a colour VGA */
+        if (al == 0x00) {
+            tf->eax = (tf->eax & ~0xFFu) | 0x1A;
+            LO16(tf->ebx, 0x0008);
+        }
+        return;
+    }
+    unanswered(m, tf, 0x10);
+}
+
 /* ---- its ports (N6b): the PIC pair, PIT channel 0, port 61h; every other port reads all ones and takes no
    write, said in the log (the first few) */
 
@@ -991,6 +1280,24 @@ static u8 in8(struct ndm *m, u32 port)
         if (focus != m)
             return 0xFF;
         return joy_virtual() ? joy_in() : inb(0x201);
+    case 0x3D4: case 0x3B4:                     /* its CRTC (N6c): the index, the registers it has set */
+        return m->crtc_index;
+    case 0x3D5: case 0x3B5:
+        return m->crtc_index < sizeof m->crtc ? m->crtc[m->crtc_index] : 0;
+    case 0x3DA: case 0x3BA:                     /* the status: a retrace a millisecond long 70 times a second, as an
+                                                   app's (a program's wait for one ends); the attribute flip-flop to
+                                                   its index */
+        m->attr_flip = 0;
+        return timer_ticks() % 15 == 0 ? 0x09 : 0x00;
+    case 0x3C0:
+        return m->attr_index;
+    case 0x3C1:
+        return (m->attr_index & 0x1F) == 0x10 ? m->attr_mode : 0;
+    case 0x3CC:                                 /* the miscellaneous output: colour, 25 MHz */
+        return 0x67;
+    case 0x3C2: case 0x3C3: case 0x3C4: case 0x3C5: case 0x3C6: case 0x3C7: case 0x3C8: case 0x3C9:
+    case 0x3CA: case 0x3CE: case 0x3CF:         /* (the rest of the VGA's: nothing of it kept yet) */
+        return 0;
     case 0x61:                                  /* (the refresh bit toggles, as programs' delay loops wait for) */
         m->p61 ^= 0x10;
         return m->p61;
@@ -1033,6 +1340,32 @@ static void out8(struct ndm *m, u32 port, u8 v)
                 outb(0x201, v);
         }
         return;
+    case 0x3D4: case 0x3B4:
+        m->crtc_index = v;
+        return;
+    case 0x3D5: case 0x3B5:                     /* (the cursor's place, 0Eh/0Fh, and its shape, 0Ah/0Bh, kept in
+                                                   the BDA as the BIOS reads them back) */
+        if (m->crtc_index < sizeof m->crtc) {
+            m->crtc[m->crtc_index] = v;
+            if (m->crtc_index == 0x0E || m->crtc_index == 0x0F) {
+                u32 at = (u32)m->crtc[0x0E] << 8 | m->crtc[0x0F], cols = v_cols(m);
+
+                m->mem[0x450] = (u8)(at % cols), m->mem[0x451] = (u8)(at / cols);
+            } else if (m->crtc_index == 0x0A)
+                m->mem[0x461] = v;
+            else if (m->crtc_index == 0x0B)
+                m->mem[0x460] = v;
+        }
+        return;
+    case 0x3C0:                                 /* the attribute controller: an index, then its data */
+        if (!m->attr_flip)
+            m->attr_index = v;
+        else if ((m->attr_index & 0x1F) == 0x10)
+            m->attr_mode = v;
+        m->attr_flip ^= 1;
+        return;
+    case 0x3C2: case 0x3C4: case 0x3C5: case 0x3C6: case 0x3C7: case 0x3C8: case 0x3C9: case 0x3CE: case 0x3CF:
+        return;                                 /* (the rest of the VGA's: taken, nothing kept yet) */
     case 0x61:
         m->p61 = (u8)((m->p61 & 0x10) | (v & ~0x10));
         return;
@@ -1271,7 +1604,7 @@ static void ndm_main(void *arg)
     vm_enter(tf);
 }
 
-static void dos_out(void *ctx, const char *s, unsigned n) { say(ctx, s, n); }
+static void dos_out(void *ctx, const char *s, unsigned n) { v_out(ctx, s, n); }
 
 /* The BIOS's data area as a program finds it: 640 KB, an 80 x 25 colour text screen, an empty keyboard buffer, a
    101-key keyboard, the ticks since midnight. */
@@ -1323,7 +1656,8 @@ static void in_its_folder(struct ndm *m, const char *path, int drive)
 }
 
 static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
-                         const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
+                         const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int flags,
+                         int *dos_err)
 {
     struct dos_regs86 r;
     struct ndm *m;
@@ -1338,6 +1672,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->kick = kick;
     m->kick_ctx = kick_ctx;
     m->vdos = vdos;
+    m->screen = (flags & NDM_SCREEN) != 0;
+    vtext_reset(&m->vt);
     m->vif = 1;
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
@@ -1345,8 +1681,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         kfree(m);
         return 0;
     }
-    if (slot_take(m) != 0) {
-        mm_space_free_low(m->space);
+    if (text_take(m) != 0 || slot_take(m) != 0) {
+        mm_space_free_low(m->space);           /* (the text screen's frames mapped so far with the rest) */
         kfree(m);
         return 0;
     }
@@ -1370,6 +1706,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
+    m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */
+    v_mode(m, 3);                               /* (its screen as DOS's prompt leaves it: 80 x 25, blank) */
     vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
     vpit_reset(&m->pit, timer_ticks());
     m->kb.cmd = 0x45;
@@ -1417,11 +1755,11 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
                       const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
-    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, dos_err);
+    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, dos_err);
 }
 
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
-                          void *kick_ctx, int *dos_err)
+                          void *kick_ctx, int flags, int *dos_err)
 {
     int drive;
     struct fsv_vol *v = vdos_machine_volume(path, &drive);
@@ -1430,13 +1768,27 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         *dos_err = 0x0F;                        /* (no such drive: DOS's 0Fh, invalid drive) */
         return 0;
     }
-    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, dos_err);
+    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, dos_err);
 }
 
 u32 ndm_read(struct ndm *m, char *buf, u32 room)
 {
-    u32 n = 0, f = irq_save();
+    u32 n = 0, f;
 
+    if (m->screen) {                            /* (its screen: what changed, as xterm has it, 30 times a second at
+                                                   most; at its end, whatever is left) */
+        u32 now = timer_ticks();
+
+        if (!m->done && now - m->vt_at < 32)
+            return 0;
+        m->vt_at = now;
+        if (!m->mem)                            /* (it has ended: its screen as it was) */
+            return m->last_cols ? vtext_render(&m->vt, m->last, m->last_cols, m->last_rows, m->last_cx, m->last_cy,
+                                               m->last_cursor, (m->attr_mode & 0x08) != 0, 437, buf, room) : 0;
+        return vtext_render(&m->vt, m->mem + TEXT_BASE, v_cols(m), v_rows(m), m->mem[0x450], m->mem[0x451],
+                            !(m->mem[0x461] & 0x20), (m->attr_mode & 0x08) != 0, m->dos.cp, buf, room);
+    }
+    f = irq_save();
     while (n < room && m->tail != m->head)
         buf[n++] = m->out[m->tail++ % OUT_RING];
     irq_restore(f);
