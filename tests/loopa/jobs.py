@@ -9982,8 +9982,9 @@ def ndos_dev_case(profile, card):
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
     other to 70 Hz, each counting its own INT 08h over two seconds (each its own rate, within 5%), and reading its
     count from port 40h; KBDTEST in two machines at once, each typed its own line on its command's input, each
-    handler seeing its own set 1 scan codes from port 60h (the shift round capitals) and INT 16h its own line. No
-    machine faults, nothing panics, GLOS ends cleanly."""
+    handler seeing its own set 1 scan codes from port 60h (the shift round capitals) and INT 16h its own line;
+    MOUSTST in two machines at once, each given its own moves and buttons (NDOS MOUSE), each its own position,
+    presses and events through INT 33h and its event routine. No machine faults, nothing panics, GLOS ends cleanly."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "nddev-" + tag
@@ -9991,6 +9992,7 @@ def ndos_dev_case(profile, card):
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
                                         "--file", "build/ow/dos/KBDTEST.EXE=/TEST/KBDTEST.EXE",
+                                        "--file", "build/ow/dos/MOUSTST.EXE=/TEST/MOUSTST.EXE",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
     checks, info = {"listen": agent.listening()}, ""
     try:
@@ -10039,6 +10041,33 @@ def ndos_dev_case(profile, card):
                 checks["keys-" + k.decode().strip()] = ok
                 if not ok:
                     info += " keys(%s)=%r/%d" % (k.decode().strip(), r[1][-120:], r[0])
+            # The mouse: two machines, each its own moves (mickeys: 8 a pixel across, 16 down) and buttons.
+            mout = {}
+
+            def moused(tag):
+                mout[tag] = agent.ssh("glos ndos run C:\\TEST\\MOUSTST.EXE", timeout=300)
+            ta = threading.Thread(target=moused, args=("a",))
+            ta.start()
+            time.sleep(2)
+            tb = threading.Thread(target=moused, args=("b",))
+            tb.start()
+            time.sleep(4)
+            ids = sorted(int(i) for i in re.findall(r"^(\d+) MOUSTST\.EXE running", agent.ssh("glos ndos list")[1], re.M))
+            moves = {"a": ["40 0 0", "0 20 1", "0 0 0", "0 0 2", "0 0 0"], "b": ["-100 0 0", "0 -40 1", "0 0 0", "0 0 2", "0 0 0"]}
+            if len(ids) == 2:
+                for k in range(5):
+                    for tag, mid in (("a", ids[0]), ("b", ids[1])):
+                        agent.ssh("glos ndos mouse %d %s" % (mid, moves[tag][k]))
+            ta.join()
+            tb.join()
+            for tag, w in (("a", "pos=360,110"), ("b", "pos=220,80")):
+                r = mout.get(tag) or (255, "", "")
+                m = re.search(r"MOUSTST reset=FFFF (pos=\d+,\d+) events=(\d+) last=(\w+) presses=(\d+)", r[1])
+                ok = r[0] == 0 and bool(m) and m.group(1) == w and int(m.group(2)) >= 3 \
+                    and int(m.group(3), 16) & 0x10 and m.group(4) == "1"
+                checks["mouse-" + tag] = ok
+                info += " mouse-%s=%s" % (tag, " ".join(m.groups()) if m else repr(r[1][-100:]))
+            checks["mouse-ids"] = len(ids) == 2
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

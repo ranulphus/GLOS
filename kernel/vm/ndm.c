@@ -49,6 +49,7 @@
 #define C23_SEG   0x005Eu               /* INT 23h's way back to GLOS: an ARPL at 005E:0004 (the layout's misc + 4:
                                            dos21.h) */
 #define C23_OFF   0x0004u
+#define MEV_OFF   0x0006u               /* the mouse's event routine's way back: an ARPL at 005E:0006 (misc + 6) */
 
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
@@ -92,11 +93,26 @@ struct ndm {
         u32 qh, qt;
         u8 out, full, cmd, want;
     } kb;
+    /* its mouse (N6b): INT 33h's driver, its own; moves and buttons given it (ndm_mouse: NDOS MOUSE until a window
+       has the focus, N6c); a 640 x 200 virtual screen, positions in pixels from mickeys by the ratios; the
+       program's event routine (0Ch) called as a driver calls it, its registers kept and put back after */
+    struct {
+        int installed, shown;
+        s32 x, y, minx, maxx, miny, maxy, fx, fy;   /* (fx, fy: mickeys not yet a pixel, by the ratios) */
+        s32 mx, my;                     /* mickeys since 0Bh last asked */
+        u32 hratio, vratio, buttons, mask, handler, pending, in_handler, speed;
+        u32 presses[3], releases[3];
+        s32 px[3], py[3], rx[3], ry[3];
+        s32 ex, ey;                     /* the motion counters the event routine is given */
+        struct trapframe saved;         /* the machine's registers while its event routine runs */
+        u8 saved_vif;
+    } ms;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
 
 static u8 kb_data(struct ndm *m);             /* (its keyboard: below) */
+static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) */
 
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
@@ -228,6 +244,23 @@ static void listed(struct ndm *m, int in)
 }
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
+
+static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons);
+
+int ndm_mouse(u32 id, int dx, int dy, unsigned buttons)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    if (m) {
+        ms_input(m, dx, dy, buttons);
+        thread_wake(&m->wq);
+    }
+    irq_restore(f);
+    return m ? 0 : -1;
+}
 
 u32 ndm_list(char *buf, u32 room)
 {
@@ -476,6 +509,8 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
     else if (n == 0x29) {
         c = (char)(tf->eax & 0xFF);             /* (DOS's fast console output) */
         say(m, &c, 1);
+    } else if (n == 0x33) {
+        mouse(m, tf);
     } else if (n == 0x09) {                     /* (the BIOS's keyboard handler: the byte taken, the IRQ ended; the
                                                    key is in GLOS's DOS's ring already, for INT 16h) */
         if (m->kb.full)
@@ -585,6 +620,179 @@ static void kb_write(struct ndm *m, u8 v)       /* port 60h */
         kb_put(m, 0xAA);
     else if (v == 0xF2)
         kb_put(m, 0xAB), kb_put(m, 0x83);
+}
+
+/* ---- its mouse (N6b) */
+
+static s32 clampv(s32 v, s32 lo, s32 hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static void ms_reset(struct ndm *m)
+{
+    memset(&m->ms, 0, sizeof m->ms);
+    m->ms.installed = 1;
+    m->ms.shown = -1;
+    m->ms.maxx = 639, m->ms.maxy = 199;
+    m->ms.x = 320, m->ms.y = 100;
+    m->ms.hratio = 8, m->ms.vratio = 16;
+    m->ms.speed = 64;
+}
+
+/* INT 33h, the functions programs use (Microsoft's mouse driver's 0000h-0024h). */
+static void mouse(struct ndm *m, struct trapframe *tf)
+{
+    u32 ax = tf->eax & 0xFFFF, b = tf->ebx & 0xFFFF;
+
+    switch (ax) {
+    case 0x0000:                                /* reset: installed, two buttons */
+    case 0x0021:
+        ms_reset(m);
+        LO16(tf->eax, 0xFFFF);
+        LO16(tf->ebx, 2);
+        return;
+    case 0x0001:
+        if (m->ms.shown < 0)
+            m->ms.shown++;
+        return;
+    case 0x0002:
+        m->ms.shown--;
+        return;
+    case 0x0003:
+        LO16(tf->ebx, m->ms.buttons), LO16(tf->ecx, (u32)m->ms.x), LO16(tf->edx, (u32)m->ms.y);
+        return;
+    case 0x0004:
+        m->ms.x = clampv((s16)(tf->ecx & 0xFFFF), m->ms.minx, m->ms.maxx);
+        m->ms.y = clampv((s16)(tf->edx & 0xFFFF), m->ms.miny, m->ms.maxy);
+        return;
+    case 0x0005:                                /* a button's presses since last asked, where the last was */
+    case 0x0006:
+        if (b < 3) {
+            u32 *n = ax == 5 ? &m->ms.presses[b] : &m->ms.releases[b];
+
+            LO16(tf->eax, m->ms.buttons);
+            LO16(tf->ebx, *n);
+            LO16(tf->ecx, (u32)(ax == 5 ? m->ms.px[b] : m->ms.rx[b]));
+            LO16(tf->edx, (u32)(ax == 5 ? m->ms.py[b] : m->ms.ry[b]));
+            *n = 0;
+        }
+        return;
+    case 0x0007:
+    case 0x0008: {
+        s32 lo = (s16)(tf->ecx & 0xFFFF), hi = (s16)(tf->edx & 0xFFFF), t;
+
+        if (lo > hi)
+            t = lo, lo = hi, hi = t;
+        if (ax == 7)
+            m->ms.minx = lo, m->ms.maxx = hi, m->ms.x = clampv(m->ms.x, lo, hi);
+        else
+            m->ms.miny = lo, m->ms.maxy = hi, m->ms.y = clampv(m->ms.y, lo, hi);
+        return;
+    }
+    case 0x000B:
+        LO16(tf->ecx, (u32)m->ms.mx), LO16(tf->edx, (u32)m->ms.my);
+        m->ms.mx = m->ms.my = 0;
+        return;
+    case 0x000C:
+        m->ms.mask = tf->ecx & 0xFFFF;
+        m->ms.handler = (tf->v86_es & 0xFFFF) << 16 | (tf->edx & 0xFFFF);
+        return;
+    case 0x000F:
+        if (tf->ecx & 0xFFFF)
+            m->ms.hratio = tf->ecx & 0xFFFF;
+        if (tf->edx & 0xFFFF)
+            m->ms.vratio = tf->edx & 0xFFFF;
+        return;
+    case 0x0014: {                              /* swap the event routine: the old one back in CX, ES:DX */
+        u32 mask = m->ms.mask, h = m->ms.handler;
+
+        m->ms.mask = tf->ecx & 0xFFFF;
+        m->ms.handler = (tf->v86_es & 0xFFFF) << 16 | (tf->edx & 0xFFFF);
+        LO16(tf->ecx, mask);
+        tf->v86_es = h >> 16;
+        LO16(tf->edx, h & 0xFFFF);
+        return;
+    }
+    case 0x0015:                                /* the state's size (16h, 17h save and restore nothing) */
+        LO16(tf->ebx, 16);
+        return;
+    case 0x0016: case 0x0017: case 0x001D:
+        return;
+    case 0x001A:
+        m->ms.speed = tf->ebx & 0xFFFF;
+        return;
+    case 0x001B:
+        LO16(tf->ebx, m->ms.speed), LO16(tf->ecx, m->ms.speed), LO16(tf->edx, 64);
+        return;
+    case 0x0024:                                /* 8.05, a PS/2 mouse */
+        LO16(tf->ebx, 0x0805);
+        LO16(tf->ecx, 0x0400);
+        return;
+    default:
+        unanswered(m, tf, 0x33);
+    }
+}
+
+/* Moves and buttons for it (another thread's: interrupts off). */
+static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons)
+{
+    u32 ev = 0, k;
+
+    if (dx || dy) {
+        m->ms.mx += dx, m->ms.my += dy;
+        m->ms.ex += dx, m->ms.ey += dy;
+        m->ms.fx += dx * 8, m->ms.fy += dy * 8;
+        m->ms.x = clampv(m->ms.x + m->ms.fx / (s32)m->ms.hratio, m->ms.minx, m->ms.maxx);
+        m->ms.y = clampv(m->ms.y + m->ms.fy / (s32)m->ms.vratio, m->ms.miny, m->ms.maxy);
+        m->ms.fx %= (s32)m->ms.hratio, m->ms.fy %= (s32)m->ms.vratio;
+        ev |= 1;
+    }
+    for (k = 0; k < 3; k++) {
+        u32 bit = 1u << k, was = m->ms.buttons & bit, now = buttons & bit;
+        static const u8 down[3] = { 2, 8, 32 };
+
+        if (now && !was)
+            m->ms.presses[k]++, m->ms.px[k] = m->ms.x, m->ms.py[k] = m->ms.y, ev |= down[k];
+        else if (!now && was)
+            m->ms.releases[k]++, m->ms.rx[k] = m->ms.x, m->ms.ry[k] = m->ms.y, ev |= (u32)down[k] << 1;
+    }
+    m->ms.buttons = buttons & 7;
+    m->ms.pending |= ev;
+}
+
+/* The event routine called for what came, if it asked for it: a far call as a driver's interrupt makes it,
+   interrupts off; its RETF reaches the ARPL at 005E:0006, where the registers are put back (mouse_back). */
+static void mouse_event(struct ndm *m, struct trapframe *tf)
+{
+    u32 ev = m->ms.pending & m->ms.mask;
+
+    if (!ev || !m->ms.handler || m->ms.in_handler || !vif_of(m, tf))
+        return;
+    m->ms.pending = 0;
+    m->ms.saved = *tf;
+    m->ms.saved_vif = (u8)vif_of(m, tf);
+    m->ms.in_handler = 1;
+    push16(tf, C23_SEG);
+    push16(tf, MEV_OFF);
+    LO16(tf->eax, ev), LO16(tf->ebx, m->ms.buttons);
+    LO16(tf->ecx, (u32)m->ms.x), LO16(tf->edx, (u32)m->ms.y);
+    LO16(tf->esi, (u32)m->ms.ex), LO16(tf->edi, (u32)m->ms.ey);
+    m->ms.ex = m->ms.ey = 0;
+    tf->cs = m->ms.handler >> 16;
+    tf->eip = m->ms.handler & 0xFFFF;
+    vif_set(m, tf, 0);
+    tf->eflags &= ~EFL_TF;
+}
+
+static void mouse_back(struct ndm *m, struct trapframe *tf)
+{
+    struct trapframe *s = &m->ms.saved;
+
+    tf->eax = s->eax, tf->ebx = s->ebx, tf->ecx = s->ecx, tf->edx = s->edx;
+    tf->esi = s->esi, tf->edi = s->edi, tf->ebp = s->ebp;
+    tf->v86_ds = s->v86_ds, tf->v86_es = s->v86_es, tf->v86_fs = s->v86_fs, tf->v86_gs = s->v86_gs;
+    tf->cs = s->cs, tf->eip = s->eip, tf->ss = s->ss, tf->esp = s->esp;
+    tf->eflags = (tf->eflags & ~0x0FD5u) | (s->eflags & 0x0DD5u) | EFL_IF;
+    vif_set(m, tf, m->ms.saved_vif);
+    m->ms.in_handler = 0;
 }
 
 /* ---- its ports (N6b): the PIC pair, PIT channel 0, port 61h; every other port reads all ones and takes no
@@ -708,6 +916,10 @@ void ndm_exception(struct trapframe *tf)
         answer(m, tf, n);
         return;
     }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == MEV_OFF && m->ms.in_handler) {
+        mouse_back(m, tf);                      /* (its event routine's RETF) */
+        return;
+    }
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == C23_OFF) {
         ctrl_c_back(m, tf);
         return;
@@ -799,6 +1011,8 @@ void ndm_return(struct trapframe *tf)
     kb_feed(m);
     if (vif_of(m, tf) && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0)
         reflect(m, tf, (u32)vec);
+    else
+        mouse_event(m, tf);
     if (vm.vme) {
         tf->eflags &= ~EFL_VIP;
         if (!vif_of(m, tf) && vpic_pending(&m->pic))
@@ -961,6 +1175,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
     m->dos.wait = key_wait, m->dos.idle = key_idle;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
+    m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
+    ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
     vpit_reset(&m->pit, timer_ticks());
     m->kb.cmd = 0x45;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */

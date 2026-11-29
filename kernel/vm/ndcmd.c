@@ -556,6 +556,40 @@ static int cmd_list(struct ndcmd *c)
     return 0;
 }
 
+/* A signed number at *p, past it and the spaces after. */
+static int snum(const char **p, int *v)
+{
+    const char *s = *p;
+    int neg = 0, n = 0, any = 0;
+
+    while (*s == ' ')
+        s++;
+    if (*s == '-' || *s == '+')
+        neg = *s++ == '-';
+    while (*s >= '0' && *s <= '9')
+        n = n * 10 + (*s++ - '0'), any = 1;
+    *v = neg ? -n : n;
+    *p = s;
+    return any ? 0 : -1;
+}
+
+/* NDOS MOUSE id dx dy buttons: moves (mickeys) and buttons (1 left, 2 right, 4 middle) for a machine's mouse, as a
+   window with the focus will give them (N6b; N6c). */
+static int cmd_mouse(struct ndcmd *c, const char *arg)
+{
+    int id, dx, dy, b;
+
+    if (snum(&arg, &id) || snum(&arg, &dx) || snum(&arg, &dy) || snum(&arg, &b) || id <= 0) {
+        say(c, "NDOS MOUSE id dx dy buttons\n");
+        return 2;
+    }
+    if (ndm_mouse((u32)id, dx, dy, (unsigned)b) != 0) {
+        say(c, "NDOS MOUSE: no machine %d (NDOS LIST)\n", id);
+        return 1;
+    }
+    return 0;
+}
+
 static int cmd_kill(struct ndcmd *c, const char *arg)
 {
     u32 id = 0;
@@ -592,7 +626,7 @@ static int run(struct ndcmd *c)
     const char *p = c->args, *q = c->args;
     /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
        cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
-    int system = word(&q, "LIST") || word(&q, "KILL")
+    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE")
                  || (word(&q, "RUN") && q[0] && q[1] == ':' && q[0] != 'N' && q[0] != 'n');
 
     if (!system && !cache_trapping()) {
@@ -614,8 +648,10 @@ static int run(struct ndcmd *c)
         return cmd_list(c);
     if (word(&p, "KILL"))
         return cmd_kill(c, p);
+    if (word(&p, "MOUSE"))
+        return cmd_mouse(c, p);
     say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path|d:\\path [tail] | RUN HELLO"
-           " | LIST | KILL id\n");
+           " | LIST | KILL id | MOUSE id dx dy buttons\n");
     return 2;
 }
 
