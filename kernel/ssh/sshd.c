@@ -1078,6 +1078,20 @@ static int stat_turn(struct ssh_chan *ch, void *arg)
 }
 
 static u32 reboot_at;                           /* glos reboot: the tick to reset at; 0: no */
+/* glos reboot, and glos restart where GLOS is DOS's shell (natively always): asked at this tick (0: not). The apps
+   end first, as glos exit ends them (app_exit_turn: asked to end, five seconds, then ended), so that their files
+   are closed and written; the PC resets once none is left, or after REBOOT_WAIT. Natively a restart went straight
+   to the reset and the apps' ends were never logged (N7's apps case, balanced: 42 starts, 40 ends, 2026-11-29). */
+static u32 reboot_asked;
+#define REBOOT_WAIT (6 * 1024)
+
+static void reboot_ask(void)
+{
+    if (!reboot_asked && !reboot_at) {
+        reboot_asked = timer_ticks() | 1;
+        kprintf("GLOS-REBOOT asked apps=%u\n", app_count());
+    }
+}
 
 /* glos gdb (kernel/dbg/gdbprog.c): gdb's channel, a direct-tcpip one to GDBP_PORT. */
 static struct ssh_chan *gdb_chan;
@@ -1923,8 +1937,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 1);
         } else {
             ssh_chan_exit(ch, 0);
-            reboot_at = (timer_ticks() + 512) | 1;      /* half a second for the reply to leave */
-            stream_at(reboot_at);
+            reboot_ask();                       /* (the apps' ends first; then half a second for the reply) */
         }
     } else if (!strcmp(cmd, "glos log") || !strcmp(cmd, "glos ps")) {
         char *buf = kmalloc(0x4000);
@@ -1969,8 +1982,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                AUTOEXEC.BAT loaded would be loaded twice: the PC restarts. */
             say(ch, 0, "GLOS is DOS's shell on this PC: the PC restarts.\n");
             ssh_chan_exit(ch, 0);
-            reboot_at = (timer_ticks() + 512) | 1;
-            stream_at(reboot_at);
+            reboot_ask();
         } else {                                /* (restart: GLOS leaves with ERRORLEVEL 200, which AUTOEXEC.BAT */
             ssh_chan_exit(ch, 0);               /* can loop on to start GLOS.EXE again, new files and all) */
             agent_exit(512, strcmp(cmd, "glos restart") ? 0 : AGENT_RESTART);  /* half a second for the reply */
@@ -2371,6 +2383,14 @@ static void ssh_main(void *arg)
                                                    this thread's) */
             conns[i].ending = conns[i].used && conns[i].conn && ssh_conn_ending(conns[i].conn) > 0;
         turns++;                                /* (a turn done: what it found to say is queued, "ending" is of now) */
+        if (reboot_asked && !reboot_at) {       /* (the apps asked to end, ended after five seconds; then the reset) */
+            if (!app_count() || timer_ticks() - reboot_asked > REBOOT_WAIT) {
+                reboot_at = (timer_ticks() + 512) | 1;
+                stream_at(reboot_at);
+            } else {
+                app_exit_turn();
+            }
+        }
         if (reboot_at) {
             if ((s32)(timer_ticks() - reboot_at) >= 0) {
                 kprintf("GLOS-REBOOT\n");
