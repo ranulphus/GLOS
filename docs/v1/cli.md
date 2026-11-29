@@ -129,6 +129,17 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    the card, its MAC, DHCP's server and lease, DNS), `IPCONFIG /RENEW` and `/RELEASE`, `IPCONFIG /SET
    ADDRESS/NN [GATEWAY] [DNS ...]` and `IPCONFIG /SET DHCP`; `ip addr` (show, `add`, `del`), `ifconfig` (show);
    `HOSTNAME [name]` and `hostname` (the name now, mDNS's and DHCP's, and saved).
+   *Built (2026-11-29):* `sdk/config/cfg.c` (the three keys, `hostname` now applied at once; `cfg_ip4`,
+   `cfg_ip4_net`, `cfg_ip4_list`), `kernel/net/ipconf.c` (the commands' words, from a view of the interface:
+   `tests/host/ipconf_test.c`), `kernel/net/net.c` (`addr_apply` on the net thread, from `kcfg_apply`'s hook so
+   that a change applies with or without an app running), `kernel/ssh/sshd.c` (the commands) and
+   `kernel/shell/shsess.c` (their names). Two things lwIP does that the commands work round: stopping DHCP
+   gives the address back and takes it off the interface, which aborts every TCP connection on it, so an SSH
+   session setting the address it already has by hand would end itself: DHCP is put out of its bound state
+   first when the address stays (no release; the lease runs out). And DHCP giving the same address again
+   changes nothing lwIP tells anyone about, so a watch on the net thread says it (`GLOS-NET dhcp ip=`). DHCP's
+   name servers come back with every renewal: `[net] dns`'s are put back before each lookup. Loop A:
+   `SSH_ONLY=netcli` (bf6 + ne2kpci, 486dx2 + ne2k, over SLiRP).
 2. **C3b, ping and trace:** `LWIP_RAW` on; `PING host [-n N] [-l size] [-w ms] [-t]` and `ping [-c N] [-s size]
    [-W s]`, ICMP echo with the times and the summary as Windows and Linux say them; `TRACERT host` and
    `traceroute host`: echoes with the TTL stepped, the time-exceeded answers caught by the raw PCB. Ctrl+C ends

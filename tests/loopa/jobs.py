@@ -2233,6 +2233,77 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def netcli_case(profile, card):
+    """C3a's network commands (docs/v1/cli.md) on a real GLOS, over SSH, with SLiRP's network (DHCP gives
+    10.0.2.15/24, the gateway 10.0.2.2, the name server 10.0.2.3): IPCONFIG, IPCONFIG /ALL, ip addr and ifconfig say
+    so; HOSTNAME renames GLOS at once (mDNS) and saves it; IPCONFIG /SET puts the same address by hand (the
+    connection stays), saved in GLOS.CFG and applied at once (DHCP Enabled No), /RENEW then refused; /SET DHCP
+    gives DHCP's again, and /RENEW asks it again and answers with the address. (/RELEASE would take this
+    connection's address away: the host's test has its words.)"""
+    import time
+    tag = "netcli-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START netcli", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=120)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run("ipconfig")
+        checks["ipconfig"] = rc == 0 and "IPv4 Address. . . . . . . . . . . : 10.0.2.15\n" in out \
+            and "Subnet Mask . . . . . . . . . . . : 255.255.255.0" in out and "Default Gateway . . . . . . . . . : 10.0.2.2" in out
+        rc, out = run("IPCONFIG /ALL")
+        checks["ipconfig-all"] = rc == 0 and "DHCP Enabled. . . . . . . . . . . : Yes" in out \
+            and re.search(r"Physical Address\. \. \. \. \. \. \. \. \. : ([0-9A-F]{2}-){5}[0-9A-F]{2}\n", out) is not None \
+            and "DNS Servers . . . . . . . . . . . : 10.0.2.3" in out \
+            and "Host Name . . . . . . . . . . . . : glos" in out
+        rc, out = run("ip addr")
+        checks["ip-addr"] = rc == 0 and "inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic eth0" in out
+        rc, out = run("ifconfig")
+        checks["ifconfig"] = rc == 0 and "inet 10.0.2.15  netmask 255.255.255.0  broadcast 10.0.2.255" in out
+        rc, out = run("hostname")
+        checks["hostname"] = rc == 0 and out.strip() == "glos"
+        n0 = agent.log().count("GLOS-NET mdns name=netcli.local")
+        rc, out = run("hostname netcli")
+        time.sleep(2)
+        rc2, out2 = run("hostname")
+        checks["hostname-set"] = rc == 0 and out2.strip() == "netcli" \
+            and agent.log().count("GLOS-NET mdns name=netcli.local") > n0
+        rc, out = run("ipconfig /set 10.0.2.15/24 10.0.2.2 10.0.2.3")
+        time.sleep(2)
+        rc2, out2 = run("ipconfig /all")
+        rc3, out3 = run("glos config get net address")
+        checks["set-fixed"] = rc == 0 and "DHCP Enabled. . . . . . . . . . . : No" in out2 \
+            and "IPv4 Address. . . . . . . . . . . : 10.0.2.15(Preferred)" in out2 and out3.strip() == "10.0.2.15/24" \
+            and "GLOS-NET address 10.0.2.15/24 gateway=10.0.2.2" in agent.log()
+        rc, out = run("ipconfig /renew")
+        checks["renew-refused"] = rc == 1 and "set by hand" in out
+        n1 = agent.log().count("GLOS-NET dhcp ip=10.0.2.15")
+        rc, out = run("ipconfig /set dhcp")
+        t0 = time.time()
+        while time.time() - t0 < 30 and agent.log().count("GLOS-NET dhcp ip=10.0.2.15") <= n1:
+            time.sleep(1)
+        rc2, out2 = run("glos config get net address")
+        checks["set-dhcp"] = rc == 0 and out2.strip() == "dhcp" and agent.log().count("GLOS-NET dhcp ip=10.0.2.15") > n1
+        rc, out = run("ipconfig /renew")
+        checks["renew"] = rc == 0 and "IPv4 Address. . . . . . . . . . . : 10.0.2.15" in out
+        rc, out = run("ip addr add 300.1.1.1/24")
+        checks["ip-bad"] = rc == 1 and "192.168.1.50/24" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "netcli.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def edit_case(profile, card):
     """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E3) at an SSH login's terminal: started by its name from another
     folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
@@ -14167,7 +14238,10 @@ CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\K
                  "run": "NOSVC.EXE /Q",     # (a service that isn't there: tried, and tried again later)
                  "map": "rx ry lx -ly 2 1 4 none",
                  "default": "dos", "glos_name": "CP GLOS", "dos_name": "CP DOS",     # ([boot], 2026-11-25)
-                 "colour": "204060"}        # ([desktop] colour, 2026-11-26)
+                 "colour": "204060",        # ([desktop] colour, 2026-11-26)
+                 # ([net], C3a: applied at once, so SLiRP's own address and servers by hand: the suite's SSH
+                 # connection stays, as the same address set by hand keeps its connections)
+                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3"}
 
 
 def cfg_pages():
@@ -14467,6 +14541,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
+            return 0 if all(r[1] for r in matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
             return 0 if all(r[1] for r in matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cli":         # (SSH_ONLY=cli: the command-line tools' cases alone)
@@ -14488,6 +14564,7 @@ def main():
             res += matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

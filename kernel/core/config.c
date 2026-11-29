@@ -556,6 +556,8 @@ void kcfg_apply(const char *section, const char *key, const char *v)
         if (kcfg_get("sound", "mute", mu, sizeof mu) < 0)
             mu[0] = 0;
         mixer_master_set(mix_from_percent(same(key, "volume") ? num(v) : num(vol)), same(key, "mute") ? same(v, "on") : same(mu, "on"));
+    } else if (same(section, "net")) {
+        net_setting_changed(key);               /* (C3a: the address, the gateway, the name servers, the name) */
     } else if (same(section, "input") && (same(key, "repeat_delay") || same(key, "repeat_rate"))) {
         char d[16], r[16];
         kcfg_get("input", "repeat_delay", d, sizeof d);

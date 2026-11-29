@@ -25,6 +25,8 @@
 #include "glos/api.h"
 #include "kcfg.h"
 #include "app.h"
+#include "ipconf.h"
+#include "glos/config.h"
 #include "arch.h"
 #include "devlist.h"
 #include "desk.h"
@@ -979,6 +981,186 @@ static int resolve_turn(struct ssh_chan *ch, void *arg)
     return 1;
 }
 
+/* ---- (C3a, docs/v1/cli.md) the network from the command line: IPCONFIG [/ALL | /RENEW | /RELEASE | /SET ...],
+   ip addr [show | add A/NN | del A/NN], ifconfig, HOSTNAME [name]; each by its Windows name and its Linux one
+   (the shell's own commands: kernel/shell/shsess.c). Changes go to GLOS.CFG's [net] (saved), whose hook applies
+   them at once (net.c); /RENEW and /RELEASE are not saved, as Windows' aren't. */
+
+static void plain_drop(void *arg);
+
+static int arg_is(const char *a, const char *w)  /* (a switch or a word, in any case, / or -) */
+{
+    if (*a == '/' || *a == '-')
+        a++;
+    for (; *a && *a != ' ' && *w; a++, w++)
+        if ((*a >= 'A' && *a <= 'Z' ? *a + 32 : *a) != *w)
+            return 0;
+    return !*w && (!*a || *a == ' ');
+}
+
+static const char *next_word(const char *a)
+{
+    while (*a && *a != ' ')
+        a++;
+    while (*a == ' ')
+        a++;
+    return a;
+}
+
+/* which: 0 IPCONFIG, 1 IPCONFIG /ALL, 2 ip addr, 3 ifconfig */
+static void net_show(struct ssh_chan *ch, int which, int code)
+{
+    struct ipc_view v;
+    char *b = kmalloc(2048);
+    int n;
+    if (!b || net_view(&v) != 0) {
+        say(ch, 1, b ? "no network card\n" : "no memory\n");
+        ssh_chan_exit(ch, 1);
+        if (b)
+            kfree(b);
+        return;
+    }
+    n = which < 2 ? ipc_ipconfig(&v, which, b, 2048) : which == 2 ? ipc_ip_addr(&v, b, 2048) : ipc_ifconfig(&v, b, 2048);
+    ssh_chan_write(ch, 0, (const uint8_t *)b, (u32)n);
+    kfree(b);
+    ssh_chan_exit(ch, code);
+}
+
+struct renew_wait {
+    u32 until;
+};
+
+static int renew_turn(struct ssh_chan *ch, void *arg)   /* IPCONFIG /RENEW: DHCP's answer, within 10 s */
+{
+    struct renew_wait *r = arg;
+    struct ipc_view v;
+    int got = net_view(&v) == 0 && v.up && v.bound;
+    if (!got && (s32)(timer_ticks() - r->until) < 0) {
+        stream_at(timer_ticks() + 64);
+        return 0;
+    }
+    if (!got)
+        say(ch, 1, "IPCONFIG: no answer from a DHCP server: the request timed out\n");
+    net_show(ch, 0, got ? 0 : 1);
+    return 1;
+}
+
+/* A [net] setting set, as CONFIG SET sets it (saved; applied at once). 0, or -1 said. */
+static int net_set(struct ssh_chan *ch, const char *who, const char *key, const char *value)
+{
+    char why[160], b[200];
+    if (kcfg_set("net", key, value, why, sizeof why) < 0) {
+        ksnprintf(b, sizeof b, "%s: %s: %s\n", who, key, why);
+        say(ch, 1, b);
+        ssh_chan_exit(ch, 1);
+        return -1;
+    }
+    return 0;
+}
+
+static void ipconfig_cmd(struct ssh_chan *ch, const char *a)
+{
+    if (!*a || arg_is(a, "all")) {
+        net_show(ch, *a != 0, 0);
+    } else if (arg_is(a, "renew") || arg_is(a, "release")) {
+        int r = net_dhcp(arg_is(a, "renew"));
+        struct renew_wait *w;
+        if (r == -2) {
+            say(ch, 1, "IPCONFIG: the address is set by hand ([net] address): IPCONFIG /SET DHCP first\n");
+            ssh_chan_exit(ch, 1);
+        } else if (r < 0) {
+            say(ch, 1, "IPCONFIG: no network card\n");
+            ssh_chan_exit(ch, 1);
+        } else if (!arg_is(a, "renew")) {
+            net_show(ch, 0, 0);
+        } else if (!(w = kmalloc(sizeof *w)) || (w->until = timer_ticks() + 10 * 1024,
+                                                 stream_add(ch, renew_turn, plain_drop, w) != 0)) {
+            if (w)
+                kfree(w);
+            net_show(ch, 0, 0);
+        }
+    } else if (arg_is(a, "set")) {
+        /* /SET DHCP, or /SET ADDRESS/NN [GATEWAY [DNS [DNS]]]: the gateway and the name servers first, the address
+           last, so that it is applied with them */
+        const char *p = next_word(a);
+        char addr[40], gw[20] = "", dns[40] = "";
+        int i, k;
+        if (arg_is(p, "dhcp")) {
+            if (net_set(ch, "IPCONFIG", "gateway", "") || net_set(ch, "IPCONFIG", "dns", "")
+                || net_set(ch, "IPCONFIG", "address", "dhcp"))
+                return;
+        } else {
+            for (i = 0; p[i] && p[i] != ' ' && i < (int)sizeof addr - 1; i++)
+                addr[i] = p[i];
+            addr[i] = 0;
+            p = next_word(p);
+            for (i = 0; p[i] && p[i] != ' ' && i < (int)sizeof gw - 1; i++)
+                gw[i] = p[i];
+            gw[i] = 0;
+            p = next_word(p);
+            for (k = 0; p[k] && k < (int)sizeof dns - 1; k++)
+                dns[k] = p[k];
+            dns[k] = 0;
+            if (!addr[0]) {
+                say(ch, 1, "IPCONFIG /SET DHCP, or IPCONFIG /SET ADDRESS/NN [GATEWAY [DNS [DNS]]]\n");
+                ssh_chan_exit(ch, 1);
+                return;
+            }
+            if (net_set(ch, "IPCONFIG", "gateway", gw) || net_set(ch, "IPCONFIG", "dns", dns)
+                || net_set(ch, "IPCONFIG", "address", addr))
+                return;
+        }
+        say(ch, 0, "IPCONFIG: set, and saved in GLOS.CFG ([net])\n");
+        ssh_chan_exit(ch, 0);
+    } else {
+        say(ch, 1, "IPCONFIG [/ALL | /RENEW | /RELEASE | /SET DHCP | /SET ADDRESS/NN [GATEWAY [DNS [DNS]]]]\n");
+        ssh_chan_exit(ch, 1);
+    }
+}
+
+static void ip_cmd(struct ssh_chan *ch, const char *a)
+{
+    const char *p = next_word(a);
+    char addr[40];
+    int i;
+    if (!arg_is(a, "addr") && !arg_is(a, "a") && !arg_is(a, "address")) {
+        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN] (ip route: to come)\n");
+        ssh_chan_exit(ch, 1);
+    } else if (!*p || arg_is(p, "show") || arg_is(p, "list")) {
+        net_show(ch, 2, 0);
+    } else if (arg_is(p, "add") || arg_is(p, "del") || arg_is(p, "delete")) {
+        int add = arg_is(p, "add");
+        p = next_word(p);
+        for (i = 0; p[i] && p[i] != ' ' && i < (int)sizeof addr - 1; i++)
+            addr[i] = p[i];
+        addr[i] = 0;
+        if (cfg_ip4_net(addr, 0, 0) <= 0) {
+            say(ch, 1, "ip addr: an address with its network's size (192.168.1.50/24)\n");
+            ssh_chan_exit(ch, 1);
+        } else if (!net_set(ch, "ip", "address", add ? addr : "none")) {
+            ssh_chan_exit(ch, 0);
+        }
+    } else {
+        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN]\n");
+        ssh_chan_exit(ch, 1);
+    }
+}
+
+static void hostname_cmd(struct ssh_chan *ch, const char *a)
+{
+    char b[40];
+    if (!*a) {
+        u32 n;
+        kcfg_get("net", "hostname", b, sizeof b - 1);
+        n = (u32)strlen(b);
+        b[n++] = '\n', b[n] = 0;
+        say(ch, 0, b);
+        ssh_chan_exit(ch, 0);
+    } else if (!net_set(ch, "HOSTNAME", "hostname", a)) {
+        ssh_chan_exit(ch, 0);
+    }
+}
+
 /* glos time sync (M10): SNTP asked again at once; the time once it has answered, within 30 s. */
 struct tsync {
     u32 sets, until;
@@ -1665,6 +1847,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 : "glos net: the cable link could not be started\n");
             ssh_chan_exit(ch, e == -5 ? 2 : 1);
         }
+    } else if (!strcmp(cmd, "glos ipconfig") || !strncmp(cmd, "glos ipconfig ", 14)) {
+        ipconfig_cmd(ch, cmd[13] ? cmd + 14 : "");
+    } else if (!strcmp(cmd, "glos ip") || !strncmp(cmd, "glos ip ", 8)) {
+        ip_cmd(ch, cmd[7] ? cmd + 8 : "");
+    } else if (!strcmp(cmd, "glos ifconfig") || !strncmp(cmd, "glos ifconfig ", 14)) {
+        net_show(ch, 3, 0);
+    } else if (!strcmp(cmd, "glos hostname") || !strncmp(cmd, "glos hostname ", 14)) {
+        hostname_cmd(ch, cmd[13] ? cmd + 14 : "");
     } else if (!strncmp(cmd, "glos net resolve ", 17)) {
         struct resolve *r = kmalloc(sizeof *r);
         if (r) {
