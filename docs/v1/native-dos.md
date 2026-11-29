@@ -1558,6 +1558,9 @@ app's (whose real-mode calls the VM thread makes for it). The steps, each with i
     shows its first 64 KB (the wrap).
   - **EMS:** ems.c per machine, frame at D000h by its PTEs, at most 8 MB (half the free memory, its profile's cap);
     ems_done gives the pages back at its end. EMMXXXX0 is a device name per dos_m (emm_dev).
+  - **Later:** a default per-machine XMS/EMS cap (only the profile's memory now); A20 by its 8042's D1h or port 92h;
+    INT 15h in a machine (none answered yet): an 87h move bounds-checked against the machine's own blocks (0Ch
+    hands out real physical addresses).
   - **Loop A (ndos):** ndos_dpmi_case (DPMICONF machine, alone and two pairs at once) and ndos_ext_case (XMSTEST
     stdout against the system VM's lines, EMSTEST, two of each at once). Free memory is steady between rounds.
 
