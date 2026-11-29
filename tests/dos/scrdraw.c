@@ -3,7 +3,10 @@
  * column 5, yellow on blue (1Eh); a box's top (C9h CDh CDh BBh, green 0Ah) and a blinking smiley (01h, 8Ch)
  * written straight into B8000h on rows 4 and 5; "DOS says hi" by INT 21h 09h at row 7; "one", "two" and "three"
  * on rows 10-12, then those rows scrolled up one by INT 10h 06h; the cursor left at row 20, column 30. Then it
- * waits a second (the BIOS's ticks) and ends with 0. Open Watcom, real mode. */
+ * waits a second (the BIOS's ticks) and ends with 0.
+ *     SCRDRAW late     "plain line" by INT 21h 09h first, then the box and the smiley straight into B8000h alone:
+ *                      a seamless machine's stream until that write takes the screen (N6c's /S).
+ * Open Watcom, real mode. */
 #include <dos.h>
 #include <i86.h>
 #include <string.h>
@@ -26,7 +29,7 @@ static void tty(const char *s)
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static char hello[] = "Hello, screen";
     static char dos[] = "DOS says hi$";
@@ -36,6 +39,23 @@ int main(void)
     union REGS r;
     struct SREGS sr;
 
+    if (argc > 1 && (argv[1][0] == 'l' || argv[1][0] == 'L')) {
+        static char plain[] = "plain line\r\n$";
+
+        segread(&sr);
+        r.h.ah = 0x09, r.x.dx = FP_OFF(plain);
+        sr.ds = FP_SEG(plain);
+        intdosx(&r, &r, &sr);
+        scr[(4 * 80 + 0) * 2] = 0xC9, scr[(4 * 80 + 0) * 2 + 1] = 0x0A;
+        scr[(4 * 80 + 1) * 2] = 0xCD, scr[(4 * 80 + 1) * 2 + 1] = 0x0A;
+        scr[(4 * 80 + 2) * 2] = 0xCD, scr[(4 * 80 + 2) * 2 + 1] = 0x0A;
+        scr[(4 * 80 + 3) * 2] = 0xBB, scr[(4 * 80 + 3) * 2 + 1] = 0x0A;
+        scr[(5 * 80 + 10) * 2] = 0x01, scr[(5 * 80 + 10) * 2 + 1] = 0x8C;
+        t = *ticks;
+        while (*ticks - t < 18)
+            ;
+        return 0;
+    }
     r.x.ax = 0x0003;
     int86(0x10, &r, &r);
     segread(&sr);

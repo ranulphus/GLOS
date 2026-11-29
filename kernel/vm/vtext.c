@@ -112,15 +112,15 @@ void vtext_reset(struct vtext *v)
 {
     unsigned y;
 
-    v->cols = v->rows = 0;
+    v->cols = v->rows = v->cell_h = 0;
     for (y = 0; y < VTEXT_ROWS; y++)
         v->dirty[y] = 1;
     v->cursor_known = 0;
     v->attr = -1;
 }
 
-unsigned vtext_render(struct vtext *v, const unsigned char *cells, unsigned cols, unsigned rows, unsigned cx,
-                      unsigned cy, int cursor_on, int blink, int cp, char *out, unsigned room)
+unsigned vtext_render(struct vtext *v, const unsigned char *cells, unsigned cols, unsigned rows, unsigned cell_h,
+                      unsigned cx, unsigned cy, int cursor_on, int blink, int cp, char *out, unsigned room)
 {
     struct out o;
     unsigned y, x, first, last;
@@ -131,16 +131,21 @@ unsigned vtext_render(struct vtext *v, const unsigned char *cells, unsigned cols
         cols = VTEXT_COLS;
     if (rows > VTEXT_ROWS)
         rows = VTEXT_ROWS;
-    if (cols != v->cols || rows != v->rows || blink != v->blink) {
-        if (room < 64)
+    if (cols != v->cols || rows != v->rows || blink != v->blink || cell_h != v->cell_h) {
+        if (room < 96)
             return 0;
-        if (rows != v->rows || cols != v->cols) {
+        if (rows != v->rows || cols != v->cols || cell_h != v->cell_h) {
             put(&o, "\x1b[8;");
             num(&o, rows);
             put(&o, ";");
             num(&o, cols);
+            put(&o, "t\x1b[4;");
+            num(&o, rows * cell_h);
+            put(&o, ";");
+            num(&o, cols * (cols == 40 ? 16 : 8));
             put(&o, "t");
         }
+        v->cell_h = cell_h;
         put(&o, "\x1b[?25l\x1b[0m\x1b[2J");
         v->cols = cols, v->rows = rows, v->blink = blink;
         v->cursor_known = 0, v->attr = -1;

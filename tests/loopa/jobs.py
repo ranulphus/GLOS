@@ -10186,12 +10186,16 @@ def ndos_text_case(profile, card):
     a machine whose screen is its reader's (NDOS RUN /T): INT 10h 13h's string in its colours, CP437's box and a
     blinking smiley written into B8000h, DOS's 09h, INT 10h 06h's scroll, the cursor; what came back, played into a
     terminal (xterm_screen), is that screen. And as a stream (no /T), what it writes by DOS and INT 10h 0Eh comes
-    as before. No machine faults, nothing panics, GLOS ends cleanly."""
+    as before. Seamless (NDOS RUN /S, the shell's way: the owner's "as seamless as possible"): SCRDRAW's mode set
+    takes the screen at once (the alternate screen, CSI ?1049h, its screen, ?1049l at its end); SCRDRAW late's
+    "plain line" comes as plain text, and its write to B8000h takes the screen after it; TIMERTST, which only
+    prints, stays plain text. No machine faults, nothing panics, GLOS ends cleanly."""
     tag = "%s-%s" % (profile, card)
     name = "ndtext-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
     try:
@@ -10215,6 +10219,22 @@ def ndos_text_case(profile, card):
                 info += " rows=%r" % [row(y, 0, 20) for y in (2, 4, 5, 7, 10, 11, 12)]
             st = agent.ssh("glos ndos run C:\\TEST\\SCRDRAW.EXE")
             checks["stream"] = st[0] == 0 and "DOS says hi" in st[1] and "one" in st[1] and "\x1b[" not in st[1]
+            # Seamless (/S, the shell's way): a stream until the screen is taken, then the alternate screen.
+            sm = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE"],
+                                capture_output=True, timeout=300).stdout
+            g2, c2, _, _ = xterm_screen(sm)
+            checks["seamless-mode"] = sm.startswith(b"\x1b[?1049h") and sm.rstrip().endswith(b"\x1b[?1049l") \
+                and bytes(g2[2][x][0] for x in range(5, 18)) == b"Hello, screen" and c2 == (20, 30)
+            lt = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE late"],
+                                capture_output=True, timeout=300).stdout
+            k = lt.find(b"\x1b[?1049h")
+            g3, _, _, _ = xterm_screen(lt[k:] if k >= 0 else b"")
+            checks["seamless-late"] = lt.startswith(b"plain line\r\n") and k > 0 and lt.rstrip().endswith(b"\x1b[?1049l") \
+                and bytes(g3[4][x][0] for x in range(4)) == bytes([0xC9, 0xCD, 0xCD, 0xBB]) and g3[5][10] == (0x01, 0x8C)
+            tt = agent.ssh("glos ndos run /S C:\\TEST\\TIMERTST.EXE 100")
+            checks["seamless-plain"] = tt[0] == 0 and "TIMERTST hz=100" in tt[1] and "\x1b[" not in tt[1]
+            if not checks["seamless-late"]:
+                info += " late=%r" % lt[:60]
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

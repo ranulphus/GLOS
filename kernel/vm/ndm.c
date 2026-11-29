@@ -130,11 +130,16 @@ struct ndm {
        controller's mode byte (blink); screen: what it writes goes there alone (a terminal shows the screen),
        else to its stream too, as before (NDOS RUN) */
     int screen;
+    /* (NDM_SEAMLESS, N6c, the owner's "as seamless as possible": its output a stream, as plain text scrolling in
+       the terminal, until it takes the screen: a mode set, the cursor placed, a scroll or a write by INT 10h or the
+       CRTC, a write to B8000h (its pages read-only until then: the fault says so). Then the terminal's alternate
+       screen (CSI ?1049h) and its screen there, until it ends (CSI ?1049l: the shell's history back.) */
+    int line, alt, alt_done;
     u8 crtc_index, crtc[0x19], attr_index, attr_flip, attr_mode;
     struct vtext vt;                    /* (screen: what its reader's terminal has, vtext.c) */
     u32 vt_at;                          /* the tick it was last sent */
     u8 last[VTEXT_COLS * VTEXT_ROWS * 2];   /* its screen as it ended (its memory goes then), for the last send */
-    u32 last_cols, last_rows, last_cx, last_cy;
+    u32 last_cols, last_rows, last_cx, last_cy, last_h;
     int last_cursor;
 };
 
@@ -212,7 +217,8 @@ static int slot_take(struct ndm *m)
     return 0;
 }
 
-/* Its text screen's frames, zeroed, in its space at B8000h (mm_space_free_low frees them with the rest). */
+/* Its text screen's frames, zeroed, in its space at B8000h (mm_space_free_low frees them with the rest); read-only
+   to it while it is a seamless one's stream (its first write takes the screen: ndm_exception). */
 static int text_take(struct ndm *m)
 {
     u32 k;
@@ -227,7 +233,7 @@ static int text_take(struct ndm *m)
         memset(p, 0, 4096);
         kunmap(p);
         m->tframe[k] = f;
-        if (mm_space_set(m->space, TEXT_BASE + (k << 12), f | 1u | MM_W | MM_U) != 0) {
+        if (mm_space_set(m->space, TEXT_BASE + (k << 12), f | 1u | (m->line ? 0 : MM_W) | MM_U) != 0) {
             pmm_free(f);
             m->tframe[k] = 0;
             return -1;
@@ -405,7 +411,7 @@ static void end(struct ndm *m, int code, const char *why)
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
     if (m->screen && m->mem) {                  /* (its screen kept for its reader's last send) */
-        m->last_cols = v_cols(m), m->last_rows = v_rows(m);
+        m->last_cols = v_cols(m), m->last_rows = v_rows(m), m->last_h = m->mem[0x485] ? m->mem[0x485] : 16;
         m->last_cx = m->mem[0x450], m->last_cy = m->mem[0x451];
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
@@ -1100,15 +1106,28 @@ static void v_tty(struct ndm *m, u8 c)
     }
 }
 
-/* What the program writes on its console: on its screen; to its stream as well unless its screen is what is
-   shown (a terminal's: the renderer sends the screen). */
+/* It takes its screen (NDM_SEAMLESS): its text pages writable from here, the terminal's alternate screen next
+   (ndm_read). */
+static void take_screen(struct ndm *m)
+{
+    u32 k;
+
+    if (!m->screen || !m->line)
+        return;
+    m->line = 0;
+    for (k = 0; k < TEXT_PAGES; k++)
+        mm_space_set(m->space, TEXT_BASE + (k << 12), m->tframe[k] | 1u | MM_W | MM_U);
+}
+
+/* What the program writes on its console: on its screen; to its stream as well while its screen isn't what is
+   shown (a stream's machine, or a seamless one's before it takes the screen). */
 static void v_out(struct ndm *m, const char *s, u32 n)
 {
     u32 i;
 
     for (i = 0; i < n; i++)
         v_tty(m, (u8)s[i]);
-    if (!m->screen)
+    if (!m->screen || m->line)
         say(m, s, n);
 }
 
@@ -1141,6 +1160,8 @@ static void video(struct ndm *m, struct trapframe *tf)
     u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, x, y, k, n;
     u8 *p;
 
+    if (ah == 0x00 || ah == 0x02 || ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x13)
+        take_screen(m);                         /* (the screen as a screen, not a stream's teletype) */
     switch (ah) {
     case 0x00:
         if (!v_mode(m, al) && m->ports++ < 8)
@@ -1350,6 +1371,7 @@ static void out8(struct ndm *m, u32 port, u8 v)
             if (m->crtc_index == 0x0E || m->crtc_index == 0x0F) {
                 u32 at = (u32)m->crtc[0x0E] << 8 | m->crtc[0x0F], cols = v_cols(m);
 
+                take_screen(m);
                 m->mem[0x450] = (u8)(at % cols), m->mem[0x451] = (u8)(at / cols);
             } else if (m->crtc_index == 0x0A)
                 m->mem[0x461] = v;
@@ -1504,6 +1526,14 @@ void ndm_exception(struct trapframe *tf)
             return;
         default:
             break;
+        }
+    }
+    if (tf->vec == 14 && m->screen && m->line && (tf->err & 2)) {
+        u32 a = read_cr2();
+
+        if (a >= TEXT_BASE && a < TEXT_END) {   /* (a write to its screen: it takes it, and the write is made again) */
+            take_screen(m);
+            return;
         }
     }
     kprintf("GLOS-NDOS fault prog=%s vec=%u cs:ip=%04x:%04x err=%x cr2=%x\n", m->name, tf->vec, tf->cs & 0xFFFF, ip,
@@ -1672,7 +1702,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->kick = kick;
     m->kick_ctx = kick_ctx;
     m->vdos = vdos;
-    m->screen = (flags & NDM_SCREEN) != 0;
+    m->screen = (flags & NDM_SEAMLESS) ? 2 : (flags & NDM_SCREEN) ? 1 : 0;
+    m->line = m->screen == 2;
     vtext_reset(&m->vt);
     m->vif = 1;
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
@@ -1775,18 +1806,38 @@ u32 ndm_read(struct ndm *m, char *buf, u32 room)
 {
     u32 n = 0, f;
 
-    if (m->screen) {                            /* (its screen: what changed, as xterm has it, 30 times a second at
+    if (m->screen && !m->line) {                /* (its screen: what changed, as xterm has it, 30 times a second at
                                                    most; at its end, whatever is left) */
         u32 now = timer_ticks();
 
+        f = irq_save();                         /* (a seamless one's stream from before it took the screen first) */
+        while (n < room && m->tail != m->head)
+            buf[n++] = m->out[m->tail++ % OUT_RING];
+        irq_restore(f);
+        if (n)
+            return n;
+        if (m->screen == 2 && !m->alt && room >= 16) {
+            memcpy(buf, "\x1b[?1049h", 8);       /* (the terminal's alternate screen) */
+            m->alt = 1;
+            vtext_reset(&m->vt);
+            return 8;
+        }
         if (!m->done && now - m->vt_at < 32)
             return 0;
         m->vt_at = now;
-        if (!m->mem)                            /* (it has ended: its screen as it was) */
-            return m->last_cols ? vtext_render(&m->vt, m->last, m->last_cols, m->last_rows, m->last_cx, m->last_cy,
-                                               m->last_cursor, (m->attr_mode & 0x08) != 0, 437, buf, room) : 0;
-        return vtext_render(&m->vt, m->mem + TEXT_BASE, v_cols(m), v_rows(m), m->mem[0x450], m->mem[0x451],
-                            !(m->mem[0x461] & 0x20), (m->attr_mode & 0x08) != 0, m->dos.cp, buf, room);
+        if (!m->mem) {                          /* (it has ended: its screen as it was; then the shell's back) */
+            n = m->last_cols ? vtext_render(&m->vt, m->last, m->last_cols, m->last_rows, m->last_h, m->last_cx,
+                                            m->last_cy, m->last_cursor, (m->attr_mode & 0x08) != 0, 437, buf, room) : 0;
+            if (!n && m->alt && !m->alt_done && room >= 16) {
+                memcpy(buf, "\x1b[?1049l", 8);
+                m->alt_done = 1;
+                n = 8;
+            }
+            return n;
+        }
+        return vtext_render(&m->vt, m->mem + TEXT_BASE, v_cols(m), v_rows(m), m->mem[0x485] ? m->mem[0x485] : 16,
+                            m->mem[0x450], m->mem[0x451], !(m->mem[0x461] & 0x20), (m->attr_mode & 0x08) != 0,
+                            m->dos.cp, buf, room);
     }
     f = irq_save();
     while (n < room && m->tail != m->head)

@@ -466,6 +466,9 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     if ((arg[0] == '/' || arg[0] == '-') && (arg[1] == 'T' || arg[1] == 't') && arg[2] == ' ') {
         flags |= NDM_SCREEN;                    /* (/T: its screen, as a terminal shows it: N6c) */
         arg += 3;
+    } else if ((arg[0] == '/' || arg[0] == '-') && (arg[1] == 'S' || arg[1] == 's') && arg[2] == ' ') {
+        flags |= NDM_SEAMLESS;                  /* (/S: a stream until it takes its screen, as the shell's are) */
+        arg += 3;
     }
     strncpy(name, arg, sizeof name - 1);
     name[sizeof name - 1] = 0;

@@ -18,6 +18,8 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
    volume's lock between them), path a full DOS path ("C:\TEST\NDOSTEST.EXE"); the machine starts on its drive. */
 #define NDM_SCREEN 1                    /* (flags) its screen is what its reader gets, as xterm has it (N6c: a
                                            terminal's); else what it writes, as a stream */
+#define NDM_SEAMLESS 2                  /* ... a stream until it takes its screen, then its screen on the terminal's
+                                           alternate one until it ends (the shell's programs: the owner's choice) */
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
                           void *kick_ctx, int flags, int *dos_err);
 /* The machines running: a line each, "id prog state" (glos ndos list); and one ended as its command's going ends

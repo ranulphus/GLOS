@@ -128,32 +128,32 @@ int main(void)
     scr[0] = 0x01, scr[2] = 0x7F, scr[4] = 0xDB;         /* (a smiley, a house, a full block) */
     /* A first screen, whole (every cell its own attribute: more than one call's room), blink on: the terminal's
        cells are the screen's, the size asked for first; then nothing more to send. */
-    n = vtext_render(&v, scr, 80, 25, 5, 7, 1, 1, 437, out, sizeof out);
-    CHECK(n > 0 && !strncmp(out, "\x1b[8;25;80t", 10));
+    n = vtext_render(&v, scr, 80, 25, 16, 5, 7, 1, 1, 437, out, sizeof out);
+    CHECK(n > 0 && !strncmp(out, "\x1b[8;25;80t\x1b[4;400;640t", 21));
     for (calls = 0; n && calls < 20; calls++) {
         play(out, n);
-        n = vtext_render(&v, scr, 80, 25, 5, 7, 1, 1, 437, out, sizeof out);
+        n = vtext_render(&v, scr, 80, 25, 16, 5, 7, 1, 1, 437, out, sizeof out);
     }
     CHECK(n == 0 && same(scr, 80, 25));
     CHECK(tx == 5 && ty == 7 && shown);
     /* A change: its run alone (one CUP, a few bytes), the cursor back where it is. */
     scr[(10 * 80 + 40) * 2] = 'Z', scr[(10 * 80 + 40) * 2 + 1] = 0x1E;
-    n = vtext_render(&v, scr, 80, 25, 5, 7, 1, 1, 437, out, sizeof out);
+    n = vtext_render(&v, scr, 80, 25, 16, 5, 7, 1, 1, 437, out, sizeof out);
     play(out, n);
     CHECK(n > 0 && n < 64 && same(scr, 80, 25));
     /* Blink off: bit 7 a bright background (100-107), the whole screen again. */
-    n = vtext_render(&v, scr, 80, 25, 0, 0, 0, 0, 437, out, sizeof out);
+    n = vtext_render(&v, scr, 80, 25, 16, 0, 0, 0, 0, 437, out, sizeof out);
     CHECK(strstr(out, ";5;") == NULL && strstr(out, ";10") != NULL);
     for (calls = 0; n && calls < 20; calls++) {
         play(out, n);
-        n = vtext_render(&v, scr, 80, 25, 0, 0, 0, 0, 437, out, sizeof out);
+        n = vtext_render(&v, scr, 80, 25, 16, 0, 0, 0, 0, 437, out, sizeof out);
     }
     CHECK(same(scr, 80, 25) && !shown);
     /* 50 rows in little room: several calls, the size asked for once, the screen whole at the end. */
     for (k = 0; k < 80 * 50; k++)
         scr[k * 2] = (unsigned char)('A' + k % 26), scr[k * 2 + 1] = (unsigned char)(k % 128);
     for (calls = 0; calls < 100; calls++) {
-        n = vtext_render(&v, scr, 80, 50, 79, 49, 1, 1, 437, out, 3000);
+        n = vtext_render(&v, scr, 80, 50, 16, 79, 49, 1, 1, 437, out, 3000);
         if (!n)
             break;
         play(out, n);
