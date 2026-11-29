@@ -179,6 +179,7 @@ void vkbc_irq(struct trapframe *tf);
 void vkbc_tick(void);
 u8 vkbc_cmd(void);
 void vkbc_restore(u8 cmd);
+void vkbc_leds(u8 l);                           /* the lock keys' lights set now, the BIOS told so (a kill's) */
 void vkbc_vmouse(int on);
 int  vkbc_peek(u8 *b);                          /* the output buffer's byte (0: the mouse's) */
 int  vkeyb_int09(void);                         /* vkeyb.c: INT 09h's ARPL, 1 if GLOS answered the key */
