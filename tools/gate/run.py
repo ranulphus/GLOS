@@ -337,6 +337,7 @@ def run_program(job, spec, args, dest, during=None):
         out, cwd = os.path.join(MGA, "out", "gate", name), got["cwd"]
         cmd = [os.path.join(MGA, "tools/dev"), "python3", os.path.join(MGA, "tools/loopa/run.py")] + run_args + [
             "--name", name, "--out", out]
+        env.pop("LOOPA_EXTRA_ARGS", None)       # (in run_args now: run.py would add GLOS's boot again beside the disk)
     shutil.rmtree(out, ignore_errors=True)
     p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     extra = during(out) if during else None

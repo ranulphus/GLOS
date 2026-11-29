@@ -325,6 +325,10 @@ def native_args(name, args, own_shell=False, cwd=None):
         files.append(exe + "=/TEST/" + n)
         if not cmds:
             cmds = [("%s C:\\TEST\\%s %s" % (wrap, n, xargs)).strip()]
+    # DOSLFN left out: GLOS's own DOS has the long names, and DOSLFN loaded above it took them over (its sectors by
+    # INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, apilfn 2026-11-29). A game's runner
+    # loads it for the DOS of its baseline (Half-Life's). (A reference run keeps it: None below, its own arguments.)
+    cmds = [c for c in cmds if not re.match(r"(?i)^\s*([A-Z]:)?(\\?[^ ]*\\)?DOSLFN(\.COM)?(\s|$)", c)]
     if boot == "default" and not any(re.match(r"(?i)^\s*(C:\\TEST\\)?GLOS(\.EXE)?(\s|$)", c) for c in cmds):
         return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
                                                 # on Loop A's own DOS as it is, not GLOS's to start natively)
