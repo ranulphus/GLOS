@@ -142,6 +142,7 @@ struct ndm {
     u8 last[VTEXT_COLS * VTEXT_ROWS * 2];   /* its screen as it ended (its memory goes then), for the last send */
     u32 last_cols, last_rows, last_cx, last_cy, last_h;
     int last_cursor;
+    struct rm_nests rmn;                /* its DPMI client's real-mode calls (N6d: rm_call on its thread) */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -323,6 +324,8 @@ static void listed(struct ndm *m, int in)
 }
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
+
+struct rm_nests *ndm_nests(void *thread_ctx) { return thread_ctx ? &((struct ndm *)thread_ctx)->rmn : 0; }
 
 static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons);
 
@@ -1478,6 +1481,8 @@ void ndm_exception(struct trapframe *tf)
         answer(m, tf, n);
         return;
     }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_NEST_SEG && ip == NDM_NEST_OFF && rm_nest_return(tf))
+        return;                                 /* (a nested real-mode call's end: rm_call comes back; N6d) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == MEV_OFF && m->ms.in_handler) {
         mouse_back(m, tf);                      /* (its event routine's RETF) */
         return;
@@ -1793,6 +1798,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->dos.wait = key_wait, m->dos.idle = key_idle;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
+    m->mem[NDM_NEST_SEG * 16 + NDM_NEST_OFF] = 0x63, m->mem[NDM_NEST_SEG * 16 + NDM_NEST_OFF + 1] = 0xC0;
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
     m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */

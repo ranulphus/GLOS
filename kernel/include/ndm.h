@@ -51,4 +51,11 @@ void ndm_stop(struct ndm *m);                           /* its command has gone:
 extern const u8 ndm_hello[];
 extern const u32 ndm_hello_len;
 
+/* A machine's DPMI client (N6d): rm_call's nests on its thread (dpmi.h's struct rm_nests; 0 for a machine with
+   no client yet: its thread's ctx is the machine), and the ARPL its nested calls return to. */
+struct rm_nests;
+struct rm_nests *ndm_nests(void *thread_ctx);
+#define NDM_NEST_SEG 0x005Eu
+#define NDM_NEST_OFF 0x0008u
+
 #endif

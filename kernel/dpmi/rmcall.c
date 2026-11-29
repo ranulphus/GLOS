@@ -27,39 +27,56 @@
 #include "dpmi.h"
 #include "kprintf.h"
 #include "sched.h"
+#include "ndm.h"
 #include "session.h"
 #include "shot.h"
 #include "timer.h"
 #include "vm.h"
 
-#define NEST_MAX (RM_STACK_PARAS * 16 / RM_SLICE)
+#define NEST_MAX RM_NEST_MAX
 
-static struct {
-    u32 save;                                   /* nest_enter's stack, for nest_leave */
-    struct trapframe *f;
-    struct trapframe *from;                     /* the protected-mode frame that called, or 0 */
-} nests[NEST_MAX];
-static int depth;
+/* (dpmi.h: the system VM's thread's, or the running machine's: N6d) */
+static struct rm_nests vm_nests;
 
-int rm_nesting(void) { return depth; }
+static struct rm_nests *ns(void)
+{
+    struct rm_nests *m;
 
-struct trapframe *rm_pm_caller(void) { return depth ? nests[depth - 1].from : 0; }
+    if (current && current->user == TU_NDOS && (m = ndm_nests(current->ctx)) != 0)
+        return m;
+    return &vm_nests;
+}
+
+int rm_nesting(void) { return ns()->depth; }
+int rm_nesting_vm(void) { return vm_nests.depth; }
+
+struct trapframe *rm_pm_caller(void)
+{
+    struct rm_nests *n = ns();
+
+    return n->depth ? n->n[n->depth - 1].from : 0;
+}
 
 static void push16(u32 ss, u32 *sp, u32 v)
 {
     *sp = (*sp - 2) & 0xFFFF;
-    vm_wr8(vm_lin(ss, *sp), (u8)v);
-    vm_wr8(vm_lin(ss, *sp + 1), (u8)(v >> 8));
+    dl_wr8(vm_lin(ss, *sp), (u8)v);            /* (the client's real-mode memory: a machine's, N6d) */
+    dl_wr8(vm_lin(ss, *sp + 1), (u8)(v >> 8));
 }
 
 int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u16 *words, u32 nwords)
 {
     struct trapframe *f;
+    struct rm_nests *n;
     u32 here, ss, sp, i, flags, ivt, vif = current->vif, ax = r->eax, bx = r->ebx;
+    /* (a native machine's client: its own thread runs its V86 code, in its own memory, N6d; none of the system
+       VM's hooks below are its) */
+    int mach = current->user == TU_NDOS && ndm_nests(current->ctx) != 0;
 
-    if (current != vm.thread)                   /* an app's: the VM thread makes it, when the system VM is idle */
+    if (current != vm.thread && !mach)          /* an app's: the VM thread makes it, when the system VM is idle */
         return app_rm_call(from, r, kind, vec, words, nwords);
-    if (vec == 0x15 && kind == RM_INT && (u8)(r->eax >> 8) != 0x86) {   /* GLOS's INT 15h (int15.c: A20, the */
+    n = ns();
+    if (!mach && vec == 0x15 && kind == RM_INT && (u8)(r->eax >> 8) != 0x86) {  /* GLOS's INT 15h (int15.c: A20, the */
         struct trapframe t;                     /* block move's guard, no extended memory to report, the joystick), */
         memset(&t, 0, sizeof t);                /* as a V86 INT 15h gets it; a client's simulated one went to the */
         t.eax = r->eax, t.ebx = r->ebx, t.ecx = r->ecx, t.edx = r->edx;     /* BIOS until 2026-11-05. (86h's wait */
@@ -71,11 +88,11 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
             return 0;
         }
     }
-    if (depth >= NEST_MAX || (!dctx && !r->ss && !r->sp))
+    if (n->depth >= NEST_MAX || (!dctx && !r->ss && !r->sp))
         return -1;                              /* (without a client, the caller gives a stack: sessions) */
-    if (vec == 0x13 && kind != RM_FAR && cache_int13(from, r, kind))
+    if (!mach && vec == 0x13 && kind != RM_FAR && cache_int13(from, r, kind))
         return 0;                               /* the disk cache's (0300h, a client's INT 13h reflected) */
-    if (vec == 0x21 && kind != RM_FAR) {        /* the hooks first, on a frame in this function's own: below */
+    if (!mach && vec == 0x21 && kind != RM_FAR) {   /* the hooks first, on a frame in this function's own: below */
         struct trapframe t;                     /* `here` is the nested frame's place, 256 bytes down, which a */
         memset(&t, 0, sizeof t);                /* call made after would overwrite (the watches' did, M9) */
         t.v86_ds = r->ds;
@@ -115,7 +132,7 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
         }
         agent_vm_int21(&t);                     /* a client's DOS output, for an agent job's capture (§17.4) */
     }
-    if (vec == 0x10 && kind != RM_FAR) {
+    if (!mach && vec == 0x10 && kind != RM_FAR) {
         shot_int10_begin();                     /* (shot_int10 at its return, below) */
         if (!((ax >> 8) & 0xFF) || (ax & 0xFFFF) == 0x4F02)
             session_video();                    /* a mode set: the program is a session for sure (session.c) */
@@ -127,20 +144,25 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
         ss = r->ss;
         sp = r->sp;
     } else {
-        if ((u32)(depth + 1) * RM_SLICE > dctx->rm_sp)
+        if ((u32)(n->depth + 1) * RM_SLICE > dctx->rm_sp)
             return -1;                          /* (no slice left) */
         ss = dctx->rm_seg;
-        sp = dctx->rm_sp - (u32)depth * RM_SLICE;
+        sp = dctx->rm_sp - (u32)n->depth * RM_SLICE;
     }
     for (i = nwords; i-- > 0;)                  /* the caller's words: words[0] on top */
         push16(ss, &sp, words[i]);
     flags = r->flags;
     if (kind != RM_FAR)                         /* an interrupt's frame: FLAGS too */
         push16(ss, &sp, flags);
-    push16(ss, &sp, vm.loader_cs);
-    push16(ss, &sp, vm.bi->bp_nest_off);
+    if (mach) {                                 /* (the machine's own nest ARPL: ndm.c passes its #UD here) */
+        push16(ss, &sp, NDM_NEST_SEG);
+        push16(ss, &sp, NDM_NEST_OFF);
+    } else {
+        push16(ss, &sp, vm.loader_cs);
+        push16(ss, &sp, vm.bi->bp_nest_off);
+    }
     if (kind == RM_INT) {
-        ivt = vm_rd32(vec * 4u);
+        ivt = dl_rd32(vec * 4u);
         f->cs = ivt >> 16;
         f->eip = ivt & 0xFFFF;
     } else {
@@ -168,14 +190,14 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
     f->esi = r->esi;
     f->edi = r->edi;
     f->ebp = r->ebp;
-    nests[depth].f = f;
-    nests[depth].from = from && !(from->eflags & FL_VM) ? from : 0;
-    depth++;
+    n->n[n->depth].f = f;
+    n->n[n->depth].from = from && !(from->eflags & FL_VM) ? from : 0;
+    n->depth++;
     current->esp0 = (u32)f + sizeof *f;
     cpu_set_esp0(current->esp0);
-    nest_enter(f, &nests[depth - 1].save);      /* comes back from rm_nest_return() */
-    depth--;
-    if (vec == 0x10 && kind != RM_FAR)
+    nest_enter(f, &n->n[n->depth - 1].save);      /* comes back from rm_nest_return() */
+    n->depth--;
+    if (!mach && vec == 0x10 && kind != RM_FAR)
         shot_int10(ax, bx, f->eax);             /* the video mode, for glos shot */
 
     r->eax = f->eax;
@@ -196,22 +218,32 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
 
 int rm_nest_return(struct trapframe *tf)
 {
-    if (!depth || tf != nests[depth - 1].f)
+    struct rm_nests *n = ns();
+
+    if (!n->depth || tf != n->n[n->depth - 1].f)
         return 0;
-    nest_leave(nests[depth - 1].save, 1);
+    nest_leave(n->n[n->depth - 1].save, 1);
 }
 
 /* The frame of the nested call at depth d (1: the outermost). */
-struct trapframe *rm_nest_frame(int d) { return d >= 1 && d <= depth ? nests[d - 1].f : 0; }
+struct trapframe *rm_nest_frame(int d)
+{
+    struct rm_nests *n = ns();
+
+    return d >= 1 && d <= n->depth ? n->n[d - 1].f : 0;
+}
 
 /* The nested call at depth d ends where the code inside it is, and those
    inside it with it: its rm_call() returns (an app's process has ended in
    the call the VM thread made for it, app.c). */
 void rm_nest_end(int d)
 {
-    cache_nest_ended(d);                        /* (a disk cache call among them: the BIOS is free again) */
-    depth = d;
-    nest_leave(nests[d - 1].save, 2);
+    struct rm_nests *n = ns();
+
+    if (n == &vm_nests)
+        cache_nest_ended(d);                    /* (a disk cache call among them: the BIOS is free again) */
+    n->depth = d;
+    nest_leave(n->n[d - 1].save, 2);
 }
 
 /* The real-mode vector for a reflection from the host's own handler: the
@@ -315,7 +347,7 @@ void rm_raw_to_rm(struct trapframe *tf)
 void rm_unwind_to(int d, struct trapframe *f, struct trapframe *tf)
 {
     memmove(f, tf, sizeof *f);
-    depth = d;
+    ns()->depth = d;
     current->esp0 = (u32)f + sizeof *f;
     cpu_set_esp0(current->esp0);
     frame_resume(f);

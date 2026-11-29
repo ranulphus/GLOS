@@ -116,6 +116,9 @@ struct dpmi_ctx {
     u16 dta_sel, dta_off;               /* the client's DTA (1Ah), 0: its PSP's */
     u8 *ldt_used;                       /* ldt_cap bytes */
     u8 bits32;                          /* a 32-bit client */
+    u8 *low;                            /* a native machine's client (N6d): its machine's memory from 0 (the
+                                           machine's window), low_end bytes of it; 0: the system VM's (vm_ptr) */
+    u32 low_end;
     u16 psp, env_seg;                   /* real-mode segments */
     u16 psp_sel, env_sel;
     u16 rm_seg;                         /* the host's real-mode stack: the client's 1687h block */
@@ -270,5 +273,27 @@ void wp_load(void);                     /* the loaded context's watchpoints into
 int rmcb_mine(u32 i);                   /* callback i is the loaded context's */
 void rmcb_free_ctx(const struct dpmi_ctx *c);   /* its callbacks' addresses free again (a level's, or all) */
 void wp_clear_level(u32 level);         /* a level's watchpoints go with it */
+
+/* The loaded client's real-mode memory (N6d): its machine's when it is a native machine's (dctx->low), else the
+   system VM's, as vm_ptr and vm_rd* have it. Past a machine's end: reads 0, writes go nowhere (dl_ptr: a sink). */
+u8 *dl_ptr(u32 lin);
+u32 dl_rd8(u32 lin);
+u32 dl_rd16(u32 lin);
+u32 dl_rd32(u32 lin);
+void dl_wr8(u32 lin, u32 v);
+void dl_wr16(u32 lin, u32 v);
+
+/* rm_call's nested calls, a thread's own (N6d: the system VM's thread's, and each native machine's: a machine's
+   client's real-mode calls run on its own thread, in its own memory). */
+#define RM_NEST_MAX (RM_STACK_PARAS * 16 / RM_SLICE)
+struct rm_nests {
+    struct {
+        u32 save;                       /* nest_enter's stack, for nest_leave */
+        struct trapframe *f;
+        struct trapframe *from;         /* the protected-mode frame that called, or 0 */
+    } n[RM_NEST_MAX];
+    int depth;
+};
+int rm_nesting_vm(void);                /* the system VM's thread's nesting (the disk cache's: its BIOS calls) */
 
 #endif

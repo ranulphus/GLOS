@@ -383,7 +383,7 @@ static u32 bios(const struct call *k, struct rmregs *r)
     }
     ports(0);
     c.inside = 1;
-    c.busy_at = rm_nesting() + 1;
+    c.busy_at = rm_nesting_vm() + 1;          /* (the VM thread's nesting: its BIOS calls, N6d) */
     rc = rm_call(k->from, r, k->kind, 0x13, 0, 0);
     c.busy_at = 0;
     c.inside = 0;
@@ -1030,7 +1030,7 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
     return 1;
 }
 
-int cache_busy(void) { return c.busy_at && rm_nesting() >= c.busy_at; }
+int cache_busy(void) { return c.busy_at && rm_nesting_vm() >= c.busy_at; }
 
 int cache_trapping(void) { return c.trapped && !c.direct; }
 

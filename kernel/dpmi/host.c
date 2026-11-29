@@ -60,6 +60,48 @@
 
 struct dpmi_ctx *dctx;
 
+/* ---- the client's real-mode memory (dpmi.h; N6d) */
+
+u8 *dl_ptr(u32 lin)
+{
+    static u8 sink[65536];                      /* (a machine's address past its memory: nothing of anyone's) */
+    struct dpmi_ctx *c = dctx;
+
+    if (c && c->low)
+        return lin < c->low_end ? c->low + lin : sink;
+    return vm_ptr(lin);
+}
+
+u32 dl_rd8(u32 lin)
+{
+    struct dpmi_ctx *c = dctx;
+
+    if (c && c->low)
+        return lin < c->low_end ? c->low[lin] : 0;
+    return vm_rd8(lin);
+}
+
+u32 dl_rd16(u32 lin) { return dl_rd8(lin) | dl_rd8(lin + 1) << 8; }
+u32 dl_rd32(u32 lin) { return dl_rd16(lin) | dl_rd16(lin + 2) << 16; }
+
+void dl_wr8(u32 lin, u32 v)
+{
+    struct dpmi_ctx *c = dctx;
+
+    if (c && c->low) {
+        if (lin < c->low_end)
+            c->low[lin] = (u8)v;
+        return;
+    }
+    vm_wr8(lin, (u8)v);
+}
+
+void dl_wr16(u32 lin, u32 v)
+{
+    dl_wr8(lin, v);
+    dl_wr8(lin + 1, v >> 8);
+}
+
 /* CR0.MP and EM for the code that runs next: a client's own (0E01h), or DOS's
    as GLOS found them. Written only when they change. */
 u32 fpu_msw_dos = ~0u;
@@ -324,8 +366,8 @@ static void ctx_destroy(int psp)
     if (!c)
         return;
     if (psp) {
-        vm_wr8(c->psp * 16u + 0x2C, (u8)c->env_seg);   /* PSP:2Ch as it was */
-        vm_wr8(c->psp * 16u + 0x2D, (u8)(c->env_seg >> 8));
+        dl_wr8(c->psp * 16u + 0x2C, (u8)c->env_seg);   /* PSP:2Ch as it was */
+        dl_wr8(c->psp * 16u + 0x2D, (u8)(c->env_seg >> 8));
     }
     dpmi_rm_slot_free(c->rm_seg);
     lin_free_all(c);
@@ -366,8 +408,8 @@ static void mode_switch(struct trapframe *tf)
     u8 data_flags;
     int child = dctx != 0;
 
-    ret_ip = vm_rd16(vm_lin(tf->ss, sp));
-    ret_cs = vm_rd16(vm_lin(tf->ss, sp + 2));
+    ret_ip = dl_rd16(vm_lin(tf->ss, sp));
+    ret_cs = dl_rd16(vm_lin(tf->ss, sp + 2));
     SET16(tf->esp, sp + 4);
     if (child) {
         if ((e = (u32)level_push(tf)) != 0) {
@@ -407,7 +449,7 @@ static void mode_switch(struct trapframe *tf)
         c->fpu_msw = (u8)(fpu_msw_dos & ~2u);   /* the FPU, not enabled for it until 0E01h ([DPMI0.9]) */
     }
     c->psp = vm_current_psp();
-    c->env_seg = vm_rd16(c->psp * 16u + 0x2C);
+    c->env_seg = dl_rd16(c->psp * 16u + 0x2C);
     rm = rm_slot_get(c->psp, 1);                /* (its reservation; else ES, its own block) */
     c->rm_seg = rm ? rm : (u16)tf->v86_es;
     c->rm_sp = RM_STACK_PARAS * 16;
@@ -417,7 +459,7 @@ static void mode_switch(struct trapframe *tf)
     ds_sel = ldt_new(ds * 16u, 0xFFFF, 0xF2, data_flags);
     ss_sel = ss == ds ? ds_sel : ldt_new(ss * 16u, 0xFFFF, 0xF2, data_flags);
     c->psp_sel = ldt_new(c->psp * 16u, 0xFFFF, 0xF2, 0x00);
-    env_size = c->env_seg ? (u32)vm_rd16((c->env_seg - 1) * 16u + 3) * 16 : 16;
+    env_size = c->env_seg ? (u32)dl_rd16((c->env_seg - 1) * 16u + 3) * 16 : 16;
     c->env_sel = c->env_seg ? ldt_new(c->env_seg * 16u, env_size - 1, 0xF2, 0x00) : 0;
     if (!child) {
         if (lin_host(LSTACK_LIN, LSTACK_SIZE) != 0) {   /* the locked stack (§14.2), for every level */
@@ -428,18 +470,18 @@ static void mode_switch(struct trapframe *tf)
         }
         c->lsel[c->bits32] = ldt_new(LSTACK_LIN, LSTACK_SIZE - 1, 0xF2, data_flags);
     }
-    vm_wr8(c->psp * 16u + 0x2C, (u8)c->env_sel);
-    vm_wr8(c->psp * 16u + 0x2D, (u8)(c->env_sel >> 8));
-    c->term_vec = vm_rd32(c->psp * 16u + 0x0A);    /* DOS goes there when the program ends, however it ends */
-    vm_wr8(c->psp * 16u + 0x0A, (u8)vm.bi->bp_term_off);
-    vm_wr8(c->psp * 16u + 0x0B, (u8)(vm.bi->bp_term_off >> 8));
-    vm_wr8(c->psp * 16u + 0x0C, (u8)vm.loader_cs);
-    vm_wr8(c->psp * 16u + 0x0D, (u8)(vm.loader_cs >> 8));
+    dl_wr8(c->psp * 16u + 0x2C, (u8)c->env_sel);
+    dl_wr8(c->psp * 16u + 0x2D, (u8)(c->env_sel >> 8));
+    c->term_vec = dl_rd32(c->psp * 16u + 0x0A);    /* DOS goes there when the program ends, however it ends */
+    dl_wr8(c->psp * 16u + 0x0A, (u8)vm.bi->bp_term_off);
+    dl_wr8(c->psp * 16u + 0x0B, (u8)(vm.bi->bp_term_off >> 8));
+    dl_wr8(c->psp * 16u + 0x0C, (u8)vm.loader_cs);
+    dl_wr8(c->psp * 16u + 0x0D, (u8)(vm.loader_cs >> 8));
 
     dpmi_to_pm(tf, cs_sel, ret_ip, ss_sel, sp + 4, ds_sel, c->psp_sel);
     tf->eflags &= ~FL_CF;
     kprintf("GLOS-DPMI start bits=%u psp=%04x cs=%04x ds=%04x ss=%04x level=%u term=%08x parent=%04x rm=%s\n",
-            c->bits32 ? 32 : 16, c->psp, cs_sel, ds_sel, ss_sel, c->nlv, c->term_vec, vm_rd16(c->psp * 16u + 0x16),
+            c->bits32 ? 32 : 16, c->psp, cs_sel, ds_sel, ss_sel, c->nlv, c->term_vec, dl_rd16(c->psp * 16u + 0x16),
             rm ? "page" : "own");
 }
 
@@ -978,8 +1020,8 @@ int dpmi_v86_bp(struct trapframe *tf)
         if (!dctx || !dctx->ending)             /* a callback since freed, another context's (an app's, */
             dpmi_unimpl(tf, "rmcb-free");       /* reached while it isn't the one in the VM), or one while the
                                                    crash report is written: as if it returned at once */
-        tf->eip = vm_rd16(vm_lin(tf->ss, tf->esp & 0xFFFF));
-        tf->cs = vm_rd16(vm_lin(tf->ss, (tf->esp + 2) & 0xFFFF));
+        tf->eip = dl_rd16(vm_lin(tf->ss, tf->esp & 0xFFFF));
+        tf->cs = dl_rd16(vm_lin(tf->ss, (tf->esp + 2) & 0xFFFF));
         SET16(tf->esp, tf->esp + 6);
         return 1;
     }

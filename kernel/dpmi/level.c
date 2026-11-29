@@ -86,8 +86,8 @@ void level_pop(int psp)
     struct dosblk **pp;
 
     if (psp) {
-        vm_wr8(dctx->psp * 16u + 0x2C, (u8)dctx->env_seg);     /* PSP:2Ch as it was */
-        vm_wr8(dctx->psp * 16u + 0x2D, (u8)(dctx->env_seg >> 8));
+        dl_wr8(dctx->psp * 16u + 0x2C, (u8)dctx->env_seg);     /* PSP:2Ch as it was */
+        dl_wr8(dctx->psp * 16u + 0x2D, (u8)(dctx->env_seg >> 8));
     }
     while (dctx->npe > l->npe) {                /* its handlers' entries */
         struct pmentry *x = &dctx->pe[--dctx->npe];
