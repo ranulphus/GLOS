@@ -312,10 +312,11 @@ def native_args(name, args):
             flags += [w for l in pre if l.upper().startswith("SET GLOS=") for w in l[9:].split()]
             pre = [l for l in pre if not l.upper().startswith("SET GLOS=")]
         lines = pre + cmds[:at[0]]
-        if prog:                                # (N7: /RUN's program run from GLOS's shell, the lines after GLOS.EXE run
-            lines += [" ".join(prog)] + [c for c in cmds[at[0] + 1:]    # there too, then GLOS's end; but for the
-                                          if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
-                                                # harness's look at what DOS got back, which needs a DOS under GLOS)
+        if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
+            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + [   # the lines after GLOS.EXE run there
+                c for c in cmds[at[0] + 1:] if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
+                                                # too, then GLOS's end; but for the harness's look at what DOS got back,
+                                                # which needs a DOS under GLOS)
     work = os.path.join(ROOT, "out", "native-img", name)
     os.makedirs(work, exist_ok=True)
     # (BLASTER: the hosted RUN.BAT sets it before GLOS.EXE, whose loader reads it to find the Sound Blaster; a native
@@ -373,6 +374,39 @@ def native_args(name, args):
     if mk.returncode != 0:
         raise RuntimeError("native-image.sh for %s: %s" % (name, mk.stderr.decode("latin-1")[-300:]))
     return rest + ["--hdd", img]
+
+
+def run_code(text):
+    """The exit code GLOS.EXE /RUN's program ended with: hosted, GLOS's own (GLOS-EXIT code=N: GLOS leaves with it);
+    natively, where GLOS stays, the shell's ERRORLEVEL after it (HX-RUN-CODE N, native_args). None if not said."""
+    m = re.search(r"HX-RUN-CODE (\d+)" if NATIVE else r"GLOS-EXIT code=(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def native_collect(name, img):
+    """A native run's C:\\OUT (the harness's tools' and the programs' files) taken from its disk into the run's
+    files\\, its PPM frames made PNGs beside them, as run.py does with the golden disk's (it takes nothing from an
+    --hdd disk: a native run's pictures, HX-IMG's and a GL test's frames, were never looked at, N7 2026-11-29)."""
+    import struct
+    out = os.path.join(ROOT, "out", name)
+    files = os.path.join(out, "files")
+    try:
+        with open(img, "rb") as f:
+            start = struct.unpack_from("<I", f.read(512), 446 + 8)[0]     # (the first partition's: GLOS's volume)
+    except (OSError, struct.error):
+        return
+    os.makedirs(files, exist_ok=True)
+    subprocess.run(in_dev(["sh", "-c", "MTOOLS_SKIP_CHECK=1 mcopy -s -n -o -i '%s@@%d' '::OUT/*' '%s/'"
+                           % (img, start * 512, files)]), capture_output=True)
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png
+    for fn in sorted(os.listdir(files)):
+        if fn.upper().endswith(".PPM"):
+            try:
+                w, h, rgb = mga_png.read_ppm(os.path.join(files, fn))
+            except ValueError:
+                continue                        # (cut short: the guest stopped while writing it)
+            mga_png.write_png(os.path.join(out, fn[:-4].lower() + ".png"), w, h, rgb)
 
 
 def native_watch(name, proc):
@@ -436,6 +470,8 @@ def run(name, args, background=False):
             return proc
         proc.wait()
         watcher.join(timeout=90)
+        if native:
+            native_collect(name, args[args.index("--hdd") + 1])
     else:
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
     status = open(os.path.join(out, "status")).read().strip() if os.path.exists(os.path.join(out, "status")) else "?"
@@ -1506,7 +1542,7 @@ def dpmi(profile, boot):
     for bits, (st, gl) in runs.items():
         checks.update({
             "glos" + bits: st == "PASS" and "HX-DPMI done" in gl and "GLOS-DPMI start bits=" + bits in gl,
-            "exit7-" + bits: "GLOS-DPMI exit code=7" in gl and "GLOS-EXIT code=7" in gl,
+            "exit7-" + bits: "GLOS-DPMI exit code=7" in gl and run_code(gl) == 7,
             "same-dos-" + bits: line(gl, "rm") is not None and line(gl, "rm") == line(hd, "rm")
                                 and line(gl, "int21") == line(hd, "int21"),
             "vendor" + bits: "HX-DPMI vendor glos=0 dos4g=1" in gl,
