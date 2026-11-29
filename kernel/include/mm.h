@@ -21,8 +21,8 @@ struct bootinfo;
                                            it from every address space: vm_ptr's (a native machine's own first MB
                                            is at 0 while its thread runs: docs/v1/native-dos.md) */
 #define NDM_BASE    0xC7C00000u         /* native machines' memory as the kernel reaches it from every address space:
-                                           NDM_SLOTS of 1 MB (mm_ndm_map) */
-#define NDM_SLOTS   4u
+                                           NDM_SLOTS of 1 MB (mm_ndm_map), four to a page table */
+#define NDM_SLOTS   16u                 /* (machines at once: N6a; 4 before) */
 #define RECURSIVE   0xFFC00000u         /* PDE 1023 maps the page directory itself */
 
 void mm_init(struct bootinfo *bi);

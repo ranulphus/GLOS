@@ -183,6 +183,30 @@ void vm_work_turn(struct trapframe *tf)
         w->done();
 }
 
+int vm_work_inline(void)
+{
+    struct vm_work *w = work;
+    u32 f = irq_save();
+
+    if (current != vm.thread || !w || w->state != VW_POSTED || !w->inline_ok || cache_busy()) {
+        irq_restore(f);
+        return 0;
+    }
+    w->state = VW_RUNNING;
+    irq_restore(f);
+    if (w->fn(w, 0)) {
+        w->state = VW_POSTED;                   /* (not done: again at the next wait, or the next return) */
+        return 1;
+    }
+    f = irq_save();
+    work = 0;
+    w->state = VW_DONE;
+    if (w->done)
+        w->done();
+    irq_restore(f);
+    return 1;
+}
+
 /* The VM thread waits, interrupts off, until an IRQ it can take, a kill,
    posted work or the tick `until` (0: no deadline). Other threads run
    meanwhile. */

@@ -48,6 +48,7 @@
  * thread, a stream of the command's channel (sshd.c). */
 #include <string.h>
 
+#include "kmutex.h"
 #include "glos/bootinfo.h"
 #include "glos/config.h"
 #include "bdisk.h"
@@ -787,6 +788,10 @@ struct inst {
     u32 chunk, files, kb, bytes;
 };
 static struct fsv_vol ifs;                      /* (one DISK at a time) */
+static struct kmutex ifs_mx;                    /* (its lock: one thread uses it, but every mount has one) */
+static void ifs_lock(void *ctx) { kmutex_lock(ctx); }
+static void ifs_unlock(void *ctx) { kmutex_unlock(ctx); }
+static const struct fsv_lock ifs_lk = { ifs_lock, ifs_unlock, &ifs_mx };
 static struct { char sec[24], key[24], val[64]; } sets[4];     /* /SET's, for GLOS.CFG's copy */
 static u32 nsets;
 static u8 cfg_copied;
@@ -1374,7 +1379,7 @@ static int do_install(struct diskcmd *c, u32 n, u32 p, int into_free, int erase,
         say(c, "DISK: no memory\n");
         return 1;
     }
-    if (fsv_mount(&ifs, i_read, i_write, i_now, &I, 437, 0) != 0) {
+    if (fsv_mount(&ifs, i_read, i_write, i_now, &I, 437, &ifs_lk) != 0) {
         kfree(I.buf);
         dos_release();
         say(c, "DISK: the new volume can't be read back\n");

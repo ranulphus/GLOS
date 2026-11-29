@@ -65,10 +65,13 @@ static void set_device(struct dos_files *t, unsigned i, int dev, unsigned owner)
     t->k[i].dev = dev;
 }
 
+static void locks_off(struct dos_files *t, int i, unsigned psp);
+
 void dos_files_init(struct dos_files *t, unsigned char *m, unsigned long table, unsigned n)
 {
     unsigned char *h;
 
+    locks_off(t, -1, 0);                        /* (a table made where an ended machine's was: none of its) */
     memset(t, 0, sizeof *t);
     t->m = m;
     t->table = table;
@@ -328,14 +331,26 @@ int dos_create(struct dos_files *t, unsigned psp, struct fsv_vol *v, unsigned dr
     return 0;
 }
 
-/* ---- 5Ch's locks */
+/* ---- 5Ch's locks: every machine's in one table (files.h) */
 
-static int same_file(struct dos_files *t, unsigned i, unsigned j)
+static struct dos_lock {
+    struct dos_files *t;                /* the table whose entry locked it; 0: free */
+    unsigned entry, psp;
+    const struct fsv_node *node;        /* its file: the volume's node, every machine's handles on it the same */
+    unsigned long off, len;
+} locks[DOS_LOCKS];
+
+void (*dos_files_guard)(int on);
+
+static void guard(int on)
 {
-    struct fsv_file *a = &t->k[i].f, *b = &t->k[j].f;
+    if (dos_files_guard)
+        dos_files_guard(on);
+}
 
-    return i == j || (refs(t, j) && !t->k[j].dev && a->n && b->n && a->v == b->v && a->n->dir == b->n->dir
-                      && a->n->index == b->n->index);
+static const struct fsv_node *node_of(struct dos_files *t, unsigned i)
+{
+    return t->k[i].dev ? 0 : t->k[i].f.n;
 }
 
 static int overlap(const struct dos_lock *l, unsigned long off, unsigned long len)
@@ -343,64 +358,93 @@ static int overlap(const struct dos_lock *l, unsigned long off, unsigned long le
     return len && l->len && off <= l->off + (l->len - 1) && l->off <= off + (len - 1);
 }
 
-/* Whether n bytes at pos of entry i's file are another's to read and write: locked through another entry, or
-   by another program. */
+/* Whether n bytes at pos of entry i's file are another's to read and write: locked through another entry (of
+   this machine or another's), or by another program. */
 static int locked(struct dos_files *t, unsigned i, unsigned psp, unsigned long pos, unsigned long n)
 {
+    const struct fsv_node *nd = node_of(t, i);
     unsigned k;
+    int r = 0;
 
-    for (k = 0; k < DOS_LOCKS; k++) {
-        const struct dos_lock *l = &t->lock[k];
+    if (!nd)
+        return 0;
+    guard(1);
+    for (k = 0; k < DOS_LOCKS && !r; k++) {
+        const struct dos_lock *l = &locks[k];
 
-        if (l->used && (l->entry != i || l->psp != psp) && same_file(t, i, l->entry) && overlap(l, pos, n))
-            return 1;
+        if (l->t && (l->t != t || l->entry != i || l->psp != psp) && l->node == nd && overlap(l, pos, n))
+            r = 1;
     }
-    return 0;
+    guard(0);
+    return r;
 }
 
 int dos_lock(struct dos_files *t, unsigned psp, unsigned h, int unlock, unsigned long off, unsigned long len)
 {
-    int i = held(t, psp, h);
+    int i = held(t, psp, h), r = -1;
+    const struct fsv_node *nd;
     struct dos_lock *spare = 0;
     unsigned k;
 
     if (i < 0)
         return DOS_EBADF;
-    if (t->k[i].dev)
+    if (t->k[i].dev || !(nd = node_of(t, (unsigned)i)))
         return 0x01;
-    for (k = 0; k < DOS_LOCKS; k++) {
-        struct dos_lock *l = &t->lock[k];
+    guard(1);
+    for (k = 0; k < DOS_LOCKS && r < 0; k++) {
+        struct dos_lock *l = &locks[k];
 
-        if (!l->used) {
+        if (!l->t) {
             if (!spare)
                 spare = l;
             continue;
         }
         if (unlock) {
-            if (l->entry == (unsigned)i && l->psp == psp && l->off == off && l->len == len) {
-                l->used = 0;
-                return 0;
+            if (l->t == t && l->entry == (unsigned)i && l->psp == psp && l->off == off && l->len == len) {
+                l->t = 0;
+                r = 0;
             }
-        } else if (same_file(t, (unsigned)i, l->entry) && overlap(l, off, len)) {
-            return 0x21;
+        } else if (l->node == nd && overlap(l, off, len)) {
+            r = 0x21;
         }
     }
-    if (unlock)
-        return 0x21;
-    if (!spare)
-        return 0x24;
-    spare->used = 1;
-    spare->entry = (unsigned char)i;
-    spare->psp = psp;
-    spare->off = off;
-    spare->len = len;
-    return 0;
+    if (r < 0) {
+        if (unlock)
+            r = 0x21;
+        else if (!spare)
+            r = 0x24;
+        else {
+            spare->t = t;
+            spare->entry = (unsigned)i;
+            spare->psp = psp;
+            spare->node = nd;
+            spare->off = off;
+            spare->len = len;
+            r = 0;
+        }
+    }
+    guard(0);
+    return r;
 }
+
+/* The regions of table t matching entry i (all: i < 0) and psp (any: psp 0) given up. */
+static void locks_off(struct dos_files *t, int i, unsigned psp)
+{
+    unsigned k;
+
+    guard(1);
+    for (k = 0; k < DOS_LOCKS; k++)
+        if (locks[k].t == t && (i < 0 || locks[k].entry == (unsigned)i) && (!psp || locks[k].psp == psp))
+            locks[k].t = 0;
+    guard(0);
+}
+
+void dos_locks_drop(struct dos_files *t) { locks_off(t, -1, 0); }
 
 /* One handle's hold on entry i given up: the file closed when none is left, its locks gone. */
 static void release(struct dos_files *t, unsigned i)
 {
-    unsigned n = refs(t, i), k;
+    unsigned n = refs(t, i);
 
     if (n > 1) {
         /* (one of several handles closed: the file's size goes to the disk now, as DOS writes it at each
@@ -410,9 +454,7 @@ static void release(struct dos_files *t, unsigned i)
         wr16(entry(t, i), n - 1);
         return;
     }
-    for (k = 0; k < DOS_LOCKS; k++)
-        if (t->lock[k].used && t->lock[k].entry == i)
-            t->lock[k].used = 0;
+    locks_off(t, (int)i, 0);
     if (!t->k[i].dev && t->k[i].f.n)
         fsv_close(&t->k[i].f);
     t->k[i].cd = 0;
@@ -728,7 +770,5 @@ void dos_close_all(struct dos_files *t, unsigned psp)
             fcb_drop(t, &t->fcb[h]);
             t->fcb[h].ticket = 0;
         }
-    for (h = 0; h < DOS_LOCKS; h++)             /* (those on handles a child of its inherited, still open) */
-        if (t->lock[h].used && t->lock[h].psp == psp)
-            t->lock[h].used = 0;
+    locks_off(t, -1, psp);                      /* (those on handles a child of its inherited, still open) */
 }

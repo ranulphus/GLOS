@@ -38,7 +38,7 @@ struct dos_sft_k {                      /* the kernel's side of an entry */
 #define DOS_FCBS 24
 #define DOS_FCB_LIVE 8
 
-#define DOS_LOCKS 32                    /* regions locked at once in a machine */
+#define DOS_LOCKS 64                    /* regions locked at once, every machine's (N6a: one table of them) */
 
 struct dos_fcb_k {
     unsigned ticket;                    /* 0: free */
@@ -57,12 +57,13 @@ struct dos_files {
     struct dos_sft_k k[DOS_SFT_MAX];
     struct dos_fcb_k fcb[DOS_FCBS];
     unsigned fcb_stamp, fcb_ticket;
-    struct dos_lock {                   /* 5Ch's: a region of an entry's file, its owner's alone to read and write */
-        unsigned char used, entry;
-        unsigned psp;
-        unsigned long off, len;
-    } lock[DOS_LOCKS];
 };
+
+/* 5Ch's regions are in one table for every machine (files.c; N6a), each its file's (the volume's node, which
+   every machine's handles on the file share), locked by one entry of one machine's table for one program; a read
+   or write there by any other is refused. The table is changed and read under the guard, when there is one: the
+   kernel's keeps other threads out (interrupts off for the few steps). */
+extern void (*dos_files_guard)(int on);
 
 /* The table at linear address table, n entries, all free but the first three: AUX, CON and PRN as DOS has them
    (entries 0, 1, 2), each held by the handles a first process gets (dos_files_first_jft). */
@@ -98,7 +99,7 @@ int dos_seek(struct dos_files *t, unsigned psp, unsigned h, int whence, long off
    the same region). 0; 06h; 21h (it overlaps a region locked, whoever locked it; or no such lock to give up); 24h
    (no room for another: DOS's "sharing buffer overflow"); 01h (a device). While it holds, a read or a write
    there through another entry, or by another program, is refused (21h). An entry's locks go when its last
-   handle is closed, a program's at its end. Between machines there are none yet (N6). */
+   handle is closed, a program's at its end, a machine's at its end; they hold between machines too (N6a). */
 int dos_lock(struct dos_files *t, unsigned psp, unsigned h, int unlock, unsigned long off, unsigned long len);
 /* The entry a handle holds, or -1. */
 int dos_entry(struct dos_files *t, unsigned psp, unsigned h);
@@ -107,6 +108,8 @@ int dos_entry(struct dos_files *t, unsigned psp, unsigned h);
 void dos_inherit(struct dos_files *t, unsigned parent_psp, unsigned char child_jft[20]);
 /* A program's exit: every handle it has closed, and every FCB it opened forgotten. */
 void dos_close_all(struct dos_files *t, unsigned psp);
+/* Every region a table's entries hold given up (its machine has ended, or the table is made again). */
+void dos_locks_drop(struct dos_files *t);
 
 /* 0Fh (create 0) and 16h (create 1: made, or cut to nothing, with attr): path on v, drive (0 A:), or a device,
    opened read-write in compatibility mode for psp (a read-only file for reading alone, as DOS opens it for an

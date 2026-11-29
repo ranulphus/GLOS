@@ -89,6 +89,7 @@ static struct {
                                                    asked for (the same: nothing to do) */
     int busy_at;                                /* rm_nesting() of the cache's BIOS call in progress; 0 none */
     u32 gen;                                    /* a drop of everything: a request started before keeps nothing */
+    u8 ide_held;                                /* bios() holds the IDE channels for the BIOS's call (N6a) */
     u32 buf;                                    /* the block buffer (linear), its DAP at buf + 4096; 0 none */
     u32 cap, frames;                            /* frames at most, held */
     struct drive d[BI_DISKS];
@@ -367,13 +368,18 @@ static void ports(int on)
 /* One BIOS call made as the caller's INT was. 0, the BIOS's error (AH) + 100h, or 1FFh if it can't be made. */
 static u32 bios(const struct call *k, struct rmregs *r)
 {
-    int rc;
+    int rc, hard;
     r->ss = k->ss;
     r->sp = k->sp;
     r->flags = k->flags;
     if (k->kind == RM_IRET) {
         r->cs = k->cs;
         r->ip = k->ip;
+    }
+    hard = (r->edx & 0xFF) >= 0x80;
+    if (hard) {
+        ide_hold(1);                            /* (the BIOS on a hard disk's channel: no command of GLOS's there) */
+        c.ide_held = 1;
     }
     ports(0);
     c.inside = 1;
@@ -382,6 +388,10 @@ static u32 bios(const struct call *k, struct rmregs *r)
     c.busy_at = 0;
     c.inside = 0;
     ports(1);
+    if (hard && c.ide_held) {
+        c.ide_held = 0;
+        ide_hold(0);
+    }
     c.calls++;
     if (rc != 0)
         return 0x1FF;
@@ -1030,6 +1040,10 @@ void cache_nest_ended(int depth)
         c.busy_at = 0;
         c.inside = 0;
         ports(1);
+        if (c.ide_held) {                       /* (and the channels it held for the BIOS given back) */
+            c.ide_held = 0;
+            ide_hold(0);
+        }
     }
 }
 

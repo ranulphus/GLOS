@@ -21,12 +21,14 @@
 #include "arch.h"
 #include "dpmi.h"
 #include "io.h"
+#include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "ndm.h"
 #include "sched.h"
 #include "v86dec.h"
 #include "vm.h"
+#include "vdos.h"
 #include "clock.h"
 #include "timer.h"
 #include "../ndos/dos21.h"
@@ -60,8 +62,13 @@ struct ndm {
     volatile int done;
     int code, gone;
     u8 vif;
-    void (*kick)(void);
+    void (*kick)(void *ctx);
+    void *kick_ctx;
     char name[16];
+    int vdos;                           /* on the system VM's drives (ndm_start_dos, N6a): its table brought up to
+                                           date before each call (vdos_machine_drives) */
+    u32 id;                             /* its number (glos ndos list, kill) */
+    struct ndm *next;                   /* among the machines running */
     u32 unanswered, ports;
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
@@ -149,7 +156,7 @@ static void say(struct ndm *m, const char *s, u32 n)
         m->out[m->head++ % OUT_RING] = s[i];
     }
     if (m->kick)
-        m->kick();
+        m->kick(m->kick_ctx);
 }
 
 /* ---- its virtual IF: VIF with VME (its CLI and STI don't trap), GLOS's own without */
@@ -180,12 +187,64 @@ static void reflect(struct ndm *m, struct trapframe *tf, u32 n)
     tf->eflags &= ~EFL_TF;
 }
 
+/* ---- the machines running (glos ndos list, kill) */
+
+static struct ndm *machines;
+static u32 next_id = 1;
+
+static void listed(struct ndm *m, int in)
+{
+    struct ndm **p;
+    u32 f = irq_save();
+
+    if (in) {
+        m->id = next_id++;
+        m->next = machines, machines = m;
+    } else {
+        for (p = &machines; *p && *p != m; p = &(*p)->next)
+            ;
+        if (*p)
+            *p = m->next;
+    }
+    irq_restore(f);
+}
+
+u32 ndm_id(const struct ndm *m) { return m->id; }
+
+u32 ndm_list(char *buf, u32 room)
+{
+    u32 n = 0, f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && n + 48 < room; m = m->next)
+        n += (u32)ksnprintf(buf + n, room - n, "%u %s %s\n", m->id, m->name, m->stop ? "ending" : "running");
+    irq_restore(f);
+    return n;
+}
+
+int ndm_kill(u32 id)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    if (m) {
+        kprintf("GLOS-NDOS kill id=%u prog=%s\n", m->id, m->name);
+        m->stop = 1;
+        thread_wake(&m->kq);
+    }
+    irq_restore(f);
+    return m ? 0 : -1;
+}
+
 /* ---- its end: every file it left open closed (that may write, so with interrupts on), its memory freed */
 
 static void end(struct ndm *m, int code, const char *why)
 {
-    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u\n", m->name, code, why, m->unanswered,
-            m->lost);
+    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u\n", m->name, code, why, m->unanswered,
+            m->lost, m->id);
+    listed(m, 0);
     sti();
     dos_m_close(&m->dos);
     cli();
@@ -199,7 +258,7 @@ static void end(struct ndm *m, int code, const char *why)
     if (m->gone)
         kfree(m);
     else if (m->kick)
-        m->kick();
+        m->kick(m->kick_ctx);
     thread_exit();
 }
 
@@ -239,7 +298,10 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
     int res;
 
     to_regs(tf, &r);
-    sti();                                      /* (its disk's I/O is the VM thread's work: it waits for it) */
+    sti();                                      /* (its disk's I/O: from this thread, or the VM thread's work it
+                                                   waits for: vdos.c, ndcmd.c) */
+    if (m->vdos)
+        vdos_machine_drives(&m->dos);           /* (the system VM's drives as they are now: N6a) */
     res = n == 0x20 ? dos20(&m->dos, &r) : dos21(&m->dos, &r);
     cli();
     if (res == DOS21_GONE)
@@ -631,8 +693,8 @@ static unsigned long dos_now(void *ctx)
     return local > 315532800u ? local - 315532800u : 0;        /* (seconds since 1980) */
 }
 
-struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
-                      const char *tail, void (*kick)(void), int *dos_err)
+static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
+                         const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
     struct dos_regs86 r;
     struct ndm *m;
@@ -640,10 +702,13 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
     int e;
 
     *dos_err = 0x08;
+    dos_files_guard = kguard;                   /* (5Ch's regions: one table for every machine, N6a) */
     if (!(m = kmalloc(sizeof *m)))
         return 0;
     memset(m, 0, sizeof *m);
     m->kick = kick;
+    m->kick_ctx = kick_ctx;
+    m->vdos = vdos;
     m->vif = 1;
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
@@ -663,7 +728,11 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
         m->mem[STUB_SEG * 16 + 2 * i] = 0x63, m->mem[STUB_SEG * 16 + 2 * i + 1] = 0xC0;
     }
     bda(m);
-    dos_m_init(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, 2, 437);
+    dos_m_init(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437);
+    if (vdos) {
+        vdos_machine_drives(&m->dos);           /* (the system VM's fixed drives, its boot drive's number) */
+        m->dos.boot_drive = (unsigned)drive + 1;
+    }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
     m->dos.wait = key_wait, m->dos.idle = key_idle;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
@@ -695,7 +764,9 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
     m->t->space = m->space;
     m->t->vif = 1;
     fpu_fork(m->t);
-    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x\n", m->name, dos_cur_psp(&m->dos), r.cs, r.ip);
+    listed(m, 1);
+    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s\n", m->name, dos_cur_psp(&m->dos), r.cs,
+            r.ip, m->id, vdos ? "system" : "own");
     {
         u32 fl = irq_save();
 
@@ -704,6 +775,25 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
     }
     *dos_err = 0;
     return m;
+}
+
+struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
+                      const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
+{
+    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, dos_err);
+}
+
+struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
+                          void *kick_ctx, int *dos_err)
+{
+    int drive;
+    struct fsv_vol *v = vdos_machine_volume(path, &drive);
+
+    if (!v) {
+        *dos_err = 0x0F;                        /* (no such drive: DOS's 0Fh, invalid drive) */
+        return 0;
+    }
+    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, dos_err);
 }
 
 u32 ndm_read(struct ndm *m, char *buf, u32 room)

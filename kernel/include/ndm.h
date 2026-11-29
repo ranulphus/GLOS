@@ -10,10 +10,19 @@ struct fsv_vol;
 
 /* A machine started with its first program: path on volume v (the machine's C:, or 0 for none), or image (len
    bytes, a .COM or an .EXE) named name in C:'s root; tail its command tail (" abc"). 0 with *dos_err DOS's error
-   for the load (02h no such file, 0Bh not a program, 08h no memory). kick: called when it has something to read
-   or has ended. */
+   for the load (02h no such file, 0Bh not a program, 08h no memory). kick(kick_ctx): called when it has something
+   to read or has ended. */
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
-                      const char *tail, void (*kick)(void), int *dos_err);
+                      const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err);
+/* ... on the system VM's own drives instead (N6a): its fixed disks' volumes, the same ones its DOS has (each
+   volume's lock between them), path a full DOS path ("C:\TEST\NDOSTEST.EXE"); the machine starts on its drive. */
+struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
+                          void *kick_ctx, int *dos_err);
+/* The machines running: a line each, "id prog state" (glos ndos list); and one ended as its command's going ends
+   it (glos ndos kill id): 0, or -1 (no such machine). */
+u32 ndm_list(char *buf, u32 room);
+int ndm_kill(u32 id);
+u32 ndm_id(const struct ndm *m);
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
 void ndm_free(struct ndm *m);                           /* its reader has done with it (or gone) */

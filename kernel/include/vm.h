@@ -109,12 +109,15 @@ struct vm_work {
     u32 patience;                       /* ticks */
     u32 posted;                         /* the tick it was posted at */
     volatile u8 state;                  /* VW_ */
+    u8 inline_ok;                       /* it may run inside a call the VM thread is in (its BIOS calls nest, tf is
+                                           0): while that thread waits for a lock (kmutex.c), the poster may hold it */
 };
 int vm_post(struct vm_work *w);         /* 0, or -1: another is waiting */
 int vm_unpost(struct vm_work *w);       /* 1: withdrawn; 0: it has run or is running */
 int vm_work_due(void);                  /* posted work could run now */
 int vm_work_running(void);
 void vm_work_turn(struct trapframe *tf);        /* at a return to user mode */
+int vm_work_inline(void);               /* inline_ok work run now, inside a call (the VM thread's, kmutex.c): 1 if it ran */
 
 void vm_start(struct bootinfo *bi);              /* sets up and creates the VM thread */
 void vm_kick(void);                             /* the VM may have something to do: wake it */

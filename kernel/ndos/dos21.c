@@ -973,6 +973,7 @@ void dos_m_close(struct dos_m *m)
     unsigned i;
     int d;
 
+    dos_locks_drop(&m->files);                  /* (its 5Ch regions, in every machine's table: N6a) */
     for (i = 0; i < m->files.n && i < DOS_SFT_MAX; i++)
         if (!m->files.k[i].dev && m->files.k[i].f.n)
             fsv_close(&m->files.k[i].f);
