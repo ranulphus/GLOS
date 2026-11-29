@@ -222,15 +222,18 @@ def vm_line():
 
 def hx_vecchk(text):
     """DOS's vectors as they were before GLOS (VECCHK check, after GLOS.EXE): natively there is no DOS to give them
-    back to, and nothing runs after GLOS."""
-    return NATIVE or "HX-VECCHK ok" in text
+    back to, and nothing runs after GLOS, so with no VECCHK check in the run it holds; but where VECCHK did check (a
+    plain DOS reference run, or after a /RUN program inside GLOS natively: N7) its own word counts."""
+    return "HX-VECCHK ok" in text or (NATIVE and "HX-VECCHK changed" not in text)
 
 
 def hx_sbchk(text):
     """The Sound Blaster's DMA stopped once GLOS had gone (SBCHK, after GLOS.EXE): natively nothing runs after GLOS,
     so GLOS's own driver's stop at its leave says it (N7's survey, 2026-11-27: every audio case failed only this)."""
     return re.search(r"HX-SBCHK dma=\d+ stopped", text) is not None or \
-        (NATIVE and re.search(r"GLOS-(SB|ESS) stop irqs=\d+", text) is not None)     # (an ESS AudioDrive: ess.c's)
+        (NATIVE and re.search(r"GLOS-(SB|ESS|SOUND|CMI|ICH|ES|VIA) stop irqs=\d+", text) is not None)
+                                                # (each card's driver's own: ess.c's, crystal.c's GLOS-SOUND for the
+                                                # Crystal, OPTi and AcerMagic cards, cmi8738.c's ...)
 
 
 class HostedOnly(Exception):
@@ -326,6 +329,9 @@ def native_args(name, args, own_shell=False, cwd=None):
         return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
                                                 # on Loop A's own DOS as it is, not GLOS's to start natively)
     dst = {f.split("=", 1)[1].upper() for f in files if "=" in f}
+    if own_shell and boot == "glosshell" and "/TEST/COMMAND.COM" not in dst:     # (natively the shell is GLOS's own
+        files.append(os.path.join(ROOT, "build/glos/COMMAND.COM") + "=/TEST/COMMAND.COM")   # COMSPEC: none, and
+        dst.add("/TEST/COMMAND.COM")            # every line but the programs GLOS runs itself was cannot-run)
     flags, prog = [], []
     if boot == "glosshell":
         if "/TEST/COMMAND.COM" not in dst and not own_shell:
@@ -363,10 +369,9 @@ def native_args(name, args, own_shell=False, cwd=None):
             lines += [":N7END"]
             NATIVE_STARTS[name] = len(at)
         if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
-            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + [   # the lines after GLOS.EXE run there
-                c for c in cmds[at[0] + 1:] if not re.match(r"(?i)^\s*(VECCHK|VMODE|SBCHK)\b", c)] + ["GLOS EXIT"]
-                                                # too, then GLOS's end; but for the harness's look at what DOS got back,
-                                                # which needs a DOS under GLOS)
+            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
+                                                # the lines after GLOS.EXE run there too, then GLOS's end: VECCHK,
+                                                # VMODE and SBCHK then look at what GLOS's session put back)
     work = os.path.join(ROOT, "out", "native-img", name)
     os.makedirs(work, exist_ok=True)
     # (BLASTER: the hosted RUN.BAT sets it before GLOS.EXE, whose loader reads it to find the Sound Blaster; a native
@@ -1059,67 +1064,108 @@ def cache(profile, boot):
         m = re.search(r"DSKTORT ops=(\d+) bad=(\d+) pio=(\d+) files=(\d+) cross=(\w+) digest=(\w+) ok=(\d)", text)
         return m.groups() if m else None
 
-    # Four ways, one seed: plain DOS, GLOS with the cache off, on, verifying.
-    st, serial = run("cache-tort-" + tag, common + [
-        "--cmd", "VECCHK save", "--cmd", (t % (1, ops)) + " > C:\\OUT\\P.TXT",
-        "--cmd", g + "/CACHE=OFF /RUN " + (t % (1, ops)) + " > C:\\OUT\\OFF.TXT",
-        "--cmd", g + "/CACHE=ON /RUN " + (t % (1, ops)) + " > C:\\OUT\\ON.TXT",
-        "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\VER.TXT",
-        "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"])
-    f = files("cache-tort-" + tag)
-    r = {k: tort(f.get(k + ".TXT", "")) for k in ("P", "OFF", "ON", "VER")}
-    ends = re.findall(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* drops=(\d+) reclaims=\d+ mismatches=(\d+)", serial)
-    checks["tort"] = st == "PASS" and all(v and v[6] == "1" and v[4] == "ok" for v in r.values())
-    checks["digest"] = all(r.values()) and len({v[5] for v in r.values()}) == 1
-    checks["tort-cache"] = [e[0] for e in ends] == ["on", "verify"] and all(int(e[1]) > 0 and int(e[2]) > 0
-                                                                            and e[3] == "0" for e in ends)
-    checks["tort-clean"] = serial.count("GLOS-EXIT code=0") == 3 and "GLOS-PANIC" not in serial \
-        and "GLOS-WARN" not in serial and hx_vecchk(serial)
+    if NATIVE:
+        # (N7: natively no DOS runs between GLOS's starts and no BIOS disk path stands beside GLOS's own: one boot
+        # takes the cache through its modes live, [cache] enabled by the shell's CONFIG SET, against a plain DOS
+        # run's digest; a 1 MB cache the same; memory given back to LAZYCHK and XMSBIG. [cache] driver = glos and
+        # P7's MEM /C beside DOS's are hosted mode's alone. GLOS ends by its last line's /RUN: native_args.)
+        end = g + "/RUN C:\\HX\\SERSAY.COM HX-CACHE-DONE"
+        run("cache-plain-" + tag, common + ["--cmd", (t % (1, ops)) + " > C:\\OUT\\P.TXT", "--cmd", "SERSAY HX-DONE 0"])
+        r = {"P": tort(files("cache-plain-" + tag).get("P.TXT", ""))}
+        st, serial = run("cache-tort-" + tag, common + [
+            "--cmd", "CONFIG set cache enabled off", "--cmd", (t % (1, ops)) + " > C:\\OUT\\OFF.TXT",
+            "--cmd", "CONFIG set cache enabled on", "--cmd", (t % (1, ops)) + " > C:\\OUT\\ON.TXT",
+            "--cmd", "CONFIG set cache enabled verify", "--cmd", (t % (1, ops)) + " > C:\\OUT\\VER.TXT", "--cmd", end])
+        f = files("cache-tort-" + tag)
+        r.update({k: tort(f.get(k + ".TXT", "")) for k in ("OFF", "ON", "VER")})
+        e = re.search(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* mismatches=(\d+)", serial)
+        checks["tort"] = st == "PASS" and all(v and v[6] == "1" and v[4] == "ok" for v in r.values())
+        checks["digest"] = all(r.values()) and len({v[5] for v in r.values()}) == 1
+        checks["tort-cache"] = bool(e) and e.group(1) == "verify" and int(e.group(2)) > 0 and e.group(3) == "0"
+        checks["tort-clean"] = "GLOS-PANIC" not in serial and "GLOS-WARN" not in serial
+        cfg = batfile("cache-mem-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "size = 1"])
+        st2, s2 = run("cache-small-" + tag, common + ["--file", cfg + "=/TEST/GLOS.CFG",
+            "--cmd", "CONFIG set cache enabled on", "--cmd", ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SM.TXT",
+            "--cmd", "CONFIG set cache enabled off",
+            "--cmd", ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SMOFF.TXT", "--cmd", end])
+        f2 = files("cache-small-" + tag)
+        a, b = tort(f2.get("SM.TXT", "")), tort(f2.get("SMOFF.TXT", ""))
+        e2 = re.search(r"GLOS-CACHE end mode=\w+ .* kb=(\d+)", s2)
+        checks["small"] = st2 == "PASS" and bool(a and b) and a[6] == "1" and b[6] == "1" and a[5] == b[5] \
+            and bool(e2) and int(e2.group(1)) <= 1024 and "kb_max=1024" in s2
+        fill = batfile("cache-mem-%s/FILL.BAT" % tag, ["@ECHO OFF"] + [
+            "C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN %d > C:\\OUT\\R%d.TXT" % (lba, i)
+            for i, lba in enumerate((0, 32768, 65536))] + ["C:\\TEST\\LAZYCHK.EXE", "C:\\TEST\\XMSBIG.EXE"])
+        st3, s3 = run("cache-mem-" + tag, common + ["--file", fill + "=/TEST/FILL.BAT",
+            "--cmd", "CONFIG set cache enabled on", "--cmd", "CALL C:\\TEST\\FILL.BAT", "--cmd", end])
+        m = re.search(r"HX-LAZY largest=(\d+) first=(\d) second=(\d) zero=(\d) kept=(\d) huge=(\d)", s3)
+        x = re.search(r"HX-XMSBIG largest=(\d+) total=(\d+) alloc=(\S+) moved=(\w+)", s3)
+        e3 = re.search(r"GLOS-CACHE end mode=\w+ .* reclaims=(\d+) mismatches=0", s3)
+        checks["memory"] = st3 == "PASS" and bool(m) and m.groups()[1:] == ("1", "1", "1", "1", "0") \
+            and int(m.group(1)) > 32768 and bool(x) and x.group(3) == "ok" and x.group(4) == "ok" \
+            and bool(e3) and int(e3.group(1)) > 0 and "GLOS-PANIC" not in s3
+    else:
+        # Four ways, one seed: plain DOS, GLOS with the cache off, on, verifying.
+        st, serial = run("cache-tort-" + tag, common + [
+            "--cmd", "VECCHK save", "--cmd", (t % (1, ops)) + " > C:\\OUT\\P.TXT",
+            "--cmd", g + "/CACHE=OFF /RUN " + (t % (1, ops)) + " > C:\\OUT\\OFF.TXT",
+            "--cmd", g + "/CACHE=ON /RUN " + (t % (1, ops)) + " > C:\\OUT\\ON.TXT",
+            "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\VER.TXT",
+            "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"])
+        f = files("cache-tort-" + tag)
+        r = {k: tort(f.get(k + ".TXT", "")) for k in ("P", "OFF", "ON", "VER")}
+        ends = re.findall(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* drops=(\d+) reclaims=\d+ mismatches=(\d+)", serial)
+        checks["tort"] = st == "PASS" and all(v and v[6] == "1" and v[4] == "ok" for v in r.values())
+        checks["digest"] = all(r.values()) and len({v[5] for v in r.values()}) == 1
+        checks["tort-cache"] = [e[0] for e in ends] == ["on", "verify"] and all(int(e[1]) > 0 and int(e[2]) > 0
+                                                                                and e[3] == "0" for e in ends)
+        checks["tort-clean"] = serial.count("GLOS-EXIT code=0") == 3 and "GLOS-PANIC" not in serial \
+            and "GLOS-WARN" not in serial and hx_vecchk(serial)
 
-    # A 1 MB cache: blocks evicted all the time, nothing wrong; then the cache filled, and given back.
-    cfg = batfile("cache-mem-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "size = 1"])
-    st2, s2 = run("cache-small-" + tag, common + ["--file", cfg + "=/TEST/GLOS.CFG",
-        "--cmd", g + "/CACHE=ON /RUN " + ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SM.TXT",
-        "--cmd", "DEL C:\\TEST\\GLOS.CFG",
-        "--cmd", g + "/CACHE=OFF /RUN " + ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SMOFF.TXT",
-        "--cmd", "SERSAY HX-DONE 0"])
-    f2 = files("cache-small-" + tag)
-    a, b = tort(f2.get("SM.TXT", "")), tort(f2.get("SMOFF.TXT", ""))
-    e2 = re.search(r"GLOS-CACHE end mode=on .* kb=(\d+)", s2)
-    checks["small"] = st2 == "PASS" and bool(a and b) and a[6] == "1" and b[6] == "1" and a[5] == b[5] \
-        and bool(e2) and int(e2.group(1)) <= 1024 and "kb_max=1024" in s2
-    fill = batfile("cache-mem-%s/FILL.BAT" % tag, ["@ECHO OFF"] + [
-        "C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN %d > C:\\OUT\\R%d.TXT" % (lba, i)
-        for i, lba in enumerate((0, 32768, 65536))] + ["C:\\TEST\\LAZYCHK.EXE", "C:\\TEST\\XMSBIG.EXE"])
-    st3, s3 = run("cache-mem-" + tag, common + ["--file", fill + "=/TEST/FILL.BAT",
-        "--cmd", g + "/CACHE=ON /RUN %COMSPEC% /C C:\\TEST\\FILL.BAT", "--cmd", "SERSAY HX-DONE 0"])
-    m = re.search(r"HX-LAZY largest=(\d+) first=(\d) second=(\d) zero=(\d) kept=(\d) huge=(\d)", s3)
-    x = re.search(r"HX-XMSBIG largest=(\d+) total=(\d+) alloc=(\S+) moved=(\w+)", s3)
-    e3 = re.search(r"GLOS-CACHE end mode=on .* reclaims=(\d+) mismatches=0", s3)
-    checks["memory"] = st3 == "PASS" and bool(m) and m.groups()[1:] == ("1", "1", "1", "1", "0") \
-        and int(m.group(1)) > 32768 and bool(x) and x.group(3) == "ok" and x.group(4) == "ok" \
-        and bool(e3) and int(e3.group(1)) > 0 and "GLOS-PANIC" not in s3
+        # A 1 MB cache: blocks evicted all the time, nothing wrong; then the cache filled, and given back.
+        cfg = batfile("cache-mem-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "size = 1"])
+        st2, s2 = run("cache-small-" + tag, common + ["--file", cfg + "=/TEST/GLOS.CFG",
+            "--cmd", g + "/CACHE=ON /RUN " + ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SM.TXT",
+            "--cmd", "DEL C:\\TEST\\GLOS.CFG",
+            "--cmd", g + "/CACHE=OFF /RUN " + ("C:\\TEST\\DSKTORT.EXE 81 2 %d 0" % ops) + " > C:\\OUT\\SMOFF.TXT",
+            "--cmd", "SERSAY HX-DONE 0"])
+        f2 = files("cache-small-" + tag)
+        a, b = tort(f2.get("SM.TXT", "")), tort(f2.get("SMOFF.TXT", ""))
+        e2 = re.search(r"GLOS-CACHE end mode=on .* kb=(\d+)", s2)
+        checks["small"] = st2 == "PASS" and bool(a and b) and a[6] == "1" and b[6] == "1" and a[5] == b[5] \
+            and bool(e2) and int(e2.group(1)) <= 1024 and "kb_max=1024" in s2
+        fill = batfile("cache-mem-%s/FILL.BAT" % tag, ["@ECHO OFF"] + [
+            "C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN %d > C:\\OUT\\R%d.TXT" % (lba, i)
+            for i, lba in enumerate((0, 32768, 65536))] + ["C:\\TEST\\LAZYCHK.EXE", "C:\\TEST\\XMSBIG.EXE"])
+        st3, s3 = run("cache-mem-" + tag, common + ["--file", fill + "=/TEST/FILL.BAT",
+            "--cmd", g + "/CACHE=ON /RUN %COMSPEC% /C C:\\TEST\\FILL.BAT", "--cmd", "SERSAY HX-DONE 0"])
+        m = re.search(r"HX-LAZY largest=(\d+) first=(\d) second=(\d) zero=(\d) kept=(\d) huge=(\d)", s3)
+        x = re.search(r"HX-XMSBIG largest=(\d+) total=(\d+) alloc=(\S+) moved=(\w+)", s3)
+        e3 = re.search(r"GLOS-CACHE end mode=on .* reclaims=(\d+) mismatches=0", s3)
+        checks["memory"] = st3 == "PASS" and bool(m) and m.groups()[1:] == ("1", "1", "1", "1", "0") \
+            and int(m.group(1)) > 32768 and bool(x) and x.group(3) == "ok" and x.group(4) == "ok" \
+            and bool(e3) and int(e3.group(1)) > 0 and "GLOS-PANIC" not in s3
 
-    # GLOS's own IDE driver in the BIOS's place: the scratch disk matched, the same digest as plain DOS, nothing
-    # wrong, no mismatch when the BIOS reads the hits again.
-    icfg = batfile("cache-ide-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "driver = glos"])
-    st6, s6 = run("cache-ide-" + tag, common + ["--file", icfg + "=/TEST/GLOS.CFG",
-        "--cmd", g + "/CACHE=ON /RUN " + (t % (1, ops)) + " > C:\\OUT\\ION.TXT",
-        "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\IVER.TXT",
-        "--cmd", "SERSAY HX-DONE 0"])
-    rcfg = batfile("cache-ider-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "driver = glos-read"])
-    st7, s7 = run("cache-ider-" + tag, common + ["--file", rcfg + "=/TEST/GLOS.CFG",
-        "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\IRD.TXT", "--cmd", "SERSAY HX-DONE 0"])
-    i_rd = tort(files("cache-ider-" + tag).get("IRD.TXT", ""))
-    f6 = files("cache-ide-" + tag)
-    i_on, i_ver = tort(f6.get("ION.TXT", "")), tort(f6.get("IVER.TXT", ""))
-    ends6 = re.findall(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* mismatches=(\d+)", s6)
-    checks["ide"] = st6 == "PASS" and all(v and v[6] == "1" and v[4] == "ok" for v in (i_on, i_ver)) \
-        and bool(r.get("P")) and i_on[5] == r["P"][5] == i_ver[5] \
-        and s6.count("GLOS-IDE dl=81 driver=glos") == 2 and [e[0] for e in ends6] == ["on", "verify"] \
-        and all(e[2] == "0" for e in ends6) and "GLOS-IDE error" not in s6 and "GLOS-PANIC" not in s6 \
-        and st7 == "PASS" and bool(i_rd) and i_rd[6] == "1" and i_rd[5] == r["P"][5] \
-        and "GLOS-IDE dl=81 driver=glos-read" in s7 and " mismatches=0" in s7 and "GLOS-IDE error" not in s7
+        # GLOS's own IDE driver in the BIOS's place: the scratch disk matched, the same digest as plain DOS, nothing
+        # wrong, no mismatch when the BIOS reads the hits again.
+        icfg = batfile("cache-ide-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "driver = glos"])
+        st6, s6 = run("cache-ide-" + tag, common + ["--file", icfg + "=/TEST/GLOS.CFG",
+            "--cmd", g + "/CACHE=ON /RUN " + (t % (1, ops)) + " > C:\\OUT\\ION.TXT",
+            "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\IVER.TXT",
+            "--cmd", "SERSAY HX-DONE 0"])
+        rcfg = batfile("cache-ider-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "driver = glos-read"])
+        st7, s7 = run("cache-ider-" + tag, common + ["--file", rcfg + "=/TEST/GLOS.CFG",
+            "--cmd", g + "/CACHE=VERIFY /RUN " + (t % (1, ops)) + " > C:\\OUT\\IRD.TXT", "--cmd", "SERSAY HX-DONE 0"])
+        i_rd = tort(files("cache-ider-" + tag).get("IRD.TXT", ""))
+        f6 = files("cache-ide-" + tag)
+        i_on, i_ver = tort(f6.get("ION.TXT", "")), tort(f6.get("IVER.TXT", ""))
+        ends6 = re.findall(r"GLOS-CACHE end mode=(\w+) hits=(\d+) .* mismatches=(\d+)", s6)
+        checks["ide"] = st6 == "PASS" and all(v and v[6] == "1" and v[4] == "ok" for v in (i_on, i_ver)) \
+            and bool(r.get("P")) and i_on[5] == r["P"][5] == i_ver[5] \
+            and s6.count("GLOS-IDE dl=81 driver=glos") == 2 and [e[0] for e in ends6] == ["on", "verify"] \
+            and all(e[2] == "0" for e in ends6) and "GLOS-IDE error" not in s6 and "GLOS-PANIC" not in s6 \
+            and st7 == "PASS" and bool(i_rd) and i_rd[6] == "1" and i_rd[5] == r["P"][5] \
+            and "GLOS-IDE dl=81 driver=glos-read" in s7 and " mismatches=0" in s7 and "GLOS-IDE error" not in s7
 
     # A direct-mode session: the cache stands aside, and drops everything when it ends.
     dcfg = batfile("cache-direct-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on",
@@ -1131,20 +1177,21 @@ def cache(profile, boot):
     checks["direct"] = st4 == "PASS" and bool(d) and d[6] == "1" and "GLOS-CACHE drop reason=direct" in s4 \
         and "GLOS-CACHE start mode=on" in s4
 
-    # P7 with the cache on: GLOS's own memory, block buffer included, 8 KB or less.
-    st5, s5 = run("cache-p7-" + tag, ["--machine", profile, "--boot-cfg", boot] + GLOS_FILES + [
-        "--cmd", "MEM /C > C:\\OUT\\BASE.TXT", "--cmd", g + "/CACHE=ON /RUN MEM /C > C:\\OUT\\GLOS.TXT",
-        "--cmd", "SERSAY HX-DONE 0"])
-    f5 = files("cache-p7-" + tag)
-    own = re.search(r"^\s*GLOS\s+([\d,]+)", f5.get("GLOS.TXT", ""), re.M)
-    own = int(own.group(1).replace(",", "")) if own else -1
+    if not NATIVE:
+        # P7 with the cache on: GLOS's own memory, block buffer included, 8 KB or less.
+        st5, s5 = run("cache-p7-" + tag, ["--machine", profile, "--boot-cfg", boot] + GLOS_FILES + [
+            "--cmd", "MEM /C > C:\\OUT\\BASE.TXT", "--cmd", g + "/CACHE=ON /RUN MEM /C > C:\\OUT\\GLOS.TXT",
+            "--cmd", "SERSAY HX-DONE 0"])
+        f5 = files("cache-p7-" + tag)
+        own = re.search(r"^\s*GLOS\s+([\d,]+)", f5.get("GLOS.TXT", ""), re.M)
+        own = int(own.group(1).replace(",", "")) if own else -1
 
-    def largest(text):
-        q = re.search(r"Largest executable program size\s+\d+K \(([\d,]+) bytes\)", text)
-        return int(q.group(1).replace(",", "")) if q else -1
-    lb, lg = largest(f5.get("BASE.TXT", "")), largest(f5.get("GLOS.TXT", ""))
-    checks["p7"] = st5 == "PASS" and 4096 < own <= 8192 and lb > 0 and lg > 0 and lb - lg <= 8192 \
-        and "buffer=4112" in s5
+        def largest(text):
+            q = re.search(r"Largest executable program size\s+\d+K \(([\d,]+) bytes\)", text)
+            return int(q.group(1).replace(",", "")) if q else -1
+        lb, lg = largest(f5.get("BASE.TXT", "")), largest(f5.get("GLOS.TXT", ""))
+        checks["p7"] = st5 == "PASS" and 4096 < own <= 8192 and lb > 0 and lg > 0 and lb - lg <= 8192 \
+            and "buffer=4112" in s5
 
     # Agent mode: the commands, and the mode changed live.
     acfg = batfile("cache-agent-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on", "[time]",
@@ -1185,7 +1232,8 @@ def cache(profile, boot):
             checks["agent-modes"] = j2.get("mode") == "verify" and j2.get("mismatches") == 0 \
                 and re.match(r"sectors=[1-9]\d* distinct=[1-9]", lbas) is not None and j3.get("mode") == "off" \
                 and rc4 == 0 and j4.get("mode") == "on" and j4.get("blocks") == 0
-            checks["agent-p7"] = bool(own7) and int(own7.group(1).replace(",", "")) <= 8192
+            if not NATIVE:                      # (P7 is DOS's MEM /C beside GLOS: hosted mode's)
+                checks["agent-p7"] = bool(own7) and int(own7.group(1).replace(",", "")) <= 8192
         agent.ssh("glos exit")
     except (subprocess.TimeoutExpired, KeyError, ValueError):
         checks["agent"] = False
@@ -2128,9 +2176,11 @@ class Agent:
         t0 = time.time()
         while time.time() - t0 < limit:
             text = self.log()
-            if after:                           # (natively the line is RUN.BAT's, after its start's network and
-                k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) if NATIVE and after in text else -1
-                text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""     # SSH: from it)
+            if after:                           # (natively a RUN.BAT line, HX-..., comes after its own start's
+                k = text.rfind("GLOS-BOOT step=start", 0, text.index(after)) \
+                    if NATIVE and after.startswith("HX-") and after in text else -1   # network and SSH: from that
+                text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""    # start; a
+                                                # command's line, glos reboot's, ends its own start: after it)
             if ("GLOS-NET dhcp" in text or "GLOS-NET cable member" in text) and "GLOS-SSH listen" in text \
                     and (not self.autoexec or "GLOS-SHELL autoexec done" in text):
                 return True                     # (an address by a card, or by a cable that is the PC's network;
@@ -6945,13 +6995,18 @@ def api_lfn_case(profile, boot):
     before GLOS, as a user's own boot would have it. GLOS passes DOS's long-name calls through: the drive says it
     has them; a folder and files made by their long names are listed with both names, and by their 8.3 names
     when asked; INFO takes long paths; a watch of the long-named folder is told of a file made there. DOSLFN
-    stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves)."""
+    stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves).
+    Natively the same checks are of GLOS's own DOS's long names: DOSLFN is the AUTOEXEC's still, and GLOS's DOS
+    doesn't run it ("long names are built into GLOS")."""
     tag = "%s-%s" % (profile, boot)
+    # Natively the long names are GLOS's own DOS's, and DOSLFN is the user's AUTOEXEC's as before: GLOS's DOS doesn't
+    # run it (EXEC says they are built in: kernel/ndos/dos21.c). (Run above GLOS's DOS, it took them over, making them
+    # from sectors read by INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
     args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
             "--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
             "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"] + GLOS_FILES
-    for c in ["SERSAY HX-START apilfn", "C:\\TEST\\DOSLFN.COM", "VECCHK save", "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn",
-              "VECCHK check", "SERSAY HX-DONE 0"]:
+    for c in ["SERSAY HX-START apilfn", "C:\\TEST\\DOSLFN.COM", "VECCHK save",
+              "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn", "VECCHK check", "SERSAY HX-DONE 0"]:
         args += ["--cmd", c]
     st, serial = run("apilfn-" + tag, args)
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", serial)
@@ -9708,7 +9763,8 @@ def ndos_case(profile, card):
     prog = os.path.join(ROOT, "out", "bat", "ndos", "NHELLO.COM")
     os.makedirs(os.path.dirname(prog), exist_ok=True)
     open(prog, "wb").write(ndos_nhello())
-    agent = Agent("ndos-" + tag, profile, card, ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
+    extra = ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM"] if NATIVE else []
+    agent = Agent("ndos-" + tag, profile, card, extra + ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
                                                  "--file", "build/ow/dos/NDOSTEST.EXE=/TEST/NDOSTEST.EXE",
                                                  "--file", "build/ow/dos/DOSDIFF.EXE=/TEST/DOSDIFF.EXE",
                                                  "--file", "build/ow/dos/CONTEST.EXE=/TEST/CONTEST.EXE",
@@ -9735,6 +9791,11 @@ def ndos_case(profile, card):
             before, after = vals[1], vals[-1]   # (the heap grows to its high-water mark in a run or two: seen
                                                 # 2026-11-22 on the bf6, 829 KB to 1021 KB once, then flat)
             ver = agent.ssh("ver")
+            if NATIVE:                          # (DOSLFN, as an AUTOEXEC.BAT has it: GLOS's DOS says why it doesn't run it)
+                dl = agent.ssh("C:\\TEST\\DOSLFN.COM")
+                checks["doslfn"] = dl[0] == 0 and "long names are built into GLOS" in dl[1]
+                if not checks["doslfn"]:
+                    info += " doslfn=%r/%d" % (dl[1][-120:], dl[0])
             # NS1c: a native volume on the scratch disk, a program copied onto it from C:, run from it.
             disks = agent.ssh("glos ndos disks")[1]
             blank = re.search(r"^(\d+) ata \d+ MB .* blank\r?$", disks, re.M)
@@ -10191,8 +10252,11 @@ def apps_case(profile, card):
         t0 = time.time()
         while time.time() - t0 < 300 and "HX-AGAIN" not in agent.log():
             time.sleep(1)
+        before = agent.log().split("HX-AGAIN")[0]
+        if NATIVE:                              # (N7: the second start is a boot's, before RUN.BAT's HX-AGAIN, and
+            before = before[:before.rfind("GLOS-BOOT step=start")]  # starts the service again: the first's alone)
         checks["exit-with-service"] = "HX-AGAIN" in agent.log() \
-            and agent.log().split("HX-AGAIN")[0].count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
+            and before.count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
         agent.opts = plain
         checks["listen-again"] = agent.listening(after="HX-AGAIN")
         checks["svc-at-start"] = svc_said("start name=APPTEST.EXE", 6) and svc(r"^service APPTEST\.EXE running seq=\d+ restarts=0 ") \
@@ -14945,7 +15009,7 @@ def main():
         cases = [c for c in UMA_CASES if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(umaprobe, cases, a.jobs)) else 1
     if a.suite == "cache":                      # (bf6 with HIMEMX and the 486 raw, unless asked)
-        cc = combos if (a.profile or a.boot) else [("bf6", "himemx"), ("486dx2", "default")]
+        cc = combos if (a.profile or a.boot) else [("bf6", "default" if NATIVE else "himemx"), ("486dx2", "default")]
         return 0 if all(r[1] for r in matrix(cache, cc, a.jobs)) else 1
     if a.suite == "sched":
         return 0 if all(r[1] for r in matrix(lambda p, b: m2(p, b, True), combos, a.jobs)) else 1
