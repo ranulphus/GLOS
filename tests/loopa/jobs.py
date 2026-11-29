@@ -9977,6 +9977,47 @@ def ndos_side_case(profile, card):
         not bad
 
 
+def ndos_dev_case(profile, card):
+    """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
+    commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
+    other to 70 Hz, each counting its own INT 08h over two seconds (each its own rate, within 5%), and reading its
+    count from port 40h. No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "nddev-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            out = {}
+
+            def one(hz):
+                out[hz] = agent.ssh("glos ndos run C:\\TEST\\TIMERTST.EXE %d" % hz, timeout=300)
+            ts = [threading.Thread(target=one, args=(hz,)) for hz in (1000, 70)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for hz in (1000, 70):
+                r = out.get(hz) or (255, "", "")
+                m = re.search(r"TIMERTST hz=%d per-second=(\d+) count=(\w+)" % hz, r[1])
+                rate = int(m.group(1)) if m else -1
+                checks["rate-%d" % hz] = r[0] == 0 and bool(m) and abs(rate - hz) <= hz * 0.05
+                checks["count-%d" % hz] = bool(m) and m.group(2) == "ok"
+                info += " %d=%s" % (hz, rate if m else repr(r[1][-80:]))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def thr_case(profile, card):
     """An app's own threads (API 2.0's THREAD, phase B step 4; tests/api/thrtest.c, docs/supervisor.md 12.7),
     THRTEST through the agent: every case of its own (threads computing, allocating and doing file I/O at once; a
@@ -15098,8 +15139,9 @@ def main():
     if a.suite == "ndos":                       # (native machines: the bf6 with VME, the 486 without)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         res = matrix(ndos_case, cases, a.jobs)
-        if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's)
-            res += matrix(ndos_side_case, cases, a.jobs)
+        if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
+            res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
+            res += matrix(ndos_dev_case, cases, a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
