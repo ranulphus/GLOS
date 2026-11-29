@@ -27,6 +27,8 @@
 #include "ndm.h"
 #include "sched.h"
 #include "v86dec.h"
+#include "vpic.h"
+#include "vpit.h"
 #include "vm.h"
 #include "vdos.h"
 #include "clock.h"
@@ -43,6 +45,7 @@
 #define EFL_ZF    0x00000040u
 #define EFL_TF    0x00000100u
 #define EFL_VIF   0x00080000u
+#define EFL_VIP   0x00100000u
 #define C23_SEG   0x005Eu               /* INT 23h's way back to GLOS: an ARPL at 005E:0004 (the layout's misc + 4:
                                            dos21.h) */
 #define C23_OFF   0x0004u
@@ -74,8 +77,13 @@ struct ndm {
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     struct dos_regs86 c23;              /* the call Ctrl-C stopped, made again after the program's INT 23h */
     u32 c23_sp;
-    u32 tick_last, tick_frac, owed;     /* its timer: PIT ticks owed it (18.2 Hz from the kernel's 1024 Hz) */
-    int in_int8;                        /* an INT 08h delivered, not yet ended (its EOI, or GLOS's own handler) */
+    /* its devices (N6b): a PIC pair and PIT channel 0 of its own; its timer's interrupts owed it (periods that ended
+       while it was in a call, given one at a time as its IRQ 0 is free: the BIOS's tick count kept, 18 at most) */
+    struct vpic pic;
+    struct vpit pit;
+    u32 owed;
+    u8 p61;
+    struct waitq wq;                    /* its HLT: woken by an interrupt for it, or the next timer period */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -407,7 +415,7 @@ static void timer_int(struct ndm *m, struct trapframe *tf)
     }
     wr16(0x46C, t & 0xFFFF);
     wr16(0x46E, t >> 16);
-    m->in_int8 = 0;
+    vpic_write(&m->pic, 0x20, 0x20);            /* (the BIOS's EOI: its IRQ 0 may come again) */
     if (!is_stub(0x1C))
         reflect(m, tf, 0x1C);
 }
@@ -484,6 +492,96 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         unanswered(m, tf, n);                   /* (INT 2Fh's install checks: none installed, as plain DOS) */
 }
 
+/* ---- its ports (N6b): the PIC pair, PIT channel 0, port 61h; every other port reads all ones and takes no
+   write, said in the log (the first few) */
+
+static void port_note(struct ndm *m, const char *dir, u32 port)
+{
+    if (m->ports++ < 8)
+        kprintf("GLOS-NDOS port %s prog=%s port=%04x\n", dir, m->name, port);
+}
+
+static u8 in8(struct ndm *m, u32 port)
+{
+    switch (port) {
+    case 0x20: case 0x21: case 0xA0: case 0xA1:
+        return vpic_read(&m->pic, (u16)port);
+    case 0x40:
+        return vpit_read(&m->pit);
+    case 0x61:                                  /* (the refresh bit toggles, as programs' delay loops wait for) */
+        m->p61 ^= 0x10;
+        return m->p61;
+    default:
+        port_note(m, "in", port);
+        return 0xFF;
+    }
+}
+
+static void out8(struct ndm *m, u32 port, u8 v)
+{
+    switch (port) {
+    case 0x20: case 0x21: case 0xA0: case 0xA1:
+        vpic_write(&m->pic, (u16)port, v);
+        return;
+    case 0x40:
+        vpit_write(&m->pit, v, timer_ticks());
+        return;
+    case 0x43:
+        vpit_control(&m->pit, v);
+        return;
+    case 0x61:
+        m->p61 = (u8)((m->p61 & 0x10) | (v & ~0x10));
+        return;
+    default:
+        port_note(m, "out", port);
+    }
+}
+
+static u32 port_in(struct ndm *m, u32 port, u32 width)
+{
+    u32 v = 0, i;
+
+    for (i = 0; i < width; i++)
+        v |= (u32)in8(m, port + i) << (8 * i);
+    return v;
+}
+
+static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
+{
+    u32 i;
+
+    for (i = 0; i < width; i++)
+        out8(m, port + i, (u8)(v >> (8 * i)));
+}
+
+/* INS/OUTS (a REP's count in CX): ES:DI or DS:SI, forward or back by DF. */
+static void string_io(struct ndm *m, struct trapframe *tf, const struct v86insn *in)
+{
+    u32 port = tf->edx & 0xFFFF, n = in->rep ? tf->ecx & 0xFFFF : 1, w = in->width, k;
+    int step = (tf->eflags & 0x400) ? -(int)w : (int)w;
+
+    for (k = 0; k < n; k++) {
+        if (in->kind == V86_INS) {
+            u32 v = port_in(m, port, w), a = lin_of(tf->v86_es, tf->edi), j;
+
+            for (j = 0; j < w; j++)
+                wr8(a + j, v >> (8 * j));
+            LO16(tf->edi, (tf->edi + (u32)step) & 0xFFFF);
+        } else {
+            u32 seg = in->seg == 0 ? tf->v86_es : in->seg == 1 ? tf->cs : in->seg == 2 ? tf->ss
+                      : in->seg == 4 ? tf->v86_fs : in->seg == 5 ? tf->v86_gs : tf->v86_ds;  /* (v86.c's seg_reg) */
+            u32 a = lin_of(seg, tf->esi), v = 0, j;
+
+            for (j = 0; j < w; j++)
+                v |= (u32)rd8(a + j) << (8 * j);
+            port_out(m, port, v, w);
+            LO16(tf->esi, (tf->esi + (u32)step) & 0xFFFF);
+        }
+    }
+    if (in->rep)
+        LO16(tf->ecx, 0);
+}
+
 /* ---- the traps */
 
 void ndm_exception(struct trapframe *tf)
@@ -491,7 +589,7 @@ void ndm_exception(struct trapframe *tf)
     struct ndm *m = machine();
     struct v86insn in;
     u8 code[V86_MAX_LEN];
-    u32 ip = tf->eip & 0xFFFF, i, f;
+    u32 ip = tf->eip & 0xFFFF, i, f, v;
 
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == STUB_SEG && ip < 512 && !(ip & 1)) {
         /* Through the table: the INT's IP, CS and FLAGS on its stack; the answer's arithmetic flags kept. */
@@ -519,7 +617,7 @@ void ndm_exception(struct trapframe *tf)
             return;
         case V86_CLI:
         case V86_STI:
-            m->vif = in.kind == V86_STI;
+            vif_set(m, tf, in.kind == V86_STI); /* (with VME a STI traps only while an interrupt waits: VIP) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_PUSHF:
@@ -528,40 +626,39 @@ void ndm_exception(struct trapframe *tf)
             return;
         case V86_POPF:
             f = pop16(tf);
-            m->vif = (f & EFL_IF) != 0;
             tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u) | EFL_IF;
+            vif_set(m, tf, (f & EFL_IF) != 0);
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_IRET:
             tf->eip = pop16(tf);
             tf->cs = pop16(tf);
             f = pop16(tf);
-            m->vif = (f & EFL_IF) != 0;
             tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u) | EFL_IF;
+            vif_set(m, tf, (f & EFL_IF) != 0);
             return;
-        case V86_HLT:
+        case V86_HLT:                           /* (until an interrupt for it, or its timer's next period) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
-            sti();
-            thread_yield();
-            cli();
+            if (!vpic_pending(&m->pic) && !m->owed)
+                thread_wait(&m->wq, timer_ticks() + vpit_until(&m->pit));
             return;
         case V86_IN:
-        case V86_INS:
-            if (m->ports++ < 8)
-                kprintf("GLOS-NDOS port in prog=%s port=%04x\n", m->name, in.port_dx ? tf->edx & 0xFFFF : in.imm);
-            if (in.kind == V86_IN)
-                tf->eax |= in.width == 1 ? 0xFF : in.width == 2 ? 0xFFFF : 0xFFFFFFFFu;
+            v = port_in(m, in.port_dx ? tf->edx & 0xFFFF : in.imm, in.width);
+            if (in.width == 1)
+                tf->eax = (tf->eax & ~0xFFu) | v;
+            else if (in.width == 2)
+                LO16(tf->eax, v);
+            else
+                tf->eax = v;
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_OUT:
+            port_out(m, in.port_dx ? tf->edx & 0xFFFF : in.imm, tf->eax, in.width);
+            tf->eip = (tf->eip + in.len) & 0xFFFF;
+            return;
+        case V86_INS:
         case V86_OUTS:
-            if (!in.port_dx && in.imm == 0x20 && in.kind == V86_OUT) {
-                m->in_int8 = 0;                 /* (the PIC's EOI: its INT 08h has ended) */
-                tf->eip = (tf->eip + in.len) & 0xFFFF;
-                return;
-            }
-            if (m->ports++ < 8)
-                kprintf("GLOS-NDOS port out prog=%s port=%04x\n", m->name, in.port_dx ? tf->edx & 0xFFFF : in.imm);
+            string_io(m, tf, &in);
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         default:
@@ -575,31 +672,31 @@ void ndm_exception(struct trapframe *tf)
 
 /* On every way back into the machine: its command gone, it ends; its timer's ticks, as INT 08h while its IF is
    on (one at a time: the next after the last one's end). */
+/* On every way back into the machine: its command gone, it ends; its timer's periods owed it; an interrupt its
+   PIC has for it, while its IF is on, delivered as the CPU delivers one; with VME, VIP while one waits behind IF
+   off (its STI then traps, and it comes here again). */
 void ndm_return(struct trapframe *tf)
 {
     struct ndm *m = machine();
-    u32 now, d;
+    int vec;
 
     if (!m || !(tf->eflags & EFL_VM))
         return;
     if (m->stop)
         end(m, 255, "stopped");
-    now = timer_ticks();
-    if ((d = now - m->tick_last) != 0) {
-        m->tick_last = now;
-        if (d > 2048)
-            d = 2048;
-        m->tick_frac += d * 1193182u;           /* (PIT counts, 65536 a tick, at 1024 kernel ticks a second) */
-        while (m->tick_frac >= 67108864u) {
-            m->tick_frac -= 67108864u;
-            if (m->owed < 18)
-                m->owed++;
-        }
+    m->owed += vpit_tick(&m->pit, timer_ticks());
+    if (m->owed > 18)
+        m->owed = 18;
+    if (m->owed && !(m->pic.p[0].irr & 1) && !(m->pic.p[0].isr & 1)) {
+        m->owed--;                              /* (one at a time: the next once this one has ended) */
+        vpic_raise(&m->pic, 0);
     }
-    if (m->owed && !m->in_int8 && vif_of(m, tf)) {
-        m->owed--;
-        m->in_int8 = 1;
-        reflect(m, tf, 0x08);
+    if (vif_of(m, tf) && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0)
+        reflect(m, tf, (u32)vec);
+    if (vm.vme) {
+        tf->eflags &= ~EFL_VIP;
+        if (!vif_of(m, tf) && vpic_pending(&m->pic))
+            tf->eflags |= EFL_VIP;
     }
 }
 
@@ -755,7 +852,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
     m->dos.wait = key_wait, m->dos.idle = key_idle;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
-    m->tick_last = timer_ticks();
+    vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
+    vpit_reset(&m->pit, timer_ticks());
     e = image ? dos_m_start_image(&m->dos, name, image, len, tail ? tail : "", &r)
               : dos_m_start(&m->dos, path, tail ? tail : "", &r);
     if (e) {
