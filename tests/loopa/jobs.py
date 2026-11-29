@@ -499,6 +499,7 @@ def run(name, args, background=False):
         proc = Background(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
         proc.run_name = name
         proc.native_starts = NATIVE_STARTS.get(name, 1) if native else 1
+        proc.native_img = args[args.index("--hdd") + 1] if native else None     # (its C:\\OUT, at its end: Agent.wait)
         watcher = native_watch(name, proc) if native else None
         if background:
             return proc
@@ -1427,7 +1428,9 @@ def dpmi_hello(boot):
             res[kind] = False
             info += " %s: no %s (make it in MGA-Glide)" % (kind, exe)
             continue
-        common = ["--machine", "bf6", "--boot-cfg", boot, "--exe", path]
+        common = ["--machine", "bf6", "--boot-cfg", boot, "--exe", path] + (["--pre", "CLS"] if NATIVE else [])
+                                                # (N7: natively the screen above HELLO's lines is GLOS's start's, not
+                                                # DOS's: both runs begin on a clear one, so the pictures are its alone)
         st0, base = run("hello-%s-base-%s" % (kind, boot), common)
         st1, gl = run("hello-%s-glos-%s" % (kind, boot), common + GLOS_FILES + ["--wrap", "C:\\TEST\\GLOS.EXE /RUN"])
 
@@ -2115,6 +2118,8 @@ class Agent:
 
     def wait(self):
         self.proc.wait()
+        if getattr(self.proc, "native_img", None):  # (N7: a native run's C:\\OUT, as run.py takes the golden disk's)
+            native_collect(self.proc.run_name, self.proc.native_img)
         return self.log()
 
 
