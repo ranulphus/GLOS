@@ -666,7 +666,8 @@ static int win_depth;                           /* rm_nesting() as the window's 
 
 int vdos_window_depth(void)
 {
-    return in_window ? win_depth : 0;
+    return in_window ? win_depth + 1 : 0;       /* (the window's own call's depth, rm_nest_end's d: a DOS call made
+                                                   at the top, a session's, has its window at 1, not 0) */
 }
 
 /* A disk wait's sleep to the next tick, where the VM's thread sleeps for anything (vm.waitq): an interrupt of

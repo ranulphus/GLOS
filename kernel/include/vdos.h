@@ -16,7 +16,7 @@ int vdos_on(void);                      /* 1 once it answers the system VM's INT
 void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);
 /* The window's depth while it is open (rm_nesting() as its nested call was made), else 0: the kill ends that nest
    (rm_nest_end) rather than killing into it, and the call in progress is given up (vdos.c, N7). */
-int vdos_window_depth(void);
+int vdos_window_depth(void);                    /* the open window's nested call's depth (rm_nest_end's), 0: none */
 int vdos_arpl(struct trapframe *tf);    /* a #UD at INT 21h's or 20h's ARPL: 1 if it was one, answered */
 
 #endif

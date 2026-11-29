@@ -125,6 +125,7 @@ void vm_exception(struct trapframe *tf);        /* a CPU exception from V86 mode
 void vm_return(struct trapframe *tf);           /* last thing before IRET to V86 mode */
 void vm_int(struct trapframe *tf, u8 n, u32 ret_ip);    /* real-mode INT n through the IVT */
 void vm_kill_now(struct trapframe *tf);         /* the kill (Ctrl-Alt-Shift-Esc's), now */
+void vm_kill_window(void);                      /* a kill asked for: GLOS's DOS's open window ended first (no return) */
 int vm_restore_child(void);                     /* after DOS aborted the current PSP's child: as a kill leaves it */
 void vm_idle(u32 until);                        /* block until a deliverable IRQ, a kill or tick `until` (0: none) */
 void vm_set_a20(int on);
