@@ -1416,6 +1416,35 @@ text machine's sound **is heard, mixed in** (a paused graphics machine's is sile
 with XMS, EMS and DPMI capped by the program's profile** (`[program NAME]`, GLOS.CFG's defaults), as a session's DPMI
 memory is capped today.
 
+### N6a, as built (2026-11-29, branch n6a)
+
+- **A lock threads sleep on** (`kernel/core/kmutex.c`): one holder, its takes counted, the others asleep. Every
+  `fsv_mount` has one now: each of vdos's volumes its own (`struct nvol`'s), NDOS's native volume, DISK's new
+  volume. The system VM's thread waits for one on its own queue (`vm.waitq`, which `vm_kick` wakes) and meanwhile
+  runs the posted work that may run inside a call (`vm_work`'s `inline_ok`): a machine that holds a volume's lock
+  may be waiting for that thread to read its BIOS disk.
+- **Two slots for posted work** (`v86.c`): the second for `inline_ok` work alone, so a machine's disk work never
+  waits behind other work (a capture) that can't run while the VM thread is in a call; one slot's work never runs
+  inside the other's.
+- **Machines on the system VM's drives** (`ndm_start_dos`; `NDOS RUN d:\path`): the machine's drive table is
+  refreshed from vdos's before each of its calls (`vdos_machine_drives`: the fixed disks; floppy drives, CDs and
+  disks that come and go stay the system VM's alone for now), it starts on its program's drive, in its program's
+  folder. Its disk work is done on its own thread: GLOS's IDE driver through the disk cache while the cache traps
+  INT 13h (the BIOS's own hard-disk calls then hold the IDE channels, `ide_hold` in `cache.c`, given back by
+  `rm_nest_end` too), else posted to the VM thread (`inline_ok`). A machine's thread waits for its disk patiently
+  (`ide.c`: `TU_NDOS`), as the VM's DOS does.
+- **Sharing between machines** (`files.c`): every open file's sharing mode is in one table (put in by `fill`, taken
+  out at its last close), and an open meets every other machine's opens, the system VM's DOS's included, as
+  RBIL's table has them; the check and the entry are made under the volume's own lock. 5Ch's regions likewise:
+  one table, keyed by the volume's node of the file.
+- **Side by side, and a kill each:** NDOS commands run at once (FORMAT alone has NDOS to itself); `NDOS LIST` shows
+  the machines by number (`GLOS-NDOS start ... id=n`), `NDOS KILL n` ends one; 16 machines at once (four page
+  tables of windows), not 4.
+- **Loop A** (`loopa-ndos`, natively: `ndos_side_case`): NDOSTEST in two machines at once from two folders of C:;
+  SHARETST (`tests/dos/sharetst.c`) HOLD in one and TRY in another: an open for writing refused (05h), one for
+  reading allowed, the locked byte refused (21h), the next read; after HOLD ends all four allowed; SHARETST SPIN
+  ended by NDOS KILL while NDOSTEST runs in another machine, unharmed.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

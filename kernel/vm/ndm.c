@@ -693,6 +693,24 @@ static unsigned long dos_now(void *ctx)
     return local > 315532800u ? local - 315532800u : 0;        /* (seconds since 1980) */
 }
 
+/* A machine on the system VM's drives starts in its program's folder (as the shell runs a program: N6a), the
+   path's as given ("C:\TEST\A\NDOSTEST.EXE": "\TEST\A"), upper case; the root if it doesn't fit. */
+static void in_its_folder(struct ndm *m, const char *path, int drive)
+{
+    const char *p = path && path[0] && path[1] == ':' ? path + 2 : path, *last = p ? strrchr(p, '\\') : 0;
+    char *cwd = m->dos.cds.cwd[drive];
+    u32 n, i;
+
+    if (!last || last == p || *p != '\\')
+        return;
+    n = (u32)(last - p);
+    if (n >= sizeof m->dos.cds.cwd[0])
+        return;
+    for (i = 0; i < n; i++)
+        cwd[i] = (char)(p[i] >= 'a' && p[i] <= 'z' ? p[i] - 32 : p[i]);
+    cwd[n] = 0;
+}
+
 static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
                          const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
@@ -732,6 +750,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     if (vdos) {
         vdos_machine_drives(&m->dos);           /* (the system VM's fixed drives, its boot drive's number) */
         m->dos.boot_drive = (unsigned)drive + 1;
+        in_its_folder(m, path, drive);
     }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
     m->dos.wait = key_wait, m->dos.idle = key_idle;

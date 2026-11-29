@@ -127,21 +127,28 @@ void vm_int(struct trapframe *tf, u8 n, u32 ret_ip)
     tf->eip = v & 0xFFFF;
 }
 
-/* ---- work posted to the VM thread (vm.h) */
+/* ---- work posted to the VM thread (vm.h): a piece at a time in each of two slots, the second for work that may run
+   inside a call the VM thread is in (inline_ok: a native machine's disk work, which that thread may be waiting
+   behind for a volume's lock: N6a). Kept apart, the one never waits behind the other (a capture posted, the VM
+   thread in a call: the machine's work would have had no slot). One slot's work never runs inside the other's
+   (its real-mode calls return to user mode, where vm_work_turn is): only inside a call's lock wait. */
 
-static struct vm_work *volatile work;
+static struct vm_work *volatile slots[2];
+
+static int slot_of(const struct vm_work *w) { return w->inline_ok ? 1 : 0; }
 
 int vm_post(struct vm_work *w)
 {
     u32 f = irq_save();
-    if (work) {
+    int s = slot_of(w);
+    if (slots[s]) {
         irq_restore(f);
         return -1;
     }
     w->posted = timer_ticks();
     w->state = VW_POSTED;
-    work = w;
-    vm_kick();                                  /* (halted: it goes round to its return) */
+    slots[s] = w;
+    vm_kick();                                  /* (halted: it goes round to its return; in a lock's wait: kmutex.c) */
     irq_restore(f);
     return 0;
 }
@@ -149,62 +156,67 @@ int vm_post(struct vm_work *w)
 int vm_unpost(struct vm_work *w)
 {
     u32 f = irq_save();
-    int got = work == w && w->state == VW_POSTED;
+    int s = slot_of(w), got = slots[s] == w && w->state == VW_POSTED;
     if (got) {
-        work = 0;
+        slots[s] = 0;
         w->state = VW_IDLE;
     }
     irq_restore(f);
     return got;
 }
 
-int vm_work_due(void)
+static int due(const struct vm_work *w)
 {
-    struct vm_work *w = work;
     return w && w->state == VW_POSTED && (vm.thread->vif || timer_ticks() - w->posted >= w->patience)
            && !cache_busy();                    /* (not inside an INT 13h the disk cache makes: §17.2) */
 }
 
-int vm_work_running(void) { return work && work->state == VW_RUNNING; }
+int vm_work_due(void) { return due(slots[0]) || due(slots[1]); }
 
-void vm_work_turn(struct trapframe *tf)
+int vm_work_running(void)
 {
-    struct vm_work *w = work;
-    if (!vm_work_due())
-        return;
-    w->state = VW_RUNNING;                      /* (its real-mode calls return to user mode too) */
-    if (w->fn(w, tf)) {
-        w->state = VW_POSTED;
-        return;
-    }
-    work = 0;
-    w->state = VW_DONE;
-    if (w->done)
-        w->done();
+    return (slots[0] && slots[0]->state == VW_RUNNING) || (slots[1] && slots[1]->state == VW_RUNNING);
 }
 
-int vm_work_inline(void)
+/* Slot s's work, if it is posted: run (tf 0 inside a call). 1 if it ran. */
+static int run_slot(int s, struct trapframe *tf)
 {
-    struct vm_work *w = work;
     u32 f = irq_save();
-
-    if (current != vm.thread || !w || w->state != VW_POSTED || !w->inline_ok || cache_busy()) {
+    struct vm_work *w = slots[s];
+    if (!w || w->state != VW_POSTED) {
         irq_restore(f);
         return 0;
     }
-    w->state = VW_RUNNING;
+    w->state = VW_RUNNING;                      /* (its real-mode calls return to user mode too) */
     irq_restore(f);
-    if (w->fn(w, 0)) {
-        w->state = VW_POSTED;                   /* (not done: again at the next wait, or the next return) */
+    if (w->fn(w, tf)) {
+        w->state = VW_POSTED;                   /* (not done: again later) */
         return 1;
     }
     f = irq_save();
-    work = 0;
+    slots[s] = 0;
     w->state = VW_DONE;
     if (w->done)
         w->done();
     irq_restore(f);
     return 1;
+}
+
+void vm_work_turn(struct trapframe *tf)
+{
+    int s;
+    if (vm_work_running())                      /* (a return from inside a piece's own real-mode call) */
+        return;
+    for (s = 0; s < 2; s++)
+        if (due(slots[s]))
+            run_slot(s, tf);
+}
+
+int vm_work_inline(void)
+{
+    if (current != vm.thread || cache_busy())
+        return 0;
+    return run_slot(1, 0);
 }
 
 /* The VM thread waits, interrupts off, until an IRQ it can take, a kill,
@@ -684,7 +696,7 @@ void vm_return(struct trapframe *tf)
     if (vm.kill_req && !vm_work_running() && !cache_busy())    /* (not into the work's real-mode call: it would never
                                                    return; nor into the BIOS in the middle of a disk write) */
         vm_try_kill(tf, 0);
-    if (work)
+    if (slots[0] || slots[1])
         vm_work_turn(tf);
     if (current->vif && vpic_pending(&vm.pic)) {
         vec = vpic_ack(&vm.pic);
@@ -1512,7 +1524,7 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
 int vm_gp_fast(struct trapframe *tf)
 {
     u32 ip = tf->eip & 0xFFFF, sp, f;
-    if (vm.vme || vm.direct || work || vm.kill_req || current != vm.thread)
+    if (vm.vme || vm.direct || slots[0] || slots[1] || vm.kill_req || current != vm.thread)
         return 0;
     switch (vm_rd8(vm_lin(tf->cs, ip))) {
     case 0xFA:

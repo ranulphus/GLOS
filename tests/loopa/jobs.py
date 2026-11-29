@@ -9873,6 +9873,110 @@ def ndos_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def ndos_side_case(profile, card):
+    """N6a (docs/v1/native-dos.md, N6): native machines side by side on GLOS's own drives, on a native boot (NDOS
+    RUN d:\\path: a machine on the system VM's fixed disks, each volume's lock between them). Through the agent,
+    commands at once on their own connections: NDOSTEST in two machines, each from a folder of its own on C: (0
+    failures both, their children's words); SHARETST HOLD in one while SHARETST TRY in another sees its open and
+    its region as SHARE has them (an open for writing refused with 05h, RBIL's table; one for reading allowed; the
+    locked byte refused, 21h; the next one read), and TRY again after HOLD ends (writing allowed); SHARETST SPIN in a third, shown by NDOS
+    LIST and ended by NDOS KILL while NDOSTEST runs in another; the system VM's DOS meanwhile (DIR of the folders).
+    No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndside-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: GLOS's own drives are a native boot's (LOOPA_NATIVE=1)" % name, True
+    nt, sh = "build/ow/dos/NDOSTEST.EXE", "build/ow/dos/SHARETST.EXE"
+    agent = Agent(name, profile, card, ["--file", nt + "=/TEST/A/NDOSTEST.EXE", "--file", nt + "=/TEST/B/NDOSTEST.EXE",
+                                        "--file", sh + "=/TEST/SHARETST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def at_once(cmds, gap=0.0):
+        out = [None] * len(cmds)
+
+        def one(k):
+            out[k] = agent.ssh(cmds[k], timeout=300)
+        ts = []
+        for k in range(len(cmds)):
+            ts.append(threading.Thread(target=one, args=(k,)))
+            ts[-1].start()
+            time.sleep(gap)
+        for t in ts:
+            t.join()
+        return [o or (255, "", "no answer") for o in out]
+    try:
+        if checks["listen"]:
+            t0 = time.time()                    # (NDOSTEST checks the date: GLOS's clock set first, by SNTP: ndos_case)
+            while "GLOS-TIME set by=sntp" not in agent.log() and time.time() - t0 < 60:
+                time.sleep(2)
+            two = at_once(["glos ndos run C:\\TEST\\A\\NDOSTEST.EXE x two", "glos ndos run C:\\TEST\\B\\NDOSTEST.EXE x two"])
+            checks["two-ndostest"] = all(r[0] == 0 and "NDOSTEST: 0 failures" in r[1] and "child: 7 word" in r[1]
+                                         for r in two)
+            if not checks["two-ndostest"]:
+                info += " two=%r" % [(r[0], r[1][-200:]) for r in two]
+            ls = agent.ssh("dir C:\\TEST\\A")
+            checks["vm-dos"] = ls[0] == 0 and "NDOSTEST" in ls[1].upper()
+            # SHARE between machines: HOLD for 20 s; TRY 8 s into it (HOLD says ready first), then again after.
+            hold = [None]
+
+            def holder():
+                hold[0] = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE HOLD C:\\TEST\\SH.DAT 20", timeout=300)
+            th = threading.Thread(target=holder)
+            th.start()
+            time.sleep(8)
+            during = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE TRY C:\\TEST\\SH.DAT")
+            th.join()
+            after = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE TRY C:\\TEST\\SH.DAT")
+            h = hold[0] or (255, "", "")
+            m1 = re.search(r"TRY write=(\w+) read=(\w+) locked=(\w+) free=(\w+)", during[1])
+            m2 = re.search(r"TRY write=(\w+) read=(\w+) locked=(\w+) free=(\w+)", after[1])
+            checks["hold"] = h[0] == 0 and "HOLD ready" in h[1] and "HOLD done" in h[1]
+            checks["share-during"] = bool(m1) and m1.group(1) == "05" and m1.group(2) == "00" \
+                and m1.group(3) == "21" and m1.group(4) == "00"
+            checks["share-after"] = bool(m2) and m2.groups() == ("00", "00", "00", "00")
+            info += " during=%s after=%s" % (m1.groups() if m1 else during[1][-80:], m2.groups() if m2 else after[1][-80:])
+            if not checks["hold"]:
+                info += " hold=%r/%d" % (h[1][-120:], h[0])
+            # A kill: SPIN in one machine, NDOSTEST in another; LIST shows SPIN; KILL ends it; NDOSTEST unharmed.
+            spin = [None]
+
+            def spinner():
+                spin[0] = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE SPIN", timeout=300)
+            ts = threading.Thread(target=spinner)
+            ts.start()
+            time.sleep(5)
+            other = [None]
+
+            def runner():
+                other[0] = agent.ssh("glos ndos run C:\\TEST\\A\\NDOSTEST.EXE x two", timeout=300)
+            tr = threading.Thread(target=runner)
+            tr.start()
+            lst = agent.ssh("glos ndos list")
+            sid = re.search(r"^(\d+) SHARETST\.EXE running", lst[1], re.M)
+            kill = agent.ssh("glos ndos kill %s" % (sid.group(1) if sid else "0"))
+            ts.join(60)
+            tr.join()
+            sp, ot = spin[0] or (255, "", ""), other[0] or (255, "", "")
+            checks["list"] = bool(sid)
+            checks["kill"] = kill[0] == 0 and not ts.is_alive() and "SHARETST SPIN" in sp[1]
+            checks["other-unharmed"] = ot[0] == 0 and "NDOSTEST: 0 failures" in ot[1]
+            if not checks["list"]:
+                info += " list=%r" % lst[1][-160:]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["log"] = "GLOS-NDOS kill id=" in text and re.search(r"GLOS-NDOS end prog=SHARETST\.EXE code=255 why=stopped", text)
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    starts = len(re.findall(r"GLOS-NDOS start prog=\S+ .* drives=system", text))
+    info += " machines=%d" % starts
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def thr_case(profile, card):
     """An app's own threads (API 2.0's THREAD, phase B step 4; tests/api/thrtest.c, docs/supervisor.md 12.7),
     THRTEST through the agent: every case of its own (threads computing, allocating and doing file I/O at once; a
@@ -14993,7 +15097,10 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ndos":                       # (native machines: the bf6 with VME, the 486 without)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(ndos_case, cases, a.jobs)) else 1
+        res = matrix(ndos_case, cases, a.jobs)
+        if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's)
+            res += matrix(ndos_side_case, cases, a.jobs)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(thr_case, cases, a.jobs)) else 1
