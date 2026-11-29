@@ -1,7 +1,7 @@
 /* MOUSTST: a program's mouse through INT 33h (docs/v1/native-dos.md, N6b): reset, an event routine for every event
- * (0Ch), then what came until the right button is let go (20 seconds at most): the position (03h), the left
- * button's presses (05h), the events its routine saw and the last one's mask. Two of it at once, each in a machine
- * of its own, each sees its own mouse.
+ * (0Ch), then what came until the right button is let go (a minute at most: on the 486 each move given it over
+ * SSH takes seconds): the position (03h), the left button's presses (05h), the events its routine saw and the last
+ * one's mask. Two of it at once, each in a machine of its own, each sees its own mouse.
  *     MOUSTST          "MOUSTST ready", then "MOUSTST reset=FFFF pos=X,Y events=N last=XX presses=N"
  * Open Watcom, real mode; the routine is a far one with its arguments in AX-DX, as the driver gives them. */
 #include <dos.h>
@@ -39,7 +39,7 @@ int main(void)
     printf("MOUSTST ready\r\n");
     fflush(stdout);
     t0 = time(NULL);
-    while (!ended && time(NULL) - t0 < 20)
+    while (!ended && time(NULL) - t0 < 60)
         ;
     r.x.ax = 3;
     int86(0x33, &r, &r);

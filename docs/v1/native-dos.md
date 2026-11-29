@@ -1445,6 +1445,31 @@ memory is capped today.
   reading allowed, the locked byte refused (21h), the next read; after HOLD ends all four allowed; SHARETST SPIN
   ended by NDOS KILL while NDOSTEST runs in another machine, unharmed.
 
+### N6b, as built (2026-11-29, branch n6b)
+
+Each native machine (`kernel/vm/ndm.c`) has devices of its own, its ports answered by GLOS (every other port reads
+all ones, a write goes nowhere, the first few said in the log):
+- **PIC and PIT:** a `vpic` pair (vectors 08h and 70h) and PIT channel 0 (`kernel/vm/vpit.c`, with
+  `tests/host/vpit_test.c`), at the rate the program sets, counted on the kernel's clock; the periods that end while
+  it is in a call owed it (18 at most, the BIOS's tick count kept). Interrupts are delivered from its PIC as the CPU
+  delivers them, with VIP under VME while one waits behind its IF; HLT sleeps until one comes or the timer's next
+  period; GLOS's own INT 08h ends IRQ 0 with an EOI.
+- **8042:** a key typed for it goes to GLOS's DOS's ring (INT 16h) and, as its set 1 make and break codes (shift or
+  control round it as the character needs), to its own 8042, a byte at a time on IRQ 1 (port 60h gives it again
+  until the next, which comes after that interrupt's EOI: a handler that chains to the BIOS's reads it twice).
+- **Mouse:** INT 33h's driver of its own (Microsoft's 0000h-0024h as programs use them, a 640 x 200 virtual screen,
+  the event routine called as a driver's interrupt calls it, its registers put back at its RETF). Moves and buttons
+  come from `NDOS MOUSE id dx dy buttons` until a window has the focus (N6c).
+- **Sound Blaster 16:** `vsb.c` and `vdma.c` per machine at A220 I5 D1 H5 (BLASTER in its environment when GLOS has
+  a card); GLOS's mixer adds every playing machine's (`ndm_mix`), a block's end raising IRQ 5 on its PIC. No FM: the
+  PC's one chip is the system VM's.
+- **RTC:** ports 70h/71h and INT 1Ah 02h/04h read the PC's clock (as an app's: 24-hour BCD, no interrupts); its
+  CMOS is never written.
+- **Game port:** the focused machine's alone (`NDOS FOCUS id`, a window's focus until N6c); the others find none.
+- **Loop A** (`loopa-ndos` natively, `ndos_dev_case`, bf6 and 486): two machines at once each with their own: TIMERTST
+  at 1000 Hz and 70 Hz; KBDTEST's scan codes and line; MOUSTST's position, presses and events; SBTEST's every case;
+  CLOCKCHK's RTC. (The game port has no case yet: Loop A gives no joystick to a native boot's machines.)
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

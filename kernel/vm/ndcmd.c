@@ -590,6 +590,18 @@ static int cmd_mouse(struct ndcmd *c, const char *arg)
     return 0;
 }
 
+/* NDOS FOCUS id: the game port to machine id (0: to none), as a window's focus will (N6b; N6c). */
+static int cmd_focus(struct ndcmd *c, const char *arg)
+{
+    int id;
+
+    if (snum(&arg, &id) || id < 0 || ndm_focus((u32)id) != 0) {
+        say(c, "NDOS FOCUS id (NDOS LIST; 0: none)\n");
+        return 1;
+    }
+    return 0;
+}
+
 static int cmd_kill(struct ndcmd *c, const char *arg)
 {
     u32 id = 0;
@@ -626,7 +638,7 @@ static int run(struct ndcmd *c)
     const char *p = c->args, *q = c->args;
     /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
        cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
-    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE")
+    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS")
                  || (word(&q, "RUN") && q[0] && q[1] == ':' && q[0] != 'N' && q[0] != 'n');
 
     if (!system && !cache_trapping()) {
@@ -650,8 +662,10 @@ static int run(struct ndcmd *c)
         return cmd_kill(c, p);
     if (word(&p, "MOUSE"))
         return cmd_mouse(c, p);
+    if (word(&p, "FOCUS"))
+        return cmd_focus(c, p);
     say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path|d:\\path [tail] | RUN HELLO"
-           " | LIST | KILL id | MOUSE id dx dy buttons\n");
+           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id\n");
     return 2;
 }
 

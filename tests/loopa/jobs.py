@@ -9986,13 +9986,15 @@ def ndos_dev_case(profile, card):
     MOUSTST in two machines at once, each given its own moves and buttons (NDOS MOUSE), each its own position,
     presses and events through INT 33h and its event routine; SBTEST in two machines at once, each its own Sound
     Blaster 16 (BLASTER=A220 I5 D1 H5 T6 in its environment), both played through GLOS's mixer together, every
-    case passing in both, the 16-bit one by DMA 5 too. No machine faults, nothing panics, GLOS ends cleanly."""
+    case passing in both, the 16-bit one by DMA 5 too; CLOCKCHK's RTC (INT 1Ah 02h, 04h: the PC's clock) a real
+    date, within two minutes of DOS's clock but for whole hours (the emulator's zone may not be GLOS's). No machine faults, nothing panics, GLOS ends cleanly."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "nddev-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     agent = Agent(name, profile, card, ["--sound", "sb16", "--file", "build/ow/dos/SBTEST.EXE=/TEST/SBTEST.EXE",
+                                        "--file", "build/ow/dos/CLOCKCHK.EXE=/TEST/CLOCKCHK.EXE",
                                         "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
                                         "--file", "build/ow/dos/KBDTEST.EXE=/TEST/KBDTEST.EXE",
                                         "--file", "build/ow/dos/MOUSTST.EXE=/TEST/MOUSTST.EXE",
@@ -10090,6 +10092,17 @@ def ndos_dev_case(profile, card):
                 if not ok:
                     info += " sb-%s=%s" % (tag, " | ".join("%s(%s)" % (c, w) for c, k, w in cases if k != "1")
                                            or repr(r[1][-120:]))
+            # The RTC, as the BIOS gives it.
+            ck = agent.ssh("glos ndos run C:\\TEST\\CLOCKCHK.EXE")
+            mc = re.search(r"CLOCK dos=(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+) rtc=(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)", ck[1])
+            if mc:
+                g = [int(x) for x in mc.groups()]
+                apart = abs(((g[4] * 60 + g[5]) - (g[10] * 60 + g[11]) + 1800) % 3600 - 1800)
+                checks["rtc"] = g[6] >= 2020 and 1 <= g[7] <= 12 and 1 <= g[8] <= 31 and apart <= 120
+                info += " rtc-apart=%ds" % apart
+            else:
+                checks["rtc"] = False
+                info += " clock=%r" % ck[1][-100:]
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

@@ -32,6 +32,7 @@
 #include "vsb.h"
 #include "vdma.h"
 #include "mixer.h"
+#include "joy.h"
 #include "vm.h"
 #include "vdos.h"
 #include "clock.h"
@@ -118,6 +119,7 @@ struct ndm {
     struct vsb_host sbh;
     u8 sb_on;
     u32 sb_irqs, sb_said;
+    u8 rtc_index;                       /* its RTC's (N6b): the PC's clock read, its CMOS never written */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -236,6 +238,7 @@ static void reflect(struct ndm *m, struct trapframe *tf, u32 n)
 
 static struct ndm *machines;
 static u32 next_id = 1;
+static struct ndm *focus;                       /* the machine with the game port (NDOS FOCUS: a window's focus, N6c) */
 
 static void listed(struct ndm *m, int in)
 {
@@ -250,6 +253,8 @@ static void listed(struct ndm *m, int in)
             ;
         if (*p)
             *p = m->next;
+        if (focus == m)
+            focus = 0;
     }
     irq_restore(f);
 }
@@ -274,6 +279,19 @@ void ndm_mix(s32 *acc, u32 frames, u32 rate)
         for (i = 0; i < n * 2; i++)
             acc[i] += one[i];
     }
+}
+
+int ndm_focus(u32 id)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    if (m || !id)
+        focus = m;
+    irq_restore(f);
+    return m || !id ? 0 : -1;
 }
 
 int ndm_mouse(u32 id, int dx, int dy, unsigned buttons)
@@ -522,6 +540,20 @@ static void clock_int(struct ndm *m, struct trapframe *tf)
         LO16(tf->ecx, ticks >> 16);
         LO16(tf->edx, ticks);
         tf->eax &= 0xFFFFFF00u;
+        return;
+    }
+    if (((tf->eax >> 8) & 0xFF) == 0x02) {      /* the RTC's time, BCD (N6b: the PC's clock, as its ports read it) */
+        LO16(tf->ecx, (u32)rtc_read(0x04) << 8 | rtc_read(0x02));
+        LO16(tf->edx, (u32)rtc_read(0x00) << 8);
+        tf->eflags &= ~EFL_CF;
+        return;
+    }
+    if (((tf->eax >> 8) & 0xFF) == 0x04) {      /* ... and its date: the century (32h), the year, month, day */
+        u8 c = rtc_read(0x32);
+
+        LO16(tf->ecx, (u32)(c == 0x19 || c == 0x20 || c == 0x21 ? c : 0x20) << 8 | rtc_read(0x09));
+        LO16(tf->edx, (u32)rtc_read(0x08) << 8 | rtc_read(0x07));
+        tf->eflags &= ~EFL_CF;
         return;
     }
     unanswered(m, tf, 0x1A);
@@ -946,6 +978,19 @@ static u8 in8(struct ndm *m, u32 port)
         return kb_data(m);
     case 0x64:
         return kb_status(m);
+    case 0x71:                                  /* (as an app's: the update flag from the chip, 24-hour BCD, no
+                                                   interrupts; the time and the CMOS as the PC's) */
+        switch (m->rtc_index) {
+        case 0x0A: return (u8)((rtc_read(0x0A) & 0x80) | 0x26);
+        case 0x0B: return 0x02;
+        case 0x0C: return 0x00;
+        case 0x0D: return 0x80;
+        default: return rtc_read(m->rtc_index);
+        }
+    case 0x201:                                 /* the game port: the focused machine's (others: no joystick) */
+        if (focus != m)
+            return 0xFF;
+        return joy_virtual() ? joy_in() : inb(0x201);
     case 0x61:                                  /* (the refresh bit toggles, as programs' delay loops wait for) */
         m->p61 ^= 0x10;
         return m->p61;
@@ -974,6 +1019,19 @@ static void out8(struct ndm *m, u32 port, u8 v)
         return;
     case 0x64:
         kb_command(m, v);
+        return;
+    case 0x70:
+        m->rtc_index = v & 0x7F;                /* (NMI's bit not its) */
+        return;
+    case 0x71:                                  /* (its CMOS is the PC's: not written) */
+        return;
+    case 0x201:
+        if (focus == m) {
+            if (joy_virtual())
+                joy_out();
+            else
+                outb(0x201, v);
+        }
         return;
     case 0x61:
         m->p61 = (u8)((m->p61 & 0x10) | (v & ~0x10));
@@ -1314,7 +1372,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     sb_start(m);
     vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
     vpit_reset(&m->pit, timer_ticks());
-    m->kb.cmd = 0x45;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */
+    m->kb.cmd = 0x45;
+    m->rtc_index = 0x0D;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */
     e = image ? dos_m_start_image(&m->dos, name, image, len, tail ? tail : "", &r)
               : dos_m_start(&m->dos, path, tail ? tail : "", &r);
     if (e) {
