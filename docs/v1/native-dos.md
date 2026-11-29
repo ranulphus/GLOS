@@ -1348,8 +1348,9 @@ After N2 works in the one machine; its own plan then.
 
 **The owner's choices (2026-11-29, by the question tool):** N6 is built **before v1's UAT**. A graphics program
 gets the real card **full-screen**, and a key switches between it, the desktop and the other machines, its screen
-saved and put back, as DOS's task switchers did; **text and mode 13h also run in windows** on the desktop, through a
-virtual VGA of GLOS's own (planar, mode X and VESA modes stay full-screen). A machine that isn't on screen: **text
+saved and put back, as DOS's task switchers did; **text, CGA, Hercules and mode 13h also run in windows** on the
+desktop, through a virtual VGA of GLOS's own (planar, mode X and VESA modes go full-screen), and **Alt+Enter**
+toggles a windowed one full-screen with the real card handed over. A machine that isn't on screen: **text
 runs on, graphics pauses** (its timer and sound stop until it is shown again).
 
 **Where it starts** (a survey of the kernel, 2026-11-29): the native-DOS machine of NS1-NS3 (`kernel/vm/ndm.c`) is
@@ -1383,15 +1384,24 @@ the sessions' one-at-a-time (`session.c`, the agent's jobs). Volumes are mounted
   trampoline page per machine, the page in the machine's own PDE 0), DPMI contexts per machine; XMS from a shared
   pool, HMA per machine; EMS's frame and pages per machine (`ems.c` is plain C over callbacks). Loop A: the dpmi
   suite's programs and DJGPP's tests in two machines at once.
-- **N6e, mode 13h in a window.** A virtual VGA for mode 13h (A0000h a 64 KB buffer per machine, the DAC at
-  3C7h-3C9h, INT 10h 00h/0Fh/10h, 3DAh's retrace as the window's frame) drawn scaled in a desktop window; a key or
-  the window's button takes it full-screen. Loop A: a mode 13h test program windowed against its full-screen
-  picture.
-- **N6f, full-screen with switching.** Any other graphics mode (planar, mode X, VESA) takes the real card, as a
-  session does today; the switch key gives the screen back to the desktop or another machine: the machine pauses,
-  its VGA state is saved (the registers, the DAC, the 256 KB of planar memory, or the part of a VESA mode's frame
-  buffer it uses) and put back when it is shown again. Loop A: a planar test program switched away and back, its
-  picture the same; a game paused (its ticks stopped) and resumed.
+- **N6e, CGA, Hercules and mode 13h in a window** (the owner, 2026-11-29: the modes whose memory holds the pixels
+  themselves, read each frame with nothing trapped). A virtual VGA of GLOS's own per machine: CGA's 4, 5 and 6 (B8000h,
+  its two interleaved halves; the mode and colour registers at 3D8h/3D9h), Hercules' 720 x 348 (B0000h, four
+  interleaved banks; 3B8h/3BFh), mode 13h (A0000h, 64 KB; the DAC at 3C7h-3C9h); INT 10h 00h/0Fh/10h answered;
+  3DAh's retrace as the window's frame; drawn scaled in a desktop window. EGA/VGA's planar modes, mode X and VESA
+  would need every write trapped and the card's work done in software (slow): they go full-screen by themselves
+  (a slow emulated EGA window is a later possibility). Loop A: CGA, Hercules and 13h test programs windowed against
+  their full-screen pictures.
+- **N6f, full-screen: Alt+Enter and switching.** **Alt+Enter** (the owner, 2026-11-29) takes a windowed machine
+  full-screen with the real card handed over: its mode set, its screen and palette copied in, the real video memory
+  mapped into it and its ports given to it, at the card's own speed; Alt+Enter again reads the card's state back
+  into GLOS's copy and puts it in its window again, where its mode can be windowed. A mode that can't (planar, mode
+  X, VESA) takes the real card at once, as a session does today. **Ctrl+Alt+Tab** gives the screen to the desktop
+  or another machine: a full-screen machine pauses, its VGA state saved (the registers, the DAC, the 256 KB of
+  planar memory, or the part of a VESA mode's frame buffer it uses) and put back when it is shown again. A
+  program's profile may say it starts full-screen. Loop A: a 13h program windowed, Alt+Enter, its picture on the
+  card the same, Alt+Enter back; a planar program switched away and back, its picture the same; a game paused (its
+  ticks stopped) and resumed.
 - **N6g, the system VM a BIOS's host.** DOS programs no longer run in the system VM (GLOS's own calls to the BIOS
   stay there); apps become processes of their own (`serve()`'s swapping of DOS's state goes: [Processes and
   machines](#processes-and-machines)).
