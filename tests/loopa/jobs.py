@@ -325,10 +325,6 @@ def native_args(name, args, own_shell=False, cwd=None):
         files.append(exe + "=/TEST/" + n)
         if not cmds:
             cmds = [("%s C:\\TEST\\%s %s" % (wrap, n, xargs)).strip()]
-    # DOSLFN left out: GLOS's own DOS has the long names, and DOSLFN loaded above it took them over (its sectors by
-    # INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, apilfn 2026-11-29). A game's runner
-    # loads it for the DOS of its baseline (Half-Life's). (A reference run keeps it: None below, its own arguments.)
-    cmds = [c for c in cmds if not re.match(r"(?i)^\s*([A-Z]:)?(\\?[^ ]*\\)?DOSLFN(\.COM)?(\s|$)", c)]
     if boot == "default" and not any(re.match(r"(?i)^\s*(C:\\TEST\\)?GLOS(\.EXE)?(\s|$)", c) for c in cmds):
         return None                             # (N7: no GLOS in it, a reference run, the program on DOS alone: it runs
                                                 # on Loop A's own DOS as it is, not GLOS's to start natively)
@@ -7000,19 +6996,18 @@ def api_lfn_case(profile, boot):
     has them; a folder and files made by their long names are listed with both names, and by their 8.3 names
     when asked; INFO takes long paths; a watch of the long-named folder is told of a file made there. DOSLFN
     stays resident under GLOS and after it (its interrupts hooked after GLOS's are passed on when GLOS leaves).
-    Natively the same checks are of GLOS's own DOS's long names, without DOSLFN."""
+    Natively the same checks are of GLOS's own DOS's long names: DOSLFN is the AUTOEXEC's still, and GLOS's DOS
+    doesn't run it ("long names are built into GLOS")."""
     tag = "%s-%s" % (profile, boot)
-    # Natively GLOS's own DOS has the long names (kernel/ndos), and they are what is tested: DOSLFN isn't loaded.
-    # (Loaded, it stays resident above GLOS's DOS and makes the long names itself, from the sectors that INT 21h
-    # 7305h reads, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
-    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE"] + GLOS_FILES
-    if not NATIVE:
-        args += ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
-                 "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"]
-    for c in ["SERSAY HX-START apilfn", None if NATIVE else "C:\\TEST\\DOSLFN.COM", "VECCHK save",
+    # Natively the long names are GLOS's own DOS's, and DOSLFN is the user's AUTOEXEC's as before: GLOS's DOS doesn't
+    # run it (EXEC says they are built in: kernel/ndos/dos21.c). (Run above GLOS's DOS, it took them over, making them
+    # from sectors read by INT 21h 7305h, which GLOS's DOS doesn't do: every long-name call failed, 2026-11-29.)
+    args = ["--machine", profile, "--boot-cfg", boot, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+            "--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM",
+            "--file", os.path.join(LFN, "CP437UNI.TBL") + "=/TEST/CP437UNI.TBL"] + GLOS_FILES
+    for c in ["SERSAY HX-START apilfn", "C:\\TEST\\DOSLFN.COM", "VECCHK save",
               "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\APITEST.EXE lfn", "VECCHK check", "SERSAY HX-DONE 0"]:
-        if c:
-            args += ["--cmd", c]
+        args += ["--cmd", c]
     st, serial = run("apilfn-" + tag, args)
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", serial)
     done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", serial)
@@ -9768,7 +9763,8 @@ def ndos_case(profile, card):
     prog = os.path.join(ROOT, "out", "bat", "ndos", "NHELLO.COM")
     os.makedirs(os.path.dirname(prog), exist_ok=True)
     open(prog, "wb").write(ndos_nhello())
-    agent = Agent("ndos-" + tag, profile, card, ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
+    extra = ["--file", os.path.join(LFN, "DOSLFN.COM") + "=/TEST/DOSLFN.COM"] if NATIVE else []
+    agent = Agent("ndos-" + tag, profile, card, extra + ["--scratch-hdd", "64", "--file", prog + "=/TEST/NHELLO.COM",
                                                  "--file", "build/ow/dos/NDOSTEST.EXE=/TEST/NDOSTEST.EXE",
                                                  "--file", "build/ow/dos/DOSDIFF.EXE=/TEST/DOSDIFF.EXE",
                                                  "--file", "build/ow/dos/CONTEST.EXE=/TEST/CONTEST.EXE",
@@ -9795,6 +9791,11 @@ def ndos_case(profile, card):
             before, after = vals[1], vals[-1]   # (the heap grows to its high-water mark in a run or two: seen
                                                 # 2026-11-22 on the bf6, 829 KB to 1021 KB once, then flat)
             ver = agent.ssh("ver")
+            if NATIVE:                          # (DOSLFN, as an AUTOEXEC.BAT has it: GLOS's DOS says why it doesn't run it)
+                dl = agent.ssh("C:\\TEST\\DOSLFN.COM")
+                checks["doslfn"] = dl[0] == 0 and "long names are built into GLOS" in dl[1]
+                if not checks["doslfn"]:
+                    info += " doslfn=%r/%d" % (dl[1][-120:], dl[0])
             # NS1c: a native volume on the scratch disk, a program copied onto it from C:, run from it.
             disks = agent.ssh("glos ndos disks")[1]
             blank = re.search(r"^(\d+) ata \d+ MB .* blank\r?$", disks, re.M)

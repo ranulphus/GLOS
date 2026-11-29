@@ -1565,6 +1565,28 @@ static int nls(struct dos_m *m, struct dos_regs86 *r, unsigned al)
     return ok(r);
 }
 
+/* DOSLFN (DOSLFN.COM, DOSLFN.EXE) by its name: GLOS's own DOS has the long names, and DOSLFN loaded above it took
+   them over, making them from sectors it reads by 7305h, which this DOS doesn't do (every long-name call failed:
+   N7's apilfn, 2026-11-29). So it isn't run: a line says why and the EXEC succeeds, so an AUTOEXEC.BAT or a game's
+   batch file goes on (the owner's choice, 2026-11-29). */
+static int builtin_doslfn(const char *path)
+{
+    const char *b = path, *p;
+    static const char *const names[] = { "DOSLFN.COM", "DOSLFN.EXE" };
+    unsigned k, i;
+
+    for (p = path; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; names[k][i] && b[i] && (b[i] >= 'a' && b[i] <= 'z' ? b[i] - 32 : b[i]) == names[k][i]; i++)
+            ;
+        if (!names[k][i] && !b[i])
+            return 1;
+    }
+    return 0;
+}
+
 static int exec_call(struct dos_m *m, struct dos_regs86 *r, unsigned al)
 {
     unsigned long pb = lin(r->es, r->bx), f1, f2;
@@ -1578,6 +1600,13 @@ static int exec_call(struct dos_m *m, struct dos_regs86 *r, unsigned al)
         return err(m, r, 0x02);
     if (al == 0x03)
         return done(m, r, overlay(m, path, rd16(m, pb), rd16(m, pb + 2)));
+    if (al == 0x00 && builtin_doslfn(path)) {
+        static const char said[] = "DOSLFN: long names are built into GLOS\r\n";
+
+        con_out(m, said, sizeof said - 1);
+        m->exit_code = 0;                       /* (4Dh: ended normally, 0) */
+        return ok(r);
+    }
     env = rd16(m, pb), toff = rd16(m, pb + 2), tseg = rd16(m, pb + 4);
     f1 = lin(rd16(m, pb + 8), rd16(m, pb + 6)), f2 = lin(rd16(m, pb + 12), rd16(m, pb + 10));
     /* (up to 127: a length of 127 is Windows 9x's sign of a longer line in CMDLINE, passed on as MS-DOS 7 does) */
