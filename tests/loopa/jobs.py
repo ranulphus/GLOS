@@ -369,7 +369,9 @@ def native_args(name, args, own_shell=False, cwd=None):
             lines += [":N7END"]
             NATIVE_STARTS[name] = len(at)
         if prog:                                # (N7: /RUN's program run from GLOS's shell, its exit code said (run_code),
-            lines += [" ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
+            # (START /WAIT: waited for to its end, as /RUN waits, though it becomes an app, which a terminal's run
+            # lets go on beside: APITEST many was killed by the GLOS EXIT after it, gate 2's api-bf6-default)
+            lines += ["START /WAIT " + " ".join(prog), "SERSAY HX-RUN-CODE %ERRORLEVEL%"] + cmds[at[0] + 1:] + ["GLOS EXIT"]
                                                 # the lines after GLOS.EXE run there too, then GLOS's end: VECCHK,
                                                 # VMODE and SBCHK then look at what GLOS's session put back)
     work = os.path.join(ROOT, "out", "native-img", name)
