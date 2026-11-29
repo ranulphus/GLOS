@@ -274,7 +274,10 @@ def native_args(name, args):
             exe, wrap, xargs = (args[i + 1] if a == "--exe" else exe, args[i + 1] if a == "--wrap" else wrap,
                                 args[i + 1] if a == "--args" else xargs)
             i += 2
-        elif a in ("--game", "--ovl", "--net-dos", "--floppy", "--hdd", "--games-file"):
+        elif a in ("--game", "--games-file"):  # (a game's D: beside the native disk: run.py attaches it, N7)
+            rest += [a, args[i + 1]]
+            i += 2
+        elif a in ("--ovl", "--net-dos", "--floppy", "--hdd"):
             raise HostedOnly(a[2:])
         else:
             rest.append(a)
@@ -363,6 +366,9 @@ def native_args(name, args):
         src, to = f.split("=", 1) if "=" in f else (f, "/TEST/" + os.path.basename(f).upper())
         if to.upper() == "/TEST/GLOS.EXE":
             continue                            # (GLOSLDR.SYS is the loader here)
+        if to.replace("\\", "/")[:2].upper() == "D:":
+            rest += ["--file", f]               # (onto the game's D:, which run.py makes and fills)
+            continue
         has_dir = True
         put.append((src if os.path.isabs(src) else os.path.join(ROOT, src)) + "=" + to.replace("/", "\\"))
     if not has_dir:                             # (C:\TEST, RUN.BAT's folder, even with nothing of the case's in it)
