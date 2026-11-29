@@ -44,6 +44,7 @@ struct ndcmd {
     void (*kick)(void);
     struct ndm *machine;                /* NDOS RUN's, while it runs: what the client types goes to it */
     int exclusive;                      /* FORMAT: no other NDOS command meanwhile (the rest run side by side: N6a) */
+    char tail[130];                     /* RUN's command tail (its own: commands run at once) */
     u8 pre[1024];                       /* ... and what was typed before it started */
     u32 npre;
 };
@@ -310,17 +311,19 @@ static int cmd_format(struct ndcmd *c, u32 n)
 
 static int cmd_disks(struct ndcmd *c)
 {
-    static unsigned char s[512];
+    static unsigned char s[512];                /* (under mount_mx: DISKS may run beside another command, N6a) */
     struct mbr_part p;
     struct ata_dev *a;
     int i;
 
+    kmutex_lock(&mount_mx);
     for (i = 0; (a = ide_dev(i)) != 0; i++) {
         if (!a->present)
             continue;
         say(c, "%d %s %u MB \"%s\" %s\n", i, a->atapi ? "atapi" : "ata", (u32)(a->sectors_lo / 2048), a->model,
             a->atapi ? "" : native_part(a, s, &p) == 0 ? "native" : is_blank(s) ? "blank" : "in use");
     }
+    kmutex_unlock(&mount_mx);
     return 0;
 }
 
@@ -461,12 +464,13 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     name[sizeof name - 1] = 0;
     tail = strchr(name, ' ');
     if (tail) {
-        static char t[130];                     /* (DOS's tail keeps the space before it: " abc") */
+        char *t = c->tail;                      /* (DOS's tail keeps the space before it: " abc"; the command's own,
+                                                   not a static: two RUNs at once had one, 2026-11-29) */
 
         *tail++ = 0;
         t[0] = ' ';
-        strncpy(t + 1, tail, sizeof t - 2);
-        t[sizeof t - 1] = 0;
+        strncpy(t + 1, tail, sizeof c->tail - 2);
+        t[sizeof c->tail - 1] = 0;
         tail = t;
     }
     if (!strcmp(name, "HELLO") || !strcmp(name, "hello")) {
