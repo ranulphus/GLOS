@@ -1401,9 +1401,10 @@ the sessions' one-at-a-time (`session.c`, the agent's jobs). Volumes are mounted
 **Order:** N6a, N6b and N6c first (text programs side by side, what the owner asked for on 2026-11-13), then N6d
 (DJGPP programs), N6e and N6f (games), N6g, with N6h's cases growing at each step.
 
-**Open (for the owner):** the switch key (Ctrl+Alt+Tab proposed: Alt+Tab is the desktop's); whether a background
-text machine's sound is heard (proposed: yes, mixed); a machine's memory (proposed: 640 KB, XMS and EMS from the
-program's profile, as a session's DPMI memory is capped today).
+**Decided the same day (the owner):** the switch key is **Ctrl+Alt+Tab** (Alt+Tab is the desktop's); a background
+text machine's sound **is heard, mixed in** (a paused graphics machine's is silent); a machine's memory is **640 KB,
+with XMS, EMS and DPMI capped by the program's profile** (`[program NAME]`, GLOS.CFG's defaults), as a session's DPMI
+memory is capped today.
 
 ## N7: Loop A and the gate on native boots
 
