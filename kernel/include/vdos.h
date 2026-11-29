@@ -14,6 +14,9 @@ int vdos_on(void);                      /* 1 once it answers the system VM's INT
 /* INT n (20h, 21h): ret the program's return address, at the INT's own (a call made again after a wait),
    via_arpl when it came through the vector (a far call). */
 void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);
+/* The window's depth while it is open (rm_nesting() as its nested call was made), else 0: the kill ends that nest
+   (rm_nest_end) rather than killing into it, and the call in progress is given up (vdos.c, N7). */
+int vdos_window_depth(void);
 int vdos_arpl(struct trapframe *tf);    /* a #UD at INT 21h's or 20h's ARPL: 1 if it was one, answered */
 
 /* Native machines on the system VM's drives (N6a, kernel/vm/ndm.c): its fixed disks' volumes (no floppy drive, CD
