@@ -115,6 +115,36 @@ choice, question 3):
 Also: the cable link (SLIP/PLIP) and SSH's forwarding shown and changed the same way; a firewall is not proposed
 (GLOS listens only where its services say: SERVICES and NETSTAT -a show them).
 
+### C3's steps (2026-11-29)
+
+What is there: `NETWORK` (the card, its address, counters; `NETWORK resolve`), lwIP with DHCP, DNS, IGMP (mDNS)
+and the host name; `[net]` has `hostname`, `card` and the cable's keys, applied at the next start. No static
+address, no raw PCBs (`LWIP_RAW` 0), no live change. The commands are GLOS's own (the kernel's shell host:
+they need lwIP's state, read and changed on the net thread by `net_run`), each by its Windows name and its Linux
+one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.EXE).
+
+1. **C3a, addresses, live and saved:** `[net] address` (`dhcp`, or `a.b.c.d/nn`), `gateway`, `dns` (two at most),
+   applied at once (the netif's address, DHCP stopped or started, the resolver's servers) and saved, as CONFIG
+   SET does; the Control Panel's Network page gets the rows (its masks: gate 72's lesson). `IPCONFIG` (`/ALL`:
+   the card, its MAC, DHCP's server and lease, DNS), `IPCONFIG /RENEW` and `/RELEASE`, `IPCONFIG /SET
+   ADDRESS/NN [GATEWAY] [DNS ...]` and `IPCONFIG /SET DHCP`; `ip addr` (show, `add`, `del`), `ifconfig` (show);
+   `HOSTNAME [name]` and `hostname` (the name now, mDNS's and DHCP's, and saved).
+2. **C3b, ping and trace:** `LWIP_RAW` on; `PING host [-n N] [-l size] [-w ms] [-t]` and `ping [-c N] [-s size]
+   [-W s]`, ICMP echo with the times and the summary as Windows and Linux say them; `TRACERT host` and
+   `traceroute host`: echoes with the TTL stepped, the time-exceeded answers caught by the raw PCB. Ctrl+C ends
+   them with the summary.
+3. **C3c, the tables:** `NSLOOKUP name [server]`, `host name [server]` and `dig name [@server] +short` (GLOS's
+   resolver, or a query of GLOS's own sent to the server named); `NETSTAT [-a] [-n] [-r]` and `ss -tuln` (lwIP's
+   TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;
+   `ROUTE PRINT`, `ROUTE ADD`/`DELETE` and `ip route` (the default gateway, and a few routes more by lwIP's
+   route hook, saved as `[net] routes`).
+4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
+   `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
+
+Each step: host tests where the logic is plain C (the commands' parsing and output against made-up states), a
+Loop A case on the bf6 and the 486 (SLiRP answers ping and DNS; a second machine for nc and ARP), MS-DOS 7.1 has
+none of these commands, so Windows' and Linux's usual output is followed.
+
 ## Decided by the owner (2026-11-27, question tool)
 
 1. **Linux names: "Real tools, Linux flags"**: small tools with the flags and output people type from habit (ls -la,
