@@ -84,9 +84,19 @@ struct ndm {
     u32 owed;
     u8 p61;
     struct waitq wq;                    /* its HLT: woken by an interrupt for it, or the next timer period */
+    /* its 8042 (N6b): set 1 scan codes from what's typed for it, a byte presented at a time on IRQ 1 (port 60h
+       gives it again until the next comes, after that interrupt has ended: a handler that chains to the BIOS's
+       reads it twice); the controller's command byte; a command's data byte awaited */
+    struct {
+        u8 q[128];
+        u32 qh, qt;
+        u8 out, full, cmd, want;
+    } kb;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
+
+static u8 kb_data(struct ndm *m);             /* (its keyboard: below) */
 
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
@@ -466,6 +476,11 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
     else if (n == 0x29) {
         c = (char)(tf->eax & 0xFF);             /* (DOS's fast console output) */
         say(m, &c, 1);
+    } else if (n == 0x09) {                     /* (the BIOS's keyboard handler: the byte taken, the IRQ ended; the
+                                                   key is in GLOS's DOS's ring already, for INT 16h) */
+        if (m->kb.full)
+            kb_data(m);
+        vpic_write(&m->pic, 0x20, 0x20);
     } else if (n == 0x08)
         timer_int(m, tf);
     else if (n == 0x1C)
@@ -492,6 +507,86 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         unanswered(m, tf, n);                   /* (INT 2Fh's install checks: none installed, as plain DOS) */
 }
 
+/* ---- its keyboard (N6b) */
+
+static void kb_put(struct ndm *m, u8 b)
+{
+    if (m->kb.qh - m->kb.qt < sizeof m->kb.q)
+        m->kb.q[m->kb.qh++ % sizeof m->kb.q] = b;
+}
+
+/* The next byte presented, when the last has been read and its interrupt has ended (ndm_return). */
+static void kb_feed(struct ndm *m)
+{
+    if (m->kb.full || m->kb.qh == m->kb.qt || ((m->pic.p[0].irr | m->pic.p[0].isr) & 2))
+        return;
+    m->kb.out = m->kb.q[m->kb.qt++ % sizeof m->kb.q];
+    m->kb.full = 1;
+    if (m->kb.cmd & 1)                          /* (the command byte's keyboard interrupt on) */
+        vpic_raise(&m->pic, 1);
+}
+
+/* A key of GLOS's DOS's ring (scan code << 8 | character) as a keyboard sends it: its make and break codes, the
+   shift or control key round it when the character needs one. */
+static void kb_key(struct ndm *m, unsigned k)
+{
+    static const char shifted[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()_+{}|:\"<>?~";
+    u8 scan = (u8)(k >> 8), ch = (u8)k, mod = 0;
+
+    if (!scan || scan >= 0x80)
+        return;
+    if (ch && strchr(shifted, ch))
+        mod = 0x2A;                             /* (left shift) */
+    else if (ch && ch < 0x20 && ch != 0x0D && ch != 0x08 && ch != 0x09 && ch != 0x1B)
+        mod = 0x1D;                             /* (control) */
+    if (mod)
+        kb_put(m, mod);
+    kb_put(m, scan);
+    kb_put(m, (u8)(scan | 0x80));
+    if (mod)
+        kb_put(m, (u8)(mod | 0x80));
+}
+
+static u8 kb_status(const struct ndm *m) { return (u8)(0x14 | m->kb.full); }     /* (self-tested, not locked) */
+
+static u8 kb_data(struct ndm *m)
+{
+    m->kb.full = 0;
+    return m->kb.out;
+}
+
+static void kb_command(struct ndm *m, u8 v)     /* port 64h */
+{
+    switch (v) {
+    case 0x20:                                  /* the command byte, read */
+        m->kb.out = m->kb.cmd, m->kb.full = 1;
+        break;
+    case 0x60: case 0xD1:                       /* the command byte, written; the output port (A20: not its) */
+        m->kb.want = v;
+        break;
+    case 0xAA:                                  /* the self-test */
+        m->kb.out = 0x55, m->kb.full = 1;
+        break;
+    default:                                    /* (AD/AE, the keyboard off and on, and the rest: taken) */
+        break;
+    }
+}
+
+static void kb_write(struct ndm *m, u8 v)       /* port 60h */
+{
+    if (m->kb.want) {
+        if (m->kb.want == 0x60)
+            m->kb.cmd = v;
+        m->kb.want = 0;
+        return;
+    }
+    kb_put(m, 0xFA);                            /* (the keyboard's ACK; a reset passes its test) */
+    if (v == 0xFF)
+        kb_put(m, 0xAA);
+    else if (v == 0xF2)
+        kb_put(m, 0xAB), kb_put(m, 0x83);
+}
+
 /* ---- its ports (N6b): the PIC pair, PIT channel 0, port 61h; every other port reads all ones and takes no
    write, said in the log (the first few) */
 
@@ -508,6 +603,10 @@ static u8 in8(struct ndm *m, u32 port)
         return vpic_read(&m->pic, (u16)port);
     case 0x40:
         return vpit_read(&m->pit);
+    case 0x60:
+        return kb_data(m);
+    case 0x64:
+        return kb_status(m);
     case 0x61:                                  /* (the refresh bit toggles, as programs' delay loops wait for) */
         m->p61 ^= 0x10;
         return m->p61;
@@ -528,6 +627,12 @@ static void out8(struct ndm *m, u32 port, u8 v)
         return;
     case 0x43:
         vpit_control(&m->pit, v);
+        return;
+    case 0x60:
+        kb_write(m, v);
+        return;
+    case 0x64:
+        kb_command(m, v);
         return;
     case 0x61:
         m->p61 = (u8)((m->p61 & 0x10) | (v & ~0x10));
@@ -691,6 +796,7 @@ void ndm_return(struct trapframe *tf)
         m->owed--;                              /* (one at a time: the next once this one has ended) */
         vpic_raise(&m->pic, 0);
     }
+    kb_feed(m);
     if (vif_of(m, tf) && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0)
         reflect(m, tf, (u32)vec);
     if (vm.vme) {
@@ -720,10 +826,13 @@ static void key_idle(void *ctx)
 
 void ndm_type(struct ndm *m, const u8 *b, u32 n)
 {
-    u32 f = irq_save();
+    u32 f = irq_save(), h = m->dos.khead, k;
 
     dos_type(&m->dos, b, n);
+    for (k = h; k != m->dos.khead; k++)         /* (each key as its 8042 sends it, N6b) */
+        kb_key(m, m->dos.keys[k % (sizeof m->dos.keys / sizeof m->dos.keys[0])]);
     thread_wake(&m->kq);
+    thread_wake(&m->wq);
     irq_restore(f);
 }
 
@@ -854,6 +963,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     vpic_reset(&m->pic, 0x08, 0x70, 0xFFF8);   /* (the BIOS's vectors; IRQ 0, 1 and 2 open, as at a DOS prompt) */
     vpit_reset(&m->pit, timer_ticks());
+    m->kb.cmd = 0x45;                           /* (the BIOS's: the keyboard's interrupt on, translation, system flag) */
     e = image ? dos_m_start_image(&m->dos, name, image, len, tail ? tail : "", &r)
               : dos_m_start(&m->dos, path, tail ? tail : "", &r);
     if (e) {

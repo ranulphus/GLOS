@@ -9981,13 +9981,16 @@ def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
     other to 70 Hz, each counting its own INT 08h over two seconds (each its own rate, within 5%), and reading its
-    count from port 40h. No machine faults, nothing panics, GLOS ends cleanly."""
+    count from port 40h; KBDTEST in two machines at once, each typed its own line on its command's input, each
+    handler seeing its own set 1 scan codes from port 60h (the shift round capitals) and INT 16h its own line. No
+    machine faults, nothing panics, GLOS ends cleanly."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "nddev-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--file", "build/ow/dos/KBDTEST.EXE=/TEST/KBDTEST.EXE",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
     checks, info = {"listen": agent.listening()}, ""
     try:
@@ -10008,6 +10011,34 @@ def ndos_dev_case(profile, card):
                 checks["rate-%d" % hz] = r[0] == 0 and bool(m) and abs(rate - hz) <= hz * 0.05
                 checks["count-%d" % hz] = bool(m) and m.group(2) == "ok"
                 info += " %d=%s" % (hz, rate if m else repr(r[1][-80:]))
+            # Keys: two machines, each its own line typed on its own command's input.
+            want = {b"ab1\r": "KBDTEST line=ab1 scans=1E 9E 30 B0 02 82 1C 9C",
+                    b"XY\r": "KBDTEST line=XY scans=2A 2D AD AA 2A 15 95 AA 1C 9C"}
+            kout = {}
+
+            def typed(keys):                    # (typed once its handler is in: keys typed ahead go to the BIOS's,
+                p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "glos ndos run C:\\TEST\\KBDTEST.EXE"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                time.sleep(4)                   # as on a PC)
+                try:
+                    p.stdin.write(keys)
+                    p.stdin.flush()
+                    o, e = p.communicate(timeout=120)
+                    kout[keys] = (p.returncode, o.decode("latin-1"), e.decode("latin-1"))
+                except (subprocess.TimeoutExpired, OSError) as x:
+                    p.kill()
+                    kout[keys] = (255, "", repr(x))
+            ts = [threading.Thread(target=typed, args=(k,)) for k in want]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for k, w in want.items():
+                r = kout.get(k) or (255, "", "")
+                ok = r[0] == 0 and w in r[1]
+                checks["keys-" + k.decode().strip()] = ok
+                if not ok:
+                    info += " keys(%s)=%r/%d" % (k.decode().strip(), r[1][-120:], r[0])
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
