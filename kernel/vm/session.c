@@ -211,6 +211,7 @@ void session_kill(u8 mode, u8 leds)
     display_card_settle();                      /* (as at a session's end) */
     remode = remode_to(mode);
     vm_wr8(0x417, (u8)((vm_rd8(0x417) & ~0x70) | leds));
+    vkbc_leds((u8)(leds >> 4 & 7));             /* (their lights by GLOS, now: vkbc.c says why) */
     sb_stop();
     kprintf("GLOS-SESSION kill-restore mode=%02x%s ticks=%u\n", mode, remode ? " remode=1" : "", clock_right());
 }

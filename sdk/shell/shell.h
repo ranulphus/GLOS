@@ -95,7 +95,9 @@ struct sh_host {
        a redirection: the DOS's COMMAND.COM has the line); name the command's first word. 1: under way
        (sh_ended() at its end); 0: started and left to itself (detach); -1: it can't be run. */
     int (*run)(void *ctx, const char *command, const char *prog, const char *name, const char *cwd, const char *env,
-               int detach);
+               int detach);                     /* (detach 1: START's, not waited for; 2: START /WAIT's, waited for
+                                                   to its end even when it becomes an app, which a terminal's run lets
+                                                   go on beside) */
     /* A host that finds programs itself (the kernel's, for a line with no terminal: the agent's search, as
        before there was this shell): 1, and what is no built-in is run as it is typed, prog 0, with nothing
        looked for and no "Bad command" of the shell's. May be 0. */

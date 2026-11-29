@@ -128,6 +128,7 @@ void vm_exception(struct trapframe *tf);        /* a CPU exception from V86 mode
 void vm_return(struct trapframe *tf);           /* last thing before IRET to V86 mode */
 void vm_int(struct trapframe *tf, u8 n, u32 ret_ip);    /* real-mode INT n through the IVT */
 void vm_kill_now(struct trapframe *tf);         /* the kill (Ctrl-Alt-Shift-Esc's), now */
+void vm_kill_window(void);                      /* a kill asked for: GLOS's DOS's open window ended first (no return) */
 int vm_restore_child(void);                     /* after DOS aborted the current PSP's child: as a kill leaves it */
 void vm_idle(u32 until);                        /* block until a deliverable IRQ, a kill or tick `until` (0: none) */
 void vm_set_a20(int on);
@@ -181,6 +182,7 @@ void vkbc_irq(struct trapframe *tf);
 void vkbc_tick(void);
 u8 vkbc_cmd(void);
 void vkbc_restore(u8 cmd);
+void vkbc_leds(u8 l);                           /* the lock keys' lights set now, the BIOS told so (a kill's) */
 void vkbc_vmouse(int on);
 int  vkbc_peek(u8 *b);                          /* the output buffer's byte (0: the mouse's) */
 int  vkeyb_int09(void);                         /* vkeyb.c: INT 09h's ARPL, 1 if GLOS answered the key */
