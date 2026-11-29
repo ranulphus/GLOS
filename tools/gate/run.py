@@ -123,8 +123,9 @@ survey.SUITES.setdefault("quake2", dict(kind="script", cwd=DOSGL, cmd=["tools/qu
 
 # --native (N7, docs/v1/native-dos.md; the owner, 2026-11-29: the census gate's games on native GLOS): each program's
 # GLOS runs on a native disk (tests/loopa/jobs.py's native_args: its files and RUN.BAT's lines, GLOS's own shell in
-# place of GLOS as DOS's shell, a game's D: beside it), its baselines still plain DOS's; HIMEMX boots and the script
-# cells but Quake 2 are not native runs (said, not failed). Quake 2 natively is its map run with no DOSLFN (GLOS's
+# place of GLOS as DOS's shell, a game's D: beside it), its baselines still plain DOS's; a game's own runner (GLQuake,
+# Half-Life, PrBoom) gives its run.py call (RetroGPU's run.py: LOOPA_ARGS_OUT) and that is made native the same way;
+# HIMEMX boots are not native runs (said, not failed). Quake 2 natively is its map run with no DOSLFN (GLOS's
 # own DOS answers 71A0h) and its console to C:\OUT\Q2OUT.TXT, which must not say "Long file name support not
 # detected" (q2dos's Sys_DetectLFN, seen in a hosted FreeDOS run): GLOS's long names, by a real program.
 NATIVE = False
@@ -321,8 +322,21 @@ def run_program(job, spec, args, dest, during=None):
         out = os.path.join(spec["cwd"], "out", name)
         env.update(MGAHAL_DIR=MGA, NAME=name, LOOPA_EXTRA_ARGS=" ".join(shlex.quote(a) for a in args))
         cmd = spec["cmd"]
+    cwd = spec["cwd"]
+    if NATIVE and spec["kind"] == "script" and "--boot-cfg" in args:
+        # (a game's own runner natively: its run.py call written out instead of made (LOOPA_ARGS_OUT), those
+        # arguments made a native disk's, and run.py run with them here, its results this gate's own)
+        argf = os.path.join(OUT, name + ".args.json")
+        subprocess.run(cmd, cwd=spec["cwd"], env=dict(env, LOOPA_ARGS_OUT=argf), stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        got = json.load(open(argf))
+        run_args = loopa_jobs.native_args(name, got["args"], own_shell=True, cwd=got["cwd"])
+        img = run_args[run_args.index("--hdd") + 1]
+        out, cwd = os.path.join(MGA, "out", "gate", name), got["cwd"]
+        cmd = [os.path.join(MGA, "tools/dev"), "python3", os.path.join(MGA, "tools/loopa/run.py")] + run_args + [
+            "--name", name, "--out", out]
     shutil.rmtree(out, ignore_errors=True)
-    p = subprocess.Popen(cmd, cwd=spec["cwd"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     extra = during(out) if during else None
     p.wait()
     if img:
@@ -336,7 +350,7 @@ def run_program(job, spec, args, dest, during=None):
             if fn.lower().endswith((".png", ".ppm") + ((".txt",) if NATIVE and sub else ())) \
                     and not fn.startswith("screen-") and not fn.endswith(".diff.png"):
                 shutil.copyfile(os.path.join(d, fn), os.path.join(dest, fn))
-    if spec["kind"] == "script":
+    if spec["kind"] == "script" and not img:
         shutil.rmtree(out, ignore_errors=True)  # not ours to leave in DOS-GL's out/
     return extra
 
@@ -477,9 +491,8 @@ def program_job(cell, job, spec, boot, kill_at, fresh, direct):
     res = []
     if NATIVE and cell == "quake2":
         spec = Q2_NATIVE
-    if NATIVE and (boot != "default" or spec["kind"] != "run"):
-        return [("%s/%s/%s" % (cell, job, boot), True, "not a native run (%s)" % (
-            "a DOS's own set-up, %s" % boot if boot != "default" else "a script's own runs"))]
+    if NATIVE and boot != "default":
+        return [("%s/%s/%s" % (cell, job, boot), True, "not a native run (a DOS's own set-up, %s)" % boot)]
     how = baseline(job, spec, boot, os.path.join(d, "base"), fresh)
     base_st = read(os.path.join(d, "base", "status")).strip()
     res.append(("%s/%s/%s/base" % (cell, job, boot), base_st == "PASS", "%s (%s)" % (base_st, how)))
