@@ -10252,8 +10252,11 @@ def apps_case(profile, card):
         t0 = time.time()
         while time.time() - t0 < 300 and "HX-AGAIN" not in agent.log():
             time.sleep(1)
+        before = agent.log().split("HX-AGAIN")[0]
+        if NATIVE:                              # (N7: the second start is a boot's, before RUN.BAT's HX-AGAIN, and
+            before = before[:before.rfind("GLOS-BOOT step=start")]  # starts the service again: the first's alone)
         checks["exit-with-service"] = "HX-AGAIN" in agent.log() \
-            and agent.log().split("HX-AGAIN")[0].count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
+            and before.count("GLOS-SERVICE start name=APPTEST.EXE") == 5   # (not again as it left)
         agent.opts = plain
         checks["listen-again"] = agent.listening(after="HX-AGAIN")
         checks["svc-at-start"] = svc_said("start name=APPTEST.EXE", 6) and svc(r"^service APPTEST\.EXE running seq=\d+ restarts=0 ") \
