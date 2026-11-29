@@ -305,6 +305,8 @@ def run_program(job, spec, args, dest, during=None):
     os.makedirs(dest)
     env = dict(os.environ, MGA_DOCKER_NETWORK="host")
     env.pop("MGA_CARD", None)
+    if NATIVE and not env.get("MGA_EXTRA_DIR"):
+        env["MGA_EXTRA_DIR"] = ROOT             # (the native disk is this tree's: run.py's container must see it)
     name = "gate-" + os.path.relpath(dest, OUT).replace(os.sep, "-")      # (unique: runs go in parallel)
     img = None
     if spec["kind"] == "run":
