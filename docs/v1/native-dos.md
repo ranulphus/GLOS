@@ -1499,6 +1499,35 @@ Terminal's side (the card's ROM fonts by INT 10h 1130h, the resize, the default 
   SCRDRAW late's switch by the fault, TIMERTST plain) and `ndshell` (an interactive SSH session: TIMERTST plain,
   SCRDRAW on the alternate screen, the prompt after it): bf6 and 486.
 
+### N6d, the design (2026-11-29, before building)
+
+A survey of the DPMI host (kernel/dpmi, ~4,000 lines) found it per-context in its data (`struct dpmi_ctx`: CR3,
+LDT, the virtual IDT, callbacks, levels, the locked and real-mode stacks, blocks) but the one system VM's in its
+control path. A machine's thread is closer to a session's (a client on the thread that runs its V86 code) than to an
+app's (whose real-mode calls the VM thread makes for it). The steps, each with its Loop A proof:
+- **N6d.1, real-mode calls on the machine's thread:** `rm_call`'s nest stack and depth per thread (the machine's,
+  the system VM's) instead of `nests[]`/`depth`; its V86 stack and IVT reached through the machine's window; a nest
+  ARPL in the machine's memory that `ndm_exception` passes to `rm_nest_return`; the system VM's hooks (INT 15h's
+  A20, the disk cache's INT 13h, the agent's INT 21h, INT 10h's shot) skipped for a machine; one virtual IF (rm_call's
+  `current->vif`, ndm.c's `m->vif` without VME).
+- **N6d.2, a context of its own:** `m->dpmi` (not `thread->ctx`, which is the machine), loaded by `user_switch` for
+  TU_NDOS when present; its CR3 the machine's space (PDE 0 its own table, the trampoline frame mapped at 3FF000h by
+  `mm_space_set`); `ctx_destroy` freeing only the user region's tables (a new mm helper) and going back to the
+  machine's space; `mm_space_free_low` skipping frames not the machine's own (MM_MAPPED). The mode switch from the
+  machine's INT 2Fh 1687h: the entry's ARPLs (mode switch, nest, raw switch, RETF, term, 32 callbacks: ~80 bytes) in a
+  block from its own MCB chain; `frame_cap` from its profile.
+- **N6d.3, the control path:** `dpmi_return`'s machine branch (its stop, its PIC's IRQs offered to the client's
+  handlers first, its owed ticks), `general_protection`'s ports and HLT to the machine's, `dpmi_trap`'s write to a
+  seamless machine's read-only screen taking it, `dpmi_end` and `crash_report` ending the machine through its DOS,
+  the vendor entry refusing to make an app of a machine's client; `rmcb_owner` and `rm_vector` per machine.
+- **N6d.4, XMS and EMS:** XMS's state per machine over the shared pool (handles owned, freed at its end, capped by
+  its profile; handle 0 through its window; an HMA of its own frames at 100000h-10FFFFh, A20 by its PTEs); EMS: a
+  `struct ems` per machine (ems.c is plain C already; a teardown to add), a 64 KB frame in its empty D0000h, its
+  pages by its PTEs and its window, EMMXXXX0 per machine (`dos_emm_dev` per `dos_m`), GLOS's DOS's bounds widened to
+  the frame.
+- **Loop A:** the dpmi suite's programs (DPMICONF, the DJGPP tests, CWSDPMI's lazy cases), XMSTEST and EMSTEST in
+  two machines at once; then the machines the shell's rule (no profile needed) once N6e and N6f give them graphics.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
