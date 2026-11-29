@@ -1470,6 +1470,35 @@ all ones, a write goes nowhere, the first few said in the log):
   at 1000 Hz and 70 Hz; KBDTEST's scan codes and line; MOUSTST's position, presses and events; SBTEST's every case;
   CLOCKCHK's RTC. (The game port has no case yet: Loop A gives no joystick to a native boot's machines.)
 
+### N6c, as built (2026-11-29, branch n6c)
+
+The owner's choices of 2026-11-29: a DOS text program goes **through xterm** (a Terminal tab, SSH), the Terminal in
+the VGA's ROM font, "Terminal and DOS as seamless as possible"; a program that takes the screen uses the tab's
+**alternate screen** (the shell's history back at its end), and the Terminal's **window resizes** to its screen at
+the font's natural size (80x25 by default; the desktop's default resolution to go to 800x600 or 1024x768). The
+Terminal's side (the card's ROM fonts by INT 10h 1130h, the resize, the default size) is GLOS's.
+- **Its screen:** 32 KB of frames of its own at B8000h; INT 10h's text services answered by GLOS (modes 0-3 and 7,
+  the cursor and its shape, scrolls, character and attribute reads and writes, teletype, 1003h's blink, 11h's 25,
+  28 and 50 rows, 12h, 13h, 1Ah); the CRTC's cursor registers, 3DAh's retrace, the attribute controller's blink;
+  DOS's console output on it.
+- **Through xterm** (`kernel/vm/vtext.c`, `tests/host/vtext_test.c`): only what changed, a row's cost measured
+  before it is sent: CSI row;col H, SGR in the VGA's colours (blink SGR 5, a bright background 100-107 when bit 7
+  isn't blink), CP437 as UTF-8 with its glyphs for 00h-1Fh and 7Fh, CSI 8;rows;cols t and CSI 4;height;width t
+  for a size (the font's height from the BDA), the cursor shown or hidden from its shape; 30 times a second at
+  most, the reader woken so.
+- **Seamless** (`NDM_SEAMLESS`): plain text in the terminal until the program takes its screen (INT 10h's mode set,
+  cursor, scroll or writes; the CRTC's cursor; a write to B8000h, its pages read-only until then, the fault taking
+  the screen); then CSI ?1049h, its screen, and CSI ?1049l at its end. `NDOS RUN /S` and `/T` (its screen from
+  the start) for the tests.
+- **The shell's** (`kernel/shell/shsess.c`): at a terminal (not the PC's own console), a program whose profile has
+  `machine = 1` runs in a seamless machine of its own, in the shell's folder with its variables; the terminal's
+  bytes typed to it, its end the shell's ERRORLEVEL, what it never read the shell's type-ahead. Opt-in until
+  DPMI, EMS and graphics modes are machines' too (N6d-N6f); then machines can be the rule. A folder or path a
+  machine's DOS can't hold (64 and 127 bytes) runs on the system VM as before.
+- **Loop A** (`loopa-ndos` natively): `ndtext` (SCRDRAW's screen played back from the stream, `/T` and seamless,
+  SCRDRAW late's switch by the fault, TIMERTST plain) and `ndshell` (an interactive SSH session: TIMERTST plain,
+  SCRDRAW on the alternate screen, the prompt after it): bf6 and 486.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
