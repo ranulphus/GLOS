@@ -10245,6 +10245,58 @@ def ndos_text_case(profile, card):
         not bad
 
 
+def ndos_shell_case(profile, card):
+    """N6c (docs/v1/native-dos.md, N6): the shell's DOS programs in machines of their own, at a terminal, on a native
+    boot, seamless (the owner's "Terminal and DOS should be as seamless as possible"). An interactive SSH session
+    (a terminal: ssh -tt) where GLOS.CFG's profiles say machine = 1 for TIMERTST and SCRDRAW: in C:\\TEST, TIMERTST
+    100's line comes as plain text; SCRDRAW comes on the alternate screen (CSI ?1049h, its screen, ?1049l) and the
+    shell's prompt after it; both ran in machines on the system VM's drives, in the shell's folder. GLOS ends
+    cleanly."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndshell-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndshell-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6c's shell", "[program SCRDRAW.EXE]", "machine = 1",
+                                                "[program TIMERTST.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    out = b""
+    try:
+        if checks["listen"]:
+            p = subprocess.Popen(agent.opts + ["-tt", "glos@127.0.0.1"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for line, wait in ((b"cd \\TEST\r", 3), (b"TIMERTST 100\r", 8), (b"SCRDRAW\r", 10), (b"exit\r", 3)):
+                p.stdin.write(line)
+                p.stdin.flush()
+                time.sleep(wait)
+            try:
+                out, _ = p.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, _ = p.communicate()
+            t = out.find(b"TIMERTST hz=100")
+            a, z = out.find(b"\x1b[?1049h"), out.rfind(b"\x1b[?1049l")
+            checks["plain"] = t >= 0 and (a < 0 or t < a)
+            g, cur, _, _ = xterm_screen(out[a:z] if a >= 0 and z > a else b"")
+            checks["seamless"] = a > t and z > a and bytes(g[2][x][0] for x in range(5, 18)) == b"Hello, screen"
+            checks["prompt-after"] = z >= 0 and b"TEST>" in out[z:]
+            info += " bytes=%d" % len(out)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["machines"] = len(re.findall(r"GLOS-NDOS start prog=(?:TIMERTST|SCRDRAW)\.EXE .* drives=system", text)) == 2
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    if not checks.get("plain", True) or not checks.get("seamless", True):
+        info += " out=%r" % out[:200]
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def thr_case(profile, card):
     """An app's own threads (API 2.0's THREAD, phase B step 4; tests/api/thrtest.c, docs/supervisor.md 12.7),
     THRTEST through the agent: every case of its own (threads computing, allocating and doing file I/O at once; a
@@ -15370,6 +15422,7 @@ def main():
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
             res += matrix(ndos_dev_case, cases, a.jobs)
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
+            res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]

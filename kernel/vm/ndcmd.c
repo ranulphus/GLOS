@@ -488,7 +488,7 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     } else if (name[0] && name[1] == ':' && name[0] != 'N' && name[0] != 'n') {
         const char *b = strrchr(name, '\\');  /* (a drive of the system VM's: a machine on its drives, N6a) */
 
-        m = ndm_start_dos(name, b ? b + 1 : name + 2, tail ? tail : "", relay, c, flags, &e);
+        m = ndm_start_dos(name, b ? b + 1 : name + 2, tail ? tail : "", relay, c, flags, 0, 0, &e);
     } else {
         const char *b;
 

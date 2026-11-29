@@ -144,7 +144,9 @@ int dos_ctrl_c_end(struct dos_m *m, struct dos_regs86 *r);
    environment, the memory chain; drive (2: C:) volume v, the current drive. */
 void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
                 struct fsv_vol *v, int drive, int cp);
-/* ... with one more variable in the root's environment ("BLASTER=...": a native machine's card, N6b), or none. */
+/* ... with more variables in the root's environment, extra a block of NAME=VALUE strings ending with an empty
+   one ("BLASTER=...": a native machine's card, N6b; the shell's, N6c; a PATH or COMSPEC there in DOS's place),
+   or 0. */
 void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
                     struct fsv_vol *v, int drive, int cp, const char *extra);
 

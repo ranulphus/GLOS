@@ -138,6 +138,7 @@ struct ndm {
     u8 crtc_index, crtc[0x19], attr_index, attr_flip, attr_mode;
     struct vtext vt;                    /* (screen: what its reader's terminal has, vtext.c) */
     u32 vt_at;                          /* the tick it was last sent */
+    u32 kick_at;                        /* (its reader woken 30 times a second while its screen is shown) */
     u8 last[VTEXT_COLS * VTEXT_ROWS * 2];   /* its screen as it ended (its memory goes then), for the last send */
     u32 last_cols, last_rows, last_cx, last_cy, last_h;
     int last_cursor;
@@ -1556,6 +1557,10 @@ void ndm_return(struct trapframe *tf)
     if (m->stop)
         end(m, 255, "stopped");
     m->owed += vpit_tick(&m->pit, timer_ticks());
+    if (m->screen && !m->line && m->kick && timer_ticks() - m->kick_at >= 32) {
+        m->kick_at = timer_ticks();             /* (its screen's changes go when its reader reads: ndm_read) */
+        m->kick(m->kick_ctx);
+    }
     if (m->owed > 18)
         m->owed = 18;
     if (m->owed && !(m->pic.p[0].irr & 1) && !(m->pic.p[0].isr & 1)) {
@@ -1685,10 +1690,31 @@ static void in_its_folder(struct ndm *m, const char *path, int drive)
     cwd[n] = 0;
 }
 
+/* ... or in a folder given ("D:\\WORK": the shell's, N6c), that drive the current one, if it is one of its. */
+static void in_folder(struct ndm *m, const char *cwd)
+{
+    u32 d = (u32)((cwd[0] >= 'a' && cwd[0] <= 'z' ? cwd[0] - 32 : cwd[0]) - 'A'), i;
+    char *c;
+
+    if (d >= DOS_DRIVES || !m->dos.vol[d] || strlen(cwd + 2) >= sizeof m->dos.cds.cwd[0])
+        return;
+    m->dos.cds.current = d;
+    c = m->dos.cds.cwd[d];
+    for (i = 0; cwd[2 + i]; i++)
+        c[i] = (char)(cwd[2 + i] >= 'a' && cwd[2 + i] <= 'z' ? cwd[2 + i] - 32 : cwd[2 + i]);
+    c[i] = 0;
+    if (i > 1 && c[i - 1] == '\\')
+        c[i - 1] = 0;
+    m->mem[m->dos.lay.sda + 0x16] = (u8)d;      /* (the SDA's current drive, as dos_m_init set it) */
+}
+
 static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
                          const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int flags,
-                         int *dos_err)
+                         const char *cwd, const char *env, int *dos_err)
 {
+    static char block[640];                     /* (its environment's own strings: BLASTER, then the caller's) */
+    static struct kmutex block_mx;
+    u32 bn = 0;
     struct dos_regs86 r;
     struct ndm *m;
     u32 i;
@@ -1724,12 +1750,29 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         m->mem[STUB_SEG * 16 + 2 * i] = 0x63, m->mem[STUB_SEG * 16 + 2 * i + 1] = 0xC0;
     }
     bda(m);
-    dos_m_init_env(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437,
-                   mixer_found() ? "BLASTER=A220 I5 D1 H5 T6" : 0);     /* (its card's, as DOS's AUTOEXEC has it) */
+    kmutex_lock(&block_mx);
+    if (mixer_found()) {                        /* (its card's, as DOS's AUTOEXEC has it) */
+        memcpy(block, "BLASTER=A220 I5 D1 H5 T6", 25);
+        bn = 25;
+    }
+    for (; env && *env; env += strlen(env) + 1) {   /* (the shell's variables: N6c) */
+        u32 k = (u32)strlen(env) + 1;
+
+        if (bn + k + 1 > sizeof block)
+            break;
+        memcpy(block + bn, env, k);
+        bn += k;
+    }
+    block[bn] = 0;
+    dos_m_init_env(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437, bn ? block : 0);
+    kmutex_unlock(&block_mx);
     if (vdos) {
         vdos_machine_drives(&m->dos);           /* (the system VM's fixed drives, its boot drive's number) */
         m->dos.boot_drive = (unsigned)drive + 1;
-        in_its_folder(m, path, drive);
+        if (cwd && cwd[0] && cwd[1] == ':' && cwd[2] == '\\')  /* (the shell's folder: N6c) */
+            in_folder(m, cwd);
+        else
+            in_its_folder(m, path, drive);
     }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
     m->dos.wait = key_wait, m->dos.idle = key_idle;
@@ -1786,11 +1829,11 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
                       const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
-    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, dos_err);
+    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, 0, 0, dos_err);
 }
 
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
-                          void *kick_ctx, int flags, int *dos_err)
+                          void *kick_ctx, int flags, const char *cwd, const char *env, int *dos_err)
 {
     int drive;
     struct fsv_vol *v = vdos_machine_volume(path, &drive);
@@ -1799,7 +1842,7 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         *dos_err = 0x0F;                        /* (no such drive: DOS's 0Fh, invalid drive) */
         return 0;
     }
-    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, dos_err);
+    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err);
 }
 
 u32 ndm_read(struct ndm *m, char *buf, u32 room)

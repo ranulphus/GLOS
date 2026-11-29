@@ -841,7 +841,7 @@ void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, con
                     struct fsv_vol *v, int drive, int cp, const char *extra)
 {
     static const char env0[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
-    char env[sizeof env0 + 64];
+    char env[sizeof env0 + 512];
     unsigned envlen = sizeof env0 - 1;      /* (the strings and their 0s: then the 0 that ends them) */
     struct dos_psp_init pin;
     unsigned envseg, largest, i;
@@ -875,9 +875,28 @@ void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, con
         memset(mem + m->lay.tables, 0, DOS_TABLES);
     nls_make(m);
     memcpy(env, env0, envlen);
-    if (extra && strlen(extra) < sizeof env - envlen - 1) {    /* (a variable of the machine's: N6b's BLASTER) */
-        strcpy(env + envlen, extra);
-        envlen += (unsigned)strlen(extra) + 1;
+    for (; extra && *extra; extra += strlen(extra) + 1) {  /* (the machine's: N6b's BLASTER, N6c's the shell's) */
+        unsigned k = (unsigned)strlen(extra);
+
+        if (k >= sizeof env - envlen - 2)
+            break;
+        if ((!strncmp(extra, "PATH=", 5) || !strncmp(extra, "COMSPEC=", 8)) && envlen >= sizeof env0 - 1) {
+            /* (one given for PATH or COMSPEC takes the place of DOS's: the first strings made again without it) */
+            char *q = env;
+            unsigned n2 = 0;
+            const char *v;
+
+            for (v = env; v < env + envlen; v += strlen(v) + 1)
+                if (strncmp(v, extra, (unsigned)(strchr(extra, '=') - extra) + 1)) {
+                    unsigned l = (unsigned)strlen(v) + 1;
+
+                    memmove(q + n2, v, l);
+                    n2 += l;
+                }
+            envlen = n2;
+        }
+        memcpy(env + envlen, extra, k + 1);
+        envlen += k + 1;
     }
     env[envlen] = 0;
     dos_mem_alloc(&m->mcb, (envlen + 1 + 1 + 15) / 16, m->lay.root_psp, &envseg, &largest);

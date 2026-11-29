@@ -20,8 +20,10 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
                                            terminal's); else what it writes, as a stream */
 #define NDM_SEAMLESS 2                  /* ... a stream until it takes its screen, then its screen on the terminal's
                                            alternate one until it ends (the shell's programs: the owner's choice) */
+/* cwd: "D:\\PATH", the folder it starts in (the shell's; 0: its program's), env: NAME=VALUE strings ending with an
+   empty one, added to its environment (the shell's variables), or 0. */
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
-                          void *kick_ctx, int flags, int *dos_err);
+                          void *kick_ctx, int flags, const char *cwd, const char *env, int *dos_err);
 /* The machines running: a line each, "id prog state" (glos ndos list); and one ended as its command's going ends
    it (glos ndos kill id): 0, or -1 (no such machine). */
 u32 ndm_list(char *buf, u32 room);
