@@ -28,6 +28,8 @@
 #include "ipconf.h"
 #include "pingfmt.h"
 #include "tabfmt.h"
+#include "dnsfmt.h"
+#include "randombytes.h"
 #include "glos/config.h"
 #include "arch.h"
 #include "devlist.h"
@@ -1011,6 +1013,8 @@ static int resolve_turn(struct ssh_chan *ch, void *arg)
 
 static void plain_drop(void *arg);
 static void tab_out(struct ssh_chan *ch, int which, int a, int b, int c, int d);     /* (C3c) */
+static void ip_route_cmd(struct ssh_chan *ch, const char *a);                        /* (C3c) */
+static void route_out(struct ssh_chan *ch, int linux_words);
 
 static int arg_is(const char *a, const char *w)  /* (a switch or a word, in any case, / or -) */
 {
@@ -1155,8 +1159,11 @@ static void ip_cmd(struct ssh_chan *ch, const char *a)
         } else {
             tab_out(ch, 1, 0, 0, 0, 0);
         }
+    } else if (arg_is(a, "route") || arg_is(a, "r") || arg_is(a, "ro")) {
+        ip_route_cmd(ch, p);
     } else if (!arg_is(a, "addr") && !arg_is(a, "a") && !arg_is(a, "address")) {
-        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN], ip neigh [show | flush all] (ip route: to come)\n");
+        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN], ip neigh [show | flush all], ip route [show | add "
+                   "NET/NN via ROUTER | del NET/NN]\n");
         ssh_chan_exit(ch, 1);
     } else if (!*p || arg_is(p, "show") || arg_is(p, "list")) {
         net_show(ch, 2, 0);
@@ -1551,10 +1558,10 @@ static void arp_cmd(struct ssh_chan *ch, const char *a)
     }
 }
 
-/* NETSTAT [-a] [-n] [-o]  (-r: ROUTE PRINT's, with C3c's routes) */
+/* NETSTAT [-a] [-n] [-o] | -r (ROUTE PRINT's) */
 static void netstat_cmd(struct ssh_chan *ch, const char *a)
 {
-    int all = 0;
+    int all = 0, routes = 0;
     while (*a) {
         while (*a == ' ')
             a++;
@@ -1566,21 +1573,25 @@ static void netstat_cmd(struct ssh_chan *ch, const char *a)
                 char c = (char)(*f >= 'A' && *f <= 'Z' ? *f + 32 : *f);
                 if (c == 'a')
                     all = 1;
+                else if (c == 'r')
+                    routes = 1;
                 else if (c != 'n' && c != 'o') {
-                    say(ch, 1, c == 'r' ? "NETSTAT -r: not yet (ROUTE PRINT comes with C3c's routes)\n"
-                                        : "NETSTAT [-a] [-n]\n");
+                    say(ch, 1, "NETSTAT [-a] [-n] | -r\n");
                     ssh_chan_exit(ch, 1);
                     return;
                 }
             }
         } else {
-            say(ch, 1, "NETSTAT [-a] [-n]\n");
+            say(ch, 1, "NETSTAT [-a] [-n] | -r\n");
             ssh_chan_exit(ch, 1);
             return;
         }
         a = next_word(a);
     }
-    tab_out(ch, 2, all, 0, 0, 0);
+    if (routes)
+        route_out(ch, 0);
+    else
+        tab_out(ch, 2, all, 0, 0, 0);
 }
 
 /* ss [-t] [-u] [-l] [-a] [-n] [-p]: Linux's (letters run together, -tuln) */
@@ -1614,6 +1625,548 @@ static void ss_cmd(struct ssh_chan *ch, const char *a)
     if (!tcp && !udp)
         tcp = udp = 1;
     tab_out(ch, 3, tcp, udp, listening, all);
+}
+
+/* ---- (C3c, docs/v1/cli.md) NSLOOKUP name [server] (Windows'), host [-t A] name [server] and dig [@server] name [A]
+   [+short] (Linux's): a query of GLOS's own (dnsq.c; dnsfmt.c makes it and reads the answer) to the server named,
+   else the first one set, and the answer's addresses and aliases as each command prints them. Two tries of 2 s
+   each. A name only: an address's name (a PTR record) is not asked yet. A port other than 53: NSLOOKUP's
+   -port=N, host's and dig's -p N (Loop A's own server answers on one). */
+
+enum { DQ_NSLOOKUP, DQ_HOST, DQ_DIG };
+
+#define DQ_RR 16
+
+struct dnsq {
+    struct net_dns *d;
+    u8 mode, brief, tries;
+    u16 id, port;
+    u32 server, sent_at;
+    int qn;
+    char name[128];
+    u8 q[300], r[512];
+};
+
+static void dnsq_drop(void *arg)
+{
+    struct dnsq *k = arg;
+    net_dns_close(k->d);
+    kfree(k);
+}
+
+/* The answer's words (rcode -1: none in time), and the command's exit: NSLOOKUP's and host's 0 with an address
+   found, else 1; dig's 0 with any answer, 9 with none (as dig's) */
+static int dnsq_end(struct ssh_chan *ch, struct dnsq *k, const struct dns_rr *rr, int n, int rcode)
+{
+    char *b = kmalloc(4096);
+    int len, i, found = 0;
+    for (i = 0; i < n; i++)
+        found |= rr[i].type == DNS_A;
+    if (!b) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 1);
+        return 1;
+    }
+    len = k->mode == DQ_NSLOOKUP ? dns_nslookup(b, 4096, k->server, k->name, rr, n, rcode)
+        : k->mode == DQ_HOST ? dns_host(b, 4096, k->name, rr, n, rcode)
+        : dns_dig(b, 4096, k->server, k->port, k->name, rr, n, rcode, k->brief);
+    ssh_chan_write(ch, 0, (const uint8_t *)b, (uint32_t)len);
+    kfree(b);
+    ssh_chan_exit(ch, k->mode == DQ_DIG ? (rcode < 0 ? 9 : 0) : (rcode == 0 && found ? 0 : 1));
+    return 1;
+}
+
+static int dnsq_turn(struct ssh_chan *ch, void *arg)
+{
+    struct dnsq *k = arg;
+    u32 now = timer_ticks();
+    int n;
+    if (stream_broken(ch)) {
+        ssh_chan_exit(ch, 1);
+        return 1;
+    }
+    while ((n = net_dns_take(k->d, k->r, sizeof k->r)) > 0) {
+        struct dns_rr *rr = kmalloc(DQ_RR * sizeof *rr);
+        int rcode = 0, got;
+        if (!rr) {
+            say(ch, 1, "no memory\n");
+            ssh_chan_exit(ch, 1);
+            return 1;
+        }
+        if ((got = dns_answer(k->r, n, k->id, rr, DQ_RR, &rcode)) >= 0) {
+            dnsq_end(ch, k, rr, got, rcode);
+            kfree(rr);
+            return 1;
+        }
+        kfree(rr);                              /* (not an answer to this query: another awaited) */
+    }
+    if (!k->tries || now - k->sent_at >= 2048) {
+        if (k->tries == 2)
+            return dnsq_end(ch, k, 0, 0, -1);
+        k->tries++;
+        k->sent_at = now;
+        if (net_dns_send(k->d, k->server, k->port, k->q, k->qn) != 0) {
+            say(ch, 1, "the query could not be sent\n");
+            ssh_chan_exit(ch, 1);
+            return 1;
+        }
+    }
+    stream_at(now + 8);
+    return 0;
+}
+
+static int dq_port(const char *w, u16 *port)    /* a port's number: 1, or 0 not one */
+{
+    u32 v = 0;
+    if (!*w)
+        return 0;
+    for (; *w >= '0' && *w <= '9'; w++)
+        if ((v = v * 10 + (u32)(*w - '0')) > 65535)
+            return 0;
+    *port = (u16)v;
+    return !*w && v;
+}
+
+static void dnsq_cmd(struct ssh_chan *ch, int mode, const char *a)
+{
+    static const char *const usage[] = {
+        "NSLOOKUP [-type=A] [-port=N] name [server]  (GLOS's asks one name: no interactive mode)\n",
+        "host [-t A] [-p port] name [server]\n",
+        "dig [@server] [-p port] name [A] [+short]\n" };
+    struct dnsq *k = kmalloc(sizeof *k);
+    char word[128], server[40] = "";
+    int bad = 0;
+    if (!k) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    memset(k, 0, sizeof *k);
+    k->mode = (u8)mode;
+    while (*a && !bad) {
+        u32 i;
+        while (*a == ' ')
+            a++;
+        for (i = 0; a[i] && a[i] != ' ' && i < sizeof word - 1; i++)
+            word[i] = a[i];
+        word[i] = 0;
+        a = next_word(a);
+        if (!word[0])
+            break;
+        if (mode == DQ_NSLOOKUP && word[0] == '-') {
+            const char *v = word + 1;
+            while (*v && *v != '=')
+                v++;
+            if (!strncmp(word, "-port=", 6))
+                bad = !dq_port(word + 6, &k->port);
+            else
+                bad = !(*v && (arg_is(v + 1, "a") && (!strncmp(word, "-type=", 6) || !strncmp(word, "-q=", 3)
+                                                      || !strncmp(word, "-querytype=", 11))));
+        } else if ((mode == DQ_HOST || mode == DQ_DIG) && !strcmp(word, "-p")) {
+            for (i = 0; a[i] && a[i] != ' ' && i < sizeof word - 1; i++)
+                word[i] = a[i];
+            word[i] = 0;
+            a = next_word(a);
+            bad = !dq_port(word, &k->port);
+        } else if (mode == DQ_HOST && word[0] == '-') {
+            if (!strcmp(word, "-t")) {
+                for (i = 0; a[i] && a[i] != ' '; i++)
+                    ;
+                bad = !(i == 1 && (a[0] == 'A' || a[0] == 'a'));
+                a = next_word(a);
+            } else {
+                bad = strcmp(word, "-4") != 0;
+            }
+        } else if (mode == DQ_DIG && word[0] == '@') {
+            ksnprintf(server, sizeof server, "%s", word + 1);
+        } else if (mode == DQ_DIG && word[0] == '+') {
+            if (!strcmp(word, "+short"))
+                k->brief = 1;
+            else
+                bad = 1;
+        } else if (mode == DQ_DIG && k->name[0] && (arg_is(word, "a") || arg_is(word, "in"))) {
+            ;                                   /* (dig name A, dig name IN A) */
+        } else if (mode == DQ_DIG && word[0] == '-') {
+            bad = strcmp(word, "-4") != 0;
+        } else if (!k->name[0]) {
+            ksnprintf(k->name, sizeof k->name, "%s", word);
+        } else if (mode != DQ_DIG && !server[0]) {
+            ksnprintf(server, sizeof server, "%s", word);
+        } else {
+            bad = 1;
+        }
+    }
+    if (bad || !k->name[0]) {
+        say(ch, 1, usage[mode]);
+        ssh_chan_exit(ch, 2);
+        kfree(k);
+        return;
+    }
+    {
+        unsigned long ip;
+        struct ipc_view v;
+        if (cfg_ip4(k->name, &ip) && !*cfg_ip4(k->name, &ip)) {
+            say(ch, 1, "an address's name (a PTR record) isn't asked yet: a name only\n");
+            ssh_chan_exit(ch, 1);
+            kfree(k);
+            return;
+        }
+        if (server[0]) {
+            if (!(cfg_ip4(server, &ip) && !*cfg_ip4(server, &ip))) {
+                say(ch, 1, "the server is an address (10.0.2.3, say)\n");
+                ssh_chan_exit(ch, 1);
+                kfree(k);
+                return;
+            }
+            k->server = (u32)ip;
+        } else if (net_view(&v) == 0 && v.dns[0]) {
+            k->server = (u32)v.dns[0];
+        } else {
+            say(ch, 1, "no DNS server is set (IPCONFIG /ALL; CONFIG [net] dns)\n");
+            ssh_chan_exit(ch, 1);
+            kfree(k);
+            return;
+        }
+    }
+    randombytes(&k->id, sizeof k->id);
+    if ((k->qn = dns_query(k->q, sizeof k->q, k->id, k->name, DNS_A)) < 0) {
+        say(ch, 1, "not a name that can be asked\n");
+        ssh_chan_exit(ch, 1);
+        kfree(k);
+        return;
+    }
+    if (!(k->d = net_dns_open())) {
+        say(ch, 1, "no network card, or no room for the query\n");
+        ssh_chan_exit(ch, 1);
+        kfree(k);
+        return;
+    }
+    if (stream_add(ch, dnsq_turn, dnsq_drop, k) != 0) {
+        say(ch, 1, "busy: too many commands under way\n");
+        ssh_chan_exit(ch, 1);
+        dnsq_drop(k);
+        return;
+    }
+    stream_at(timer_ticks());
+}
+
+/* ---- (C3c, docs/v1/cli.md) ROUTE PRINT / ADD / DELETE / CHANGE (Windows'), ip route [show | add | replace | del]
+   (Linux's) and NETSTAT -r: the routes beyond the card's network (kernel/net/route.c: lwIP's gateway hook), put
+   in words by routefmt.c. ROUTE ADD's route lasts until GLOS stops, -p saves it ([net] routes); ip route's are
+   saved, as ip addr's are. The default gateway is [net] gateway: ip route add/del default sets it; ROUTE sends
+   one to IPCONFIG /SET. */
+
+static void route_out(struct ssh_chan *ch, int linux_words)
+{
+    struct rt_route r[RT_MAX];
+    struct ipc_view v;
+    char *b = kmalloc(4096);
+    int n = net_routes(r, RT_MAX), len;
+    if (!b) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    if (n < 0 || net_view(&v) != 0) {
+        say(ch, 1, "no network card\n");
+        ssh_chan_exit(ch, 1);
+    } else {
+        len = linux_words ? rt_ip_route(b, 4096, &v, r, n) : rt_route_print(b, 4096, &v, r, n);
+        ssh_chan_write(ch, 0, (const uint8_t *)b, (uint32_t)len);
+        ssh_chan_exit(ch, 0);
+    }
+    kfree(b);
+}
+
+/* [net] routes written again: the saved routes, without drop's network, with one more (with). 0, or -1 (said). */
+static int routes_save(struct ssh_chan *ch, const char *who, const struct rt_route *with, const struct rt_route *drop)
+{
+    struct rt_route r[RT_MAX + 1];
+    char t[220];
+    int n = net_routes(r, RT_MAX), i, k = 0;
+    if (n < 0) {
+        say(ch, 1, "no network card\n");
+        ssh_chan_exit(ch, 1);
+        return -1;
+    }
+    for (i = 0; i < n; i++)
+        if (!(drop && r[i].dest == drop->dest && r[i].mask == drop->mask))
+            r[k++] = r[i];
+    if (with)
+        r[k++] = *with;
+    rt_text(t, sizeof t, r, k);
+    if (net_set(ch, who, "routes", t) != 0)
+        return -1;
+    net_routes_load(1);
+    return 0;
+}
+
+/* A new route's sense: its network whole under its mask, its router on the card's network. 0, or why. */
+static const char *route_check(const struct rt_route *r)
+{
+    struct ipc_view v;
+    if (r->dest & ~r->mask)
+        return "The specified mask parameter is invalid. (Destination & Mask) != Destination.";
+    if (!r->mask)
+        return "the default route is the gateway: IPCONFIG /SET (or ip route add default via ROUTER)";
+    if (net_view(&v) != 0 || !v.up || !v.ip)
+        return "no address on the network yet";
+    if ((r->gw & v.mask) != (v.ip & v.mask) || r->gw == v.ip)
+        return "the gateway isn't a router on this network (IPCONFIG)";
+    return 0;
+}
+
+static int word_ip(const char *a, unsigned long *ip)  /* an address, the whole word */
+{
+    const char *e = cfg_ip4(a, ip);
+    return e && (!*e || *e == ' ');
+}
+
+/* ROUTE [-p] [-4] PRINT | ADD dest [MASK mask] gateway [METRIC n] [IF n] | DELETE dest [MASK mask] [gateway] |
+   CHANGE dest [MASK mask] gateway [METRIC n] */
+static void route_cmd(struct ssh_chan *ch, const char *a)
+{
+    static const char usage[] = "ROUTE [-p] PRINT | ADD dest [MASK mask] gateway [METRIC n] | DELETE dest [MASK mask] | "
+                                "CHANGE dest [MASK mask] gateway [METRIC n]\n";
+    struct rt_route r;
+    int persist = 0, cmd = 0, i, has_mask = 0, has_gw = 0, e;
+    char b[200];
+    const char *why;
+    memset(&r, 0, sizeof r);
+    r.metric = 1;
+    r.mask = 0xFFFFFFFFul;                      /* (no MASK: a host's route, as Windows') */
+    while (*a == ' ')
+        a++;
+    for (; *a == '-' || *a == '/'; a = next_word(a))
+        if (arg_is(a, "p"))
+            persist = 1;
+        else if (!arg_is(a, "4")) {
+            say(ch, 1, arg_is(a, "f") ? "ROUTE -f: GLOS keeps the card's own routes; ROUTE DELETE the others\n" : usage);
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+    cmd = arg_is(a, "print") ? 1 : arg_is(a, "add") ? 2 : arg_is(a, "delete") ? 3 : arg_is(a, "change") ? 4 : 0;
+    a = next_word(a);
+    if (cmd == 1) {
+        route_out(ch, 0);
+        return;
+    }
+    if (!cmd || !word_ip(a, &r.dest)) {
+        say(ch, 1, usage);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    for (a = next_word(a); *a; a = next_word(a)) {
+        unsigned long v;
+        if (arg_is(a, "mask") && word_ip(next_word(a), &r.mask) && rt_mask_len(r.mask) >= 0) {
+            has_mask = 1;
+            a = next_word(a);
+        } else if (arg_is(a, "metric") || arg_is(a, "if")) {
+            const char *p = next_word(a);
+            for (v = 0, i = 0; *p >= '0' && *p <= '9' && i < 4; p++, i++)
+                v = v * 10 + (unsigned long)(*p - '0');
+            if (!i || (*p && *p != ' ')) {
+                say(ch, 1, usage);
+                ssh_chan_exit(ch, 1);
+                return;
+            }
+            if (arg_is(a, "metric"))
+                r.metric = v ? (unsigned)v : 1;
+            a = next_word(a);
+        } else if (!has_gw && word_ip(a, &r.gw)) {
+            has_gw = 1;
+        } else if ((*a == '-' || *a == '/') && arg_is(a, "p")) {
+            persist = 1;                        /* (-p after the route too) */
+        } else {
+            say(ch, 1, arg_is(a, "mask") ? "ROUTE: the mask is ones from the left (255.255.255.0)\n" : usage);
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+    }
+    if (cmd == 3) {                             /* DELETE: every route to dest (its MASK too, said) */
+        e = net_route_del(r.dest, r.mask, has_mask);
+        if (e < 0) {
+            say(ch, 1, "no network card\n");
+            ssh_chan_exit(ch, 1);
+        } else if (!e) {
+            say(ch, 1, "The route deletion failed: Element not found.\n\n");
+            ssh_chan_exit(ch, 1);
+        } else if (!(e & 2) || routes_save(ch, "ROUTE", 0, 0) == 0) {
+            say(ch, 0, " OK!\n");
+            ssh_chan_exit(ch, 0);
+        }
+        return;
+    }
+    if (!has_gw) {
+        say(ch, 1, usage);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    if ((why = route_check(&r)) != 0) {
+        ksnprintf(b, sizeof b, "The route %s failed: %s\n\n", cmd == 2 ? "addition" : "change", why);
+        say(ch, 1, b);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    if (cmd == 4) {                             /* CHANGE: the route there given a new router, saved as it was */
+        struct rt_route all[RT_MAX];
+        int n = net_routes(all, RT_MAX), at = -1;
+        for (i = 0; i < n; i++)
+            if (all[i].dest == r.dest && all[i].mask == r.mask)
+                at = i;
+        if (at < 0) {
+            say(ch, 1, "The route change failed: Element not found.\n\n");
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+        r.saved = all[at].saved;
+        net_route_del(r.dest, r.mask, 1);
+        if (r.saved) {
+            if (routes_save(ch, "ROUTE", &r, 0) != 0)
+                return;
+        } else if (net_route_add(&r) != 0) {
+            say(ch, 1, "no network card\n");
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+        say(ch, 0, " OK!\n");
+        ssh_chan_exit(ch, 0);
+        return;
+    }
+    if (persist) {
+        struct rt_route all[RT_MAX];
+        int n = net_routes(all, RT_MAX);
+        for (i = 0; i < n; i++)
+            if (all[i].dest == r.dest && all[i].mask == r.mask) {
+                say(ch, 1, "The route addition failed: The object already exists.\n\n");
+                ssh_chan_exit(ch, 1);
+                return;
+            }
+        r.saved = 1;
+        if (routes_save(ch, "ROUTE", &r, 0) != 0)
+            return;
+    } else if ((e = net_route_add(&r)) != 0) {
+        say(ch, 1, e == -2 ? "The route addition failed: The object already exists.\n\n"
+                   : e == -3 ? "The route addition failed: GLOS keeps 8 routes at most.\n\n" : "no network card\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    say(ch, 0, " OK!\n");
+    ssh_chan_exit(ch, 0);
+}
+
+/* ip route [show | list] | add|replace NET/NN via ROUTER [metric N] [dev eth0] | del NET/NN [via ROUTER];
+   NET default: [net] gateway's */
+static void ip_route_cmd(struct ssh_chan *ch, const char *a)
+{
+    static const char usage[] = "ip route [show | add NET/NN via ROUTER [metric N] | replace ... | del NET/NN]  (NET "
+                                "default: the gateway)\n";
+    struct rt_route r;
+    char net[24], gw[20] = "";
+    int add, replace, i, len = 32, is_default;
+    unsigned long v;
+    if (!*a || arg_is(a, "show") || arg_is(a, "list") || arg_is(a, "ls")) {
+        route_out(ch, 1);
+        return;
+    }
+    add = arg_is(a, "add");
+    replace = arg_is(a, "replace") || arg_is(a, "change");
+    if (!add && !replace && !arg_is(a, "del") && !arg_is(a, "delete")) {
+        say(ch, 1, usage);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    a = next_word(a);
+    for (i = 0; a[i] && a[i] != ' ' && i < (int)sizeof net - 1; i++)
+        net[i] = a[i];
+    net[i] = 0;
+    memset(&r, 0, sizeof r);
+    r.metric = 1, r.saved = 1;
+    is_default = !strcmp(net, "default") || !strcmp(net, "0.0.0.0/0");
+    if (!is_default) {
+        const char *e = cfg_ip4(net, &r.dest);
+        if (e && *e == '/') {
+            for (e++, len = 0, i = 0; *e >= '0' && *e <= '9' && i < 2; e++, i++)
+                len = len * 10 + (*e - '0');
+            if (!i || len > 32)
+                e = 0;
+        }
+        if (!e || *e) {
+            say(ch, 1, usage);
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+        r.mask = rt_len_mask(len);
+    }
+    for (a = next_word(a); *a; a = next_word(a)) {
+        if (arg_is(a, "via") && word_ip(next_word(a), &r.gw)) {
+            a = next_word(a);
+            for (i = 0; a[i] && a[i] != ' ' && i < (int)sizeof gw - 1; i++)
+                gw[i] = a[i];
+            gw[i] = 0;
+        } else if (arg_is(a, "metric") && (a = next_word(a), *a >= '0' && *a <= '9')) {
+            for (v = 0; *a >= '0' && *a <= '9'; a++)
+                v = v * 10 + (unsigned long)(*a - '0');
+            r.metric = v ? (unsigned)v : 1;
+        } else if (arg_is(a, "dev") && arg_is(next_word(a), "eth0")) {
+            a = next_word(a);
+        } else if (!(arg_is(a, "proto") || arg_is(a, "scope")) || !*(a = next_word(a))) {
+            say(ch, 1, usage);
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+    }
+    if (is_default) {                           /* the gateway: C3a's setting */
+        if ((add || replace) && !gw[0]) {
+            say(ch, 1, usage);
+            ssh_chan_exit(ch, 1);
+        } else if (!net_set(ch, "ip", "gateway", add || replace ? gw : "")) {
+            ssh_chan_exit(ch, 0);
+        }
+        return;
+    }
+    if (!add && !replace) {
+        struct rt_route all[RT_MAX];
+        int n = net_routes(all, RT_MAX), found = -1;
+        for (i = 0; i < n; i++)
+            if (all[i].dest == r.dest && all[i].mask == r.mask)
+                found = i;
+        if (found < 0) {
+            say(ch, 1, "RTNETLINK answers: No such process\n");
+            ssh_chan_exit(ch, 2);
+            return;
+        }
+        net_route_del(r.dest, r.mask, 1);
+        if (!all[found].saved || routes_save(ch, "ip", 0, 0) == 0)
+            ssh_chan_exit(ch, 0);
+        return;
+    }
+    if (!gw[0]) {
+        say(ch, 1, usage);
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    if (route_check(&r) != 0) {
+        say(ch, 1, r.dest & ~r.mask ? "Error: Invalid prefix for given prefix length.\n"
+                                    : "Error: Nexthop has invalid gateway.\n");
+        ssh_chan_exit(ch, 2);
+        return;
+    }
+    {
+        struct rt_route all[RT_MAX];
+        int n = net_routes(all, RT_MAX), there = 0;
+        for (i = 0; i < n; i++)
+            there |= all[i].dest == r.dest && all[i].mask == r.mask;
+        if (there && !replace) {
+            say(ch, 1, "RTNETLINK answers: File exists\n");
+            ssh_chan_exit(ch, 2);
+            return;
+        }
+        if (there)
+            net_route_del(r.dest, r.mask, 1);   /* (replace: the old one's place taken) */
+        if (routes_save(ch, "ip", &r, &r) == 0)
+            ssh_chan_exit(ch, 0);
+    }
 }
 
 /* glos time sync (M10): SNTP asked again at once; the time once it has answered, within 30 s. */
@@ -2308,6 +2861,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         netstat_cmd(ch, cmd[12] ? cmd + 13 : "");
     } else if (!strcmp(cmd, "glos ss") || !strncmp(cmd, "glos ss ", 8)) {
         ss_cmd(ch, cmd[7] ? cmd + 8 : "");
+    } else if (!strcmp(cmd, "glos route") || !strncmp(cmd, "glos route ", 11)) {
+        route_cmd(ch, cmd[10] ? cmd + 11 : "");
+    } else if (!strcmp(cmd, "glos nslookup") || !strncmp(cmd, "glos nslookup ", 14)) {
+        dnsq_cmd(ch, DQ_NSLOOKUP, cmd[13] ? cmd + 14 : "");
+    } else if (!strcmp(cmd, "glos host") || !strncmp(cmd, "glos host ", 10)) {
+        dnsq_cmd(ch, DQ_HOST, cmd[9] ? cmd + 10 : "");
+    } else if (!strcmp(cmd, "glos dig") || !strncmp(cmd, "glos dig ", 9)) {
+        dnsq_cmd(ch, DQ_DIG, cmd[8] ? cmd + 9 : "");
     } else if (!strcmp(cmd, "glos ping") || !strncmp(cmd, "glos ping ", 10)) {
         ping_cmd(ch, PG_PING, cmd[9] ? cmd + 10 : "");
     } else if (!strcmp(cmd, "glos tracert") || !strncmp(cmd, "glos tracert ", 13)) {

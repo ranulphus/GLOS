@@ -138,6 +138,8 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "net", "gateway", "", 1 }, { "net", "gateway", "10.0.2.2", 1 }, { "net", "gateway", "10.0.2.2/24", 0 },
     { "net", "dns", "", 1 }, { "net", "dns", "1.1.1.1", 1 }, { "net", "dns", "1.1.1.1 8.8.8.8", 1 },
     { "net", "dns", "1.1.1.1,8.8.8.8", 1 }, { "net", "dns", "1.1.1.1 8.8.8.8 9.9.9.9", 0 }, { "net", "dns", "x", 0 },
+    { "net", "routes", "", 1 }, { "net", "routes", "192.168.5.0/24 10.0.2.9", 1 },
+    { "net", "routes", "192.168.5.0/24 10.0.2.9, 10.9.0.0/16 10.0.2.8 metric 2", 1 }, { "net", "routes", "10.0.2.9", 0 },
     { "boot", "default", "glos", 1 }, { "boot", "default", "DOS", 1 }, { "boot", "default", "partition 2", 1 },
     { "boot", "default", "partition 9", 0 }, { "boot", "default", "partition", 0 }, { "boot", "default", "windows", 0 },
     { "boot", "timeout", "0", 1 }, { "boot", "timeout", "off", 1 }, { "boot", "timeout", "61", 0 },
@@ -214,6 +216,19 @@ int main(void)
         CHECK(bits == 25 && ip == 0x0F02000Aul && mask == 0x80FFFFFFul, "cfg_ip4_net mask: %d %08lx %08lx", bits, ip, mask);
         CHECK(cfg_ip4_list("1.1.1.1, 8.8.8.8", l) == 2 && l[0] == 0x01010101ul && l[1] == 0x08080808ul,
               "cfg_ip4_list: %08lx %08lx", l[0], l[1]);
+    }
+    {                                           /* (C3c) [net] routes */
+        unsigned long d[8], m[8], g[8];
+        unsigned k[8];
+        int n = cfg_routes("192.168.5.0/24 10.0.2.9, 172.16.0.0/12 10.0.2.8 metric 3", d, m, g, k, 8);
+        CHECK(n == 2 && d[0] == 0x0005A8C0ul && m[0] == 0x00FFFFFFul && g[0] == 0x0902000Aul && k[0] == 1
+              && d[1] == 0x000010ACul && m[1] == 0x0000F0FFul && k[1] == 3, "cfg_routes: %d %08lx %08lx %u", n, d[1],
+              m[1], k[1]);
+        CHECK(cfg_routes("", d, m, g, k, 8) == 0 && cfg_routes(" , ", 0, 0, 0, 0, 8) == 0, "cfg_routes: none");
+        CHECK(cfg_routes("192.168.5.1/24 10.0.2.9", 0, 0, 0, 0, 8) < 0, "cfg_routes: a host's bits refused");
+        CHECK(cfg_routes("192.168.5.0 10.0.2.9", 0, 0, 0, 0, 8) < 0 && cfg_routes("192.168.5.0/24", 0, 0, 0, 0, 8) < 0
+              && cfg_routes("192.168.5.0/24 10.0.2.9 metric", 0, 0, 0, 0, 8) < 0
+              && cfg_routes("1.0.0.0/8 2.2.2.2, 3.0.0.0/8 2.2.2.2", 0, 0, 0, 0, 1) < 0, "cfg_routes: wrong ones refused");
     }
 
     f = fopen(path, "wb");

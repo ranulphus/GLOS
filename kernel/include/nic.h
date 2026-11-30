@@ -90,6 +90,23 @@ void net_ping_close(struct net_ping *p);
 int net_arp(struct tf_arp *out, int max);
 int net_arp_clear(void);
 int net_conns(struct tf_conn *out, int max);
+/* (C3c, dnsq.c) NSLOOKUP's, host's and dig's queries: a UDP PCB of the net thread's; a query (dnsfmt.h's) sent to a
+   server's port (an address as lwIP's u32), and the first answer from there taken: its length, 0 none yet. */
+struct net_dns;
+struct net_dns *net_dns_open(void);             /* 0 without a card or memory */
+int net_dns_send(struct net_dns *d, u32 server, u16 port, const u8 *q, int n); /* 0, or -1; port 0: 53 */
+int net_dns_take(struct net_dns *d, u8 *r, int room);
+void net_dns_close(struct net_dns *d);
+/* (C3c, route.c) The routes beyond the card's network (routefmt.h's): [net] routes' read again (route_load: on the
+   net thread; wait: before it returns); a copy (how many, -1 without a network); one added (0; -2 one to that
+   network there already, -3 no room, -1 no network); those to dest deleted (its mask too, with_mask): 0 none,
+   bit 0 one of ROUTE ADD's, bit 1 a saved one; -1 no network. */
+#include "routefmt.h"
+void route_load(void);
+void net_routes_load(int wait);
+int net_routes(struct rt_route *out, int max);
+int net_route_add(const struct rt_route *r);
+int net_route_del(unsigned long dest, unsigned long mask, int with_mask);
 void net_setting_changed(const char *key);
 int slip_if_info(struct net_if *o, u32 *kind);  /* the cable link's (slip.c): 0 and 1 (serial) or 2 (parallel), or
                                            -1 with none up */

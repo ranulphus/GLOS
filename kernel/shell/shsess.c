@@ -1635,13 +1635,14 @@ static const struct {
     { "MTRR", "mtrr" }, { "SERVICES", "services" }, { "DEVICES", "devices" }, { "NDOS", "ndos" },
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
     { "HOSTNAME", "hostname" }, { "PING", "ping" }, { "TRACERT", "tracert" }, { "TRACEROUTE", "traceroute" },
-    { "ARP", "arp" }, { "NETSTAT", "netstat" }, { "SS", "ss" } };
+    { "ARP", "arp" }, { "NETSTAT", "netstat" }, { "SS", "ss" }, { "NSLOOKUP", "nslookup" }, { "HOST", "host" },
+    { "DIG", "dig" }, { "ROUTE", "route" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
     "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", "PING", "TRACERT",
-    "TRACEROUTE", "ARP", "NETSTAT", "SS", 0 };
+    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1653,6 +1654,8 @@ static const char *const own_help[] = {
     "IPCONFIG [/ALL|/RENEW|/RELEASE|/SET ...], ip addr, ifconfig, HOSTNAME [name]   the address, live and saved",
     "PING host [-n N] [-l size] [-w ms] [-t], TRACERT host, traceroute host   echoes and the route (Ctrl+C stops)",
     "ARP -a [-d], ip neigh, NETSTAT [-a], ss [-tuln]   the address cache, the connections and listeners",
+    "NSLOOKUP name [server], host name, dig name [+short]   a name's addresses, asked of the DNS server",
+    "ROUTE PRINT|ADD|DELETE [-p], ip route, NETSTAT -r   the routes beyond this network (-p: kept)",
     "MTRR, MTRR LFB ON|OFF, MTRR PAGE base [KB]|OFF  the video card's framebuffer, or a page of its own, write-combining",
     "CONFIG, DISPLAY, DESK, AUDIO, CACHE, IDLE, CLIP, SECRETS   settings and the desktop",
     "SENDTEXT text, SENDKEYS codes, SENDMOUSE ...    keys and the mouse, as if at the PC",

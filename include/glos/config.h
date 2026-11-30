@@ -55,6 +55,9 @@ int cfg_check(const struct cfg_key *k, const char *value, char *why, int room);
 const char *cfg_ip4(const char *s, unsigned long *ip);
 int cfg_ip4_net(const char *s, unsigned long *ip, unsigned long *mask);
 int cfg_ip4_list(const char *s, unsigned long out[2]);
+/* (C3c) [net] routes: networks a.b.c.d/nn, each with its router and "metric n" if not 1, separated by commas;
+   at most max into the arrays (or none: 0 pointers, only checked); how many, or -1. */
+int cfg_routes(const char *s, unsigned long *dest, unsigned long *mask, unsigned long *gw, unsigned *metric, int max);
 
 /* GLOS.CFG's text (in, n bytes) with one key set, into out: its line in the section changed (the first; any more
    taken out), or added after the section's last line that isn't blank, or the section added at the end with it.

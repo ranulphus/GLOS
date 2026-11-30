@@ -93,5 +93,10 @@ int member_ip_hook(struct pbuf *p, struct netif *inp);
 struct netif *member_route(const void *src, const void *dest);
 #define LWIP_HOOK_IP4_INPUT(p, inp)             member_ip_hook(p, inp)
 #define LWIP_HOOK_IP4_ROUTE_SRC(src, dest)      member_route(src, dest)
+/* (C3c) The router for a packet bound off the card's network: one of ROUTE's (kernel/net/route.c), the longest
+   prefix, or 0 for the card's default gateway. */
+struct ip4_addr;
+const struct ip4_addr *route_gw(struct netif *nf, const struct ip4_addr *dest);
+#define LWIP_HOOK_ETHARP_GET_GW(netif, dest)    route_gw(netif, dest)
 
 #endif

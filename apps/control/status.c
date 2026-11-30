@@ -685,11 +685,14 @@ void status_poll(void)
         put((int)i, t[i]);
 }
 
-/* The Network page's lines, under its settings. */
+/* The Network page's lines, under its settings: the first beside "Now:" (C3c: room for [net] routes' row). */
 void status_add_net(struct gui_widget *page)
 {
+    struct gui_widget *row = gui_hbox(page, 8, 0);
     int i;
-    gui_label(page, GUI_T("Now:"));
-    for (i = 0; i < LINES; i++)
+    gui_label(row, GUI_T("Now:"));
+    net[0] = gui_label(row, "");
+    gui_grow(net[0], 1);
+    for (i = 1; i < LINES; i++)
         net[i] = gui_label(page, "");
 }

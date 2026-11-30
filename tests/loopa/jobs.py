@@ -2233,6 +2233,89 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def host_address():
+    """This host's own address on its network (the one a UDP socket bound elsewhere would go from: nothing is
+    sent), or None: off SLiRP's 10.0.2.0/24, so the guest reaches it through the gateway (SLiRP's NAT)."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))             # (TEST-NET-1: a route's choice, no packet)
+        a = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return None if a.startswith("127.") or a.startswith("10.0.2.") or a == "0.0.0.0" else a
+
+
+class _Sockets:
+    def __init__(self, socks):
+        self.socks = socks
+
+    def close(self):
+        for s in self.socks:
+            s.close()
+
+
+def dns_canned():
+    """A DNS server of the test's own on the host (UDP, a free port; the guest asks it as 10.0.2.2, SLiRP's way to
+    the host, or at the host's own address, through SLiRP's NAT: host_address), so ping_case's NSLOOKUP, host and
+    dig need no internet: www.test.glos is an alias (CNAME, its owner a pointer to the question) for test.glos,
+    which has 10.1.2.3 and 10.1.2.4 (owners pointing at the alias's target); slow.glos is never answered; any other
+    name is NXDOMAIN. Returns the sockets (close() ends them) and their port."""
+    import socket
+    import struct
+    import threading
+    here = host_address()
+    for _ in range(8):                          # (the same port free at both addresses)
+        socks = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM)]
+        socks[0].bind(("127.0.0.1", 0))
+        if not here:
+            break
+        socks.append(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        try:
+            socks[1].bind((here, socks[0].getsockname()[1]))
+            break
+        except OSError:
+            _Sockets(socks).close()
+
+    def encode(name):
+        return b"".join(bytes([len(w)]) + w.encode() for w in name.split(".")) + b"\0"
+
+    def serve(s):
+        while True:
+            try:
+                q, peer = s.recvfrom(512)
+            except OSError:
+                return
+            if len(q) < 17:
+                continue
+            i, words = 12, []
+            while i < len(q) and q[i]:
+                words.append(q[i + 1:i + 1 + q[i]].decode("latin-1"))
+                i += 1 + q[i]
+            name, question = ".".join(words).lower(), q[12:i + 5]
+            if name == "slow.glos":
+                continue
+            answers, rcode = [], 3
+            if name in ("www.test.glos", "test.glos"):
+                rcode, owner = 0, b"\xc0\x0c"
+                if name == "www.test.glos":
+                    target = encode("test.glos")
+                    answers.append(owner + struct.pack(">HHIH", 5, 1, 3600, len(target)) + target)
+                    owner = struct.pack(">H", 0xC000 | (12 + len(question) + 12))
+                for last in (3, 4):
+                    answers.append(owner + struct.pack(">HHIH", 1, 1, 300, 4) + bytes([10, 1, 2, last]))
+            head = q[:2] + struct.pack(">HHHHH", 0x8180 | rcode, 1, len(answers), 0, 0)
+            try:
+                s.sendto(head + question + b"".join(answers), peer)
+            except OSError:
+                return
+    for s in socks:
+        threading.Thread(target=serve, args=(s,), daemon=True).start()
+    return _Sockets(socks), socks[0].getsockname()[1]
+
+
 def ping_case(profile, card):
     """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
     SLiRP's gateway
@@ -2240,7 +2323,12 @@ def ping_case(profile, card):
     an address nobody has (10.0.2.99: timed out, exit 1); a name nobody has; TRACERT and traceroute to the gateway
     (one hop, Windows' and Linux's lines); and PING -t ended by Ctrl+C (a 03h sent down the SSH channel: GLOS's
     shell tells the command), its summary then. Then ARP -a and ip neigh (the gateway, its MAC), NETSTAT (this
-    connection) and -a (the listener on 22, UDP), ss -tuln, ARP -d."""
+    connection) and -a (the listener on 22, UDP), ss -tuln, ARP -d. Then NSLOOKUP, host and dig of names the test's
+    own DNS server answers (dns_canned, on a port of its own): an alias and two addresses, NXDOMAIN, dig +short and
+    dig's answer section, a name never answered (dig's exit 9), an address (no PTR yet) and NSLOOKUP's usage. Then
+    ROUTE: a route to the host's own address through a router nobody is (dig's answers stop, and come back once it
+    is deleted), ROUTE PRINT, ROUTE -p's route saved ([net] routes), ip route and NETSTAT -r, ip route del,
+    replace, and the refusals (a router off the network, a mask the network doesn't fit, a route not there)."""
     import time
     tag = "ping-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START ping", "--cmd", "C:\\TEST\\GLOS.EXE",
@@ -2288,6 +2376,80 @@ def ping_case(profile, card):
             and "ESTAB" not in out
         rc, out = run("arp -d")
         checks["arp-d"] = rc == 0
+        dns, dns_port = dns_canned()
+        try:
+            at = "-port=%d" % dns_port
+            rc, out = run("nslookup %s www.test.glos 10.0.2.2" % at)
+            checks["nslookup"] = rc == 0 and "Server:  UnKnown\nAddress:  10.0.2.2\n" in out \
+                and "Name:    test.glos\nAddresses:  10.1.2.3\n          10.1.2.4\nAliases:  www.test.glos\n" in out
+            rc, out = run("NSLOOKUP %s nosuch.glos 10.0.2.2" % at)
+            checks["nslookup-nx"] = rc == 1 and "*** UnKnown can't find nosuch.glos: Non-existent domain" in out
+            rc, out = run("host -p %d www.test.glos 10.0.2.2" % dns_port)
+            checks["host"] = rc == 0 and out == "www.test.glos is an alias for test.glos.\ntest.glos has address " \
+                "10.1.2.3\ntest.glos has address 10.1.2.4\n"
+            rc, out = run("host -p %d nosuch.glos 10.0.2.2" % dns_port)
+            checks["host-nx"] = rc == 1 and out == "Host nosuch.glos not found: 3(NXDOMAIN)\n"
+            rc, out = run("dig -p %d @10.0.2.2 www.test.glos +short" % dns_port)
+            checks["dig-short"] = rc == 0 and out == "test.glos.\n10.1.2.3\n10.1.2.4\n"
+            rc, out = run("dig -p %d @10.0.2.2 test.glos" % dns_port)
+            checks["dig"] = rc == 0 and "status: NOERROR" in out and ";; ANSWER SECTION:\ntest.glos.\t\t300\tIN\tA\t" \
+                "10.1.2.3\n" in out and ";; SERVER: 10.0.2.2#%d(10.0.2.2)" % dns_port in out
+            rc, out = run("dig -p %d @10.0.2.2 slow.glos" % dns_port)     # (no answer: two tries of 2 s)
+            checks["dig-timeout"] = rc == 9 and "connection timed out" in out
+            rc, out = run("nslookup 10.0.2.2")
+            checks["nslookup-address"] = rc == 1 and "PTR" in out
+            rc, out = run("nslookup")
+            checks["nslookup-usage"] = rc == 2 and "NSLOOKUP [-type=A]" in out
+            # ROUTE's routes. The host's own address (off SLiRP's network) is reached through the gateway, SLiRP's
+            # NAT: the canned server answers there too. A route to it through 10.0.2.99 (nobody: ARP unanswered)
+            # leaves dig no answer, so the route was taken; deleted, dig is answered again.
+            here = host_address()
+            if here:
+                ask = "dig -p %d @%s test.glos +short" % (dns_port, here)
+                rc, out = run(ask)
+                checks["route-reach"] = rc == 0 and out == "10.1.2.3\n10.1.2.4\n"
+                rc, out = run("route add %s mask 255.255.255.255 10.0.2.99" % here)
+                checks["route-add"] = rc == 0 and out == " OK!\n"
+                rc, out = run("ROUTE PRINT")
+                checks["route-print"] = rc == 0 and re.search(r"^ +%s  255\.255\.255\.255 +10\.0\.2\.99 +10\.0\.2\.15 +1$"
+                                                              % re.escape(here), out, re.M) is not None \
+                    and "Persistent Routes:\n  None\n" in out \
+                    and re.search(r"^ +10\.0\.2\.0 +255\.255\.255\.0 +On-link +10\.0\.2\.15 +1$", out, re.M) is not None
+                rc, out = run(ask)
+                checks["route-taken"] = rc == 9 and "connection timed out" in out
+                rc, out = run("route delete %s" % here)
+                checks["route-delete"] = rc == 0 and out == " OK!\n"
+                rc, out = run(ask)
+                checks["route-gone"] = rc == 0 and out == "10.1.2.3\n10.1.2.4\n"
+            dns.close()
+            rc, out = run("route -p add 192.168.77.0 mask 255.255.255.0 10.0.2.3 metric 2")
+            checks["route-p"] = rc == 0 and run("glos config get net routes")[1].strip() == "192.168.77.0/24 10.0.2.3 metric 2"
+            rc, out = run("ip route")
+            checks["ip-route"] = rc == 0 and out.startswith("default via 10.0.2.2 dev eth0\n10.0.2.0/24 dev eth0 proto "
+                                                            "kernel scope link src 10.0.2.15\n") \
+                and "192.168.77.0/24 via 10.0.2.3 dev eth0 metric 2\n" in out
+            rc, out = run("netstat -r")
+            checks["netstat-r"] = rc == 0 and "Persistent Routes:\n  Network Address" in out \
+                and re.search(r"^ +192\.168\.77\.0 +255\.255\.255\.0 +10\.0\.2\.3 +2$", out, re.M) is not None
+            rc, out = run("ip route del 192.168.77.0/24")
+            checks["ip-route-del"] = rc == 0 and run("glos config get net routes")[1].strip() == ""
+            rc, out = run("ip route del 192.168.77.0/24")
+            checks["ip-route-del-none"] = rc == 2 and "No such process" in out
+            rc, out = run("route delete 192.168.77.0")
+            checks["route-delete-none"] = rc == 1 and "Element not found" in out
+            rc, out = run("route add 10.5.0.0 mask 255.255.0.0 192.168.1.1")
+            checks["route-off-net"] = rc == 1 and "isn't a router on this network" in out
+            rc, out = run("route add 10.5.0.1 mask 255.255.0.0 10.0.2.3")
+            checks["route-mask"] = rc == 1 and "(Destination & Mask) != Destination" in out
+            rc, out = run("ip route add 10.6.0.0/16 via 10.0.2.3")
+            rc2, out2 = run("ip route add 10.6.0.0/16 via 10.0.2.3")
+            rc3, out3 = run("ip route replace 10.6.0.0/16 via 10.0.2.2")
+            checks["ip-route-replace"] = rc == 0 and rc2 == 2 and "File exists" in out2 and rc3 == 0 \
+                and "10.6.0.0/16 via 10.0.2.2 dev eth0\n" in run("ip route")[1] \
+                and run("glos config get net routes")[1].strip() == "10.6.0.0/16 10.0.2.2"
+            checks["ip-route-clean"] = run("ip route del 10.6.0.0/16")[0] == 0
+        finally:
+            dns.close()
         p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(5)
@@ -14412,7 +14574,8 @@ CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\K
                  "colour": "204060",        # ([desktop] colour, 2026-11-26)
                  # ([net], C3a: applied at once, so SLiRP's own address and servers by hand: the suite's SSH
                  # connection stays, as the same address set by hand keeps its connections)
-                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3"}
+                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3",
+                 "routes": "192.168.77.0/24 10.0.2.3"}  # ([net] routes, C3c: a route through SLiRP's name server)
 
 
 def cfg_pages():

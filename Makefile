@@ -278,6 +278,12 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -o build/host/tab_test tests/host/tab_test.c kernel/net/tabfmt.c \
 	  && build/host/tab_test > build/host/tab.out && diff -u tests/host/tab.out build/host/tab.out \
 	  && echo "tab_test: 0 failures"
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -o build/host/dns_test tests/host/dns_test.c kernel/net/dnsfmt.c \
+	  && build/host/dns_test > build/host/dns.out && diff -u tests/host/dns.out build/host/dns.out \
+	  && echo "dns_test: 0 failures"
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -o build/host/route_test tests/host/route_test.c kernel/net/routefmt.c \
+	  && build/host/route_test > build/host/route.out && diff -u tests/host/route.out build/host/route.out \
+	  && echo "route_test: 0 failures"
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -Isdk/gui -o build/host/editapp_test tests/host/editapp_test.c \
 	  apps/edit/ed.c sdk/gui/vt.c $(CP_SRCS) && sh tests/host/editapp_test.sh build/host/editapp_test build/host/editapp
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/calc_test tests/host/calc_test.c apps/calc/calcmath.c -lm \
@@ -666,7 +672,7 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c \
          kernel/core/sched.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c \
-         kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/sock.c kernel/lib/libc.c \
+         kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
          kernel/ssh/sshd.c \
          kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/umapage.c \
