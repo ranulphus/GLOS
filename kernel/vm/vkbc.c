@@ -175,6 +175,15 @@ static int hotkey(u8 b)
     case 0x36: if (!ext) mods = (u8)(brk ? mods & ~M_RSHIFT : mods | M_RSHIFT); return 0;
     case 0x01:
         if (!brk && (mods & M_CTRL) && (mods & M_ALT) && (mods & (M_LSHIFT | M_RSHIFT))) {
+            static u32 last_kill;               /* (one kill a press: an Esc made again within a second, by the
+                                                   keyboard's repeat or its resending round the kill's LED command,
+                                                   killed the batch's COMMAND.COM too: gate 3's sess-kill on the
+                                                   bf6, two kills 11 ms apart) */
+            if (last_kill && timer_ticks() - last_kill < 1024) {
+                swallow = 0x81;
+                return 1;
+            }
+            last_kill = timer_ticks() | 1;
             if (desk_on) {                      /* the app in front, not DOS's program */
                 desk_in(DESK_KILL, 0, 0, 0);
             } else {
@@ -893,6 +902,30 @@ void vkbc_restore(u8 c)
     if (obf)
         raise(out_aux);
     refill();
+}
+
+/* The lock keys' lights as a kill has put the BIOS's flags back (session.c), set here at once and the BIOS told
+   they are (0040:0097's bits 0-2; its "update under way" and "error" bits cleared). Left to the BIOS, its INT 09h
+   sends the LED command at the next key, which after the kill hotkey is the first of its keys let go, with the
+   others on their way: the keyboard drops what it is sending for a command, and a release lost its F0h, so Alt
+   let go came as Alt pressed (the 8042's translation of 11h alone: 38h). The BIOS kept Alt down, and the N typed
+   next was Alt+N, which nothing answered (N7's sess-kill on the 486DX2, every run, 2026-11-29; the made-up ACKs
+   of 2026-11-11 were the same command). Now the hotkey's keys are still held and nothing is on its way. Not in
+   direct mode (the chip is the program's), nor when the lights already are as they should be. */
+void vkbc_leds(u8 l)
+{
+    u32 f;
+    l &= 7;
+    if (vm.direct || (vm_rd8(0x497) & 0xC7) == l)
+        return;
+    f = irq_save();
+    vm_wr8(0x497, (u8)((vm_rd8(0x497) & ~0xC7) | l));
+    drain();
+    trace('l', l, 0);
+    chip_data(0xED);
+    chip_data(l);
+    kbd_acks += 2;
+    irq_restore(f);
 }
 
 /* Back to real mode: bytes still queued are dropped, and the chip is left

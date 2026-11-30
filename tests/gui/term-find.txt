@@ -5,6 +5,8 @@
 # box says otherwise (Alpha is found for alpha).
 # (The terminal's pictures are taken with the dialog away: on GLOS it lies over the window, and the host's
 # stand-in draws each window by itself.)
+# (The first prompt's drive letter is masked, 11 81 7 10: hosted Loop A's shell starts on A:, the floppy DOS
+# started from, a native GLOS's on C:, its own; the host's golden has A:. 2026-11-29)
 run TERM.EXE
 wait "Terminal"
 type c:\n
@@ -18,15 +20,15 @@ type alpha
 key enter
 key esc
 gone "Find"
-shot first "Terminal"
+shot first "Terminal" 11 81 7 10
 key ctrl+shift+g
 key ctrl+shift+g
-shot third "Terminal"
+shot third "Terminal" 11 81 7 10
 key ctrl+shift+h
-shot back "Terminal"
+shot back "Terminal" 11 81 7 10
 key ctrl+shift+g
 key ctrl+shift+g
-shot on "Terminal"
+shot on "Terminal" 11 81 7 10
 key ctrl+shift+f
 wait "Find"
 quick alt+w

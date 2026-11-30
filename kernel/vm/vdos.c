@@ -41,6 +41,7 @@ static unsigned long cbase;
 static int ready, mounted, unanswered;
 
 static void vd_window(void);
+static u8 given_up;                             /* (a kill while the window was open: vd_window, below) */
 
 /* GLOS's clock, read with interrupts off (a call's work runs with them on: vdos_int). */
 static u32 local_now(void)
@@ -207,6 +208,8 @@ static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned cou
     if (n->x)
         return xd_read(n->x, n->base + lba, buf, count);
     vd_window();
+    if (given_up)
+        return 1;                               /* (a kill: the call is being given up) */
     if (!n->dev)
         return bios_rw(n->bd, 0, (u32)(n->base + lba), buf, count) != 0;
     return cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
@@ -219,6 +222,8 @@ static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsig
     if (n->x)
         return xd_write(n->x, n->base + lba, buf, count);
     vd_window();
+    if (given_up)
+        return 1;
     if (n->removable && flop_changed(n)) {      /* (what was meant for the disk taken out: not onto another) */
         n->mounted = 0;
         return 1;
@@ -651,6 +656,19 @@ static struct trapframe *call_tf;               /* the caller's frame while a ca
 static u32 win;                                 /* the three bytes (seg << 16 | off) */
 static u8 in_window;
 static u32 reentered;
+/* A kill while the window is open (N7, 2026-11-29: an app's tick handler that never returns, taken in an app's DOS
+   call's window: the kill's 4Ch there was refused for ever and the PC hung): v86.c's kill ends the window's nested
+   call (rm_nest_end at win_depth) instead of killing into it; the call in progress is then given up: no window
+   opens again, every sector read or written fails, the call not yet begun isn't made, and it comes back as an
+   error (AX 05h, CF) with its own ends tied (InDOS, the disk's patience, call_tf, the interrupt flag), so that the
+   kill lands at the program's own frame. A write cut short is the risk DOS's own kill runs too. */
+static int win_depth;                           /* rm_nesting() as the window's rm_call is made (0: no window) */
+
+int vdos_window_depth(void)
+{
+    return in_window ? win_depth + 1 : 0;       /* (the window's own call's depth, rm_nest_end's d: a DOS call made
+                                                   at the top, a session's, has its window at 1, not 0) */
+}
 
 /* A disk wait's sleep to the next tick, where the VM's thread sleeps for anything (vm.waitq): an interrupt of
    the PC's wakes it there at once and ahead of other threads (vm_kick), so the wait's next look takes that
@@ -671,7 +689,7 @@ static void vd_window(void)
     struct rmregs r;
     u32 f;
 
-    if (current != vm.thread || !call_tf || in_window || !vpic_pending(&vm.pic))
+    if (current != vm.thread || !call_tf || in_window || given_up || !vpic_pending(&vm.pic))
         return;
     memset(&r, 0, sizeof r);
     if (!dctx) {
@@ -684,9 +702,13 @@ static void vd_window(void)
     r.cs = (u16)(win >> 16), r.ip = (u16)win;
     r.flags = 2;
     f = irq_save();
+    win_depth = rm_nesting();
     in_window = 1;
     rm_call(0, &r, RM_FAR, 0, 0, 0);
     in_window = 0;
+    win_depth = 0;
+    if (vm.kill_req)                            /* (the kill ended the window: the call is given up) */
+        given_up = 1;
     irq_restore(f);
 }
 static struct dos_regs86 c23;                   /* the call Ctrl-C stopped: its registers, where its INT was (a */
@@ -745,6 +767,9 @@ int vdos_init(struct bootinfo *bi)
     ide_wait_hook(vd_window, vd_nap);
     set_vec(0x21, arpl[V21]), set_vec(0x20, arpl[V20]), set_vec(0x29, arpl[V29]), set_vec(0x23, arpl[V23]);
     set_vec(0x33, arpl[V33]);                   /* (the mouse's: no CuteMouse; a driver loaded later takes it over) */
+    set_vec(0x74, arpl[V74]);                   /* (its IRQ 12's, here as a driver sets it when it loads: a program's
+                                                   reset changed it, and every session that used the mouse ended with
+                                                   INT 74h not as it began, irq=74: N7, the census gate's Quake 2) */
     old09 = vec(0x09);
     set_vec(0x09, arpl[V09]);                   /* (the layout's, in front of the BIOS's handler: vkeyb.c) */
     set_vec(0x2F, arpl[V21] + 2 * NV);          /* (INT 2Fh's chain ends here: GLOS's int2f_hook answers before it) */
@@ -767,6 +792,35 @@ static void to_regs(const struct trapframe *tf, struct dos_regs86 *r, u32 ret)
     r->flags = tf->eflags & 0xFFFF;
 }
 
+/* A FLAGS image (a call's result, an INT's frame) into the program's real EFLAGS: its arithmetic flags, TF, DF and
+   OF, and its IF only in direct mode (IOPL 3, where the real IF is the program's own). Otherwise the image's IF is
+   the program's virtual one (vif, VIF), and the real IF stays on: an INT 21h made with interrupts off (a DPMI
+   client's, reflected) left V86 running with the real IF clear until 2026-11-29, so a JMP $ after it (an app's INT
+   1Ch) never saw another interrupt, the kill's keys included (the apps suite's tickhang). */
+static u32 flags_into(u32 eflags, u32 image)
+{
+    if (vm.direct)
+        return (eflags & ~0x0FD5u) | (image & 0x0FD5u);
+    return (eflags & ~0x0DD5u) | (image & 0x0DD5u) | 0x200u;
+}
+
+/* ... and the other way: the FLAGS an interrupt's frame holds, the program's IF the virtual one (but in direct
+   mode); and a handler entered as an interrupt enters it, TF and the program's IF off (the real IF stays on). */
+static u32 flags_image(const struct trapframe *tf)
+{
+    if (vm.direct)
+        return tf->eflags & 0xFFFF;
+    return (tf->eflags & 0xFFFF & ~0x200u) | (vm.thread->vif ? 0x200u : 0);
+}
+
+static void as_interrupt(struct trapframe *tf)
+{
+    tf->eflags &= ~0x0100u;
+    if (vm.direct)
+        tf->eflags &= ~0x0200u;
+    vm.thread->vif = 0;
+}
+
 static void from_regs(struct trapframe *tf, const struct dos_regs86 *r)
 {
     LO16(tf->eax, r->ax), LO16(tf->ebx, r->bx), LO16(tf->ecx, r->cx), LO16(tf->edx, r->dx);
@@ -774,7 +828,7 @@ static void from_regs(struct trapframe *tf, const struct dos_regs86 *r)
     tf->v86_ds = r->ds, tf->v86_es = r->es;
     tf->cs = r->cs, tf->eip = r->ip, tf->ss = r->ss;
     LO16(tf->esp, r->sp);
-    tf->eflags = (tf->eflags & ~0x0FD5u) | (r->flags & 0x0FD5u);
+    tf->eflags = flags_into(tf->eflags, r->flags);
 }
 
 static void push16(struct trapframe *tf, u32 v)
@@ -830,7 +884,17 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) + 1));        /* (InDOS, as a DOS has it during a call: the agent's hooks
                                                            and the kill look at it) */
     sti();
-    res = n == 0x20 ? dos20(&vd, &r) : dos21(&vd, &r);
+    {
+        u16 ax0 = r.ax;
+
+        res = given_up ? DOS21_DONE : n == 0x20 ? dos20(&vd, &r) : dos21(&vd, &r);
+        if (given_up) {                         /* (a kill ended the window: an error, and no wait) */
+            kprintf("GLOS-NATIVE dos call given up for a kill int=%02xh ax=%04x\n", n, ax0);
+            r.ax = 0x0005;
+            r.flags |= 1;
+            res = DOS21_DONE;
+        }
+    }
     /* What files' writes left for later (kernel/fs/fsv.c: a written file's entry and the FATs go to the disk at
        its close, as DOS's do) is flushed here when it has waited two seconds, and the volume marked clean: a
        program that keeps a file open and goes on calling DOS loses no more than that to a power cut. */
@@ -850,6 +914,7 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) - 1));
     ide_patient(0);
     call_tf = 0;
+    given_up = 0;
     vm.thread->vif = vif0;
     if (res == DOS21_GONE) {                    /* a key waited for: back to the INT, the VM idling meanwhile */
         if (via_arpl) {
@@ -896,12 +961,12 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
             return;
         }
         c23_sp = tf->esp & 0xFFFF;
-        push16(tf, tf->eflags & 0xFFFF);
+        push16(tf, flags_image(tf));
         push16(tf, arpl[VC23] >> 16);
         push16(tf, arpl[VC23] & 0xFFFF);
         tf->cs = vec(0x23) >> 16;
         tf->eip = vec(0x23) & 0xFFFF;
-        tf->eflags &= ~0x0300u;                 /* (IF and TF, as an interrupt clears them) */
+        as_interrupt(tf);                       /* (IF and TF, as an interrupt clears them: the program's IF) */
         return;
     }
     if (res == DOS21_END)
@@ -911,8 +976,8 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
     from_regs(tf, &r);
 }
 
-/* The mouse's (vmouse.c): INT 74h to GLOS's ARPL and IRQ 12 unmasked in the VM's PIC, the slave's line on the
-   master too, as a mouse driver sets them; done at the driver's first reset. */
+/* The mouse's (vmouse.c): IRQ 12 unmasked in the VM's PIC, the slave's line on the master too, as a mouse driver
+   sets them at a reset (INT 74h is GLOS's ARPL from the start: above). */
 static struct dos_regs86 m74;                   /* the code a mouse routine's call interrupted */
 static u32 m74_vif;
 
@@ -920,7 +985,6 @@ void vdos_mouse_irq(void)
 {
     if (!ready)
         return;
-    set_vec(0x74, arpl[V74]);
     vpic_write(&vm.pic, 0xA1, (u8)(vpic_read(&vm.pic, 0xA1) & ~0x10));
     vpic_write(&vm.pic, 0x21, (u8)(vpic_read(&vm.pic, 0x21) & ~0x04));
 }
@@ -1347,7 +1411,7 @@ int vdos_arpl(struct trapframe *tf)
     LO16(tf->esp, (tf->esp + 6) & 0xFFFF);
     tf->cs = cs;
     tf->eip = ip;
-    tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u);
+    tf->eflags = flags_into(tf->eflags, f);
     vm.thread->vif = (f >> 9) & 1;              /* (the IRET's: the caller's interrupt flag, as the frame has it;
                                                    left off until 2026-11-24 for a call chained to by a far jump) */
     switch (i) {
@@ -1375,8 +1439,8 @@ int vdos_arpl(struct trapframe *tf)
         LO16(tf->esi, h.si), LO16(tf->edi, h.di);
         tf->cs = handler >> 16;
         tf->eip = handler & 0xFFFF;
-        tf->eflags &= ~0x0300u;                 /* (interrupts off in the routine, as in a driver's IRQ) */
-        vm.thread->vif = 0;
+        as_interrupt(tf);                       /* (interrupts off in the routine, as in a driver's IRQ: the
+                                                   program's IF, the real one on) */
         break;
     }
     case V09:                                   /* (a key GLOS answered: the IRET only) */

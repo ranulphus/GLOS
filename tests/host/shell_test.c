@@ -322,7 +322,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     const char *e;
     int r = prog && (strstr(prog, "\\A.COM") || strstr(prog, "\\B.COM")) ? 1 : -1;
     (void)ctx;
-    if (detach)
+    if (detach == 1)                            /* (START's: not waited for; START /WAIT's, 2, as any program's) */
         r = 0;
     printf("(RUN command=\"%s\" prog=%s name=%s cwd=%s env=", command, prog ? prog : "-", name, cwd);
     for (e = env; *e; e += strlen(e) + 1)

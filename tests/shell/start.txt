@@ -1,0 +1,15 @@
+# START (N7): a program not waited for; START /WAIT (/W) waits for it to its end (the host's run() is told
+# detach=2: an app's end too, which a terminal's run otherwise lets go on beside), and its code is ERRORLEVEL.
+mkdir C:\BIN
+file C:\BIN\A.COM x
+> start C:\BIN\A.COM one
+> start /wait C:\BIN\A.COM two
+ended 7
+> echo %errorlevel%
+> start /w C:\BIN\A.COM three
+ended 0
+> echo %errorlevel%
+# ... its program's standard output to a file, as on a program's own line (the host's io() told before run()):
+# natively GLOS.EXE /RUN PROG > FILE is START /WAIT's
+> start /wait C:\BIN\A.COM four > C:\OUT.TXT
+ended 0
