@@ -1,6 +1,6 @@
 # DEFRAG: plan (GLOS v1, before UAT)
 
-**Status: for the owner's approval (2026-11-30).** The owner, 2026-11-30: "Do we have a 'defrag' utility in
+**Status: approved by the owner (2026-11-30, "Approve (Recommended)"); D1 next.** The owner, 2026-11-30: "Do we have a 'defrag' utility in
 GLOS? Ideally graphical but with a console/TTY fallback for use at the command line". The command-line plan of
 2026-11-27 ([cli.md](cli.md)) had left it out ("FAT risks, little use"); CHKDSK's checker (CK1-CK3, [shell.md](shell.md))
 has since given the kernel what a defragmenter stands on. The owner's choices the same day:
