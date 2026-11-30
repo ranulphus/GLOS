@@ -68,6 +68,8 @@ struct tab {
        vga_pixels) drawn in place of the text: 13h and CGA's 320x200 at 2x (640x400, the ROM-font tab's own size),
        640x200 at 1x2, Hercules' 720x348 as it is; the window refitted only where the tab hasn't room for it */
     int gfx, gfx_refit, gfx_keep_cols, gfx_keep_rows, pic_w, pic_h, rgb_n;
+    int due_cols, due_rows;             /* (the size asked for on 7801's text, until GLOS's resize comes: N6c's
+                                           keep reads it, not the grid's size of before) */
     unsigned gfx_id, gfx_since;
     unsigned char *gfx_mem;
     unsigned *gfx_rgb, *gfx_pic;
@@ -425,6 +427,7 @@ static void gfx_turn(struct tab *t)
             if (!t->gfx_refit)
                 t->gfx_keep_cols = cols, t->gfx_keep_rows = rows, t->gfx_refit = 1;
             fit_window(t, (t->pic_w + cw - 1) / cw, (t->pic_h + ch - 1) / ch);
+            gui_relayout(win);                  /* (its size at once: the next frame's check reads it) */
         }
     }
     gui_term_picture(t->grid, t->gfx_pic, t->pic_w, t->pic_h);
@@ -439,6 +442,9 @@ static void gfx_off(struct tab *t)
     if (t->gfx_refit) {
         t->gfx_refit = 0;
         fit_window(t, t->gfx_keep_cols, t->gfx_keep_rows);
+        t->due_cols = t->gfx_keep_cols, t->due_rows = t->gfx_keep_rows;    /* (the CSI 8 and 4 t that follow
+                                                   7801's text keep the tab's size for N6c's ROM font: this one, though
+                                                   GLOS hasn't resized the window yet) */
     }
     free(t->gfx_mem), free(t->gfx_rgb), free(t->gfx_pic);
     t->gfx_mem = 0, t->gfx_rgb = t->gfx_pic = 0, t->rgb_n = t->pic_w = t->pic_h = 0;
@@ -482,8 +488,11 @@ static void term_want(struct gui_widget *w, int cols, int rows, int px_w, int px
         if (f) {
             if (!t->rom) {
                 gui_term_size(w, &t->keep_cols, &t->keep_rows);
+                if (t->due_cols && t->due_rows)         /* (N6e: a graphics refit's way back, still to come) */
+                    t->keep_cols = t->due_cols, t->keep_rows = t->due_rows;
                 t->rom = 1;
             }
+            t->due_cols = t->due_rows = 0;
             gui_term_font(w, f);
             printf("TERM rom-font height=%d cols=%d rows=%d\n", h, cols, rows);
             fflush(stdout);

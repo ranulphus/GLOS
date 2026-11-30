@@ -16402,7 +16402,8 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
-        res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour") else matrix(desk_case, cases, a.jobs)
+        res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
+                                                    "termgfx") else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]

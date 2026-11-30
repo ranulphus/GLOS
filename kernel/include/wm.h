@@ -68,6 +68,9 @@ struct wm_window {
     u32 flags;
     struct gfx_rect frame;              /* on the screen, title bar and border included */
     struct gfx_rect normal;             /* while WF_PLACED: the frame's corner and the client's size to go back to */
+    s32 pulled_from_x, pulled_from_y;   /* (deskapp_resize) pulled onto the screen when its app grew it: where it */
+    s32 pulled_to_x, pulled_to_y;       /* was, and where it was put; it goes back when it fits there again, */
+    u8 pulled;                          /* unless it has been moved since */
     s32 min_w, min_h, max_w, max_h;     /* the client area's limits for the user (0: the manager's) */
     u8 cursor;                          /* WC_: the pointer's shape over its client area */
     u32 tag;                            /* its owner's own word for it (the API's kind and flags) */
