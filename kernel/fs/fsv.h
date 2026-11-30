@@ -70,6 +70,10 @@ int fsv_mount(struct fsv_vol *v, fat_read_fn read, fat_write_fn write, fat_time_
 /* Every open file's entry brought up to date, then the volume's own (fat_flush). Nothing is written if nothing
    was since the last one. */
 int fsv_flush(struct fsv_vol *v);
+/* (CK2) The volume's own sectors (from its start), what waits for fsv_flush written first, both under the
+   volume's lock so that no other writer's change lands between (INT 21h 7305h's read: CHKDSK's checker). 0, or
+   FAT_EIO. */
+int fsv_read_raw(struct fsv_vol *v, unsigned long lba, unsigned long n, void *buf);
 /* Whether anything waits for fsv_flush (a file's entry, the FATs, the clean mark). */
 int fsv_dirty(const struct fsv_vol *v);
 

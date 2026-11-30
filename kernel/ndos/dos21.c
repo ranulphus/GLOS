@@ -1369,7 +1369,8 @@ static int free32(struct dos_m *m, struct dos_regs86 *r)
 
 /* (CK2) 7305h, SI bit 0 clear: DL's drive's sectors read (1: A:; 0: the current one), FAT32's absolute read as
    MS-DOS 7.1 has it: CX FFFFh, DS:BX a packet (the first sector, a dword; how many, a word; where to, a far
-   pointer); from the volume's own start, its writes put on the disk first. CHKDSK's checker reads a volume so
+   pointer); from the volume's own start, its writes put on the disk first (fsv_read_raw: both under the
+   volume's lock). CHKDSK's checker reads a volume so
    (kernel/shell/shsess.c's h_check). Writing (SI bit 0 set): not yet (CK3, CHKDSK /F). */
 static int abs_read(struct dos_m *m, struct dos_regs86 *r)
 {
@@ -1387,8 +1388,7 @@ static int abs_read(struct dos_m *m, struct dos_regs86 *r)
     buf = lin(rd16(m, p + 8), rd16(m, p + 6));
     if (!n || buf + (unsigned long)n * 512 > m->size || first + n > v->fat.total)
         return err(m, r, 0x57);
-    fsv_flush(v);
-    if (v->fat.read(v->fat.ctx, first, m->mem + buf, n) != 0)
+    if (fsv_read_raw(v, first, n, m->mem + buf) != 0)        /* (its writes flushed first, under its lock) */
         return err(m, r, 0x1E);                 /* (read fault) */
     return ok(r);
 }
