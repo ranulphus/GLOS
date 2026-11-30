@@ -3608,31 +3608,53 @@ struct ck_said {
     struct sh *s;
     int drive, any, fix, crossing;
     unsigned long unit;
+    char held[2048];                    /* (/F) the cross-links, held until the lost chains' answer is in */
+    unsigned nheld, dropped;
 };
 
 /* (CK2) What the checker finds, in MS-DOS 7.1's CHKDSK's words and order (asked of it on the same damaged
    volumes): before the first thing /F would correct, "Errors found, F parameter not specified" and "Corrections
-   will not be written to disk" and a blank line (cross-links alone don't bring them); each entry's path and its
-   line; a blank line and the lost units; a blank line and the cross-links. No full stops but the lost line's. */
+   will not be written to disk" and a blank line (cross-links alone don't bring them; /F has none); each entry's
+   path and its line; a blank line and the lost units; a blank line and the cross-links (with /F after the lost
+   chains' question and answer: held). No full stops but the lost line's. */
+static void ck_line(struct ck_said *c, const char *t)
+{
+    unsigned n = (unsigned)strlen(t);
+    if (!c->fix) {
+        say(c->s, t);
+    } else if (c->nheld + n < sizeof c->held) {
+        memcpy(c->held + c->nheld, t, n);
+        c->nheld += n;
+    } else {
+        c->dropped++;
+    }
+}
+
 static void ck_say(void *sctx, int kind, const char *path, unsigned long a, unsigned long b)
 {
     struct ck_said *c = sctx;
     char line[SH_PATH + 80], x[24], y[24];
-    if (kind != SH_CK_CROSS && !c->any++)
-        say(c->s, c->fix ? "GLOS's CHKDSK corrects nothing yet: these are not written to the disk.\r\n\r\n"
-                         : "Errors found, F parameter not specified\r\nCorrections will not be written to disk\r\n\r\n");
+    if (kind != SH_CK_CROSS && !c->any++ && !c->fix)
+        say(c->s, "Errors found, F parameter not specified\r\nCorrections will not be written to disk\r\n\r\n");
     if (kind == SH_CK_LOST) {
         size_text(a, x, sizeof x);
         size_text(b, y, sizeof y);
         sh_fmt(line, sizeof line, "\r\n   %s lost allocation units found in %s chains.\r\n", x, y);
         say(c->s, line);
-        size_text(a * c->unit, x, sizeof x);
-        sh_fmt(line, sizeof line, "%13s bytes disk space would be freed\r\n", x);
-        say(c->s, line);
+        if (!c->fix) {
+            size_text(a * c->unit, x, sizeof x);
+            sh_fmt(line, sizeof line, "%13s bytes disk space would be freed\r\n", x);
+            say(c->s, line);
+        }
         return;
     }
-    if (kind == SH_CK_CROSS && !c->crossing++)
-        say(c->s, "\r\n");
+    if (kind == SH_CK_CROSS) {
+        if (!c->crossing++)
+            ck_line(c, "\r\n");
+        sh_fmt(line, sizeof line, "%c:%s\r\n   Is cross linked on allocation unit %lu\r\n", 'A' + c->drive, path, a);
+        ck_line(c, line);
+        return;
+    }
     sh_fmt(line, sizeof line, "%c:%s\r\n", 'A' + c->drive, path);
     say(c->s, line);
     if (kind == SH_CK_FIRST)
@@ -3641,26 +3663,132 @@ static void ck_say(void *sctx, int kind, const char *path, unsigned long a, unsi
         sh_fmt(line, sizeof line, "   Has invalid allocation unit, file truncated\r\n");
     else if (kind == SH_CK_SIZE)
         sh_fmt(line, sizeof line, "   Allocation error, size adjusted\r\n");
-    else if (kind == SH_CK_CROSS)
-        sh_fmt(line, sizeof line, "   Is cross linked on allocation unit %lu\r\n", a);
     else
         sh_fmt(line, sizeof line, "   Invalid sub-directory entry\r\n");
     say(c->s, line);
 }
 
+static void ck_quiet(void *sctx, int kind, const char *path, unsigned long a, unsigned long b)
+{
+    (void)sctx, (void)kind, (void)path, (void)a, (void)b;
+}
+
+/* (CK3) CHKDSK /F's run, from the check to the summary: kept while the lost chains' question waits for a key. */
+struct ck_run {
+    struct ck_said cs;
+    struct sh_fsinfo f;
+    struct sh_check ck;
+    int drive;
+};
+
+/* The summary: the space, what holds it (where it was checked: DOS 6's hidden files, directories, user files, bad
+   sectors), the allocation units, and DOS's memory. */
+static void ck_summary(struct sh *s, const struct sh_fsinfo *f, const struct sh_check *ck, int checked)
+{
+    struct sh_mem m;
+    char line[160], a[24], b[24];
+    int i;
+    size_text(f->unit * f->units, a, sizeof a);
+    sh_fmt(line, sizeof line, "\r\n%13s bytes total disk space\r\n", a);
+    say(s, line);
+    if (checked) {
+        static const char *const what[4] = { "hidden files", "directories", "user files", "" };
+        unsigned long units[4], count[4];
+        units[0] = ck->hidden_units, count[0] = ck->hidden;
+        units[1] = ck->dir_units, count[1] = ck->dirs;
+        units[2] = ck->file_units - ck->hidden_units, count[2] = ck->files - ck->hidden;
+        units[3] = ck->bad_units, count[3] = 0;
+        for (i = 0; i < 4; i++) {
+            if (!count[i] && !units[i])
+                continue;
+            size_text(units[i] * f->unit, a, sizeof a);
+            size_text(count[i], b, sizeof b);
+            if (i == 3)
+                sh_fmt(line, sizeof line, "%13s bytes in bad sectors\r\n", a);
+            else
+                sh_fmt(line, sizeof line, "%13s bytes in %s %s\r\n", a, b, what[i]);
+            say(s, line);
+        }
+    }
+    size_text(f->unit * f->free_units, b, sizeof b);
+    sh_fmt(line, sizeof line, "%13s bytes available on disk\r\n\r\n", b);
+    say(s, line);
+    size_text(f->unit, a, sizeof a);
+    sh_fmt(line, sizeof line, "%13s bytes in each allocation unit\r\n", a);
+    say(s, line);
+    size_text(f->units, a, sizeof a);
+    size_text(f->free_units, b, sizeof b);
+    sh_fmt(line, sizeof line, "%13s total allocation units on disk\r\n%13s available allocation units on disk\r\n",
+           a, b);
+    say(s, line);
+    memset(&m, 0, sizeof m);
+    if (s->h->mem && s->h->mem(s->h->ctx, &m) == 0) {
+        size_text(m.conv_total, a, sizeof a);
+        size_text(m.largest, b, sizeof b);
+        sh_fmt(line, sizeof line, "\r\n%13s total bytes memory\r\n%13s bytes free\r\n", a, b);
+        say(s, line);
+    }
+}
+
+/* (CK3) /F's mending, the lost chains made files (answer Y) or freed: then what became of them, the cross-links
+   held, and the summary as the volume is now. Its run let go. */
+static int ck_mend(struct sh *s, struct ck_run *r, int yes)
+{
+    struct sh_check after;
+    char line[120], a[24], b[24];
+    int e;
+    memset(&after, 0, sizeof after);
+    e = s->h->check(s->h->ctx, r->drive, yes ? SH_CK_FILES : SH_CK_FREE, ck_quiet, 0, &after);
+    if (e != 0) {
+        err(s, "CHKDSK: the volume couldn't be written: nothing more was corrected\r\n");
+        after = r->ck;
+    } else if (r->ck.lost_units) {
+        size_text(r->ck.lost_units * r->f.unit, a, sizeof a);
+        size_text(after.recovered, b, sizeof b);
+        if (yes)
+            sh_fmt(line, sizeof line, "%13s bytes in %s recovered files\r\n", a, b);
+        else
+            sh_fmt(line, sizeof line, "%13s bytes disk space freed\r\n", a);
+        say(s, line);
+    }
+    r->cs.held[r->cs.nheld < sizeof r->cs.held ? r->cs.nheld : sizeof r->cs.held - 1] = 0;
+    say(s, r->cs.held);
+    r->f.free_units = after.free_units;
+    ck_summary(s, &r->f, &after, 1);
+    s->h->free(s->h->ctx, r);
+    s->tool.ck = 0;
+    return e != 0;
+}
+
+static int chkdsk_step(struct sh *s, int key)
+{
+    struct ck_run *r = s->tool.ck;
+    if (key == 3) {
+        err(s, "^C\r\n");
+        s->h->free(s->h->ctx, r);
+        s->tool.ck = 0;
+        return 1;
+    }
+    if (upper(key) != 'Y' && upper(key) != 'N')         /* (asked again) */
+        return s->h->key && s->h->key(s->h->ctx) == SH_UNDER_WAY ? SH_UNDER_WAY : ck_mend(s, r, 1);
+    err(s, upper(key) == 'Y' ? "Y\r\n" : "N\r\n");
+    return ck_mend(s, r, upper(key) == 'Y');
+}
+
 /* CHKDSK [d:] [path] [/F] [/V] (SCANDISK the same). Where the host has a checker (CK2: the kernel's, under any DOS
-   that reads a volume's sectors): DOS 6's CHKDSK on a FAT volume, what it finds and its summary (hidden files,
-   folders, user files, bad sectors). Else MS-DOS 7.1's CHKDSK.EXE as it is on a FAT32 volume, which it doesn't
-   check: the volume's label and when it was made, its serial number, its space and allocation units, and DOS's
-   memory, and that nothing was checked. /F corrects nothing yet (CK3). */
-static int cmd_chkdsk(struct sh *s, int argc, char **argv)
+   that reads a volume's sectors): MS-DOS 7.1's CHKDSK on a FAT12 or FAT16 volume (FAT32 too), what it finds and
+   its summary (hidden files, directories, user files, bad sectors); (CK3) /F mends what MS-DOS's /F mends, where
+   the host can write the volume: the lost chains' question ("Convert lost chains to files (Y/N)?") answered by a
+   key, or by the line's input (ECHO Y| CHKDSK /F), or, with neither, Y (nothing lost). Else MS-DOS 7.1's
+   CHKDSK.EXE as it is on a FAT32 volume, which it doesn't check: the volume's label and when it was made, its
+   serial number, its space and allocation units, and DOS's memory, and that nothing was checked. */
+static int cmd_chkdsk(struct sh *s, int argc, char **argv, const char *source)
 {
     struct sh_fsinfo f;
-    struct sh_mem m;
     struct sh_check ck;
-    struct ck_said cs;
-    char line[160], a[24], b[24];
-    int i, d = s->drive, drives = 0, fix = 0, checked = 0, can;
+    struct ck_run *r = 0;
+    char line[160];
+    int i, d = s->drive, drives = 0, fix = 0, can, canfix = 0;
     for (i = 1; i < argc; i++) {
         const char *w = argv[i];
         if (w[0] == '/') {
@@ -3692,12 +3820,19 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv)
         return 1;
     }
     memset(&ck, 0, sizeof ck);
-    memset(&cs, 0, sizeof cs);
-    cs.s = s, cs.drive = d, cs.fix = fix, cs.unit = f.unit;
-    can = s->h->check && s->h->check(s->h->ctx, d, 0, 0, 0) == 0;
+    can = s->h->check && s->h->check(s->h->ctx, d, SH_CK_CHECK, 0, 0, 0) == 0;
+    canfix = can && fix && s->h->check(s->h->ctx, d, SH_CK_FREE, 0, 0, 0) == 0;
+    if (can && !(r = s->h->alloc(s->h->ctx, sizeof *r)))
+        can = canfix = 0;
+    if (r) {
+        memset(r, 0, sizeof *r);
+        r->cs.s = s, r->cs.drive = d, r->cs.fix = canfix, r->cs.unit = f.unit, r->drive = d;
+    }
     if (!can)                                   /* (no checker: MS-DOS 7.1's words on FAT32, where it checks none) */
         say(s, "\r\nCHKDSK has NOT checked this drive for errors.\r\n"
                "GLOS has no checker of a volume's FAT yet (Disk Tools reads every sector: Check the Disk).\r\n\r\n");
+    else if (fix && !canfix)
+        say(s, "\r\nGLOS's CHKDSK can't correct this volume here (GLOS's own DOS can): it is checked only.\r\n");
     else
         say(s, "\r\n");
     if (f.label[0]) {                           /* (the label in 11 columns where it checks, as MS-DOS 7.1's does
@@ -3715,53 +3850,46 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv)
         sh_fmt(line, sizeof line, "Volume Serial Number is %s\r\n", ser);
         say(s, line);
     }
-    if (can && s->h->check(s->h->ctx, d, ck_say, &cs, &ck) == 0) {
-        checked = 1;
-        f.free_units = ck.free_units;           /* (the FAT's own count) */
-    } else if (can) {
+    if (!can) {
+        ck_summary(s, &f, &ck, 0);
+        return 0;
+    }
+    if (s->h->check(s->h->ctx, d, SH_CK_CHECK, ck_say, &r->cs, &r->ck) != 0) {
         say(s, "CHKDSK has NOT checked this drive for errors: its sectors couldn't be read.\r\n");
+        ck_summary(s, &f, &ck, 0);
+        s->h->free(s->h->ctx, r);
+        return 1;
     }
-    size_text(f.unit * f.units, a, sizeof a);
-    sh_fmt(line, sizeof line, "\r\n%13s bytes total disk space\r\n", a);
-    say(s, line);
-    if (checked) {                              /* (DOS 6's: what the space holds) */
-        static const char *const what[4] = { "hidden files", "directories", "user files", "" };
-        unsigned long units[4], count[4];
-        units[0] = ck.hidden_units, count[0] = ck.hidden;
-        units[1] = ck.dir_units, count[1] = ck.dirs;
-        units[2] = ck.file_units - ck.hidden_units, count[2] = ck.files - ck.hidden;
-        units[3] = ck.bad_units, count[3] = 0;
-        for (i = 0; i < 4; i++) {
-            if (!count[i] && !units[i])
-                continue;
-            size_text(units[i] * f.unit, a, sizeof a);
-            size_text(count[i], b, sizeof b);
-            if (i == 3)
-                sh_fmt(line, sizeof line, "%13s bytes in bad sectors\r\n", a);
-            else
-                sh_fmt(line, sizeof line, "%13s bytes in %s %s\r\n", a, b, what[i]);
-            say(s, line);
+    r->f = f;
+    r->f.free_units = r->ck.free_units;         /* (the FAT's own count) */
+    if (!canfix) {
+        int problems = r->ck.problems != 0;
+        ck_summary(s, &r->f, &r->ck, 1);
+        s->h->free(s->h->ctx, r);
+        return problems;
+    }
+    if (r->ck.lost_units) {                     /* the lost chains' question: the line's input, a key, or Y */
+        void *in;
+        char c = 0;
+        err(s, "Convert lost chains to files (Y/N)?");
+        if (source && source[0] && !same(source, "NUL") && (in = s->h->open(s->h->ctx, source, 'r')) != 0) {
+            s->h->read(s->h->ctx, in, &c, 1);
+            s->h->close(s->h->ctx, in);
         }
+        if (upper((unsigned char)c) == 'Y' || upper((unsigned char)c) == 'N') {
+            err(s, upper((unsigned char)c) == 'Y' ? "Y\r\n" : "N\r\n");
+            return ck_mend(s, r, upper((unsigned char)c) == 'Y');
+        }
+        if (!(source && source[0]) && s->h->key && s->h->key(s->h->ctx) == SH_UNDER_WAY) {
+            s->tool.ck = r;
+            s->tool.step = chkdsk_step;
+            s->key_for = 3;
+            return SH_UNDER_WAY;
+        }
+        err(s, "Y\r\n");                        /* (nobody to answer: made files, so nothing is lost) */
+        return ck_mend(s, r, 1);
     }
-    size_text(f.unit * f.free_units, b, sizeof b);
-    sh_fmt(line, sizeof line, "%13s bytes available on disk\r\n\r\n", b);
-    say(s, line);
-    size_text(f.unit, a, sizeof a);
-    sh_fmt(line, sizeof line, "%13s bytes in each allocation unit\r\n", a);
-    say(s, line);
-    size_text(f.units, a, sizeof a);
-    size_text(f.free_units, b, sizeof b);
-    sh_fmt(line, sizeof line, "%13s total allocation units on disk\r\n%13s available allocation units on disk\r\n",
-           a, b);
-    say(s, line);
-    memset(&m, 0, sizeof m);
-    if (s->h->mem && s->h->mem(s->h->ctx, &m) == 0) {
-        size_text(m.conv_total, a, sizeof a);
-        size_text(m.largest, b, sizeof b);
-        sh_fmt(line, sizeof line, "\r\n%13s total bytes memory\r\n%13s bytes free\r\n", a, b);
-        say(s, line);
-    }
-    return checked && ck.problems ? 1 : 0;
+    return ck_mend(s, r, 1);
 }
 
 /* DOSKEY [/REINSTALL] [/MACROS] [/HISTORY] [name=[text]]: the shell's line editing and history are DOSKEY's own
@@ -5059,7 +5187,7 @@ static int run_line(struct sh *s, char *line)
     } else if (same(argv[0], "KEYB")) {
         r = s->level = cmd_keyb(s, argc, argv);
     } else if (same(argv[0], "CHKDSK") || same(argv[0], "SCANDISK")) {
-        r = s->level = cmd_chkdsk(s, argc, argv);
+        r = s->level = cmd_chkdsk(s, argc, argv, source);
     } else if (same(argv[0], "DOSKEY")) {
         r = s->level = cmd_doskey(s, line);
     } else if (same(argv[0], "FORMAT") || same(argv[0], "FDISK") || same(argv[0], "SYS")) {

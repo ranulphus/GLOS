@@ -357,13 +357,13 @@ static unsigned root_secs(struct fat_vol *v, unsigned long *lba)
 
 /* (CK3) The lost chains made files in the root, FILE0000.CHK on (past the numbers there already), each as long as
    its chain's clusters; where the root has no room, the rest freed. *files: how many were made. */
-static int lost_to_files(struct walk *w, unsigned long *files)
+static int lost_to_files(struct walk *w, unsigned long *files, unsigned long *freed)
 {
     static unsigned long lba[ROOT_SECS];
     struct fat_vol *v = w->v;
     unsigned n = root_secs(v, lba), i, k, num = 0;
     unsigned long c, val, head = 2;
-    *files = 0;
+    *files = *freed = 0;
     for (i = 0; i < n; i++) {                   /* (the numbers taken) */
         if (fat_sector_get(v, lba[i], w->sec) != 0)
             return FAT_EIO;
@@ -417,8 +417,11 @@ static int lost_to_files(struct walk *w, unsigned long *files)
             return FAT_EIO;
     }
     for (c = 2; c <= v->clusters + 1; c++)      /* (no room for the rest: freed) */
-        if (w->own[c] == LOST && fat_set(v, c, 0) != 0)
-            return FAT_EIO;
+        if (w->own[c] == LOST) {
+            if (fat_set(v, c, 0) != 0)
+                return FAT_EIO;
+            ++*freed;
+        }
     return 0;
 }
 
@@ -459,14 +462,17 @@ static int run(struct fat_vol *v, unsigned long *own, int fix, int lost_files, f
     if (r->lost_clusters) {
         r->lost_chains = r->lost_clusters > pointed ? r->lost_clusters - pointed : 1;
         if (fix) {                              /* (CK3) made files, or freed */
-            unsigned long files = 0;
+            unsigned long files = 0, freed = 0;
             if (lost_files) {
                 for (c = 2; c <= v->clusters + 1; c++)  /* (every lost cluster another points to: no head) */
                     if ((own[c] == LOST || own[c] == LOSTP) && fat_get(v, c, &val) == 0 && is_cluster(v, val)
                         && own[val] == LOST && val != c)
                         own[val] = LOSTP;
-                if (lost_to_files(&w, &files) != 0)
+                if (lost_to_files(&w, &files, &freed) != 0)
                     return FAT_EIO;
+                r->files += files;              /* (the summary as the volume is now) */
+                r->file_clusters += r->lost_clusters - freed;
+                r->free_clusters += freed;
             } else {
                 for (c = 2; c <= v->clusters + 1; c++)
                     if (own[c] == LOST && fat_set(v, c, 0) != 0)

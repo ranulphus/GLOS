@@ -839,8 +839,9 @@ static int ck_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned co
     return 0;
 }
 
-/* (CK2) CHKDSK's checker on the drive's volume (kernel/fs/fatchk.c), reading only; say 0: whether it can be. */
-static int h_check(void *ctx, int drive, sh_check_say say, void *sctx, struct sh_check *r)
+/* (CK2) CHKDSK's checker on the drive's volume (kernel/fs/fatchk.c), reading only; say 0: whether it can be.
+   (CK3) /F's mending: not here yet (natively, on GLOS's own DOS's mount of the volume: to come). */
+static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
 {
     struct shsess *s = ctx;
     struct ck_io *c = kmalloc(sizeof *c);
@@ -848,7 +849,7 @@ static int h_check(void *ctx, int drive, sh_check_say say, void *sctx, struct sh
     unsigned long *own = 0;
     struct fck_result fr;
     int e = -1;
-    if (!c || !v)
+    if (mode != SH_CK_CHECK || !c || !v)
         goto out;
     memset(c, 0, sizeof *c);
     c->s = s, c->drive = drive;

@@ -563,19 +563,29 @@ static int img_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned c
     return fread(buf, FAT_SECTOR, count, f) == count ? 0 : -1;
 }
 
-static FILE *img_mount(int drive, struct fat_vol *v)
+static int img_write(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
+{
+    FILE *f = ctx;
+    if (fseek(f, (long)(lba * FAT_SECTOR), SEEK_SET) != 0)
+        return -1;
+    return fwrite(buf, FAT_SECTOR, count, f) == count ? 0 : -1;
+}
+
+static FILE *img_mount_rw(int drive, struct fat_vol *v, int rw)
 {
     FILE *f;
-    if (drive < 0 || drive > 25 || !images[drive][0] || !(f = fopen(images[drive], "rb")))
+    if (drive < 0 || drive > 25 || !images[drive][0] || !(f = fopen(images[drive], rw ? "r+b" : "rb")))
         return 0;
-    if (fat_mount(v, img_read, f, 437) != 0) {
+    if ((rw ? fat_mount_rw(v, img_read, img_write, 0, f, 437) : fat_mount(v, img_read, f, 437)) != 0) {
         fclose(f);
         return 0;
     }
     return f;
 }
 
-static int h_check(void *ctx, int drive, sh_check_say say, void *sctx, struct sh_check *r)
+static FILE *img_mount(int drive, struct fat_vol *v) { return img_mount_rw(drive, v, 0); }
+
+static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
 {
     static struct fat_vol v;
     struct fck_result fr;
@@ -583,14 +593,15 @@ static int h_check(void *ctx, int drive, sh_check_say say, void *sctx, struct sh
     FILE *f;
     int e;
     (void)ctx;
-    if (!(f = img_mount(drive, &v)))
+    if (!(f = img_mount_rw(drive, &v, mode != SH_CK_CHECK)))
         return -1;
     if (!say) {
         fclose(f);
         return 0;
     }
     own = malloc(fck_room(&v));
-    e = fck_check(&v, own, say, sctx, &fr);
+    e = mode == SH_CK_CHECK ? fck_check(&v, own, say, sctx, &fr) : fck_fix(&v, own, mode == SH_CK_FILES, say, sctx, &fr);
+    r->recovered = fr.recovered;
     free(own);
     fclose(f);
     r->files = fr.files, r->hidden = fr.hidden, r->dirs = fr.dirs;
@@ -660,10 +671,22 @@ int main(int argc, char **argv)
         if (line[0] == '>') {
             printf("%s\n", arg);
             sh_line(&sh, arg);
-        } else if (!strncmp(line, "image ", 6)) {   /* (CK2) image D: FILE: that drive the volume in FILE */
+        } else if (!strncmp(line, "image ", 6)) {   /* (CK2) image D: FILE: that drive the volume in a copy of FILE
+                                                   (the test's own: /F writes it) */
             int d = (arg[0] | 0x20) - 'a';
-            if (d >= 0 && d < 26 && arg[1] == ':')
-                snprintf(images[d], sizeof images[d], "%s", arg[2] == ' ' ? arg + 3 : "");
+            if (d >= 0 && d < 26 && arg[1] == ':' && arg[2] == ' ') {
+                FILE *from = fopen(arg + 3, "rb"), *to;
+                char buf[4096];
+                size_t n;
+                snprintf(images[d], sizeof images[d], "%s/image-%c.img", argv[1], 'a' + d);
+                if (from && (to = fopen(images[d], "wb")) != 0) {
+                    while ((n = fread(buf, 1, sizeof buf, from)) > 0)
+                        fwrite(buf, 1, n, to);
+                    fclose(to);
+                }
+                if (from)
+                    fclose(from);
+            }
         } else if (!strncmp(line, "ended", 5)) {
             printf("(ENDED %d)\n", atoi(arg));
             sh_ended(&sh, atoi(arg));

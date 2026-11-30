@@ -857,10 +857,18 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       cache; the volume flushed at the end. Host test: fatchk_test.sh mends a copy of each of its 24 images both
       ways (Y, N) and checks it again, and fsck.fat -n finds every mended copy clean but those MS-DOS leaves
       (cross-links, loops, ".."); MS-DOS's figures follow (the cross case's 18 lost units freed: 2,786 free, as
-      MS-DOS's /F leaves it). *Still to come:* CHKDSK /F in the shell ("Convert lost chains to files (Y/N)?"
-      between the lost line and "bytes disk space freed" or "in N recovered files": a key, or the line's input)
-      and the kernel's write path: natively, the checker on GLOS's own DOS's mount of the volume, under its lock
-      (N6's), refused while files are open on it; under a DOS, refused (hosted mode goes at v1).
+      MS-DOS's /F leaves it). *The shell's /F, built:* a read-only pass says the entries and the lost units; then
+      "Convert lost chains to files (Y/N)?" (on standard error, as MS-DOS's goes to the screen, not into a > file),
+      answered by the line's input (`ECHO N| CHKDSK D: /F`), else a key, else Y (with nobody to answer, nothing
+      lost); the mending pass (the host's `check` hook, SH_CK_FREE or SH_CK_FILES); `B bytes disk space freed`
+      or `B bytes in N recovered files`; the cross-links, held till then; the summary as the volume is now. No
+      header with /F (MS-DOS's has none; its opening advice to use SCANDISK is left out). A host that can't write
+      the volume: "GLOS's CHKDSK can't correct this volume here (GLOS's own DOS can): it is checked only".
+      Host test: tests/shell/chkfat.txt mends copies of the images (ECHO N| on a cross-link, ECHO Y| on a chain
+      into a free cluster, a size alone, a key's Y on lost chains) and checks each again. *Still to come:* the
+      kernel's write path: natively, the checker on GLOS's own DOS's mount of the volume, under its lock (N6's),
+      refused while files are open on it (asked of ROSS); under a DOS, refused (hosted mode goes at v1). Until
+      then the kernel's host says it can't correct.
 - **DOSKEY**, MS-DOS 7.1's macros: `DOSKEY name=text` (also `name text` and `name = text`; the name in capitals;
   `name=` forgets one; `=x` does nothing); a typed line whose first word is a macro's name becomes its text, `$1` to
   `$9` the words after the name (nothing for one not there), `$*` all of what follows it, `$T` between commands

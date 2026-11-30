@@ -1,6 +1,6 @@
 # CHKDSK with the kernel's checker (CK2, kernel/fs/fatchk.c): D: a volume image (tests/host/fatchk_test.sh made
 # them, mkfs.fat's with damage planted): clean, cross-linked (each entry said, a size too, and the lost chain),
-# a chain into a free cluster, a wrong "..", lost clusters alone with /F (which corrects nothing yet); exit codes.
+# a chain into a free cluster, a wrong ".."; then /F (CK3); exit codes.
 mem plain
 image D: build/host/fatchk/f16-clean.img
 > chkdsk d:
@@ -12,6 +12,19 @@ image D: build/host/fatchk/f12-free.img
 > chkdsk d:
 image D: build/host/fatchk/f32-dotdot.img
 > chkdsk d:
+# (CK3) /F (each image a copy of its own): the lost chains' answer by the line's input (N: freed;
+# Y: made files), with no input asked of the keyboard (a key: Y), the cross-links after it; then checked again
+image D: build/host/fatchk/f16-cross.img
+> echo N| chkdsk d: /f
+> chkdsk d:
+image D: build/host/fatchk/f12-free.img
+> echo Y| chkdsk d: /f
+> chkdsk d:
+image D: build/host/fatchk/f32-size.img
+> chkdsk d: /f
+> chkdsk d:
 image D: build/host/fatchk/f12-lost.img
 > chkdsk d: /f
+key y
+> chkdsk d:
 > exit
