@@ -1836,6 +1836,44 @@ int fat_unlink_keep(struct fat_vol *v, const char *path, unsigned long *first)
     return del_entry(v, &e);
 }
 
+/* (CK3) CHKDSK /F's: cluster n's entry set in every FAT copy; and one of the volume's sectors read or written
+   through the cache (a folder's entry mended in place). */
+int fat_set(struct fat_vol *v, unsigned long n, unsigned long value)
+{
+    int r = begin_write(v);
+
+    if (r)
+        return r;
+    if (n < 2 || n > v->clusters + 1)
+        return FAT_EINVAL;
+    v->free_count = 0xFFFFFFFFUL;               /* (counted again when it's wanted: CHKDSK knows it) */
+    return fat_put(v, n, value);
+}
+
+int fat_sector_get(struct fat_vol *v, unsigned long lba, unsigned char out[FAT_SECTOR])
+{
+    int err = 0;
+    unsigned char *b = sector(v, lba, &err);
+
+    if (!b)
+        return err;
+    memcpy(out, b, FAT_SECTOR);
+    return FAT_OK;
+}
+
+int fat_sector_put(struct fat_vol *v, unsigned long lba, const unsigned char in[FAT_SECTOR])
+{
+    int err = 0, r = begin_write(v);
+    unsigned char *b;
+
+    if (r)
+        return r;
+    if (!(b = sector(v, lba, &err)))
+        return err;
+    memcpy(b, in, FAT_SECTOR);
+    return put_sector(v, lba, b);
+}
+
 int fat_free_chain(struct fat_vol *v, unsigned long first)
 {
     int r = begin_write(v);

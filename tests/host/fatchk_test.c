@@ -16,9 +16,9 @@ static int rd(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
 
 static void said(void *ctx, int kind, const char *path, unsigned long a, unsigned long b)
 {
-    static const char *const names[] = { "?", "first", "chain", "size", "cross", "dots", "dirsize" };
+    static const char *const names[] = { "?", "first", "chain", "size", "cross", "dots", "dirsize", "lost" };
     (void)ctx;
-    printf("  %s %s %lu %lu\n", kind >= 1 && kind <= 6 ? names[kind] : "?", path, a, b);
+    printf("  %s %s %lu %lu\n", kind >= 1 && kind <= 7 ? names[kind] : "?", path, a, b);
 }
 
 int main(int argc, char **argv)

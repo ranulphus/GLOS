@@ -828,9 +828,25 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       GLOS's own DOS answers 7305h's read now (its volume's own sectors, its writes flushed first). `/F` says it
       corrects nothing yet. Host test `tests/shell/chkfat.txt` (shell_test gives a drive a volume image:
       `image D: FILE`, checked by the same checker): a clean FAT16, a cross-link, a chain into a free cluster on
-      FAT12, a wrong ".." on FAT32, lost clusters with /F. Loop A: the cli case's CHKDSK C: is checked and clean.
-      (The words are DOS 6's from its documentation and memory; MS-DOS 7.1's CHKDSK on these same damaged FAT16
-      images, on the reference disk, is still to be asked, and its words followed where they differ.)
+      FAT12, a wrong ".." on FAT32, lost clusters with /F. Loop A: the cli case's CHKDSK C: is checked and clean,
+      hosted and natively.
+      *Asked of MS-DOS 7.1 (2026-11-30):* its CHKDSK.EXE on the reference disk, with each of fatchk_test's FAT12
+      images in A: (a boot sector on each that starts the hard disk, so the PC boots C: with the damaged floppy
+      in): CHKDSK A:, then ECHO N| CHKDSK A: /F, then CHKDSK A: again. GLOS's words follow its: no full stops
+      (but the lost line's), the header only before what /F would correct (cross-links alone bring none), no
+      blank line between the serial number and the header, `   N lost allocation units found in M chains.` with
+      the number unpadded, the lost units before the cross-links, a chain that comes round to itself said cross
+      linked on the cluster it comes back to, a chain longer than its size not called an allocation error, each
+      cluster counted once in the summary (a shared tail not twice), a free cluster that a chain still runs
+      through not available, the label in 11 columns. Six of the eight images then read alike, line for line
+      (the memory's figures and the label's time aside). *Differences* (MS-DOS's arithmetic, not followed): a
+      lost chain that ends on the volume's last cluster is two chains to it (one to GLOS: an off-by-one at the
+      end, by its look); on a chain through a free cluster, its "total disk space" counts that cluster twice and
+      its bytes available count it free while its units available don't (GLOS's total is the volume's, and both
+      of its "available" lines agree). MS-DOS's closing advice to use SCANDISK is left out (GLOS's SCANDISK is
+      CHKDSK). Its /F: "Instead of using CHKDSK /F, try using SCANDISK" first, no header, "disk space freed"; the
+      lost units freed, a truncated chain cut (its size left, so the next CHKDSK says "Allocation error"), sizes
+      adjusted, cross-links and loops and a wrong ".." left: CK3's reference.
     - *CK3, then:* `/F`: lost chains made FILEnnnn.CHK in the root (Y) or freed (N), sizes adjusted, chains
       truncated, cross-links left as DOS 6's CHKDSK leaves them (said, not repaired); written through the same
       hook (7305h's write, with DOS's buffers flushed and the drive locked: INT 21h 440Dh 4Ah), natively through

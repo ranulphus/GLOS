@@ -56,18 +56,20 @@ static void say(struct walk *w, int kind, const char *path, unsigned long a, uns
 }
 
 /* A chain from first, owned by serial in the first walk: the clusters it has up to its end or the first that
-   can't follow (*bad 1); *last its last good one; *shared the first of its clusters another entry has too. */
+   can't follow (*bad 1); *last its last good one; *shared the first of its clusters another entry has too; *fresh
+   those it was the first to own (the summary's, each cluster counted once). A chain that comes round to a cluster
+   of its own ends there, that cluster marked shared: MS-DOS 7.1's CHKDSK says such a file is cross linked on it. */
 static unsigned long chain(struct walk *w, unsigned long first, unsigned long serial, int *bad, unsigned long *last,
-                           unsigned long *shared)
+                           unsigned long *shared, unsigned long *fresh)
 {
     struct fat_vol *v = w->v;
     unsigned long c = first, n = 0, next;
-    *bad = 0, *last = 0, *shared = 0;
+    *bad = 0, *last = 0, *shared = 0, *fresh = 0;
     for (;;) {
         unsigned long o = w->own[c];
         if (w->pass == 1) {
             if (OWNER(o) == serial) {           /* round to one of its own: it loops */
-                *bad = 1;
+                w->own[c] = o | CROSSED;
                 return n;
             }
             if (OWNER(o)) {
@@ -76,6 +78,7 @@ static unsigned long chain(struct walk *w, unsigned long first, unsigned long se
                     *shared = c;
             } else {
                 w->own[c] = serial;
+                ++*fresh;
             }
         } else {
             if ((o & CROSSED) && !*shared)
@@ -101,8 +104,9 @@ static unsigned long chain(struct walk *w, unsigned long first, unsigned long se
             *bad = 1;
             return n;
         }
-        if (w->pass == 2 && OWNER(w->own[next]) == serial && next == first) {
-            *bad = 1;                           /* (its own first cluster again) */
+        if (w->pass == 2 && OWNER(w->own[next]) == serial && (w->own[next] & CROSSED)) {
+            if (!*shared)                       /* (round to its own: where the first walk cut it) */
+                *shared = next;
             return n;
         }
         c = next;
@@ -194,7 +198,7 @@ static void entry(struct walk *w, struct frame *f, const unsigned char *e)
 {
     struct fat_vol *v = w->v;
     unsigned char attr = e[11];
-    unsigned long first = first_of(v, e), size, len = 0, last, shared, serial;
+    unsigned long first = first_of(v, e), size, len = 0, last, shared, serial, fresh;
     int dir = (attr & FAT_A_DIR) != 0, bad = 0, plen;
     size = (unsigned long)e[28] | (unsigned long)e[29] << 8 | (unsigned long)e[30] << 16 | (unsigned long)e[31] << 24;
     plen = add_name(w, f->plen, e);
@@ -211,18 +215,19 @@ static void entry(struct walk *w, struct frame *f, const unsigned char *e)
         w->path[f->plen] = 0;
         return;
     }
-    len = chain(w, first, serial, &bad, &last, &shared);
+    len = chain(w, first, serial, &bad, &last, &shared, &fresh);
     if (w->pass == 2) {
         if (shared)
             say(w, FCK_CROSS, w->path, shared, 0);
     } else {
         if (bad)
             say(w, FCK_CHAIN, w->path, len, last);
-        if (!dir && !bad && len != (size + csize(v) - 1) / csize(v))
+        if (!dir && !bad && size > len * csize(v))     /* (a chain too short for the size: MS-DOS 7.1 says
+                                                   nothing of one longer than it needs) */
             say(w, FCK_SIZE, w->path, size, len);
         if (dir && size)
             say(w, FCK_DIRSIZE, w->path, size, 0);
-        count(w, dir, attr, len);
+        count(w, dir, attr, fresh);
     }
     if (dir && OWNER(w->own[first]) == serial) {        /* (a folder whose first cluster is its own: looked into) */
         if (w->sp <= FCK_DEPTH)
@@ -244,12 +249,12 @@ static void walk(struct walk *w)
     w->path[0] = 0;
     if (v->fat == 32) {                         /* FAT32's root: a chain of its own */
         int bad;
-        unsigned long last, shared;
-        rlen = chain(w, v->root_cluster, 1, &bad, &last, &shared);
+        unsigned long last, shared, fresh;
+        rlen = chain(w, v->root_cluster, 1, &bad, &last, &shared, &fresh);
         if (w->pass == 1) {
             if (bad)
                 say(w, FCK_CHAIN, "\\", rlen, last);
-            w->r->dir_clusters += rlen;
+            w->r->dir_clusters += fresh;
         }
         push(w, v->root_cluster, 1, 0, rlen, 0);
         w->st[0].parent = 0;
@@ -304,17 +309,14 @@ int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn sayf, void *ctx,
     for (c = 2; c <= v->clusters + 1; c++)
         if (own[c] & CROSSED)
             r->crossed++;
-    if (r->crossed) {                           /* the second walk: each entry with a shared cluster said */
-        w.pass = 2;
-        walk(&w);
-        if (w.io)
-            return FAT_EIO;
-    }
-    for (c = 2; c <= v->clusters + 1; c++) {    /* the FAT: free, bad, lost */
+    for (c = 2; c <= v->clusters + 1; c++) {    /* the FAT: free, bad, lost (said before the sharing, as MS-DOS
+                                                   7.1's CHKDSK says them) */
         if (fat_get(v, c, &val) != 0)
             return FAT_EIO;
-        if (!val)
-            r->free_clusters++;
+        if (!val && !own[c])
+            r->free_clusters++;                 /* (free, and no chain runs through it: MS-DOS 7.1's count) */
+        else if (!val)
+            ;
         else if (val == bad_mark(v))
             r->bad_clusters++;
         else if (!own[c]) {
@@ -327,7 +329,13 @@ int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn sayf, void *ctx,
             pointed++;
     if (r->lost_clusters) {
         r->lost_chains = r->lost_clusters > pointed ? r->lost_clusters - pointed : 1;
-        r->problems++;
+        say(&w, FCK_LOST, "", r->lost_clusters, r->lost_chains);
+    }
+    if (r->crossed) {                           /* the second walk: each entry with a shared cluster said */
+        w.pass = 2;
+        walk(&w);
+        if (w.io)
+            return FAT_EIO;
     }
     return 0;
 }

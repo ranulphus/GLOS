@@ -14,26 +14,30 @@ enum {
     FCK_FIRST = 1,                      /* its first cluster can't be ("First allocation unit is invalid, entry
                                            truncated"); a: that cluster, b: its size */
     FCK_CHAIN,                          /* its chain runs into a cluster that can't follow (free, reserved, bad,
-                                           outside, or one of its own again: "Has invalid allocation unit, file
-                                           truncated"); a: the clusters good up to there, b: its last good one */
-    FCK_SIZE,                           /* its size and its chain disagree ("Allocation error, size adjusted"); a:
-                                           the size, b: the clusters its chain has */
-    FCK_CROSS,                          /* it shares cluster a with another entry ("Is cross linked on allocation
-                                           unit a"): each of them is said */
+                                           outside: "Has invalid allocation unit, file truncated"); a: the clusters
+                                           good up to there, b: its last good one */
+    FCK_SIZE,                           /* its chain is too short for its size ("Allocation error, size
+                                           adjusted"); a: the size, b: the clusters its chain has */
+    FCK_CROSS,                          /* it shares cluster a with another entry, or its chain comes round to a
+                                           of its own ("Is cross linked on allocation unit a"): each is said, after
+                                           everything else */
     FCK_DOTS,                           /* a folder's "." (a 0) or ".." (a 1) is missing or points elsewhere
                                            ("Invalid sub-directory entry") */
-    FCK_DIRSIZE                         /* a folder's entry gives a size (a), where it should give 0 */
+    FCK_DIRSIZE,                        /* a folder's entry gives a size (a), where it should give 0 */
+    FCK_LOST                            /* (path "") a clusters in use that nobody's entry reaches, in b chains:
+                                           said once, after the entries' and before the sharing's */
 };
 
 #define FCK_DEPTH 32                    /* folders deeper than this are not looked into (r->deep counts them) */
 
 struct fck_result {
     unsigned long files, dirs, hidden;  /* entries: files (hidden ones among them), folders (not the root) */
-    unsigned long file_clusters, hidden_clusters, dir_clusters;  /* their chains' clusters (the root's: FAT32's) */
+    unsigned long file_clusters, hidden_clusters, dir_clusters;  /* their chains' clusters, each counted once (the
+                                                                    root's: FAT32's) */
     unsigned long bad_clusters, free_clusters;
     unsigned long lost_clusters, lost_chains;
     unsigned long crossed;              /* clusters shared */
-    unsigned long problems;             /* each thing said, and the lost chains as one */
+    unsigned long problems;             /* each thing said (the lost chains: one) */
     unsigned long deep;
 };
 

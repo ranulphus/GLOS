@@ -45,7 +45,7 @@ struct sh_fsinfo {
 
 /* (CK2) CHKDSK's checker's findings (kernel/fs/fatchk.h's): what it says of an entry (SH_CK_, its path DOS's short
    names from the root, a and b as fatchk.h says), and its figures, in allocation units. */
-enum { SH_CK_FIRST = 1, SH_CK_CHAIN, SH_CK_SIZE, SH_CK_CROSS, SH_CK_DOTS, SH_CK_DIRSIZE };
+enum { SH_CK_FIRST = 1, SH_CK_CHAIN, SH_CK_SIZE, SH_CK_CROSS, SH_CK_DOTS, SH_CK_DIRSIZE, SH_CK_LOST };
 struct sh_check {
     unsigned long files, hidden, dirs;          /* (hidden: of the files) */
     unsigned long file_units, hidden_units, dir_units, bad_units, free_units, lost_units, lost_chains, crossed;

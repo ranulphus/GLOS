@@ -3606,29 +3606,45 @@ static int cmd_keyb(struct sh *s, int argc, char **argv)
    written; then the entry's path and its line. */
 struct ck_said {
     struct sh *s;
-    int drive, any, fix;
+    int drive, any, fix, crossing;
+    unsigned long unit;
 };
 
+/* (CK2) What the checker finds, in MS-DOS 7.1's CHKDSK's words and order (asked of it on the same damaged
+   volumes): before the first thing /F would correct, "Errors found, F parameter not specified" and "Corrections
+   will not be written to disk" and a blank line (cross-links alone don't bring them); each entry's path and its
+   line; a blank line and the lost units; a blank line and the cross-links. No full stops but the lost line's. */
 static void ck_say(void *sctx, int kind, const char *path, unsigned long a, unsigned long b)
 {
     struct ck_said *c = sctx;
-    char line[SH_PATH + 80];
-    (void)b;
-    if (!c->any++)
+    char line[SH_PATH + 80], x[24], y[24];
+    if (kind != SH_CK_CROSS && !c->any++)
         say(c->s, c->fix ? "GLOS's CHKDSK corrects nothing yet: these are not written to the disk.\r\n\r\n"
                          : "Errors found, F parameter not specified\r\nCorrections will not be written to disk\r\n\r\n");
+    if (kind == SH_CK_LOST) {
+        size_text(a, x, sizeof x);
+        size_text(b, y, sizeof y);
+        sh_fmt(line, sizeof line, "\r\n   %s lost allocation units found in %s chains.\r\n", x, y);
+        say(c->s, line);
+        size_text(a * c->unit, x, sizeof x);
+        sh_fmt(line, sizeof line, "%13s bytes disk space would be freed\r\n", x);
+        say(c->s, line);
+        return;
+    }
+    if (kind == SH_CK_CROSS && !c->crossing++)
+        say(c->s, "\r\n");
     sh_fmt(line, sizeof line, "%c:%s\r\n", 'A' + c->drive, path);
     say(c->s, line);
     if (kind == SH_CK_FIRST)
-        sh_fmt(line, sizeof line, "   First allocation unit is invalid, entry truncated.\r\n");
+        sh_fmt(line, sizeof line, "   First allocation unit is invalid, entry truncated\r\n");
     else if (kind == SH_CK_CHAIN)
-        sh_fmt(line, sizeof line, "   Has invalid allocation unit, file truncated.\r\n");
+        sh_fmt(line, sizeof line, "   Has invalid allocation unit, file truncated\r\n");
     else if (kind == SH_CK_SIZE)
-        sh_fmt(line, sizeof line, "   Allocation error, size adjusted.\r\n");
+        sh_fmt(line, sizeof line, "   Allocation error, size adjusted\r\n");
     else if (kind == SH_CK_CROSS)
-        sh_fmt(line, sizeof line, "   Is cross linked on allocation unit %lu.\r\n", a);
+        sh_fmt(line, sizeof line, "   Is cross linked on allocation unit %lu\r\n", a);
     else
-        sh_fmt(line, sizeof line, "   Invalid sub-directory entry.\r\n");
+        sh_fmt(line, sizeof line, "   Invalid sub-directory entry\r\n");
     say(c->s, line);
 }
 
@@ -3677,16 +3693,18 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv)
     }
     memset(&ck, 0, sizeof ck);
     memset(&cs, 0, sizeof cs);
-    cs.s = s, cs.drive = d, cs.fix = fix;
+    cs.s = s, cs.drive = d, cs.fix = fix, cs.unit = f.unit;
     can = s->h->check && s->h->check(s->h->ctx, d, 0, 0, 0) == 0;
     if (!can)                                   /* (no checker: MS-DOS 7.1's words on FAT32, where it checks none) */
         say(s, "\r\nCHKDSK has NOT checked this drive for errors.\r\n"
                "GLOS has no checker of a volume's FAT yet (Disk Tools reads every sector: Check the Disk).\r\n\r\n");
     else
         say(s, "\r\n");
-    if (f.label[0]) {
+    if (f.label[0]) {                           /* (the label in 11 columns where it checks, as MS-DOS 7.1's does
+                                                   on FAT12 and FAT16; as it is where it doesn't, on FAT32) */
         unsigned hr = (f.time >> 11) % 12;
-        sh_fmt(line, sizeof line, "Volume %s created %02u-%02u-%04u %u:%02u%c\r\n", f.label, (f.date >> 5) & 15u,
+        sh_fmt(line, sizeof line, can ? "Volume %-11s created %02u-%02u-%04u %u:%02u%c\r\n"
+                                      : "Volume %s created %02u-%02u-%04u %u:%02u%c\r\n", f.label, (f.date >> 5) & 15u,
                f.date & 31u, 1980u + (f.date >> 9), hr ? hr : 12u, (f.time >> 5) & 63u,
                (f.time >> 11) >= 12 ? 'p' : 'a');
         say(s, line);
@@ -3697,28 +3715,14 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv)
         sh_fmt(line, sizeof line, "Volume Serial Number is %s\r\n", ser);
         say(s, line);
     }
-    say(s, "\r\n");
     if (can && s->h->check(s->h->ctx, d, ck_say, &cs, &ck) == 0) {
         checked = 1;
-        if (cs.any)
-            say(s, "\r\n");
-        else if (fix && ck.problems)
-            say(s, "GLOS's CHKDSK corrects nothing yet: these are not written to the disk.\r\n\r\n");
-        if (ck.lost_units) {
-            size_text(ck.lost_units, a, sizeof a);
-            size_text(ck.lost_chains, b, sizeof b);
-            sh_fmt(line, sizeof line, "%13s lost allocation units found in %s chains.\r\n", a, b);
-            say(s, line);
-            size_text(ck.lost_units * f.unit, a, sizeof a);
-            sh_fmt(line, sizeof line, "%13s bytes disk space would be freed\r\n\r\n", a);
-            say(s, line);
-        }
         f.free_units = ck.free_units;           /* (the FAT's own count) */
     } else if (can) {
-        say(s, "CHKDSK has NOT checked this drive for errors: its sectors couldn't be read.\r\n\r\n");
+        say(s, "CHKDSK has NOT checked this drive for errors: its sectors couldn't be read.\r\n");
     }
     size_text(f.unit * f.units, a, sizeof a);
-    sh_fmt(line, sizeof line, "%13s bytes total disk space\r\n", a);
+    sh_fmt(line, sizeof line, "\r\n%13s bytes total disk space\r\n", a);
     say(s, line);
     if (checked) {                              /* (DOS 6's: what the space holds) */
         static const char *const what[4] = { "hidden files", "directories", "user files", "" };
