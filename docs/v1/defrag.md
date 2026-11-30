@@ -1,0 +1,118 @@
+# DEFRAG: plan (GLOS v1, before UAT)
+
+**Status: for the owner's approval (2026-11-30).** The owner, 2026-11-30: "Do we have a 'defrag' utility in
+GLOS? Ideally graphical but with a console/TTY fallback for use at the command line". The command-line plan of
+2026-11-27 ([cli.md](cli.md)) had left it out ("FAT risks, little use"); CHKDSK's checker (CK1-CK3, [shell.md](shell.md))
+has since given the kernel what a defragmenter stands on. The owner's choices the same day:
+
+- **When: before UAT** ("Before UAT (Recommended)"): on phase G's must-fix list ([v1-route.md](../v1-route.md), G5),
+  after EDIT's E4-E5, CHKDSK and N6 land, so that UAT tries it on the real PCs' disks.
+- **How it looks: a text map in the shell, and Disk Tools** ("Text map + Disk Tools (Recommended)"): `DEFRAG d:` in
+  GLOS's shell draws MS-DOS 6 DEFRAG's block map in text (the console, the Terminal, SSH), plain lines when its
+  output is not a terminal; Disk Tools has a page with the same map drawn. One engine in the kernel drives both.
+
+## What it does
+
+- **Two ways, as MS-DOS 6's DEFRAG had:**
+  - **Files only** (`/U`): each file in pieces is made one run, where the volume has a free run long enough; the
+    free space is left where it falls. Quick, and what a nearly full volume can have.
+  - **Full** (`/F`): the files are laid one after another from the start of the data area, the folders' clusters
+    first (all but each folder's first, which stays: below), then the files in their folders' order; the free
+    space ends as one run at the end. Longer; what a volume with room should have.
+  - **Neither switch:** the volume is looked at, its map drawn, and the way it needs said ("12% of files in
+    pieces: Full recommended"); at a terminal a key starts it, Esc leaves; elsewhere (a batch file, a pipe) it
+    stops there (nothing is moved without /U or /F).
+- **The volume first:** CHKDSK's checker runs (fck_check); a volume with anything it reports (lost clusters,
+  cross-links, a chain into a free cluster) is refused: "Errors found: run CHKDSK /F first", as MS-DOS's DEFRAG did.
+- **What stays where it is:**
+  - files with the system attribute (MS-DOS's and Windows 98's IO.SYS and MSDOS.SYS, whose boot code wants them
+    where they are); hidden files too, unless `/H` (MS-DOS 6's switch);
+  - bad clusters;
+  - each folder's first cluster (its "." and its subfolders' ".." name it: moving it is several writes that a
+    power cut could leave half done, for a few clusters' gain); the root folder (FAT32's first cluster too).
+  GLOSLDR.SYS may move: GLOS's boot code follows its chain through the FAT (kernel/disk/fdboot.S).
+- **Natively only:** GLOS's own DOS mounts the volume (kernel/fs/fsv.c), so GLOS can hold it alone for the run.
+  Under another DOS (hosted mode, gone at v1) it is refused: that DOS caches the FAT and would write over the moves.
+- **The volume held for the run:** under its lock (fsv_locked_idle, as CHKDSK /F takes it), refused while any
+  file on it is open (which program has one is said where GLOS knows); programs that touch the volume meanwhile
+  wait. Esc (or Disk Tools' Stop) stops after the move under way; the volume is whole at every stop.
+- **The floppies and hard disks GLOS mounts:** FAT12, FAT16, FAT32, any cluster size.
+
+## Safe at every moment: the order of a move
+
+Each move takes one run of a file's clusters (up to 64 KB, as one read and one write) to a free run:
+
+1. the data is read and written to the free run (the disk cache writes to the disk first: docs/disk-cache.md);
+2. the new run's FAT entries are written as a chain ending where the old run's did (until step 3 nothing points at
+   them: a power cut here leaves a lost chain, which CHKDSK /F makes a FILEnnnn.CHK or frees; the file is whole);
+3. the one entry that points at the old run is pointed at the new one: the file's first cluster in its folder's
+   entry, or the FAT entry before the run (one sector written: either old or new, never half);
+4. the old run's FAT entries are freed (a power cut before this leaves the old run lost: CHKDSK /F again; the file
+   is whole, on its new clusters).
+
+Both FAT copies are written at each step (fat.c's fat_set), and the volume is marked dirty for the run (fat.c's
+begin_write; fat_flush clean at the end), so a start after a power cut says to run CHKDSK /F. A file is never
+anywhere but on clusters its chain reaches, so no move can lose one.
+
+## The text map (the shell's `DEFRAG`)
+
+- **At a terminal** (the console, the Terminal, SSH: shsess_tty), the whole screen, as MS-DOS 6 DEFRAG's: a line
+  for the volume (drive, size, cluster size, the way chosen), the map (each cell a share of the clusters: in use,
+  in use and in pieces, free, staying put, bad, being read, being written), a legend, and a status line (% done,
+  files moved, pieces left, time so far, "Esc stops"). In the code page's block characters (░ ▒ ▓ █ and a letter
+  for unmovable: CP437's, as the ROM font has them; over SSH as the shell's other output reaches the client),
+  ASCII where there are none (`.` `#` `x`). It fits the terminal's size (80x25 upwards; the map grows with the rows).
+- **Not at a terminal:** lines a batch file or a log can keep: `DEFRAG C: 41% 1,234 files moved, 312 pieces left`
+  every 10%, and the summary at the end (the files, pieces before and after, the free runs, the time), with the
+  exit code: 0 done, 1 stopped, 2 refused (errors, open files, not native).
+- **Switches:** `DEFRAG [d:] [/F | /U] [/H] [/Q]` (/Q: the plain lines even at a terminal). `DEFRAG /?` as the
+  shell's other commands.
+- **A built-in of the shell** (sdk/shell, as CHKDSK is: a step at a time, so Esc and the screen go on), its host
+  hook in kernel/shell/shsess.c running the engine's steps natively.
+
+## Disk Tools' page (the graphical map)
+
+- **Defragment...** on a FAT volume of the PC's (the drive letters GLOS's own DOS has): a window with the same map
+  drawn as blocks (a cell per cluster where the volume is small, more clusters a cell where it isn't), the legend,
+  the way (Files only / Full, the recommendation chosen), Start and Stop, the figures as the shell gives them, and
+  a notification at the end. Clicking a cell names the file there.
+- **Through API 2.x's FS** (a new call: begin on a drive with the way, a step's progress and the map's cells, stop;
+  the API bump's checklist: api.h, the version bitmap, basic.out, apitest's version case), the engine running on
+  a kernel thread, not in the app's call (trap paths keep interrupts off).
+
+## The engine (kernel/fs/fatdefrag.c)
+
+- Plain C over fat.c's mounted volume, as fatchk.c is, so the host's tests run it on images.
+- **Looking:** fck_check's walk gives every cluster's owner (fck_room's table), each file's runs, and the pieces
+  count; the map is made from it.
+- **Files only:** files in pieces, smallest first; each to the first free run long enough (none: said, left).
+- **Full:** a cursor from the data area's start; the next cluster the layout wants there: if it is already there,
+  on; if the place holds another file's cluster, that run is moved to free space first (step 1-4 above), then the
+  wanted run is moved in. Needs one free cluster at least; with little free space it goes slowly, never wrongly.
+- **A step:** one move (a run of up to 64 KB), so a caller can draw, stop, and let others run between steps.
+
+## Tests
+
+- **Host** (tests/host/fatdefrag_test.c and .sh, beside fatchk_test): images of each FAT kind (mkfs.fat), filled
+  with files written interleaved so they are in pieces (fatdamage.py gains `fragment`); each run of `/U` and `/F`
+  must leave fsck.fat -n with nothing to say, every file's sha256 the same, no file in pieces (that free space allowed),
+  and for `/F` one free run. **Stopped anywhere:** the same images with the writes failing after the Nth (for N
+  across a whole run): fsck.fat must find lost clusters at most, every file's sha256 the same, and CHKDSK /F then
+  a clean volume.
+- **The shell's** (tests/shell): DEFRAG's lines, refusals (errors first, hosted), /? and the exit codes.
+- **Loop A, natively:** the ssh suite's `defrag` case (an image as D:, fragmented by the host, DEFRAG D: /F over
+  SSH, then CHKDSK D: and the files' sums; the text map's screen at a terminal; Esc part way and a second run);
+  Disk Tools' GUI script with shots of the map before, during and after; the 486 for its time.
+- **A bench:** a real disk during UAT (the owner's).
+
+## Steps
+
+1. **D1:** the engine and the host's tests, the interrupted runs among them.
+2. **D2:** the shell's DEFRAG with its text map and plain lines; the Loop A case natively.
+3. **D3:** the API call and Disk Tools' page; its GUI script.
+4. Then the gate, and the owner's merge and push.
+
+## Not in v1
+
+- Sorting the files (MS-DOS 6's /S: by name, date, size); moving folders' first clusters; defragmenting a volume
+  another DOS holds (hosted mode goes at v1); a schedule (Disk Tools' backups have one: the same later if wanted).
