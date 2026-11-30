@@ -290,6 +290,12 @@ static const struct { unsigned text, back; } scheme[SESSION_COLOURS] = {
     { 0xFFFFFF, 0x0000AA },
 };
 
+/* (the owner, 2026-11-30: "DOS's: grey on black") The Terminal's own colours where its text is the ROM font: a DOS
+   screen's, all the time, so a DOS program that takes the screen changes only the text. Exactly what the grid draws
+   a DOS program's attribute 07h in (kernel/vm/vtext.c sends SGR 0;37;40: sdk/gui/vt.c's vt_rgb of 7 and 0). */
+#define DOS_TEXT 0xE5E5E5u
+#define DOS_BACK 0x000000u
+
 static void tab_look(struct tab *t, int colours, int font)
 {
     if (colours > 0 && colours < SESSION_COLOURS)
@@ -405,8 +411,11 @@ static struct tab *tab_new(int lines)
     t->grid = gui_terminal(t->page, lines > 0 ? lines : LINES);
     if (rom_default)                            /* (the owner, 2026-11-30: the Terminal in the card's ROM font
                                                    throughout, the shell's text too, so a DOS program that takes the
-                                                   screen changes nothing but what is on it) */
+                                                   screen changes nothing but what is on it; its colours DOS's) */
+    {
         gui_term_font(t->grid, t->font = rom16);
+        gui_term_colours(t->grid, 1, DOS_TEXT, DOS_BACK);
+    }
     gui_term_callbacks(t->grid, &cb);
     gui_on(t->grid, term_on, 0);
     gui_grow(t->grid, 1);
@@ -1013,8 +1022,8 @@ static void sess_dialog(void)
     page = gui_tab(spages, GUI_T("Look"));
     form = gui_form(page);
     scolours = gui_choice(gui_row(form, GUI_T("Co&lours:"), NULL), 18);
-    for (i = 0; i < SESSION_COLOURS; i++)
-        gui_choice_add(scolours, GUI_T(session_colour_names[i]));
+    for (i = 0; i < SESSION_COLOURS; i++)       /* (the first: the Terminal's own, DOS's where its text is the ROM's) */
+        gui_choice_add(scolours, !i && rom_default ? GUI_T("DOS's (grey on black)") : GUI_T(session_colour_names[i]));
     sfont = gui_choice(gui_row(form, GUI_T("Te&xt:"), NULL), 18);
     gui_choice_add(sfont, rom16 ? GUI_T("The card's own (ROM)") : GUI_T("The theme's size"));
     gui_choice_add(sfont, GUI_T("Small"));

@@ -59,6 +59,13 @@
   Terminal scripts: their pictures are the host's, which has no ROM). The Sessions dialog's first text size is
   "The card's own (ROM)" where there is one. Loop A: termrom's shots (the shell in the ROM font, the window whole
   after a 50-line program), the five Terminal scripts natively with -theme on four machines.
+  **DOS's colours with it (the owner, 2026-11-30, asked by ROSS: "DOS's: grey on black"):** where the text is the
+  ROM font, the Terminal's own colours are a DOS screen's all the time, so going into and out of a DOS program
+  changes only the text: the shell's grey on black, exactly what the grid draws a program's attribute 07h in
+  (`kernel/vm/vtext.c`'s SGR 0;37;40: xterm's colour 7, E5E5E5, on black); the cursor its cell inverted, a grey
+  block. The theme's colours stay everywhere else, and in the Terminal where its text is the theme's (`-theme`, a
+  screen without room). The Sessions dialog's first colours are then "DOS's (grey on black)". Loop A: termrom's
+  `dos-ground` (the shell's shot and the program's both black beyond the desktop's own).
 - **Splits:** two sessions side by side or one above the other in a tab (optional, if the toolkit's panes make it
   cheap).
 - **The IDE's output pane:** Term's text grid and its VT as a toolkit widget (`toolkit-2.md`), so the IDE, and any
