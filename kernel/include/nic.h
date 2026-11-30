@@ -84,6 +84,12 @@ struct net_ping *net_ping_open(void);           /* 0 without a card or memory */
 int net_ping_send(struct net_ping *p, u32 ip, u16 seq, u32 size, u8 ttl);      /* 0, or -1 */
 int net_ping_take(struct net_ping *p, struct net_ping_reply *r);                /* 1 one taken; 0 none waits */
 void net_ping_close(struct net_ping *p);
+/* (C3c, nettab.c) The tables ARP, NETSTAT and ss show (tabfmt.h's types): lwIP's ARP cache, its settled entries;
+   its TCP and UDP PCBs. Each: how many, or -1 without a network. net_arp_clear: ARP -d, the cache emptied. */
+#include "tabfmt.h"
+int net_arp(struct tf_arp *out, int max);
+int net_arp_clear(void);
+int net_conns(struct tf_conn *out, int max);
 void net_setting_changed(const char *key);
 int slip_if_info(struct net_if *o, u32 *kind);  /* the cable link's (slip.c): 0 and 1 (serial) or 2 (parallel), or
                                            -1 with none up */

@@ -27,6 +27,7 @@
 #include "app.h"
 #include "ipconf.h"
 #include "pingfmt.h"
+#include "tabfmt.h"
 #include "glos/config.h"
 #include "arch.h"
 #include "devlist.h"
@@ -1009,6 +1010,7 @@ static int resolve_turn(struct ssh_chan *ch, void *arg)
    them at once (net.c); /RENEW and /RELEASE are not saved, as Windows' aren't. */
 
 static void plain_drop(void *arg);
+static void tab_out(struct ssh_chan *ch, int which, int a, int b, int c, int d);     /* (C3c) */
 
 static int arg_is(const char *a, const char *w)  /* (a switch or a word, in any case, / or -) */
 {
@@ -1145,8 +1147,16 @@ static void ip_cmd(struct ssh_chan *ch, const char *a)
     const char *p = next_word(a);
     char addr[40];
     int i;
-    if (!arg_is(a, "addr") && !arg_is(a, "a") && !arg_is(a, "address")) {
-        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN] (ip route: to come)\n");
+    if (arg_is(a, "neigh") || arg_is(a, "n") || arg_is(a, "neighbour") || arg_is(a, "neighbor")) {
+        if (arg_is(p, "flush")) {               /* (ip neigh flush all, or dev eth0: the cache emptied) */
+            if (net_arp_clear() != 0)
+                say(ch, 1, "no network card\n");
+            ssh_chan_exit(ch, 0);
+        } else {
+            tab_out(ch, 1, 0, 0, 0, 0);
+        }
+    } else if (!arg_is(a, "addr") && !arg_is(a, "a") && !arg_is(a, "address")) {
+        say(ch, 1, "ip addr [show | add ADDRESS/NN | del ADDRESS/NN], ip neigh [show | flush all] (ip route: to come)\n");
         ssh_chan_exit(ch, 1);
     } else if (!*p || arg_is(p, "show") || arg_is(p, "list")) {
         net_show(ch, 2, 0);
@@ -1472,6 +1482,138 @@ static void ping_cmd(struct ssh_chan *ch, int mode, const char *a)
         return;
     }
     stream_at(timer_ticks());
+}
+
+/* ---- (C3c, docs/v1/cli.md) the tables: ARP -a / -g / -d and ip neigh (lwIP's ARP cache); NETSTAT [-a] [-n] and
+   ss [-t] [-u] [-l] [-n] [-a] (lwIP's TCP and UDP PCBs: GLOS's and the apps'). Copied on the net thread
+   (nettab.c), put in words by tabfmt.c. */
+
+#define TAB_OUT 8192u
+
+static void tab_out(struct ssh_chan *ch, int which, int a, int b, int c, int d)
+{
+    char *out = kmalloc(TAB_OUT);
+    struct tf_arp *e = 0;
+    struct tf_conn *k = 0;
+    int n, len = 0;
+    struct ipc_view v;
+    if (!out || (which <= 1 ? !(e = kmalloc(64 * sizeof *e)) : !(k = kmalloc(96 * sizeof *k)))) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 1);
+        goto done;
+    }
+    n = which <= 1 ? net_arp(e, 64) : net_conns(k, 96);
+    if (n < 0) {
+        say(ch, 1, "no network card\n");
+        ssh_chan_exit(ch, 1);
+        goto done;
+    }
+    if (which == 0)
+        len = tf_arp_a(out, TAB_OUT, net_view(&v) == 0 ? v.ip : 0, e, n);
+    else if (which == 1)
+        len = tf_ip_neigh(out, TAB_OUT, e, n);
+    else if (which == 2)
+        len = tf_netstat(out, TAB_OUT, k, n, a);
+    else
+        len = tf_ss(out, TAB_OUT, k, n, a, b, c, d);
+    ssh_chan_write(ch, 0, (const uint8_t *)out, (uint32_t)len);
+    ssh_chan_exit(ch, 0);
+done:
+    if (out)
+        kfree(out);
+    if (e)
+        kfree(e);
+    if (k)
+        kfree(k);
+}
+
+/* ARP -a | -g | -d [address | *]  (-s, a static entry: not kept by GLOS) */
+static void arp_cmd(struct ssh_chan *ch, const char *a)
+{
+    while (*a == ' ')
+        a++;
+    if (!*a || arg_is(a, "a") || arg_is(a, "g")) {
+        tab_out(ch, 0, 0, 0, 0, 0);
+    } else if (arg_is(a, "d")) {
+        if (net_arp_clear() != 0) {
+            say(ch, 1, "no network card\n");
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+        ssh_chan_exit(ch, 0);                   /* (one address or all: the cache is emptied, its entries come
+                                                   back as they are needed) */
+    } else if (arg_is(a, "s")) {
+        say(ch, 1, "ARP -s: GLOS keeps no static entries\n");
+        ssh_chan_exit(ch, 1);
+    } else {
+        say(ch, 1, "ARP -a | -g | -d [address]\n");
+        ssh_chan_exit(ch, 1);
+    }
+}
+
+/* NETSTAT [-a] [-n] [-o]  (-r: ROUTE PRINT's, with C3c's routes) */
+static void netstat_cmd(struct ssh_chan *ch, const char *a)
+{
+    int all = 0;
+    while (*a) {
+        while (*a == ' ')
+            a++;
+        if (!*a)
+            break;
+        if ((*a == '-' || *a == '/') && a[1]) {
+            const char *f;
+            for (f = a + 1; *f && *f != ' '; f++) {
+                char c = (char)(*f >= 'A' && *f <= 'Z' ? *f + 32 : *f);
+                if (c == 'a')
+                    all = 1;
+                else if (c != 'n' && c != 'o') {
+                    say(ch, 1, c == 'r' ? "NETSTAT -r: not yet (ROUTE PRINT comes with C3c's routes)\n"
+                                        : "NETSTAT [-a] [-n]\n");
+                    ssh_chan_exit(ch, 1);
+                    return;
+                }
+            }
+        } else {
+            say(ch, 1, "NETSTAT [-a] [-n]\n");
+            ssh_chan_exit(ch, 1);
+            return;
+        }
+        a = next_word(a);
+    }
+    tab_out(ch, 2, all, 0, 0, 0);
+}
+
+/* ss [-t] [-u] [-l] [-a] [-n] [-p]: Linux's (letters run together, -tuln) */
+static void ss_cmd(struct ssh_chan *ch, const char *a)
+{
+    int tcp = 0, udp = 0, listening = 0, all = 0;
+    while (*a) {
+        while (*a == ' ')
+            a++;
+        if (!*a)
+            break;
+        if (*a == '-' && a[1]) {
+            const char *f;
+            for (f = a + 1; *f && *f != ' '; f++)
+                if (*f == 't')
+                    tcp = 1;
+                else if (*f == 'u')
+                    udp = 1;
+                else if (*f == 'l')
+                    listening = 1;
+                else if (*f == 'a')
+                    all = 1;
+                else if (*f != 'n' && *f != 'p' && *f != 'e' && *f != '4') {
+                    say(ch, 1, "ss [-t] [-u] [-l] [-a] [-n]\n");
+                    ssh_chan_exit(ch, 1);
+                    return;
+                }
+        }
+        a = next_word(a);
+    }
+    if (!tcp && !udp)
+        tcp = udp = 1;
+    tab_out(ch, 3, tcp, udp, listening, all);
 }
 
 /* glos time sync (M10): SNTP asked again at once; the time once it has answered, within 30 s. */
@@ -2160,6 +2302,12 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 : "glos net: the cable link could not be started\n");
             ssh_chan_exit(ch, e == -5 ? 2 : 1);
         }
+    } else if (!strcmp(cmd, "glos arp") || !strncmp(cmd, "glos arp ", 9)) {
+        arp_cmd(ch, cmd[8] ? cmd + 9 : "");
+    } else if (!strcmp(cmd, "glos netstat") || !strncmp(cmd, "glos netstat ", 13)) {
+        netstat_cmd(ch, cmd[12] ? cmd + 13 : "");
+    } else if (!strcmp(cmd, "glos ss") || !strncmp(cmd, "glos ss ", 8)) {
+        ss_cmd(ch, cmd[7] ? cmd + 8 : "");
     } else if (!strcmp(cmd, "glos ping") || !strncmp(cmd, "glos ping ", 10)) {
         ping_cmd(ch, PG_PING, cmd[9] ? cmd + 10 : "");
     } else if (!strcmp(cmd, "glos tracert") || !strncmp(cmd, "glos tracert ", 13)) {

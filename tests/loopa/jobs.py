@@ -2234,11 +2234,13 @@ def cli_case(profile, card):
 
 
 def ping_case(profile, card):
-    """C3b's echoes (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against SLiRP's gateway
+    """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
+    SLiRP's gateway
     (10.0.2.2, which answers ICMP echoes itself): PING's four echoes and Windows' summary, -n and -l, Linux's -c;
     an address nobody has (10.0.2.99: timed out, exit 1); a name nobody has; TRACERT and traceroute to the gateway
     (one hop, Windows' and Linux's lines); and PING -t ended by Ctrl+C (a 03h sent down the SSH channel: GLOS's
-    shell tells the command), its summary then."""
+    shell tells the command), its summary then. Then ARP -a and ip neigh (the gateway, its MAC), NETSTAT (this
+    connection) and -a (the listener on 22, UDP), ss -tuln, ARP -d."""
     import time
     tag = "ping-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START ping", "--cmd", "C:\\TEST\\GLOS.EXE",
@@ -2269,6 +2271,23 @@ def ping_case(profile, card):
         rc, out = run("traceroute 10.0.2.2")
         checks["traceroute"] = rc == 0 and "traceroute to 10.0.2.2 (10.0.2.2), 30 hops max, 60 byte packets" in out \
             and re.search(r"^ 1  10\.0\.2\.2 \(10\.0\.2\.2\)  \d+\.\d{3} ms  \d+\.\d{3} ms  \d+\.\d{3} ms$", out, re.M)
+        # C3c's tables: the gateway in the ARP cache (the pings asked for it), this SSH connection and the listener
+        rc, out = run("arp -a")
+        checks["arp"] = rc == 0 and "Interface: 10.0.2.15 --- 0x2" in out \
+            and re.search(r"^  10\.0\.2\.2 +52-55-0a-00-02-02 +dynamic$", out, re.M) is not None
+        rc, out = run("ip neigh")
+        checks["ip-neigh"] = rc == 0 and "10.0.2.2 dev eth0 lladdr 52:55:0a:00:02:02 REACHABLE" in out
+        rc, out = run("netstat")
+        checks["netstat"] = rc == 0 and re.search(r"^  TCP    10\.0\.2\.15:22 +10\.0\.2\.2:\d+ +ESTABLISHED$", out, re.M) \
+            is not None and "LISTENING" not in out
+        rc, out = run("NETSTAT -a")
+        checks["netstat-a"] = rc == 0 and re.search(r"^  TCP    0\.0\.0\.0:22 +0\.0\.0\.0:0 +LISTENING$", out, re.M) is not None \
+            and "UDP    " in out
+        rc, out = run("ss -tuln")
+        checks["ss"] = rc == 0 and re.search(r"^tcp +LISTEN +0 +0 +0\.0\.0\.0:22 +0\.0\.0\.0:\*$", out, re.M) is not None \
+            and "ESTAB" not in out
+        rc, out = run("arp -d")
+        checks["arp-d"] = rc == 0
         p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(5)

@@ -159,6 +159,13 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;
    `ROUTE PRINT`, `ROUTE ADD`/`DELETE` and `ip route` (the default gateway, and a few routes more by lwIP's
    route hook, saved as `[net] routes`).
+   *Built (2026-11-30), the first half:* ARP -a / -g / -d and `ip neigh` [`flush all`] (lwIP's ARP cache, its
+   settled entries; -d empties it, its entries back as they are needed; no static ones), NETSTAT [-a] [-n] and `ss`
+   [-t] [-u] [-l] [-a] [-n] (lwIP's TCP and UDP PCBs, GLOS's and the apps'): kernel/net/nettab.c copies them on
+   the net thread, kernel/net/tabfmt.c puts them in Windows' and Linux's columns (host-tested: tests/host/
+   tab_test.c). Loop A: in `SSH_ONLY=ping`'s case (the gateway and the name server in the cache, this connection,
+   the listener on 22, DHCP's and mDNS's UDP), hosted and natively. Still to come: NSLOOKUP, `host` and `dig`;
+   ROUTE and `ip route` (with NETSTAT -r).
    **Then, before C3b (the owner, 2026-11-29): long names in GLOS's own shell and SFTP.** GLOS's DOS has answered
    71xxh since 2026-11-23 and the apps use long names natively, but the shell's and SFTP's file calls are DOS's
    short ones (4Eh, 3Dh ...): DIR shows PROGRA~1 where Files shows "Program Files", and COPY, DEL and TYPE take
