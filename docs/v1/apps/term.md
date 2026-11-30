@@ -47,6 +47,18 @@
   desktop's default and its fallback (kernel/gfx/display.c). Tests: vt_test's cases; Loop A's `DESK_ONLY=termrom`
   (TYPE of files that hold a DOS program's sequences: the ROM fonts found, 8x16 and 8x8 taken, the window fitted,
   the tab's own back; shots of each).
+  **The ROM font throughout (the owner, 2026-11-30, on ROSS's termmachine shots: "The terminal is also not using the
+  ROM font by the looks of it"; their choice of 11-29, "the Terminal should use the ROM font too", meant the
+  Terminal itself):** every tab's text is the card's 8x16 ROM font from the start, the shell's as much as a
+  program's, and the Terminal opens at 80x25 in it (640x400), so a DOS program that takes the screen at 80x25
+  (?1049h, CSI 8;25;80 t, CSI 4;400;640 t) changes nothing but what is on it, and nothing when it leaves. A program
+  of 43 or 50 lines still has the 8x14 or 8x8 ROM font and the window fitted while it has the screen, then the
+  tab's own back. Every fit draws the whole window again (the corners a smaller screen left black before). The
+  theme's font where the ROM font can't be: a screen with no room for 80x25 of it and the window round it
+  (640x480), a BIOS that gives no fonts, a saved session's own text size, or `TERM -theme` (the GUI suites'
+  Terminal scripts: their pictures are the host's, which has no ROM). The Sessions dialog's first text size is
+  "The card's own (ROM)" where there is one. Loop A: termrom's shots (the shell in the ROM font, the window whole
+  after a 50-line program), the five Terminal scripts natively with -theme on four machines.
 - **Splits:** two sessions side by side or one above the other in a tab (optional, if the toolkit's panes make it
   cheap).
 - **The IDE's output pane:** Term's text grid and its VT as a toolkit widget (`toolkit-2.md`), so the IDE, and any
