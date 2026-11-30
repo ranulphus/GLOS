@@ -37,6 +37,7 @@
 #include "mixer.h"
 #include "joy.h"
 #include "vm.h"
+#include "glos/bootinfo.h"
 #include "vdos.h"
 #include "clock.h"
 #include "timer.h"
@@ -201,6 +202,8 @@ static void extended_end(struct ndm *m);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
+static int gfx(const struct ndm *m);
+static void g_tty(struct ndm *m, u8 c, u8 col);
 static int gfx(const struct ndm *m);
 static u32 v_cols(struct ndm *m);
 static u32 v_rows(struct ndm *m);
@@ -1650,8 +1653,11 @@ static void v_out(struct ndm *m, const char *s, u32 n)
 {
     u32 i;
 
-    for (i = 0; i < n && !gfx(m); i++)          /* (in a graphics mode: not drawn yet, N6e) */
-        v_tty(m, (u8)s[i]);
+    for (i = 0; i < n; i++)                     /* (in a graphics mode: DOS's colour 7, as its CON asks) */
+        if (gfx(m))
+            g_tty(m, (u8)s[i], 7);
+        else
+            v_tty(m, (u8)s[i]);
     if (!m->screen || m->line)
         say(m, s, n);
 }
@@ -1728,6 +1734,206 @@ static int g_at(struct ndm *m, u32 x, u32 y, u32 *lin, u32 *shift, u32 *mask)
         return 0;
     }
     return -1;
+}
+
+/* ---- text in its graphics (as the BIOS draws it): cells of 8x8 pixels, 40 or 80 columns by 25 rows, the card's
+   own 8x8 font (the loader's INT 10h 1130h: bootinfo's font8 and font8hi, read in the system VM's low memory);
+   CGA's modes and 13h, not Hercules' (no BIOS of its own) or a mode not windowed */
+
+/* Pixel row py's first byte in the mode's memory and a cell's bytes in a row: 0, or -1 (no cells in this mode). */
+static int g_row(const struct ndm *m, u32 py, u32 *lin, u32 *cell)
+{
+    switch (m->vga.st.kind) {
+    case VGA_13H:
+        *lin = 0xA0000 + py * 320, *cell = 8;
+        return 0;
+    case VGA_CGA4:
+    case VGA_CGA2:
+        *lin = TEXT_BASE + (py & 1) * 0x2000 + (py >> 1) * 80, *cell = m->vga.st.kind == VGA_CGA4 ? 2 : 1;
+        return 0;
+    }
+    return -1;
+}
+
+/* Row gy of character c's glyph (none: blank). */
+static u8 g_glyph(u8 c, u32 gy)
+{
+    u32 at = c < 128 ? vm.bi->font8 : vm.bi->font8hi;
+
+    return at ? vm_rd8(at + (c & 0x7Fu) * 8u + gy) : 0;
+}
+
+/* Character c in cell (cx, cy), colour col: 13h's pixels col on 0; CGA's col's low bits on 0, or XORed into what is
+   there (bit 7). */
+static void g_char(struct ndm *m, u32 cx, u32 cy, u8 c, u8 col)
+{
+    u32 gy, k, lin, cell, kind = m->vga.st.kind;
+    int xor = kind != VGA_13H && (col & 0x80);
+
+    if (cx >= v_cols(m) || cy >= v_rows(m))
+        return;
+    for (gy = 0; gy < 8; gy++) {
+        u8 bits = g_glyph(c, gy), *p;
+        u32 v = 0;
+
+        if (g_row(m, cy * 8 + gy, &lin, &cell) != 0)
+            return;
+        p = m->mem + lin + cx * cell;
+        if (kind == VGA_13H) {
+            for (k = 0; k < 8; k++)
+                p[k] = bits & (0x80 >> k) ? col : 0;
+            continue;
+        }
+        if (kind == VGA_CGA4) {
+            for (k = 0; k < 8; k++)
+                if (bits & (0x80 >> k))
+                    v |= (u32)(col & 3) << (14 - 2 * k);
+        } else
+            v = col & 1 ? (u32)bits << 8 : 0;
+        p[0] = (u8)(xor ? p[0] ^ (v >> 8) : v >> 8);
+        if (cell == 2)
+            p[1] = (u8)(xor ? p[1] ^ v : v);
+    }
+    m->vga.st.changes++;                        /* (the kernel's writes set no dirty bit of the machine's PTEs) */
+}
+
+/* The character in cell (cx, cy) (INT 10h 08h): the glyph whose pixels are the cell's not 0, or 0. */
+static u32 g_read(struct ndm *m, u32 cx, u32 cy)
+{
+    u8 rows[8];
+    u32 gy, k, c, lin, cell, kind = m->vga.st.kind;
+
+    for (gy = 0; gy < 8; gy++) {
+        const u8 *p;
+
+        if (g_row(m, cy * 8 + gy, &lin, &cell) != 0 || cx >= v_cols(m))
+            return 0;
+        p = m->mem + lin + cx * cell;
+        rows[gy] = 0;
+        for (k = 0; k < 8; k++)
+            if (kind == VGA_13H ? p[k] != 0 : kind == VGA_CGA4 ? (p[k >> 2] >> (6 - 2 * (k & 3))) & 3
+                                                              : (p[0] >> (7 - k)) & 1)
+                rows[gy] |= (u8)(0x80 >> k);
+    }
+    for (c = 0; c < 256; c++) {
+        for (gy = 0; gy < 8 && g_glyph((u8)c, gy) == rows[gy]; gy++)
+            ;
+        if (gy == 8)
+            return c;
+    }
+    return 0;
+}
+
+/* Cell rows top..bottom, columns left..right, moved up (or down) n rows, the rows that come in fill's bytes; n 0 or
+   more than the window's height: all fill (INT 10h 06h, 07h; the teletype's scroll with 0). */
+static void g_scroll(struct ndm *m, u32 top, u32 left, u32 bottom, u32 right, u32 n, u8 fill, int up)
+{
+    u32 cols = v_cols(m), rows = v_rows(m), h, y, gy, d, s = 0, cell;
+
+    if (right >= cols)
+        right = cols - 1;
+    if (bottom >= rows)
+        bottom = rows - 1;
+    if (top > bottom || left > right || g_row(m, 0, &d, &cell) != 0)
+        return;
+    h = bottom - top + 1;
+    if (!n || n > h)
+        n = h;
+    for (y = 0; y < h; y++) {
+        u32 dst = up ? top + y : bottom - y, src = up ? dst + n : dst - n;
+
+        for (gy = 0; gy < 8; gy++) {
+            g_row(m, dst * 8 + gy, &d, &cell);
+            d += left * cell;
+            if (y >= h - n)
+                memset(m->mem + d, fill, (right - left + 1) * cell);
+            else {
+                g_row(m, src * 8 + gy, &s, &cell);
+                memmove(m->mem + d, m->mem + s + left * cell, (right - left + 1) * cell);
+            }
+        }
+    }
+    m->vga.st.changes++;
+}
+
+/* The teletype in a graphics mode (INT 10h 0Eh, 13h's strings, DOS's console): BEL, BS, CR, LF, the rest drawn in
+   col at the cursor and the cursor on; past the bottom the picture scrolls up a row (0 coming in). */
+static void g_tty(struct ndm *m, u8 c, u8 col)
+{
+    u32 x = m->mem[0x450], y = m->mem[0x451], cols = v_cols(m), rows = v_rows(m), lin, cell;
+
+    if (g_row(m, 0, &lin, &cell) != 0)
+        return;                                 /* (Hercules', a mode not windowed: not drawn) */
+    switch (c) {
+    case 0x07:
+        return;
+    case 0x08:
+        cur_set(m, x ? x - 1 : 0, y);
+        return;
+    case 0x0D:
+        cur_set(m, 0, y);
+        return;
+    case 0x0A:
+        y++;
+        break;
+    default:
+        g_char(m, x < cols ? x : cols - 1, y < rows ? y : rows - 1, c, col);
+        if (++x >= cols)
+            x = 0, y++;
+    }
+    if (y >= rows) {
+        g_scroll(m, 0, 0, rows - 1, cols - 1, 1, 0, 1);
+        y = rows - 1;
+    }
+    cur_set(m, x, y);
+}
+
+/* INT 10h's text services in a graphics mode (06h, 07h, 08h, 09h, 0Ah, 0Eh, 13h; in graphics 09h's and 0Ah's
+   colour is BL): 1 if ah is one of them (Hercules' and a mode not windowed: taken, not drawn), else 0. */
+static int g_text(struct ndm *m, struct trapframe *tf)
+{
+    u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, cols = v_cols(m), rows = v_rows(m), k, n, x, y, lin, cell;
+    int drawn = g_row(m, 0, &lin, &cell) == 0;
+
+    switch (ah) {
+    case 0x06:
+    case 0x07:
+        if (drawn)
+            g_scroll(m, (tf->ecx >> 8) & 0xFF, tf->ecx & 0xFF, (tf->edx >> 8) & 0xFF, tf->edx & 0xFF, al,
+                     (u8)(tf->ebx >> 8), ah == 0x06);
+        return 1;
+    case 0x08:
+        LO16(tf->eax, drawn ? g_read(m, m->mem[0x450], m->mem[0x451]) : 0);
+        return 1;
+    case 0x09:
+    case 0x0A:
+        n = tf->ecx & 0xFFFF;
+        x = m->mem[0x450], y = m->mem[0x451];
+        for (k = 0; drawn && k < n && y < rows; k++) {
+            g_char(m, x, y, (u8)al, (u8)tf->ebx);
+            if (++x >= cols)
+                x = 0, y++;
+        }
+        return 1;
+    case 0x0E:
+        g_tty(m, (u8)al, (u8)tf->ebx);
+        return 1;
+    case 0x13: {
+        u32 a = ((tf->v86_es & 0xFFFF) << 4) + (tf->ebp & 0xFFFF), save_x = m->mem[0x450], save_y = m->mem[0x451];
+
+        n = tf->ecx & 0xFFFF;
+        cur_set(m, tf->edx & 0xFF, (tf->edx >> 8) & 0xFF);
+        for (k = 0; k < n; k++) {
+            u8 c = rd8(a++), at = (al & 2) ? rd8(a++) : (u8)tf->ebx;
+
+            g_tty(m, c, at);
+        }
+        if (!(al & 1))
+            cur_set(m, save_x, save_y);
+        return 1;
+    }
+    }
+    return 0;
 }
 
 /* INT 10h's graphics services: 0Bh CGA's colours, 0Ch and 0Dh a pixel, 10h the DAC; 1, or 0 for one it hasn't. */
@@ -1811,9 +2017,8 @@ static void video(struct ndm *m, struct trapframe *tf)
     }
     if (g_video(m, tf))
         return;
-    if (gfx(m) && (ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x0E || ah == 0x13))
-        return;                                 /* (text drawn in a graphics mode: not yet, N6e; never into its
-                                                   pixels at B8000h) */
+    if (gfx(m) && g_text(m, tf))
+        return;                                 /* (text in a graphics mode: drawn in its pixels, never as cells) */
     switch (ah) {
     case 0x01:                                  /* the cursor's shape */
         m->mem[0x460] = (u8)tf->ecx, m->mem[0x461] = (u8)(tf->ecx >> 8);

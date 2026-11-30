@@ -1598,6 +1598,28 @@ refitting it; the shell's lines come back at the program's end, as for text.
   and after the same window; over SSH the OSC and the plain note, the machine ending normally; two at once in two
   tabs. N6f then adds Alt+Enter and the planar modes.
 
+### N6e, as built: the machine's side (2026-11-30, branch n6e)
+
+- **A copy, not a mapping** (agreed with GLOS): `ndm_frame(id, since, dst, room, st)` (kernel/include/ndm.h)
+  copies the mode's memory and its `struct vga_state` (include/glos/vgapix.h) when the change counter has moved
+  since the caller's last one. The counter moves for a mode set, a DAC entry, a CGA or Hercules register, a pixel
+  (the frames' PTE dirty bits, cleared as they are read) and the kernel's own drawing. It works under the view
+  kmutex, which the machine's end also takes. The picture itself comes from `vga_pixels` (sdk/vga/vgapix.c), the
+  same code in the kernel's host test and in TERM. GLOS's API call (GLOS_MACHINE_FRAME) and TERM's drawing are
+  GLOS's.
+- **The stream:** `ESC ] 7801 ; gfx ; id=N ; mode=13 ; w=320 ; h=200 BEL` when the mode changes to a windowed
+  graphics mode, `ESC ] 7801 ; text BEL` back in text. The mouse is asked for by ?1003h with ?1006h (cells, text)
+  or ?1016h (pixels of the 2x picture, graphics) while the program uses INT 33h, and released at the end. Typed
+  escape sequences are held until they are whole (a lone Esc goes after 30 ticks), so arrows are one key, and
+  SGR mouse reports (`CSI < b;x;y M/m`) become INT 33h's position and buttons.
+- **Text in graphics as the BIOS draws it:** INT 10h 06h, 07h, 08h, 09h, 0Ah, 0Eh and 13h, and DOS's console
+  output (colour 7, as its CON asks), in CGA 4/5/6 and 13h. Cells are 8x8 (40 or 80 by 25) in the card's own 8x8
+  font, read from the system VM's low memory at the addresses the loader got by INT 10h 1130h (bootinfo's font8
+  and font8hi). CGA's colours XOR with BL bit 7; 13h draws BL on 0; the teletype scrolls the picture a row. 08h
+  matches the cell against the font. Hercules has no BIOS of its own, so text there isn't drawn.
+- **Loop A:** GFXTEST (13, 4, 6, h: a known picture; t: text, checked by its own INT 10h 08h so whatever the
+  card's font) and NDOS FRAME id (the CRC32s of the memory and the DAC) in ndos_gfx_case (`ndgfx`).
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
