@@ -1,0 +1,32 @@
+
+Pinging 10.0.2.2 with 32 bytes of data:
+Reply from 10.0.2.2: bytes=32 time<1ms TTL=255
+Reply from 10.0.2.2: bytes=32 time=12ms TTL=64
+Request timed out.
+Reply from 192.168.1.1: TTL expired in transit.
+Reply from 192.168.1.1: Destination host unreachable.
+
+Ping statistics for 10.0.2.2:
+    Packets: Sent = 4, Received = 2, Lost = 2 (50% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 0ms, Maximum = 12ms, Average = 6ms
+
+Pinging glos.example [93.184.216.34] with 32 bytes of data:
+
+Ping statistics for 93.184.216.34:
+    Packets: Sent = 4, Received = 0, Lost = 4 (100% loss),
+
+Tracing route to 10.0.2.2 over a maximum of 30 hops
+
+  1    <1 ms     1 ms    15 ms  10.0.2.2
+  2     *        *        *     Request timed out.
+
+Trace complete.
+
+Tracing route to glos.example [93.184.216.34]
+over a maximum of 30 hops:
+
+traceroute to 10.0.2.2 (10.0.2.2), 30 hops max, 60 byte packets
+ 1  10.0.2.2 (10.0.2.2)  0.400 ms  1.200 ms  15.800 ms
+ 2  * * *
+ 3  10.0.0.1 (10.0.0.1)  5.100 ms * 10.0.0.9 (10.0.0.9)  4.900 ms

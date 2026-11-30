@@ -144,11 +144,54 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    [-W s]`, ICMP echo with the times and the summary as Windows and Linux say them; `TRACERT host` and
    `traceroute host`: echoes with the TTL stepped, the time-exceeded answers caught by the raw PCB. Ctrl+C ends
    them with the summary.
+   *Built (2026-11-29):* LWIP_RAW on; kernel/net/ping.c (a raw ICMP PCB of the net thread's: echo requests out,
+   and echo replies, "time exceeded" and "unreachable" quoting ours back, each with its tick) and kernel/net/
+   pingfmt.c (the lines, host-tested: tests/host/ping_test.c); the commands in kernel/ssh/sshd.c, an echo at a
+   time each answered or given up on. PING is Windows' (its name is DOS's: the owner's rule, where a Linux name
+   clashes DOS's keeps it): -n, -l, -w, -t, -i, and Linux's -c, -s, -W taken too; TRACERT -h -w -d; traceroute -m
+   -w -q -I -n (ICMP probes, not UDP; no names looked up back, so each address twice). Ctrl+C: a 03h on the SSH
+   channel, or typed at the shell while the command runs (sshd_ask_break: the key goes to the command, and in a
+   batch file the shell then asks to end it, as Windows' does). Times are the kernel's ticks (1/1024 s): PING's
+   "<1ms" under one, traceroute's three decimals in steps of 0.976 ms. Loop A: `SSH_ONLY=ping` (SLiRP's gateway
+   answers echoes) hosted and natively, bf6 and the 486DX2.
 3. **C3c, the tables:** `NSLOOKUP name [server]`, `host name [server]` and `dig name [@server] +short` (GLOS's
    resolver, or a query of GLOS's own sent to the server named); `NETSTAT [-a] [-n] [-r]` and `ss -tuln` (lwIP's
    TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;
    `ROUTE PRINT`, `ROUTE ADD`/`DELETE` and `ip route` (the default gateway, and a few routes more by lwIP's
    route hook, saved as `[net] routes`).
+   *Built (2026-11-30), the first half:* ARP -a / -g / -d and `ip neigh` [`flush all`] (lwIP's ARP cache, its
+   settled entries; -d empties it, its entries back as they are needed; no static ones), NETSTAT [-a] [-n] and `ss`
+   [-t] [-u] [-l] [-a] [-n] (lwIP's TCP and UDP PCBs, GLOS's and the apps'): kernel/net/nettab.c copies them on
+   the net thread, kernel/net/tabfmt.c puts them in Windows' and Linux's columns (host-tested: tests/host/
+   tab_test.c). Loop A: in `SSH_ONLY=ping`'s case (the gateway and the name server in the cache, this connection,
+   the listener on 22, DHCP's and mDNS's UDP), hosted and natively.
+   *Built (2026-11-30), the names:* NSLOOKUP [-type=A] [-port=N] name [server], `host` [-t A] [-p port] name
+   [server] and `dig` [@server] [-p port] name [A] [+short]. lwIP's resolver gives one address and asks only the
+   servers set, so a query of GLOS's own (kernel/net/dnsq.c: a UDP PCB on the net thread) goes to the server named,
+   else the first one set; kernel/net/dnsfmt.c makes it (recursion asked) and reads the answer (names
+   decompressed, A and CNAME records, the server's rcode), and prints each command's words: Windows' "Server:
+   UnKnown" (GLOS asks no PTR of the server), Addresses and Aliases, "*** UnKnown can't find NAME: Non-existent
+   domain"; host's "has address", "is an alias for", "not found: 3(NXDOMAIN)"; dig's +short and its answer section
+   in dig's columns. Two tries of 2 s each. Exits: NSLOOKUP's and host's 0 with an address found, else 1; dig's 0
+   with any answer, 9 with none. Not yet: an address's name (a PTR lookup), other record types, NSLOOKUP's
+   interactive mode. Host-tested (tests/host/dns_test.c: the query's bytes, a canned answer with pointers, a pointer
+   loop, a short answer, another query's id); Loop A: in `SSH_ONLY=ping`'s case, against a DNS server of the
+   test's own on the host (dns_canned in tests/loopa/jobs.py, asked as 10.0.2.2 on a port of its own, so no
+   internet is needed).
+   *Built (2026-11-30), the routes:* ROUTE [-p] PRINT | ADD dest [MASK mask] gateway [METRIC n] | DELETE dest
+   [MASK mask] | CHANGE ..., `ip route` [show | add NET/NN via ROUTER [metric N] | replace ... | del NET/NN] and
+   NETSTAT -r. lwIP keeps one gateway a card, so its ETHARP_GET_GW hook asks kernel/net/route.c (on the net
+   thread) for the router of a packet bound off the card's network: the longest prefix among GLOS's routes (eight
+   at most; GLOS weighs no metrics, they are shown as given), else the default gateway. A route's router must be
+   on the card's network, and its network whole under its mask (Windows' "(Destination & Mask) !=
+   Destination"). ROUTE ADD's route lasts until GLOS stops; -p saves it as `[net] routes` ("192.168.5.0/24
+   10.0.2.9, ..."; a Control Panel row, applied at once, read again whenever it changes); `ip route`'s are
+   saved, as `ip addr`'s are, and `ip route add|del default` sets `[net] gateway`. kernel/net/routefmt.c prints
+   Windows' table (the card's own routes, loopback's, GLOS's, sorted; Persistent Routes) and Linux's lines
+   (host-tested: tests/host/route_test.c; the setting's reading in cfg_test). Loop A, in `SSH_ONLY=ping`'s case:
+   a route to the host's own address (reached through SLiRP's NAT, where the test's DNS server answers too)
+   through a router nobody is stops dig's answers, and deleting it brings them back; ROUTE -p's route in
+   GLOS.CFG, `ip route`, NETSTAT -r, del, replace and the refusals.
    **Then, before C3b (the owner, 2026-11-29): long names in GLOS's own shell and SFTP.** GLOS's DOS has answered
    71xxh since 2026-11-23 and the apps use long names natively, but the shell's and SFTP's file calls are DOS's
    short ones (4Eh, 3Dh ...): DIR shows PROGRA~1 where Files shows "Program Files", and COPY, DEL and TYPE take
@@ -168,6 +211,25 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    486DX2).
 4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
    `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
+   *Built (2026-11-30):* `nc [-v] [-u] [-z] [-w s] host port` and `nc -l [-v] [-u] [-p] port`, OpenBSD's words
+   ("Connection to H P port [tcp/*] succeeded!", "nc: connect to H port P (tcp) failed: Connection refused",
+   "Listening on 0.0.0.0 P", "Connection received on A P"); -N, -q, -n, -4, -d and -k are taken and do nothing
+   more. The connection is the apps' socket layer's (kernel/net/sock.c), used by the kernel through an app no
+   program is (sock_kernel: its buffers kernel memory, never a selector's), with a half-close added
+   (sock_shutdown: a FIN once the output has gone, as nc -N does at its input's end; lwIP's two orders of
+   closing handled so no freed PCB is kept). The input's end ends nc's side; the other end's close ends nc.
+   -l takes one connection (-u: answers the first sender); -w ends a connection not made, or idle, for that
+   long. An SSH client's input is nc's from the first byte: a plain `nc ...` line runs on the client's channel
+   itself (held: its window opens as the bytes go out, so a large input waits at the client, never dropped).
+   Through GLOS's shell (a line with < > | & or %): the shell keeps the line's `> file` for a command of the
+   server's until it ends (sh_ext_out: `NETSTAT > X.TXT` and pipes into FIND or SORT work now; before, the
+   file was closed at once and the output went to the screen), and gives it the line's `< file` as its input
+   (`nc host port < FILE`); at a terminal, what is typed goes to nc a line at a time, shown as typed (Enter,
+   Backspace; Ctrl+C ends it; Ctrl+D or Ctrl+Z at a line's start ends its input); the desktop Terminal's
+   typing too (shsess_write). Loop A: `SSH_ONLY=nc` (in the ssh suite), hosted and natively, bf6 and the
+   486DX2: 100,000 bytes to a host server and their digest back; nc -lv on a forwarded port (200,000 bytes);
+   refused; -zv; -w against an address nobody answers; UDP to an echo port; usage; a listening nc whose client
+   is killed frees its port; NETSTAT -a > file and | FIND; nc -l > file and nc < file through the shell.
 
 Each step: host tests where the logic is plain C (the commands' parsing and output against made-up states), a
 Loop A case on the bf6 and the 486 (SLiRP answers ping and DNS; a second machine for nc and ARP), MS-DOS 7.1 has

@@ -161,7 +161,7 @@ def runpy_cmd():
 def power_off(name):
     """A background run's emulated PC switched off as by its switch: its 86Box, known by the run's own folder,
     killed (the Popen is the runner, or the container's client: killing that leaves the PC running)."""
-    vm = os.path.join(ROOT, "out", name, "vm").encode()
+    vm = os.path.join(ROOT, "out", name + os.environ.get("LOOPA_SUFFIX", ""), "vm").encode()   # (run()'s folder)
     for d in os.listdir("/proc"):
         if d.isdigit():
             try:
@@ -2659,6 +2659,435 @@ def termrom_case(profile, vcard, card):
     return "  %-22s %s%s" % ("termrom-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
 
 
+def host_address():
+    """This host's own address on its network (the one a UDP socket bound elsewhere would go from: nothing is
+    sent), or None: off SLiRP's 10.0.2.0/24, so the guest reaches it through the gateway (SLiRP's NAT)."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))             # (TEST-NET-1: a route's choice, no packet)
+        a = s.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        s.close()
+    return None if a.startswith("127.") or a.startswith("10.0.2.") or a == "0.0.0.0" else a
+
+
+class _Sockets:
+    def __init__(self, socks):
+        self.socks = socks
+
+    def close(self):
+        for s in self.socks:
+            s.close()
+
+
+def dns_canned():
+    """A DNS server of the test's own on the host (UDP, a free port; the guest asks it as 10.0.2.2, SLiRP's way to
+    the host, or at the host's own address, through SLiRP's NAT: host_address), so ping_case's NSLOOKUP, host and
+    dig need no internet: www.test.glos is an alias (CNAME, its owner a pointer to the question) for test.glos,
+    which has 10.1.2.3 and 10.1.2.4 (owners pointing at the alias's target); slow.glos is never answered; any other
+    name is NXDOMAIN. Returns the sockets (close() ends them) and their port."""
+    import socket
+    import struct
+    import threading
+    here = host_address()
+    for _ in range(8):                          # (the same port free at both addresses)
+        socks = [socket.socket(socket.AF_INET, socket.SOCK_DGRAM)]
+        socks[0].bind(("127.0.0.1", 0))
+        if not here:
+            break
+        socks.append(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+        try:
+            socks[1].bind((here, socks[0].getsockname()[1]))
+            break
+        except OSError:
+            _Sockets(socks).close()
+
+    def encode(name):
+        return b"".join(bytes([len(w)]) + w.encode() for w in name.split(".")) + b"\0"
+
+    def serve(s):
+        while True:
+            try:
+                q, peer = s.recvfrom(512)
+            except OSError:
+                return
+            if len(q) < 17:
+                continue
+            i, words = 12, []
+            while i < len(q) and q[i]:
+                words.append(q[i + 1:i + 1 + q[i]].decode("latin-1"))
+                i += 1 + q[i]
+            name, question = ".".join(words).lower(), q[12:i + 5]
+            if name == "slow.glos":
+                continue
+            answers, rcode = [], 3
+            if name in ("www.test.glos", "test.glos"):
+                rcode, owner = 0, b"\xc0\x0c"
+                if name == "www.test.glos":
+                    target = encode("test.glos")
+                    answers.append(owner + struct.pack(">HHIH", 5, 1, 3600, len(target)) + target)
+                    owner = struct.pack(">H", 0xC000 | (12 + len(question) + 12))
+                for last in (3, 4):
+                    answers.append(owner + struct.pack(">HHIH", 1, 1, 300, 4) + bytes([10, 1, 2, last]))
+            head = q[:2] + struct.pack(">HHHHH", 0x8180 | rcode, 1, len(answers), 0, 0)
+            try:
+                s.sendto(head + question + b"".join(answers), peer)
+            except OSError:
+                return
+    for s in socks:
+        threading.Thread(target=serve, args=(s,), daemon=True).start()
+    return _Sockets(socks), socks[0].getsockname()[1]
+
+
+def nc_case(profile, card):
+    """C3d's nc (docs/v1/cli.md) on a real GLOS, over SSH, through SLiRP: nc to a server of the test's on the host
+    (100,000 bytes in on nc's input, their SHA-256 back once the input's end has closed GLOS's side: input, the
+    FIN, output and the other end's close all at once); nc -lv on a port SLiRP forwards (200,000 bytes from the
+    host, nc's output the same); a port nobody listens on (refused); -zv against the echo server; -w against an
+    address nobody answers ARP for (timed out); UDP to an echo port of the host's (-u -w); the usage; a listening
+    nc whose client is killed ends, its port free for the next. Through GLOS's shell: NETSTAT -a > file and a pipe
+    into FIND (the server's commands' output into the line's file), nc -l > file (50,000 bytes from the host)
+    and nc < that file (its digest back)."""
+    import hashlib
+    import socket
+    import threading
+    import time
+    tag = "nc-%s-%s" % (profile, card)
+    fwd, closed = free_port(), free_port()
+    echo = EchoServer()
+    agent = Agent("ssh-" + tag, profile, card, ["--net-fwd", "%d:9" % fwd, "--cmd", "SERSAY HX-START nc",
+                                                "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd, timeout=120, input=None):
+        rc, out, err = agent.ssh(cmd, timeout=timeout, input=input)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out[:400], err))
+        return rc, out, err
+
+    # a server that reads to the end, answers with the digest, and closes
+    digest = socket.socket()
+    digest.bind(("127.0.0.1", 0))
+    digest.listen(1)
+    dport = digest.getsockname()[1]
+
+    def digest_serve():
+        try:
+            c, _ = digest.accept()
+            h, n = hashlib.sha256(), 0
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                h.update(d)
+                n += len(d)
+            c.sendall(("%d %s\n" % (n, h.hexdigest())).encode())
+            c.close()
+        except OSError:
+            pass
+    threading.Thread(target=digest_serve, daemon=True).start()
+    # a UDP echo
+    uecho = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    uecho.bind(("127.0.0.1", 0))
+    uport = uecho.getsockname()[1]
+
+    def uecho_serve():
+        while True:
+            try:
+                d, peer = uecho.recvfrom(2048)
+                uecho.sendto(d, peer)
+            except OSError:
+                return
+    threading.Thread(target=uecho_serve, daemon=True).start()
+    try:
+        data = os.urandom(100000)
+        rc, out, err = run("nc 10.0.2.2 %d" % dport, input=data)
+        checks["connect"] = rc == 0 and out.strip() == "%d %s" % (len(data), hashlib.sha256(data).hexdigest())
+        # nc -lv 9: told when it listens, then the host sends through the forward
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        big = os.urandom(200000)
+        got, line2 = b"", ""
+        if "Listening on 0.0.0.0 9" in first:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(big)
+            s.shutdown(socket.SHUT_WR)
+            try:
+                while s.recv(4096):                 # (nc's side closes once its input, none, has ended)
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got, rest = p.communicate(timeout=120)
+            line2 = rest.decode("latin-1")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9  (exit %s)\n%s%s(%d bytes out)" % (p.returncode, first, line2, len(got)))
+        checks["listen-l"] = p.returncode == 0 and got == big and "Connection received on 10.0.2.2 " in line2
+        rc, out, err = run("nc 10.0.2.2 %d" % closed)
+        checks["refused"] = rc == 1 and "nc: connect to 10.0.2.2 port %d (tcp) failed: Connection refused" % closed in err
+        rc, out, err = run("nc -zv 10.0.2.2 %d" % echo.port)
+        checks["zero"] = rc == 0 and "Connection to 10.0.2.2 %d port [tcp/*] succeeded!" % echo.port in err
+        t0 = time.time()
+        rc, out, err = run("nc -w 2 10.0.2.99 80")
+        checks["timeout"] = rc == 1 and "timed out" in err and time.time() - t0 < 30
+        rc, out, err = run("nc -u -w 2 10.0.2.2 %d" % uport, input=b"hello over udp\n")
+        checks["udp"] = rc == 0 and out == "hello over udp\n"
+        rc, out, err = run("nc")
+        checks["usage"] = rc == 1 and "usage: nc" in err
+        # its client gone (killed while nc -l waits): nc ends, and the port is free for the next
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        p.kill()
+        p.communicate()
+        time.sleep(3)
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        again = p.stderr.readline().decode("latin-1")
+        if "Listening on" in again:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(b"once more\n")
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(60)
+            try:
+                while s.recv(4096):
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got = p.communicate(timeout=60)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9, its client killed; again  (exit %s)\n%s%s%r" % (p.returncode, first, again, got))
+        checks["client-gone"] = "Listening on" in first and "Listening on" in again and got == b"once more\n" \
+            and p.returncode == 0
+        # through GLOS's shell: NETSTAT > file (a command of the server's output into the line's file), a pipe,
+        # nc -l > file and nc < file (the line's files as nc's output and input)
+        rc, out, err = run("NETSTAT -a > C:\\TEST\\NS.TXT")
+        rc2, out2, err2 = run("TYPE C:\\TEST\\NS.TXT")
+        checks["redirect"] = rc == 0 and out == "" and rc2 == 0 and "Active Connections" in out2 and "LISTENING" in out2
+        rc, out, err = run("NETSTAT -a | FIND \"LISTENING\"")
+        checks["pipe"] = rc == 0 and "LISTENING" in out and "Active Connections" not in out
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9 > C:\\TEST\\NCIN.BIN"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        mid = os.urandom(50000)
+        if "Listening on" in first:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(mid)
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(60)
+            try:
+                while s.recv(4096):
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got = p.communicate(timeout=60)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9 > C:\\TEST\\NCIN.BIN  (exit %s)\n%s(%d bytes out)" % (p.returncode, first, len(got)))
+        checks["listen-to-file"] = p.returncode == 0 and got == b""
+        threading.Thread(target=digest_serve, daemon=True).start()     # (the digest server once more)
+        rc, out, err = run("nc 10.0.2.2 %d < C:\\TEST\\NCIN.BIN" % dport)
+        checks["send-file"] = rc == 0 and out.strip() == "%d %s" % (len(mid), hashlib.sha256(mid).hexdigest())
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        digest.close()
+        uecho.close()
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "nc.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def ping_case(profile, card):
+    """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
+    SLiRP's gateway
+    (10.0.2.2, which answers ICMP echoes itself): PING's four echoes and Windows' summary, -n and -l, Linux's -c;
+    an address nobody has (10.0.2.99: timed out, exit 1); a name nobody has; TRACERT and traceroute to the gateway
+    (one hop, Windows' and Linux's lines); and PING -t ended by Ctrl+C (a 03h sent down the SSH channel: GLOS's
+    shell tells the command), its summary then. Then ARP -a and ip neigh (the gateway, its MAC), NETSTAT (this
+    connection) and -a (the listener on 22, UDP), ss -tuln, ARP -d. Then NSLOOKUP, host and dig of names the test's
+    own DNS server answers (dns_canned, on a port of its own): an alias and two addresses, NXDOMAIN, dig +short and
+    dig's answer section, a name never answered (dig's exit 9), an address (no PTR yet) and NSLOOKUP's usage. Then
+    ROUTE: a route to the host's own address through a router nobody is (dig's answers stop, and come back once it
+    is deleted), ROUTE PRINT, ROUTE -p's route saved ([net] routes), ip route and NETSTAT -r, ip route del,
+    replace, and the refusals (a router off the network, a mask the network doesn't fit, a route not there). Last,
+    PING -t whose client goes without a word (killed): the shell's ask channel goes with its session, GLOS answers,
+    and its own DOS program is never ended (the 486's stub-end of 2026-11-30: an ask slot's number taken for an SFTP
+    session, and the timer's vector written through it)."""
+    import time
+    tag = "ping-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START ping", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd, timeout=120):
+        rc, out, err = agent.ssh(cmd, timeout=timeout)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run("ping 10.0.2.2")
+        checks["ping"] = rc == 0 and "Pinging 10.0.2.2 with 32 bytes of data:" in out \
+            and out.count("Reply from 10.0.2.2: bytes=32 time") == 4 and "TTL=" in out \
+            and "Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)," in out and "Minimum = " in out
+        rc, out = run("PING -n 2 -l 100 10.0.2.2")
+        checks["ping-n-l"] = rc == 0 and out.count("Reply from 10.0.2.2: bytes=100 time") == 2 \
+            and "Sent = 2, Received = 2" in out
+        rc, out = run("ping -c 1 10.0.2.2")
+        checks["ping-c"] = rc == 0 and "Sent = 1, Received = 1" in out
+        rc, out = run("ping -n 2 -w 1000 10.0.2.99")
+        checks["timeout"] = rc == 1 and out.count("Request timed out.") == 2 and "Lost = 2 (100% loss)" in out
+        rc, out = run("ping nosuchname.invalid", timeout=180)
+        checks["no-name"] = rc == 1 and "Ping request could not find host nosuchname.invalid." in out
+        rc, out = run("tracert 10.0.2.2")
+        checks["tracert"] = rc == 0 and "Tracing route to 10.0.2.2 over a maximum of 30 hops" in out \
+            and re.search(r"^  1 +.* ms +.* ms +.* ms  10\.0\.2\.2$", out, re.M) is not None and "Trace complete." in out
+        rc, out = run("traceroute 10.0.2.2")
+        checks["traceroute"] = rc == 0 and "traceroute to 10.0.2.2 (10.0.2.2), 30 hops max, 60 byte packets" in out \
+            and re.search(r"^ 1  10\.0\.2\.2 \(10\.0\.2\.2\)  \d+\.\d{3} ms  \d+\.\d{3} ms  \d+\.\d{3} ms$", out, re.M)
+        # C3c's tables: the gateway in the ARP cache (the pings asked for it), this SSH connection and the listener
+        rc, out = run("arp -a")
+        checks["arp"] = rc == 0 and "Interface: 10.0.2.15 --- 0x2" in out \
+            and re.search(r"^  10\.0\.2\.2 +52-55-0a-00-02-02 +dynamic$", out, re.M) is not None
+        rc, out = run("ip neigh")
+        checks["ip-neigh"] = rc == 0 and "10.0.2.2 dev eth0 lladdr 52:55:0a:00:02:02 REACHABLE" in out
+        rc, out = run("netstat")
+        checks["netstat"] = rc == 0 and re.search(r"^  TCP    10\.0\.2\.15:22 +10\.0\.2\.2:\d+ +ESTABLISHED$", out, re.M) \
+            is not None and "LISTENING" not in out
+        rc, out = run("NETSTAT -a")
+        checks["netstat-a"] = rc == 0 and re.search(r"^  TCP    0\.0\.0\.0:22 +0\.0\.0\.0:0 +LISTENING$", out, re.M) is not None \
+            and "UDP    " in out
+        rc, out = run("ss -tuln")
+        checks["ss"] = rc == 0 and re.search(r"^tcp +LISTEN +0 +0 +0\.0\.0\.0:22 +0\.0\.0\.0:\*$", out, re.M) is not None \
+            and "ESTAB" not in out
+        rc, out = run("arp -d")
+        checks["arp-d"] = rc == 0
+        dns, dns_port = dns_canned()
+        try:
+            at = "-port=%d" % dns_port
+            rc, out = run("nslookup %s www.test.glos 10.0.2.2" % at)
+            checks["nslookup"] = rc == 0 and "Server:  UnKnown\nAddress:  10.0.2.2\n" in out \
+                and "Name:    test.glos\nAddresses:  10.1.2.3\n          10.1.2.4\nAliases:  www.test.glos\n" in out
+            rc, out = run("NSLOOKUP %s nosuch.glos 10.0.2.2" % at)
+            checks["nslookup-nx"] = rc == 1 and "*** UnKnown can't find nosuch.glos: Non-existent domain" in out
+            rc, out = run("host -p %d www.test.glos 10.0.2.2" % dns_port)
+            checks["host"] = rc == 0 and out == "www.test.glos is an alias for test.glos.\ntest.glos has address " \
+                "10.1.2.3\ntest.glos has address 10.1.2.4\n"
+            rc, out = run("host -p %d nosuch.glos 10.0.2.2" % dns_port)
+            checks["host-nx"] = rc == 1 and out == "Host nosuch.glos not found: 3(NXDOMAIN)\n"
+            rc, out = run("dig -p %d @10.0.2.2 www.test.glos +short" % dns_port)
+            checks["dig-short"] = rc == 0 and out == "test.glos.\n10.1.2.3\n10.1.2.4\n"
+            rc, out = run("dig -p %d @10.0.2.2 test.glos" % dns_port)
+            checks["dig"] = rc == 0 and "status: NOERROR" in out and ";; ANSWER SECTION:\ntest.glos.\t\t300\tIN\tA\t" \
+                "10.1.2.3\n" in out and ";; SERVER: 10.0.2.2#%d(10.0.2.2)" % dns_port in out
+            rc, out = run("dig -p %d @10.0.2.2 slow.glos" % dns_port)     # (no answer: two tries of 2 s)
+            checks["dig-timeout"] = rc == 9 and "connection timed out" in out
+            rc, out = run("nslookup 10.0.2.2")
+            checks["nslookup-address"] = rc == 1 and "PTR" in out
+            rc, out = run("nslookup")
+            checks["nslookup-usage"] = rc == 2 and "NSLOOKUP [-type=A]" in out
+            # ROUTE's routes. The host's own address (off SLiRP's network) is reached through the gateway, SLiRP's
+            # NAT: the canned server answers there too. A route to it through 10.0.2.99 (nobody: ARP unanswered)
+            # leaves dig no answer, so the route was taken; deleted, dig is answered again.
+            here = host_address()
+            if here:
+                ask = "dig -p %d @%s test.glos +short" % (dns_port, here)
+                rc, out = run(ask)
+                checks["route-reach"] = rc == 0 and out == "10.1.2.3\n10.1.2.4\n"
+                rc, out = run("route add %s mask 255.255.255.255 10.0.2.99" % here)
+                checks["route-add"] = rc == 0 and out == " OK!\n"
+                rc, out = run("ROUTE PRINT")
+                checks["route-print"] = rc == 0 and re.search(r"^ +%s  255\.255\.255\.255 +10\.0\.2\.99 +10\.0\.2\.15 +1$"
+                                                              % re.escape(here), out, re.M) is not None \
+                    and "Persistent Routes:\n  None\n" in out \
+                    and re.search(r"^ +10\.0\.2\.0 +255\.255\.255\.0 +On-link +10\.0\.2\.15 +1$", out, re.M) is not None
+                rc, out = run(ask)
+                checks["route-taken"] = rc == 9 and "connection timed out" in out
+                rc, out = run("route delete %s" % here)
+                checks["route-delete"] = rc == 0 and out == " OK!\n"
+                rc, out = run(ask)
+                checks["route-gone"] = rc == 0 and out == "10.1.2.3\n10.1.2.4\n"
+            dns.close()
+            rc, out = run("route -p add 192.168.77.0 mask 255.255.255.0 10.0.2.3 metric 2")
+            checks["route-p"] = rc == 0 and run("glos config get net routes")[1].strip() == "192.168.77.0/24 10.0.2.3 metric 2"
+            rc, out = run("ip route")
+            checks["ip-route"] = rc == 0 and out.startswith("default via 10.0.2.2 dev eth0\n10.0.2.0/24 dev eth0 proto "
+                                                            "kernel scope link src 10.0.2.15\n") \
+                and "192.168.77.0/24 via 10.0.2.3 dev eth0 metric 2\n" in out
+            rc, out = run("netstat -r")
+            checks["netstat-r"] = rc == 0 and "Persistent Routes:\n  Network Address" in out \
+                and re.search(r"^ +192\.168\.77\.0 +255\.255\.255\.0 +10\.0\.2\.3 +2$", out, re.M) is not None
+            rc, out = run("ip route del 192.168.77.0/24")
+            checks["ip-route-del"] = rc == 0 and run("glos config get net routes")[1].strip() == ""
+            rc, out = run("ip route del 192.168.77.0/24")
+            checks["ip-route-del-none"] = rc == 2 and "No such process" in out
+            rc, out = run("route delete 192.168.77.0")
+            checks["route-delete-none"] = rc == 1 and "Element not found" in out
+            rc, out = run("route add 10.5.0.0 mask 255.255.0.0 192.168.1.1")
+            checks["route-off-net"] = rc == 1 and "isn't a router on this network" in out
+            rc, out = run("route add 10.5.0.1 mask 255.255.0.0 10.0.2.3")
+            checks["route-mask"] = rc == 1 and "(Destination & Mask) != Destination" in out
+            rc, out = run("ip route add 10.6.0.0/16 via 10.0.2.3")
+            rc2, out2 = run("ip route add 10.6.0.0/16 via 10.0.2.3")
+            rc3, out3 = run("ip route replace 10.6.0.0/16 via 10.0.2.2")
+            checks["ip-route-replace"] = rc == 0 and rc2 == 2 and "File exists" in out2 and rc3 == 0 \
+                and "10.6.0.0/16 via 10.0.2.2 dev eth0\n" in run("ip route")[1] \
+                and run("glos config get net routes")[1].strip() == "10.6.0.0/16 10.0.2.2"
+            checks["ip-route-clean"] = run("ip route del 10.6.0.0/16")[0] == 0
+        finally:
+            dns.close()
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(5)
+        p.stdin.write(b"\x03")
+        p.stdin.flush()
+        try:
+            out = p.communicate(timeout=60)[0].decode("latin-1").replace("\r", "")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0].decode("latin-1")
+        said.append("> ping -t 10.0.2.2 (Ctrl+C after 5 s)  (exit %s)\n%s" % (p.returncode, out))
+        m = re.search(r"Packets: Sent = (\d+), Received = (\d+)", out)
+        checks["ctrl-c"] = bool(m) and int(m.group(1)) >= 2 and "Control-C" in out
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(5)
+        p.kill()                                # (its client gone without a word: the ask's channel goes)
+        p.wait()
+        time.sleep(4)
+        checks["dropped"] = agent.ssh("glos stat", timeout=60)[0] == 0
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "ping.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    checks["no-stub-end"] = "GLOS-VM stub-end" not in text and "GLOS-VM fault in GLOS's own" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def lfn_case(profile, card):
     """Long names in GLOS's own shell (docs/v1/cli.md, after C3a; the owner, 2026-11-29), natively: GLOS's DOS has
     INT 21h 71xxh, so the shell's names are long (sh.lfn, from 71A0h). Over SSH, each line a session of its own:
@@ -3009,7 +3438,8 @@ def idle_case(profile, card):
         rc, out, _ = agent.ssh("glos ver")
         checks["again"] = rc == 0 and out.startswith("GLOS ")
         # ... with the prompt off: the line that says GLOS runs and how it is reached, said once, and no prompt
-        out = until(lambda o: "its address" in o, 90)
+        out = until(lambda o: "its address" in o and "GLOS is running" in o, 90)   # (both: under load the
+        # address's line was on the screen before the one above it, ROSS's n7-main, 2026-11-30)
         checks["off"] = "GLOS is running on this PC (no desktop). Ctrl-Alt-Del restarts the PC.\n" in out \
             and "Its name is glos.local, its address 10.0.2.15: reach it with ssh.\n" in out \
             and out.count("GLOS is running") == 1 and "GLOS shell" not in out
@@ -15355,7 +15785,8 @@ CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\K
                  "colour": "204060",        # ([desktop] colour, 2026-11-26)
                  # ([net], C3a: applied at once, so SLiRP's own address and servers by hand: the suite's SSH
                  # connection stays, as the same address set by hand keeps its connections)
-                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3"}
+                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3",
+                 "routes": "192.168.77.0/24 10.0.2.3"}  # ([net] routes, C3c: a route through SLiRP's name server)
 
 
 def cfg_pages():
@@ -15655,6 +16086,10 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
+            return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
+            return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
             return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
@@ -15683,6 +16118,8 @@ def main():
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

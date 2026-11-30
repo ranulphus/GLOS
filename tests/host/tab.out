@@ -1,0 +1,28 @@
+
+Interface: 10.0.2.15 --- 0x2
+  Internet Address      Physical Address      Type
+  10.0.2.2              52-55-0a-00-02-02     dynamic
+  10.0.2.3              52-55-0a-00-02-03     dynamic
+No ARP Entries Found.
+10.0.2.2 dev eth0 lladdr 52:55:0a:00:02:02 REACHABLE
+10.0.2.3 dev eth0 lladdr 52:55:0a:00:02:03 REACHABLE
+
+Active Connections
+
+  Proto  Local Address          Foreign Address        State
+  TCP    10.0.2.15:22           10.0.2.2:51234         ESTABLISHED
+
+Active Connections
+
+  Proto  Local Address          Foreign Address        State
+  TCP    0.0.0.0:22             0.0.0.0:0              LISTENING
+  TCP    10.0.2.15:5900         0.0.0.0:0              LISTENING
+  TCP    10.0.2.15:22           10.0.2.2:51234         ESTABLISHED
+  UDP    0.0.0.0:5353           *:*
+  UDP    10.0.2.15:49152        10.0.2.3:53
+Netid State      Recv-Q Send-Q      Local Address:Port        Peer Address:Port
+tcp   LISTEN     0      0                   0.0.0.0:22                 0.0.0.0:*
+tcp   LISTEN     0      0               10.0.2.15:5900                 0.0.0.0:*
+udp   UNCONN     0      0                 0.0.0.0:5353                 0.0.0.0:*
+Netid State      Recv-Q Send-Q      Local Address:Port        Peer Address:Port
+tcp   ESTAB      0      0                 10.0.2.15:22            10.0.2.2:51234

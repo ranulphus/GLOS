@@ -5139,15 +5139,21 @@ static int run_line(struct sh *s, char *line)
         err(s, "CTTY: GLOS has no other console to give.\r\n");
         r = 1;
     } else {
+        sh_fmt(s->ext_in, sizeof s->ext_in, "%s", source);      /* (C3d: the host gives it its input) */
         r = s->h->extra ? s->h->extra(s->h->ctx, argc, argv, line) : SH_NOT_MINE;       /* (SH_UNDER_WAY: as a program
                                                                                            is) */
         if (r == SH_NOT_MINE)
             r = 1;
         else if (r != SH_UNDER_WAY)
             s->level = r;                       /* (a command of the host's is as a program to IF ERRORLEVEL) */
+        else
+            s->ext_held = 1;                    /* (C3d) its output goes on into the line's file: closed at its end */
+        if (r != SH_UNDER_WAY)
+            s->ext_in[0] = 0;
     }
-    if (r == SH_UNDER_WAY && s->key_for == 3)
-        return r;                               /* (a built-in waiting for a key: its output's file kept: sh_key) */
+    if (r == SH_UNDER_WAY && (s->key_for == 3 || s->ext_held))
+        return r;                               /* (a built-in waiting for a key, or a command of the host's under way:
+                                                   its output's file kept: sh_key, sh_ended) */
     if (s->redirect) {
         s->h->close(s->h->ctx, s->redirect);
         s->redirect = 0;
@@ -5369,8 +5375,27 @@ void sh_line(struct sh *s, const char *line)
     next_command(s);
 }
 
+/* (C3d) Output of a command of the host's (stream 0): into the line's file, or nowhere (> NUL): 1; or 0, the
+   host's to show. */
+int sh_ext_out(struct sh *s, const void *b, int n)
+{
+    if (!s->ext_held || (!s->redirect && !s->discard))
+        return 0;
+    if (s->redirect)
+        s->h->put(s->h->ctx, s->redirect, b, n);
+    return 1;
+}
+
 void sh_ended(struct sh *s, int code)
 {
+    if (s->ext_held) {                          /* (C3d) a command of the host's: its output's file closed */
+        if (s->redirect)
+            s->h->close(s->h->ctx, s->redirect);
+        s->redirect = 0;
+        s->discard = 0;
+        s->ext_held = 0;
+    }
+    s->ext_in[0] = 0;
     s->under_way = 0;
     s->errorlevel = code;
     s->level = code;

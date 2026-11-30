@@ -94,6 +94,10 @@ const struct cfg_key cfg_schema[] = {
       "server's" },
     { "net", "dns", CFG_TEXT, CFG_NOW, 0, 31, "iplist", "", "Na&me servers",
       "One or two name servers (192.168.1.1, or 1.1.1.1 8.8.8.8); empty: the DHCP server's" },
+    /* (C3c, 2026-11-30: ROUTE ADD -p and ip route add keep theirs here) */
+    { "net", "routes", CFG_TEXT, CFG_NOW, 0, 190, "routes", "", "&Routes",
+      "Networks beyond the gateway, through another router on this network: 192.168.5.0/24 10.0.2.9, more after "
+      "commas (metric 2 after one: GLOS weighs none, the longest match wins); empty: none" },
     { "net", "card", CFG_CHOICE, CFG_RESTART, 0, 0, "auto|off", "auto", "Network c&ard",
       "off: GLOS looks for no network card, and the PC is on the network by its cable link alone" },
     { "net", "cable", CFG_TEXT, CFG_RESTART, 1, 31, "line", "off", "&Cable link",
@@ -657,6 +661,42 @@ int cfg_ip4_list(const char *s, unsigned long out[2])
     }
 }
 
+/* (C3c) [net] routes: "192.168.5.0/24 10.0.2.9, 172.16.0.0/12 10.0.2.9 metric 2" (a network, its router on this
+   one, a metric if not 1), at most max; how many, or -1. A network with bits outside its size is refused. */
+int cfg_routes(const char *s, unsigned long *dest, unsigned long *mask, unsigned long *gw, unsigned *metric, int max)
+{
+    int n = 0;
+    for (;;) {
+        char net[20];
+        unsigned long d, m, g, k = 1;
+        int i, slash = 0;
+        while (*s == ' ' || *s == ',')
+            s++;
+        if (!*s)
+            return n;
+        for (i = 0; *s && *s != ' ' && *s != ',' && i < (int)sizeof net - 1; i++)
+            slash |= (net[i] = *s++) == '/';
+        net[i] = 0;
+        if (n == max || !slash || cfg_ip4_net(net, &d, &m) <= 0 || (d & ~m))
+            return -1;
+        while (*s == ' ')
+            s++;
+        if (!(s = cfg_ip4(s, &g)) || (*s && *s != ' ' && *s != ','))
+            return -1;
+        while (*s == ' ')
+            s++;
+        if (s[0] == 'm' && s[1] == 'e' && s[2] == 't' && s[3] == 'r' && s[4] == 'i' && s[5] == 'c' && s[6] == ' ') {
+            for (s += 7, k = 0, i = 0; *s >= '0' && *s <= '9' && i < 4; s++, i++)
+                k = k * 10 + (unsigned long)(*s - '0');
+            if (!i || !k || (*s && *s != ' ' && *s != ','))
+                return -1;
+        }
+        if (dest)
+            dest[n] = d, mask[n] = m, gw[n] = g, metric[n] = (unsigned)k;
+        n++;
+    }
+}
+
 int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
 {
     long n;
@@ -712,6 +752,12 @@ int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
             if (cfg_ip4_list(v, 0) >= 0)
                 return 0;
             return say(why, room, "one or two addresses (1.1.1.1 8.8.8.8), or empty", "", "");
+        }
+        if (same(k->choices ? k->choices : "", "routes")) {   /* (C3c) empty, or networks and their routers */
+            if (cfg_routes(v, 0, 0, 0, 0, 8) >= 0)
+                return 0;
+            return say(why, room, "networks and their routers (192.168.5.0/24 10.0.2.9, ...), at most 8, or empty",
+                       "", "");
         }
         if (same(k->choices ? k->choices : "", "pciaddr")) {  /* auto, or BB:DD.F in hex (glos pci's form) */
             if (same(v, "auto"))

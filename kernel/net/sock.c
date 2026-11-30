@@ -67,6 +67,8 @@ static struct sock {
     volatile u8 why;                            /* FAILED: GLOS_E_NET_ */
     volatile u8 closing, reset;                 /* let go: closed once the output has gone, or reset now */
     volatile u8 tx_ev;                          /* an event owed when there is room again (a short send) */
+    volatile u8 wr_shut;                        /* (C3d) its side ends once its output has gone (sock_shutdown) ... */
+    u8 shut_done;                               /* ... and has (the net thread's) */
     struct tcp_pcb *pcb;                        /* the net thread's; 0 once lwIP has freed it */
     ip_addr_t ip;
     u16 port;
@@ -94,6 +96,37 @@ static struct sock {
 static u32 accept_seq;
 
 static u32 id_of(const struct sock *s) { return (u32)s->gen << 8 | (u32)(s - socks + 1); }
+
+static void unhook(struct tcp_pcb *pcb);
+
+/* (C3d) The kernel's own connections (the SSH server's nc, kernel/ssh/sshd.c): an app no program is, made at its
+   first call; its buffers are the kernel's own memory (an app's are a selector and an offset). */
+static struct app *kernel_app;
+
+struct app *sock_kernel(void)
+{
+    if (!kernel_app && (kernel_app = kmalloc(sizeof *kernel_app)) != 0)
+        memset(kernel_app, 0, sizeof *kernel_app);
+    return kernel_app;
+}
+
+static int rd(const struct app *a, u16 ds, u32 off, void *dst, u32 n)
+{
+    if (a && a == kernel_app) {
+        memcpy(dst, (const void *)off, n);
+        return 0;
+    }
+    return user_rd(ds, off, dst, n);
+}
+
+static int wr(const struct app *a, u16 ds, u32 off, const void *src, u32 n)
+{
+    if (a && a == kernel_app) {
+        memcpy((void *)off, src, n);
+        return 0;
+    }
+    return user_wr(ds, off, src, n);
+}
 
 static void barrier(void) { __asm__ volatile("" ::: "memory"); }
 
@@ -180,6 +213,12 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
     if (!p) {                                   /* the other end has closed its side */
         if (s->state == GLOS_NETS_OPEN)
             s->state = GLOS_NETS_CLOSED;
+        if (s->shut_done && s->pcb) {           /* (C3d) both sides closed: lwIP keeps the pcb (TIME_WAIT,
+                                                   CLOSING) and frees it later unasked, so it is let go now */
+            unhook(s->pcb);
+            tcp_close(s->pcb);
+            s->pcb = 0;
+        }
         notify(s, 1);
         return ERR_OK;
     }
@@ -217,6 +256,11 @@ static void on_err(void *arg, err_t err)
 {
     struct sock *s = arg;
     s->pcb = 0;                                 /* lwIP has freed it */
+    if (err == ERR_CLSD && s->shut_done) {      /* (C3d) our FIN acknowledged after theirs (LAST_ACK): closed */
+        s->state = GLOS_NETS_CLOSED;
+        notify(s, 1);
+        return;
+    }
     if (s->state == GLOS_NETS_CONNECTING)
         s->why = err == ERR_RST ? GLOS_E_NET_REFUSED : GLOS_E_NET_TIMEOUT;
     else
@@ -307,6 +351,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     s->flags = 0;
     s->state = GLOS_NETS_OPEN;
     s->why = 0;
+    s->wr_shut = s->shut_done = 0;
     s->closing = s->reset = s->tx_ev = s->listen = s->hard = s->dgram = 0;
     s->lpcb = 0;
     s->rx_in = s->rx_out = s->tx_in = s->tx_out = s->unacked = 0;
@@ -640,6 +685,8 @@ void sock_net_poll(void)
             }
             if (wrote)
                 tcp_output(s->pcb);
+            if (s->wr_shut && !s->shut_done && s->tx_in == s->tx_out && tcp_shutdown(s->pcb, 0, 1) == ERR_OK)
+                s->shut_done = 1;               /* (C3d) its FIN, after all it had to send */
         }
         if (s->closing && (s->reset || !s->pcb || s->tx_in == s->tx_out
                            || (s->state != GLOS_NETS_OPEN && s->state != GLOS_NETS_CLOSED))) {
@@ -778,6 +825,7 @@ int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
     s->flags = flags & (GLOS_NETF_EVENTS | GLOS_NETF_NAGLE);
     s->state = GLOS_NETS_CONNECTING;
     s->why = 0;
+    s->wr_shut = s->shut_done = 0;
     s->closing = s->reset = s->tx_ev = s->listen = s->pending = s->hard = s->dgram = s->serial = 0;
     s->pcb = s->lpcb = 0;
     s->parent = 0;
@@ -830,6 +878,7 @@ int sock_serial(struct app *a, u32 com, u32 baud, u32 bits, u32 parity, u32 stop
     s->gen++;
     s->flags = flags & GLOS_NETF_EVENTS;
     s->why = 0;
+    s->wr_shut = s->shut_done = 0;
     s->closing = s->reset = s->tx_ev = s->listen = s->pending = s->hard = s->dgram = 0;
     s->pcb = s->lpcb = 0;
     s->parent = 0;
@@ -883,7 +932,7 @@ int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)
                 k = room;
             if (k > RING - at)
                 k = RING - at;
-            if (user_rd(ds, off + done, s->tx + at, k) != 0)
+            if (rd(a, ds, off + done, s->tx + at, k) != 0)
                 return GLOS_E_ARGUMENT;
             barrier();
             s->tx_in += k;
@@ -917,7 +966,7 @@ int sock_recv(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 *got
             k = RING - at;
         if (k > room - n)
             k = room - n;
-        if (user_wr(ds, off + n, s->rx + at, k) != 0)
+        if (wr(a, ds, off + n, s->rx + at, k) != 0)
             return GLOS_E_ARGUMENT;
         barrier();
         f = irq_save();
@@ -941,6 +990,18 @@ int sock_close(struct app *a, u32 id, int reset)
     if (!s)
         return GLOS_E_ARGUMENT;
     let_go(s, reset < 0 ? s->hard : reset);
+    return 0;
+}
+
+/* (C3d) Its side of a TCP connection ended: a FIN once what it has to send has gone; it reads on until the other
+   end closes. 0, or GLOS_E_ARGUMENT (no such connection, a port, a datagram one, a line). */
+int sock_shutdown(struct app *a, u32 id)
+{
+    struct sock *s = find(a, id);
+    if (!s || s->listen || s->dgram || s->serial)
+        return GLOS_E_ARGUMENT;
+    s->wr_shut = 1;
+    net_kick();
     return 0;
 }
 
@@ -1006,6 +1067,7 @@ int sock_dgram(struct app *a, u32 port, u32 flags, u32 *id)
     s->flags = flags & (GLOS_NETF_EVENTS | GLOS_NETF_BROADCAST | GLOS_NETF_REUSE);
     s->state = GLOS_NETS_CONNECTING;
     s->why = 0;
+    s->wr_shut = s->shut_done = 0;
     s->closing = s->reset = s->tx_ev = s->listen = s->pending = s->hard = 0;
     s->bcast = (flags & GLOS_NETF_BROADCAST) != 0;
     s->pcb = s->lpcb = 0;
@@ -1077,8 +1139,8 @@ int sock_sendto(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 addr,
         return GLOS_E_ARGUMENT;
     at = (s->tx_in + DG_HDR) % RING;
     first = RING - at < n ? RING - at : n;
-    if ((first && user_rd(ds, off, s->tx + at, first) != 0)
-        || (n > first && user_rd(ds, off + first, s->tx, n - first) != 0))
+    if ((first && rd(a, ds, off, s->tx + at, first) != 0)
+        || (n > first && rd(a, ds, off + first, s->tx, n - first) != 0))
         return GLOS_E_ARGUMENT;
     h.len = (u16)n, h.port = (u16)port, h.addr = addr;
     ring_put(s->tx, s->tx_in, &h, DG_HDR);
@@ -1105,8 +1167,8 @@ int sock_recvfrom(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 
     k = h.len < room ? h.len : room;
     at = (s->rx_out + DG_HDR) % RING;
     first = RING - at < k ? RING - at : k;
-    if ((first && user_wr(ds, off, s->rx + at, first) != 0)
-        || (k > first && user_wr(ds, off + first, s->rx, k - first) != 0))
+    if ((first && wr(a, ds, off, s->rx + at, first) != 0)
+        || (k > first && wr(a, ds, off + first, s->rx, k - first) != 0))
         return GLOS_E_ARGUMENT;                 /* (it waits still) */
     barrier();
     f = irq_save();
@@ -1130,6 +1192,7 @@ int sock_listen(struct app *a, u32 port, u32 backlog, u32 flags, u32 *id)
     s->flags = flags & (GLOS_NETF_EVENTS | GLOS_NETF_LOCAL);
     s->state = GLOS_NETS_CONNECTING;
     s->why = 0;
+    s->wr_shut = s->shut_done = 0;
     s->closing = s->reset = s->tx_ev = s->pending = s->hard = s->dgram = 0;
     s->pcb = s->lpcb = 0;
     s->parent = 0;

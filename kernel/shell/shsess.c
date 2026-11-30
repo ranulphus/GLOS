@@ -140,6 +140,10 @@ struct shsess {
     volatile u32 xh[2], xt[2];
     volatile u8 ext_on, ext_evt, ext_done;
     int ext_code;
+    void *fin;                          /* (C3d) the command's < file, being given it as its input ... */
+    u8 fin_buf[512];                    /* ... read so far, given up to fin_at */
+    int fin_n, fin_at;
+    u8 fin_state;                       /* 0 not begun, 1 being given, 2 given (or none: its end said) */
     struct dos_req q;
     u8 xfer[512];                       /* a request's paths */
     u8 lfn_known;                       /* (long names) the DOS asked whether it has them (sh.lfn the answer) */
@@ -1723,12 +1727,15 @@ static const struct {
     { "CLOCK", "time" }, { "SYSMEM", "mem" }, { "NETWORK", "net" }, { "DISK", "disk" }, { "DD", "dd" }, { "PCI", "pci" },
     { "MTRR", "mtrr" }, { "SERVICES", "services" }, { "DEVICES", "devices" }, { "NDOS", "ndos" },
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
-    { "HOSTNAME", "hostname" } };
+    { "HOSTNAME", "hostname" }, { "PING", "ping" }, { "TRACERT", "tracert" }, { "TRACEROUTE", "traceroute" },
+    { "ARP", "arp" }, { "NETSTAT", "netstat" }, { "SS", "ss" }, { "NSLOOKUP", "nslookup" }, { "HOST", "host" },
+    { "DIG", "dig" }, { "ROUTE", "route" }, { "NC", "nc" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
-    "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", 0 };
+    "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", "PING", "TRACERT",
+    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", "NC", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1738,6 +1745,11 @@ static const char *const own_help[] = {
     "CDROM, CDROM MOUNT file.ISO, CDROM EJECT X:     the CD drives; an image as one (natively)",
     "NETWORK SERVER|CLIENT COMn [speed], NETWORK CABLE OFF   the network over a serial cable",
     "IPCONFIG [/ALL|/RENEW|/RELEASE|/SET ...], ip addr, ifconfig, HOSTNAME [name]   the address, live and saved",
+    "PING host [-n N] [-l size] [-w ms] [-t], TRACERT host, traceroute host   echoes and the route (Ctrl+C stops)",
+    "ARP -a [-d], ip neigh, NETSTAT [-a], ss [-tuln]   the address cache, the connections and listeners",
+    "NSLOOKUP name [server], host name, dig name [+short]   a name's addresses, asked of the DNS server",
+    "ROUTE PRINT|ADD|DELETE [-p], ip route, NETSTAT -r   the routes beyond this network (-p: kept)",
+    "nc host port, nc -l port [-u] [-w s] [-z] [-v]  a connection's bytes both ways (netcat)",
     "MTRR, MTRR LFB ON|OFF, MTRR PAGE base [KB]|OFF  the video card's framebuffer, or a page of its own, write-combining",
     "CONFIG, DISPLAY, DESK, AUDIO, CACHE, IDLE, CLIP, SECRETS   settings and the desktop",
     "SENDTEXT text, SENDKEYS codes, SENDMOUSE ...    keys and the mouse, as if at the PC",
@@ -1862,6 +1874,7 @@ static int h_extra(void *ctx, int argc, char **argv, const char *line)
         ask[n - 1] = 0;
     s->xh[0] = s->xt[0] = s->xh[1] = s->xt[1] = 0;
     s->ext_done = 0, s->ext_evt = 0;
+    s->fin_state = 0, s->fin_n = s->fin_at = 0;
     s->ext_on = 1;
     if (sshd_ask(s, ask) != 0) {
         s->ext_on = 0;
@@ -1870,11 +1883,45 @@ static int h_extra(void *ctx, int argc, char **argv, const char *line)
     return SH_UNDER_WAY;
 }
 
-/* What the server's command has written, to the terminal; its end, to the shell. */
+/* (C3d) The line's < file, given to the server's command as its input once it takes input (nc does; a command
+   that takes none never has it read); its end said after the file's last byte. "NUL", or a file that isn't
+   there: an input that ends at once. */
+static void ext_feed(struct shsess *s)
+{
+    if (!s->sh.ext_in[0] || s->fin_state == 2 || !sshd_ask_wants(s))
+        return;
+    if (!s->fin_state) {
+        s->fin_state = 1;
+        s->fin = strcmp(s->sh.ext_in, "NUL") ? s->sh.h->open(s->sh.h->ctx, s->sh.ext_in, 'r') : 0;
+    }
+    for (;;) {
+        u32 k;
+        if (s->fin_at == s->fin_n) {
+            s->fin_at = 0;
+            s->fin_n = s->fin ? s->sh.h->read(s->sh.h->ctx, s->fin, s->fin_buf, (int)sizeof s->fin_buf) : 0;
+            if (s->fin_n <= 0) {
+                if (s->fin)
+                    s->sh.h->close(s->sh.h->ctx, s->fin);
+                s->fin = 0;
+                s->fin_n = 0;
+                s->fin_state = 2;
+                sshd_ask_eof(s);
+                return;
+            }
+        }
+        if (!(k = sshd_ask_input(s, s->fin_buf + s->fin_at, (u32)(s->fin_n - s->fin_at), 0)))
+            return;                             /* (no room: the server pokes the session once there is) */
+        s->fin_at += (int)k;
+    }
+}
+
+/* What the server's command has written, to the terminal (or the line's > file); its end, to the shell. */
 static void ext_turn(struct shsess *s)
 {
     u8 buf[256];
     int stream, done = s->ext_done;             /* (its end first: what is read after is all of it) */
+    if (!done)
+        ext_feed(s);
     for (stream = 0; stream < 2; stream++)
         for (;;) {
             u32 f = irq_save(), n = s->xt[stream] - s->xh[stream], i;
@@ -1886,12 +1933,18 @@ static void ext_turn(struct shsess *s)
             irq_restore(f);
             if (!n)
                 break;
+            if (!stream && sh_ext_out(&s->sh, buf, (int)n))
+                continue;                       /* (C3d: > file, > NUL) */
             if (s->tty)
                 term_text(s, (const char *)buf, (int)n, 1);
             else
                 stream_bytes(s, stream, buf, n);
         }
     if (done) {
+        if (s->fin) {                           /* (its input's file, not all read: closed) */
+            s->sh.h->close(s->sh.h->ctx, s->fin);
+            s->fin = 0;
+        }
         s->ext_on = 0;
         sh_ended(&s->sh, s->ext_code);
     } else {
@@ -2511,12 +2564,23 @@ u32 shsess_waiting(const struct shsess *s) { return (s->ot - s->oh) + (s->et - s
 
 u32 shsess_write(struct shsess *s, const u8 *d, u32 n)
 {
-    u32 f = irq_save(), room = IN_RING - (s->it - s->ih), i;
+    if (s->ext_on && !s->sh.ext_in[0] && sshd_ask_wants(s))
+        return sshd_ask_input(s, d, n, 1);      /* (C3d) the server's command takes what is typed (nc) */
+    u32 f = irq_save(), room = IN_RING - (s->it - s->ih), i, k = 0;
     if (n > room)
         n = room;
-    for (i = 0; i < n; i++)
-        s->in[(s->it + i) % IN_RING] = d[i];
-    s->it += n;
+    for (i = 0; i < n; i++) {
+        if (d[i] == 3 && s->ext_on) {           /* (C3b) Ctrl+C while a command of the server's runs (PING -t,
+                                                   TRACERT): that command is told; in a batch file the shell asks
+                                                   "Terminate batch job (Y/N)?" after it, as Windows' does */
+            sshd_ask_break(s);
+            if (s->sh.nbat)
+                s->stopped = 1;
+            continue;
+        }
+        s->in[(s->it + k++) % IN_RING] = d[i];
+    }
+    s->it += k;
     thread_wake(&s->wq);
     irq_restore(f);
     return n;
@@ -2535,6 +2599,18 @@ u32 shsess_feed(struct shsess *s, int stream, const u8 *d, u32 n)
     irq_restore(f);
     return n;
 }
+
+/* (C3d) The server's command has taken input: the session looks again (more of its < file, what was typed). */
+void shsess_poke(struct shsess *s)
+{
+    u32 f = irq_save();
+    s->ext_evt = 1;
+    thread_wake(&s->wq);
+    irq_restore(f);
+}
+
+int shsess_tty(const struct shsess *s) { return s->tty; }
+int shsess_ext_in(const struct shsess *s) { return s->ext_on && s->sh.ext_in[0]; }
 
 void shsess_fed(struct shsess *s, int code)
 {

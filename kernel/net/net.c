@@ -568,6 +568,8 @@ void net_setting_changed(const char *key)
             if (net_run(addr_apply, 0, 0) != 0)
                 apply_due = 0;
         }
+    } else if (!strcmp(key, "routes")) {
+        net_routes_load(0);                     /* (C3c: route.c) */
     } else if (!strcmp(key, "hostname")) {
         kcfg_get("net", "hostname", host_now, sizeof host_now);
         if (host_now[0])
@@ -712,6 +714,7 @@ static void eth_up(void)
     netif_set_status_callback(&nif, status_cb);
     netif_set_up(&nif);
     addr_apply(0);                              /* (C3a: [net] address, DHCP's by default) */
+    route_load();                               /* (C3c: [net] routes) */
     mdns_resp_init();
     if (mdns_resp_add_netif(&nif, hostname) != ERR_OK
         || mdns_resp_add_service(&nif, hostname, "_ssh", DNSSD_PROTO_TCP, 22, NULL, NULL) < 0)

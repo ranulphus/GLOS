@@ -70,6 +70,43 @@ int net_if_info(struct net_if *o);      /* 0, or -1 without a card */
 struct ipc_view;
 int net_view(struct ipc_view *v);
 int net_dhcp(int renew);
+/* (C3b, ping.c) ICMP echoes for PING and TRACERT: a raw PCB of the net thread's; requests sent (an address as
+   lwIP's u32, the TTL 0 for 128), and what came back for them taken in order: an echo reply, or a router's "time
+   exceeded" (code 0: the TTL) or "unreachable" (its code) quoting one, each with the tick it came at. */
+enum { NET_PING_REPLY, NET_PING_EXPIRED, NET_PING_UNREACHABLE };
+struct net_ping_reply {
+    u16 seq;
+    u8 kind, code, ttl;
+    u32 from, bytes, at;
+};
+struct net_ping;
+struct net_ping *net_ping_open(void);           /* 0 without a card or memory */
+int net_ping_send(struct net_ping *p, u32 ip, u16 seq, u32 size, u8 ttl);      /* 0, or -1 */
+int net_ping_take(struct net_ping *p, struct net_ping_reply *r);                /* 1 one taken; 0 none waits */
+void net_ping_close(struct net_ping *p);
+/* (C3c, nettab.c) The tables ARP, NETSTAT and ss show (tabfmt.h's types): lwIP's ARP cache, its settled entries;
+   its TCP and UDP PCBs. Each: how many, or -1 without a network. net_arp_clear: ARP -d, the cache emptied. */
+#include "tabfmt.h"
+int net_arp(struct tf_arp *out, int max);
+int net_arp_clear(void);
+int net_conns(struct tf_conn *out, int max);
+/* (C3c, dnsq.c) NSLOOKUP's, host's and dig's queries: a UDP PCB of the net thread's; a query (dnsfmt.h's) sent to a
+   server's port (an address as lwIP's u32), and the first answer from there taken: its length, 0 none yet. */
+struct net_dns;
+struct net_dns *net_dns_open(void);             /* 0 without a card or memory */
+int net_dns_send(struct net_dns *d, u32 server, u16 port, const u8 *q, int n); /* 0, or -1; port 0: 53 */
+int net_dns_take(struct net_dns *d, u8 *r, int room);
+void net_dns_close(struct net_dns *d);
+/* (C3c, route.c) The routes beyond the card's network (routefmt.h's): [net] routes' read again (route_load: on the
+   net thread; wait: before it returns); a copy (how many, -1 without a network); one added (0; -2 one to that
+   network there already, -3 no room, -1 no network); those to dest deleted (its mask too, with_mask): 0 none,
+   bit 0 one of ROUTE ADD's, bit 1 a saved one; -1 no network. */
+#include "routefmt.h"
+void route_load(void);
+void net_routes_load(int wait);
+int net_routes(struct rt_route *out, int max);
+int net_route_add(const struct rt_route *r);
+int net_route_del(unsigned long dest, unsigned long mask, int with_mask);
 void net_setting_changed(const char *key);
 int slip_if_info(struct net_if *o, u32 *kind);  /* the cable link's (slip.c): 0 and 1 (serial) or 2 (parallel), or
                                            -1 with none up */
