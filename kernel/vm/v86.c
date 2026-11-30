@@ -511,6 +511,16 @@ static void stub_end_watch(const struct trapframe *tf, u32 ax)
         return;
     kprintf("GLOS-VM stub-end ax=%04x from=%04x:%04x app-psp=%04x indos=%u: GLOS's own DOS program is being ended\n", ax,
             tf->cs & 0xFFFF, tf->eip & 0xFFFF, app_vm_psp(), vm.indos ? vm_rd8(vm.indos) : 0);
+    /* (2026-11-30: who asked, by the vectors DOS would have gone through: INT 23h's and 24h's now, and those
+       GLOS.EXE's PSP keeps for its parent's; and the stack the INT 21h came from) */
+    {
+        u32 st = vm_lin(tf->ss, tf->esp & 0xFFFF), p = (u32)vm.loader_psp * 16u;
+        kprintf("GLOS-VM stub-end vectors int23=%04x:%04x int24=%04x:%04x psp22=%04x:%04x psp23=%04x:%04x"
+                " psp24=%04x:%04x stack=%04x %04x %04x %04x %04x %04x\n", vm_rd16(0x23 * 4 + 2), vm_rd16(0x23 * 4),
+                vm_rd16(0x24 * 4 + 2), vm_rd16(0x24 * 4), vm_rd16(p + 0x0C), vm_rd16(p + 0x0A), vm_rd16(p + 0x10),
+                vm_rd16(p + 0x0E), vm_rd16(p + 0x14), vm_rd16(p + 0x12), vm_rd16(st), vm_rd16(st + 2), vm_rd16(st + 4),
+                vm_rd16(st + 6), vm_rd16(st + 8), vm_rd16(st + 10));
+    }
     kprintf_flush(1);
 }
 
@@ -1665,9 +1675,29 @@ static void vm_gp(struct trapframe *tf)
     tf->eip = next;
 }
 
+/* A CPU exception in V86 code while GLOS.EXE is DOS's current program, said with the bytes where it happened
+   before it goes through the program's vector: DOS's own handler of a divide error or an invalid opcode ends
+   the current program (FreeDOS's with 7Fh), which is then GLOS.EXE (stub_end_watch says that next). The 486's
+   stub-end of 2026-11-30 was one: the timer's vector written over by the kernel (sshd.c's sftp_of). */
+static void glos_fault_said(const struct trapframe *tf)
+{
+    static u32 said;
+    u32 at = vm_lin(tf->cs, tf->eip & 0xFFFF);
+    if (!vm.loader_psp || vm_current_psp() != vm.loader_psp || said >= 8)
+        return;
+    said++;
+    kprintf("GLOS-VM fault in GLOS's own vec=%u at=%04x:%04x ss:sp=%04x:%04x bytes=%02x %02x %02x %02x %02x %02x %02x %02x"
+            " vector=%04x:%04x\n", tf->vec, tf->cs & 0xFFFF, tf->eip & 0xFFFF, tf->ss & 0xFFFF, tf->esp & 0xFFFF,
+            vm_rd8(at), vm_rd8(at + 1), vm_rd8(at + 2), vm_rd8(at + 3), vm_rd8(at + 4), vm_rd8(at + 5),
+            vm_rd8(at + 6), vm_rd8(at + 7), vm_rd16(tf->vec * 4 + 2), vm_rd16(tf->vec * 4));
+    kprintf_flush(1);
+}
+
 void vm_exception(struct trapframe *tf)
 {
     u32 ip = tf->eip & 0xFFFF;
+    if (tf->vec == 0 || tf->vec == 4 || tf->vec == 5 || tf->vec == 7 || tf->vec == 12)
+        glos_fault_said(tf);
     switch (tf->vec) {
     case 13:
         vm_gp(tf);
@@ -1696,6 +1726,7 @@ void vm_exception(struct trapframe *tf)
             return;
         if (vdos_arpl(tf))                      /* (a native boot: INT 20h or 21h through its vector) */
             return;
+        glos_fault_said(tf);
         vm_int(tf, 6, ip);
         return;
     case 0: case 1: case 3: case 4: case 5: case 7: case 12:

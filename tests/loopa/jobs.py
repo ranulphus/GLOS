@@ -2700,7 +2700,10 @@ def ping_case(profile, card):
     dig's answer section, a name never answered (dig's exit 9), an address (no PTR yet) and NSLOOKUP's usage. Then
     ROUTE: a route to the host's own address through a router nobody is (dig's answers stop, and come back once it
     is deleted), ROUTE PRINT, ROUTE -p's route saved ([net] routes), ip route and NETSTAT -r, ip route del,
-    replace, and the refusals (a router off the network, a mask the network doesn't fit, a route not there)."""
+    replace, and the refusals (a router off the network, a mask the network doesn't fit, a route not there). Last,
+    PING -t whose client goes without a word (killed): the shell's ask channel goes with its session, GLOS answers,
+    and its own DOS program is never ended (the 486's stub-end of 2026-11-30: an ask slot's number taken for an SFTP
+    session, and the timer's vector written through it)."""
     import time
     tag = "ping-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START ping", "--cmd", "C:\\TEST\\GLOS.EXE",
@@ -2835,6 +2838,13 @@ def ping_case(profile, card):
         said.append("> ping -t 10.0.2.2 (Ctrl+C after 5 s)  (exit %s)\n%s" % (p.returncode, out))
         m = re.search(r"Packets: Sent = (\d+), Received = (\d+)", out)
         checks["ctrl-c"] = bool(m) and int(m.group(1)) >= 2 and "Control-C" in out
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(5)
+        p.kill()                                # (its client gone without a word: the ask's channel goes)
+        p.wait()
+        time.sleep(4)
+        checks["dropped"] = agent.ssh("glos stat", timeout=60)[0] == 0
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout-run"] = False
@@ -2844,6 +2854,7 @@ def ping_case(profile, card):
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    checks["no-stub-end"] = "GLOS-VM stub-end" not in text and "GLOS-VM fault in GLOS's own" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 

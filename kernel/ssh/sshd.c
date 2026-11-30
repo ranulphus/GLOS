@@ -102,6 +102,22 @@ static void (*kick_net)(void);
 static int agent_mode;
 static struct sftp *sftps[8];                   /* SFTP sessions, kept until they have closed their files */
 
+/* The channel's SFTP session, or NULL. A channel's user pointer is an SFTP session's only on the "sftp"
+   subsystem's channels: a local ask channel's is its slot's number (asks_turn), and taken for a session it was
+   written through, a byte of the system VM's interrupt vectors (2026-11-30: the 486's GLOS gone at an ssh
+   client's end during PING -t, the timer's vector made 0070:0001 by "gone = 1"; since S2b). And a session
+   sftp_turn has freed is nobody's. */
+static struct sftp *sftp_of(const struct ssh_chan *ch)
+{
+    void *u = ssh_chan_user(ch);
+    u32 i;
+    if (u)
+        for (i = 0; i < ARRAY_SIZE(sftps); i++)
+            if (sftps[i] == u)
+                return sftps[i];
+    return NULL;
+}
+
 /* ---- rings: one writer, one reader; x86 keeps stores in order */
 
 static u32 ring_used(const struct ring *r) { return r->head - r->tail; }
@@ -4050,8 +4066,8 @@ static void k_data(struct ssh_chan *ch, const uint8_t *d, uint32_t n)
                 return;
             }
     }
-    if (ssh_chan_user(ch))
-        sftp_input(ssh_chan_user(ch), d, n);
+    if (sftp_of(ch))
+        sftp_input(sftp_of(ch), d, n);
 }
 
 static void k_eof(struct ssh_chan *ch)
@@ -4097,8 +4113,8 @@ static void k_eof(struct ssh_chan *ch)
                 return;
             }
     }
-    if (ssh_chan_user(ch))
-        sftp_eof(ssh_chan_user(ch));
+    if (sftp_of(ch))
+        sftp_eof(sftp_of(ch));
 }
 
 static void k_gone(struct ssh_chan *ch)
@@ -4111,8 +4127,8 @@ static void k_gone(struct ssh_chan *ch)
     }
     agent_drop(ch);
     streams_gone(ch);
-    if (ssh_chan_user(ch))
-        sftp_close(ssh_chan_user(ch));
+    if (sftp_of(ch))
+        sftp_close(sftp_of(ch));
 }
 
 static void sftp_turn(void)
