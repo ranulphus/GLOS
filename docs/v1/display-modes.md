@@ -1,0 +1,165 @@
+# Display modes: plan (widescreen, the monitor's own modes, quarter modes, a CRU-like editor)
+
+**Status: a plan for the owner (2026-11-30); nothing built.** The owner, 2026-11-30: "Please do plan the custom
+resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
+screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
+1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
+non-standard ones when quarter resolution is not a standard mode. A 2880x1800 monitor would probably already
+offer 1440x900, as that is a standard resolution. An entirely custom resolution tool like CRU would be ideal".
+
+## Where GLOS is now (surveyed 2026-11-30)
+
+- **Every mode is the video BIOS's** (kernel/gfx/display.c: VBE 4F02h, chosen by size and depth from 4F00h's
+  list). Nothing in GLOS or RetroGPU programs a card's CRTC timings or its pixel clock: the HAL writes the display
+  start, the pitch, the palette, the cursor, Matrox's pixel zoom and line doubling (vbe_set_zoom), and the G400's
+  system clock, never a mode's timing. A size the BIOS lacks can't be shown at all: 1920x1080 on a G400 (its BIOS
+  stops at 1600x1200), 960x540 anywhere.
+- **Refresh only:** with `[display] refresh` set, a VBE 3.0 BIOS takes GTF timings for its own mode sizes
+  (CRTCInfoBlock, 4F0Bh's clock), checked against the EDID's range limits (kernel/gfx/timing.c). No CVT.
+- **EDID** is read (4F15h, block 0 only) only on that path, and only its range limits and name are used: not the
+  native mode, the monitor's other modes, or a TV's extension block.
+- **Caps:** 1600x1200 at most in four places (cfg.c's mode check, the loader, sshd's DISPLAY, display.c's list),
+  64 modes, the framebuffer's window 8 MB (FB_MAX: 1920x1080 at 32 bits needs 8.3 MB).
+- **DOS programs** get the real BIOS's VBE unchanged (sessions; display_quiet passes 4F00h/4F01h through).
+- **Scaling:** none in GLOS. DOS-GL's Matrox device has the HAL's planner (zoom, integer, fill, aspect: a picture
+  drawn small and scaled into a bigger BIOS mode), never a new timing.
+
+So the owner's modes need what GLOS has never had: **its own mode setter**, card family by card family (the CRTC's
+timing registers and the pixel PLL), with the BIOS's VBE kept for cards it doesn't know and for text mode.
+
+## What the owner gets
+
+1. **The monitor's own modes:** its native mode (the EDID's preferred timing) and every mode its EDID lists
+   (detailed timings, standard timings, established timings, CVT codes, a TV's CEA-861 modes), at their exact
+   timings (a monitor shows its own native timing best).
+2. **The standard lower modes** the monitor can show: VESA's sizes of every shape (4:3, 5:4, 16:10, 16:9: 640x480
+   up through 1280x720, 1366x768, 1440x900, 1600x900, 1680x1050 to the native size), within the monitor's range
+   limits and the card's clock, timed by VESA's DMT table where a size has one and CVT otherwise.
+3. **Quarter modes:** half the width and half the height of the native mode (960x540, 960x600, 840x525, 1440x900),
+   and of each other mode the monitor lists, whether or not the size is a standard one, at least 320x200.
+   Shown sharp, each pixel two by two (below), so a game runs at a quarter of the pixels, full screen.
+4. **A CRU-like editor:** the monitor's list as GLOS reads it, edited: detailed resolutions added, changed and
+   removed (timing by hand, or worked out: CVT, CVT reduced blanking v1 and v2, GTF, the monitor's native
+   timing's blanking), standard resolutions, range limits, a TV's extension block; an EDID imported from a .bin
+   file (CRU's export) or exported; each change tried for 15 seconds and kept or put back.
+5. **Everywhere a mode is chosen:** the Control Panel's Display page (each mode with its shape, its refresh, and
+   where it comes from: native, the monitor's, standard, quarter, custom), `[display] mode`, the shell's DISPLAY,
+   full-screen apps' own modes (API 2.8's OWN_MODE), and DOS programs' VBE (step M7).
+
+## How it works
+
+### The monitor: EDID, overrides
+
+- Read at every start (4F15h, block 0 and its extensions), parsed whole: EDID 1.3 and 1.4's base block (detailed
+  timings, the preferred one, standard and established timings I-III, CVT 3-byte codes, range limits with 1.4's
+  offsets, name, serial, size) and CEA-861 extensions (detailed timings, the video data block's VICs with their
+  table, the native flags). DisplayID: not in v1.
+- **An override per monitor**, as CRU's registry override is for Windows: `C:\GLOS\EDID\MMMPPPP.BIN` (the
+  monitor's maker and product code), an EDID GLOS reads in place of the monitor's. The editor writes it; deleting
+  it puts the monitor's own back. A plain EDID file, so CRU's `.bin` exports come in as they are.
+- **No EDID** (an old CRT, a switch box, a BIOS without 4F15h): the BIOS's modes as now, and the standard modes
+  up to `[display] monitor_max` (a size the owner sets, none by default), with CVT timings.
+
+### The timings
+
+- **A library of its own** (host-tested): VESA DMT's table (the exact timings of standard modes), CVT 1.2
+  (standard, reduced blanking v1, v2), GTF (moved from timing.c), CEA-861's VIC table, and the EDID parser. Tested
+  against the standards' worked examples and X.Org's `cvt` and `gtf` tools' output.
+- **The card's limits:** each family's dot clock and PLL range, its CRTC's granularity (widths in multiples of 8:
+  1366x768 becomes 1368x768, as other drivers do), the most its pitch and memory take; a mode outside them isn't
+  offered. The monitor's range limits likewise (the editor can widen them, as CRU can).
+
+### The mode setter, card family by card family
+
+The CRTC (horizontal and vertical totals, display end, blanking, syncs and their polarity, the pitch, the depth)
+and the pixel PLL, set by GLOS itself; the BIOS's VBE still sets text mode and any mode it has of the exact size
+and timing (it knows its card best). Where it lives: **RetroGPU's HAL** (shared, as the 2D engine and cursor are),
+so that DOS-GL and Glide under plain DOS gain the same modes, and GLOS's kernel links it as it links the HAL now
+(the owner's choice: below). Register facts come from the vendors' published manuals and X.Org's MIT-licensed
+drivers (mga, nv, r128, ati); Linux's GPL drivers (matroxfb, rivafb, aty128fb, radeonfb) are a behaviour reference
+only.
+
+| Family | Mode setter | Tested in Loop A | Silicon |
+|---|---|---|---|
+| Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL | yes: 86Box models the CRTC and PLL set C (its G400 reference clock fixed to the real 27 MHz first) | bench A (G400, G100), G450, G550 |
+| S3 ViRGE | M8: CR registers, CR5D/5E, SR12/13's clock | yes (86Box models them) | bench C |
+| NVIDIA TNT, TNT2 | M8: CRTC's extended registers, VPLL | no (no 86Box model) | the TNT2 bench |
+| ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL (the R100's PLL read erratum: the X.Org driver's way) | no | bench B (the 7500), the Rage 128 |
+| NVIDIA NV11, FX 5200; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md); the others have no HAL layer | - | VBE modes and quarter modes by drawing (below) |
+
+### Quarter modes: four ways to show them, the best the card and output have
+
+1. **The card's zoom** (Matrox: XZOOMCTRL repeats each pixel, CRTC9 each line): the native timing, a quarter of the
+   memory fetched. Exact, free, on any output. Matrox's own way already in the HAL (vbe_set_zoom).
+2. **Half the dot clock and double scan** (the others, on VGA): the native timing's line rate, each line twice;
+   an LCD on VGA samples each pixel twice. Exact where its sampling locks (measured per bench: auto-adjust may
+   need a press).
+3. **The monitor's scaler:** a real 960x540 timing (CVT); any card with a mode setter, any output; soft on an LCD,
+   sharp on a CRT. The fallback.
+4. **Drawn doubled:** a native-size BIOS mode, the picture doubled into it at each frame (DOS-GL's engine_present
+   on the 3D engine where the card has one, or the CPU's 2x copy): for cards without a mode setter. Costs a copy
+   a frame.
+
+`[display] quarter = auto` (the first of 1-4 the card has; or zoom, clock, monitor, draw), and the same choice for
+showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the monitor, or centred with bars).
+
+### What changes for the rest of GLOS
+
+- The 1600x1200 caps go (4096x4096; the card's memory and pitch decide), FB_MAX grows to 32 MB, the mode list to
+  256 entries; the Control Panel's list groups modes by shape and kind.
+- `[display] mode = WxHxBITS[@HZ]`; GLOS finds the way to show it (the BIOS's mode, its own timing, a quarter
+  mode), so a mode keeps working when the card changes.
+- API: DRAW MODES gives each mode's refresh and kind (2.17); full-screen apps' OWN_MODE finds every listed size.
+- A mode GLOS sets itself is tried for 15 seconds as the Control Panel's refresh changes are; a start with Shift
+  held (or `GLOS /SAFEVIDEO`) uses the BIOS's 640x480, whatever the settings say.
+
+## Steps
+
+1. **M1, the monitor read:** EDID's whole parse and the overrides, at every start; the shell's `DISPLAY MONITOR`
+   (name, native mode, its modes, limits) and `DISPLAY EDID` (the bytes, for a bug report); the Control Panel's
+   Display page shows the monitor and marks its native mode. The caps raised, so whatever widescreen modes a card's
+   BIOS already has (the benches' BIOS lists say which) work now. Host tests with EDIDs of the benches' monitors (kept
+   private: they carry serial numbers) and made-up ones; 86Box's DDC given an EDID file (run.py `--edid`).
+2. **M2, the timing library:** DMT, CVT, CVT-RB, CVT-RB2, GTF, CEA's VICs; host tests.
+3. **M3, Matrox's mode setter** (G100-G550's VGA output): native, the monitor's and the standard modes; Loop A
+   (86Box: the G400's reference clock patched; each mode's picture size checked) and silicon (bench A's monitor
+   over VGA; the capture device names the timing it receives).
+4. **M4, quarter modes on Matrox:** zoom and line doubling at the native timing; the list's quarter entries; the
+   desktop at 960x540 (its 640x480 floor allows it); full-screen apps at any listed size.
+5. **M5, the editor:** the Control Panel's Display page gets "Custom Resolutions..." (a window as CRU's: the
+   detailed and standard resolutions, range limits, extension blocks, edit dialogs with the timing ways, import
+   and export, try for 15 s); the shell's `DISPLAY MODES`, `DISPLAY ADD WxH@HZ [cvt|rb|rb2|gtf|native]`,
+   `DISPLAY REMOVE`. API 2.17 for the list's kinds.
+6. **M6, the other fallbacks:** quarter modes drawn doubled on cards with no mode setter; the monitor's scaler
+   way; `[display] quarter`.
+7. **M7, DOS programs:** GLOS's modes added to the VBE a DOS program sees (4F00h's list gains mode numbers of
+   GLOS's, 4F01h describes them, 4F02h sets them with GLOS's mode setter, 4F07h and 4F06h follow), so DOS-GL,
+   Glide and VESA games (Quake's VESA modes, Build's) can choose 960x540. Under plain DOS, DOS-GL and Glide get
+   the HAL's modes themselves.
+8. **M8, the other families:** ViRGE (Loop A and bench C), TNT and TNT2, Rage 128 and Radeon R100/RV200
+   (silicon only), each with its quarter way (half clock and double scan where it has no zoom).
+9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
+   borders, or drawn), as a choice beside the monitor's own stretching.
+10. Then the gates, the benches' monitors, and the owner's merge and push.
+
+## Tests
+
+- **Host:** the EDID parser (base blocks of 1.3 and 1.4, CEA extensions, broken checksums, overrides), the timing
+  library against VESA's examples and X.Org's `cvt`/`gtf`, the mode list's making (monitor x card x limits:
+  which modes, which quarter ways), the editor's EDID writing (checksums; CRU's files read back).
+- **Loop A:** 86Box's DDC with EDID files of 1920x1080, 1920x1200, 1680x1050, 1366x768 and 2880x1800 monitors
+  (a patch where its loader needs one); Matrox modes set and shown at their size (the screenshot's), quarter
+  modes zoomed, flips and the cursor in each, back to text mode after; ViRGE likewise.
+- **Benches:** each family's modes on its bench's monitor over VGA (and DVI where the card has it), the capture
+  device's report of the timing, the owner's eye for sharpness (quarter modes) and for the editor's custom
+  modes. The benches' monitors' EDIDs are dumped first (M1), which says what each can be asked.
+
+## Not in v1
+
+Interlaced modes (1080i), a second monitor (G450/G550's dual head, CRTC2), DVI on the Matrox G450/G550 (CRTC2 and
+the TMDS: measured first), the NV11's and FX 5200's mode setters, DisplayID, refresh above what the EDID allows
+without the editor's say.
+
+## Decided by the owner
+
+(The owner's answers go here.)
