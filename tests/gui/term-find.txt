@@ -5,7 +5,7 @@
 # box says otherwise (Alpha is found for alpha).
 # (The terminal's pictures are taken with the dialog away: on GLOS it lies over the window, and the host's
 # stand-in draws each window by itself.)
-run TERM.EXE
+run TERM.EXE -theme
 wait "Terminal"
 type c:\n
 type cd \\term\n

@@ -1,7 +1,7 @@
 # The terminal and GLOS's shell (apps/term; M9 step E): built-in commands, variables, && and ||, history,
 # completion, redirection, CLS, in C:\TERM (a folder no other script writes: in Loop A the scripts share one
 # machine). (Programs: term-run.txt, in Loop A.)
-run TERM.EXE
+run TERM.EXE -theme
 wait "Terminal"
 shot start "Terminal"
 type c:\n
