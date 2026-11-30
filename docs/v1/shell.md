@@ -800,6 +800,84 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
     out; `/F` is taken and nothing is written. On a FAT16 volume MS-DOS 7.1's CHKDSK does check (DOS 6's lost
     allocation units and cross-links); GLOS's gives the same summary there. A checker with a repair path is a step
     of its own (kernel/fs, then CHKDSK's lost and cross-linked lines on it).
+  - **The checker (2026-11-30, the owner's order of 11-29: after EDIT).** Three steps:
+    - *CK1, built:* `kernel/fs/fatchk.c`, plain C over kernel/fs/fat.c's mounted volume (FAT12, 16, 32), reading
+      only. It walks the folders from the root and follows every entry's chain, giving each cluster its owner (4
+      bytes a cluster, the caller's memory: `fck_room`), and says what DOS's CHKDSK says: a first cluster that
+      can't be ("First allocation unit is invalid, entry truncated"), a chain into a free, reserved or bad
+      cluster, out of the volume or round on itself ("Has invalid allocation unit, file truncated"), a size its
+      chain doesn't fit ("Allocation error, size adjusted"), a folder's "." or ".." missing or wrong ("Invalid
+      sub-directory entry"), a folder's entry with a size, and clusters two entries share (a second walk names
+      every entry with one: "Is cross linked on allocation unit N"); then the lost clusters (in use, nobody's) and
+      their chains, and the figures for the summary (files, hidden ones, folders, their clusters, free, bad).
+      Folders deeper than 32 are counted, not looked into; a folder is looked into only by the entry that owns its
+      first cluster, so a cross-linked folder can't make it go round. Host test `tests/host/fatchk_test.sh`
+      (in `make host-test`): FAT12, FAT16 and FAT32 images that mkfs.fat made and mtools filled, clean and with
+      each kind of damage planted (`tests/host/fatdamage.py`: lost chains, a size, a cross-link, a first cluster
+      outside, a chain into a free cluster, a loop, a wrong ".."); the checker's words against
+      `tests/host/fatchk.out`, and fsck.fat -n agreeing on which images are damaged.
+    - *CK2, built:* CHKDSK's lines on it, as DOS 6's CHKDSK on a FAT volume says them: `Errors found, F
+      parameter not specified` / `Corrections will not be written to disk` before the first, each entry's path
+      (`D:\DIR\FILE.TXT`) and its line (`   Allocation error, size adjusted.`, `   Is cross linked on allocation
+      unit N.` ...), `N lost allocation units found in M chains.` / `B bytes disk space would be freed`, then the
+      summary with the bytes in hidden files, directories, user files and bad sectors; exit code 1 when anything
+      was found. FAT12, FAT16 and FAT32 alike (MS-DOS 7.1's checks nothing on FAT32; GLOS's does). The shell asks
+      its host's `check` hook (asked first with no `say`: can this drive be checked? If not, MS-DOS 7.1's FAT32
+      words, unchanged); the kernel's host mounts the volume with kernel/fs/fat.c over INT 21h 7305h reads (32
+      sectors at a time into the transfer buffer) and runs the checker, under FreeDOS or MS-DOS 7.1 and natively:
+      GLOS's own DOS answers 7305h's read now (its volume's own sectors, its writes flushed first). `/F` says it
+      corrects nothing yet. Host test `tests/shell/chkfat.txt` (shell_test gives a drive a volume image:
+      `image D: FILE`, checked by the same checker): a clean FAT16, a cross-link, a chain into a free cluster on
+      FAT12, a wrong ".." on FAT32, lost clusters with /F. Loop A: the cli case's CHKDSK C: is checked and clean,
+      hosted and natively.
+      *Asked of MS-DOS 7.1 (2026-11-30):* its CHKDSK.EXE on the reference disk, with each of fatchk_test's FAT12
+      images in A: (a boot sector on each that starts the hard disk, so the PC boots C: with the damaged floppy
+      in): CHKDSK A:, then ECHO N| CHKDSK A: /F, then CHKDSK A: again. GLOS's words follow its: no full stops
+      (but the lost line's), the header only before what /F would correct (cross-links alone bring none), no
+      blank line between the serial number and the header, `   N lost allocation units found in M chains.` with
+      the number unpadded, the lost units before the cross-links, a chain that comes round to itself said cross
+      linked on the cluster it comes back to, a chain longer than its size not called an allocation error, each
+      cluster counted once in the summary (a shared tail not twice), a free cluster that a chain still runs
+      through not available, the label in 11 columns. Six of the eight images then read alike, line for line
+      (the memory's figures and the label's time aside). *Differences* (MS-DOS's arithmetic, not followed): a
+      lost chain that ends on the volume's last cluster is two chains to it (one to GLOS: an off-by-one at the
+      end, by its look); on a chain through a free cluster, its "total disk space" counts that cluster twice and
+      its bytes available count it free while its units available don't (GLOS's total is the volume's, and both
+      of its "available" lines agree). MS-DOS's closing advice to use SCANDISK is left out (GLOS's SCANDISK is
+      CHKDSK). Its /F: "Instead of using CHKDSK /F, try using SCANDISK" first, no header, "disk space freed"; the
+      lost units freed, a truncated chain cut (its size left, so the next CHKDSK says "Allocation error"), sizes
+      adjusted, cross-links and loops and a wrong ".." left: CK3's reference.
+    - *CK3:* `/F`, as MS-DOS 7.1's /F does (asked of it, above). *The core, built (2026-11-30):* `fck_fix` in
+      kernel/fs/fatchk.c mends in its first walk: a first cluster that can't be, the entry emptied; a chain into
+      a cluster that can't follow, ended at its last good one and its size brought within it (MS-DOS's leaves the
+      size, so its next CHKDSK says "Allocation error": GLOS's doesn't); a size its chain is too short for, made
+      the chain's; a folder's size, 0; then the lost chains made FILE0000.CHK on in the root (Y; past the numbers
+      there; the rest freed where the root has no room) or freed (N). Cross-links, loops and a wrong "." or ".."
+      are said and left, as MS-DOS leaves them. fat.c's fat_set and fat_sector_get/put write through the volume's
+      cache; the volume flushed at the end. Host test: fatchk_test.sh mends a copy of each of its 24 images both
+      ways (Y, N) and checks it again, and fsck.fat -n finds every mended copy clean but those MS-DOS leaves
+      (cross-links, loops, ".."); MS-DOS's figures follow (the cross case's 18 lost units freed: 2,786 free, as
+      MS-DOS's /F leaves it). *The shell's /F, built:* a read-only pass says the entries and the lost units; then
+      "Convert lost chains to files (Y/N)?" (on standard error, as MS-DOS's goes to the screen, not into a > file),
+      answered by the line's input (`ECHO N| CHKDSK D: /F`), else a key, else Y (with nobody to answer, nothing
+      lost); the mending pass (the host's `check` hook, SH_CK_FREE or SH_CK_FILES); `B bytes disk space freed`
+      or `B bytes in N recovered files`; the cross-links, held till then; the summary as the volume is now. No
+      header with /F (MS-DOS's has none; its opening advice to use SCANDISK is left out). A host that can't write
+      the volume: "GLOS's CHKDSK can't correct this volume here (GLOS's own DOS can): it is checked only".
+      Host test: tests/shell/chkfat.txt mends copies of the images (ECHO N| on a cross-link, ECHO Y| on a chain
+      into a free cluster, a size alone, a key's Y on lost chains) and checks each again. *The kernel's write path,
+      built (natively):* the session's `check` hook in /F's modes runs fck_fix on GLOS's own DOS's mount of a
+      fixed disk's volume (vdos_machine_volume: N6a's accessor, its body copied so the N6a merge takes one copy;
+      not a floppy, a CD, a disk that comes and goes) through fsv_locked_idle: the volume's lock held for the
+      whole run (every fsv call, any machine's, waits), refused while any file is open on it (FSV_ESHARE: every
+      machine's files count, N6a opening theirs through the same fsv_vol), its waiting writes flushed first, the
+      free-cluster search begun again after. One FAT cache, the volume's own: nothing to keep coherent (ROSS's
+      advice, 2026-11-30). A machine's or the system VM's current folder is a path: a folder /F removes fails at
+      its next use, as after DOS's CHKDSK /F. Under a DOS (hosted): refused, checked only (hosted mode goes at v1).
+      Loop A: `SSH_ONLY=chk` (in the ssh suite): natively, the disk image damaged before it boots (a file's size
+      past its chain, three lost clusters: fatdamage.py on its first partition, the harness's NATIVE_IMG_HOOK),
+      CHKDSK C: says both (exit 1), ECHO Y| CHKDSK C: /F mends them (one recovered file), CHKDSK C: then clean,
+      FILE0000.CHK in the root; hosted, /F said to check only. bf6 and the 486DX2.
 - **DOSKEY**, MS-DOS 7.1's macros: `DOSKEY name=text` (also `name text` and `name = text`; the name in capitals;
   `name=` forgets one; `=x` does nothing); a typed line whose first word is a macro's name becomes its text, `$1` to
   `$9` the words after the name (nothing for one not there), `$*` all of what follows it, `$T` between commands

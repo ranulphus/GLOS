@@ -1466,3 +1466,28 @@ int vdos_arpl(struct trapframe *tf)
     }
     return 1;
 }
+
+/* (CK3, CHKDSK /F) A fixed disk's volume of the system VM's own DOS (not a floppy, a CD or a disk that comes and
+   goes): N6a's, the same body, so that its merge takes one copy. */
+static int machine_drive(u32 k)
+{
+    struct fsv_vol *fv = k < DOS_DRIVES ? vd.vol[k] : 0;
+
+    return fv && !(vd.removable >> k & 1) && !(vd.cdrives >> k & 1) && !((struct nvol *)fv)->x;
+}
+
+struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
+{
+    u32 k = 2;
+
+    if (!ready || !mounted)
+        return 0;
+    if (path && path[0] && path[1] == ':')
+        k = (u32)((path[0] >= 'a' && path[0] <= 'z' ? path[0] - 32 : path[0]) - 'A');
+    else if (vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES)
+        k = vm.bi->boot_drive - 1;
+    if (!machine_drive(k))
+        return 0;
+    *drive = (int)k;
+    return vd.vol[k];
+}

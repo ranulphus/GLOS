@@ -18,5 +18,9 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);
    (rm_nest_end) rather than killing into it, and the call in progress is given up (vdos.c, N7). */
 int vdos_window_depth(void);                    /* the open window's nested call's depth (rm_nest_end's), 0: none */
 int vdos_arpl(struct trapframe *tf);    /* a #UD at INT 21h's or 20h's ARPL: 1 if it was one, answered */
+struct fsv_vol;
+/* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. (CK3's
+   CHKDSK /F; the same as N6a's, which takes one copy at its merge.) */
+struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
 
 #endif

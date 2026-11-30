@@ -156,11 +156,10 @@ int fsv_dirty(const struct fsv_vol *v)
     return 0;
 }
 
-int fsv_flush(struct fsv_vol *v)
+static int flush_held(struct fsv_vol *v)       /* (fsv_flush's, the volume's lock held) */
 {
     int r = FAT_OK, e, i;
 
-    lock(v);
     if (fsv_dirty(v)) {
         for (i = 0; i < FSV_NODES; i++)
             if (v->node[i].refs && (e = node_out(v, &v->node[i])) != 0)
@@ -168,6 +167,42 @@ int fsv_flush(struct fsv_vol *v)
         if ((e = fat_flush(&v->fat)) != 0)
             r = e;
     }
+    return r;
+}
+
+int fsv_flush(struct fsv_vol *v)
+{
+    int r;
+
+    lock(v);
+    r = flush_held(v);
+    unlock(v);
+    return r;
+}
+
+int fsv_locked_idle(struct fsv_vol *v, int (*fn)(struct fsv_vol *v, void *arg), void *arg)
+{
+    int r = FSV_ESHARE, i, busy = 0;
+
+    lock(v);
+    for (i = 0; i < FSV_NODES; i++)
+        busy |= v->node[i].refs != 0;
+    if (!busy) {
+        flush_held(v);
+        r = fn(v, arg);
+        v->fat.next_free = 2;                   /* (the search for a free cluster begun again: /F freed some) */
+    }
+    unlock(v);
+    return r;
+}
+
+int fsv_read_raw(struct fsv_vol *v, unsigned long lba, unsigned long n, void *buf)
+{
+    int r;
+
+    lock(v);
+    flush_held(v);
+    r = v->fat.read(v->fat.ctx, lba, buf, (unsigned)n) != 0 ? FAT_EIO : FAT_OK;
     unlock(v);
     return r;
 }
