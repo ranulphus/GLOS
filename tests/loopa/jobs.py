@@ -2430,6 +2430,86 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def termmachine_case(profile, vcard, card):
+    """N6c end to end (docs/v1/native-dos.md; the owner's choices of 2026-11-29: DOS text programs through xterm, in
+    the Terminal in the card's ROM font, as seamless as possible), on a native boot: in the Terminal (TERM.EXE, a
+    window on the desktop) its shell runs SCRDRAW, whose profile says machine = 1, so it runs in a machine of its
+    own; the machine sends the alternate screen and its screen's size (CSI ?1049h, 8;25;80 t, 4;400;640 t), and the
+    Terminal takes the ROM's 8x16 font, its window fitted (TERM rom-font height=16 cols=80 rows=25); when the
+    program ends, ?1049l, and the Terminal's own font and the shell's lines come back (TERM rom-font back). A shot
+    of each; the machine started and ended (GLOS-NDOS start/end, code 0)."""
+    import threading
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    name = "termmach-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("termmach-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6c's Terminal and machines", "[program SCRDRAW.EXE]",
+                                                "machine = 1"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START termmach", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+
+    def until(text, limit=120):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if any(l.startswith(text) for l in lines):
+                return True
+            time.sleep(0.3)
+        notes.append("waited for %r" % text)
+        return False
+
+    def shot(n):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, n), "wb").write(p.stdout)
+    term = None
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        checks["fonts"] = until("TERM rom-fonts 16=1 14=1 8=1")
+        time.sleep(4)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        time.sleep(2)
+        agent.ssh("glos type scrdraw wait 8\\n")
+        checks["rom16"] = until("TERM rom-font height=16 cols=80 rows=25")
+        time.sleep(3)
+        shot("machine16.png")
+        checks["back"] = until("TERM rom-font back", 120)
+        time.sleep(2)
+        shot("back.png")
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+        with open(os.path.join(out, "term.txt"), "w") as f:
+            f.write("\n".join(lines))
+    text = agent.wait()
+    checks["machine"] = bool(re.search(r"GLOS-NDOS start prog=SCRDRAW\.EXE .* drives=system", text)) \
+        and bool(re.search(r"GLOS-NDOS end prog=SCRDRAW\.EXE code=0 ", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    info = (" " + "; ".join(notes)) if bad and notes else ""
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), \
+        not bad
+
+
 def termrom_case(profile, vcard, card):
     """N6c's Terminal side (docs/v1/native-dos.md; the owner's choices of 2026-11-29): a DOS program that takes the
     tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
@@ -15569,11 +15649,14 @@ def main():
         roms = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
         if os.environ.get("DESK_ONLY") == "termrom":    # (DESK_ONLY=termrom: the Terminal's ROM fonts, N6c)
             return 0 if all(r[1] for r in matrix(termrom_case, roms, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "termmach":   # (DESK_ONLY=termmach: a machine's program in it, N6c)
+            return 0 if all(r[1] for r in matrix(termmachine_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
         res += matrix(tour_case, tours, a.jobs)
         res += matrix(termrom_case, roms, a.jobs)       # ... and the Terminal's ROM fonts (N6c)
+        res += matrix(termmachine_case, roms, a.jobs)   # ... and a machine's program in it, natively (N6c)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

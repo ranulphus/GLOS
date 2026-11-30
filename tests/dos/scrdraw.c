@@ -6,9 +6,11 @@
  * waits a second (the BIOS's ticks) and ends with 0.
  *     SCRDRAW late     "plain line" by INT 21h 09h first, then the box and the smiley straight into B8000h alone:
  *                      a seamless machine's stream until that write takes the screen (N6c's /S).
+ *     SCRDRAW wait N   the screen as above, then N seconds before it ends, not one (a Terminal's shot of it).
  * Open Watcom, real mode. */
 #include <dos.h>
 #include <i86.h>
+#include <stdlib.h>
 #include <string.h>
 
 static void at(unsigned row, unsigned col)
@@ -31,6 +33,7 @@ static void tty(const char *s)
 
 int main(int argc, char **argv)
 {
+    unsigned long secs = 1;
     static char hello[] = "Hello, screen";
     static char dos[] = "DOS says hi$";
     unsigned char far *scr = (unsigned char far *)MK_FP(0xB800, 0);
@@ -39,6 +42,8 @@ int main(int argc, char **argv)
     union REGS r;
     struct SREGS sr;
 
+    if (argc > 2 && (argv[1][0] == 'w' || argv[1][0] == 'W'))
+        secs = (unsigned long)atoi(argv[2]);
     if (argc > 1 && (argv[1][0] == 'l' || argv[1][0] == 'L')) {
         static char plain[] = "plain line\r\n$";
 
@@ -87,7 +92,7 @@ int main(int argc, char **argv)
     int86(0x10, &r, &r);
     at(20, 30);
     t = *ticks;
-    while (*ticks - t < 18)
+    while (*ticks - t < secs * 18)
         ;
     return 0;
 }
