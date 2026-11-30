@@ -14,6 +14,7 @@ struct shsess;
 int sshd_ask(struct shsess *s, const char *line);       /* a shell's session asks for one of the server's commands
                                                    (`glos NAME ...`): 0 (shsess_feed() with what it writes, then
                                                    shsess_fed() with its exit code), or -1: no room */
+void sshd_ask_break(struct shsess *s);          /* ... Ctrl+C typed while it runs (C3b: PING -t, TRACERT) */
 void sshd_ask_gone(struct shsess *s);           /* ... and has gone before its end */
 void sshd_net_start(void (*kick)(void));        /* the net thread, after lwIP is up: listen on 22 */
 void sshd_net_poll(void);                       /* the net thread, every turn */

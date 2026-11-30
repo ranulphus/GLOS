@@ -70,6 +70,20 @@ int net_if_info(struct net_if *o);      /* 0, or -1 without a card */
 struct ipc_view;
 int net_view(struct ipc_view *v);
 int net_dhcp(int renew);
+/* (C3b, ping.c) ICMP echoes for PING and TRACERT: a raw PCB of the net thread's; requests sent (an address as
+   lwIP's u32, the TTL 0 for 128), and what came back for them taken in order: an echo reply, or a router's "time
+   exceeded" (code 0: the TTL) or "unreachable" (its code) quoting one, each with the tick it came at. */
+enum { NET_PING_REPLY, NET_PING_EXPIRED, NET_PING_UNREACHABLE };
+struct net_ping_reply {
+    u16 seq;
+    u8 kind, code, ttl;
+    u32 from, bytes, at;
+};
+struct net_ping;
+struct net_ping *net_ping_open(void);           /* 0 without a card or memory */
+int net_ping_send(struct net_ping *p, u32 ip, u16 seq, u32 size, u8 ttl);      /* 0, or -1 */
+int net_ping_take(struct net_ping *p, struct net_ping_reply *r);                /* 1 one taken; 0 none waits */
+void net_ping_close(struct net_ping *p);
 void net_setting_changed(const char *key);
 int slip_if_info(struct net_if *o, u32 *kind);  /* the cable link's (slip.c): 0 and 1 (serial) or 2 (parallel), or
                                            -1 with none up */

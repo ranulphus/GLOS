@@ -1634,12 +1634,13 @@ static const struct {
     { "CLOCK", "time" }, { "SYSMEM", "mem" }, { "NETWORK", "net" }, { "DISK", "disk" }, { "DD", "dd" }, { "PCI", "pci" },
     { "MTRR", "mtrr" }, { "SERVICES", "services" }, { "DEVICES", "devices" }, { "NDOS", "ndos" },
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
-    { "HOSTNAME", "hostname" } };
+    { "HOSTNAME", "hostname" }, { "PING", "ping" }, { "TRACERT", "tracert" }, { "TRACEROUTE", "traceroute" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
-    "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", 0 };
+    "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", "PING", "TRACERT",
+    "TRACEROUTE", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1649,6 +1650,7 @@ static const char *const own_help[] = {
     "CDROM, CDROM MOUNT file.ISO, CDROM EJECT X:     the CD drives; an image as one (natively)",
     "NETWORK SERVER|CLIENT COMn [speed], NETWORK CABLE OFF   the network over a serial cable",
     "IPCONFIG [/ALL|/RENEW|/RELEASE|/SET ...], ip addr, ifconfig, HOSTNAME [name]   the address, live and saved",
+    "PING host [-n N] [-l size] [-w ms] [-t], TRACERT host, traceroute host   echoes and the route (Ctrl+C stops)",
     "MTRR, MTRR LFB ON|OFF, MTRR PAGE base [KB]|OFF  the video card's framebuffer, or a page of its own, write-combining",
     "CONFIG, DISPLAY, DESK, AUDIO, CACHE, IDLE, CLIP, SECRETS   settings and the desktop",
     "SENDTEXT text, SENDKEYS codes, SENDMOUSE ...    keys and the mouse, as if at the PC",
@@ -2413,12 +2415,21 @@ u32 shsess_waiting(const struct shsess *s) { return (s->ot - s->oh) + (s->et - s
 
 u32 shsess_write(struct shsess *s, const u8 *d, u32 n)
 {
-    u32 f = irq_save(), room = IN_RING - (s->it - s->ih), i;
+    u32 f = irq_save(), room = IN_RING - (s->it - s->ih), i, k = 0;
     if (n > room)
         n = room;
-    for (i = 0; i < n; i++)
-        s->in[(s->it + i) % IN_RING] = d[i];
-    s->it += n;
+    for (i = 0; i < n; i++) {
+        if (d[i] == 3 && s->ext_on) {           /* (C3b) Ctrl+C while a command of the server's runs (PING -t,
+                                                   TRACERT): that command is told; in a batch file the shell asks
+                                                   "Terminate batch job (Y/N)?" after it, as Windows' does */
+            sshd_ask_break(s);
+            if (s->sh.nbat)
+                s->stopped = 1;
+            continue;
+        }
+        s->in[(s->it + k++) % IN_RING] = d[i];
+    }
+    s->it += k;
     thread_wake(&s->wq);
     irq_restore(f);
     return n;

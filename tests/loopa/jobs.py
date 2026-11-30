@@ -161,7 +161,7 @@ def runpy_cmd():
 def power_off(name):
     """A background run's emulated PC switched off as by its switch: its 86Box, known by the run's own folder,
     killed (the Popen is the runner, or the container's client: killing that leaves the PC running)."""
-    vm = os.path.join(ROOT, "out", name, "vm").encode()
+    vm = os.path.join(ROOT, "out", name + os.environ.get("LOOPA_SUFFIX", ""), "vm").encode()   # (run()'s folder)
     for d in os.listdir("/proc"):
         if d.isdigit():
             try:
@@ -2233,6 +2233,68 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def ping_case(profile, card):
+    """C3b's echoes (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against SLiRP's gateway
+    (10.0.2.2, which answers ICMP echoes itself): PING's four echoes and Windows' summary, -n and -l, Linux's -c;
+    an address nobody has (10.0.2.99: timed out, exit 1); a name nobody has; TRACERT and traceroute to the gateway
+    (one hop, Windows' and Linux's lines); and PING -t ended by Ctrl+C (a 03h sent down the SSH channel: GLOS's
+    shell tells the command), its summary then."""
+    import time
+    tag = "ping-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START ping", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd, timeout=120):
+        rc, out, err = agent.ssh(cmd, timeout=timeout)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run("ping 10.0.2.2")
+        checks["ping"] = rc == 0 and "Pinging 10.0.2.2 with 32 bytes of data:" in out \
+            and out.count("Reply from 10.0.2.2: bytes=32 time") == 4 and "TTL=" in out \
+            and "Packets: Sent = 4, Received = 4, Lost = 0 (0% loss)," in out and "Minimum = " in out
+        rc, out = run("PING -n 2 -l 100 10.0.2.2")
+        checks["ping-n-l"] = rc == 0 and out.count("Reply from 10.0.2.2: bytes=100 time") == 2 \
+            and "Sent = 2, Received = 2" in out
+        rc, out = run("ping -c 1 10.0.2.2")
+        checks["ping-c"] = rc == 0 and "Sent = 1, Received = 1" in out
+        rc, out = run("ping -n 2 -w 1000 10.0.2.99")
+        checks["timeout"] = rc == 1 and out.count("Request timed out.") == 2 and "Lost = 2 (100% loss)" in out
+        rc, out = run("ping nosuchname.invalid", timeout=180)
+        checks["no-name"] = rc == 1 and "Ping request could not find host nosuchname.invalid." in out
+        rc, out = run("tracert 10.0.2.2")
+        checks["tracert"] = rc == 0 and "Tracing route to 10.0.2.2 over a maximum of 30 hops" in out \
+            and re.search(r"^  1 +.* ms +.* ms +.* ms  10\.0\.2\.2$", out, re.M) is not None and "Trace complete." in out
+        rc, out = run("traceroute 10.0.2.2")
+        checks["traceroute"] = rc == 0 and "traceroute to 10.0.2.2 (10.0.2.2), 30 hops max, 60 byte packets" in out \
+            and re.search(r"^ 1  10\.0\.2\.2 \(10\.0\.2\.2\)  \d+\.\d{3} ms  \d+\.\d{3} ms  \d+\.\d{3} ms$", out, re.M)
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "ping -t 10.0.2.2"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        time.sleep(5)
+        p.stdin.write(b"\x03")
+        p.stdin.flush()
+        try:
+            out = p.communicate(timeout=60)[0].decode("latin-1").replace("\r", "")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0].decode("latin-1")
+        said.append("> ping -t 10.0.2.2 (Ctrl+C after 5 s)  (exit %s)\n%s" % (p.returncode, out))
+        m = re.search(r"Packets: Sent = (\d+), Received = (\d+)", out)
+        checks["ctrl-c"] = bool(m) and int(m.group(1)) >= 2 and "Control-C" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "ping.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def lfn_case(profile, card):
     """Long names in GLOS's own shell (docs/v1/cli.md, after C3a; the owner, 2026-11-29), natively: GLOS's DOS has
     INT 21h 71xxh, so the shell's names are long (sh.lfn, from 71A0h). Over SSH, each line a session of its own:
@@ -2583,7 +2645,8 @@ def idle_case(profile, card):
         rc, out, _ = agent.ssh("glos ver")
         checks["again"] = rc == 0 and out.startswith("GLOS ")
         # ... with the prompt off: the line that says GLOS runs and how it is reached, said once, and no prompt
-        out = until(lambda o: "its address" in o, 90)
+        out = until(lambda o: "its address" in o and "GLOS is running" in o, 90)   # (both: under load the
+        # address's line was on the screen before the one above it, ROSS's n7-main, 2026-11-30)
         checks["off"] = "GLOS is running on this PC (no desktop). Ctrl-Alt-Del restarts the PC.\n" in out \
             and "Its name is glos.local, its address 10.0.2.15: reach it with ssh.\n" in out \
             and out.count("GLOS is running") == 1 and "GLOS shell" not in out
@@ -2684,12 +2747,16 @@ def shell_case(profile, card):
         t.send("df\r")                            # (the drive's size and free space, by DOS's own figures)
         checks["df"] = t.expect("Drive  Volume") and t.expect("\nC:     ") and t.expect(" MB ") and t.expect("%\n") \
             and t.expect("C:\\TEST>")
+        # (natively GLOS's DOS has long names (71xxh): the shell's names are as they were made or typed, as
+        # MS-DOS 7.1's COMMAND.COM shows them with long names; hosted, FreeDOS's 8.3 in capitals)
+        lfn = (lambda up, low: low if NATIVE else up)
         t.send("du c:\\test /s\r")
-        checks["du"] = t.expect(" KB  C:\\TEST\n") and t.expect(" file(s)\n") and t.expect("C:\\TEST>")
+        checks["du"] = t.expect(lfn(" KB  C:\\TEST\n", " KB  C:\\test\n")) and t.expect(" file(s)\n") \
+            and t.expect("C:\\TEST>")
         t.send("echo caf\u00e9 > t.txt\r")
         t.expect("C:\\TEST>")
         t.send("ty\tt.\t\r")                    # (TYPE, then T.TXT, by Tab)
-        checks["tab-type"] = t.expect("TYPE T.TXT") and t.expect("\ncaf\u00e9 \n")
+        checks["tab-type"] = t.expect(lfn("TYPE T.TXT", "TYPE t.txt")) and t.expect("\ncaf\u00e9 \n")
         rc, out, _ = agent.ssh("TYPE C:\\TEST\\T.TXT")      # (the file's own bytes, by the DOS's TYPE: code page 437)
         checks["code-page"] = rc == 0 and "caf\x82" in out.encode("latin-1", "replace").decode("latin-1") \
             or b"caf\x82" in subprocess.run(agent.opts + ["glos@127.0.0.1", "TYPE C:\\TEST\\T.TXT"],
@@ -2720,7 +2787,8 @@ def shell_case(profile, card):
         checks["batch"] = t.expect("from batch hello")
         # XCOPY, MORE and DELTREE (built in since 2026-11-25): MORE's page waits for a key, DELTREE asks
         t.send("md xs && md xs\\sub && echo one> xs\\a.txt && echo two> xs\\sub\\b.txt && xcopy xs xd /s\r")
-        checks["xcopy"] = t.expect("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n") \
+        checks["xcopy"] = t.expect(lfn("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n",
+                                       "Reading source file(s)...\nxs\\a.txt\nxs\\sub\\b.txt\n")) \
             and t.expect("2 File(s) copied\n") and t.expect("C:\\TEST>")
         t.send("for %i in (1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30) do "
                "echo line %i>> m.txt\r")
@@ -2730,11 +2798,13 @@ def shell_case(profile, card):
         t.send(" ")
         checks["more-rest"] = t.expect("line 30\n") and t.expect("C:\\TEST>")
         t.send("deltree xd\r")
-        checks["deltree-ask"] = t.expect('Delete directory "XD" and all its subdirectories? [yn] ')
+        checks["deltree-ask"] = t.expect(lfn('Delete directory "XD"', 'Delete directory "xd"')
+                                         + ' and all its subdirectories? [yn] ')
         t.send("y")
-        checks["deltree"] = t.expect("y\nDeleting XD...\n") and t.expect("C:\\TEST>")
+        checks["deltree"] = t.expect(lfn("y\nDeleting XD...\n", "y\nDeleting xd...\n")) and t.expect("C:\\TEST>")
         t.send("deltree /y xs m.txt && dir /b xd\r")
-        checks["deltree-gone"] = t.expect("Deleting XS...\nDeleting M.TXT...\n") and t.expect("File not found")
+        checks["deltree-gone"] = t.expect(lfn("Deleting XS...\nDeleting M.TXT...\n", "Deleting xs...\nDeleting m.txt...\n")) \
+            and t.expect("File not found")
         t.send("echo from a file > in.txt\r")
         t.expect("C:\\TEST>")
         t.send("conin line < in.txt\r")           # (its input from a file: the line whole to COMMAND.COM)
@@ -14623,12 +14693,16 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
+            return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
             return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
             return 0 if all(r[1] for r in matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
             return 0 if all(r[1] for r in matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "shell":       # (SSH_ONLY=shell: `ssh pc`, the shell at a terminal, alone)
+            return 0 if all(r[1] for r in matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cli":         # (SSH_ONLY=cli: the command-line tools' cases alone)
             return 0 if all(r[1] for r in matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "batch":       # (SSH_ONLY=batch: the batch files' cases alone; SSH_PROFILE)
@@ -14649,6 +14723,7 @@ def main():
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

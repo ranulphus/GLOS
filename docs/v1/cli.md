@@ -144,6 +144,16 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    [-W s]`, ICMP echo with the times and the summary as Windows and Linux say them; `TRACERT host` and
    `traceroute host`: echoes with the TTL stepped, the time-exceeded answers caught by the raw PCB. Ctrl+C ends
    them with the summary.
+   *Built (2026-11-29):* LWIP_RAW on; kernel/net/ping.c (a raw ICMP PCB of the net thread's: echo requests out,
+   and echo replies, "time exceeded" and "unreachable" quoting ours back, each with its tick) and kernel/net/
+   pingfmt.c (the lines, host-tested: tests/host/ping_test.c); the commands in kernel/ssh/sshd.c, an echo at a
+   time each answered or given up on. PING is Windows' (its name is DOS's: the owner's rule, where a Linux name
+   clashes DOS's keeps it): -n, -l, -w, -t, -i, and Linux's -c, -s, -W taken too; TRACERT -h -w -d; traceroute -m
+   -w -q -I -n (ICMP probes, not UDP; no names looked up back, so each address twice). Ctrl+C: a 03h on the SSH
+   channel, or typed at the shell while the command runs (sshd_ask_break: the key goes to the command, and in a
+   batch file the shell then asks to end it, as Windows' does). Times are the kernel's ticks (1/1024 s): PING's
+   "<1ms" under one, traceroute's three decimals in steps of 0.976 ms. Loop A: `SSH_ONLY=ping` (SLiRP's gateway
+   answers echoes) hosted and natively, bf6 and the 486DX2.
 3. **C3c, the tables:** `NSLOOKUP name [server]`, `host name [server]` and `dig name [@server] +short` (GLOS's
    resolver, or a query of GLOS's own sent to the server named); `NETSTAT [-a] [-n] [-r]` and `ss -tuln` (lwIP's
    TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;

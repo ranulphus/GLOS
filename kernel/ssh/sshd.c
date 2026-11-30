@@ -26,6 +26,7 @@
 #include "kcfg.h"
 #include "app.h"
 #include "ipconf.h"
+#include "pingfmt.h"
 #include "glos/config.h"
 #include "arch.h"
 #include "devlist.h"
@@ -396,6 +397,8 @@ struct stream {
     int (*turn)(struct ssh_chan *ch, void *arg);
     void (*drop)(void *arg);
     void *arg;
+    u8 brk;                                     /* (C3b) Ctrl+C for it: a 03h on its channel, or typed at the shell
+                                                   that asked for it (sshd_ask_break) */
 };
 static struct stream streams[8];
 static u32 stream_due;                          /* the tick a stream next wants a turn at whatever happens; 0: none */
@@ -417,8 +420,27 @@ static int stream_add(struct ssh_chan *ch, int (*turn)(struct ssh_chan *, void *
     streams[i].turn = turn;
     streams[i].drop = drop;
     streams[i].arg = arg;
+    streams[i].brk = 0;
     streams[i].ch = ch;
     return 0;
+}
+
+static int stream_broken(struct ssh_chan *ch)  /* (C3b) Ctrl+C has come for the stream on ch */
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(streams); i++)
+        if (streams[i].ch == ch && streams[i].brk)
+            return 1;
+    return 0;
+}
+
+static void stream_break(struct ssh_chan *ch)
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(streams); i++)
+        if (streams[i].ch == ch)
+            streams[i].brk = 1;
+    stream_at(timer_ticks());
 }
 
 static void streams_turn(void)
@@ -1161,6 +1183,297 @@ static void hostname_cmd(struct ssh_chan *ch, const char *a)
     }
 }
 
+/* ---- (C3b, docs/v1/cli.md) PING, TRACERT and traceroute: ICMP echoes (kernel/net/ping.c), one at a time, each
+   answered or given up on before the next; their lines as Windows' PING and TRACERT and Linux's traceroute print
+   them (kernel/net/pingfmt.c). PING is Windows' (its name is DOS's: the owner's rule, where a Linux name clashes
+   DOS's keeps it), with Linux's -c, -s and -W taken too. Ctrl+C (a 03h on the channel, or typed at the shell that
+   asked) ends one with its summary. Times are the kernel's ticks (1/1024 s). */
+
+enum { PG_PING, PG_TRACERT, PG_TRACEROUTE };
+
+struct pinger {
+    struct net_ping *p;
+    int look;                                   /* a name's lookup under way, or -1 */
+    char name[64];
+    u32 ip;
+    u8 mode, forever, waiting, headed;
+    u32 count, size, timeout, sent, got, min, max, sum;     /* (timeout in ticks; min, max and sum in ms) */
+    u16 seq;
+    u32 sent_at, next_at;
+    u8 hop, probe, hops, reached, ttl;
+    long us[3];
+    unsigned long from[3];
+};
+
+static void pinger_drop(void *arg)
+{
+    struct pinger *g = arg;
+    net_ping_close(g->p);
+    kfree(g);
+}
+
+static void pg_say(struct ssh_chan *ch, int n, const char *b)
+{
+    ssh_chan_write(ch, 0, (const uint8_t *)b, (uint32_t)n);
+}
+
+static void pg_head(struct ssh_chan *ch, struct pinger *g)
+{
+    char b[200];
+    g->headed = 1;
+    if (g->mode == PG_PING)
+        pg_say(ch, pf_ping_head(b, sizeof b, g->name, g->ip, g->size), b);
+    else if (g->mode == PG_TRACERT)
+        pg_say(ch, pf_tracert_head(b, sizeof b, g->name, g->ip, g->hops), b);
+    else
+        pg_say(ch, pf_traceroute_head(b, sizeof b, g->name, g->ip, g->hops, 60), b);
+}
+
+static int pg_end(struct ssh_chan *ch, struct pinger *g, int broken)
+{
+    char b[300];
+    if (g->mode == PG_PING) {
+        pg_say(ch, pf_ping_stats(b, sizeof b, g->ip, g->sent, g->got, g->min, g->max, g->sum), b);
+        if (broken)
+            say(ch, 0, "Control-C\n");
+        ssh_chan_exit(ch, g->got ? 0 : 1);
+    } else {
+        if (g->mode == PG_TRACERT)
+            pg_say(ch, pf_tracert_done(b, sizeof b), b);
+        ssh_chan_exit(ch, g->reached ? 0 : 1);
+    }
+    return 1;
+}
+
+static void pg_hop_done(struct ssh_chan *ch, struct pinger *g)
+{
+    char b[300];
+    unsigned long who = 0;
+    int i;
+    for (i = 0; i < 3; i++)
+        if (g->us[i] >= 0)
+            who = g->from[i];
+    if (g->mode == PG_TRACERT)
+        pg_say(ch, pf_tracert_hop(b, sizeof b, g->hop, g->us, who), b);
+    else
+        pg_say(ch, pf_traceroute_hop(b, sizeof b, g->hop, g->us, g->from), b);
+}
+
+static int ping_turn(struct ssh_chan *ch, void *arg)
+{
+    struct pinger *g = arg;
+    struct net_ping_reply r;
+    u32 now = timer_ticks();
+    char b[300];
+    if (g->look >= 0) {                         /* the name being looked up */
+        u8 ip[4];
+        int k = net_lookup_poll(g->look, ip);
+        if (!k) {
+            if (stream_broken(ch)) {
+                say(ch, 0, "Control-C\n");
+                ssh_chan_exit(ch, 1);
+                return 1;
+            }
+            stream_at(now + 32);
+            return 0;
+        }
+        g->look = -1;
+        if (k < 0) {
+            ksnprintf(b, sizeof b, g->mode == PG_PING ? "Ping request could not find host %s. Please check the name "
+                      "and try again.\n" : g->mode == PG_TRACERT ? "Unable to resolve target system name %s.\n"
+                      : "%s: Name or service not known\n", g->name);
+            say(ch, 1, b);
+            ssh_chan_exit(ch, 1);
+            return 1;
+        }
+        g->ip = ip[0] | (u32)ip[1] << 8 | (u32)ip[2] << 16 | (u32)ip[3] << 24;
+    }
+    if (!g->headed)
+        pg_head(ch, g);
+    if (stream_broken(ch))
+        return pg_end(ch, g, 1);
+    while (net_ping_take(g->p, &r)) {
+        long us = (long)((r.at - g->sent_at) * 15625u / 16u);  /* (ticks of 1/1024 s, as microseconds) */
+        if (!g->waiting || r.seq != g->seq)
+            continue;                           /* (a late answer to an echo given up on) */
+        g->waiting = 0;
+        if (g->mode == PG_PING) {
+            if (r.kind == NET_PING_REPLY) {
+                u32 ms = (u32)us / 1000;
+                g->got++;
+                g->min = g->got == 1 || ms < g->min ? ms : g->min;
+                g->max = ms > g->max ? ms : g->max;
+                g->sum += ms;
+                pg_say(ch, pf_ping_reply(b, sizeof b, r.from, r.bytes, (unsigned long)us, r.ttl), b);
+            } else if (r.kind == NET_PING_EXPIRED) {
+                pg_say(ch, pf_ping_expired(b, sizeof b, r.from), b);
+            } else {
+                pg_say(ch, pf_ping_unreachable(b, sizeof b, r.from, r.code), b);
+            }
+            g->next_at = g->sent_at + 1024;     /* (the next a second after this one went) */
+        } else {
+            g->us[g->probe] = us;
+            g->from[g->probe] = r.from;
+            g->reached |= r.kind == NET_PING_REPLY || (r.kind == NET_PING_UNREACHABLE && r.from == g->ip);
+            g->probe++;
+            g->next_at = now;
+        }
+    }
+    if (g->waiting && now - g->sent_at >= g->timeout) {     /* nothing in time */
+        g->waiting = 0;
+        if (g->mode == PG_PING) {
+            pg_say(ch, pf_ping_timeout(b, sizeof b), b);
+            g->next_at = now;
+        } else {
+            g->us[g->probe] = -1;
+            g->from[g->probe] = 0;
+            g->probe++;
+            g->next_at = now;
+        }
+    }
+    if (g->mode != PG_PING && !g->waiting && g->probe == 3) {     /* a hop's three probes: its line */
+        pg_hop_done(ch, g);
+        if (g->reached || g->hop >= g->hops)
+            return pg_end(ch, g, 0);
+        g->hop++;
+        g->probe = 0;
+    }
+    if (!g->waiting && (s32)(now - g->next_at) >= 0) {
+        if (g->mode == PG_PING && !g->forever && g->sent >= g->count)
+            return pg_end(ch, g, 0);
+        g->seq++;
+        g->sent_at = timer_ticks();
+        if (net_ping_send(g->p, g->ip, g->seq, g->mode == PG_PING ? g->size : 32,
+                          g->mode == PG_PING ? g->ttl : g->hop) != 0) {
+            if (g->mode == PG_PING) {
+                say(ch, 0, "PING: transmit failed. General failure.\n");
+                g->sent++;
+                g->next_at = g->sent_at + 1024;
+            } else {
+                g->us[g->probe] = -1, g->from[g->probe] = 0, g->probe++;
+                g->next_at = g->sent_at;
+            }
+        } else {
+            g->waiting = 1;
+            if (g->mode == PG_PING)
+                g->sent++;
+        }
+    }
+    stream_at(g->waiting ? now + 8 : g->next_at);
+    return 0;
+}
+
+/* PING target [-n N | -c N] [-l size | -s size] [-w ms | -W s] [-t] [-i TTL] [-4]; TRACERT [-d] [-h hops] [-w ms]
+   target; traceroute [-I] [-n] [-m hops] [-w s] [-q 3] target */
+static void ping_cmd(struct ssh_chan *ch, int mode, const char *a)
+{
+    static const char *const usage[] = {
+        "PING target [-n count] [-l size] [-w ms] [-t] [-i TTL]  (and -c count, -s size, -W seconds)\n",
+        "TRACERT [-d] [-h maximum_hops] [-w ms] target\n",
+        "traceroute [-I] [-n] [-m max_ttl] [-w seconds] [-q 3] host\n" };
+    struct pinger *g = kmalloc(sizeof *g);
+    const char *w = a;
+    char word[64];
+    int bad = 0;
+    if (!g) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    memset(g, 0, sizeof *g);
+    g->look = -1;
+    g->mode = (u8)mode;
+    g->count = 4, g->size = 32, g->hops = 30, g->ttl = 128;
+    g->timeout = mode == PG_TRACEROUTE ? 5 * 1024 : 4 * 1024;
+    while (*w && !bad) {
+        u32 i, v = 0;
+        int has_v = 0;
+        while (*w == ' ')
+            w++;
+        for (i = 0; w[i] && w[i] != ' ' && i < sizeof word - 1; i++)
+            word[i] = w[i];
+        word[i] = 0;
+        w += i;
+        if (!word[0])
+            break;
+        if ((word[0] == '-' || (word[0] == '/' && mode != PG_TRACEROUTE)) && word[1] && !word[2]) {
+            char f = word[1], flag = (char)(f >= 'A' && f <= 'Z' && mode != PG_TRACEROUTE ? f + 32 : f);
+            int needs = (mode == PG_PING && (flag == 'n' || flag == 'c' || flag == 'l' || flag == 's' || flag == 'w'
+                                             || flag == 'W' || flag == 'i'))
+                        || (mode == PG_TRACERT && (flag == 'h' || flag == 'w'))
+                        || (mode == PG_TRACEROUTE && (flag == 'm' || flag == 'w' || flag == 'q'));
+            if (needs) {
+                while (*w == ' ')
+                    w++;
+                for (; *w >= '0' && *w <= '9'; w++)
+                    v = v * 10 + (u32)(*w - '0'), has_v = 1;
+                if (!has_v || (*w && *w != ' ')) {
+                    bad = 1;
+                    break;
+                }
+            }
+            if (mode == PG_PING && (flag == 'n' || flag == 'c'))
+                g->count = v ? v : 1;
+            else if (mode == PG_PING && (flag == 'l' || flag == 's'))
+                g->size = v > 1472 ? 1472 : v;
+            else if (mode == PG_PING && flag == 'w')
+                g->timeout = v * 1024 / 1000 + 1;
+            else if (mode == PG_PING && flag == 'W')
+                g->timeout = v * 1024;
+            else if (mode == PG_PING && flag == 't')
+                g->forever = 1;
+            else if (mode == PG_PING && flag == 'i')
+                g->ttl = (u8)(v > 255 ? 255 : v ? v : 1);
+            else if (mode == PG_TRACERT && flag == 'h')
+                g->hops = (u8)(v ? (v > 255 ? 255 : v) : 30);
+            else if (mode == PG_TRACERT && flag == 'w')
+                g->timeout = v * 1024 / 1000 + 1;
+            else if (mode == PG_TRACEROUTE && flag == 'm')
+                g->hops = (u8)(v ? (v > 255 ? 255 : v) : 30);
+            else if (mode == PG_TRACEROUTE && flag == 'w')
+                g->timeout = v * 1024;
+            else if (!((mode == PG_PING && flag == '4') || (mode == PG_TRACERT && flag == 'd')
+                       || (mode == PG_TRACEROUTE && (flag == 'I' || flag == 'n' || flag == 'q'))))
+                bad = 1;
+        } else if (!g->name[0]) {
+            ksnprintf(g->name, sizeof g->name, "%s", word);
+        } else {
+            bad = 1;
+        }
+    }
+    if (bad || !g->name[0]) {
+        say(ch, 1, usage[mode]);
+        ssh_chan_exit(ch, 1);
+        kfree(g);
+        return;
+    }
+    if (!(g->p = net_ping_open())) {
+        say(ch, 1, "no network card, or no room for the echoes\n");
+        ssh_chan_exit(ch, 1);
+        kfree(g);
+        return;
+    }
+    {
+        unsigned long ip;
+        if (cfg_ip4(g->name, &ip) && !*cfg_ip4(g->name, &ip))
+            g->ip = (u32)ip;
+        else if ((g->look = net_lookup_start(g->name)) < 0) {
+            say(ch, 1, "the name can't be looked up now\n");
+            ssh_chan_exit(ch, 1);
+            pinger_drop(g);
+            return;
+        }
+    }
+    g->hop = 1;
+    if (stream_add(ch, ping_turn, pinger_drop, g) != 0) {
+        say(ch, 1, "busy: too many commands under way\n");
+        ssh_chan_exit(ch, 1);
+        pinger_drop(g);
+        return;
+    }
+    stream_at(timer_ticks());
+}
+
 /* glos time sync (M10): SNTP asked again at once; the time once it has answered, within 30 s. */
 struct tsync {
     u32 sets, until;
@@ -1847,6 +2160,12 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 : "glos net: the cable link could not be started\n");
             ssh_chan_exit(ch, e == -5 ? 2 : 1);
         }
+    } else if (!strcmp(cmd, "glos ping") || !strncmp(cmd, "glos ping ", 10)) {
+        ping_cmd(ch, PG_PING, cmd[9] ? cmd + 10 : "");
+    } else if (!strcmp(cmd, "glos tracert") || !strncmp(cmd, "glos tracert ", 13)) {
+        ping_cmd(ch, PG_TRACERT, cmd[12] ? cmd + 13 : "");
+    } else if (!strcmp(cmd, "glos traceroute") || !strncmp(cmd, "glos traceroute ", 16)) {
+        ping_cmd(ch, PG_TRACEROUTE, cmd[15] ? cmd + 16 : "");
     } else if (!strcmp(cmd, "glos ipconfig") || !strncmp(cmd, "glos ipconfig ", 14)) {
         ipconfig_cmd(ch, cmd[13] ? cmd + 14 : "");
     } else if (!strcmp(cmd, "glos ip") || !strncmp(cmd, "glos ip ", 8)) {
@@ -2301,6 +2620,7 @@ static struct {
     struct shsess *s;
     struct ssh_chan *ch;
     volatile u8 state;                          /* 0 free, 1 asked, 2 running, 3 its session has gone */
+    volatile u8 brk;                            /* (C3b) Ctrl+C typed at its shell: its stream told (asks_turn) */
     char line[512];
 } asks[NSHELL];
 
@@ -2315,6 +2635,7 @@ int sshd_ask(struct shsess *s, const char *line)
     if (i < NSHELL) {
         asks[i].s = s;
         strcpy(asks[i].line, line);
+        asks[i].brk = 0;
         asks[i].state = 1;
     }
     irq_restore(f);
@@ -2322,6 +2643,17 @@ int sshd_ask(struct shsess *s, const char *line)
         return -1;
     wake_ssh();
     return 0;
+}
+
+/* (C3b) Ctrl+C typed at the shell while a command it asked for runs: that command's stream is told. */
+void sshd_ask_break(struct shsess *s)
+{
+    u32 i, f = irq_save();
+    for (i = 0; i < NSHELL; i++)
+        if (asks[i].state == 2 && asks[i].s == s)
+            asks[i].brk = 1;
+    irq_restore(f);
+    wake_ssh();
 }
 
 void sshd_ask_gone(struct shsess *s)
@@ -2366,6 +2698,10 @@ static void asks_turn(void)
             ssh_chan_local_free(asks[i].ch);
             asks[i].state = 0;
         } else if (asks[i].state == 2) {
+            if (asks[i].brk) {
+                asks[i].brk = 0;
+                stream_break(asks[i].ch);
+            }
             ssh_chan_local_turn(asks[i].ch);
         }
     }
@@ -2415,11 +2751,16 @@ static void k_data(struct ssh_chan *ch, const uint8_t *d, uint32_t n)
         return;
     }
     {
-        u32 i;
+        u32 i, k;
 
         for (i = 0; i < ARRAY_SIZE(streams); i++)
             if (streams[i].ch == ch && streams[i].turn == ndos_turn) {
                 ndcmd_input(streams[i].arg, d, n);      /* (a native machine's keys) */
+                return;
+            } else if (streams[i].ch == ch && streams[i].turn == ping_turn) {
+                for (k = 0; k < n; k++)                 /* (C3b: Ctrl+C ends a PING -t, a TRACERT) */
+                    if (d[k] == 3)
+                        stream_break(ch);
                 return;
             }
     }
