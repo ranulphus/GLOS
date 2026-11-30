@@ -1861,6 +1861,13 @@ int fat_sector_get(struct fat_vol *v, unsigned long lba, unsigned char out[FAT_S
     return FAT_OK;
 }
 
+int fat_sectors_write(struct fat_vol *v, unsigned long lba, const unsigned char *buf, unsigned long count)
+{
+    int r = begin_write(v);
+
+    return r ? r : write_run(v, lba, buf, count);
+}
+
 int fat_sector_put(struct fat_vol *v, unsigned long lba, const unsigned char in[FAT_SECTOR])
 {
     int err = 0, r = begin_write(v);

@@ -9,6 +9,10 @@
   free PATH         the entry's chain cut by its second cluster's FAT entry made free
   loop PATH         the entry's last cluster pointing back at its first
   dotdot DIR N      the folder's ".." entry's cluster set to N
+  reserve           (DEFRAG's tests) every free cluster made one chain nobody has, its first cluster printed: what
+                    is written next goes into holes, and no data was written to make it so
+  release FIRST     that chain freed again
+  freebytes         the free clusters' bytes, printed (from the FAT: not mdir's spaced-out figure)
 
 PATH: short names from the root, "DIR/FILE.TXT" (upper case, as the volume has them). IMAGE@part: the volume is a
 whole disk's first partition (its start read from the MBR), as Loop A's native disks have it."""
@@ -182,6 +186,16 @@ def main():
         _, e = v.entry(a[0])
         first = v.first_of(e)
         v.set_first(v.dir_offsets(first)[1], int(a[1]))
+    elif what == "reserve":
+        got = [c for c in range(2, v.clusters + 2) if v.get(c) == 0]
+        for i, c in enumerate(got):
+            v.set(c, got[i + 1] if i + 1 < len(got) else v.eoc)
+        print(got[0] if got else 0)
+    elif what == "freebytes":
+        print(sum(1 for c in range(2, v.clusters + 2) if v.get(c) == 0) * v.spc * v.bps)
+    elif what == "release":
+        for c in v.chain(int(a[0])):
+            v.set(c, 0)
     else:
         raise SystemExit("fatdamage: what? %s" % what)
 

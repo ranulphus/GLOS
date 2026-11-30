@@ -1,6 +1,7 @@
 # DEFRAG: plan (GLOS v1, before UAT)
 
-**Status: approved by the owner (2026-11-30, "Approve (Recommended)"); D1 next.** The owner, 2026-11-30: "Do we have a 'defrag' utility in
+**Status: approved by the owner (2026-11-30, "Approve (Recommended)"); D1 built the same day (the engine and its
+host tests); D2 next.** The owner, 2026-11-30: "Do we have a 'defrag' utility in
 GLOS? Ideally graphical but with a console/TTY fallback for use at the command line". The command-line plan of
 2026-11-27 ([cli.md](cli.md)) had left it out ("FAT risks, little use"); CHKDSK's checker (CK1-CK3, [shell.md](shell.md))
 has since given the kernel what a defragmenter stands on. The owner's choices the same day:
@@ -85,20 +86,30 @@ anywhere but on clusters its chain reaches, so no move can lose one.
 - Plain C over fat.c's mounted volume, as fatchk.c is, so the host's tests run it on images.
 - **Looking:** fck_check's walk gives every cluster's owner (fck_room's table), each file's runs, and the pieces
   count; the map is made from it.
-- **Files only:** files in pieces, smallest first; each to the first free run long enough (none: said, left).
+- **Files only:** the files in pieces in the folders' order, each to the first free run long enough (none: left,
+  and tried again in another round if this one moved something, as freed runs may then fit it).
 - **Full:** a cursor from the data area's start; the next cluster the layout wants there: if it is already there,
-  on; if the place holds another file's cluster, that run is moved to free space first (step 1-4 above), then the
-  wanted run is moved in. Needs one free cluster at least; with little free space it goes slowly, never wrongly.
+  on; if the place holds another file's cluster, that run is moved to the free space at the volume's end first
+  (step 1-4 above), then the wanted run is moved in. A file that the room before a staying cluster would cut waits
+  while the largest later file that fits goes there; if none fits, the room is left free and the file goes whole
+  after what stays (whole files first; the free space then in a few runs). Needs one free cluster at least; with
+  little free space it goes slowly, never wrongly.
+- **The end:** FAT32's FSInfo given the free count exactly (fat_set leaves it unknown), and the volume flushed
+  clean (unless it came dirty: fat.c keeps that for ScanDisk, as CHKDSK /F does).
 - **A step:** one move (a run of up to 64 KB), so a caller can draw, stop, and let others run between steps.
 
 ## Tests
 
-- **Host** (tests/host/fatdefrag_test.c and .sh, beside fatchk_test): images of each FAT kind (mkfs.fat), filled
-  with files written interleaved so they are in pieces (fatdamage.py gains `fragment`); each run of `/U` and `/F`
-  must leave fsck.fat -n with nothing to say, every file's sha256 the same, no file in pieces (that free space allowed),
-  and for `/F` one free run. **Stopped anywhere:** the same images with the writes failing after the Nth (for N
-  across a whole run): fsck.fat must find lost clusters at most, every file's sha256 the same, and CHKDSK /F then
-  a clean volume.
+- **Host** (tests/host/fatdefrag_test.c and .sh, beside fatchk_test; **built 2026-11-30, D1**): a FAT12 floppy, a
+  FAT16 and a FAT32 volume (mkfs.fat, mtools) with files in pieces: small files, the rest of the volume taken in the
+  FAT alone (fatdamage.py's `reserve`, so nothing is written for it: the images stay sparse), every third deleted,
+  big files written into the holes, folders grown late, a system, a hidden, a read-only, an empty and a long-named
+  file. Files only, Full, Full /H and Full a cluster a move: fsck.fat -n finds nothing, every file's sha256 the
+  same. **Stopped anywhere:** runs with the writes failing from the Nth on, N spread over a whole run (32, 31 and 15
+  points for FAT12, 16 and 32, for Full and Files only): CHKDSK's checker finds lost clusters at most, every file
+  the same; CHKDSK /F, then fsck.fat finds nothing (but the FAT copies a cut left different, and the dirty bit,
+  which any DOS's cut write leaves); a run again ends, the files the same. Every one passes; the figures are kept
+  in tests/host/fatdefrag.out (25 seconds; 52 KB written).
 - **The shell's** (tests/shell): DEFRAG's lines, refusals (errors first, hosted), /? and the exit codes.
 - **Loop A, natively:** the ssh suite's `defrag` case (an image as D:, fragmented by the host, DEFRAG D: /F over
   SSH, then CHKDSK D: and the files' sums; the text map's screen at a terminal; Esc part way and a second run);
