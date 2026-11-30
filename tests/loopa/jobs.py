@@ -2430,6 +2430,36 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def window_box(png):
+    """The desktop's one window in a shot: its frame's box (left, top, right, bottom), from the desktop's own colour
+    at the screen's corner (MGA-Glide's PNG reader, as same_screen's), or None."""
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png
+    try:
+        w, h, p = mga_png.read_png(png)
+    except (OSError, ValueError, AssertionError):
+        return None
+    bg = p[(2 * w + 2) * 3:(2 * w + 2) * 3 + 3]
+    xs, ys = [], []
+    for y in range(0, h - 30, 2):               # (the task bar at the bottom left out)
+        for x in range(0, w, 2):
+            if p[(y * w + x) * 3:(y * w + x) * 3 + 3] != bg:
+                xs.append(x), ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def shot_pixel(png, at):
+    """A shot's pixel at (x, y), RGB bytes, or None (MGA-Glide's PNG reader)."""
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png
+    try:
+        w, h, p = mga_png.read_png(png)
+    except (OSError, ValueError, AssertionError):
+        return None
+    x, y = at
+    return p[(y * w + x) * 3:(y * w + x) * 3 + 3] if 0 <= x < w and 0 <= y < h else None
+
+
 def termmachine_case(profile, vcard, card):
     """N6c end to end (docs/v1/native-dos.md; the owner's choices of 2026-11-29: DOS text programs through xterm, in
     the Terminal in the card's ROM font, as seamless as possible), on a native boot: in the Terminal (TERM.EXE, a
@@ -2437,7 +2467,11 @@ def termmachine_case(profile, vcard, card):
     own; the machine sends the alternate screen and its screen's size (CSI ?1049h, 8;25;80 t, 4;400;640 t), and the
     Terminal takes the ROM's 8x16 font, its window fitted (TERM rom-font height=16 cols=80 rows=25); when the
     program ends, ?1049l, and the Terminal's own font and the shell's lines come back (TERM rom-font back). A shot
-    of each; the machine started and ended (GLOS-NDOS start/end, code 0)."""
+    of each; the machine started and ended (GLOS-NDOS start/end, code 0). The Terminal is in the ROM's 8x16 from
+    its start, the shell too (the owner, 2026-11-30: "as seamless as possible"), so before, during and after, its
+    window is the same: the three shots' window the same size and place (only the text differs); and in DOS's colours
+    (the owner, 2026-11-30: "DOS's: grey on black"), so the empty screen below the text is the same colour before as
+    in the program's."""
     import threading
     import time
     tag = "%s-%s" % (profile, vcard)
@@ -2480,10 +2514,12 @@ def termmachine_case(profile, vcard, card):
                                 stderr=subprocess.STDOUT)
         threading.Thread(target=reader, args=(term,), daemon=True).start()
         checks["fonts"] = until("TERM rom-fonts 16=1 14=1 8=1")
+        checks["rom-default"] = until("TERM rom-font default on")
         time.sleep(4)
         agent.ssh("glos type c:\\n")
         agent.ssh("glos type cd \\\\test\\n")
         time.sleep(2)
+        shot("before.png")
         agent.ssh("glos type scrdraw wait 8\\n")
         checks["rom16"] = until("TERM rom-font height=16 cols=80 rows=25")
         time.sleep(3)
@@ -2500,6 +2536,16 @@ def termmachine_case(profile, vcard, card):
             term.kill()
         with open(os.path.join(out, "term.txt"), "w") as f:
             f.write("\n".join(lines))
+    frames = [window_box(os.path.join(out, n)) for n in ("before.png", "machine16.png", "back.png")]
+    checks["same-window"] = frames[0] is not None and frames[0] == frames[1] == frames[2]
+    if not checks["same-window"]:
+        notes.append("windows %s" % frames)
+    if frames[0]:                               # (a point of the empty screen low in the window, left of any text)
+        at = (frames[0][0] + 16, frames[0][3] - 48)
+        cols = [shot_pixel(os.path.join(out, n), at) for n in ("before.png", "machine16.png", "back.png")]
+        checks["same-colours"] = cols[0] is not None and cols[0] == cols[1] == cols[2]
+        if not checks["same-colours"]:
+            notes.append("background at %s: %s" % (at, cols))
     text = agent.wait()
     checks["machine"] = bool(re.search(r"GLOS-NDOS start prog=SCRDRAW\.EXE .* drives=system", text)) \
         and bool(re.search(r"GLOS-NDOS end prog=SCRDRAW\.EXE code=0 ", text))
