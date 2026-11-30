@@ -65,10 +65,15 @@ static void set_device(struct dos_files *t, unsigned i, int dev, unsigned owner)
     t->k[i].dev = dev;
 }
 
+static void locks_off(struct dos_files *t, int i, unsigned psp);
+static void shares_off(struct dos_files *t, int i);
+
 void dos_files_init(struct dos_files *t, unsigned char *m, unsigned long table, unsigned n)
 {
     unsigned char *h;
 
+    locks_off(t, -1, 0);                        /* (a table made where an ended machine's was: none of its) */
+    shares_off(t, -1);
     memset(t, 0, sizeof *t);
     t->m = m;
     t->table = table;
@@ -165,6 +170,57 @@ static void refresh(struct dos_files *t, unsigned i)
 }
 
 /* An entry for a file just opened: its fields from its directory entry. */
+/* ---- DOS's sharing between machines (N6a): every open file's sharing mode in one table, so that an open in one
+   machine meets the others' opens as SHARE has them (RBIL's table: share.c), the system VM's DOS's as well. An
+   entry is put in by fill (its file open) and taken out by release (its last handle closed); share_with looks at
+   it, an open's check and its entry made under the volume's own lock (fsv's, which may be taken again), so no
+   other open of the volume comes between. The table under the guard (files.h). */
+#define DOS_SHARES 256
+
+static struct dos_share_ent {
+    struct dos_files *t;                /* 0: free */
+    unsigned entry, mode;
+    const struct fsv_vol *v;
+    const struct fsv_node *node;
+} shares[DOS_SHARES];
+
+static void guard(int on);
+
+static void share_add(struct dos_files *t, unsigned i, const struct fsv_vol *v, unsigned mode)
+{
+    unsigned k;
+
+    guard(1);
+    for (k = 0; k < DOS_SHARES && shares[k].t; k++)
+        ;
+    if (k < DOS_SHARES) {                       /* (none free: this open is seen by its own machine's alone) */
+        shares[k].t = t, shares[k].entry = i, shares[k].mode = mode;
+        shares[k].v = v, shares[k].node = t->k[i].f.n;
+    }
+    guard(0);
+}
+
+/* The entries of table t matching entry i (all: i < 0) taken out. */
+static void shares_off(struct dos_files *t, int i)
+{
+    unsigned k;
+
+    guard(1);
+    for (k = 0; k < DOS_SHARES; k++)
+        if (shares[k].t == t && (i < 0 || shares[k].entry == (unsigned)i))
+            shares[k].t = 0;
+    guard(0);
+}
+
+/* The volume's lock held round an open's check and its entry (fsv's lock is the volume's mutex: kmutex.h). */
+static void vol_hold(struct fsv_vol *v, int on)
+{
+    if (on && v->lk.lock)
+        v->lk.lock(v->lk.ctx);
+    else if (!on && v->lk.unlock)
+        v->lk.unlock(v->lk.ctx);
+}
+
 static void fill(struct dos_files *t, unsigned i, struct fsv_vol *v, unsigned drive, const char *path, unsigned mode,
                  unsigned owner)
 {
@@ -190,6 +246,8 @@ static void fill(struct dos_files *t, unsigned i, struct fsv_vol *v, unsigned dr
     wr16(e + 0x31, owner);
     t->k[i].dev = DOS_DEV_NONE;
     refresh(t, i);
+    shares_off(t, (int)i);                      /* (an entry made again: its last file's gone) */
+    share_add(t, i, v, mode);
 }
 
 /* Whether a new open with mode of the file at (dir, index) goes beside the entries already open on it. */
@@ -212,7 +270,19 @@ static int share_with(struct dos_files *t, struct fsv_vol *v, const char *path, 
         if (r == DOS_SHARE_INT24)
             return DOS_ESHARE;
     }
-    return 0;
+    r = 0;                                      /* ... and every other machine's opens of it (N6a) */
+    guard(1);
+    for (i = 0; i < DOS_SHARES && !r; i++) {
+        const struct dos_share_ent *x = &shares[i];
+        int y;
+
+        if (!x->t || x->t == t || x->v != v || !x->node || x->node->dir != fe.dir || x->node->index != fe.index)
+            continue;
+        y = dos_share(x->mode & 0xFF, mode & 0xFF);
+        r = y == DOS_SHARE_NO ? DOS_EACCES : y == DOS_SHARE_INT24 ? DOS_ESHARE : 0;
+    }
+    guard(0);
+    return r;
 }
 
 static int fsv_access(unsigned mode)
@@ -237,13 +307,15 @@ int dos_open(struct dos_files *t, unsigned psp, struct fsv_vol *v, unsigned driv
         set_device(t, (unsigned)i, dev, psp);
         wr16(entry(t, (unsigned)i) + 2, mode);
     } else {
+        vol_hold(v, 1);
         r = share_with(t, v, path, mode);
+        if (!r && (r = fsv_open(v, path, fsv_access(mode), FSV_DENY_NONE, &t->k[i].f)) != 0)
+            r = dos_err(r);
+        if (!r)
+            fill(t, (unsigned)i, v, drive, path, mode, psp);
+        vol_hold(v, 0);
         if (r)
             return r;
-        r = fsv_open(v, path, fsv_access(mode), FSV_DENY_NONE, &t->k[i].f);
-        if (r)
-            return dos_err(r);
-        fill(t, (unsigned)i, v, drive, path, mode, psp);
     }
     wr16(entry(t, (unsigned)i), 1);
     j[hd] = (unsigned char)i;
@@ -328,14 +400,26 @@ int dos_create(struct dos_files *t, unsigned psp, struct fsv_vol *v, unsigned dr
     return 0;
 }
 
-/* ---- 5Ch's locks */
+/* ---- 5Ch's locks: every machine's in one table (files.h) */
 
-static int same_file(struct dos_files *t, unsigned i, unsigned j)
+static struct dos_lock {
+    struct dos_files *t;                /* the table whose entry locked it; 0: free */
+    unsigned entry, psp;
+    const struct fsv_node *node;        /* its file: the volume's node, every machine's handles on it the same */
+    unsigned long off, len;
+} locks[DOS_LOCKS];
+
+void (*dos_files_guard)(int on);
+
+static void guard(int on)
 {
-    struct fsv_file *a = &t->k[i].f, *b = &t->k[j].f;
+    if (dos_files_guard)
+        dos_files_guard(on);
+}
 
-    return i == j || (refs(t, j) && !t->k[j].dev && a->n && b->n && a->v == b->v && a->n->dir == b->n->dir
-                      && a->n->index == b->n->index);
+static const struct fsv_node *node_of(struct dos_files *t, unsigned i)
+{
+    return t->k[i].dev ? 0 : t->k[i].f.n;
 }
 
 static int overlap(const struct dos_lock *l, unsigned long off, unsigned long len)
@@ -343,64 +427,97 @@ static int overlap(const struct dos_lock *l, unsigned long off, unsigned long le
     return len && l->len && off <= l->off + (l->len - 1) && l->off <= off + (len - 1);
 }
 
-/* Whether n bytes at pos of entry i's file are another's to read and write: locked through another entry, or
-   by another program. */
+/* Whether n bytes at pos of entry i's file are another's to read and write: locked through another entry (of
+   this machine or another's), or by another program. */
 static int locked(struct dos_files *t, unsigned i, unsigned psp, unsigned long pos, unsigned long n)
 {
+    const struct fsv_node *nd = node_of(t, i);
     unsigned k;
+    int r = 0;
 
-    for (k = 0; k < DOS_LOCKS; k++) {
-        const struct dos_lock *l = &t->lock[k];
+    if (!nd)
+        return 0;
+    guard(1);
+    for (k = 0; k < DOS_LOCKS && !r; k++) {
+        const struct dos_lock *l = &locks[k];
 
-        if (l->used && (l->entry != i || l->psp != psp) && same_file(t, i, l->entry) && overlap(l, pos, n))
-            return 1;
+        if (l->t && (l->t != t || l->entry != i || l->psp != psp) && l->node == nd && overlap(l, pos, n))
+            r = 1;
     }
-    return 0;
+    guard(0);
+    return r;
 }
 
 int dos_lock(struct dos_files *t, unsigned psp, unsigned h, int unlock, unsigned long off, unsigned long len)
 {
-    int i = held(t, psp, h);
+    int i = held(t, psp, h), r = -1;
+    const struct fsv_node *nd;
     struct dos_lock *spare = 0;
     unsigned k;
 
     if (i < 0)
         return DOS_EBADF;
-    if (t->k[i].dev)
+    if (t->k[i].dev || !(nd = node_of(t, (unsigned)i)))
         return 0x01;
-    for (k = 0; k < DOS_LOCKS; k++) {
-        struct dos_lock *l = &t->lock[k];
+    guard(1);
+    for (k = 0; k < DOS_LOCKS && r < 0; k++) {
+        struct dos_lock *l = &locks[k];
 
-        if (!l->used) {
+        if (!l->t) {
             if (!spare)
                 spare = l;
             continue;
         }
         if (unlock) {
-            if (l->entry == (unsigned)i && l->psp == psp && l->off == off && l->len == len) {
-                l->used = 0;
-                return 0;
+            if (l->t == t && l->entry == (unsigned)i && l->psp == psp && l->off == off && l->len == len) {
+                l->t = 0;
+                r = 0;
             }
-        } else if (same_file(t, (unsigned)i, l->entry) && overlap(l, off, len)) {
-            return 0x21;
+        } else if (l->node == nd && overlap(l, off, len)) {
+            r = 0x21;
         }
     }
-    if (unlock)
-        return 0x21;
-    if (!spare)
-        return 0x24;
-    spare->used = 1;
-    spare->entry = (unsigned char)i;
-    spare->psp = psp;
-    spare->off = off;
-    spare->len = len;
-    return 0;
+    if (r < 0) {
+        if (unlock)
+            r = 0x21;
+        else if (!spare)
+            r = 0x24;
+        else {
+            spare->t = t;
+            spare->entry = (unsigned)i;
+            spare->psp = psp;
+            spare->node = nd;
+            spare->off = off;
+            spare->len = len;
+            r = 0;
+        }
+    }
+    guard(0);
+    return r;
+}
+
+/* The regions of table t matching entry i (all: i < 0) and psp (any: psp 0) given up. */
+static void locks_off(struct dos_files *t, int i, unsigned psp)
+{
+    unsigned k;
+
+    guard(1);
+    for (k = 0; k < DOS_LOCKS; k++)
+        if (locks[k].t == t && (i < 0 || locks[k].entry == (unsigned)i) && (!psp || locks[k].psp == psp))
+            locks[k].t = 0;
+    guard(0);
+}
+
+void dos_locks_drop(struct dos_files *t)
+{
+    locks_off(t, -1, 0);
+    shares_off(t, -1);
 }
 
 /* One handle's hold on entry i given up: the file closed when none is left, its locks gone. */
 static void release(struct dos_files *t, unsigned i)
 {
-    unsigned n = refs(t, i), k;
+    unsigned n = refs(t, i);
 
     if (n > 1) {
         /* (one of several handles closed: the file's size goes to the disk now, as DOS writes it at each
@@ -410,9 +527,8 @@ static void release(struct dos_files *t, unsigned i)
         wr16(entry(t, i), n - 1);
         return;
     }
-    for (k = 0; k < DOS_LOCKS; k++)
-        if (t->lock[k].used && t->lock[k].entry == i)
-            t->lock[k].used = 0;
+    locks_off(t, (int)i, 0);
+    shares_off(t, (int)i);
     if (!t->k[i].dev && t->k[i].f.n)
         fsv_close(&t->k[i].f);
     t->k[i].cd = 0;
@@ -601,18 +717,28 @@ static int fcb_attach(struct dos_files *t, struct dos_fcb_k *f, int create, unsi
             r = fsv_create(f->v, f->path, (unsigned char)(attr & (FAT_A_RDONLY | FAT_A_HIDDEN | FAT_A_SYSTEM)), 1,
                            FSV_RW, FSV_DENY_NONE, &t->k[i].f);
         } else {
-            if ((r = share_with(t, f->v, f->path, mode)) != 0)
+            vol_hold(f->v, 1);
+            if ((r = share_with(t, f->v, f->path, mode)) != 0) {
+                vol_hold(f->v, 0);
                 return r;
+            }
             r = f->ro ? FAT_EACCES : fsv_open(f->v, f->path, FSV_RW, FSV_DENY_NONE, &t->k[i].f);
             if (r == FAT_EACCES && fsv_lookup(f->v, f->path, &fe) == FAT_OK && (fe.attr & FAT_A_RDONLY)) {
                 mode = 0x8000;
                 f->ro = 1;
                 r = fsv_open(f->v, f->path, FSV_READ, FSV_DENY_NONE, &t->k[i].f);
             }
+            if (!r)
+                fill(t, (unsigned)i, f->v, f->drive, f->path, mode, f->psp);
+            vol_hold(f->v, 0);
+            if (r)
+                return dos_err(r);
         }
-        if (r)
-            return dos_err(r);
-        fill(t, (unsigned)i, f->v, f->drive, f->path, mode, f->psp);
+        if (create) {
+            if (r)
+                return dos_err(r);
+            fill(t, (unsigned)i, f->v, f->drive, f->path, mode, f->psp);
+        }
     }
     wr16(entry(t, (unsigned)i), 1);
     f->entry = i;
@@ -728,7 +854,5 @@ void dos_close_all(struct dos_files *t, unsigned psp)
             fcb_drop(t, &t->fcb[h]);
             t->fcb[h].ticket = 0;
         }
-    for (h = 0; h < DOS_LOCKS; h++)             /* (those on handles a child of its inherited, still open) */
-        if (t->lock[h].used && t->lock[h].psp == psp)
-            t->lock[h].used = 0;
+    locks_off(t, -1, psp);                      /* (those on handles a child of its inherited, still open) */
 }

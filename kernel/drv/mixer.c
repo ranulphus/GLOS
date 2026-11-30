@@ -41,6 +41,7 @@
 #include "kprintf.h"
 #include "midi.h"
 #include "mixer.h"
+#include "ndm.h"
 #include "mixgain.h"
 #include "mm.h"
 #include "pci.h"
@@ -352,6 +353,7 @@ static void fill(s16 *out, u32 frames, const struct trapframe *tf)
                 take(&st[i], frames, tf);
     }
     vsbdev_mix(mx.acc, frames, mx.rate);        /* what a DOS program plays on the virtual Sound Blaster */
+    ndm_mix(mx.acc, frames, mx.rate);           /* ... and the native machines on theirs (N6b) */
     cdaudio_mix(mx.acc, frames, mx.rate);       /* a CD's audio, read digitally (cdrom.c, N4's C6) */
     {
         u16 peak[2] = { 0, 0 };

@@ -14,6 +14,8 @@
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "ndm.h"
+#include "sched.h"
 #include "vm.h"
 #include "vpic.h"
 
@@ -322,12 +324,13 @@ static void fn_rmcb(struct trapframe *tf, u32 fn)
         dctx->rmcb[i].pm.b32 = dctx->bits32;
         dctx->rmcb[i].regs.sel = (u16)tf->es;
         dctx->rmcb[i].regs.off = r_di(tf);
-        SET16(tf->ecx, vm.loader_cs);
-        SET16(tf->edx, vm.bi->rmcb_off + 2 * i);
+        SET16(tf->ecx, dpmi_stub()->cs);       /* (a machine's in its BIOS page: N6d) */
+        SET16(tf->edx, dpmi_stub()->rmcb + 2 * i);
         return ok(tf);
     }
-    i = (dx(tf) - vm.bi->rmcb_off) / 2;
-    if (cx(tf) != vm.loader_cs || dx(tf) < vm.bi->rmcb_off || i >= NRMCB || !rmcb_mine(i) || !dctx->rmcb[i].used)
+    i = (dx(tf) - dpmi_stub()->rmcb) / 2;
+    if (cx(tf) != dpmi_stub()->cs || dx(tf) < dpmi_stub()->rmcb || i >= NRMCB || !rmcb_mine(i)
+        || !dctx->rmcb[i].used)
         return fail(tf, 0x8024);
     dctx->rmcb[i].used = 0;
     rmcb_owner[i] = 0;
@@ -339,8 +342,9 @@ static void fn_rmcb(struct trapframe *tf, u32 fn)
 
 static int is_rmcb(u32 v)
 {
+    const struct dpmi_stub *s = dpmi_stub();
     u32 ip = v & 0xFFFF;
-    return (v >> 16) == vm.loader_cs && ip >= vm.bi->rmcb_off && ip < vm.bi->rmcb_off + 2 * NRMCB;
+    return (v >> 16) == s->cs && ip >= s->rmcb && ip < s->rmcb + 2u * NRMCB;
 }
 
 /* A handler taking a code selector of the client's (or the host's own default back). */
@@ -597,8 +601,8 @@ static void fn_vendor(struct trapframe *tf)
         if (user_rd((u16)tf->ds, r_si(tf) + i, &name[i], 1) != 0 || !name[i])
             break;
     name[i] = 0;
-    if (strcmp(name, "GLOS") != 0)              /* DOS/4GW asks for its own: no */
-        return fail(tf, 0x8001);
+    if (strcmp(name, "GLOS") != 0 || dctx->machine)    /* DOS/4GW asks for its own: no (nor GLOS's, from a */
+        return fail(tf, 0x8001);                /* machine's client yet: N6d) */
     tf->es = SEL_TRAMP;
     if (dctx->bits32)
         tf->edi = TR_VENDOR;
@@ -620,8 +624,9 @@ void dpmi_vendor_2f(struct trapframe *tf)
         if (user_rd((u16)tf->ds, r_si(tf) + i, &name[i], 1) != 0 || !name[i])
             break;
     name[i] = 0;
-    if (!strcmp(name, "GLOS"))
-        at = TR_VENDOR;
+    if (!strcmp(name, "GLOS") && !dctx->machine)
+        at = TR_VENDOR;                         /* (not a machine's client's yet: the API is the system VM's
+                                                   programs' and apps', N6d) */
     else if (!strcmp(name, "MS-DOS"))
         at = TR_MSDOS;
     if (vm.bi->flags & BI_F_DPMITRACE)
@@ -670,15 +675,15 @@ static void dispatch(struct trapframe *tf)
     case 0x0303: case 0x0304: fn_rmcb(tf, fn); return;
     case 0x0305:
         SET16(tf->eax, 0);                      /* no state to save */
-        SET16(tf->ebx, vm.loader_cs);
-        SET16(tf->ecx, vm.bi->retf_off);
+        SET16(tf->ebx, dpmi_stub()->cs);
+        SET16(tf->ecx, dpmi_stub()->retf);
         SET16(tf->esi, SEL_TRAMP);
         if (dctx->bits32) tf->edi = TR_SAVE; else SET16(tf->edi, TR_SAVE);
         ok(tf);
         return;
     case 0x0306:
-        SET16(tf->ebx, vm.loader_cs);
-        SET16(tf->ecx, vm.bi->bp_raw_off);
+        SET16(tf->ebx, dpmi_stub()->cs);
+        SET16(tf->ecx, dpmi_stub()->raw);
         SET16(tf->esi, SEL_TRAMP);
         if (dctx->bits32) tf->edi = TR_RAW; else SET16(tf->edi, TR_RAW);
         ok(tf);
@@ -687,7 +692,11 @@ static void dispatch(struct trapframe *tf)
         SET16(tf->eax, 0x005A);                 /* 0.90 */
         SET16(tf->ebx, 0x0001);                 /* 32-bit host; reflection in V86 mode; no virtual memory */
         SETLO(tf->ecx, vm.bi->cpu_family > 6 ? 6 : vm.bi->cpu_family);
-        SET16(tf->edx, (u32)vm.pic.p[0].base << 8 | vm.pic.p[1].base);
+        {
+            const struct vpic *p = current->user == TU_NDOS ? ndm_pic(current->ctx) : &vm.pic;   /* (a machine's own) */
+
+            SET16(tf->edx, (u32)p->p[0].base << 8 | p->p[1].base);
+        }
         ok(tf);
         return;
     case 0x0500: case 0x0501: case 0x0502: case 0x0503: case 0x0800: case 0x0801:

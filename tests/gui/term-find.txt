@@ -7,7 +7,7 @@
 # stand-in draws each window by itself.)
 # (The first prompt's drive letter is masked, 11 81 7 10: hosted Loop A's shell starts on A:, the floppy DOS
 # started from, a native GLOS's on C:, its own; the host's golden has A:. 2026-11-29)
-run TERM.EXE
+run TERM.EXE -theme
 wait "Terminal"
 type c:\n
 type cd \\term\n

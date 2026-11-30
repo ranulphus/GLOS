@@ -20,6 +20,7 @@
 #include "arch.h"
 #include "clock.h"
 #include "dpmi.h"
+#include "kmutex.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -173,7 +174,13 @@ struct nvol {
     int removable, mounted, line;               /* line: 1 the drive has a change line, 0 not, -1 not asked */
     u32 used_at, failed_at;
     struct bi_disk geo;
+    struct kmutex mx;                           /* its fsv calls, one thread's at a time (N6a: the system VM's,
+                                                   the native machines', DISK's) */
 };
+
+static void nv_lock(void *ctx) { kmutex_lock(&((struct nvol *)ctx)->mx); }
+static void nv_unlock(void *ctx) { kmutex_unlock(&((struct nvol *)ctx)->mx); }
+
 static struct nvol own;
 static struct nvol *flop[2];                    /* A:, B: */
 
@@ -201,18 +208,74 @@ static int flop_changed(struct nvol *n)
 static int xd_read(struct xdisk *x, unsigned long lba, unsigned char *buf, unsigned count);
 static int xd_write(struct xdisk *x, unsigned long lba, const unsigned char *buf, unsigned count);
 
+/* A fixed volume's sectors, on the thread that asks: GLOS's IDE driver (through the disk cache), or the BIOS's
+   calls (the VM thread's alone). Nonzero: an error. */
+static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    if (!n->dev)
+        return bios_rw(n->bd, write, (u32)(n->base + lba), buf, count) != 0;
+    if (write)
+        return cache_kwrite(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
+    return cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
+}
+
+/* ... for a native machine's thread (N6a): GLOS's IDE driver from that thread while the disk cache traps every
+   INT 13h (the BIOS's own calls on a hard disk then hold the channels: cache.c, ide_hold); else, and for a BIOS's
+   disk, the work posted to the VM thread, which may do it inside a call of its own while it waits for the
+   volume's lock (inline_ok: this thread may hold it). */
+struct offvm {
+    struct vm_work w;
+    struct nvol *n;
+    int write;
+    unsigned long lba;
+    unsigned char *buf;
+    unsigned count;
+    int r;
+};
+static struct waitq offvm_q;
+
+static int offvm_fn(struct vm_work *w, struct trapframe *tf)
+{
+    struct offvm *o = (struct offvm *)w;
+
+    (void)tf;
+    o->r = rw_here(o->n, o->write, o->lba, o->buf, o->count);
+    return 0;
+}
+
+static void offvm_done(void) { thread_wake(&offvm_q); }
+
+static int rw_off_vm(struct nvol *n, int write, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    struct offvm o;
+
+    if (n->dev && cache_trapping())
+        return rw_here(n, write, lba, buf, count);
+    memset(&o, 0, sizeof o);
+    o.n = n, o.write = write, o.lba = lba, o.buf = buf, o.count = count;
+    o.w.fn = offvm_fn;
+    o.w.done = offvm_done;
+    o.w.patience = 64;
+    o.w.inline_ok = 1;
+    while (vm_post(&o.w) != 0)                  /* (another's work first) */
+        thread_sleep_until(timer_ticks() + 2);
+    while (o.w.state != VW_DONE)
+        thread_wait(&offvm_q, timer_ticks() + 256);
+    return o.r;
+}
+
 static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
 {
     struct nvol *n = ctx;
 
     if (n->x)
         return xd_read(n->x, n->base + lba, buf, count);
+    if (current != vm.thread)
+        return rw_off_vm(n, 0, lba, buf, count);
     vd_window();
     if (given_up)
         return 1;                               /* (a kill: the call is being given up) */
-    if (!n->dev)
-        return bios_rw(n->bd, 0, (u32)(n->base + lba), buf, count) != 0;
-    return cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
+    return rw_here(n, 0, lba, buf, count);
 }
 
 static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
@@ -221,6 +284,8 @@ static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsig
 
     if (n->x)
         return xd_write(n->x, n->base + lba, buf, count);
+    if (current != vm.thread)
+        return rw_off_vm(n, 1, lba, (unsigned char *)buf, count);
     vd_window();
     if (given_up)
         return 1;
@@ -228,9 +293,7 @@ static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsig
         n->mounted = 0;
         return 1;
     }
-    if (!n->dev)
-        return bios_rw(n->bd, 1, (u32)(n->base + lba), (u8 *)buf, count) != 0;
-    return cache_kwrite(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
+    return rw_here(n, 1, lba, (unsigned char *)buf, count);
 }
 
 static unsigned long c_now(void *ctx)
@@ -244,6 +307,15 @@ static unsigned long c_now(void *ctx)
         return 0;
     dos_from_seconds(local - 315532800u, &d, &t);
     return (unsigned long)dos_pack_date(&d) << 16 | dos_pack_time(&t);
+}
+
+/* fsv_mount for n, its lock n's own. */
+static int nv_mount(struct nvol *n)
+{
+    struct fsv_lock lk;
+
+    lk.lock = nv_lock, lk.unlock = nv_unlock, lk.ctx = n;
+    return fsv_mount(&n->v, c_read, c_write, c_now, n, 437, &lk);
 }
 
 static int fat_first(const unsigned char *s);
@@ -310,7 +382,7 @@ static struct fsv_vol *vd_media(void *ctx, int drive, unsigned *err)
     }
     n->geo.spt = bs[0x18] | (u32)bs[0x19] << 8;
     n->geo.heads = bs[0x1A] | (u32)bs[0x1B] << 8;
-    if (fsv_mount(&n->v, c_read, c_write, c_now, n, 437, 0) != 0) {
+    if (nv_mount(n) != 0) {
         n->failed_at = timer_ticks() | 1;
         return 0;
     }
@@ -421,7 +493,7 @@ static void mount_c(void)
         own.dev = cbios ? 0 : cdev;
         own.bd = bdsk;
         own.base = cbase;
-        r = fsv_mount(&own.v, c_read, c_write, c_now, &own, 437, 0);
+        r = nv_mount(&own);
     }
     letter = vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES ? (int)vm.bi->boot_drive - 1 : 2;
     vd.vol[letter] = r == 0 ? &own.v : 0;
@@ -473,7 +545,7 @@ static void mount_c(void)
             break;
         memset(n, 0, sizeof *n);
         n->dev = dev, n->bd = bd, n->base = bv->start;
-        m = fsv_mount(&n->v, c_read, c_write, c_now, n, 437, 0);
+        m = nv_mount(n);
         kprintf("GLOS-NATIVE step=drive %c: dl=%02x disk=%s base=%u type=%02x mount=%d\n", 'A' + (int)bv->letter, (u32)bv->dl,
                 dev ? dev->model : "bios", (u32)bv->start, (u32)bv->type, m);
         if (m != 0)
@@ -628,7 +700,7 @@ static void ems_entry(void)
     vm_wr8(h + 0x14, 0x63), vm_wr8(h + 0x15, 0xC0);
     arpl[V67] = (u32)seg << 16 | 0x14;
     set_vec(0x67, arpl[V67]);
-    dos_emm_dev = 1;
+    vd.emm_dev = 1;
 }
 
 /* ---- interrupts during a call
@@ -730,6 +802,8 @@ int vdos_init(struct bootinfo *bi)
     unsigned long a;
     u8 *mem = vm_ptr(0);
     int i;
+
+    dos_files_guard = kguard;                   /* (5Ch's regions: one table for every machine, N6a) */
 
     if (dos_m_init_vm(&vd, mem, (unsigned long)low_top * 16, psp, top, low_top, 0,
                       bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? (int)bi->boot_drive - 1 : 2, 437, X_PARAS,
@@ -991,6 +1065,51 @@ void vdos_mouse_irq(void)
 
 /* ---- images as CD drives (C7: glos cdrom, sshd.c) */
 
+/* ---- native machines on the system VM's drives (N6a: vdos.h) */
+
+static int machine_drive(u32 k)
+{
+    struct fsv_vol *fv = k < DOS_DRIVES ? vd.vol[k] : 0;
+
+    return fv && !(vd.removable >> k & 1) && !(vd.cdrives >> k & 1) && !((struct nvol *)fv)->x;
+}
+
+int vdos_machine_drives(struct dos_m *m)
+{
+    u32 k, valid = 0, f;
+    int n = 0;
+
+    if (!ready || !mounted)
+        return 0;
+    f = irq_save();
+    for (k = 0; k < DOS_DRIVES; k++) {
+        int ok = machine_drive(k);
+
+        m->vol[k] = ok ? vd.vol[k] : 0;
+        if (ok)
+            valid |= 1u << k, n++;
+    }
+    m->cds.valid = valid;
+    irq_restore(f);
+    return n;
+}
+
+struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
+{
+    u32 k = 2;
+
+    if (!ready || !mounted)
+        return 0;
+    if (path && path[0] && path[1] == ':')
+        k = (u32)((path[0] >= 'a' && path[0] <= 'z' ? path[0] - 32 : path[0]) - 'A');
+    else if (vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES)
+        k = vm.bi->boot_drive - 1;
+    if (!machine_drive(k))
+        return 0;
+    *drive = (int)k;
+    return vd.vol[k];
+}
+
 static int free_letter(void)
 {
     int k, top = 2;
@@ -1207,7 +1326,7 @@ int vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *bu
         }
         memset(v, 0, sizeof *v);
         v->x = x, v->base = vols[k].start;
-        if (fsv_mount(&v->v, c_read, c_write, c_now, v, 437, 0) != 0) {
+        if (nv_mount(v) != 0) {
             kfree(v);
             continue;
         }
@@ -1467,27 +1586,3 @@ int vdos_arpl(struct trapframe *tf)
     return 1;
 }
 
-/* (CK3, CHKDSK /F) A fixed disk's volume of the system VM's own DOS (not a floppy, a CD or a disk that comes and
-   goes): N6a's, the same body, so that its merge takes one copy. */
-static int machine_drive(u32 k)
-{
-    struct fsv_vol *fv = k < DOS_DRIVES ? vd.vol[k] : 0;
-
-    return fv && !(vd.removable >> k & 1) && !(vd.cdrives >> k & 1) && !((struct nvol *)fv)->x;
-}
-
-struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
-{
-    u32 k = 2;
-
-    if (!ready || !mounted)
-        return 0;
-    if (path && path[0] && path[1] == ':')
-        k = (u32)((path[0] >= 'a' && path[0] <= 'z' ? path[0] - 32 : path[0]) - 'A');
-    else if (vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES)
-        k = vm.bi->boot_drive - 1;
-    if (!machine_drive(k))
-        return 0;
-    *drive = (int)k;
-    return vd.vol[k];
-}

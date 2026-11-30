@@ -21,6 +21,7 @@
 #include "dos.h"
 #include "../drv/ide.h"
 #include "io.h"
+#include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "ndcmd.h"
@@ -42,11 +43,15 @@ struct ndcmd {
     int code, gone, eof;
     void (*kick)(void);
     struct ndm *machine;                /* NDOS RUN's, while it runs: what the client types goes to it */
+    int exclusive;                      /* FORMAT: no other NDOS command meanwhile (the rest run side by side: N6a) */
+    char run_tail[130];                 /* RUN's command tail (its own: commands run at once) */
+    char rd[4096];                      /* RUN's reads of its machine (a screen's changes come a row at a time) */
     u8 pre[1024];                       /* ... and what was typed before it started */
     u32 npre;
 };
 
-static int busy;
+static int busy, shared;                /* an exclusive command running; the others running */
+static struct kmutex mount_mx;          /* (the native volume mounted once, whoever asks first) */
 
 static void say(struct ndcmd *c, const char *fmt, ...)
 {
@@ -120,6 +125,10 @@ static int disk_io(struct ata_dev *d, int op, unsigned long lba, unsigned n, voi
 /* ---- the native volume */
 
 static struct fsv_vol vol;
+static struct kmutex vol_mx;                    /* (machines on it at once: N6a) */
+static void vol_lock(void *ctx) { kmutex_lock(ctx); }
+static void vol_unlock(void *ctx) { kmutex_unlock(ctx); }
+static const struct fsv_lock vol_lk = { vol_lock, vol_unlock, &vol_mx };
 static struct ata_dev *vdev;
 static unsigned long vbase;
 static int vmounted;
@@ -198,7 +207,19 @@ static int native_part(struct ata_dev *a, unsigned char *s, struct mbr_part *fou
     return 0;
 }
 
+static int mount_locked(struct ndcmd *c);
+
 static int mount(struct ndcmd *c)
+{
+    int r;
+
+    kmutex_lock(&mount_mx);
+    r = mount_locked(c);
+    kmutex_unlock(&mount_mx);
+    return r;
+}
+
+static int mount_locked(struct ndcmd *c)
 {
     static unsigned char s[512];
     struct mbr_part p;
@@ -212,7 +233,7 @@ static int mount(struct ndcmd *c)
             continue;
         vdev = a;
         vbase = p.start;
-        r = fsv_mount(&vol, vrd, vwr, vnow, 0, 437, 0);
+        r = fsv_mount(&vol, vrd, vwr, vnow, 0, 437, &vol_lk);
         if (r) {
             say(c, "NDOS: disk %d's native volume can't be read (%d)\n", i, r);
             return -1;
@@ -291,17 +312,19 @@ static int cmd_format(struct ndcmd *c, u32 n)
 
 static int cmd_disks(struct ndcmd *c)
 {
-    static unsigned char s[512];
+    static unsigned char s[512];                /* (under mount_mx: DISKS may run beside another command, N6a) */
     struct mbr_part p;
     struct ata_dev *a;
     int i;
 
+    kmutex_lock(&mount_mx);
     for (i = 0; (a = ide_dev(i)) != 0; i++) {
         if (!a->present)
             continue;
         say(c, "%d %s %u MB \"%s\" %s\n", i, a->atapi ? "atapi" : "ata", (u32)(a->sectors_lo / 2048), a->model,
             a->atapi ? "" : native_part(a, s, &p) == 0 ? "native" : is_blank(s) ? "blank" : "in use");
     }
+    kmutex_unlock(&mount_mx);
     return 0;
 }
 
@@ -423,13 +446,11 @@ static int cmd_copy(struct ndcmd *c, const char *arg)
     return 0;
 }
 
-static struct ndcmd *running_cmd;
-
-static void relay(void)
+static void relay(void *ctx)
 {
-    struct ndcmd *c = running_cmd;
+    struct ndcmd *c = ctx;
 
-    if (c && c->kick)
+    if (c->kick)
         c->kick();
 }
 
@@ -438,23 +459,36 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     char name[128], dospath[132], *tail;
     const char *path;
     struct ndm *m;
-    int code = 255, e;
+    int code = 255, e, flags = 0;
 
+    while (*arg == ' ')
+        arg++;
+    if ((arg[0] == '/' || arg[0] == '-') && (arg[1] == 'T' || arg[1] == 't') && arg[2] == ' ') {
+        flags |= NDM_SCREEN;                    /* (/T: its screen, as a terminal shows it: N6c) */
+        arg += 3;
+    } else if ((arg[0] == '/' || arg[0] == '-') && (arg[1] == 'S' || arg[1] == 's') && arg[2] == ' ') {
+        flags |= NDM_SEAMLESS;                  /* (/S: a stream until it takes its screen, as the shell's are) */
+        arg += 3;
+    }
     strncpy(name, arg, sizeof name - 1);
     name[sizeof name - 1] = 0;
     tail = strchr(name, ' ');
     if (tail) {
-        static char t[130];                     /* (DOS's tail keeps the space before it: " abc") */
+        char *t = c->run_tail;                  /* (DOS's tail keeps the space before it: " abc"; the command's own,
+                                                   not a static: two RUNs at once had one, 2026-11-29) */
 
         *tail++ = 0;
         t[0] = ' ';
-        strncpy(t + 1, tail, sizeof t - 2);
-        t[sizeof t - 1] = 0;
+        strncpy(t + 1, tail, sizeof c->run_tail - 2);
+        t[sizeof c->run_tail - 1] = 0;
         tail = t;
     }
-    running_cmd = c;
     if (!strcmp(name, "HELLO") || !strcmp(name, "hello")) {
-        m = ndm_start(vmounted ? &vol : 0, 0, ndm_hello, ndm_hello_len, "HELLO", tail ? tail : "", relay, &e);
+        m = ndm_start(vmounted ? &vol : 0, 0, ndm_hello, ndm_hello_len, "HELLO", tail ? tail : "", relay, c, &e);
+    } else if (name[0] && name[1] == ':' && name[0] != 'N' && name[0] != 'n') {
+        const char *b = strrchr(name, '\\');  /* (a drive of the system VM's: a machine on its drives, N6a) */
+
+        m = ndm_start_dos(name, b ? b + 1 : name + 2, tail ? tail : "", relay, c, flags, 0, 0, &e);
     } else {
         const char *b;
 
@@ -468,7 +502,7 @@ static int cmd_run(struct ndcmd *c, const char *arg)
         strncpy(dospath + 2, path, sizeof dospath - 3);
         dospath[sizeof dospath - 1] = 0;
         b = strrchr(path, '\\');
-        m = ndm_start(&vol, dospath, 0, 0, b ? b + 1 : path, tail ? tail : "", relay, &e);
+        m = ndm_start(&vol, dospath, 0, 0, b ? b + 1 : path, tail ? tail : "", relay, c, &e);
     }
     if (m) {
         u32 fl = irq_save();
@@ -483,15 +517,17 @@ static int cmd_run(struct ndcmd *c, const char *arg)
     }
     if (!m) {
         say(c, e == 0x02 || e == 0x03 ? "NDOS RUN: %s: no such program\n"
-               : e == 0x0B ? "NDOS RUN: %s: not a program\n" : "NDOS RUN: %s: DOS error %02x\n", name, e);
+               : e == 0x0B ? "NDOS RUN: %s: not a program\n"
+               : e == 0x0F ? "NDOS RUN: %s: no such drive (a fixed disk's of GLOS's DOS)\n"
+               : "NDOS RUN: %s: DOS error %02x\n", name, e);
         return 1;
     }
     for (;;) {                                  /* what it writes, as it writes it; then its end */
-        char b[256];
+        char *b = c->rd;
         int done = ndm_done(m, &code);
         u32 k, i, fl;
 
-        while ((k = ndm_read(m, b, sizeof b)) != 0) {
+        while ((k = ndm_read(m, b, sizeof c->rd)) != 0) {
             fl = irq_save();
             for (i = 0; i < k; i++)
                 if (c->head - c->tail < OUT_RING)
@@ -513,8 +549,81 @@ static int cmd_run(struct ndcmd *c, const char *arg)
         irq_restore(fl);
     }
     ndm_free(m);
-    running_cmd = 0;
     return code;
+}
+
+static int cmd_list(struct ndcmd *c)
+{
+    static char b[1024];                        /* (one LIST at a time does: its own lock) */
+    static struct kmutex list_mx;
+    u32 n;
+
+    kmutex_lock(&list_mx);
+    n = ndm_list(b, sizeof b);
+    b[n] = 0;
+    say(c, "%s", n ? b : "NDOS LIST: no machine running\n");
+    kmutex_unlock(&list_mx);
+    return 0;
+}
+
+/* A signed number at *p, past it and the spaces after. */
+static int snum(const char **p, int *v)
+{
+    const char *s = *p;
+    int neg = 0, n = 0, any = 0;
+
+    while (*s == ' ')
+        s++;
+    if (*s == '-' || *s == '+')
+        neg = *s++ == '-';
+    while (*s >= '0' && *s <= '9')
+        n = n * 10 + (*s++ - '0'), any = 1;
+    *v = neg ? -n : n;
+    *p = s;
+    return any ? 0 : -1;
+}
+
+/* NDOS MOUSE id dx dy buttons: moves (mickeys) and buttons (1 left, 2 right, 4 middle) for a machine's mouse, as a
+   window with the focus will give them (N6b; N6c). */
+static int cmd_mouse(struct ndcmd *c, const char *arg)
+{
+    int id, dx, dy, b;
+
+    if (snum(&arg, &id) || snum(&arg, &dx) || snum(&arg, &dy) || snum(&arg, &b) || id <= 0) {
+        say(c, "NDOS MOUSE id dx dy buttons\n");
+        return 2;
+    }
+    if (ndm_mouse((u32)id, dx, dy, (unsigned)b) != 0) {
+        say(c, "NDOS MOUSE: no machine %d (NDOS LIST)\n", id);
+        return 1;
+    }
+    return 0;
+}
+
+/* NDOS FOCUS id: the game port to machine id (0: to none), as a window's focus will (N6b; N6c). */
+static int cmd_focus(struct ndcmd *c, const char *arg)
+{
+    int id;
+
+    if (snum(&arg, &id) || id < 0 || ndm_focus((u32)id) != 0) {
+        say(c, "NDOS FOCUS id (NDOS LIST; 0: none)\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int cmd_kill(struct ndcmd *c, const char *arg)
+{
+    u32 id = 0;
+
+    while (*arg >= '0' && *arg <= '9')
+        id = id * 10 + (u32)(*arg++ - '0');
+    if (!id || ndm_kill(id) != 0) {
+        say(c, "NDOS KILL: no machine %u (NDOS LIST)\n", id);
+        return 1;
+    }
+    say(c, "NDOS KILL: machine %u ends\n", id);
+    return 0;
 }
 
 static int word(const char **p, const char *w)
@@ -536,9 +645,14 @@ static int word(const char **p, const char *w)
 
 static int run(struct ndcmd *c)
 {
-    const char *p = c->args;
+    const char *p = c->args, *q = c->args;
+    /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
+       cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
+    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS")
+                 || (word(&q, "RUN") && (q = q[0] == '/' && q[1] && q[2] == ' ' ? q + 3 : q, 1) && q[0] && q[1] == ':'
+                     && q[0] != 'N' && q[0] != 'n');
 
-    if (!cache_trapping()) {
+    if (!system && !cache_trapping()) {
         say(c, "NDOS: the disk cache is off ([cache] enabled): GLOS's disk work can't be kept from the BIOS's\n");
         return 1;
     }
@@ -553,7 +667,16 @@ static int run(struct ndcmd *c)
         return cmd_copy(c, p);
     if (word(&p, "RUN"))
         return cmd_run(c, p);
-    say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path [tail] | RUN HELLO\n");
+    if (word(&p, "LIST"))
+        return cmd_list(c);
+    if (word(&p, "KILL"))
+        return cmd_kill(c, p);
+    if (word(&p, "MOUSE"))
+        return cmd_mouse(c, p);
+    if (word(&p, "FOCUS"))
+        return cmd_focus(c, p);
+    say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path|d:\\path [tail] | RUN HELLO"
+           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id\n");
     return 2;
 }
 
@@ -566,7 +689,10 @@ static void worker(void *arg)
 
     c->code = run(c);
     f = irq_save();
-    busy = 0;
+    if (c->exclusive)
+        busy = 0;
+    else
+        shared--;
     gone = c->gone, kick = c->kick;
     c->done = 1;
     irq_restore(f);
@@ -582,22 +708,39 @@ struct ndcmd *ndcmd_start(const char *args, void (*kick)(void))
     struct ndcmd *c;
     u32 f = irq_save();
 
-    if (busy || strlen(args) >= sizeof c->args) {
+    const char *p = args;
+    int excl = word(&p, "FORMAT");
+
+    if (busy || (excl && shared) || strlen(args) >= sizeof c->args) {
         irq_restore(f);
         return 0;
     }
-    busy = 1;
+    if (excl)
+        busy = 1;
+    else
+        shared++;
     irq_restore(f);
     if (!(c = kmalloc(sizeof *c))) {
-        busy = 0;
+        f = irq_save();
+        if (excl)
+            busy = 0;
+        else
+            shared--;
+        irq_restore(f);
         return 0;
     }
     memset(c, 0, sizeof *c);
     strcpy(c->args, args);
     c->kick = kick;
+    c->exclusive = excl;
     if (!thread_create("ndos-cmd", PRIO_NORMAL, worker, c)) {
         kfree(c);
-        busy = 0;
+        f = irq_save();
+        if (excl)
+            busy = 0;
+        else
+            shared--;
+        irq_restore(f);
         return 0;
     }
     return c;

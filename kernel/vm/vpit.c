@@ -1,0 +1,112 @@
+/* A native machine's virtual 8254 channel 0 (vpit.h). */
+#include "vpit.h"
+
+void vpit_reset(struct vpit *p, u32 now)
+{
+    p->mode = 3;
+    p->access = 3;
+    p->wr_hi = p->rd_hi = p->latched = 0;
+    p->wr_lo = 0;
+    p->latch = 0;
+    p->reload = 0x10000;
+    p->acc = p->frac = 0;
+    p->at = now;
+}
+
+u32 vpit_tick(struct vpit *p, u32 now)
+{
+    u32 n = now - p->at, k;
+
+    p->at = now;
+    if (n > 2048)
+        n = 2048;
+    p->acc += n * (VPIT_HZ / 1024);
+    p->frac += n * (VPIT_HZ % 1024);
+    p->acc += p->frac >> 10;
+    p->frac &= 1023;
+    k = p->acc / p->reload;
+    p->acc %= p->reload;
+    return k;
+}
+
+u32 vpit_until(const struct vpit *p)
+{
+    u32 left = p->reload - p->acc, t = (left * 1024 + VPIT_HZ - 1) / VPIT_HZ;  /* (65536 * 1024 fits in 32 bits) */
+
+    return t ? t : 1;
+}
+
+/* The counter now. */
+static u16 count(const struct vpit *p)
+{
+    u32 c = p->acc;
+
+    if (p->mode == 3) {                         /* a square wave counts down twice a period, by twos */
+        c *= 2;
+        if (c >= p->reload)
+            c -= p->reload;
+        return (u16)((p->reload - c) & ~1u);
+    }
+    return (u16)(p->reload - c);
+}
+
+static void latch(struct vpit *p)
+{
+    p->latch = count(p);
+    p->latched = p->access == 3 ? 2 : 1;
+    p->rd_hi = p->access == 2;
+}
+
+u8 vpit_read(struct vpit *p)
+{
+    u8 v;
+
+    if (!p->latched)                            /* not latched: the count as it is, for both bytes */
+        latch(p);
+    v = p->rd_hi ? (u8)(p->latch >> 8) : (u8)p->latch;
+    p->rd_hi = !p->rd_hi && p->access == 3;
+    p->latched--;
+    return v;
+}
+
+static void load(struct vpit *p, u32 c, u32 now)
+{
+    p->reload = c ? c : 0x10000;
+    p->acc = p->frac = 0;
+    p->at = now;
+}
+
+void vpit_write(struct vpit *p, u8 v, u32 now)
+{
+    switch (p->access) {
+    case 1:
+        load(p, v, now);
+        break;
+    case 2:
+        load(p, (u32)v << 8, now);
+        break;
+    default:
+        if (!p->wr_hi) {
+            p->wr_lo = v;
+            p->wr_hi = 1;
+        } else {
+            p->wr_hi = 0;
+            load(p, p->wr_lo | (u32)v << 8, now);
+        }
+    }
+}
+
+void vpit_control(struct vpit *p, u8 v)
+{
+    if (v >> 6)                                 /* channels 1 and 2, the read-back command: not the machine's */
+        return;
+    if (!(v & 0x30)) {                          /* the counter latch */
+        if (!p->latched)
+            latch(p);
+        return;
+    }
+    p->access = (v >> 4) & 3;
+    p->mode = ((v >> 1) & 3) == 3 ? 3 : 2;
+    p->wr_hi = p->rd_hi = 0;
+    p->latched = 0;
+}

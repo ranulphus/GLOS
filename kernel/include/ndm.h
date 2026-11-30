@@ -10,13 +10,39 @@ struct fsv_vol;
 
 /* A machine started with its first program: path on volume v (the machine's C:, or 0 for none), or image (len
    bytes, a .COM or an .EXE) named name in C:'s root; tail its command tail (" abc"). 0 with *dos_err DOS's error
-   for the load (02h no such file, 0Bh not a program, 08h no memory). kick: called when it has something to read
-   or has ended. */
+   for the load (02h no such file, 0Bh not a program, 08h no memory). kick(kick_ctx): called when it has something
+   to read or has ended. */
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
-                      const char *tail, void (*kick)(void), int *dos_err);
+                      const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err);
+/* ... on the system VM's own drives instead (N6a): its fixed disks' volumes, the same ones its DOS has (each
+   volume's lock between them), path a full DOS path ("C:\TEST\NDOSTEST.EXE"); the machine starts on its drive. */
+#define NDM_SCREEN 1                    /* (flags) its screen is what its reader gets, as xterm has it (N6c: a
+                                           terminal's); else what it writes, as a stream */
+#define NDM_SEAMLESS 2                  /* ... a stream until it takes its screen, then its screen on the terminal's
+                                           alternate one until it ends (the shell's programs: the owner's choice) */
+/* cwd: "D:\\PATH", the folder it starts in (the shell's; 0: its program's), env: NAME=VALUE strings ending with an
+   empty one, added to its environment (the shell's variables), or 0. */
+struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
+                          void *kick_ctx, int flags, const char *cwd, const char *env, int *dos_err);
+/* The machines running: a line each, "id prog state" (glos ndos list); and one ended as its command's going ends
+   it (glos ndos kill id): 0, or -1 (no such machine). */
+u32 ndm_list(char *buf, u32 room);
+int ndm_kill(u32 id);
+u32 ndm_id(const struct ndm *m);
+/* Moves (mickeys) and buttons (bit 0 left, 1 right, 2 middle, as they are now) for machine id's mouse (NDOS MOUSE,
+   N6b; a window's focus later): 0, or -1 (no such machine). */
+int ndm_mouse(u32 id, int dx, int dy, unsigned buttons);
+/* The machine with the game port, as a window's focus will say (NDOS FOCUS, N6b; N6c): 0, or -1 (none such); 0
+   for none. */
+int ndm_focus(u32 id);
+/* What the machines' Sound Blasters play, added to acc (GLOS's mixer's period: its card's interrupt). */
+void ndm_mix(s32 *acc, u32 frames, u32 rate);
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
 void ndm_free(struct ndm *m);                           /* its reader has done with it (or gone) */
+/* The characters typed for it that it never read (its end: the shell's type-ahead, as DOS's buffer keeps them for
+   COMMAND.COM): how many, taken. */
+u32 ndm_unread(struct ndm *m, u8 *buf, u32 room);
 void ndm_type(struct ndm *m, const u8 *b, u32 n);       /* its terminal's bytes, typed (NS3) */
 void ndm_input_end(struct ndm *m);                      /* nothing more will be typed: a wait for a key ends it */
 void ndm_stop(struct ndm *m);                           /* its command has gone: it ends */
@@ -24,5 +50,35 @@ void ndm_stop(struct ndm *m);                           /* its command has gone:
 /* A test program built into the kernel (NS1, before native volumes): "HELLO". */
 extern const u8 ndm_hello[];
 extern const u32 ndm_hello_len;
+
+/* A machine's DPMI client (N6d): its context runs on its machine's thread (thread_ctx: the thread's ctx, the
+   machine), in its machine's memory, its real-mode entries in its BIOS page (F000:F000: ndm_stub), on its own devices.
+   kernel/dpmi's side: */
+struct rm_state;
+struct dpmi_ctx;
+struct dpmi_stub;
+struct vpic;
+struct trapframe;
+#define NDM_BIOS_SEG 0xF000u
+#define NDM_LOW_END  0xA0000u
+static inline int ndm_low_ok(u32 lin) { return lin < NDM_LOW_END || lin - 0xB8000u < 0x8000u; }  /* (and B8000h) */
+struct rm_state *ndm_rm(void *thread_ctx);              /* its thread's real-mode state */
+struct dpmi_ctx *ndm_dpmi(void *thread_ctx);            /* its client's context, or 0 */
+void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c);
+u8 *ndm_low(void *thread_ctx);                          /* its memory from 0 (its window), for ndm_low_ok's */
+u16 ndm_psp(void *thread_ctx);                          /* its DOS's current program */
+const struct dpmi_stub *ndm_stub(void);
+const struct vpic *ndm_pic(void *thread_ctx);
+u32 ndm_memory_kb(void *thread_ctx);                    /* its program's profile's memory, 0 for none */
+/* ... on its thread: */
+void ndm_int(struct trapframe *tf, u8 n, u32 next);     /* INT n through its table, back at next */
+void ndm_end_now(int code, const char *why) __attribute__((noreturn));  /* it ends (its client's context with it) */
+u32 ndm_port_in(u32 port, u32 width);                   /* its devices */
+void ndm_port_out(u32 port, u32 v, u32 width);
+void ndm_idle(void);                                    /* its client's HLT */
+void ndm_fpu_irq(void);                                 /* the FPU's IRQ 13 while its thread ran */
+int ndm_screen_fault(u32 lin, u32 err);                 /* a write to its seamless screen: taken, 1 */
+void ndm_return(struct trapframe *tf);                  /* back into its V86 code */
+void ndm_dpmi_return(struct trapframe *tf);             /* back into its client's protected-mode code */
 
 #endif

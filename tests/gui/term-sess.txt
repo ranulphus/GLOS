@@ -5,7 +5,7 @@
 # in Loop A nothing listens there: the tab is not looked at here; the look is terminal.txt's, the login by a
 # session the sshc suite's); the session chosen in the list again and removed; the tab closed, the Terminal
 # ended.
-run TERM.EXE -log
+run TERM.EXE -log -theme
 wait "Terminal"
 key ctrl+shift+o
 wait "Sessions"

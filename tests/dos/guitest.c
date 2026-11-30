@@ -2633,7 +2633,7 @@ static void tw_on(struct gui_widget *w, int what)
 
 static void terminal_page(void)
 {
-    static const struct gui_term_cb cb = { tw_send, NULL, tw_line };
+    static const struct gui_term_cb cb = { tw_send, NULL, tw_line, NULL };
     static const char out[] =
         "\033]0;Building\007"
         "\033[1mmake\033[0m all\r\n"

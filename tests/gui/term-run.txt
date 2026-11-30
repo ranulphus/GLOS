@@ -4,7 +4,7 @@
 # (After a program that takes the screen the script waits until it has ended, by `settle`: how long a session
 # is depends on the card and the load, and what is typed during it is the program's, kept only as far as the
 # BIOS's fifteen keys.)
-run TERM.EXE -log
+run TERM.EXE -log -theme
 wait "Terminal"
 # (its shell ready for keys: the screen shown, and still, with the shell's greeting, which the host's player
 # never has: this script is Loop A's alone. On the 486 natively the
