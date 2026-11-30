@@ -211,6 +211,25 @@ one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.E
    486DX2).
 4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
    `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
+   *Built (2026-11-30):* `nc [-v] [-u] [-z] [-w s] host port` and `nc -l [-v] [-u] [-p] port`, OpenBSD's words
+   ("Connection to H P port [tcp/*] succeeded!", "nc: connect to H port P (tcp) failed: Connection refused",
+   "Listening on 0.0.0.0 P", "Connection received on A P"); -N, -q, -n, -4, -d and -k are taken and do nothing
+   more. The connection is the apps' socket layer's (kernel/net/sock.c), used by the kernel through an app no
+   program is (sock_kernel: its buffers kernel memory, never a selector's), with a half-close added
+   (sock_shutdown: a FIN once the output has gone, as nc -N does at its input's end; lwIP's two orders of
+   closing handled so no freed PCB is kept). The input's end ends nc's side; the other end's close ends nc.
+   -l takes one connection (-u: answers the first sender); -w ends a connection not made, or idle, for that
+   long. An SSH client's input is nc's from the first byte: a plain `nc ...` line runs on the client's channel
+   itself (held: its window opens as the bytes go out, so a large input waits at the client, never dropped).
+   Through GLOS's shell (a line with < > | & or %): the shell keeps the line's `> file` for a command of the
+   server's until it ends (sh_ext_out: `NETSTAT > X.TXT` and pipes into FIND or SORT work now; before, the
+   file was closed at once and the output went to the screen), and gives it the line's `< file` as its input
+   (`nc host port < FILE`); at a terminal, what is typed goes to nc a line at a time, shown as typed (Enter,
+   Backspace; Ctrl+C ends it; Ctrl+D or Ctrl+Z at a line's start ends its input); the desktop Terminal's
+   typing too (shsess_write). Loop A: `SSH_ONLY=nc` (in the ssh suite), hosted and natively, bf6 and the
+   486DX2: 100,000 bytes to a host server and their digest back; nc -lv on a forwarded port (200,000 bytes);
+   refused; -zv; -w against an address nobody answers; UDP to an echo port; usage; a listening nc whose client
+   is killed frees its port; NETSTAT -a > file and | FIND; nc -l > file and nc < file through the shell.
 
 Each step: host tests where the logic is plain C (the commands' parsing and output against made-up states), a
 Loop A case on the bf6 and the 486 (SLiRP answers ping and DNS; a second machine for nc and ARP), MS-DOS 7.1 has

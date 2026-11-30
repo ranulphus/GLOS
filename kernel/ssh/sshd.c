@@ -64,6 +64,7 @@
 #include "ssh.h"
 #include "sshbuf.h"
 #include "sshd.h"
+#include "sock.h"
 #include "timer.h"
 #include "vm.h"
 #include "vnc.h"
@@ -2169,6 +2170,422 @@ static void ip_route_cmd(struct ssh_chan *ch, const char *a)
     }
 }
 
+/* ---- (C3d, docs/v1/cli.md) nc, Linux's netcat with OpenBSD's flags and words: nc [-v] [-u] [-z] [-w s] host
+   port, and nc -l [-p] port. A connection of the kernel's own (sock.c's: sock_kernel) whose bytes are the
+   command's: what comes in on the channel (the SSH client's input, or GLOS's shell's) goes out, what comes back is
+   its output. The input's end ends this side (a FIN once all has gone, as nc -N), the other end's close ends nc.
+   -l takes one connection, or with -u the first datagram's sender, and answers there. -w: a connection not made,
+   or idle, for that long ends it (not -l's wait). -z: the port tried, nothing sent. Ctrl+C ends it. */
+
+#define NC_RING 0x40000u                        /* (the SSH channel's window: what a client may send ahead) */
+
+struct ncat {
+    struct app *k;
+    u32 id, lid;                                /* the connection or datagram port; the port listened on (0: none) */
+    u8 udp, listen, zero, verbose, in_eof, shut, started, open, peer_set;
+    int look;                                   /* a name being looked up, or -1 */
+    char host[64];
+    u32 ip, port;                               /* where to (-l: the port listened on) */
+    u32 wait, last;                             /* -w in ticks (0: none); the tick anything last moved */
+    u32 peer, peer_port;                        /* UDP: where its datagrams go (-l: the first sender) */
+    u8 *ring;
+    u32 in_at, in_n;                            /* the input waiting to go: at, how much */
+    u32 owed;                                   /* ... of it, bytes `win`'s window is owed once they have gone */
+    struct ssh_chan *ch;                        /* its own channel */
+    struct ssh_chan *win;                       /* the SSH channel its input comes on, held (its window opens as the
+                                                   input goes out): ch, or its shell's; 0 none */
+    int ask;                                    /* run for a shell's session: asks[ask - 1]; 0 not */
+    u8 cooked;                                  /* typed at a terminal: a line at a time, shown as typed */
+    u8 esc, last_cr;
+    u32 line_n;
+    u8 line[256];
+    u8 out[2048];
+};
+
+static void nc_borrow(struct ssh_chan *ch, struct ncat *c);     /* (with asks[], below) */
+static void nc_give_back(struct ncat *c);
+
+static void nc_drop(void *arg)
+{
+    struct ncat *c = arg;
+    nc_give_back(c);
+    if (c->id)
+        sock_close(c->k, c->id, 0);
+    if (c->lid)
+        sock_close(c->k, c->lid, 0);
+    kfree(c->ring);
+    kfree(c);
+}
+
+/* Input kept to go out (an SSH channel's window keeps it within the ring); owed: it came on `win`. */
+static void nc_input(struct ncat *c, const uint8_t *d, uint32_t n, int owed)
+{
+    while (n && c->in_n < NC_RING) {
+        u32 at = (c->in_at + c->in_n) % NC_RING, k = NC_RING - at;
+        if (k > n)
+            k = n;
+        if (k > NC_RING - c->in_n)
+            k = NC_RING - c->in_n;
+        memcpy(c->ring + at, d, k);
+        c->in_n += k, d += k, n -= k;
+        if (owed)
+            c->owed += k;
+    }
+    if (n && owed && c->win)
+        ssh_chan_consumed(c->win, n);           /* (more than the window: not kept) */
+    stream_at(timer_ticks());
+}
+
+static void nc_echo(struct ncat *c, const char *t, u32 n)
+{
+    ssh_chan_write(c->ch, 1, (const uint8_t *)t, n);    /* (stderr: the terminal's, whatever > says) */
+}
+
+/* What came for it: typed at a terminal (typed, its session a terminal's: a line at a time, shown as it is typed,
+   Enter its \n, Backspace, Ctrl+C its end, Ctrl+D or Ctrl+Z at a line's start its input's end), or bytes as they
+   are (an SSH client's input, a < file). owed: it came on `win`. */
+static void nc_feed(struct ncat *c, const uint8_t *d, uint32_t n, int typed, int owed)
+{
+    u32 i;
+    if (!typed || !c->cooked) {
+        nc_input(c, d, n, owed);
+        return;
+    }
+    if (owed && c->win)
+        ssh_chan_consumed(c->win, n);           /* (typed: taken at once) */
+    for (i = 0; i < n; i++) {
+        u8 b = d[i];
+        if (c->esc) {                           /* (a key's escape sequence: arrows and the like, not kept) */
+            if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '~')
+                c->esc = 0;
+            continue;
+        }
+        if (b == 27) {
+            c->esc = 1;
+            continue;
+        }
+        if (b == 3) {
+            nc_echo(c, "^C\r\n", 4);
+            stream_break(c->ch);
+            return;
+        }
+        if (b == 4 || b == 26) {
+            if (!c->line_n) {
+                c->in_eof = 1;
+                stream_at(timer_ticks());
+            } else {
+                nc_input(c, c->line, c->line_n, 0);
+                c->line_n = 0;
+            }
+            continue;
+        }
+        if (b == '\n' && c->last_cr) {
+            c->last_cr = 0;
+            continue;
+        }
+        c->last_cr = b == '\r';
+        if (b == '\r' || b == '\n') {
+            nc_echo(c, "\r\n", 2);
+            c->line[c->line_n++] = '\n';
+            nc_input(c, c->line, c->line_n, 0);
+            c->line_n = 0;
+        } else if (b == 8 || b == 127) {
+            if (c->line_n) {
+                c->line_n--;
+                nc_echo(c, "\b \b", 3);
+            }
+        } else if ((b >= 32 || b == '\t') && c->line_n < sizeof c->line - 1) {
+            c->line[c->line_n++] = b;
+            nc_echo(c, (const char *)&b, 1);
+        }
+    }
+}
+
+static int nc_end(struct ssh_chan *ch, int code, const char *why)
+{
+    if (why)
+        say(ch, 1, why);
+    ssh_chan_exit(ch, (uint32_t)code);
+    return 1;
+}
+
+static const char *nc_why(int e)
+{
+    return e == GLOS_E_NET_REFUSED ? "Connection refused" : e == GLOS_E_NET_TIMEOUT ? "Connection timed out"
+         : e == GLOS_E_NET_DOWN ? "Network is unreachable" : e == GLOS_E_NET_RESET ? "Connection reset by peer"
+         : "No buffer space available";
+}
+
+static int nc_turn(struct ssh_chan *ch, void *arg)
+{
+    struct ncat *c = arg;
+    u32 now = timer_ticks(), got = 0, state = 0, w, tx_room;
+    char b[200], a[16];
+    int e;
+    if (stream_broken(ch))
+        return nc_end(ch, 1, 0);
+    if (c->look >= 0) {                         /* the name being looked up */
+        u8 ip[4];
+        int k = net_lookup_poll(c->look, ip);
+        if (!k) {
+            stream_at(now + 32);
+            return 0;
+        }
+        c->look = -1;
+        if (k < 0) {
+            ksnprintf(b, sizeof b, "nc: getaddrinfo for host \"%s\" port %u: Name or service not known\n", c->host,
+                      (unsigned)c->port);
+            return nc_end(ch, 1, b);
+        }
+        c->ip = ip[0] | (u32)ip[1] << 8 | (u32)ip[2] << 16 | (u32)ip[3] << 24;
+    }
+    if (!c->started) {
+        c->started = 1;
+        c->last = now;
+        if (c->listen && !c->udp) {
+            if ((e = sock_listen(c->k, c->port, 1, 0, &c->lid)) != 0)
+                return nc_end(ch, 1, e == GLOS_E_NET_REFUSED ? "nc: Address already in use\n"
+                                                             : "nc: no network, or no room for the port\n");
+        } else if ((e = c->udp ? sock_dgram(c->k, c->listen ? c->port : 0, 0, &c->id)
+                               : sock_connect(c->k, c->ip, c->port, 0, 0, &c->id)) != 0) {
+            if (c->listen)
+                return nc_end(ch, 1, "nc: Address already in use\n");
+            ksnprintf(b, sizeof b, "nc: connect to %s port %u (%s) failed: %s\n", c->host, (unsigned)c->port,
+                      c->udp ? "udp" : "tcp", nc_why(e));
+            return nc_end(ch, 1, b);
+        }
+        if (c->listen && c->verbose) {
+            ksnprintf(b, sizeof b, "Listening on 0.0.0.0 %u\n", (unsigned)c->port);
+            say(ch, 1, b);
+        }
+        if (c->udp && !c->listen) {
+            c->peer = c->ip, c->peer_port = c->port, c->peer_set = 1, c->open = 1;
+            if (c->verbose) {
+                ksnprintf(b, sizeof b, "Connection to %s %u port [udp/*] succeeded!\n", c->host, (unsigned)c->port);
+                say(ch, 1, b);
+            }
+            if (c->zero)
+                return nc_end(ch, 0, 0);
+        }
+    }
+    if (c->lid) {                               /* -l: waiting for the connection */
+        u32 addr, port;
+        if ((e = sock_accept(c->k, c->lid, 0, 0, &c->id, &addr, &port)) != 0) {
+            stream_at(now + 16);
+            return 0;
+        }
+        sock_close(c->k, c->lid, 0);
+        c->lid = 0;
+        c->open = 1;
+        c->last = now;
+        if (c->verbose) {
+            ksnprintf(a, sizeof a, "%u.%u.%u.%u", (unsigned)(addr & 0xFF), (unsigned)(addr >> 8 & 0xFF),
+                      (unsigned)(addr >> 16 & 0xFF), (unsigned)(addr >> 24));
+            ksnprintf(b, sizeof b, "Connection received on %s %u\n", a, (unsigned)port);
+            say(ch, 1, b);
+        }
+    }
+    if (!c->udp && !c->open) {                  /* connecting */
+        if (sock_state(c->k, c->id, &w, &state, &tx_room) != 0)
+            return nc_end(ch, 1, "nc: the connection has gone\n");
+        if (state == GLOS_NETS_FAILED) {
+            e = sock_recv(c->k, c->id, 0, (u32)c->out, sizeof c->out, 0, &got, &state);
+            ksnprintf(b, sizeof b, "nc: connect to %s port %u (tcp) failed: %s\n", c->host, (unsigned)c->port, nc_why(e));
+            return nc_end(ch, 1, b);
+        }
+        if (state == GLOS_NETS_CONNECTING) {
+            if (c->wait && now - c->last >= c->wait) {
+                ksnprintf(b, sizeof b, "nc: connect to %s port %u (tcp) timed out: Operation now in progress\n",
+                          c->host, (unsigned)c->port);
+                return nc_end(ch, 1, b);
+            }
+            stream_at(now + 16);
+            return 0;
+        }
+        c->open = 1;
+        c->last = now;
+        if (c->verbose) {
+            ksnprintf(b, sizeof b, "Connection to %s %u port [tcp/*] succeeded!\n", c->host, (unsigned)c->port);
+            say(ch, 1, b);
+        }
+        if (c->zero)
+            return nc_end(ch, 0, 0);
+    }
+    while (c->in_n && (!c->udp || c->peer_set)) {       /* the input out */
+        u32 k = NC_RING - c->in_at < c->in_n ? NC_RING - c->in_at : c->in_n, taken = 0;
+        if (c->udp) {
+            if (k > 1472)
+                k = 1472;
+            if (sock_sendto(c->k, c->id, 0, (u32)(c->ring + c->in_at), k, 0, c->peer, c->peer_port) != 0)
+                break;
+            taken = k;
+        } else if (sock_send(c->k, c->id, 0, (u32)(c->ring + c->in_at), k, 0, &taken) != 0 || !taken) {
+            break;
+        }
+        c->in_at = (c->in_at + taken) % NC_RING;
+        c->in_n -= taken;
+        {
+            u32 o = taken < c->owed ? taken : c->owed;
+            c->owed -= o;
+            if (o && c->win)
+                ssh_chan_consumed(c->win, o);
+        }
+        c->last = now;
+    }
+    if (c->in_eof && !c->in_n && !c->shut && !c->udp) {
+        sock_shutdown(c->k, c->id);             /* (the input has ended: so does this side) */
+        c->shut = 1;
+    }
+    while (ssh_chan_pending(ch) < ROOM) {       /* what came back, to the output */
+        if (c->udp) {
+            u32 len, from, port;
+            if (sock_recvfrom(c->k, c->id, 0, (u32)c->out, sizeof c->out, 0, &got, &len, &from, &port) != 0)
+                break;
+            if (!c->peer_set)                   /* (-l -u: the first sender is answered) */
+                c->peer = from, c->peer_port = port, c->peer_set = 1;
+        } else {
+            if ((e = sock_recv(c->k, c->id, 0, (u32)c->out, sizeof c->out, 0, &got, &state)) != 0) {
+                ksnprintf(b, sizeof b, "nc: read(net): %s\n", nc_why(e));
+                return nc_end(ch, 1, b);
+            }
+            if (!got) {
+                if (state == GLOS_NETS_CLOSED)  /* the other end has closed, and all it sent is out */
+                    return nc_end(ch, 0, 0);
+                break;
+            }
+        }
+        ssh_chan_write(ch, 0, c->out, got);
+        c->last = now;
+    }
+    if (c->wait && now - c->last >= c->wait)    /* -w: idle that long */
+        return nc_end(ch, 0, 0);
+    stream_at(now + (c->in_n || ssh_chan_pending(ch) >= ROOM ? 4 : 16));
+    return 0;
+}
+
+/* nc [-46NnvuzC] [-w s] [-q s] [-l] [-p port] [host] port */
+static void nc_cmd(struct ssh_chan *ch, const char *a)
+{
+    static const char usage[] = "usage: nc [-v] [-u] [-z] [-w timeout] host port\n"
+                                "       nc -l [-v] [-u] [-p] port\n";
+    struct ncat *c = kmalloc(sizeof *c);
+    char word[64], words[2][64];
+    int n = 0, bad = 0, i;
+    u32 v;
+    if (!c || !(c->ring = kmalloc(NC_RING))) {
+        kfree(c);
+        say(ch, 1, "nc: no memory\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    {
+        u8 *ring = c->ring;
+        memset(c, 0, sizeof *c);
+        c->ring = ring;
+    }
+    c->look = -1;
+    while (*a && !bad) {
+        while (*a == ' ')
+            a++;
+        for (i = 0; a[i] && a[i] != ' ' && i < (int)sizeof word - 1; i++)
+            word[i] = a[i];
+        word[i] = 0;
+        a = next_word(a);
+        if (!word[0])
+            break;
+        if (word[0] == '-' && word[1]) {
+            const char *f;
+            for (f = word + 1; *f && !bad; f++) {
+                if (*f == 'w' || *f == 'q' || *f == 'p' || *f == 'i') {     /* (a number: the rest, or the next) */
+                    const char *p = f[1] ? f + 1 : a;
+                    for (v = 0, i = 0; *p >= '0' && *p <= '9' && i < 6; p++, i++)
+                        v = v * 10 + (u32)(*p - '0');
+                    if (!i || (*p && *p != ' ')) {
+                        bad = 1;
+                        break;
+                    }
+                    if (*f == 'w')
+                        c->wait = v ? v * 1024 : 1;
+                    else if (*f == 'p')
+                        c->port = v;
+                    if (!f[1])
+                        a = next_word(a);
+                    break;
+                }
+                if (*f == 'l')
+                    c->listen = 1;
+                else if (*f == 'u')
+                    c->udp = 1;
+                else if (*f == 'z')
+                    c->zero = 1;
+                else if (*f == 'v')
+                    c->verbose = 1;
+                else if (*f != '4' && *f != 'n' && *f != 'N' && *f != 'd' && *f != 'k')
+                    bad = 1;
+            }
+        } else if (n < 2) {
+            ksnprintf(words[n], sizeof words[n], "%s", word);
+            n++;
+        } else {
+            bad = 1;
+        }
+    }
+    if (!bad && c->listen) {                    /* nc -l port, nc -l -p port */
+        if (n == 1) {
+            for (v = 0, i = 0; words[0][i] >= '0' && words[0][i] <= '9' && i < 6; i++)
+                v = v * 10 + (u32)(words[0][i] - '0');
+            bad = words[0][i] != 0 || !i || c->port;
+            c->port = v;
+        } else {
+            bad = n != 0;
+        }
+    } else if (!bad) {
+        bad = n != 2;
+        if (!bad) {
+            for (v = 0, i = 0; words[1][i] >= '0' && words[1][i] <= '9' && i < 6; i++)
+                v = v * 10 + (u32)(words[1][i] - '0');
+            bad = words[1][i] != 0 || !i;
+            c->port = v;
+            ksnprintf(c->host, sizeof c->host, "%s", words[0]);
+        }
+    }
+    if (bad || !c->port || c->port > 65535) {
+        say(ch, 1, bad ? usage : "nc: port number invalid\n");
+        ssh_chan_exit(ch, 1);
+        kfree(c->ring);
+        kfree(c);
+        return;
+    }
+    if (!(c->k = sock_kernel())) {
+        say(ch, 1, "nc: no memory\n");
+        ssh_chan_exit(ch, 1);
+        kfree(c->ring);
+        kfree(c);
+        return;
+    }
+    if (!c->listen) {
+        unsigned long ip;
+        if (cfg_ip4(c->host, &ip) && !*cfg_ip4(c->host, &ip))
+            c->ip = (u32)ip;
+        else if ((c->look = net_lookup_start(c->host)) < 0) {
+            say(ch, 1, "nc: the name can't be looked up now\n");
+            ssh_chan_exit(ch, 1);
+            kfree(c->ring);
+            kfree(c);
+            return;
+        }
+    }
+    c->ch = ch;
+    nc_borrow(ch, c);                           /* (its input: the channel's, held; or its shell's) */
+    if (stream_add(ch, nc_turn, nc_drop, c) != 0) {
+        say(ch, 1, "busy: too many commands under way\n");
+        ssh_chan_exit(ch, 1);
+        nc_drop(c);
+        return;
+    }
+    stream_at(timer_ticks());
+}
+
 /* glos time sync (M10): SNTP asked again at once; the time once it has answered, within 30 s. */
 struct tsync {
     u32 sets, until;
@@ -2335,6 +2752,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
     kprintf("GLOS-SSH exec=\"%s\"\n", !strncmp(cmd, "glos secrets ", 13) ? "glos secrets ..." : cmd);   /* (its words
                                                    may be a password: not for the log) */
     if (strncmp(cmd, "glos ", 5) && strcmp(cmd, "glos")) {
+        const char *p;
+        for (p = cmd; *p && *p != '<' && *p != '>' && *p != '|' && *p != '&' && *p != '%'; p++)
+            ;
+        if (!*p && (cmd[0] == 'n' || cmd[0] == 'N') && (cmd[1] == 'c' || cmd[1] == 'C') && (cmd[2] == ' ' || !cmd[2])) {
+            nc_cmd(ch, cmd[2] ? cmd + 3 : "");  /* (C3d) nc with no redirection: on this channel itself, its input
+                                                   all nc's from the first byte (the shell's would type some ahead) */
+            return 0;
+        }
         if (!agent_mode) {
             say(ch, 1, "glos: DOS commands need GLOS started without /RUN or /SHELL\n");
             ssh_chan_exit(ch, 126);
@@ -2861,6 +3286,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         netstat_cmd(ch, cmd[12] ? cmd + 13 : "");
     } else if (!strcmp(cmd, "glos ss") || !strncmp(cmd, "glos ss ", 8)) {
         ss_cmd(ch, cmd[7] ? cmd + 8 : "");
+    } else if (!strcmp(cmd, "glos nc") || !strncmp(cmd, "glos nc ", 8)) {
+        nc_cmd(ch, cmd[7] ? cmd + 8 : "");
     } else if (!strcmp(cmd, "glos route") || !strncmp(cmd, "glos route ", 11)) {
         route_cmd(ch, cmd[10] ? cmd + 11 : "");
     } else if (!strcmp(cmd, "glos nslookup") || !strncmp(cmd, "glos nslookup ", 14)) {
@@ -3262,6 +3689,7 @@ static struct {
     struct shsess *s;
     u8 login;
     u8 command;                                 /* it runs a command for its client, and ends with it (sshd_commands) */
+    u8 eof;                                     /* (C3d) its client's input has ended (an nc the line runs: its input's end) */
 } shells[NSHELL];
 
 static struct shsess *shell_of(const struct ssh_chan *ch)
@@ -3276,6 +3704,9 @@ static struct shsess *shell_of(const struct ssh_chan *ch)
 static void shell_drop(struct ssh_chan *ch)
 {
     u32 i;
+    for (i = 0; i < ARRAY_SIZE(streams); i++)  /* (C3d) an nc whose input came on it lets go of it */
+        if (streams[i].ch && streams[i].turn == nc_turn && ((struct ncat *)streams[i].arg)->win == ch)
+            ((struct ncat *)streams[i].arg)->win = 0;
     for (i = 0; i < NSHELL; i++)
         if (shells[i].ch == ch) {
             shsess_free(shells[i].s);
@@ -3296,6 +3727,7 @@ static int k_shell(struct ssh_chan *ch, uint32_t cols, uint32_t rows)
                 break;
             shells[i].ch = ch;
             shells[i].login = 1;
+            shells[i].eof = 0;
             kprintf("GLOS-SSH shell terminal=%ux%u\n", cols, rows);
             return 0;
         }
@@ -3313,6 +3745,7 @@ static int shell_line(struct ssh_chan *ch, const char *line)
             shells[i].ch = ch;
             shells[i].login = 0;
             shells[i].command = 1;
+            shells[i].eof = 0;
             commands++;
             return 0;
         }
@@ -3331,7 +3764,93 @@ static struct {
     volatile u8 state;                          /* 0 free, 1 asked, 2 running, 3 its session has gone */
     volatile u8 brk;                            /* (C3b) Ctrl+C typed at its shell: its stream told (asks_turn) */
     char line[512];
+    struct ncat *in;                            /* (C3d) the command takes input (nc): the session's goes to it ... */
+    u8 tin[1024];                               /* ... typed (a session with no SSH channel) or its < file's,
+                                                   staged by any thread, given it by asks_turn */
+    volatile u32 tin_h, tin_t;
+    volatile u8 tin_eof, typed;
 } asks[NSHELL];
+
+/* (C3d) The command a session runs, or -1. */
+static int ask_of_session(const struct shsess *s)
+{
+    u32 i;
+    for (i = 0; i < NSHELL; i++)
+        if (asks[i].state == 2 && asks[i].s == s)
+            return (int)i;
+    return -1;
+}
+
+int sshd_ask_wants(struct shsess *s)
+{
+    u32 f = irq_save();
+    int i = ask_of_session(s), r = i >= 0 && asks[i].in;
+    irq_restore(f);
+    return r;
+}
+
+u32 sshd_ask_input(struct shsess *s, const u8 *d, u32 n, int typed)
+{
+    u32 f = irq_save(), k = 0;
+    int i = ask_of_session(s);
+    if (i >= 0 && asks[i].in) {
+        u32 room = sizeof asks[i].tin - (asks[i].tin_t - asks[i].tin_h);
+        for (; k < n && k < room; k++)
+            asks[i].tin[(asks[i].tin_t + k) % sizeof asks[i].tin] = d[k];
+        asks[i].tin_t += k;
+        asks[i].typed = (u8)typed;
+    }
+    irq_restore(f);
+    if (k)
+        wake_ssh();
+    return k;
+}
+
+void sshd_ask_eof(struct shsess *s)
+{
+    u32 f = irq_save();
+    int i = ask_of_session(s);
+    if (i >= 0)
+        asks[i].tin_eof = 1;
+    irq_restore(f);
+    wake_ssh();
+}
+
+/* (C3d) nc's input. Run for a shell's session: the session's (its SSH channel's bytes straight here, held so its
+   window opens as they go out; or typed, or its < file, staged), and its typing a terminal's or not. Run on a
+   connection's channel: that channel's, held. */
+static void nc_borrow(struct ssh_chan *ch, struct ncat *c)
+{
+    u32 i, j;
+    for (i = 0; i < NSHELL; i++)
+        if (asks[i].state == 2 && asks[i].ch == ch) {
+            asks[i].in = c;
+            c->ask = (int)i + 1;
+            c->cooked = (u8)shsess_tty(asks[i].s);
+            for (j = 0; j < NSHELL; j++)
+                if (shells[j].ch && shells[j].s == asks[i].s) {
+                    c->win = shells[j].ch;
+                    ssh_chan_hold(c->win);
+                    if (shells[j].eof && !shsess_ext_in(asks[i].s))
+                        c->in_eof = 1;          /* (its client's input ended before nc began) */
+                }
+            shsess_poke(asks[i].s);             /* (its < file may be given now) */
+            return;
+        }
+    c->win = ch;
+    ssh_chan_hold(ch);
+}
+
+static void nc_give_back(struct ncat *c)
+{
+    if (!c->ask)
+        return;
+    if (asks[c->ask - 1].in == c)
+        asks[c->ask - 1].in = 0;
+    if (c->win)
+        ssh_chan_unhold(c->win);                /* (the shell's channel: its window as before) */
+    c->win = 0;
+}
 
 int sshd_ask(struct shsess *s, const char *line)
 {
@@ -3345,6 +3864,9 @@ int sshd_ask(struct shsess *s, const char *line)
         asks[i].s = s;
         strcpy(asks[i].line, line);
         asks[i].brk = 0;
+        asks[i].in = 0;
+        asks[i].tin_h = asks[i].tin_t = 0;
+        asks[i].tin_eof = 0;
         asks[i].state = 1;
     }
     irq_restore(f);
@@ -3411,6 +3933,27 @@ static void asks_turn(void)
                 asks[i].brk = 0;
                 stream_break(asks[i].ch);
             }
+            while (asks[i].in && asks[i].tin_t != asks[i].tin_h) {     /* (C3d) its staged input, as it has room */
+                u8 b[256];
+                u32 f = irq_save(), k = asks[i].tin_t - asks[i].tin_h, j, room = NC_RING - asks[i].in->in_n;
+                if (k > sizeof b)
+                    k = sizeof b;
+                if (k > room)
+                    k = room;
+                for (j = 0; j < k; j++)
+                    b[j] = asks[i].tin[(asks[i].tin_h + j) % sizeof asks[i].tin];
+                asks[i].tin_h += k;
+                irq_restore(f);
+                if (!k)
+                    break;
+                nc_feed(asks[i].in, b, k, asks[i].typed, 0);
+                shsess_poke(asks[i].s);         /* (room again: more of its < file) */
+            }
+            if (asks[i].in && asks[i].tin_eof && asks[i].tin_t == asks[i].tin_h) {
+                asks[i].tin_eof = 0;
+                asks[i].in->in_eof = 1;
+                stream_at(timer_ticks());
+            }
             ssh_chan_local_turn(asks[i].ch);
         }
     }
@@ -3448,6 +3991,11 @@ static void shells_turn(void)
 static void k_data(struct ssh_chan *ch, const uint8_t *d, uint32_t n)
 {
     if (shell_of(ch)) {                         /* (what its ring has no room for is lost: 4 KB typed ahead) */
+        int i = ask_of_session(shell_of(ch));
+        if (i >= 0 && asks[i].in && !shsess_ext_in(shell_of(ch))) {
+            nc_feed(asks[i].in, d, n, 1, 1);    /* (C3d: its command takes the input: nc) */
+            return;
+        }
         shsess_write(shell_of(ch), d, n);
         return;
     }
@@ -3471,6 +4019,9 @@ static void k_data(struct ssh_chan *ch, const uint8_t *d, uint32_t n)
                     if (d[k] == 3)
                         stream_break(ch);
                 return;
+            } else if (streams[i].ch == ch && streams[i].turn == nc_turn) {
+                nc_feed(streams[i].arg, d, n, 0, 1);    /* (C3d: nc's input, every byte) */
+                return;
             }
     }
     if (ssh_chan_user(ch))
@@ -3482,6 +4033,15 @@ static void k_eof(struct ssh_chan *ch)
     if (shell_of(ch)) {                         /* nothing more will be typed: a login's end; a line being run
                                                    has no use for what is typed, and goes on */
         u32 i;
+        int k = ask_of_session(shell_of(ch));
+        for (i = 0; i < NSHELL; i++)
+            if (shells[i].ch == ch)
+                shells[i].eof = 1;
+        if (k >= 0 && asks[k].in && !shsess_ext_in(shell_of(ch)) && !shsess_tty(shell_of(ch))) {
+            asks[k].in->in_eof = 1;             /* (C3d) nc's input has ended (an SSH client's, a command's) */
+            stream_at(timer_ticks());
+            return;
+        }
         for (i = 0; i < NSHELL; i++)
             if (shells[i].ch == ch && shells[i].login) {
                 shell_drop(ch);
@@ -3504,6 +4064,10 @@ static void k_eof(struct ssh_chan *ch)
         for (i = 0; i < ARRAY_SIZE(streams); i++)
             if (streams[i].ch == ch && streams[i].turn == ndos_turn) {
                 ndcmd_input_end(streams[i].arg);        /* (a wait for a key now ends its machine) */
+                return;
+            } else if (streams[i].ch == ch && streams[i].turn == nc_turn) {
+                ((struct ncat *)streams[i].arg)->in_eof = 1;    /* (C3d: its side ends once the input is out) */
+                stream_at(timer_ticks());
                 return;
             }
     }

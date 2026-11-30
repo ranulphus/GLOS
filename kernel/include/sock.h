@@ -30,5 +30,10 @@ int sock_sendto(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 addr,
 int sock_recvfrom(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 *got, u32 *len, u32 *addr, u32 *port);
 int sock_listen(struct app *a, u32 port, u32 backlog, u32 flags, u32 *id);     /* a port listened on (0: any) */
 int sock_accept(struct app *a, u32 id, u32 ms, u32 flags, u32 *conn, u32 *addr, u32 *port);
+/* (C3d) The kernel's own connections (the SSH server's nc): this app's calls take kernel pointers as the offsets
+   (ds unused), with no waits (ms 0); 0 without memory. sock_shutdown: its side of a TCP connection ended (a FIN
+   once its output has gone), any app's. */
+struct app *sock_kernel(void);
+int sock_shutdown(struct app *a, u32 id);
 
 #endif

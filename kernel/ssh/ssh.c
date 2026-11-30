@@ -750,6 +750,16 @@ static void window_adjust(struct ssh_chan *ch)
 
 void ssh_chan_hold(struct ssh_chan *ch) { ch->held = 1; }
 
+/* (C3d) Held no more: what the platform still holds is let go, and the window opens as before. */
+void ssh_chan_unhold(struct ssh_chan *ch)
+{
+    if (!ch->conn || !ch->held)
+        return;
+    ch->held = 0;
+    ch->unconsumed = 0;
+    window_adjust(ch);
+}
+
 /* ---- a channel with no connection */
 
 struct ssh_chan *ssh_chan_local(const struct ssh_ops *ops, void *user,

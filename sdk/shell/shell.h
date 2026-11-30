@@ -194,6 +194,9 @@ struct sh {
     unsigned id;                        /* ... with this in them, which the host may set after sh_start() to tell
                                            this shell's files from another's in the same folder */
     int discard;                        /* a built-in's output goes nowhere (> NUL) */
+    int ext_held;                       /* (C3d) a command of the host's runs on: `redirect` and `discard` are its
+                                           output's until sh_ended() (the host writes to them: sh_ext_out) */
+    char ext_in[SH_PATH];               /* (C3d) ... and its line's < file ("" none, "NUL"): the host's to give it */
     struct {                            /* (2026-11-25) a built-in that waits for keys between its steps (key_for 3):
                                            MORE's pages, DELTREE's questions; its output's file stays open meanwhile */
         int (*step)(struct sh *s, int key);     /* its next step with the key: its exit code, or SH_UNDER_WAY */
@@ -225,6 +228,8 @@ int sh_builtin(const struct sh *s, const char *line);   /* the line's first comm
 void sh_prompt(struct sh *s);
 void sh_line(struct sh *s, const char *line);           /* a line typed and Enter */
 void sh_ended(struct sh *s, int code);                  /* what was under way has ended with this exit code */
+int sh_ext_out(struct sh *s, const void *b, int n);     /* (C3d) a command of the host's output: 1 into its line's
+                                                           file (or > NUL), 0 the host's to show */
 void sh_key(struct sh *s, int ch);                      /* the key the host's key() was asked for */
 void sh_history(struct sh *s, int by);                  /* Up (-1), Down (1): input() with the line */
 void sh_complete(struct sh *s, const char *typed);      /* Tab: input() with more of a name, or the names listed */

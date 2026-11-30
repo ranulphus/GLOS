@@ -16,6 +16,11 @@ int sshd_ask(struct shsess *s, const char *line);       /* a shell's session ask
                                                    shsess_fed() with its exit code), or -1: no room */
 void sshd_ask_break(struct shsess *s);          /* ... Ctrl+C typed while it runs (C3b: PING -t, TRACERT) */
 void sshd_ask_gone(struct shsess *s);           /* ... and has gone before its end */
+/* (C3d) Input for it, where it takes input (nc): wants 1 once it does; input the bytes taken (0: no room yet, the
+   session poked once there is; any thread), typed at a terminal or not (a file's); eof: its input has ended. */
+int sshd_ask_wants(struct shsess *s);
+u32 sshd_ask_input(struct shsess *s, const u8 *d, u32 n, int typed);
+void sshd_ask_eof(struct shsess *s);
 void sshd_net_start(void (*kick)(void));        /* the net thread, after lwIP is up: listen on 22 */
 void sshd_net_poll(void);                       /* the net thread, every turn */
 void sshd_wake(void);                           /* the ssh thread to take a turn (VNC's damage: M10) */

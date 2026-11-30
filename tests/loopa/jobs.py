@@ -2316,6 +2316,181 @@ def dns_canned():
     return _Sockets(socks), socks[0].getsockname()[1]
 
 
+def nc_case(profile, card):
+    """C3d's nc (docs/v1/cli.md) on a real GLOS, over SSH, through SLiRP: nc to a server of the test's on the host
+    (100,000 bytes in on nc's input, their SHA-256 back once the input's end has closed GLOS's side: input, the
+    FIN, output and the other end's close all at once); nc -lv on a port SLiRP forwards (200,000 bytes from the
+    host, nc's output the same); a port nobody listens on (refused); -zv against the echo server; -w against an
+    address nobody answers ARP for (timed out); UDP to an echo port of the host's (-u -w); the usage; a listening
+    nc whose client is killed ends, its port free for the next. Through GLOS's shell: NETSTAT -a > file and a pipe
+    into FIND (the server's commands' output into the line's file), nc -l > file (50,000 bytes from the host)
+    and nc < that file (its digest back)."""
+    import hashlib
+    import socket
+    import threading
+    import time
+    tag = "nc-%s-%s" % (profile, card)
+    fwd, closed = free_port(), free_port()
+    echo = EchoServer()
+    agent = Agent("ssh-" + tag, profile, card, ["--net-fwd", "%d:9" % fwd, "--cmd", "SERSAY HX-START nc",
+                                                "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd, timeout=120, input=None):
+        rc, out, err = agent.ssh(cmd, timeout=timeout, input=input)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out[:400], err))
+        return rc, out, err
+
+    # a server that reads to the end, answers with the digest, and closes
+    digest = socket.socket()
+    digest.bind(("127.0.0.1", 0))
+    digest.listen(1)
+    dport = digest.getsockname()[1]
+
+    def digest_serve():
+        try:
+            c, _ = digest.accept()
+            h, n = hashlib.sha256(), 0
+            while True:
+                d = c.recv(65536)
+                if not d:
+                    break
+                h.update(d)
+                n += len(d)
+            c.sendall(("%d %s\n" % (n, h.hexdigest())).encode())
+            c.close()
+        except OSError:
+            pass
+    threading.Thread(target=digest_serve, daemon=True).start()
+    # a UDP echo
+    uecho = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    uecho.bind(("127.0.0.1", 0))
+    uport = uecho.getsockname()[1]
+
+    def uecho_serve():
+        while True:
+            try:
+                d, peer = uecho.recvfrom(2048)
+                uecho.sendto(d, peer)
+            except OSError:
+                return
+    threading.Thread(target=uecho_serve, daemon=True).start()
+    try:
+        data = os.urandom(100000)
+        rc, out, err = run("nc 10.0.2.2 %d" % dport, input=data)
+        checks["connect"] = rc == 0 and out.strip() == "%d %s" % (len(data), hashlib.sha256(data).hexdigest())
+        # nc -lv 9: told when it listens, then the host sends through the forward
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        big = os.urandom(200000)
+        got, line2 = b"", ""
+        if "Listening on 0.0.0.0 9" in first:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(big)
+            s.shutdown(socket.SHUT_WR)
+            try:
+                while s.recv(4096):                 # (nc's side closes once its input, none, has ended)
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got, rest = p.communicate(timeout=120)
+            line2 = rest.decode("latin-1")
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9  (exit %s)\n%s%s(%d bytes out)" % (p.returncode, first, line2, len(got)))
+        checks["listen-l"] = p.returncode == 0 and got == big and "Connection received on 10.0.2.2 " in line2
+        rc, out, err = run("nc 10.0.2.2 %d" % closed)
+        checks["refused"] = rc == 1 and "nc: connect to 10.0.2.2 port %d (tcp) failed: Connection refused" % closed in err
+        rc, out, err = run("nc -zv 10.0.2.2 %d" % echo.port)
+        checks["zero"] = rc == 0 and "Connection to 10.0.2.2 %d port [tcp/*] succeeded!" % echo.port in err
+        t0 = time.time()
+        rc, out, err = run("nc -w 2 10.0.2.99 80")
+        checks["timeout"] = rc == 1 and "timed out" in err and time.time() - t0 < 30
+        rc, out, err = run("nc -u -w 2 10.0.2.2 %d" % uport, input=b"hello over udp\n")
+        checks["udp"] = rc == 0 and out == "hello over udp\n"
+        rc, out, err = run("nc")
+        checks["usage"] = rc == 1 and "usage: nc" in err
+        # its client gone (killed while nc -l waits): nc ends, and the port is free for the next
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        p.kill()
+        p.communicate()
+        time.sleep(3)
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        again = p.stderr.readline().decode("latin-1")
+        if "Listening on" in again:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(b"once more\n")
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(60)
+            try:
+                while s.recv(4096):
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got = p.communicate(timeout=60)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9, its client killed; again  (exit %s)\n%s%s%r" % (p.returncode, first, again, got))
+        checks["client-gone"] = "Listening on" in first and "Listening on" in again and got == b"once more\n" \
+            and p.returncode == 0
+        # through GLOS's shell: NETSTAT > file (a command of the server's output into the line's file), a pipe,
+        # nc -l > file and nc < file (the line's files as nc's output and input)
+        rc, out, err = run("NETSTAT -a > C:\\TEST\\NS.TXT")
+        rc2, out2, err2 = run("TYPE C:\\TEST\\NS.TXT")
+        checks["redirect"] = rc == 0 and out == "" and rc2 == 0 and "Active Connections" in out2 and "LISTENING" in out2
+        rc, out, err = run("NETSTAT -a | FIND \"LISTENING\"")
+        checks["pipe"] = rc == 0 and "LISTENING" in out and "Active Connections" not in out
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "nc -lv 9 > C:\\TEST\\NCIN.BIN"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        first = p.stderr.readline().decode("latin-1")
+        mid = os.urandom(50000)
+        if "Listening on" in first:
+            s = socket.create_connection(("127.0.0.1", fwd), timeout=60)
+            s.sendall(mid)
+            s.shutdown(socket.SHUT_WR)
+            s.settimeout(60)
+            try:
+                while s.recv(4096):
+                    pass
+            except OSError:
+                pass
+            s.close()
+        try:
+            got = p.communicate(timeout=60)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            got = p.communicate()[0]
+        said.append("> nc -lv 9 > C:\\TEST\\NCIN.BIN  (exit %s)\n%s(%d bytes out)" % (p.returncode, first, len(got)))
+        checks["listen-to-file"] = p.returncode == 0 and got == b""
+        threading.Thread(target=digest_serve, daemon=True).start()     # (the digest server once more)
+        rc, out, err = run("nc 10.0.2.2 %d < C:\\TEST\\NCIN.BIN" % dport)
+        checks["send-file"] = rc == 0 and out.strip() == "%d %s" % (len(mid), hashlib.sha256(mid).hexdigest())
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        digest.close()
+        uecho.close()
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "nc.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def ping_case(profile, card):
     """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
     SLiRP's gateway
@@ -14875,6 +15050,8 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
+            return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
@@ -14906,6 +15083,7 @@ def main():
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

@@ -87,5 +87,6 @@ void ssh_chan_local_free(struct ssh_chan *ch);
    platform buffers never exceeds one window (256 KB). */
 void ssh_chan_hold(struct ssh_chan *ch);
 void ssh_chan_consumed(struct ssh_chan *ch, uint32_t n);
+void ssh_chan_unhold(struct ssh_chan *ch);     /* (C3d) the window opens as before (a borrowed channel given back) */
 
 #endif
