@@ -231,7 +231,7 @@ const struct cfg_key cfg_schema[] = {
     /* [edit] (C2's E4, docs/v1/edit.md): EDIT, GLOS's text editor, as it starts */
     { "edit", "tabs", CFG_NUMBER, CFG_PROGRAM, 1, 16, 0, "8", "&Tab width",
       "The columns a tab moves to the next multiple of, as EDIT shows a file's tabs" },
-    { "edit", "shortcuts", CFG_CHOICE, CFG_PROGRAM, 0, 0, "off|on", "off", "Nano's &shortcut bar",
+    { "edit", "shortcuts", CFG_CHOICE, CFG_PROGRAM, 0, 0, "on|off", "off", "Nano's &shortcut bar",
       "EDIT shows nano's keys in two rows at the bottom of its screen (EDIT /N: on for that time)" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
