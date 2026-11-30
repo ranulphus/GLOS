@@ -2811,7 +2811,8 @@ def edit_case(profile, card):
     and Ctrl+X's question answered N: the file as it was; a line copied to GLOS's clipboard (glos clip reads it)
     and what the agent puts there pasted; the shell's prompt back each time. EDIT /N's shortcut bar (E4). On the
     PC's own screen (glos shot --text, glos type, glos key): [edit] tabs = 4 and shortcuts = on, a file with tabs
-    typed and shown four columns apart, saved by Ctrl+O, the prompt back after Ctrl+X, the file's bytes."""
+    typed and shown four columns apart (Enter keeping the indentation), saved by Ctrl+O, the prompt back after
+    Ctrl+X, the file's bytes."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -2891,14 +2892,15 @@ def edit_case(profile, card):
         checks["console-start"] = "TABS.TXT" in con and "^G Help" in con and "^X Exit" in con
         agent.ssh("glos type \\tone\\nab\\ttwo")
         con = until(lambda o: "two" in o, 30)
-        checks["console-tabs"] = "    one" in con and "ab  two" in con and "Col:8" in con
+        # (Enter keeps the line's indentation, as EDIT.COM's: the second line begins with the first's tab)
+        checks["console-tabs"] = "    one" in con and "    ab  two" in con and "Col:12" in con
         agent.ssh("glos key 0:0x1D:down,0.1:0x18,0.3:0x1D:up")      # (Ctrl+O)
         time.sleep(2)
         agent.ssh("glos key 0:0x1D:down,0.1:0x2D,0.3:0x1D:up")      # (Ctrl+X)
-        con2 = until(lambda o: "TABS.TXT" not in o and home_prompt() in o, 30)
-        checks["console-back"] = "TABS.TXT" not in con2
+        con2 = until(lambda o: "^G Help" not in o and home_prompt() in o, 30)
+        checks["console-back"] = "^G Help" not in con2 and home_prompt() in con2
         rc, out5, _ = agent.ssh("type c:\\test\\tabs.txt")
-        checks["console-saved"] = rc == 0 and out5 == "\tone\r\nab\ttwo"
+        checks["console-saved"] = rc == 0 and out5 == "\tone\r\n\tab\ttwo"
         if not checks["console-tabs"] or not checks["console-saved"]:
             info += " console=%r saved=%r" % (con, out5)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
