@@ -10987,8 +10987,9 @@ def ndos_gfx_case(profile, card):
     a window (13h with two DAC entries changed, by the ports and by INT 10h 1010h, and a pixel by 0Ch; CGA's 4 with
     its palette and background by 0Bh; CGA's 6; Hercules' graphics by its ports), and NDOS FRAME (ndm_frame, what
     the Terminal's API call gets) gives its kind, mode, size, memory, the CRCs of the mode's memory and of the DAC,
-    and CGA's and Hercules' registers, each as Loop A computes them; each program ends with 0 in text again. No
-    machine faults, nothing panics, GLOS ends cleanly."""
+    and CGA's and Hercules' registers, each as Loop A computes them; each program ends with 0 in text again. Text in
+    graphics as the BIOS draws it (GFXTEST t: 13h's, CGA 4's and 6's, with the card's 8x8 font, checked by INT 10h
+    08h): 0 failures. No machine faults, nothing panics, GLOS ends cleanly."""
     import threading
     import zlib
     tag = "%s-%s" % (profile, card)
@@ -11042,6 +11043,10 @@ def ndos_gfx_case(profile, card):
                 if not ok:
                     info += " %s: %s" % (mode, " ".join("%s=%s(want %s)" % (k, fields.get(k), v)
                                                          for k, v in w.items() if fields.get(k) != v)[:300] or repr(got))
+            r = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE t", timeout=300)
+            checks["text"] = r[0] == 0 and "GFXTEST text fails=0" in r[1] and "GFXTEST end" in r[1]
+            if not checks["text"]:
+                info += " text: rc=%s %s" % (r[0], " | ".join(l for l in r[1].splitlines() if "FAIL" in l or "fails=" in l)[:300])
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
