@@ -223,6 +223,11 @@ int main(int argc, char **argv)
             n = unescape(arg, b, sizeof b);
             printf("> keys %s\n", arg);
             ed_input(&ed, (const unsigned char *)b, n);
+        } else if (!strcmp(a, "settings")) {   /* (E4) [edit] tabs and shortcuts, as EDIT.EXE gives them */
+            int t = 0, bar = 0;
+            sscanf(arg, "%d %d", &t, &bar);
+            ed_settings(&ed, t, bar);
+            printf("> settings tabs %d bar %d\n", t, bar);
         } else if (!strcmp(a, "idle")) {
             ed_idle(&ed);
         } else if (!strcmp(a, "screen")) {

@@ -1,0 +1,113 @@
+> start T.TXT: 0
+> keys \e[F
+--- screen 60x16, cursor at row 3 column 13
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│        one                                               │
+|│ab      two                                               │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:12
+---
+> settings tabs 4 bar 1
+--- screen 60x16, cursor at row 3 column 9
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│    one                                                   │
+|│ab  two                                                   │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+|^G Help   ^O Save   ^W Find   ^K Cut    ^C Locati F10 Menu
+|^X Exit   F3 Again  ^\ Replac ^U Paste  Ins Overw ^Ins Copy
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:8
+---
+colours 13: 07 07 70 70 70 70 70 70 70 70 07 07 70 70 70 70 70 70 70 70 07 07 70 70 70 70 70 70 70 70 07 07 70 70 70 70 70 70 70 70 07 07 70 70 70 70 70 70 70 70 07 07 07 70 70 70 70 70 70 70 
+> keys \e[B\e[F
+--- screen 60x16, cursor at row 4 column 9
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│    one                                                   │
+|│ab  two                                                   │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+|^G Help   ^O Save   ^W Find   ^K Cut    ^C Locati F10 Menu
+|^X Exit   F3 Again  ^\ Replac ^U Paste  Ins Overw ^Ins Copy
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:2     Col:8
+---
+> keys \eo\r
+--- screen 60x16, cursor at row 4 column 9
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│    one                                                   │
+|│ab  two                                                   │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| The shortcut bar is off                Line:2     Col:8
+---
+> keys \eo\r
+--- screen 60x16, cursor at row 4 column 9
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── T.TXT ──────────────────────────┐
+|│    one                                                   │
+|│ab  two                                                   │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+|^G Help   ^O Save   ^W Find   ^K Cut    ^C Locati F10 Menu
+|^X Exit   F3 Again  ^\ Replac ^U Paste  Ins Overw ^Ins Copy
+| The shortcut bar is on                 Line:2     Col:8
+---
+> size 30 9
+--- screen 30x9, cursor at row 4 column 9
+|  File  Edit  Search  Options
+|┌────────── T.TXT ───────────┐
+|│    one                     │
+|│ab  two                     │
+|│                            │
+|│                            │
+|│                            │
+|└────────────────────────────┘
+| The shortcut bar is on
+---
+> size 60 16
+> keys \x18
+state: ended, file "T.TXT", as saved
+> end: the main screen back: yes

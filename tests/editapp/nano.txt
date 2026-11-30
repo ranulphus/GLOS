@@ -1,0 +1,26 @@
+# E4: nano's shortcut bar (/N, [edit] shortcuts, Options' Shortcut Bar) and the tab width ([edit] tabs).
+size 60 16
+file T.TXT \tone\r\nab\ttwo\r\n
+start T.TXT
+# eight columns a tab, as before: "one" at column 9, "two" at 9 too; End on the second line: Col 12
+keys \e[F
+screen
+# [edit] tabs = 4 and the bar: "one" at 5, "two" at 5; the frame's bottom two rows up, nano's two rows under it
+settings 4 1
+screen
+colours 13
+# Down, End: the second line's end, Col 8; the cursor kept in the view above the bar
+keys \e[B\e[F
+screen
+# Options, Shortcut Bar: off; again: on (its word on the status line)
+keys \eo\r
+screen
+keys \eo\r
+screen
+# a terminal too small for the bar: none shown, the text keeps its rows
+size 30 9
+screen
+size 60 16
+keys \x18
+state
+end
