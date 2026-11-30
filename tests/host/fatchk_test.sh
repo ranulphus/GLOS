@@ -51,6 +51,21 @@ for fat in 12 16 32; do
             echo "fatchk_test: FAT$fat $case: fsck.fat -n says $rc"
             bad=$((bad + 1))
         fi
+        # (CK3) /F on copies, the lost chains freed (N) and made files (Y): then clean to fsck.fat, but for what
+        # MS-DOS 7.1's /F leaves (cross-links, loops, a wrong "..")
+        for yn in N Y; do
+            cp "$img" "$dir/f$fat-$case-$yn.img"
+            echo "FAT$fat $case /F $yn" >> "$out"
+            "$bin" -f $yn "$dir/f$fat-$case-$yn.img" >> "$out" 2>&1
+            fsck.fat -n "$dir/f$fat-$case-$yn.img" > "$dir/f$fat-$case-$yn.fsck" 2>&1
+            rc=$?
+            case $case in cross|loop|dotdot) want=1 ;; *) want=0 ;; esac
+            if { [ $want = 0 ] && [ $rc != 0 ]; } || { [ $want = 1 ] && [ $rc = 0 ]; }; then
+                echo "fatchk_test: FAT$fat $case /F $yn: fsck.fat -n says $rc:"
+                head -8 "$dir/f$fat-$case-$yn.fsck"
+                bad=$((bad + 1))
+            fi
+        done
     done
 done
 if [ "${FATCHK_KEEP:-}" = 1 ]; then
@@ -58,5 +73,5 @@ if [ "${FATCHK_KEEP:-}" = 1 ]; then
 elif ! diff -u tests/host/fatchk.out "$out"; then
     bad=$((bad + 1))
 fi
-echo "fatchk_test: $bad failures (24 images)"
+echo "fatchk_test: $bad failures (24 images, each mended twice)"
 [ $bad = 0 ]

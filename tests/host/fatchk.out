@@ -1,81 +1,363 @@
 FAT12 clean
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 clean /F N
+  /F N: 0; recovered 0; free 2768
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 clean /F Y
+  /F Y: 0; recovered 0; free 2768
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT12 lost
   lost  3 1
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2765, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT12 lost /F N
+  lost  3 1
+  /F N: 0; recovered 0; free 2768
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 lost /F Y
+  lost  3 1
+  /F Y: 0; recovered 1; free 2765
+  after:
+  FAT12: 0; files 5 (hidden 1), folders 2; clusters: files 80, folders 2, free 2765, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT12 size
   size \B.TXT 40000 18
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT12 size /F N
+  size \B.TXT 40000 18
+  /F N: 0; recovered 0; free 2768
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 size /F Y
+  size \B.TXT 40000 18
+  /F Y: 0; recovered 0; free 2768
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT12 cross
   lost  18 1
   cross \DOCS\C.TXT 24 0
   cross \B.TXT 24 0
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 2, free 2768, bad 0; lost 18 in 1 chains; shared 39; problems 3
+FAT12 cross /F N
+  lost  18 1
+  cross \DOCS\C.TXT 24 0
+  cross \B.TXT 24 0
+  /F N: 0; recovered 0; free 2786
+  after:
+  cross \DOCS\C.TXT 24 0
+  cross \B.TXT 24 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 2, free 2786, bad 0; lost 0 in 0 chains; shared 39; problems 2
+FAT12 cross /F Y
+  lost  18 1
+  cross \DOCS\C.TXT 24 0
+  cross \B.TXT 24 0
+  /F Y: 0; recovered 1; free 2768
+  after:
+  cross \DOCS\C.TXT 24 0
+  cross \B.TXT 24 0
+  FAT12: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 39; problems 2
 FAT12 first
   first \DOCS\SUB\D.TXT 16959 9000
   lost  18 1
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 2, free 2768, bad 0; lost 18 in 1 chains; shared 0; problems 2
+FAT12 first /F N
+  first \DOCS\SUB\D.TXT 16959 9000
+  lost  18 1
+  /F N: 0; recovered 0; free 2786
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 2, free 2786, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 first /F Y
+  first \DOCS\SUB\D.TXT 16959 9000
+  lost  18 1
+  /F Y: 0; recovered 1; free 2768
+  after:
+  FAT12: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT12 free
   chain \DOCS\C.TXT 2 24
   lost  38 1
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 2, free 2768, bad 0; lost 38 in 1 chains; shared 0; problems 2
+FAT12 free /F N
+  chain \DOCS\C.TXT 2 24
+  lost  38 1
+  /F N: 0; recovered 0; free 2806
+  after:
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 2, free 2806, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 free /F Y
+  chain \DOCS\C.TXT 2 24
+  lost  38 1
+  /F Y: 0; recovered 1; free 2768
+  after:
+  FAT12: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT12 loop
+  cross \B.TXT 5 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT12 loop /F N
+  cross \B.TXT 5 0
+  /F N: 0; recovered 0; free 2768
+  after:
+  cross \B.TXT 5 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT12 loop /F Y
+  cross \B.TXT 5 0
+  /F Y: 0; recovered 0; free 2768
+  after:
   cross \B.TXT 5 0
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 1; problems 1
 FAT12 dotdot
   dots \DOCS\SUB 1 0
   FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT12 dotdot /F N
+  dots \DOCS\SUB 1 0
+  /F N: 0; recovered 0; free 2768
+  after:
+  dots \DOCS\SUB 1 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT12 dotdot /F Y
+  dots \DOCS\SUB 1 0
+  /F Y: 0; recovered 0; free 2768
+  after:
+  dots \DOCS\SUB 1 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
 FAT16 clean
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 clean /F N
+  /F N: 0; recovered 0; free 16320
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 clean /F Y
+  /F Y: 0; recovered 0; free 16320
+  after:
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT16 lost
   lost  3 1
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16317, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT16 lost /F N
+  lost  3 1
+  /F N: 0; recovered 0; free 16320
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 lost /F Y
+  lost  3 1
+  /F Y: 0; recovered 1; free 16317
+  after:
+  FAT16: 0; files 5 (hidden 1), folders 2; clusters: files 24, folders 2, free 16317, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT16 size
   size \B.TXT 40000 5
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 size /F N
+  size \B.TXT 40000 5
+  /F N: 0; recovered 0; free 16320
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 size /F Y
+  size \B.TXT 40000 5
+  /F Y: 0; recovered 0; free 16320
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT16 cross
   lost  5 1
   cross \DOCS\C.TXT 11 0
   cross \B.TXT 11 0
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 16, folders 2, free 16320, bad 0; lost 5 in 1 chains; shared 9; problems 3
+FAT16 cross /F N
+  lost  5 1
+  cross \DOCS\C.TXT 11 0
+  cross \B.TXT 11 0
+  /F N: 0; recovered 0; free 16325
+  after:
+  cross \DOCS\C.TXT 11 0
+  cross \B.TXT 11 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 16, folders 2, free 16325, bad 0; lost 0 in 0 chains; shared 9; problems 2
+FAT16 cross /F Y
+  lost  5 1
+  cross \DOCS\C.TXT 11 0
+  cross \B.TXT 11 0
+  /F Y: 0; recovered 1; free 16320
+  after:
+  cross \DOCS\C.TXT 11 0
+  cross \B.TXT 11 0
+  FAT16: 0; files 5 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 9; problems 2
 FAT16 first
   first \DOCS\SUB\D.TXT 16959 9000
   lost  5 1
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 16, folders 2, free 16320, bad 0; lost 5 in 1 chains; shared 0; problems 2
+FAT16 first /F N
+  first \DOCS\SUB\D.TXT 16959 9000
+  lost  5 1
+  /F N: 0; recovered 0; free 16325
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 16, folders 2, free 16325, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 first /F Y
+  first \DOCS\SUB\D.TXT 16959 9000
+  lost  5 1
+  /F Y: 0; recovered 1; free 16320
+  after:
+  FAT16: 0; files 5 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT16 free
   chain \DOCS\C.TXT 2 11
   lost  8 1
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 13, folders 2, free 16320, bad 0; lost 8 in 1 chains; shared 0; problems 2
+FAT16 free /F N
+  chain \DOCS\C.TXT 2 11
+  lost  8 1
+  /F N: 0; recovered 0; free 16328
+  after:
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 13, folders 2, free 16328, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 free /F Y
+  chain \DOCS\C.TXT 2 11
+  lost  8 1
+  /F Y: 0; recovered 1; free 16320
+  after:
+  FAT16: 0; files 5 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT16 loop
+  cross \B.TXT 5 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT16 loop /F N
+  cross \B.TXT 5 0
+  /F N: 0; recovered 0; free 16320
+  after:
+  cross \B.TXT 5 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT16 loop /F Y
+  cross \B.TXT 5 0
+  /F Y: 0; recovered 0; free 16320
+  after:
   cross \B.TXT 5 0
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 1; problems 1
 FAT16 dotdot
   dots \DOCS\SUB 1 0
   FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 dotdot /F N
+  dots \DOCS\SUB 1 0
+  /F N: 0; recovered 0; free 16320
+  after:
+  dots \DOCS\SUB 1 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 dotdot /F Y
+  dots \DOCS\SUB 1 0
+  /F Y: 0; recovered 0; free 16320
+  after:
+  dots \DOCS\SUB 1 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
 FAT32 clean
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 clean /F N
+  /F N: 0; recovered 0; free 137008
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 clean /F Y
+  /F Y: 0; recovered 0; free 137008
+  after:
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT32 lost
   lost  3 1
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137005, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT32 lost /F N
+  lost  3 1
+  /F N: 0; recovered 0; free 137008
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 lost /F Y
+  lost  3 1
+  /F Y: 0; recovered 1; free 137005
+  after:
+  FAT32: 0; files 5 (hidden 1), folders 2; clusters: files 80, folders 3, free 137005, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT32 size
   size \B.TXT 40000 18
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 size /F N
+  size \B.TXT 40000 18
+  /F N: 0; recovered 0; free 137008
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 size /F Y
+  size \B.TXT 40000 18
+  /F Y: 0; recovered 0; free 137008
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT32 cross
   lost  18 1
   cross \DOCS\C.TXT 25 0
   cross \B.TXT 25 0
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 3, free 137008, bad 0; lost 18 in 1 chains; shared 39; problems 3
+FAT32 cross /F N
+  lost  18 1
+  cross \DOCS\C.TXT 25 0
+  cross \B.TXT 25 0
+  /F N: 0; recovered 0; free 137026
+  after:
+  cross \DOCS\C.TXT 25 0
+  cross \B.TXT 25 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 3, free 137026, bad 0; lost 0 in 0 chains; shared 39; problems 2
+FAT32 cross /F Y
+  lost  18 1
+  cross \DOCS\C.TXT 25 0
+  cross \B.TXT 25 0
+  /F Y: 0; recovered 1; free 137008
+  after:
+  cross \DOCS\C.TXT 25 0
+  cross \B.TXT 25 0
+  FAT32: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 39; problems 2
 FAT32 first
   first \DOCS\SUB\D.TXT 999999 9000
   lost  18 1
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 3, free 137008, bad 0; lost 18 in 1 chains; shared 0; problems 2
+FAT32 first /F N
+  first \DOCS\SUB\D.TXT 999999 9000
+  lost  18 1
+  /F N: 0; recovered 0; free 137026
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 3, free 137026, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 first /F Y
+  first \DOCS\SUB\D.TXT 999999 9000
+  lost  18 1
+  /F Y: 0; recovered 1; free 137008
+  after:
+  FAT32: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT32 free
   chain \DOCS\C.TXT 2 25
   lost  38 1
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 3, free 137008, bad 0; lost 38 in 1 chains; shared 0; problems 2
+FAT32 free /F N
+  chain \DOCS\C.TXT 2 25
+  lost  38 1
+  /F N: 0; recovered 0; free 137046
+  after:
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 3, free 137046, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 free /F Y
+  chain \DOCS\C.TXT 2 25
+  lost  38 1
+  /F Y: 0; recovered 1; free 137008
+  after:
+  FAT32: 0; files 5 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
 FAT32 loop
   cross \B.TXT 6 0
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT32 loop /F N
+  cross \B.TXT 6 0
+  /F N: 0; recovered 0; free 137008
+  after:
+  cross \B.TXT 6 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 1; problems 1
+FAT32 loop /F Y
+  cross \B.TXT 6 0
+  /F Y: 0; recovered 0; free 137008
+  after:
+  cross \B.TXT 6 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 1; problems 1
 FAT32 dotdot
+  dots \DOCS\SUB 1 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 dotdot /F N
+  dots \DOCS\SUB 1 0
+  /F N: 0; recovered 0; free 137008
+  after:
+  dots \DOCS\SUB 1 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 dotdot /F Y
+  dots \DOCS\SUB 1 0
+  /F Y: 0; recovered 0; free 137008
+  after:
   dots \DOCS\SUB 1 0
   FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1

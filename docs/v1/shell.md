@@ -847,10 +847,20 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       CHKDSK). Its /F: "Instead of using CHKDSK /F, try using SCANDISK" first, no header, "disk space freed"; the
       lost units freed, a truncated chain cut (its size left, so the next CHKDSK says "Allocation error"), sizes
       adjusted, cross-links and loops and a wrong ".." left: CK3's reference.
-    - *CK3, then:* `/F`: lost chains made FILEnnnn.CHK in the root (Y) or freed (N), sizes adjusted, chains
-      truncated, cross-links left as DOS 6's CHKDSK leaves them (said, not repaired); written through the same
-      hook (7305h's write, with DOS's buffers flushed and the drive locked: INT 21h 440Dh 4Ah), natively through
-      kernel/fs.
+    - *CK3:* `/F`, as MS-DOS 7.1's /F does (asked of it, above). *The core, built (2026-11-30):* `fck_fix` in
+      kernel/fs/fatchk.c mends in its first walk: a first cluster that can't be, the entry emptied; a chain into
+      a cluster that can't follow, ended at its last good one and its size brought within it (MS-DOS's leaves the
+      size, so its next CHKDSK says "Allocation error": GLOS's doesn't); a size its chain is too short for, made
+      the chain's; a folder's size, 0; then the lost chains made FILE0000.CHK on in the root (Y; past the numbers
+      there; the rest freed where the root has no room) or freed (N). Cross-links, loops and a wrong "." or ".."
+      are said and left, as MS-DOS leaves them. fat.c's fat_set and fat_sector_get/put write through the volume's
+      cache; the volume flushed at the end. Host test: fatchk_test.sh mends a copy of each of its 24 images both
+      ways (Y, N) and checks it again, and fsck.fat -n finds every mended copy clean but those MS-DOS leaves
+      (cross-links, loops, ".."); MS-DOS's figures follow (the cross case's 18 lost units freed: 2,786 free, as
+      MS-DOS's /F leaves it). *Still to come:* CHKDSK /F in the shell ("Convert lost chains to files (Y/N)?"
+      between the lost line and "bytes disk space freed" or "in N recovered files": a key, or the line's input)
+      and the kernel's write path: natively, the checker on GLOS's own DOS's mount of the volume, under its lock
+      (N6's), refused while files are open on it; under a DOS, refused (hosted mode goes at v1).
 - **DOSKEY**, MS-DOS 7.1's macros: `DOSKEY name=text` (also `name text` and `name = text`; the name in capitals;
   `name=` forgets one; `=x` does nothing); a typed line whose first word is a macro's name becomes its text, `$1` to
   `$9` the words after the name (nothing for one not there), `$*` all of what follows it, `$T` between commands

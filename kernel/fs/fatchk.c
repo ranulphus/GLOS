@@ -30,7 +30,8 @@ struct walk {
     void *ctx;
     struct fck_result *r;
     int pass;                           /* 1: owners given, everything but sharing said; 2: sharing said */
-    int io;                             /* a sector couldn't be read */
+    int io;                             /* a sector couldn't be read (or, mending, written) */
+    int fix;                            /* (CK3) mending as it goes, in the first walk (fck_fix) */
     unsigned long serial;
     struct frame st[FCK_DEPTH + 1];
     int sp;
@@ -194,6 +195,24 @@ static void count(struct walk *w, int dir, unsigned char attr, unsigned long len
     }
 }
 
+static unsigned long end_mark(const struct fat_vol *v)
+{
+    return v->fat == 12 ? 0xFFFul : v->fat == 16 ? 0xFFFFul : 0x0FFFFFFFul;
+}
+
+/* (CK3) An entry mended in place: its first cluster and size (the sector it is in, w->sec, written back). */
+static void mend(struct walk *w, const unsigned char *ce, unsigned long first, unsigned long size)
+{
+    unsigned char *e = w->sec + (ce - w->sec);
+    e[26] = (unsigned char)first, e[27] = (unsigned char)(first >> 8);
+    if (w->v->fat == 32)
+        e[20] = (unsigned char)(first >> 16), e[21] = (unsigned char)(first >> 24);
+    e[28] = (unsigned char)size, e[29] = (unsigned char)(size >> 8);
+    e[30] = (unsigned char)(size >> 16), e[31] = (unsigned char)(size >> 24);
+    if (fat_sector_put(w->v, w->sec_lba, w->sec) != 0)
+        w->io = 1;
+}
+
 static void entry(struct walk *w, struct frame *f, const unsigned char *e)
 {
     struct fat_vol *v = w->v;
@@ -206,10 +225,15 @@ static void entry(struct walk *w, struct frame *f, const unsigned char *e)
     if (!first || !is_cluster(v, first)) {      /* nothing of its own (an empty file's right), or a cluster that
                                                    can't be */
         if (w->pass == 1) {
-            if (first || dir)                   /* (a folder at cluster 0 is no folder) */
+            if (first || dir) {                 /* (a folder at cluster 0 is no folder) */
                 say(w, FCK_FIRST, w->path, first, size);
-            else if (size)
+                if (w->fix && !dir)
+                    mend(w, e, 0, 0);           /* ("entry truncated": nothing of its own) */
+            } else if (size) {
                 say(w, FCK_SIZE, w->path, size, 0);
+                if (w->fix)
+                    mend(w, e, 0, 0);
+            }
             count(w, dir, attr, 0);
         }
         w->path[f->plen] = 0;
@@ -220,13 +244,28 @@ static void entry(struct walk *w, struct frame *f, const unsigned char *e)
         if (shared)
             say(w, FCK_CROSS, w->path, shared, 0);
     } else {
-        if (bad)
+        if (bad) {
             say(w, FCK_CHAIN, w->path, len, last);
-        if (!dir && !bad && size > len * csize(v))     /* (a chain too short for the size: MS-DOS 7.1 says
+            if (w->fix) {                       /* (the chain ended at its last good cluster; the size within it:
+                                                   MS-DOS 7.1's /F leaves the size, and its next CHKDSK says
+                                                   "Allocation error") */
+                if (fat_set(v, last, end_mark(v)) != 0)
+                    w->io = 1;
+                if (!dir && size > len * csize(v))
+                    mend(w, e, first, len * csize(v));
+            }
+        }
+        if (!dir && !bad && size > len * csize(v)) {   /* (a chain too short for the size: MS-DOS 7.1 says
                                                    nothing of one longer than it needs) */
             say(w, FCK_SIZE, w->path, size, len);
-        if (dir && size)
+            if (w->fix)
+                mend(w, e, first, len * csize(v));      /* ("size adjusted") */
+        }
+        if (dir && size) {
             say(w, FCK_DIRSIZE, w->path, size, 0);
+            if (w->fix)
+                mend(w, e, first, 0);
+        }
         count(w, dir, attr, fresh);
     }
     if (dir && OWNER(w->own[first]) == serial) {        /* (a folder whose first cluster is its own: looked into) */
@@ -294,14 +333,104 @@ static void walk(struct walk *w)
 
 unsigned long fck_room(const struct fat_vol *v) { return (v->clusters + 2) * sizeof(unsigned long); }
 
-int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn sayf, void *ctx, struct fck_result *r)
+#define LOSTP 0x7FFFFFFEul                      /* (CK3) a lost cluster another lost one points to: no chain's head */
+#define ROOT_SECS 256                           /* the root's sectors looked in for a lost chain's entry */
+
+/* (CK3) The root folder's sectors (FAT32's: its chain's), at most ROOT_SECS: how many. */
+static unsigned root_secs(struct fat_vol *v, unsigned long *lba)
+{
+    unsigned n = 0, k;
+    unsigned long c, next;
+    if (v->fat != 32) {
+        for (; n < v->root_sectors && n < ROOT_SECS; n++)
+            lba[n] = v->root_start + n;
+        return n;
+    }
+    for (c = v->root_cluster; is_cluster(v, c) && n + v->spc <= ROOT_SECS; c = next) {
+        for (k = 0; k < v->spc; k++)
+            lba[n++] = v->data_start + (c - 2) * v->spc + k;
+        if (fat_get(v, c, &next) != 0 || fat_is_end(v, next))
+            break;
+    }
+    return n;
+}
+
+/* (CK3) The lost chains made files in the root, FILE0000.CHK on (past the numbers there already), each as long as
+   its chain's clusters; where the root has no room, the rest freed. *files: how many were made. */
+static int lost_to_files(struct walk *w, unsigned long *files)
+{
+    static unsigned long lba[ROOT_SECS];
+    struct fat_vol *v = w->v;
+    unsigned n = root_secs(v, lba), i, k, num = 0;
+    unsigned long c, val, head = 2;
+    *files = 0;
+    for (i = 0; i < n; i++) {                   /* (the numbers taken) */
+        if (fat_sector_get(v, lba[i], w->sec) != 0)
+            return FAT_EIO;
+        for (k = 0; k < FAT_SECTOR; k += 32) {
+            const unsigned char *e = w->sec + k;
+            if (!memcmp(e, "FILE", 4) && !memcmp(e + 8, "CHK", 3) && e[4] >= '0' && e[4] <= '9') {
+                unsigned m = (unsigned)(e[4] - '0') * 1000 + (unsigned)(e[5] - '0') * 100 + (unsigned)(e[6] - '0') * 10
+                             + (unsigned)(e[7] - '0');
+                if (m >= num)
+                    num = m + 1;
+            }
+        }
+    }
+    for (i = 0; i < n && head <= v->clusters + 1; i++) {
+        int put = 0;
+        if (fat_sector_get(v, lba[i], w->sec) != 0)
+            return FAT_EIO;
+        for (k = 0; k < FAT_SECTOR && head <= v->clusters + 1; k += 32) {
+            unsigned char *e = w->sec + k;
+            unsigned long len = 0, now = v->now ? v->now(v->ctx) : 0;
+            if (e[0] != 0 && e[0] != 0xE5)
+                continue;
+            while (head <= v->clusters + 1 && w->own[head] != LOST)     /* (the next chain's head) */
+                head++;
+            if (head > v->clusters + 1 || num > 9999)
+                break;
+            for (c = head; is_cluster(v, c) && (w->own[c] == LOST || w->own[c] == LOSTP) && len <= v->clusters;
+                 c = val) {
+                len++;
+                if (fat_get(v, c, &val) != 0 || fat_is_end(v, val))
+                    break;
+            }
+            memset(e, 0, 32);
+            memcpy(e, "FILE0000CHK", 11);
+            e[4] = (unsigned char)('0' + num / 1000), e[5] = (unsigned char)('0' + num / 100 % 10);
+            e[6] = (unsigned char)('0' + num / 10 % 10), e[7] = (unsigned char)('0' + num % 10);
+            e[11] = FAT_A_ARCHIVE;
+            e[22] = (unsigned char)now, e[23] = (unsigned char)(now >> 8);
+            e[24] = (unsigned char)(now >> 16), e[25] = (unsigned char)(now >> 24);
+            e[26] = (unsigned char)head, e[27] = (unsigned char)(head >> 8);
+            if (v->fat == 32)
+                e[20] = (unsigned char)(head >> 16), e[21] = (unsigned char)(head >> 24);
+            len *= csize(v);
+            e[28] = (unsigned char)len, e[29] = (unsigned char)(len >> 8);
+            e[30] = (unsigned char)(len >> 16), e[31] = (unsigned char)(len >> 24);
+            w->own[head] = LOSTP;               /* (made: no head now) */
+            num++, ++*files, put = 1;
+            head++;
+        }
+        if (put && fat_sector_put(v, lba[i], w->sec) != 0)
+            return FAT_EIO;
+    }
+    for (c = 2; c <= v->clusters + 1; c++)      /* (no room for the rest: freed) */
+        if (w->own[c] == LOST && fat_set(v, c, 0) != 0)
+            return FAT_EIO;
+    return 0;
+}
+
+static int run(struct fat_vol *v, unsigned long *own, int fix, int lost_files, fck_say_fn sayf, void *ctx,
+               struct fck_result *r)
 {
     static struct walk w;               /* (some 4 KB: not on a kernel thread's stack) */
     unsigned long c, val, pointed = 0;
     memset(r, 0, sizeof *r);
     memset(own, 0, fck_room(v));
     memset(&w, 0, sizeof w);
-    w.v = v, w.own = own, w.say = sayf, w.ctx = ctx, w.r = r;
+    w.v = v, w.own = own, w.say = sayf, w.ctx = ctx, w.r = r, w.fix = fix;
     w.pass = 1;
     walk(&w);
     if (w.io)
@@ -329,13 +458,48 @@ int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn sayf, void *ctx,
             pointed++;
     if (r->lost_clusters) {
         r->lost_chains = r->lost_clusters > pointed ? r->lost_clusters - pointed : 1;
+        if (fix) {                              /* (CK3) made files, or freed */
+            unsigned long files = 0;
+            if (lost_files) {
+                for (c = 2; c <= v->clusters + 1; c++)  /* (every lost cluster another points to: no head) */
+                    if ((own[c] == LOST || own[c] == LOSTP) && fat_get(v, c, &val) == 0 && is_cluster(v, val)
+                        && own[val] == LOST && val != c)
+                        own[val] = LOSTP;
+                if (lost_to_files(&w, &files) != 0)
+                    return FAT_EIO;
+            } else {
+                for (c = 2; c <= v->clusters + 1; c++)
+                    if (own[c] == LOST && fat_set(v, c, 0) != 0)
+                        return FAT_EIO;
+                r->free_clusters += r->lost_clusters;
+            }
+            r->recovered = files;
+        }
         say(&w, FCK_LOST, "", r->lost_clusters, r->lost_chains);
     }
     if (r->crossed) {                           /* the second walk: each entry with a shared cluster said */
         w.pass = 2;
+        w.fix = 0;                              /* (cross-links are said, not mended: MS-DOS 7.1's /F leaves them) */
         walk(&w);
         if (w.io)
             return FAT_EIO;
     }
+    if (fix) {
+        v->free_count = r->free_clusters;
+        if (fat_flush(v) != 0)
+            return FAT_EIO;
+    }
     return 0;
+}
+
+int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn sayf, void *ctx, struct fck_result *r)
+{
+    return run(v, own, 0, 0, sayf, ctx, r);
+}
+
+int fck_fix(struct fat_vol *v, unsigned long *own, int lost_files, fck_say_fn sayf, void *ctx, struct fck_result *r)
+{
+    if (!v->write)
+        return FAT_EROFS;
+    return run(v, own, 1, lost_files, sayf, ctx, r);
 }

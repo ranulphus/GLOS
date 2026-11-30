@@ -39,6 +39,7 @@ struct fck_result {
     unsigned long crossed;              /* clusters shared */
     unsigned long problems;             /* each thing said (the lost chains: one) */
     unsigned long deep;
+    unsigned long recovered;            /* (fck_fix, lost_files) the files the lost chains were made */
 };
 
 /* path: the entry's, DOS's short names from the root ("\DIR\FILE.TXT"; the root itself "\") */
@@ -48,5 +49,13 @@ typedef void (*fck_say_fn)(void *ctx, int kind, const char *path, unsigned long 
 unsigned long fck_room(const struct fat_vol *v);
 /* The volume checked, nothing written; own: fck_room's bytes. 0, or FAT_EIO (a sector couldn't be read). */
 int fck_check(struct fat_vol *v, unsigned long *own, fck_say_fn say, void *ctx, struct fck_result *r);
+/* (CK3, CHKDSK /F) The same, mending what MS-DOS 7.1's CHKDSK /F mends (asked of it): a first cluster that can't
+   be, the entry emptied ("truncated"); a chain into a cluster that can't follow, ended at its last good one and
+   the size brought within it (MS-DOS leaves the size: GLOS doesn't); a size its chain is too short for, made the
+   chain's; a folder's size, 0; the lost chains made files in the root (lost_files: FILE0000.CHK on, r->recovered
+   of them) or freed. Cross-links, loops and a wrong "." or ".." are said and left, as MS-DOS leaves them. The
+   volume mounted for writing (fat_mount_rw), nothing else writing to it; flushed at the end. 0, FAT_EIO,
+   FAT_EROFS. */
+int fck_fix(struct fat_vol *v, unsigned long *own, int lost_files, fck_say_fn say, void *ctx, struct fck_result *r);
 
 #endif
