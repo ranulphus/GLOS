@@ -31,6 +31,7 @@
 #include "vpic.h"
 #include "vpit.h"
 #include "vtext.h"
+#include "vvga.h"
 #include "vsb.h"
 #include "vdma.h"
 #include "mixer.h"
@@ -173,6 +174,18 @@ struct ndm {
     struct ems *ems;
     u32 (*emsf)[4];
     u32 ems_slots;
+    /* its video beyond text (N6e; the owner's choice of 2026-11-30: in the Terminal's tab): CGA's, Hercules' and
+       13h's registers and DAC (vvga.c); A0000h's 64 KB and B0000h's 32 KB of frames of its own, taken the first
+       time a mode wants them; the picture's counter for its viewer (ndm_frame) and the mode its stream last
+       announced (OSC 7801: 0 text) */
+    struct vvga vga;
+    u32 aframe[16], hframe[8];
+    u32 vga_seen, vga_count, gfx_sent;
+    /* what's typed (N6e): an escape sequence held until it's whole (a terminal's bytes come one at a time; a lone
+       Esc after 30 ms), xterm's mouse reports its mouse's; the reporting its stream last asked for (0 none, 1 cells,
+       2 pixels) and whether its program uses INT 33h */
+    u8 seq[24], seq_n, mouse_sent, mouse_used;
+    u32 seq_at, mbuttons;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -185,8 +198,10 @@ static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
 static void kb_feed(struct ndm *m);
 static void mouse_event(struct ndm *m, struct trapframe *tf);
 static void extended_end(struct ndm *m);
+static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
+static int gfx(const struct ndm *m);
 static u32 v_cols(struct ndm *m);
 static u32 v_rows(struct ndm *m);
 static void v_out(struct ndm *m, const char *s, u32 n);
@@ -195,13 +210,28 @@ static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) *
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
 static int its(u32 lin) { return lin < LOW_END || (lin >= TEXT_BASE && lin < TEXT_END); }
-static u8 rd8(u32 lin) { return its(lin) || (lin >= BIOS_LIN && lin < 0x100000u) ? machine()->mem[lin] : 0; }
+
+/* (its video frames, once taken: N6e) */
+static int vmem(const struct ndm *m, u32 lin)
+{
+    return (lin >= 0xA0000 && lin < 0xB0000 && m->aframe[0]) || (lin >= 0xB0000 && lin < TEXT_BASE && m->hframe[0]);
+}
+
+static u8 rd8(u32 lin)
+{
+    struct ndm *m = machine();
+
+    return its(lin) || vmem(m, lin) || (lin >= BIOS_LIN && lin < 0x100000u) ? m->mem[lin] : 0;
+}
+
 static u32 rd16(u32 lin) { return rd8(lin) | (u32)rd8(lin + 1) << 8; }
 
 static void wr8(u32 lin, u32 v)
 {
-    if (its(lin))
-        machine()->mem[lin] = (u8)v;
+    struct ndm *m = machine();
+
+    if (its(lin) || vmem(m, lin))
+        m->mem[lin] = (u8)v;
 }
 
 static void wr16(u32 lin, u32 v)
@@ -284,6 +314,56 @@ static void bios_fill(struct ndm *m)
 
 /* ---- the windows */
 
+/* Its window in the kernel: its 640 KB, its video frames (once taken: N6e), its text screen's 32 KB, its BIOS
+   page; the holes unmapped. */
+static void window_map(struct ndm *m)
+{
+    static u32 all[256];
+    u32 k, fl = irq_save();
+
+    memset(all, 0, sizeof all);
+    for (k = 0; k < LOW_PAGES; k++)
+        all[k] = m->frame[k];
+    for (k = 0; k < 16; k++)
+        all[(0xA0000 >> 12) + k] = m->aframe[k];
+    for (k = 0; k < 8; k++)
+        all[(0xB0000 >> 12) + k] = m->hframe[k];
+    for (k = 0; k < TEXT_PAGES; k++)
+        all[(TEXT_BASE >> 12) + k] = m->tframe[k];
+    all[BIOS_LIN >> 12] = m->bframe;
+    m->mem = mm_ndm_map(m->slot, all, 256);
+    irq_restore(fl);
+}
+
+/* n frames of its own at lin (A0000h's for 13h, B0000h's for Hercules: N6e), zeroed, in its space and its window;
+   0, or -1 without memory (mm_space_free_low frees them with the rest). */
+static int vmem_take(struct ndm *m, u32 *frames, u32 lin, u32 n)
+{
+    u32 k;
+
+    for (k = 0; k < n; k++) {
+        u8 *p;
+
+        if (!(frames[k] = pmm_alloc()) || mm_space_set(m->space, lin + (k << 12), frames[k] | 1u | MM_W | MM_U)) {
+            if (frames[k])
+                pmm_free(frames[k]);
+            while (k--) {
+                mm_space_set(m->space, lin + (k << 12), 0);
+                pmm_free(frames[k]);
+                frames[k] = 0;
+            }
+            frames[0] = 0;
+            return -1;
+        }
+        p = kmap(frames[k]);
+        memset(p, 0, 4096);
+        kunmap(p);
+        invlpg(lin + (k << 12));                /* (its client's space may be the loaded one: the same table) */
+    }
+    window_map(m);
+    return 0;
+}
+
 static u8 slot_used[NDM_SLOTS];
 
 static int slot_take(struct ndm *m)
@@ -298,20 +378,7 @@ static int slot_take(struct ndm *m)
     if (i == NDM_SLOTS)
         return -1;
     m->slot = i;
-    {                                           /* (its 640 KB, a hole, its text screen's 32 KB, a hole, its
-                                                   BIOS page) */
-        static u32 all[256];
-        u32 k, fl = irq_save();
-
-        memset(all, 0, sizeof all);
-        for (k = 0; k < LOW_PAGES; k++)
-            all[k] = m->frame[k];
-        for (k = 0; k < TEXT_PAGES; k++)
-            all[(TEXT_BASE >> 12) + k] = m->tframe[k];
-        all[BIOS_LIN >> 12] = m->bframe;
-        m->mem = mm_ndm_map(i, all, 256);
-        irq_restore(fl);
-    }
+    window_map(m);
     return 0;
 }
 
@@ -424,10 +491,50 @@ static void listed(struct ndm *m, int in)
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
 
+/* (a viewer's copy against a machine's end: its window and frames go only when no copy is under way) */
+static struct kmutex view_mx;
+
 int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st)
 {
-    (void)id, (void)since, (void)dst, (void)room, (void)st;
-    return -1;                                  /* (N6e: its video next; the shape first, for the API's call) */
+    struct ndm *m;
+    u32 f, k, n, dirty = 0;
+    int r = -1;
+
+    kmutex_lock(&view_mx);
+    f = irq_save();
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    irq_restore(f);
+    if (!m || !m->mem || m->done || !gfx(m) || m->vga.st.kind == VGA_OTHER || room < m->vga.st.bytes) {
+        kmutex_unlock(&view_mx);
+        return -1;
+    }
+    n = (m->vga.st.bytes + 4095) >> 12;
+    for (k = 0; k < n; k++) {                   /* (a pixel written: the CPU's dirty bit in its PTE, cleared here;
+                                                   its next CR3 load starts its TLB afresh) */
+        u32 lin = m->vga.st.base + (k << 12), pte = mm_space_get(m->space, lin);
+
+        if (pte & 0x40) {
+            dirty = 1;
+            mm_space_set(m->space, lin, pte & ~0x40u);
+        }
+    }
+    if (dirty || m->vga.st.changes != m->vga_seen) {
+        m->vga_seen = m->vga.st.changes;
+        m->vga_count++;
+    }
+    if (m->vga_count == since)
+        r = (int)since;
+    else {
+        memcpy(dst, m->mem + m->vga.st.base, m->vga.st.bytes);  /* (no lock against its writes: a torn frame
+                                                   is redrawn at the next change) */
+        *st = m->vga.st;
+        st->changes = m->vga_count;
+        st->retrace = timer_ticks() % 15 * 65536 / 15;
+        r = (int)m->vga_count;
+    }
+    kmutex_unlock(&view_mx);
+    return r;
 }
 
 struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)thread_ctx)->rmn : 0; }
@@ -586,15 +693,19 @@ static void end(struct ndm *m, int code, const char *why)
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
     extended_end(m);                            /* (its XMS's blocks, its EMS's pages, its HMA: N6d) */
-    if (m->screen && m->mem) {                  /* (its screen kept for its reader's last send) */
+    if (m->screen && m->mem && gfx(m))
+        m->last_cols = 0;                       /* (a graphics mode's: no text screen to send last, N6e) */
+    else if (m->screen && m->mem) {             /* (its screen kept for its reader's last send) */
         m->last_cols = v_cols(m), m->last_rows = v_rows(m), m->last_h = m->mem[0x485] ? m->mem[0x485] : 16;
         m->last_cx = m->mem[0x450], m->last_cy = m->mem[0x451];
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
     }
+    kmutex_lock(&view_mx);                      /* (its viewer's copy done first: ndm_frame, N6e) */
     slot_free(m);
     mm_space_free_low(m->space);
     m->space = 0;
+    kmutex_unlock(&view_mx);
     m->code = code;
     m->done = 1;
     if (m->gone)
@@ -1161,6 +1272,7 @@ static void mouse(struct ndm *m, struct trapframe *tf)
 {
     u32 ax = tf->eax & 0xFFFF, b = tf->ebx & 0xFFFF;
 
+    m->mouse_used = 1;                          /* (its terminal asked for the mouse's reports: N6e) */
     switch (ax) {
     case 0x0000:                                /* reset: installed, two buttons */
     case 0x0021:
@@ -1538,7 +1650,7 @@ static void v_out(struct ndm *m, const char *s, u32 n)
 {
     u32 i;
 
-    for (i = 0; i < n; i++)
+    for (i = 0; i < n && !gfx(m); i++)          /* (in a graphics mode: not drawn yet, N6e) */
         v_tty(m, (u8)s[i]);
     if (!m->screen || m->line)
         say(m, s, n);
@@ -1567,6 +1679,120 @@ static int v_mode(struct ndm *m, u32 mode)
     return 1;
 }
 
+/* ---- its graphics (N6e) */
+
+static int gfx(const struct ndm *m) { return m->vga.st.kind != VGA_TEXT; }
+
+/* INT 10h 00h for a mode that isn't text: the registers and DAC (vvga.c), the memory it draws in (taken the first
+   time, cleared unless bit 7), the BIOS's data for it. 1, or 0: no memory for it (text kept). */
+static int g_mode(struct ndm *m, u32 mode)
+{
+    u32 md = mode & 0x7F, kind;
+    u8 *b = m->mem + 0x400;
+
+    if (md == 0x13 && !m->aframe[0] && vmem_take(m, m->aframe, 0xA0000, 16) != 0) {
+        kprintf("GLOS-NDOS video mode=13 prog=%s no-memory\n", m->name);
+        return 0;
+    }
+    kind = vvga_mode(&m->vga, md);
+    b[0x49] = (u8)md;
+    b[0x4A] = md == 6 ? 80 : 40, b[0x4B] = 0;
+    b[0x4C] = 0, b[0x4D] = md == 0x13 ? 0xFA : 0x40;
+    b[0x84] = 24, b[0x85] = 8;
+    b[0x50] = b[0x51] = 0;
+    if (!(mode & 0x80) && kind == VGA_13H)
+        memset(m->mem + 0xA0000, 0, 0x10000);
+    else if (!(mode & 0x80) && (kind == VGA_CGA4 || kind == VGA_CGA2))
+        memset(m->mem + TEXT_BASE, 0, 0x4000);
+    if (kind == VGA_OTHER)
+        kprintf("GLOS-NDOS video mode=%02x prog=%s not windowed (N6f)\n", md, m->name);
+    return 1;
+}
+
+/* A pixel's byte and its bits' place in the mode's memory: 0, or -1 off the picture. */
+static int g_at(struct ndm *m, u32 x, u32 y, u32 *lin, u32 *shift, u32 *mask)
+{
+    const struct vga_state *st = &m->vga.st;
+
+    if (x >= st->w || y >= st->h)
+        return -1;
+    switch (st->kind) {
+    case VGA_13H:
+        *lin = 0xA0000 + y * 320 + x, *shift = 0, *mask = 0xFF;
+        return 0;
+    case VGA_CGA4:
+        *lin = TEXT_BASE + (y & 1) * 0x2000 + (y >> 1) * 80 + (x >> 2), *shift = 6 - 2 * (x & 3), *mask = 3;
+        return 0;
+    case VGA_CGA2:
+        *lin = TEXT_BASE + (y & 1) * 0x2000 + (y >> 1) * 80 + (x >> 3), *shift = 7 - (x & 7), *mask = 1;
+        return 0;
+    }
+    return -1;
+}
+
+/* INT 10h's graphics services: 0Bh CGA's colours, 0Ch and 0Dh a pixel, 10h the DAC; 1, or 0 for one it hasn't. */
+static int g_video(struct ndm *m, struct trapframe *tf)
+{
+    u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, lin, shift, mask, k, n, at;
+    struct vga_state *st = &m->vga.st;
+
+    switch (ah) {
+    case 0x0B:                                  /* BH 0: the background (BL), BH 1: the palette (BL bit 0) */
+        if (!((tf->ebx >> 8) & 0xFF))
+            st->cga_colour = (u8)((st->cga_colour & 0xF0) | (tf->ebx & 0x0F));
+        else
+            st->cga_colour = (u8)((st->cga_colour & ~0x20) | (tf->ebx & 1 ? 0x20 : 0));
+        st->changes++;
+        return 1;
+    case 0x0C:                                  /* a pixel: AL its colour (bit 7: XOR, but 13h's), CX, DX */
+    case 0x0D:
+        if (g_at(m, tf->ecx & 0xFFFF, tf->edx & 0xFFFF, &lin, &shift, &mask) != 0) {
+            if (ah == 0x0D)
+                tf->eax &= 0xFFFFFF00u;
+            return 1;
+        }
+        if (ah == 0x0D) {
+            tf->eax = (tf->eax & 0xFFFFFF00u) | ((m->mem[lin] >> shift) & mask);
+            return 1;
+        }
+        if (st->kind != VGA_13H && (al & 0x80))
+            m->mem[lin] ^= (u8)((al & mask) << shift);
+        else
+            m->mem[lin] = (u8)((m->mem[lin] & ~(mask << shift)) | ((al & mask) << shift));
+        st->changes++;                          /* (the window's write sets no dirty bit of its own PTEs) */
+        return 1;
+    case 0x10:
+        switch (al) {
+        case 0x10:                              /* one DAC entry: BX, DH red, CH green, CL blue */
+            k = tf->ebx & 0xFF;
+            st->dac[k][0] = (u8)(((tf->edx >> 8) & 63)), st->dac[k][1] = (u8)((tf->ecx >> 8) & 63);
+            st->dac[k][2] = (u8)(tf->ecx & 63);
+            st->changes++;
+            return 1;
+        case 0x12:                              /* CX entries from BX, three bytes each at ES:DX */
+        case 0x17:                              /* ... read into ES:DX */
+            at = lin_of(tf->v86_es, tf->edx);
+            for (k = tf->ebx & 0xFFFF, n = tf->ecx & 0xFFFF; n && k < 256; k++, n--, at += 3) {
+                if (al == 0x12) {
+                    st->dac[k][0] = (u8)(rd8(at) & 63), st->dac[k][1] = (u8)(rd8(at + 1) & 63);
+                    st->dac[k][2] = (u8)(rd8(at + 2) & 63);
+                } else
+                    wr8(at, st->dac[k][0]), wr8(at + 1, st->dac[k][1]), wr8(at + 2, st->dac[k][2]);
+            }
+            if (al == 0x12)
+                st->changes++;
+            return 1;
+        case 0x15:                              /* one entry read: DH, CH, CL */
+            k = tf->ebx & 0xFF;
+            tf->edx = (tf->edx & 0xFFFF00FFu) | (u32)st->dac[k][0] << 8;
+            LO16(tf->ecx, (u32)st->dac[k][1] << 8 | st->dac[k][2]);
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 /* INT 10h's text services (N6c): the BIOS's own answers on its own screen. */
 static void video(struct ndm *m, struct trapframe *tf)
 {
@@ -1575,11 +1801,20 @@ static void video(struct ndm *m, struct trapframe *tf)
 
     if (ah == 0x00 || ah == 0x02 || ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x13)
         take_screen(m);                         /* (the screen as a screen, not a stream's teletype) */
-    switch (ah) {
-    case 0x00:
-        if (!v_mode(m, al) && m->ports++ < 8)
-            kprintf("GLOS-NDOS video mode=%02x prog=%s (graphics: N6e)\n", al, m->name);
+    if (ah == 0x00 && v_mode(m, al)) {
+        vvga_mode(&m->vga, al & 0x7F);          /* (text: its registers too, N6e) */
         return;
+    }
+    if (ah == 0x00) {
+        g_mode(m, al);
+        return;
+    }
+    if (g_video(m, tf))
+        return;
+    if (gfx(m) && (ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x0E || ah == 0x13))
+        return;                                 /* (text drawn in a graphics mode: not yet, N6e; never into its
+                                                   pixels at B8000h) */
+    switch (ah) {
     case 0x01:                                  /* the cursor's shape */
         m->mem[0x460] = (u8)tf->ecx, m->mem[0x461] = (u8)(tf->ecx >> 8);
         m->crtc[0x0A] = (u8)(tf->ecx >> 8), m->crtc[0x0B] = (u8)tf->ecx;
@@ -1689,9 +1924,12 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
 static u8 in8(struct ndm *m, u32 port)
 {
     u8 v;
+    unsigned g;
 
     if (sb_in(m, port, &v))
         return v;
+    if (vvga_in(&m->vga, port, &g))             /* (its DAC and CGA's colour register: N6e) */
+        return (u8)g;
     switch (port) {
     case 0x20: case 0x21: case 0xA0: case 0xA1:
         return vpic_read(&m->pic, (u16)port);
@@ -1745,6 +1983,13 @@ static void out8(struct ndm *m, u32 port, u8 v)
 {
     if (sb_out(m, port, v))
         return;
+    if ((port == 0x3B8 || port == 0x3BF) && (v & 0x03) && !m->hframe[0] && vmem_take(m, m->hframe, 0xB0000, 8) != 0)
+        kprintf("GLOS-NDOS hercules prog=%s no-memory\n", m->name);   /* (Hercules' first page: N6e) */
+    if (vvga_out(&m->vga, port, v)) {           /* (its DAC, CGA's and Hercules' registers: N6e) */
+        if (m->vga.st.kind != VGA_TEXT)
+            take_screen(m);
+        return;
+    }
     switch (port) {
     case 0x20: case 0x21: case 0xA0: case 0xA1:
         vpic_write(&m->pic, (u16)port, v);
@@ -1979,6 +2224,7 @@ static void turn(struct ndm *m)
 {
     if (m->stop)
         end(m, 255, "stopped");
+    seq_due(m);
     m->owed += vpit_tick(&m->pit, timer_ticks());
     if (m->screen && !m->line && m->kick && timer_ticks() - m->kick_at >= 32) {
         m->kick_at = timer_ticks();             /* (its screen's changes go when its reader reads: ndm_read) */
@@ -2061,9 +2307,15 @@ static int key_wait(void *ctx)
 {
     struct ndm *m = ctx;
 
+    u32 f;
+
     if (m->stop || m->gone || m->eof)
         return -1;
-    thread_wait(&m->kq, timer_ticks() + 1024);  /* (a second at most: then it looks again) */
+    thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));  /* (a second at most: then it looks again; a
+                                                   held Esc's key in 30 ms) */
+    f = irq_save();
+    seq_due(m);
+    irq_restore(f);
     return m->stop || m->gone ? -1 : 0;
 }
 
@@ -2073,13 +2325,111 @@ static void key_idle(void *ctx)
     thread_sleep_until(timer_ticks() + 1);
 }
 
-void ndm_type(struct ndm *m, const u8 *b, u32 n)
+/* Keys from bytes (GLOS's DOS's: a sequence its key when it comes whole), each to its 8042 too (N6b). */
+static void put_keys(struct ndm *m, const u8 *b, u32 n)
 {
-    u32 f = irq_save(), h = m->dos.khead, k;
+    u32 h = m->dos.khead, k;
 
     dos_type(&m->dos, b, n);
-    for (k = h; k != m->dos.khead; k++)         /* (each key as its 8042 sends it, N6b) */
+    for (k = h; k != m->dos.khead; k++)
         kb_key(m, m->dos.keys[k % (sizeof m->dos.keys / sizeof m->dos.keys[0])]);
+}
+
+/* (N6e) An absolute place for its mouse (its driver's 640 x 200 virtual screen) and its buttons now (1 left, 2
+   right, 4 middle): the moves, presses and releases its driver says, as ms_input's. */
+static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons)
+{
+    s32 dx = clampv(x, m->ms.minx, m->ms.maxx) - m->ms.x, dy = clampv(y, m->ms.miny, m->ms.maxy) - m->ms.y;
+    u32 k, ev = 0;
+
+    if (dx || dy) {
+        s32 mdx = dx * (s32)m->ms.hratio / 8, mdy = dy * (s32)m->ms.vratio / 8;     /* (pixels as mickeys) */
+
+        m->ms.mx += mdx, m->ms.my += mdy, m->ms.ex += mdx, m->ms.ey += mdy;
+        m->ms.x += dx, m->ms.y += dy;
+        ev |= 1;
+    }
+    for (k = 0; k < 3; k++) {
+        u32 bit = 1u << k, was = m->ms.buttons & bit, now = buttons & bit;
+        static const u8 down[3] = { 2, 8, 32 };
+
+        if (now && !was)
+            m->ms.presses[k]++, m->ms.px[k] = m->ms.x, m->ms.py[k] = m->ms.y, ev |= down[k];
+        else if (!now && was)
+            m->ms.releases[k]++, m->ms.rx[k] = m->ms.x, m->ms.ry[k] = m->ms.y, ev |= (u32)down[k] << 1;
+    }
+    m->ms.buttons = buttons & 7;
+    m->ms.pending |= ev;
+}
+
+/* xterm's mouse report (CSI < b ; x ; y M or m: SGR, cells from 1, or pixels with ?1016h) as its mouse: a cell 8
+   of its driver's pixels across and down; the Terminal's pixels at 2x (a 320-wide mode's x as the driver's own,
+   its rows halved; Hercules' as they are). */
+static void mouse_report(struct ndm *m, const u8 *s, u32 n)
+{
+    u32 v[3] = { 0, 0, 0 }, k = 0, i, bit;
+    s32 x, y;
+
+    for (i = 3; i + 1 < n && k < 3; i++) {
+        if (s[i] == ';')
+            k++;
+        else if (s[i] >= '0' && s[i] <= '9')
+            v[k] = v[k] * 10 + (u32)(s[i] - '0');
+    }
+    if (m->mouse_sent == 2) {
+        x = (s32)v[1], y = (s32)v[2];
+        if (m->vga.st.kind != VGA_HGC)
+            y /= 2;
+    } else
+        x = ((s32)v[1] - 1) * 8, y = ((s32)v[2] - 1) * 8;
+    bit = (v[0] & 3) == 0 ? 1 : (v[0] & 3) == 2 ? 2 : (v[0] & 3) == 1 ? 4 : 0;
+    if (!(v[0] & 64) && !(v[0] & 32) && bit)    /* (not a wheel's, nor a move's: a press or a release) */
+        m->mbuttons = s[n - 1] == 'M' ? m->mbuttons | bit : m->mbuttons & ~bit;
+    ms_at(m, x, y, m->mbuttons);
+}
+
+/* The held sequence, whole or given up: a mouse report its mouse's, anything else keys. */
+static void seq_done(struct ndm *m)
+{
+    if (m->seq_n >= 6 && m->seq[1] == '[' && m->seq[2] == '<'
+        && (m->seq[m->seq_n - 1] == 'M' || m->seq[m->seq_n - 1] == 'm'))
+        mouse_report(m, m->seq, m->seq_n);
+    else
+        put_keys(m, m->seq, m->seq_n);
+    m->seq_n = 0;
+}
+
+/* (interrupts off) A lone Esc held long enough: its key. */
+static void seq_due(struct ndm *m)
+{
+    if (m->seq_n && timer_ticks() - m->seq_at >= 30)
+        seq_done(m);
+}
+
+void ndm_type(struct ndm *m, const u8 *b, u32 n)
+{
+    u32 f = irq_save(), i;
+
+    for (i = 0; i < n; i++) {
+        u8 c = b[i];
+
+        if (!m->seq_n && c != 0x1B) {
+            put_keys(m, &c, 1);
+            continue;
+        }
+        if (m->seq_n && c == 0x1B)              /* (a new Esc: the old sequence as it is first) */
+            seq_done(m);
+        m->seq[m->seq_n++] = c, m->seq_at = timer_ticks();
+        if (m->seq_n == 2 && c != '[' && c != 'O') {
+            m->seq_n = 1, seq_done(m);          /* (Esc and a key: Esc's own, then that key) */
+            put_keys(m, &c, 1);
+        } else if (m->seq_n >= 3 && (c >= 0x40 && c <= 0x7E) && !(m->seq_n == 3 && m->seq[1] == '[' && c == '<'))
+            seq_done(m);                        /* (its final byte: whole) */
+        else if (m->seq_n == 3 && m->seq[1] == 'O')
+            seq_done(m);
+        else if (m->seq_n == sizeof m->seq)
+            seq_done(m);
+    }
     thread_wake(&m->kq);
     thread_wake(&m->wq);
     irq_restore(f);
@@ -2207,6 +2557,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->screen = (flags & NDM_SEAMLESS) ? 2 : (flags & NDM_SCREEN) ? 1 : 0;
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
+    vvga_reset(&m->vga);
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
     if (!(m->space = mm_space_new_low(m->frame, LOW_PAGES))) {
@@ -2343,6 +2694,42 @@ u32 ndm_read(struct ndm *m, char *buf, u32 room)
             m->alt = 1;
             vtext_reset(&m->vt);
             return 8;
+        }
+        {                                       /* (N6e: its graphics announced, OSC 7801; the pixels its viewer's,
+                                                   ndm_frame, not the stream's) */
+            u32 key = m->mem && gfx(m) ? m->vga.st.kind << 8 | m->vga.st.mode : 0;
+
+            if (key != m->gfx_sent && room >= 160) {
+                if (key)
+                    n = (u32)ksnprintf(buf, room, "\x1b]7801;gfx;id=%u;mode=%x;w=%u;h=%u\x07%s", m->id,
+                                       m->vga.st.mode, m->vga.st.w, m->vga.st.h,
+                                       m->gfx_sent ? "" : "\r\n(graphics: shown in GLOS's Terminal)\r\n");
+                else {
+                    n = (u32)ksnprintf(buf, room, "\x1b]7801;text\x07");
+                    vtext_reset(&m->vt);
+                }
+                m->gfx_sent = key;
+                return n;
+            }
+            if (key && m->mouse_sent == (m->mouse_used ? 2u : 0u))
+                return 0;
+        }
+        {                                       /* (N6e: the mouse's reports asked for while its program uses INT 33h:
+                                                   cells in text, the Terminal's pixels in graphics; none at its end) */
+            u32 want = m->mem && m->mouse_used ? (gfx(m) ? 2u : 1u) : 0u;
+
+            if (want != m->mouse_sent && room >= 48) {
+                static const char *const ask[3] = { "\x1b[?1003l\x1b[?1006l\x1b[?1016l",
+                                                    "\x1b[?1016l\x1b[?1003h\x1b[?1006h",
+                                                    "\x1b[?1006l\x1b[?1003h\x1b[?1016h" };
+
+                n = (u32)strlen(ask[want]);
+                memcpy(buf, ask[want], n);
+                m->mouse_sent = (u8)want;
+                return n;
+            }
+            if (m->mem && gfx(m))
+                return 0;
         }
         if (!m->done && now - m->vt_at < 32)
             return 0;

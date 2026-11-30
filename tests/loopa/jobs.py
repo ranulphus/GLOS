@@ -10962,6 +10962,96 @@ def ndos_ext_case(profile, card):
         not bad
 
 
+def vga_default_dac():
+    """The VGA BIOS's 256 colours, 6 bits each, as kernel/vm/vvga.c makes them (EGA's 16, 16 greys, nine rings of
+    24 hues, 8 black): 768 bytes."""
+    rgbi = [0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
+            0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF]
+    grey = [0, 5, 8, 11, 14, 17, 20, 24, 28, 32, 36, 40, 45, 50, 56, 63]
+    lv = [[0, 16, 31, 47, 63], [31, 39, 47, 55, 63], [45, 49, 54, 58, 63], [0, 7, 14, 21, 28], [14, 17, 21, 24, 28],
+          [20, 22, 24, 26, 28], [0, 4, 8, 12, 16], [8, 10, 12, 14, 16], [11, 12, 13, 15, 16]]
+    hue = [(0, 0, 4), (1, 0, 4), (2, 0, 4), (3, 0, 4), (4, 0, 4), (4, 0, 3), (4, 0, 2), (4, 0, 1), (4, 0, 0), (4, 1, 0),
+           (4, 2, 0), (4, 3, 0), (4, 4, 0), (3, 4, 0), (2, 4, 0), (1, 4, 0), (0, 4, 0), (0, 4, 1), (0, 4, 2), (0, 4, 3),
+           (0, 4, 4), (0, 3, 4), (0, 2, 4), (0, 1, 4)]
+    dac = [[(c >> 16 & 255) >> 2, (c >> 8 & 255) >> 2, (c & 255) >> 2] for c in rgbi]
+    dac += [[g, g, g] for g in grey]
+    for r in range(9):
+        dac += [[lv[r][h[0]], lv[r][h[1]], lv[r][h[2]]] for h in hue]
+    dac += [[0, 0, 0]] * 8
+    return dac
+
+
+def ndos_gfx_case(profile, card):
+    """N6e (docs/v1/native-dos.md; the owner's choice of 2026-11-30: a machine's graphics in the Terminal's tab),
+    the machine's side, on a native boot: GFXTEST in a machine draws a known picture in each mode a machine shows in
+    a window (13h with two DAC entries changed, by the ports and by INT 10h 1010h, and a pixel by 0Ch; CGA's 4 with
+    its palette and background by 0Bh; CGA's 6; Hercules' graphics by its ports), and NDOS FRAME (ndm_frame, what
+    the Terminal's API call gets) gives its kind, mode, size, memory, the CRCs of the mode's memory and of the DAC,
+    and CGA's and Hercules' registers, each as Loop A computes them; each program ends with 0 in text again. No
+    machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    import zlib
+    tag = "%s-%s" % (profile, card)
+    name = "ndgfx-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+    dac = vga_default_dac()
+    dac13 = [list(e) for e in dac]
+    dac13[1], dac13[2] = [63, 0, 0], [0, 63, 0]
+
+    def crc(b):
+        return "%08x" % (zlib.crc32(bytes(b)) & 0xFFFFFFFF)
+    m13 = bytearray((x + 3 * y) & 255 for y in range(200) for x in range(320))
+    m13[5 * 320 + 5] = 1
+    cga = bytes((13 * i) & 255 for i in range(0x4000))
+    want = {
+        "13": dict(kind="4", mode="13", w="320", h="200", base="a0000", bytes="64000", mem=crc(m13),
+                   dac=crc(sum(dac13, []))),
+        "4": dict(kind="1", mode="04", w="320", h="200", base="b8000", bytes="16384", mem=crc(cga),
+                  dac=crc(sum(dac, [])), cga="2a/11"),
+        "6": dict(kind="2", mode="06", w="640", h="200", base="b8000", bytes="16384", mem=crc(cga), cga="1e/3f"),
+        "h": dict(kind="3", w="720", h="348", base="b0000", bytes="32768", mem=crc(bytes((7 * i) & 255 for i in range(0x8000))),
+                  hgc="0a/01"),
+    }
+    try:
+        if checks["listen"]:
+            for mode, w in want.items():
+                out = {}
+
+                def run():
+                    out["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s 12" % mode, timeout=300)
+                t = threading.Thread(target=run)
+                t.start()
+                got, fields, t0 = None, {}, time.time()
+                while time.time() - t0 < 60 and t.is_alive():
+                    ids = re.findall(r"^(\d+) GFXTEST\.EXE running", agent.ssh("glos ndos list")[1], re.M)
+                    if ids:
+                        got = agent.ssh("glos ndos frame " + ids[-1])[1]
+                        fields = dict(re.findall(r"(\w+)=(\S+)", got))
+                        if all(fields.get(k) == v for k, v in w.items()):
+                            break
+                    time.sleep(1)
+                t.join()
+                r = out.get("r") or (255, "", "")
+                ok = all(fields.get(k) == v for k, v in w.items())
+                checks["frame-" + mode] = ok
+                checks["ran-" + mode] = r[0] == 0 and "GFXTEST mode=%s ready" % mode in r[1] and "GFXTEST end" in r[1]
+                if not ok:
+                    info += " %s: %s" % (mode, " ".join("%s=%s(want %s)" % (k, fields.get(k), v)
+                                                         for k, v in w.items() if fields.get(k) != v)[:300] or repr(got))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
@@ -16448,6 +16538,7 @@ def main():
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
+            res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
