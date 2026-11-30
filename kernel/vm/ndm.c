@@ -424,6 +424,12 @@ static void listed(struct ndm *m, int in)
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
 
+int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st)
+{
+    (void)id, (void)since, (void)dst, (void)room, (void)st;
+    return -1;                                  /* (N6e: its video next; the shape first, for the API's call) */
+}
+
 struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)thread_ctx)->rmn : 0; }
 
 /* ---- for the DPMI host (ndm.h; N6d): a machine's client runs on its thread */
