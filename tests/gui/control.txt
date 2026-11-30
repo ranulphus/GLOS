@@ -16,7 +16,7 @@ shot cp-usb "Control Panel"
 key ctrl+tab
 shot cp-sound "Control Panel"
 key ctrl+tab
-shot cp-network "Control Panel" 146 176 440 84
+shot cp-network "Control Panel" 146 254 440 84
 key ctrl+tab
 shot cp-devices "Control Panel" 146 66 440 248
 key ctrl+tab

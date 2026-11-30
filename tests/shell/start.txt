@@ -9,3 +9,7 @@ ended 7
 > start /w C:\BIN\A.COM three
 ended 0
 > echo %errorlevel%
+# ... its program's standard output to a file, as on a program's own line (the host's io() told before run()):
+# natively GLOS.EXE /RUN PROG > FILE is START /WAIT's
+> start /wait C:\BIN\A.COM four > C:\OUT.TXT
+ended 0

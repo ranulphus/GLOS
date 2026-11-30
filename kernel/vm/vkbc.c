@@ -175,6 +175,15 @@ static int hotkey(u8 b)
     case 0x36: if (!ext) mods = (u8)(brk ? mods & ~M_RSHIFT : mods | M_RSHIFT); return 0;
     case 0x01:
         if (!brk && (mods & M_CTRL) && (mods & M_ALT) && (mods & (M_LSHIFT | M_RSHIFT))) {
+            static u32 last_kill;               /* (one kill a press: an Esc made again within a second, by the
+                                                   keyboard's repeat or its resending round the kill's LED command,
+                                                   killed the batch's COMMAND.COM too: gate 3's sess-kill on the
+                                                   bf6, two kills 11 ms apart) */
+            if (last_kill && timer_ticks() - last_kill < 1024) {
+                swallow = 0x81;
+                return 1;
+            }
+            last_kill = timer_ticks() | 1;
             if (desk_on) {                      /* the app in front, not DOS's program */
                 desk_in(DESK_KILL, 0, 0, 0);
             } else {

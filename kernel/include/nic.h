@@ -64,6 +64,13 @@ struct net_if {                         /* API 2.0's NET STATE: the interface as
     u32 rx, tx, rx_errors, overruns;
 };
 int net_if_info(struct net_if *o);      /* 0, or -1 without a card */
+/* (C3a, net.c) The network commands' side: the card's interface as they show it (ipconf.h; 0, or -1 without a
+   card); IPCONFIG /RENEW (1) and /RELEASE (0): 0, -1 without a card, -2 with an address by hand; a [net] setting
+   changed while GLOS runs (address, gateway, dns, hostname: applied at once). */
+struct ipc_view;
+int net_view(struct ipc_view *v);
+int net_dhcp(int renew);
+void net_setting_changed(const char *key);
 int slip_if_info(struct net_if *o, u32 *kind);  /* the cable link's (slip.c): 0 and 1 (serial) or 2 (parallel), or
                                            -1 with none up */
 

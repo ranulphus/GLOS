@@ -18,4 +18,9 @@ start /w C:\BIN\A.COM three
 echo %errorlevel%
 0
 [[C:\>]]
+start /wait C:\BIN\A.COM four > C:\OUT.TXT
+(IO in=- out=C:\OUT.TXT)
+(RUN command="C:\BIN\A.COM four " prog=C:\BIN\A.COM name=C:\BIN\A.COM cwd=C:\ env= detach=2 -> 1)
+(ENDED 0)
+[[C:\>]]
 
