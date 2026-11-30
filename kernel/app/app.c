@@ -1218,7 +1218,10 @@ void app_vm_idle_turn(int in_dos)
         return;
     cwd_read(&here);                            /* the job's drive and directory, as they are now: back after */
     dos_has = sys_cwd = here;
-    for (a = callq; a && n < 16 && timer_ticks() - t0 < 8;) {
+    /* (the first call always: the time is counted from before cwd_read, which alone took the 8 ticks natively on
+       bf6, and a turn that served nothing left the call queued with the VM thread asleep, nothing to wake it:
+       apidbg's debugger, its files read while its program was stopped, 2026-11-29) */
+    for (a = callq; a && n < 16 && (!n || timer_ticks() - t0 < 8);) {
         struct app *next = a->qnext;
         if (!idle_safe(a, in_dos)) {
             prev = a;

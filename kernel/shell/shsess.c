@@ -89,6 +89,7 @@ struct shsess {
     volatile u8 job_evt;                /* ... it has written, or moved on */
     u8 job_esc;                         /* a key's sequence under way, typed to it */
     u8 job_full;                        /* it has the PC's own screen: its terminal has been told */
+    u8 job_wait;                        /* START /WAIT's: waited for when it becomes an app, not let go beside */
     u8 job_how;                         /* ... how: 'A' a piece of a line taken off and written again under the
                                            notice, 'B' a line ended first, 'P' plainly (the log's, with job_shown) */
     u32 job_shown;                      /* bytes of the program's output given to the terminal */
@@ -867,7 +868,9 @@ static int mcb_chain(struct shsess *s, struct sh_mem_block *b, int max)
                 sh_fmt(x->name, sizeof x->name, "SYSTEM");
                 x->type = name[0] == 'S' && name[1] == 'C' ? SH_MB_SYSPROG : SH_MB_SYSDATA;
             } else {
-                sh_fmt(x->name, sizeof x->name, "%s", name);
+                /* (GLOS's own, the loader's PSP, has no name in its MCB natively: GLOS's DOS started it, not
+                   DOS's EXEC from GLOS.EXE. "GLOS", as MS-DOS's MEM shows it hosted) */
+                sh_fmt(x->name, sizeof x->name, "%s", !name[0] && owner == vm.loader_psp ? "GLOS" : name);
                 x->type = owner == mem ? SH_MB_PROGRAM : vm_rd16((owner << 4) + 0x2C) == mem ? SH_MB_ENV : SH_MB_DATA;
             }
         }
@@ -1338,7 +1341,11 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     struct agent_opts o;
     char typed[1024];
     u32 seq, i;
-    if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child) */
+    int wait = detach == 2;                     /* (START /WAIT: run as any program, then waited for through an app) */
+    if (wait)
+        detach = 0;
+    if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child;
+                                                   START /WAIT there waits as its EXEC does) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
     memset(&r, 0, sizeof r);
     memset(&o, 0, sizeof o);
@@ -1390,6 +1397,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
         return 0;
     s->job = seq;
     s->job_on = 1;
+    s->job_wait = (u8)wait;
     s->job_esc = s->job_full = 0;
     s->job_how = 0, s->job_shown = 0;
     s->eat_lf = 0;
@@ -1492,7 +1500,7 @@ static void job_turn(struct shsess *s)
         }
         irq_restore(f);
     }
-    if (gone || st == GLOS_JS_DONE || (st == GLOS_JS_APP && s->tty && !s->fg)) {
+    if (gone || st == GLOS_JS_DONE || (st == GLOS_JS_APP && s->tty && !s->fg && !s->job_wait)) {
         if (s->job_full)                        /* (the log's: with the agent's "full-out ... kept=", where a line
                                                    of such a program went missing is told apart) */
             kprintf("GLOS-SHELL full-job seq=%u shown=%u how=%c\n", s->job, s->job_shown, s->job_how ? s->job_how : '-');
@@ -1510,6 +1518,7 @@ static void job_turn(struct shsess *s)
         else if (!gone)
             agent_app_forget(s, s->job);
         s->job_on = 0;
+        s->job_wait = 0;
         if (!s->folder && s->sh.rest[0])        /* (more of the line to come, and it may be the shell's own) */
             folder(s);
         sh_ended(&s->sh, gone ? 1 : st == GLOS_JS_DONE ? (int)code : 0);
@@ -2150,13 +2159,18 @@ static void session(void *arg)
                                                                    its standard input is a file, a byte of that
                                                                    (at its end: Enter, and no more keys) */
                     u8 one = 13;
+                    u16 info;
                     s->want_key = 0;
                     req(s);
                     call(s, 0, 0x4400, 0, 0, 0);
                     if (made(s) != 0)
                         break;
+                    /* (read before the next request clears it: tested after, the device bit was always 0, and
+                       the key was read by 3Fh, which on the console waits for a line, Enter and all: N7's
+                       sess-kill, "Terminate batch job (Y/N)?" answered N, waited for ever, 2026-11-29) */
+                    info = s->q.r[0].dx;
                     req(s);
-                    if (s->q.r[0].dx & 0x80) {
+                    if (info & 0x80) {
                         call(s, 0, 0x0800, 0, 0, 0);
                         if (made(s) != 0)
                             break;
