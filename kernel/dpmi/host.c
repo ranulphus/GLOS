@@ -846,6 +846,7 @@ static int loadable(u32 sel, int kind)
 void dpmi_return(struct trapframe *tf)
 {
     struct app *a = app_cur();
+    vm_kill_window();                           /* (a handler in GLOS's DOS's open window: v86.c) */
     if (a) {
         app_return(a, tf);                      /* its kill, its pause (it has no real mode to return to) */
         gdbp_return(tf);                        /* (API 2.0's DEBUG: a stop its debugger asked for) */

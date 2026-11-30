@@ -6,7 +6,7 @@
  * mouse through GLOS's HID): from a program's first reset on, those are this driver's, not the VM's AUX queue.
  *
  * The event handler (0Ch, 14h; step 2): an event the program's mask asks for raises the VM's virtual IRQ 12, whose
- * vector (INT 74h, set at the first reset, the line unmasked as a driver unmasks it) is an ARPL of GLOS's (vdos.c):
+ * vector (INT 74h, set as GLOS's DOS starts; the line unmasked at a reset, as a driver unmasks it) is an ARPL of GLOS's (vdos.c):
  * there the program's routine is called far with the events in AX, the buttons in BX, the position in CX and DX,
  * the mickeys' running totals in SI and DI, interrupts off; its RETF comes back to another ARPL, which puts the
  * interrupted code's registers back. Events that come meanwhile wait for its return.
