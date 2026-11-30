@@ -43,6 +43,10 @@ struct vt {
     /* for the terminal */
     char title[128];
     int title_set;                      /* the title changed (cleared by the terminal) */
+    /* (N6c) a size the program asked for, xterm's way: CSI 8;rows;cols t (characters; 0: as they are) and CSI
+       4;height;width t (its screen's pixels: a DOS program's text mode, GLOS's machines say which font). want_set:
+       bit 0 the characters, bit 1 the pixels (cleared by the terminal) */
+    int want_rows, want_cols, want_h, want_w, want_set;
     unsigned char dirty[VT_ROWS_MAX];   /* rows changed since the terminal last drew */
     int bell;
     char reply[64];                     /* bytes to send back (DSR, DA): the terminal sends and clears them */

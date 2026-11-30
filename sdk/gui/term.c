@@ -228,6 +228,13 @@ void gui_term_feed(struct gui_widget *w, const void *data, int n)
         vt->title_set = 0;
         gui_send(w, GUI_ON_CHANGE);
     }
+    if (vt->want_set) {                         /* (N6c) the program asked for a size: its app's to give */
+        int set = vt->want_set;
+        vt->want_set = 0;
+        if (t->cb.want && !t->ended)
+            t->cb.want(w, set & 1 ? vt->want_cols : 0, set & 1 ? vt->want_rows : 0, set & 2 ? vt->want_w : 0,
+                       set & 2 ? vt->want_h : 0);
+    }
     if (t->back) {
         gui_damage(w);
     } else if (t->ch) {                         /* the rows that changed, and the cursor's old and new */
@@ -419,9 +426,16 @@ static int tm_event(struct gui_widget *w, struct gui_ev *e)
 
 static void tm_measure(struct gui_widget *w, int *pw, int *ph)
 {
-    const struct gfx_font *font = TM(w)->font ? TM(w)->font : gui_mono;
-    *pw = 8 + 80 * gui_char_w(font, 'n') + GUI_SB, *ph = 4 + 25 * font->height;
+    gui_term_fit(w, 80, 25, pw, ph);
 }
+
+void gui_term_fit(struct gui_widget *w, int cols, int rows, int *pw, int *ph)
+{
+    const struct gfx_font *font = TM(w)->font ? TM(w)->font : gui_mono;
+    *pw = 8 + cols * gui_char_w(font, 'n') + GUI_SB, *ph = 4 + rows * font->height;
+}
+
+int gui_term_alt(struct gui_widget *w) { return TM(w)->vt->on_alt; }
 
 /* (phase F: a saved session's look) Its own colours for the text and the ground that the program leaves as
    they are (on: 0 gives it the theme's again); its own text (NULL: the UI's monospaced font, in the theme's

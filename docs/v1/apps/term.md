@@ -33,6 +33,20 @@
   classics), the cursor's shape, 80 or 132 columns, any size the window has.
 - **xterm more fully:** 256 colours, the mouse reported to programs that ask (for `mc`, `htop` over SSH), bracketed
   paste, the alternate screen; the line drawing and code pages of DOS programs kept.
+- **DOS programs, seamless (N6c; the owner's choices of 2026-11-29: "Terminal and DOS should be as seamless as
+  possible"; `../native-dos.md`):** a DOS program in a machine of its own sends its screen through the tab as
+  xterm does (`kernel/vm/vtext.c`): plain scrolling text until it takes the screen, then the tab's alternate
+  screen, so the shell's lines come back when it ends. While it has the screen the tab's text is the card's own
+  ROM font (INT 10h 1130h: 8x16, 8x14, 8x8, chosen by its screen's pixels over its rows: CSI 4;400;640 t and CSI
+  8;25;80 t say 16) and the window fits its screen at that font's natural size (80x25 in 8x16 is 640x400); when
+  it leaves the alternate screen the tab's own font and size come back. The Terminal opens at 80x25, and the
+  desktop's default size is 800x600x16 (the owner, 2026-11-29: room for it; 640x480 where the card hasn't that).
+  **Built 2026-11-29** (branch n6c-term): vt.c's CSI 8, 4 and 18 t; the terminal widget's `want` callback,
+  `gui_term_fit` and `gui_term_alt`; `gui_font_rom` (sdk/gui/romfont.c: a gfx_font from the ROM's bytes, code
+  page 437's characters as Unicode, its pictures for 01h-1Fh and 7Fh); the Terminal's ROM fonts and fitting; the
+  desktop's default and its fallback (kernel/gfx/display.c). Tests: vt_test's cases; Loop A's `DESK_ONLY=termrom`
+  (TYPE of files that hold a DOS program's sequences: the ROM fonts found, 8x16 and 8x8 taken, the window fitted,
+  the tab's own back; shots of each).
 - **Splits:** two sessions side by side or one above the other in a tab (optional, if the toolkit's panes make it
   cheap).
 - **The IDE's output pane:** Term's text grid and its VT as a toolkit widget (`toolkit-2.md`), so the IDE, and any
