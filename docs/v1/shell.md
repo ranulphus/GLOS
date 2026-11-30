@@ -800,6 +800,32 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
     out; `/F` is taken and nothing is written. On a FAT16 volume MS-DOS 7.1's CHKDSK does check (DOS 6's lost
     allocation units and cross-links); GLOS's gives the same summary there. A checker with a repair path is a step
     of its own (kernel/fs, then CHKDSK's lost and cross-linked lines on it).
+  - **The checker (2026-11-30, the owner's order of 11-29: after EDIT).** Three steps:
+    - *CK1, built:* `kernel/fs/fatchk.c`, plain C over kernel/fs/fat.c's mounted volume (FAT12, 16, 32), reading
+      only. It walks the folders from the root and follows every entry's chain, giving each cluster its owner (4
+      bytes a cluster, the caller's memory: `fck_room`), and says what DOS's CHKDSK says: a first cluster that
+      can't be ("First allocation unit is invalid, entry truncated"), a chain into a free, reserved or bad
+      cluster, out of the volume or round on itself ("Has invalid allocation unit, file truncated"), a size its
+      chain doesn't fit ("Allocation error, size adjusted"), a folder's "." or ".." missing or wrong ("Invalid
+      sub-directory entry"), a folder's entry with a size, and clusters two entries share (a second walk names
+      every entry with one: "Is cross linked on allocation unit N"); then the lost clusters (in use, nobody's) and
+      their chains, and the figures for the summary (files, hidden ones, folders, their clusters, free, bad).
+      Folders deeper than 32 are counted, not looked into; a folder is looked into only by the entry that owns its
+      first cluster, so a cross-linked folder can't make it go round. Host test `tests/host/fatchk_test.sh`
+      (in `make host-test`): FAT12, FAT16 and FAT32 images that mkfs.fat made and mtools filled, clean and with
+      each kind of damage planted (`tests/host/fatdamage.py`: lost chains, a size, a cross-link, a first cluster
+      outside, a chain into a free cluster, a loop, a wrong ".."); the checker's words against
+      `tests/host/fatchk.out`, and fsck.fat -n agreeing on which images are damaged.
+    - *CK2, next:* CHKDSK's lines on it, as MS-DOS 6.22's and 7.1's CHKDSK on FAT12/16 says them (`Errors found,
+      F parameter not specified` / `Corrections will not be written to disk`, each entry's path and its line,
+      `N lost allocation units found in M chains.` / `B bytes disk space would be freed`, then the summary with
+      hidden files, directories, user files and bad sectors). The shell reads the volume's sectors through a
+      host hook: under a DOS, INT 21h 7305h (FAT32's absolute read; 25h on a DOS without it); natively, the
+      kernel's own mount of the volume. FAT32 too (MS-DOS 7.1's CHKDSK checks nothing there; GLOS's can).
+    - *CK3, then:* `/F`: lost chains made FILEnnnn.CHK in the root (Y) or freed (N), sizes adjusted, chains
+      truncated, cross-links left as DOS 6's CHKDSK leaves them (said, not repaired); written through the same
+      hook (7305h's write, with DOS's buffers flushed and the drive locked: INT 21h 440Dh 4Ah), natively through
+      kernel/fs.
 - **DOSKEY**, MS-DOS 7.1's macros: `DOSKEY name=text` (also `name text` and `name = text`; the name in capitals;
   `name=` forgets one; `=x` does nothing); a typed line whose first word is a macro's name becomes its text, `$1` to
   `$9` the words after the name (nothing for one not there), `$*` all of what follows it, `$T` between commands

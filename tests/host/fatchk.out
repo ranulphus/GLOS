@@ -1,0 +1,72 @@
+FAT12 clean
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT12 lost
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2765, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT12 size
+  size \B.TXT 40000 18
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT12 cross
+  size \B.TXT 9000 39
+  cross \DOCS\C.TXT 24 0
+  cross \B.TXT 24 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 98, folders 2, free 2768, bad 0; lost 18 in 1 chains; shared 39; problems 4
+FAT12 first
+  first \DOCS\SUB\D.TXT 16959 9000
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 2, free 2768, bad 0; lost 18 in 1 chains; shared 0; problems 2
+FAT12 free
+  chain \DOCS\C.TXT 2 24
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 2, free 2769, bad 0; lost 38 in 1 chains; shared 0; problems 2
+FAT12 loop
+  chain \B.TXT 18 22
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT12 dotdot
+  dots \DOCS\SUB 1 0
+  FAT12: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 2, free 2768, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 clean
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT16 lost
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16317, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT16 size
+  size \B.TXT 40000 5
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 cross
+  size \B.TXT 9000 9
+  cross \DOCS\C.TXT 11 0
+  cross \B.TXT 11 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 25, folders 2, free 16320, bad 0; lost 5 in 1 chains; shared 9; problems 4
+FAT16 first
+  first \DOCS\SUB\D.TXT 16959 9000
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 16, folders 2, free 16320, bad 0; lost 5 in 1 chains; shared 0; problems 2
+FAT16 free
+  chain \DOCS\C.TXT 2 11
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 13, folders 2, free 16321, bad 0; lost 8 in 1 chains; shared 0; problems 2
+FAT16 loop
+  chain \B.TXT 5 9
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT16 dotdot
+  dots \DOCS\SUB 1 0
+  FAT16: 0; files 4 (hidden 1), folders 2; clusters: files 21, folders 2, free 16320, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 clean
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 0
+FAT32 lost
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137005, bad 0; lost 3 in 1 chains; shared 0; problems 1
+FAT32 size
+  size \B.TXT 40000 18
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 cross
+  size \B.TXT 9000 39
+  cross \DOCS\C.TXT 25 0
+  cross \B.TXT 25 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 98, folders 3, free 137008, bad 0; lost 18 in 1 chains; shared 39; problems 4
+FAT32 first
+  first \DOCS\SUB\D.TXT 999999 9000
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 59, folders 3, free 137008, bad 0; lost 18 in 1 chains; shared 0; problems 2
+FAT32 free
+  chain \DOCS\C.TXT 2 25
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 39, folders 3, free 137009, bad 0; lost 38 in 1 chains; shared 0; problems 2
+FAT32 loop
+  chain \B.TXT 18 23
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1
+FAT32 dotdot
+  dots \DOCS\SUB 1 0
+  FAT32: 0; files 4 (hidden 1), folders 2; clusters: files 77, folders 3, free 137008, bad 0; lost 0 in 0 chains; shared 0; problems 1

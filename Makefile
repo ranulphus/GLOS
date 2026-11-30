@@ -131,6 +131,8 @@ fat-test-run:
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -o build/host/fat_test tests/host/fat_test.c kernel/fs/fat.c \
 	  kernel/disk/mbr.c kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S $(CP_SRCS) \
 	  && tests/host/fat_test.sh build/host/fat_test build/host/fat
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Ikernel/fs -o build/host/fatchk_test tests/host/fatchk_test.c \
+	  kernel/fs/fatchk.c kernel/fs/fat.c $(CP_SRCS) && sh tests/host/fatchk_test.sh build/host/fatchk_test build/host/fatchk
 host-test-run: build/host/libpdfbr32.a
 	@mkdir -p build/host
 	@set -e; for t in $(HOST_TESTS); do n=$${t%%:*}; src=$${t#*:}; \
