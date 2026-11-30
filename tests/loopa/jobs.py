@@ -2435,7 +2435,9 @@ def termrom_case(profile, vcard, card):
     tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
     send them: here TYPE of a file that holds them) has it in the card's own ROM font of that height, 8x16 for 25
     rows of 400 pixels, 8x8 for 50, the window fitted; when it leaves the alternate screen the tab's own font and
-    size come back. And the desktop asked for with no size: 800x600x16, its default. A shot of each screen."""
+    size come back. And the desktop asked for with no size: 800x600x16, its default. A shot of each screen; the
+    Terminal's own ground DOS's black in the shell's and the program's alike (the owner, 2026-11-30: "DOS's: grey on
+    black"), by the black pixels each has beyond the desktop's own shot."""
     import threading
     import time
     tag = "%s-%s" % (profile, vcard)
@@ -2478,6 +2480,8 @@ def termrom_case(profile, vcard, card):
             time.sleep(0.5)
         checks["default"] = checks["default"] and " 800x600x16 " in agent.ssh("glos display")[1] \
             and "GLOS-DISPLAY default 800x600x16" in agent.log()
+        time.sleep(2)
+        shot("desk.png")
         term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT)
         threading.Thread(target=reader, args=(term,), daemon=True).start()
@@ -2513,6 +2517,17 @@ def termrom_case(profile, vcard, card):
             f.write("\n".join(lines))
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+
+    def black(name):                            # (pure black pixels in a shot: the Terminal's ground, DOS's)
+        try:
+            got = png_rgb(open(os.path.join(out, name), "rb").read())
+        except OSError:
+            return -1
+        return sum(1 for i in range(0, len(got[2]), 3) if got[2][i:i + 3] == b"\0\0\0") if got else -1
+    desk = black("desk.png")
+    grounds = {n: black(n) - desk for n in ("rom16.png", "back.png")}
+    notes.append("black beyond the desktop's: %s" % grounds)
+    checks["dos-ground"] = desk >= 0 and all(v >= 200000 for v in grounds.values())
     bad = [k for k, v in checks.items() if not v]
     info = (" " + "; ".join(notes)) if bad and notes else ""
     return "  %-22s %s%s" % ("termrom-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
