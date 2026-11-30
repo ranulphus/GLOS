@@ -37,7 +37,17 @@ the three screens GLOS's shell runs on: the PC's own console, the Terminal app, 
  F1=Help  F10=Menu  ^O=Save  ^X=Exit  ^W=Find               Line:12  Col:7   (cyan status line)
 ```
 
-With `/N` (or `[edit] shortcuts = on` in GLOS.CFG, E4) nano's two rows of shortcuts sit above the status line.
+With `/N` (or `[edit] shortcuts = on` in GLOS.CFG, or Options, Shortcut Bar; E4) nano's two rows of shortcuts sit
+between the frame and the status line, each key reversed before its word, six to a row (cut to their column on
+a narrow screen; none on one of fewer than ten rows):
+
+```
+^G Help      ^O Save      ^W Find      ^K Cut       ^C Location  F10 Menu
+^X Exit      F3 Again     ^\ Replace   ^U Paste     Ins Overwrite ^Ins Copy
+```
+
+`[edit] tabs` (1 to 16, 8 unless said) is the width a tab is shown at; the file's tabs stay tabs. Both are read
+as EDIT starts (the Control Panel's Editor page sets them).
 
 ## The keys
 
@@ -75,10 +85,26 @@ refused, `GLOS-APP refuse why=parent`). The DOS's editor is still run by its pat
    a name that is there asks "Replace it?", No first; the questions (save it before Exit, New, Open) are
    EDIT.COM's "Loaded file is not saved. Save it now?" with Yes, No and Cancel, Y, N and Esc as keys): File (New, Open, Save, Save As, Exit), Edit, Search, Options, Help by F10 and
    Alt; the dialogs (Open with a file list, Save As, a question box).
-3. **E3, selection, clipboard, find and help**: Shift+keys, cut/copy/paste (GLOS's clipboard), Ctrl+K/Ctrl+U,
-   Find/Find again/Replace (whole word, case), the help screen.
+3. **E3, selection, clipboard, find and help** (done 2026-11-28, c3daf3e: `tests/editapp/clip.txt`): Shift+keys,
+   cut/copy/paste (GLOS's clipboard), Ctrl+K/Ctrl+U, Find/Find again/Replace (whole word, case), the help screen.
 4. **E4, nano's shortcut bar and settings** (`/N`, `[edit]` in GLOS.CFG: tab width, shortcuts), and the Loop A
    cases: EDIT over SSH with a terminal (keys sent, the file checked, the screen read), and on the PC's console
    (`glos type`, `glos shot --text`).
+   *Built (2026-11-30):* the bar (above), Options' Shortcut Bar turning it on and off for the session,
+   `[edit] tabs` and `[edit] shortcuts` (a new section: the Control Panel's Editor page, after Start-up),
+   `ed_settings` for the program to give them after `ed_start`. Host test `tests/editapp/nano.txt` (tabs at 8,
+   then 4 with the bar; the cursor kept above the bar; the Options toggle; a terminal too small for it). Loop A,
+   the ssh suite's edit case: `EDIT /N` over SSH shows the bar; on the PC's own screen, with `[edit] tabs = 4`
+   and `shortcuts = on`, a file with tabs typed (`glos type`), read back four columns apart with the bar
+   (`glos shot --text`), saved by Ctrl+O and left by Ctrl+X (`glos key`), and its bytes checked.
 5. **E5, the mouse** where there is one: xterm's mouse reports over SSH first; the console's and the Terminal
    app's need `vt.c` to report a mouse (later).
+   *Built (2026-11-30), over SSH:* EDIT asks the terminal for its mouse (`ESC [?1000h`, 1002h for drags, 1006h
+   for SGR's reports: `ESC [ < button ; column ; row M`, `m` when let go) and gives it back at its end. A click
+   in the text places the cursor; a drag selects from where the button went down; Shift+click selects from the
+   cursor to there; the wheel scrolls three lines (the cursor kept in the view); a title on the menu bar opens
+   its menu, a click on an item chooses it, a click elsewhere puts the menu away; on nano's bar a click presses
+   that key. A dialog keeps the keyboard alone. (A terminal that sends the mouse's reports keeps its own
+   selection for Shift+drag, as with nano or vim.) Host test `tests/editapp/mouse.txt`; Loop A: the edit case's
+   click at the second line's start over SSH, a letter typed there, saved. The console and the Terminal app
+   still send no mouse reports (`vt.c`): later.

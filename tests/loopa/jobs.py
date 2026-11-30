@@ -2805,11 +2805,13 @@ def netcli_case(profile, card):
 
 
 def edit_case(profile, card):
-    """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E3) at an SSH login's terminal: started by its name from another
+    """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E4) at an SSH login's terminal: started by its name from another
     folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
     acute in UTF-8: the code page's 82h in the file), saved by Ctrl+O and left by Ctrl+X; opened again, changed,
     and Ctrl+X's question answered N: the file as it was; a line copied to GLOS's clipboard (glos clip reads it)
-    and what the agent puts there pasted; the shell's prompt back each time."""
+    and what the agent puts there pasted; the shell's prompt back each time. EDIT /N's shortcut bar (E4). On the
+    PC's own screen (glos shot --text, glos type, glos key): [edit] tabs = 4 and shortcuts = on, a file with tabs
+    typed and shown four columns apart, saved by Ctrl+O, the prompt back after Ctrl+X, the file's bytes."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -2854,8 +2856,51 @@ def edit_case(profile, card):
         checks["pasted"] = out4 == "first line\r\nsecond \x82\r\nfrom-the-agent"
         if not checks["saved"] or not checks["not-saved"] or not checks["copied"] or not checks["pasted"]:
             info += " file=%r again=%r clip=%r pasted=%r" % (out, out3, clip, out4)
+        # (E4) EDIT /N: nano's two rows of keys at the bottom
+        t.send("edit /n c:\\test\\new.txt\r")
+        checks["bar-ssh"] = t.expect("^G Help") and t.expect("^X Exit")
+        # (E5) the mouse, as xterm reports it: a click at the second line's start (1-based cell 2,4), X typed
+        # there, Ctrl+O, Ctrl+X
+        t.send("\x1b[<0;2;4M\x1b[<0;2;4mX\x0f\x18")
+        checks["back4"] = t.expect("C:\\>")
+        rc, out6, _ = agent.ssh("type c:\\test\\new.txt")
+        checks["mouse-ssh"] = out6 == "first line\r\nXsecond \x82\r\nfrom-the-agent"
+        if not checks["mouse-ssh"]:
+            info += " mouse=%r" % out6
         t.send("exit\r")
         t.end()
+        # (E4) on the PC's own screen, read as text (glos shot --text) and typed at (glos type, glos key): [edit]
+        # tabs = 4 and shortcuts = on from GLOS.CFG, a file with tabs typed, saved by Ctrl+O, left by Ctrl+X
+        def screen():
+            rc, o, _ = agent.ssh("glos shot --text")
+            return o if rc == 0 else ""
+
+        def until(pred, limit=60):
+            t0, o = time.time(), ""
+            while time.time() - t0 < limit:
+                o = screen()
+                if pred(o):
+                    return o
+                time.sleep(1)
+            return o
+        agent.ssh("glos config set edit tabs 4")
+        agent.ssh("glos config set edit shortcuts on")
+        until(lambda o: home_prompt() in o, 120)
+        agent.ssh("glos type EDIT C:\\\\TEST\\\\TABS.TXT\\n")
+        con = until(lambda o: "TABS.TXT" in o and "^X Exit" in o)
+        checks["console-start"] = "TABS.TXT" in con and "^G Help" in con and "^X Exit" in con
+        agent.ssh("glos type \\tone\\nab\\ttwo")
+        con = until(lambda o: "two" in o, 30)
+        checks["console-tabs"] = "    one" in con and "ab  two" in con and "Col:8" in con
+        agent.ssh("glos key 0:0x1D:down,0.1:0x18,0.3:0x1D:up")      # (Ctrl+O)
+        time.sleep(2)
+        agent.ssh("glos key 0:0x1D:down,0.1:0x2D,0.3:0x1D:up")      # (Ctrl+X)
+        con2 = until(lambda o: "TABS.TXT" not in o and home_prompt() in o, 30)
+        checks["console-back"] = "TABS.TXT" not in con2
+        rc, out5, _ = agent.ssh("type c:\\test\\tabs.txt")
+        checks["console-saved"] = rc == 0 and out5 == "\tone\r\nab\ttwo"
+        if not checks["console-tabs"] or not checks["console-saved"]:
+            info += " console=%r saved=%r" % (con, out5)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -14736,7 +14781,7 @@ def native_case(profile, vcard, card, bits):
 CONTROL_CASES = [("bf6", "g200", "ne2kpci")]
 CONTROL_NUMBERS = {"gpu_watchdog": "1000", "repeat_rate": "20", "double_click": "400", "envsize": "2048",
                    "memory": "8192", "interval": "12", "size": "16", "range": "2000", "wait": "240", "power": "240",
-                   "volume": "70", "timeout": "12"}
+                   "volume": "70", "timeout": "12", "tabs": "4"}
 CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\KIOSK.BAT", "options": "/NOVME",
                  "ems": "4096", "card": "00:00.0",     # (a host bridge: GLOS refuses it, not-display)
                  "title": "CP Test", "args": "-a -b", "comspec": "C:\\COMMAND.COM",
