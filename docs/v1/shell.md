@@ -816,12 +816,21 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       each kind of damage planted (`tests/host/fatdamage.py`: lost chains, a size, a cross-link, a first cluster
       outside, a chain into a free cluster, a loop, a wrong ".."); the checker's words against
       `tests/host/fatchk.out`, and fsck.fat -n agreeing on which images are damaged.
-    - *CK2, next:* CHKDSK's lines on it, as MS-DOS 6.22's and 7.1's CHKDSK on FAT12/16 says them (`Errors found,
-      F parameter not specified` / `Corrections will not be written to disk`, each entry's path and its line,
-      `N lost allocation units found in M chains.` / `B bytes disk space would be freed`, then the summary with
-      hidden files, directories, user files and bad sectors). The shell reads the volume's sectors through a
-      host hook: under a DOS, INT 21h 7305h (FAT32's absolute read; 25h on a DOS without it); natively, the
-      kernel's own mount of the volume. FAT32 too (MS-DOS 7.1's CHKDSK checks nothing there; GLOS's can).
+    - *CK2, built:* CHKDSK's lines on it, as DOS 6's CHKDSK on a FAT volume says them: `Errors found, F
+      parameter not specified` / `Corrections will not be written to disk` before the first, each entry's path
+      (`D:\DIR\FILE.TXT`) and its line (`   Allocation error, size adjusted.`, `   Is cross linked on allocation
+      unit N.` ...), `N lost allocation units found in M chains.` / `B bytes disk space would be freed`, then the
+      summary with the bytes in hidden files, directories, user files and bad sectors; exit code 1 when anything
+      was found. FAT12, FAT16 and FAT32 alike (MS-DOS 7.1's checks nothing on FAT32; GLOS's does). The shell asks
+      its host's `check` hook (asked first with no `say`: can this drive be checked? If not, MS-DOS 7.1's FAT32
+      words, unchanged); the kernel's host mounts the volume with kernel/fs/fat.c over INT 21h 7305h reads (32
+      sectors at a time into the transfer buffer) and runs the checker, under FreeDOS or MS-DOS 7.1 and natively:
+      GLOS's own DOS answers 7305h's read now (its volume's own sectors, its writes flushed first). `/F` says it
+      corrects nothing yet. Host test `tests/shell/chkfat.txt` (shell_test gives a drive a volume image:
+      `image D: FILE`, checked by the same checker): a clean FAT16, a cross-link, a chain into a free cluster on
+      FAT12, a wrong ".." on FAT32, lost clusters with /F. Loop A: the cli case's CHKDSK C: is checked and clean.
+      (The words are DOS 6's from its documentation and memory; MS-DOS 7.1's CHKDSK on these same damaged FAT16
+      images, on the reference disk, is still to be asked, and its words followed where they differ.)
     - *CK3, then:* `/F`: lost chains made FILEnnnn.CHK in the root (Y) or freed (N), sizes adjusted, chains
       truncated, cross-links left as DOS 6's CHKDSK leaves them (said, not repaired); written through the same
       hook (7305h's write, with DOS's buffers flushed and the drive locked: INT 21h 440Dh 4Ah), natively through

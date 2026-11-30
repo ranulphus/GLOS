@@ -2182,7 +2182,8 @@ def cli_case(profile, card):
         rc, out = run("mem /c")
         checks["mem-c"] = rc == 0 and "COMMAND" in out.upper()
         rc, out = run("chkdsk c:")
-        checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out
+        checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out \
+            and "user files" in out and "Errors found" not in out      # (CK2: checked by the kernel's checker, clean)
         rc, out = run("dir /s /b /o:n c:\\test")     # (C1e: DIR's switches)
         checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOS.EXE" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
         rc, out = run("dir /a:-d /o:-s c:\\test")

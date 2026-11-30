@@ -47,6 +47,7 @@
 #include "timer.h"
 #include "vm.h"
 #include "../../sdk/shell/shell.h"
+#include "../fs/fatchk.h"
 #include "../../sdk/shell/edit.h"
 
 #define IN_RING  4096u                  /* powers of two */
@@ -789,6 +790,93 @@ static int h_space(void *ctx, int drive, unsigned long *total, unsigned long *le
 }
 
 static int h_serial(void *ctx, int drive, unsigned long *serial);
+
+/* (CK2, CHKDSK) A drive's volume read by its sectors, through DOS: INT 21h 7305h (FAT32's absolute read; GLOS's
+   own DOS has it too), CK_AHEAD sectors at a time into the transfer buffer after the packet, kept for the reads
+   after (the checker reads the FAT and the folders in order); one at a time where a run fails (the volume's end). */
+#define CK_AHEAD 32
+#define CK_DATA_AT 512
+
+struct ck_io {
+    struct shsess *s;
+    int drive;
+    unsigned long at;                           /* the first sector in buf, and how many */
+    unsigned n;
+    u8 buf[CK_AHEAD * FAT_SECTOR];
+};
+
+static int ck_fetch(struct ck_io *c, unsigned long lba, unsigned count)
+{
+    struct shsess *s = c->s;
+    u16 seg = dos_xfer_seg();
+    u8 pk[10];
+    if (!seg)
+        return -1;
+    pk[0] = (u8)lba, pk[1] = (u8)(lba >> 8), pk[2] = (u8)(lba >> 16), pk[3] = (u8)(lba >> 24);
+    pk[4] = (u8)count, pk[5] = (u8)(count >> 8);
+    pk[6] = (u8)CK_DATA_AT, pk[7] = (u8)(CK_DATA_AT >> 8), pk[8] = (u8)seg, pk[9] = (u8)(seg >> 8);
+    req(s);
+    s->q.in = pk, s->q.in_len = sizeof pk, s->q.in_at = 0;
+    call(s, 0, 0x7305, 0, 0xFFFF, (u16)(c->drive + 1));
+    s->q.r[0].si = 0;
+    s->q.out = c->buf, s->q.out_len = count * FAT_SECTOR, s->q.out_at = CK_DATA_AT;
+    if (made(s) != 0)
+        return -1;
+    c->at = lba, c->n = count;
+    return 0;
+}
+
+static int ck_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    struct ck_io *c = ctx;
+    while (count) {
+        if (!(c->n && lba >= c->at && lba < c->at + c->n) && ck_fetch(c, lba, CK_AHEAD) != 0
+            && ck_fetch(c, lba, 1) != 0)
+            return -1;
+        memcpy(buf, c->buf + (lba - c->at) * FAT_SECTOR, FAT_SECTOR);
+        lba++, buf += FAT_SECTOR, count--;
+    }
+    return 0;
+}
+
+/* (CK2) CHKDSK's checker on the drive's volume (kernel/fs/fatchk.c), reading only; say 0: whether it can be. */
+static int h_check(void *ctx, int drive, sh_check_say say, void *sctx, struct sh_check *r)
+{
+    struct shsess *s = ctx;
+    struct ck_io *c = kmalloc(sizeof *c);
+    struct fat_vol *v = kmalloc(sizeof *v);
+    unsigned long *own = 0;
+    struct fck_result fr;
+    int e = -1;
+    if (!c || !v)
+        goto out;
+    memset(c, 0, sizeof *c);
+    c->s = s, c->drive = drive;
+    if (drive < 0 || drive > 25 || fat_mount(v, ck_read, c, 437) != 0)
+        goto out;
+    if (!say) {
+        e = 0;
+        goto out;
+    }
+    if (!(own = kmalloc(fck_room(v))))
+        goto out;
+    if (fck_check(v, own, say, sctx, &fr) == 0) {
+        r->files = fr.files, r->hidden = fr.hidden, r->dirs = fr.dirs;
+        r->file_units = fr.file_clusters, r->hidden_units = fr.hidden_clusters, r->dir_units = fr.dir_clusters;
+        r->bad_units = fr.bad_clusters, r->free_units = fr.free_clusters;
+        r->lost_units = fr.lost_clusters, r->lost_chains = fr.lost_chains, r->crossed = fr.crossed;
+        r->problems = fr.problems;
+        e = 0;
+    }
+out:
+    if (own)
+        kfree(own);
+    if (v)
+        kfree(v);
+    if (c)
+        kfree(c);
+    return e;
+}
 
 /* (CHKDSK, C1d) A drive's volume as CHKDSK shows it. */
 static int h_fsinfo(void *ctx, int drive, struct sh_fsinfo *f)
@@ -2403,7 +2491,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
         h_is_dir, h_stat, h_open, h_read, h_put, h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space,
         h_run, h_as_typed,
         own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
-        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program };
+        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check };
     struct shsess *s;
     if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))
         return 0;

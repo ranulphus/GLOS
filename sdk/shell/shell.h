@@ -43,6 +43,16 @@ struct sh_fsinfo {
     int has_serial;
 };
 
+/* (CK2) CHKDSK's checker's findings (kernel/fs/fatchk.h's): what it says of an entry (SH_CK_, its path DOS's short
+   names from the root, a and b as fatchk.h says), and its figures, in allocation units. */
+enum { SH_CK_FIRST = 1, SH_CK_CHAIN, SH_CK_SIZE, SH_CK_CROSS, SH_CK_DOTS, SH_CK_DIRSIZE };
+struct sh_check {
+    unsigned long files, hidden, dirs;          /* (hidden: of the files) */
+    unsigned long file_units, hidden_units, dir_units, bad_units, free_units, lost_units, lost_chains, crossed;
+    unsigned long problems;
+};
+typedef void (*sh_check_say)(void *sctx, int kind, const char *path, unsigned long a, unsigned long b);
+
 /* MEM's figures (C1c, 2026-11-27): DOS's memory as a program started now would find it, in bytes (0: none). */
 struct sh_mem {
     unsigned long conv_total, conv_free;        /* conventional memory (640 KB) and what of it is free */
@@ -146,6 +156,11 @@ struct sh_host {
     /* (C2) A name that is one of GLOS's own programs (EDIT: GLOS's editor, not the DOS's on PATH): its file, found
        before the current folder and PATH are looked in. 0, or -1 (none: the usual search). May be 0. */
     int (*own_program)(void *ctx, const char *name, char *found, unsigned room);
+    /* (CK2) CHKDSK's checker: the drive's FAT volume read through and checked (nothing written), what it finds
+       said as it goes. 0; -1: it can't be checked here (not a FAT volume, or one this DOS won't read sector by
+       sector), or it couldn't be read through. say 0: only whether it can be (asked first: 0 or -1). May be 0:
+       CHKDSK then checks nothing, and says so. */
+    int (*check)(void *ctx, int drive, sh_check_say say, void *sctx, struct sh_check *r);
 };
 
 /* A batch file being run (S4): where it is, how far it has got, what it was given. */

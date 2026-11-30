@@ -1367,6 +1367,32 @@ static int free32(struct dos_m *m, struct dos_regs86 *r)
     return ok(r);
 }
 
+/* (CK2) 7305h, SI bit 0 clear: DL's drive's sectors read (1: A:; 0: the current one), FAT32's absolute read as
+   MS-DOS 7.1 has it: CX FFFFh, DS:BX a packet (the first sector, a dword; how many, a word; where to, a far
+   pointer); from the volume's own start, its writes put on the disk first. CHKDSK's checker reads a volume so
+   (kernel/shell/shsess.c's h_check). Writing (SI bit 0 set): not yet (CK3, CHKDSK /F). */
+static int abs_read(struct dos_m *m, struct dos_regs86 *r)
+{
+    unsigned long p = lin(r->ds, r->bx), first, buf;
+    unsigned n;
+    int d = (r->dx & 0xFF) ? (int)(r->dx & 0xFF) - 1 : m->cds.current;
+    struct fsv_vol *v;
+
+    if (r->cx != 0xFFFF || (r->si & 1))
+        return err(m, r, 0x57);                 /* (invalid parameter: the old form, or a write) */
+    if (d < 0 || d >= DOS_DRIVES || !(v = vol_of(m, d)))
+        return err(m, r, 0x0F);
+    first = rd16(m, p) | (unsigned long)rd16(m, p + 2) << 16;
+    n = rd16(m, p + 4);
+    buf = lin(rd16(m, p + 8), rd16(m, p + 6));
+    if (!n || buf + (unsigned long)n * 512 > m->size || first + n > v->fat.total)
+        return err(m, r, 0x57);
+    fsv_flush(v);
+    if (v->fat.read(v->fat.ctx, first, m->mem + buf, n) != 0)
+        return err(m, r, 0x1E);                 /* (read fault) */
+    return ok(r);
+}
+
 /* 6900h: BL's drive's serial number, label and file system's name at DS:DX (from its boot sector). */
 static int serial(struct dos_m *m, struct dos_regs86 *r)
 {
@@ -3196,6 +3222,8 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x73:
         if (al == 0x03)
             return free32(m, r);
+        if (al == 0x05)
+            return abs_read(m, r);
         if (al == 0x02)
             return ext_dpb(m, r);
         break;
