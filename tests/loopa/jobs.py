@@ -2430,6 +2430,94 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def termrom_case(profile, vcard, card):
+    """N6c's Terminal side (docs/v1/native-dos.md; the owner's choices of 2026-11-29): a DOS program that takes the
+    tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
+    send them: here TYPE of a file that holds them) has it in the card's own ROM font of that height, 8x16 for 25
+    rows of 400 pixels, 8x8 for 50, the window fitted; when it leaves the alternate screen the tab's own font and
+    size come back. And the desktop asked for with no size: 800x600x16, its default. A shot of each screen."""
+    import threading
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    d = os.path.join(ROOT, "out", "termrom-" + tag + "-files")
+    os.makedirs(d, exist_ok=True)
+    box = b"\xc9" + b"\xcd" * 20 + b"\xbb\r\n\xba DOS's own screen  \xba\r\n\xc8" + b"\xcd" * 20 + b"\xbc\r\n"
+    files = {"ROM16.TXT": b"\x1b[?1049h\x1b[8;25;80t\x1b[4;400;640t\x1b[2J\x1b[H" + box + b"\x01\x02\x03 \xb0\xb1\xb2\xdb\r\n",
+             "ROM50.TXT": b"\x1b[?1049h\x1b[8;50;80t\x1b[4;400;640t\x1b[2J\x1b[H" + box + b"eight by eight\r\n",
+             "ROMOFF.TXT": b"\x1b[?1049l"}
+    args = ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE"]
+    for n, b in files.items():
+        open(os.path.join(d, n), "wb").write(b)
+        args += ["--file", "%s=/TEST/%s" % (os.path.relpath(os.path.join(d, n), ROOT), n)]
+    agent = Agent("termrom-" + tag, profile, card, args + ["--cmd", "SERSAY HX-START termrom", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                         "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+
+    def until(text, limit=90):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if any(l.startswith(text) for l in lines):
+                return True
+            time.sleep(0.3)
+        notes.append("waited for %r" % text)
+        return False
+
+    def shot(name):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, name), "wb").write(p.stdout)
+    term = None
+    try:
+        checks["default"] = agent.ssh("glos display on")[0] == 0
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        checks["default"] = checks["default"] and " 800x600x16 " in agent.ssh("glos display")[1] \
+            and "GLOS-DISPLAY default 800x600x16" in agent.log()
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        checks["fonts"] = until("TERM rom-fonts 16=1 14=1 8=1")
+        time.sleep(4)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type type \\\\test\\\\rom16.txt\\n")
+        checks["rom16"] = until("TERM rom-font height=16 cols=80 rows=25")
+        time.sleep(3)
+        shot("rom16.png")
+        agent.ssh("glos type type \\\\test\\\\romoff.txt\\n")
+        checks["back"] = until("TERM rom-font back")
+        n_back = sum(l.startswith("TERM rom-font back") for l in lines)
+        agent.ssh("glos type type \\\\test\\\\rom50.txt\\n")
+        checks["rom8"] = until("TERM rom-font height=8 cols=80 rows=50")
+        time.sleep(3)
+        shot("rom8.png")
+        agent.ssh("glos type type \\\\test\\\\romoff.txt\\n")
+        t0 = time.time()
+        while time.time() - t0 < 60 and sum(l.startswith("TERM rom-font back") for l in lines) <= n_back:
+            time.sleep(0.3)
+        checks["back-again"] = sum(l.startswith("TERM rom-font back") for l in lines) > n_back
+        time.sleep(2)
+        shot("back.png")
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+        with open(os.path.join(out, "term.txt"), "w") as f:
+            f.write("\n".join(lines))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    info = (" " + "; ".join(notes)) if bad and notes else ""
+    return "  %-22s %s%s" % ("termrom-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
+
+
 def lfn_case(profile, card):
     """Long names in GLOS's own shell (docs/v1/cli.md, after C3a; the owner, 2026-11-29), natively: GLOS's DOS has
     INT 21h 71xxh, so the shell's names are long (sh.lfn, from 71A0h). Over SSH, each line a session of its own:
@@ -15330,10 +15418,14 @@ def main():
             return 0 if all(r[1] for r in matrix(saver_case, savers, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "tour":
             return 0 if all(r[1] for r in matrix(tour_case, tours, a.jobs)) else 1
+        roms = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "termrom":    # (DESK_ONLY=termrom: the Terminal's ROM fonts, N6c)
+            return 0 if all(r[1] for r in matrix(termrom_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
         res += matrix(tour_case, tours, a.jobs)
+        res += matrix(termrom_case, roms, a.jobs)       # ... and the Terminal's ROM fonts (N6c)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

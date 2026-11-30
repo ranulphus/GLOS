@@ -4,7 +4,8 @@
  * (16, 256 and direct colours), DEC's private modes (application cursor
  * keys, the alternate screen 47/1047/1049, autowrap, origin, the cursor
  * shown), DECSC/DECRC, the line-drawing set, tab stops, the title (OSC 0
- * and 2), and the status reports (DSR, DA). xterm's own documentation
+ * and 2), the status reports (DSR, DA), and the window's size asked for
+ * and reported (CSI 8, 4 and 18 t: N6c). xterm's own documentation
  * (ctlseqs) is the reference; what isn't here is read and ignored. */
 #include <stdio.h>
 #include <string.h>
@@ -564,6 +565,22 @@ static void csi(struct vt *t, unsigned char f)
         break;
     case 's': if (!t->priv) save_cursor(t); break;
     case 'u': if (!t->priv) restore_cursor(t); break;
+    case 't':                                   /* (N6c) xterm's window operations: the size asked for, reported */
+        if (t->priv)
+            break;
+        if (arg0(t, 0) == 8) {                  /* rows and columns (0 or none: as they are) */
+            t->want_rows = arg0(t, 1) ? arg0(t, 1) : t->rows;
+            t->want_cols = arg0(t, 2) ? arg0(t, 2) : t->cols;
+            t->want_set |= 1;
+        } else if (arg0(t, 0) == 4) {           /* the screen's pixels: height, then width */
+            t->want_h = arg0(t, 1);
+            t->want_w = arg0(t, 2);
+            t->want_set |= 2;
+        } else if (arg0(t, 0) == 18) {          /* the size in characters, as xterm answers */
+            snprintf(buf, sizeof buf, "\033[8;%d;%dt", t->rows, t->cols);
+            reply(t, buf);
+        }
+        break;
     }
 }
 

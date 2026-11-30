@@ -928,9 +928,11 @@ static void turn(int what)
         vkbc_desk(0);
         return;
     }
-    if (!d.w) {
-        kprintf("GLOS-DISPLAY error=no-mode-given\n");
-        return;
+    if (!d.w) {                                 /* (no size given, [display] mode none: the desktop's own default,
+                                                   800x600x16, the owner's choice of 2026-11-29: room for the
+                                                   Terminal's 80x25 in a card's ROM font, N6c) */
+        d.w = 800, d.h = 600, d.bpp = 16, d.mode = 0;
+        kprintf("GLOS-DISPLAY default 800x600x16\n");
     }
     if (d.on && d.mode && what == DISPLAY_CARD) {       /* (the mode stays) */
         gfx_testcard(&d.fb);
@@ -940,8 +942,21 @@ static void turn(int what)
     {
         int was = d.on;
         d.on = 0;
-        if (mode_set() != 0)
-            return;
+        if (mode_set() != 0) {
+            if (d.mode || (d.w == 640 && d.h == 480))
+                return;
+            /* (a size the card hasn't, 800x600 on a card of 512 KB, say: 640x480 at the depth asked, as the
+               default promised; then at 8 bits) */
+            kprintf("GLOS-DISPLAY fallback 640x480 (no %ux%ux%u)\n", d.w, d.h, d.bpp);
+            d.w = 640, d.h = 480;
+            if (mode_set() != 0) {
+                if (d.mode || d.bpp == 8)
+                    return;
+                d.bpp = 8;
+                if (mode_set() != 0)
+                    return;
+            }
+        }
         d.paint = what == DISPLAY_CARD ? gfx_testcard : d.home;
         d.paint(&d.fb);
         if (!was && what == DISPLAY_ON)

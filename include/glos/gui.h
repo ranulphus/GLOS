@@ -833,6 +833,9 @@ struct gui_term_cb {
     void (*send)(struct gui_widget *w, const char *data, int n, int typed);
     void (*resize)(struct gui_widget *w, int cols, int rows);
     void (*line)(struct gui_widget *w, int line, const char *text);
+    /* (N6c) the program asked for a size, xterm's way (CSI 8;rows;cols t and CSI 4;height;width t): its columns
+       and rows, its screen's pixels (0: not said). The app may resize its window to fit (gui_term_fit). */
+    void (*want)(struct gui_widget *w, int cols, int rows, int px_w, int px_h);
 };
 struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept);
 void gui_term_callbacks(struct gui_widget *w, const struct gui_term_cb *cb);
@@ -841,6 +844,15 @@ void gui_term_callbacks(struct gui_widget *w, const struct gui_term_cb *cb);
    (NULL: the UI's, in the theme's size). Another size of text is another number of columns and rows. */
 void gui_term_colours(struct gui_widget *w, int on, unsigned text, unsigned back);
 void gui_term_font(struct gui_widget *w, const struct gfx_font *font);
+/* (N6c) The terminal's size in pixels for cols by rows in its font, and whether its program has the alternate screen
+   (a full-screen program: the shell's screen comes back when it leaves). */
+void gui_term_fit(struct gui_widget *w, int cols, int rows, int *pw, int *ph);
+int gui_term_alt(struct gui_widget *w);
+/* (N6c) A font from a VGA card's ROM (INT 10h 1130h): 256 glyphs 8 pixels wide and height high, a byte a row with
+   the first pixel in bit 7, in code page 437's order; its characters are 437's as Unicode, with 437's pictures for
+   01h-1Fh and 7Fh. The bits are copied. NULL without memory; gui_font_rom_free when done. */
+struct gfx_font *gui_font_rom(const unsigned char *bits, int height, const char *name);
+void gui_font_rom_free(struct gfx_font *f);
 void gui_term_feed(struct gui_widget *w, const void *data, int n);
 void gui_term_size(struct gui_widget *w, int *cols, int *rows);        /* the screen's, as laid out */
 void gui_term_end(struct gui_widget *w);        /* the program has gone: no cursor, no keys taken */

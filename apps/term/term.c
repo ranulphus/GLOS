@@ -24,6 +24,12 @@
  * command into its shell: `ssh NAME` for a session as it is saved, the whole command for one that is not
  * (SSH.EXE does the rest, its keys and its questions included: nothing secret is kept here).
  *
+ * A DOS program at the shell (GLOS's machines, N6c; docs/v1/native-dos.md) takes the tab's alternate screen and
+ * says its screen's size, characters and pixels (CSI 8;rows;cols t, CSI 4;height;width t): while it has the
+ * screen the tab's text is the card's own ROM font of that height (8x16, 8x14 or 8x8, INT 10h 1130h) and the
+ * window fits its screen; when it leaves, the tab's own font and size come back (the owner's choice, 2026-11-29:
+ * as seamless as possible).
+ *
  *   TERM [-log] [-session NAME] [COMMAND]
  *                      a terminal; COMMAND typed into it first. -session: its first tab is that saved
  *                      session's. -log: on stdout, the screen whenever it has been still for a moment
@@ -33,6 +39,10 @@
 #include <string.h>
 
 #include <glos/gui.h>
+#ifdef __DJGPP__
+#include <dpmi.h>
+#include <sys/movedata.h>
+#endif
 
 #include "../shared/sessions.h"
 
@@ -48,6 +58,8 @@ struct tab {
     int nheld;
     int ended, dump_due, number;
     unsigned changed_at;
+    const struct gfx_font *font;        /* its own text (a saved session's size), or NULL: the theme's */
+    int rom, keep_cols, keep_rows;      /* (N6c) a DOS program's screen in the ROM font: the size to go back to */
 };
 
 static struct gui_window *win;
@@ -181,6 +193,8 @@ static void log_rx(int tab_no, const unsigned char *b, int n)
 }
 
 /* What the sessions have written, onto their screens; their ends. */
+static void rom_back(struct tab *t);
+
 static void poll(void)
 {
     unsigned char buf[2048];
@@ -200,6 +214,7 @@ static void poll(void)
             if (log_on)
                 log_rx(i, buf, n);
             gui_term_feed(t->grid, buf, n);
+            rom_back(t);                        /* (N6c: its DOS program has left the screen) */
             any = 1;
         }
         in_poll = 0;
@@ -277,14 +292,99 @@ static void tab_look(struct tab *t, int colours, int font)
     if (colours > 0 && colours < SESSION_COLOURS)
         gui_term_colours(t->grid, 1, scheme[colours].text, scheme[colours].back);
     if (font >= 1 && font <= 3)                 /* (a size FONTS.DAT hasn't: the UI's stays) */
-        gui_term_font(t->grid, gui_font_get(GUI_FONT_MONO, font - 1));
+        gui_term_font(t->grid, t->font = gui_font_get(GUI_FONT_MONO, font - 1));
+}
+
+/* ---- (N6c) a DOS program's screen: the card's ROM fonts, the window fitted */
+
+static struct gfx_font *rom16, *rom14, *rom8;   /* (none on the host, nor where the BIOS says nothing) */
+
+#ifdef __DJGPP__
+/* INT 10h 1130h's font BH (6 8x16, 2 8x14; 3 then 4 the 8x8's halves), read from where the BIOS says it is */
+static struct gfx_font *rom_font(int bh, int height, const char *name)
+{
+    static unsigned char bits[256 * 16];
+    __dpmi_regs r;
+    int half;
+    for (half = 0; half < (bh == 3 ? 2 : 1); half++) {
+        int n = bh == 3 ? 128 : 256;
+        memset(&r, 0, sizeof r);
+        r.x.ax = 0x1130;
+        r.h.bh = (unsigned char)(bh + half);
+        if (__dpmi_int(0x10, &r) != 0 || (!r.x.es && !r.x.bp))
+            return NULL;
+        dosmemget((unsigned long)r.x.es * 16 + r.x.bp, (size_t)(n * height), bits + half * 128 * height);
+    }
+    return gui_font_rom(bits, height, name);
+}
+#endif
+
+static void rom_fonts(void)
+{
+#ifdef __DJGPP__
+    rom16 = rom_font(6, 16, "ROM 8x16");
+    rom14 = rom_font(2, 14, "ROM 8x14");
+    rom8 = rom_font(3, 8, "ROM 8x8");
+#endif
+    printf("TERM rom-fonts 16=%d 14=%d 8=%d\n", rom16 != NULL, rom14 != NULL, rom8 != NULL);
+    fflush(stdout);
+}
+
+/* The window fitted to the shown tab's screen at cols by rows in its font (the strip and the page's margins round
+   it, as the window was made). */
+static void fit_window(struct tab *t, int cols, int rows)
+{
+    int pw, ph;
+    if (t != tab_shown() || cols <= 0 || rows <= 0)
+        return;
+    gui_term_fit(t->grid, cols, rows, &pw, &ph);
+    gui_resize(win, pw + 4 + 2 * PAGE_PAD + 2, ph + STRIP_H);
+}
+
+/* The program asked for a size (vt.c: CSI 8 and 4 t). With its pixels, on the alternate screen (a DOS program
+   that has taken its screen): the ROM font of its height, the tab's own size kept to go back to; then the window
+   fitted to its characters. */
+static void term_want(struct gui_widget *w, int cols, int rows, int px_w, int px_h)
+{
+    struct tab *t = tab_of(w);
+    (void)px_w;
+    if (!t)
+        return;
+    if (px_h && rows > 0 && gui_term_alt(w)) {
+        int h = px_h / rows;
+        const struct gfx_font *f = h == 16 ? rom16 : h == 14 ? rom14 : h == 8 ? rom8 : NULL;
+        if (f) {
+            if (!t->rom) {
+                gui_term_size(w, &t->keep_cols, &t->keep_rows);
+                t->rom = 1;
+            }
+            gui_term_font(w, f);
+            printf("TERM rom-font height=%d cols=%d rows=%d\n", h, cols, rows);
+            fflush(stdout);
+        }
+    }
+    if (cols && rows)
+        fit_window(t, cols, rows);
+}
+
+/* After what a tab's program wrote: one that has left its alternate screen gives the tab its own text and size
+   back. */
+static void rom_back(struct tab *t)
+{
+    if (!t->rom || gui_term_alt(t->grid))
+        return;
+    t->rom = 0;
+    gui_term_font(t->grid, t->font);
+    fit_window(t, t->keep_cols, t->keep_rows);
+    printf("TERM rom-font back cols=%d rows=%d\n", t->keep_cols, t->keep_rows);
+    fflush(stdout);
 }
 
 /* A tab more: its terminal (so many lines kept above its screen; 0: the Terminal's thousand), and a shell's
    session at it. NULL if there are eight, or GLOS has no more. */
 static struct tab *tab_new(int lines)
 {
-    static const struct gui_term_cb cb = { term_send, term_resize, NULL };
+    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want };
     struct tab *t;
     char name[32];
     if (ntabs == TABS)
@@ -1059,6 +1159,7 @@ int main(int argc, char **argv)
         printf("TERM no GLOS\n");
         return 1;
     }
+    rom_fonts();
     {                                           /* its own folder, as DOS writes it: TERM.CFG's place */
         char *q;
         snprintf(home, sizeof home, "%s", argv[0]);
