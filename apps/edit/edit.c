@@ -71,11 +71,14 @@ int main(int argc, char **argv)
     unsigned char ev[GLOS_EV_MAX], b[512];
     unsigned cols = 80, rows = 25, c2, r2;
     const char *path = 0;
-    int i, k, quiet = 0;
+    int i, k, quiet = 0, nano = 0, tabs = 0, set = 0;
+    char v[16];
     for (i = 1; i < argc; i++) {
         if (argv[i][0] == '/' || (argv[i][0] == '-' && argv[i][1])) {
-            if (strchr("nN", argv[i][1]) && !argv[i][2])
-                continue;                       /* (/N: nano's shortcut bar, E4) */
+            if (strchr("nN", argv[i][1]) && !argv[i][2]) {
+                nano = 1;                       /* (/N: nano's shortcut bar, E4) */
+                continue;
+            }
             if (argv[i][1] == '?' || argv[i][1] == 'h' || argv[i][1] == 'H') {
                 printf("EDIT [/N] [file]: GLOS's text editor.\n");
                 return 0;
@@ -104,6 +107,11 @@ int main(int argc, char **argv)
     }
     ed.where = here;
     ed.clip_put = clip_put, ed.clip_get = clip_get;
+    if (glos_setting_get("edit", "tabs", v, sizeof v, &set) == 0)        /* (E4: [edit] in GLOS.CFG) */
+        tabs = atoi(v);
+    if (!nano && glos_setting_get("edit", "shortcuts", v, sizeof v, &set) == 0)
+        nano = !strcmp(v, "on");
+    ed_settings(&ed, tabs, nano);
     while (!ed.done && !gone) {
         ed_draw(&ed);
         glos_event(ev, sizeof ev, 50, 0);       /* (any area's: the clipboard's are taken and left) */

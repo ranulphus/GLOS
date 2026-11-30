@@ -10,7 +10,7 @@
 
 const char *const cfg_sections[] = { "display", "input", "joystick", "usb", "sound", "net", "devices", "time", "region", "cache",
                                      "memory", "vnc", "desktop", "saver", "services", "shell", "open", "program",
-                                     "boot", 0 };
+                                     "boot", "edit", 0 };
 
 const struct cfg_key cfg_schema[] = {
     /* [display] (M6, M7, M8) */
@@ -228,6 +228,11 @@ const struct cfg_key cfg_schema[] = {
       "GLOS's line in the menu (empty: GLOS)" },
     { "boot", "dos_name", CFG_TEXT, CFG_RESTART, 0, 31, "line", "", "&DOS's name",
       "The other system's line in the menu (empty: as the loader finds it, MS-DOS or Windows)" },
+    /* [edit] (C2's E4, docs/v1/edit.md): EDIT, GLOS's text editor, as it starts */
+    { "edit", "tabs", CFG_NUMBER, CFG_PROGRAM, 1, 16, 0, "8", "&Tab width",
+      "The columns a tab moves to the next multiple of, as EDIT shows a file's tabs" },
+    { "edit", "shortcuts", CFG_CHOICE, CFG_PROGRAM, 0, 0, "on|off", "off", "Nano's &shortcut bar",
+      "EDIT shows nano's keys in two rows at the bottom of its screen (EDIT /N: on for that time)" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },

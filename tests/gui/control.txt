@@ -55,6 +55,8 @@ gone "New Program"
 shot cp-new "Control Panel"
 key ctrl+tab
 shot cp-secrets "Control Panel"
+key ctrl+tab
+shot cp-edit "Control Panel"
 key esc
 gone "Control Panel"
 expect CONTROL start

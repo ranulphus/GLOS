@@ -101,20 +101,23 @@ static void text_free(struct ed *e)
     e->l = 0, e->nl = e->nroom = 0;
 }
 
-/* The column a byte of a line is shown at (tabs to the next multiple of eight), and the byte at a column. */
-static int col_of(const struct ed_line *l, int x)
+static int tab_of(const struct ed *e) { return e->tab >= 1 && e->tab <= 16 ? e->tab : TAB; }
+
+/* The column a byte of a line is shown at (tabs to the next multiple of the tab width: eight, or [edit] tabs),
+   and the byte at a column. */
+static int col_of(const struct ed *e, const struct ed_line *l, int x)
 {
-    int i, c = 0;
+    int i, c = 0, t = tab_of(e);
     for (i = 0; i < x && i < l->n; i++)
-        c = l->t[i] == '\t' ? (c / TAB + 1) * TAB : c + 1;
+        c = l->t[i] == '\t' ? (c / t + 1) * t : c + 1;
     return c;
 }
 
-static int x_at(const struct ed_line *l, int col)
+static int x_at(const struct ed *e, const struct ed_line *l, int col)
 {
-    int i, c = 0, next;
+    int i, c = 0, next, t = tab_of(e);
     for (i = 0; i < l->n; i++) {
-        next = l->t[i] == '\t' ? (c / TAB + 1) * TAB : c + 1;
+        next = l->t[i] == '\t' ? (c / t + 1) * t : c + 1;
         if (next > col)
             return i;
         c = next;
@@ -240,12 +243,13 @@ static int save(struct ed *e, const char *path)
 
 /* ---- the view */
 
-static int text_rows(const struct ed *e) { return e->rows - 4 > 1 ? e->rows - 4 : 1; }
+static int bar_rows(const struct ed *e) { return e->bar && e->rows >= 10 ? 2 : 0; }    /* (E4: nano's bar) */
+static int text_rows(const struct ed *e) { return e->rows - 4 - bar_rows(e) > 1 ? e->rows - 4 - bar_rows(e) : 1; }
 static int text_cols(const struct ed *e) { return e->cols - 2 > 1 ? e->cols - 2 : 1; }
 
 static void show_cursor(struct ed *e)
 {
-    int h = text_rows(e), w = text_cols(e), c = col_of(&e->l[e->cy], e->cx);
+    int h = text_rows(e), w = text_cols(e), c = col_of(e, &e->l[e->cy], e->cx);
     if (e->cy < e->top)
         e->top = e->cy;
     if (e->cy >= e->top + h)
@@ -622,7 +626,7 @@ static int find_next(struct ed *e, int wrap)
         return 0;
     e->sel_on = 1, e->sy = fy, e->sx = fx;      /* (the match selected, the cursor at its end) */
     e->cy = fy, e->cx = fx + (int)strlen(e->find);
-    e->want = col_of(&e->l[e->cy], e->cx);
+    e->want = col_of(e, &e->l[e->cy], e->cx);
     show_cursor(e);
     return 1;
 }
@@ -740,7 +744,7 @@ static int cmd_ready(const struct ed *e, int cmd)
         return has_sel(e);
     if (cmd == CMD_REPEAT)
         return e->find[0] != 0;
-    return cmd != CMD_SHORTCUTS;                /* (E4) */
+    return 1;
 }
 
 static int upper_c(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
@@ -1011,6 +1015,11 @@ static void do_cmd(struct ed *e, int cmd)
     case CMD_KEYS:
         e->dlg = DLG_HELP, e->focus = 0, e->help_top = 0;
         break;
+    case CMD_SHORTCUTS:                         /* (E4) nano's bar, on or off for now ([edit] shortcuts: as it starts) */
+        e->bar = !e->bar;
+        snprintf(e->msg, sizeof e->msg, e->bar ? "The shortcut bar is on" : "The shortcut bar is off");
+        show_cursor(e);
+        break;
     default: break;
     }
 }
@@ -1197,6 +1206,10 @@ static const char *const help_text[] = {
     "  F10, Alt+a menu's letter         the menus",
     "  F1, Ctrl+G                       these keys",
     "  Esc                              a menu or a dialog closed",
+    "  Options, Shortcut Bar (EDIT /N)  nano's keys at the bottom",
+    "The mouse (where the terminal has one: SSH's)",
+    "  Click, drag, Shift+click         the cursor there, a selection",
+    "  The wheel                        three lines up or down",
 };
 
 static int help_lines(void) { return (int)(sizeof help_text / sizeof help_text[0]); }
@@ -1554,7 +1567,7 @@ void ed_key(struct ed *e, int k)
         break;
     case 3:                                     /* Ctrl+C: where the cursor is (nano's) */
         snprintf(e->msg, sizeof e->msg, "line %d/%d (%d%%), column %d", e->cy + 1, e->nl,
-                 (e->cy + 1) * 100 / e->nl, col_of(l, e->cx) + 1);
+                 (e->cy + 1) * 100 / e->nl, col_of(e, l, e->cx) + 1);
         break;
     default:
         if (k >= 0x20 && k < 0x100)
@@ -1562,9 +1575,9 @@ void ed_key(struct ed *e, int k)
         break;
     }
     if (moved_v)
-        e->cx = x_at(&e->l[e->cy], e->want);
+        e->cx = x_at(e, &e->l[e->cy], e->want);
     else
-        e->want = col_of(&e->l[e->cy], e->cx);
+        e->want = col_of(e, &e->l[e->cy], e->cx);
     if (e->cx > e->l[e->cy].n)
         e->cx = e->l[e->cy].n;
     show_cursor(e);
@@ -1624,6 +1637,10 @@ static int decode(struct ed *e)
             np++;
         }
     }
+    if (b[2] == '<' && (fin == 'M' || fin == 'm')) {   /* (E5) xterm's mouse report, SGR's: ESC [ < b ; x ; y M/m */
+        e->mb = p[0], e->mx = p[1] - 1, e->my = p[2] - 1, e->mup = fin == 'm';
+        return ED_K_MOUSE;
+    }
     switch (fin) {
     case 'A': return ED_K_UP | mods(p[1]);
     case 'B': return ED_K_DOWN | mods(p[1]);
@@ -1651,6 +1668,100 @@ static int decode(struct ed *e)
     }
 }
 
+/* (E5) The mouse, where the terminal reports one (xterm's: an SSH login's; the console's and the Terminal's later):
+   a click places the cursor in the text, a drag selects from where it went down, Shift+click selects to there,
+   the wheel scrolls three lines; on the menu bar a title opens its menu, an item there is chosen, a click
+   elsewhere puts the menu away; on nano's bar a key is pressed. A dialog has the keyboard alone. */
+static void drop_box(const struct ed *e, int *bx, int *bw);
+
+static void ed_mouse(struct ed *e)
+{
+    int b = e->mb, x = e->mx, y = e->my, h = text_rows(e), i;
+    if (e->dlg)
+        return;
+    if (b & 64) {                               /* the wheel: 64 up, 65 down */
+        int most = e->nl - h > 0 ? e->nl - h : 0;
+        if (e->menu >= 0)
+            return;
+        e->top += b & 1 ? 3 : -3;
+        e->top = e->top < 0 ? 0 : e->top > most ? most : e->top;
+        if (e->cy < e->top || e->cy >= e->top + h) {
+            e->cy = e->cy < e->top ? e->top : e->top + h - 1;
+            if (e->cy >= e->nl)
+                e->cy = e->nl - 1;
+            e->cx = x_at(e, &e->l[e->cy], e->want);
+        }
+        return;
+    }
+    if (e->mup) {                               /* a button let go */
+        e->mdrag = 0;
+        return;
+    }
+    if ((b & 3) != 0)                           /* (the left button's alone) */
+        return;
+    if (b & 32) {                               /* a drag: the selection from where it went down to here */
+        int line;
+        if (!e->mdrag || e->menu >= 0)
+            return;
+        line = e->top + (y < 2 ? 0 : y - 2 >= h ? h - 1 : y - 2);
+        line = line >= e->nl ? e->nl - 1 : line;
+        e->cy = line;
+        e->cx = x_at(e, &e->l[line], e->left + (x < 1 ? 0 : x - 1));
+        e->want = col_of(e, &e->l[e->cy], e->cx);
+        e->sel_on = e->cy != e->may || e->cx != e->max;
+        e->sy = e->may, e->sx = e->max;
+        show_cursor(e);
+        return;
+    }
+    if (y == 0) {                               /* the menu bar: a title's menu */
+        for (i = 0; i < NMENUS; i++)
+            if (x >= menu_x(i) - 1 && x <= menu_x(i) + (int)strlen(menus[i].title)) {
+                e->menu = i, e->drop = 1, e->mi = 0;
+                return;
+            }
+        e->menu = -1, e->drop = 0;
+        return;
+    }
+    if (e->menu >= 0) {                         /* a menu open: one of its items, or the menu away */
+        int bx, bw, n = nitems(e->menu);
+        if (e->drop && (drop_box(e, &bx, &bw), x > bx && x < bx + bw - 1 && y >= 2 && y < 2 + n)) {
+            const struct mitem *m = &menus[e->menu].items[y - 2];
+            if (m->label && cmd_ready(e, m->cmd)) {
+                e->mi = y - 2;
+                do_cmd(e, m->cmd);
+            }
+            return;
+        }
+        e->menu = -1, e->drop = 0;
+        return;
+    }
+    if (y >= 2 && y < 2 + h && x >= 1 && x <= e->cols - 2) {   /* the text: the cursor there */
+        int line = e->top + y - 2;
+        line = line >= e->nl ? e->nl - 1 : line;
+        if (b & 4) {                            /* (Shift: the selection from where the cursor was) */
+            if (!e->sel_on)
+                e->sel_on = 1, e->sy = e->cy, e->sx = e->cx;
+        } else {
+            e->sel_on = 0;
+        }
+        e->cy = line;
+        e->cx = x_at(e, &e->l[line], e->left + x - 1);
+        e->want = col_of(e, &e->l[e->cy], e->cx);
+        e->mdrag = 1;
+        e->may = e->sel_on ? e->sy : e->cy, e->max = e->sel_on ? e->sx : e->cx;
+        e->msg[0] = 0;
+        show_cursor(e);
+        return;
+    }
+    if (bar_rows(e) && y >= e->rows - 3 && y < e->rows - 1) {  /* nano's bar: its key */
+        static const int keys[2][6] = { { 7, 15, 23, 11, 3, ED_K_F1 + 9 },
+                                        { 24, ED_K_F1 + 2, 28, 21, ED_K_INS, ED_K_INS | ED_CTRL } };
+        int k = x / (e->cols / 6 > 0 ? e->cols / 6 : 1);
+        if (k < 6)
+            ed_key(e, keys[y - (e->rows - 3)][k]);
+    }
+}
+
 void ed_input(struct ed *e, const unsigned char *b, int n)
 {
     int i, k;
@@ -1665,7 +1776,9 @@ void ed_input(struct ed *e, const unsigned char *b, int n)
             if ((k = decode(e)) == 0)
                 continue;
             e->kn = 0;
-            if (k > 0)
+            if (k == ED_K_MOUSE)
+                ed_mouse(e);
+            else if (k > 0)
                 ed_key(e, k);
             continue;
         }
@@ -1773,9 +1886,24 @@ static void box_at(struct ed *e, int x, int y, int w, int h, const char *title)
         shade(e, x + i, y + h);
 }
 
+/* An open menu's box: its left column and its width */
+static void drop_box(const struct ed *e, int *bx, int *bw)
+{
+    int i, k, w = 0, x, n = nitems(e->menu);
+    for (i = 0; i < n; i++)
+        if (menus[e->menu].items[i].label) {
+            k = (int)strlen(menus[e->menu].items[i].label) + (int)strlen(menus[e->menu].items[i].keys) + 6;
+            w = k > w ? k : w;
+        }
+    x = menu_x(e->menu) - 2;
+    if (x + w + 2 > e->cols)
+        x = e->cols - w - 2 > 0 ? e->cols - w - 2 : 0;
+    *bx = x, *bw = w;
+}
+
 static void draw_menus(struct ed *e)
 {
-    int i, j, n, w = 0, x, k;
+    int i, j, n, w = 0, x;
     char line[120];
     for (i = 0; i < NMENUS; i++) {              /* the bar: the one in use reversed, the letters bright */
         int on = i == e->menu, fg = on ? GREY : BLACK, bg = on ? BLACK : GREY;
@@ -1788,14 +1916,7 @@ static void draw_menus(struct ed *e)
     if (!e->drop)
         return;
     n = nitems(e->menu);
-    for (i = 0; i < n; i++)
-        if (menus[e->menu].items[i].label) {
-            k = (int)strlen(menus[e->menu].items[i].label) + (int)strlen(menus[e->menu].items[i].keys) + 6;
-            w = k > w ? k : w;
-        }
-    x = menu_x(e->menu) - 2;
-    if (x + w + 2 > e->cols)
-        x = e->cols - w - 2 > 0 ? e->cols - w - 2 : 0;
+    drop_box(e, &x, &w);
     box_at(e, x, 1, w, n + 2, 0);
     for (i = 0; i < n; i++) {
         const struct mitem *m = &menus[e->menu].items[i];
@@ -1997,28 +2118,44 @@ static int cursor_at(const struct ed *e, int *cx, int *cy)
         return 1;
     }
     *cy = 2 + e->cy - e->top;
-    *cx = 1 + col_of(&e->l[e->cy], e->cx) - e->left;
+    *cx = 1 + col_of(e, &e->l[e->cy], e->cx) - e->left;
     return 1;
 }
 
 static void build(struct ed *e)
 {
-    int x, y, i, w = text_cols(e), h = text_rows(e), sb = e->rows - 1;
+    int x, y, i, w = text_cols(e), h = text_rows(e), sb = e->rows - 1, fb = sb - 1 - bar_rows(e);
     char line[300], right[64];
     const char *title = e->path[0] ? base_name(e->path) : "Untitled";
     for (x = 0; x < e->cols; x++)               /* the menu bar */
         cell(e, x, 0, ' ', BLACK, GREY);
     for (i = 0; i < NMENUS; i++)
         text_at(e, menu_x(i), 0, menus[i].title, BLACK, GREY);
-    for (y = 1; y < sb; y++)                    /* the frame */
+    for (y = 1; y <= fb; y++)                   /* the frame (its bottom above nano's bar, when that is shown) */
         for (x = 0; x < e->cols; x++)
             cell(e, x, y, ' ', TEXT_FG, TEXT_BG);
     for (x = 1; x < e->cols - 1; x++)
-        cell(e, x, 1, 0x2500, TEXT_FG, TEXT_BG), cell(e, x, sb - 1, 0x2500, TEXT_FG, TEXT_BG);
+        cell(e, x, 1, 0x2500, TEXT_FG, TEXT_BG), cell(e, x, fb, 0x2500, TEXT_FG, TEXT_BG);
     cell(e, 0, 1, 0x250C, TEXT_FG, TEXT_BG), cell(e, e->cols - 1, 1, 0x2510, TEXT_FG, TEXT_BG);
-    cell(e, 0, sb - 1, 0x2514, TEXT_FG, TEXT_BG), cell(e, e->cols - 1, sb - 1, 0x2518, TEXT_FG, TEXT_BG);
-    for (y = 2; y < sb - 1; y++)
+    cell(e, 0, fb, 0x2514, TEXT_FG, TEXT_BG), cell(e, e->cols - 1, fb, 0x2518, TEXT_FG, TEXT_BG);
+    for (y = 2; y < fb; y++)
         cell(e, 0, y, 0x2502, TEXT_FG, TEXT_BG), cell(e, e->cols - 1, y, 0x2502, TEXT_FG, TEXT_BG);
+    if (bar_rows(e)) {                          /* (E4) nano's shortcut bar: two rows of six, the keys reversed */
+        static const char *const keys[2][6][2] = {
+            { { "^G", "Help" }, { "^O", "Save" }, { "^W", "Find" }, { "^K", "Cut" }, { "^C", "Location" },
+              { "F10", "Menu" } },
+            { { "^X", "Exit" }, { "F3", "Again" }, { "^\\", "Replace" }, { "^U", "Paste" }, { "Ins", "Overwrite" },
+              { "^Ins", "Copy" } } };
+        int r, k, colw = e->cols / 6;
+        for (r = 0; r < 2; r++) {
+            for (x = 0; x < e->cols; x++)
+                cell(e, x, fb + 1 + r, ' ', GREY, BLACK);
+            for (k = 0; k < 6; k++) {
+                int kx = text_at(e, k * colw, fb + 1 + r, keys[r][k][0], BLACK, GREY);
+                text_upto(e, kx + 1, fb + 1 + r, keys[r][k][1], GREY, BLACK, (k + 1) * colw - 1);
+            }
+        }
+    }
     snprintf(line, sizeof line, " %s%s ", title, e->changed ? " *" : "");
     {
         int n = 0;
@@ -2037,7 +2174,7 @@ static void build(struct ed *e)
                 int sel = any && (ly > y0 || (ly == y0 && i >= x0)) && (ly < y1 || (ly == y1 && i < x1));
                 int fg = sel ? TEXT_BG : TEXT_FG, bg = sel ? TEXT_FG : TEXT_BG;
                 if (b == '\t') {
-                    int next = (c / TAB + 1) * TAB;
+                    int next = (c / tab_of(e) + 1) * tab_of(e);
                     for (; c < next; c++)
                         if (c >= e->left && c < e->left + w)
                             cell(e, 1 + c - e->left, 2 + y, ' ', fg, bg);
@@ -2064,7 +2201,7 @@ static void build(struct ed *e)
     else
         snprintf(line, sizeof line, " F1=Help  F10=Menu  ^O=Save  ^X=Exit  ^W=Find  ^K=Cut  ^U=Paste");
     snprintf(right, sizeof right, "%sLine:%-5d Col:%-4d", e->overwrite ? "Ovr  " : "", e->cy + 1,
-             col_of(&e->l[e->cy], e->cx) + 1);
+             col_of(e, &e->l[e->cy], e->cx) + 1);
     {
         /* (the line's own bytes are the code page's where a name or a message has them; Line and Col win the
            room from the key hints, not from a question or a message) */
@@ -2162,6 +2299,13 @@ void ed_draw(struct ed *e)
     flush(e);
 }
 
+void ed_settings(struct ed *e, int tab, int bar)
+{
+    e->tab = tab >= 1 && tab <= 16 ? tab : 0;
+    e->bar = bar != 0;
+    show_cursor(e);
+}
+
 void ed_resize(struct ed *e, int cols, int rows)
 {
     e->cols = cols > ED_COLS ? ED_COLS : cols < 20 ? 20 : cols;
@@ -2186,12 +2330,13 @@ int ed_start(struct ed *e, int cols, int rows, int page, const char *path,
         return -1;
     ed_resize(e, cols, rows);
     emits(e, "\x1b[?1049h");                    /* (the terminal's other screen: the shell's lines stay) */
+    emits(e, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");   /* (E5) the mouse's reports, where the terminal has one */
     return r;
 }
 
 void ed_end(struct ed *e)
 {
-    emits(e, "\x1b[0m\x1b[2J\x1b[?1049l\x1b[?25h");
+    emits(e, "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[2J\x1b[?1049l\x1b[?25h");
     flush(e);
 }
 

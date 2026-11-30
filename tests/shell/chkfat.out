@@ -1,0 +1,281 @@
+GLOS shell 1.0. HELP lists its commands.
+
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+   33,470,464 bytes total disk space
+        2,048 bytes in 1 hidden files
+        4,096 bytes in 2 directories
+       40,960 bytes in 3 user files
+   33,423,360 bytes available on disk
+
+        2,048 bytes in each allocation unit
+       16,343 total allocation units on disk
+       16,320 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+echo %errorlevel%
+0
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+Errors found, F parameter not specified
+Corrections will not be written to disk
+
+
+   5 lost allocation units found in 1 chains.
+       10,240 bytes disk space would be freed
+
+D:\DOCS\C.TXT
+   Is cross linked on allocation unit 11
+D:\B.TXT
+   Is cross linked on allocation unit 11
+
+   33,470,464 bytes total disk space
+        2,048 bytes in 1 hidden files
+        4,096 bytes in 2 directories
+       30,720 bytes in 3 user files
+   33,423,360 bytes available on disk
+
+        2,048 bytes in each allocation unit
+       16,343 total allocation units on disk
+       16,320 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+echo %errorlevel%
+1
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+Errors found, F parameter not specified
+Corrections will not be written to disk
+
+D:\DOCS\C.TXT
+   Has invalid allocation unit, file truncated
+
+   38 lost allocation units found in 1 chains.
+       19,456 bytes disk space would be freed
+
+    1,457,664 bytes total disk space
+          512 bytes in 1 hidden files
+        1,024 bytes in 2 directories
+       19,456 bytes in 3 user files
+    1,417,216 bytes available on disk
+
+          512 bytes in each allocation unit
+        2,847 total allocation units on disk
+        2,768 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+Errors found, F parameter not specified
+Corrections will not be written to disk
+
+D:\DOCS\SUB
+   Invalid sub-directory entry
+
+   70,189,056 bytes total disk space
+          512 bytes in 1 hidden files
+        1,536 bytes in 2 directories
+       38,912 bytes in 3 user files
+   70,148,096 bytes available on disk
+
+          512 bytes in each allocation unit
+      137,088 total allocation units on disk
+      137,008 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+echo N| chkdsk d: /f
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+   5 lost allocation units found in 1 chains.
+<<Convert lost chains to files (Y/N)?>><<N
+>>       10,240 bytes disk space freed
+
+D:\DOCS\C.TXT
+   Is cross linked on allocation unit 11
+D:\B.TXT
+   Is cross linked on allocation unit 11
+
+   33,470,464 bytes total disk space
+        2,048 bytes in 1 hidden files
+        4,096 bytes in 2 directories
+       30,720 bytes in 3 user files
+   33,433,600 bytes available on disk
+
+        2,048 bytes in each allocation unit
+       16,343 total allocation units on disk
+       16,325 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+D:\DOCS\C.TXT
+   Is cross linked on allocation unit 11
+D:\B.TXT
+   Is cross linked on allocation unit 11
+
+   33,470,464 bytes total disk space
+        2,048 bytes in 1 hidden files
+        4,096 bytes in 2 directories
+       30,720 bytes in 3 user files
+   33,433,600 bytes available on disk
+
+        2,048 bytes in each allocation unit
+       16,343 total allocation units on disk
+       16,325 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+echo Y| chkdsk d: /f
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+D:\DOCS\C.TXT
+   Has invalid allocation unit, file truncated
+
+   38 lost allocation units found in 1 chains.
+<<Convert lost chains to files (Y/N)?>><<Y
+>>       19,456 bytes in 1 recovered files
+
+    1,457,664 bytes total disk space
+          512 bytes in 1 hidden files
+        1,024 bytes in 2 directories
+       38,912 bytes in 4 user files
+    1,417,216 bytes available on disk
+
+          512 bytes in each allocation unit
+        2,847 total allocation units on disk
+        2,768 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+    1,457,664 bytes total disk space
+          512 bytes in 1 hidden files
+        1,024 bytes in 2 directories
+       38,912 bytes in 4 user files
+    1,417,216 bytes available on disk
+
+          512 bytes in each allocation unit
+        2,847 total allocation units on disk
+        2,768 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d: /f
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+D:\B.TXT
+   Allocation error, size adjusted
+
+   70,189,056 bytes total disk space
+          512 bytes in 1 hidden files
+        1,536 bytes in 2 directories
+       38,912 bytes in 3 user files
+   70,148,096 bytes available on disk
+
+          512 bytes in each allocation unit
+      137,088 total allocation units on disk
+      137,008 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+   70,189,056 bytes total disk space
+          512 bytes in 1 hidden files
+        1,536 bytes in 2 directories
+       38,912 bytes in 3 user files
+   70,148,096 bytes available on disk
+
+          512 bytes in each allocation unit
+      137,088 total allocation units on disk
+      137,008 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d: /f
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+   3 lost allocation units found in 1 chains.
+<<Convert lost chains to files (Y/N)?>>(KEY?)
+(KEY y)
+<<Y
+>>        1,536 bytes in 1 recovered files
+
+    1,457,664 bytes total disk space
+          512 bytes in 1 hidden files
+        1,024 bytes in 2 directories
+       40,448 bytes in 4 user files
+    1,415,680 bytes available on disk
+
+          512 bytes in each allocation unit
+        2,847 total allocation units on disk
+        2,765 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+chkdsk d:
+
+Volume CHKTEST     created 11-30-2026 3:14a
+Volume Serial Number is 1234-ABCD
+
+    1,457,664 bytes total disk space
+          512 bytes in 1 hidden files
+        1,024 bytes in 2 directories
+       40,448 bytes in 4 user files
+    1,415,680 bytes available on disk
+
+          512 bytes in each allocation unit
+        2,847 total allocation units on disk
+        2,765 available allocation units on disk
+
+      655,360 total bytes memory
+      563,440 bytes free
+[[C:\>]]
+exit
+(QUIT 0)
+[[C:\>]]
+

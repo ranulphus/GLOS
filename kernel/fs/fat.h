@@ -168,6 +168,11 @@ int fat_unlink(struct fat_vol *v, const char *path);
 #define FAT_NO_ENTRY 0xFFFFFFFFUL
 int fat_unlink_keep(struct fat_vol *v, const char *path, unsigned long *first);
 int fat_free_chain(struct fat_vol *v, unsigned long first);
+/* (CK3, CHKDSK /F) Cluster n's entry set in every FAT copy (the free count then unknown); one of the volume's
+   sectors read, or written (through the cache, the clean bit cleared first). 0, or FAT_. */
+int fat_set(struct fat_vol *v, unsigned long n, unsigned long value);
+int fat_sector_get(struct fat_vol *v, unsigned long lba, unsigned char out[FAT_SECTOR]);
+int fat_sector_put(struct fat_vol *v, unsigned long lba, const unsigned char in[FAT_SECTOR]);
 int fat_mkdir(struct fat_vol *v, const char *path);
 int fat_rmdir(struct fat_vol *v, const char *path);
 /* A file or folder given another name, in the same folder or another (a folder never into itself). */

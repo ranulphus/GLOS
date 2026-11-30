@@ -1,0 +1,159 @@
+> start M.TXT: 0
+> keys \e[<0;8;5M\e[<0;8;5m
+--- screen 60x16, cursor at row 5 column 8
+|  File  Edit  Search  Options  Help
+|┌───────────────────────── M.TXT ──────────────────────────┐
+|│line 01                                                   │
+|│line 02                                                   │
+|│line 03                                                   │
+|│line 04                                                   │
+|│line 05                                                   │
+|│line 06                                                   │
+|│line 07                                                   │
+|│line 08                                                   │
+|│line 09                                                   │
+|│line 10                                                   │
+|│line 11                                                   │
+|│line 12                                                   │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:3     Col:7
+---
+> keys \e[<0;3;3M\e[<32;10;4M\e[<0;10;4m\e[3;2~
+--- screen 60x16, cursor at row 3 column 3
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│l                                                         │
+|│line 03                                                   │
+|│line 04                                                   │
+|│line 05                                                   │
+|│line 06                                                   │
+|│line 07                                                   │
+|│line 08                                                   │
+|│line 09                                                   │
+|│line 10                                                   │
+|│line 11                                                   │
+|│line 12                                                   │
+|│line 13                                                   │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:2
+---
+> keys \e[1;5H\e[<4;5;4M\e[<4;5;4m\e[3;2~
+--- screen 60x16, cursor at row 3 column 2
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│e 03                                                      │
+|│line 04                                                   │
+|│line 05                                                   │
+|│line 06                                                   │
+|│line 07                                                   │
+|│line 08                                                   │
+|│line 09                                                   │
+|│line 10                                                   │
+|│line 11                                                   │
+|│line 12                                                   │
+|│line 13                                                   │
+|│line 14                                                   │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:1
+---
+> keys \e[<65;10;8M\e[<65;10;8M\e[<64;10;8M
+--- screen 60x16, cursor at row 6 column 5
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│line 06                                                   │
+|│line 07                                                   │
+|│line 08                                                   │
+|│line 09                                                   │
+|│line 10                                                   │
+|│line 11                                                   │
+|│line 12                                                   │
+|│line 13                                                   │
+|│line 14                                                   │
+|│line 15                                                   │
+|│line 16                                                   │
+|│line 17                                                   │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:7     Col:4
+---
+> keys \e[<0;3;1M\e[<0;3;1m
+--- screen 60x16, cursor at row 16 column 57 (hidden)
+|  File  Edit  Search  Options  Help
+|┌──────────────┐───────── M.TXT * ─────────────────────────┐
+|│ New          │                                           │
+|│ Open...      │                                           │
+|│ Save  Ctrl+O │                                           │
+|│ Save As...   │                                           │
+|├──────────────┤                                           │
+|│ Exit  Ctrl+X │                                           │
+|└──────────────┘                                           │
+|│line 13                                                   │
+|│line 14                                                   │
+|│line 15                                                   │
+|│line 16                                                   │
+|│line 17                                                   │
+|└──────────────────────────────────────────────────────────┘
+| Takes the file away, for a new one
+---
+> keys \e[<0;4;6M\e[<0;4;6m
+--- screen 60x16, cursor at row 6 column 21
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│line 06                                                   │
+|│l┌────────────────────── Save As ───────────────────────┐ │
+|│l│                                                      │ │
+|│l│ File Name: M.TXT                                     │ │
+|│l│ C:\TEST                                              │ │
+|│l│                                                      │ │
+|│l│ A name or a path: Enter saves, Esc cancels           │ │
+|│l│                                                      │ │
+|│l│                 < OK >   < Cancel >                  │ │
+|│l└──────────────────────────────────────────────────────┘ │
+|│line 16                                                   │
+|│line 17                                                   │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e
+> keys \e[<0;10;1M\e[<0;10;1m\e[<0;40;10M\e[<0;40;10m
+--- screen 60x16, cursor at row 6 column 5
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│line 06                                                   │
+|│line 07                                                   │
+|│line 08                                                   │
+|│line 09                                                   │
+|│line 10                                                   │
+|│line 11                                                   │
+|│line 12                                                   │
+|│line 13                                                   │
+|│line 14                                                   │
+|│line 15                                                   │
+|│line 16                                                   │
+|│line 17                                                   │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:7     Col:4
+---
+> settings tabs 0 bar 1
+> keys \e[<0;23;14M\e[<0;23;14m
+--- screen 60x16, cursor at row 6 column 21
+|  File  Edit  Search  Options  Help
+|┌──────────────────────── M.TXT * ─────────────────────────┐
+|│line 06                                                   │
+|│li┌─────────────────────── Find ───────────────────────┐  │
+|│li│                                                    │  │
+|│li│ Find What: line                                    │  │
+|│li│                                                    │  │
+|│li│ [ ] Match Upper/Lowercase                          │  │
+|│li│ [ ] Whole Word                                     │  │
+|│li│                                                    │  │
+|│li│                < OK >   < Cancel >                 │  │
+|│li└────────────────────────────────────────────────────┘  │
+|└──────────────────────────────────────────────────────────┘
+|^G Help   ^O Save   ^W Find   ^K Cut    ^C Locati F10 Menu
+|^X Exit   F3 Again  ^\ Replac ^U Paste  Ins Overw ^Ins Copy
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e
+> keys \x18n
+state: ended, file "M.TXT", changed
+> end: the main screen back: yes

@@ -11,7 +11,8 @@
    or one of these, with ED_SHIFT, ED_CTRL and ED_ALT added (Alt+letter: ED_ALT + its capital). */
 enum {
     ED_K_UP = 0x100, ED_K_DOWN, ED_K_LEFT, ED_K_RIGHT, ED_K_HOME, ED_K_END, ED_K_PGUP, ED_K_PGDN, ED_K_INS,
-    ED_K_DEL, ED_K_ESC, ED_K_F1, ED_K_F12 = ED_K_F1 + 11
+    ED_K_DEL, ED_K_ESC, ED_K_F1, ED_K_F12 = ED_K_F1 + 11,
+    ED_K_MOUSE                          /* (E5) a mouse report came: struct ed's mb, mx, my, mup */
 };
 #define ED_SHIFT 0x1000
 #define ED_CTRL  0x2000
@@ -68,6 +69,11 @@ struct ed {
     unsigned char kb[32];               /* a key's bytes, not all come yet */
     int kn;
     unsigned u8, u8_left;               /* a typed UTF-8 character being read */
+    int tab;                            /* (E4) a tab's width: 1 to 16 ([edit] tabs; 0: 8) */
+    int mb, mx, my, mup;                /* (E5) the last mouse report (xterm's SGR): its button word, the cell, let go */
+    int mdrag, may, max;                /* ... a left button held in the text, and where it went down (the line, the
+                                           byte): a drag selects from there */
+    int bar;                            /* (E4) nano's shortcut bar ([edit] shortcuts, /N, Options) */
     int fresh;                          /* the terminal has nothing of ours: all is sent */
     int ox, oy, ofg, obg;               /* where the terminal's cursor and colours are as we left them (-1: not known) */
     int cur_x, cur_y, cur_on;           /* the cursor as last shown (nothing new to draw, nothing sent) */
@@ -83,6 +89,7 @@ void ed_input(struct ed *e, const unsigned char *b, int n);   /* what the termin
 void ed_idle(struct ed *e);             /* nothing more came: an Esc that waited for more is an Esc */
 void ed_key(struct ed *e, int key);
 void ed_resize(struct ed *e, int cols, int rows);
+void ed_settings(struct ed *e, int tab, int bar);        /* (E4) [edit]'s, after ed_start: a tab's width (0: 8), the bar */
 void ed_draw(struct ed *e);             /* what changed, to the terminal */
 void ed_end(struct ed *e);              /* the terminal as it was before (its main screen) */
 void ed_free(struct ed *e);

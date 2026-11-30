@@ -436,7 +436,12 @@ def native_args(name, args, own_shell=False, cwd=None):
                                 img] + put), cwd=ROOT, capture_output=True)
     if mk.returncode != 0:
         raise RuntimeError("native-image.sh for %s: %s" % (name, mk.stderr.decode("latin-1")[-300:]))
+    if name in NATIVE_IMG_HOOK:                 # (a case's own change to the disk before it boots: CK3's damage)
+        NATIVE_IMG_HOOK[name](img)
     return rest + ["--hdd", img]
+
+
+NATIVE_IMG_HOOK = {}    # a run's name: what is done to its native disk image (its path) once it is made
 
 
 def run_code(text):
@@ -2373,7 +2378,8 @@ def cli_case(profile, card):
         checks["mem-c"] = rc == 0 and ("GLOS" if NATIVE else "COMMAND") in out.upper()     # (natively GLOS's
         # shell is the shell: no COMMAND.COM stays; GLOS's own block, named as hosted)
         rc, out = run("chkdsk c:")
-        checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out
+        checks["chkdsk"] = rc == 0 and "bytes total disk space" in out and "bytes available on disk" in out \
+            and "user files" in out and "Errors found" not in out      # (CK2: checked by the kernel's checker, clean)
         rc, out = run("dir /s /b /o:n c:\\test")     # (C1e: DIR's switches)
         small = "COMMAND  COM" if NATIVE else "GLOS     EXE"    # (natively C:\TEST has no GLOS.EXE)
         checks["dir-s"] = rc == 0 and "C:\\TEST\\GLOSK.BIN" in out.upper() and "C:\\TEST\\KEYS\\" in out.upper()
@@ -3092,6 +3098,63 @@ def nc_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def chk_case(profile, card):
+    """CHKDSK's checker and its /F (docs/v1/shell.md, CK1-CK3) on a native GLOS's own C:, over SSH: the disk image
+    damaged before it boots (tests/host/fatdamage.py on its first partition: C:\\TEST\\SIZE.TXT's size made larger
+    than its chain, three lost clusters); CHKDSK C: says both (the header, the entry's line, the lost line), exit
+    code 1; ECHO Y| CHKDSK C: /F mends them (the size, the lost chain made a file: recovered files); CHKDSK C: then
+    clean (exit 0), FILE0000.CHK in the root. Hosted (FreeDOS's C:), /F is refused: checked only, said so."""
+    tag = "chk-%s-%s" % (profile, card)
+    name = "ssh-" + tag
+
+    def damage(img):
+        for args in (["size", "TEST/SIZE.TXT", "40000"], ["lost", "3"]):
+            r = subprocess.run(in_dev(["python3", "-I", "tests/host/fatdamage.py", img + "@part"] + args), cwd=ROOT,
+                               capture_output=True)
+            if r.returncode != 0:
+                raise RuntimeError("fatdamage: " + r.stderr.decode("latin-1")[-200:])
+    if NATIVE:                                  # (the run's name: the case's, and LOOPA_SUFFIX's, as run() makes it)
+        NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = damage
+    os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
+    with open(os.path.join(ROOT, "build", "chk-size.txt"), "wb") as f:
+        f.write(b"s" * 9000)
+    agent = Agent(name, profile, card, ["--file", "build/chk-size.txt=/TEST/SIZE.TXT", "--cmd", "SERSAY HX-START chk",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=300)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        if NATIVE:
+            rc, out = run("chkdsk c:")
+            checks["found"] = rc == 1 and "Errors found, F parameter not specified" in out \
+                and "C:\\TEST\\SIZE.TXT\n   Allocation error, size adjusted" in out \
+                and "   3 lost allocation units found in 1 chains." in out
+            rc, out = run("echo Y| chkdsk c: /f")
+            checks["fixed"] = rc == 0 and "Convert lost chains to files (Y/N)?Y" in out and "in 1 recovered files" in out \
+                and "Allocation error, size adjusted" in out and "Errors found" not in out
+            rc, out = run("chkdsk c:")
+            checks["clean"] = rc == 0 and "Errors found" not in out and "lost allocation units" not in out
+            rc, out = run("dir c:\\file0000.chk")
+            checks["chk-file"] = rc == 0 and "FILE0000 CHK" in out.upper()
+        else:
+            rc, out = run("chkdsk c: /f")
+            checks["hosted-refused"] = "can't correct this volume here" in out and "bytes total disk space" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "chk.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def ping_case(profile, card):
     """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
     SLiRP's gateway
@@ -3417,11 +3480,14 @@ def netcli_case(profile, card):
 
 
 def edit_case(profile, card):
-    """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E3) at an SSH login's terminal: started by its name from another
+    """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E4) at an SSH login's terminal: started by its name from another
     folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
     acute in UTF-8: the code page's 82h in the file), saved by Ctrl+O and left by Ctrl+X; opened again, changed,
     and Ctrl+X's question answered N: the file as it was; a line copied to GLOS's clipboard (glos clip reads it)
-    and what the agent puts there pasted; the shell's prompt back each time."""
+    and what the agent puts there pasted; the shell's prompt back each time. EDIT /N's shortcut bar (E4). On the
+    PC's own screen (glos shot --text, glos type, glos key): [edit] tabs = 4 and shortcuts = on, a file with tabs
+    typed and shown four columns apart (Enter keeping the indentation), saved by Ctrl+O, the prompt back after
+    Ctrl+X, the file's bytes."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -3466,8 +3532,52 @@ def edit_case(profile, card):
         checks["pasted"] = out4 == "first line\r\nsecond \x82\r\nfrom-the-agent"
         if not checks["saved"] or not checks["not-saved"] or not checks["copied"] or not checks["pasted"]:
             info += " file=%r again=%r clip=%r pasted=%r" % (out, out3, clip, out4)
+        # (E4) EDIT /N: nano's two rows of keys at the bottom
+        t.send("edit /n c:\\test\\new.txt\r")
+        checks["bar-ssh"] = t.expect("^G Help") and t.expect("^X Exit")
+        # (E5) the mouse, as xterm reports it: a click at the second line's start (1-based cell 2,4), X typed
+        # there, Ctrl+O, Ctrl+X
+        t.send("\x1b[<0;2;4M\x1b[<0;2;4mX\x0f\x18")
+        checks["back4"] = t.expect("C:\\>")
+        rc, out6, _ = agent.ssh("type c:\\test\\new.txt")
+        checks["mouse-ssh"] = out6 == "first line\r\nXsecond \x82\r\nfrom-the-agent"
+        if not checks["mouse-ssh"]:
+            info += " mouse=%r" % out6
         t.send("exit\r")
         t.end()
+        # (E4) on the PC's own screen, read as text (glos shot --text) and typed at (glos type, glos key): [edit]
+        # tabs = 4 and shortcuts = on from GLOS.CFG, a file with tabs typed, saved by Ctrl+O, left by Ctrl+X
+        def screen():
+            rc, o, _ = agent.ssh("glos shot --text")
+            return o if rc == 0 else ""
+
+        def until(pred, limit=60):
+            t0, o = time.time(), ""
+            while time.time() - t0 < limit:
+                o = screen()
+                if pred(o):
+                    return o
+                time.sleep(1)
+            return o
+        agent.ssh("glos config set edit tabs 4")
+        agent.ssh("glos config set edit shortcuts on")
+        until(lambda o: home_prompt() in o, 120)
+        agent.ssh("glos type EDIT C:\\\\TEST\\\\TABS.TXT\\n")
+        con = until(lambda o: "TABS.TXT" in o and "^X Exit" in o)
+        checks["console-start"] = "TABS.TXT" in con and "^G Help" in con and "^X Exit" in con
+        agent.ssh("glos type \\tone\\nab\\ttwo")
+        con = until(lambda o: "two" in o, 30)
+        # (Enter keeps the line's indentation, as EDIT.COM's: the second line begins with the first's tab)
+        checks["console-tabs"] = "    one" in con and "    ab  two" in con and "Col:12" in con
+        agent.ssh("glos key 0:0x1D:down,0.1:0x18,0.3:0x1D:up")      # (Ctrl+O)
+        time.sleep(2)
+        agent.ssh("glos key 0:0x1D:down,0.1:0x2D,0.3:0x1D:up")      # (Ctrl+X)
+        con2 = until(lambda o: "^G Help" not in o and home_prompt() in o, 30)
+        checks["console-back"] = "^G Help" not in con2 and home_prompt() in con2
+        rc, out5, _ = agent.ssh("type c:\\test\\tabs.txt")
+        checks["console-saved"] = rc == 0 and out5 == "\tone\r\n\tab\ttwo"
+        if not checks["console-tabs"] or not checks["console-saved"]:
+            info += " console=%r saved=%r" % (con, out5)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -16042,7 +16152,7 @@ def native_case(profile, vcard, card, bits):
 CONTROL_CASES = [("bf6", "g200", "ne2kpci")]
 CONTROL_NUMBERS = {"gpu_watchdog": "1000", "repeat_rate": "20", "double_click": "400", "envsize": "2048",
                    "memory": "8192", "interval": "12", "size": "16", "range": "2000", "wait": "240", "power": "240",
-                   "volume": "70", "timeout": "12"}
+                   "volume": "70", "timeout": "12", "tabs": "4"}
 CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\KIOSK.BAT", "options": "/NOVME",
                  "ems": "4096", "card": "00:00.0",     # (a host bridge: GLOS refuses it, not-display)
                  "title": "CP Test", "args": "-a -b", "comspec": "C:\\COMMAND.COM",
@@ -16358,6 +16468,8 @@ def main():
     if a.suite == "ssh":
         if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
+            return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
@@ -16389,6 +16501,7 @@ def main():
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

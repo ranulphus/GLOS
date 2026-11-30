@@ -37,6 +37,8 @@
 #include <unistd.h>
 
 #include "../../sdk/shell/shell.h"
+#include "../../kernel/fs/fat.h"
+#include "../../kernel/fs/fatchk.h"
 
 static const char *root;
 static struct sh sh;
@@ -549,10 +551,83 @@ static int h_setting(void *ctx, const char *section, const char *key, const char
     return -1;
 }
 
-/* CHKDSK's: C: as the reference disk's volume is (MS-DOS 7.1's CHKDSK of it), its label made 2026-11-27 16:18 */
+/* (CK2) A drive that is a volume image (`image D: FILE`: tests/host/fatchk_test.sh's), checked by the kernel's
+   checker (kernel/fs/fatchk.c) as the kernel's host does it. */
+static char images[26][260];
+
+static int img_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    FILE *f = ctx;
+    if (fseek(f, (long)(lba * FAT_SECTOR), SEEK_SET) != 0)
+        return -1;
+    return fread(buf, FAT_SECTOR, count, f) == count ? 0 : -1;
+}
+
+static int img_write(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
+{
+    FILE *f = ctx;
+    if (fseek(f, (long)(lba * FAT_SECTOR), SEEK_SET) != 0)
+        return -1;
+    return fwrite(buf, FAT_SECTOR, count, f) == count ? 0 : -1;
+}
+
+static FILE *img_mount_rw(int drive, struct fat_vol *v, int rw)
+{
+    FILE *f;
+    if (drive < 0 || drive > 25 || !images[drive][0] || !(f = fopen(images[drive], rw ? "r+b" : "rb")))
+        return 0;
+    if ((rw ? fat_mount_rw(v, img_read, img_write, 0, f, 437) : fat_mount(v, img_read, f, 437)) != 0) {
+        fclose(f);
+        return 0;
+    }
+    return f;
+}
+
+static FILE *img_mount(int drive, struct fat_vol *v) { return img_mount_rw(drive, v, 0); }
+
+static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
+{
+    static struct fat_vol v;
+    struct fck_result fr;
+    unsigned long *own;
+    FILE *f;
+    int e;
+    (void)ctx;
+    if (!(f = img_mount_rw(drive, &v, mode != SH_CK_CHECK)))
+        return -1;
+    if (!say) {
+        fclose(f);
+        return 0;
+    }
+    own = malloc(fck_room(&v));
+    e = mode == SH_CK_CHECK ? fck_check(&v, own, say, sctx, &fr) : fck_fix(&v, own, mode == SH_CK_FILES, say, sctx, &fr);
+    r->recovered = fr.recovered;
+    free(own);
+    fclose(f);
+    r->files = fr.files, r->hidden = fr.hidden, r->dirs = fr.dirs;
+    r->file_units = fr.file_clusters, r->hidden_units = fr.hidden_clusters, r->dir_units = fr.dir_clusters;
+    r->bad_units = fr.bad_clusters, r->free_units = fr.free_clusters;
+    r->lost_units = fr.lost_clusters, r->lost_chains = fr.lost_chains, r->crossed = fr.crossed;
+    r->problems = fr.problems;
+    return e ? -1 : 0;
+}
+
+/* CHKDSK's: C: as the reference disk's volume is (MS-DOS 7.1's CHKDSK of it), its label made 2026-11-27 16:18; an
+   image's drive, its own (the label's date made up: 2026-11-30 03:14) */
 static int h_fsinfo(void *ctx, int drive, struct sh_fsinfo *f)
 {
+    static struct fat_vol v;
+    FILE *img;
     (void)ctx;
+    if ((img = img_mount(drive, &v)) != 0) {
+        fclose(img);
+        f->unit = (unsigned long)v.spc * FAT_SECTOR, f->units = v.clusters, f->free_units = 0;
+        snprintf(f->label, sizeof f->label, "%s", v.label);
+        f->date = (unsigned short)((2026 - 1980) << 9 | 11 << 5 | 30);
+        f->time = (unsigned short)(3 << 11 | 14 << 5);
+        f->serial = v.serial, f->has_serial = 1;
+        return 0;
+    }
     if (drive != 2)
         return -1;
     f->unit = 512, f->units = 251998, f->free_units = 250958;
@@ -567,7 +642,7 @@ static const struct sh_host host = {
     0, h_write, h_clear, h_prompted, h_input, h_quit, h_dir_read, h_dir_free, h_is_dir, h_stat, h_open, h_read, h_put,
     h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space, h_run, 0, extra_names, extra_help, h_extra, h_alloc, h_free,
     h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem, h_mem_blocks, h_term_size, h_setting,
-    h_fsinfo, 0 };
+    h_fsinfo, 0, h_check };
 
 int main(int argc, char **argv)
 {
@@ -596,6 +671,22 @@ int main(int argc, char **argv)
         if (line[0] == '>') {
             printf("%s\n", arg);
             sh_line(&sh, arg);
+        } else if (!strncmp(line, "image ", 6)) {   /* (CK2) image D: FILE: that drive the volume in a copy of FILE
+                                                   (the test's own: /F writes it) */
+            int d = (arg[0] | 0x20) - 'a';
+            if (d >= 0 && d < 26 && arg[1] == ':' && arg[2] == ' ') {
+                FILE *from = fopen(arg + 3, "rb"), *to;
+                char buf[4096];
+                size_t n;
+                snprintf(images[d], sizeof images[d], "%s/image-%c.img", argv[1], 'a' + d);
+                if (from && (to = fopen(images[d], "wb")) != 0) {
+                    while ((n = fread(buf, 1, sizeof buf, from)) > 0)
+                        fwrite(buf, 1, n, to);
+                    fclose(to);
+                }
+                if (from)
+                    fclose(from);
+            }
         } else if (!strncmp(line, "ended", 5)) {
             printf("(ENDED %d)\n", atoi(arg));
             sh_ended(&sh, atoi(arg));
