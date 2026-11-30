@@ -659,3 +659,23 @@ int fdg_advice(const struct fdg *d)
         return FDG_LOOK;
     return d->free_clusters * 10 >= d->v->clusters ? FDG_FULL : FDG_FILES;
 }
+
+int fdg_end(struct fdg *d)
+{
+    return d->phase == 2 ? FDG_DONE : finish(d);
+}
+
+unsigned fdg_permille(const struct fdg *d)
+{
+    unsigned long used, at;
+    if (d->phase == 2)
+        return 1000;
+    if (d->way == FDG_FILES)
+        return d->nheads ? (unsigned)(d->item * 1000 / (d->nheads + 1)) : 0;
+    used = d->v->clusters > d->free_clusters ? d->v->clusters - d->free_clusters : 1;
+    at = d->cursor > 2 ? d->cursor - 2 : 0;
+    if (at >= used)
+        return 999;
+    return used > 4000000ul ? (unsigned)(at / (used / 1000)) : (unsigned)(at * 1000 / used);   /* (32 bits: no
+                                                   overflow on a big FAT32) */
+}

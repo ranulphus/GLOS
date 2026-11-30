@@ -49,7 +49,7 @@ GLOS the DOS's own commands still run, but the shell's built-ins answer first fo
 | EDIT | EDIT.EXE (C2 E1-E5, 2026-11-28 to 11-30: [edit.md](edit.md); the core, files, the look, menus, selection, find, help, nano's shortcut bar and settings, the mouse) | the editor (section 3) |
 | EXPAND, EXTRACT | missing | EXPAND for single .CAB/compressed files; ZIP/UNZIP (section 2) cover archives |
 | REPLACE, UNDELETE, PRINT | missing | REPLACE built-in; UNDELETE: no (FAT risks, little use); PRINT: later with printing |
-| DEFRAG | planned (the owner, 2026-11-30: before UAT; [defrag.md](defrag.md)) | `DEFRAG d: [/F \| /U] [/H] [/Q]`, MS-DOS 6's text map; Disk Tools' page |
+| DEFRAG | built (the owner, 2026-11-30: before UAT; [defrag.md](defrag.md): D2 the shell's, natively; D3 Disk Tools' page next) | `DEFRAG d: [/F \| /U] [/H] [/Q]`, MS-DOS 6's text map; Disk Tools' page |
 | DEBUG, QBASIC, MSD | missing | DEBUG: no (a program's, not a shell's); QBASIC: no; MSD: STAT and DEVICES already say it |
 | HIMEM, EMM386, MSCDEX, SHARE, SETVER, NLSFUNC, SMARTDRV | drivers | GLOS is each of these itself (XMS, EMS, CD-ROM, cache, code pages): nothing to add |
 

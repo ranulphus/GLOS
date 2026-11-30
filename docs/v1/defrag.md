@@ -1,7 +1,7 @@
 # DEFRAG: plan (GLOS v1, before UAT)
 
 **Status: approved by the owner (2026-11-30, "Approve (Recommended)"); D1 built the same day (the engine and its
-host tests); D2 next.** The owner, 2026-11-30: "Do we have a 'defrag' utility in
+host tests), and D2 (the shell's DEFRAG, its Loop A case natively); D3 next.** The owner, 2026-11-30: "Do we have a 'defrag' utility in
 GLOS? Ideally graphical but with a console/TTY fallback for use at the command line". The command-line plan of
 2026-11-27 ([cli.md](cli.md)) had left it out ("FAT risks, little use"); CHKDSK's checker (CK1-CK3, [shell.md](shell.md))
 has since given the kernel what a defragmenter stands on. The owner's choices the same day:
@@ -60,16 +60,23 @@ anywhere but on clusters its chain reaches, so no move can lose one.
 - **At a terminal** (the console, the Terminal, SSH: shsess_tty), the whole screen, as MS-DOS 6 DEFRAG's: a line
   for the volume (drive, size, cluster size, the way chosen), the map (each cell a share of the clusters: in use,
   in use and in pieces, free, staying put, bad, being read, being written), a legend, and a status line (% done,
-  files moved, pieces left, time so far, "Esc stops"). In the code page's block characters (░ ▒ ▓ █ and a letter
-  for unmovable: CP437's, as the ROM font has them; over SSH as the shell's other output reaches the client),
-  ASCII where there are none (`.` `#` `x`). It fits the terminal's size (80x25 upwards; the map grows with the rows).
-- **Not at a terminal:** lines a batch file or a log can keep: `DEFRAG C: 41% 1,234 files moved, 312 pieces left`
-  every 10%, and the summary at the end (the files, pieces before and after, the free runs, the time), with the
-  exit code: 0 done, 1 stopped, 2 refused (errors, open files, not native).
-- **Switches:** `DEFRAG [d:] [/F | /U] [/H] [/Q]` (/Q: the plain lines even at a terminal). `DEFRAG /?` as the
+  moves, KB moved, time so far, "Esc stops"; looked at: the files in pieces and the advice, "Enter starts it, Esc
+  leaves"). In block characters (░ ▓ █, and X B r W), written as UTF-8 as the shell's other output is (the
+  terminals decode it: CP437's glyphs, as the ROM font has them). It fits the terminal's size (40x12 upwards;
+  smaller, the plain lines; the map grows with the rows and columns). The alternate screen: the shell's lines are
+  back as they were when it ends, and the summary follows them.
+- **Not at a terminal:** lines a batch file or a log can keep: `DEFRAG C: 40%, 123 moves` every 10%, and the
+  summary at the end (`DEFRAG C: done: 3 files were in pieces, 0 are; the free space in 80 runs; 80 moves (636 KB)
+  in 6 s`: Loop A's /U), with the exit code: 0 done (or looked at), 1 stopped, 2 refused (errors, open files, not native, a
+  switch nobody has).
+- **Switches:** `DEFRAG d: [/F | /U] [/H] [/Q]` (the drive asked for: no current drive's default) (/Q: the plain lines even at a terminal). `DEFRAG /?` as the
   shell's other commands.
-- **A built-in of the shell** (sdk/shell, as CHKDSK is: a step at a time, so Esc and the screen go on), its host
-  hook in kernel/shell/shsess.c running the engine's steps natively.
+- **A server command, as PING is** (built in D2: the shell's list names `DEFRAG` as `glos defrag`, which the SSH
+  server's commands run, kernel/ssh/sshd.c): the engine runs on a kernel thread of its own at the bulk priority
+  (kernel/fs/defragrun.c: CHKDSK's checker, then the steps under the volume's lock, a yield between moves); the
+  command's stream draws what the thread has done every quarter second and says the summary. Esc alone (not a
+  key's sequence), Q or Ctrl+C typed at the shell, or down an `ssh pc "defrag c: /u"` channel, stop it; Enter
+  starts the way advised. A client that goes leaves the run to stop by itself (the thread frees it).
 
 ## Disk Tools' page (the graphical map)
 
@@ -110,10 +117,14 @@ anywhere but on clusters its chain reaches, so no move can lose one.
   the same; CHKDSK /F, then fsck.fat finds nothing (but the FAT copies a cut left different, and the dirty bit,
   which any DOS's cut write leaves); a run again ends, the files the same. Every one passes; the figures are kept
   in tests/host/fatdefrag.out (25 seconds; 52 KB written).
-- **The shell's** (tests/shell): DEFRAG's lines, refusals (errors first, hosted), /? and the exit codes.
-- **Loop A, natively:** the ssh suite's `defrag` case (an image as D:, fragmented by the host, DEFRAG D: /F over
-  SSH, then CHKDSK D: and the files' sums; the text map's screen at a terminal; Esc part way and a second run);
-  Disk Tools' GUI script with shots of the map before, during and after; the 486 for its time.
+- **Loop A, natively** (built in D2: the ssh suite's `defrag` case, `SSH_ONLY=defrag`, bf6 and the 486DX2): C:
+  with files in pieces planted by the host before it boots (tests/loopa/fragment.sh: 160 small files, every other
+  deleted, three files written into the holes, 26 or so pieces each; under 2 MB written). DEFRAG C: looks and
+  advises; /U, a look after it (fewer in pieces), CHKDSK clean; at a login's terminal the look's map (Esc leaves),
+  then /F's map and Esc part way (stopped, exit 1), CHKDSK clean; /F to its end, CHKDSK clean; the refusals, /?
+  and the exit codes. After GLOS ends, on the image: every planted file's sha256 as planted, the three in one
+  piece. Hosted: refused. DEFRAG's lines are the server's, so the case is their test (no tests/shell one).
+- **D3's:** Disk Tools' GUI script with shots of the map before, during and after.
 - **A bench:** a real disk during UAT (the owner's).
 
 ## Steps

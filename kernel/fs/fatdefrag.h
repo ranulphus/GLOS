@@ -84,5 +84,10 @@ void fdg_map(const struct fdg *d, unsigned char *cells, unsigned long n);
 unsigned long fdg_free_runs(const struct fdg *d, unsigned long *free_clusters);
 /* The way the volume wants: FDG_LOOK (nothing in pieces, the free space one run), FDG_FULL or FDG_FILES. */
 int fdg_advice(const struct fdg *d);
+/* A run ended early (asked to stop): the figures counted again, FSInfo's free count set, the volume flushed, as at
+   its own end. FDG_DONE, or a FAT_E error. */
+int fdg_end(struct fdg *d);
+/* How far a run has come, in thousandths (Full: the clusters laid; Files only: the entries gone through). */
+unsigned fdg_permille(const struct fdg *d);
 
 #endif

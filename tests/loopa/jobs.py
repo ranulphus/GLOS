@@ -2980,6 +2980,103 @@ def chk_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def defrag_case(profile, card):
+    """The shell's DEFRAG (docs/v1/defrag.md, D2) on a native GLOS's own C:, over SSH: files in pieces planted on the
+    disk image before it boots (tests/loopa/fragment.sh: C:\\FRAG's small files with holes between them, three
+    files written into the holes). DEFRAG C: looks and advises (exit 0; at a terminal the map and the advice, Esc
+    leaves); /U makes each file one run (plain lines
+    with no terminal; the summary, exit 0) and a look after it finds fewer in pieces; CHKDSK C: clean. At a
+    login's terminal DEFRAG C: /F draws its map (the alternate screen) and Esc stops it after the move under way
+    (stopped, exit 1): CHKDSK C: clean after it; /F again to its end (exit 0), CHKDSK clean. The refusals (no
+    drive, a switch nobody has, a drive GLOS's DOS hasn't: exit 2) and /?. After GLOS ends, on the image: every
+    planted file as it was planted (sha256) and the three in one piece. Hosted (FreeDOS's C:): refused, exit 2."""
+    tag = "defrag-%s-%s" % (profile, card)
+    name = "ssh-" + tag
+    work = os.path.join(ROOT, "build", tag)
+    planted = {}
+
+    def plant(img):
+        r = subprocess.run(in_dev(["sh", "tests/loopa/fragment.sh", img, work]), cwd=ROOT, capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError("fragment.sh: " + r.stderr.decode("latin-1")[-200:])
+        planted["img"], planted["said"] = img, r.stdout.decode("latin-1")
+    if NATIVE:                                  # (the run's name: the case's, and LOOPA_SUFFIX's, as run() makes it)
+        NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = plant
+    agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START defrag", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd, timeout=300):
+        rc, out, err = agent.ssh(cmd, timeout=timeout)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+
+    def pieces(out):
+        m = re.search(r"(\d+) of (\d+) files in pieces", out)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    try:
+        if NATIVE:
+            rc, out = run("defrag c:")
+            before = pieces(out)
+            checks["look"] = rc == 0 and before is not None and before[0] >= 3 and "recommended" in out
+            rc, out = run("defrag c: /u", timeout=900)
+            checks["files"] = rc == 0 and re.search(r"DEFRAG C: done: \d+ files? (were|was) in pieces, 0 are", out) is not None
+            rc, out = run("defrag c:")
+            after = pieces(out)
+            checks["fewer"] = rc == 0 and after is not None and before is not None and after[0] <= before[0] - 3 \
+                and after[1] == before[1]
+            checks["chk-files"] = run("chkdsk c:")[0] == 0
+            t = Login(agent)
+            checks["prompt"] = t.expect("C:\\TEST>")
+            t.send("defrag c:\r")
+            checks["look-map"] = t.expect("GLOS DEFRAG  C:  Analysis") and t.expect("Esc leaves")
+            t.send("\x1b")
+            checks["look-left"] = t.expect("files in pieces; the free space in") and t.expect("C:\\TEST>")
+            t.send("defrag c: /f\r")
+            checks["map"] = t.expect("GLOS DEFRAG  C:  Full optimization")
+            t.send("\x1b")
+            checks["stopped"] = t.expect("DEFRAG C: stopped:", 600)
+            checks["prompt-after"] = t.expect("C:\\TEST>")
+            t.send("exit\r")
+            t.end()
+            said.append("> (login) defrag c: /f, Esc\n" + t.text())
+            checks["chk-stopped"] = run("chkdsk c:")[0] == 0
+            rc, out = run("defrag c: /f", timeout=1200)
+            checks["full"] = rc == 0 and "DEFRAG C: done:" in out
+            checks["chk-full"] = run("chkdsk c:")[0] == 0
+            rc, out = run("defrag z: /u")
+            checks["no-drive"] = rc == 2 and "not Z:" in out
+        else:
+            rc, out = run("defrag c: /u")
+            checks["hosted-refused"] = rc == 2 and "a native start" in out
+        rc, out = run("defrag")
+        checks["usage"] = rc == 2 and "DEFRAG d: [/F | /U] [/H] [/Q]" in out
+        rc, out = run("defrag c: /x")
+        checks["bad-switch"] = rc == 2 and "Invalid switch - /x" in out
+        rc, out = run("defrag /?")
+        checks["help"] = rc == 0 and "Full optimization" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "defrag.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    if NATIVE and "img" in planted:             # (the image as GLOS left it: the planted files, the big ones' runs)
+        r = subprocess.run(in_dev(["sh", "tests/loopa/fragment.sh", planted["img"], work, "check"]), cwd=ROOT,
+                           capture_output=True)
+        got = r.stdout.decode("latin-1")
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "defrag.txt"), "a") as f:
+            f.write("\n> planted\n%s> after\n%s" % (planted["said"], got))
+        m = re.search(r"same (\d+) of (\d+)", got)
+        checks["files-same"] = r.returncode == 0 and m is not None and m.group(1) == m.group(2) and m.group(2) != "0"
+        checks["one-piece"] = got.count(" runs 1\n") == 3
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def ping_case(profile, card):
     """C3b's echoes and C3c's tables (docs/v1/cli.md): PING, TRACERT and traceroute on a real GLOS, over SSH, against
     SLiRP's gateway
@@ -16200,6 +16297,8 @@ def main():
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
             return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "defrag":      # (SSH_ONLY=defrag: the shell's DEFRAG, D2)
+            return 0 if all(r[1] for r in matrix(defrag_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
@@ -16232,6 +16331,7 @@ def main():
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(defrag_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

@@ -13,6 +13,9 @@
                     is written next goes into holes, and no data was written to make it so
   release FIRST     that chain freed again
   freebytes         the free clusters' bytes, printed (from the FAT: not mdir's spaced-out figure)
+  runs PATH         the runs the entry's chain is in, printed (1: one piece)
+  offset            the volume's first byte in IMAGE, printed (mtools' IMAGE@@offset)
+  csize             a cluster's bytes, printed
 
 PATH: short names from the root, "DIR/FILE.TXT" (upper case, as the volume has them). IMAGE@part: the volume is a
 whole disk's first partition (its start read from the MBR), as Loop A's native disks have it."""
@@ -196,6 +199,14 @@ def main():
     elif what == "release":
         for c in v.chain(int(a[0])):
             v.set(c, 0)
+    elif what == "runs":
+        _, e = v.entry(a[0])
+        c = v.chain(v.first_of(e))
+        print(sum(1 for i, x in enumerate(c) if i == 0 or x != c[i - 1] + 1))
+    elif what == "offset":
+        print(v.f.base)
+    elif what == "csize":
+        print(v.spc * v.bps)
     else:
         raise SystemExit("fatdamage: what? %s" % what)
 
