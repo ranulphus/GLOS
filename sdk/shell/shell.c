@@ -4827,7 +4827,7 @@ static int run_line(struct sh *s, char *line)
 {
     char copy[SH_LINE], *argv[32], target[SH_PATH], source[SH_PATH];
     const char *u;
-    int argc, r = 0, append = 0;
+    int argc, r = 0, append = 0, start_io = 0;
     source[0] = target[0] = 0;
     while (*line == ' ' || *line == '\t' || *line == '@')
         line++;
@@ -4901,7 +4901,12 @@ static int run_line(struct sh *s, char *line)
         argc = split_words(copy, argv, 32);
         if (!argc)
             return s->errorlevel;
-        if (same(target, "NUL")) {
+        /* START's program takes them, as on a program's own line; START itself writes nothing (N7: natively
+           /RUN PROG > FILE is START /WAIT's, and the file was START's, empty, its program's output on the screen) */
+        if (same(argv[0], "START") && s->h->io) {
+            s->h->io(s->h->ctx, source[0] ? source : 0, target[0] ? target : 0, append);
+            start_io = 1;
+        } else if (same(target, "NUL")) {
             s->discard = 1;
         } else if (target[0] && !(s->redirect = s->h->open(s->h->ctx, target, append ? 'a' : 'w'))) {
             err(s, "Access denied\r\n");
@@ -5090,6 +5095,8 @@ static int run_line(struct sh *s, char *line)
             how = 3;
         }
         r = run_program(s, t, how);
+        if (start_io && r != 1)                 /* (no program started with them: as a program's line) */
+            s->h->io(s->h->ctx, 0, 0, 0);
         if (how == 1)
             r = r < 0;
         else                                    /* (waited for: as a program's line, its end its ERRORLEVEL) */

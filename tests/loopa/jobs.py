@@ -7126,8 +7126,8 @@ def apps_run(profile, boot):
     st, serial = run("apps-run-" + tag, args)
     checks = {"status": st == "PASS", "app": "GLOS-APP start id=1 prog=APPTEST.EXE" in serial,
               "end": bool(re.search(r"GLOS-APP end id=1 prog=APPTEST.EXE code=57 how=0", serial)),
-              "exit": run_code(serial) == (0 if NATIVE else 57), "vectors": hx_vecchk(serial),
-              # (natively GLOS's shell runs it and has it back once it is an app, code 0; its own 57 is "end"'s)
+              "exit": run_code(serial) == 57, "vectors": hx_vecchk(serial),
+              # (natively /RUN is START /WAIT's, which waits for the app to its end: its code, as hosted)
               "no-panic": "GLOS-PANIC" not in serial}
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("apps-run-" + tag, "PASS" if not bad else "FAIL",
