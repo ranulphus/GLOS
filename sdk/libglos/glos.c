@@ -993,6 +993,20 @@ int glos_job_size(glos_handle job, unsigned cols, unsigned rows)
     return raw(GLOS_JOB_SIZE, &q, 0);
 }
 
+int glos_job_frame(glos_handle job, unsigned id, unsigned since, void *pixels, unsigned room, struct vga_state *st,
+                   unsigned *changes)
+{
+    struct glos_job_frame q;
+    int r;
+    memset(&q, 0, sizeof q);
+    q.size = sizeof q, q.handle = job, q.id = id, q.since = since;
+    q.pixels = (unsigned)pixels, q.room = room, q.state = (unsigned)st;
+    r = raw(GLOS_JOB_FRAME, &q, 0);
+    if (!r && changes)
+        *changes = q.changes;
+    return r;
+}
+
 int glos_job_status(glos_handle job, struct glos_job_status *out)
 {
     memset(out, 0, sizeof *out);

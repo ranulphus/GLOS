@@ -8,6 +8,7 @@
  * and reported (CSI 8, 4 and 18 t: N6c). xterm's own documentation
  * (ctlseqs) is the reference; what isn't here is read and ignored. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "vt.h"
@@ -430,6 +431,8 @@ static void mode(struct vt *t, int on)
         case 47: case 1047: case 1049: alt_screen(t, on, p); break;
         case 1048: if (on) save_cursor(t); else restore_cursor(t); break;
         case 2004: t->bracketed = on; break;
+        case 1000: case 1002: case 1003: t->mouse = on ? p : t->mouse == p ? 0 : t->mouse; break;
+        case 1006: case 1016: t->mouse_enc = on ? p : t->mouse_enc == p ? 0 : t->mouse_enc; break;
         }
     }
 }
@@ -609,12 +612,49 @@ static void esc(struct vt *t, unsigned char f)
 
 /* ---- the parser */
 
+/* (N6e) ESC ] 7801 ; gfx ; id=N ; mode=13 ; w=320 ; h=200 BEL, or ESC ] 7801 ; text BEL: GLOS's machines' */
+static void osc_7801(struct vt *t, const char *s)
+{
+    const char *p;
+    if (!strncmp(s, "text", 4) && (!s[4] || s[4] == ';')) {
+        t->gfx_set = 2;
+        return;
+    }
+    if (strncmp(s, "gfx", 3) || (s[3] && s[3] != ';'))
+        return;
+    t->gfx_id = 0, t->gfx_w = t->gfx_h = 0, t->gfx_mode[0] = 0;
+    for (p = s + 3; *p; ) {
+        const char *v;
+        int k;
+        p += *p == ';';
+        if (!(v = strchr(p, '=')))
+            break;
+        if (!strncmp(p, "id=", 3))
+            t->gfx_id = (unsigned)atoi(v + 1);
+        else if (!strncmp(p, "w=", 2))
+            t->gfx_w = atoi(v + 1);
+        else if (!strncmp(p, "h=", 2))
+            t->gfx_h = atoi(v + 1);
+        else if (!strncmp(p, "mode=", 5)) {
+            for (k = 0; v[1 + k] && v[1 + k] != ';' && k < (int)sizeof t->gfx_mode - 1; k++)
+                t->gfx_mode[k] = v[1 + k];
+            t->gfx_mode[k] = 0;
+        }
+        while (*p && *p != ';')
+            p++;
+    }
+    if (t->gfx_id && t->gfx_w > 0 && t->gfx_h > 0)
+        t->gfx_set = 1;
+}
+
 static void osc_done(struct vt *t)
 {
     t->osc[t->osc_n] = 0;
     if ((t->osc[0] == '0' || t->osc[0] == '2') && t->osc[1] == ';') {
         snprintf(t->title, sizeof t->title, "%s", t->osc + 2);
         t->title_set = 1;
+    } else if (!strncmp(t->osc, "7801;", 5)) {
+        osc_7801(t, t->osc + 5);
     }
     t->state = S_GROUND;
 }
@@ -842,6 +882,39 @@ int vt_key(const struct vt *t, unsigned key, unsigned ch, unsigned mods, char *o
 }
 
 /* ---- colours */
+
+int vt_mouse(const struct vt *t, int what, int button, int col, int row, int px, int py, unsigned mods, char *out,
+             int room)
+{
+    int b, x, y, n;
+    if (!t->mouse || room < 32)
+        return 0;
+    if (what == VT_M_MOVE && (t->mouse == 1000 || (t->mouse == 1002 && button < 0)))
+        return 0;                               /* (moves: 1003's, and 1002's with a button down) */
+    if (what == VT_M_WHEEL_UP || what == VT_M_WHEEL_DOWN)
+        b = 64 + (what == VT_M_WHEEL_DOWN);
+    else if (what == VT_M_MOVE)
+        b = 32 + (button >= 0 && button <= 2 ? button : 3);
+    else
+        b = button >= 0 && button <= 2 ? button : 0;
+    if (mods & MOD_SHIFT)
+        b += 4;
+    if (mods & MOD_ALT)
+        b += 8;
+    if (mods & MOD_CTRL)
+        b += 16;
+    x = t->mouse_enc == 1016 ? px : col;
+    y = t->mouse_enc == 1016 ? py : row;
+    if (t->mouse_enc == 1006 || t->mouse_enc == 1016)
+        return snprintf(out, (size_t)room, "\x1b[<%d;%d;%d%c", b, x, y, what == VT_M_RELEASE ? 'm' : 'M');
+    if (what == VT_M_RELEASE)                   /* (X10's bytes: a release has no button, 3) */
+        b = (b & ~3) | 3;
+    n = snprintf(out, (size_t)room, "\x1b[M");
+    out[n++] = (char)(32 + b);
+    out[n++] = (char)(32 + (col < 223 ? col : 223));
+    out[n++] = (char)(32 + (row < 223 ? row : 223));
+    return n;
+}
 
 unsigned vt_rgb(unsigned short c, int fg)
 {

@@ -1074,16 +1074,19 @@ LIBGLOS_GFX := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/re
                kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c
 LIBGLOS_SRCS := sdk/libglos/glos.c sdk/libglos/glosthr.c sdk/libglos/gloswrap.c sdk/libglos/socket.c
 LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c
+LIBGLOS_VGA := sdk/vga/vgapix.c          # (N6e: a machine's picture made RGB, the kernel's own code: the Terminal's)
 LIBGLOS_OBJS := $(patsubst sdk/libglos/%.c,build/sdk/glos/%.o,$(LIBGLOS_SRCS)) \
                  $(patsubst sdk/config/%.c,build/sdk/glos/%.o,$(LIBGLOS_CFG)) \
+                 $(patsubst sdk/vga/%.c,build/sdk/glos/%.o,$(LIBGLOS_VGA)) \
                  $(foreach f,$(LIBGLOS_GFX),build/sdk/glos/gfx_$(basename $(notdir $(f))).o)
 build/sdk/libglos.a: $(LIBGLOS_SRCS) include/glos/glos.h include/glos/api.h include/glos/gfx.h include/glos/net.h \
-                      $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h
+                      $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h \
+                      $(LIBGLOS_VGA) include/glos/vgapix.h
 	@mkdir -p build/sdk/glos
 	$(Q)rm -f $@
 	$(Q)set -e; for f in $(LIBGLOS_SRCS); do echo "  DJCC    $$f"; \
 	  $(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -c -o build/sdk/glos/$$(basename $$f .c).o $$f; done
-	$(Q)set -e; for f in $(LIBGLOS_CFG); do \
+	$(Q)set -e; for f in $(LIBGLOS_CFG) $(LIBGLOS_VGA); do \
 	  $(DJCC) -O2 -Wall -Werror -Iinclude -c -o build/sdk/glos/$$(basename $$f .c).o $$f; done
 	$(Q)set -e; for f in $(LIBGLOS_GFX); do \
 	  $(DJCC) -O2 -Wall -Werror -ffreestanding -Iinclude -Ikernel/include -c -o build/sdk/glos/gfx_$$(basename $$f .c).o $$f; done

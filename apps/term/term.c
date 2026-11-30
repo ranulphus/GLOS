@@ -42,6 +42,7 @@
 #include <string.h>
 
 #include <glos/gui.h>
+#include <glos/vgapix.h>
 #ifdef __DJGPP__
 #include <dpmi.h>
 #include <sys/movedata.h>
@@ -63,6 +64,13 @@ struct tab {
     unsigned changed_at;
     const struct gfx_font *font;        /* its own text (a saved session's size), or NULL: the theme's */
     int rom, keep_cols, keep_rows;      /* (N6c) a DOS program's screen in the ROM font: the size to go back to */
+    /* (N6e) its machine's program in a graphics mode (ESC ] 7801 ; gfx): the picture (JOB's FRAME, made RGB by
+       vga_pixels) drawn in place of the text: 13h and CGA's 320x200 at 2x (640x400, the ROM-font tab's own size),
+       640x200 at 1x2, Hercules' 720x348 as it is; the window refitted only where the tab hasn't room for it */
+    int gfx, gfx_refit, gfx_keep_cols, gfx_keep_rows, pic_w, pic_h, rgb_n;
+    unsigned gfx_id, gfx_since;
+    unsigned char *gfx_mem;
+    unsigned *gfx_rgb, *gfx_pic;
 };
 
 static struct gui_window *win;
@@ -159,9 +167,13 @@ static void title_now(void)                     /* the window's title: the shown
 }
 
 /* A tab gone: its session ended (if it hadn't), its page taken out. */
+static void tick(void *arg);
+static void gfx_off(struct tab *t);
+
 static void tab_drop(struct tab *t)
 {
     int i, at = (int)(t - tab);
+    gfx_off(t);                                 /* (N6e: its picture's buffers) */
     free(t->held);
     t->held = NULL, t->nheld = 0;
     if (t->job)
@@ -355,6 +367,106 @@ static void fit_window(struct tab *t, int cols, int rows)
                                                    the new size doesn't cover) */
 }
 
+/* ---- (N6e) a machine's graphics in the tab */
+
+static int any_gfx(void)
+{
+    int i;
+    for (i = 0; i < ntabs; i++)
+        if (tab[i].gfx)
+            return 1;
+    return 0;
+}
+
+/* The picture as the machine has it now, if it has changed: JOB's FRAME, then its pixels at the design's scale. */
+static void gfx_turn(struct tab *t)
+{
+    struct vga_state st;
+    unsigned changes = t->gfx_since;
+    int w, h, sx, sy, x, y, k;
+    if (!t->gfx || glos_job_frame(t->job, t->gfx_id, t->gfx_since, t->gfx_mem, VGA_MEM_MAX, &st, &changes) != 0)
+        return;                                 /* (a text mode, or its end: the stream's 7801 text says so) */
+    if (changes == t->gfx_since && t->gfx_pic)
+        return;
+    t->gfx_since = changes;
+    w = (int)st.w, h = (int)st.h;
+    if (st.magic != VGA_MAGIC || w <= 0 || h <= 0 || w > 800 || h > 600)
+        return;
+    sx = st.kind == VGA_HGC ? 1 : w <= 360 ? 2 : 1;
+    sy = st.kind == VGA_HGC ? 1 : h <= 240 ? 2 : 1;
+    if (t->rgb_n < w * h || t->pic_w != w * sx || t->pic_h != h * sy) {
+        unsigned *rgb = realloc(t->gfx_rgb, (size_t)w * h * sizeof *rgb);
+        unsigned *pic = realloc(t->gfx_pic, (size_t)w * sx * h * sy * sizeof *pic);
+        if (rgb)
+            t->gfx_rgb = rgb;
+        if (pic)
+            t->gfx_pic = pic;
+        if (!rgb || !pic)
+            return;
+        t->rgb_n = w * h;
+        t->pic_w = w * sx, t->pic_h = h * sy;
+    }
+    if (vga_pixels(&st, t->gfx_mem, t->gfx_rgb) != 0)
+        return;
+    for (y = 0; y < h; y++) {
+        unsigned *row = t->gfx_pic + (size_t)y * sy * t->pic_w;
+        const unsigned *src = t->gfx_rgb + (size_t)y * w;
+        for (x = 0; x < w; x++)
+            for (k = 0; k < sx; k++)
+                row[x * sx + k] = src[x];
+        for (k = 1; k < sy; k++)
+            memcpy(row + (size_t)k * t->pic_w, row, (size_t)t->pic_w * sizeof *row);
+    }
+    {                                           /* (the tab refitted only if its text area hasn't room) */
+        int cw = 8, ch = 16, cols = 80, rows = 25;
+        gui_term_cell(t->grid, &cw, &ch);
+        gui_term_size(t->grid, &cols, &rows);
+        if (cols * cw < t->pic_w || rows * ch < t->pic_h) {
+            if (!t->gfx_refit)
+                t->gfx_keep_cols = cols, t->gfx_keep_rows = rows, t->gfx_refit = 1;
+            fit_window(t, (t->pic_w + cw - 1) / cw, (t->pic_h + ch - 1) / ch);
+        }
+    }
+    gui_term_picture(t->grid, t->gfx_pic, t->pic_w, t->pic_h);
+}
+
+static void gfx_off(struct tab *t)
+{
+    if (!t->gfx)
+        return;
+    t->gfx = 0;
+    gui_term_picture(t->grid, NULL, 0, 0);
+    if (t->gfx_refit) {
+        t->gfx_refit = 0;
+        fit_window(t, t->gfx_keep_cols, t->gfx_keep_rows);
+    }
+    free(t->gfx_mem), free(t->gfx_rgb), free(t->gfx_pic);
+    t->gfx_mem = 0, t->gfx_rgb = t->gfx_pic = 0, t->rgb_n = t->pic_w = t->pic_h = 0;
+    printf("TERM gfx off\n");
+    fflush(stdout);
+    if (!any_gfx())
+        gui_idle(tick, NULL, 100);
+}
+
+/* The stream's ESC ] 7801: the tab's machine's program has gone into a graphics mode (on), or back to text. */
+static void term_gfx(struct gui_widget *w, int on, unsigned id, const char *mode, int px_w, int px_h)
+{
+    struct tab *t = tab_of(w);
+    if (!t)
+        return;
+    if (!on) {
+        gfx_off(t);
+        return;
+    }
+    if (!t->gfx_mem && !(t->gfx_mem = malloc(VGA_MEM_MAX)))
+        return;
+    t->gfx = 1, t->gfx_id = id, t->gfx_since = 0;
+    printf("TERM gfx on id=%u mode=%s %dx%d\n", id, mode, px_w, px_h);
+    fflush(stdout);
+    gfx_turn(t);
+    gui_idle(tick, NULL, 14);                   /* (the picture at the program's rate, up to 70 a second) */
+}
+
 /* The program asked for a size (vt.c: CSI 8 and 4 t). With its pixels, on the alternate screen (a DOS program
    that has taken its screen): the ROM font of its height, the tab's own size kept to go back to; then the window
    fitted to its characters. */
@@ -398,7 +510,7 @@ static void rom_back(struct tab *t)
    session at it. NULL if there are eight, or GLOS has no more. */
 static struct tab *tab_new(int lines)
 {
-    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want };
+    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want, term_gfx };
     struct tab *t;
     char name[32];
     if (ntabs == TABS)
@@ -1160,8 +1272,15 @@ static void command(struct gui_window *w, int id)
 
 static void tick(void *arg)
 {
+    static unsigned polled;
+    struct tab *t = tab_shown();
     (void)arg;
-    poll();
+    if (!any_gfx() || glos_ticks() - polled >= 100) {   /* (the jobs as before; the picture more often) */
+        polled = glos_ticks();
+        poll();
+    }
+    if ((t = tab_shown()) != NULL && t->gfx)
+        gfx_turn(t);
 }
 
 static void events(const struct glos_ev *ev)

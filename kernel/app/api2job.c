@@ -10,7 +10,11 @@
 #include "api2int.h"
 #include "dpmi.h"
 #include "glos/bootinfo.h"
+#include "glos/vgapix.h"
 #include "io.h"
+#include "kmutex.h"
+#include "mm.h"
+#include "ndm.h"
 #include "shsess.h"
 #include "sshd.h"
 #include "timer.h"
@@ -378,6 +382,46 @@ static int size_call(struct app *a, struct trapframe *tf)
     return a2_ok(tf, 0);
 }
 
+/* FRAME (2.15, N6e): the picture of the machine a shell's session runs, for the Terminal to draw in its tab. Only
+   the session's own machine (its id as the stream's 7801 said it); copied through a kernel buffer, the calls one at
+   a time (a page of the app's that has to be brought in may let another thread run in between). */
+static struct kmutex frame_mx;
+static u8 *frame_buf;                           /* (VGA_MEM_MAX: made at the first call) */
+
+static int frame_call(struct app *a, struct trapframe *tf)
+{
+    struct glos_job_frame q;
+    struct vga_state st;
+    struct shjob *j;
+    u32 size, seq, id;
+    int fail = 0, got, e = 0;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || !q.pixels || !q.state)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (!(seq = seq_of(a, tf, q.handle, &fail)))
+        return fail;
+    if (!(j = shjob_of(a, seq)) || !j->s || !(id = shsess_machine_id(j->s)) || id != q.id)
+        return a2_fail(tf, GLOS_E_REFUSED);     /* (a program's job, a session's that runs no machine, another's) */
+    kmutex_lock(&frame_mx);
+    if (!frame_buf && !(frame_buf = kmalloc(VGA_MEM_MAX)))
+        e = GLOS_E_MEMORY;
+    memset(&st, 0, sizeof st);
+    got = e ? -1 : ndm_frame(id, q.since, frame_buf, VGA_MEM_MAX, &st);
+    if (!e && got < 0)
+        e = GLOS_E_REFUSED;                     /* (its program is in a text mode, or one not shown, or it ended) */
+    else if (!e && (u32)got != q.since) {
+        if (st.bytes > q.room)
+            e = GLOS_E_ARGUMENT;
+        else if (user_wr((u16)tf->ds, q.pixels, frame_buf, st.bytes) != 0
+                 || user_wr((u16)tf->ds, q.state, &st, sizeof st) != 0)
+            e = GLOS_E_ARGUMENT;
+    }
+    kmutex_unlock(&frame_mx);
+    if (e)
+        return a2_fail(tf, e);
+    q.changes = (u32)got;
+    return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+}
+
 int api2_job(struct app *a, struct trapframe *tf, u32 n)
 {
     switch (GLOS_FN(GLOS_AREA_JOB, n)) {
@@ -393,6 +437,8 @@ int api2_job(struct app *a, struct trapframe *tf, u32 n)
         return status(a, tf);
     case GLOS_JOB_SIZE:
         return size_call(a, tf);
+    case GLOS_JOB_FRAME:
+        return frame_call(a, tf);
     }
     return a2_fail(tf, GLOS_E_FUNCTION);
 }

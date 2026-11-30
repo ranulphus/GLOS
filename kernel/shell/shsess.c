@@ -1341,6 +1341,9 @@ static void job_notify(void *owner)             /* (the agent's: any thread, int
 
 static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N6c) */
 
+/* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app. */
+u32 shsess_machine_id(struct shsess *s) { return s && s->mjob ? ndm_id(s->mjob) : 0; }
+
 static int h_run(void *ctx, const char *command, const char *prog, const char *name, const char *cwd, const char *env,
                  int detach)
 {
