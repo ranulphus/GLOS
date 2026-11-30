@@ -3,7 +3,7 @@
 # machine). (Programs: term-run.txt, in Loop A.)
 # (The first prompt's drive letter is masked in the shots that show it, 11 81 7 10: hosted Loop A's shell starts on
 # A:, a native GLOS's on C:. 2026-11-29)
-run TERM.EXE
+run TERM.EXE -theme
 wait "Terminal"
 shot start "Terminal" 11 81 7 10
 type c:\n
