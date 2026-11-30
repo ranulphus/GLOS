@@ -49,6 +49,12 @@ const struct cfg_key *cfg_find(const char *section, const char *key);  /* sectio
 
 /* 0 if value is right for k; else -1 and why (a line) in why. */
 int cfg_check(const struct cfg_key *k, const char *value, char *why, int room);
+/* (C3a) IPv4 as GLOS.CFG writes it, each address as lwIP keeps one in memory (the first number in the low byte):
+   a.b.c.d (the character after it, or 0); a.b.c.d/nn or a.b.c.d m.m.m.m (the size in bits, or -1); one or two
+   separated by spaces or commas (how many, or -1). */
+const char *cfg_ip4(const char *s, unsigned long *ip);
+int cfg_ip4_net(const char *s, unsigned long *ip, unsigned long *mask);
+int cfg_ip4_list(const char *s, unsigned long out[2]);
 
 /* GLOS.CFG's text (in, n bytes) with one key set, into out: its line in the section changed (the first; any more
    taken out), or added after the section's last line that isn't blank, or the section added at the end with it.
