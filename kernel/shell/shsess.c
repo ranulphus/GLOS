@@ -48,6 +48,8 @@
 #include "vm.h"
 #include "../../sdk/shell/shell.h"
 #include "../fs/fatchk.h"
+#include "../fs/fsv.h"
+#include "vdos.h"
 #include "../../sdk/shell/edit.h"
 
 #define IN_RING  4096u                  /* powers of two */
@@ -839,8 +841,54 @@ static int ck_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned co
     return 0;
 }
 
+/* (CK3) CHKDSK /F's mending, natively: on GLOS's own DOS's mount of a fixed disk's volume (vdos_machine_volume),
+   under the volume's lock with no file open on it (fsv_locked_idle: any machine's files count), so there is one
+   FAT cache, the volume's own, and nobody writes meanwhile. Under a DOS (hosted), or a floppy, a CD: not here. */
+struct ck_fix {
+    unsigned long *own;
+    int files;
+    sh_check_say say;
+    void *sctx;
+    struct fck_result fr;
+};
+
+static int ck_fix_fn(struct fsv_vol *v, void *arg)
+{
+    struct ck_fix *j = arg;
+    return fck_fix(&v->fat, j->own, j->files, j->say, j->sctx, &j->fr);
+}
+
+static int h_mend(int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
+{
+    char path[4] = { (char)('A' + drive), ':', '\\', 0 };
+    struct fsv_vol *fv;
+    struct ck_fix j;
+    int d = -1, e;
+    if (!(fv = vdos_machine_volume(path, &d)) || d != drive)
+        return -1;
+    if (!say)
+        return 0;
+    memset(&j, 0, sizeof j);
+    if (!(j.own = kmalloc(fck_room(&fv->fat))))
+        return -1;
+    j.files = mode == SH_CK_FILES, j.say = say, j.sctx = sctx;
+    e = fsv_locked_idle(fv, ck_fix_fn, &j);
+    kfree(j.own);
+    if (e != 0) {
+        kprintf("GLOS-CHKDSK fix drive=%c refused=%d\n", 'A' + drive, e);
+        return -1;
+    }
+    r->files = j.fr.files, r->hidden = j.fr.hidden, r->dirs = j.fr.dirs;
+    r->file_units = j.fr.file_clusters, r->hidden_units = j.fr.hidden_clusters, r->dir_units = j.fr.dir_clusters;
+    r->bad_units = j.fr.bad_clusters, r->free_units = j.fr.free_clusters;
+    r->lost_units = j.fr.lost_clusters, r->lost_chains = j.fr.lost_chains, r->crossed = j.fr.crossed;
+    r->problems = j.fr.problems, r->recovered = j.fr.recovered;
+    kprintf("GLOS-CHKDSK fix drive=%c lost=%lu recovered=%lu\n", 'A' + drive, j.fr.lost_clusters, j.fr.recovered);
+    return 0;
+}
+
 /* (CK2) CHKDSK's checker on the drive's volume (kernel/fs/fatchk.c), reading only; say 0: whether it can be.
-   (CK3) /F's mending: not here yet (natively, on GLOS's own DOS's mount of the volume: to come). */
+   (CK3) /F's mending: natively (h_mend). */
 static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
 {
     struct shsess *s = ctx;
@@ -849,7 +897,12 @@ static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx,
     unsigned long *own = 0;
     struct fck_result fr;
     int e = -1;
-    if (mode != SH_CK_CHECK || !c || !v)
+    if (mode != SH_CK_CHECK) {
+        kfree(c);
+        kfree(v);
+        return h_mend(drive, mode, say, sctx, r);
+    }
+    if (!c || !v)
         goto out;
     memset(c, 0, sizeof *c);
     c->s = s, c->drive = drive;

@@ -10,14 +10,35 @@
   loop PATH         the entry's last cluster pointing back at its first
   dotdot DIR N      the folder's ".." entry's cluster set to N
 
-PATH: short names from the root, "DIR/FILE.TXT" (upper case, as the volume has them)."""
+PATH: short names from the root, "DIR/FILE.TXT" (upper case, as the volume has them). IMAGE@part: the volume is a
+whole disk's first partition (its start read from the MBR), as Loop A's native disks have it."""
 import struct
 import sys
 
 
+class Part:
+    """a file whose offset 0 is a partition's first byte"""
+    def __init__(self, f, base):
+        self.f, self.base = f, base
+
+    def seek(self, off):
+        self.f.seek(self.base + off)
+
+    def read(self, n):
+        return self.f.read(n)
+
+    def write(self, b):
+        self.f.write(b)
+
+
 class Vol:
     def __init__(self, path):
-        self.f = open(path, "r+b")
+        raw = open(path.split("@")[0], "r+b")
+        base = 0
+        if path.endswith("@part"):
+            raw.seek(446 + 8)
+            base = struct.unpack("<I", raw.read(4))[0] * 512
+        self.f = Part(raw, base)
         b = self.read(0, 512)
         self.bps = struct.unpack_from("<H", b, 11)[0]
         self.spc = b[13]

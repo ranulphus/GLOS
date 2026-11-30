@@ -349,7 +349,12 @@ def native_args(name, args):
                                 img] + put), cwd=ROOT, capture_output=True)
     if mk.returncode != 0:
         raise RuntimeError("native-image.sh for %s: %s" % (name, mk.stderr.decode("latin-1")[-300:]))
+    if name in NATIVE_IMG_HOOK:                 # (a case's own change to the disk before it boots: CK3's damage)
+        NATIVE_IMG_HOOK[name](img)
     return rest + ["--hdd", img]
+
+
+NATIVE_IMG_HOOK = {}    # a run's name: what is done to its native disk image (its path) once it is made
 
 
 def native_watch(name, proc):
@@ -2484,6 +2489,63 @@ def nc_case(profile, card):
         digest.close()
         uecho.close()
         with open(os.path.join(ROOT, "out", agent.proc.run_name, "nc.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def chk_case(profile, card):
+    """CHKDSK's checker and its /F (docs/v1/shell.md, CK1-CK3) on a native GLOS's own C:, over SSH: the disk image
+    damaged before it boots (tests/host/fatdamage.py on its first partition: C:\\TEST\\SIZE.TXT's size made larger
+    than its chain, three lost clusters); CHKDSK C: says both (the header, the entry's line, the lost line), exit
+    code 1; ECHO Y| CHKDSK C: /F mends them (the size, the lost chain made a file: recovered files); CHKDSK C: then
+    clean (exit 0), FILE0000.CHK in the root. Hosted (FreeDOS's C:), /F is refused: checked only, said so."""
+    tag = "chk-%s-%s" % (profile, card)
+    name = "ssh-" + tag
+
+    def damage(img):
+        for args in (["size", "TEST/SIZE.TXT", "40000"], ["lost", "3"]):
+            r = subprocess.run(in_dev(["python3", "-I", "tests/host/fatdamage.py", img + "@part"] + args), cwd=ROOT,
+                               capture_output=True)
+            if r.returncode != 0:
+                raise RuntimeError("fatdamage: " + r.stderr.decode("latin-1")[-200:])
+    if NATIVE:                                  # (the run's name: the case's, and LOOPA_SUFFIX's, as run() makes it)
+        NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = damage
+    os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
+    with open(os.path.join(ROOT, "build", "chk-size.txt"), "wb") as f:
+        f.write(b"s" * 9000)
+    agent = Agent(name, profile, card, ["--file", "build/chk-size.txt=/TEST/SIZE.TXT", "--cmd", "SERSAY HX-START chk",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=300)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        if NATIVE:
+            rc, out = run("chkdsk c:")
+            checks["found"] = rc == 1 and "Errors found, F parameter not specified" in out \
+                and "C:\\TEST\\SIZE.TXT\n   Allocation error, size adjusted" in out \
+                and "   3 lost allocation units found in 1 chains." in out
+            rc, out = run("echo Y| chkdsk c: /f")
+            checks["fixed"] = rc == 0 and "Convert lost chains to files (Y/N)?Y" in out and "in 1 recovered files" in out \
+                and "Allocation error, size adjusted" in out and "Errors found" not in out
+            rc, out = run("chkdsk c:")
+            checks["clean"] = rc == 0 and "Errors found" not in out and "lost allocation units" not in out
+            rc, out = run("dir c:\\file0000.chk")
+            checks["chk-file"] = rc == 0 and "FILE0000 CHK" in out.upper()
+        else:
+            rc, out = run("chkdsk c: /f")
+            checks["hosted-refused"] = "can't correct this volume here" in out and "bytes total disk space" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout-run"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "chk.txt"), "w") as f:
             f.write("\n".join(said))
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
@@ -15053,6 +15115,8 @@ def main():
     if a.suite == "ssh":
         if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
+            return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
@@ -15084,6 +15148,7 @@ def main():
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

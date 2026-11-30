@@ -865,10 +865,19 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       header with /F (MS-DOS's has none; its opening advice to use SCANDISK is left out). A host that can't write
       the volume: "GLOS's CHKDSK can't correct this volume here (GLOS's own DOS can): it is checked only".
       Host test: tests/shell/chkfat.txt mends copies of the images (ECHO N| on a cross-link, ECHO Y| on a chain
-      into a free cluster, a size alone, a key's Y on lost chains) and checks each again. *Still to come:* the
-      kernel's write path: natively, the checker on GLOS's own DOS's mount of the volume, under its lock (N6's),
-      refused while files are open on it (asked of ROSS); under a DOS, refused (hosted mode goes at v1). Until
-      then the kernel's host says it can't correct.
+      into a free cluster, a size alone, a key's Y on lost chains) and checks each again. *The kernel's write path,
+      built (natively):* the session's `check` hook in /F's modes runs fck_fix on GLOS's own DOS's mount of a
+      fixed disk's volume (vdos_machine_volume: N6a's accessor, its body copied so the N6a merge takes one copy;
+      not a floppy, a CD, a disk that comes and goes) through fsv_locked_idle: the volume's lock held for the
+      whole run (every fsv call, any machine's, waits), refused while any file is open on it (FSV_ESHARE: every
+      machine's files count, N6a opening theirs through the same fsv_vol), its waiting writes flushed first, the
+      free-cluster search begun again after. One FAT cache, the volume's own: nothing to keep coherent (ROSS's
+      advice, 2026-11-30). A machine's or the system VM's current folder is a path: a folder /F removes fails at
+      its next use, as after DOS's CHKDSK /F. Under a DOS (hosted): refused, checked only (hosted mode goes at v1).
+      Loop A: `SSH_ONLY=chk` (in the ssh suite): natively, the disk image damaged before it boots (a file's size
+      past its chain, three lost clusters: fatdamage.py on its first partition, the harness's NATIVE_IMG_HOOK),
+      CHKDSK C: says both (exit 1), ECHO Y| CHKDSK C: /F mends them (one recovered file), CHKDSK C: then clean,
+      FILE0000.CHK in the root; hosted, /F said to check only. bf6 and the 486DX2.
 - **DOSKEY**, MS-DOS 7.1's macros: `DOSKEY name=text` (also `name text` and `name = text`; the name in capitals;
   `name=` forgets one; `=x` does nothing); a typed line whose first word is a macro's name becomes its text, `$1` to
   `$9` the words after the name (nothing for one not there), `$*` all of what follows it, `$T` between commands
