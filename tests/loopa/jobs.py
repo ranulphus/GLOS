@@ -10611,8 +10611,12 @@ def ndos_dev_case(profile, card):
             time.sleep(2)
             tb = threading.Thread(target=moused, args=("b",))
             tb.start()
-            time.sleep(4)
-            ids = sorted(int(i) for i in re.findall(r"^(\d+) MOUSTST\.EXE running", agent.ssh("glos ndos list")[1], re.M))
+            t0, ids = time.time(), []           # (both running: a loaded host's 486 starts them slowly, gate 11-30)
+            while time.time() - t0 < 90 and len(ids) < 2:
+                time.sleep(1)
+                ids = sorted(int(i) for i in re.findall(r"^(\d+) MOUSTST\.EXE running", agent.ssh("glos ndos list")[1],
+                                                        re.M))
+            time.sleep(2)                       # (and its event routine set: MOUSTST's first calls)
             moves = {"a": ["40 0 0", "0 20 1", "0 0 0", "0 0 2", "0 0 0"], "b": ["-100 0 0", "0 -40 1", "0 0 0", "0 0 2", "0 0 0"]}
             if len(ids) == 2:
                 for k in range(5):
