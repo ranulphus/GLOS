@@ -115,6 +115,64 @@ choice, question 3):
 Also: the cable link (SLIP/PLIP) and SSH's forwarding shown and changed the same way; a firewall is not proposed
 (GLOS listens only where its services say: SERVICES and NETSTAT -a show them).
 
+### C3's steps (2026-11-29)
+
+What is there: `NETWORK` (the card, its address, counters; `NETWORK resolve`), lwIP with DHCP, DNS, IGMP (mDNS)
+and the host name; `[net]` has `hostname`, `card` and the cable's keys, applied at the next start. No static
+address, no raw PCBs (`LWIP_RAW` 0), no live change. The commands are GLOS's own (the kernel's shell host:
+they need lwIP's state, read and changed on the net thread by `net_run`), each by its Windows name and its Linux
+one; `nc` is a program (`NC.EXE`, API 2.2's sockets, a terminal program as SSH.EXE).
+
+1. **C3a, addresses, live and saved:** `[net] address` (`dhcp`, or `a.b.c.d/nn`), `gateway`, `dns` (two at most),
+   applied at once (the netif's address, DHCP stopped or started, the resolver's servers) and saved, as CONFIG
+   SET does; the Control Panel's Network page gets the rows (its masks: gate 72's lesson). `IPCONFIG` (`/ALL`:
+   the card, its MAC, DHCP's server and lease, DNS), `IPCONFIG /RENEW` and `/RELEASE`, `IPCONFIG /SET
+   ADDRESS/NN [GATEWAY] [DNS ...]` and `IPCONFIG /SET DHCP`; `ip addr` (show, `add`, `del`), `ifconfig` (show);
+   `HOSTNAME [name]` and `hostname` (the name now, mDNS's and DHCP's, and saved).
+   *Built (2026-11-29):* `sdk/config/cfg.c` (the three keys, `hostname` now applied at once; `cfg_ip4`,
+   `cfg_ip4_net`, `cfg_ip4_list`), `kernel/net/ipconf.c` (the commands' words, from a view of the interface:
+   `tests/host/ipconf_test.c`), `kernel/net/net.c` (`addr_apply` on the net thread, from `kcfg_apply`'s hook so
+   that a change applies with or without an app running), `kernel/ssh/sshd.c` (the commands) and
+   `kernel/shell/shsess.c` (their names). Two things lwIP does that the commands work round: stopping DHCP
+   gives the address back and takes it off the interface, which aborts every TCP connection on it, so an SSH
+   session setting the address it already has by hand would end itself: DHCP is put out of its bound state
+   first when the address stays (no release; the lease runs out). And DHCP giving the same address again
+   changes nothing lwIP tells anyone about, so a watch on the net thread says it (`GLOS-NET dhcp ip=`). DHCP's
+   name servers come back with every renewal: `[net] dns`'s are put back before each lookup. Loop A:
+   `SSH_ONLY=netcli` (bf6 + ne2kpci, 486dx2 + ne2k, over SLiRP).
+2. **C3b, ping and trace:** `LWIP_RAW` on; `PING host [-n N] [-l size] [-w ms] [-t]` and `ping [-c N] [-s size]
+   [-W s]`, ICMP echo with the times and the summary as Windows and Linux say them; `TRACERT host` and
+   `traceroute host`: echoes with the TTL stepped, the time-exceeded answers caught by the raw PCB. Ctrl+C ends
+   them with the summary.
+3. **C3c, the tables:** `NSLOOKUP name [server]`, `host name [server]` and `dig name [@server] +short` (GLOS's
+   resolver, or a query of GLOS's own sent to the server named); `NETSTAT [-a] [-n] [-r]` and `ss -tuln` (lwIP's
+   TCP and UDP PCBs: GLOS's and the apps' connections and listeners); `ARP -a`, `ARP -d` and `ip neigh`;
+   `ROUTE PRINT`, `ROUTE ADD`/`DELETE` and `ip route` (the default gateway, and a few routes more by lwIP's
+   route hook, saved as `[net] routes`).
+   **Then, before C3b (the owner, 2026-11-29): long names in GLOS's own shell and SFTP.** GLOS's DOS has answered
+   71xxh since 2026-11-23 and the apps use long names natively, but the shell's and SFTP's file calls are DOS's
+   short ones (4Eh, 3Dh ...): DIR shows PROGRA~1 where Files shows "Program Files", and COPY, DEL and TYPE take
+   only the short name. Their calls move to 71xxh where the DOS has them (71A0h asked), and DIR shows the long
+   name in a column on the right as MS-DOS 7.1's does under Windows.
+   *Built (2026-11-29):* the shell's `sh.lfn`, set by its host from 71A0h (with the session's first folder; a
+   line that is only a program asks nothing). With it a folder's entries are long names, each with its 8.3 alias
+   (`sh_dirent.sname`), and paths keep the case typed. DIR puts the alias in its columns and the long name on
+   the right; /B gives the long names, /W the aliases. Patterns match either name ("*.HTM" finds index.html).
+   CD stores each part of its path as its folder has it ("program files" and PROGRA~1 are "Program Files"). REN
+   keeps the new name's case, and Tab puts a name with a space in quotes. The kernel's host makes the calls as
+   71xxh: 714Eh/714Fh/71A1h (DOS dates), 716Ch, 7139h, 713Ah, 7141h, 7143h, 7147h, 7156h, 713Bh; a program goes
+   to the agent and to EXEC by its 8.3 path (7160h). SFTP asks 71A0h at its start too: then a path's names may
+   be long, keep their case, and its calls are 71xxh's (a directory's search a handle of 714Eh's, given back by
+   71A1h). Hosted on FreeDOS or MS-DOS 7.1 without DOSLFN nothing changes. Tests: tests/shell/lfn.txt (the
+   host's: aliases as Windows makes them), Loop A's `SSH_ONLY=lfn` natively (the shell and SFTP, bf6 and the
+   486DX2).
+4. **C3d, nc:** `nc host port` (a TCP connection, the terminal's bytes both ways), `nc -l port`, `-u` (UDP),
+   `-w` (a time limit); for tests and for moving a file (`nc -l 9 > file`).
+
+Each step: host tests where the logic is plain C (the commands' parsing and output against made-up states), a
+Loop A case on the bf6 and the 486 (SLiRP answers ping and DNS; a second machine for nc and ARP), MS-DOS 7.1 has
+none of these commands, so Windows' and Linux's usual output is followed.
+
 ## Decided by the owner (2026-11-27, question tool)
 
 1. **Linux names: "Real tools, Linux flags"**: small tools with the flags and output people type from habit (ls -la,

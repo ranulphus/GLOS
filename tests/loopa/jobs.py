@@ -2430,6 +2430,159 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def lfn_case(profile, card):
+    """Long names in GLOS's own shell (docs/v1/cli.md, after C3a; the owner, 2026-11-29), natively: GLOS's DOS has
+    INT 21h 71xxh, so the shell's names are long (sh.lfn, from 71A0h). Over SSH, each line a session of its own:
+    MD of a folder with spaces in its name, a file written into it by >, DIR with the 8.3 alias in its columns
+    and the long name on the right, TYPE and CD by the names in another case (CD says the folder's own), COPY
+    and REN to long names, DIR /B, DEL by a pattern, RD; the root's listing without it after. Then SFTP (its own
+    71A0h): a folder with spaces made, a file with a long name put, listed, got back the same and renamed, the
+    shell's DIR /B finding the new name, and both removed. (The host's tests have the shell's side:
+    tests/shell/lfn.txt.)"""
+    tag = "lfn-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START lfn", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+    folder = "C:\\Long Folder Name"
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=120)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run('md "%s"' % folder)
+        checks["md"] = rc == 0
+        rc, out = run('echo hello from a long name> "%s\\A Long File.txt"' % folder)
+        checks["write"] = rc == 0
+        rc, out = run('dir "%s"' % folder)
+        checks["dir"] = rc == 0 and re.search(r"^\S+~\d +TXT +\d+ .* A Long File\.txt$", out, re.M) is not None
+        rc, out = run('type "c:\\long folder name\\a long file.txt"')
+        checks["type"] = rc == 0 and "hello from a long name" in out
+        rc, out = run('cd "c:\\LONG FOLDER NAME" && cd')
+        checks["cd"] = rc == 0 and folder.replace("\\\\", "\\") in out
+        rc, out = run('copy "%s\\A Long File.txt" "%s\\Second copy.txt"' % (folder, folder))
+        checks["copy"] = rc == 0 and "1 file(s) copied" in out
+        rc, out = run('ren "%s\\second copy.txt" "Renamed Copy.txt"' % folder)
+        checks["ren"] = rc == 0
+        rc, out = run('dir /b "%s"' % folder)
+        checks["dir-b"] = rc == 0 and [l for l in out.split("\n") if l] == ["A Long File.txt", "Renamed Copy.txt"]
+        rc, out = run('del "%s\\*.txt"' % folder)
+        checks["del"] = rc == 0
+        rc, out = run('rd "%s"' % folder)
+        checks["rd"] = rc == 0
+        rc, out = run("dir /b c:\\")
+        checks["gone"] = rc == 0 and "Long Folder Name" not in out and "TEST" in out
+        # SFTP: a folder and a file with long names, put, listed, got back, renamed; the shell sees the name
+        out_dir = os.path.join(ROOT, "out", agent.proc.run_name)
+        local, back = os.path.join(out_dir, "upload.txt"), os.path.join(out_dir, "back.txt")
+        open(local, "wb").write(b"long names over SFTP\r\n" * 100)
+        if os.path.exists(back):
+            os.remove(back)
+        sf = "/C/SFTP Long Folder"
+
+        def sftp(lines):
+            batch = os.path.join(out_dir, "batch")
+            open(batch, "w").write("".join(l + "\n" for l in lines))
+            p = subprocess.run(["sftp", "-P", str(agent.port)] + agent.base[3:] + ["-i", agent.key, "-b", batch,
+                                                                                  "glos@127.0.0.1"],
+                               capture_output=True, timeout=300)
+            text = (p.stdout + p.stderr).decode("latin-1")
+            said.append("sftp: %s  (exit %d)\n%s" % (" ; ".join(lines), p.returncode, text))
+            return p.returncode, text
+        rc, out = sftp(['mkdir "%s"' % sf, 'put %s "%s/Upload Long Name.txt"' % (local, sf), 'ls -1 "%s"' % sf,
+                        'get "%s/Upload Long Name.txt" %s' % (sf, back),
+                        'rename "%s/Upload Long Name.txt" "%s/Renamed Upload.txt"' % (sf, sf), 'ls -1 "%s"' % sf])
+        checks["sftp-put"] = rc == 0 and "Upload Long Name.txt" in out and os.path.exists(back) \
+            and open(back, "rb").read() == open(local, "rb").read()
+        checks["sftp-rename"] = rc == 0 and "Renamed Upload.txt" in out
+        rc, out = run('dir /b "C:\\SFTP Long Folder"')
+        checks["sftp-shell"] = rc == 0 and [l for l in out.split("\n") if l] == ["Renamed Upload.txt"]
+        rc, out = sftp(['rm "%s/Renamed Upload.txt"' % sf, 'rmdir "%s"' % sf])
+        checks["sftp-rm"] = rc == 0
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "lfn.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def netcli_case(profile, card):
+    """C3a's network commands (docs/v1/cli.md) on a real GLOS, over SSH, with SLiRP's network (DHCP gives
+    10.0.2.15/24, the gateway 10.0.2.2, the name server 10.0.2.3): IPCONFIG, IPCONFIG /ALL, ip addr and ifconfig say
+    so; HOSTNAME renames GLOS at once (mDNS) and saves it; IPCONFIG /SET puts the same address by hand (the
+    connection stays), saved in GLOS.CFG and applied at once (DHCP Enabled No), /RENEW then refused; /SET DHCP
+    gives DHCP's again, and /RENEW asks it again and answers with the address. (/RELEASE would take this
+    connection's address away: the host's test has its words.)"""
+    import time
+    tag = "netcli-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START netcli", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+
+    def run(cmd):
+        rc, out, err = agent.ssh(cmd, timeout=120)
+        said.append("> %s  (exit %d)\n%s%s" % (cmd, rc, out, err))
+        return rc, (out + err).replace("\r", "")
+    try:
+        rc, out = run("ipconfig")
+        checks["ipconfig"] = rc == 0 and "IPv4 Address. . . . . . . . . . . : 10.0.2.15\n" in out \
+            and "Subnet Mask . . . . . . . . . . . : 255.255.255.0" in out and "Default Gateway . . . . . . . . . : 10.0.2.2" in out
+        rc, out = run("IPCONFIG /ALL")
+        checks["ipconfig-all"] = rc == 0 and "DHCP Enabled. . . . . . . . . . . : Yes" in out \
+            and re.search(r"Physical Address\. \. \. \. \. \. \. \. \. : ([0-9A-F]{2}-){5}[0-9A-F]{2}\n", out) is not None \
+            and "DNS Servers . . . . . . . . . . . : 10.0.2.3" in out \
+            and "Host Name . . . . . . . . . . . . : glos" in out
+        rc, out = run("ip addr")
+        checks["ip-addr"] = rc == 0 and "inet 10.0.2.15/24 brd 10.0.2.255 scope global dynamic eth0" in out
+        rc, out = run("ifconfig")
+        checks["ifconfig"] = rc == 0 and "inet 10.0.2.15  netmask 255.255.255.0  broadcast 10.0.2.255" in out
+        rc, out = run("hostname")
+        checks["hostname"] = rc == 0 and out.strip() == "glos"
+        n0 = agent.log().count("GLOS-NET mdns name=netcli.local")
+        rc, out = run("hostname netcli")
+        time.sleep(2)
+        rc2, out2 = run("hostname")
+        checks["hostname-set"] = rc == 0 and out2.strip() == "netcli" \
+            and agent.log().count("GLOS-NET mdns name=netcli.local") > n0
+        rc, out = run("ipconfig /set 10.0.2.15/24 10.0.2.2 10.0.2.3")
+        time.sleep(2)
+        rc2, out2 = run("ipconfig /all")
+        rc3, out3 = run("glos config get net address")
+        checks["set-fixed"] = rc == 0 and "DHCP Enabled. . . . . . . . . . . : No" in out2 \
+            and "IPv4 Address. . . . . . . . . . . : 10.0.2.15(Preferred)" in out2 and out3.strip() == "10.0.2.15/24" \
+            and "GLOS-NET address 10.0.2.15/24 gateway=10.0.2.2" in agent.log()
+        rc, out = run("ipconfig /renew")
+        checks["renew-refused"] = rc == 1 and "set by hand" in out
+        n1 = agent.log().count("GLOS-NET dhcp ip=10.0.2.15")
+        rc, out = run("ipconfig /set dhcp")
+        t0 = time.time()
+        while time.time() - t0 < 30 and agent.log().count("GLOS-NET dhcp ip=10.0.2.15") <= n1:
+            time.sleep(1)
+        rc2, out2 = run("glos config get net address")
+        checks["set-dhcp"] = rc == 0 and out2.strip() == "dhcp" and agent.log().count("GLOS-NET dhcp ip=10.0.2.15") > n1
+        rc, out = run("ipconfig /renew")
+        checks["renew"] = rc == 0 and "IPv4 Address. . . . . . . . . . . : 10.0.2.15" in out
+        rc, out = run("ip addr add 300.1.1.1/24")
+        checks["ip-bad"] = rc == 1 and "192.168.1.50/24" in out
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "netcli.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def edit_case(profile, card):
     """EDIT (apps/edit; docs/v1/edit.md, C2 steps E1-E3) at an SSH login's terminal: started by its name from another
     folder (GLOS's EDIT.EXE beside GLOS.EXE, before any EDIT the DOS has on PATH), a new file typed into (an e
@@ -2728,12 +2881,16 @@ def shell_case(profile, card):
         t.send("df\r")                            # (the drive's size and free space, by DOS's own figures)
         checks["df"] = t.expect("Drive  Volume") and t.expect("\nC:     ") and t.expect(" MB ") and t.expect("%\n") \
             and t.expect("C:\\TEST>")
+        # (natively GLOS's DOS has long names (71xxh): the shell's names are as they were made or typed, as
+        # MS-DOS 7.1's COMMAND.COM shows them with long names; hosted, FreeDOS's 8.3 in capitals)
+        lfn = (lambda up, low: low if NATIVE else up)
         t.send("du c:\\test /s\r")
-        checks["du"] = t.expect(" KB  C:\\TEST\n") and t.expect(" file(s)\n") and t.expect("C:\\TEST>")
+        checks["du"] = t.expect(lfn(" KB  C:\\TEST\n", " KB  C:\\test\n")) and t.expect(" file(s)\n") \
+            and t.expect("C:\\TEST>")
         t.send("echo caf\u00e9 > t.txt\r")
         t.expect("C:\\TEST>")
         t.send("ty\tt.\t\r")                    # (TYPE, then T.TXT, by Tab)
-        checks["tab-type"] = t.expect("TYPE T.TXT") and t.expect("\ncaf\u00e9 \n")
+        checks["tab-type"] = t.expect(lfn("TYPE T.TXT", "TYPE t.txt")) and t.expect("\ncaf\u00e9 \n")
         rc, out, _ = agent.ssh("TYPE C:\\TEST\\T.TXT")      # (the file's own bytes, by the DOS's TYPE: code page 437)
         checks["code-page"] = rc == 0 and "caf\x82" in out.encode("latin-1", "replace").decode("latin-1") \
             or b"caf\x82" in subprocess.run(agent.opts + ["glos@127.0.0.1", "TYPE C:\\TEST\\T.TXT"],
@@ -2764,7 +2921,8 @@ def shell_case(profile, card):
         checks["batch"] = t.expect("from batch hello")
         # XCOPY, MORE and DELTREE (built in since 2026-11-25): MORE's page waits for a key, DELTREE asks
         t.send("md xs && md xs\\sub && echo one> xs\\a.txt && echo two> xs\\sub\\b.txt && xcopy xs xd /s\r")
-        checks["xcopy"] = t.expect("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n") \
+        checks["xcopy"] = t.expect(lfn("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n",
+                                       "Reading source file(s)...\nxs\\a.txt\nxs\\sub\\b.txt\n")) \
             and t.expect("2 File(s) copied\n") and t.expect("C:\\TEST>")
         t.send("for %i in (1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30) do "
                "echo line %i>> m.txt\r")
@@ -2774,11 +2932,13 @@ def shell_case(profile, card):
         t.send(" ")
         checks["more-rest"] = t.expect("line 30\n") and t.expect("C:\\TEST>")
         t.send("deltree xd\r")
-        checks["deltree-ask"] = t.expect('Delete directory "XD" and all its subdirectories? [yn] ')
+        checks["deltree-ask"] = t.expect(lfn('Delete directory "XD"', 'Delete directory "xd"')
+                                         + ' and all its subdirectories? [yn] ')
         t.send("y")
-        checks["deltree"] = t.expect("y\nDeleting XD...\n") and t.expect("C:\\TEST>")
+        checks["deltree"] = t.expect(lfn("y\nDeleting XD...\n", "y\nDeleting xd...\n")) and t.expect("C:\\TEST>")
         t.send("deltree /y xs m.txt && dir /b xd\r")
-        checks["deltree-gone"] = t.expect("Deleting XS...\nDeleting M.TXT...\n") and t.expect("File not found")
+        checks["deltree-gone"] = t.expect(lfn("Deleting XS...\nDeleting M.TXT...\n", "Deleting xs...\nDeleting m.txt...\n")) \
+            and t.expect("File not found")
         t.send("echo from a file > in.txt\r")
         t.expect("C:\\TEST>")
         t.send("conin line < in.txt\r")           # (its input from a file: the line whole to COMMAND.COM)
@@ -6966,8 +7126,8 @@ def apps_run(profile, boot):
     st, serial = run("apps-run-" + tag, args)
     checks = {"status": st == "PASS", "app": "GLOS-APP start id=1 prog=APPTEST.EXE" in serial,
               "end": bool(re.search(r"GLOS-APP end id=1 prog=APPTEST.EXE code=57 how=0", serial)),
-              "exit": run_code(serial) == (0 if NATIVE else 57), "vectors": hx_vecchk(serial),
-              # (natively GLOS's shell runs it and has it back once it is an app, code 0; its own 57 is "end"'s)
+              "exit": run_code(serial) == 57, "vectors": hx_vecchk(serial),
+              # (natively /RUN is START /WAIT's, which waits for the app to its end: its code, as hosted)
               "no-panic": "GLOS-PANIC" not in serial}
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("apps-run-" + tag, "PASS" if not bad else "FAIL",
@@ -14959,7 +15119,10 @@ CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\K
                  "run": "NOSVC.EXE /Q",     # (a service that isn't there: tried, and tried again later)
                  "map": "rx ry lx -ly 2 1 4 none",
                  "default": "dos", "glos_name": "CP GLOS", "dos_name": "CP DOS",     # ([boot], 2026-11-25)
-                 "colour": "204060"}        # ([desktop] colour, 2026-11-26)
+                 "colour": "204060",        # ([desktop] colour, 2026-11-26)
+                 # ([net], C3a: applied at once, so SLiRP's own address and servers by hand: the suite's SSH
+                 # connection stays, as the same address set by hand keeps its connections)
+                 "address": "10.0.2.15/24", "gateway": "10.0.2.2", "dns": "10.0.2.3"}
 
 
 def cfg_pages():
@@ -15259,8 +15422,14 @@ def main():
                 print("    %s-%s XMSTEST: %s" % (p, b, "; ".join(l[11:] for l in r[2])))
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ssh":
+        if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
+            return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
+            return 0 if all(r[1] for r in matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
             return 0 if all(r[1] for r in matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "shell":       # (SSH_ONLY=shell: `ssh pc`, the shell at a terminal, alone)
+            return 0 if all(r[1] for r in matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cli":         # (SSH_ONLY=cli: the command-line tools' cases alone)
             return 0 if all(r[1] for r in matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "batch":       # (SSH_ONLY=batch: the batch files' cases alone; SSH_PROFILE)
@@ -15280,6 +15449,9 @@ def main():
             res += matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            if NATIVE:                          # (long names: GLOS's own DOS has them; FreeDOS alone hasn't)
+                res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

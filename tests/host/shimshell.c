@@ -108,6 +108,8 @@ static void h_quit(void *ctx, int c) { (void)ctx; quit = 1, code = c; }
 
 static void entry(struct sh_dirent *d, const struct gui_dirent *e)
 {
+    memset(d, 0, sizeof *d);                    /* (all of it: sname, 2026-11-29, was malloc()'s leftovers too, and
+                                                   DIR showed them as the entries' 8.3 names: gate 4's Terminal) */
     snprintf(d->name, sizeof d->name, "%s", e->name);
     d->size = e->size, d->date = e->date, d->time = e->time, d->dir = e->dir;
     d->attr = (unsigned char)(e->attr | (e->dir ? 0x10 : 0));  /* (it was left as malloc() gave it: DIR, which

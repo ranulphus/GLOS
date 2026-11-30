@@ -45,6 +45,7 @@ void gpu_watchdog(u32 ms) { snprintf(applied, sizeof applied, "watchdog %u", ms)
 void display_refresh_changed(void) { snprintf(applied, sizeof applied, "refresh"); }
 void mixer_enable(int on) { snprintf(applied, sizeof applied, "mixer %d", on); }
 void mixer_set_rate(u32 r) { snprintf(applied, sizeof applied, "rate %u", r); }
+void net_setting_changed(const char *key) { snprintf(applied, sizeof applied, "net %s", key); }  /* (C3a) */
 void mixer_master_set(u32 volume, int mute) { snprintf(applied, sizeof applied, "master %u %d", volume, mute); }
 u32 mix_from_percent(u32 percent) { return percent * 256 / 100; }
 void mixer_late(void) { }                  /* (a Crystal chip: none on the host) */
@@ -129,6 +130,14 @@ int dos_post(struct dos_req *q)
 /* ---- the tests */
 
 static const struct { const char *sec, *key, *val; int ok; } values[] = {
+    /* (C3a) the address, the gateway, the name servers */
+    { "net", "address", "dhcp", 1 }, { "net", "address", "none", 1 }, { "net", "address", "192.168.1.50/24", 1 },
+    { "net", "address", "10.0.2.15 255.255.255.0", 1 }, { "net", "address", "10.0.2.15/33", 0 },
+    { "net", "address", "10.0.2.15", 0 }, { "net", "address", "10.0.2.256/24", 0 },
+    { "net", "address", "10.0.2.15 255.0.255.0", 0 }, { "net", "address", "1.2.3/24", 0 },
+    { "net", "gateway", "", 1 }, { "net", "gateway", "10.0.2.2", 1 }, { "net", "gateway", "10.0.2.2/24", 0 },
+    { "net", "dns", "", 1 }, { "net", "dns", "1.1.1.1", 1 }, { "net", "dns", "1.1.1.1 8.8.8.8", 1 },
+    { "net", "dns", "1.1.1.1,8.8.8.8", 1 }, { "net", "dns", "1.1.1.1 8.8.8.8 9.9.9.9", 0 }, { "net", "dns", "x", 0 },
     { "boot", "default", "glos", 1 }, { "boot", "default", "DOS", 1 }, { "boot", "default", "partition 2", 1 },
     { "boot", "default", "partition 9", 0 }, { "boot", "default", "partition", 0 }, { "boot", "default", "windows", 0 },
     { "boot", "timeout", "0", 1 }, { "boot", "timeout", "off", 1 }, { "boot", "timeout", "61", 0 },
@@ -197,6 +206,15 @@ int main(void)
           "cfg_section_ok");
     CHECK(cfg_page("off") == 0 && cfg_page("auto") == 1 && cfg_page("D800") == 0xD800 && cfg_page("D8") < 0
           && cfg_page("CF00") == 0xCF00 && cfg_page("G800") < 0, "cfg_page");
+    {                                           /* (C3a) the numbers as lwIP keeps them: the first in the low byte */
+        unsigned long ip = 0, mask = 0, l[2] = { 0, 0 };
+        int bits = cfg_ip4_net("192.168.1.50/24", &ip, &mask);
+        CHECK(bits == 24 && ip == 0x3201A8C0ul && mask == 0x00FFFFFFul, "cfg_ip4_net /24: %d %08lx %08lx", bits, ip, mask);
+        bits = cfg_ip4_net("10.0.2.15 255.255.255.128", &ip, &mask);
+        CHECK(bits == 25 && ip == 0x0F02000Aul && mask == 0x80FFFFFFul, "cfg_ip4_net mask: %d %08lx %08lx", bits, ip, mask);
+        CHECK(cfg_ip4_list("1.1.1.1, 8.8.8.8", l) == 2 && l[0] == 0x01010101ul && l[1] == 0x08080808ul,
+              "cfg_ip4_list: %08lx %08lx", l[0], l[1]);
+    }
 
     f = fopen(path, "wb");
     for (i = 0; i < sizeof before / sizeof *before; i++)
