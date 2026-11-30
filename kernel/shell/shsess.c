@@ -1369,8 +1369,9 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                 sh_fmt(dir, sizeof dir, "%s", cwd);
             else
                 sh_fmt(dir, sizeof dir, "%c:%s%s", 'A' + s->sh.drive, cwd[0] == '\\' ? "" : "\\", cwd);
-            /* (long names: the program and the folder by their 8.3 forms where theirs don't fit its DOS, the
-               program's own name for its profile and its log) */
+            /* (long names: the program and the folder always by their 8.3 forms, as MS-DOS 7.1's COMMAND.COM
+               EXECs; where 7160h refuses, the long ones, and if those don't fit, the system VM's; the program's own
+               name for its profile and its log) */
             if (s->sh.lfn && short_path(s, prog, sp, sizeof sp) == 0)
                 mp = sp;
             if (s->sh.lfn && short_path(s, dir, sd, sizeof sd) == 0)
