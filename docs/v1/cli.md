@@ -1,6 +1,6 @@
 # GLOS's command-line tools: all of DOS, the common Linux ones, an editor, the network
 
-**Status: agreed by the owner (2026-11-27, the four answers under "Decided by the owner"); C1 next.** The owner, 2026-11-27: "We've not talked
+**Status: agreed by the owner (2026-11-27, the four answers under "Decided by the owner"); C1, C2 and C3 built by 2026-11-30 (CHKDSK's checker and EDIT's E4-E5 last); C4 and C5 after UAT.** The owner, 2026-11-27: "We've not talked
 about CLI utilities much and we need to make sure we have everything covered from DOS and some modern Linux-esque
 equivalents too. We need some kind of text editor, like EDIT.COM or nano, and we need full network management
 capability. So all of DOS, plus common Linux equivalents."
@@ -40,13 +40,13 @@ GLOS the DOS's own commands still run, but the shell's built-ins answer first fo
 | LABEL | built-in (C1c; set by the kernel's `setlabel`, 2026-11-28: GLOS's own DOS and MS-DOS; beside FreeDOS it refuses, FreeDOS's kernel making no label by DOS's calls) | built-in (FAT volume label) |
 | SUBST | missing | built-in, if GLOS's drive table can map a letter to a folder (native first) |
 | MEM | built-in (C1c; its figures need the kernel's host's `mem`, `mem_blocks`), SYSMEM | MEM as a name for SYSMEM, MS-DOS's /C /F output where it makes sense |
-| CHKDSK, SCANDISK | built-in (C1d, 2026-11-27: [shell.md](shell.md); the summary: no FAT checker yet), Disk Tools | CHKDSK [d:] [/F] on the kernel's checker; SCANDISK an alias |
+| CHKDSK, SCANDISK | built-in (C1d, 2026-11-27; the FAT checker CK1-CK3, 2026-11-30: [shell.md](shell.md): MS-DOS 7.1's words, /F hosted and natively), Disk Tools | CHKDSK [d:] [/F] on the kernel's checker; SCANDISK an alias |
 | FORMAT, FDISK, SYS | built-in names for DISK (C1d: DISK d: FORMAT, DISK d: BOOT, DISK) | the DOS names lead to DISK's verbs (DISK n FORMAT, DISK n PARTITIONS, DISK n INSTALL), with the same "what it will destroy" questions |
 | DISKCOPY, DISKCOMP | missing | via DD and FC /B on floppies, or small built-ins |
 | MODE | built-in (C1c) | MODE CON (columns/lines), MODE COMn (baud), MODE LPT; the rest says so |
 | KEYB | built-in (C1c), CONFIG region | KEYB xx (layout now and saved) |
 | DOSKEY | built-in (C1d: macros), HISTORY | macros (DOSKEY name=text), /HISTORY |
-| EDIT | EDIT.EXE (C2 E1, 2026-11-28: [edit.md](edit.md); the core, files, the look; menus, selection, find, help next) | the editor (section 3) |
+| EDIT | EDIT.EXE (C2 E1-E5, 2026-11-28 to 11-30: [edit.md](edit.md); the core, files, the look, menus, selection, find, help, nano's shortcut bar and settings, the mouse) | the editor (section 3) |
 | EXPAND, EXTRACT | missing | EXPAND for single .CAB/compressed files; ZIP/UNZIP (section 2) cover archives |
 | REPLACE, UNDELETE, DEFRAG, PRINT | missing | REPLACE built-in; UNDELETE and DEFRAG: no (FAT risks, little use); PRINT: later with printing |
 | DEBUG, QBASIC, MSD | missing | DEBUG: no (a program's, not a shell's); QBASIC: no; MSD: STAT and DEVICES already say it |
