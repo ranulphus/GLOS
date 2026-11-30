@@ -18,6 +18,7 @@
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
+#include "lwip/prot/dhcp.h"
 #include "lwip/etharp.h"
 #include "lwip/init.h"
 #include "lwip/netif.h"
@@ -28,7 +29,9 @@
 #include <string.h>
 
 #include "glos/bootinfo.h"
+#include "glos/config.h"
 #include "app.h"
+#include "ipconf.h"
 #include "clock.h"
 #include "io.h"
 #include "kcfg.h"
@@ -50,6 +53,12 @@ static struct netif nif;
 static u8 started;                              /* the thread runs (with a card, or for the cable link alone) */
 static u8 txbuf[ETH_MAX];
 static const char *hostname = "glos";
+static char host_now[16];                       /* (C3a) a name set while GLOS runs (HOSTNAME, [net] hostname) */
+static u8 fixed;                                /* (C3a) [net] address is the PC's own, not DHCP's */
+static u8 released;                             /* (C3a) IPCONFIG /RELEASE: DHCP stopped until /RENEW */
+static u32 dns_set[2];                          /* (C3a) [net] dns (0: DHCP's)*/
+static u8 told;                                 /* (C3a) DHCP's address said (status_cb, or dhcp_watch) */
+static volatile u8 apply_due;                   /* (C3a) addr_apply queued: changes in a row apply once */
 static u32 bound_at;                            /* the tick DHCP gave an address at */
 static u8 mdns_asked, mdns_answered;            /* /SELFTEST's question to the responder */
 static u32 rng;
@@ -197,10 +206,14 @@ static void found(const char *name, const ip_addr_t *ip, void *arg)
     irq_restore(f);
 }
 
+static void dns_mine(void);
+
 static void lookup_start(void *arg)
 {
     struct lookup *l = arg;
-    err_t e = dns_gethostbyname(l->name, &l->addr, found, l);
+    err_t e;
+    dns_mine();                                 /* ([net] dns's, whatever DHCP's last answer said) */
+    e = dns_gethostbyname(l->name, &l->addr, found, l);
     if (e != ERR_INPROGRESS) {
         u32 f = irq_save();
         l->state = l->abandoned ? LK_FREE : e == ERR_OK ? LK_FOUND : LK_NOT;
@@ -389,9 +402,211 @@ void net_rx(struct nic *c, const u8 *f, u32 len)
         pbuf_free(p);
 }
 
-static void status_cb(struct netif *n)
+/* ---- (C3a) the address by hand or by DHCP: GLOS.CFG's [net] address, gateway and dns, applied when the network
+   starts and at once when they change (IPCONFIG /SET, ip addr, the Control Panel); IPCONFIG /RENEW and /RELEASE
+   (not saved: the next start asks DHCP again) */
+
+/* [net] dns's servers in place of DHCP's, both of them (a second one DHCP gave doesn't stay beside one by hand).
+   DHCP sets its own again with every answer, a renewal's too, which changes nothing else that anyone is told
+   about: so this is called again before each name is looked up (lookup_start), as well as when the address
+   changes. */
+static void dns_mine(void)
+{
+    int i;
+    if (!dns_set[0])
+        return;
+    for (i = 0; i < 2; i++) {
+        ip_addr_t s;
+        IP_ADDR4(&s, dns_set[i] & 0xFF, dns_set[i] >> 8 & 0xFF, dns_set[i] >> 16 & 0xFF, dns_set[i] >> 24);
+        dns_setserver((u8)i, &s);
+    }
+}
+
+static void say_bound(struct netif *n)  /* ("GLOS-NET dhcp ip=...": the tests wait for it) */
 {
     char ip[16], gw[16], mask[16];
+    ip4addr_ntoa_r(netif_ip4_addr(n), ip, sizeof ip);
+    ip4addr_ntoa_r(netif_ip4_gw(n), gw, sizeof gw);
+    ip4addr_ntoa_r(netif_ip4_netmask(n), mask, sizeof mask);
+    kprintf("GLOS-NET %s ip=%s gw=%s mask=%s ticks=%u\n", fixed ? "fixed" : "dhcp", ip, gw, mask, timer_ticks());
+}
+
+/* DHCP started while the interface keeps an address (by hand until now): when DHCP gives that same one, lwIP
+   changes nothing and the status callback isn't called, so this says so (every 250 ms until DHCP answers). */
+static void dhcp_watch(void *arg)
+{
+    (void)arg;
+    if (told || fixed || released)
+        return;
+    if (dhcp_supplied_address(&nif)) {
+        told = 1;
+        say_bound(&nif);
+        dns_mine();
+        api2_net_changed();
+        return;
+    }
+    sys_timeout(250, dhcp_watch, 0);
+}
+
+static void dhcp_go(void)
+{
+    told = 0;
+    dhcp_start(&nif);
+    sys_untimeout(dhcp_watch, 0);
+    sys_timeout(250, dhcp_watch, 0);
+}
+
+/* DHCP stopped for an address by hand. lwIP's stop sends DHCP's server a release and takes the address away
+   first, which ends every connection that uses it (lwIP aborts those when the address changes): an SSH
+   session that sets the address it already has by hand (IPCONFIG /SET) would lose itself. So when the address
+   stays, DHCP is put out of its bound state first, which lwIP's stop takes as no address of DHCP's to give
+   back: the address and its connections stay, and the lease is left to run out (released, the server could
+   hand the address to another PC while this one goes on using it). */
+static void dhcp_off(u32 keep)
+{
+    struct dhcp *d = netif_dhcp_data(&nif);
+    if (d && keep && dhcp_supplied_address(&nif) && ip4_addr_get_u32(netif_ip4_addr(&nif)) == keep)
+        d->state = DHCP_STATE_INIT;
+    dhcp_release_and_stop(&nif);
+}
+
+/* (the net thread's) */
+static void addr_apply(void *arg)
+{
+    char a[40], g[20], d[40];
+    unsigned long ip = 0, mask = 0, gw = 0, l[2] = { 0, 0 };
+    int n;
+    (void)arg;
+    apply_due = 0;                              /* (before the settings are read: a later change queues again) */
+    kcfg_get("net", "address", a, sizeof a);
+    kcfg_get("net", "gateway", g, sizeof g);
+    kcfg_get("net", "dns", d, sizeof d);
+    n = cfg_ip4_list(d, l);
+    dns_set[0] = n > 0 ? (u32)l[0] : 0, dns_set[1] = n > 1 ? (u32)l[1] : 0;
+    if (!strcmp(a, "dhcp")) {
+        /* (an address by hand stays until DHCP answers: the same one again keeps its connections) */
+        if (fixed || released || !netif_dhcp_data(&nif)) {
+            fixed = released = 0;
+            dhcp_go();
+            kprintf("GLOS-NET address dhcp\n");
+        }
+    } else {
+        ip4_addr_t i, m, w;
+        int k;
+        if (strcmp(a, "none"))
+            cfg_ip4_net(a, &ip, &mask);
+        if (g[0])
+            cfg_ip4(g, &gw);
+        dhcp_off((u32)ip);
+        ip4_addr_set_u32(&i, (u32)ip), ip4_addr_set_u32(&m, (u32)mask), ip4_addr_set_u32(&w, (u32)gw);
+        fixed = 1, released = 0;
+        netif_set_addr(&nif, &i, &m, &w);
+        kprintf("GLOS-NET address %s gateway=%s\n", a, g[0] ? g : "none");
+        if (!dns_set[0])                        /* (no name servers given: DHCP's are another network's) */
+            for (k = 0; k < 2; k++)
+                dns_setserver((u8)k, NULL);
+        if (!ip)                                /* (none: no address, the status callback not told) */
+            bound_at = 0;
+    }
+    dns_mine();
+    api2_net_changed();                         /* (DHCP's or not: the same address may say another thing) */
+}
+
+static void renew(void *arg)
+{
+    (void)arg;
+    if (released || !netif_dhcp_data(&nif)) {
+        released = 0;
+        dhcp_go();
+    } else {
+        dhcp_renew(&nif);
+    }
+}
+
+static void release(void *arg)
+{
+    (void)arg;
+    dhcp_release_and_stop(&nif);
+    netif_set_addr(&nif, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4);
+    released = 1;
+    bound_at = 0;
+    api2_net_changed();
+    kprintf("GLOS-NET address released\n");
+}
+
+/* IPCONFIG /RENEW (DHCP asked again, or started again after /RELEASE) and /RELEASE: 0; -1 without a card, -2 with
+   an address by hand ([net] address isn't dhcp). */
+int net_dhcp(int renew_it)
+{
+    if (!nic0)
+        return -1;
+    if (fixed)
+        return -2;
+    return net_run(renew_it ? renew : release, 0, 1);
+}
+
+static void host_apply(void *arg)
+{
+    (void)arg;
+    netif_set_hostname(&nif, hostname);
+    if (mdns_resp_rename_netif(&nif, hostname) == ERR_OK)
+        kprintf("GLOS-NET mdns name=%s.local\n", hostname);
+    if (bound_at) {
+        char ip[16];
+        ip4addr_ntoa_r(netif_ip4_addr(&nif), ip, sizeof ip);
+        lcon_network(ip, hostname);
+    }
+}
+
+/* A [net] setting changed while GLOS runs (kcfg's hook: api2set.c): the address's, the name's, applied now. */
+void net_setting_changed(const char *key)
+{
+    if (!strcmp(key, "address") || !strcmp(key, "gateway") || !strcmp(key, "dns")) {
+        /* (IPCONFIG /SET changes three in a row: applied once, with all three) */
+        if (nic0 && !apply_due) {
+            apply_due = 1;
+            if (net_run(addr_apply, 0, 0) != 0)
+                apply_due = 0;
+        }
+    } else if (!strcmp(key, "hostname")) {
+        kcfg_get("net", "hostname", host_now, sizeof host_now);
+        if (host_now[0])
+            hostname = host_now;
+        if (nic0)
+            net_run(host_apply, 0, 0);
+    }
+}
+
+/* The card's interface as the network commands show it (ipconf.c). 0, or -1 without a card. */
+int net_view(struct ipc_view *v)
+{
+    struct net_if k;
+    const struct dhcp *d;
+    u32 i;
+    if (net_if_info(&k) != 0)
+        return -1;
+    memset(v, 0, sizeof *v);
+    for (i = 0; k.card[i] && i < sizeof v->card - 1; i++)
+        v->card[i] = k.card[i];
+    for (i = 0; hostname[i] && i < sizeof v->host - 1; i++)
+        v->host[i] = hostname[i];
+    memcpy(v->mac, k.mac, 6);
+    v->up = k.ip != 0;
+    v->dhcp = !fixed;
+    v->bound = k.dhcp;
+    v->ip = k.ip, v->mask = k.mask, v->gw = k.gw, v->dns[0] = k.dns[0], v->dns[1] = k.dns[1];
+    if (dns_set[0])                             /* (a renewal may have put DHCP's back until the next lookup) */
+        v->dns[0] = dns_set[0], v->dns[1] = dns_set[1];
+    v->lease = k.lease, v->lease_left = k.lease_left;
+    v->rx = k.rx, v->tx = k.tx;
+    if (!fixed && (d = netif_dhcp_data(&nif)) != 0 && k.dhcp)
+        v->server = ip4_addr_get_u32(ip_2_ip4(&d->server_ip_addr));
+    return 0;
+}
+
+static void status_cb(struct netif *n)
+{
+    char ip[16];
     api2_net_changed();                         /* (API 2.0's apps: the network's state is another now) */
     if (ip4_addr_isany_val(*netif_ip4_addr(n))) {
         if (bound_at)
@@ -400,9 +615,10 @@ static void status_cb(struct netif *n)
         return;
     }
     ip4addr_ntoa_r(netif_ip4_addr(n), ip, sizeof ip);
-    ip4addr_ntoa_r(netif_ip4_gw(n), gw, sizeof gw);
-    ip4addr_ntoa_r(netif_ip4_netmask(n), mask, sizeof mask);
-    kprintf("GLOS-NET dhcp ip=%s gw=%s mask=%s ticks=%u\n", ip, gw, mask, timer_ticks());
+    say_bound(n);
+    if (!fixed)
+        told = 1;
+    dns_mine();                                 /* (DHCP's offer set its servers: [net] dns's come back) */
     bound_at = timer_ticks() | 1;
     lcon_network(ip, hostname);                 /* (the prompt on the PC's own screen says so) */
     {                                           /* the idle screen says the address (vm/vcon.c): a PC with no
@@ -495,7 +711,7 @@ static void eth_up(void)
     netif_set_default(&nif);
     netif_set_status_callback(&nif, status_cb);
     netif_set_up(&nif);
-    dhcp_start(&nif);
+    addr_apply(0);                              /* (C3a: [net] address, DHCP's by default) */
     mdns_resp_init();
     if (mdns_resp_add_netif(&nif, hostname) != ERR_OK
         || mdns_resp_add_service(&nif, hostname, "_ssh", DNSSD_PROTO_TCP, 22, NULL, NULL) < 0)

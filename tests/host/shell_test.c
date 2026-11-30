@@ -21,6 +21,9 @@
  *   mem PROFILE     what MEM is told: none (nothing), plain, high or ems (MS-DOS 7.1's own figures on the reference
  *                   disk: no HIMEM; HIMEM, EMM386 NOEMS and DOS=HIGH,UMB; the same with EMS)
  *   termsize C L    the terminal's size MODE is told (80 by 25 until then; 0 0: none)
+ *   lfn             from here the DOS has long names (sh.lfn): the host's names are as the files are, each with
+ *                   an 8.3 alias as Windows' DOS makes them (NAME~N.EXT), and a path is found in any case and by
+ *                   its aliases; file, line and bytes take a path in quotes (one with spaces)
  *   # ...           a comment
  * In the transcript: errors are in <<...>>, the prompt in [[...]], a file's own text (TYPE) in {{...}};
  * RUN lines are programs handed to the host (A.COM under way, B.COM too; anything else is refused with -1
@@ -29,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -36,6 +40,100 @@
 
 static const char *root;
 static struct sh sh;
+static int lfn;                         /* (the lfn line) the DOS has long names */
+
+static int valid83(const char *n)       /* an 8.3 name, in capitals: a DOS's own, with no alias */
+{
+    const char *dot = strchr(n, '.');
+    size_t b = dot ? (size_t)(dot - n) : strlen(n);
+    if (!b || b > 8 || (dot && (strlen(dot + 1) > 3 || strchr(dot + 1, '.'))))
+        return 0;
+    for (; *n; n++)
+        if ((*n >= 'a' && *n <= 'z') || *n == ' ' || *n == '+' || *n == ',' || *n == ';' || *n == '=' || *n == '['
+            || *n == ']')
+            return 0;
+    return 1;
+}
+
+/* The 8.3 alias of a long name in folder dir, as Windows' DOS makes it: up to six of its first characters (no
+   spaces or dots, in capitals), ~N (N: its place among the folder's names that begin so, by name), and the first
+   three of its extension. "" for a name that is 8.3 already. */
+static void alias(const char *dir, const char *name, char *out, size_t room)
+{
+    char base[8], ext[4], other[8];
+    const char *dot = strrchr(name, '.'), *c;
+    int b = 0, x = 0, n = 1;
+    DIR *d;
+    struct dirent *de;
+    out[0] = 0;
+    if (valid83(name))
+        return;
+    {                                           /* (8.3 but for its case: the alias is it in capitals) */
+        char up[16];
+        size_t k;
+        for (k = 0; name[k] && k < sizeof up - 1; k++)
+            up[k] = (char)(name[k] >= 'a' && name[k] <= 'z' ? name[k] - 32 : name[k]);
+        up[k] = 0;
+        if (!name[k] && valid83(up)) {
+            snprintf(out, room, "%s", up);
+            return;
+        }
+    }
+    for (c = name; *c && c != dot && b < 6; c++)
+        if (*c != ' ' && *c != '.')
+            base[b++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+    base[b] = 0;
+    for (c = dot ? dot + 1 : ""; *c && x < 3; c++)
+        if (*c != ' ')
+            ext[x++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+    ext[x] = 0;
+    if ((d = opendir(dir)) != NULL) {
+        while ((de = readdir(d)) != NULL) {
+            const char *odot = strrchr(de->d_name, '.');
+            int k = 0;
+            if (valid83(de->d_name) || strcmp(de->d_name, name) >= 0)
+                continue;
+            for (c = de->d_name; *c && c != odot && k < 6; c++)
+                if (*c != ' ' && *c != '.')
+                    other[k++] = (char)(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+            other[k] = 0;
+            n += !strcmp(other, base);
+        }
+        closedir(d);
+    }
+    snprintf(out, room, "%s~%d%s%s", base, n, x ? "." : "", ext);
+}
+
+/* (long names) each part of a path as it is in its folder: found in any case, or by its alias; what isn't there
+   (a name being made) as typed */
+static void resolve(char *path, size_t room)
+{
+    char done[900], part[300], al[16];
+    const char *p = path + strlen(root) + 2;
+    struct stat st;
+    snprintf(done, sizeof done, "%.*s", (int)(p - path), path);
+    while (*p) {
+        size_t n = strcspn(p, "/");
+        DIR *d;
+        struct dirent *de;
+        snprintf(part, sizeof part, "%.*s", (int)n, p);
+        p += n + (p[n] == '/');
+        if (!part[0])
+            continue;
+        if (lstat(done, &st) == 0 && (d = opendir(done)) != NULL) {
+            while ((de = readdir(d)) != NULL) {
+                alias(done, de->d_name, al, sizeof al);
+                if (!strcasecmp(de->d_name, part) || (al[0] && !strcasecmp(al, part))) {
+                    snprintf(part, sizeof part, "%s", de->d_name);
+                    break;
+                }
+            }
+            closedir(d);
+        }
+        snprintf(done + strlen(done), sizeof done - strlen(done), "/%s", part);
+    }
+    snprintf(path, room, "%s", done);
+}
 
 static void native(const char *dos, char *out, size_t room)
 {
@@ -46,6 +144,26 @@ static void native(const char *dos, char *out, size_t room)
             *p = '/';
     while (strlen(out) > strlen(root) + 2 && out[strlen(out) - 1] == '/')
         out[strlen(out) - 1] = 0;
+    if (lfn)
+        resolve(out, room);
+}
+
+/* (file, line, bytes) the path, in quotes if it has spaces; *rest what follows it */
+static char *path_arg(char *arg, char **rest)
+{
+    char *end;
+    if (*arg == '"' && (end = strchr(arg + 1, '"')) != NULL) {
+        *end = 0;
+        *rest = end[1] ? end + 2 : end + 1;
+        return arg + 1;
+    }
+    if ((end = strchr(arg, ' ')) != NULL) {
+        *end = 0;
+        *rest = end + 1;
+    } else {
+        *rest = 0;
+    }
+    return arg;
 }
 
 static void h_write(void *ctx, int kind, const char *s, int n)
@@ -63,7 +181,7 @@ static void h_quit(void *ctx, int code) { (void)ctx; printf("(QUIT %d)\n", code)
 static int by_kind_name(const void *a, const void *b)
 {
     const struct sh_dirent *x = a, *y = b;
-    return x->dir != y->dir ? y->dir - x->dir : strcmp(x->name, y->name);
+    return x->dir != y->dir ? y->dir - x->dir : lfn ? strcasecmp(x->name, y->name) : strcmp(x->name, y->name);
 }
 
 /* ATTRIB's attributes: the host's files have none, so they are kept here by path (archive for a file, none for a
@@ -87,6 +205,13 @@ static int fill(const char *path, const char *name, struct sh_dirent *e)
         return -1;
     memset(e, 0, sizeof *e);
     snprintf(e->name, sizeof e->name, "%s", name);
+    if (lfn) {                                  /* (its alias, from its folder's other names) */
+        char dir[900], *slash;
+        snprintf(dir, sizeof dir, "%s", path);
+        if ((slash = strrchr(dir, '/')) != NULL)
+            *slash = 0;
+        alias(dir, name, e->sname, sizeof e->sname);
+    }
     e->dir = S_ISDIR(st.st_mode);
     e->attr = (unsigned char)(attr_at(path, e->dir) | (e->dir ? 0x10 : 0));
     e->size = e->dir ? 0 : (unsigned long)st.st_size;
@@ -130,6 +255,8 @@ static int h_stat(void *ctx, const char *path, struct sh_dirent *e)
     const char *name = strrchr(path, '\\');
     (void)ctx;
     native(path, p, sizeof p);
+    if (lfn && strrchr(p, '/'))                 /* (its name as its folder has it) */
+        name = strrchr(p, '/');
     return fill(p, name ? name + 1 : path, e);
 }
 
@@ -481,28 +608,22 @@ int main(int argc, char **argv)
             native(arg, p, sizeof p);
             mkdir(p, 0777);
         } else if (!strncmp(line, "file ", 5)) {
-            char *text = strchr(arg, ' ');
-            if (text)
-                *text++ = 0;
-            native(arg, p, sizeof p);
+            char *text, *path = path_arg(arg, &text);
+            native(path, p, sizeof p);
             if ((f = fopen(p, "wb")) != NULL) {
                 fprintf(f, "%s\r\n", text ? text : "");
                 fclose(f);
             }
         } else if (!strncmp(line, "line ", 5)) {
-            char *text = strchr(arg, ' ');
-            if (text)
-                *text++ = 0;
-            native(arg, p, sizeof p);
+            char *text, *path = path_arg(arg, &text);
+            native(path, p, sizeof p);
             if ((f = fopen(p, "ab")) != NULL) {
                 fprintf(f, "%s\r\n", text ? text : "");
                 fclose(f);
             }
         } else if (!strncmp(line, "bytes ", 6)) {
-            char *text = strchr(arg, ' ');
-            if (text)
-                *text++ = 0;
-            native(arg, p, sizeof p);
+            char *text, *path = path_arg(arg, &text);
+            native(path, p, sizeof p);
             if ((f = fopen(p, "ab")) != NULL) {
                 for (; text && *text; text++) {
                     int c = (unsigned char)*text;
@@ -536,6 +657,9 @@ int main(int argc, char **argv)
         } else if (!strcmp(line, "stop")) {
             printf("(CTRL+C)\n");
             stopped = 1;
+        } else if (!strcmp(line, "lfn")) {
+            printf("(LONG NAMES)\n");
+            lfn = sh.lfn = 1;
         } else if (!strcmp(line, "nokeys")) {
             keys = 0;
         } else if (!strcmp(line, "keys")) {

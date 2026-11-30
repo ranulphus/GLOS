@@ -83,8 +83,17 @@ const struct cfg_key cfg_schema[] = {
       "A music CD's sound: auto reads it through the mixer where the drive can (its volume the mixer's, played "
       "with the rest), analog leaves it to the drive's own output to the card (its cable). Images: the mixer's" },
     /* [net] (M5) */
-    { "net", "hostname", CFG_TEXT, CFG_RESTART, 1, 15, "host", "glos", "&Host name",
+    { "net", "hostname", CFG_TEXT, CFG_NOW, 1, 15, "host", "glos", "&Host name",
       "This machine's name on the network (NAME.local)" },
+    /* (C3a, 2026-11-29: the address by hand or by DHCP, applied at once, as IPCONFIG /SET and ip addr set them) */
+    { "net", "address", CFG_TEXT, CFG_NOW, 1, 31, "ipcidr", "dhcp", "A&ddress",
+      "dhcp: asked of the network's DHCP server; an address of this PC's own with its network's size "
+      "(192.168.1.50/24, or the mask after it: 192.168.1.50 255.255.255.0); none: no address" },
+    { "net", "gateway", CFG_TEXT, CFG_NOW, 0, 15, "ipaddr", "", "&Gateway",
+      "With an address of its own: the router to other networks (192.168.1.1); empty: none. With dhcp, the DHCP "
+      "server's" },
+    { "net", "dns", CFG_TEXT, CFG_NOW, 0, 31, "iplist", "", "Na&me servers",
+      "One or two name servers (192.168.1.1, or 1.1.1.1 8.8.8.8); empty: the DHCP server's" },
     { "net", "card", CFG_CHOICE, CFG_RESTART, 0, 0, "auto|off", "auto", "Network c&ard",
       "off: GLOS looks for no network card, and the PC is on the network by its cable link alone" },
     { "net", "cable", CFG_TEXT, CFG_RESTART, 1, 31, "line", "off", "&Cable link",
@@ -567,6 +576,87 @@ static int text_class(const char *cls, const char *v)
     return 1;
 }
 
+/* (C3a) IPv4 addresses as GLOS.CFG and the network commands write them. An address's numbers are kept as lwIP
+   keeps one in memory: the first number in the low byte. */
+const char *cfg_ip4(const char *s, unsigned long *ip)
+{
+    unsigned long a = 0, n;
+    int i, d;
+    for (i = 0; i < 4; i++) {
+        if (i && *s++ != '.')
+            return 0;
+        for (n = 0, d = 0; *s >= '0' && *s <= '9' && d < 4; s++, d++)
+            n = n * 10 + (unsigned long)(*s - '0');
+        if (!d || d > 3 || n > 255)
+            return 0;
+        a |= n << (8 * i);
+    }
+    if (ip)
+        *ip = a;
+    return s;
+}
+
+static unsigned long ip4_mask(int bits)          /* (in memory's order, as an address) */
+{
+    unsigned long m = 0;
+    int i;
+    for (i = 0; i < bits; i++)
+        m |= 1ul << (8 * (i / 8) + 7 - i % 8);
+    return m;
+}
+
+int cfg_ip4_net(const char *s, unsigned long *ip, unsigned long *mask)
+{
+    unsigned long a, m = 0;
+    int bits = -1, i;
+    if (!(s = cfg_ip4(s, &a)))
+        return -1;
+    if (*s == '/') {
+        for (s++, bits = 0, i = 0; *s >= '0' && *s <= '9' && i < 2; s++, i++)
+            bits = bits * 10 + (*s - '0');
+        if (!i || bits < 1 || bits > 32)
+            return -1;
+        m = ip4_mask(bits);
+    } else if (*s == ' ') {
+        while (*s == ' ')
+            s++;
+        if (!(s = cfg_ip4(s, &m)))
+            return -1;
+        for (bits = 0; bits <= 32 && ip4_mask(bits) != m; bits++)
+            ;
+        if (bits < 1 || bits > 32)                  /* (a mask's ones in a row from the left, at least one) */
+            return -1;
+    } else {
+        return -1;
+    }
+    while (*s == ' ')
+        s++;
+    if (*s)
+        return -1;
+    if (ip)
+        *ip = a;
+    if (mask)
+        *mask = m;
+    return bits;
+}
+
+int cfg_ip4_list(const char *s, unsigned long out[2])
+{
+    int n = 0;
+    for (;;) {
+        unsigned long a;
+        while (*s == ' ' || *s == ',')
+            s++;
+        if (!*s)
+            return n;
+        if (n == 2 || !(s = cfg_ip4(s, &a)) || (*s && *s != ' ' && *s != ','))
+            return -1;
+        if (out)
+            out[n] = a;
+        n++;
+    }
+}
+
 int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
 {
     long n;
@@ -606,6 +696,22 @@ int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
             if (cfg_page(v) < 0)
                 return say(why, room, "off, auto, or a page's segment from C800 to EF00 (D800)", "", "");
             return 0;
+        }
+        if (same(k->choices ? k->choices : "", "ipcidr")) {   /* (C3a) dhcp, none, or an address and its size */
+            if (same(v, "dhcp") || same(v, "none") || cfg_ip4_net(v, 0, 0) > 0)
+                return 0;
+            return say(why, room, "dhcp, none, or an address with its network's size (192.168.1.50/24)", "", "");
+        }
+        if (same(k->choices ? k->choices : "", "ipaddr")) {   /* empty, or an address */
+            const char *e = vl ? cfg_ip4(v, 0) : v;
+            if (e && !*e)
+                return 0;
+            return say(why, room, "an address (192.168.1.1), or empty", "", "");
+        }
+        if (same(k->choices ? k->choices : "", "iplist")) {   /* empty, or one or two addresses */
+            if (cfg_ip4_list(v, 0) >= 0)
+                return 0;
+            return say(why, room, "one or two addresses (1.1.1.1 8.8.8.8), or empty", "", "");
         }
         if (same(k->choices ? k->choices : "", "pciaddr")) {  /* auto, or BB:DD.F in hex (glos pci's form) */
             if (same(v, "auto"))

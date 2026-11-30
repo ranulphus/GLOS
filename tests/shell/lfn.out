@@ -1,0 +1,90 @@
+GLOS shell 1.0. HELP lists its commands.
+
+[[C:\>]]
+(LONG NAMES)
+DIR
+ Directory of C:\
+
+PROGRA~1              <DIR> 11-13-2026  12:34 Program Files
+AUTOEXEC BAT             11 11-13-2026  12:34 AUTOEXEC.BAT
+INDEX~1  HTM              6 11-13-2026  12:34 index.html
+NOTES    TXT             17 11-13-2026  12:34 notes.txt
+         3 file(s)             34 bytes
+         1 dir(s)
+[[C:\>]]
+DIR /B
+Program Files
+AUTOEXEC.BAT
+index.html
+notes.txt
+[[C:\>]]
+DIR *.HTM
+ Directory of C:\
+
+INDEX~1  HTM              6 11-13-2026  12:34 index.html
+         1 file(s)              6 bytes
+         0 dir(s)
+[[C:\>]]
+DIR PROGRA~1
+ Directory of C:\PROGRA~1
+
+README~1 TXT             24 11-13-2026  12:34 Read Me.txt
+         1 file(s)             24 bytes
+         0 dir(s)
+[[C:\>]]
+CD "program files"
+[[C:\Program Files>]]
+CD
+C:\Program Files
+[[C:\Program Files>]]
+TYPE "read me.txt"
+{{hello from a long name
+}}[[C:\Program Files>]]
+COPY "Read Me.txt" "Another long name.txt"
+        1 file(s) copied
+[[C:\Program Files>]]
+REN "another long name.txt" "Renamed File.txt"
+[[C:\Program Files>]]
+DIR /B
+Read Me.txt
+Renamed File.txt
+[[C:\Program Files>]]
+DEL READ*.TXT
+1 file(s) deleted
+[[C:\Program Files>]]
+DIR /B
+Renamed File.txt
+[[C:\Program Files>]]
+CD ..
+[[C:\>]]
+MD "New Folder"
+[[C:\>]]
+DIR /W
+ Directory of C:\
+
+[NEWFOL~1]     [PROGRA~1]     AUTOEXEC.BAT   INDEX~1.HTM    NOTES.TXT      
+         3 file(s)             34 bytes
+         2 dir(s)
+[[C:\>]]
+RD "new folder"
+[[C:\>]]
+TYPE C:\PROGRA~1\RENAME~1.TXT
+{{hello from a long name
+}}[[C:\>]]
+COPY *.html C:\PROGRA~1
+        1 file(s) copied
+[[C:\>]]
+DIR "C:\Program Files" /B
+index.html
+Renamed File.txt
+[[C:\>]]
+(TREE C:\: AUTOEXEC.BAT Program Files\ Program Files\Renamed File.txt Program Files\index.html index.html notes.txt)
+(TAB "TYPE C:\PROGRA~1\re")
+(INPUT "TYPE "C:\PROGRA~1\Renamed File.txt"")
+(TAB "TYPE C:\Prog")
+(INPUT "TYPE "C:\Program Files\")
+(TAB "TYPE "C:\Program Files\Ren")
+(INPUT "TYPE "C:\Program Files\Renamed File.txt"")
+(TAB "DIR C:\no")
+(INPUT "DIR C:\notes.txt")
+
