@@ -1341,8 +1341,19 @@ static void job_notify(void *owner)             /* (the agent's: any thread, int
 
 static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N6c) */
 
-/* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app. */
-u32 shsess_machine_id(struct shsess *s) { return s && s->mjob ? ndm_id(s->mjob) : 0; }
+/* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app.
+   The test and the read with interrupts off: the session's own thread frees s->mjob at the machine's end (ROSS's
+   review: a caller not in a trap path would otherwise read the freed struct). */
+u32 shsess_machine_id(struct shsess *s)
+{
+    u32 f, id;
+    if (!s)
+        return 0;
+    f = irq_save();
+    id = s->mjob ? ndm_id(s->mjob) : 0;
+    irq_restore(f);
+    return id;
+}
 
 static int h_run(void *ctx, const char *command, const char *prog, const char *name, const char *cwd, const char *env,
                  int detach)
