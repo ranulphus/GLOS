@@ -30,8 +30,9 @@
  * Sound (apps/hover/hvsound.c), made by rule: the fans by their work, the air by the speed, the skirt's scrape,
  * bumps, the water, a flag or the lamp taken and lost, a point, a beacon.
  *
- * HVCRAFT.CFG beside the program keeps the last game and arena, a name, and whether the game opens to the
- * network whenever it starts.
+ * HVCRAFT.CFG beside the program keeps the last game and arena, a name, whether the game opens to the network
+ * whenever it starts, and (the owner, 2026-11-30) the window's size, "size = 640x480": the lobby's Size, or -size
+ * WxH; 480x360 if none ("HVCRAFT window WxH" once DOS-GL has it).
  *
  * A pad drives it too (pad_held: the left stick, the right stick or the shoulder buttons, A boosts, B sets down),
  * and the mouse (mouse_held: towards the pointer's side, the left button forwards, the right one boosts).
@@ -68,6 +69,11 @@ static int me;                          /* the player's craft in it */
 static int which;                       /* the arena: the game's six, then the user's own */
 static int cur_kind;                    /* the kind of game (HV_FLAGS ...) */
 static int strength = 1;                /* the computer's craft's (hv_auto's): 0 mild, 1 normal, 2 keen */
+static int win_w = 480, win_h = 360;    /* (the owner, 2026-11-30) the game's window: HVCRAFT.CFG's size, the
+                                           lobby's choice, -size */
+
+/* A window size the game takes: not below 320x240, not past 1600x1200, a width of whole 8 pixels. */
+static int size_ok(int w, int h) { return w >= 320 && h >= 240 && w <= 1600 && h <= 1200 && !(w & 7); }
 
 /* The arenas: the six that come with the game, then the user's own: text files (hvarena.h says how they are
    written) in the folder ARENAS beside the program. One that the reader refuses is left out, and why is said on
@@ -611,6 +617,10 @@ static void cfg_read(const char *argv0, int *kind)
                     strength = i;
         } else if (!strcmp(key, "network")) {
             cfg_network = !strcmp(val, "open") ? 1 : !strcmp(val, "join") ? 2 : 0;
+        } else if (!strcmp(key, "size")) {      /* (2026-11-30: the window's, "640x480") */
+            int w, h;
+            if (sscanf(val, "%dx%d", &w, &h) == 2 && size_ok(w, h))
+                win_w = w, win_h = h;
         }
     }
     fclose(f);
@@ -625,6 +635,7 @@ static void cfg_write(int kind)
     if (cfg_name[0])
         fprintf(f, "name = %s\n", cfg_name);
     fprintf(f, "strength = %s\n", strength_words[strength >= 0 && strength < 3 ? strength : 1]);
+    fprintf(f, "size = %dx%d\n", win_w, win_h);
     if (cfg_network)
         fprintf(f, "network = %s\n", cfg_network == 1 ? "open" : "join");
     fclose(f);
@@ -668,7 +679,7 @@ static int play(int demo, long until, int opening, int joining, int pre, const c
     unsigned last, acc = 0, said = 0, my_keys = 0, marked = 0, heard_from = 0, frames_drawn = 0, started_ms;
     int heard = 0;
     int sounding = 0, code = 0, kind = cur_kind;
-    int w = 480, h = 360, i, on = 1;
+    int w = win_w, h = win_h, i, on = 1;
     memset(&cfg, 0, sizeof cfg);
     cfg.width = w, cfg.height = h;
     cfg.color_bits = 16;
@@ -684,6 +695,7 @@ static int play(int demo, long until, int opening, int joining, int pre, const c
         printf("HVCRAFT no window\n");
         return 4;
     }
+    printf("HVCRAFT window %dx%d\n", w, h);
     glViewport(0, 0, w, h);
     glEnable(GL_DEPTH_TEST);
     glClearColor(0.55f, 0.70f, 0.85f, 1.0f);
@@ -865,7 +877,11 @@ int main(int argc, char **argv)
             demo = 1;
         else if (!strcmp(argv[i], "-kind") && i + 1 < argc)
             cur_kind = atoi(argv[++i]) & 3;
-        else if (!strcmp(argv[i], "-until") && i + 1 < argc)
+        else if (!strcmp(argv[i], "-size") && i + 1 < argc) {      /* (the window's, "640x480": tests) */
+            int w, h;
+            if (sscanf(argv[++i], "%dx%d", &w, &h) == 2 && size_ok(w, h))
+                win_w = w, win_h = h;
+        } else if (!strcmp(argv[i], "-until") && i + 1 < argc)
             until = atol(argv[++i]);
         else if (!strcmp(argv[i], "-arena") && i + 1 < argc)
             which = atoi(argv[++i]);
@@ -917,13 +933,15 @@ int main(int argc, char **argv)
         struct lobby l;
         int r;
         memset(&l, 0, sizeof l);
-        l.kind = cur_kind, l.arena = which, l.strength = strength;
+        l.kind = cur_kind, l.arena = which, l.strength = strength, l.w = win_w, l.h = win_h;
         snprintf(l.name, sizeof l.name, "%s", name);
         l.arenas = arena_names, l.narenas = HV_ARENAS + nuser;
         r = lobby_run(&l);
         if (r == LOBBY_QUIT)
             break;
         cur_kind = l.kind & 3, which = l.arena, strength = l.strength;
+        if (size_ok(l.w, l.h))
+            win_w = l.w, win_h = l.h;
         if (l.name[0])
             snprintf(name, sizeof name, "%s", l.name);
         snprintf(cfg_name, sizeof cfg_name, "%.16s", name);

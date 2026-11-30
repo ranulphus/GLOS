@@ -1,5 +1,6 @@
 /* Cushion's lobby (lobby.h; the plan's "toolkit window": docs/v1/apps/hovercraft.md): the kind of game, the
- * arena, the computer's craft's strength, the player's name, and the network's open games as a list that
+ * arena, the computer's craft's strength, the player's name, the game's window size (the owner, 2026-11-30: the
+ * common sizes the screen has room for), and the network's open games as a list that
  * keeps itself up to date (hvlink_browse, a look a second). Play alone, Open to the network, Join the game
  * chosen, or Quit. The game itself is DOS-GL's window, made once the lobby has gone (hvcraft.c), and the lobby
  * comes back when the game ends.
@@ -15,7 +16,9 @@
 #include "lobby.h"
 
 static struct gui_window *win;
-static struct gui_widget *kind_w, *strength_w, *arenas_w, *games_w, *name_w, *join_w, *says;
+static struct gui_widget *kind_w, *strength_w, *size_w, *arenas_w, *games_w, *name_w, *join_w, *says;
+static int sizes[8][2], nsizes;         /* (the window sizes offered: those the screen has room for, and the one
+                                           HVCRAFT.CFG has if it isn't among them) */
 static struct lobby *L;
 static int chosen, shown = -1;
 static char shown_sig[HVL_OFFERS * 48];
@@ -79,6 +82,8 @@ static void take(void)
 {
     L->kind = gui_value(kind_w);
     L->strength = gui_value(strength_w);
+    if (gui_value(size_w) >= 0 && gui_value(size_w) < nsizes)
+        L->w = sizes[gui_value(size_w)][0], L->h = sizes[gui_value(size_w)][1];
     L->arena = gui_list_get(arenas_w) >= 0 ? gui_list_get(arenas_w) : 0;
     snprintf(L->name, sizeof L->name, "%s", gui_get_text(name_w));
     L->offer = gui_list_get(games_w);
@@ -139,6 +144,30 @@ int lobby_run(struct lobby *l)
     gui_label(row, GUI_T("Your &name:"));
     name_w = gui_field(row, 16);
     gui_set_text(name_w, l->name);
+    {                                   /* the window's size: the common ones the screen has room for (the
+                                           window's frame and title, the task bar), 480x360 always */
+        static const int common[5][2] = { { 480, 360 }, { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1280, 960 } };
+        int sw = 0, sh = 0, at = 0;
+        char t[16];
+        gui_screen_size(&sw, &sh);
+        nsizes = 0;
+        for (i = 0; i < 5; i++)
+            if (!i || !sw || (common[i][0] + 16 <= sw && common[i][1] + 64 <= sh))
+                sizes[nsizes][0] = common[i][0], sizes[nsizes][1] = common[i][1], nsizes++;
+        for (i = 0; i < nsizes && (sizes[i][0] != l->w || sizes[i][1] != l->h); i++)
+            ;
+        if (i == nsizes && l->w > 0 && l->h > 0)
+            sizes[nsizes][0] = l->w, sizes[nsizes][1] = l->h, nsizes++;
+        gui_label(row, GUI_T("Window &size:"));
+        size_w = gui_choice(row, 9);
+        for (i = 0; i < nsizes; i++) {
+            snprintf(t, sizeof t, "%d x %d", sizes[i][0], sizes[i][1]);
+            gui_choice_add(size_w, t);
+            if (sizes[i][0] == l->w && sizes[i][1] == l->h)
+                at = i;
+        }
+        gui_set_value(size_w, at);
+    }
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
     b = gui_button(row, GUI_T("&Play Alone"), button, LOBBY_ALONE);
@@ -160,8 +189,9 @@ int lobby_run(struct lobby *l)
     gui_idle(NULL, NULL, 0);
     {
         static const char *const what[] = { "quit", "alone", "open", "join" };
-        char t[64];
-        snprintf(t, sizeof t, "chose %s kind=%d arena=%d strength=%d", what[chosen & 3], l->kind, l->arena, l->strength);
+        char t[80];
+        snprintf(t, sizeof t, "chose %s kind=%d arena=%d strength=%d size=%dx%d", what[chosen & 3], l->kind, l->arena,
+                 l->strength, l->w, l->h);
         say(t);
     }
     return chosen;

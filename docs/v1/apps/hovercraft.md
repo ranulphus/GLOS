@@ -55,6 +55,13 @@ sound of theirs, and none of their particular rules or things to pick up. Its na
   key away. Never a session of its own: it needs GLOS's network, mixer and pads, and has them as an app.
 - **The lobby is a toolkit window** (the game, the arena, the craft's colour and name, the list of games found
   on the network, the settings); the arena is the DOS-GL window it opens.
+- **The window's size** (the owner, 2026-11-30, relayed by DOS-GL then asked: "Setting + lobby choice"; built the
+  same day): `size = 640x480` in HVCRAFT.CFG, the lobby's Window Size (480x360, 640x480, 800x600, 1024x768,
+  1280x960: those the screen has room for, with the window's frame and the task bar; HVCRAFT.CFG's own if it
+  isn't among them), and `-size WxH` for the suites; 480x360 if nothing says. From the next game: DOS-GL makes
+  the window at its start and doesn't resize it live (a window dragged to a new size would want DOS-GL's buffers
+  made again: not now). Loop A: the hover case's `-size 400x304` (HVCRAFT window 400x304), and the lobby script's
+  size=480x360 on its 640x480 desktop.
 
 ## From API 2.0
 

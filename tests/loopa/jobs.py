@@ -17110,7 +17110,8 @@ def hover_case(profile, vcard, card):
     card's engine in a window on the Matrox card, DOS-GL's software renderer on the S3). An arena of the
     user's own read and one refused; a game over the network between two copies on this PC (hover_pair_case
     has two PCs). And a picture of it while it plays: the sky above, the arena under it, more than a few
-    colours."""
+    colours. The window's size from -size (the owner, 2026-11-30: also HVCRAFT.CFG's size and the lobby's
+    choice, which tests/loopa/hover-lobby.txt says)."""
     import time
     tag = "%s-%s" % (profile, vcard)
     mine = batfile("hover-%s/MINE.TXT" % tag, ["name: A Yard of My Own", "", "#########", "#A.a.b.B#", "#A.*.*.B#", "#..d.c..#", "#########"])
@@ -17119,8 +17120,8 @@ def hover_case(profile, vcard, card):
         "--file", "sdk/gui/fonts/SMOOTH.DAT=/TEST/SMOOTH.DAT", "--file", "sdk/gui/fonts/FONTS.DAT=/TEST/FONTS.DAT",
         "--file", "sdk/gui/fonts/ICONS.DAT=/TEST/ICONS.DAT",
         "--file", mine + "=/TEST/ARENAS/MINE.TXT", "--file", wrong + "=/TEST/ARENAS/WRONG.TXT",
-        "--cmd", "SERSAY HX-START hover", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
-    out = os.path.join(ROOT, "out", "hover-" + tag)
+        "--cmd", "SERSAY HX-START hover", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    out = os.path.join(ROOT, "out", "hover-" + tag)     # (1500 s: the G200's run, with -size's game, past 1200)
     checks, info = {"listen": agent.listening()}, ""
     try:
         checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
@@ -17143,6 +17144,22 @@ def hover_case(profile, vcard, card):
             and "HVCRAFT arena WRONG.TXT refused: line 4: nobody can reach the square at column 5" in o
         if not checks["own-arena"]:
             print("    %s own arena: %s" % (tag, o.strip()[-300:]))
+        # (the owner, 2026-11-30) the window's size from -size: the game's window that size (the desktop says it)
+        h = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\HVCRAFT.EXE -demo -size 400x304 -until 600"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        t0, seen = time.time(), ""
+        while time.time() - t0 < 120 and not seen:
+            m = re.search(r'^window \d+ shown(?: \w+)? at -?\d+,-?\d+ (\d+)x(\d+) "Cushion', agent.ssh("glos desk")[1],
+                          re.M)
+            seen = "%sx%s" % (m.group(1), m.group(2)) if m else ""
+            time.sleep(0.5)
+        try:
+            o = h.communicate(timeout=400)[0].decode("latin-1").replace("\r", "")
+        except subprocess.TimeoutExpired:
+            h.kill()
+            o = ""
+        checks["size"] = "HVCRAFT window 400x304" in o and "HVCRAFT end" in o and bool(seen)
+        info += " window=%s" % seen
         # Over the network (apps/hover/hvlink.c), both copies of the game on this PC, where a broadcast reaches
         # the PC's own ports as it would another PC's: one opens a game, the other finds it and is given the
         # second craft; both say the game at every 150th step as they have it, and for the same step the two
