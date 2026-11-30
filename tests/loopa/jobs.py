@@ -2881,12 +2881,16 @@ def shell_case(profile, card):
         t.send("df\r")                            # (the drive's size and free space, by DOS's own figures)
         checks["df"] = t.expect("Drive  Volume") and t.expect("\nC:     ") and t.expect(" MB ") and t.expect("%\n") \
             and t.expect("C:\\TEST>")
+        # (natively GLOS's DOS has long names (71xxh): the shell's names are as they were made or typed, as
+        # MS-DOS 7.1's COMMAND.COM shows them with long names; hosted, FreeDOS's 8.3 in capitals)
+        lfn = (lambda up, low: low if NATIVE else up)
         t.send("du c:\\test /s\r")
-        checks["du"] = t.expect(" KB  C:\\TEST\n") and t.expect(" file(s)\n") and t.expect("C:\\TEST>")
+        checks["du"] = t.expect(lfn(" KB  C:\\TEST\n", " KB  C:\\test\n")) and t.expect(" file(s)\n") \
+            and t.expect("C:\\TEST>")
         t.send("echo caf\u00e9 > t.txt\r")
         t.expect("C:\\TEST>")
         t.send("ty\tt.\t\r")                    # (TYPE, then T.TXT, by Tab)
-        checks["tab-type"] = t.expect("TYPE T.TXT") and t.expect("\ncaf\u00e9 \n")
+        checks["tab-type"] = t.expect(lfn("TYPE T.TXT", "TYPE t.txt")) and t.expect("\ncaf\u00e9 \n")
         rc, out, _ = agent.ssh("TYPE C:\\TEST\\T.TXT")      # (the file's own bytes, by the DOS's TYPE: code page 437)
         checks["code-page"] = rc == 0 and "caf\x82" in out.encode("latin-1", "replace").decode("latin-1") \
             or b"caf\x82" in subprocess.run(agent.opts + ["glos@127.0.0.1", "TYPE C:\\TEST\\T.TXT"],
@@ -2917,7 +2921,8 @@ def shell_case(profile, card):
         checks["batch"] = t.expect("from batch hello")
         # XCOPY, MORE and DELTREE (built in since 2026-11-25): MORE's page waits for a key, DELTREE asks
         t.send("md xs && md xs\\sub && echo one> xs\\a.txt && echo two> xs\\sub\\b.txt && xcopy xs xd /s\r")
-        checks["xcopy"] = t.expect("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n") \
+        checks["xcopy"] = t.expect(lfn("Reading source file(s)...\nXS\\A.TXT\nXS\\SUB\\B.TXT\n",
+                                       "Reading source file(s)...\nxs\\a.txt\nxs\\sub\\b.txt\n")) \
             and t.expect("2 File(s) copied\n") and t.expect("C:\\TEST>")
         t.send("for %i in (1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30) do "
                "echo line %i>> m.txt\r")
@@ -2927,11 +2932,13 @@ def shell_case(profile, card):
         t.send(" ")
         checks["more-rest"] = t.expect("line 30\n") and t.expect("C:\\TEST>")
         t.send("deltree xd\r")
-        checks["deltree-ask"] = t.expect('Delete directory "XD" and all its subdirectories? [yn] ')
+        checks["deltree-ask"] = t.expect(lfn('Delete directory "XD"', 'Delete directory "xd"')
+                                         + ' and all its subdirectories? [yn] ')
         t.send("y")
-        checks["deltree"] = t.expect("y\nDeleting XD...\n") and t.expect("C:\\TEST>")
+        checks["deltree"] = t.expect(lfn("y\nDeleting XD...\n", "y\nDeleting xd...\n")) and t.expect("C:\\TEST>")
         t.send("deltree /y xs m.txt && dir /b xd\r")
-        checks["deltree-gone"] = t.expect("Deleting XS...\nDeleting M.TXT...\n") and t.expect("File not found")
+        checks["deltree-gone"] = t.expect(lfn("Deleting XS...\nDeleting M.TXT...\n", "Deleting xs...\nDeleting m.txt...\n")) \
+            and t.expect("File not found")
         t.send("echo from a file > in.txt\r")
         t.expect("C:\\TEST>")
         t.send("conin line < in.txt\r")           # (its input from a file: the line whole to COMMAND.COM)
@@ -14849,6 +14856,8 @@ def main():
             return 0 if all(r[1] for r in matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "edit":        # (SSH_ONLY=edit: EDIT's cases alone)
             return 0 if all(r[1] for r in matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "shell":       # (SSH_ONLY=shell: `ssh pc`, the shell at a terminal, alone)
+            return 0 if all(r[1] for r in matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cli":         # (SSH_ONLY=cli: the command-line tools' cases alone)
             return 0 if all(r[1] for r in matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "batch":       # (SSH_ONLY=batch: the batch files' cases alone; SSH_PROFILE)
