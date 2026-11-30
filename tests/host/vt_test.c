@@ -141,6 +141,20 @@ int main(void)
     vt_resize(&t, 8, 3);
     screen("longer: blank below", "3|4|");
 
+    /* (N6c) xterm's window operations: a size asked for in characters and in pixels, and the size reported */
+    vt_init(&t, 80, 25);
+    feed("\033[?1049h\033[8;50;80t\033[4;400;640t");
+    CHECK(t.want_set == 3 && t.want_rows == 50 && t.want_cols == 80 && t.want_h == 400 && t.want_w == 640 && t.on_alt,
+          "CSI 8 and 4 t: set=%d %dx%d %dx%d alt=%d", t.want_set, t.want_cols, t.want_rows, t.want_w, t.want_h, t.on_alt);
+    t.want_set = 0;
+    feed("\033[8;;t");
+    CHECK(t.want_set == 1 && t.want_rows == 25 && t.want_cols == 80, "CSI 8;;t: as it is, %dx%d", t.want_cols, t.want_rows);
+    t.reply_n = 0;
+    feed("\033[18t");
+    CHECK(t.reply_n == 10 && !memcmp(t.reply, "\033[8;25;80t", 10), "CSI 18 t: %.*s", t.reply_n, t.reply);
+    feed("\033[?1049l");
+    CHECK(!t.on_alt, "?1049l: the main screen");
+
     key("up", 0, 0x148, 0, 0, "\033[A");
     key("up (application)", 1, 0x148, 0, 0, "\033OA");
     key("ctrl+right", 0, 0x14D, 0, 2, "\033[1;5C");

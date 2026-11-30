@@ -116,6 +116,8 @@ struct dpmi_ctx {
     u16 dta_sel, dta_off;               /* the client's DTA (1Ah), 0: its PSP's */
     u8 *ldt_used;                       /* ldt_cap bytes */
     u8 bits32;                          /* a 32-bit client */
+    void *machine;                      /* a native machine's client (N6d): its machine (struct ndm), whose
+                                           memory dl_* reach; 0: the system VM's or an app's */
     u16 psp, env_seg;                   /* real-mode segments */
     u16 psp_sel, env_sel;
     u16 rm_seg;                         /* the host's real-mode stack: the client's 1687h block */
@@ -177,6 +179,7 @@ void dpmi_to_v86(struct trapframe *tf, u16 cs, u32 ip, u16 ss, u32 sp, u16 ds, u
 void dpmi_iret(struct trapframe *tf);   /* pop an interrupt frame from the client's stack */
 void dpmi_unimpl(struct trapframe *tf, const char *what);
 void dpmi_end(struct trapframe *tf, u8 code, int killed);       /* the client ends: its context, then DOS */
+void dpmi_machine_end(void);            /* a native machine ends: its client's context goes (its thread; N6d) */
 u32 sp_of(const struct trapframe *tf);  /* ESP, or SP on a 16-bit stack */
 void set_sp(struct trapframe *tf, u32 sp);
 void pm_soft_int(struct trapframe *tf, u8 n, u32 next); /* INT n in protected mode, through the virtual IDT */
@@ -270,5 +273,43 @@ void wp_load(void);                     /* the loaded context's watchpoints into
 int rmcb_mine(u32 i);                   /* callback i is the loaded context's */
 void rmcb_free_ctx(const struct dpmi_ctx *c);   /* its callbacks' addresses free again (a level's, or all) */
 void wp_clear_level(u32 level);         /* a level's watchpoints go with it */
+
+/* The running client's real-mode memory (N6d): its machine's on a native machine's thread, else the system VM's,
+   as vm_ptr and vm_rd* have it. Past a machine's memory: reads 0, writes go nowhere (dl_ptr: a sink). */
+u8 *dl_ptr(u32 lin);
+u32 dl_rd8(u32 lin);
+u32 dl_rd16(u32 lin);
+u32 dl_rd32(u32 lin);
+void dl_wr8(u32 lin, u32 v);
+void dl_wr16(u32 lin, u32 v);
+
+/* A thread's real-mode state (N6d: the system VM's thread's, and each native machine's: a machine's client's
+   real-mode calls run on its own thread, in its own memory): rm_call's nested calls, and the terminate addresses
+   DOS is about to go to (host.c: each client the host saw end leaves its own, for the term ARPL). */
+#define RM_NEST_MAX (RM_STACK_PARAS * 16 / RM_SLICE)
+struct rm_state {
+    struct {
+        u32 save;                       /* nest_enter's stack, for nest_leave */
+        struct trapframe *f;
+        struct trapframe *from;         /* the protected-mode frame that called, or 0 */
+    } n[RM_NEST_MAX];
+    int depth;
+    u32 term[NLEVEL];
+    u32 nterm;
+};
+struct rm_state *rm_state(void);        /* the running thread's */
+int rm_nesting_vm(void);                /* the system VM's thread's nesting (the disk cache's: its BIOS calls) */
+
+/* The real-mode side of the host's entries: the system VM's in the loader's stub (bootinfo's offsets in
+   vm.loader_cs), a native machine's in its BIOS page (kernel/vm/ndm.c, N6d). Offsets in cs: the mode switch, the
+   nested call's return, the raw switch, a client's terminate address (PSP:0Ah) and NRMCB callbacks (ARPLs), a
+   RETF (0305h's real-mode save), an INT 21h (the end's: 4Ch from protected mode) on end_ss:end_sp. */
+struct dpmi_stub {
+    u16 cs;
+    u16 dpmi, nest, raw, term, rmcb;
+    u16 retf, int21;
+    u16 end_ss, end_sp;
+};
+const struct dpmi_stub *dpmi_stub(void);        /* the running thread's */
 
 #endif

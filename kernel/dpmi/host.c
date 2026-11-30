@@ -52,6 +52,7 @@
 #include "gpu.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "ndm.h"
 #include "sched.h"
 #include "session.h"
 #include "v86dec.h"
@@ -59,6 +60,90 @@
 #include "vpic.h"
 
 struct dpmi_ctx *dctx;
+
+/* ---- whose: the system VM's, or a native machine's (N6d: a machine's client runs on its machine's thread) */
+
+static int mach(void) { return current && current->user == TU_NDOS; }
+
+/* The client the running thread has (a machine's, or the context loaded: the VM thread's or an app's). */
+static struct dpmi_ctx *own(void) { return mach() ? ndm_dpmi(current->ctx) : dctx; }
+
+/* DOS's current program: the machine's own DOS's, or the system VM's. */
+static u16 cur_psp(void) { return mach() ? ndm_psp(current->ctx) : vm_current_psp(); }
+
+/* INT n in V86 mode, coming back at next: the machine's (through its table, as the CPU makes one), or the VM's. */
+static void v86_int(struct trapframe *tf, u8 n, u32 next)
+{
+    if (mach())
+        ndm_int(tf, n, next);
+    else
+        vm_int(tf, n, next);
+}
+
+static struct dpmi_stub vm_stub;
+
+const struct dpmi_stub *dpmi_stub(void)
+{
+    const struct dpmi_stub *s;
+
+    if (mach() && (s = ndm_stub()) != 0)
+        return s;
+    vm_stub.cs = vm.loader_cs;
+    vm_stub.dpmi = (u16)vm.bi->bp_dpmi_off, vm_stub.nest = (u16)vm.bi->bp_nest_off;
+    vm_stub.raw = (u16)vm.bi->bp_raw_off, vm_stub.term = (u16)vm.bi->bp_term_off;
+    vm_stub.rmcb = (u16)vm.bi->rmcb_off, vm_stub.retf = (u16)vm.bi->retf_off, vm_stub.int21 = (u16)vm.bi->int21_off;
+    vm_stub.end_ss = vm.loader_cs, vm_stub.end_sp = (u16)vm.bi->kill_sp;
+    return &vm_stub;
+}
+
+/* ---- the client's real-mode memory (dpmi.h; N6d) */
+
+/* (the running thread's machine's memory: its window; 0 for the system VM's, as vm_ptr has it) */
+static u8 *mach_low(void) { return current && current->user == TU_NDOS ? ndm_low(current->ctx) : 0; }
+
+u8 *dl_ptr(u32 lin)
+{
+    static u8 sink[65536];                      /* (a machine's address past its memory: nothing of anyone's) */
+    u8 *m = mach_low();
+
+    if (m) {
+        if (ndm_low_ok(lin))
+            return m + lin;
+        memset(sink, 0, sizeof sink);           /* (read through: zeros, as dl_rd* give; GLOS's review) */
+        return sink;
+    }
+    return vm_ptr(lin);
+}
+
+u32 dl_rd8(u32 lin)
+{
+    u8 *m = mach_low();
+
+    if (m)
+        return ndm_low_ok(lin) ? m[lin] : 0;
+    return vm_rd8(lin);
+}
+
+u32 dl_rd16(u32 lin) { return dl_rd8(lin) | dl_rd8(lin + 1) << 8; }
+u32 dl_rd32(u32 lin) { return dl_rd16(lin) | dl_rd16(lin + 2) << 16; }
+
+void dl_wr8(u32 lin, u32 v)
+{
+    u8 *m = mach_low();
+
+    if (m) {
+        if (ndm_low_ok(lin))
+            m[lin] = (u8)v;
+        return;
+    }
+    vm_wr8(lin, (u8)v);
+}
+
+void dl_wr16(u32 lin, u32 v)
+{
+    dl_wr8(lin, v);
+    dl_wr8(lin + 1, v >> 8);
+}
 
 /* CR0.MP and EM for the code that runs next: a client's own (0E01h), or DOS's
    as GLOS found them. Written only when they change. */
@@ -149,17 +234,23 @@ static void native_load(u32 space)
     wp_load();
 }
 
-/* The kernel's own space back, if a native machine's is loaded (its thread, before it frees that space). */
+/* The kernel's own space back, if a native machine's is loaded (its thread, before it frees that space), or its
+   client's (whose PDE 0 is the machine's too: a kernel thread reaches the system VM's first MB at 0; N6d). */
 void dpmi_native_leave(void)
 {
-    if (native_loaded)
+    if (native_loaded || (dctx && dctx->machine))
         dpmi_ctx_load(0);
 }
 
 static void user_switch(struct thread *next)
 {
     if (next->user == TU_NDOS) {
-        native_load(next->space);
+        struct dpmi_ctx *c = ndm_dpmi(next->ctx);
+
+        if (c)
+            dpmi_ctx_load(c);                   /* (its client's: PDE 0 its machine's, N6d) */
+        else
+            native_load(next->space);
         cpu_io_reach(0);                        /* no port is a native machine's: every IN and OUT traps */
         fpu_switch(next);
         return;
@@ -190,8 +281,7 @@ void dpmi_user_init(struct thread *t)
    TERM_APP: the client was an app, and its process's end is the end of the
    call the VM thread was making for it (app.c). */
 #define TERM_APP 0xFFFFFFFFu
-static u32 term_pend[NLEVEL];
-static u32 nterm;
+/* (rm_state's: the running thread's, the system VM's or a machine's, N6d) */
 
 void dpmi_init(void)
 {
@@ -324,10 +414,11 @@ static void ctx_destroy(int psp)
     if (!c)
         return;
     if (psp) {
-        vm_wr8(c->psp * 16u + 0x2C, (u8)c->env_seg);   /* PSP:2Ch as it was */
-        vm_wr8(c->psp * 16u + 0x2D, (u8)(c->env_seg >> 8));
+        dl_wr8(c->psp * 16u + 0x2C, (u8)c->env_seg);   /* PSP:2Ch as it was */
+        dl_wr8(c->psp * 16u + 0x2D, (u8)(c->env_seg >> 8));
     }
-    dpmi_rm_slot_free(c->rm_seg);
+    if (!c->machine)
+        dpmi_rm_slot_free(c->rm_seg);
     lin_free_all(c);
     while (c->dosblks) {                        /* DOS frees the blocks with the program */
         struct dosblk *d = c->dosblks;
@@ -338,8 +429,13 @@ static void ctx_destroy(int psp)
     rmcb_free_ctx(c);
     mtrr_release(c);
     api2_session_gone(c);                       /* (a full-screen program's connections and ports: api2sess.c) */
-    current->ctx = 0;
-    dpmi_ctx_load(0);
+    if (c->machine) {                           /* (its machine's space back: PDE 0 was the machine's, N6d) */
+        ndm_dpmi_set(current->ctx, 0);
+        native_load(current->space);
+    } else {
+        current->ctx = 0;
+        dpmi_ctx_load(0);
+    }
     mm_space_free(c->cr3);
     mm_win_free_sparse(c->ldt, LDT_ENTRIES * 8);
     kfree(c->ldt_used);
@@ -364,10 +460,10 @@ static void mode_switch(struct trapframe *tf)
     u32 sp = tf->esp & 0xFFFF, ret_ip, ret_cs, env_size, e;
     u16 ds = (u16)tf->v86_ds, ss = (u16)tf->ss, cs_sel, ds_sel, ss_sel, rm;
     u8 data_flags;
-    int child = dctx != 0;
+    int m = mach(), child = own() != 0;
 
-    ret_ip = vm_rd16(vm_lin(tf->ss, sp));
-    ret_cs = vm_rd16(vm_lin(tf->ss, sp + 2));
+    ret_ip = dl_rd16(vm_lin(tf->ss, sp));
+    ret_cs = dl_rd16(vm_lin(tf->ss, sp + 2));
     SET16(tf->esp, sp + 4);
     if (child) {
         if ((e = (u32)level_push(tf)) != 0) {
@@ -387,7 +483,7 @@ static void mode_switch(struct trapframe *tf)
             c->ldt = 0;
         }
         c->ldt_used = kmalloc(LDT_FIRST_CAP);
-        c->cr3 = mm_space_new();
+        c->cr3 = m ? mm_space_new_beside(current->space) : mm_space_new();     /* (a machine's: its first MB) */
         if (!c->ldt || !c->ldt_used || !c->cr3) {
             if (c->ldt) mm_win_free_sparse(c->ldt, LDT_ENTRIES * 8);
             if (c->ldt_used) kfree(c->ldt_used);
@@ -396,19 +492,24 @@ static void mode_switch(struct trapframe *tf)
             switch_fail(tf, ret_cs, ret_ip, 0x8011);
             return;
         }
-        current->ctx = c;
+        if (m) {
+            c->machine = current->ctx;
+            ndm_dpmi_set(current->ctx, c);
+        } else {
+            current->ctx = c;
+        }
         dpmi_ctx_load(c);
         level_init(tf);
         ldt_init(c);
         c->bits32 = tf->eax & 1;
         c->next_handle = 0x1000;
-        c->frame_cap = session_memory_kb() / 4; /* (in pages) */
+        c->frame_cap = (m ? ndm_memory_kb(current->ctx) : session_memory_kb()) / 4;    /* (in pages) */
         fpu_msw_set(fpu_msw_dos == ~0u ? (read_cr0() >> 1) & 3 : fpu_msw_dos);   /* (learns DOS's first) */
         c->fpu_msw = (u8)(fpu_msw_dos & ~2u);   /* the FPU, not enabled for it until 0E01h ([DPMI0.9]) */
     }
-    c->psp = vm_current_psp();
-    c->env_seg = vm_rd16(c->psp * 16u + 0x2C);
-    rm = rm_slot_get(c->psp, 1);                /* (its reservation; else ES, its own block) */
+    c->psp = cur_psp();
+    c->env_seg = dl_rd16(c->psp * 16u + 0x2C);
+    rm = m ? 0 : rm_slot_get(c->psp, 1);        /* (its reservation; else ES, its own block; a machine's: ES) */
     c->rm_seg = rm ? rm : (u16)tf->v86_es;
     c->rm_sp = RM_STACK_PARAS * 16;
 
@@ -417,7 +518,7 @@ static void mode_switch(struct trapframe *tf)
     ds_sel = ldt_new(ds * 16u, 0xFFFF, 0xF2, data_flags);
     ss_sel = ss == ds ? ds_sel : ldt_new(ss * 16u, 0xFFFF, 0xF2, data_flags);
     c->psp_sel = ldt_new(c->psp * 16u, 0xFFFF, 0xF2, 0x00);
-    env_size = c->env_seg ? (u32)vm_rd16((c->env_seg - 1) * 16u + 3) * 16 : 16;
+    env_size = c->env_seg ? (u32)dl_rd16((c->env_seg - 1) * 16u + 3) * 16 : 16;
     c->env_sel = c->env_seg ? ldt_new(c->env_seg * 16u, env_size - 1, 0xF2, 0x00) : 0;
     if (!child) {
         if (lin_host(LSTACK_LIN, LSTACK_SIZE) != 0) {   /* the locked stack (§14.2), for every level */
@@ -428,18 +529,16 @@ static void mode_switch(struct trapframe *tf)
         }
         c->lsel[c->bits32] = ldt_new(LSTACK_LIN, LSTACK_SIZE - 1, 0xF2, data_flags);
     }
-    vm_wr8(c->psp * 16u + 0x2C, (u8)c->env_sel);
-    vm_wr8(c->psp * 16u + 0x2D, (u8)(c->env_sel >> 8));
-    c->term_vec = vm_rd32(c->psp * 16u + 0x0A);    /* DOS goes there when the program ends, however it ends */
-    vm_wr8(c->psp * 16u + 0x0A, (u8)vm.bi->bp_term_off);
-    vm_wr8(c->psp * 16u + 0x0B, (u8)(vm.bi->bp_term_off >> 8));
-    vm_wr8(c->psp * 16u + 0x0C, (u8)vm.loader_cs);
-    vm_wr8(c->psp * 16u + 0x0D, (u8)(vm.loader_cs >> 8));
+    dl_wr8(c->psp * 16u + 0x2C, (u8)c->env_sel);
+    dl_wr8(c->psp * 16u + 0x2D, (u8)(c->env_sel >> 8));
+    c->term_vec = dl_rd32(c->psp * 16u + 0x0A);    /* DOS goes there when the program ends, however it ends */
+    dl_wr16(c->psp * 16u + 0x0A, dpmi_stub()->term);
+    dl_wr16(c->psp * 16u + 0x0C, dpmi_stub()->cs);
 
     dpmi_to_pm(tf, cs_sel, ret_ip, ss_sel, sp + 4, ds_sel, c->psp_sel);
     tf->eflags &= ~FL_CF;
     kprintf("GLOS-DPMI start bits=%u psp=%04x cs=%04x ds=%04x ss=%04x level=%u term=%08x parent=%04x rm=%s\n",
-            c->bits32 ? 32 : 16, c->psp, cs_sel, ds_sel, ss_sel, c->nlv, c->term_vec, vm_rd16(c->psp * 16u + 0x16),
+            c->bits32 ? 32 : 16, c->psp, cs_sel, ds_sel, ss_sel, c->nlv, c->term_vec, dl_rd16(c->psp * 16u + 0x16),
             rm ? "page" : "own");
 }
 
@@ -498,12 +597,29 @@ void dpmi_1687(struct trapframe *tf)
     SET16(tf->ebx, 1);                          /* 32-bit programs too */
     SETLO(tf->ecx, cpu);
     SET16(tf->edx, 0x005A);                     /* 0.90 */
-    SET16(tf->esi, rm_slot_get(vm_current_psp(), 0) ? 0 : RM_STACK_PARAS);
-    tf->v86_es = vm.loader_cs;
-    SET16(tf->edi, vm.bi->bp_dpmi_off);
+    SET16(tf->esi, !mach() && rm_slot_get(cur_psp(), 0) ? 0 : RM_STACK_PARAS);   /* (a machine: no slots) */
+    tf->v86_es = dpmi_stub()->cs;
+    SET16(tf->edi, dpmi_stub()->dpmi);
 }
 
 /* ---- the end */
+
+/* A machine ends with its client still there (its kill, a fault, its DOS's end of the program from real mode
+   without the host seeing it): the context goes, on the machine's thread, its space loaded (N6d). */
+void dpmi_machine_end(void)
+{
+    struct dpmi_ctx *c;
+
+    if (!mach() || !(c = ndm_dpmi(current->ctx)))
+        return;
+    if (dctx != c)
+        dpmi_ctx_load(c);
+    kprintf("GLOS-DPMI exit machine-end psp=%04x level=%u\n", c->psp, c->nlv);
+    while (c->nlv > 1)
+        level_pop(0);
+    ctx_destroy(0);
+    rm_state()->nterm = 0;
+}
 
 /* The running client level ends: the level, or with the first client the
    context. *depth and *f: where its V86 code goes on (level.c). seen: DOS
@@ -516,8 +632,8 @@ static void end_level(int psp, int seen, int *depth, struct trapframe **f)
     *f = l->frame;
     if (app)
         app_vm_base(depth, f);
-    if (seen && nterm < NLEVEL)
-        term_pend[nterm++] = app ? TERM_APP : dctx->term_vec;
+    if (seen && rm_state()->nterm < NLEVEL)
+        rm_state()->term[rm_state()->nterm++] = app ? TERM_APP : dctx->term_vec;
     if (app)
         app_ctx_ending(dctx->app);              /* (threads the app made: out of the context before it goes) */
     if (dctx->nlv > 1)
@@ -538,6 +654,23 @@ void dpmi_end(struct trapframe *tf, u8 code, int killed)
     if (a && !app_first())                      /* a thread the app made: its first ends the app */
         app_end_from_thread(a, code, killed);
     kprintf("GLOS-DPMI exit code=%u%s level=%u\n", code, killed ? " killed" : "", dctx->nlv);
+    if (mach()) {                               /* a machine's client (N6d): killed, the machine ends (its context
+                                                   with it: dpmi_machine_end); else DOS ends the program */
+        const struct dpmi_stub *s = dpmi_stub();
+
+        if (killed)
+            ndm_end_now(255, "dpmi-killed");
+        end_level(1, 1, &d, &f);
+        dpmi_to_v86(tf, s->cs, s->int21, s->end_ss, s->end_sp, s->cs, s->cs);
+        SET16(tf->eax, 0x4C00 | code);
+        current->vif = 1;
+        if (rm_nesting() > d) {
+            if (vm.vme)
+                tf->eflags |= FL_VIF;           /* (frame_resume's IRET skips ndm_return, which sets VIF) */
+            rm_unwind_to(d, f, tf);
+        }
+        return;
+    }
     if (a) {                                    /* an app, on its own thread: the context goes here, and the */
         app_stop_threads(a);                    /* VM thread has DOS end the process when it next can */
         end_level(1, 0, &d, &f);
@@ -545,7 +678,7 @@ void dpmi_end(struct trapframe *tf, u8 code, int killed)
     }
     end_level(1, 1, &d, &f);
     dpmi_to_v86(tf, vm.loader_cs, killed ? vm.bi->kill_off : vm.bi->int21_off, vm.loader_cs, vm.bi->kill_sp,
-                vm.loader_cs, vm.loader_cs);
+                vm.loader_cs, vm.loader_cs);    /* (the system VM's stub: its kill code is its own) */
     SET16(tf->eax, 0x4C00 | code);
     current->vif = 1;
     if (killed && !app)
@@ -568,15 +701,19 @@ void dpmi_end(struct trapframe *tf, u8 code, int killed)
    raw-switches back into that context; M4d). */
 void dpmi_tsr_seen(void)
 {
-    if (dctx && !dctx->app && dctx->nlv == 1 && vm_current_psp() == dctx->psp)
-        dctx->tsr_pending = 1;                  /* (an app that stays resident has ended: terminated()) */
+    struct dpmi_ctx *c = own();
+
+    if (c && !c->app && c->nlv == 1 && cur_psp() == c->psp)
+        c->tsr_pending = 1;                  /* (an app that stays resident has ended: terminated()) */
 }
 
 void dpmi_dos_exit(struct trapframe *tf, u8 n, u32 next)
 {
     struct trapframe *f;
     int d;
-    if (dctx && dctx->resident_parent && dctx->nlv == 1 && vm_current_psp() == dctx->resident_parent) {
+    if (!own())
+        return;
+    if (dctx->resident_parent && dctx->nlv == 1 && cur_psp() == dctx->resident_parent) {
         kprintf("GLOS-DPMI exit resident psp=%04x with=%04x\n", dctx->psp, dctx->resident_parent);
         if (dctx->xbuf_seg) {                   /* (a block of the resident PSP's: DOS keeps it) */
             struct rmregs r;
@@ -588,17 +725,17 @@ void dpmi_dos_exit(struct trapframe *tf, u8 n, u32 next)
         }
         end_level(0, 0, &d, &f);                /* (its PSP may be gone: no PSP:2Ch to put back) */
         if (rm_nesting() > d) {
-            vm_int(tf, n, next);
+            v86_int(tf, n, next);
             rm_unwind_to(d, f, tf);
         }
         return;
     }
-    if (!dctx || vm_current_psp() != dctx->psp)
+    if (cur_psp() != dctx->psp)
         return;
     kprintf("GLOS-DPMI exit code=%u real-mode level=%u\n", (tf->eax >> 8) == 0x4C ? tf->eax & 0xFF : 0, dctx->nlv);
     end_level(1, 1, &d, &f);
     if (rm_nesting() > d) {
-        vm_int(tf, n, next);
+        v86_int(tf, n, next);
         rm_unwind_to(d, f, tf);
     }
 }
@@ -764,12 +901,16 @@ static void general_protection(struct trapframe *tf)
         tf->eip += in.len;
         if (app_cur())
             app_idle(app_cur());
+        else if (mach())
+            ndm_idle();                         /* (until an interrupt for its machine, or its timer's next period) */
         else
             vm_idle(0);
         return;
     case V86_IN:
         vdev_from = tf;
-        v = app_cur() ? app_in(app_cur(), (u16)port, in.width) : vdev_in((u16)port, in.width);
+        v = app_cur() ? app_in(app_cur(), (u16)port, in.width)
+            : mach() ? ndm_port_in(port, in.width)     /* (its machine's devices, N6d) */
+            : vdev_in((u16)port, in.width);
         if (in.width == 1) SETLO(tf->eax, v);
         else if (in.width == 2) SET16(tf->eax, v);
         else tf->eax = v;
@@ -778,6 +919,8 @@ static void general_protection(struct trapframe *tf)
         vdev_from = tf;
         if (app_cur())
             app_out(app_cur(), (u16)port, tf->eax, in.width);
+        else if (mach())
+            ndm_port_out(port, tf->eax, in.width);
         else
             vdev_out((u16)port, tf->eax, in.width);
         break;
@@ -796,7 +939,9 @@ void dpmi_trap(struct trapframe *tf)
     }
     if (v == 14 && lin_fault(read_cr2()))
         return;                                 /* a page of its memory backed on its first touch */
-    if (v == 14 && display_vga_fault(read_cr2()))
+    if (v == 14 && mach() && ndm_screen_fault(read_cr2(), tf->err))
+        return;                                 /* a seamless machine's screen, written: taken (N6c, N6d) */
+    if (v == 14 && !mach() && display_vga_fault(read_cr2()))
         return;                                 /* the VGA's memory, a console job's program's: full-screen now (M9) */
     if (v == 14 && app_first() && gpu_fault(app_cur(), read_cr2()))
         return;                                 /* the card's registers or its VRAM (M8): its own now, and again */
@@ -850,6 +995,13 @@ void dpmi_return(struct trapframe *tf)
     if (a) {
         app_return(a, tf);                      /* its kill, its pause (it has no real mode to return to) */
         gdbp_return(tf);                        /* (API 2.0's DEBUG: a stop its debugger asked for) */
+    } else if (mach()) {
+        ndm_dpmi_return(tf);                    /* a machine's client (N6d): its stop, its timer's periods, its keys,
+                                                   its PIC's interrupts to the client's handlers first (ndm.c) */
+        if (tf->eflags & FL_VM) {
+            ndm_return(tf);
+            return;
+        }
     } else {
         if (vm.kill_req && !vm_work_running()) {
             dpmi_end(tf, 0xFF, 1);
@@ -887,7 +1039,10 @@ void dpmi_return(struct trapframe *tf)
     if (!loadable(tf->cs, SEG_CODE) || !loadable(tf->ss, SEG_STACK)) {
         kprintf("GLOS-DPMI bad-frame cs=%04x ss=%04x\n", tf->cs & 0xFFFF, tf->ss & 0xFFFF);
         crash_report(tf, "bad-frame");
-        vm_return(tf);
+        if (mach())
+            ndm_return(tf);
+        else
+            vm_return(tf);
         return;
     }
     tf->eflags = (tf->eflags & ~(FL_HI | FL_VM)) | FL_IF;
@@ -914,33 +1069,33 @@ static void terminated(struct trapframe *tf)
     struct trapframe *f;
     u32 vec;
     int d, app;
-    if (dctx && dctx->tsr_pending && !dctx->app) {     /* INT 21h 31h: resident, context and all */
+    if (own() && dctx->tsr_pending && !dctx->app) {    /* INT 21h 31h: resident, context and all */
         dctx->tsr_pending = 0;
-        dctx->resident_parent = vm_current_psp();       /* DOS made its parent current */
+        dctx->resident_parent = cur_psp();      /* DOS made its parent current */
         vec = dctx->term_vec;
         kprintf("GLOS-DPMI resident psp=%04x parent=%04x level=%u\n", dctx->psp, dctx->resident_parent, dctx->nlv);
         tf->cs = vec >> 16;
         tf->eip = vec & 0xFFFF;
         return;
     }
-    if (nterm) {
-        vec = term_pend[--nterm];
+    if (rm_state()->nterm) {
+        vec = rm_state()->term[--rm_state()->nterm];
         if (vec == TERM_APP)
             app_vm_ended(tf);                   /* an app's: the VM thread's call for it ends here */
         tf->cs = vec >> 16;
         tf->eip = vec & 0xFFFF;
         return;
     }
-    if (!dctx) {
-        if (app_vm_ending())                    /* an app that ended on its own thread: DOS has now ended it */
+    if (!own()) {
+        if (!mach() && app_vm_ending())         /* an app that ended on its own thread: DOS has now ended it */
             app_vm_ended(tf);
         kprintf("GLOS-DPMI term-unknown\n");
         return;
     }
     vec = dctx->term_vec;
     app = dctx->app && dctx->nlv == 1;
-    kprintf("GLOS-DPMI exit terminated to=%08x psp=%04x restored=%u level=%u\n", vec, vm_current_psp(),
-            app ? 0 : vm_restore_child(), dctx->nlv);
+    kprintf("GLOS-DPMI exit terminated to=%08x psp=%04x restored=%u level=%u\n", vec, cur_psp(),
+            app || mach() ? 0 : vm_restore_child(), dctx->nlv);
     end_level(0, 0, &d, &f);
     if (app)
         app_vm_ended(tf);
@@ -953,34 +1108,34 @@ static void terminated(struct trapframe *tf)
 int dpmi_v86_bp(struct trapframe *tf)
 {
     u32 ip = tf->eip & 0xFFFF;
-    const struct bootinfo *bi = vm.bi;
-    if (tf->cs != vm.loader_cs)
+    const struct dpmi_stub *s = dpmi_stub();
+    if ((tf->cs & 0xFFFF) != s->cs)
         return 0;
-    if (ip == bi->bp_term_off) {
+    if (ip == s->term) {
         terminated(tf);
         return 1;
     }
-    if (ip == bi->bp_dpmi_off) {
+    if (ip == s->dpmi) {
         mode_switch(tf);
         return 1;
     }
-    if (ip == bi->bp_nest_off)
+    if (ip == s->nest)
         return rm_nest_return(tf);
-    if (ip == bi->bp_raw_off && dctx) {
+    if (ip == s->raw && own()) {
         rm_raw_to_pm(tf);
         return 1;
     }
-    if (ip >= bi->rmcb_off && ip < bi->rmcb_off + 2 * NRMCB && !((ip - bi->rmcb_off) & 1)) {
-        u32 i = (ip - bi->rmcb_off) / 2;
-        if (dctx && rmcb_mine(i) && dctx->rmcb[i].used && !dctx->ending) {
+    if (ip >= s->rmcb && ip < s->rmcb + 2u * NRMCB && !((ip - s->rmcb) & 1)) {
+        u32 i = (ip - s->rmcb) / 2;
+        if (own() && rmcb_mine(i) && dctx->rmcb[i].used && !dctx->ending) {
             dpmi_rmcb(tf, i);
             return 1;
         }
-        if (!dctx || !dctx->ending)             /* a callback since freed, another context's (an app's, */
+        if (!own() || !dctx->ending)            /* a callback since freed, another context's (an app's, */
             dpmi_unimpl(tf, "rmcb-free");       /* reached while it isn't the one in the VM), or one while the
                                                    crash report is written: as if it returned at once */
-        tf->eip = vm_rd16(vm_lin(tf->ss, tf->esp & 0xFFFF));
-        tf->cs = vm_rd16(vm_lin(tf->ss, (tf->esp + 2) & 0xFFFF));
+        tf->eip = dl_rd16(vm_lin(tf->ss, tf->esp & 0xFFFF));
+        tf->cs = dl_rd16(vm_lin(tf->ss, (tf->esp + 2) & 0xFFFF));
         SET16(tf->esp, tf->esp + 6);
         return 1;
     }

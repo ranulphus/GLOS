@@ -2436,6 +2436,235 @@ def cli_case(profile, card):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def window_box(png):
+    """The desktop's one window in a shot: its frame's box (left, top, right, bottom), from the desktop's own colour
+    at the screen's corner (MGA-Glide's PNG reader, as same_screen's), or None."""
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png
+    try:
+        w, h, p = mga_png.read_png(png)
+    except (OSError, ValueError, AssertionError):
+        return None
+    bg = p[(2 * w + 2) * 3:(2 * w + 2) * 3 + 3]
+    xs, ys = [], []
+    for y in range(0, h - 30, 2):               # (the task bar at the bottom left out)
+        for x in range(0, w, 2):
+            if p[(y * w + x) * 3:(y * w + x) * 3 + 3] != bg:
+                xs.append(x), ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
+def shot_pixel(png, at):
+    """A shot's pixel at (x, y), RGB bytes, or None (MGA-Glide's PNG reader)."""
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png
+    try:
+        w, h, p = mga_png.read_png(png)
+    except (OSError, ValueError, AssertionError):
+        return None
+    x, y = at
+    return p[(y * w + x) * 3:(y * w + x) * 3 + 3] if 0 <= x < w and 0 <= y < h else None
+
+
+def termmachine_case(profile, vcard, card):
+    """N6c end to end (docs/v1/native-dos.md; the owner's choices of 2026-11-29: DOS text programs through xterm, in
+    the Terminal in the card's ROM font, as seamless as possible), on a native boot: in the Terminal (TERM.EXE, a
+    window on the desktop) its shell runs SCRDRAW, whose profile says machine = 1, so it runs in a machine of its
+    own; the machine sends the alternate screen and its screen's size (CSI ?1049h, 8;25;80 t, 4;400;640 t), and the
+    Terminal takes the ROM's 8x16 font, its window fitted (TERM rom-font height=16 cols=80 rows=25); when the
+    program ends, ?1049l, and the Terminal's own font and the shell's lines come back (TERM rom-font back). A shot
+    of each; the machine started and ended (GLOS-NDOS start/end, code 0). The Terminal is in the ROM's 8x16 from
+    its start, the shell too (the owner, 2026-11-30: "as seamless as possible"), so before, during and after, its
+    window is the same: the three shots' window the same size and place (only the text differs); and in DOS's colours
+    (the owner, 2026-11-30: "DOS's: grey on black"), so the empty screen below the text is the same colour before as
+    in the program's."""
+    import threading
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    name = "termmach-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("termmach-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6c's Terminal and machines", "[program SCRDRAW.EXE]",
+                                                "machine = 1"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START termmach", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+
+    def until(text, limit=120):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if any(l.startswith(text) for l in lines):
+                return True
+            time.sleep(0.3)
+        notes.append("waited for %r" % text)
+        return False
+
+    def shot(n):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, n), "wb").write(p.stdout)
+    term = None
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        checks["fonts"] = until("TERM rom-fonts 16=1 14=1 8=1")
+        checks["rom-default"] = until("TERM rom-font default on")
+        time.sleep(4)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        time.sleep(2)
+        shot("before.png")
+        agent.ssh("glos type scrdraw wait 8\\n")
+        checks["rom16"] = until("TERM rom-font height=16 cols=80 rows=25")
+        time.sleep(3)
+        shot("machine16.png")
+        checks["back"] = until("TERM rom-font back", 120)
+        time.sleep(2)
+        shot("back.png")
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+        with open(os.path.join(out, "term.txt"), "w") as f:
+            f.write("\n".join(lines))
+    frames = [window_box(os.path.join(out, n)) for n in ("before.png", "machine16.png", "back.png")]
+    checks["same-window"] = frames[0] is not None and frames[0] == frames[1] == frames[2]
+    if not checks["same-window"]:
+        notes.append("windows %s" % frames)
+    if frames[0]:                               # (a point of the empty screen low in the window, left of any text)
+        at = (frames[0][0] + 16, frames[0][3] - 48)
+        cols = [shot_pixel(os.path.join(out, n), at) for n in ("before.png", "machine16.png", "back.png")]
+        checks["same-colours"] = cols[0] is not None and cols[0] == cols[1] == cols[2]
+        if not checks["same-colours"]:
+            notes.append("background at %s: %s" % (at, cols))
+    text = agent.wait()
+    checks["machine"] = bool(re.search(r"GLOS-NDOS start prog=SCRDRAW\.EXE .* drives=system", text)) \
+        and bool(re.search(r"GLOS-NDOS end prog=SCRDRAW\.EXE code=0 ", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    info = (" " + "; ".join(notes)) if bad and notes else ""
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), \
+        not bad
+
+
+def termrom_case(profile, vcard, card):
+    """N6c's Terminal side (docs/v1/native-dos.md; the owner's choices of 2026-11-29): a DOS program that takes the
+    tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
+    send them: here TYPE of a file that holds them) has it in the card's own ROM font of that height, 8x16 for 25
+    rows of 400 pixels, 8x8 for 50, the window fitted; when it leaves the alternate screen the tab's own font and
+    size come back. And the desktop asked for with no size: 800x600x16, its default. A shot of each screen; the
+    Terminal's own ground DOS's black in the shell's and the program's alike (the owner, 2026-11-30: "DOS's: grey on
+    black"), by the black pixels each has beyond the desktop's own shot."""
+    import threading
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    d = os.path.join(ROOT, "out", "termrom-" + tag + "-files")
+    os.makedirs(d, exist_ok=True)
+    box = b"\xc9" + b"\xcd" * 20 + b"\xbb\r\n\xba DOS's own screen  \xba\r\n\xc8" + b"\xcd" * 20 + b"\xbc\r\n"
+    files = {"ROM16.TXT": b"\x1b[?1049h\x1b[8;25;80t\x1b[4;400;640t\x1b[2J\x1b[H" + box + b"\x01\x02\x03 \xb0\xb1\xb2\xdb\r\n",
+             "ROM50.TXT": b"\x1b[?1049h\x1b[8;50;80t\x1b[4;400;640t\x1b[2J\x1b[H" + box + b"eight by eight\r\n",
+             "ROMOFF.TXT": b"\x1b[?1049l"}
+    args = ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE"]
+    for n, b in files.items():
+        open(os.path.join(d, n), "wb").write(b)
+        args += ["--file", "%s=/TEST/%s" % (os.path.relpath(os.path.join(d, n), ROOT), n)]
+    agent = Agent("termrom-" + tag, profile, card, args + ["--cmd", "SERSAY HX-START termrom", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                         "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+
+    def until(text, limit=90):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if any(l.startswith(text) for l in lines):
+                return True
+            time.sleep(0.3)
+        notes.append("waited for %r" % text)
+        return False
+
+    def shot(name):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, name), "wb").write(p.stdout)
+    term = None
+    try:
+        checks["default"] = agent.ssh("glos display on")[0] == 0
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        checks["default"] = checks["default"] and " 800x600x16 " in agent.ssh("glos display")[1] \
+            and "GLOS-DISPLAY default 800x600x16" in agent.log()
+        time.sleep(2)
+        shot("desk.png")
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        checks["fonts"] = until("TERM rom-fonts 16=1 14=1 8=1")
+        time.sleep(4)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type type \\\\test\\\\rom16.txt\\n")
+        checks["rom16"] = until("TERM rom-font height=16 cols=80 rows=25")
+        time.sleep(3)
+        shot("rom16.png")
+        agent.ssh("glos type type \\\\test\\\\romoff.txt\\n")
+        checks["back"] = until("TERM rom-font back")
+        n_back = sum(l.startswith("TERM rom-font back") for l in lines)
+        agent.ssh("glos type type \\\\test\\\\rom50.txt\\n")
+        checks["rom8"] = until("TERM rom-font height=8 cols=80 rows=50")
+        time.sleep(3)
+        shot("rom8.png")
+        agent.ssh("glos type type \\\\test\\\\romoff.txt\\n")
+        t0 = time.time()
+        while time.time() - t0 < 60 and sum(l.startswith("TERM rom-font back") for l in lines) <= n_back:
+            time.sleep(0.3)
+        checks["back-again"] = sum(l.startswith("TERM rom-font back") for l in lines) > n_back
+        time.sleep(2)
+        shot("back.png")
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+        with open(os.path.join(out, "term.txt"), "w") as f:
+            f.write("\n".join(lines))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+
+    def black(name):                            # (pure black pixels in a shot: the Terminal's ground, DOS's)
+        try:
+            got = png_rgb(open(os.path.join(out, name), "rb").read())
+        except OSError:
+            return -1
+        return sum(1 for i in range(0, len(got[2]), 3) if got[2][i:i + 3] == b"\0\0\0") if got else -1
+    desk = black("desk.png")
+    grounds = {n: black(n) - desk for n in ("rom16.png", "back.png")}
+    notes.append("black beyond the desktop's: %s" % grounds)
+    checks["dos-ground"] = desk >= 0 and all(v >= 200000 for v in grounds.values())
+    bad = [k for k, v in checks.items() if not v]
+    info = (" " + "; ".join(notes)) if bad and notes else ""
+    return "  %-22s %s%s" % ("termrom-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
+
+
 def host_address():
     """This host's own address on its network (the one a UDP socket bound elsewhere would go from: nothing is
     sent), or None: off SLiRP's 10.0.2.0/24, so the guest reaches it through the gateway (SLiRP's NAT)."""
@@ -10591,6 +10820,582 @@ def ndos_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def ndos_side_case(profile, card):
+    """N6a (docs/v1/native-dos.md, N6): native machines side by side on GLOS's own drives, on a native boot (NDOS
+    RUN d:\\path: a machine on the system VM's fixed disks, each volume's lock between them). Through the agent,
+    commands at once on their own connections: NDOSTEST in two machines, each from a folder of its own on C: (0
+    failures both, their children's words); SHARETST HOLD in one while SHARETST TRY in another sees its open and
+    its region as SHARE has them (an open for writing refused with 05h, RBIL's table; one for reading allowed; the
+    locked byte refused, 21h; the next one read), and TRY again after HOLD ends (writing allowed); SHARETST SPIN in a third, shown by NDOS
+    LIST and ended by NDOS KILL while NDOSTEST runs in another; the system VM's DOS meanwhile (DIR of the folders).
+    No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndside-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: GLOS's own drives are a native boot's (LOOPA_NATIVE=1)" % name, True
+    nt, sh = "build/ow/dos/NDOSTEST.EXE", "build/ow/dos/SHARETST.EXE"
+    agent = Agent(name, profile, card, ["--file", nt + "=/TEST/A/NDOSTEST.EXE", "--file", nt + "=/TEST/B/NDOSTEST.EXE",
+                                        "--file", sh + "=/TEST/SHARETST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def at_once(cmds, gap=0.0):
+        out = [None] * len(cmds)
+
+        def one(k):
+            out[k] = agent.ssh(cmds[k], timeout=300)
+        ts = []
+        for k in range(len(cmds)):
+            ts.append(threading.Thread(target=one, args=(k,)))
+            ts[-1].start()
+            time.sleep(gap)
+        for t in ts:
+            t.join()
+        return [o or (255, "", "no answer") for o in out]
+    try:
+        if checks["listen"]:
+            t0 = time.time()                    # (NDOSTEST checks the date: GLOS's clock set first, by SNTP: ndos_case)
+            while "GLOS-TIME set by=sntp" not in agent.log() and time.time() - t0 < 60:
+                time.sleep(2)
+            two = at_once(["glos ndos run C:\\TEST\\A\\NDOSTEST.EXE x two", "glos ndos run C:\\TEST\\B\\NDOSTEST.EXE x two"])
+            checks["two-ndostest"] = all(r[0] == 0 and "NDOSTEST: 0 failures" in r[1] and "child: 7 word" in r[1]
+                                         for r in two)
+            if not checks["two-ndostest"]:
+                info += " two=%r" % [(r[0], r[1][-200:]) for r in two]
+            ls = agent.ssh("dir C:\\TEST\\A")
+            checks["vm-dos"] = ls[0] == 0 and "NDOSTEST" in ls[1].upper()
+            # SHARE between machines: HOLD for 20 s; TRY 8 s into it (HOLD says ready first), then again after.
+            hold = [None]
+
+            def holder():
+                hold[0] = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE HOLD C:\\TEST\\SH.DAT 20", timeout=300)
+            th = threading.Thread(target=holder)
+            th.start()
+            time.sleep(8)
+            during = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE TRY C:\\TEST\\SH.DAT")
+            th.join()
+            after = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE TRY C:\\TEST\\SH.DAT")
+            h = hold[0] or (255, "", "")
+            m1 = re.search(r"TRY write=(\w+) read=(\w+) locked=(\w+) free=(\w+)", during[1])
+            m2 = re.search(r"TRY write=(\w+) read=(\w+) locked=(\w+) free=(\w+)", after[1])
+            checks["hold"] = h[0] == 0 and "HOLD ready" in h[1] and "HOLD done" in h[1]
+            checks["share-during"] = bool(m1) and m1.group(1) == "05" and m1.group(2) == "00" \
+                and m1.group(3) == "21" and m1.group(4) == "00"
+            checks["share-after"] = bool(m2) and m2.groups() == ("00", "00", "00", "00")
+            info += " during=%s after=%s" % (m1.groups() if m1 else during[1][-80:], m2.groups() if m2 else after[1][-80:])
+            if not checks["hold"]:
+                info += " hold=%r/%d" % (h[1][-120:], h[0])
+            # A kill: SPIN in one machine, NDOSTEST in another; LIST shows SPIN; KILL ends it; NDOSTEST unharmed.
+            spin = [None]
+
+            def spinner():
+                spin[0] = agent.ssh("glos ndos run C:\\TEST\\SHARETST.EXE SPIN", timeout=300)
+            ts = threading.Thread(target=spinner)
+            ts.start()
+            time.sleep(5)
+            other = [None]
+
+            def runner():
+                other[0] = agent.ssh("glos ndos run C:\\TEST\\A\\NDOSTEST.EXE x two", timeout=300)
+            tr = threading.Thread(target=runner)
+            tr.start()
+            lst = agent.ssh("glos ndos list")
+            sid = re.search(r"^(\d+) SHARETST\.EXE running", lst[1], re.M)
+            kill = agent.ssh("glos ndos kill %s" % (sid.group(1) if sid else "0"))
+            ts.join(60)
+            tr.join()
+            sp, ot = spin[0] or (255, "", ""), other[0] or (255, "", "")
+            checks["list"] = bool(sid)
+            checks["kill"] = kill[0] == 0 and not ts.is_alive() and "SHARETST SPIN" in sp[1]
+            checks["other-unharmed"] = ot[0] == 0 and "NDOSTEST: 0 failures" in ot[1]
+            if not checks["list"]:
+                info += " list=%r" % lst[1][-160:]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["log"] = "GLOS-NDOS kill id=" in text and re.search(r"GLOS-NDOS end prog=SHARETST\.EXE code=255 why=stopped", text)
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    starts = len(re.findall(r"GLOS-NDOS start prog=\S+ .* drives=system", text))
+    info += " machines=%d" % starts
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def ndos_dpmi_case(profile, card):
+    """N6d (docs/v1/native-dos.md, N6): a DPMI client in a native machine, on a native boot. DPMICONF machine (DJGPP,
+    its lines on its standard output: a machine has no serial port, nor a device for 0800h) in a machine, through the
+    agent: every
+    check passes (CWSDPMI's and HDPMI32i's: the glos-* ones are the system VM's, where the GLOS API is), its context
+    in the machine's space (GLOS-DPMI start), its child DPMICONF a second level; then two at once, each its own
+    context, every check passing but nest-memory-back (0500h's free memory is the PC's: the other machine's moves
+    it); twice, GLOS's free memory after the second pair as after the first (glos mem: 64 KB apart at most; a
+    machine's 640 KB or its child's blocks lost would be more; the first pair grows the kernel's heap, which stays). No machine faults, no crash report, nothing panics, GLOS ends
+    cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "nddpmi-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/dj/DPMICONF.EXE=/TEST/DPMICONF.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def judged(key, r, beside=False):
+        fails = [f for f in re.findall(r"HX-TEST dpmi-(\S+) FAIL ?([^\r\n]*)", r[1])
+                 if not (beside and f[0] == "nest-memory-back")]
+        ok = (r[0] == 0 or beside) and "HX-TEST dpmi-end fails=" in r[1] and not fails
+        checks[key] = ok
+        if not ok:
+            nonlocal info
+            info += " %s(rc=%d %s %r)" % (key, r[0], "; ".join("%s %s" % f for f in fails[:8]),
+                                          r[1][-160:] if not fails else "")
+    try:
+        if checks["listen"]:
+            judged("alone", agent.ssh("glos ndos run C:\\TEST\\DPMICONF.EXE machine", timeout=600))
+
+            def free_kb():
+                m = re.search(r"free_kb=(\d+)", agent.ssh("glos mem")[1])
+                return int(m.group(1)) if m else -1
+            out = {}
+
+            def one(k):
+                out[k] = agent.ssh("glos ndos run C:\\TEST\\DPMICONF.EXE machine", timeout=600)
+            frees = []
+            for pair in ("two", "again"):
+                ts = [threading.Thread(target=one, args=(k,)) for k in ("a", "b")]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                for k in ("a", "b"):
+                    judged(pair + "-" + k, out.get(k) or (255, "", ""), beside=True)
+                frees.append(free_kb())
+            before, after = frees
+            checks["memory-back"] = before > 0 and after >= before - 64
+            info += " free_kb=%d,%d" % (before, after)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    starts = len(re.findall(r"GLOS-DPMI start bits=32", text))
+    checks["contexts"] = starts >= 5
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text \
+        and "GLOS-CRASH" not in text
+    info += " starts=%d" % starts
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def ndos_ext_case(profile, card):
+    """N6d (docs/v1/native-dos.md, N6): XMS and EMS in native machines, on a native boot. XMSTEST (its lines on
+    stdout) in a machine: its lines the system VM's XMSTEST's (GLOS's own XMS there; free= and largest= aside, and
+    the HMA's and A20's: the system VM's DOS may hold its HMA, a machine's is its own); EMSTEST in a machine: every
+    check passes (the frame at D000h, EMMXXXX0 at its INT 67h segment and as a device, pages through the frame by
+    its page tables, 57h's moves). Then XMSTEST and EMSTEST in two machines each at once, all passing (but XMSTEST's
+    query-after: 08h's free memory is the PC's, with no cap in a profile, and the others move it); twice, GLOS's
+    free memory and its heap together after the second round as after the first (64 KB apart at most: the heap
+    grows to the most machines alive at once and stays). No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndext-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/XMSTEST.EXE=/TEST/XMSTEST.EXE",
+                                        "--file", "build/ow/dos/EMSTEST.EXE=/TEST/EMSTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]    # (four at once: one connection's sessions, as apps_case's; the
+    checks, info = {"listen": agent.listening()}, ""     # sshd's four slots, one still closing, refused a fifth)
+
+    def xlines(t):
+        return sorted(re.sub(r" (free|largest)=\d+", "", l.strip()) for l in t.replace("\r", "").splitlines()
+                      if l.startswith("HX-XMSTEST ") and not re.search(r"(?i)hma|a20", l))
+
+    def free_kb():
+        t = agent.ssh("glos mem")[1]
+        m, h = re.search(r"free_kb=(\d+)", t), re.search(r"heap_kb=(\d+)", t)
+        return int(m.group(1)) + int(h.group(1)) if m and h else -1
+    try:
+        if checks["listen"]:
+            vm = agent.ssh("C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
+            mx = agent.ssh("glos ndos run C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
+            a, b = xlines(vm[1]), xlines(mx[1])
+            checks["xms-lines"] = bool(a) and a == b and "HX-XMSTEST none" not in mx[1]
+            if not checks["xms-lines"]:
+                info += " xms-diff=%s" % " | ".join(["-" + l for l in a if l not in b] + ["+" + l for l in b if l not in a])[:400]
+            info += " xms=%d" % len(b)
+            me = agent.ssh("glos ndos run C:\\TEST\\EMSTEST.EXE", timeout=300)
+            checks["ems"] = me[0] == 0 and "EMSTEST done failures=0" in me[1]
+            if not checks["ems"]:
+                info += " ems=%r" % "; ".join(l for l in me[1].splitlines() if " FAIL " in l)[:300]
+            out, frees = {}, []
+
+            def one(k, prog):
+                out[k] = agent.ssh("glos ndos run C:\\TEST\\" + prog, timeout=300)
+            for rnd in ("one", "two"):
+                ts = [threading.Thread(target=one, args=(k, p)) for k, p in
+                      (("x1", "XMSTEST.EXE stdout"), ("x2", "XMSTEST.EXE stdout"), ("e1", "EMSTEST.EXE"),
+                       ("e2", "EMSTEST.EXE"))]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                bb = [l for l in b if not l.startswith("HX-XMSTEST query-after ")]
+                for k in ("x1", "x2"):
+                    r = out.get(k) or (255, "", "")
+                    x = [l for l in xlines(r[1]) if not l.startswith("HX-XMSTEST query-after ")]
+                    checks["%s-%s" % (rnd, k)] = x == bb
+                    if x != bb:
+                        info += " %s-%s(rc=%d %s%s)" % (rnd, k, r[0], " | ".join(["-" + l for l in bb if l not in x] +
+                                                                                ["+" + l for l in x if l not in bb])[:300],
+                                                       "" if x else " " + repr((r[1] + r[2])[-200:]))
+                for k in ("e1", "e2"):
+                    r = out.get(k) or (255, "", "")
+                    checks["%s-%s" % (rnd, k)] = r[0] == 0 and "EMSTEST done failures=0" in r[1]
+                    if not checks["%s-%s" % (rnd, k)]:
+                        info += " %s-%s(rc=%d %r)" % (rnd, k, r[0], ("; ".join(l for l in r[1].splitlines() if " FAIL " in l)
+                                                                     or (r[1] + r[2])[-200:])[:300])
+                frees.append(free_kb())
+            checks["memory-back"] = frees[0] > 0 and frees[1] >= frees[0] - 64
+            info += " free_kb=%d,%d" % tuple(frees)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def ndos_dev_case(profile, card):
+    """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
+    commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
+    other to 70 Hz, each counting its own INT 08h over two seconds (each its own rate, within 5%), and reading its
+    count from port 40h; KBDTEST in two machines at once, each typed its own line on its command's input, each
+    handler seeing its own set 1 scan codes from port 60h (the shift round capitals) and INT 16h its own line;
+    MOUSTST in two machines at once, each given its own moves and buttons (NDOS MOUSE), each its own position,
+    presses and events through INT 33h and its event routine; SBTEST in two machines at once, each its own Sound
+    Blaster 16 (BLASTER=A220 I5 D1 H5 T6 in its environment), both played through GLOS's mixer together, every
+    case passing in both, the 16-bit one by DMA 5 too; CLOCKCHK's RTC (INT 1Ah 02h, 04h: the PC's clock) a real
+    date, within two minutes of DOS's clock but for whole hours (the emulator's zone may not be GLOS's). No machine faults, nothing panics, GLOS ends cleanly."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "nddev-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--sound", "sb16", "--file", "build/ow/dos/SBTEST.EXE=/TEST/SBTEST.EXE",
+                                        "--file", "build/ow/dos/CLOCKCHK.EXE=/TEST/CLOCKCHK.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--file", "build/ow/dos/KBDTEST.EXE=/TEST/KBDTEST.EXE",
+                                        "--file", "build/ow/dos/MOUSTST.EXE=/TEST/MOUSTST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            out = {}
+
+            def one(hz):
+                out[hz] = agent.ssh("glos ndos run C:\\TEST\\TIMERTST.EXE %d" % hz, timeout=300)
+            ts = [threading.Thread(target=one, args=(hz,)) for hz in (1000, 70)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for hz in (1000, 70):
+                r = out.get(hz) or (255, "", "")
+                m = re.search(r"TIMERTST hz=%d per-second=(\d+) count=(\w+)" % hz, r[1])
+                rate = int(m.group(1)) if m else -1
+                checks["rate-%d" % hz] = r[0] == 0 and bool(m) and abs(rate - hz) <= hz * 0.05
+                checks["count-%d" % hz] = bool(m) and m.group(2) == "ok"
+                info += " %d=%s" % (hz, rate if m else repr(r[1][-80:]))
+            # Keys: two machines, each its own line typed on its own command's input.
+            want = {b"ab1\r": "KBDTEST line=ab1 scans=1E 9E 30 B0 02 82 1C 9C",
+                    b"XY\r": "KBDTEST line=XY scans=2A 2D AD AA 2A 15 95 AA 1C 9C"}
+            kout = {}
+
+            def typed(keys):                    # (typed once its handler is in: keys typed ahead go to the BIOS's,
+                p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "glos ndos run C:\\TEST\\KBDTEST.EXE"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                time.sleep(4)                   # as on a PC)
+                try:
+                    p.stdin.write(keys)
+                    p.stdin.flush()
+                    o, e = p.communicate(timeout=120)
+                    kout[keys] = (p.returncode, o.decode("latin-1"), e.decode("latin-1"))
+                except (subprocess.TimeoutExpired, OSError) as x:
+                    p.kill()
+                    kout[keys] = (255, "", repr(x))
+            ts = [threading.Thread(target=typed, args=(k,)) for k in want]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for k, w in want.items():
+                r = kout.get(k) or (255, "", "")
+                ok = r[0] == 0 and w in r[1]
+                checks["keys-" + k.decode().strip()] = ok
+                if not ok:
+                    info += " keys(%s)=%r/%d" % (k.decode().strip(), r[1][-120:], r[0])
+            # The mouse: two machines, each its own moves (mickeys: 8 a pixel across, 16 down) and buttons.
+            mout = {}
+
+            def moused(tag):
+                mout[tag] = agent.ssh("glos ndos run C:\\TEST\\MOUSTST.EXE", timeout=300)
+            ta = threading.Thread(target=moused, args=("a",))
+            ta.start()
+            time.sleep(2)
+            tb = threading.Thread(target=moused, args=("b",))
+            tb.start()
+            t0, ids = time.time(), []           # (both running: a loaded host's 486 starts them slowly, gate 11-30)
+            while time.time() - t0 < 90 and len(ids) < 2:
+                time.sleep(1)
+                ids = sorted(int(i) for i in re.findall(r"^(\d+) MOUSTST\.EXE running", agent.ssh("glos ndos list")[1],
+                                                        re.M))
+            time.sleep(2)                       # (and its event routine set: MOUSTST's first calls)
+            moves = {"a": ["40 0 0", "0 20 1", "0 0 0", "0 0 2", "0 0 0"], "b": ["-100 0 0", "0 -40 1", "0 0 0", "0 0 2", "0 0 0"]}
+            if len(ids) == 2:
+                for k in range(5):
+                    for tag, mid in (("a", ids[0]), ("b", ids[1])):
+                        agent.ssh("glos ndos mouse %d %s" % (mid, moves[tag][k]))
+            ta.join()
+            tb.join()
+            for tag, w in (("a", "pos=360,110"), ("b", "pos=220,80")):
+                r = mout.get(tag) or (255, "", "")
+                m = re.search(r"MOUSTST reset=FFFF (pos=\d+,\d+) events=(\d+) last=(\w+) presses=(\d+)", r[1])
+                ok = r[0] == 0 and bool(m) and m.group(1) == w and int(m.group(2)) >= 3 \
+                    and int(m.group(3), 16) & 0x10 and m.group(4) == "1"
+                checks["mouse-" + tag] = ok
+                info += " mouse-%s=%s" % (tag, " ".join(m.groups()) if m else repr(r[1][-100:]))
+            checks["mouse-ids"] = len(ids) == 2
+            # Sound: two SBTESTs at once, each its own card, mixed.
+            sout = {}
+
+            def played(tag):
+                sout[tag] = agent.ssh("glos ndos run C:\\TEST\\SBTEST.EXE", timeout=300)
+            ts = [threading.Thread(target=played, args=(t,)) for t in ("a", "b")]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for tag in ("a", "b"):
+                r = sout.get(tag) or (255, "", "")
+                cases = re.findall(r"SBTEST case=(\S+) ok=(\d) ?([^\r\n]*)", r[1])
+                ok = {"found", "ident", "irq", "single", "auto", "chain", "sb16"} <= {c for c, k, w in cases} \
+                    and all(k == "1" for c, k, w in cases) and "fail=0" in r[1]
+                checks["sb-" + tag] = ok
+                if not ok:
+                    info += " sb-%s=%s" % (tag, " | ".join("%s(%s)" % (c, w) for c, k, w in cases if k != "1")
+                                           or repr(r[1][-120:]))
+            # The RTC, as the BIOS gives it.
+            ck = agent.ssh("glos ndos run C:\\TEST\\CLOCKCHK.EXE")
+            mc = re.search(r"CLOCK dos=(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+) rtc=(\d+)-(\d+)-(\d+)T(\d+):(\d+):(\d+)", ck[1])
+            if mc:
+                g = [int(x) for x in mc.groups()]
+                apart = abs(((g[4] * 60 + g[5]) - (g[10] * 60 + g[11]) + 1800) % 3600 - 1800)
+                checks["rtc"] = g[6] >= 2020 and 1 <= g[7] <= 12 and 1 <= g[8] <= 31 and apart <= 120
+                info += " rtc-apart=%ds" % apart
+            else:
+                checks["rtc"] = False
+                info += " clock=%r" % ck[1][-100:]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    sb_ids = set(re.findall(r"GLOS-NDOS sb play prog=SBTEST\.EXE id=(\d+)", text))
+    checks["sb-played"] = len(sb_ids) == 2      # (both machines' cards played, through GLOS's mixer)
+    info += " sb_irqs=%s" % ",".join(re.findall(r"GLOS-NDOS end prog=SBTEST\.EXE .* sb_irqs=(\d+)", text))
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+CP437_LOW = [0x0020, 0x263A, 0x263B, 0x2665, 0x2666, 0x2663, 0x2660, 0x2022, 0x25D8, 0x25CB, 0x25D9, 0x2642, 0x2640,
+             0x266A, 0x266B, 0x263C, 0x25BA, 0x25C4, 0x2195, 0x203C, 0x00B6, 0x00A7, 0x25AC, 0x21A8, 0x2191, 0x2193,
+             0x2192, 0x2190, 0x221F, 0x2194, 0x25B2, 0x25BC]
+
+
+def xterm_screen(stream, rows=25, cols=80):
+    """A DOS text screen from what kernel/vm/vtext.c sent (N6c): CSI H, m, J, t and ?25 played into a grid of
+    (CP437 byte, VGA attribute); with the cursor and the size. The VGA's colours from ANSI's; SGR 5 as bit 7."""
+    vga = [0, 4, 2, 6, 1, 5, 3, 7]
+    grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+    x = y = 0
+    attr, shown = 0x07, False
+    text = stream.decode("utf-8", "replace") if isinstance(stream, bytes) else stream
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\x1b" and text[i + 1:i + 2] == "[":
+            m = re.match(r"\x1b\[(\??)([0-9;]*)([A-Za-z])", text[i:])
+            if not m:
+                i += 1
+                continue
+            i += len(m.group(0))
+            ps = [int(v) if v else 0 for v in m.group(2).split(";")] if m.group(2) else []
+            f = m.group(3)
+            if f == "H":
+                y, x = (ps[0] - 1 if ps else 0), (ps[1] - 1 if len(ps) > 1 else 0)
+            elif f == "J":
+                grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+            elif f == "t" and len(ps) == 3 and ps[0] == 8:
+                rows, cols = ps[1], ps[2]
+                grid = [[(0x20, 0x07)] * cols for _ in range(rows)]
+            elif f in "hl" and m.group(1) and ps == [25]:
+                shown = f == "h"
+            elif f == "m":
+                fg, bg, blink = 7, 0, 0
+                for v in ps:
+                    if v == 5:
+                        blink = 8
+                    elif 30 <= v <= 37:
+                        fg = vga[v - 30]
+                    elif 90 <= v <= 97:
+                        fg = vga[v - 90] | 8
+                    elif 40 <= v <= 47:
+                        bg = vga[v - 40]
+                    elif 100 <= v <= 107:
+                        bg = vga[v - 100] | 8
+                attr = fg | (bg | blink) << 4
+            continue
+        u = ord(c)
+        if u in CP437_LOW[1:]:
+            b = CP437_LOW.index(u)
+        elif u == 0x2302:
+            b = 0x7F
+        else:
+            try:
+                b = c.encode("cp437")[0]
+            except UnicodeEncodeError:
+                b = ord("?")
+        if 0 <= y < rows and 0 <= x < cols:
+            grid[y][x] = (b, attr)
+        x += 1
+        i += 1
+    return grid, (y, x), shown, (rows, cols)
+
+
+def ndos_text_case(profile, card):
+    """N6c (docs/v1/native-dos.md, N6): a native machine's text screen through xterm, on a native boot. SCRDRAW in
+    a machine whose screen is its reader's (NDOS RUN /T): INT 10h 13h's string in its colours, CP437's box and a
+    blinking smiley written into B8000h, DOS's 09h, INT 10h 06h's scroll, the cursor; what came back, played into a
+    terminal (xterm_screen), is that screen. And as a stream (no /T), what it writes by DOS and INT 10h 0Eh comes
+    as before. Seamless (NDOS RUN /S, the shell's way: the owner's "as seamless as possible"): SCRDRAW's mode set
+    takes the screen at once (the alternate screen, CSI ?1049h, its screen, ?1049l at its end); SCRDRAW late's
+    "plain line" comes as plain text, and its write to B8000h takes the screen after it; TIMERTST, which only
+    prints, stays plain text. No machine faults, nothing panics, GLOS ends cleanly."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndtext-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /T C:\\TEST\\SCRDRAW.EXE"],
+                               capture_output=True, timeout=300)
+            grid, cur, shown, size = xterm_screen(p.stdout)
+
+            def row(y, x0, n):
+                return bytes(grid[y][x][0] for x in range(x0, x0 + n))
+            checks["ran"] = p.returncode == 0
+            checks["size"] = size == (25, 80)
+            checks["string"] = row(2, 5, 13) == b"Hello, screen" and grid[2][5][1] == 0x1E
+            checks["direct"] = row(4, 0, 4) == bytes([0xC9, 0xCD, 0xCD, 0xBB]) and grid[4][0][1] == 0x0A \
+                and grid[5][10] == (0x01, 0x8C)
+            checks["dos"] = row(7, 0, 11) == b"DOS says hi"
+            checks["scroll"] = row(10, 0, 3) == b"two" and row(11, 0, 5) == b"three" and row(12, 0, 5) == b"     "
+            checks["cursor"] = cur == (20, 30) and shown
+            info += " bytes=%d cursor=%s" % (len(p.stdout), cur)
+            if not all(checks[k] for k in ("string", "direct", "dos", "scroll")):
+                info += " rows=%r" % [row(y, 0, 20) for y in (2, 4, 5, 7, 10, 11, 12)]
+            st = agent.ssh("glos ndos run C:\\TEST\\SCRDRAW.EXE")
+            checks["stream"] = st[0] == 0 and "DOS says hi" in st[1] and "one" in st[1] and "\x1b[" not in st[1]
+            # Seamless (/S, the shell's way): a stream until the screen is taken, then the alternate screen.
+            sm = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE"],
+                                capture_output=True, timeout=300).stdout
+            g2, c2, _, _ = xterm_screen(sm)
+            checks["seamless-mode"] = sm.startswith(b"\x1b[?1049h") and sm.rstrip().endswith(b"\x1b[?1049l") \
+                and bytes(g2[2][x][0] for x in range(5, 18)) == b"Hello, screen" and c2 == (20, 30)
+            lt = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE late"],
+                                capture_output=True, timeout=300).stdout
+            k = lt.find(b"\x1b[?1049h")
+            g3, _, _, _ = xterm_screen(lt[k:] if k >= 0 else b"")
+            checks["seamless-late"] = lt.startswith(b"plain line\r\n") and k > 0 and lt.rstrip().endswith(b"\x1b[?1049l") \
+                and bytes(g3[4][x][0] for x in range(4)) == bytes([0xC9, 0xCD, 0xCD, 0xBB]) and g3[5][10] == (0x01, 0x8C)
+            tt = agent.ssh("glos ndos run /S C:\\TEST\\TIMERTST.EXE 100")
+            checks["seamless-plain"] = tt[0] == 0 and "TIMERTST hz=100" in tt[1] and "\x1b[" not in tt[1]
+            if not checks["seamless-late"]:
+                info += " late=%r" % lt[:60]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
+def ndos_shell_case(profile, card):
+    """N6c (docs/v1/native-dos.md, N6): the shell's DOS programs in machines of their own, at a terminal, on a native
+    boot, seamless (the owner's "Terminal and DOS should be as seamless as possible"). An interactive SSH session
+    (a terminal: ssh -tt) where GLOS.CFG's profiles say machine = 1 for TIMERTST and SCRDRAW: in C:\\TEST, TIMERTST
+    100's line comes as plain text; SCRDRAW comes on the alternate screen (CSI ?1049h, its screen, ?1049l) and the
+    shell's prompt after it; both ran in machines on the system VM's drives, in the shell's folder. GLOS ends
+    cleanly."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndshell-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndshell-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6c's shell", "[program SCRDRAW.EXE]", "machine = 1",
+                                                "[program TIMERTST.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    out = b""
+    try:
+        if checks["listen"]:
+            p = subprocess.Popen(agent.opts + ["-tt", "glos@127.0.0.1"], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            for line, wait in ((b"cd \\TEST\r", 3), (b"TIMERTST 100\r", 8), (b"SCRDRAW\r", 10), (b"exit\r", 3)):
+                p.stdin.write(line)
+                p.stdin.flush()
+                time.sleep(wait)
+            try:
+                out, _ = p.communicate(timeout=60)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, _ = p.communicate()
+            t = out.find(b"TIMERTST hz=100")
+            a, z = out.find(b"\x1b[?1049h"), out.rfind(b"\x1b[?1049l")
+            checks["plain"] = t >= 0 and (a < 0 or t < a)
+            g, cur, _, _ = xterm_screen(out[a:z] if a >= 0 and z > a else b"")
+            checks["seamless"] = a > t and z > a and bytes(g[2][x][0] for x in range(5, 18)) == b"Hello, screen"
+            checks["prompt-after"] = z >= 0 and b"TEST>" in out[z:]
+            info += " bytes=%d" % len(out)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["machines"] = len(re.findall(r"GLOS-NDOS start prog=(?:TIMERTST|SCRDRAW)\.EXE .* drives=system", text)) == 2
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    if not checks.get("plain", True) or not checks.get("seamless", True):
+        info += " out=%r" % out[:200]
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def thr_case(profile, card):
     """An app's own threads (API 2.0's THREAD, phase B step 4; tests/api/thrtest.c, docs/supervisor.md 12.7),
     THRTEST through the agent: every case of its own (threads computing, allocating and doing file I/O at once; a
@@ -15456,10 +16261,17 @@ def main():
             return 0 if all(r[1] for r in matrix(saver_case, savers, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "tour":
             return 0 if all(r[1] for r in matrix(tour_case, tours, a.jobs)) else 1
+        roms = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "termrom":    # (DESK_ONLY=termrom: the Terminal's ROM fonts, N6c)
+            return 0 if all(r[1] for r in matrix(termrom_case, roms, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "termmach":   # (DESK_ONLY=termmach: a machine's program in it, N6c)
+            return 0 if all(r[1] for r in matrix(termmachine_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
         res += matrix(tour_case, tours, a.jobs)
+        res += matrix(termrom_case, roms, a.jobs)       # ... and the Terminal's ROM fonts (N6c)
+        res += matrix(termmachine_case, roms, a.jobs)   # ... and a machine's program in it, natively (N6c)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \
@@ -15741,7 +16553,15 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ndos":                       # (native machines: the bf6 with VME, the 486 without)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(ndos_case, cases, a.jobs)) else 1
+        res = matrix(ndos_case, cases, a.jobs)
+        if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
+            res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
+            res += matrix(ndos_dev_case, cases, a.jobs)
+            res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
+            res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
+            res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
+            res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(thr_case, cases, a.jobs)) else 1

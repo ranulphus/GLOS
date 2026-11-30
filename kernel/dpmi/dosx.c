@@ -75,8 +75,8 @@ static int dos(struct trapframe *tf, u16 ds, u16 es, int ovr, u32 bx, u32 dx, u3
 }
 
 /* The client's bytes into the buffer, or the buffer's out to the client. */
-static int to_dos(u16 sel, u32 off, u16 seg, u32 at, u32 n) { return user_rd(sel, off & 0xFFFF, vm_ptr(vm_lin(seg, 0) + at), n); }
-static int from_dos(u16 seg, u32 at, u16 sel, u32 off, u32 n) { return user_wr(sel, off & 0xFFFF, vm_ptr(vm_lin(seg, 0) + at), n); }
+static int to_dos(u16 sel, u32 off, u16 seg, u32 at, u32 n) { return user_rd(sel, off & 0xFFFF, dl_ptr(vm_lin(seg, 0) + at), n); }
+static int from_dos(u16 seg, u32 at, u16 sel, u32 off, u32 n) { return user_wr(sel, off & 0xFFFF, dl_ptr(vm_lin(seg, 0) + at), n); }
 
 /* An ASCIIZ string of the client's into the buffer at at; its length, or -1. */
 static int str_to_dos(u16 sel, u32 off, u16 seg, u32 at, u32 max)
@@ -86,7 +86,7 @@ static int str_to_dos(u16 sel, u32 off, u16 seg, u32 at, u32 max)
     for (i = 0; i < max; i++) {
         if (user_rd(sel, (off + i) & 0xFFFF, &c, 1) != 0)
             return -1;
-        vm_wr8(vm_lin(seg, 0) + at + i, c);
+        dl_wr8(vm_lin(seg, 0) + at + i, c);
         if (!c)
             return (int)i;
     }
@@ -303,11 +303,11 @@ static int dosx_call(struct trapframe *tf)
             u8 c;
             if (user_rd(ds, (dx + n) & 0xFFFF, &c, 1) != 0)
                 break;
-            vm_wr8(vm_lin(seg, 0) + n, c);
+            dl_wr8(vm_lin(seg, 0) + n, c);
             if (c == '$')
                 break;
         }
-        vm_wr8(vm_lin(seg, 0) + n, '$');
+        dl_wr8(vm_lin(seg, 0) + n, '$');
         dos(tf, seg, 0, 2, 0, 0, 0, 0);
         return 1;
     case 0x3F: case 0x40:                       /* CX bytes from or to DS:DX, a buffer at a time */
@@ -346,7 +346,7 @@ static int dosx_call(struct trapframe *tf)
         for (n = 0; n < 128; n++) {             /* (a command line's worth) */
             u8 c = 0;
             user_rd(ds, (tf->esi + n) & 0xFFFF, &c, 1);
-            vm_wr8(vm_lin(seg, 0) + n, c);
+            dl_wr8(vm_lin(seg, 0) + n, c);
             if (!c || c == 0x0D)
                 break;
         }

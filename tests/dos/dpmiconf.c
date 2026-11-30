@@ -7,7 +7,9 @@
  *     HX-TEST dpmi-end fails=<n>
  * and exit code 0, or 1 if anything failed. A check must pass on CWSDPMI r7
  * and HDPMI32i before it may judge GLOS: one that fails on both is wrong.
- * Checks named glos-* are GLOS's own behaviour and run only under GLOS. */
+ * Checks named glos-* are GLOS's own behaviour and run only under GLOS.
+ *     DPMICONF machine    in a native machine of GLOS's (N6d): the lines on standard output (it has no serial
+ *                         port), and 0800h above 1 MB refused is INFO (it has no device of the PC's until N6f). */
 #include <dpmi.h>
 #include <go32.h>
 #include <pc.h>
@@ -24,9 +26,15 @@
 
 static int fails;
 static int is_glos;
+static int machine;
 
 static void ser(const char *s)
 {
+    if (machine) {
+        fputs(s, stdout);
+        fflush(stdout);
+        return;
+    }
     for (; *s; s++) {
         int n = 0;
         while (!(inportb(0x3FD) & 0x20) && ++n < 100000) ;
@@ -269,7 +277,10 @@ static void t_mem(void)
 
     a.address = 0xE0000000ul;                                   /* above 1 MB, where 0800h is for (PCI BARs) */
     a.size = 0x10000;
-    say("phys-map", __dpmi_physical_address_mapping(&a) == 0, "linear=%08lx", a.address);
+    if (__dpmi_physical_address_mapping(&a) == 0)
+        say("phys-map", 1, "linear=%08lx", a.address);
+    else
+        say("phys-map", machine ? -1 : 0, "refused");
 }
 
 /* ---- the rest */
@@ -862,6 +873,7 @@ int main(int argc, char **argv)
     __dpmi_paddr g;
     if (argc > 2 && !strcmp(argv[1], "child"))
         return child(argv[2]);
+    machine = argc > 1 && !strcmp(argv[1], "machine");
     ser("HX-TEST dpmi-start INFO\r\n");
     hd_ds = __djgpp_ds_alias;
     is_glos = __dpmi_get_vendor_specific_api_entry_point("GLOS", &g) == 0;

@@ -21,8 +21,8 @@ struct bootinfo;
                                            it from every address space: vm_ptr's (a native machine's own first MB
                                            is at 0 while its thread runs: docs/v1/native-dos.md) */
 #define NDM_BASE    0xC7C00000u         /* native machines' memory as the kernel reaches it from every address space:
-                                           NDM_SLOTS of 1 MB (mm_ndm_map) */
-#define NDM_SLOTS   4u
+                                           NDM_SLOTS of 1 MB (mm_ndm_map), four to a page table */
+#define NDM_SLOTS   16u                 /* (machines at once: N6a; 4 before) */
 #define RECURSIVE   0xFFC00000u         /* PDE 1023 maps the page directory itself */
 
 void mm_init(struct bootinfo *bi);
@@ -65,6 +65,7 @@ void mm_ndm_unmap(u32 slot);
 u32 mm_space_new_low(u32 *frames, u32 n);       /* a native machine's: PDE 0 its own table over n fresh zeroed
                                                    frames from 0 (into frames[]); 0 without memory */
 void mm_space_free_low(u32 pd_phys);    /* ... and freed (not while loaded) */
+u32 mm_space_new_beside(u32 machine_pd);        /* a DPMI context's in a native machine: PDE 0 the machine's (N6d) */
 int mm_map(u32 lin, u32 phys, u32 flags);       /* one page in the current space; -1 without memory */
 u32 mm_unmap(u32 lin);                  /* the frame that was there, or 0 */
 u32 mm_lookup(u32 lin);                 /* the PTE, 0 if none */

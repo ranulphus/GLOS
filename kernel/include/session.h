@@ -24,5 +24,6 @@ int session_direct(void);                       /* direct mode: its profile, glo
 void session_job(int direct, int how, const char *profile, const char *env);     /* glos run's options for the stub's next EXEC
                                                    (how: 0, 1 --exclusive, 2 --app) */
 int session_profile_known(const char *name);    /* GLOS.CFG has [program NAME] */
+u32 session_profile_memory_kb(const char *name);   /* its profile's memory, KB (0: none): a machine's client's cap */
 u32 session_stat(char *buf, u32 max);           /* glos stat: the session as a JSON object, or null */
 #endif

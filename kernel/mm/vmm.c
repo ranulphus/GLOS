@@ -8,6 +8,7 @@
  * All of these tables live in the kernel's bss, so their physical addresses
  * are an offset from the image's. Then the frame bitmap and the heap. */
 #include "glos/bootinfo.h"
+#include "arch.h"
 #include "io.h"
 #include "kprintf.h"
 #include "cache.h"
@@ -22,7 +23,7 @@ extern char __kernel_start[], __kernel_end[];
 
 static u32 kpd[1024] __attribute__((aligned(4096)));
 static u32 kpt_low[1024] __attribute__((aligned(4096)));
-static u32 kpt_ndm[1024] __attribute__((aligned(4096)));
+static u32 kpt_ndm[NDM_SLOTS / 4 * 1024] __attribute__((aligned(4096)));   /* (4 KB a table, 4 slots each) */
 static u32 kpt_kernel[1024] __attribute__((aligned(4096)));
 static u32 kpt_heap[1024] __attribute__((aligned(4096)));
 static u32 kpt_kmap[1024] __attribute__((aligned(4096)));
@@ -292,9 +293,28 @@ u32 mm_space_new_low(u32 *frames, u32 n)
     memset(p, 0, PAGE_SIZE);
     for (i = 0; i < n; i++)
         p[i] = frames[i] | PTE_P | PTE_W | PTE_U;
+    if (kpt_low[TRAMP_LIN >> 12] & PTE_P)       /* the DPMI host's trampoline, for its client (N6d): not its own */
+        p[TRAMP_LIN >> 12] = (kpt_low[TRAMP_LIN >> 12] & ~0xFFFu) | PTE_P | PTE_U | MM_MAPPED;
     kunmap(p);
     p = kmap(pd);
     p[0] = pt | PTE_P | PTE_W | PTE_U;
+    kunmap(p);
+    return pd;
+}
+
+/* A DPMI context's space in a native machine (N6d): the kernel's, but for PDE 0, the machine's own table (its first
+   MB and the trampoline); mm_space_free leaves PDE 0 alone. */
+u32 mm_space_new_beside(u32 machine_pd)
+{
+    u32 pd = mm_space_new(), *p, pde0;
+
+    if (!pd)
+        return 0;
+    p = kmap(machine_pd);
+    pde0 = p[0];
+    kunmap(p);
+    p = kmap(pd);
+    p[0] = pde0;
     kunmap(p);
     return pd;
 }
@@ -306,7 +326,7 @@ u8 *mm_ndm_map(u32 slot, const u32 *frames, u32 n)
     if (slot >= NDM_SLOTS || n > 256)
         return 0;
     for (i = 0; i < 256; i++) {
-        kpt_ndm[base + i] = i < n ? frames[i] | PTE_P | PTE_W : 0;
+        kpt_ndm[base + i] = i < n && frames[i] ? frames[i] | PTE_P | PTE_W : 0;  /* (0: a hole, not frame 0) */
         invlpg(NDM_BASE + ((base + i) << 12));
     }
     return (u8 *)(NDM_BASE + (slot << 20));
@@ -325,7 +345,7 @@ void mm_ndm_unmap(u32 slot)
 }
 
 /* ... and freed: its first MB's frames and table, then the rest as mm_space_free does (never while it is the
-   loaded one). */
+   loaded one); a frame not its own (MM_MAPPED: the trampoline) stays. */
 void mm_space_free_low(u32 pd)
 {
     u32 *p = kmap(pd), pt = p[0] & ~0xFFFu, i;
@@ -334,7 +354,7 @@ void mm_space_free_low(u32 pd)
     kunmap(p);
     p = kmap(pt);
     for (i = 0; i < 1024; i++)
-        if (p[i] & PTE_P)
+        if ((p[i] & PTE_P) && !(p[i] & MM_MAPPED))
             pmm_free(p[i] & ~0xFFFu);
     kunmap(p);
     pmm_free(pt);
@@ -808,7 +828,8 @@ void mm_init(struct bootinfo *bi)
     frame_bits = (u32 *)((u32)__kernel_start + pages * PAGE_SIZE);
     kpd[0] = kernel_phys(kpt_low) | PTE_P | PTE_W;
     kpd[VMLOW_BASE >> 22] = kernel_phys(kpt_low) | PTE_P | PTE_W;     /* (the same table, the kernel's alone) */
-    kpd[NDM_BASE >> 22] = kernel_phys(kpt_ndm) | PTE_P | PTE_W;
+    for (i = 0; i < NDM_SLOTS / 4; i++)
+        kpd[(NDM_BASE >> 22) + i] = kernel_phys(kpt_ndm + i * 1024) | PTE_P | PTE_W;
     kpd[KERNEL_PDE] = kernel_phys(kpt_kernel) | PTE_P | PTE_W;
     kpd[HEAP_BASE >> 22] = kernel_phys(kpt_heap) | PTE_P | PTE_W;
     kpd[KMAP_BASE >> 22] = kernel_phys(kpt_kmap) | PTE_P | PTE_W;

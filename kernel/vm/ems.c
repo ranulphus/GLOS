@@ -44,6 +44,20 @@ void ems_init(struct ems *e, const struct ems_ops *ops, unsigned total, unsigned
         e->map_h[i] = NONE, e->map_l[i] = 0;
 }
 
+void ems_done(struct ems *e)
+{
+    int i;
+    unsigned k;
+    for (i = 1; i < EMS_HANDLES; i++)
+        if (e->h[i].used) {
+            for (k = 0; k < e->h[i].n; k++)
+                e->ops.free(e->ops.ctx, e->h[i].page[k]);
+            if (e->h[i].page)
+                e->grow(e->h[i].page, 0);
+            e->h[i].used = 0, e->h[i].n = 0, e->h[i].page = 0;
+        }
+}
+
 static void map(struct ems *e, int phys, unsigned h, unsigned l)
 {
     e->map_h[phys] = (unsigned short)h, e->map_l[phys] = (unsigned short)l;

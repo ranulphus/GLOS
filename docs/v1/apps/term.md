@@ -33,6 +33,39 @@
   classics), the cursor's shape, 80 or 132 columns, any size the window has.
 - **xterm more fully:** 256 colours, the mouse reported to programs that ask (for `mc`, `htop` over SSH), bracketed
   paste, the alternate screen; the line drawing and code pages of DOS programs kept.
+- **DOS programs, seamless (N6c; the owner's choices of 2026-11-29: "Terminal and DOS should be as seamless as
+  possible"; `../native-dos.md`):** a DOS program in a machine of its own sends its screen through the tab as
+  xterm does (`kernel/vm/vtext.c`): plain scrolling text until it takes the screen, then the tab's alternate
+  screen, so the shell's lines come back when it ends. While it has the screen the tab's text is the card's own
+  ROM font (INT 10h 1130h: 8x16, 8x14, 8x8, chosen by its screen's pixels over its rows: CSI 4;400;640 t and CSI
+  8;25;80 t say 16) and the window fits its screen at that font's natural size (80x25 in 8x16 is 640x400); when
+  it leaves the alternate screen the tab's own font and size come back. The Terminal opens at 80x25, and the
+  desktop's default size is 800x600x16 (the owner, 2026-11-29: room for it; 640x480 where the card hasn't that).
+  **Built 2026-11-29** (branch n6c-term): vt.c's CSI 8, 4 and 18 t; the terminal widget's `want` callback,
+  `gui_term_fit` and `gui_term_alt`; `gui_font_rom` (sdk/gui/romfont.c: a gfx_font from the ROM's bytes, code
+  page 437's characters as Unicode, its pictures for 01h-1Fh and 7Fh); the Terminal's ROM fonts and fitting; the
+  desktop's default and its fallback (kernel/gfx/display.c). Tests: vt_test's cases; Loop A's `DESK_ONLY=termrom`
+  (TYPE of files that hold a DOS program's sequences: the ROM fonts found, 8x16 and 8x8 taken, the window fitted,
+  the tab's own back; shots of each).
+  **The ROM font throughout (the owner, 2026-11-30, on ROSS's termmachine shots: "The terminal is also not using the
+  ROM font by the looks of it"; their choice of 11-29, "the Terminal should use the ROM font too", meant the
+  Terminal itself):** every tab's text is the card's 8x16 ROM font from the start, the shell's as much as a
+  program's, and the Terminal opens at 80x25 in it (640x400), so a DOS program that takes the screen at 80x25
+  (?1049h, CSI 8;25;80 t, CSI 4;400;640 t) changes nothing but what is on it, and nothing when it leaves. A program
+  of 43 or 50 lines still has the 8x14 or 8x8 ROM font and the window fitted while it has the screen, then the
+  tab's own back. Every fit draws the whole window again (the corners a smaller screen left black before). The
+  theme's font where the ROM font can't be: a screen with no room for 80x25 of it and the window round it
+  (640x480), a BIOS that gives no fonts, a saved session's own text size, or `TERM -theme` (the GUI suites'
+  Terminal scripts: their pictures are the host's, which has no ROM). The Sessions dialog's first text size is
+  "The card's own (ROM)" where there is one. Loop A: termrom's shots (the shell in the ROM font, the window whole
+  after a 50-line program), the five Terminal scripts natively with -theme on four machines.
+  **DOS's colours with it (the owner, 2026-11-30, asked by ROSS: "DOS's: grey on black"):** where the text is the
+  ROM font, the Terminal's own colours are a DOS screen's all the time, so going into and out of a DOS program
+  changes only the text: the shell's grey on black, exactly what the grid draws a program's attribute 07h in
+  (`kernel/vm/vtext.c`'s SGR 0;37;40: xterm's colour 7, E5E5E5, on black); the cursor its cell inverted, a grey
+  block. The theme's colours stay everywhere else, and in the Terminal where its text is the theme's (`-theme`, a
+  screen without room). The Sessions dialog's first colours are then "DOS's (grey on black)". Loop A: termrom's
+  `dos-ground` (the shell's shot and the program's both black beyond the desktop's own).
 - **Splits:** two sessions side by side or one above the other in a tab (optional, if the toolkit's panes make it
   cheap).
 - **The IDE's output pane:** Term's text grid and its VT as a toolkit widget (`toolkit-2.md`), so the IDE, and any

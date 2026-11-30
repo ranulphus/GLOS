@@ -24,15 +24,28 @@
  * command into its shell: `ssh NAME` for a session as it is saved, the whole command for one that is not
  * (SSH.EXE does the rest, its keys and its questions included: nothing secret is kept here).
  *
- *   TERM [-log] [-session NAME] [COMMAND]
+ * The tab's text is the card's own ROM font (INT 10h 1130h), the shell's as much as a program's: 8x16, at 80 by
+ * 25 to begin with (a DOS text screen's 640 by 400), so a DOS program at the shell (GLOS's machines, N6c;
+ * docs/v1/native-dos.md) that takes the tab's alternate screen and says its screen's size, characters and pixels
+ * (CSI 8;rows;cols t, CSI 4;height;width t) changes nothing but what is on it (the owner, 2026-11-29 and 11-30:
+ * as seamless as possible). One of another height (8x14: 43 lines; 8x8: 50) has that ROM font and the window
+ * fitted while it has the screen, and the tab's own font and size come back when it leaves. A saved session's
+ * text size, or -theme, or a BIOS with no fonts: the theme's font.
+ *
+ *   TERM [-log] [-theme] [-session NAME] [COMMAND]
  *                      a terminal; COMMAND typed into it first. -session: its first tab is that saved
  *                      session's. -log: on stdout, the screen whenever it has been still for a moment
- *                      ("VT| ...") and, at the end, every line kept and the screen ("TERM| ...": the suite's) */
+ *                      ("VT| ...") and, at the end, every line kept and the screen ("TERM| ...": the suite's).
+ *                      -theme: the theme's font, the card's ROM fonts left alone (the GUI suites' scripts) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <glos/gui.h>
+#ifdef __DJGPP__
+#include <dpmi.h>
+#include <sys/movedata.h>
+#endif
 
 #include "../shared/sessions.h"
 
@@ -48,6 +61,8 @@ struct tab {
     int nheld;
     int ended, dump_due, number;
     unsigned changed_at;
+    const struct gfx_font *font;        /* its own text (a saved session's size), or NULL: the theme's */
+    int rom, keep_cols, keep_rows;      /* (N6c) a DOS program's screen in the ROM font: the size to go back to */
 };
 
 static struct gui_window *win;
@@ -181,6 +196,8 @@ static void log_rx(int tab_no, const unsigned char *b, int n)
 }
 
 /* What the sessions have written, onto their screens; their ends. */
+static void rom_back(struct tab *t);
+
 static void poll(void)
 {
     unsigned char buf[2048];
@@ -200,6 +217,7 @@ static void poll(void)
             if (log_on)
                 log_rx(i, buf, n);
             gui_term_feed(t->grid, buf, n);
+            rom_back(t);                        /* (N6c: its DOS program has left the screen) */
             any = 1;
         }
         in_poll = 0;
@@ -272,19 +290,115 @@ static const struct { unsigned text, back; } scheme[SESSION_COLOURS] = {
     { 0xFFFFFF, 0x0000AA },
 };
 
+/* (the owner, 2026-11-30: "DOS's: grey on black") The Terminal's own colours where its text is the ROM font: a DOS
+   screen's, all the time, so a DOS program that takes the screen changes only the text. Exactly what the grid draws
+   a DOS program's attribute 07h in (kernel/vm/vtext.c sends SGR 0;37;40: sdk/gui/vt.c's vt_rgb of 7 and 0). */
+#define DOS_TEXT 0xE5E5E5u
+#define DOS_BACK 0x000000u
+
 static void tab_look(struct tab *t, int colours, int font)
 {
     if (colours > 0 && colours < SESSION_COLOURS)
         gui_term_colours(t->grid, 1, scheme[colours].text, scheme[colours].back);
     if (font >= 1 && font <= 3)                 /* (a size FONTS.DAT hasn't: the UI's stays) */
-        gui_term_font(t->grid, gui_font_get(GUI_FONT_MONO, font - 1));
+        gui_term_font(t->grid, t->font = gui_font_get(GUI_FONT_MONO, font - 1));
+}
+
+/* ---- (N6c) a DOS program's screen: the card's ROM fonts, the window fitted */
+
+static struct gfx_font *rom16, *rom14, *rom8;   /* (none on the host, nor where the BIOS says nothing, nor with
+                                                   -theme) */
+static int theme_only;
+static int rom_default;                         /* the tabs' text the ROM 8x16 (a screen with room for 80 by 25 of it) */
+
+#ifdef __DJGPP__
+/* INT 10h 1130h's font BH (6 8x16, 2 8x14; 3 then 4 the 8x8's halves), read from where the BIOS says it is */
+static struct gfx_font *rom_font(int bh, int height, const char *name)
+{
+    static unsigned char bits[256 * 16];
+    __dpmi_regs r;
+    int half;
+    for (half = 0; half < (bh == 3 ? 2 : 1); half++) {
+        int n = bh == 3 ? 128 : 256;
+        memset(&r, 0, sizeof r);
+        r.x.ax = 0x1130;
+        r.h.bh = (unsigned char)(bh + half);
+        if (__dpmi_int(0x10, &r) != 0 || (!r.x.es && !r.x.bp))
+            return NULL;
+        dosmemget((unsigned long)r.x.es * 16 + r.x.bp, (size_t)(n * height), bits + half * 128 * height);
+    }
+    return gui_font_rom(bits, height, name);
+}
+#endif
+
+static void rom_fonts(void)
+{
+#ifdef __DJGPP__
+    rom16 = rom_font(6, 16, "ROM 8x16");
+    rom14 = rom_font(2, 14, "ROM 8x14");
+    rom8 = rom_font(3, 8, "ROM 8x8");
+#endif
+    printf("TERM rom-fonts 16=%d 14=%d 8=%d\n", rom16 != NULL, rom14 != NULL, rom8 != NULL);
+    fflush(stdout);
+}
+
+/* The window fitted to the shown tab's screen at cols by rows in its font (the strip and the page's margins round
+   it, as the window was made). */
+static void fit_window(struct tab *t, int cols, int rows)
+{
+    int pw, ph;
+    if (t != tab_shown() || cols <= 0 || rows <= 0)
+        return;
+    gui_term_fit(t->grid, cols, rows, &pw, &ph);
+    gui_resize(win, pw + 4 + 2 * PAGE_PAD + 2, ph + STRIP_H);
+    gui_damage(win->root);                      /* (all of it drawn again: none of the screen before left in a corner
+                                                   the new size doesn't cover) */
+}
+
+/* The program asked for a size (vt.c: CSI 8 and 4 t). With its pixels, on the alternate screen (a DOS program
+   that has taken its screen): the ROM font of its height, the tab's own size kept to go back to; then the window
+   fitted to its characters. */
+static void term_want(struct gui_widget *w, int cols, int rows, int px_w, int px_h)
+{
+    struct tab *t = tab_of(w);
+    (void)px_w;
+    if (!t)
+        return;
+    if (px_h && rows > 0 && gui_term_alt(w)) {
+        int h = px_h / rows;
+        const struct gfx_font *f = h == 16 ? rom16 : h == 14 ? rom14 : h == 8 ? rom8 : NULL;
+        if (f) {
+            if (!t->rom) {
+                gui_term_size(w, &t->keep_cols, &t->keep_rows);
+                t->rom = 1;
+            }
+            gui_term_font(w, f);
+            printf("TERM rom-font height=%d cols=%d rows=%d\n", h, cols, rows);
+            fflush(stdout);
+        }
+    }
+    if (cols && rows)
+        fit_window(t, cols, rows);
+}
+
+/* After what a tab's program wrote: one that has left its alternate screen gives the tab its own text and size
+   back. */
+static void rom_back(struct tab *t)
+{
+    if (!t->rom || gui_term_alt(t->grid))
+        return;
+    t->rom = 0;
+    gui_term_font(t->grid, t->font);
+    fit_window(t, t->keep_cols, t->keep_rows);
+    printf("TERM rom-font back cols=%d rows=%d\n", t->keep_cols, t->keep_rows);
+    fflush(stdout);
 }
 
 /* A tab more: its terminal (so many lines kept above its screen; 0: the Terminal's thousand), and a shell's
    session at it. NULL if there are eight, or GLOS has no more. */
 static struct tab *tab_new(int lines)
 {
-    static const struct gui_term_cb cb = { term_send, term_resize, NULL };
+    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want };
     struct tab *t;
     char name[32];
     if (ntabs == TABS)
@@ -295,6 +409,13 @@ static struct tab *tab_new(int lines)
     snprintf(name, sizeof name, GUI_T("Shell %d"), t->number);
     t->page = gui_tab(strip, name);
     t->grid = gui_terminal(t->page, lines > 0 ? lines : LINES);
+    if (rom_default)                            /* (the owner, 2026-11-30: the Terminal in the card's ROM font
+                                                   throughout, the shell's text too, so a DOS program that takes the
+                                                   screen changes nothing but what is on it; its colours DOS's) */
+    {
+        gui_term_font(t->grid, t->font = rom16);
+        gui_term_colours(t->grid, 1, DOS_TEXT, DOS_BACK);
+    }
     gui_term_callbacks(t->grid, &cb);
     gui_on(t->grid, term_on, 0);
     gui_grow(t->grid, 1);
@@ -901,10 +1022,10 @@ static void sess_dialog(void)
     page = gui_tab(spages, GUI_T("Look"));
     form = gui_form(page);
     scolours = gui_choice(gui_row(form, GUI_T("Co&lours:"), NULL), 18);
-    for (i = 0; i < SESSION_COLOURS; i++)
-        gui_choice_add(scolours, GUI_T(session_colour_names[i]));
+    for (i = 0; i < SESSION_COLOURS; i++)       /* (the first: the Terminal's own, DOS's where its text is the ROM's) */
+        gui_choice_add(scolours, !i && rom_default ? GUI_T("DOS's (grey on black)") : GUI_T(session_colour_names[i]));
     sfont = gui_choice(gui_row(form, GUI_T("Te&xt:"), NULL), 18);
-    gui_choice_add(sfont, GUI_T("The theme's size"));
+    gui_choice_add(sfont, rom16 ? GUI_T("The card's own (ROM)") : GUI_T("The theme's size"));
     gui_choice_add(sfont, GUI_T("Small"));
     gui_choice_add(sfont, GUI_T("Normal"));
     gui_choice_add(sfont, GUI_T("Large"));
@@ -1059,6 +1180,16 @@ int main(int argc, char **argv)
         printf("TERM no GLOS\n");
         return 1;
     }
+    for (i = 1; i < argc; i++)                  /* -theme: the theme's font, not the card's ROM fonts (as on a PC whose
+                                                   BIOS has none: the GUI suites' scripts, whose pictures the host
+                                                   draws) */
+        if (!strcmp(argv[i], "-theme")) {
+            memmove(&argv[i], &argv[i + 1], (size_t)(argc - i) * sizeof *argv);
+            argc--, i--;
+            theme_only = 1;
+        }
+    if (!theme_only)
+        rom_fonts();
     {                                           /* its own folder, as DOS writes it: TERM.CFG's place */
         char *q;
         snprintf(home, sizeof home, "%s", argv[0]);
@@ -1100,6 +1231,14 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Find Pre&vious"), C_FIND_PREV, GUI_T("Ctrl+Shift+H"));
     m = gui_menu(bar, GUI_T("&Help"));
     gui_menu_item(m, GUI_T("&About Terminal"), C_ABOUT, NULL);
+    if (rom16) {                                /* the ROM font the tabs' own where the screen has room for 80 by 25
+                                                   of it and the window round it (not 640x480: the theme's, as before) */
+        int sw = 0, sh = 0;
+        gui_screen_size(&sw, &sh);
+        rom_default = !sw || !sh || (640 + GUI_SB + 4 + 2 * PAGE_PAD + 2 + 8 <= sw && 400 + 4 + STRIP_H + 40 <= sh);
+        printf("TERM rom-font default %s screen=%dx%d\n", rom_default ? "on" : "off", sw, sh);
+        fflush(stdout);
+    }
     strip = gui_tabs(gui_vbox(win->root, 0, 0));
     gui_tabs_style(strip, GUI_TABS_SCROLL);
     gui_tabs_flags(strip, GUI_TABS_CLOSE | GUI_TABS_NEW);
@@ -1109,6 +1248,8 @@ int main(int argc, char **argv)
     t = tab_new(first >= 0 ? sess[first].lines : 0);
     if (first >= 0)
         tab_look(t, sess[first].colours, sess[first].font);
+    if (rom_default && !(first >= 0 && sess[first].font))
+        fit_window(t, 80, 25);                  /* (the ROM font's 8x16 at 80 by 25: 640 by 400, a DOS text screen's) */
     win->focus = t->grid;
     gui_on_event(events);
     gui_show(win, 1);

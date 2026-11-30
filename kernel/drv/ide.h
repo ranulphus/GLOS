@@ -15,6 +15,10 @@ void ide_patient(int on);
 /* A patient wait's two calls out (0: none), the system VM's DOS's: fn at every look at the clock (it takes its
    waiting interrupts there); nap for the sleep to the next tick (it sleeps where an interrupt wakes it). */
 void ide_wait_hook(void (*fn)(void), void (*nap)(void));
+/* The channels held by the caller (on) or given back (off), as GLOS's own commands hold them: for the BIOS's own
+   INT 13h on a hard disk (kernel/drv/cache.c), so that no thread's command of GLOS's is in the middle of one on
+   the same channel meanwhile (N6a: native machines read their disks from their own threads). Counted. */
+void ide_hold(int on);
 /* Device i (0 ...), or 0 past the last; present ones and absent alike. */
 struct ata_dev *ide_dev(int i);
 /* An ATA error as INT 13h's status (AH): 10h a bad sector, 04h not found, CCh a write fault, 80h a time out ... */

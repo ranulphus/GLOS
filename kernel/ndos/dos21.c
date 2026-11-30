@@ -108,9 +108,8 @@ static int fs_err(int r, int nf)
 /* ---- names and paths */
 
 /* A device's name as the last part of a path, in any folder, with or without an extension: DOS_DEV_*, or 0. */
-int dos_emm_dev;                                /* (EMS is on: EMMXXXX0 a device, as an EMM's name is; vdos.c) */
 
-static int dev_name(const char *path)
+static int dev_name(const struct dos_m *m, const char *path)
 {
     static const struct { const char *n; int dev; } devs[] = {
         { "CON", DOS_DEV_CON }, { "NUL", DOS_DEV_NUL }, { "AUX", DOS_DEV_AUX }, { "COM1", DOS_DEV_AUX },
@@ -129,7 +128,7 @@ static int dev_name(const char *path)
         return 0;
     base[k] = 0;
     for (i = 0; i < sizeof devs / sizeof devs[0]; i++)
-        if (!strcmp(base, devs[i].n) && (devs[i].n[0] != 'E' || dos_emm_dev))
+        if (!strcmp(base, devs[i].n) && (devs[i].n[0] != 'E' || m->emm_dev))
             return devs[i].dev;
     return 0;
 }
@@ -861,7 +860,15 @@ static void nls_make(struct dos_m *m);
 void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
                 struct fsv_vol *v, int drive, int cp)
 {
-    static const char env[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
+    dos_m_init_env(m, mem, size, lay, v, drive, cp, 0);
+}
+
+void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, const struct dos_layout *lay,
+                    struct fsv_vol *v, int drive, int cp, const char *extra)
+{
+    static const char env0[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
+    char env[sizeof env0 + 512];
+    unsigned envlen = sizeof env0 - 1;      /* (the strings and their 0s: then the 0 that ends them) */
     struct dos_psp_init pin;
     unsigned envseg, largest, i;
 
@@ -893,9 +900,34 @@ void dos_m_init(struct dos_m *m, unsigned char *mem, unsigned long size, const s
     if (m->lay.tables)
         memset(mem + m->lay.tables, 0, DOS_TABLES);
     nls_make(m);
-    dos_mem_alloc(&m->mcb, (sizeof env + 1 + 15) / 16, m->lay.root_psp, &envseg, &largest);
-    memcpy(mem + lin(envseg, 0), env, sizeof env);      /* (its strings, then the 0 that ends them) */
-    mem[lin(envseg, 0) + sizeof env] = 0;
+    memcpy(env, env0, envlen);
+    for (; extra && *extra; extra += strlen(extra) + 1) {  /* (the machine's: N6b's BLASTER, N6c's the shell's) */
+        unsigned k = (unsigned)strlen(extra);
+
+        if (k >= sizeof env - envlen - 2)
+            break;
+        if ((!strncmp(extra, "PATH=", 5) || !strncmp(extra, "COMSPEC=", 8)) && envlen >= sizeof env0 - 1) {
+            /* (one given for PATH or COMSPEC takes the place of DOS's: the first strings made again without it) */
+            char *q = env;
+            unsigned n2 = 0;
+            const char *v;
+
+            for (v = env; v < env + envlen; v += strlen(v) + 1)
+                if (strncmp(v, extra, (unsigned)(strchr(extra, '=') - extra) + 1)) {
+                    unsigned l = (unsigned)strlen(v) + 1;
+
+                    memmove(q + n2, v, l);
+                    n2 += l;
+                }
+            envlen = n2;
+        }
+        memcpy(env + envlen, extra, k + 1);
+        envlen += k + 1;
+    }
+    env[envlen] = 0;
+    dos_mem_alloc(&m->mcb, (envlen + 1 + 1 + 15) / 16, m->lay.root_psp, &envseg, &largest);
+    memcpy(mem + lin(envseg, 0), env, envlen + 1);      /* (its strings, then the 0 that ends them) */
+    mem[lin(envseg, 0) + envlen + 1] = 0;
     memset(&pin, 0, sizeof pin);
     pin.seg = m->lay.root_psp;
     pin.top = m->lay.low_top;
@@ -1000,6 +1032,7 @@ void dos_m_close(struct dos_m *m)
     unsigned i;
     int d;
 
+    dos_locks_drop(&m->files);                  /* (its 5Ch regions, in every machine's table: N6a) */
     for (i = 0; i < m->files.n && i < DOS_SFT_MAX; i++)
         if (!m->files.k[i].dev && m->files.k[i].f.n)
             fsv_close(&m->files.k[i].f);
@@ -1204,7 +1237,7 @@ static int find(struct dos_m *m, struct dos_regs86 *r, unsigned ah)
         e = resolve_any(m, dir, &v, &cv, &drive, path);
         if (e)
             return err(m, r, e == 0x02 ? 0x03 : (unsigned)e);
-        if (dev_name(last) && !strpbrk(last, "*?")) {   /* (a device's name: found as itself where the folder is,
+        if (dev_name(m, last) && !strpbrk(last, "*?")) {   /* (a device's name: found as itself where the folder is,
                                                    named as the device, attribute 40h, and nothing after it: 4Fh
                                                    says 12h; as MS-DOS 7.1 finds C:\TEST\NUL) */
             if ((e = dev_folder(m, spec)) != 0)
@@ -1300,7 +1333,7 @@ static int ext_open(struct dos_m *m, struct dos_regs86 *r)
 
     if (str_in(m, r->ds, r->si, p, sizeof p) != 0)
         return err(m, r, 0x03);
-    if ((d = dev_name(p)) != 0) {
+    if ((d = dev_name(m, p)) != 0) {
         if ((e = dev_folder(m, p)) != 0 || (e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, mode, &h)) != 0)
             return err(m, r, (unsigned)e);
         r->ax = h, r->cx = 1;
@@ -2067,7 +2100,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
 
         if (str_in(m, r->ds, r->si, m->lfn_in, sizeof m->lfn_in) != 0)
             return err(m, r, 0x03);
-        if ((d = dev_name(m->lfn_in)) != 0) {
+        if ((d = dev_name(m, m->lfn_in)) != 0) {
             if ((e = dev_folder(m, m->lfn_in)) != 0 || (e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, mode, &h)) != 0)
                 return err(m, r, (unsigned)e);
             r->ax = h, r->cx = 1;
@@ -2244,7 +2277,7 @@ static int fcb_bind(struct dos_m *m, unsigned long f, unsigned attr, int create,
     if (!fcb_name(m, f, name, drive, &wild) || (wild && create))
         return -1;
     path[0] = 0;
-    if ((d = dev_name(name)) == 0) {
+    if ((d = dev_name(m, name)) == 0) {
         if (wild) {
             char here[4];
 
@@ -3033,7 +3066,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x3D:
         if (str_in(m, r->ds, r->dx, path2, sizeof path2) != 0)
             return err(m, r, 0x03);
-        if ((d = dev_name(path2)) != 0) {
+        if ((d = dev_name(m, path2)) != 0) {
             if ((e = dev_folder(m, path2)) == 0)        /* (C:\NODIR\NUL: 03h) */
                 e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, ah == 0x3D ? al : 2, &h);
         }
@@ -3237,7 +3270,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x60:
         if (str_in(m, r->ds, r->si, path2, sizeof path2) != 0)
             return err(m, r, 0x03);
-        if (dev_name(path2) && !strchr(path2, '\\') && !strchr(path2, '/') && !strchr(path2, ':')) {
+        if (dev_name(m, path2) && !strchr(path2, '\\') && !strchr(path2, '/') && !strchr(path2, ':')) {
             unsigned k, b;                      /* (a device's bare name: "C:/NUL", as MS-DOS 7.1 gives it) */
 
             path[0] = (char)('A' + m->cds.current), path[1] = ':', path[2] = '/';

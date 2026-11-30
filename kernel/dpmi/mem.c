@@ -393,10 +393,13 @@ int phys_map(u32 phys, u32 size, u32 *lin)
     if (dctx->app && gpu_guards(phys, size))
         return 0x8012;                          /* (an app: the Matrox card's registers and memory are GLOS_FN_GPU's,
                                                    behind the GPU lock: M8) */
-    if (phys + size <= 0x110000) {              /* the identity map */
+    if (phys + size <= 0x110000) {              /* the identity map (a machine's client: its machine's own first MB,
+                                                   its text screen at B8000h: N6d) */
         *lin = phys;
         return 0;
     }
+    if (dctx->machine)
+        return 0x8021;                          /* (a machine has no device of the PC's: N6f gives a card) */
     if (base >= PHYS_WINDOW && base + (n << 12) <= 0xFFC00000u && base + (n << 12) > base)
         at = base;
     else if (!(at = place(n << 12, USER_BASE, 0)))
@@ -592,6 +595,19 @@ int page_map(u32 handle, u32 off, u32 n, u32 phys, int device)
         return 0x8025;
     if (!device && phys + (n << 12) > 0x110000)
         return 0x8025;                          /* 0509h: below 1 MB (and the HMA) only */
+    if (dctx->machine) {                        /* a machine's client (N6d): its "physical" first MB is its own pages
+                                                   (the frames its space has there), and it has no device above */
+        for (i = 0; i < n; i++)
+            if (phys + (i << 12) >= 0x100000 || !(mm_lookup(phys + (i << 12)) & 1))
+                return 0x8025;
+        for (i = 0; i < n; i++) {
+            u32 lin = b->lin + off + (i << 12), pte = mm_lookup(phys + (i << 12));
+            release(lin, 0, 1);
+            if (mm_map(lin, pte & ~0xFFFu, (pte & MM_W) | MM_U | MM_MAPPED) != 0)
+                return 0x8013;
+        }
+        return 0;
+    }
     for (i = 0; i < n; i++) {
         u32 lin = b->lin + off + (i << 12);
         release(lin, 0, 1);

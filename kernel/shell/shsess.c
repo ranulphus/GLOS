@@ -41,11 +41,13 @@
 #include "lcon.h"
 #include "mixer.h"
 #include "mm.h"
+#include "ndm.h"
 #include "sched.h"
 #include "shsess.h"
 #include "sshd.h"
 #include "timer.h"
 #include "vm.h"
+#include "vdos.h"
 #include "../../sdk/shell/shell.h"
 #include "../fs/fatchk.h"
 #include "../fs/fsv.h"
@@ -93,6 +95,10 @@ struct shsess {
     u8 job_esc;                         /* a key's sequence under way, typed to it */
     u8 job_full;                        /* it has the PC's own screen: its terminal has been told */
     u8 job_wait;                        /* START /WAIT's: waited for when it becomes an app, not let go beside */
+    /* (N6c) the job is a native machine's instead (a program whose profile says machine = 1, at a terminal, on a
+       native boot): its output a stream, then its screen through xterm as it takes it (NDM_SEAMLESS) */
+    struct ndm *mjob;
+    u8 mbuf[2048];
     u8 job_how;                         /* ... how: 'A' a piece of a line taken off and written again under the
                                            notice, 'B' a line ended first, 'P' plainly (the log's, with job_shown) */
     u32 job_shown;                      /* bytes of the program's output given to the terminal */
@@ -1475,6 +1481,8 @@ static void job_notify(void *owner)             /* (the agent's: any thread, int
     irq_restore(f);
 }
 
+static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N6c) */
+
 static int h_run(void *ctx, const char *command, const char *prog, const char *name, const char *cwd, const char *env,
                  int detach)
 {
@@ -1489,6 +1497,44 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child;
                                                    START /WAIT there waits as its EXEC does) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
+    if (!detach && s->tty && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
+        /* N6c: a program of its own machine's, as its profile asks (machine = 1: DPMI, EMS and graphics modes
+           are the system VM's yet, N6d-N6f), at a terminal: seamless, its output there as text until it takes
+           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible). Not at the
+           PC's own console (lcon: no alternate screen there; the system VM gives it the PC's screen, as before),
+           nor where the folder or the path doesn't fit a machine's DOS (its CDS holds 64 bytes, its EXEC's
+           path 127: the system VM's then, as before) */
+        const char *b = strrchr(prog, '\\'), *mp = prog;
+        char v[8], dir[SH_PATH], sp[128], sd[SH_PATH];
+        struct ndm *m;
+        int e, want = 0;
+
+        if (kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1') {     /* (1: found) */
+            want = 1;
+            if (cwd[0] && cwd[1] == ':')        /* (the shell's folders have their drive: "C:\\GUI") */
+                sh_fmt(dir, sizeof dir, "%s", cwd);
+            else
+                sh_fmt(dir, sizeof dir, "%c:%s%s", 'A' + s->sh.drive, cwd[0] == '\\' ? "" : "\\", cwd);
+            /* (long names: the program and the folder always by their 8.3 forms, as MS-DOS 7.1's COMMAND.COM
+               EXECs; where 7160h refuses, the long ones, and if those don't fit, the system VM's; the program's own
+               name for its profile and its log) */
+            if (s->sh.lfn && short_path(s, prog, sp, sizeof sp) == 0)
+                mp = sp;
+            if (s->sh.lfn && short_path(s, dir, sd, sizeof sd) == 0)
+                sh_fmt(dir, sizeof dir, "%s", sd);
+        }
+        if (want && strlen(mp) < 127 && strlen(dir) < 64) {
+            m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
+                              mjob_kick, s, NDM_SEAMLESS, dir, env, &e);
+            if (m) {
+                s->mjob = m;
+                s->job_on = 1;
+                s->job_esc = s->job_full = 0;
+                return 1;
+            }
+            kprintf("GLOS-SHELL machine refused prog=%s dos-error=%02x (the system VM's instead)\n", prog, e);
+        }
+    }
     memset(&r, 0, sizeof r);
     memset(&o, 0, sizeof o);
     r.size = sizeof r;
@@ -1576,6 +1622,27 @@ static void fg_key(struct shsess *s, int c)
 }
 
 /* What the program has written, to the terminal; its end, to the shell. */
+/* A machine's job (N6c): what it sent, then its end, as an agent job's. */
+static void mjob_turn(struct shsess *s)
+{
+    int code = 255, done = ndm_done(s->mjob, &code);
+    u32 n;
+
+    while ((n = ndm_read(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
+        term_bytes(s, s->mbuf, n);
+    if (!done)
+        return;
+    s->nahead = (u8)ndm_unread(s->mjob, s->ahead, sizeof s->ahead);    /* (typed ahead and never read: the
+                                                   shell's, as an agent job's are) */
+    s->ahead_at = 0;
+    ndm_free(s->mjob);
+    s->mjob = 0;
+    s->job_on = 0;
+    if (!s->folder && s->sh.rest[0])
+        folder(s);
+    sh_ended(&s->sh, code);
+}
+
 static void job_turn(struct shsess *s)
 {
     u8 buf[512];
@@ -1583,6 +1650,10 @@ static void job_turn(struct shsess *s)
     int stream, n, gone;
     if (s->via) {
         cmd_job_turn(s);
+        return;
+    }
+    if (s->mjob) {
+        mjob_turn(s);
         return;
     }
     gone = agent_app_status(s, s->job, &st, &code, &nout, &nerr, &ticks) != 0;  /* (its state first: once it has
@@ -1726,6 +1797,15 @@ static void job_key(struct shsess *s, int c)
     static const char row1[] = "qwertyuiop", row2[] = "asdfghjkl", row3[] = "zxcvbnm", digits[] = "1234567890";
     const char *at;
     u16 k;
+    if (s->mjob) {                              /* (a machine's: the terminal's bytes as they are, its sequences
+                                                   and Ctrl+C GLOS's DOS's to make keys of: dos_type) */
+        u8 b = (u8)c;
+
+        if (c == 3)
+            s->stopped = 1;
+        ndm_type(s->mjob, &b, 1);
+        return;
+    }
     if (s->job_esc == 1) {
         s->job_esc = c == '[' || c == 'O' ? 2 : 0;
         if (s->job_esc)
@@ -2451,7 +2531,11 @@ static void session(void *arg)
             break;
         }
     }
-    if (s->job_on) {                            /* (the terminal went from under its program) */
+    if (s->job_on && s->mjob) {                 /* (the terminal went from under its machine: it ends) */
+        ndm_stop(s->mjob);
+        ndm_free(s->mjob);
+        s->mjob = 0;
+    } else if (s->job_on) {                     /* (the terminal went from under its program) */
         u32 f = irq_save();
         agent_app_kill(s, s->job);
         agent_app_forget(s, s->job);

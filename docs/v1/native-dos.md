@@ -1344,6 +1344,226 @@ The owner's choice of 2026-11-13 ([shell.md](shell.md), "later"): with INT 21h a
 can have a machine of its own (its own 640 KB, its own virtual devices), text programs in separate terminals.
 After N2 works in the one machine; its own plan then.
 
+### The plan (2026-11-29, for the owner's review)
+
+**The owner's choices (2026-11-29, by the question tool):** N6 is built **before v1's UAT**. A graphics program
+gets the real card **full-screen**, and a key switches between it, the desktop and the other machines, its screen
+saved and put back, as DOS's task switchers did; **text, CGA, Hercules and mode 13h also run in windows** on the
+desktop, through a virtual VGA of GLOS's own (planar, mode X and VESA modes go full-screen), and **Alt+Enter**
+toggles a windowed one full-screen with the real card handed over. A machine that isn't on screen: **text
+runs on, graphics pauses** (its timer and sound stop until it is shown again).
+
+**Where it starts** (a survey of the kernel, 2026-11-29): the native-DOS machine of NS1-NS3 (`kernel/vm/ndm.c`) is
+the machine N6 multiplies: its own first MB and address space, a `TU_NDOS` thread, every vector an ARPL, its own
+`struct dos_m` (GLOS's DOS is per machine already), a timer at 18.2 Hz and a ring of keys. It has no video above
+A0000h, no ports or IRQs, no mouse, sound, DPMI, XMS or EMS, no kill key, and at most four of it (`NDM_SLOTS`). The
+system VM holds today what each machine needs its own of: the virtual PIC, the 8042, the RTC's registers, the Sound
+Blaster and its DMA (`vpic`, `vsb` and `vdma` are plain structs already: a copy each), the mouse driver, EMS and XMS,
+the DPMI host's real-mode calls (`rm_call` runs on the VM's thread only, its nest stack and trampoline page one),
+the sessions' one-at-a-time (`session.c`, the agent's jobs). Volumes are mounted with no lock (`fsv_mount`'s lock
+0 everywhere) and a native machine's disk I/O goes through the VM thread's one slot for posted work.
+
+**The steps** (each with its Loop A proof; the benches at the end):
+
+- **N6a, machines side by side.** fsv's per-volume lock given in every mount (vdos, `NDOS`, DISK), so that two
+  machines' DOS calls on one volume take turns per volume; DOS's sharing modes (fsv's) and 5Ch's regions across
+  machines; a machine's disk work from its own thread under the IDE channel's lock (no posted slot); more than four
+  machines (memory allowing); a kill for a machine (the kill hotkey, `glos kill`), a crash ending its machine only.
+  Loop A: two NDOSTESTs at once on one volume, files shared and refused as SHARE refuses them, one killed.
+- **N6b, each machine's devices.** A virtual PIC, PIT (its INT 08h at the rate the program sets), 8042 and mouse
+  (`vmouse`) per machine, fed by whichever has the focus; the RTC's registers per machine over the one clock; a
+  Sound Blaster per machine (`vsb`, `vdma`) into GLOS's mixer, a paused machine's stopped; the game port to the
+  focused machine; every other port refused and logged. Loop A: CONTEST and MOUSETST in two machines, each its keys
+  and moves; two SBBEEPs mixed.
+- **N6c, text machines in windows.** A machine's text screen (modes 0-3 and 7: 40/80 columns, 25/43/50 rows, the
+  cursor, attributes, blink) a buffer GLOS keeps and draws in a desktop window or on a full-screen text console;
+  INT 10h's text services answered by GLOS; the shell's and SSH's DOS programs each run in a machine of their own
+  (the owner's 2026-11-13 "text programs in separate terminals"). Loop A: two text programs in two windows, their
+  pictures against goldens; one closed while the other runs.
+- **N6d, DPMI, XMS and EMS in a machine** (NS4): `rm_call` on the machine's own thread (a nest stack and
+  trampoline page per machine, the page in the machine's own PDE 0), DPMI contexts per machine; XMS from a shared
+  pool, HMA per machine; EMS's frame and pages per machine (`ems.c` is plain C over callbacks). Loop A: the dpmi
+  suite's programs and DJGPP's tests in two machines at once.
+- **N6e, CGA, Hercules and mode 13h in a window** (the owner, 2026-11-29: the modes whose memory holds the pixels
+  themselves, read each frame with nothing trapped). A virtual VGA of GLOS's own per machine: CGA's 4, 5 and 6 (B8000h,
+  its two interleaved halves; the mode and colour registers at 3D8h/3D9h), Hercules' 720 x 348 (B0000h, four
+  interleaved banks; 3B8h/3BFh), mode 13h (A0000h, 64 KB; the DAC at 3C7h-3C9h); INT 10h 00h/0Fh/10h answered;
+  3DAh's retrace as the window's frame; drawn scaled in a desktop window. EGA/VGA's planar modes, mode X and VESA
+  would need every write trapped and the card's work done in software (slow): they go full-screen by themselves
+  (a slow emulated EGA window is a later possibility). Loop A: CGA, Hercules and 13h test programs windowed against
+  their full-screen pictures.
+- **N6f, full-screen: Alt+Enter and switching.** **Alt+Enter** (the owner, 2026-11-29) takes a windowed machine
+  full-screen with the real card handed over: its mode set, its screen and palette copied in, the real video memory
+  mapped into it and its ports given to it, at the card's own speed; Alt+Enter again reads the card's state back
+  into GLOS's copy and puts it in its window again, where its mode can be windowed. A mode that can't (planar, mode
+  X, VESA) takes the real card at once, as a session does today. **Ctrl+Alt+Tab** gives the screen to the desktop
+  or another machine: a full-screen machine pauses, its VGA state saved (the registers, the DAC, the 256 KB of
+  planar memory, or the part of a VESA mode's frame buffer it uses) and put back when it is shown again. A
+  program's profile may say it starts full-screen. Loop A: a 13h program windowed, Alt+Enter, its picture on the
+  card the same, Alt+Enter back; a planar program switched away and back, its picture the same; a game paused (its
+  ticks stopped) and resumed.
+- **N6g, the system VM a BIOS's host.** DOS programs no longer run in the system VM (GLOS's own calls to the BIOS
+  stay there); apps become processes of their own (`serve()`'s swapping of DOS's state goes: [Processes and
+  machines](#processes-and-machines)).
+- **N6h, the suite** (NS5): `loopa-ndos`'s cases above in the gate, natively; the benches: two programs at once on
+  the 486 (no VME) and the P4s.
+
+**Order:** N6a, N6b and N6c first (text programs side by side, what the owner asked for on 2026-11-13), then N6d
+(DJGPP programs), N6e and N6f (games), N6g, with N6h's cases growing at each step.
+
+**Decided the same day (the owner):** the switch key is **Ctrl+Alt+Tab** (Alt+Tab is the desktop's); a background
+text machine's sound **is heard, mixed in** (a paused graphics machine's is silent); a machine's memory is **640 KB,
+with XMS, EMS and DPMI capped by the program's profile** (`[program NAME]`, GLOS.CFG's defaults), as a session's DPMI
+memory is capped today.
+
+### N6a, as built (2026-11-29, branch n6a)
+
+- **A lock threads sleep on** (`kernel/core/kmutex.c`): one holder, its takes counted, the others asleep. Every
+  `fsv_mount` has one now: each of vdos's volumes its own (`struct nvol`'s), NDOS's native volume, DISK's new
+  volume. The system VM's thread waits for one on its own queue (`vm.waitq`, which `vm_kick` wakes) and meanwhile
+  runs the posted work that may run inside a call (`vm_work`'s `inline_ok`): a machine that holds a volume's lock
+  may be waiting for that thread to read its BIOS disk.
+- **Two slots for posted work** (`v86.c`): the second for `inline_ok` work alone, so a machine's disk work never
+  waits behind other work (a capture) that can't run while the VM thread is in a call; one slot's work never runs
+  inside the other's.
+- **Machines on the system VM's drives** (`ndm_start_dos`; `NDOS RUN d:\path`): the machine's drive table is
+  refreshed from vdos's before each of its calls (`vdos_machine_drives`: the fixed disks; floppy drives, CDs and
+  disks that come and go stay the system VM's alone for now), it starts on its program's drive, in its program's
+  folder. Its disk work is done on its own thread: GLOS's IDE driver through the disk cache while the cache traps
+  INT 13h (the BIOS's own hard-disk calls then hold the IDE channels, `ide_hold` in `cache.c`, given back by
+  `rm_nest_end` too), else posted to the VM thread (`inline_ok`). A machine's thread waits for its disk patiently
+  (`ide.c`: `TU_NDOS`), as the VM's DOS does.
+- **Sharing between machines** (`files.c`): every open file's sharing mode is in one table (put in by `fill`, taken
+  out at its last close), and an open meets every other machine's opens, the system VM's DOS's included, as
+  RBIL's table has them; the check and the entry are made under the volume's own lock. 5Ch's regions likewise:
+  one table, keyed by the volume's node of the file.
+- **Side by side, and a kill each:** NDOS commands run at once (FORMAT alone has NDOS to itself); `NDOS LIST` shows
+  the machines by number (`GLOS-NDOS start ... id=n`), `NDOS KILL n` ends one; 16 machines at once (four page
+  tables of windows), not 4.
+- **Loop A** (`loopa-ndos`, natively: `ndos_side_case`): NDOSTEST in two machines at once from two folders of C:;
+  SHARETST (`tests/dos/sharetst.c`) HOLD in one and TRY in another: an open for writing refused (05h), one for
+  reading allowed, the locked byte refused (21h), the next read; after HOLD ends all four allowed; SHARETST SPIN
+  ended by NDOS KILL while NDOSTEST runs in another machine, unharmed.
+
+### N6b, as built (2026-11-29, branch n6b)
+
+Each native machine (`kernel/vm/ndm.c`) has devices of its own, its ports answered by GLOS (every other port reads
+all ones, a write goes nowhere, the first few said in the log):
+- **PIC and PIT:** a `vpic` pair (vectors 08h and 70h) and PIT channel 0 (`kernel/vm/vpit.c`, with
+  `tests/host/vpit_test.c`), at the rate the program sets, counted on the kernel's clock; the periods that end while
+  it is in a call owed it (18 at most, the BIOS's tick count kept). Interrupts are delivered from its PIC as the CPU
+  delivers them, with VIP under VME while one waits behind its IF; HLT sleeps until one comes or the timer's next
+  period; GLOS's own INT 08h ends IRQ 0 with an EOI.
+- **8042:** a key typed for it goes to GLOS's DOS's ring (INT 16h) and, as its set 1 make and break codes (shift or
+  control round it as the character needs), to its own 8042, a byte at a time on IRQ 1 (port 60h gives it again
+  until the next, which comes after that interrupt's EOI: a handler that chains to the BIOS's reads it twice).
+- **Mouse:** INT 33h's driver of its own (Microsoft's 0000h-0024h as programs use them, a 640 x 200 virtual screen,
+  the event routine called as a driver's interrupt calls it, its registers put back at its RETF). Moves and buttons
+  come from `NDOS MOUSE id dx dy buttons` until a window has the focus (N6c).
+- **Sound Blaster 16:** `vsb.c` and `vdma.c` per machine at A220 I5 D1 H5 (BLASTER in its environment when GLOS has
+  a card); GLOS's mixer adds every playing machine's (`ndm_mix`), a block's end raising IRQ 5 on its PIC. No FM: the
+  PC's one chip is the system VM's.
+- **RTC:** ports 70h/71h and INT 1Ah 02h/04h read the PC's clock (as an app's: 24-hour BCD, no interrupts); its
+  CMOS is never written.
+- **Game port:** the focused machine's alone (`NDOS FOCUS id`, a window's focus until N6c); the others find none.
+- **Loop A** (`loopa-ndos` natively, `ndos_dev_case`, bf6 and 486): two machines at once each with their own: TIMERTST
+  at 1000 Hz and 70 Hz; KBDTEST's scan codes and line; MOUSTST's position, presses and events; SBTEST's every case;
+  CLOCKCHK's RTC. (The game port has no case yet: Loop A gives no joystick to a native boot's machines.)
+
+### N6c, as built (2026-11-29, branch n6c)
+
+The owner's choices of 2026-11-29: a DOS text program goes **through xterm** (a Terminal tab, SSH), the Terminal in
+the VGA's ROM font, "Terminal and DOS as seamless as possible"; a program that takes the screen uses the tab's
+**alternate screen** (the shell's history back at its end), and the Terminal's **window resizes** to its screen at
+the font's natural size (80x25 by default; the desktop's default resolution to go to 800x600 or 1024x768). The
+Terminal's side (the card's ROM fonts by INT 10h 1130h, the resize, the default size) is GLOS's.
+- **Its screen:** 32 KB of frames of its own at B8000h; INT 10h's text services answered by GLOS (modes 0-3 and 7,
+  the cursor and its shape, scrolls, character and attribute reads and writes, teletype, 1003h's blink, 11h's 25,
+  28 and 50 rows, 12h, 13h, 1Ah); the CRTC's cursor registers, 3DAh's retrace, the attribute controller's blink;
+  DOS's console output on it.
+- **Through xterm** (`kernel/vm/vtext.c`, `tests/host/vtext_test.c`): only what changed, a row's cost measured
+  before it is sent: CSI row;col H, SGR in the VGA's colours (blink SGR 5, a bright background 100-107 when bit 7
+  isn't blink), CP437 as UTF-8 with its glyphs for 00h-1Fh and 7Fh, CSI 8;rows;cols t and CSI 4;height;width t
+  for a size (the font's height from the BDA), the cursor shown or hidden from its shape; 30 times a second at
+  most, the reader woken so.
+- **Seamless** (`NDM_SEAMLESS`): plain text in the terminal until the program takes its screen (INT 10h's mode set,
+  cursor, scroll or writes; the CRTC's cursor; a write to B8000h, its pages read-only until then, the fault taking
+  the screen); then CSI ?1049h, its screen, and CSI ?1049l at its end. `NDOS RUN /S` and `/T` (its screen from
+  the start) for the tests.
+- **The shell's** (`kernel/shell/shsess.c`): at a terminal (not the PC's own console), a program whose profile has
+  `machine = 1` runs in a seamless machine of its own, in the shell's folder with its variables; the terminal's
+  bytes typed to it, its end the shell's ERRORLEVEL, what it never read the shell's type-ahead. Opt-in until
+  DPMI, EMS and graphics modes are machines' too (N6d-N6f); then machines can be the rule. A folder or path a
+  machine's DOS can't hold (64 and 127 bytes) runs on the system VM as before.
+- **Loop A** (`loopa-ndos` natively): `ndtext` (SCRDRAW's screen played back from the stream, `/T` and seamless,
+  SCRDRAW late's switch by the fault, TIMERTST plain) and `ndshell` (an interactive SSH session: TIMERTST plain,
+  SCRDRAW on the alternate screen, the prompt after it): bf6 and 486.
+
+### N6d, the design (2026-11-29, before building)
+
+A survey of the DPMI host (kernel/dpmi, ~4,000 lines) found it per-context in its data (`struct dpmi_ctx`: CR3,
+LDT, the virtual IDT, callbacks, levels, the locked and real-mode stacks, blocks) but the one system VM's in its
+control path. A machine's thread is closer to a session's (a client on the thread that runs its V86 code) than to an
+app's (whose real-mode calls the VM thread makes for it). The steps, each with its Loop A proof:
+- **N6d.1, real-mode calls on the machine's thread:** `rm_call`'s nest stack and depth per thread (the machine's,
+  the system VM's) instead of `nests[]`/`depth`; its V86 stack and IVT reached through the machine's window; a nest
+  ARPL in the machine's memory that `ndm_exception` passes to `rm_nest_return`; the system VM's hooks (INT 15h's
+  A20, the disk cache's INT 13h, the agent's INT 21h, INT 10h's shot) skipped for a machine; one virtual IF (rm_call's
+  `current->vif`, ndm.c's `m->vif` without VME).
+- **N6d.2, a context of its own:** `m->dpmi` (not `thread->ctx`, which is the machine), loaded by `user_switch` for
+  TU_NDOS when present; its CR3 the machine's space (PDE 0 its own table, the trampoline frame mapped at 3FF000h by
+  `mm_space_set`); `ctx_destroy` freeing only the user region's tables (a new mm helper) and going back to the
+  machine's space; `mm_space_free_low` skipping frames not the machine's own (MM_MAPPED). The mode switch from the
+  machine's INT 2Fh 1687h: the entry's ARPLs (mode switch, nest, raw switch, RETF, term, 32 callbacks: ~80 bytes) in a
+  block from its own MCB chain; `frame_cap` from its profile.
+- **N6d.3, the control path:** `dpmi_return`'s machine branch (its stop, its PIC's IRQs offered to the client's
+  handlers first, its owed ticks), `general_protection`'s ports and HLT to the machine's, `dpmi_trap`'s write to a
+  seamless machine's read-only screen taking it, `dpmi_end` and `crash_report` ending the machine through its DOS,
+  the vendor entry refusing to make an app of a machine's client; `rmcb_owner` and `rm_vector` per machine.
+- **N6d.4, XMS and EMS:** XMS's state per machine over the shared pool (handles owned, freed at its end, capped by
+  its profile; handle 0 through its window; an HMA of its own frames at 100000h-10FFFFh, A20 by its PTEs); EMS: a
+  `struct ems` per machine (ems.c is plain C already; a teardown to add), a 64 KB frame in its empty D0000h, its
+  pages by its PTEs and its window, EMMXXXX0 per machine (`dos_emm_dev` per `dos_m`), GLOS's DOS's bounds widened to
+  the frame.
+- **Loop A:** the dpmi suite's programs (DPMICONF, the DJGPP tests, CWSDPMI's lazy cases), XMSTEST and EMSTEST in
+  two machines at once; then the machines the shell's rule (no profile needed) once N6e and N6f give them graphics.
+- **GLOS's review (2026-11-29):** no reason the nests must stay global; the disk cache's `busy_at`, `cache_busy` and
+  `cache_nest_ended` mean the VM thread's depth (read its, not the current thread's); rm_call's top `current !=
+  vm.thread` (an app's) must tell a machine's thread apart (else its mode set is a system session); the BIOS isn't
+  reentrant: a machine's IVT keeps no vector into the PC's ROM (or one lock round any nested call into F000h/C000h);
+  a machine's Ctrl+C pass-up to its client's handler is ndm's twin of vdos's VC23; the 1687h block allocated before
+  the client's first and freed at the client's end; D0000h out of a machine's UMB chain as its EMS frame; its A20
+  by its PTEs, the 1 MB wrap as the VM's.
+- **As built (2026-11-29, branch n6d; GLOS reviewed each step):**
+  - **Step 1:** dl_* reach the running thread's machine; struct rm_state per thread (nests, and DOS's terminate
+    addresses pending).
+  - **The real-mode entries** are in a read-only BIOS page of each machine, F000:F000-FFFF, not an MCB block: no
+    conventional memory, nothing to free. It holds:
+    - the mode switch, nest return, raw switch, terminate and 32 callback ARPLs, a RETF and an INT 21h;
+    - the XMS entry at F000:F060 (EB 03 90 90 90, ARPL, RETF);
+    - the EMM's device header at FF10:0000, INT 67h at its ARPL at 14h;
+    - FFFF:0000's JMP to an ARPL that ends the machine ("reboot");
+    - the date 01/01/99 and model byte FCh.
+    dpmi_stub() gives the running thread's stub, the loader's for the system VM.
+  - **The client's page directory** shares PDE 0 with the machine (mm_space_new_beside). The trampoline is mapped
+    MM_MAPPED into each machine's table, and mm_space_free_low skips MM_MAPPED frames.
+  - **One virtual IF** (current->vif). Under VME a machine starts with VIF set: before N6d its interrupts were off
+    until its own STI. IRQ 13 goes to the machine whose thread ran, its line open as an AT BIOS leaves it; INT 75h
+    is followed by INT 02h.
+  - **Not a machine's yet:** 0800h above 1 MB (no device of the PC's until N6f; 0508h/0509h below 1 MB map its own
+    pages), the GLOS vendor API, the upper-memory stack slots.
+  - **XMS:** xms.c's state per instance (xms_new). Handle 0 is the machine's own memory, and its handles hold at most
+    its program's profile memory.
+  - **HMA and A20:** 16 frames of its own, taken when A20 is first on, by PTEs; while A20 is off, 100000h-10FFFFh
+    shows its first 64 KB (the wrap).
+  - **EMS:** ems.c per machine, frame at D000h by its PTEs, at most 8 MB (half the free memory, its profile's cap);
+    ems_done gives the pages back at its end. EMMXXXX0 is a device name per dos_m (emm_dev).
+  - **Later:** a default per-machine XMS/EMS cap (only the profile's memory now); A20 by its 8042's D1h or port 92h;
+    INT 15h in a machine (none answered yet): an 87h move bounds-checked against the machine's own blocks (0Ch
+    hands out real physical addresses).
+  - **Loop A (ndos):** ndos_dpmi_case (DPMICONF machine, alone and two pairs at once) and ndos_ext_case (XMSTEST
+    stdout against the system VM's lines, EMSTEST, two of each at once). Free memory is steady between rounds.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

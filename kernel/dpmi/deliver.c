@@ -218,7 +218,7 @@ int dpmi_passup(struct trapframe *tf, u8 n, u32 next)
         return 0;
     if (n != 0x1C && (vm.bi->flags & BI_F_DPMITRACE))
         kprintf("GLOS-DPMI int%02x from=%04x:%04x hooked=%u ivt=%08x\n", n, tf->cs & 0xFFFF, tf->eip & 0xFFFF,
-                dctx->vidt[n].sel != 0, vm_rd32(n * 4u));
+                dctx->vidt[n].sel != 0, dl_rd32(n * 4u));
     if (iret_entry(tf, PE_INT, n, next))
         return 1;
     if (n == 0x23 && !dctx->ending) {           /* IRET: DOS carries on */

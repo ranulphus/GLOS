@@ -1,16 +1,24 @@
 /* XMSTEST - XMS functions and their error codes, as lines on COM1 that are
  * the same under any correct XMS 3.0 driver: no addresses, no sizes that
  * depend on the machine (milestones-m0-m4.md M2: GLOS's server against
- * HIMEMX). "HX-XMSTEST none" without a driver. */
+ * HIMEMX). "HX-XMSTEST none" without a driver.
+ *     XMSTEST stdout   the lines on standard output instead (a native machine of GLOS's has no serial port: N6d) */
 #include <conio.h>
 #include <dos.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
+static int to_stdout;
+
 static void put(char c)
 {
     long spin = 0;
+    if (to_stdout) {
+        if (c != '\r')
+            putchar(c);
+        return;
+    }
     while (!(inp(0x3FD) & 0x20) && ++spin < 100000L) ;
     outp(0x3F8, c);
 }
@@ -87,15 +95,18 @@ static void mv(unsigned long len, unsigned sh, unsigned long so, unsigned dh, un
     call(0x0B, 0, 0, &m);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     union REGS r;
     struct SREGS s;
     unsigned h, h2, i, largest, total;
     int same;
 
-    outp(0x3FB, 0x80); outp(0x3F8, 1); outp(0x3F9, 0); outp(0x3FB, 0x03);
-    outp(0x3FA, 0xC7); outp(0x3FC, 0x03);
+    to_stdout = argc > 1 && !strcmp(argv[1], "stdout");
+    if (!to_stdout) {
+        outp(0x3FB, 0x80); outp(0x3F8, 1); outp(0x3F9, 0); outp(0x3FB, 0x03);
+        outp(0x3FA, 0xC7); outp(0x3FC, 0x03);
+    }
     r.x.ax = 0x4300;
     int86(0x2F, &r, &r);
     if (r.h.al != 0x80) {

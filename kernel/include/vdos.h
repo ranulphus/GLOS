@@ -18,9 +18,16 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);
    (rm_nest_end) rather than killing into it, and the call in progress is given up (vdos.c, N7). */
 int vdos_window_depth(void);                    /* the open window's nested call's depth (rm_nest_end's), 0: none */
 int vdos_arpl(struct trapframe *tf);    /* a #UD at INT 21h's or 20h's ARPL: 1 if it was one, answered */
+
+/* Native machines on the system VM's drives (N6a, kernel/vm/ndm.c): its fixed disks' volumes (no floppy drive, CD
+   or disk that comes and goes: those are its alone yet) put in m's table as they are now, the others there taken
+   out; how many. Each volume's lock keeps the machines' calls and the system VM's apart; a machine's disk work is
+   done on its own thread (GLOS's IDE driver while the disk cache traps INT 13h) or posted to the VM thread (a
+   BIOS's disk). */
+struct dos_m;
 struct fsv_vol;
-/* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. (CK3's
-   CHKDSK /F; the same as N6a's, which takes one copy at its merge.) */
+int vdos_machine_drives(struct dos_m *m);
+/* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. */
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
 
 #endif

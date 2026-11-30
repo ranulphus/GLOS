@@ -59,7 +59,10 @@ void ide_wait_hook(void (*fn)(void), void (*nap)(void)) { wait_hook = fn, wait_n
 static unsigned long k_ms(void *ctx)
 {
     (void)ctx;
-    if (patient == current) {
+    /* (A native machine's thread is patient too, N6a: its disk waits leave the processor to the others. The
+       hooks are the system VM's alone.) */
+    if (patient == current || current->user == TU_NDOS) {
+        int vm_own = patient == current;
         /* The system VM's DOS at work (kernel/vm/vdos.c): its call runs with interrupts on, as a program's wait
            for its disk does in the VM, so the clock ticks and other threads have their turns by the scheduler's
            own choice. (Until 2026-11-24 each look at the clock here gave the rest of the turn away, thread_yield:
@@ -70,7 +73,7 @@ static unsigned long k_ms(void *ctx)
         u32 now;
 
         sti();
-        if (wait_hook)
+        if (wait_hook && vm_own)
             wait_hook();
         /* A wait that goes on is slept through a tick at a time after the first looks: the BIOS waits for a
            disk with the processor halted, and a wait that kept looking took this thread's full share of it
@@ -79,7 +82,7 @@ static unsigned long k_ms(void *ctx)
         if (now != at)
             at = now, looks = 0;
         else if (++looks >= 64) {
-            if (wait_nap)
+            if (wait_nap && vm_own)
                 wait_nap();
             else
                 thread_wait(&nap, now + 1 ? now + 1 : 1);   /* (0 would be no end to it) */
@@ -119,6 +122,8 @@ static void k_hold(void *ctx, int on)
     }
     irq_restore(f);
 }
+
+void ide_hold(int on) { k_hold(0, on); }
 
 static const struct ata_io kio = { k_in8, k_out8, k_in16s, k_out16s, k_ms, 0, k_hold };
 

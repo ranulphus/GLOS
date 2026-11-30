@@ -109,12 +109,15 @@ struct vm_work {
     u32 patience;                       /* ticks */
     u32 posted;                         /* the tick it was posted at */
     volatile u8 state;                  /* VW_ */
+    u8 inline_ok;                       /* it may run inside a call the VM thread is in (its BIOS calls nest, tf is
+                                           0): while that thread waits for a lock (kmutex.c), the poster may hold it */
 };
 int vm_post(struct vm_work *w);         /* 0, or -1: another is waiting */
 int vm_unpost(struct vm_work *w);       /* 1: withdrawn; 0: it has run or is running */
 int vm_work_due(void);                  /* posted work could run now */
 int vm_work_running(void);
 void vm_work_turn(struct trapframe *tf);        /* at a return to user mode */
+int vm_work_inline(void);               /* inline_ok work run now, inside a call (the VM thread's, kmutex.c): 1 if it ran */
 
 void vm_start(struct bootinfo *bi);              /* sets up and creates the VM thread */
 void vm_kick(void);                             /* the VM may have something to do: wake it */
@@ -240,6 +243,19 @@ void vm_int15_tick(u32 now);
 void xms_init(struct bootinfo *bi);
 void xms_call(struct trapframe *tf);
 void xms_figures(u32 *used_kb, u32 *free_kb);   /* (MEM) handed out, and left */
+/* A native machine's XMS (N6d, ndm.c): its own handles, HMA and A20 over the same frames; handle 0's addresses
+   (seg:off, up to 10FFEFh) its own memory, through low (0, or -1 where it has none); cap_kb what its handles may
+   hold (0: no cap). */
+struct xms;
+struct xms_host {
+    void *ctx;
+    int (*low)(void *ctx, u32 lin, u8 *buf, u32 n, int write);
+    void (*a20_set)(void *ctx, int on);
+    int (*a20_get)(void *ctx);
+};
+struct xms *xms_new(const struct xms_host *h, u32 cap_kb);     /* 0 without memory */
+void xms_free(struct xms *x);                   /* its blocks given back */
+void xms_call_in(struct xms *x, struct trapframe *tf);  /* its entry: AH the function */
 int phys_copy(u32 dst, u32 src, u32 len);       /* physical addresses, any overlap */
 int phys_owned(u32 base, u32 len);              /* 1 if GLOS owns any of it */
 
