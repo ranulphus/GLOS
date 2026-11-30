@@ -881,7 +881,8 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
         while (*p == ' ')
             p++;
         for (i = 0; *p && *p != ' ' && i < sizeof key - 1; p++)
-            key[i++] = *p >= 'A' && *p <= 'Z' ? *p + 32 : *p;
+            key[i++] = *p >= 'A' && *p <= 'Z' && strcmp(sec, "open") ? *p + 32 : *p;    /* ([open]'s keys are
+                                                   extensions, kept as typed: .TXT stays .TXT, gate 3's config) */
         key[i] = 0;
         while (*p == ' ')
             p++;
