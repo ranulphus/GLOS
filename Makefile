@@ -921,7 +921,7 @@ loopa-time: all dos-tests check-deps
 # The smoke tier (tests/loopa/smoke.py): one boot per profile, six side by side, the suites' own test programs
 # as steps in that boot; about ten minutes, after every change. The merge gate stays for the rest.
 loopa-smoke: all apps dos-tests native-loader build/kernel/GLOSK.PAK gui-goldens build/dj/NETTEST.EXE build/dj/APITEST.EXE \
-             build/dj/AUDTEST.EXE build/apps/RECORDER.EXE check-deps
+             build/dj/AUDTEST.EXE build/apps/RECORDER.EXE build/glos/KEYS/PKG/GLOS.PUB check-deps
 	$(Q)python3 tests/loopa/smoke.py
 loopa-netapp: all build/dj/NETTEST.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py netapp -j $(JOBS)
