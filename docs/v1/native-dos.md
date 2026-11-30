@@ -1620,6 +1620,80 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Loop A:** GFXTEST (13, 4, 6, h: a known picture; t: text, checked by its own INT 10h 08h so whatever the
   card's font) and NDOS FRAME id (the CRC32s of the memory and the DAC) in ndos_gfx_case (`ndgfx`).
 
+### N6f, the design (2026-11-30, before building)
+
+**What the owner has decided (2026-11-29):**
+- **Alt+Enter** takes a windowed machine full-screen on the real card, and takes it back again.
+- A mode that can't be windowed (planar, mode X, VESA) takes the real card at once.
+- **Ctrl+Alt+Tab** gives the screen to the desktop or to another machine (Alt+Tab stays the desktop's).
+- A graphics machine in the background pauses, and its sound is silent; a text machine in the background runs on,
+  and is heard.
+- A program's profile may say it starts full-screen.
+
+- **One screen machine at a time.** At most one machine has the real card: the screen machine. While it does,
+  the desktop is down as for a session (display_session's way: the hardware cursor off, the VGA's memory no
+  longer hidden, text mode, the keyboard the machine's). Unlike a session, GLOS's apps and the other machines go
+  on running; only their drawing waits. The Terminal's tab of a full-screen machine says so ("full-screen:
+  Ctrl+Alt+Tab"). A second machine that sets a planar or VESA mode while another has the screen is paused at once,
+  as if switched away from. It waits for Ctrl+Alt+Tab, and its tab says so.
+- **Its mode sets go to the real BIOS through the system VM.** This is how the desktop already sets its modes:
+  display.c's vbe(), rm_call on context 0. The machine's INT 10h 00h, 4F02h, and the calls that read or set the
+  card (10h's palette and DAC calls, 11h's fonts, 12h, 1Ah, 1Bh, 1Ch, 4F00h-4F0Ah) are made there with its
+  registers. Their buffers are copied between the machine's memory and the stub's (glos shot's way), and the
+  BIOS data the BIOS changes is copied back into the machine's own: 449h-466h, 484h-48Ah, 4A8h. The text
+  services of a full-screen text mode go the same way. A machine never runs the card's ROM itself: no ROM, PCI
+  BIOS or unreal-mode trick has to work in V86.
+- **Its memory and ports are the card's.** The real A0000h-BFFFFh is mapped into its space in place of its own
+  frames, which are kept for its window. Its VGA ports (3B0h-3DFh) are forwarded to the card in in8/out8 (and
+  16-bit accesses split). A banked VESA mode's window function, which 4F01h names as a far pointer into the ROM,
+  is given as an entry in the machine's own BIOS page (F000:F0xx), which makes 4F05h. A DPMI client's 0800h for
+  the card's linear frame buffer (and only that range) is mapped while it has the screen. Every port trapping is
+  the first build; if the 486 (no VME) shows mode X's plane switches too slow (measured: a loop of 3C4h/3C5h
+  pairs, fps trapped against direct), the VGA ports are opened in the TSS's map while the screen machine's thread
+  runs and closed at every switch from it (6 bytes).
+- **Switching away and back.** Switching away happens on Ctrl+Alt+Tab, on Alt+Enter back to a window, and on
+  another machine taking the screen. The machine is paused: its thread isn't run, its PIT's ticks and its Sound
+  Blaster stop, and its clock is left behind as a paused DOS's would be. The card's state is then read into the
+  machine's own copy:
+  - the registers: miscellaneous output, sequencer, CRTC, graphics controller, attribute controller, the DAC;
+  - in a VGA mode, its 256 KB of planes, read one at a time (read map select, chain-4 and odd/even off for the read);
+  - in a VESA mode, the mode's number, the part of the frame buffer it shows (pitch x height, by the LFB or the
+    banks), the start (4F07h) and the window (4F05h).
+  Then the desktop's mode is set again and repainted (display_session's end). Back to the machine: the desktop
+  goes down, the mode is set by its number through the system VM, the registers are written back in the VGA's
+  order (sequencer reset, miscellaneous, sequencer, CRTC unlocked, CRTC, graphics, attribute, DAC), the memory
+  plane by plane, and the machine resumes. Extended (SVGA) registers aren't saved as such: the VESA mode set
+  makes them again, and memory, DAC, start and window are put back on top.
+- **Alt+Enter for a windowed mode (13h, CGA's 4/5/6, a text mode).** The real mode is set to the same number. The
+  machine's own frames are copied into the card's memory (13h's 64 KB as they are; CGA's B8000h halves as a VGA
+  keeps them), along with the DAC or CGA palette from vvga's state. Then the card's memory is mapped, and the
+  window shows "full-screen". Alt+Enter again reads the card's memory and DAC back into its frames and vvga,
+  maps its own frames again, and the Terminal's tab draws it as before. Hercules has no VGA mode: its Alt+Enter is
+  refused and it stays in its window (said in the tab).
+- **Keys and the mouse.** The screen machine has the keyboard, and GLOS catches only Ctrl+Alt+Tab, Alt+Enter and
+  the kill hotkey. INT 33h's moves come from the real mouse in the mode's own coordinates.
+- **The profile.** `full = 1` in a program's [program NAME.EXT] makes its machine take the screen at its start;
+  `full = 0` (the default) starts it in a window.
+
+**Loop A (86Box's VGA and its Matrox, natively):**
+1. GFXTEST 13 windowed, then Alt+Enter: the real screen's shot is the window's picture at 1:1. Alt+Enter again:
+   the tab's picture is the same as before.
+2. A planar test (12h: a known pattern in all four planes) takes the screen. Ctrl+Alt+Tab shows the desktop, and
+   back again the picture is the same, every plane put back.
+3. A mode X program the same way.
+4. VESA 640x480x8, banked (Open Watcom) and by the LFB (DJGPP), the same way.
+5. A full-screen program's tick count stops while it is switched away from.
+6. Two machines: the second's planar mode set waits paused until Ctrl+Alt+Tab.
+7. On the 486: the port cost (the measurement above).
+
+**The order:**
+- N6f.1: the screen machine (desktop down, mode sets through the system VM, the real memory and ports) for VGA modes.
+- N6f.2: switching (pause, the state read and written back, Ctrl+Alt+Tab).
+- N6f.3: Alt+Enter for the windowed modes.
+- N6f.4: VESA, banked and LFB.
+- N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
+  card's own registers and the trap cost are real.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
