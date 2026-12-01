@@ -232,7 +232,7 @@ void vm_idle(u32 until)
            && !(until && (s32)(timer_ticks() - until) >= 0)
            && !(vm.idle_agent && (vm.notice_due || vm.reboot_req))
            && !(vm.idle_agent && (agent_vm_wake_pending() || app_vm_pending() || display_vm_pending()
-                                  || bdisk_vm_pending()))
+                                  || bdisk_vm_pending() || nds_vm_pending()))
            && !(vm.idle_cmd && cmdcom_pending()))
         thread_block(&vm.waitq);
     vm.waiting = 0;
@@ -1665,7 +1665,7 @@ static void vm_gp(struct trapframe *tf)
             vm_idle(0);
             if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req || vm.notice_due || vm_work_due()
                 || (current->vif && vpic_pending(&vm.pic)) || agent_vm_wake_pending() || display_vm_pending()
-                || bdisk_vm_pending())
+                || bdisk_vm_pending() || nds_vm_pending())
                 break;                          /* (other work for the VM has its turn by the stub's asking, as it had) */
             vm.idle_agent = 0;                  /* (the VM is not idle while it makes the call) */
             vm.idle_cmd = 0;

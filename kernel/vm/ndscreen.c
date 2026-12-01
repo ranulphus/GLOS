@@ -82,6 +82,8 @@ void nds_give(u32 id)
 
 u32 nds_owner(void) { return s.owner; }
 
+int nds_vm_pending(void) { return s.kind != R_NONE; }
+
 int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len)
 {
     int res;

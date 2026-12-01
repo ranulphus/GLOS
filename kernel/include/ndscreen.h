@@ -23,5 +23,6 @@ int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len);
 /* The BIOS's video data (0040:0049h-0066h, 0084h-008Ah) as the system VM has it, for the owner's own copy. */
 void nds_bda(u8 *b49, u8 *b84);
 void nds_vm_turn(void);                         /* the VM thread, at the stub's NEXT */
+int nds_vm_pending(void);                       /* a request waits for nds_vm_turn (vm_idle wakes for it) */
 
 #endif
