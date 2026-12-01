@@ -2904,7 +2904,7 @@ def termalt_case(profile, vcard, card):
 
 
 def termfull_case(profile, vcard, card):
-    """N6f.5 (docs/v1/native-dos.md, N6f): a program whose profile says machine = 1 and full = 1, started from the
+    """N6f.5 (docs/v1/native-dos.md, N6f): a program whose profile says machine = 1 and screen = full, started from the
     Terminal's shell (SCRDRAW, a text program), has its machine put on the PC's card full-screen from its start (as
     Alt+Enter would: GLOS-NDOS ... alt-enter mode=03, the desktop down for it); when it ends the screen is given
     back and the desktop's own mode is there again (800x600x16). Ends with 0."""
@@ -2913,8 +2913,8 @@ def termfull_case(profile, vcard, card):
     name = "termfull-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
-    cfg = batfile("termfull-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6f.5's full = 1", "[program SCRDRAW.EXE]",
-                                                "machine = 1", "full = 1"])
+    cfg = batfile("termfull-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6f.5's screen = full", "[program SCRDRAW.EXE]",
+                                                "machine = 1", "screen = full"])
     agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
                                         "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
                                         "--file", cfg + "=/TEST/GLOS.CFG",
@@ -17485,7 +17485,7 @@ def main():
             return 0 if all(r[1] for r in matrix(termgfx_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termalt":    # (DESK_ONLY=termalt: Alt+Enter to the card and back, N6f.3)
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
-        if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: full = 1 from its start, N6f.5)
+        if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: screen = full from its start, N6f.5)
             return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
@@ -17495,7 +17495,7 @@ def main():
         res += matrix(termmachine_case, roms, a.jobs)   # ... and a machine's program in it, natively (N6c)
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
-        res += matrix(termfull_case, roms, a.jobs)      # ... and full = 1 from a program's start (N6f.5)
+        res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

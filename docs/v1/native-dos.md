@@ -1720,7 +1720,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Keys and the mouse.** The screen machine has the keyboard, and GLOS catches only Ctrl+Alt+Tab, Alt+Enter and
   the kill hotkey. INT 33h's moves come from the real mouse in the mode's own coordinates.
 - **The profile.** `full = 1` in a program's [program NAME.EXT] makes its machine take the screen at its start;
-  `full = 0` (the default) starts it in a window.
+  `full = 0` (the default) starts it in a window. (As built: the profile's existing `screen = full`, below.)
 
 **Loop A (86Box's VGA and its Matrox, natively):**
 1. GFXTEST 13 windowed, then Alt+Enter: the real screen's shot is the window's picture at 1:1. Alt+Enter again:
@@ -1738,7 +1738,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - N6f.2: switching (pause, the state read and written back, Ctrl+Alt+Tab).
 - N6f.3: Alt+Enter for the windowed modes.
 - N6f.4: VESA, banked and LFB.
-- N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
+- N6f.5: the profile's full-screen start, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
   card's own registers and the trap cost are real.
 
 ### N6f.1, as built: the screen machine for VGA modes (2026-12-01, branch n6f)
@@ -1794,9 +1794,9 @@ refitting it; the shell's lines come back at the program's end, as for text.
   tab to the card by 86Box's Alt+Enter and back, g200 and vbe). Waits are in the guest's time: 86Box runs at a
   third of real time on a busy host.
 - **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
-  start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
+  start with the desktop up, not seen again. VESA is N6f.4; the profile's full-screen start and the benches are N6f.5.
 
-### N6f.4 and N6f.5, as built: VESA and the profile's `full` (2026-12-01, branch n6f4)
+### N6f.4 and N6f.5, as built: VESA and the profile's `screen = full` (2026-12-01, branch n6f4)
 
 - **VBE through the system VM** (kernel/vm/ndm.c, its VESA part): 4F00h and 4F01h are made by the card's BIOS as
   the machine's other calls are (ndscreen.c), their blocks up to 1 KB in a DOS block of the system VM's
@@ -1820,17 +1820,18 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **The VM thread's wait** ends for the screen machine's requests too (nds_vm_pending, beside the desktop's,
   apps' and disks'), so a machine's BIOS call never waits for the system VM's next tick once that thread really
   idles with the desktop up.
-- **The profile** (N6f.5): `full = 1` in a program's [program NAME.EXT], with `machine = 1`, puts its machine on
-  the card from its start as Alt+Enter would (kernel/shell/shsess.c: ndm_full). A text program takes the card in
-  its text mode; Alt+Enter brings it to its window.
+- **The profile** (N6f.5): the program's existing `screen = full` (the Control Panel's Screen, the Games app's
+  full-screen choice), with `machine = 1`, puts its machine on the card from its start as Alt+Enter would
+  (kernel/shell/shsess.c: ndm_full). A text program takes the card in its text mode; Alt+Enter brings it to its
+  window. (A key of its own, `full = 1`, was built first: it duplicated Screen, and its Control Panel row's
+  letter was Folder's.)
 - **Loop A:** ndvesa (GFXTEST v: 101h banked, by Open Watcom, its picture on the card 0 pixels differing; VESALFB,
   DJGPP: 4101h and the LFB by DPMI 0800h, the same; bf6 with vbe and g200), ndswitch v-desk (101h away and back
-  with the desktop up, pixel-exact), termfull (SCRDRAW with full = 1 from the Terminal: on the card from its
+  with the desktop up, pixel-exact), termfull (SCRDRAW with screen = full from the Terminal: on the card from its
   start, the desktop's 800x600x16 back after it; g200 and vbe). loopa-ndos 31 of 31 and loopa-desk 24 of 24
   natively (devserver, d4b4ab9 and e1cb814).
 - **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
-  port-trap cost of mode X against the TSS's I/O map); the Control Panel's new profile row (control's fixed
-  masks: run NATIVE_ONLY=control before the merge).
+  port-trap cost of mode X against the TSS's I/O map).
 
 ## N7: Loop A and the gate on native boots
 
