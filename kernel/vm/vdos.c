@@ -26,7 +26,6 @@
 #include "mm.h"
 #include "timer.h"
 #include "vm.h"
-#include "nic.h"
 #include "../drv/ide.h"
 #include "../ndos/dos21.h"
 #include "../ndos/dtime.h"
@@ -505,15 +504,6 @@ static void mount_c(void)
         kprintf("GLOS-NATIVE step=c dl=%02x disk=%s mount=%d: by the BIOS's calls again\n", dl, cdev->model, r);
         memset(&own, 0, sizeof own);
         cdev = 0, cbios = 1;
-    }
-    if (r != 0 && cbios && nic0) {              /* (bench H's diagnosis, 2026-12-01: its BIOS's reads came back wrong
-                                                   while GLOS's RTL8110SC ran; the card stopped, the mount again) */
-        kprintf("GLOS-DIAG mount=%d with card=%s running: the card stopped, again\n", r, nic0->name);
-        nic_leave();
-        memset(&own, 0, sizeof own);
-        own.dev = 0, own.bd = bdsk, own.base = cbase;
-        r = nv_mount(&own);
-        kprintf("GLOS-DIAG mount=%d after the card stopped\n", r);
     }
     letter = vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES ? (int)vm.bi->boot_drive - 1 : 2;
     vd.vol[letter] = r == 0 ? &own.v : 0;
