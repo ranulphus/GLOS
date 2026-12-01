@@ -37,6 +37,7 @@
 #include "mga/hal.h"
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
+#include "mga/crtc.h"
 
 #define OWN_SCREEN 1u                           /* (VRAM owners) */
 #define OWN_CURSOR 2u
@@ -324,6 +325,65 @@ static int up(u8 *pix, u32 lfb, u32 pitch, u32 bpp, u32 h, u32 bytes)
     kprintf("GLOS-MGA up %s vram=%u screen=%x+%u pitch=%u bpp=%u\n", mga.name, m.vram, m.screen.color_off, bytes,
             m.screen.pitch_px, bpp);
     return 1;
+}
+
+/* ---- (display modes M3) modes GLOS times itself: RetroGPU's hal/src/crtc.c on the card */
+
+/* The G100, G200 and G400 (not the G450 or G550: their PLL is another, not yet measured): the most their pixel
+   clock goes to (kHz; the G400's DAC 300 MHz, its specification; the G200's and G100's inferred, to check against
+   their specifications before silicon). 0: no own modes. */
+u32 mga_own_max_khz(void)
+{
+    if (!m.found || (mga.device_id == 0x0525 && mga.revision >= 0x80) || mga.device_id == 0x2527)
+        return 0;
+    return mga.family == MGA_FAMILY_G400 ? 300000 : mga.family == MGA_FAMILY_G200 ? 250000
+        : mga.family == MGA_FAMILY_G100 ? 220000 : 0;
+}
+
+static int mapped(void)
+{
+    if (!m.mapped) {
+        if (mga_map(&mga) != 0)
+            return 0;
+        m.mapped = 1;
+    }
+    return 1;
+}
+
+int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 ref_khz, u32 *pclk_khz)
+{
+    struct mga_crtc_set s;
+    struct mga_pll p;
+    u32 max = mga_own_max_khz();
+    if (!max || !mapped() || t->pclk_khz > max)
+        return -1;
+    if (mga_crtc_compute(t, bpp, pitch_px, zoom, 0, &s) != 0) {
+        kprintf("GLOS-MGA own refused=crtc %ux%u total=%ux%u bpp=%u pitch=%u zoom=%u\n", t->h_active, t->v_active,
+                hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
+        return -1;
+    }
+    if (mga_pll_compute(t->pclk_khz, ref_khz, mga.family == MGA_FAMILY_G400 ? 310000 : max, &p) != 0) {
+        kprintf("GLOS-MGA own refused=pll pclk=%u ref=%u\n", t->pclk_khz, ref_khz);
+        return -1;
+    }
+    if (mga_mode_set(&s, &p) != 0) {
+        kprintf("GLOS-MGA own failed=pll-lock m=%u n=%u ps=%x\n", p.m, p.n, p.ps);
+        return -1;
+    }
+    *pclk_khz = p.khz;
+    return 0;
+}
+
+int mga_own_read(u32 *pclk_mul, u32 *pclk_div, u32 *htotal, u32 *vtotal, u32 *misc)
+{
+    struct mga_pll p;
+    if (!m.found || !mapped())
+        return -1;
+    mga_mode_read(&p, htotal, vtotal);
+    *pclk_mul = (p.n & 0x7Fu) + 1;              /* (Fo = Fref x mul / div) */
+    *pclk_div = ((p.m & 0x1Fu) + 1) * ((p.ps & 7u) + 1);
+    *misc = MGA_RD8(0x1FCC);
+    return 0;
 }
 
 void mga_display_down(void)

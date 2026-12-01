@@ -50,6 +50,7 @@
 #include "radeon.h"
 #include "timing.h"
 #include "mode/edid.h"
+#include "mode/timing.h"
 #include "sched.h"
 #include "timer.h"
 #include "vm.h"
@@ -94,6 +95,14 @@ static struct {
     u8 edid_raw[4 * EDID_BLOCK];                /* the base block and up to three extension blocks */
     struct edid_info mon;
     char edid_file[96];                         /* (2) the override's path */
+    /* Modes GLOS times itself (display modes M3: a Matrox G100-G400, RetroGPU's hal/src/crtc.c): the sizes the
+       BIOS lacks that the monitor has or takes, each with its timing; the one the desktop is in (-1: a BIOS's) */
+    struct own_mode { u16 w, h; u8 zoom; struct hal_timing t; } own[48];
+    u32 nown;
+    int own_i;
+    u32 pll_ref;                                /* the pixel PLL's reference, kHz (measured once; 0: not yet) */
+    u32 own_pclk;                               /* the clock the PLL made for the mode now */
+    u32 own_pitch;                              /* ... its pitch (bytes) */
     u16 hz;                                     /* the refresh the card was set to, in hundredths of a Hz (0: the
                                                    BIOS's own) */
 } d;
@@ -254,6 +263,9 @@ static int edid_override(u32 seg)
    into the block at 100h (1 KB filled with A5h first: how far the BIOS wrote is logged if past the 128 bytes),
    parsed whole (RetroGPU's mode/edid.c), or an override's in its place. Asked once, at the first mode set (a
    monitor plugged in later is seen at GLOS's next start). */
+static void list_modes(void);
+static void own_list(void);
+
 static void edid_read(u32 seg)
 {
     u8 *b = vm_ptr((seg << 4) + 0x100);
@@ -297,6 +309,8 @@ static void edid_read(u32 seg)
                 d.edid.pclk_max);
     else
         kprintf("GLOS-DISPLAY edid name=\"%s\" %s no-range\n", d.edid.name, d.edid.digital ? "digital" : "analogue");
+    if (d.listed)                               /* (the list made before the monitor was read: again, with its modes) */
+        list_modes();
     if (d.mon.preferred >= 0) {
         const struct edid_mode *m = &d.mon.modes[d.mon.preferred];
         kprintf("GLOS-DISPLAY monitor maker=%s product=%04x native=%ux%u@%u.%03u modes=%u blocks=%u from=%s\n",
@@ -605,8 +619,125 @@ static void list_modes(void)
         }
         d.modes[k] = v;
     }
+    own_list();
     d.listed = 1;
     kprintf("GLOS-DISPLAY modes=%u\n", d.nmodes);
+}
+
+/* ---- (display modes M3) modes GLOS times itself */
+
+/* Standard sizes of every shape, timed by DMT where it has them (60 Hz), else CVT (reduced blanking for a digital
+   monitor): offered up to the monitor's native size, where its BIOS has no mode of that size. */
+static const u16 std_sizes[][2] = { { 1280, 720 }, { 1280, 768 }, { 1280, 800 }, { 1280, 960 }, { 1280, 1024 },
+    { 1360, 768 }, { 1366, 768 }, { 1400, 1050 }, { 1440, 900 }, { 1600, 900 }, { 1600, 1200 }, { 1680, 1050 },
+    { 1920, 1080 }, { 1920, 1200 }, { 2048, 1152 }, { 2560, 1440 }, { 2560, 1600 } };
+
+static int bios_has(u32 w, u32 h)
+{
+    u32 k;
+    for (k = 0; k < d.nmodes; k++)
+        if (d.modes[k].w == w && d.modes[k].h == h)
+            return 1;
+    return 0;
+}
+
+static int own_fits(const struct hal_timing *t, u32 max_khz)
+{
+    const struct edid_info *e = &d.mon;
+    u32 khz_line = hal_timing_hz_line(t) / 1000, hz = (hal_timing_mhz(t) + 500) / 1000;
+    if (t->pclk_khz > max_khz || (t->flags & HAL_T_INTERLACE))
+        return 0;
+    if (e->has_limits && ((e->max_pclk_khz && t->pclk_khz > e->max_pclk_khz) || khz_line > e->hmax || khz_line < e->hmin
+                          || hz > e->vmax || hz < e->vmin))
+        return 0;
+    return 1;
+}
+
+static void own_add(u32 w, u32 h, const struct hal_timing *t)
+{
+    u32 k;
+    if (d.nown >= ARRAY_SIZE(d.own) || bios_has(w, h))
+        return;
+    for (k = 0; k < d.nown; k++)
+        if (d.own[k].w == w && d.own[k].h == h)
+            return;
+    d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = 1;
+    d.own[d.nown].t = *t;
+    d.nown++;
+}
+
+/* The own modes, and each at the depths the BIOS has (its modes are the base an own one is set from): into the
+   list. The VM thread, after the EDID and the BIOS's list. No EDID: none (a monitor that says nothing is asked for
+   no size its BIOS hasn't). */
+static void own_list(void)
+{
+    u32 max = mga_own_max_khz(), i, k, b, nw = 0, nh = 0, depths = 0;
+    struct hal_timing t;
+    d.nown = 0;
+    if (!max || !d.edid_src)
+        return;
+    if (d.mon.preferred >= 0)
+        nw = d.mon.modes[d.mon.preferred].w, nh = d.mon.modes[d.mon.preferred].h;
+    for (i = 0; i < d.mon.nmodes; i++) {        /* (the monitor's own, at their exact timings) */
+        const struct edid_mode *e = &d.mon.modes[i];
+        if ((e->flags & EDID_M_TIMED) && own_fits(&e->t, max))
+            own_add(e->w, e->h, &e->t);
+    }
+    for (i = 0; i < ARRAY_SIZE(std_sizes); i++) {
+        u32 w = std_sizes[i][0], h = std_sizes[i][1];
+        if (nw && (w > nw || h > nh))
+            continue;
+        if (hal_timing_dmt(w, h, 60, 0, &t) != 0 || !own_fits(&t, max))
+            if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, max))
+                if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, max))
+                    continue;
+        own_add(w, h, &t);
+    }
+    for (k = 0; k < d.nmodes; k++)
+        depths |= 1u << (d.modes[k].bits / 8);
+    for (i = 0; i < d.nown; i++)
+        for (b = 8; b <= 32; b *= 2) {
+            struct display_mode v, tmp;
+            if (b == 24 || !(depths & (1u << (b / 8))) || d.nmodes == DISPLAY_MODES)
+                continue;
+            v.w = d.own[i].w, v.h = d.own[i].h, v.bits = (u16)b;
+            for (k = d.nmodes++; k && (d.modes[k - 1].w > v.w || (d.modes[k - 1].w == v.w && (d.modes[k - 1].h > v.h
+                 || (d.modes[k - 1].h == v.h && d.modes[k - 1].bits > v.bits)))); k--) {
+                tmp = d.modes[k - 1];
+                d.modes[k] = tmp;
+            }
+            d.modes[k] = v;
+        }
+    kprintf("GLOS-DISPLAY own-modes=%u max-pclk=%u\n", d.nown, max);
+}
+
+static int own_find(u32 w, u32 h)
+{
+    u32 i;
+    for (i = 0; i < d.nown; i++)
+        if (d.own[i].w == w && d.own[i].h == h)
+            return (int)i;
+    return -1;
+}
+
+/* The pixel PLL's reference (kHz), from the BIOS's own mode just set: its PLL (set C, MISC clksel 11b), its totals,
+   the retraces timed: the clock, so the reference. 27 MHz (the G400 specification's; bench A's G400) or 14.318
+   MHz (86Box's model, which its BIOS's tables need) when within 3%; 27 MHz if it can't be measured. */
+static u32 pll_ref_measure(void)
+{
+    u32 mul, div, ht, vt, misc, hz, khz, ref;
+    if (mga_own_read(&mul, &div, &ht, &vt, &misc) != 0 || (misc & 0x0C) != 0x0C || !(hz = display_measure_hz())) {
+        kprintf("GLOS-DISPLAY pll-ref=27000 (not measured)\n");
+        return 27000;
+    }
+    khz = div64_32((u64)ht * vt * hz, 100000u);
+    ref = div64_32((u64)khz * div, mul);
+    kprintf("GLOS-DISPLAY pll-ref measured=%u pclk=%u total=%ux%u hz=%u.%02u\n", ref, khz, ht, vt, hz / 100, hz % 100);
+    if (ref > 14318 * 97 / 100 && ref < 14318 * 103 / 100)
+        return 14318;
+    if (ref > 27000 * 97 / 100 && ref < 27000 * 103 / 100)
+        return 27000;
+    return ref;
 }
 
 /* The screen's power (VBE/PM, 4F10h; the VM thread): what the card can do, asked once; then the state. */
@@ -731,7 +862,37 @@ static int mode_set(void)
     u32 pitch;
     void *fb;
 
+    if (!d.edid_asked) {                        /* (the monitor and its modes first: the size asked for may be one
+                                                   only they have, display modes M3) */
+        u32 seg = big_get();
+        if (seg) {
+            edid_read(seg);
+            big_put(seg);
+        }
+    }
+    if (!d.listed)
+        list_modes();
+    if (!d.mode)
+        d.own_i = -1;                           /* (a size found anew; the same again, refresh's: it stays) */
     if (!d.mode && !(d.mode = (u16)find(m))) {
+        u32 w = d.w, h = d.h;                   /* (display modes M3: one GLOS times, from a BIOS mode of the depth) */
+        int oi = own_find(w, h);
+        if (oi >= 0) {
+            d.w = 640, d.h = 480;               /* (the base: any of the BIOS's at the depth, 640x480 first) */
+            d.mode = (u16)find(m);
+            if (!d.mode) {
+                u16 list[128];
+                u32 n = bios_modes(list, ARRAY_SIZE(list)), i;
+                for (i = 0; i < n && !d.mode; i++)
+                    if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
+                        d.mode = list[i];
+            }
+            d.w = (u16)w, d.h = (u16)h;
+            if (d.mode)
+                d.own_i = oi;
+        }
+    }
+    if (!d.mode) {
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
         return -1;
     }
@@ -744,9 +905,25 @@ static int mode_set(void)
     memset(&r, 0, sizeof r);
     r.eax = 0x4F02;
     r.ebx = d.mode | 0x4000u;                   /* with its linear framebuffer */
-    if (!vbe_set(&r, d.w, d.h)) {
+    if (d.own_i >= 0 ? !vbe(&r) : !vbe_set(&r, d.w, d.h)) {
         kprintf("GLOS-DISPLAY error=mode-set mode=%x ax=%04x\n", d.mode, r.eax & 0xFFFF);
         return -1;
+    }
+    if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
+        const struct own_mode *o = &d.own[d.own_i];
+        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (d.w / o->zoom + per - 1) / per * per;
+        if (!d.pll_ref)
+            d.pll_ref = pll_ref_measure();
+        if (mga_own_mode(&o->t, d.bpp, px, o->zoom, d.pll_ref, &d.own_pclk) != 0) {
+            memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
+            r.eax = 0x4F02;
+            r.ebx = d.mode | 0x4000u;
+            vbe(&r);
+            text_mode();
+            kprintf("GLOS-DISPLAY error=own-mode %ux%ux%u pclk=%u\n", d.w, d.h, d.bpp, o->t.pclk_khz);
+            d.mode = 0, d.own_i = -1;
+            return -1;
+        }
     }
     f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : 32);
     f.rsize = m[0x1F], f.rpos = m[0x20], f.gsize = m[0x21], f.gpos = m[0x22], f.bsize = m[0x23], f.bpos = m[0x24];
@@ -757,6 +934,11 @@ static int mode_set(void)
             f.rsize = m[0x36], f.rpos = m[0x37], f.gsize = m[0x38], f.gpos = m[0x39], f.bsize = m[0x3A], f.bpos = m[0x3B];
     }
     d.phys = le32(m + 0x28);
+    if (d.own_i >= 0) {                         /* (its own pitch: the width in 128 bits) */
+        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4;
+        pitch = (d.w + per - 1) / per * per * (f.bpp / 8u);
+        d.own_pitch = pitch;
+    }
     if (!(fb = mm_fb_map(d.phys, pitch * d.h))) {
         text_mode();
         kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * d.h);
@@ -772,12 +954,27 @@ static int mode_set(void)
     vkbc_desk(!d.held);
     kprintf("GLOS-DISPLAY on mode=%x %ux%ux%u pitch=%u lfb=%08x rgb=%u.%u.%u dac=%u\n", d.mode, d.w, d.h, d.bpp, pitch,
             d.phys, f.rsize, f.gsize, f.bsize, f.bpp == 8 ? d.dac : 0);
+    if (d.own_i >= 0) {
+        const struct hal_timing *t = &d.own[d.own_i].t;
+        u32 mhz = hal_timing_mhz(t);
+        kprintf("GLOS-DISPLAY own %ux%ux%u total=%ux%u pclk=%u got=%u ref=%u refresh=%u.%03u zoom=%u\n", d.w, d.h,
+                d.bpp, hal_timing_htotal(t), hal_timing_vtotal(t), t->pclk_khz, d.own_pclk, d.pll_ref, mhz / 1000,
+                mhz % 1000, d.own[d.own_i].zoom);
+    }
     if (!d.held)
         mixer_desktop(1);                       /* (the mixer is the desktop's: M8) */
     return 0;
 }
 
 static void blank(struct gfx_surface *fb) { gfx_fill(fb, 0, 0, fb->w, fb->h, 0x808080); }
+
+int display_own_now(u32 *w, u32 *h, u32 *pitch)
+{
+    if (!d.on || d.held || d.own_i < 0)
+        return 0;
+    *w = d.w, *h = d.h, *pitch = d.own_pitch;
+    return 1;
+}
 
 void display_painter(void (*paint)(struct gfx_surface *fb)) { d.paint = d.home = paint ? paint : blank; }
 

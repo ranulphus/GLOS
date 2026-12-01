@@ -562,8 +562,8 @@ static void mga_zoom(const struct vga *v, u32 *w, u32 *h)
 static int grab_vbe(struct shot *s, struct trapframe *tf, const struct vga *v)
 {
     const u8 *m = vbe.info;
-    u32 pitch, bpp, model, bytes, lfb, x0 = 0, y0 = 0, planes = 1, total, p, y;
-    int lin = 0, wide = 0;
+    u32 pitch, bpp, model, bytes, lfb, x0 = 0, y0 = 0, planes = 1, total, p, y, own_pitch = 0;
+    int lin = 0, wide = 0, own;
     struct bank b;
     struct rmregs r;
 
@@ -575,6 +575,7 @@ static int grab_vbe(struct shot *s, struct trapframe *tf, const struct vga *v)
     s->w = le16(m + 0x12);
     s->h = le16(m + 0x14);
     pitch = le16(m + 0x10);
+    own = display_own_now(&s->w, &s->h, &own_pitch);   /* (display modes M3: the BIOS's mode only its base) */
     bpp = m[0x19];
     model = m[0x1B];
     lfb = (vbe.mode & 0x4000) ? le32(m + 0x28) : 0;
@@ -619,16 +620,18 @@ static int grab_vbe(struct shot *s, struct trapframe *tf, const struct vga *v)
     }
     if (pitch < s->rowlen)
         pitch = s->rowlen;
+    if (own)
+        pitch = own_pitch;
 
     memset(&r, 0, sizeof r);                    /* the scan line's length now: 4F06h can have changed it */
     r.eax = 0x4F06;
     r.ebx = 0x0001;
-    if (vbios(tf, &r) && (r.ebx & 0xFFFF) >= s->rowlen)
+    if (!own && vbios(tf, &r) && (r.ebx & 0xFFFF) >= s->rowlen)
         pitch = r.ebx & 0xFFFF;
     memset(&r, 0, sizeof r);                    /* where the display starts (a program that flips pages) */
     r.eax = 0x4F07;
     r.ebx = 0x0001;
-    if (vbios(tf, &r)) {
+    if (!own && vbios(tf, &r)) {
         x0 = r.ecx & 0xFFFF;
         y0 = r.edx & 0xFFFF;
     }

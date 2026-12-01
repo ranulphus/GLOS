@@ -7,6 +7,13 @@
 struct bootinfo;
 
 void mga_display_init(const struct bootinfo *bi);       /* the card on the PCI bus, unless [display] accel = off */
+struct hal_timing;
+u32 mga_own_max_khz(void);                      /* (display modes M3) the card takes modes GLOS times: its most pixel
+                                                   clock (kHz), or 0 */
+int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 ref_khz, u32 *pclk_khz);
+                                                /* ... one set (after a BIOS mode of that depth): 0, or -1 (said) */
+int mga_own_read(u32 *pclk_mul, u32 *pclk_div, u32 *htotal, u32 *vtotal, u32 *misc);    /* the BIOS's mode's PLL
+                                                   (Fo = Fref x mul / div) and totals, MISC: the reference's measure */
 int mga_display_up(u8 *pix, u32 lfb, u32 pitch, u32 bpp, u32 h);   /* the VM thread, after the desktop's mode set (pix:
                                                    the screen's pixels): 1 if the engine is up on that framebuffer (the
                                                    card's), and the screen's surface may have mga_dev; 0 if not */

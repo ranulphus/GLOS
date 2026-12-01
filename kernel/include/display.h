@@ -23,6 +23,8 @@ void display_session(int begin);                /* the VM thread: a session take
 struct gfx_surface *display_fb(void);           /* the screen, or NULL while it isn't the desktop's */
 void display_painter(void (*paint)(struct gfx_surface *fb));    /* who draws the whole screen when it comes (back) */
 u32 display_stat(char *buf, u32 max);
+int display_own_now(u32 *w, u32 *h, u32 *pitch);   /* (display modes M3) the desktop in a mode GLOS times itself:
+                                                   its size and pitch (glos shot's: the BIOS knows only its base) */
 u32 display_monitor(char *buf, u32 max);        /* (M1) the monitor as its EDID says: lines; 0 if none read */
 u32 display_edid_text(char *buf, u32 max);      /* (M1) its EDID's bytes in hex, 16 a line; 0 if none */           /* glos display: a line */
 void display_sync(void);                        /* a drawing engine's work on the screen finished: before reading it */
@@ -55,7 +57,7 @@ int display_vga_port(u32 port);         /* 1: ... or its port */
 int display_quiet(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, int app);    /* a program's INT 10h while the desktop
                                                    has the screen: 1 if answered here, not by the BIOS */
 
-#define DISPLAY_MODES 64
+#define DISPLAY_MODES 128              /* (64 before display modes M3: the monitor's and standard ones too) */
 struct display_mode {
     u16 w, h, bits;
 };
