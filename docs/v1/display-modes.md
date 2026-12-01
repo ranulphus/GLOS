@@ -82,7 +82,7 @@ only.
 
 | Family | Mode setter | Tested in Loop A | Silicon |
 |---|---|---|---|
-| Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL | yes: 86Box models the CRTC and PLL set C (its G400 reference clock fixed to the real 27 MHz first) | bench A (G400, G100), G450, G550 |
+| Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL; the PLL's reference clock per card (bench A's G400 27 MHz, 86Box's model 14.318 MHz, which its BIOS's tables need: not patched): from the BIOS's PInS where it says, else measured (the BIOS's own mode: its M/N/P, the CRTC's totals and the retraces timed give the clock) | yes: 86Box models the CRTC and PLL set C | bench A (G400, G100), G450, G550 |
 | S3 ViRGE | M8: CR registers, CR5D/5E, SR12/13's clock | yes (86Box models them) | bench C |
 | NVIDIA TNT, TNT2 | M8: CRTC's extended registers, VPLL (hal/src/tnt2's layer serves TNT/TNT2, NV11 and FX 5200 by tnt2.arch 4, 10, 30: the setter keeps to arch 4) | no (no 86Box model) | the TNT2 bench |
 | ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL (the R100's PLL read erratum: the X.Org driver's way) | no | bench B (the 7500), the Rage 128 |
@@ -122,7 +122,7 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    private: they carry serial numbers) and made-up ones; 86Box's DDC given an EDID file (run.py `--edid`).
 2. **M2, the timing library:** DMT, CVT, CVT-RB, CVT-RB2, GTF, CEA's VICs; host tests.
 3. **M3, Matrox's mode setter** (G100-G550's VGA output): native, the monitor's and the standard modes; Loop A
-   (86Box: the G400's reference clock patched; each mode's picture size checked) and silicon (bench A's monitor
+   (86Box: each mode's picture size checked, the refresh measured against the timing's) and silicon (bench A's monitor
    over VGA; the capture device names the timing it receives).
 4. **M4, quarter modes on Matrox:** zoom and line doubling at the native timing; the list's quarter entries; the
    desktop at 960x540 (its 640x480 floor allows it); full-screen apps at any listed size.
