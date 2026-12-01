@@ -130,7 +130,8 @@ static void before(void)
           && GLOS_HAS(&v, GLOS_WIN_CREATE) && GLOS_HAS(&v, GLOS_DRAW_SCREEN) && GLOS_HAS(&v, GLOS_WIN_EMBED)
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_WIN, 7))
           && GLOS_HAS(&v, GLOS_SHELL_SCHEDULE) && GLOS_HAS(&v, GLOS_SHELL_SHOW) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SHELL, 11))
-          && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 6))
+          && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && GLOS_HAS(&v, GLOS_FS_DEFRAG)
+          && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 7))
           && GLOS_HAS(&v, GLOS_JOB_STATUS) && GLOS_HAS(&v, GLOS_JOB_SIZE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_JOB, 6))
           && GLOS_HAS(&v, GLOS_SYS_PROGRAMS) && GLOS_HAS(&v, GLOS_SYS_TERMINAL) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SYS, 5))
           && GLOS_HAS(&v, GLOS_AUDIO_IN) && GLOS_HAS(&v, GLOS_AUDIO_MIDI_OUT) && GLOS_HAS(&v, GLOS_AUDIO_DEVICES)
@@ -864,6 +865,47 @@ static struct glos_fs_entry *entry_named(void *buf, unsigned count, const char *
         if (!strcmp(e->name, name))
             return e;
     return 0;
+}
+
+/* (2.16) FS's DEFRAG: the arguments refused; C: looked at (natively: the run's state to its end, the figures, a
+   map with clusters in use, a cell's file named, the handle closed; hosted, C: is FreeDOS's: refused, saying it
+   wants a native start). The line says which ("looked" or "hosted"): jobs.py wants "looked" natively. */
+static void fs_defrag(void)
+{
+    struct glos_fs_defrag q;
+    unsigned char map[64];
+    unsigned i, used = 0, bad = 0, polls = 0;
+    int r, at = -1;
+    memset(&q, 0, sizeof q);
+    q.drive = 2, q.way = 3;
+    bad += glos_fs_defrag(&q) != GLOS_E_ARGUMENT;
+    q.way = GLOS_DEFRAG_LOOK, q.cells = 70000, q.map = (unsigned)map;
+    bad += glos_fs_defrag(&q) != GLOS_E_ARGUMENT;
+    memset(&q, 0, sizeof q);
+    q.drive = 2, q.way = GLOS_DEFRAG_LOOK;
+    r = glos_fs_defrag(&q);
+    if (r == GLOS_E_REFUSED) {
+        check("fs-defrag", bad == 0 && strstr(q.text, "native") != 0, "hosted bad=%u text=%s", bad, q.text);
+        return;
+    }
+    while (r == 0 && (q.state == GLOS_DEFRAG_ST_STARTING || q.state == GLOS_DEFRAG_ST_RUNNING) && polls++ < 300) {
+        glos_sleep(100);
+        r = glos_fs_defrag(&q);
+    }
+    q.map = (unsigned)map, q.cells = sizeof map;
+    r = r ? r : glos_fs_defrag(&q);
+    for (i = 0; i < sizeof map; i++)
+        if (map[i] == GLOS_DEFRAG_C_USED || map[i] == GLOS_DEFRAG_C_PIECES) {
+            used++;
+            if (at < 0)
+                at = (int)i;
+        }
+    q.map = 0, q.flags = GLOS_DEFRAG_NAME, q.cell = at < 0 ? 0 : (unsigned)at;
+    bad += glos_fs_defrag(&q) != 0 || q.text[0] != '\\';
+    check("fs-defrag", r == 0 && bad == 0 && q.state == GLOS_DEFRAG_ST_DONE && q.files > 0 && q.clusters > 0
+          && q.cluster_bytes >= 512 && used > 0 && glos_close(q.handle) == 0,
+          "looked r=%d bad=%u state=%u files=%u pieces=%u advice=%u clusters=%u used=%u cell=%d name=%s polls=%u",
+          r, bad, q.state, q.files, q.in_pieces, q.advice, q.clusters, used, at, q.text, polls);
 }
 
 static void files(unsigned many)
@@ -3608,6 +3650,7 @@ int main(int argc, char **argv)
         settings();
         clipboard();
         files(argc > 2 && !strcmp(argv[1], "many") ? (unsigned)atoi(argv[2]) : 300);
+        fs_defrag();
         shell();
         sys();
     }

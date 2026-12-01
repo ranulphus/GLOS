@@ -357,9 +357,13 @@ static void rtc_tick(u8 c)
    on devserver, 2026-11-14 and 15.) */
 static void watchdog(struct trapframe *tf, u32 now)
 {
-    if (vm.thread->vif || !vpic_pending(&vm.pic) || vm.direct || gdbp_stopped() || vm.bios_slow) {    /* (direct
-                                                   mode: the real IF, the program's own; glos gdb holds a stopped
-                                                   one; the BIOS's DDC for GLOS) */
+    if (vm.thread->vif || !vpic_pending(&vm.pic) || vm.direct || gdbp_stopped() || vm.bios_slow
+        || (vm.thread->state == T_BLOCKED && !vm.waiting)) {   /* (direct mode: the real IF, the program's own;
+                                                   glos gdb holds a stopped one; the BIOS's DDC for GLOS; the VM
+                                                   thread blocked in the kernel, a DOS call waiting for a volume
+                                                   another thread holds (DEFRAG's run, CHKDSK /F), not a program's
+                                                   own stretch: real DOS has its interrupts on there. CLI with HLT
+                                                   is still told) */
         vm.stuck_since = 0;
         vm.stuck_n = 0;
         vm.stuck_warned = 0;

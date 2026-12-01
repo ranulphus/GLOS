@@ -9,6 +9,7 @@
 #   - runs cut at writes spread over a whole run (the disk "losing power" there): CHKDSK's checker finds lost
 #     clusters at most, every file the same; CHKDSK /F (lost chains freed), then fsck.fat finds nothing; a run
 #     again ends, the files the same.
+# The names of the files in pieces (fdg_name, D3) are files mtools finds, and after a run every entry is named.
 # The lines of the whole runs are compared with tests/host/fatdefrag.out.
 test_bin=$1 chk_bin=$2 work=$3
 here=$(dirname "$0")
@@ -107,14 +108,24 @@ for kind in "12 1440 1 150" "16 16384 4 150" "32 34000 1 120"; do
     fi
     sums "$img" > "$work/before"
     echo "FAT$1, ${2} KB, $3 sectors a cluster:" >> "$out"
-    "$test_bin" -l "$img" >> "$out"
+    "$test_bin" -l -n "$img" > "$work/look.out"
+    cat "$work/look.out" >> "$out"
+    sed -n 's/^    name: //p' "$work/look.out" | tr '\\' / > "$work/names"
+    rc=0                                    # (each name fdg_name gave is a file mtools finds)
+    while read -r p; do
+        mdir -a -i "$img" "::$p" > /dev/null 2>&1 || { echo "fatdefrag_test: FAT$1: no $p" >&2; rc=1; }
+    done < "$work/names"
+    [ -s "$work/names" ] || rc=1
+    check "FAT$1: the names of the files in pieces" $rc
     for way in "-u" "-f" "-f -h" "-f -k 1"; do
         cp --sparse=always "$img" "$work/run.img"
         echo " $way:" >> "$out"
         rc=0
-        "$test_bin" $way "$work/run.img" > "$work/run.out" || rc=$?
+        "$test_bin" $way -n "$work/run.img" > "$work/run.out" || rc=$?
         sed -n '3,$p' "$work/run.out" >> "$out"
         check "FAT$1 $way: exit $rc" $rc
+        rc=0; grep -q '^  named \([0-9]*\) of \1 entries$' "$work/run.out" || rc=1
+        check "FAT$1 $way: every entry named after" $rc
         rc=0; clean "$work/run.img" || rc=1
         check "FAT$1 $way: fsck.fat after" $rc
         sums "$work/run.img" > "$work/after"

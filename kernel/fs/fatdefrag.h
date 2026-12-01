@@ -33,6 +33,7 @@ struct fdg_head {                               /* an entry with clusters: a fil
     unsigned char attr;
     unsigned char flags;                        /* (fatdefrag.c's FH_: it stays, it is in pieces) */
     unsigned long len;                          /* its chain's clusters */
+    char name[11];                              /* its short name as the entry has it (D3: a map cell's file named) */
 };
 
 struct fdg {
@@ -82,12 +83,18 @@ int fdg_step(struct fdg *d);
 void fdg_map(const struct fdg *d, unsigned char *cells, unsigned long n);
 /* The free space's runs (and free clusters in *free_clusters). */
 unsigned long fdg_free_runs(const struct fdg *d, unsigned long *free_clusters);
-/* The way the volume wants: FDG_LOOK (nothing in pieces, the free space one run), FDG_FULL or FDG_FILES. */
+/* The way the volume wants: FDG_LOOK (nothing in pieces, and the free space one run or nearly: between the files
+   a twentieth of what they take or less), FDG_FULL (room: a tenth of the volume free; or nothing in pieces but the
+   free space between the files), or FDG_FILES. */
 int fdg_advice(const struct fdg *d);
 /* A run ended early (asked to stop): the figures counted again, FSInfo's free count set, the volume flushed, as at
    its own end. FDG_DONE, or a FAT_E error. */
 int fdg_end(struct fdg *d);
 /* How far a run has come, in thousandths (Full: the clusters laid; Files only: the entries gone through). */
 unsigned fdg_permille(const struct fdg *d);
+/* (Disk Tools: a map cell clicked) The path ("\\DOCS\\F1.DAT": short names, from the table, nothing read) of the
+   file or folder with the first cluster in cell `cell` of `cells` (fdg_map's spread) that one has: 0, or -1 (the
+   cell is free or bad, or its clusters are a staying file's whose entry the table doesn't know). */
+int fdg_name(const struct fdg *d, unsigned long cell, unsigned long cells, char *out, unsigned long room);
 
 #endif

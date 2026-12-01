@@ -80,13 +80,17 @@ anywhere but on clusters its chain reaches, so no move can lose one.
 
 ## Disk Tools' page (the graphical map)
 
-- **Defragment...** on a FAT volume of the PC's (the drive letters GLOS's own DOS has): a window with the same map
-  drawn as blocks (a cell per cluster where the volume is small, more clusters a cell where it isn't), the legend,
-  the way (Files only / Full, the recommendation chosen), Start and Stop, the figures as the shell gives them, and
-  a notification at the end. Clicking a cell names the file there.
-- **Through API 2.x's FS** (a new call: begin on a drive with the way, a step's progress and the map's cells, stop;
-  the API bump's checklist: api.h, the version bitmap, basic.out, apitest's version case), the engine running on
-  a kernel thread, not in the app's call (trap paths keep interrupts off).
+- **Defragment a Drive...** (built in D3: the Disk menu; apps/disks/defrag.c) on a hard disk GLOS's own DOS has:
+  a window with the same map drawn as blocks (66 by 18, each a share of the clusters, a cluster or more), the
+  legend under it, the way (Files only / Full: the advice chosen once it has looked), hidden files too, Analyse,
+  Start and Stop, the figures as the shell gives them, a progress bar, and a notification at the end. Clicking a
+  block names the file there (its path in short names: the engine keeps each entry's name and finds its folders
+  from the table, nothing read; a staying file's later clusters have none).
+- **Through API 2.16's FS DEFRAG** (built in D3; [api-2.md](api-2.md)): begin on a drive with the way (a handle),
+  the run's state, figures and map as they are, stop, a cell's name; closing the handle stops a run. The engine
+  runs on its own kernel thread, and the map and a name are made on a short thread of their own, not in the app's
+  call (trap paths keep interrupts off). The API bump's checklist: api.h, the version bitmap, basic.out,
+  apitest's version case.
 
 ## The engine (kernel/fs/fatdefrag.c)
 
@@ -104,6 +108,10 @@ anywhere but on clusters its chain reaches, so no move can lose one.
 - **The end:** FAT32's FSInfo given the free count exactly (fat_set leaves it unknown), and the volume flushed
   clean (unless it came dirty: fat.c keeps that for ScanDisk, as CHKDSK /F does).
 - **A step:** one move (a run of up to 64 KB), so a caller can draw, stop, and let others run between steps.
+- **The advice** (fdg_advice): nothing in pieces and the free space between the files a twentieth of what they
+  take or less: no need (what stays where it is leaves holes Full can't fill, so Full is never advised after
+  Full); nothing in pieces but more free space between them: Full; files in pieces: Full with a tenth of the
+  volume free, Files only with less.
 
 ## Tests
 
@@ -124,7 +132,11 @@ anywhere but on clusters its chain reaches, so no move can lose one.
   then /F's map and Esc part way (stopped, exit 1), CHKDSK clean; /F to its end, CHKDSK clean; the refusals, /?
   and the exit codes. After GLOS ends, on the image: every planted file's sha256 as planted, the three in one
   piece. Hosted: refused. DEFRAG's lines are the server's, so the case is their test (no tests/shell one).
-- **D3's:** Disk Tools' GUI script with shots of the map before, during and after.
+- **D3's** (built): APITEST's `fs-defrag` (the refusals; natively C: looked at, its map, a cell named; hosted,
+  refused); the host's names check (every path fdg_name gives is a file mtools finds; after each run every entry
+  named); Disk Tools' script tests/gui/disks-defrag.txt in a native run of its own (`dfgui`, loopa-native-b's
+  bf6 and G200, C: planted as above): the look (Full advised), a block named, Full stopped part way, Full to its
+  end, the look after (no need), pictures of each (out/dfgui-*/), and the figures checked by the case.
 - **A bench:** a real disk during UAT (the owner's).
 
 ## Steps

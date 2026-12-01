@@ -628,6 +628,12 @@ int glos_fs_format(struct glos_fs_format *f)
     return raw(GLOS_FS_FORMAT, f, 0);
 }
 
+int glos_fs_defrag(struct glos_fs_defrag *d)
+{
+    d->size = sizeof *d;
+    return raw(GLOS_FS_DEFRAG, d, 0);
+}
+
 /* ---- settings, the screen's modes, idle time */
 
 int glos_setting_get(const char *section, const char *key, char *value, unsigned room, int *set)

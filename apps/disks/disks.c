@@ -44,9 +44,10 @@
 #include "../shared/diskjob.h"
 #include "../shared/fatimg.h"
 #include "bknet.h"
+#include "defrag.h"
 
 enum { C_TOIMAGE = 1, C_FROMIMAGE, C_CHECK, C_FORMAT, C_INSIDE, C_REFRESH, C_OPEN, C_NEW, C_EXIT, C_BACKUP, C_RESTORE,
-       C_SCHEDULED };
+       C_SCHEDULED, C_DEFRAG };
 enum { J_READ = 1, J_WRITE, J_CHECK, J_FORMAT, J_NEW, J_EXTRACT, J_BACKUP, J_SETS, J_RESTORE };
 enum { L_NOT = 0, L_VOLUME, L_NONE, L_OTHER, L_UNREAD = -1 };  /* what a look at a disk found */
 
@@ -1993,6 +1994,7 @@ static void command(struct gui_window *w, int id)
     case C_BACKUP: backup_ask(); break;
     case C_RESTORE: restore_ask(); break;
     case C_SCHEDULED: scheduled(); break;
+    case C_DEFRAG: defrag_open(win); break;
     case C_EXIT:
         im_close();
         gui_close(win);
@@ -2051,6 +2053,8 @@ static void build(void)
                 GUI_T("Write an image file to the disk"));
     gui_command(win, C_CHECK, GUI_T("&Check the Disk"), "Ctrl+K", gui_glyph("check"), GUI_T("Read every sector of the disk"));
     gui_command(win, C_FORMAT, GUI_T("&Format..."), NULL, NULL, NULL);
+    gui_command(win, C_DEFRAG, GUI_T("&Defragment a Drive..."), NULL, NULL,
+                GUI_T("Move the parts of each file together (a drive of GLOS's own DOS)"));
     gui_command(win, C_INSIDE, GUI_T("&Look Inside"), "Enter", gui_glyph("folder"), GUI_T("The floppy's folders and files"));
     gui_command(win, C_REFRESH, GUI_T("Look &Again"), "F5", gui_glyph("refresh"), GUI_T("Look at the disks again"));
     gui_command(win, C_OPEN, GUI_T("&Open an Image..."), "Ctrl+O", gui_glyph("open"), GUI_T("Look inside an image file"));
@@ -2065,6 +2069,7 @@ static void build(void)
     gui_menu_command(m, C_TOIMAGE), gui_menu_command(m, C_FROMIMAGE);
     gui_menu_sep(m);
     gui_menu_command(m, C_CHECK), gui_menu_command(m, C_FORMAT), gui_menu_command(m, C_INSIDE);
+    gui_menu_command(m, C_DEFRAG);
     gui_menu_sep(m);
     gui_menu_command(m, C_REFRESH);
     gui_menu_sep(m);

@@ -8015,7 +8015,10 @@ def api_case(profile, boot):
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", serial)
     done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", serial)
     bad_cases = [c + w.rstrip() for c, k, w in cases if k != "1"]
+    if NATIVE and not any(c == "fs-defrag" and w.strip().startswith("looked") for c, k, w in cases):
+        bad_cases.append("fs-defrag(not looked natively)")
     checks = {"status": st == "PASS", "done": bool(done) and done.group(2) == "0", "cases": len(cases) >= 148,
+              "defrag": not NATIVE or "fs-defrag(not looked natively)" not in bad_cases,
               "app": bool(re.search(r"GLOS-APP start id=1 prog=APITEST.EXE", serial)),
               "end": bool(re.search(r"GLOS-APP end id=1 prog=APITEST.EXE code=0 ", serial)),
               "exit": "GLOS-EXIT code=0" in serial, "vectors": hx_vecchk(serial),
@@ -12688,6 +12691,14 @@ class GuiDriver:
                 self.agent.ssh("glos key 0x1D:down,0.05:0x38:down,0.1:0x153,0.25:0x38:up,0.3:0x1D:up")
             elif cmd == "clip":
                 self.agent.ssh("glos clip " + line.split(None, 1)[1].rstrip("\n"))
+            elif cmd == "picture":              # picture NAME: the screen kept in out/ as SCRIPT-NAME.png, for a person
+                p = subprocess.run(self.agent.opts + ["glos@127.0.0.1", "glos shot"],   # to look at (no golden:
+                                   capture_output=True, timeout=300)                    # what changes run to run)
+                if p.returncode == 0 and p.stdout:
+                    with open(os.path.join(self.out, "%s-%s.png" % (self.script, args[0])), "wb") as f:
+                        f.write(p.stdout)
+                else:
+                    self.bad.append("picture-%d" % n)
             elif cmd == "shot":
                 v = [int(x) for x in args[2:]]
                 self.shot(args[0], args[1], [tuple(v[i:i + 4]) for i in range(0, len(v) - 3, 4)])
@@ -15960,6 +15971,8 @@ def native_case(profile, vcard, card, bits):
         scripts = [f for f in scripts if f[:-4] in only.split(",")]
     if profile.startswith("486"):               # (a script marked #pentium is of a program whose floor is one)
         scripts = [f for f in scripts if "#pentium" not in open(os.path.join(ROOT, "tests", "gui", f)).readline()]
+    scripts = [f for f in scripts               # (#ndos-only: a run of its own, on GLOS's own DOS: defrag_gui_case)
+               if "#ndos-only" not in open(os.path.join(ROOT, "tests", "gui", f)).readline()]
     if not scripts:                             # (NATIVE_ONLY's are not this machine's: nothing to run, not all of them)
         return "  %-22s PASS (no script for it)" % ("native-%s-%s-%d" % (profile, vcard, bits)), True
     return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="native",
@@ -15972,6 +15985,47 @@ def native_case(profile, vcard, card, bits):
                        "tests/gui/bat/MKGAME.BAT=/TEST/MKGAME.BAT",          # (gameswatch.txt's: a game copied in
                        "tests/gui/bat/RMGAME.BAT=/TEST/RMGAME.BAT",          # and taken away)
                        "tests/gui/drives/C/GLOS/GLOS.CFG=/TEST/GLOS.CFG"])   # (the Control Panel's, beside GLOS.EXE)
+
+
+# Disk Tools' Defragment window (docs/v1/defrag.md, D3): natively, a run of its own (loopa-native-b's machine)
+DEFRAG_GUI_CASES = [("bf6", "g200", "ne2kpci", 16)]
+
+
+def defrag_gui_case(profile, vcard, card, bits):
+    """Disk Tools' Defragment window (apps/disks/defrag.c; tests/gui/disks-defrag.txt) on a native GLOS whose C:
+    has files in pieces planted before it boots (tests/loopa/fragment.sh): a run of its own, as native_case's
+    scripts share a C: whose folders their shots show. The script's lines and pictures (out/dfgui-*/), then the
+    figures the app said: the look's files in pieces; the stop part way (moves made, the drive whole: the run
+    after it goes on from there); the end (nothing in pieces); a block's file named; the look after (no need).
+    Hosted (FreeDOS has the drives, and GLOS refuses): nothing to run."""
+    tag = "dfgui-%s-%s-%d" % (profile, vcard, bits)
+    only = os.environ.get("NATIVE_ONLY")
+    if not NATIVE or (only and "disks-defrag" not in only.split(",")):
+        return "  %-22s PASS (natively only)" % tag, True
+    work = os.path.join(ROOT, "build", tag)
+
+    def plant(img):
+        r = subprocess.run(in_dev(["sh", "tests/loopa/fragment.sh", img, work]), cwd=ROOT, capture_output=True)
+        if r.returncode != 0:
+            raise RuntimeError("fragment.sh: " + r.stderr.decode("latin-1")[-200:])
+    NATIVE_IMG_HOOK[tag + os.environ.get("LOOPA_SUFFIX", "")] = plant
+    line, ok = gui_case(profile, vcard, card, bits, scripts=["disks-defrag.txt"], tag_prefix="dfgui",
+                        files=["build/apps/DISKS.EXE=/TEST/DISKS.EXE", "build/apps/HELP.DAT=/TEST/HELP.DAT"])
+    path = os.path.join(ROOT, "out", tag, "disks-defrag.out")
+    said = open(path).read() if os.path.exists(path) else ""
+    figs = [dict(re.findall(r"(\w+)=(\d+)", f)) for f in re.findall(r"DISKS defrag figures (.*)", said)]
+    names = re.findall(r"DISKS defrag name \d+ (\S+)", said)
+    checks = {"figures": len(figs) == 4}
+    if len(figs) == 4:                          # (look, stopped, done, look)
+        look, stop, done, again = figs
+        checks["pieces-before"] = int(look["pieces"]) >= 3
+        checks["stopped-part-way"] = int(stop["moves"]) > 0
+        checks["none-after"] = int(done["pieces"]) == 0 and int(again["pieces"]) == 0
+    checks["named"] = any(n.startswith("\\") for n in names)
+    bad = [k for k, v in checks.items() if not v]
+    if bad:
+        line = line.replace(" PASS", " FAIL", 1) + " defrag-figures: " + " ".join(bad)
+    return line, ok and not bad
 
 
 # ---- the Control Panel (M9 step G): every setting the schema has, changed by keys alone
@@ -16434,7 +16488,11 @@ def main():
         cases = [c for c in NATIVE_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GUI_ONLY"):
             cases = [c for c in cases if c[1] in os.environ["GUI_ONLY"].split(",")]
-        return 0 if all(r[1] for r in matrix(native_case, cases, a.jobs)) else 1
+        res = matrix(native_case, cases, a.jobs)
+        dcases = [c for c in DEFRAG_GUI_CASES if (not a.profile or c[0] in a.profile)
+                  and (not os.environ.get("GUI_ONLY") or c[1] in os.environ["GUI_ONLY"].split(","))]
+        res += matrix(defrag_gui_case, dcases, a.jobs)  # (DEFRAG's window: natively, its own run)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "gui":
         cases = [c for c in GUI_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GUI_ONLY"):          # e.g. GUI_ONLY=g200

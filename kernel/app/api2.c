@@ -417,8 +417,9 @@ void api2_app_gone(struct app *a)
             idle_awake(-1);                     /* (the screen need stay on for it no more) */
         if (GLOS_HANDLE_KIND(h) == GLOS_HK_CLIP)
             api2_clip_close(a, obj, 0);         /* (what it was writing is dropped) */
-        if (GLOS_HANDLE_KIND(h) == GLOS_HK_LIST)
-            api2_fs_close(a, GLOS_HK_LIST, obj, 1);     /* (its watches go with the app: watch_app_gone) */
+        if (GLOS_HANDLE_KIND(h) == GLOS_HK_LIST || GLOS_HANDLE_KIND(h) == GLOS_HK_DEFRAG)
+            api2_fs_close(a, GLOS_HANDLE_KIND(h), obj, 1);  /* (its watches go with the app: watch_app_gone; a
+                                                           defragmenting run stops after the move under way) */
         if (GLOS_HANDLE_KIND(h) == GLOS_HK_DEBUG)
             api2_debug_close(a, obj);           /* (the program it debugged runs on) */
         if (GLOS_HANDLE_KIND(h) == GLOS_HK_TIMER || GLOS_HANDLE_KIND(h) == GLOS_HK_LOCK
@@ -469,7 +470,8 @@ static int version(struct trapframe *tf)
     v.functions[GLOS_AREA_DND][0] = 0x07;               /* DRAG, TARGET, ANSWER */
     v.functions[GLOS_AREA_THREAD][0] = 0x3FF;           /* CREATE to SELF */
     v.functions[GLOS_AREA_JOB][0] = 0x3F;               /* RUN, READ, WRITE, SIGNAL, STATUS, SIZE */
-    v.functions[GLOS_AREA_FS][0] = 0x3F;                /* LIST, INFO, DRIVES, WATCH, SECTORS, FORMAT (2.14) */
+    v.functions[GLOS_AREA_FS][0] = 0x7F;                /* LIST, INFO, DRIVES, WATCH, SECTORS, FORMAT (2.14),
+                                                           DEFRAG (2.16) */
     v.functions[GLOS_AREA_AUDIO][0] = 0x7F;             /* OUT, IN, MIXER, LEVELS, MIDI_OUT, MIDI_IN, DEVICES */
     v.functions[GLOS_AREA_CAPTURE][0] = 0x07;           /* PIXELS, KEYS, MOUSE */
     v.functions[GLOS_AREA_DEBUG][0] = 0x07;             /* ATTACH, READ, WRITE */
@@ -680,7 +682,7 @@ static int close_call(struct app *a, struct trapframe *tf)
         idle_awake(-1);
     else if (kind == GLOS_HK_CLIP)
         api2_clip_close(a, obj, 1);
-    else if (kind == GLOS_HK_LIST || kind == GLOS_HK_WATCH)
+    else if (kind == GLOS_HK_LIST || kind == GLOS_HK_WATCH || kind == GLOS_HK_DEFRAG)
         api2_fs_close(a, kind, obj, 0);
     else if (kind == GLOS_HK_TRAY || kind == GLOS_HK_NOTIFY)
         api2_shell_close(a, kind, obj);

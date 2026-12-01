@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 14           /* (2.14: SHELL's SHOW, a part of the shell shown (the launcher: the tour's "show
+#define GLOS_MINOR 16           /* (2.16: FS's DEFRAG, a drive of GLOS's own DOS defragmented (Disk Tools);
+                                   2.15: JOB's FRAME (the Terminal's graphics);
+                                   2.14: SHELL's SHOW, a part of the shell shown (the launcher: the tour's "show
                                    me"); FS's FORMAT, a floppy's track formatted (Disk Tools' full format);
                                    2.13: CORE's POST to another app of the same program (glos_post's `to`);
                                    2.12: SYS's STAT GLOS_STAT_DEVICES, the devices and what serves each;
@@ -133,6 +135,7 @@ typedef unsigned glos_handle;
 #define GLOS_HK_AWAKE      14
 #define GLOS_HK_LIST       15
 #define GLOS_HK_MIDI       16
+#define GLOS_HK_DEFRAG     17   /* (2.16) FS's DEFRAG: a run */
 
 /* ---- CORE's functions */
 #define GLOS_CORE_VERSION  GLOS_FN(GLOS_AREA_CORE, 0)  /* struct glos_version, for any program */
@@ -886,6 +889,7 @@ struct glos_ev_job {
 #define GLOS_FS_WATCH   GLOS_FN(GLOS_AREA_FS, 3)        /* struct glos_fs_watch: a folder or a file watched */
 #define GLOS_FS_FORMAT  GLOS_FN(GLOS_AREA_FS, 5)        /* (2.14) struct glos_fs_format: a floppy's track formatted */
 #define GLOS_FS_SECTORS GLOS_FN(GLOS_AREA_FS, 4)        /* struct glos_fs_sectors: a disk's sectors read or written */
+#define GLOS_FS_DEFRAG  GLOS_FN(GLOS_AREA_FS, 6)        /* (2.16) struct glos_fs_defrag: a drive defragmented */
 
 /* An entry: a file or a folder. They lie one after another in the buffer, each `size` bytes (a multiple of 4). */
 struct glos_fs_entry {
@@ -999,6 +1003,56 @@ struct glos_fs_format {
                                    bad_lo/bad_hi sector 33); 0 0 all read */
     unsigned error;             /* -> the BIOS's error code when it refused */
 };
+
+/* (2.16) DEFRAG: a drive of GLOS's own DOS (a native start) defragmented, as the shell's DEFRAG does it
+   (docs/v1/defrag.md): CHKDSK's checker first, then the moves on a thread of GLOS's own, the volume held for the
+   run (programs that use it wait). handle 0: a run begun (drive, way, GLOS_DEFRAG_HIDDEN) -> its handle
+   (GLOS_HK_DEFRAG); GLOS_E_REFUSED (text: why) where the drive is not GLOS's own DOS's. With the handle: its state
+   and figures as they are, and (map, cells) its map; GLOS_DEFRAG_STOP stops it after the move under way (the
+   volume whole); GLOS_DEFRAG_NAME names in text the file in map cell `cell` (of `cells`). Closing the handle
+   stops a run still going. A run that finds errors or open files on the drive ends REFUSED, text saying so. */
+struct glos_fs_defrag {
+    unsigned size;
+    glos_handle handle;         /* 0: a run begun; -> its handle */
+    unsigned drive;             /* to begin: 0 A:, 2 C: ... */
+    unsigned way;               /* to begin: GLOS_DEFRAG_LOOK (looked at: the advice), _FILES (/U), _FULL (/F) */
+    unsigned flags;             /* GLOS_DEFRAG_HIDDEN (to begin: hidden files moved too), _STOP, _NAME */
+    unsigned state;             /* -> GLOS_DEFRAG_ST_ */
+    unsigned advice;            /* -> (looked at) the way the drive wants: GLOS_DEFRAG_LOOK (none: no need) or a way */
+    unsigned permille;          /* -> how far it has come, in thousandths */
+    unsigned files;             /* -> the files on the drive (with clusters) */
+    unsigned in_pieces;         /* -> ... in more than one run now (those that move: not system files) */
+    unsigned in_pieces_before;  /* -> ... at the start */
+    unsigned free_runs;         /* -> the runs the free space is in */
+    unsigned moves, moved_kb;   /* -> the moves made, the data they moved */
+    unsigned seconds;           /* -> since it began */
+    unsigned clusters, cluster_bytes;   /* -> the drive's */
+    unsigned map;               /* where the map goes (0: none): `cells` bytes, each a GLOS_DEFRAG_C_ for the
+                                   clusters spread evenly over them (a cluster or more a cell) */
+    unsigned cells;             /* the map's cells (65536 at most), and NAME's */
+    unsigned cell;              /* NAME: the cell (from 0) */
+    char text[128];             /* -> REFUSED, FAILED: why; NAME: the file's path ("\\DOCS\\A.TXT", short names),
+                                   "" where the cell has none GLOS knows (free, bad, a system file's) */
+};
+#define GLOS_DEFRAG_LOOK  0
+#define GLOS_DEFRAG_FILES 1
+#define GLOS_DEFRAG_FULL  2
+#define GLOS_DEFRAG_HIDDEN 1
+#define GLOS_DEFRAG_STOP   2
+#define GLOS_DEFRAG_NAME   4
+#define GLOS_DEFRAG_ST_STARTING 0       /* the drive being checked and looked at */
+#define GLOS_DEFRAG_ST_RUNNING  1
+#define GLOS_DEFRAG_ST_DONE     2       /* done, or looked at (LOOK) */
+#define GLOS_DEFRAG_ST_STOPPED  3       /* stopped before its end (the volume whole) */
+#define GLOS_DEFRAG_ST_REFUSED  4       /* errors on the drive (CHKDSK /F first), files open on it: text */
+#define GLOS_DEFRAG_ST_FAILED   5       /* a sector couldn't be read or written (the volume whole): text */
+#define GLOS_DEFRAG_C_FREE    0         /* a map cell's clusters: free */
+#define GLOS_DEFRAG_C_USED    1         /* in use */
+#define GLOS_DEFRAG_C_PIECES  2         /* in use by a file in pieces */
+#define GLOS_DEFRAG_C_STAY    3         /* in use, staying where it is (system files, folders' first clusters) */
+#define GLOS_DEFRAG_C_BAD     4
+#define GLOS_DEFRAG_C_READ    5         /* the last move's: from */
+#define GLOS_DEFRAG_C_WRITE   6         /* ... to */
 
 /* FS's events. */
 #define GLOS_EV_FS GLOS_EV(GLOS_AREA_FS, 1)     /* (the header alone; handle: the watch) what is watched changed.

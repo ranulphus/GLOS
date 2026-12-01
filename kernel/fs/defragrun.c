@@ -8,6 +8,7 @@
 #include "kprintf.h"
 #include "mm.h"
 #include "sched.h"
+#include "timer.h"
 #include "vdos.h"
 
 #define BUF_BYTES 65536u                        /* a move's most (64 KB, a read and a write) */
@@ -93,11 +94,11 @@ static void worker(void *arg)
     }
     {
         u32 f = irq_save();
-        int orphan;
+        int last;
         r->finished = 1;
-        orphan = r->orphan;
+        last = r->orphan && !r->busy;
         irq_restore(f);
-        if (orphan)
+        if (last)
             dfr_free(r);
     }
     thread_exit();
@@ -116,6 +117,7 @@ struct dfr *dfr_start(int drive, int way, int hidden, char *why, u32 room)
     }
     memset(r, 0, sizeof *r);
     r->drive = drive, r->way = way, r->hidden = hidden;
+    r->t0 = timer_ticks();
     if (!thread_create("defrag", PRIO_BULK, worker, r)) {
         kfree(r);
         ksnprintf(why, room, "No thread for it");
@@ -144,14 +146,90 @@ void dfr_free(struct dfr *r)
 void dfr_let_go(struct dfr *r)
 {
     u32 f;
-    int now;
+    int last;
     if (!r)
         return;
     f = irq_save();
-    now = r->finished;
-    if (!now)
-        r->stop = 1, r->orphan = 1;
+    r->orphan = 1;
+    if (!r->finished)
+        r->stop = 1;
+    last = r->finished && !r->busy;
     irq_restore(f);
-    if (now)
+    if (last)
         dfr_free(r);
+}
+
+/* ---- (D3) a map or a name for an app's call, on a thread of its own */
+
+struct dfr_ask {
+    struct dfr *r;
+    int name;                                   /* 0 the map, 1 a cell's name */
+    unsigned char *cells;
+    unsigned long n, cell;
+    char *out;
+    unsigned long room;
+    int result;
+    volatile int done;
+    struct waitq q;
+};
+
+static void asker(void *arg)
+{
+    struct dfr_ask *k = arg;
+    struct dfr *r = k->r;
+    u32 f;
+    int last;
+    if (r->state == DFR_STARTING || !r->d.tab)
+        k->result = -1;
+    else if (k->name)
+        k->result = fdg_name(&r->d, k->cell, k->n, k->out, k->room);
+    else
+        fdg_map(&r->d, k->cells, k->n), k->result = 0;
+    f = irq_save();
+    r->busy--;
+    last = r->finished && r->orphan && !r->busy;
+    k->done = 1;
+    thread_wake(&k->q);
+    irq_restore(f);
+    if (last)
+        dfr_free(r);
+    thread_exit();
+}
+
+static int ask(struct dfr_ask *k)
+{
+    u32 f = irq_save();
+    k->r->busy++;
+    irq_restore(f);
+    k->done = 0;                                /* (k->q zeroed by the caller: no waiters) */
+    if (!thread_create("defrag-map", PRIO_BULK, asker, k)) {
+        f = irq_save();
+        k->r->busy--;
+        irq_restore(f);
+        return -1;
+    }
+    for (;;) {
+        f = irq_save();
+        if (!k->done)
+            thread_wait(&k->q, timer_ticks() + 512);
+        irq_restore(f);
+        if (k->done)
+            return k->result;
+    }
+}
+
+int dfr_map_wait(struct dfr *r, unsigned char *cells, unsigned long n)
+{
+    struct dfr_ask k;
+    memset(&k, 0, sizeof k);
+    k.r = r, k.cells = cells, k.n = n;
+    return n ? ask(&k) : -1;
+}
+
+int dfr_name_wait(struct dfr *r, unsigned long cell, unsigned long cells, char *out, unsigned long room)
+{
+    struct dfr_ask k;
+    memset(&k, 0, sizeof k);
+    k.r = r, k.name = 1, k.cell = cell, k.n = cells, k.out = out, k.room = room;
+    return ask(&k);
 }

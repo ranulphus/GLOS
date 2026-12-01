@@ -21,7 +21,9 @@ struct dfr {
     void *room;
     unsigned char *buf;
     volatile int finished;              /* the worker has let the volume go and ended */
-    volatile int orphan;                /* nobody shows it any more: the worker frees it at its end */
+    volatile int orphan;                /* nobody shows it any more: whoever ends last frees it */
+    volatile int busy;                  /* (D3) helper threads making its map or a name for an app's call */
+    u32 t0;                             /* the tick it began at */
 };
 
 /* A run begun on drive (0: A:) of GLOS's own DOS: way FDG_LOOK, FDG_FILES or FDG_FULL; 0 with why (no such drive
@@ -30,7 +32,13 @@ struct dfr *dfr_start(int drive, int way, int hidden, char *why, u32 room);
 /* The map's n cells (fatdefrag.h's FDG_ kinds) as the run has the volume now; 0 before it has looked. */
 int dfr_map(struct dfr *r, unsigned char *cells, unsigned long n);
 void dfr_free(struct dfr *r);
-/* Whoever showed it lets go: freed now if the worker has ended, else stopped and freed by the worker at its end. */
+/* Whoever showed it lets go: freed now if the worker and any helper have ended, else stopped and freed by the last
+   of them at its end. */
 void dfr_let_go(struct dfr *r);
+/* (D3: for an app's call, which runs with interrupts off) dfr_map, or the path of the file in a map cell (fdg_name),
+   made on a thread of their own (a volume's clusters may be millions) and waited for. 0, or -1 (not looked at yet,
+   nothing there, no thread). */
+int dfr_map_wait(struct dfr *r, unsigned char *cells, unsigned long n);
+int dfr_name_wait(struct dfr *r, unsigned long cell, unsigned long cells, char *out, unsigned long room);
 
 #endif

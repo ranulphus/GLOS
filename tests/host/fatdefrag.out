@@ -1,63 +1,97 @@
 FAT12, 1440 KB, 1 sectors a cluster:
   FAT12: files 118, folders 2, staying 2; in pieces 8; free 2428 in 15 runs; advice full
   map %%%%#%%%%%#.....................................................
+    name: \DOCS\LATE6.TXT
+    name: \DOCS\LATE8.TXT
+    name: \DOCS\LATE9.TXT
+    name: \DOCS\LATE11.TXT
+    name: \DOCS\LATE12.TXT
+    name: \DOCS\ALONGN~1.TXT
+    name: \BIG1.BIN
+    name: \BIG3.BIN
+    name: \HIDDEN.DAT
  -u:
   /U: 38 moves (93 clusters), 478 writes
   after: in pieces 0; free 2428 in 48 runs; left in pieces for want of room 0
   map ##%%#%%##%##....................................................
+  named 120 of 120 entries
  -f:
   /F: 268 moves (567 clusters), 2931 writes
   after: in pieces 0; free 2428 in 4 runs; left in pieces for want of room 0
   map ##########......................................................
+  named 120 of 120 entries
  -f -h:
   /F /H: 270 moves (570 clusters), 2948 writes
   after: in pieces 0; free 2428 in 2 runs; left in pieces for want of room 0
   map ##########......................................................
+  named 120 of 120 entries
  -f -k 1:
   /F: 567 moves (567 clusters), 3830 writes
   after: in pieces 0; free 2428 in 4 runs; left in pieces for want of room 0
   map ##########......................................................
+  named 120 of 120 entries
  -f -k 1 cut: 32 of 32 cuts whole (lost clusters at most, files the same, mended, run again)
  -u -k 2 cut: 32 of 32 cuts whole (lost clusters at most, files the same, mended, run again)
 FAT16, 16384 KB, 4 sectors a cluster:
   FAT16: files 118, folders 2, staying 2; in pieces 4; free 7763 in 18 runs; advice full
   map %%%%............................................................
+    name: \DOCS\READONLY.TXT
+    name: \DOCS\ALONGN~1.TXT
+    name: \BIG1.BIN
+    name: \BIG3.BIN
+    name: \HIDDEN.DAT
  -u:
   /U: 30 moves (83 clusters), 422 writes
   after: in pieces 0; free 7763 in 45 runs; left in pieces for want of room 0
   map ###%#...........................................................
+  named 120 of 120 entries
  -f:
   /F: 272 moves (549 clusters), 2872 writes
   after: in pieces 0; free 7763 in 3 runs; left in pieces for want of room 0
   map ####............................................................
+  named 120 of 120 entries
  -f -h:
   /F /H: 274 moves (552 clusters), 2889 writes
   after: in pieces 0; free 7763 in 2 runs; left in pieces for want of room 0
   map ####............................................................
+  named 120 of 120 entries
  -f -k 1:
   /F: 549 moves (549 clusters), 3703 writes
   after: in pieces 0; free 7763 in 3 runs; left in pieces for want of room 0
   map ####............................................................
+  named 120 of 120 entries
  -f -k 1 cut: 31 of 31 cuts whole (lost clusters at most, files the same, mended, run again)
  -u -k 2 cut: 31 of 31 cuts whole (lost clusters at most, files the same, mended, run again)
 FAT32, 34000 KB, 1 sectors a cluster:
   FAT32: files 98, folders 3, staying 2; in pieces 7; free 66578 in 11 runs; advice full
   map %...............................................................
+    name: \DOCS\LATE6.TXT
+    name: \DOCS\LATE8.TXT
+    name: \DOCS\LATE10.TXT
+    name: \DOCS\LATE12.TXT
+    name: \DOCS\READONLY.TXT
+    name: \BIG1.BIN
+    name: \BIG3.BIN
+    name: \HIDDEN.DAT
  -u:
   /U: 30 moves (71 clusters), 372 writes
   after: in pieces 0; free 66578 in 38 runs; left in pieces for want of room 0
   map %...............................................................
+  named 100 of 100 entries
  -f:
   /F: 224 moves (460 clusters), 2397 writes
   after: in pieces 0; free 66578 in 3 runs; left in pieces for want of room 0
   map #...............................................................
+  named 100 of 100 entries
  -f -h:
   /F /H: 226 moves (463 clusters), 2414 writes
   after: in pieces 0; free 66578 in 2 runs; left in pieces for want of room 0
   map #...............................................................
+  named 100 of 100 entries
  -f -k 1:
   /F: 460 moves (460 clusters), 3105 writes
   after: in pieces 0; free 66578 in 3 runs; left in pieces for want of room 0
   map #...............................................................
+  named 100 of 100 entries
  -f -k 1 cut: 15 of 15 cuts whole (lost clusters at most, files the same, mended, run again)
  -u -k 2 cut: 15 of 15 cuts whole (lost clusters at most, files the same, mended, run again)

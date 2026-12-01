@@ -20,6 +20,13 @@ and backups over the network to an SFTP server.
   - **An image back to a disk:** with two confirmations and the disk named by size and model. The disk GLOS
     booted from is refused outright, with no override (the owner's choice).
   - **Partitions:** listed (MBR) with their types and sizes. Changing partitions isn't planned.
+- **Defragment a Drive...** (Disk menu; 2026-11-30, the owner's DEFRAG, [defrag.md](../defrag.md) D3: API 2.16's FS
+  DEFRAG, apps/disks/defrag.c): a window for a hard disk of GLOS's own DOS (a native start): the drive looked at,
+  its map drawn (66 by 18 blocks, each a share of its clusters: in use, in pieces, free, staying, bad, being read,
+  being written) with the files in pieces and the way advised chosen; Unfragment files only or Full optimization,
+  hidden files too if asked; Start, Stop (after the move under way: the drive whole), Analyse; the map as the
+  run changes it, how far it has come, the moves and the time; a notification at the end. A block clicked names
+  the file there (its path, short names). Hosted, GLOS refuses, and the window says why.
 - **Backups over SFTP:**
   - folders backed up to an SFTP server: full, or only what changed since the last (by size and date), as ZIPs or
     as files;

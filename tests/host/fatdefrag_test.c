@@ -76,13 +76,44 @@ static void show_pieces(struct fdg *d)
     }
 }
 
+/* (-n) the names fdg_name gives (D3: Disk Tools' cell clicked): at the look, each file in pieces' path; after a
+   run, how many of the entries it names by their first cluster (all, folders' and staying files' too) */
+static void show_names(const struct fdg *d, int after)
+{
+    unsigned long i, named = 0, of = 0;
+    char path[300];
+    for (i = 0; i < d->nheads; i++) {
+        const struct fdg_head *hd = &d->head[i];
+        unsigned long c = hd->first, next, runs = 1;
+        int ok;
+        if (d->v->fat == 32 && hd->first == d->v->root_cluster)
+            continue;
+        of++;
+        ok = fdg_name(d, hd->first - 2, d->v->clusters, path, sizeof path) == 0;
+        named += ok;
+        if (after || (hd->attr & FAT_A_DIR))
+            continue;
+        for (;;) {
+            if (fat_get(d->v, c, &next) != 0 || fat_is_end(d->v, next))
+                break;
+            if (next != c + 1)
+                runs++;
+            c = next;
+        }
+        if (runs > 1)
+            printf("    name: %s\n", ok ? path : "(none)");
+    }
+    if (after)
+        printf("  named %lu of %lu entries\n", named, of);
+}
+
 static const char *way_name(int w) { return w == FDG_FULL ? "full" : w == FDG_FILES ? "files" : "none"; }
 
 int main(int argc, char **argv)
 {
     static struct fat_vol v;
     static struct fdg d;
-    int way = FDG_LOOK, hidden = 0, verbose = 0, a, e;
+    int way = FDG_LOOK, hidden = 0, verbose = 0, names = 0, a, e;
     unsigned long kmax = 0, entries, steps = 0;
     unsigned char *buf;
     void *room;
@@ -98,6 +129,8 @@ int main(int argc, char **argv)
             hidden = 1;
         else if (!strcmp(argv[a], "-v"))
             verbose = 1;
+        else if (!strcmp(argv[a], "-n"))
+            names = 1;
         else if (!strcmp(argv[a], "-k") && a + 1 < argc - 1)
             kmax = strtoul(argv[++a], 0, 10);
         else if (!strcmp(argv[a], "-c") && a + 1 < argc - 1)
@@ -106,7 +139,7 @@ int main(int argc, char **argv)
             break;
     }
     if (a != argc - 1 || !(f = fopen(argv[a], way == FDG_LOOK ? "rb" : "r+b"))) {
-        fprintf(stderr, "fatdefrag_test [-l|-u|-f] [-h] [-v] [-k CLUSTERS] [-c N] IMAGE\n");
+        fprintf(stderr, "fatdefrag_test [-l|-u|-f] [-h] [-v] [-n] [-k CLUSTERS] [-c N] IMAGE\n");
         return 2;
     }
     setvbuf(f, 0, _IONBF, 0);                   /* (a cut write must not reach the file later from a buffer) */
@@ -133,6 +166,8 @@ int main(int argc, char **argv)
     show_map(&d);
     if (verbose)
         show_pieces(&d);
+    if (names && way == FDG_LOOK)
+        show_names(&d, 0);
     if (way == FDG_LOOK)
         return 0;
     while ((e = fdg_step(&d)) == FDG_MOVED)
@@ -148,6 +183,8 @@ int main(int argc, char **argv)
     show_map(&d);
     if (verbose)
         show_pieces(&d);
+    if (names)
+        show_names(&d, 1);
     free(buf);
     free(room);
     fclose(f);

@@ -1,0 +1,38 @@
+#loopa-run-only #ndos-only (DEFRAG works on GLOS's own DOS: defrag_gui_case's run, with C:'s files in pieces planted)
+# Disk Tools' Defragment window (apps/disks/defrag.c; docs/v1/defrag.md, D3) on a native GLOS's C:, which the case
+# planted files in pieces on (tests/loopa/fragment.sh): opened from the Disk menu, it looks at C: (its map, the
+# files in pieces: Full advised); a block clicked names its file; Full started and stopped part way (the drive
+# whole); started again and run to its end (the notification), the map after; Analyse again: nothing to do. The
+# figures are the case's (jobs.py's defrag_gui_case); the pictures out/dfgui-*/disks-defrag-*.png.
+run DISKS.EXE
+wait "Disk Tools"
+key alt+d
+key d
+wait "Defragment"
+said DISKS defrag open
+said DISKS defrag begin C: way=0 hidden=0
+said DISKS defrag looked C: advice=2
+picture looked
+click "Defragment" 255 47
+said DISKS defrag named
+key alt+s
+said DISKS defrag begin C: way=2 hidden=0
+pause 1
+picture running
+key alt+t
+said DISKS defrag stop
+said DISKS defrag stopped C: way=2
+picture stopped
+key alt+s
+said DISKS defrag begin C: way=2 hidden=0
+within 900
+said DISKS defrag done C: way=2
+picture done
+key alt+a
+said DISKS defrag begin C: way=0 hidden=0
+said DISKS defrag looked C: advice=0
+picture after
+key esc
+gone "Defragment"
+key alt+f4
+gone "Disk Tools"
