@@ -202,7 +202,13 @@ struct ndm {
        card's state kept for its return */
     u16 vesa_mode;                              /* (a VESA mode it has set on the card, 0 none: N6f.4; its linear
                                                    frame buffer and the card's memory, from 4F01h and 4F00h) */
+    u8 vesa_lfb;
     u32 lfb_base, vram;
+    /* (N6f.4b) a VESA mode's picture kept while it is switched away from: its layout, display start, window, DAC
+       and DAC width, and its frame buffer's first pages in frames of the kernel's (vk_frames, vk_n of them) */
+    u16 vk_pitch, vk_xres, vk_yres, vk_gran, vk_seg, vk_cx, vk_cy, vk_win;
+    u8 vk_dac8, vk_dac[256][3];
+    u32 vk_bytes, vk_n, *vk_frames;
     u8 sw_req, away, full_alt;                  /* (sw_req: 1 Ctrl+Alt+Tab, 2 into full-screen, 3 back into its
                                                    window: N6f.3; full_alt: it went full-screen by Alt+Enter, its
                                                    text modes too stay on the card) */
@@ -237,6 +243,9 @@ static void full_switch(struct ndm *m);
 static void screen_req(struct ndm *m);
 static int full_from_13h(struct ndm *m);
 static void vesa_video(struct ndm *m, struct trapframe *tf);
+static int vesa_keep(struct ndm *m);
+static void vesa_back(struct ndm *m);
+static void vesa_free(struct ndm *m);
 static void kb_put(struct ndm *m, u8 b);
 static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons);
 
@@ -742,6 +751,7 @@ static void end(struct ndm *m, int code, const char *why)
         full_give(m);                           /* (the desktop back; its own frames in its space again, before
                                                    the space goes: the card's pages are no frames of its) */
     vga_saved_free(&m->vs);                     /* (switched away from: the card's state it kept, N6f.2) */
+    vesa_free(m);
     dos_m_close(&m->dos);
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
@@ -1834,7 +1844,7 @@ static void full_switch(struct ndm *m)
 
     sti();
     m->sw_req = 0;
-    if (!m->full || vga_save(&m->vs) != 0) {
+    if (!m->full || (m->vesa_mode ? vesa_keep(m) : vga_save(&m->vs)) != 0) {
         if (m->full)
             kprintf("GLOS-NDOS full prog=%s away=refused (no memory)\n", m->name);
         irq_restore(fl);
@@ -1865,11 +1875,15 @@ static void full_switch(struct ndm *m)
         irq_restore(fl);
         return;                                 /* (turn() ends it; its kept state goes with it) */
     }
-    memset(&r, 0, sizeof r);
-    r.eax = (m->mem[0x449] & 0x7F) | 0x80;      /* (its mode, the BIOS's data as the card's BIOS left it) */
-    nds_int(0x10, &r, NDS_NONE, 0, 0);
-    vga_restore(&m->vs);
-    vga_saved_free(&m->vs);
+    if (m->vesa_mode) {
+        vesa_back(m);                           /* (N6f.4b) */
+    } else {
+        memset(&r, 0, sizeof r);
+        r.eax = (m->mem[0x449] & 0x7F) | 0x80;  /* (its mode, the BIOS's data as the card's BIOS left it) */
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        vga_restore(&m->vs);
+        vga_saved_free(&m->vs);
+    }
     screen_map(m, 1);
     m->mem[0x417] &= (u8)~0x0C;                 /* (Ctrl and Alt: their releases went elsewhere) */
     m->pit.at = timer_ticks(), m->owed = 0;
@@ -1980,6 +1994,7 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             break;
         if ((r.eax & 0xFFFF) == 0x004F) {
             m->vesa_mode = (u16)mode;
+            m->vesa_lfb = (tf->ebx & 0x4000) != 0;
             vvga_mode(&m->vga, 0x7F);           /* (no window shows it) */
             kprintf("GLOS-NDOS full prog=%s id=%u vesa=%03x%s\n", m->name, m->id, mode,
                     (tf->ebx & 0x4000) ? " lfb" : "");
@@ -2036,6 +2051,130 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
     tf->ebx = (tf->ebx & 0xFFFF0000u) | (r.ebx & 0xFFFF);
     tf->ecx = (tf->ecx & 0xFFFF0000u) | (r.ecx & 0xFFFF);
     tf->edx = (tf->edx & 0xFFFF0000u) | (r.edx & 0xFFFF);
+}
+
+/* ---- (N6f.4b) a VESA mode switched away from: its frame buffer's first two pages (a program's two buffers, as
+   most flip), at most the card's memory and 8 MB, kept in frames of the kernel's; by its linear frame buffer if it
+   set the mode with one, else window A's 64 KB at a time. */
+
+static void vesa_free(struct ndm *m)
+{
+    u32 k;
+
+    for (k = 0; m->vk_frames && k < m->vk_n; k++)
+        if (m->vk_frames[k])
+            pmm_free(m->vk_frames[k]);
+    if (m->vk_frames)
+        kfree(m->vk_frames);
+    m->vk_frames = 0, m->vk_n = 0;
+}
+
+static int vesa_call(struct rmregs *r, u8 *buf, u32 len)
+{
+    return nds_int(0x10, r, buf ? NDS_ESDI : NDS_NONE, buf, len) == 0 && (r->eax & 0xFFFF) == 0x004F ? 0 : -1;
+}
+
+/* Its frame buffer copied out of the card (out) or back in: through the LFB's pages, or window A by banks. */
+static void vesa_copy(struct ndm *m, int out)
+{
+    u32 off, k;
+    struct rmregs r;
+
+    for (k = 0, off = 0; k < m->vk_n; k++, off += 4096) {
+        u8 *frame = kmap(m->vk_frames[k]), *card;
+
+        if (m->vesa_lfb && m->lfb_base) {
+            card = kmap(m->lfb_base + off);
+            memcpy(out ? frame : card, out ? card : frame, 4096);
+            kunmap(card);
+        } else {
+            u32 bank = off >> 16, at = off & 0xFFFF;
+
+            if (!at) {                          /* (a new 64 KB window: its place in the granularity's units) */
+                memset(&r, 0, sizeof r);
+                r.eax = 0x4F05, r.ebx = 0, r.edx = bank * (64u / (m->vk_gran ? m->vk_gran : 64));
+                vesa_call(&r, 0, 0);
+            }
+            card = vm_ptr(((u32)m->vk_seg << 4) + at);
+            memcpy(out ? frame : card, out ? card : frame, 4096);
+        }
+        kunmap(frame);
+    }
+}
+
+static int vesa_keep(struct ndm *m)
+{
+    struct rmregs r;
+    u8 mi[256];
+    u32 k;
+
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F01, r.ecx = m->vesa_mode;
+    memset(mi, 0, sizeof mi);
+    if (vesa_call(&r, mi, 256) != 0)
+        return -1;
+    m->vk_gran = (u16)(mi[4] | mi[5] << 8), m->vk_seg = (u16)(mi[8] | mi[9] << 8);
+    m->vk_pitch = (u16)(mi[0x10] | mi[0x11] << 8), m->vk_xres = (u16)(mi[0x12] | mi[0x13] << 8);
+    m->vk_yres = (u16)(mi[0x14] | mi[0x15] << 8);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F07, r.ebx = 0x0001;             /* (the display's start) */
+    vesa_call(&r, 0, 0);
+    m->vk_cx = (u16)r.ecx, m->vk_cy = (u16)r.edx;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F05, r.ebx = 0x0100;             /* (window A's place) */
+    vesa_call(&r, 0, 0);
+    m->vk_win = (u16)r.edx;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F08, r.ebx = 0x0001;             /* (the DAC's width) */
+    m->vk_dac8 = vesa_call(&r, 0, 0) == 0 && ((r.ebx >> 8) & 0xFF) == 8;
+    outb(0x3C7, 0);
+    for (k = 0; k < 256; k++)
+        m->vk_dac[k][0] = inb(0x3C9), m->vk_dac[k][1] = inb(0x3C9), m->vk_dac[k][2] = inb(0x3C9);
+    m->vk_bytes = (u32)m->vk_pitch * m->vk_yres * 2;
+    if (m->vram && m->vk_bytes > m->vram)
+        m->vk_bytes = m->vram;
+    if (m->vk_bytes > 8u << 20)
+        m->vk_bytes = 8u << 20;
+    m->vk_n = (m->vk_bytes + 4095) / 4096;
+    if (!m->vk_n || !(m->vk_frames = kmalloc(m->vk_n * sizeof *m->vk_frames)))
+        return -1;
+    memset(m->vk_frames, 0, m->vk_n * sizeof *m->vk_frames);
+    for (k = 0; k < m->vk_n; k++)
+        if (!(m->vk_frames[k] = pmm_alloc())) {
+            vesa_free(m);
+            return -1;
+        }
+    vesa_copy(m, 1);
+    kprintf("GLOS-NDOS full prog=%s vesa=%03x kept=%u KB%s\n", m->name, m->vesa_mode, m->vk_bytes >> 10,
+            m->vesa_lfb ? " lfb" : " banked");
+    return 0;
+}
+
+static void vesa_back(struct ndm *m)
+{
+    struct rmregs r;
+    u32 k;
+
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F02, r.ebx = m->vesa_mode | 0x8000 | (m->vesa_lfb ? 0x4000 : 0);   /* (its memory: written next) */
+    vesa_call(&r, 0, 0);
+    if (m->vk_dac8) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x4F08, r.ebx = 0x0800;
+        vesa_call(&r, 0, 0);
+    }
+    vesa_copy(m, 0);
+    outb(0x3C8, 0);
+    for (k = 0; k < 256; k++)
+        outb(0x3C9, m->vk_dac[k][0]), outb(0x3C9, m->vk_dac[k][1]), outb(0x3C9, m->vk_dac[k][2]);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F07, r.ebx = 0x0000, r.ecx = m->vk_cx, r.edx = m->vk_cy;
+    vesa_call(&r, 0, 0);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F05, r.ebx = 0x0000, r.edx = m->vk_win;
+    vesa_call(&r, 0, 0);
+    full_bda(m);
+    vesa_free(m);
 }
 
 /* DPMI 0800h for a machine's client (dpmi/mem.c): 1 if [phys, phys + size) is its card's linear frame buffer while
@@ -2199,11 +2338,6 @@ int ndm_screen_switch(void)
         for (k = machines; k; k = k->next)
             if (k->away && !k->stop && (!m || (s32)(k->away_at - m->away_at) > 0))
                 m = k;
-    if (m && m->full && m->vesa_mode) {         /* (a VESA mode's memory isn't kept yet: N6f.4b; the key is its
-                                                   program's) */
-        irq_restore(f);
-        return 0;
-    }
     if (m) {
         m->sw_req = 1;
         thread_wake(&m->kq);

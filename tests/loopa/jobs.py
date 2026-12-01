@@ -11790,7 +11790,14 @@ def ndos_gfx_case(profile, card):
 
 
 def gfxtest_card_picture(mode):
-    """What GFXTEST 12 or x leaves on the PC's own card (N6f), as glos shot shows it: (width, height, [0xRRGGBB])."""
+    """What GFXTEST 12, x or v leaves on the PC's own card (N6f), as glos shot shows it: (width, height, [0xRRGGBB])."""
+    if mode == "v":                             # (VESA 101h: 640 x 480 x 8, (x ^ y) through the BIOS's DAC)
+        dac = vga_default_dac()
+
+        def six8(v):
+            return (v & 63) << 2 | (v & 63) >> 4
+        pal = [six8(e[0]) << 16 | six8(e[1]) << 8 | six8(e[2]) for e in dac]
+        return 640, 480, [pal[(x ^ y) & 255] for y in range(480) for x in range(640)]
     if mode == "12":
         planes = [bytes((i * (2 * p + 3) + 7 * p) & 255 for i in range(38400)) for p in range(4)]
         out = []
@@ -11893,7 +11900,7 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
     # (the switch once the picture is drawn: the 486 draws 12h's in about 6 shots under load, 2026-12-01/02; its
     # program then holds its picture 25 s, not 15, so that the switch still finds it there)
     keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (
-        combo(14 if profile.startswith("486") else 12 if mode == "x" else 8), combo(12))
+        combo(14 if profile.startswith("486") else 12 if mode in ("x", "v") else 8), combo(12))
     agent = Agent(name, profile, card, (["--card", "g200"] if desk else []) + ["--keys", keys,
                   "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
@@ -17714,6 +17721,7 @@ def main():
                                        ("486dx2", "ne2k", "13", False)] if not a.profile or c[0] in a.profile], a.jobs)
             res += matrix(lambda pr, c, md, d: ndos_switch_case(pr, c, md, d),  # (N6f.2: Ctrl+Alt+Tab away and back)
                           [c for c in [("bf6", "ne2kpci", "12", False), ("bf6", "ne2kpci", "x", True),
+                                       ("bf6", "ne2kpci", "v", True),   # (N6f.4b: VESA, its frame buffer kept)
                                        ("486dx2", "ne2k", "12", False), ("486dx2", "ne2k", "x", False)]
                            if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
