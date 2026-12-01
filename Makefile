@@ -145,6 +145,8 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vtext_test \
 	  tests/host/vtext_test.c kernel/vm/vtext.c $(CP_SRCS) && build/host/vtext_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vvga_test \
+	  tests/host/vvga_test.c kernel/vm/vvga.c sdk/vga/vgapix.c && build/host/vvga_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Ikernel/include -Iinclude -o build/host/fsv_test \
 	  tests/host/fsv_test.c kernel/fs/fsv.c kernel/fs/iso.c kernel/fs/fat.c kernel/disk/fatfmt.c kernel/disk/mbr.c \
 	  kernel/disk/mbrboot.S kernel/disk/fdboot.S $(CP_SRCS) && build/host/fsv_test
@@ -326,7 +328,7 @@ build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/g
 	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
-APP_HOST_LIBS_term := tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c
+APP_HOST_LIBS_term := tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c sdk/vga/vgapix.c
 APP_LIBS_term := apps/shared/sessions.c
 # Archives read and ZIPs written (Files' folders, phase E): the reader and writer, the packer, the loader's unpacker.
 # (7z archives: the LZMA SDK's reader, third_party/lzma, unchanged; arc7z.c is ours between it and arc.c)
@@ -628,6 +630,7 @@ $(eval $(call dos_test,TIMERTST,timertst))
 $(eval $(call dos_test,KBDTEST,kbdtest))
 $(eval $(call dos_test,MOUSTST,moustst))
 $(eval $(call dos_test,SCRDRAW,scrdraw))
+$(eval $(call dos_test,GFXTEST,gfxtest))
 $(eval $(call dos_test,STUBTSR,stubtsr))
 $(eval $(call dos_test,UMBRD,umbrd))
 $(eval $(call dos_test,JOYTEST,joytest))
@@ -665,7 +668,7 @@ DOS_TESTS := build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSB
              build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE \
              build/ow/dos/SHOTTEST.EXE build/ow/dos/TYPEIN.EXE build/ow/dos/CONIN.EXE build/ow/dos/MOUSEHND.EXE build/ow/dos/CDTEST.EXE build/ow/dos/EMSTEST.EXE build/ow/dos/SHAREDOS.EXE build/ow/dos/CLOCKCHK.EXE build/ow/dos/SBTEST.EXE \
              build/ow/dos/I2FTSR.EXE build/ow/dos/STUBTSR.EXE build/ow/dos/UMBRD.EXE build/ow/dos/FMTEST.EXE \
-             build/ow/dos/JOYTEST.EXE build/ow/dos/SCRTEXT.EXE build/ow/dos/NDOSTEST.EXE build/ow/dos/DOSDIFF.EXE build/ow/dos/CONTEST.EXE build/ow/dos/SHARETST.EXE build/ow/dos/TIMERTST.EXE build/ow/dos/KBDTEST.EXE build/ow/dos/MOUSTST.EXE build/ow/dos/SCRDRAW.EXE
+             build/ow/dos/JOYTEST.EXE build/ow/dos/SCRTEXT.EXE build/ow/dos/NDOSTEST.EXE build/ow/dos/DOSDIFF.EXE build/ow/dos/CONTEST.EXE build/ow/dos/SHARETST.EXE build/ow/dos/TIMERTST.EXE build/ow/dos/KBDTEST.EXE build/ow/dos/MOUSTST.EXE build/ow/dos/SCRDRAW.EXE build/ow/dos/GFXTEST.EXE
 dos-tests: $(DOS_TESTS)
 
 # The 2D library (kernel/gfx; M6 step C) and its fonts: 1-bit bitmaps made from TrueType fonts by
@@ -684,7 +687,7 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c \
+         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c \
          kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
          kernel/ssh/sshd.c \
@@ -699,13 +702,18 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dbg/crash.c \
          kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
-         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o
+         build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
 # starts).
 KCFLAGS += -DVT_COLS_MAX=132 -DVT_ROWS_MAX=60
 # (gui_vt.o, not term_vt.o as when it was apps/term/vt.c: an old build's term_vt.d names that file, and is not read)
 build/kernel/gui_vt.o: sdk/gui/vt.c sdk/gui/vt.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
+# A machine's picture from its video memory (sdk/vga/vgapix.c; N6e): the same code the Terminal draws it with.
+build/kernel/sdk_vgapix.o: sdk/vga/vgapix.c include/glos/vgapix.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  KCC     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -MMD -MP -c -o $@ $<
@@ -811,7 +819,7 @@ loopa-xfer: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
-loopa-ndos: all dos-tests check-deps
+loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
 loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
@@ -1072,16 +1080,19 @@ LIBGLOS_GFX := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/re
                kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c
 LIBGLOS_SRCS := sdk/libglos/glos.c sdk/libglos/glosthr.c sdk/libglos/gloswrap.c sdk/libglos/socket.c
 LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c
+LIBGLOS_VGA := sdk/vga/vgapix.c          # (N6e: a machine's picture made RGB, the kernel's own code: the Terminal's)
 LIBGLOS_OBJS := $(patsubst sdk/libglos/%.c,build/sdk/glos/%.o,$(LIBGLOS_SRCS)) \
                  $(patsubst sdk/config/%.c,build/sdk/glos/%.o,$(LIBGLOS_CFG)) \
+                 $(patsubst sdk/vga/%.c,build/sdk/glos/%.o,$(LIBGLOS_VGA)) \
                  $(foreach f,$(LIBGLOS_GFX),build/sdk/glos/gfx_$(basename $(notdir $(f))).o)
 build/sdk/libglos.a: $(LIBGLOS_SRCS) include/glos/glos.h include/glos/api.h include/glos/gfx.h include/glos/net.h \
-                      $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h
+                      $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h \
+                      $(LIBGLOS_VGA) include/glos/vgapix.h
 	@mkdir -p build/sdk/glos
 	$(Q)rm -f $@
 	$(Q)set -e; for f in $(LIBGLOS_SRCS); do echo "  DJCC    $$f"; \
 	  $(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -c -o build/sdk/glos/$$(basename $$f .c).o $$f; done
-	$(Q)set -e; for f in $(LIBGLOS_CFG); do \
+	$(Q)set -e; for f in $(LIBGLOS_CFG) $(LIBGLOS_VGA); do \
 	  $(DJCC) -O2 -Wall -Werror -Iinclude -c -o build/sdk/glos/$$(basename $$f .c).o $$f; done
 	$(Q)set -e; for f in $(LIBGLOS_GFX); do \
 	  $(DJCC) -O2 -Wall -Werror -ffreestanding -Iinclude -Ikernel/include -c -o build/sdk/glos/gfx_$$(basename $$f .c).o $$f; done

@@ -31,6 +31,8 @@ struct term {
     int own;                            /* its own colours, not the theme's (gui_term_colours) */
     unsigned own_text, own_back;
     const struct gfx_font *font;        /* its own text (gui_term_font), or NULL: the UI's monospaced font */
+    const unsigned *pic;                /* (N6e) a picture in place of the text (gui_term_picture), or NULL */
+    int pic_w, pic_h;
     struct gui_sb sb;
     struct gui_term_cb cb;
 };
@@ -162,8 +164,15 @@ static void tm_draw(struct gui_widget *w, struct gfx_surface *s)
     measure_grid(t);
     cw = t->cw, ch = t->ch;
     gui_draw_field(s, &frame, 1);
-    if (t->own)
-        gfx_fill(s, frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2, ground);
+    if (t->own || t->pic)
+        gfx_fill(s, frame.x + 1, frame.y + 1, frame.w - 2, frame.h - 2, t->pic ? (t->own ? ground : 0) : ground);
+    if (t->pic) {                               /* (N6e) a machine's picture in place of the text */
+        int pw = t->pic_w < frame.w - 6 ? t->pic_w : frame.w - 6, ph = t->pic_h < frame.h - 4 ? t->pic_h : frame.h - 4;
+        if (pw > 0 && ph > 0)
+            gfx_image(s, x0, y0, t->pic, pw, ph, (unsigned)t->pic_w);
+        t->cursor_y = -1;
+        goto bar;
+    }
     ymin = (s->clip.y - y0) / ch;               /* (only the rows being drawn again) */
     ymax = (s->clip.y + s->clip.h - y0) / ch + 1;
     for (y = ymin > 0 ? ymin : 0; y < t->rows && y <= ymax; y++) {
@@ -202,11 +211,28 @@ static void tm_draw(struct gui_widget *w, struct gfx_surface *s)
             vt->dirty[line - t->kcount] = 0;
     }
     t->cursor_y = t->back ? -1 : vt->y;
+bar:
     t->sb.r.x = w->r.x + w->r.w - GUI_SB, t->sb.r.y = w->r.y, t->sb.r.w = GUI_SB, t->sb.r.h = w->r.h;
     t->sb.total = t->kcount + t->rows;
     t->sb.page = t->rows;
     t->sb.pos = first;
     gui_sb_draw(s, &t->sb, 1);
+}
+
+void gui_term_cell(struct gui_widget *w, int *cw, int *ch)
+{
+    struct term *t = TM(w);
+    const struct gfx_font *font = t->font ? t->font : gui_mono;
+    *cw = gui_char_w(font, 'n');
+    *ch = font->height;
+}
+
+void gui_term_picture(struct gui_widget *w, const unsigned *rgb, int px_w, int px_h)
+{
+    struct term *t = TM(w);
+    t->pic = rgb && px_w > 0 && px_h > 0 ? rgb : NULL;
+    t->pic_w = px_w, t->pic_h = px_h;
+    gui_damage(w);
 }
 
 /* ---- what the program wrote */
@@ -227,6 +253,12 @@ void gui_term_feed(struct gui_widget *w, const void *data, int n)
     if (vt->title_set) {
         vt->title_set = 0;
         gui_send(w, GUI_ON_CHANGE);
+    }
+    if (vt->gfx_set) {                          /* (N6e) GLOS's machine's program in a graphics mode, or out */
+        int set = vt->gfx_set;
+        vt->gfx_set = 0;
+        if (t->cb.gfx && !t->ended)
+            t->cb.gfx(w, set == 1, vt->gfx_id, vt->gfx_mode, vt->gfx_w, vt->gfx_h);
     }
     if (vt->want_set) {                         /* (N6c) the program asked for a size: its app's to give */
         int set = vt->want_set;
@@ -347,6 +379,30 @@ static int tm_event(struct gui_widget *w, struct gui_ev *e)
     if (e->type != GUI_EV_KEY && gui_sb_event(w, &t->sb, e, 1)) {
         t->back = t->kcount - t->sb.pos;
         t->back = t->back < 0 ? 0 : t->back > t->kcount ? t->kcount : t->back;
+        return 1;
+    }
+    if ((e->type == GUI_EV_PRESS || e->type == GUI_EV_RELEASE || e->type == GUI_EV_MOVE || e->type == GUI_EV_WHEEL)
+        && t->vt->mouse && !t->ended && !(e->mods & GLOS_MOD_SHIFT)) {
+        /* (N6e) the program asked for the mouse (?1000h, ?1002h, ?1003h): its reports, not a selection (Shift
+           selects, as in xterm). The cell under the pointer from 1; the picture's pixel from 0 (?1016h) */
+        static const int which[8] = { -1, 0, 2, 0, 1, 0, 2, 0 };   /* (GUI's 1 left, 2 right, 4 middle: xterm's 0, 2, 1) */
+        int px = e->x - w->r.x - 4, py = e->y - w->r.y - 2, col, row, what, btn, k;
+        int pw = t->pic ? t->pic_w : t->cols * cw, ph = t->pic ? t->pic_h : t->rows * ch;
+        px = px < 0 ? 0 : px >= pw ? pw - 1 : px;
+        py = py < 0 ? 0 : py >= ph ? ph - 1 : py;
+        col = px / cw + 1, row = py / ch + 1;
+        col = col > t->cols ? t->cols : col, row = row > t->rows ? t->rows : row;
+        if (e->type == GUI_EV_WHEEL)
+            what = e->wheel > 0 ? VT_M_WHEEL_UP : VT_M_WHEEL_DOWN, btn = -1;
+        else if (e->type == GUI_EV_MOVE)
+            what = VT_M_MOVE, btn = which[e->buttons & 7];
+        else
+            what = e->type == GUI_EV_PRESS ? VT_M_PRESS : VT_M_RELEASE, btn = which[e->button & 7];
+        if (e->type != GUI_EV_WHEEL && e->type != GUI_EV_MOVE && btn < 0)
+            return 1;
+        for (k = 0; k < (e->type == GUI_EV_WHEEL ? (e->wheel < 0 ? -e->wheel : e->wheel) : 1); k++)
+            if ((n = vt_mouse(t->vt, what, btn, col, row, px, py, e->mods, out, sizeof out)) > 0)
+                send(t, out, n, 1);
         return 1;
     }
     switch (e->type) {

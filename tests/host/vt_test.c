@@ -171,6 +171,52 @@ int main(void)
     key("e acute", 0, 0x12, 0xE9, 0, "\xc3\xa9");
     key("shift+tab", 0, 0x0F, 0, 1, "\033[Z");
 
+    /* (N6e) GLOS's machines' picture: OSC 7801's gfx and text; another OSC's title left as it was */
+    vt_init(&t, 80, 25);
+    feed("\033]7801;gfx;id=3;mode=13;w=320;h=200\007");
+    CHECK(t.gfx_set == 1 && t.gfx_id == 3 && t.gfx_w == 320 && t.gfx_h == 200 && !strcmp(t.gfx_mode, "13"),
+          "7801 gfx: set %d id %u %dx%d mode %s", t.gfx_set, t.gfx_id, t.gfx_w, t.gfx_h, t.gfx_mode);
+    t.gfx_set = 0;
+    feed("\033]7801;gfx;id=4;mode=h;w=720;h=348\033\\");      /* (ESC \ ends it too) */
+    CHECK(t.gfx_set == 1 && t.gfx_id == 4 && t.gfx_w == 720 && t.gfx_h == 348 && !strcmp(t.gfx_mode, "h"),
+          "7801 gfx hercules: set %d id %u %dx%d mode %s", t.gfx_set, t.gfx_id, t.gfx_w, t.gfx_h, t.gfx_mode);
+    feed("\033]7801;text\007");
+    CHECK(t.gfx_set == 2, "7801 text: set %d", t.gfx_set);
+    t.gfx_set = 0;
+    feed("\033]7801;gfx;mode=13\007");                         /* (no id, no size: nothing) */
+    CHECK(t.gfx_set == 0, "7801 gfx without id: set %d", t.gfx_set);
+    screen("7801 draws nothing", "");
+
+    /* (N6e) the mouse's reports: none until asked; SGR in cells (?1006h), in pixels (?1016h, from 0), X10's bytes */
+    {
+        char out[40];
+        int n;
+#define MOUSE(name, what, btn, col, row, px, py, mods, want) \
+        n = vt_mouse(&t, what, btn, col, row, px, py, mods, out, sizeof out); \
+        CHECK(n == (int)strlen(want) && !memcmp(out, want, (size_t)n), "mouse %s: %d bytes %.*s", name, n, n, out)
+        vt_init(&t, 80, 25);
+        MOUSE("unasked", VT_M_PRESS, 0, 5, 3, 0, 0, 0, "");
+        feed("\033[?1000h\033[?1006h");
+        MOUSE("1000 press", VT_M_PRESS, 0, 5, 3, 0, 0, 0, "\033[<0;5;3M");
+        MOUSE("1000 release", VT_M_RELEASE, 2, 5, 3, 0, 0, 0, "\033[<2;5;3m");
+        MOUSE("1000 move", VT_M_MOVE, 0, 6, 3, 0, 0, 0, "");
+        feed("\033[?1002h");
+        MOUSE("1002 drag", VT_M_MOVE, 0, 6, 3, 0, 0, 0, "\033[<32;6;3M");
+        MOUSE("1002 move, no button", VT_M_MOVE, -1, 6, 3, 0, 0, 0, "");
+        feed("\033[?1003h");
+        MOUSE("1003 move", VT_M_MOVE, -1, 7, 4, 0, 0, 0, "\033[<35;7;4M");
+        MOUSE("wheel up", VT_M_WHEEL_UP, -1, 7, 4, 0, 0, 0, "\033[<64;7;4M");
+        MOUSE("ctrl+shift press", VT_M_PRESS, 1, 1, 1, 0, 0, 3, "\033[<21;1;1M");
+        feed("\033[?1016h");
+        MOUSE("1016 pixels", VT_M_PRESS, 0, 5, 3, 0, 399, 0, "\033[<0;0;399M");
+        feed("\033[?1016l\033[?1003l");
+        MOUSE("off", VT_M_PRESS, 0, 5, 3, 0, 0, 0, "");
+        feed("\033[?1000h");                    /* (no SGR: X10's bytes) */
+        MOUSE("x10 press", VT_M_PRESS, 0, 5, 3, 0, 0, 0, "\033[M %#");
+        MOUSE("x10 release", VT_M_RELEASE, 0, 5, 3, 0, 0, 0, "\033[M#%#");
+#undef MOUSE
+    }
+
     printf("vt_test: %d failures\n", fails);
     return fails != 0;
 }

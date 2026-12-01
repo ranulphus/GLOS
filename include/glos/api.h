@@ -57,7 +57,8 @@
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
 #define GLOS_MINOR 16           /* (2.16: FS's DEFRAG, a drive of GLOS's own DOS defragmented (Disk Tools);
-                                   2.15: JOB's FRAME (the Terminal's graphics);
+                                   2.15: JOB's FRAME, the picture of the native machine a shell's session runs
+                                   (N6e: CGA, Hercules, 13h, drawn by the Terminal in its tab);
                                    2.14: SHELL's SHOW, a part of the shell shown (the launcher: the tour's "show
                                    me"); FS's FORMAT, a floppy's track formatted (Disk Tools' full format);
                                    2.13: CORE's POST to another app of the same program (glos_post's `to`);
@@ -774,6 +775,7 @@ struct glos_ev_wheel {
 #define GLOS_JOB_SIGNAL GLOS_FN(GLOS_AREA_JOB, 3)       /* struct glos_job_signal: Ctrl+C, Ctrl+Break, or its end */
 #define GLOS_JOB_STATUS GLOS_FN(GLOS_AREA_JOB, 4)       /* struct glos_job_status: how it is doing */
 #define GLOS_JOB_SIZE   GLOS_FN(GLOS_AREA_JOB, 5)       /* 2.1, struct glos_job_size: a shell's terminal has another size */
+#define GLOS_JOB_FRAME  GLOS_FN(GLOS_AREA_JOB, 6)       /* 2.15, struct glos_job_frame: its machine's picture (N6e) */
 
 struct glos_job_run {
     unsigned size;
@@ -851,6 +853,21 @@ struct glos_job_size {
     unsigned size;
     glos_handle handle;         /* a GLOS_RUN_SHELL job */
     unsigned cols, rows;
+};
+
+/* (2.15, N6e) The picture of the native machine a GLOS_RUN_SHELL job's session runs, its program in a graphics mode
+   (the stream's ESC ] 7801 ; gfx ; id=N ... BEL says which): its video memory as the mode has it and its state
+   (include/glos/vgapix.h: the mode, the DAC or the CGA/Hercules registers), which vga_pixels makes RGB. Only that
+   session's own machine: another's, or none, GLOS_E_REFUSED. */
+struct glos_job_frame {
+    unsigned size;
+    glos_handle handle;         /* the GLOS_RUN_SHELL job */
+    unsigned id;                /* the machine (7801's id=) */
+    unsigned since;             /* the change count last had (0: the first; the picture always comes) */
+    unsigned pixels;            /* the mode's memory copied here (VGA_MEM_MAX bytes of room: room) */
+    unsigned room;
+    unsigned state;             /* a struct vga_state, filled */
+    unsigned changes;           /* -> the count now: == since, nothing copied (the picture as it was) */
 };
 
 struct glos_job_status {

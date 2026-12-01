@@ -1313,6 +1313,13 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
 }
 __attribute__((weak)) int glos_job_read(glos_handle job, unsigned stream, void *buf, unsigned room) { (void)job, (void)stream, (void)buf, (void)room; return -1; }
 int glos_job_keys(glos_handle job, const unsigned short *k, unsigned n) { (void)job, (void)k, (void)n; return -1; }
+/* (2.15, N6e) No native machines on the host: no picture. */
+int glos_job_frame(glos_handle job, unsigned id, unsigned since, void *pixels, unsigned room, struct vga_state *st,
+                   unsigned *changes)
+{
+    (void)job, (void)id, (void)since, (void)pixels, (void)room, (void)st, (void)changes;
+    return GLOS_E_REFUSED;
+}
 __attribute__((weak)) int glos_job_signal(glos_handle job, unsigned what) { (void)job, (void)what; return GLOS_E_HANDLE; }
 __attribute__((weak)) int glos_job_status(glos_handle job, struct glos_job_status *out) { (void)job, (void)out; return GLOS_E_HANDLE; }
 int glos_shell(int on) { (void)on; return 0; }

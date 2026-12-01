@@ -472,6 +472,21 @@ int mm_space_set(u32 pd_phys, u32 lin, u32 pte)
     return 0;
 }
 
+/* One page's entry in any space (pd_phys its directory), read: 0 if it has none (N6e: a machine's video frames'
+   dirty bits). */
+u32 mm_space_get(u32 pd_phys, u32 lin)
+{
+    u32 *pd, pde, *pt, pte;
+    pd = kmap(pd_phys), pde = pd[lin >> 22];
+    kunmap(pd);
+    if (!(pde & PTE_P))
+        return 0;
+    pt = kmap(pde & ~0xFFFu);
+    pte = pt[(lin >> 12) & 1023];
+    kunmap(pt);
+    return pte;
+}
+
 /* A page of a DPMI block that gets its frame when first touched (the host's
    page fault, kernel/dpmi/mem.c lin_fault()): a not-present PTE marked. */
 int mm_lazy(u32 lin)

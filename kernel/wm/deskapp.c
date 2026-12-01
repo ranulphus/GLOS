@@ -298,6 +298,34 @@ int deskapp_resize(struct wm *m, struct wm_window *w, s32 cw, s32 ch)
         return 0;
     if (wm_resize(m, w, cw, ch) != 0)
         return -1;
+    if (wm_state_of(w) == WS_NORMAL && !(w->flags & (WF_EMBED | WF_POPUP | WF_DESKTOP))) {
+        /* (2026-11-30, N6e: the Terminal refitted for a Hercules picture ran off the screen's right edge) a window
+           an app grows past the work area's right or bottom edge is moved back onto it, as far as it fits; and
+           where it was before, once it fits there again (its app's size given back: the same box as before),
+           unless it has been moved since */
+        struct gfx_rect a;
+        s32 x = w->frame.x, y = w->frame.y;
+        wm_work(m, &a);
+        if (w->pulled && (x != w->pulled_to_x || y != w->pulled_to_y))
+            w->pulled = 0;                      /* (moved since: where it is now is its own) */
+        if (w->pulled && w->pulled_from_x + w->frame.w <= a.x + a.w && w->pulled_from_y + w->frame.h <= a.y + a.h) {
+            x = w->pulled_from_x, y = w->pulled_from_y;
+            w->pulled = 0;
+        }
+        if (x + w->frame.w > a.x + a.w)
+            x = a.x + a.w - w->frame.w;
+        if (y + w->frame.h > a.y + a.h)
+            y = a.y + a.h - w->frame.h;
+        x = x < a.x ? a.x : x;
+        y = y < a.y ? a.y : y;
+        if (x != w->frame.x || y != w->frame.y) {
+            if (!w->pulled && (x < w->frame.x || y < w->frame.y))
+                w->pulled_from_x = w->frame.x, w->pulled_from_y = w->frame.y, w->pulled = 1;
+            wm_move(m, w, x, y);
+            if (w->pulled)
+                w->pulled_to_x = x, w->pulled_to_y = y;
+        }
+    }
     if (w->owner)
         told(w, KEV_RESIZE);
     return 0;

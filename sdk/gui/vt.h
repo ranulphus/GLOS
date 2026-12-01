@@ -47,6 +47,16 @@ struct vt {
        4;height;width t (its screen's pixels: a DOS program's text mode, GLOS's machines say which font). want_set:
        bit 0 the characters, bit 1 the pixels (cleared by the terminal) */
     int want_rows, want_cols, want_h, want_w, want_set;
+    /* (N6e) the mouse's reports the program asked for: mouse 1000 (presses and releases), 1002 (and moves with a
+       button down), 1003 (and every move), 0 none; mouse_enc 1006 (SGR, cells from 1), 1016 (SGR, the picture's
+       pixels from 0, as GLOS's machines read them), 0 (X10's bytes). vt_mouse encodes an event so. */
+    int mouse, mouse_enc;
+    /* (N6e) GLOS's machines' picture: ESC ] 7801 ; gfx ; id=N ; mode=13 ; w=320 ; h=200 BEL (its program in a
+       graphics mode: JOB's FRAME has its pixels) and ESC ] 7801 ; text BEL (back in a text mode). gfx_set: 1 gfx, 2
+       text (cleared by the terminal). */
+    int gfx_set, gfx_w, gfx_h;
+    unsigned gfx_id;
+    char gfx_mode[8];
     unsigned char dirty[VT_ROWS_MAX];   /* rows changed since the terminal last drew */
     int bell;
     char reply[64];                     /* bytes to send back (DSR, DA): the terminal sends and clears them */
@@ -63,6 +73,13 @@ void vt_feed(struct vt *t, const unsigned char *data, int n);
    scan code (100h added for E0 keys) as glos_event has it, ch its character, mods GLOS_MOD_. */
 int vt_key(const struct vt *t, unsigned key, unsigned ch, unsigned mods, char *out, int room);
 unsigned vt_rgb(unsigned short colour, int fg);         /* a cell colour as 0xRRGGBB (fg: the default's) */
+/* (N6e) A mouse event as the program asked for it (vt->mouse, vt->mouse_enc), in out: its length, 0 if it wants
+   none. what: VT_M_PRESS, VT_M_RELEASE, VT_M_MOVE, VT_M_WHEEL_UP, VT_M_WHEEL_DOWN; button 0 left, 1 middle, 2 right
+   (a move's: the one held, -1 none); col, row its cell from 1; px, py its pixel in the picture from 0 (?1016h's);
+   mods GLOS_MOD_. */
+enum { VT_M_PRESS, VT_M_RELEASE, VT_M_MOVE, VT_M_WHEEL_UP, VT_M_WHEEL_DOWN };
+int vt_mouse(const struct vt *t, int what, int button, int col, int row, int px, int py, unsigned mods, char *out,
+             int room);
 /* A screen taken over as it stands (the PC's own text screen after a program had it: kernel/shell/lcon.c): a cell
    as it is there, and where the cursor is. */
 void vt_set(struct vt *t, int x, int y, unsigned ch, unsigned fg, unsigned bg);
