@@ -21,6 +21,12 @@ struct nic {
     int (*send)(struct nic *n, const void *frame, u32 len);    /* 0, or -1 if the card is busy or broken */
     void (*service)(struct nic *n);     /* the net thread: interrupts acknowledged, frames to net_rx() */
     void (*stop)(struct nic *n);        /* at leave: the card quiet, no more DMA or interrupts */
+    /* (bench H, 2026-12-01) The card's own interrupts off (its IRQ handler's) and on again (after the net thread's
+       service): a card that has them keeps its interrupt line open, for a BIOS's or DOS's device on the same line
+       (bench H's IRQ 10: the BIOS's SATA, mounting the boot disk before the net thread first runs). NULL: the line
+       is masked at the PIC until the service, as before. */
+    void (*irq_off)(struct nic *n);
+    void (*irq_on)(struct nic *n);
     u32 rx_frames, tx_frames, rx_errors, overruns;
 };
 

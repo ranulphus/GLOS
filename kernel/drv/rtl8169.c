@@ -154,6 +154,11 @@ static void rtl_stop(struct nic *c)
     for (n = 0; n < 100000 && (rd8(CR) & CR_RST); n++) ;
 }
 
+/* Its interrupts off (the IRQ handler's: IMR 0, so the line it shares stays open for the BIOS's disk) and on
+   again after the service (anything still pending in ISR asks again at once). */
+static void rtl_irq_off(struct nic *c) { (void)c; wr16(IMR, 0); }
+static void rtl_irq_on(struct nic *c) { (void)c; wr16(IMR, INTS); }
+
 static int rtl_send(struct nic *c, const void *frame, u32 len)
 {
     struct desc *d = &tx[tx_cur];
@@ -254,6 +259,8 @@ int rtl8169_probe(void)
     rtl.send = rtl_send;
     rtl.service = rtl_service;
     rtl.stop = rtl_stop;
+    rtl.irq_off = rtl_irq_off;
+    rtl.irq_on = rtl_irq_on;
     vdev_hide(rtl.base, 0x100);
     nic_claimed(&rtl, d);
     link_say();
