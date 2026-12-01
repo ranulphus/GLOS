@@ -404,6 +404,7 @@ static void alt_screen(struct vt *t, int on, int mode)
             clear_cells(t, 0, 0, t->cols - 1, t->rows - 1);
         t->cell = t->main;
         t->on_alt = 0;
+        t->machine = 0;                         /* (N6f.3: its machine's program has ended) */
         if (mode == 1049)
             restore_cursor(t);
     }
@@ -618,6 +619,7 @@ static void osc_7801(struct vt *t, const char *s)
     const char *p;
     if (!strncmp(s, "text", 4) && (!s[4] || s[4] == ';')) {
         t->gfx_set = 2;
+        t->machine = t->on_alt;                 /* (N6f.3: a machine's, on its alternate screen) */
         return;
     }
     if (strncmp(s, "gfx", 3) || (s[3] && s[3] != ';'))
@@ -644,7 +646,7 @@ static void osc_7801(struct vt *t, const char *s)
             p++;
     }
     if (t->gfx_id && t->gfx_w > 0 && t->gfx_h > 0)
-        t->gfx_set = 1;
+        t->gfx_set = 1, t->machine = 1;
 }
 
 static void osc_done(struct vt *t)
