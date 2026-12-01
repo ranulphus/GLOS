@@ -1023,6 +1023,47 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
   default (said), `dos_name` names that entry, off waits for a key (Enter: the default). `loopa-nboot`'s dual
   case: `default = dos` with no wait starts FreeDOS under its new name; `partition 1` with `timeout = off` waits,
   2 starts it.
+- **The menu's look (the owner, 2026-12-01: "more like GRUB or Windows' legacy boot menu ... arrow keys, a nice
+  countdown"; chose GLOS's own look, EDIT's colours).** Built 2026-12-01 (branch bootmenu, loader/main.c's
+  native_menu): 80 x 25 text written into the card's memory, the cursor off. A blue desktop, a cyan bar at the
+  top ("GLOS", "Start-up"), a grey dialog with EDIT's shadow ("Start which system?") listing GLOS and each other
+  system (its partition and size, or "GLOS's volume"), the chosen one a black bar, and beneath them the count:
+  "GLOS starts in 5 s" with a bar of 20 cells that shrinks tick by tick. A grey strip at the bottom names the
+  keys. Up, Down, Home, End (and Page Up and Down) move the bar; Enter starts it; 1 to N start that one at once,
+  as before; any key stops the count, as GRUB's and Windows' do ("Enter starts the highlighted system."). The
+  screen is cleared (mode 3 again) before what is chosen starts. The serial lines are as they were (Loop A's
+  nboot reads them: "This disk can start:", the list, "GLOS-BOOT menu choices=...", "Press 1 to N"), with
+  "GLOS-BOOT menu count stopped" when a key stops the count. Loop A: the dual case's steps 6 (86Box's pictures:
+  each part's colour, the bar on GLOS, then Down on FreeDOS; Enter starts FreeDOS) and 7 (a 3 s count stopped
+  by Down: FreeDOS starts at 9 s, where the count would have started GLOS at 3 s).
+- **F8: how GLOS starts (the owner, 2026-12-01: "Yes, an F8 options screen"; its entries the owner's: safe
+  start, text console, every step shown, and "Safe Start Console-only").** F8 on the menu opens a second dialog
+  in the same look, "Start GLOS how?":
+  1. **Normal** (the default; Esc goes back to the systems).
+  2. **Safe start:** GLOS's own drivers set aside for this start, the PC's own BIOS and DOS's ways in their place:
+     the disks through the BIOS (`/BIOSDISK`), no disk cache (`/CACHE=off`), every device the Device Manager
+     lists left to DOS (`[devices] off = all`: GLOS's sound, network, USB and card drivers not started), the
+     card by its VESA BIOS alone (`[display] accel = off`, `write_combining = off`, `clocks = bios`; the desktop
+     at 640 x 480 if it starts), no background programs (`[services] run`) and no programs started with the
+     desktop (`[desktop] start`).
+  3. **Safe start, console only:** the safe start's settings and no desktop (as Windows' "Safe Mode with
+     Command Prompt").
+  4. **Text console only:** the desktop not started this time (`[display] mode = none`): GLOS's prompt on the
+     PC's screen, SSH and the rest as ever.
+  5. **Show every step:** the kernel's log on the screen as it starts (`/VERBOSE`), to see where a new PC stops.
+  - **How a choice reaches the kernel:** for this start only, never written to GLOS.CFG. The loader puts its
+    flags in bootinfo's flags (`/BIOSDISK`, `/CACHE`, `/VERBOSE` as they are) and the settings set aside as
+    a short list of `section.key=value` in bootinfo (a new field), which the kernel's `kcfg_get` reads before
+    GLOS.CFG's own lines. The Control Panel shows the file's values, with a line at its top saying a safe start
+    has set some aside; `[devices] off` learns the word `all`.
+  - **With GLOS alone on the disk** (no menu): F8 tapped while the PC starts (in the BIOS's keyboard buffer
+    when the loader looks, as Windows' F8 was), or Shift held then, opens the same dialog. No wait is added to a
+    normal start.
+  - **The log:** "GLOS-BOOT options chosen=normal|safe|safe-text|text|verbose"; the kernel says each setting
+    set aside.
+  - **Loop A:** F8 at the menu, Down, Enter: a safe start (its disks through the BIOS, no driver of GLOS's
+    started, the log saying so); text console (glos display: off); GLOS alone with F8 sent during the BIOS's
+    start: the options dialog (86Box's picture), Enter: a normal start.
 - **Windows 9x and MS-DOS's SYS rewrite the boot sector** (a reinstall, `SYS C:`, some disk tools): GLOS's start
   is then lost and DOS starts as before. `DISK n BOOT` puts GLOS's back and keeps the new DOS sector as the saved
   one. From the setup floppy too.

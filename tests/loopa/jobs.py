@@ -10779,6 +10779,32 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
         not bad
 
 
+def boot_menu_look(png, entries):
+    """Which entry of GLOS's start-up menu (loader/main.c's native_menu: 80 x 25 text, the dialog 58 wide and
+    entries + 6 high, centred) has the black bar in 86Box's picture of the screen, 1 for the first; 0 if the
+    picture isn't the menu: the cyan bar at the top, the blue desktop, the grey dialog, its shadow, the grey key
+    strip, each by a blank cell's colour."""
+    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
+    import png as mga_png                       # (86Box's pictures: filtered rows, as window_box reads them)
+    try:
+        w, h, rgb = mga_png.read_png(png)
+    except (OSError, ValueError, AssertionError):
+        return 0
+    cw, ch = w // 80, h // 25
+
+    def at(c, r):                               # (a blank cell's colour: its top left pixel but one)
+        i = ((r * ch + 1) * w + c * cw + 1) * 3
+        return bytes(rgb[i:i + 3]).hex()
+    blue, cyan, grey, black = "0000aa", "00aaaa", "aaaaaa", "000000"
+    x0, hh = (80 - 58) // 2, entries + 6
+    y0 = (25 - hh) // 2
+    if not (at(40, 0) == cyan and at(2, 3) == blue and at(x0 + 1, y0 + 1) == grey and at(70, 24) == grey
+            and at(x0 + 58, y0 + 3) == black and at(x0 + 58, y0 + 3 + hh) == blue):
+        return 0
+    bars = [i + 1 for i in range(entries) if at(x0 + 2 + 50, y0 + 2 + i) == black]
+    return bars[0] if len(bars) == 1 else 0
+
+
 def nboot_dual_case(profile, card, msdos=False):
     """GLOS installed beside another system, and the start-up menu (docs/v1/native-dos.md, the boot manager). A hard
     disk with FreeDOS on its first partition (GLOS's formatter and boot code naming KERNEL.SYS, FreeDOS's kernel and
@@ -10977,6 +11003,36 @@ def nboot_dual_case(profile, card, msdos=False):
             and "HX-FREEDOS started" in serial
         if not checks["cfg-off"]:
             info += " cfg-off=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "Press" in l][:8]
+        # 6 and 7: the menu's screen (the owner's choice, 2026-12-01: GLOS's own look, EDIT's colours) and its keys.
+        # (The grey arrows, E0-prefixed: 0x150 and 0x148. The keypad's 0x50 is the digit 2 with NumLock on, which
+        # starts the second system at once, as the digits do.)
+        # 6: a 60 s count; 86Box's pictures of the screen every 5 s: the cyan bar at the top, the blue desktop, the
+        # grey dialog with its shadow, the grey key strip, and the chosen system's black bar on GLOS, then (Down, which
+        # stops the count) on FreeDOS; Enter starts FreeDOS. 7: timeout 3 s; Down at 1 s stops the count, Up at 2 s
+        # chooses GLOS again, Down and Enter at 8 and 9 s: FreeDOS starts (had the count gone on, GLOS would have at
+        # 3 s).
+        boot_cfg(["default = glos", "timeout = 60"])
+        name = tag + "f"
+        st, serial = run(name, ["--hdd", disk, "--machine", profile, "--timeout", "150", "--idle", "120",
+                                "--shots", ",".join(str(t) for t in range(10, 75, 5)),
+                                "--keys", "@GLOS-BOOT menu choices,30:0x150,45:0x1c"])
+        states = []
+        for i in range(20):
+            pic = os.path.join(ROOT, "out", name, "screen-%d.png" % i)
+            if os.path.exists(pic):
+                states.append(boot_menu_look(pic, 2))
+        seen = [x for x in states if x]
+        checks["menu-look"] = 1 in seen and 2 in seen and seen.index(1) < seen.index(2)
+        checks["menu-arrows"] = "GLOS-BOOT menu chosen=2 partition=1 FreeDOS" in serial \
+            and "GLOS-BOOT menu count stopped" in serial and "HX-FREEDOS started" in serial
+        info += " looks=%s" % "".join(str(x or ".") for x in states)
+        boot_cfg(["default = glos", "timeout = 3"])
+        st, serial = run(tag + "g", ["--hdd", disk, "--machine", profile, "--timeout", "120", "--idle", "100",
+                                     "--keys", "@GLOS-BOOT menu choices,1:0x150,2:0x148,8:0x150,9:0x1c"])
+        checks["menu-count-stops"] = "GLOS-BOOT menu count stopped" in serial \
+            and "GLOS-BOOT menu chosen=2 partition=1 FreeDOS" in serial and "HX-FREEDOS started" in serial
+        if not (checks["menu-arrows"] and checks["menu-count-stops"]):
+            info += " menu=%r" % [l for l in serial.split("\n") if "GLOS-BOOT menu" in l][:6]
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
         not bad

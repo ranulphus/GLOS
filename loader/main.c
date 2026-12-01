@@ -119,6 +119,19 @@ static void say(const char *fmt, ...)
     screen('\r'); screen('\n');
 }
 
+/* A line to the serial port alone (the start-up menu's, while the screen is the menu's). */
+static void log_line(const char *fmt, ...)
+{
+    char b[160];
+    const char *p;
+    va_list ap;
+    va_start(ap, fmt);
+    vsprintf(b, fmt, ap);
+    va_end(ap);
+    for (p = b; *p; p++) put(*p);
+    put('\r'); put('\n');
+}
+
 static int refuse(const char *why)
 {
     say("GLOS-REFUSE reason=%s", why);
@@ -1591,12 +1604,85 @@ static void read_boot(const char *self)
         boot_glos_name, boot_dos_name);
 }
 
+/* ---- the menu's screen (the owner's choice, 2026-12-01: GLOS's own look, EDIT's colours): 80 x 25 text written
+   into the card's memory at B800h, a blue desktop, a cyan bar at the top, a grey dialog with a shadow listing the
+   systems, the chosen one a black bar, the seconds left and a bar that shrinks with them, the keys at the bottom. */
+#define MENU_W 58u                              /* the dialog's width, its borders in it */
+#define COUNT_W 20u                             /* the count's bar */
+#define COUNT_SECS(left) (((left) * 10 + 181) / 182)    /* (18.2 ticks a second, rounded up) */
+#define COUNT_FULL(left, total) ((total) ? ((left) * COUNT_W + (total) - 1) / (total) : 0)
+enum { A_DESK = 0x17, A_TOP = 0x30, A_DLG = 0x70, A_SEL = 0x0F, A_KEYS = 0x70, A_SHADE = 0x08 };
+
+static void cell(unsigned x, unsigned y, unsigned char ch, unsigned char at)
+{
+    ((unsigned short __far *)MK_FP(0xB800, 0))[y * 80 + x] = (unsigned short)((unsigned)at << 8 | ch);
+}
+
+static void fill(unsigned x, unsigned y, unsigned w, unsigned h, unsigned char ch, unsigned char at)
+{
+    unsigned i, j;
+
+    for (j = 0; j < h; j++)
+        for (i = 0; i < w; i++)
+            cell(x + i, y + j, ch, at);
+}
+
+/* s at (x, y), cut or filled with spaces to w cells. */
+static void text(unsigned x, unsigned y, const char *s, unsigned char at, unsigned w)
+{
+    unsigned i;
+
+    for (i = 0; i < w; i++)
+        cell(x + i, y, *s ? (unsigned char)*s++ : ' ', at);
+}
+
+/* A shadow, as EDIT's dialogs have one: the cells' characters kept, dark grey on black. */
+static void shade(unsigned x, unsigned y, unsigned w, unsigned h)
+{
+    unsigned short __far *v = (unsigned short __far *)MK_FP(0xB800, 0);
+    unsigned i, j;
+
+    for (j = y; j < y + h && j < 25; j++)
+        for (i = x; i < x + w && i < 80; i++)
+            v[j * 80 + i] = (unsigned short)((v[j * 80 + i] & 0xFF) | A_SHADE << 8);
+}
+
+static void video_mode3(int cursor)
+{
+    union REGS r;
+
+    r.x.ax = 0x0003;                            /* (80 x 25 text, the screen cleared, the cursor as it starts) */
+    int86(0x10, &r, &r);
+    if (!cursor) {
+        r.h.ah = 0x01, r.x.cx = 0x2000;         /* (no cursor) */
+        int86(0x10, &r, &r);
+    }
+}
+
+/* The count's line: what starts and when, with the bar (left of total ticks), or, the count stopped or off, what
+   Enter does. */
+static void menu_count(unsigned x, unsigned y, const char *what, unsigned long left, unsigned long total, int counting)
+{
+    char b[64];
+    unsigned i, full;
+
+    if (!counting) {
+        text(x, y, "Enter starts the highlighted system.", A_DLG, MENU_W - 4);
+        return;
+    }
+    sprintf(b, "%.24s starts in %lu s", what, COUNT_SECS(left));
+    text(x, y, b, A_DLG, MENU_W - 4 - COUNT_W - 1);
+    full = (unsigned)COUNT_FULL(left, total);
+    for (i = 0; i < COUNT_W; i++)
+        cell(x + MENU_W - 4 - COUNT_W + i, y, i < full ? 0xB2 : 0xB0, A_DLG);
+}
+
 static void native_menu(void)
 {
     static unsigned char mbr[512], bs[5][512];
     static char names[5][28];
     unsigned entry[5], n = 0, i, k, here = 99;
-    unsigned long mb[5], __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0, left = 99;
+    unsigned long mb[5], __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0;
     union REGS r;
     int choice = 0, def = 0;
     const char *gname = boot_glos_name[0] ? boot_glos_name : "GLOS";
@@ -1653,44 +1739,96 @@ static void native_menu(void)
         say("GLOS-BOOT menu default=partition %d none-there: GLOS", boot_part);
     if (boot_dos_name[0])
         strcpy(names[def > 0 ? def - 1 : 0], boot_dos_name);
-    say("");
-    say("This disk can start:");
-    say("  1  %s", gname);
+    log_line("");
+    log_line("This disk can start:");
+    log_line("  1  %s", gname);
     for (k = 0; k < n; k++)
         if (k == here)
-            say("  %u  %s (on GLOS's volume)", k + 2, names[k]);
+            log_line("  %u  %s (on GLOS's volume)", k + 2, names[k]);
         else
-            say("  %u  %s (partition %u, %lu MB)", k + 2, names[k], entry[k] + 1, mb[k]);
-    say("GLOS-BOOT menu choices=%u default=%d timeout=%d", n + 1, def + 1, boot_timeout);
+            log_line("  %u  %s (partition %u, %lu MB)", k + 2, names[k], entry[k] + 1, mb[k]);
+    log_line("GLOS-BOOT menu choices=%u default=%d timeout=%d", n + 1, def + 1, boot_timeout);
+    if (boot_timeout < 0)
+        log_line("Press 1 to %u (Enter: %s)", n + 1, def ? names[def - 1] : gname);
+    else
+        log_line("%s starts in %d... (press 1 to %u, or Enter for it)", def ? names[def - 1] : gname, boot_timeout,
+                 n + 1);
     choice = def;
-    t0 = *ticks;
-    for (;;) {
-        unsigned long passed = (*ticks - t0) / 18;      /* (18.2 ticks a second) */
+    if (boot_timeout != 0) {                    /* (0: the default at once, nothing drawn) */
+        unsigned x0 = (80 - MENU_W) / 2, h = n + 1 + 6, y0 = (25 - h) / 2, i, sel_was = 99;
+        unsigned long total = boot_timeout > 0 ? (unsigned long)boot_timeout * 182 / 10 : 0, shown = ~0ul;
+        int counting = boot_timeout >= 0;
+        char row[80];
 
-        /* (timeout off: no count, the menu waits for a key; 0: the default at once) */
-        if (boot_timeout >= 0 && passed >= (unsigned long)boot_timeout)
-            break;
-        if (boot_timeout >= 0 && (unsigned long)boot_timeout - passed != left) {
-            left = (unsigned long)boot_timeout - passed;
-            say("%s starts in %lu... (press 1 to %u, or Enter for it)", def ? names[def - 1] : gname, left, n + 1);
-        } else if (boot_timeout < 0 && left) {
-            left = 0;
-            say("Press 1 to %u (Enter: %s)", n + 1, def ? names[def - 1] : gname);
+        video_mode3(0);
+        fill(0, 0, 80, 1, ' ', A_TOP);
+        text(1, 0, gname, A_TOP, 30);
+        text(80 - 1 - 8, 0, "Start-up", A_TOP, 8);
+        fill(0, 1, 80, 23, ' ', A_DESK);
+        fill(0, 24, 80, 1, ' ', A_KEYS);
+        sprintf(row, " \x18\x19 Choose   Enter Start   1-%u That one", n + 1);
+        text(0, 24, row, A_KEYS, 80);
+        shade(x0 + 2, y0 + 1, MENU_W, h);       /* (drawn first, under the dialog: only its edge shows) */
+        fill(x0, y0, MENU_W, h, ' ', A_DLG);
+        cell(x0, y0, 0xDA, A_DLG), cell(x0 + MENU_W - 1, y0, 0xBF, A_DLG);
+        cell(x0, y0 + h - 1, 0xC0, A_DLG), cell(x0 + MENU_W - 1, y0 + h - 1, 0xD9, A_DLG);
+        for (i = 1; i < MENU_W - 1; i++)
+            cell(x0 + i, y0, 0xC4, A_DLG), cell(x0 + i, y0 + h - 1, 0xC4, A_DLG);
+        for (i = 1; i < h - 1; i++)
+            cell(x0, y0 + i, 0xB3, A_DLG), cell(x0 + MENU_W - 1, y0 + i, 0xB3, A_DLG);
+        text(x0 + (MENU_W - 22) / 2, y0, " Start which system? ", A_DLG, 21);
+        t0 = *ticks;
+        for (;;) {
+            unsigned long passed = *ticks - t0, left = passed < total ? total - passed : 0;
+            unsigned char ah;
+
+            if (choice != (int)sel_was) {       /* the list, the chosen one a black bar */
+                for (i = 0; i <= n; i++) {
+                    if (!i)
+                        sprintf(row, " %s", gname);
+                    else if (i - 1 == here)
+                        sprintf(row, " %-24.24s GLOS's volume", names[i - 1]);
+                    else
+                        sprintf(row, " %-24.24s partition %u, %lu MB", names[i - 1], entry[i - 1] + 1, mb[i - 1]);
+                    text(x0 + 2, y0 + 2 + i, row, (int)i == choice ? A_SEL : A_DLG, MENU_W - 4);
+                }
+                sel_was = (unsigned)choice;
+                shown = ~0ul;                   /* (the count's line names the chosen one) */
+            }
+            /* (timeout off: no count, the menu waits for a key; 0: the default at once) */
+            if (counting && passed >= total)
+                break;
+            if (shown != (counting ? COUNT_SECS(left) << 8 | COUNT_FULL(left, total) : 0xFFFFul)) {
+                shown = counting ? COUNT_SECS(left) << 8 | COUNT_FULL(left, total) : 0xFFFFul;
+                menu_count(x0 + 2, y0 + h - 3, choice ? names[choice - 1] : gname, left, total, counting);
+            }
+            if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
+                continue;                       /* (the BIOS's keyboard buffer: empty) */
+            r.h.ah = 0x00;
+            int86(0x16, &r, &r);
+            ah = r.h.ah;
+            if (counting) {                     /* any key stops the count, as GRUB's and Windows' menus do */
+                counting = 0;
+                log_line("GLOS-BOOT menu count stopped");
+            }
+            if (r.h.al == '\r')
+                break;
+            if (r.h.al >= '1' && r.h.al < '2' + n) {
+                choice = r.h.al - '1';
+                break;
+            }
+            if (r.h.al == 0 || r.h.al == 0xE0) {        /* (an extended key: the arrows, also the keypad's) */
+                if (ah == 0x48 && choice > 0)
+                    choice--;
+                else if (ah == 0x50 && choice < (int)n)
+                    choice++;
+                else if (ah == 0x47 || ah == 0x49)
+                    choice = 0;
+                else if (ah == 0x4F || ah == 0x51)
+                    choice = (int)n;
+            }
         }
-        if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
-            continue;                           /* (the BIOS's keyboard buffer: empty) */
-        r.h.ah = 0x00;
-        int86(0x16, &r, &r);
-        if (r.h.al == '\r')
-            break;
-        if (r.h.al == '1') {
-            choice = 0;
-            break;
-        }
-        if (r.h.al >= '2' && r.h.al < '2' + n) {
-            choice = r.h.al - '1';
-            break;
-        }
+        video_mode3(1);                         /* (the screen as the BIOS leaves it, for what starts next) */
     }
     if (!choice) {
         say("GLOS-BOOT menu chosen=1 glos");
