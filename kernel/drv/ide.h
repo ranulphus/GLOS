@@ -19,6 +19,10 @@ void ide_wait_hook(void (*fn)(void), void (*nap)(void));
    INT 13h on a hard disk (kernel/drv/cache.c), so that no thread's command of GLOS's is in the middle of one on
    the same channel meanwhile (N6a: native machines read their disks from their own threads). Counted. */
 void ide_hold(int on);
+/* Every channel's drive interrupt given back (device control 0: nIEN off), for a restart: GLOS's driver holds it
+   off, and a keyboard controller's reset restarts the CPU alone, so the BIOS's own INT 13h, which waits for the
+   drive's interrupt, would wait for ever on the warm start after (the P3, 2026-12-01). */
+void ide_release(void);
 /* Device i (0 ...), or 0 past the last; present ones and absent alike. */
 struct ata_dev *ide_dev(int i);
 /* An ATA error as INT 13h's status (AH): 10h a bad sector, 04h not found, CCh a write fault, 80h a time out ... */

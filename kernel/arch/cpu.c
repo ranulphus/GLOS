@@ -3,6 +3,7 @@
  * DPL 3); the other vectors are DPL-3 "fast gates" for DPMI clients' software
  * interrupts (M4a), so INT 21h and INT 31h from ring 3 arrive directly. */
 #include "arch.h"
+#include "../drv/ide.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -450,6 +451,7 @@ void cpu_reboot(void)
     u32 n;
     __asm__("" : "=r"(warm) : "0"(0x472));       /* (an address in low memory, not a null pointer's field) */
     cli();
+    ide_release();                              /* (the drives' interrupts the BIOS's again: its INT 13h waits on them) */
     *warm = 0x1234;
     for (n = 0; n < 100000 && (inb(0x64) & 2); n++) ;
     outb(0x64, 0xFE);
