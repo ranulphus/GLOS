@@ -457,6 +457,10 @@ static int vbios(struct trapframe *tf, struct rmregs *r)
         r->ss = (u16)vm.loader_cs;
         r->sp = (u16)vm.bi->kill_sp;
     }
+    /* (display modes M7: a mode GLOS set for the program is GLOS's to describe, wherever the program is: in V86
+       code, say a DOS call of its wait, its 4F01h would reach the BIOS, which hasn't the number) */
+    if (display_vbe((tf->eflags & FL_VM) ? 0 : tf, r))
+        return (r->eax & 0xFFFF) == 0x004F;
     return rm_call((tf->eflags & FL_VM) ? 0 : tf, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
 }
 

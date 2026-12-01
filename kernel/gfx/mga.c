@@ -350,6 +350,8 @@ static int mapped(void)
     return 1;
 }
 
+static u8 zoomed;                               /* a mode of GLOS's with a zoom is on the card (or was, last) */
+
 int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 ref_khz, u32 *pclk_khz)
 {
     struct mga_crtc_set s;
@@ -370,8 +372,26 @@ int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u3
         kprintf("GLOS-MGA own failed=pll-lock m=%u n=%u ps=%x\n", p.m, p.n, p.ps);
         return -1;
     }
+    zoomed = zoom > 1;
     *pclk_khz = p.khz;
     return 0;
+}
+
+/* (display modes M7) The card's BIOS leaves XZOOMCTRL as it was at a mode set of its own (86Box's G400 BIOS, seen
+   2026-12-01: the desktop's 800x600 shown zoomed after a DOS program's quarter mode): after a mode a zoom of GLOS's
+   had, every mode set through the BIOS is followed by this. */
+int mga_zoomed(void) { return zoomed; }
+
+void mga_zoom_reset(void)
+{
+    u8 i;
+    if (!zoomed || !m.found || !mapped())
+        return;
+    i = MGA_RD8(MGAREG_PALWTADD);
+    MGA_WR8(MGAREG_PALWTADD, 0x38);             /* (XZOOMCTRL, the DAC's indexed register 38h) */
+    MGA_WR8(MGAREG_X_DATAREG, 0);
+    MGA_WR8(MGAREG_PALWTADD, i);
+    zoomed = 0;
 }
 
 int mga_own_read(u32 *pclk_mul, u32 *pclk_div, u32 *htotal, u32 *vtotal, u32 *misc)
@@ -403,6 +423,20 @@ void mga_display_down(void)
 }
 
 /* ---- the display on a block of an app's (docs/v1/fullscreen-apps.md, F1) */
+
+static int scan_set(u32 off);
+
+/* (display modes M7) A DPMI program in a mode GLOS set for it (display.c display_vbe, its 4F07h): the CRTC's
+   start, in bytes. Not the desktop's: it is down while the program has the screen. */
+void mga_dos_start(u32 off)
+{
+    u32 f;
+    if (!m.found || !mapped())
+        return;
+    f = irq_save();
+    scan_set(off);
+    irq_restore(f);
+}
 
 /* The CRTC's start address, with its two index registers left as they were: this comes at any moment (an app's
    swap, the desktop's thread), and the card's BIOS may be half-way through an index and its data in the system

@@ -74,6 +74,8 @@ sd_comspec      db      80 dup (0)      ; the shell's fallback: COMSPEC ...
 sd_fbtail       db      64 dup (0)      ; ... with this tail
 sd_dregs        dw      9 dup (0)       ; NEXT 3: AX BX CX DX SI DI DS ES in, the same and FLAGS out
 sd_keep_psp     dw      0               ; leaving with INT 2Fh hooked over: the PSP stays, its 5Ch a JMP FAR
+sd_vbe_list     dw      128 dup (0)     ; display modes M7: the VBE mode list a DPMI program is shown (the BIOS's
+                                        ; numbers and GLOS's own), 0FFFFh at its end
 
 ; ---- the stub's own data
 _vm_state label word                    ; the kernel reads these three to resume

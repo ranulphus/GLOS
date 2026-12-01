@@ -125,6 +125,14 @@ static struct {
     struct gfx_surface real;
     void *half;
     u32 half_bytes;
+    /* (M7) GLOS's own modes in a DPMI program's VBE: each own mode (own[]) at each depth the BIOS has a mode of
+       with a linear framebuffer (its base: set first, then GLOS's timing), under a number the BIOS doesn't use. */
+    struct dos_mode { u16 num, w, h, base; u8 bpp, own; u32 pitch; } dosm[64];
+    u32 ndos;
+    u16 dos_base[3];                            /* the BIOS's mode of 8, 16 (5-6-5) and 32 bits: 640x480 first */
+    u32 vbe_mem;                                /* the card's memory, bytes (4F00h's) */
+    u32 dos_cur;                                /* the one a program set, its index + 1 (0: none, or the BIOS's) */
+    u32 dos_x, dos_y;                           /* its display start (4F07h) */
 } d;
 
 /* The VGA's memory as the desktop leaves it: hidden behind a spare frame, or not there (a console job's). */
@@ -137,12 +145,15 @@ static u32 le32(const u8 *p) { return le16(p) | le16(p + 2) << 16; }
    1 if the BIOS answers 004Fh. */
 static int vbe(struct rmregs *r)
 {
+    u32 ax = r->eax & 0xFFFF;
     int ok;
     r->ss = vm.loader_cs;
     r->sp = (u16)vm.bi->kill_sp;
     r->flags = 2;
     mm_vga_hide(0);
     ok = rm_call(0, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
+    if (!(ax >> 8) || ax == 0x4F02)
+        mga_zoom_reset();                       /* (the BIOS leaves a zoom of GLOS's on: M7) */
     mm_vga_hide(hidden());
     return ok;
 }
@@ -204,11 +215,14 @@ static void big_put(u32 seg)
 static int vbe_big(struct rmregs *r, u32 seg)   /* INT 10h on the block's stack: 1 if the BIOS answers 004Fh */
 {
     int ok;
+    u32 ax = r->eax & 0xFFFF;
     r->ss = (u16)seg;
     r->sp = BIG_PARAS * 16 - 2;
     r->flags = 2;
     mm_vga_hide(0);
     ok = rm_call(0, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
+    if (!(ax >> 8) || ax == 0x4F02)
+        mga_zoom_reset();                       /* (as vbe's) */
     mm_vga_hide(hidden());
     return ok;
 }
@@ -728,6 +742,7 @@ static u32 bios_modes(u16 *list, u32 max)
         if (vbe(&r)) {
             u32 p = vm_lin(le16(vm_ptr(lin + 0x10)), le16(vm_ptr(lin + 0x0E)));
             d.vbe_ver = (u16)le16(vm_ptr(lin + 4));
+            d.vbe_mem = le16(vm_ptr(lin + 0x12)) << 16;     /* (64 KB blocks) */
             for (; n < max && p < 0x10FFFE && vm_rd16(p) != 0xFFFF; p += 2)
                 list[n++] = vm_rd16(p);
         }
@@ -785,12 +800,15 @@ static u8 kind_of(u32 w, u32 h, u8 otherwise)
                                                                              : DISPLAY_KIND_MONITOR;
 }
 
+static void dos_list(const u16 *list, u32 n);
+
 static void list_modes(void)
 {
     u16 list[128];
     u8 m[64];
     u32 n = bios_modes(list, ARRAY_SIZE(list)), i, k;
     d.nmodes = 0;
+    d.dos_base[0] = d.dos_base[1] = d.dos_base[2] = 0;
     for (i = 0; i < (n ? n : 0x100); i++) {
         struct display_mode v, t;
         u32 attr, bpp, model;
@@ -799,6 +817,9 @@ static void list_modes(void)
         attr = le16(m), bpp = m[0x19], model = m[0x1B];
         if ((attr & 0x91) != 0x91 || m[0x18] != 1 || !le32(m + 0x28))
             continue;
+        k = bpp == 8 && model == 4 ? 0 : bpp == 16 && m[0x21] == 6 ? 1 : bpp == 32 ? 2 : 3;
+        if (k < 3 && (attr & 0x80) && (!d.dos_base[k] || (le16(m + 0x12) == 640 && le16(m + 0x14) == 480)))
+            d.dos_base[k] = (u16)(n ? list[i] : 0x100 + i);     /* (M7: GLOS's modes' base at this depth) */
         if (!(bpp == 8 && model == 4) && !((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 32)))
             continue;
         v.w = (u16)le16(m + 0x12), v.h = (u16)le16(m + 0x14), v.bits = bpp == 15 ? 16 : (u16)bpp;
@@ -817,8 +838,43 @@ static void list_modes(void)
     }
     own_list();
     drawn_list();
+    dos_list(list, n);
     d.listed = 1;
     kprintf("GLOS-DISPLAY modes=%u\n", d.nmodes);
+}
+
+/* (M7) GLOS's own modes for DPMI programs' VBE (display_vbe): each own mode at each depth with a base, where its
+   framebuffer fits the card's memory, numbered from 160h up past the BIOS's numbers (glos shot keeps nine bits). */
+static void dos_list(const u16 *list, u32 n)
+{
+    static const u8 depths[3] = { 8, 16, 32 };
+    u32 i, k, j, num = 0x160;
+    d.ndos = 0;
+    d.dos_cur = 0;
+    if (!mga_own_max_khz())
+        return;
+    for (i = 0; i < d.nown; i++)
+        for (k = 0; k < 3; k++) {
+            u32 per = depths[k] == 8 ? 16 : depths[k] == 16 ? 8 : 4;
+            u32 pitch = (d.own[i].w + per - 1) / per * per * (depths[k] / 8u);
+            if (!d.dos_base[k] || (d.vbe_mem && pitch * d.own[i].h > d.vbe_mem) || d.ndos >= ARRAY_SIZE(d.dosm))
+                continue;
+            for (;; num++) {                    /* (a number the BIOS hasn't) */
+                for (j = 0; j < n && (list[j] & 0x1FFu) != num; j++)
+                    ;
+                if (j == n)
+                    break;
+            }
+            if (num > 0x1FF)
+                return;
+            d.dosm[d.ndos].num = (u16)num++, d.dosm[d.ndos].w = d.own[i].w, d.dosm[d.ndos].h = d.own[i].h;
+            d.dosm[d.ndos].base = d.dos_base[k], d.dosm[d.ndos].bpp = depths[k], d.dosm[d.ndos].own = (u8)i;
+            d.dosm[d.ndos].pitch = pitch;
+            d.ndos++;
+        }
+    if (d.ndos)
+        kprintf("GLOS-DISPLAY dos-modes=%u first=%x %ux%ux%u\n", d.ndos, d.dosm[0].num, d.dosm[0].w, d.dosm[0].h,
+                d.dosm[0].bpp);
 }
 
 /* ---- (display modes M3) modes GLOS times itself */
@@ -1617,6 +1673,18 @@ int display_ask(int what, u32 w, u32 h, u32 bpp)
 
 int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask || d.edid_ask; }
 
+/* (display modes M7) GLOS.CFG read (the settings thread): with no desktop, the modes are listed all the same, once
+   (by the VM thread, idle), so that DPMI programs' VBE has GLOS's own; a card without GLOS's mode setter has none. */
+void display_cfg_settled(void)
+{
+    u32 f = irq_save();
+    if (!d.listed && !d.on && !d.ask && mga_own_max_khz()) {
+        d.list_ask = 1;
+        vm_kick();
+    }
+    irq_restore(f);
+}
+
 /* The modes the card has, for DRAW's MODES (any thread that may wait): listed by the VM thread the first time,
    which is waited for (ten seconds at most: a session may have the VM). How many there are (out: the first max
    of them), or -1 if they aren't known yet. */
@@ -1674,6 +1742,13 @@ void display_vm_turn(void)
     int what;
     if (d.list_ask || d.power_ask || d.edid_ask) {
         u32 f;
+        if (d.list_ask && !d.edid_asked) {      /* (no mode set before it, the desktop's: the monitor first, M7) */
+            u32 seg = big_get();
+            if (seg) {
+                edid_read(seg);
+                big_put(seg);
+            }
+        }
         if (d.list_ask)
             list_modes();
         if (d.power_ask)
@@ -1768,6 +1843,12 @@ int display_dac_bits(void) { return d.dac == 8 ? 8 : 6; }
 
 void display_session(int begin)
 {
+    if (!begin) {                               /* (M7: a program that ended in a mode of GLOS's, no desktop to come
+                                                   back: text mode, the zoom off) */
+        if (!d.on && (d.dos_cur || mga_zoomed()))
+            text_mode();
+        d.dos_cur = 0;
+    }
     if (!d.on)
         return;
     if (begin && !d.held) {
@@ -1922,6 +2003,235 @@ quiet:
     default:                                    /* the cursor, scrolling, characters, pixels, the palette */
         return 1;
     }
+}
+
+/* ---- (display modes M7) GLOS's own modes in a DPMI program's VBE
+
+   A DPMI program (DOS/4GW's games, DJGPP's, DOS-GL) is shown GLOS's own modes beside the BIOS's: 4F00h's list
+   has their numbers too (a list of GLOS's in the stub's memory: the program's buffer may be lent to 4F01h after),
+   4F01h describes one (the base's description at GLOS's size, a linear framebuffer only: no window to bank
+   through), 4F02h sets the base then GLOS's timing (zoomed for a quarter mode), and 4F03h, 4F06h and 4F07h answer
+   for it while it is on. Real-mode programs keep the BIOS's list alone: a framebuffer above 1 MB is not theirs. */
+
+static u8 vbe_inside;                           /* display_vbe's own calls to the BIOS: not its again */
+
+static struct dos_mode *dos_find(u32 num)
+{
+    u32 i;
+    num &= 0x3FFF;                              /* (the linear framebuffer's and the memory's bits off) */
+    for (i = 0; i < d.ndos; i++)
+        if (d.dosm[i].num == num)
+            return &d.dosm[i];
+    return 0;
+}
+
+/* The BIOS's INT 10h with k, on r's stack (a V86 caller's; a client's real-mode stack where r has none): 1 if it
+   answered 004Fh. */
+static int vbe_bios(struct trapframe *from, const struct rmregs *r, struct rmregs *k)
+{
+    int ok;
+    k->ss = r->ss, k->sp = r->sp, k->flags = r->flags;
+    vbe_inside = 1;
+    ok = rm_call(from, k, RM_INT, 0x10, 0, 0) == 0;
+    vbe_inside = 0;
+    return ok && (k->eax & 0xFFFF) == 0x004F;
+}
+
+static void wr16(u32 lin, u32 v) { vm_wr8(lin, (u8)v), vm_wr8(lin + 1, (u8)(v >> 8)); }
+static void wr32(u32 lin, u32 v) { wr16(lin, v), wr16(lin + 2, v >> 16); }
+
+static void vbe_back(struct rmregs *r, const struct rmregs *k)  /* (what the BIOS left, the caller's stack kept) */
+{
+    r->eax = k->eax, r->ebx = k->ebx, r->ecx = k->ecx, r->edx = k->edx, r->esi = k->esi, r->edi = k->edi;
+    r->ds = k->ds, r->es = k->es, r->flags = k->flags;
+}
+
+static int dos_info(struct trapframe *from, struct rmregs *r)  /* 4F00h */
+{
+    struct rmregs k = *r;
+    u32 blk = vm_lin(r->es, r->edi), out = vm_lin(vm.loader_cs, __builtin_offsetof(struct stub_data, vbe_list));
+    u32 p, n = 0, i, j;
+    int ok = vbe_bios(from, r, &k);
+    vbe_back(r, &k);
+    if (!ok)
+        return 1;
+    p = vm_lin(vm_rd16(blk + 0x10), vm_rd16(blk + 0x0E));
+    for (; n < 127 && p < 0x10FFFE && vm_rd16(p) != 0xFFFF; p += 2, n++)
+        wr16(out + n * 2, vm_rd16(p));
+    for (i = 0; i < d.ndos && n < 127; i++) {
+        for (j = 0; j < n && vm_rd16(out + j * 2) != d.dosm[i].num; j++)
+            ;
+        if (j == n)
+            wr16(out + n++ * 2, d.dosm[i].num);
+    }
+    wr16(out + n * 2, 0xFFFF);
+    wr16(blk + 0x0E, __builtin_offsetof(struct stub_data, vbe_list));
+    wr16(blk + 0x10, vm.loader_cs);
+    return 1;
+}
+
+static int dos_mode_info(struct trapframe *from, struct rmregs *r)     /* 4F01h */
+{
+    struct dos_mode *m = dos_find(r->ecx);
+    struct rmregs k = *r;
+    u32 blk = vm_lin(r->es, r->edi), pages;
+    if (!m)
+        return 0;
+    k.ecx = m->base;
+    if (!vbe_bios(from, r, &k)) {
+        vbe_back(r, &k);
+        SET16(r->eax, 0x014F);
+        return 1;
+    }
+    vbe_back(r, &k);
+    pages = d.vbe_mem / (m->pitch * m->h);
+    pages = pages ? pages - 1 : 0;
+    if (pages > 255)
+        pages = 255;
+    wr16(blk + 0x00, (vm_rd16(blk) | 0x00C0u) & ~0x0300u);  /* (a linear framebuffer, no window; not doubled, not
+                                                               interlaced) */
+    vm_wr8(blk + 0x02, 0), vm_wr8(blk + 0x03, 0);           /* (no windows: their attributes, granularity, size, */
+    wr16(blk + 0x04, 0), wr16(blk + 0x06, 0);                /* segments, function) */
+    wr16(blk + 0x08, 0), wr16(blk + 0x0A, 0), wr32(blk + 0x0C, 0);
+    wr16(blk + 0x10, m->pitch);
+    wr16(blk + 0x12, m->w), wr16(blk + 0x14, m->h);
+    vm_wr8(blk + 0x1D, (u8)pages);
+    wr16(blk + 0x32, m->pitch);                 /* (VBE 3.0's: the linear framebuffer's row, pages, clock) */
+    vm_wr8(blk + 0x34, (u8)pages), vm_wr8(blk + 0x35, (u8)pages);
+    wr32(blk + 0x3E, d.own[m->own].t.pclk_khz * 1000u);
+    SET16(r->eax, 0x004F);
+    return 1;
+}
+
+static int dos_set(struct trapframe *from, struct rmregs *r)   /* 4F02h, one of GLOS's */
+{
+    struct dos_mode *m = dos_find(r->ebx);
+    const struct own_mode *o = &d.own[m->own];
+    struct rmregs k = *r;
+    u32 pclk = 0;
+    k.ebx = m->base | 0x4000u | (r->ebx & 0x8000u);    /* (the base, its memory cleared unless the program said) */
+    d.dos_cur = 0;
+    if (!vbe_bios(from, r, &k)) {
+        vbe_back(r, &k);
+        return 1;
+    }
+    vbe_back(r, &k);
+    if (!d.pll_ref)
+        d.pll_ref = pll_ref_measure();
+    if (mga_own_mode(&o->t, m->bpp, m->pitch / (m->bpp / 8u), o->zoom, d.pll_ref, &pclk) != 0) {
+        kprintf("GLOS-DISPLAY dos error=mode-set num=%x %ux%ux%u\n", m->num, m->w, m->h, m->bpp);
+        SET16(r->eax, 0x014F);                  /* (the base's on the screen: the program is told it failed) */
+        return 1;
+    }
+    d.dos_cur = (u32)(m - d.dosm) + 1;
+    d.dos_x = d.dos_y = 0;
+    kprintf("GLOS-DISPLAY dos mode=%x %ux%ux%u pitch=%u zoom=%u pclk=%u\n", m->num, m->w, m->h, m->bpp, m->pitch,
+            o->zoom, pclk);
+    SET16(r->eax, 0x004F);
+    return 1;
+}
+
+static void retrace_wait(void)                  /* (4F07h's 80h: the next vertical retrace; bounded, interrupts may
+                                                   be off) */
+{
+    u32 n;
+    for (n = 0; n < 400000u && (inb(0x3DA) & 8); n++)
+        ;
+    for (n = 0; n < 400000u && !(inb(0x3DA) & 8); n++)
+        ;
+}
+
+/* A DPMI program's INT 10h (from: its frame; r its registers, as rm_call has them): 1 if answered here, r as the
+   BIOS would leave it; 0: the BIOS's to answer. Any other mode set leaves GLOS's (the BIOS sets it whole). */
+int display_vbe(struct trapframe *from, struct rmregs *r)
+{
+    u32 ax = r->eax & 0xFFFF, bl = r->ebx & 0xFF, off;
+    struct dos_mode *m = d.dos_cur ? &d.dosm[d.dos_cur - 1] : 0;
+    if (vbe_inside)
+        return 0;
+    if (!(ax >> 8) || (ax == 0x4F02 && !dos_find(r->ebx))) {
+        d.dos_cur = 0;
+        if (mga_zoomed()) {                     /* (the BIOS's mode, made here: the zoom it leaves taken off after) */
+            struct rmregs k = *r;
+            vbe_bios(from, r, &k);
+            vbe_back(r, &k);
+            mga_zoom_reset();
+            return 1;
+        }
+        return 0;
+    }
+    if ((ax >> 8) != 0x4F || !d.ndos)
+        return 0;
+    switch (ax) {
+    case 0x4F00:
+        return dos_info(from, r);
+    case 0x4F01:
+        return dos_mode_info(from, r);
+    case 0x4F02:
+        return dos_set(from, r);
+    case 0x4F03:
+        if (!m)
+            return 0;
+        SET16(r->ebx, m->num | 0x4000u);
+        break;
+    case 0x4F05:                                /* (no window to bank through) */
+        if (!m)
+            return 0;
+        SET16(r->eax, 0x034F);
+        return 1;
+    case 0x4F06:                                /* the row's length: as it is (GLOS's modes keep theirs) */
+        if (!m)
+            return 0;
+        if (bl == 0x00 || bl == 0x02) {
+            u32 want = r->ecx & 0xFFFF;
+            if (bl == 0x00 ? want != m->pitch / (m->bpp / 8u) : want != m->pitch) {
+                SET16(r->eax, 0x024F);
+                return 1;
+            }
+        } else if (bl != 0x01 && bl != 0x03) {
+            SET16(r->eax, 0x014F);
+            return 1;
+        }
+        SET16(r->ebx, m->pitch);
+        SET16(r->ecx, m->pitch / (m->bpp / 8u));
+        SET16(r->edx, d.vbe_mem / m->pitch > 0xFFFF ? 0xFFFF : d.vbe_mem / m->pitch);
+        break;
+    case 0x4F07:                                /* the display's start */
+        if (!m)
+            return 0;
+        if (bl == 0x01) {
+            SET16(r->ebx, 0);
+            SET16(r->ecx, d.dos_x);
+            SET16(r->edx, d.dos_y);
+            break;
+        }
+        if (bl == 0x04) {                       /* (a flip scheduled: made at once, so done) */
+            SET16(r->ecx, 1);
+            break;
+        }
+        if ((bl & 0x7F) == 0x00) {
+            d.dos_x = r->ecx & 0xFFFF, d.dos_y = r->edx & 0xFFFF;
+            off = d.dos_y * m->pitch + d.dos_x * (m->bpp / 8u);
+        } else if ((bl & 0x7F) == 0x02) {
+            off = r->ecx;
+            d.dos_y = off / m->pitch, d.dos_x = off % m->pitch / (m->bpp / 8u);
+        } else {
+            SET16(r->eax, 0x014F);
+            return 1;
+        }
+        if (off + m->pitch * m->h > d.vbe_mem) {
+            SET16(r->eax, 0x014F);
+            return 1;
+        }
+        if (bl & 0x80)
+            retrace_wait();
+        mga_dos_start(off & ~7u);
+        break;
+    default:
+        return 0;
+    }
+    SET16(r->eax, 0x004F);
+    return 1;
 }
 
 /* The display's state in a line (glos display). While a change asked for waits for the VM thread or is being

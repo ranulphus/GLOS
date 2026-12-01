@@ -141,6 +141,10 @@ for "draw this again" and must not be trusted for "this is hidden".
   `drawn`; the log `GLOS-DISPLAY on mode=... 960x540x16 drawn of 1920x1080`). auto is zoom where GLOS has the
   card's mode setter (Matrox), and every way is draw on a card without one (M8 adds half the clock and double
   scan there). `glos shot` shows the screen's own pixels (the native size, drawn doubled).
+- **DOS programs' VBE** (display modes M7): a DPMI program (DOS/4GW's and DJGPP's games, DOS-GL) is shown GLOS's
+  own modes beside the BIOS's in 4F00h's list (numbers from 160h; a linear framebuffer only) and can set them
+  (4F02h: the BIOS's mode of the depth, then GLOS's timing; `GLOS-DISPLAY dos mode=160 1920x1080x32 ...`);
+  4F03h, 4F06h and 4F07h answer for them. Real-mode programs see the BIOS's list alone.
 
 ### 2.2 Sessions
 

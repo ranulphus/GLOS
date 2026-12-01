@@ -6322,6 +6322,93 @@ def quarter_case(profile, vcard, card, way):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+DOSVBE_CASES = [("bf6", "g400", "ne2kpci", "desk"), ("bf6", "g400", "ne2kpci", "nodesk")]
+
+
+def dosvbe_case(profile, vcard, card, how):
+    """GLOS's own modes in a DPMI program's VBE (display modes M7): the made-up 1920x1080 monitor as the EDID's
+    override on 86Box's G400, whose BIOS stops at 1280x1024. VBEGLOS (tests/dos/vbeglos.c) finds 960x540x16 (a
+    quarter, zoomed; desk: the desktop up at 800x600 first) or 1920x1080x32 (nodesk: [display] mode none, the modes
+    listed with no desktop) in 4F00h's list, sets it and draws it, its left half red and its right half blue; glos
+    shot meanwhile is that picture at that size; 4F03h, 4F06h and 4F07h answer for it; text mode again, and the
+    desktop back (desk)."""
+    import time
+    tag = "%s-%s-%s" % (profile, vcard, how)
+    w, h, bits = (960, 540, 16) if how == "desk" else (1920, 1080, 32)
+    cfg = ["--file", batfile("dosvbe-%s/GLOS.CFG" % tag, ["[display]", "mode = " + ("800x600x16" if how == "desk"
+                                                                                       else "none")])
+           + "=/TEST/GLOS.CFG"]
+    edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
+    path = os.path.join(ROOT, "out", "bat", "dosvbe-%s" % tag, "BOX0000.BIN")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(edid)
+    cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN", "--file", "build/dj/VBEGLOS.EXE=/TEST/VBEGLOS.EXE"]
+    agent = Agent("dosvbe-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START dosvbe", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t0 = time.time()
+        ready = r"GLOS-DISPLAY on mode=\w+ 800x600x16" if how == "desk" else r"GLOS-DISPLAY dos-modes=\d+"
+        while time.time() - t0 < 300 and not re.search(ready, agent.log()):
+            time.sleep(0.5)
+        checks["ready"] = re.search(ready, agent.log()) is not None
+        run = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\VBEGLOS.EXE %d %d %d 12" % (w, h, bits)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        t0 = time.time()
+        while time.time() - t0 < 180 and not re.search(r"GLOS-DISPLAY dos mode=", agent.log()):
+            time.sleep(0.5)
+        m = re.search(r"GLOS-DISPLAY dos mode=(\w+) (\d+)x(\d+)x(\d+) pitch=\d+ zoom=(\d+)", agent.log())
+        checks["set"] = m is not None and (int(m.group(2)), int(m.group(3)), int(m.group(4))) == (w, h, bits)
+        if m:
+            info += " num=%s zoom=%s" % (m.group(1), m.group(5))
+            checks["zoom"] = m.group(5) == ("2" if how == "desk" else "1")
+        time.sleep(4)                           # (the program's picture drawn: its "drawn" comes before its wait)
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+        checks["shot"] = pic is not None and (pic[0], pic[1]) == (w, h)
+        if checks["shot"]:
+            px = pic[2]
+
+            def at(x, y):
+                return px[(y * w + x) * 3:(y * w + x) * 3 + 3]
+            left, right = at(w // 4, h // 2), at(3 * w // 4, h // 2)
+            info += " left=%s right=%s" % (left.hex(), right.hex())
+            checks["drawn"] = left[0] > 200 and left[1] < 40 and left[2] < 40 and right[2] > 200 and right[0] < 40
+        out = run.communicate(timeout=180)[0].decode("latin-1").replace("\r", "")
+        with open(os.path.join(ROOT, "out", "dosvbe-" + tag, "vbeglos.txt"), "w") as f:
+            f.write(out)                        # (the program's own lines, a crash's dump among them)
+        g = re.search(r"VBEGLOS list n=(\d+) glos=(\d+)", out)
+        checks["listed"] = g is not None and int(g.group(2)) > 0
+        mm = re.search(r"VBEGLOS mode=(\w+) ", out)
+        cur = re.search(r"VBEGLOS set ax=004f current=(\w+) row=(\d+) pixels=(\d+)", out)
+        checks["current"] = mm is not None and cur is not None and int(cur.group(1), 16) & 0x3FFF == int(mm.group(1), 16)
+        checks["row"] = cur is not None and int(cur.group(3)) >= w
+        checks["start"] = "VBEGLOS start y=1 got=1 back=0" in out
+        checks["ended"] = "VBEGLOS done" in out
+        if not checks["ended"]:
+            info += " out=%r" % out[-300:]
+        if how == "desk":                       # (the desktop's mode again after the session)
+            t0 = time.time()
+            while time.time() - t0 < 120 and len(re.findall(r"GLOS-DISPLAY on mode=\w+ 800x600x16", agent.log())) < 2:
+                time.sleep(0.5)
+            checks["back"] = len(re.findall(r"GLOS-DISPLAY on mode=\w+ 800x600x16", agent.log())) >= 2
+            time.sleep(2)                       # (the desktop's picture, not zoomed: the BIOS leaves Matrox's zoom)
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+            pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+            info += " after=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+            checks["unzoomed"] = pic is not None and (pic[0], pic[1]) == (800, 600)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("dosvbe-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 CUSTOM_CASES = [("bf6", "g400", "ne2kpci")]
 
 
@@ -17150,7 +17237,7 @@ def main():
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
         only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
-        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter") else matrix(display_case, cases, a.jobs)
+        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe") else matrix(display_case, cases, a.jobs)
         if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
@@ -17161,6 +17248,8 @@ def main():
             res += matrix(custom_case, [c for c in CUSTOM_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "quarter"):       # (M6: quarter modes drawn doubled and by the monitor's scaler)
             res += matrix(quarter_case, [c for c in QUARTER_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "dosvbe"):        # (M7: GLOS's own modes in a DPMI program's VBE)
+            res += matrix(dosvbe_case, [c for c in DOSVBE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

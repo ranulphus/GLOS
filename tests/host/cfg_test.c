@@ -44,6 +44,7 @@ int display_ask(int what, u32 w, u32 h, u32 b) { snprintf(applied, sizeof applie
 void gpu_watchdog(u32 ms) { snprintf(applied, sizeof applied, "watchdog %u", ms); }
 void display_refresh_changed(void) { snprintf(applied, sizeof applied, "refresh"); }
 void display_quarter_changed(void) { snprintf(applied, sizeof applied, "quarter"); }       /* (display modes M6) */
+void display_cfg_settled(void) { }              /* (display modes M7) */
 void mixer_enable(int on) { snprintf(applied, sizeof applied, "mixer %d", on); }
 void mixer_set_rate(u32 r) { snprintf(applied, sizeof applied, "rate %u", r); }
 void net_setting_changed(const char *key) { snprintf(applied, sizeof applied, "net %s", key); }  /* (C3a) */

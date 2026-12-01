@@ -246,6 +246,9 @@ struct stub_data {
                                                    what came back, and FLAGS (the DOS server) */
     unsigned short keep_psp;                    /* leaving: INT 2Fh hooked over, so the PSP stays (31h) with
                                                    the pass-through at PSP:5Ch (kernel/vm/v86.c int2f_unhook) */
+    unsigned short vbe_list[128];               /* display modes M7: the VBE mode list (4F00h's VideoModePtr) a
+                                                   DPMI program is shown, the BIOS's numbers and GLOS's own, 0FFFFh
+                                                   at its end (kernel/gfx/display.c display_vbe) */
 };
 
 #endif

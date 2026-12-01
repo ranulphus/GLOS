@@ -1,14 +1,15 @@
 # Display modes: plan (widescreen, the monitor's own modes, quarter modes, a CRU-like editor)
 
-**Status: approved by the owner (2026-12-01, "Approve (Recommended)"); all of it, M1-M9, before UAT; the mode
+**Status: approved by the owner (2026-12-01, "Approve (Recommended)"); all of it, M1-M10, before UAT; the mode
 setter in RetroGPU's HAL. Built 2026-12-01 on GLOS branch `modes` with RetroGPU branch `modes`: M1 (the monitor
 read whole, overrides, DISPLAY MONITOR/EDID, caps), M2 (DMT, CVT, CVT-RB, RB2, GTF), M3 (Matrox G100-G400's mode
 setter: 1920x1080 on 86Box's G400, whose BIOS stops at 1280x1024), M4 (quarter modes: 960x540 at 1080p's timing,
 zoom 2), M5 (the editor: RetroGPU's edid_edit and hal_timing_native; API 2.17's DRAW MONITOR and mode kinds; the
 Control Panel's Screen list with shapes, refresh and kinds, the monitor's line and Custom Resolutions; the shell's
 DISPLAY MODES, ADD, REMOVE, RESET), M6 (`[display] quarter`: drawn doubled, any card, 640x512 of 86Box's S3 at
-1280x1024; the monitor's scaler, 960x540 at its own CVT timing on the G400). Silicon owed (bench A's G400 and
-G100). M7 next.** The owner, 2026-11-30: "Please do plan the custom
+1280x1024; the monitor's scaler, 960x540 at its own CVT timing on the G400), M7 (GLOS's own modes in a DPMI
+program's VBE, on branch `modes-m7`: 960x540 zoomed and 1920x1080 on 86Box's G400, with the desktop up and with
+none). Silicon owed (bench A's G400 and G100). M8 next.** The owner, 2026-11-30: "Please do plan the custom
 resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
 screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
 1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
@@ -29,6 +30,7 @@ offer 1440x900, as that is a standard resolution. An entirely custom resolution 
 - **Caps:** 1600x1200 at most in four places (cfg.c's mode check, the loader, sshd's DISPLAY, display.c's list),
   64 modes, the framebuffer's window 8 MB (FB_MAX: 1920x1080 at 32 bits needs 8.3 MB).
 - **DOS programs** get the real BIOS's VBE unchanged (sessions; display_quiet passes 4F00h/4F01h through).
+  (M7 since: a DPMI program's VBE has GLOS's own modes too; below.)
 - **Scaling:** none in GLOS. DOS-GL's Matrox device has the HAL's planner (zoom, integer, fill, aspect: a picture
   drawn small and scaled into a bigger BIOS mode), never a new timing.
 
@@ -145,8 +147,36 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    GLOS's, 4F01h describes them, 4F02h sets them with GLOS's mode setter, 4F07h and 4F06h follow), so DOS-GL,
    Glide and VESA games (Quake's VESA modes, Build's) can choose 960x540. Under plain DOS, DOS-GL and Glide get
    the HAL's modes themselves.
+   **Built 2026-12-01 (branch `modes-m7`):** kernel/gfx/display.c `display_vbe`, called by rm_call for a DPMI
+   client's INT 10h (its 0300h or a reflected INT; not a machine's, whose VBE is its own: ndscreen). Each own mode
+   (GLOS's timing for a size the BIOS hasn't: the monitor's, standard, custom, quarter) at 8, 16 (5-6-5) and 32
+   bits, where the BIOS has a mode of that depth with a linear framebuffer (its base, 640x480 first) and the
+   card's memory holds it, numbered from 160h past the BIOS's numbers (`GLOS-DISPLAY dos-modes=`). 4F00h: the
+   BIOS's answer, its list copied with GLOS's numbers after it into the stub's `vbe_list` (stub_data: the
+   program's buffer may be lent to 4F01h next, Quake's is one block), VideoModePtr pointing there. 4F01h: the
+   base's description with GLOS's size, row and pages; a linear framebuffer only (no window: attribute bit 6,
+   the window fields 0). 4F02h: the base (its memory cleared unless bit 15), then GLOS's timing (zoomed for a
+   quarter), `GLOS-DISPLAY dos mode=`. While it is on, 4F03h says it, 4F06h gives its row (a change refused),
+   4F07h moves the start (the CRTC's, by GLOS: the BIOS would count the base's row), 4F05h is refused. Real-mode
+   programs keep the BIOS's list alone (a framebuffer above 1 MB isn't theirs). With no desktop the modes are
+   listed once after GLOS.CFG (the EDID first). glos shot describes GLOS's modes itself. Found on the way: the
+   G400's BIOS leaves XZOOMCTRL as it was at its own mode sets, so after a zoomed mode of GLOS's (a program's, or
+   an app's since M4) the desktop came back zoomed: every BIOS mode set GLOS makes is followed by the zoom's
+   reset, a program's BIOS mode after a zoomed one is made by GLOS with the reset after, and a program that ends
+   in one with no desktop leaves text mode set. Loop A: display's `dosvbe` cases (VBEGLOS, tests/dos/vbeglos.c:
+   found by size, set, drawn, shot, 4F03h/4F06h/4F07h; the desktop's shot after, unzoomed). Owed: the windowed
+   and full-screen machines (N6g, with ROSS), plain DOS's HAL modes for DOS-GL and Glide.
 8. **M8, the other families:** ViRGE (Loop A and bench C), TNT and TNT2, Rage 128 and Radeon R100/RV200
    (silicon only), each with its quarter way (half clock and double scan where it has no zoom).
+   **Shape (surveyed 2026-12-01, during M7):** RetroGPU's HAL has no mode setter outside Matrox (the others' code
+   writes only the cursor, the display start and the pitch), and GLOS's kernel calls Matrox's directly
+   (mga_own_mode, mga_own_max_khz, mga_dos_start: display.c's seven calls). So: a family's mode setter in the HAL
+   (hal/src/<family>/mode.c: the CRTC's timing and overflow bits, the pixel PLL's search, the double scan),
+   behaviour from X.Org's MIT drivers (s3virge, nv, r128, ati); and in GLOS an own-mode interface (the largest
+   clock, a timing set from a BIOS base mode of the depth, the display start) that display.c calls for any card,
+   Matrox's the first. The ViRGE first: 86Box models its CRTC (CR5D/CR5E's overflows) and its clock (SR12/SR13:
+   (M+2)/((N+2)x2^R) x 14.318 MHz), so its Loop A cases come before bench C. The FX 5200 (NV34) is the owner's
+   to choose when M8 starts.
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
 10. **M10, the console's text modes** (the owner, 2026-12-01: "Console setting", "80x25 unless profiled", "After

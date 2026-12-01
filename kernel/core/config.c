@@ -943,6 +943,7 @@ static void writer(void *arg)
     secrets_load();                             /* (SECRETS.DAT beside them: kernel/core/secrets.c) */
     c.settled = 1;                              /* conventional memory in agent mode (P7) */
     dos_release();                              /* (and the agent's first job waits for this: kcfg_settled) */
+    display_cfg_settled();                      /* (display modes M7: the modes listed with no desktop) */
     for (;;) {
         u32 f = irq_save();
         int cfg;

@@ -11,6 +11,9 @@ struct hal_timing;
 u32 mga_own_max_khz(void);                      /* (display modes M3) the card takes modes GLOS times: its most pixel
                                                    clock (kHz), or 0 */
 int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 ref_khz, u32 *pclk_khz);
+void mga_dos_start(u32 off);
+int mga_zoomed(void);                           /* (M7) a zoom of GLOS's is on the card */
+void mga_zoom_reset(void);                      /* (M7) ... off again, after a mode set of the BIOS's */                    /* (display modes M7) a DPMI program's own mode: the CRTC's start */
                                                 /* ... one set (after a BIOS mode of that depth): 0, or -1 (said) */
 int mga_own_read(u32 *pclk_mul, u32 *pclk_div, u32 *htotal, u32 *vtotal, u32 *misc);    /* the BIOS's mode's PLL
                                                    (Fo = Fref x mul / div) and totals, MISC: the reference's measure */

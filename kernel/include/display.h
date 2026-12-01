@@ -67,6 +67,11 @@ void display_counts(u32 *w, u32 *h, u32 *bpp, u32 *accel, u32 *vram_kb);     /* 
 void display_console_trap(int on);      /* a console job runs in its window: the VGA out of reach (M9) */
 int display_vga_fault(u32 linear);       /* 1: a console job touched the VGA's memory (now full-screen) */
 int display_vga_port(u32 port);         /* 1: ... or its port */
+struct trapframe;
+struct rmregs;
+int display_vbe(struct trapframe *from, struct rmregs *r);      /* (display modes M7) a DPMI program's INT 10h:
+                                                                   GLOS's own modes in its VBE; 1 if answered */
+void display_cfg_settled(void);                 /* (M7) GLOS.CFG read: with no desktop, the modes listed once */
 int display_quiet(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, int app);    /* a program's INT 10h while the desktop
                                                    has the screen: 1 if answered here, not by the BIOS */
 

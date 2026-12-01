@@ -1034,6 +1034,13 @@ build/dj/MODELOOP.EXE: tests/dos/modeloop.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+# VBEGLOS (tests/dos/vbeglos.c): GLOS's own modes in a DPMI program's VBE (display modes M7): one found in 4F00h's
+# list by size and depth, set, drawn, 4F03h/4F06h/4F07h; the display suite's dosvbe cases.
+build/dj/VBEGLOS.EXE: tests/dos/vbeglos.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+dos-tests: build/dj/VBEGLOS.EXE
 # DEVLIST (tests/dos/devlist.c): SYS's STAT GLOS_STAT_DEVICES to COM1 (API 2.12), for runs with no SSH.
 build/dj/DEVLIST.EXE: tests/dos/devlist.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj

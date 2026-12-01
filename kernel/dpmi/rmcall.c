@@ -138,6 +138,10 @@ int rm_call(struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u1
         shot_int10_begin();                     /* (shot_int10 at its return, below) */
         if (!((ax >> 8) & 0xFF) || (ax & 0xFFFF) == 0x4F02)
             session_video();                    /* a mode set: the program is a session for sure (session.c) */
+        if (kind == RM_INT && from && !(from->eflags & FL_VM) && !(dctx && dctx->machine) && display_vbe(from, r)) {
+            shot_int10(ax, bx, r->eax);         /* (display modes M7: GLOS's own modes in a DPMI program's VBE) */
+            return 0;
+        }
     }
     __asm__ volatile("movl %%esp, %0" : "=r"(here));
     f = (struct trapframe *)((here - 256 - sizeof *f) & ~15u);
