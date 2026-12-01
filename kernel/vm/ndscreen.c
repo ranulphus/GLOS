@@ -174,7 +174,7 @@ static int bios_int(void)
 
 void nds_vm_turn(void)
 {
-    u32 f = irq_save();
+    u32 f = irq_save(), k;
     int r = 0, kind = s.kind;
 
     if (kind)
@@ -191,6 +191,13 @@ void nds_vm_turn(void)
         s.had_desk = display_desktop_bpp() != 0;
         if (s.had_desk)
             display_session(1);                 /* (the desktop down, text mode, the keyboard not the desktop's) */
+        /* The DAC's entries 64-255 black, as a PC's after its start: text mode's BIOS call loads only the first
+           64, and a VESA BIOS's 256-colour mode set may load fewer than all (the G200's loads 248), so what the
+           desktop or the last machine left there would show in a program's picture that uses the BIOS's palette
+           (Loop A's ndswitch v-desk, 2026-12-01: the desktop's green ramp in 248-255). */
+        outb(0x3C8, 64);
+        for (k = 64 * 3; k < 256 * 3; k++)
+            outb(0x3C9, 0);
         s.owner = s.id;
         kprintf("GLOS-NDOS screen id=%u taken desk=%u\n", s.id, s.had_desk);
         break;
