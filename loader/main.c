@@ -1072,8 +1072,8 @@ static void read_cfg(const char *argv0, int shell_keys)
                                                    turn with the engine before ending it (M8; 500) */
             if (!stricmp(k, "mode") && !stricmp(v, "none")) {
                 bi.display_w = bi.display_h = bi.display_bpp = 0;
-            } else if (!stricmp(k, "mode") && sscanf(v, "%ux%ux%u", &w, &h, &b) == 3 && w >= 320 && w <= 1600 && h >= 200
-                && h <= 1200 && (b == 8 || b == 16 || b == 32)) {
+            } else if (!stricmp(k, "mode") && sscanf(v, "%ux%ux%u", &w, &h, &b) == 3 && w >= 320 && w <= 4096 && h >= 200
+                && h <= 4096 && (b == 8 || b == 16 || b == 32)) {
                 bi.display_w = w;
                 bi.display_h = h;
                 bi.display_bpp = b;

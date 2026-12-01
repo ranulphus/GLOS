@@ -1,9 +1,10 @@
 /* Host test for the refresh rate's timings (kernel/gfx/timing.c): GTF's against the values its tables (and the
  * XFree86 gtf tool) give; the clock the card makes and the refresh worked out again; an EDID's range limits and
- * name, a bad one refused, the checks against the limits; VBE's CRTCInfoBlock's bytes. */
+ * name (RetroGPU's mode/edid.c parses it: display modes M1), a bad one refused, the checks against the limits; VBE's CRTCInfoBlock's bytes. */
 #include <stdio.h>
 #include <string.h>
 #include "timing.h"
+#include "mode/edid.h"
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -23,6 +24,7 @@ int main(void)
 {
     u8 e[128], b[64];
     struct edid_limits l;
+    static struct edid_info info;
     struct timing t;
     u32 i;
     u8 sum = 0;
@@ -45,7 +47,9 @@ int main(void)
     for (i = 0; i < 127; i++)
         sum = (u8)(sum + e[i]);
     e[127] = (u8)(0 - sum);
-    CHECK(edid_parse(e, 128, &l) == 0 && l.valid && l.range && !l.digital);
+    CHECK(edid_parse(e, 128, &info) == 0);
+    edid_limits_of(&info, &l);
+    CHECK(l.valid && l.range && !l.digital);
     CHECK(l.vmin == 50 && l.vmax == 120 && l.hmin == 30 && l.hmax == 96 && l.pclk_max == 160);
     CHECK(!strcmp(l.name, "TEST CRT"));
     CHECK(timing_gtf(1024, 768, 85, &t) == 0 && timing_check(&t, &l) == 0);        /* (68.6 kHz) */
@@ -56,8 +60,8 @@ int main(void)
     l.range = 0;
     CHECK(timing_gtf(1600, 1200, 85, &t) == 0 && timing_check(&t, &l) == 0);       /* (no limits: not checked) */
     e[127]++;
-    CHECK(edid_parse(e, 128, &l) == -1 && !l.valid);                               /* (its sum wrong) */
-    CHECK(edid_parse(e, 64, &l) == -1);
+    CHECK(edid_parse(e, 128, &info) == -1);                                        /* (its sum wrong) */
+    CHECK(edid_parse(e, 64, &info) == -1);
 
     CHECK(timing_gtf(640, 480, 60, &t) == 0);
     timing_block(&t, b);

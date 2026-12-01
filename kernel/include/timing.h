@@ -15,20 +15,23 @@ struct timing {
 #define TIMING_HNEG 0x04
 #define TIMING_VNEG 0x08
 
-/* What the monitor says it takes (EDID 1.x's range limits descriptor, FDh), and whether it is digital. */
+/* What the monitor says it takes (EDID's range limits descriptor, FDh: RetroGPU's mode/edid.h parses it), and
+   whether it is digital. */
 struct edid_limits {
     u8 valid;                           /* a good EDID block was read */
     u8 range;                           /* ... with its range limits */
     u8 digital;                         /* its input is digital (a flat panel on DVI, say) */
-    u8 vmin, vmax;                      /* Hz */
-    u8 hmin, hmax;                      /* kHz */
+    u16 vmin, vmax;                     /* Hz (EDID 1.4's offsets: up to 510) */
+    u16 hmin, hmax;                     /* kHz */
     u16 pclk_max;                       /* MHz (0: not said) */
     char name[14];                      /* its name (FCh), or "" */
 };
 
+struct edid_info;
+
 int timing_gtf(u32 w, u32 h, u32 hz, struct timing *t);    /* 0, or -1 (a size or rate out of reach) */
 void timing_clock(struct timing *t, u32 pclk);             /* the clock the card can make: the refresh again */
-int edid_parse(const u8 *e, u32 n, struct edid_limits *l); /* 0, or -1 (no EDID: l->valid 0) */
+void edid_limits_of(const struct edid_info *e, struct edid_limits *l);    /* (e: edid_parse's, a good one) */
 const char *timing_check(const struct timing *t, const struct edid_limits *l);     /* 0 if it may be set, or why not */
 void timing_block(const struct timing *t, u8 out[64]);     /* VBE's CRTCInfoBlock */
 

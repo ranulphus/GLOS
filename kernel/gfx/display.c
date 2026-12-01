@@ -49,6 +49,7 @@
 #include "pci.h"
 #include "radeon.h"
 #include "timing.h"
+#include "mode/edid.h"
 #include "sched.h"
 #include "timer.h"
 #include "vm.h"
@@ -86,7 +87,13 @@ static struct {
     /* The refresh rate ([display] refresh, G2): */
     u16 vbe_ver;                                /* the BIOS's VBE (0300h: 3.0, which takes CRTC timings) */
     u8 edid_asked;                              /* the monitor's EDID read (once) ... */
-    struct edid_limits edid;                    /* ... and what it said */
+    struct edid_limits edid;                    /* ... and its limits */
+    /* The monitor (display modes M1: docs/v1/display-modes.md): its EDID whole, as RetroGPU's mode/edid.c reads it */
+    u8 edid_src;                                /* 0 none, 1 the monitor's, 2 an override file's */
+    u32 edid_len;
+    u8 edid_raw[4 * EDID_BLOCK];                /* the base block and up to three extension blocks */
+    struct edid_info mon;
+    char edid_file[96];                         /* (2) the override's path */
     u16 hz;                                     /* the refresh the card was set to, in hundredths of a Hz (0: the
                                                    BIOS's own) */
 } d;
@@ -177,29 +184,86 @@ static int vbe_big(struct rmregs *r, u32 seg)   /* INT 10h on the block's stack:
     return ok;
 }
 
-/* The monitor's EDID (VBE/DDC, 4F15h BL=01h: block 0) into the block at 100h (1 KB filled with A5h first: how far
-   the BIOS wrote is logged if past the 128 bytes). Asked once (a monitor plugged in later is seen at GLOS's next
-   start). */
-static void edid_read(u32 seg)
+/* One EDID block (VBE/DDC, 4F15h BL=01h, DX its number) to seg:at. 1 if the BIOS answers 004Fh. */
+static int edid_block(u32 seg, u32 n, u32 at)
 {
     struct rmregs r;
-    u8 e[128], *b = vm_ptr((seg << 4) + 0x100);
-    u32 i, wrote = 0;
+    int ok;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F15;
+    r.ebx = 0x01;
+    r.edx = n;
+    r.es = (u16)seg;
+    r.edi = at;
+    vm.bios_slow = 1;                           /* (the BIOS's I2C keeps interrupts off: 86Box's G400, over 50 ms) */
+    ok = vbe_big(&r, seg);
+    vm.bios_slow = 0;
+    return ok;
+}
+
+static int dos21(struct rmregs *r, u32 seg)     /* INT 21h on the block's stack: 0, or -1 (CF) */
+{
+    r->ss = (u16)seg;
+    r->sp = BIG_PARAS * 16 - 2;
+    r->flags = 2;
+    return rm_call(0, r, RM_INT, 0x21, 0, 0) == 0 && !(r->flags & FL_CF) ? 0 : -1;
+}
+
+/* An override in place of the monitor's EDID, as CRU's is for Windows (display modes M1; the editor writes it, M5):
+   EDID\MMMPPPP.BIN in GLOS's folder (the monitor's maker and product code: CRU's exported .bin files serve), or
+   EDID\DEFAULT.BIN for a monitor that says nothing. Read through DOS into the block (its path at 900h, its bytes
+   at A00h: four blocks at most). 1 if one was read and is a good EDID. */
+static int edid_override(u32 seg)
+{
+    static struct edid_info o;
+    char dir[64];
+    u8 *buf = vm_ptr((seg << 4) + 0xA00);
+    struct rmregs r;
+    u32 got;
+    u16 h;
+    kcfg_dir(dir, sizeof dir);
+    if (d.edid_src)
+        ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\%s%04x.BIN", dir, d.mon.maker, d.mon.product);
+    else
+        ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\DEFAULT.BIN", dir);
+    memcpy(vm_ptr((seg << 4) + 0x900), d.edid_file, strlen(d.edid_file) + 1);
+    memset(&r, 0, sizeof r);
+    r.eax = 0x3D00, r.ds = (u16)seg, r.edx = 0x900;
+    if (dos21(&r, seg) != 0)
+        return 0;                               /* (none: the monitor's own) */
+    h = (u16)r.eax;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x3F00, r.ebx = h, r.ecx = sizeof d.edid_raw, r.ds = (u16)seg, r.edx = 0xA00;
+    got = dos21(&r, seg) == 0 ? (r.eax & 0xFFFF) : 0;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x3E00, r.ebx = h;
+    dos21(&r, seg);
+    if (got < EDID_BLOCK || edid_parse(buf, got, &o) != 0) {
+        kprintf("GLOS-DISPLAY edid override=\"%s\" bytes=%u not-a-good-edid\n", d.edid_file, got);
+        return 0;
+    }
+    memcpy(d.edid_raw, buf, got);
+    d.edid_len = got;
+    d.mon = o;
+    d.edid_src = 2;
+    kprintf("GLOS-DISPLAY edid override=\"%s\" bytes=%u\n", d.edid_file, got);
+    return 1;
+}
+
+/* The monitor's EDID (VBE/DDC, 4F15h BL=01h: block 0, then the extension blocks it says follow, three at most)
+   into the block at 100h (1 KB filled with A5h first: how far the BIOS wrote is logged if past the 128 bytes),
+   parsed whole (RetroGPU's mode/edid.c), or an override's in its place. Asked once, at the first mode set (a
+   monitor plugged in later is seen at GLOS's next start). */
+static void edid_read(u32 seg)
+{
+    u8 *b = vm_ptr((seg << 4) + 0x100);
+    u32 i, wrote = 0, blocks = 1;
     int ok;
     if (d.edid_asked)
         return;
     d.edid_asked = 1;
     memset(b, 0xA5, 1024);
-    memset(&r, 0, sizeof r);
-    r.eax = 0x4F15;
-    r.ebx = 0x01;
-    r.es = (u16)seg;
-    r.edi = 0x100;
-    vm.bios_slow = 1;                           /* (the BIOS's I2C keeps interrupts off: 86Box's G400, over 50 ms) */
-    ok = vbe_big(&r, seg);
-    vm.bios_slow = 0;
-    if (ok)
-        memcpy(e, b, 128);
+    ok = edid_block(seg, 0, 0x100);
     for (i = 1024; i > 128; i--)
         if (b[i - 1] != 0xA5) {
             wrote = i;
@@ -207,16 +271,92 @@ static void edid_read(u32 seg)
         }
     if (wrote)
         kprintf("GLOS-DISPLAY edid bios-wrote=%u\n", wrote);
-    if (!ok || edid_parse(e, 128, &d.edid) != 0) {
+    memset(&d.mon, 0, sizeof d.mon);
+    d.mon.preferred = -1;
+    if (ok && edid_parse(b, EDID_BLOCK, &d.mon) == 0) {
+        blocks = 1 + (d.mon.blocks < 3 ? d.mon.blocks : 3);
+        for (i = 1; i < blocks; i++)
+            if (!edid_block(seg, i, 0x100 + EDID_BLOCK * i)) {
+                blocks = i;
+                break;
+            }
+        memcpy(d.edid_raw, b, blocks * EDID_BLOCK);
+        d.edid_len = blocks * EDID_BLOCK;
+        edid_parse(d.edid_raw, d.edid_len, &d.mon);
+        d.edid_src = 1;
+    }
+    edid_override(seg);
+    if (!d.edid_src) {
         kprintf("GLOS-DISPLAY edid none%s\n", ok ? " (not a good block)" : "");
         return;
     }
+    edid_limits_of(&d.mon, &d.edid);
     if (d.edid.range)
         kprintf("GLOS-DISPLAY edid name=\"%s\" %s v=%u-%u h=%u-%u pclk=%u\n", d.edid.name,
                 d.edid.digital ? "digital" : "analogue", d.edid.vmin, d.edid.vmax, d.edid.hmin, d.edid.hmax,
                 d.edid.pclk_max);
     else
         kprintf("GLOS-DISPLAY edid name=\"%s\" %s no-range\n", d.edid.name, d.edid.digital ? "digital" : "analogue");
+    if (d.mon.preferred >= 0) {
+        const struct edid_mode *m = &d.mon.modes[d.mon.preferred];
+        kprintf("GLOS-DISPLAY monitor maker=%s product=%04x native=%ux%u@%u.%03u modes=%u blocks=%u from=%s\n",
+                d.mon.maker, d.mon.product, m->w, m->h, m->mhz / 1000, m->mhz % 1000, d.mon.nmodes,
+                d.edid_len / EDID_BLOCK, d.edid_src == 2 ? "override" : "monitor");
+    } else {
+        kprintf("GLOS-DISPLAY monitor maker=%s product=%04x native=none modes=%u blocks=%u from=%s\n", d.mon.maker,
+                d.mon.product, d.mon.nmodes, d.edid_len / EDID_BLOCK, d.edid_src == 2 ? "override" : "monitor");
+    }
+}
+
+static const char *const edid_src_name[] = { "", "detailed", "established", "established-III", "standard",
+                                             "CVT-code", "CEA-861", "CEA-861-detailed" };
+
+u32 display_monitor(char *buf, u32 max)
+{
+    const struct edid_info *e = &d.mon;
+    u32 n, i;
+    if (!d.edid_src || max < 200)
+        return 0;
+    n = (u32)ksnprintf(buf, max, "monitor %s maker=%s product=%04x serial=%08x name=\"%s\" %s size=%ux%ucm edid=%u.%u"
+                       " blocks=%u cea=%u\n", d.edid_src == 2 ? "override" : "own", e->maker, e->product, e->serial,
+                       e->name, e->digital ? "digital" : "analogue", e->width_cm, e->height_cm, e->version,
+                       e->revision, d.edid_len / EDID_BLOCK, e->cea_blocks);
+    if (d.edid_src == 2)
+        n += (u32)ksnprintf(buf + n, max - n, "override %s\n", d.edid_file);
+    if (e->has_limits)
+        n += (u32)ksnprintf(buf + n, max - n, "limits v=%u-%u Hz h=%u-%u kHz pclk=%u MHz\n", e->vmin, e->vmax,
+                            e->hmin, e->hmax, e->max_pclk_khz / 1000);
+    for (i = 0; i < e->nmodes && n + 160 < max; i++) {
+        const struct edid_mode *m = &e->modes[i];
+        n += (u32)ksnprintf(buf + n, max - n, "%s %ux%u%s %u.%03u Hz %s%s%s%s", (int)i == e->preferred ? "native" : "mode",
+                            m->w, m->h, (m->flags & EDID_M_INTERLACE) ? "i" : "", m->mhz / 1000, m->mhz % 1000,
+                            edid_src_name[m->source < 8 ? m->source : 0], (m->flags & EDID_M_NATIVE) ? " tv-native" : "",
+                            (m->flags & EDID_M_RB) ? " reduced-blanking" : "", m->source == EDID_SRC_CEA_VIC ? " vic=" : "");
+        if (m->source == EDID_SRC_CEA_VIC)
+            n += (u32)ksnprintf(buf + n, max - n, "%u", m->vic);
+        if (m->flags & EDID_M_TIMED)
+            n += (u32)ksnprintf(buf + n, max - n, " pclk=%u total=%ux%u h=%c v=%c",
+                                m->t.pclk_khz, hal_timing_htotal(&m->t), hal_timing_vtotal(&m->t),
+                                (m->t.flags & HAL_T_HPOS) ? '+' : '-', (m->t.flags & HAL_T_VPOS) ? '+' : '-');
+        n += (u32)ksnprintf(buf + n, max - n, "\n");
+    }
+    if (e->dropped)
+        n += (u32)ksnprintf(buf + n, max - n, "dropped %u\n", e->dropped);
+    return n;
+}
+
+u32 display_edid_text(char *buf, u32 max)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    u32 n = 0, i;
+    if (!d.edid_src)
+        return 0;
+    for (i = 0; i < d.edid_len && n + 4 < max; i++) {
+        buf[n++] = hex[d.edid_raw[i] >> 4];
+        buf[n++] = hex[d.edid_raw[i] & 15];
+        buf[n++] = (i % 16 == 15 || i + 1 == d.edid_len) ? '\n' : ' ';
+    }
+    return n;
 }
 
 /* [display] refresh: the rate asked for in Hz, 0 for the BIOS's own (auto). */
@@ -243,6 +383,11 @@ static int vbe_set(struct rmregs *r, u32 w, u32 h)
     struct rmregs c;
     int ok;
     d.hz = 0;
+    if (!d.edid_asked && (seg = big_get()) != 0) {     /* (the monitor, once: display modes M1) */
+        edid_read(seg);
+        big_put(seg);
+        seg = 0;
+    }
     if (!hz)
         return vbe(r);
     if (d.vbe_ver < 0x300)
@@ -448,7 +593,7 @@ static void list_modes(void)
         if (!(bpp == 8 && model == 4) && !((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 32)))
             continue;
         v.w = (u16)le16(m + 0x12), v.h = (u16)le16(m + 0x14), v.bits = bpp == 15 ? 16 : (u16)bpp;
-        if (v.w < 320 || v.w > 1600 || v.h < 200 || v.h > 1200)
+        if (v.w < 320 || v.w > 4096 || v.h < 200 || v.h > 4096)     /* (display modes M1: no 1600x1200 cap) */
             continue;
         for (k = 0; k < d.nmodes && (d.modes[k].w != v.w || d.modes[k].h != v.h || d.modes[k].bits != v.bits); k++) ;
         if (k < d.nmodes || d.nmodes == DISPLAY_MODES)

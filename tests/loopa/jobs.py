@@ -5986,6 +5986,96 @@ def refresh_case(profile, vcard, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+MONITOR_CASES = [("bf6", "g400", "ne2kpci", 0), ("bf6", "g400", "ne2kpci", 1)]
+
+
+def made_edid(maker, product, name, t, extra_std=()):
+    """A made-up monitor's EDID 1.4 base block (display modes M1's tests): maker (three letters), product, name;
+    t its preferred timing (pclk_khz, ha, hf, hs, hb, va, vf, vs, vb, hpos, vpos); extra_std (w, h aspect 0-3, hz)
+    standard timings; range limits 50-75 Hz, 30-120 kHz, 300 MHz."""
+    import struct
+    b = bytearray(128)
+    b[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+    m = (ord(maker[0]) - 64) << 10 | (ord(maker[1]) - 64) << 5 | (ord(maker[2]) - 64)
+    b[8:10] = struct.pack(">H", m)
+    b[10:12] = struct.pack("<H", product)
+    b[18], b[19], b[20], b[21], b[22] = 1, 4, 0x80, 52, 32
+    for i in range(8):
+        b[38 + 2 * i], b[39 + 2 * i] = 1, 1
+    for i, (w, h, asp, hz) in enumerate(extra_std[:8]):
+        b[38 + 2 * i], b[39 + 2 * i] = w // 8 - 31, asp << 6 | (hz - 60)
+    pclk, ha, hf, hs, hb, va, vf, vs, vb, hp, vp = t
+    hbl, vbl, p = hf + hs + hb, vf + vs + vb, 54
+    b[p:p + 18] = bytes([pclk // 10 & 255, pclk // 10 >> 8, ha & 255, hbl & 255, (ha >> 8) << 4 | hbl >> 8,
+                         va & 255, vbl & 255, (va >> 8) << 4 | vbl >> 8, hf & 255, hs & 255, (vf & 15) << 4 | vs & 15,
+                         (hf >> 8) << 6 | (hs >> 8) << 4 | (vf >> 4) << 2 | vs >> 4, 0, 0, 0, 0, 0,
+                         0x18 | (4 if vp else 0) | (2 if hp else 0)])
+    b[72:90] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 120, 30, 0x0A] + [0x20] * 7)
+    nm = name.encode()[:13]
+    b[90:108] = bytes([0, 0, 0, 0xFC, 0]) + nm + (b"\x0a" + b" " * (12 - len(nm)) if len(nm) < 13 else b"")
+    b[127] = (256 - sum(b[:127]) % 256) % 256
+    return bytes(b)
+
+
+def monitor_case(profile, vcard, card, override):
+    """The monitor read whole (display modes M1; RetroGPU's mode/edid.c): the desktop on, the EDID read at its first
+    mode set. Its own: 86Box's DDC monitor ("BOX", product 0, 800x600 preferred, 1920x1080 among its standard
+    timings): the log's monitor line, DISPLAY MONITOR's native mode and list, DISPLAY EDID's bytes (a good block,
+    read again here). Overridden: a made-up 1920x1200 monitor's EDID (reduced blanking, 154 MHz) as
+    EDID\\BOX0000.BIN beside GLOS.EXE, read in the monitor's place, its bytes the file's."""
+    import time
+    tag = "%s-%s-%s" % (profile, vcard, "override" if override else "own")
+    cfg = ["--file", batfile("monitor-%s/GLOS.CFG" % tag, ["[display]", "mode = 800x600x16"]) + "=/TEST/GLOS.CFG"]
+    edid = made_edid("GLS", 0x1920, "GLOS WIDE 24", (154000, 1920, 48, 32, 80, 1200, 3, 6, 26, 1, 0),
+                     ((1680, 1050, 0, 60), (1280, 720, 3, 60)))
+    if override:
+        path = os.path.join(ROOT, "out", "bat", "monitor-%s" % tag, "BOX0000.BIN")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(edid)
+        cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    agent = Agent("monitor-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START monitor", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, said = {"listen": agent.listening()}, []
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 120 and "GLOS-DISPLAY monitor " not in agent.log():
+            time.sleep(0.5)
+        log = agent.log()
+        checks["logged"] = "GLOS-DISPLAY monitor " in log
+        rc, out, err = agent.ssh("glos display monitor")
+        said.append("> glos display monitor (exit %d)\n%s%s" % (rc, out, err))
+        if override:
+            checks["from"] = "from=override" in log and 'edid override="' in log
+            checks["text"] = rc == 0 and "monitor override maker=GLS product=1920" in out \
+                and 'name="GLOS WIDE 24"' in out and "native 1920x1200 59.950 Hz detailed pclk=154000 total=2080x1235 h=+ v=-" in out \
+                and "mode 1680x1050 60.000 Hz standard" in out and "mode 1280x720 60.000 Hz standard" in out \
+                and "limits v=50-75 Hz h=30-120 kHz pclk=300 MHz" in out
+        else:
+            checks["from"] = "from=monitor" in log and "maker=BOX" in log
+            checks["text"] = rc == 0 and re.search(r'^monitor own maker=BOX product=0000 serial=[0-9a-f]{8} '
+                                                   r'name="86Box Monitor" analogue size=\d+x\d+cm edid=1\.4 blocks=\d '
+                                                   r'cea=\d\n', out, re.M) is not None \
+                and "\nnative 800x600 60.317 Hz detailed pclk=40000 total=1056x628 h=- v=-\n" in "\n" + out \
+                and "mode 1920x1080 60.000 Hz standard" in out
+        rc, out, err = agent.ssh("glos display edid")
+        said.append("> glos display edid (exit %d)\n%s%s" % (rc, out, err))
+        got = bytes(int(x, 16) for x in out.split())
+        checks["bytes"] = rc == 0 and len(got) >= 128 and len(got) % 128 == 0 and got[:8] == b"\x00\xff\xff\xff\xff\xff\xff\x00" \
+            and sum(got[:128]) % 256 == 0 and (not override or got == edid)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        with open(os.path.join(ROOT, "out", agent.proc.run_name, "monitor.txt"), "w") as f:
+            f.write("\n".join(said))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("monitor-" + tag, "PASS" if not bad else "FAIL",
+                             "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 DESK_CASES = [("bf6", "vbe", "ne2kpci"), ("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k"), ("bf6", "g400", "ne2kpci"),
               ("bf6", "g450", "ne2kpci"), ("486dx2", "g200pci", "ne2k"), ("486dx2", "g450pci", "ne2k")]
 
@@ -16670,8 +16760,12 @@ def main():
         return 0 if all(r[1] for r in matrix(gpu_case, cases, a.jobs)) else 1
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
-        res = [] if os.environ.get("DISPLAY_ONLY") == "refresh" else matrix(display_case, cases, a.jobs)
-        res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor: those alone)
+        res = [] if only in ("refresh", "monitor") else matrix(display_case, cases, a.jobs)
+        if only != "monitor":
+            res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only != "refresh":                   # (display modes M1: the monitor read whole, its own and overridden)
+            res += matrix(monitor_case, [c for c in MONITOR_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

@@ -791,6 +791,22 @@ u32 kcfg_stat(char *buf, u32 max)
 
 void kcfg_on_change(void (*apply)(const char *section, const char *key, const char *value)) { c.apply = apply; }
 
+u32 kcfg_dir(char *out, u32 room)
+{
+    const char *p, *slash = 0;
+    u32 n;
+    for (p = c.path; *p; p++)
+        if (*p == '\\')
+            slash = p;
+    n = slash ? (u32)(slash - c.path) : 0;
+    if (n >= room)
+        n = room ? room - 1 : 0;
+    memcpy(out, c.path, n);
+    if (room)
+        out[n] = 0;
+    return n;
+}
+
 /* ---- the file, through the DOS server, on the writer's own thread */
 
 static int dos_wait(struct dos_req *q)

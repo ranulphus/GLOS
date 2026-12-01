@@ -20,6 +20,7 @@ u32 kcfg_list(char *buf, u32 max);
 u32 kcfg_sections(char *buf, u32 max);
 u32 kcfg_keys(const char *section, char *buf, u32 max);  /* a section's "key = value" lines */
 u32 kcfg_stat(char *buf, u32 max);
+u32 kcfg_dir(char *out, u32 room);    /* GLOS's folder (GLOS.CFG's, GLOS.EXE's), no slash at its end */
 void kcfg_apply(const char *section, const char *key, const char *value);   /* a setting in effect now */
 void kcfg_desktop_started(void);        /* [desktop] start's programs started */
 void kcfg_on_change(void (*apply)(const char *section, const char *key, const char *value));

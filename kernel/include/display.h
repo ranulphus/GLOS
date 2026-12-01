@@ -22,7 +22,9 @@ void display_session(int begin);                /* the VM thread: a session take
                                                    ended (the desktop's mode again, and its picture) */
 struct gfx_surface *display_fb(void);           /* the screen, or NULL while it isn't the desktop's */
 void display_painter(void (*paint)(struct gfx_surface *fb));    /* who draws the whole screen when it comes (back) */
-u32 display_stat(char *buf, u32 max);           /* glos display: a line */
+u32 display_stat(char *buf, u32 max);
+u32 display_monitor(char *buf, u32 max);        /* (M1) the monitor as its EDID says: lines; 0 if none read */
+u32 display_edid_text(char *buf, u32 max);      /* (M1) its EDID's bytes in hex, 16 a line; 0 if none */           /* glos display: a line */
 void display_sync(void);                        /* a drawing engine's work on the screen finished: before reading it */
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask);      /* the pointer, for a hardware cursor */
 int display_cursor(int on, s32 x, s32 y);       /* the pointer by the card's cursor: 1, or 0 if it must be drawn */

@@ -842,8 +842,8 @@ int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
                     b = b * 10 + (*p++ - '0');
             }
         }
-        if (*p || w < 320 || w > 1600 || h < 200 || h > 1200 || (b != 8 && b != 16 && b != 32))
-            return say(why, room, "none, or WIDTHxHEIGHTxBITS (320-1600, 200-1200, 8, 16 or 32)", "", "");
+        if (*p || w < 320 || w > 4096 || h < 200 || h > 4096 || (b != 8 && b != 16 && b != 32))
+            return say(why, room, "none, or WIDTHxHEIGHTxBITS (320-4096, 200-4096, 8, 16 or 32)", "", "");
         return 0;
     }
     case CFG_PATH: {

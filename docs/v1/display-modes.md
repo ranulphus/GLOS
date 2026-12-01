@@ -106,8 +106,8 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
 
 ### What changes for the rest of GLOS
 
-- The 1600x1200 caps go (4096x4096; the card's memory and pitch decide), FB_MAX grows to 32 MB, the mode list to
-  256 entries; the Control Panel's list groups modes by shape and kind.
+- The 1600x1200 caps go (4096x4096; the card's memory and pitch decide), FB_MAX grows to 20 MB (all the room
+  before the windows' region: 2560x1600 at 32 bits is 16 MB), the mode list to 256 entries; the Control Panel's list groups modes by shape and kind.
 - `[display] mode = WxHxBITS[@HZ]`; GLOS finds the way to show it (the BIOS's mode, its own timing, a quarter
   mode), so a mode keeps working when the card changes.
 - API: DRAW MODES gives each mode's refresh and kind (2.17); full-screen apps' OWN_MODE finds every listed size.
@@ -117,8 +117,7 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
 ## Steps
 
 1. **M1, the monitor read:** EDID's whole parse and the overrides, at every start; the shell's `DISPLAY MONITOR`
-   (name, native mode, its modes, limits) and `DISPLAY EDID` (the bytes, for a bug report); the Control Panel's
-   Display page shows the monitor and marks its native mode. The caps raised, so whatever widescreen modes a card's
+   (name, native mode, its modes, limits) and `DISPLAY EDID` (the bytes, for a bug report). The caps raised, so whatever widescreen modes a card's
    BIOS already has (the benches' BIOS lists say which) work now. Host tests with EDIDs of the benches' monitors (kept
    private: they carry serial numbers) and made-up ones; 86Box's DDC given an EDID file (run.py `--edid`).
 2. **M2, the timing library:** DMT, CVT, CVT-RB, CVT-RB2, GTF, CEA's VICs; host tests.
@@ -127,7 +126,9 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    over VGA; the capture device names the timing it receives).
 4. **M4, quarter modes on Matrox:** zoom and line doubling at the native timing; the list's quarter entries; the
    desktop at 960x540 (its 640x480 floor allows it); full-screen apps at any listed size.
-5. **M5, the editor:** the Control Panel's Display page gets "Custom Resolutions..." (a window as CRU's: the
+5. **M5, the editor:** the Control Panel's Display page shows the monitor and marks its native mode (moved from M1:
+   its shots are compared with the host's, whose made-up monitor can't be 86Box's: the page's new layout and its
+   masks together), and gets "Custom Resolutions..." (a window as CRU's: the
    detailed and standard resolutions, range limits, extension blocks, edit dialogs with the timing ways, import
    and export, try for 15 s); the shell's `DISPLAY MODES`, `DISPLAY ADD WxH@HZ [cvt|rb|rb2|gtf|native]`,
    `DISPLAY REMOVE`. API 2.17 for the list's kinds.

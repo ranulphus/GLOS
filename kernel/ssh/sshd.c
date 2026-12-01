@@ -2970,7 +2970,17 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             what = DISPLAY_CARD, q += 4;
         else if (!strcmp(q, "off"))
             what = DISPLAY_OFF, q += 3;
-        else if (!strcmp(q, "hz")) {
+        else if (!strcmp(q, "monitor") || !strcmp(q, "MONITOR") || !strcmp(q, "edid") || !strcmp(q, "EDID")) {
+            char *t = kmalloc(8192);            /* (display modes M1: the monitor as GLOS read it, its EDID's bytes) */
+            u32 n = t ? ((q[0] | 32) == 'm' ? display_monitor(t, 8192) : display_edid_text(t, 8192)) : 0;
+            if (t && n)
+                ssh_chan_write(ch, 0, (const uint8_t *)t, n);
+            else
+                say(ch, 1, "glos display: no EDID read (the desktop's mode not set yet, or the monitor said none)\n");
+            kfree(t);
+            ssh_chan_exit(ch, n ? 0 : 1);
+            return 0;
+        } else if (!strcmp(q, "hz")) {
             u32 hz = display_measure_hz();
             ksnprintf(b, sizeof b, "display hz=%u.%02u\n", hz / 100, hz % 100);
             say(ch, 0, b);
@@ -2990,10 +3000,11 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             q++;
         if (what > DISPLAY_OFF && *q
             && (number(&q, &w) != 0 || *q++ != 'x' || number(&q, &h) != 0 || *q++ != 'x' || number(&q, &bits) != 0 || *q
-                || w < 320 || w > 1600 || h < 200 || h > 1200 || (bits != 8 && bits != 16 && bits != 32)))
+                || w < 320 || w > 4096 || h < 200 || h > 4096 || (bits != 8 && bits != 16 && bits != 32)))
             what = -2;
         if ((what < 0 && *q) || what == -2) {
-            say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz] (BITS 8, 16 or 32)\n");
+            say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz | monitor"
+                       " | edid] (BITS 8, 16 or 32)\n");
             ssh_chan_exit(ch, 2);
         } else if (what < 0) {
             ssh_chan_write(ch, 0, (const uint8_t *)b, display_stat(b, sizeof b));

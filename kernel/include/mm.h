@@ -10,7 +10,8 @@ struct bootinfo;
 #define HEAP_MAX    0x00400000u
 #define DMA_BASE    0xC0800000u         /* dma_alloc's region: 4 MB at most */
 #define FB_BASE     0xC0C00000u         /* mm_fb_map's region: the screen's framebuffer */
-#define FB_MAX      0x00800000u         /* 8 MB: 1280x1024 at 32 bits is 5 */
+#define FB_MAX      0x01400000u         /* 20 MB, to WIN_BASE: 2560x1600 at 32 bits is 16 (display modes M1; 8 MB
+                                           before: 1920x1080 at 32 bits is 8.3) */
 #define WIN_BASE    0xC2000000u         /* mm_win_alloc's region: windows' pixels */
 #define WIN_MAX     0x02000000u         /* 32 MB of addresses (32 KB of page tables, there from the start) */
 #define DEV_BASE    0xC4000000u         /* mm_dev_map's region: devices' registers and memory (the Matrox card's) */

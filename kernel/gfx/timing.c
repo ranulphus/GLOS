@@ -15,6 +15,7 @@
  * Integers only, as the kernel has no FPU state of its own: 64-bit products, divided by a 32-bit number here (the
  * kernel links no libgcc). */
 #include "timing.h"
+#include "mode/edid.h"
 
 static u64 div64(u64 n, u32 d)                  /* n / d, shift and subtract */
 {
@@ -73,41 +74,19 @@ void timing_clock(struct timing *t, u32 pclk)
     t->refresh = (u16)div64((u64)pclk * 100u + (u32)t->htotal * t->vtotal / 2, (u32)t->htotal * t->vtotal);
 }
 
-int edid_parse(const u8 *e, u32 n, struct edid_limits *l)
+void edid_limits_of(const struct edid_info *e, struct edid_limits *l)
 {
-    static const u8 head[8] = { 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0 };
-    u32 i, k;
-    u8 sum = 0;
+    u32 i;
     for (i = 0; i < sizeof *l; i++)
         ((u8 *)l)[i] = 0;
-    if (n < 128)
-        return -1;
-    for (i = 0; i < 8; i++)
-        if (e[i] != head[i])
-            return -1;
-    for (i = 0; i < 128; i++)
-        sum = (u8)(sum + e[i]);
-    if (sum)
-        return -1;
     l->valid = 1;
-    l->digital = (e[20] & 0x80) != 0;
-    for (k = 0; k < 4; k++) {
-        const u8 *dsc = e + 54 + 18 * k;
-        if (dsc[0] || dsc[1] || dsc[2])
-            continue;                           /* (a detailed timing) */
-        if (dsc[3] == 0xFD) {
-            l->range = 1;
-            l->vmin = dsc[5], l->vmax = dsc[6], l->hmin = dsc[7], l->hmax = dsc[8];
-            l->pclk_max = (u16)(dsc[9] * 10u);
-        } else if (dsc[3] == 0xFC) {
-            for (i = 0; i < 13 && dsc[5 + i] != 0x0A; i++)
-                l->name[i] = (char)(dsc[5 + i] >= 0x20 && dsc[5 + i] < 0x7F ? dsc[5 + i] : '?');
-            while (i && l->name[i - 1] == ' ')
-                i--;
-            l->name[i] = 0;
-        }
-    }
-    return 0;
+    l->digital = e->digital;
+    l->range = e->has_limits;
+    l->vmin = e->vmin, l->vmax = e->vmax, l->hmin = e->hmin, l->hmax = e->hmax;
+    l->pclk_max = (u16)(e->max_pclk_khz / 1000u);
+    for (i = 0; i < sizeof l->name - 1 && e->name[i]; i++)
+        l->name[i] = e->name[i];
+    l->name[i] = 0;
 }
 
 const char *timing_check(const struct timing *t, const struct edid_limits *l)
