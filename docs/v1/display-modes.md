@@ -1,7 +1,10 @@
 # Display modes: plan (widescreen, the monitor's own modes, quarter modes, a CRU-like editor)
 
 **Status: approved by the owner (2026-12-01, "Approve (Recommended)"); all of it, M1-M9, before UAT; the mode
-setter in RetroGPU's HAL. Nothing built yet.** The owner, 2026-11-30: "Please do plan the custom
+setter in RetroGPU's HAL. Built 2026-12-01 on GLOS branch `modes` with RetroGPU branch `modes`: M1 (the monitor
+read whole, overrides, DISPLAY MONITOR/EDID, caps), M2 (DMT, CVT, CVT-RB, RB2, GTF), M3 (Matrox G100-G400's mode
+setter: 1920x1080 on 86Box's G400, whose BIOS stops at 1280x1024), M4 (quarter modes: 960x540 at 1080p's timing,
+zoom 2). Silicon owed (bench A's G400 and G100). M5 next.** The owner, 2026-11-30: "Please do plan the custom
 resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
 screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
 1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
