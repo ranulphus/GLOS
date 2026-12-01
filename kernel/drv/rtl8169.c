@@ -263,6 +263,7 @@ int rtl8169_probe(void)
     rtl.irq_on = rtl_irq_on;
     vdev_hide(rtl.base, 0x100);
     nic_claimed(&rtl, d);
+    kprintf("GLOS-NET %s rings=%x rxbuf=%x txbuf=%x\n", name, ring_phys, rxbuf_phys, txbuf_phys);
     link_say();
     return 0;
 }
