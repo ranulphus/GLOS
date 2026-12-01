@@ -1796,6 +1796,42 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
   start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
 
+### N6f.4 and N6f.5, as built: VESA and the profile's `full` (2026-12-01, branch n6f4)
+
+- **VBE through the system VM** (kernel/vm/ndm.c, its VESA part): 4F00h and 4F01h are made by the card's BIOS as
+  the machine's other calls are (ndscreen.c), their blocks up to 1 KB in a DOS block of the system VM's
+  (NDS_BIG). Their far pointers are made the machine's: 4F00h's mode list and strings, if the BIOS pointed
+  outside the block, are copied into the block's spare room; 4F01h's window function is GLOS's own, an entry in
+  the machine's BIOS page (F000:F0E8h: PUSH AX, MOV AX,4F05h, INT 10h, POP AX, RETF), since the card's own is in
+  a ROM the machine can't reach. A 4F01h made before any 4F00h asks 4F00h itself for the card's memory size.
+- **4F02h with a VESA mode takes the screen** (a mode under 100h is INT 10h 00h's, N6f.1); 4F03h-4F0Ah then go to
+  the card. A DPMI client's 0800h is refused for physical memory in general, as before, but allowed for the
+  card's linear frame buffer while its machine has the screen (ndm_lfb_ok: the range inside the LFB and the
+  card's memory).
+- **Switching away from a VESA mode** keeps what the mode set doesn't make again: the mode's layout by 4F01h, the
+  display start (4F07h), window A's place (4F05h), the DAC's width (4F08h) and all 256 entries, and the frame
+  buffer's first two pages (pitch x height x 2, at most the card's memory and 8 MB) in page frames of GLOS's own,
+  read through the LFB if the program asked for it, else through window A's banks. Back again: 4F02h with its
+  memory kept (bit 15, and bit 14 if by the LFB), the DAC's width, the frame buffer, the DAC, the display start
+  and the window, then its BIOS data as after any call. ("GLOS-NDOS full prog=... vesa=101 kept=600 KB banked".)
+- **The DAC at a take:** entries 64-255 are made black whenever a machine takes the card, as a PC has them after
+  its start. Text mode's BIOS call loads only the first 64, and the G200's VBE loads 248 of 256 for 101h, so the
+  desktop's palette (or the last machine's) would otherwise show in a program's picture that uses the BIOS's own.
+- **The VM thread's wait** ends for the screen machine's requests too (nds_vm_pending, beside the desktop's,
+  apps' and disks'), so a machine's BIOS call never waits for the system VM's next tick once that thread really
+  idles with the desktop up.
+- **The profile** (N6f.5): `full = 1` in a program's [program NAME.EXT], with `machine = 1`, puts its machine on
+  the card from its start as Alt+Enter would (kernel/shell/shsess.c: ndm_full). A text program takes the card in
+  its text mode; Alt+Enter brings it to its window.
+- **Loop A:** ndvesa (GFXTEST v: 101h banked, by Open Watcom, its picture on the card 0 pixels differing; VESALFB,
+  DJGPP: 4101h and the LFB by DPMI 0800h, the same; bf6 with vbe and g200), ndswitch v-desk (101h away and back
+  with the desktop up, pixel-exact), termfull (SCRDRAW with full = 1 from the Terminal: on the card from its
+  start, the desktop's 800x600x16 back after it; g200 and vbe). loopa-ndos 31 of 31 and loopa-desk 24 of 24
+  natively (devserver, d4b4ab9 and e1cb814).
+- **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
+  port-trap cost of mode X against the TSS's I/O map); the Control Panel's new profile row (control's fixed
+  masks: run NATIVE_ONLY=control before the merge).
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
