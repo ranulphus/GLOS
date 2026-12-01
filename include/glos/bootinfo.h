@@ -47,6 +47,8 @@ typedef unsigned int   bi_u32;
 #define BI_F_BIOSDISK    0x2000                 /* /BIOSDISK: a native boot's C: by the BIOS's calls, an IDE disk too */
 #define BI_F_SHAREIRQ    0x4000                 /* /SHAREIRQ (a test's): the first PCI sound card's line made the
                                                    first network card's (pci.c: Loop A's boards share none) */
+#define BI_F_RTLCPLUS    0x8000                 /* /RTLCPLUS (a test's): an RTL8139C+ driven in its C+ mode by
+                                                   drv/rtl8169.c (86Box models that mode, and has no 8169) */
 
 /* glos_call() functions (the ARPL at bp_call_off, AX = fn, EBX = arg). */
 #define GLOS_CALL_LEAVE  1                      /* stop the VM, back to real mode; arg = exit code */

@@ -92,6 +92,21 @@ static void trace(char what, u8 a, u8 b)
     trn++;
 }
 
+void vkbc_note(char what, u8 a, u8 b) { u32 f = irq_save(); trace(what, a, b); irq_restore(f); }
+
+/* (bench H, 2026-12-01) The same as text, for glos kbc: what the keyboard sent and where each byte went (k: from
+   the chip, with its status; l: to the console's terminal; h: a hotkey of GLOS's; r/p: read by the program). */
+u32 vkbc_trace_text(char *buf, u32 max)
+{
+    u32 i = trn > NTRACE ? trn - NTRACE : 0, n;
+    n = (u32)ksnprintf(buf, max, "kbc cmd=%02x obf=%u out=%02x queued=%u replies=%u now=%u\n", cmd, obf, out, qt - qh,
+                       replies, timer_ticks());
+    for (; i < trn && n + 24 < max; i++)
+        n += (u32)ksnprintf(buf + n, max - n, "%u %c %02x %02x\n", tr[i % NTRACE].t, tr[i % NTRACE].what,
+                            tr[i % NTRACE].a, tr[i % NTRACE].b);
+    return n;
+}
+
 void vkbc_trace(void)
 {
     u32 i = trn > NTRACE ? trn - NTRACE : 0;
@@ -250,7 +265,9 @@ static void drain(void)
         } else if (!hotkey(b)) {
             if (desk_on)
                 desk_in(DESK_KEY, b, 0, 0);
-            else if (!lcon_key(b))              /* (the prompt on the PC's own screen, while no program has it) */
+            else if (lcon_key(b))               /* (the prompt on the PC's own screen, while no program has it) */
+                trace('l', b, 0);
+            else
                 enqueue(b, 0);
         } else {
             trace('h', b, mods);

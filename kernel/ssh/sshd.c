@@ -3020,6 +3020,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ssh_chan_write(ch, 0, (const uint8_t *)b, n);
         kfree(b);
         ssh_chan_exit(ch, 0);
+    } else if (!strcmp(cmd, "glos kbc")) {    /* (bench H) the keyboard controller's last 64 events: what the
+                                                   keyboard sent, where each byte went */
+        char *b = kmalloc(4096);
+        u32 n = b ? vkbc_trace_text(b, 4096) : 0;
+        if (n)
+            ssh_chan_write(ch, 0, (const uint8_t *)b, n);
+        kfree(b);
+        ssh_chan_exit(ch, n ? 0 : 1);
     } else if (!strcmp(cmd, "glos time")) {
         char b[400];
         clock_text(b, sizeof b);

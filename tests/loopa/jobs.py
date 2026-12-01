@@ -1299,13 +1299,26 @@ def shell(profile, boot):
 NET_CASES = [("bf6", "ne2kpci"), ("bf6", "ne2k"), ("486dx2", "ne2k"), ("486dx2", "ne2kpci"), ("486dx4", "ne2kpci"),
              ("bf6", "rtl8139c+"), ("bf6", "i82557"), ("bf6", "i82558"), ("486dx2", "rtl8139c+"), ("486dx4", "i82557"),
              ("bf6", "pcnetpci"), ("486dx2", "pcnetpci"),  # (phase H: AMD PCnet-PCI, kernel/drv/pcnet.c)
-             ("bf6", "dec_21140_tulip_migrate"), ("bf6", "dec_21143_tulip")]   # (... DEC's Tulip, kernel/drv/tulip.c)
+             ("bf6", "dec_21140_tulip_migrate"), ("bf6", "dec_21143_tulip"),   # (... DEC's Tulip, kernel/drv/tulip.c)
+             ("bf6", "rtl8139c+:cplus"), ("486dx2", "rtl8139c+:cplus")]   # (bench H: kernel/drv/rtl8169.c, in C+ mode)
+
+
+def nic_card(card):
+    """A case's card: run.py's card, GLOS.EXE's switch, and the driver's name in GLOS-NET card=. "rtl8139c+:cplus":
+    86Box's RTL8139C+ driven in its C+ mode by the RTL8169's driver (GLOS.EXE /RTLCPLUS; bench H's 8110SC is that
+    family, which 86Box hasn't)."""
+    if card.endswith(":cplus"):
+        return card[:-6], " /RTLCPLUS", "rtl8139c+"
+    return card, "", {"ne2kpci": "rtl8029", "rtl8139c+": "rtl8139", "i82557": "i8255x", "i82558": "i8255x",
+                      "pcnetpci": "pcnet", "dec_21140_tulip_migrate": "tulip", "dec_21143_tulip": "tulip"}.get(card,
+                                                                                                         "ne2000")
 try:                                            # (the PCnet only where RetroGPU's run.py knows the card: its
     _nics = open(os.path.join(os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU")),   # branch glos-pcnet,
                               "tools", "loopa", "hostio.py")).read()                          # until merged)
 except OSError:
     _nics = ""
-NET_CASES = [c for c in NET_CASES if '"%s"' % c[1] in _nics or c[1] in ("ne2k", "ne2kpci", "rtl8139c+", "i82557", "i82558")]
+NET_CASES = [c for c in NET_CASES if '"%s"' % c[1] in _nics
+             or c[1] in ("ne2k", "ne2kpci", "rtl8139c+", "i82557", "i82558", "rtl8139c+:cplus")]
 if os.environ.get("NET_ONLY"):                  # e.g. NET_ONLY=rtl8139c+,i82557
     NET_CASES = [c for c in NET_CASES if c[1] in os.environ["NET_ONLY"].split(",")]
 
@@ -1314,17 +1327,17 @@ def net(profile, card):
     """A card found and claimed, DHCP, a TCP echo from the host, and the mDNS responder answering for its name
     (GLOS asks it itself under /SELFTEST: SLiRP carries no multicast). On bf6 with the RTL8029 the name
     comes from GLOS.CFG's [net] section; elsewhere it is "glos"."""
-    tag = "%s-%s" % (profile, card)
+    tag = "%s-%s" % (profile, card.replace(":", "-"))
     line = "hello-glos-" + tag
     name = "bench-g450" if (profile, card) == ("bf6", "ne2kpci") else "glos"
     cfg = ["--file", batfile("net-%s/GLOS.CFG" % tag, ["[net]", "hostname = " + name]) + "=/TEST/GLOS.CFG"] \
         if name != "glos" else []
+    card, switch, want = nic_card(card)
     st, serial = run("net-" + tag, ["--machine", profile, "--net", card, "--net-fwd", "7",
                                     "--tcp-send", "GLOS-NET dhcp|net:7|" + line] + GLOS_FILES + cfg + [
-        "--cmd", "SERSAY HX-START net", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 12",
+        "--cmd", "SERSAY HX-START net", "--cmd", "VECCHK save",
+        "--cmd", "C:\\TEST\\GLOS.EXE" + switch + " /SELFTEST /RUN WAITSEC 12",     # (/RUN's command: the rest)
         "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"])
-    want = {"ne2kpci": "rtl8029", "rtl8139c+": "rtl8139", "i82557": "i8255x", "i82558": "i8255x",
-            "pcnetpci": "pcnet", "dec_21140_tulip_migrate": "tulip", "dec_21143_tulip": "tulip"}.get(card, "ne2000")
     echo = os.path.join(ROOT, "out", "net-" + tag, "tcp-0.txt")
     echo = open(echo, "rb").read().decode("latin-1") if os.path.exists(echo) else ""
     checks = {
@@ -1350,7 +1363,8 @@ def net(profile, card):
 # SSH_ONE=1 runs one case (SSH_PROFILE, SSH_CARD); SSH_TAG suffixes its name; SSH_EXTRA adds run.py options.
 SSH_CASES = ([(os.environ.get("SSH_PROFILE", "bf6"), os.environ.get("SSH_CARD", "ne2kpci"))] if os.environ.get("SSH_ONE")
              else [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "ne2k"), ("bf6", "rtl8139c+"), ("bf6", "i82557"),
-                   ("bf6", "i82558"), ("486dx2", "rtl8139c+")])    # (M5 A6: the bus-master cards)
+                   ("bf6", "i82558"), ("486dx2", "rtl8139c+"),     # (M5 A6: the bus-master cards)
+                   ("bf6", "rtl8139c+:cplus")])    # (bench H's RTL8169 driver, kernel/drv/rtl8169.c, in C+ mode)
 if os.environ.get("SSH_ONLY"):                  # e.g. SSH_ONLY=rtl8139c+,i82557: those cards' cases, no reboot ones
     SSH_CASES = [c for c in SSH_CASES if c[1] in os.environ["SSH_ONLY"].split(",")]
 KEYS = ["--file", "tests/keys/hostkey=/TEST/KEYS/HOSTKEY", "--file", "tests/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS"]
@@ -4750,10 +4764,11 @@ def restart_case(profile, card):
 
 def ssh_case(profile, card):
     import time
-    tag = "%s-%s%s" % (profile, card, os.environ.get("SSH_TAG", ""))
+    tag = "%s-%s%s" % (profile, card.replace(":", "-"), os.environ.get("SSH_TAG", ""))
+    card, switch, _ = nic_card(card)
     agent = Agent("ssh-" + tag, profile, card, [
         "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
-        "--cmd", "SERSAY HX-START ssh", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
+        "--cmd", "SERSAY HX-START ssh", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE" + switch,
         "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     serial, tmp, key, port, base, opts, ssh = (agent.serial, agent.tmp, agent.key, agent.port, agent.base,
                                                agent.opts, agent.ssh)

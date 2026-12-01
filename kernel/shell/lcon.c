@@ -246,7 +246,8 @@ static void key_byte(u8 b)
     mods = (l.mods & (M_LSHIFT | M_RSHIFT) ? GLOS_MOD_SHIFT : 0u) | (l.mods & (M_LCTRL | M_RCTRL) ? GLOS_MOD_CTRL : 0u)
         | (l.mods & (keymap_altgr(layout) ? M_LALT : M_LALT | M_RALT) ? GLOS_MOD_ALT : 0u);
     n = vt_key(l.vt, code, ch, mods, out, sizeof out);
-    if (n > 0)
+    vkbc_note(n > 0 ? 's' : 'x', n > 0 ? (u8)out[0] : (u8)code, n > 0 ? (u8)(n > 1 ? out[1] : 0) : (u8)mods);
+    if (n > 0)                                  /* (s: the bytes sent, the first two; x: none, the key and its mods) */
         shsess_write(l.s, (const u8 *)out, (u32)n);
 }
 

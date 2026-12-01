@@ -33,6 +33,8 @@ void nic_pci_on(struct pci_dev *d);     /* I/O and bus mastering on: as found ag
 void nic_leave(void);                   /* GLOS leaving: the card stopped, its PCI command as found */
 int ne2k_probe(void);                   /* each: 0 once it has claimed its card */
 int rtl8139_probe(void);
+int rtl8169_probe(void);                 /* (bench H) the RTL8169/8110 family, kernel/drv/rtl8169.c; an
+                                           RTL8139C+ in C+ mode with /RTLCPLUS */
 int e100_probe(void);
 int rhine_probe(void);
 int pcnet_probe(void);                  /* (phase H) AMD PCnet-PCI, kernel/drv/pcnet.c */
