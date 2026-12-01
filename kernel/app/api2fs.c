@@ -1174,6 +1174,7 @@ static int defrag(struct app *a, struct trapframe *tf)
         q.permille = fdg_permille(&r->d);
         q.files = r->d.files, q.in_pieces = r->d.in_pieces, q.in_pieces_before = r->d.in_pieces_before;
         q.free_runs = r->d.free_runs, q.moves = r->d.moves;
+        q.open_left = r->d.open_left, q.relooks = r->d.relooks;
         q.moved_kb = r->d.moved_clusters * r->d.v->spc / 2;
         q.clusters = r->d.v->clusters, q.cluster_bytes = r->d.v->spc * 512;
     }

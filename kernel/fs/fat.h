@@ -64,6 +64,10 @@ struct fat_vol {
     unsigned long fsinfo_free;          /* FSInfo's free count, 0xFFFFFFFF if it doesn't say */
     unsigned long serial;
     unsigned long free_count;           /* free clusters as far as known (0xFFFFFFFF: unknown) */
+    unsigned long changes;              /* (DEFRAG D3) the volume's content written: a FAT or folder sector
+                                           changed, sectors written straight (not the clean bit, FSInfo or a
+                                           held sector going out): another program's, between two of a run's
+                                           moves, makes the run look again */
     unsigned long next_free;            /* where the next search for one starts */
     int dirty;                          /* the clean bit cleared on the disk, until fat_flush */
     int was_dirty;                      /* it was already when mounted: fat_flush leaves it so (ScanDisk's) */

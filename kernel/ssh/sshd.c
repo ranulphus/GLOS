@@ -524,7 +524,7 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
     static u8 piece[SHOT_PIECE];
     struct shot *sh = arg;
     int st = shot_poll(sh);
-    u32 n;
+    u32 n = 1;
     if (!st)
         return 0;
     if (st < 0) {
@@ -534,14 +534,19 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
         ssh_chan_exit(ch, 1);
         return 1;
     }
-    while (ssh_chan_pending(ch) < ROOM) {
-        if (!(n = shot_read(sh, piece))) {
-            ssh_chan_exit(ch, 0);
-            return 1;
+    {
+        u32 t0 = timer_ticks();                 /* (a turn's encoding over a second: said, with why it may be) */
+        while (ssh_chan_pending(ch) < ROOM) {
+            if (!(n = shot_read(sh, piece))) {
+                ssh_chan_exit(ch, 0);
+                break;
+            }
+            ssh_chan_write(ch, 0, piece, n);
         }
-        ssh_chan_write(ch, 0, piece, n);
+        if (timer_ticks() - t0 > 1024)
+            kprintf("GLOS-SHOT slow step=encode ms=%u\n", (timer_ticks() - t0) * 1000 / 1024);
+        return n ? 0 : 1;
     }
-    return 0;
 }
 
 static void shot_drop(void *arg) { shot_free(arg); }
@@ -1454,6 +1459,8 @@ static struct shsess *ask_session_of(struct ssh_chan *ch, int esc_stops);
 
 struct defragger {
     struct dfr *r;
+    unsigned long seen_moves, seen_relooks;     /* (a run that makes no headway: said every 8 s) */
+    u32 seen_at;
     char drv;
     int tty, cols, rows, map_w, map_h, drawn, last_tenth, asked;
     u32 t0;
@@ -1531,7 +1538,7 @@ static void df_draw(struct ssh_chan *ch, struct defragger *g)
 static void df_summary(struct ssh_chan *ch, struct defragger *g)
 {
     struct dfr *r = g->r;
-    char b[300];
+    char b[420];
     if (g->drawn)
         say(ch, 0, "\x1b[?25h\x1b[?1049l");
     if (r->state == DFR_REFUSED || r->state == DFR_FAILED) {
@@ -1554,6 +1561,16 @@ static void df_summary(struct ssh_chan *ch, struct defragger *g)
                   " (%lu KB) in %u s\n", g->drv, r->stopped ? "stopped" : "done", was, df_s(was), was == 1 ? "was" : "were",
                   r->d.in_pieces, r->d.in_pieces == 1 ? "is" : "are", r->d.free_runs, df_s(r->d.free_runs), r->d.moves,
                   df_s(r->d.moves), r->d.moved_clusters * r->d.v->spc / 2, (timer_ticks() - g->t0) / 1024);
+        if (r->d.open_left || r->d.relooks) {   /* (D3: open files left be; the drive changed under it) */
+            char *e = b + strlen(b) - 1;        /* (before the line's end) */
+            if (r->d.open_left)
+                e += ksnprintf(e, sizeof b - (u32)(e - b), "; %lu open file%s left as %s", r->d.open_left,
+                               df_s(r->d.open_left), r->d.open_left == 1 ? "it was" : "they were");
+            if (r->d.relooks)
+                e += ksnprintf(e, sizeof b - (u32)(e - b), "; looked at again %lu time%s (the drive changed)",
+                               r->d.relooks, df_s(r->d.relooks));
+            ksnprintf(e, sizeof b - (u32)(e - b), "\n");
+        }
     }
     say(ch, 0, b);
 }
@@ -1565,6 +1582,15 @@ static int defrag_turn(struct ssh_chan *ch, void *arg)
     u32 now = timer_ticks();
     if (stream_broken(ch))
         r->stop = 1;
+    if (r->state == DFR_RUNNING && (r->d.moves != g->seen_moves || r->d.relooks != g->seen_relooks || !g->seen_at)) {
+        g->seen_moves = r->d.moves, g->seen_relooks = r->d.relooks, g->seen_at = now;
+    } else if (r->state == DFR_RUNNING && now - g->seen_at > 8192) {
+        kprintf("GLOS-DEFRAG %c: no headway where=%s thread=%u moves=%lu phase=%d item=%lu cur=%lu cursor=%lu at=%lu "
+                "vm=%u lockw=%u\n", g->drv, r->where ? r->where : "?", r->thread ? r->thread->state : 9u,
+                r->d.moves, r->d.phase, r->d.item, r->d.cur, r->d.cursor, r->d.at, vm.thread ? vm.thread->state : 9u,
+                vm.lock_wait);
+        g->seen_at = now;
+    }
     if (ssh_chan_pending(ch) > ROOM / 2 || r->state == DFR_STARTING) {
         stream_at(now + 64);
         return 0;

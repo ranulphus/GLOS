@@ -1027,7 +1027,9 @@ struct glos_fs_format {
    (GLOS_HK_DEFRAG); GLOS_E_REFUSED (text: why) where the drive is not GLOS's own DOS's. With the handle: its state
    and figures as they are, and (map, cells) its map; GLOS_DEFRAG_STOP stops it after the move under way (the
    volume whole); GLOS_DEFRAG_NAME names in text the file in map cell `cell` (of `cells`). Closing the handle
-   stops a run still going. A run that finds errors or open files on the drive ends REFUSED, text saying so. */
+   stops a run still going. A run takes the drive's lock a move at a time: other programs go on between moves, a
+   change of theirs makes it look again (relooks), and files open in a program stay where they are (open_left). A
+   run that finds errors on the drive ends REFUSED, text saying so. */
 struct glos_fs_defrag {
     unsigned size;
     glos_handle handle;         /* 0: a run begun; -> its handle */
@@ -1043,6 +1045,8 @@ struct glos_fs_defrag {
     unsigned free_runs;         /* -> the runs the free space is in */
     unsigned moves, moved_kb;   /* -> the moves made, the data they moved */
     unsigned seconds;           /* -> since it began */
+    unsigned open_left;         /* -> files left where they are for being open in a program (at its last look) */
+    unsigned relooks;           /* -> looks again: other programs changed the drive between its moves */
     unsigned clusters, cluster_bytes;   /* -> the drive's */
     unsigned map;               /* where the map goes (0: none): `cells` bytes, each a GLOS_DEFRAG_C_ for the
                                    clusters spread evenly over them (a cluster or more a cell) */
@@ -1061,7 +1065,7 @@ struct glos_fs_defrag {
 #define GLOS_DEFRAG_ST_RUNNING  1
 #define GLOS_DEFRAG_ST_DONE     2       /* done, or looked at (LOOK) */
 #define GLOS_DEFRAG_ST_STOPPED  3       /* stopped before its end (the volume whole) */
-#define GLOS_DEFRAG_ST_REFUSED  4       /* errors on the drive (CHKDSK /F first), files open on it: text */
+#define GLOS_DEFRAG_ST_REFUSED  4       /* errors on the drive (CHKDSK /F first): text */
 #define GLOS_DEFRAG_ST_FAILED   5       /* a sector couldn't be read or written (the volume whole): text */
 #define GLOS_DEFRAG_C_FREE    0         /* a map cell's clusters: free */
 #define GLOS_DEFRAG_C_USED    1         /* in use */

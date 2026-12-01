@@ -115,9 +115,17 @@ static void show(void)
                 : q->advice == GLOS_DEFRAG_FULL ? GUI_T("Full optimization is recommended.")
                 : GUI_T("Unfragment files only is recommended.");
         } else
+        {
+            static char more[160];
             snprintf(text, sizeof text, GUI_T("Done: %u files were in pieces, %u are; the free space is in %u runs. "
                      "%u moves (%s) in %u:%02u."), q->in_pieces_before, q->in_pieces, q->free_runs, q->moves, kb,
                      s / 60, s % 60);
+            if (q->open_left || q->relooks) {   /* (D3: open files left be; the drive changed under it) */
+                snprintf(more, sizeof more, GUI_T("%u open files were left as they were; it looked again %u times, "
+                         "the drive having changed."), q->open_left, q->relooks);
+                advice = more;
+            }
+        }
         break;
     case GLOS_DEFRAG_ST_STOPPED:
         snprintf(text, sizeof text, GUI_T("Stopped, the drive whole: %u files in pieces; %u moves (%s)."),
@@ -166,7 +174,8 @@ static void poll(void)
         char text[160];
         int stopped = q->state == GLOS_DEFRAG_ST_STOPPED;
         say("%s %c: way=%u", stopped ? "stopped" : "done", d, q->way);
-        say("figures moves=%u pieces=%u was=%u runs=%u", q->moves, q->in_pieces, q->in_pieces_before, q->free_runs);
+        say("figures moves=%u pieces=%u was=%u runs=%u open=%u relooks=%u", q->moves, q->in_pieces,
+            q->in_pieces_before, q->free_runs, q->open_left, q->relooks);
         snprintf(text, sizeof text, stopped ? GUI_T("Stopped on %c:. The drive is whole; %u files are in pieces.")
                  : GUI_T("%c: is defragmented: %u files are in pieces, the free space in %u runs."), d, q->in_pieces,
                  q->free_runs);

@@ -9,7 +9,9 @@
 #   - runs cut at writes spread over a whole run (the disk "losing power" there): CHKDSK's checker finds lost
 #     clusters at most, every file the same; CHKDSK /F (lost chains freed), then fsck.fat finds nothing; a run
 #     again ends, the files the same.
-# The names of the files in pieces (fdg_name, D3) are files mtools finds, and after a run every entry is named.
+# The names of the files in pieces (fdg_name, D3) are files mtools finds, and after a run every entry is named. D3's
+# runs a move at a time: -o (two files in pieces open: left so), -r N (another program's file written after N
+# moves: looked at again, the rest done, the new file whole).
 # The lines of the whole runs are compared with tests/host/fatdefrag.out.
 test_bin=$1 chk_bin=$2 work=$3
 here=$(dirname "$0")
@@ -117,7 +119,7 @@ for kind in "12 1440 1 150" "16 16384 4 150" "32 34000 1 120"; do
     done < "$work/names"
     [ -s "$work/names" ] || rc=1
     check "FAT$1: the names of the files in pieces" $rc
-    for way in "-u" "-f" "-f -h" "-f -k 1"; do
+    for way in "-u" "-f" "-f -h" "-f -k 1" "-f -o" "-u -o" "-f -r 3" "-u -r 2" "-f -R 3" "-u -R 2"; do
         cp --sparse=always "$img" "$work/run.img"
         echo " $way:" >> "$out"
         rc=0
@@ -126,9 +128,13 @@ for kind in "12 1440 1 150" "16 16384 4 150" "32 34000 1 120"; do
         check "FAT$1 $way: exit $rc" $rc
         rc=0; grep -q '^  named \([0-9]*\) of \1 entries$' "$work/run.out" || rc=1
         check "FAT$1 $way: every entry named after" $rc
+        case "$way" in *-r*|*-R*) rc=0; grep -q '^  looked again after' "$work/run.out" || rc=1
+                             check "FAT$1 $way: looked again after another's write" $rc ;; esac
+        case "$way" in *-o*) rc=0; grep -q '^  open files still in pieces: 2 of 2$' "$work/run.out" || rc=1
+                             check "FAT$1 $way: the open files left as they were" $rc ;; esac
         rc=0; clean "$work/run.img" || rc=1
         check "FAT$1 $way: fsck.fat after" $rc
-        sums "$work/run.img" > "$work/after"
+        sums "$work/run.img" | grep -v ' \./NEWFILE\.DAT$' > "$work/after"    # (-r's: another program's, checked by the test)
         rc=0; cmp -s "$work/before" "$work/after" || rc=1
         check "FAT$1 $way: the files differ after" $rc
     done

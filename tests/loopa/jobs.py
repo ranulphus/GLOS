@@ -3162,12 +3162,14 @@ def defrag_case(profile, card):
     leaves); /U makes each file one run (plain lines
     with no terminal; the summary, exit 0) and a look after it finds fewer in pieces; CHKDSK C: clean. At a
     login's terminal DEFRAG C: /F draws its map (the alternate screen) and Esc stops it after the move under way
-    (stopped, exit 1): CHKDSK C: clean after it; /F again to its end (exit 0), CHKDSK clean. The refusals (no
+    (stopped, exit 1): CHKDSK C: clean after it; /F again to its end (exit 0), with a file written to C: over
+    another connection meanwhile (D3: the lock a move at a time: the write done in seconds, the run looked at
+    again, the file there after), CHKDSK clean. The refusals (no
     drive, a switch nobody has, a drive GLOS's DOS hasn't: exit 2) and /?. After GLOS ends, on the image: every
     planted file as it was planted (sha256) and the three in one piece. Hosted (FreeDOS's C:): refused, exit 2."""
     tag = "defrag-%s-%s" % (profile, card)
     name = "ssh-" + tag
-    work = os.path.join(ROOT, "build", tag)
+    work = os.path.join(ROOT, "build", tag + os.environ.get("LOOPA_SUFFIX", ""))
     planted = {}
 
     def plant(img):
@@ -3216,8 +3218,21 @@ def defrag_case(profile, card):
             t.end()
             said.append("> (login) defrag c: /f, Esc\n" + t.text())
             checks["chk-stopped"] = run("chkdsk c:")[0] == 0
-            rc, out = run("defrag c: /f", timeout=1200)
+            import threading
+            import time
+            box = {}                            # (D3: the lock a move at a time: a write to C: meanwhile goes on)
+            th = threading.Thread(target=lambda: box.update(r=run("defrag c: /f", timeout=1200)))
+            th.start()
+            time.sleep(8)
+            t0 = time.time()
+            rc, out = run("echo written during the run> c:\\test\\during.txt")
+            checks["write-during"] = rc == 0 and time.time() - t0 < 30     # (a move's wait, not the run's)
+            th.join(1300)
+            rc, out = box.get("r", (-1, ""))
             checks["full"] = rc == 0 and "DEFRAG C: done:" in out
+            checks["looked-again"] = "looked at again" in out
+            rc, out = run("type c:\\test\\during.txt")
+            checks["during-file"] = rc == 0 and "written during the run" in out
             checks["chk-full"] = run("chkdsk c:")[0] == 0
             rc, out = run("defrag z: /u")
             checks["no-drive"] = rc == 2 and "not Z:" in out
@@ -16622,7 +16637,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
             return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "defrag":      # (SSH_ONLY=defrag: the shell's DEFRAG, D2)
-            return 0 if all(r[1] for r in matrix(defrag_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+            return 0 if all(r[1] for r in matrix(defrag_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                                               if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)

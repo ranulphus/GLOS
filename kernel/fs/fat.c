@@ -744,6 +744,7 @@ static int put_sector(struct fat_vol *v, unsigned long lba, const unsigned char 
 {
     int i;
 
+    v->changes++;
     for (i = 0; i < FAT_CACHE; i++)
         if (v->cache[i].used && v->cache[i].lba == lba && v->cache[i].data == data) {
             if (v->hold && lba >= v->fat0 && lba < v->fat0 + v->nfats * v->fat_sectors) {
@@ -781,6 +782,7 @@ static int write_run(struct fat_vol *v, unsigned long lba, const unsigned char *
 
     if (lba + count > v->total)
         return FAT_ECORRUPT;
+    v->changes++;
     if (v->write(v->ctx, lba, buf, (unsigned)count))
         return FAT_EIO;
     for (i = 0; i < FAT_CACHE; i++)
@@ -916,9 +918,11 @@ static int begin_write(struct fat_vol *v)
     if (v->dirty)
         return FAT_OK;
     if (v->fat != 12) {
+        unsigned long keep = v->changes;        /* (the clean bit is no content: DEFRAG's count left as it was) */
         r = fat_raw_get(v, 1, &f1);
         if (!r)
             r = fat_put(v, 1, f1 & ~(v->fat == 16 ? 0x8000UL : 0x08000000UL));
+        v->changes = keep;
         if (r)
             return r;
     }
@@ -926,7 +930,18 @@ static int begin_write(struct fat_vol *v)
     return FAT_OK;
 }
 
+static int flush(struct fat_vol *v);
+
 int fat_flush(struct fat_vol *v)
+{
+    unsigned long keep = v->changes;            /* (held sectors were counted when put; FSInfo and the clean bit are
+                                                   bookkeeping: DEFRAG's count of content written left as it was) */
+    int r = flush(v);
+    v->changes = keep;
+    return r;
+}
+
+static int flush(struct fat_vol *v)
 {
     unsigned long f1;
     unsigned char *b;

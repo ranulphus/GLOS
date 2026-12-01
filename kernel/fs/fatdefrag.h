@@ -64,6 +64,11 @@ struct fdg {
     unsigned long base, placed;                 /* (Files only) the free run the file goes to, its clusters there */
     int moved_round;                            /* (Files only) a file moved in this round */
     unsigned long cap;                          /* the entries the room has */
+    /* (D3: a run that takes the volume's lock a move at a time) set before fdg_begin, kept by it */
+    int (*is_open)(void *ctx, unsigned long first);     /* a file with that first cluster is open: it stays */
+    void *open_ctx;
+    unsigned long open_left;                    /* files left where they are for being open (counted at the look) */
+    unsigned long relooks;                      /* looks again (fdg_relook) */
 };
 
 /* The entries with clusters (the folders walked from the root), for fdg_room. 0 or a FAT_E error. */
@@ -83,15 +88,22 @@ int fdg_step(struct fdg *d);
 void fdg_map(const struct fdg *d, unsigned char *cells, unsigned long n);
 /* The free space's runs (and free clusters in *free_clusters). */
 unsigned long fdg_free_runs(const struct fdg *d, unsigned long *free_clusters);
-/* The way the volume wants: FDG_LOOK (nothing in pieces, and the free space one run or nearly: between the files
-   a twentieth of what they take or less), FDG_FULL (room: a tenth of the volume free; or nothing in pieces but the
-   free space between the files), or FDG_FILES. */
+/* The way the volume wants: files in pieces: FDG_FULL with a tenth of the volume free, FDG_FILES with less; nothing in
+   pieces: FDG_FULL for holes its gap fill would fill (a free run below the last file that moves, which a file
+   beyond it fits in) coming to a twentieth of what the files take or more, else FDG_LOOK (no need). */
 int fdg_advice(const struct fdg *d);
 /* A run ended early (asked to stop): the figures counted again, FSInfo's free count set, the volume flushed, as at
    its own end. FDG_DONE, or a FAT_E error. */
 int fdg_end(struct fdg *d);
 /* How far a run has come, in thousandths (Full: the clusters laid; Files only: the entries gone through). */
 unsigned fdg_permille(const struct fdg *d);
+/* (D3) The volume looked at again, other programs having changed it between two moves (or opened a file the run
+   would move): the table, the entries and the way's place made anew from what is on the disk now, the figures of
+   the moves made so far kept (and the files in pieces at the very start). room for fdg_count's entries now. */
+int fdg_relook(struct fdg *d, void *room, unsigned long entries);
+/* 1 if first is the first cluster of an entry the run may move (not one that stays): opened now, the run looks
+   again before its next move (fdg_relook) and leaves it be. */
+int fdg_would_move(const struct fdg *d, unsigned long first);
 /* (Disk Tools: a map cell clicked) The path ("\\DOCS\\F1.DAT": short names, from the table, nothing read) of the
    file or folder with the first cluster in cell `cell` of `cells` (fdg_map's spread) that one has: 0, or -1 (the
    cell is free or bad, or its clusters are a staying file's whose entry the table doesn't know). */

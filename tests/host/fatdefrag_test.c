@@ -107,14 +107,70 @@ static void show_names(const struct fdg *d, int after)
         printf("  named %lu of %lu entries\n", named, of);
 }
 
+/* (-o, D3) the files a program has open: their first clusters */
+static unsigned long opened[2];
+
+static int test_open(void *ctx, unsigned long first)
+{
+    (void)ctx;
+    return first && (first == opened[0] || first == opened[1]);
+}
+
+/* an entry's runs, by its chain on the disk */
+static unsigned long runs_of(struct fat_vol *v, unsigned long c)
+{
+    unsigned long next, runs = 1;
+    for (;;) {
+        if (fat_get(v, c, &next) != 0 || fat_is_end(v, next))
+            return runs;
+        if (next != c + 1)
+            runs++;
+        c = next;
+    }
+}
+
+/* (-r, D3) another program's file, written between two moves: \NEWFILE.DAT, three clusters and a bit of a known
+   pattern; 0, or the step's error */
+static int other_write(struct fat_vol *v)
+{
+    struct fat_file f;
+    unsigned long n = 3ul * v->spc * FAT_SECTOR + 77, i;
+    unsigned char *b = malloc(n);
+    int e;
+    for (i = 0; i < n; i++)
+        b[i] = (unsigned char)(i * 7 + 3);
+    if ((e = fat_create(v, "\\NEWFILE.DAT", 0, &f)) == 0) {
+        if (fat_write(&f, b, n) != (long)n)
+            e = -1;
+        if (fat_close(&f) != 0)
+            e = -1;
+    }
+    free(b);
+    return e;
+}
+
+static int new_file_whole(struct fat_vol *v)
+{
+    struct fat_file f;
+    unsigned long n = 3ul * v->spc * FAT_SECTOR + 77, i;
+    unsigned char *b = malloc(n + 1);
+    int ok = fat_open(v, "\\NEWFILE.DAT", &f) == 0 && fat_read(&f, b, n + 1) == (long)n;
+    for (i = 0; ok && i < n; i++)
+        ok = b[i] == (unsigned char)(i * 7 + 3);
+    if (f.v)
+        fat_close(&f);
+    free(b);
+    return ok;
+}
+
 static const char *way_name(int w) { return w == FDG_FULL ? "full" : w == FDG_FILES ? "files" : "none"; }
 
 int main(int argc, char **argv)
 {
     static struct fat_vol v;
     static struct fdg d;
-    int way = FDG_LOOK, hidden = 0, verbose = 0, names = 0, a, e;
-    unsigned long kmax = 0, entries, steps = 0;
+    int way = FDG_LOOK, hidden = 0, verbose = 0, names = 0, open = 0, a, e;
+    unsigned long kmax = 0, entries, steps = 0, relook_at = 0, open_new = 0;
     unsigned char *buf;
     void *room;
     FILE *f;
@@ -131,6 +187,12 @@ int main(int argc, char **argv)
             verbose = 1;
         else if (!strcmp(argv[a], "-n"))
             names = 1;
+        else if (!strcmp(argv[a], "-o"))
+            open = 1;
+        else if (!strcmp(argv[a], "-r") && a + 1 < argc - 1)
+            relook_at = strtoul(argv[++a], 0, 10);
+        else if (!strcmp(argv[a], "-R") && a + 1 < argc - 1)    /* (-r's file kept open, closed N moves later) */
+            relook_at = strtoul(argv[++a], 0, 10), open_new = 1;
         else if (!strcmp(argv[a], "-k") && a + 1 < argc - 1)
             kmax = strtoul(argv[++a], 0, 10);
         else if (!strcmp(argv[a], "-c") && a + 1 < argc - 1)
@@ -139,7 +201,7 @@ int main(int argc, char **argv)
             break;
     }
     if (a != argc - 1 || !(f = fopen(argv[a], way == FDG_LOOK ? "rb" : "r+b"))) {
-        fprintf(stderr, "fatdefrag_test [-l|-u|-f] [-h] [-v] [-n] [-k CLUSTERS] [-c N] IMAGE\n");
+        fprintf(stderr, "fatdefrag_test [-l|-u|-f] [-h] [-v] [-n] [-o] [-r MOVES] [-k CLUSTERS] [-c N] IMAGE\n");
         return 2;
     }
     setvbuf(f, 0, _IONBF, 0);                   /* (a cut write must not reach the file later from a buffer) */
@@ -170,8 +232,54 @@ int main(int argc, char **argv)
         show_names(&d, 0);
     if (way == FDG_LOOK)
         return 0;
-    while ((e = fdg_step(&d)) == FDG_MOVED)
+    if (open) {                                 /* (the first two files in pieces open in a program: they stay) */
+        unsigned long i, k = 0;
+        for (i = 0; i < d.nheads && k < 2; i++)
+            if (!(d.head[i].attr & FAT_A_DIR) && runs_of(&v, d.head[i].first) > 1)
+                opened[k++] = d.head[i].first;
+        d.is_open = test_open;
+        if ((e = fdg_begin(&d, &v, room, entries, buf, kmax * v.spc * FAT_SECTOR, way, hidden)) != 0) {
+            printf("begin again: %d\n", e);
+            return 1;
+        }
+        printf("  open: %lu files left where they are\n", d.open_left);
+    }
+    while ((e = fdg_step(&d)) == FDG_MOVED) {
         steps++;
+        if (steps > 200000) {                   /* (a step that makes no headway: the run would never end) */
+            printf("  no end after %lu moves\n", steps);
+            return 5;
+        }
+        if (relook_at && (steps == relook_at || (open_new && steps == relook_at + 4))) {
+            unsigned long more;
+            void *room2;
+            /* (another program writes between two moves: looked at again; -R: its file open, left where it is,
+               then closed four moves later, looked at again) */
+            if (steps == relook_at && (e = other_write(&v)) != 0) {
+                printf("  another's write: %d\n", e);
+                return 1;
+            }
+            if (open_new && steps == relook_at) {
+                struct fat_file f;
+                if (fat_open(&v, "\\NEWFILE.DAT", &f) == 0) {
+                    opened[0] = f.first;
+                    fat_close(&f);
+                }
+                d.is_open = test_open;
+            } else if (open_new) {
+                opened[0] = 0;
+            }
+            if ((e = fdg_count(&v, &more)) != 0 || !(room2 = malloc(fdg_room(&v, more)))
+                || (e = fdg_relook(&d, room2, more)) != 0) {
+                printf("  looked again: %d\n", e);
+                return 1;
+            }
+            free(room);
+            room = room2;
+            printf("  looked again after %lu moves: files %lu, in pieces %lu, open %lu, looks again %lu\n", steps,
+                   d.files, d.in_pieces, d.open_left, d.relooks);
+        }
+    }
     if (e != FDG_DONE) {
         printf("  /%c: stopped %d at write %lu, after %lu moves\n", way == FDG_FULL ? 'F' : 'U', e, writes, d.moves);
         return 3;
@@ -185,6 +293,13 @@ int main(int argc, char **argv)
         show_pieces(&d);
     if (names)
         show_names(&d, 1);
+    if (open)
+        printf("  open files still in pieces: %lu of 2\n", (unsigned long)((opened[0] && runs_of(&v, opened[0]) > 1)
+               + (opened[1] && runs_of(&v, opened[1]) > 1)));
+    if (relook_at && d.relooks && !new_file_whole(&v)) {
+        printf("  the new file isn't whole\n");
+        return 4;
+    }
     free(buf);
     free(room);
     fclose(f);

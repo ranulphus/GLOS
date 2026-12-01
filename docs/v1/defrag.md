@@ -32,11 +32,19 @@ has since given the kernel what a defragmenter stands on. The owner's choices th
   - each folder's first cluster (its "." and its subfolders' ".." name it: moving it is several writes that a
     power cut could leave half done, for a few clusters' gain); the root folder (FAT32's first cluster too).
   GLOSLDR.SYS may move: GLOS's boot code follows its chain through the FAT (kernel/disk/fdboot.S).
-- **Natively only:** GLOS's own DOS mounts the volume (kernel/fs/fsv.c), so GLOS can hold it alone for the run.
+- **Natively only:** GLOS's own DOS mounts the volume (kernel/fs/fsv.c), so GLOS can take its lock for each move.
   Under another DOS (hosted mode, gone at v1) it is refused: that DOS caches the FAT and would write over the moves.
-- **The volume held for the run:** under its lock (fsv_locked_idle, as CHKDSK /F takes it), refused while any
-  file on it is open (which program has one is said where GLOS knows); programs that touch the volume meanwhile
-  wait. Esc (or Disk Tools' Stop) stops after the move under way; the volume is whole at every stop.
+- **The volume's lock a move at a time** (the owner, 2026-12-01, "Lock per move (Recommended)": Windows 98's way,
+  after D3's first run showed the whole run's lock freezing whatever touched C: for its 66 s, GLOS's screenshot
+  among them): before each move what the handles hold is written out (fsv_locked); GLOS and its DOS programs go on
+  between moves. **Another program's change** (fat.c's count of the volume's content written: a FAT or folder
+  sector, sectors written straight; not the clean bit or FSInfo) since the run's own last move, or a file it would
+  move opened since its look, makes it **look again** (fdg_relook: the table made anew, the moves so far counted
+  on) before its next move. **Open files stay** where they are (as system files do) for that look; once the rest
+  is done it looks once more for those closed meanwhile; the summary says how many were left and how often it
+  looked again. A busy drive can make it look again often. Positions others keep are safe: a folder's reads start
+  at its first cluster (fsv_readdir), which never moves; a handle keeps its place only while its file's chain is
+  unchanged. Esc (or Disk Tools' Stop) stops after the move under way; the volume is whole at every stop.
 - **The floppies and hard disks GLOS mounts:** FAT12, FAT16, FAT32, any cluster size.
 
 ## Safe at every moment: the order of a move

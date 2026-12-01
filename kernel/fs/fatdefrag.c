@@ -22,6 +22,7 @@
 #define FH_PIECES 2                             /* its chain is in pieces */
 #define FH_FAILED 4                             /* (Files only) no free run long enough, this round */
 #define FH_PLACED 8                             /* (Full) laid in its place */
+#define FH_OPEN   16                            /* (D3) open in a program: it stays, for this look */
 
 #define DEPTH 40                                /* folders deeper than this: refused (FAT_ECORRUPT) */
 
@@ -184,7 +185,8 @@ static int claim(struct fdg *d, unsigned long h)
     hd->len = n;
     if (runs > 1) {
         hd->flags |= FH_PIECES;
-        if (!(hd->flags & FH_STAY)) {           /* (the map's: its clusters shown in pieces) */
+        if (!(hd->flags & FH_STAY) && !dir) {  /* (the map's: a file's clusters shown in pieces; a folder's first
+                                                   cluster stays, so a folder is in two places by nature) */
             c = hd->first;
             while (!fat_is_end(v, c) && is_cluster(v, c)) {
                 if (!special(d->tab[c]))
@@ -215,6 +217,10 @@ static int add_head(void *ctx, const unsigned char *e, unsigned long lba, unsign
         hd->name[0] = (char)0xE5;
     if ((e[11] & FAT_A_SYSTEM) || ((e[11] & FAT_A_HIDDEN) && !d->hidden && !(e[11] & FAT_A_DIR)))
         hd->flags |= FH_STAY;
+    else if (d->is_open && !(e[11] & FAT_A_DIR) && d->is_open(d->open_ctx, first)) {
+        hd->flags |= FH_STAY | FH_OPEN;         /* (a program has it open: its clusters stay, this look) */
+        d->open_left++;
+    }
     return 0;
 }
 
@@ -231,9 +237,12 @@ int fdg_begin(struct fdg *d, struct fat_vol *v, void *room, unsigned long entrie
               unsigned long buflen, int way, int hidden)
 {
     unsigned long c, t, i;
+    int (*is_open)(void *, unsigned long) = d->is_open;
+    void *open_ctx = d->open_ctx;
     int r;
 
     memset(d, 0, sizeof *d);
+    d->is_open = is_open, d->open_ctx = open_ctx;
     d->v = v, d->way = way, d->hidden = hidden, d->buf = buf;
     d->bufclus = buflen / csize(v);
     if (!d->bufclus)
@@ -658,14 +667,36 @@ unsigned long fdg_free_runs(const struct fdg *d, unsigned long *free_clusters)
 
 int fdg_advice(const struct fdg *d)
 {
-    unsigned long c, tail = 0, used = d->v->clusters - d->free_clusters;
-    for (c = d->v->clusters + 1; c >= 2 && d->tab[c] == T_FREE; c--)
-        tail++;                                 /* (the free run at the volume's end) */
-    if (!d->in_pieces)                          /* (nothing in pieces: Full for free space between the files, unless
-                                                   it is a twentieth of them or less, as clusters that stay where
-                                                   they are leave: what Full itself leaves) */
-        return d->free_runs <= 1 || (d->free_clusters - tail) * 20 < used ? FDG_LOOK : FDG_FULL;
-    return d->free_clusters * 10 >= d->v->clusters ? FDG_FULL : FDG_FILES;
+    unsigned long c, last = 1, fill = 0, used = d->v->clusters - d->free_clusters, i;
+    if (d->in_pieces)
+        return d->free_clusters * 10 >= d->v->clusters ? FDG_FULL : FDG_FILES;
+    if (d->free_runs <= 1)
+        return FDG_LOOK;
+    for (c = d->v->clusters + 1; c >= 2; c--)
+        if (d->tab[c] != T_FREE && !special(d->tab[c])) {
+            last = c;                           /* (the last cluster a file that moves has) */
+            break;
+        }
+    /* Nothing in pieces: Full for the holes it would fill, as its own gap fill does: a free run below that last
+       cluster that a file lying beyond it fits in (what stays where it is leaves holes no later file fits: Full
+       leaves those too), if they come to a twentieth of what the files take or more. */
+    for (c = 2; c < last;) {
+        unsigned long start, n;
+        if (d->tab[c] != T_FREE) {
+            c++;
+            continue;
+        }
+        for (start = c; c < last && d->tab[c] == T_FREE; c++) ;
+        n = c - start;
+        for (i = 0; i < d->nheads; i++) {
+            const struct fdg_head *hd = &d->head[i];
+            if (!(hd->flags & FH_STAY) && !(hd->attr & FAT_A_DIR) && hd->first > start && hd->len <= n) {
+                fill += n;
+                break;
+            }
+        }
+    }
+    return fill && fill * 20 >= used ? FDG_FULL : FDG_LOOK;
 }
 
 int fdg_end(struct fdg *d)
@@ -708,7 +739,7 @@ static long head_of(const struct fdg *d, unsigned long c)
         if (special(t) || t == T_FREE)
             return -1;
         if (t & T_HEAD)
-            return (long)(t & T_MASK);
+            return (t & T_MASK) < d->nheads ? (long)(t & T_MASK) : -1;
         c = t & T_MASK;
         if (++steps > d->v->clusters)
             return -1;
@@ -761,3 +792,25 @@ int fdg_name(const struct fdg *d, unsigned long cell, unsigned long cells, char 
     out[at] = 0;
     return 0;
 }
+
+/* ---- (D3) looked at again */
+
+int fdg_relook(struct fdg *d, void *room, unsigned long entries)
+{
+    unsigned long moves = d->moves, moved = d->moved_clusters, before = d->in_pieces_before, relooks = d->relooks;
+    int r = fdg_begin(d, d->v, room, entries, d->buf, d->bufclus * csize(d->v), d->way, d->hidden);
+    d->moves = moves, d->moved_clusters = moved, d->in_pieces_before = before, d->relooks = relooks + 1;
+    return r;
+}
+
+int fdg_would_move(const struct fdg *d, unsigned long first)
+{
+    unsigned long t;
+    if (!d->tab || first < 2 || first > d->v->clusters + 1)
+        return 0;
+    t = d->tab[first];
+    if (special(t) || t == T_FREE || !(t & T_HEAD) || (t & T_MASK) >= d->nheads)
+        return 0;
+    return !(d->head[t & T_MASK].flags & FH_STAY);
+}
+

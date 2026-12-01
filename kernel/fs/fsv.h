@@ -79,6 +79,11 @@ int fsv_read_raw(struct fsv_vol *v, unsigned long lba, unsigned long n, void *bu
    may write the volume through v->fat (whose cache is the volume's own); the free-cluster search starts again
    after it. */
 int fsv_locked_idle(struct fsv_vol *v, int (*fn)(struct fsv_vol *v, void *arg), void *arg);
+/* (DEFRAG D3) fn(v, arg) with the volume's lock held and what the handles have written out first (their entries, the
+   held FAT sectors), files open or not: a move at a time between other programs' calls. fn's answer. */
+int fsv_locked(struct fsv_vol *v, int (*fn)(struct fsv_vol *v, void *arg), void *arg);
+/* (DEFRAG D3; the lock held) 1 if a file whose first cluster is `first` is open (its clusters must stay). */
+int fsv_is_open(const struct fsv_vol *v, unsigned long first);
 /* Whether anything waits for fsv_flush (a file's entry, the FATs, the clean mark). */
 int fsv_dirty(const struct fsv_vol *v);
 
