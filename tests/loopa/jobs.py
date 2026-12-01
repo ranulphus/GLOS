@@ -6150,9 +6150,9 @@ def monitor_case(profile, vcard, card, override):
     checks, said = {"listen": agent.listening()}, []
     try:
         t0 = time.time()
-        while time.time() - t0 < 120 and "GLOS-DISPLAY monitor " not in agent.log():
-            time.sleep(0.5)
-        log = agent.log()
+        while time.time() - t0 < 120 and not re.search(r"GLOS-DISPLAY monitor .* from=\w+\r?\n", agent.log()):
+            time.sleep(0.5)                     # (the whole line: the serial log is written as it comes, a line
+        log = agent.log()                       # read half-way said no from=: 2026-12-01)
         checks["logged"] = "GLOS-DISPLAY monitor " in log
         rc, out, err = agent.ssh("glos display monitor")
         said.append("> glos display monitor (exit %d)\n%s%s" % (rc, out, err))
