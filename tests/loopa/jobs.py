@@ -256,6 +256,12 @@ def in_dev(cmd):
     return cmd if IN_CONTAINER else [os.path.join(MGA, "tools/dev")] + cmd
 
 
+# FreeDOS's programs on a native disk (a hosted run has them on its boot floppy, A:\FREEDOS\BIN): under C:\HX,
+# which the hosted C: has too, so that C:'s own folders are the hosted disk's and the Files scripts' golden
+# pictures of its tree (made on the host from tests/gui/drives/C) fit both (N7, 2026-12-01).
+NATIVE_FREEDOS = "C:\\HX\\FREEDOS\\BIN"
+
+
 def freedos_bin():
     """FreeDOS's programs (MEM, XCOPY, FC ...: the cases' tools, on A: in a hosted run), out of Loop A's golden boot
     floppy, once: their folder."""
@@ -394,7 +400,7 @@ def native_args(name, args, own_shell=False, cwd=None):
         files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
     with open(os.path.join(work, "AUTOEXEC.BAT"), "w", newline="") as f:
         # (C:\OUT: the harness's tools keep their files there, VECCHK's saved vectors for one; Loop A's own disk has it)
-        f.write("@ECHO OFF\r\nSET PATH=C:\\HX;C:\\FREEDOS\\BIN\r\nMD C:\\OUT\r\nIF EXIST C:\\RUN.BAT CALL C:\\RUN.BAT\r\n"
+        f.write("@ECHO OFF\r\nSET PATH=C:\\HX;" + NATIVE_FREEDOS + "\r\nMD C:\\OUT\r\nIF EXIST C:\\RUN.BAT CALL C:\\RUN.BAT\r\n"
                 + ("IF EXIST C:\\RUN.BAT C:\\HX\\UTEXIT 125\r\n" if boot == "glosshell" else ""))
     # (natively the DOS programs' mouse is GLOS's own INT 33h, kernel/vm/vmouse.c: no CuteMouse, unless
     # LOOPA_CTMOUSE=1 asks for it, to compare)
@@ -414,7 +420,7 @@ def native_args(name, args, own_shell=False, cwd=None):
     if os.path.exists(CWSDPMI):
         put += [CWSDPMI + "=\\HX\\CWSDPMI.EXE"]
     fd = freedos_bin()
-    put += [os.path.join(fd, n) + "=\\FREEDOS\\BIN\\" + n.upper() for n in sorted(os.listdir(fd))]
+    put += [os.path.join(fd, n) + "=" + NATIVE_FREEDOS[2:] + "\\" + n.upper() for n in sorted(os.listdir(fd))]
     has_dir = False
     for f in files:
         src, to = f.split("=", 1) if "=" in f else (f, "/TEST/" + os.path.basename(f).upper())
@@ -4310,7 +4316,7 @@ def batch_case(profile, card):
         checks["comspec"] = NATIVE or m is not None
         freedos = m.group(1) if m else "COMMAND"        # (FreeDOS's by its place: COMSPEC is GLOS's own now, S4c)
         if NATIVE:                              # (no agent's line names it natively: the native disk has FreeDOS's
-            freedos = "C:\\FREEDOS\\BIN\\COMMAND.COM"      # programs in C:\FREEDOS\BIN, its COMMAND.COM among them)
+            freedos = NATIVE_FREEDOS + "\\COMMAND.COM"    # programs in NATIVE_FREEDOS, its COMMAND.COM among them)
         for n, args in (("T1", "one two three"), ("T2", "yes"), ("T2", "no"), ("T2", ""), ("T3", ""), ("T4", ""),
                         ("T5", ""), ("T6", "")):
             a = agent.ssh("%s /C C:\\TEST\\%s.BAT %s" % (freedos, n, args))
@@ -4433,7 +4439,7 @@ def ownshell_case(profile, card):
         rc, out, e = agent.ssh("C:\\TEST\\CONIN.EXE env GLOSVAR")
         rc2, out2, e2 = agent.ssh("C:\\TEST\\CONIN.EXE env PATH")
         checks["env-program"] = out.strip() == "ENV GLOSVAR=from-autoexec" and out2.startswith("ENV PATH=") \
-            and "%s:\\FREEDOS\\BIN" % boot in out2.upper() and "C:\\HX" in out2.upper()
+            and (NATIVE_FREEDOS if NATIVE else "A:\\FREEDOS\\BIN") in out2.upper() and "C:\\HX" in out2.upper()
         rc3, out3, e3 = agent.ssh("SET")
         checks["env-session"] = "GLOSVAR=from-autoexec" in out3 and "COMSPEC=C:\\TEST\\COMMAND.COM" in out3.upper()
         rc4, out4, e4 = agent.ssh("SERSAY HX-SHELL by-path")     # (found along AUTOEXEC.BAT's PATH)
