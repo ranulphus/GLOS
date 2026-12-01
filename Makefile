@@ -819,7 +819,7 @@ loopa-xfer: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
-loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE check-deps
+loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
 loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
@@ -1016,6 +1016,11 @@ build/dj/DPMICONF.EXE: tests/dos/dpmiconf.c tests/dos/dpmiconf_h.S
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $^
+# VESALFB (tests/dos/vesalfb.c): VESA by its linear frame buffer from a DPMI client in a native machine (N6f.4).
+build/dj/VESALFB.EXE: tests/dos/vesalfb.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 # PROFCHK (tests/dos/profchk.c): what a profile gives a program, its environment and memory (M4e).
 build/dj/PROFCHK.EXE: tests/dos/profchk.c
 	@mkdir -p $(dir $@)

@@ -12062,7 +12062,8 @@ def ndos_vesa_case(profile, vcard, card):
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
-                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+                                        "--file", "build/dj/VESALFB.EXE=/TEST/VESALFB.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
     checks, notes = {"listen": agent.listening()}, []
     out = os.path.join(ROOT, "out", agent.proc.run_name)
     dac = vga_default_dac()
@@ -12097,6 +12098,23 @@ def ndos_vesa_case(profile, vcard, card):
             notes.append(m.group(0) if m else repr(r[1][-160:]))
             checks["ran"] = r[0] == 0 and "GFXTEST end" in r[1]
             checks["vbe"] = bool(m) and m.group(3) == "1" and m.group(6) == "1"
+            res2 = {}                           # (the same picture by the LFB, from a DPMI client: 0800h)
+
+            def run2():
+                res2["r"] = agent.ssh("glos ndos run C:\\TEST\\VESALFB.EXE 30", timeout=900)
+            t2 = threading.Thread(target=run2)
+            t2.start()
+            found2, k, t0 = (None, None), 0, time.time()
+            while time.time() - t0 < 300 and t2.is_alive() and (found2[0] is None or found2[1] != 0):
+                time.sleep(4)
+                k += 1
+                found2 = find_picture(shot("lfb-%d.png" % k), 640, 480, pix, 1, 1)
+            checks["lfb-picture"] = found2[0] is not None and found2[1] == 0
+            t2.join()
+            r2 = res2.get("r") or (255, "", "")
+            checks["lfb-ran"] = r2[0] == 0 and "VESALFB end" in r2[1] and "mapped=1" in r2[1]
+            notes.append("lfb %s, %s differ; %s" % (found2[0], found2[1],
+                                                     " ".join(l for l in r2[1].splitlines() if "VESALFB" in l)[:160]))
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

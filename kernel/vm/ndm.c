@@ -1976,6 +1976,17 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             m->lfb_base = buf[0x28] | (u32)buf[0x29] << 8 | (u32)buf[0x2A] << 16 | (u32)buf[0x2B] << 24;
         for (k = 0; k < 256; k++)
             wr8(at + k, buf[k]);
+        if (m->lfb_base && !m->vram) {          /* (the card's memory, for DPMI 0800h's limit: 4F00h's, asked here
+                                                   when the program didn't) */
+            struct rmregs q;
+
+            memset(&q, 0, sizeof q);
+            memset(buf, 0, 512);
+            memcpy(buf, "VBE2", 4);
+            q.eax = 0x4F00;
+            if (nds_int(0x10, &q, NDS_ESDI, buf, 512) == 0 && (q.eax & 0xFFFF) == 0x004F)
+                m->vram = (u32)(buf[0x12] | buf[0x13] << 8) << 16;
+        }
         break;
     case 0x02:                                  /* a mode set: BX's mode (bit 14 its linear frame buffer, bit 15
                                                    its memory kept) */
