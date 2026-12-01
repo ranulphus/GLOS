@@ -26,7 +26,15 @@ u32 display_stat(char *buf, u32 max);
 int display_own_now(u32 *w, u32 *h, u32 *pitch);   /* (display modes M3) the desktop in a mode GLOS times itself:
                                                    its size and pitch (glos shot's: the BIOS knows only its base) */
 u32 display_monitor(char *buf, u32 max);        /* (M1) the monitor as its EDID says: lines; 0 if none read */
-u32 display_edid_text(char *buf, u32 max);      /* (M1) its EDID's bytes in hex, 16 a line; 0 if none */           /* glos display: a line */
+u32 display_edid_text(char *buf, u32 max);      /* (M1) its EDID's bytes in hex, 16 a line; 0 if none */
+/* (M5) The EDID in use (own 0), or the monitor's own (own 1): its bytes (the first room of them) and their count;
+   *from 0 none, 1 the monitor's, 2 an override's. maker/product: the monitor's own (the override's file name), file:
+   that file's path. */
+u32 display_edid_get(int own, u8 *out, u32 room, u32 *from, char maker[4], u32 *product, char *file, u32 file_room);
+/* (M5) An override written (len 0: taken away), the EDID read again and the modes listed again, by the VM thread
+   (any thread that may wait): 0; -1 not a good EDID, -2 the file couldn't be written, -3 the VM thread didn't come
+   (a session has it). *changed 1 if the desktop's mode was set again (its timing changed). */
+int display_edid_set(const u8 *bytes, u32 len, u32 *changed);           /* glos display: a line */
 void display_sync(void);                        /* a drawing engine's work on the screen finished: before reading it */
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask);      /* the pointer, for a hardware cursor */
 int display_cursor(int on, s32 x, s32 y);       /* the pointer by the card's cursor: 1, or 0 if it must be drawn */
@@ -60,7 +68,14 @@ int display_quiet(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, int app);    /* a prog
 #define DISPLAY_MODES 128              /* (64 before display modes M3: the monitor's and standard ones too) */
 struct display_mode {
     u16 w, h, bits;
+    u8 kind;                                    /* (M5) DISPLAY_KIND_: where the size comes from */
+    u8 flags;                                   /* DISPLAY_MODE_OWN: GLOS times it; DISPLAY_MODE_ZOOM: pixels 2 x 2 */
+    u32 mhz;                                    /* its refresh, thousandths of a hertz (0: the BIOS's, not known) */
 };
+enum { DISPLAY_KIND_BIOS, DISPLAY_KIND_NATIVE, DISPLAY_KIND_MONITOR, DISPLAY_KIND_CUSTOM, DISPLAY_KIND_STANDARD,
+       DISPLAY_KIND_QUARTER };              /* (api.h's GLOS_MODE_ the same) */
+#define DISPLAY_MODE_OWN  0x01
+#define DISPLAY_MODE_ZOOM 0x02
 int display_modes(struct display_mode *out, u32 max);   /* the modes the card has (listed by the VM thread the first
                                                    time: may wait); how many, or -1 if not known yet */
 enum { DISPLAY_POWER_ON, DISPLAY_POWER_STANDBY, DISPLAY_POWER_SUSPEND, DISPLAY_POWER_OFF };

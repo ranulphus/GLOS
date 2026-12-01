@@ -1,0 +1,42 @@
+# The Control Panel's Custom Resolutions (display modes M5; apps/control/custres.c): the monitor's EDID as GLOS
+# reads it (API 2.17's DRAW MONITOR; the host's made-up GLOS LCD 19, 1280x1024; Loop A's 86Box monitor, BOX0000)
+# on four pages: a detailed resolution added (CVT at the native's size, its refresh typed: 75 Hz) and OK'd, so the
+# override is written and the Screen list read again; then Reset takes the override away. (The heading, the
+# lists, the timing's numbers and the limits are the monitor's: masked.)
+run CONTROL.EXE display
+wait "Control Panel"
+key alt+u
+wait "Custom Resolutions"
+shot cr-detailed "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+key alt+a
+wait "Add a Detailed Resolution"
+shot cr-add "Add a Detailed Resolution" 80 30 354 150
+key alt+r home shift+end
+type 75
+shot cr-add-75 "Add a Detailed Resolution" 80 30 354 150
+key enter
+gone "Add a Detailed Resolution"
+shot cr-added "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+key ctrl+tab
+shot cr-standard "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+key ctrl+tab
+shot cr-tv "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+key ctrl+tab
+shot cr-limits "Custom Resolutions" 0 0 572 18 160 30 412 180
+key enter
+gone "Custom Resolutions"
+key alt+u
+wait "Custom Resolutions"
+key alt+r
+wait "Custom Resolutions" 2
+key alt+y
+pause 500
+key esc
+gone "Custom Resolutions"
+key esc
+gone "Control Panel"
+expect CONTROL edid set r=0 changed=0
+expect CONTROL edid cleared r=0 changed=0
+expect CONTROL modes read
+expect CONTROL edid closed
+expect CONTROL end

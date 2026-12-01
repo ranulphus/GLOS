@@ -456,6 +456,67 @@ int glos_net_state(struct glos_net_if *out, unsigned room, unsigned *count)
     return 0;
 }
 
+/* (2.17) The made-up monitor of the host's tests: "GLOS LCD 19", GLS1280, 1280x1024 at 60 Hz (VESA DMT's timing),
+   640x480, 800x600 and 1024x768 established; range limits 50-75 Hz, 30-120 kHz, 300 MHz. An override SET here is
+   kept until CLEAR (the tests' run only). */
+static const unsigned char shim_edid[128] = {
+    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x1d, 0x93, 0x80, 0x12, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x04, 0x80, 0x34, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x21, 0x08, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x30, 0x2a, 0x00, 0x98, 0x51, 0x00, 0x2a, 0x40, 0x30, 0x70,
+    0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0xfd, 0x00, 0x32, 0x4b, 0x1e,
+    0x78, 0x1e, 0x0a, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x47,
+    0x4c, 0x4f, 0x53, 0x20, 0x4c, 0x43, 0x44, 0x20, 0x31, 0x39, 0x0a, 0x20, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44,
+};
+static unsigned char shim_override[512];
+static unsigned shim_override_len;
+
+int glos_monitor(struct glos_monitor *q)
+{
+    unsigned n;
+    const unsigned char *b;
+    if (q->what > GLOS_MONITOR_CLEAR)
+        return GLOS_E_ARGUMENT;
+    if (q->what == GLOS_MONITOR_SET) {
+        if (!q->room || q->room > sizeof shim_override || q->room % 128)
+            return GLOS_E_ARGUMENT;
+        memcpy(shim_override, (const void *)(size_t)q->buffer, q->room);
+        shim_override_len = q->room;
+    } else if (q->what == GLOS_MONITOR_CLEAR) {
+        shim_override_len = 0;
+    }
+    q->changed = 0;
+    q->from = shim_override_len ? GLOS_MONITOR_FROM_OVERRIDE : GLOS_MONITOR_FROM_MONITOR;
+    memcpy(q->maker, "GLS", 4);
+    q->product = 0x1280;
+    snprintf(q->file, sizeof q->file, "C:\\GLOS\\EDID\\GLS1280.BIN");
+    if (q->what <= GLOS_MONITOR_OWN) {
+        b = q->what == GLOS_MONITOR_GET && shim_override_len ? shim_override : shim_edid;
+        n = q->what == GLOS_MONITOR_GET && shim_override_len ? shim_override_len : 128;
+        q->length = n;
+        memcpy((void *)(size_t)q->buffer, b, n < q->room ? n : q->room);
+        if (n > q->room)
+            return GLOS_E_ROOM;
+    }
+    return 0;
+}
+
+/* (2.17) The same modes with their kinds: the monitor's native 1280x1024, its established three. */
+int glos_modes_info(struct glos_mode_info *out, unsigned room, unsigned *count)
+{
+    struct glos_mode m[12];
+    unsigned n = 0, i;
+    int r = glos_modes(m, 12, &n);
+    for (i = 0; i < n && i < room; i++) {
+        out[i].w = m[i].w, out[i].h = m[i].h, out[i].bits = m[i].bits, out[i].flags = 0, out[i].mhz = 0;
+        out[i].kind = m[i].w == 1280 ? GLOS_MODE_NATIVE : GLOS_MODE_MONITOR;
+    }
+    if (count)
+        *count = n;
+    return n > room ? GLOS_E_ROOM : r;
+}
+
 /* (The card's modes: the three sizes and depths every card of the tests has.) */
 int glos_modes(struct glos_mode *out, unsigned room, unsigned *count)
 {

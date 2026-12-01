@@ -461,7 +461,8 @@ static int version(struct trapframe *tf)
     memset(v.functions, 0, sizeof v.functions);
     v.functions[GLOS_AREA_CORE][0] = (1u << 13) - 1;    /* VERSION to RANDOM */
     v.functions[GLOS_AREA_WIN][0] = 0x7F;               /* CREATE, SHOW, PLACE, FOCUS, ENUM, EMBED, DRAG */
-    v.functions[GLOS_AREA_DRAW][0] = 0x7FF;             /* PIXELS, PRESENT, SCREEN, the GPU's five, BLIT, MODES, CACHE */
+    v.functions[GLOS_AREA_DRAW][0] = 0xFFF;             /* PIXELS, PRESENT, SCREEN, the GPU's five, BLIT, MODES, CACHE,
+                                                           MONITOR (2.17) */
     v.functions[GLOS_AREA_INPUT][0] = 0x1F;             /* KEYS, CAPTURE, PADS, GAMEPORT, MODE */
     v.functions[GLOS_AREA_SHELL][0] = 0x7FF;            /* DESKTOP, TRAY, NOTIFY, POINT, HELP, OPEN, ASSOC, ENTRY,
                                                            RECENT, SCHEDULE, SHOW (2.14) */

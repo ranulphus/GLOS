@@ -711,11 +711,26 @@ int glos_region(struct glos_region *r)
 
 int glos_modes(struct glos_mode *out, unsigned room, unsigned *count)
 {
-    struct glos_modes q = { sizeof q, (unsigned)out, room, 0 };
+    struct glos_modes q = { sizeof q, (unsigned)out, room, 0, sizeof *out };
     int r = raw(GLOS_DRAW_MODES, &q, 0);
     if (count)
         *count = q.count;
     return r;
+}
+
+int glos_modes_info(struct glos_mode_info *out, unsigned room, unsigned *count)
+{
+    struct glos_modes q = { sizeof q, (unsigned)out, room, 0, sizeof *out };
+    int r = raw(GLOS_DRAW_MODES, &q, 0);
+    if (count)
+        *count = q.count;
+    return r;
+}
+
+int glos_monitor(struct glos_monitor *q)
+{
+    q->size = sizeof *q;
+    return raw(GLOS_DRAW_MONITOR, q, 0);
 }
 
 unsigned glos_idle(void)

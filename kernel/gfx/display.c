@@ -95,9 +95,20 @@ static struct {
     u8 edid_raw[4 * EDID_BLOCK];                /* the base block and up to three extension blocks */
     struct edid_info mon;
     char edid_file[96];                         /* (2) the override's path */
+    /* (M5) The monitor's own EDID, kept beside the one in use (an override's), and an override to be written: */
+    u32 mon_len;                                /* (0: the monitor gave none) */
+    u8 mon_raw[4 * EDID_BLOCK];
+    struct edid_info mon_own;                   /* (its parse: a size only an override lists is a custom one) */
+    char mon_maker[4];
+    u16 mon_product;
+    u8 edid_ask;                                /* 1 write edid_new as the override, 2 take it away */
+    int edid_result;                            /* ... 0 done, -2 not written */
+    u8 edid_changed;                            /* ... the desktop's mode set again */
+    u32 edid_new_len;
+    u8 edid_new[4 * EDID_BLOCK];
     /* Modes GLOS times itself (display modes M3: a Matrox G100-G400, RetroGPU's hal/src/crtc.c): the sizes the
        BIOS lacks that the monitor has or takes, each with its timing; the one the desktop is in (-1: a BIOS's) */
-    struct own_mode { u16 w, h; u8 zoom; struct hal_timing t; } own[48];
+    struct own_mode { u16 w, h; u8 zoom, kind; struct hal_timing t; } own[48];
     u32 nown;
     int own_i;
     u32 pll_ref;                                /* the pixel PLL's reference, kHz (measured once; 0: not yet) */
@@ -231,8 +242,8 @@ static int edid_override(u32 seg)
     u32 got;
     u16 h;
     kcfg_dir(dir, sizeof dir);
-    if (d.edid_src)
-        ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\%s%04x.BIN", dir, d.mon.maker, d.mon.product);
+    if (d.mon_len)
+        ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\%s%04x.BIN", dir, d.mon_maker, d.mon_product);
     else
         ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\DEFAULT.BIN", dir);
     memcpy(vm_ptr((seg << 4) + 0x900), d.edid_file, strlen(d.edid_file) + 1);
@@ -265,6 +276,8 @@ static int edid_override(u32 seg)
    monitor plugged in later is seen at GLOS's next start). */
 static void list_modes(void);
 static void own_list(void);
+static void edid_take(u32 seg);
+static int own_find(u32 w, u32 h);
 
 static void edid_read(u32 seg)
 {
@@ -292,14 +305,37 @@ static void edid_read(u32 seg)
                 blocks = i;
                 break;
             }
-        memcpy(d.edid_raw, b, blocks * EDID_BLOCK);
-        d.edid_len = blocks * EDID_BLOCK;
+        memcpy(d.mon_raw, b, blocks * EDID_BLOCK);
+        d.mon_len = blocks * EDID_BLOCK;
+    } else if (ok) {
+        kprintf("GLOS-DISPLAY edid monitor-block-bad\n");
+    }
+    edid_take(seg);
+}
+
+/* The EDID in use made again (the VM thread, the block at seg): the monitor's own, then an override in its place;
+   its limits; the modes listed again if they were. */
+static void edid_take(u32 seg)
+{
+    memset(&d.mon, 0, sizeof d.mon);
+    d.mon.preferred = -1;
+    d.edid_src = 0;
+    d.edid_len = 0;
+    memset(&d.edid, 0, sizeof d.edid);
+    if (d.mon_len) {
+        memcpy(d.edid_raw, d.mon_raw, d.mon_len);
+        d.edid_len = d.mon_len;
         edid_parse(d.edid_raw, d.edid_len, &d.mon);
+        d.mon_own = d.mon;
+        memcpy(d.mon_maker, d.mon.maker, 4);
+        d.mon_product = d.mon.product;
         d.edid_src = 1;
     }
     edid_override(seg);
     if (!d.edid_src) {
-        kprintf("GLOS-DISPLAY edid none%s\n", ok ? " (not a good block)" : "");
+        kprintf("GLOS-DISPLAY edid none\n");
+        if (d.listed)
+            list_modes();
         return;
     }
     edid_limits_of(&d.mon, &d.edid);
@@ -371,6 +407,132 @@ u32 display_edid_text(char *buf, u32 max)
         buf[n++] = (i % 16 == 15 || i + 1 == d.edid_len) ? '\n' : ' ';
     }
     return n;
+}
+
+u32 display_edid_get(int own, u8 *out, u32 room, u32 *from, char maker[4], u32 *product, char *file, u32 file_room)
+{
+    u32 f = irq_save(), n = own ? d.mon_len : d.edid_len;
+    if (n > room)
+        n = room;
+    memcpy(out, own ? d.mon_raw : d.edid_raw, n);
+    *from = own ? (d.mon_len ? 1 : 0) : d.edid_src;
+    memcpy(maker, d.mon_len ? d.mon_maker : "", d.mon_len ? 4 : 1);
+    *product = d.mon_len ? d.mon_product : 0;
+    if (file_room) {
+        u32 k = strlen(d.edid_file);
+        if (!k) {                               /* (not read yet: the name it will have) */
+            char dir[64];
+            kcfg_dir(dir, sizeof dir);
+            ksnprintf(d.edid_file, sizeof d.edid_file, "%s\\EDID\\DEFAULT.BIN", dir);
+            k = strlen(d.edid_file);
+        }
+        if (k >= file_room)
+            k = file_room - 1;
+        memcpy(file, d.edid_file, k);
+        file[k] = 0;
+    }
+    irq_restore(f);
+    return n;
+}
+
+int display_edid_set(const u8 *bytes, u32 len, u32 *changed)
+{
+    struct edid_info *o;
+    u32 f, until = timer_ticks() + 10 * 1024u;
+    int r;
+    *changed = 0;
+    if (len) {
+        if (len > sizeof d.edid_new || len % EDID_BLOCK || !(o = kmalloc(sizeof *o)))
+            return -1;
+        r = edid_parse(bytes, len, o);
+        kfree(o);
+        if (r != 0)
+            return -1;
+    }
+    f = irq_save();
+    while (d.edid_ask && thread_wait(&d.asked, until))
+        ;
+    if (d.edid_ask) {
+        irq_restore(f);
+        return -3;
+    }
+    memcpy(d.edid_new, bytes, len);
+    d.edid_new_len = len;
+    d.edid_ask = len ? 1 : 2;
+    vm_kick();
+    while (d.edid_ask && thread_wait(&d.asked, until))
+        ;
+    r = d.edid_ask ? -3 : d.edid_result;
+    *changed = d.edid_changed;
+    irq_restore(f);
+    return r;
+}
+
+/* (M5, the VM thread) The override written (EDID\ made first) or deleted, through DOS in the block (its path at
+   900h, the bytes at A00h, as edid_override reads it); the EDID read again, the modes listed again; the desktop's
+   mode set again if GLOS times it and its timing changed. */
+static void edid_turn(void)
+{
+    u32 seg = big_get();
+    struct rmregs r;
+    struct hal_timing was;
+    u8 was_zoom = 0;
+    int oi;
+    char dir[64];
+    d.edid_result = -2, d.edid_changed = 0;
+    if (!seg)
+        return;
+    if (!d.edid_asked)
+        edid_read(seg);                         /* (the monitor read first: the override's name is its) */
+    kcfg_dir(dir, sizeof dir);
+    ksnprintf((char *)vm_ptr((seg << 4) + 0x900), 128, "%s\\EDID", dir);
+    memset(&r, 0, sizeof r);
+    if (d.edid_ask == 1) {
+        r.eax = 0x3900, r.ds = (u16)seg, r.edx = 0x900;
+        dos21(&r, seg);                         /* (made; or there already) */
+    }
+    memcpy(vm_ptr((seg << 4) + 0x900), d.edid_file, strlen(d.edid_file) + 1);
+    memset(&r, 0, sizeof r);
+    if (d.edid_ask == 2) {
+        r.eax = 0x4100, r.ds = (u16)seg, r.edx = 0x900;
+        d.edid_result = dos21(&r, seg) == 0 || (r.eax & 0xFFFF) == 2 ? 0 : -2;  /* (none there: as good as gone) */
+    } else {
+        r.eax = 0x3C00, r.ecx = 0, r.ds = (u16)seg, r.edx = 0x900;
+        if (dos21(&r, seg) == 0) {
+            u16 h = (u16)r.eax;
+            memcpy(vm_ptr((seg << 4) + 0xA00), d.edid_new, d.edid_new_len);
+            memset(&r, 0, sizeof r);
+            r.eax = 0x4000, r.ebx = h, r.ecx = d.edid_new_len, r.ds = (u16)seg, r.edx = 0xA00;
+            d.edid_result = dos21(&r, seg) == 0 && (r.eax & 0xFFFF) == d.edid_new_len ? 0 : -2;
+            memset(&r, 0, sizeof r);
+            r.eax = 0x3E00, r.ebx = h;
+            dos21(&r, seg);
+        }
+    }
+    kprintf("GLOS-DISPLAY edid %s file=\"%s\" bytes=%u%s\n", d.edid_ask == 2 ? "cleared" : "written", d.edid_file,
+            d.edid_ask == 2 ? 0 : d.edid_new_len, d.edid_result ? " error=dos" : "");
+    if (d.own_i >= 0)
+        was = d.own[d.own_i].t, was_zoom = d.own[d.own_i].zoom;
+    edid_take(seg);
+    if (!d.listed)
+        list_modes();
+    big_put(seg);
+    if (d.own_i >= 0) {                         /* (the desktop's own mode: its place in the new list) */
+        oi = own_find(d.w, d.h);
+        if (oi >= 0 && d.own[oi].zoom == was_zoom && !memcmp(&d.own[oi].t, &was, sizeof was)) {
+            d.own_i = oi;
+        } else if (d.on && !d.held && !d.app_w) {
+            d.own_i = oi;
+            if (oi < 0)
+                d.mode = 0;                     /* (gone: the size found anew, the BIOS's or 640x480) */
+            d.edid_changed = 1;
+            kprintf("GLOS-DISPLAY edid desktop-again %ux%ux%u\n", d.w, d.h, d.bpp);
+        } else {
+            d.own_i = oi;
+            if (oi < 0)
+                d.mode = 0;
+        }
+    }
 }
 
 /* [display] refresh: the rate asked for in Hz, 0 for the BIOS's own (auto). */
@@ -590,6 +752,29 @@ static u32 find(u8 *info)
 
 /* Every mode the desktop could have (the VM thread, once): graphics with a linear framebuffer, 8, 16 or 32
    bits (5-5-5 counts as 16, as fits() takes it), within what [display] mode allows; by size, then depth. */
+/* (M5) Where a size comes from: the monitor's native one, one it lists (an override's alone: custom), or neither
+   (the BIOS's, or a standard one GLOS times). */
+static int listed_in(const struct edid_info *e, u32 w, u32 h)
+{
+    u32 i;
+    for (i = 0; i < e->nmodes; i++)
+        if (e->modes[i].w == w && e->modes[i].h == h && !(e->modes[i].flags & EDID_M_INTERLACE))
+            return 1;
+    return 0;
+}
+
+static u8 kind_of(u32 w, u32 h, u8 otherwise)
+{
+    if (!d.edid_src)
+        return otherwise;
+    if (d.mon.preferred >= 0 && d.mon.modes[d.mon.preferred].w == w && d.mon.modes[d.mon.preferred].h == h)
+        return DISPLAY_KIND_NATIVE;
+    if (!listed_in(&d.mon, w, h))
+        return otherwise;
+    return d.edid_src == 2 && (!d.mon_len || !listed_in(&d.mon_own, w, h)) ? DISPLAY_KIND_CUSTOM
+                                                                             : DISPLAY_KIND_MONITOR;
+}
+
 static void list_modes(void)
 {
     u16 list[128];
@@ -607,6 +792,7 @@ static void list_modes(void)
         if (!(bpp == 8 && model == 4) && !((model == 6 || model == 4) && (bpp == 15 || bpp == 16 || bpp == 32)))
             continue;
         v.w = (u16)le16(m + 0x12), v.h = (u16)le16(m + 0x14), v.bits = bpp == 15 ? 16 : (u16)bpp;
+        v.kind = kind_of(v.w, v.h, DISPLAY_KIND_BIOS), v.flags = 0, v.mhz = 0;
         if (v.w < 320 || v.w > 4096 || v.h < 200 || v.h > 4096)     /* (display modes M1: no 1600x1200 cap) */
             continue;
         for (k = 0; k < d.nmodes && (d.modes[k].w != v.w || d.modes[k].h != v.h || d.modes[k].bits != v.bits); k++) ;
@@ -653,7 +839,7 @@ static int own_fits(const struct hal_timing *t, u32 max_khz)
     return 1;
 }
 
-static void own_add(u32 w, u32 h, u32 zoom, const struct hal_timing *t)
+static void own_add(u32 w, u32 h, u32 zoom, u8 kind, const struct hal_timing *t)
 {
     u32 k;
     if (d.nown >= ARRAY_SIZE(d.own) || (zoom == 1 && bios_has(w, h)) || w < 320 || h < 200)
@@ -661,7 +847,7 @@ static void own_add(u32 w, u32 h, u32 zoom, const struct hal_timing *t)
     for (k = 0; k < d.nown; k++)
         if (d.own[k].w == w && d.own[k].h == h)
             return;
-    d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = (u8)zoom;
+    d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = (u8)zoom, d.own[d.nown].kind = kind;
     d.own[d.nown].t = *t;
     d.nown++;
 }
@@ -681,7 +867,7 @@ static void own_list(void)
     for (i = 0; i < d.mon.nmodes; i++) {        /* (the monitor's own, at their exact timings) */
         const struct edid_mode *e = &d.mon.modes[i];
         if ((e->flags & EDID_M_TIMED) && own_fits(&e->t, max))
-            own_add(e->w, e->h, 1, &e->t);
+            own_add(e->w, e->h, 1, kind_of(e->w, e->h, DISPLAY_KIND_MONITOR), &e->t);
     }
     /* Quarter modes (M4): half the width and half the height of the native mode and of the monitor's other
        timed modes 1280 wide or more, at their timing, each pixel shown two by two (the DAC's XZOOMCTRL, CRTC9's
@@ -691,7 +877,7 @@ static void own_list(void)
         const struct edid_mode *e = &d.mon.modes[i];
         if ((e->flags & EDID_M_TIMED) && e->w >= 1280 && !(e->flags & EDID_M_INTERLACE) && own_fits(&e->t, max)
             && ((int)i == d.mon.preferred || (e->w <= nw && e->h <= nh)))
-            own_add(e->w / 2, e->h / 2, 2, &e->t);
+            own_add(e->w / 2, e->h / 2, 2, DISPLAY_KIND_QUARTER, &e->t);
     }
     for (i = 0; i < ARRAY_SIZE(std_sizes); i++) {
         u32 w = std_sizes[i][0], h = std_sizes[i][1];
@@ -701,7 +887,7 @@ static void own_list(void)
             if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, max))
                 if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, max))
                     continue;
-        own_add(w, h, 1, &t);
+        own_add(w, h, 1, DISPLAY_KIND_STANDARD, &t);
     }
     for (k = 0; k < d.nmodes; k++)
         depths |= 1u << (d.modes[k].bits / 8);
@@ -711,7 +897,9 @@ static void own_list(void)
             u32 j;
             if (b == 24 || !(depths & (1u << (b / 8))) || d.nmodes == DISPLAY_MODES)
                 continue;
-            v.w = d.own[i].w, v.h = d.own[i].h, v.bits = (u16)b;
+            v.w = d.own[i].w, v.h = d.own[i].h, v.bits = (u16)b, v.kind = d.own[i].kind;
+            v.flags = (u8)(DISPLAY_MODE_OWN | (d.own[i].zoom > 1 ? DISPLAY_MODE_ZOOM : 0));
+            v.mhz = hal_timing_mhz(&d.own[i].t);
             for (j = 0; j < d.nmodes && (d.modes[j].w != v.w || d.modes[j].h != v.h || d.modes[j].bits != v.bits); j++) ;
             if (j < d.nmodes)
                 continue;                       /* (a quarter the BIOS has at that depth too: listed once) */
@@ -1208,7 +1396,7 @@ int display_ask(int what, u32 w, u32 h, u32 bpp)
     return r;
 }
 
-int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask; }
+int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask || d.edid_ask; }
 
 /* The modes the card has, for DRAW's MODES (any thread that may wait): listed by the VM thread the first time,
    which is waited for (ten seconds at most: a session may have the VM). How many there are (out: the first max
@@ -1264,18 +1452,23 @@ static void turn(int what);
 
 void display_vm_turn(void)
 {
-    int what = d.ask - 1;
-    if (d.list_ask || d.power_ask) {
+    int what;
+    if (d.list_ask || d.power_ask || d.edid_ask) {
         u32 f;
         if (d.list_ask)
             list_modes();
         if (d.power_ask)
             power_set((int)d.power_ask - 2);
+        if (d.edid_ask)
+            edid_turn();
         f = irq_save();
-        d.list_ask = d.power_ask = 0;
+        if (d.edid_ask && d.edid_changed && !d.ask)
+            take(DISPLAY_ON, 0, 0, 0);          /* (the desktop's mode again, its new timing: below) */
+        d.list_ask = d.power_ask = d.edid_ask = 0;
         thread_wake(&d.asked);
         irq_restore(f);
     }
+    what = d.ask - 1;
     if (d.app_ask && !d.ask)
         app_turn();
     if (!d.ask)

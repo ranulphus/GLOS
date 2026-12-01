@@ -12,6 +12,7 @@
 #include "desk.h"
 #include "gpu.h"
 #include "mgadisp.h"
+#include "mm.h"
 #include "io.h"
 #include "kprintf.h"
 #include "wm.h"
@@ -621,16 +622,59 @@ static int modes(struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if ((n = display_modes(list, DISPLAY_MODES)) < 0)
         return a2_fail(tf, GLOS_E_REFUSED);     /* (the system VM is busy: again later) */
+    if (size < __builtin_offsetof(struct glos_modes, entry) + 4)
+        q.entry = sizeof(struct glos_mode);     /* (a program of 2.16 or before) */
+    if (q.entry != sizeof(struct glos_mode) && q.entry != sizeof(struct glos_mode_info))
+        return a2_fail(tf, GLOS_E_ARGUMENT);
     q.count = (u32)n;
     give = q.room < (u32)n ? q.room : (u32)n;
     for (i = 0; i < give; i++) {
-        struct glos_mode m = { list[i].w, list[i].h, list[i].bits };
-        if (user_wr((u16)tf->ds, q.buffer + i * sizeof m, &m, sizeof m) != 0)
+        struct glos_mode_info m = { list[i].w, list[i].h, list[i].bits, list[i].mhz, list[i].kind, list[i].flags };
+        if (user_wr((u16)tf->ds, q.buffer + i * q.entry, &m, q.entry) != 0)    /* (glos_mode: its first three) */
             return a2_fail(tf, GLOS_E_ARGUMENT);
     }
     if (a2_wr(tf, &q, sizeof q, size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     return q.room < (u32)n ? a2_fail(tf, GLOS_E_ROOM) : a2_ok(tf, 0);
+}
+
+/* (2.17, display modes M5) MONITOR: the EDID, and an override written or taken away (the VM thread does it: this
+   waits for it). */
+static int monitor(struct trapframe *tf)
+{
+    struct glos_monitor q;
+    u32 size, from = 0, product = 0, changed = 0, n;
+    u8 *buf;
+    int r = 0;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < sizeof q)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q.what > GLOS_MONITOR_CLEAR || (q.what == GLOS_MONITOR_SET && (!q.room || q.room > 4 * 128 || q.room % 128)))
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (!(buf = kmalloc(4 * 128)))
+        return a2_fail(tf, GLOS_E_MEMORY);
+    if (q.what == GLOS_MONITOR_SET && user_rd((u16)tf->ds, q.buffer, buf, q.room) != 0) {
+        kfree(buf);
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    }
+    if (q.what >= GLOS_MONITOR_SET) {
+        r = display_edid_set(buf, q.what == GLOS_MONITOR_SET ? q.room : 0, &changed);
+        q.changed = changed;
+    }
+    n = display_edid_get(q.what == GLOS_MONITOR_OWN, buf, 4 * 128, &from, q.maker, &product, q.file, sizeof q.file);
+    q.from = from, q.product = product;
+    if (q.what <= GLOS_MONITOR_OWN) {
+        q.length = n;
+        if (n && user_wr((u16)tf->ds, q.buffer, buf, n < q.room ? n : q.room) != 0)
+            r = -4;
+    }
+    kfree(buf);
+    if (r == -1 || r == -4)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (a2_wr(tf, &q, sizeof q, size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (r)
+        return a2_fail(tf, GLOS_E_REFUSED);
+    return q.what <= GLOS_MONITOR_OWN && n > q.room ? a2_fail(tf, GLOS_E_ROOM) : a2_ok(tf, 0);
 }
 
 int api2_draw(struct app *a, struct trapframe *tf, u32 n)
@@ -647,6 +691,7 @@ int api2_draw(struct app *a, struct trapframe *tf, u32 n)
     case GLOS_DRAW_WINVRAM & 0xFF: return winvram(a, tf);
     case GLOS_DRAW_BLIT & 0xFF: return blit(a, tf);
     case GLOS_DRAW_MODES & 0xFF: return modes(tf);
+    case GLOS_DRAW_MONITOR & 0xFF: return monitor(tf);
     }
     return a2_fail(tf, GLOS_E_FUNCTION);
 }

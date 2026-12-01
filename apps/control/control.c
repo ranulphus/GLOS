@@ -33,7 +33,9 @@
 #define MAXCTL 128                      /* (the schema's settings: 93 with [display] refresh, 2026-11-25) */
 #define MAXPROG 64
 #define TRY_SECONDS 15
-#define MAXCHOICE 40                    /* (a list's values: the screen's modes are the most) */
+#define DISPLAY_LIST 128                /* (the kernel's DISPLAY_MODES) */
+#define MAXCHOICE 160                   /* (a list's values: the screen's modes are the most, 128 since display
+                                           modes M3) */
 
 /* A setting's value: as the file has it, and as the user has made it (NULL: the default; not in the file). */
 struct val {
@@ -83,22 +85,52 @@ static char mode_extra[24];                     /* the file's mode, if it isn't 
 /* The modes the card has (DRAW's MODES; phase D), 640 by 480 and up as the desktop needs: the Screen list is
    these when the card says, the ones above when it doesn't. */
 static char card_modes[MAXCHOICE - 2][16];
+static char card_labels[MAXCHOICE - 2][48];    /* (M5: what the list shows: the shape, refresh, where from) */
 static int ncard;
+
+static const char *shape(int w, int h)          /* a mode's shape, if a usual one */
+{
+    static const struct { int a, b; const char *name; } s[] = { { 4, 3, "4:3" }, { 5, 4, "5:4" }, { 16, 10, "16:10" },
+        { 16, 9, "16:9" }, { 3, 2, "3:2" }, { 5, 3, "5:3" } };
+    unsigned i;
+    for (i = 0; i < sizeof s / sizeof s[0]; i++) {
+        int d = w * s[i].b - h * s[i].a;        /* (within 1%: 1366x768 is 16:9) */
+        if (d < 0)
+            d = -d;
+        if (d * 100 <= h * s[i].a)
+            return s[i].name;
+    }
+    return NULL;
+}
 
 static void modes_read(void)
 {
-    static struct glos_mode m[64];
+    static struct glos_mode_info m[DISPLAY_LIST];
+    static const char *const kinds[] = { "", GUI_N("native"), GUI_N("monitor"), GUI_N("custom"), GUI_N("standard"),
+                                         GUI_N("quarter") };
     unsigned count = 0, i;
-    int r = glos_modes(m, 64, &count), tries;
+    int r = glos_modes_info(m, DISPLAY_LIST, &count), tries;
     for (tries = 0; r == GLOS_E_REFUSED && tries < 10; tries++) {      /* (DOS is busy: a moment) */
         glos_sleep(200);
-        r = glos_modes(m, 64, &count);
+        r = glos_modes_info(m, DISPLAY_LIST, &count);
     }
+    ncard = 0;
     if (r != 0 && r != GLOS_E_ROOM)
         return;
-    for (i = 0; i < count && i < 64 && ncard < MAXCHOICE - 2; i++)
-        if (m[i].w >= 640 && m[i].h >= 480)
-            snprintf(card_modes[ncard++], sizeof card_modes[0], "%dx%dx%u", m[i].w, m[i].h, m[i].bits);
+    for (i = 0; i < count && i < DISPLAY_LIST && ncard < MAXCHOICE - 2; i++)
+        if (m[i].w >= 640 && m[i].h >= 480) {
+            const char *sh = shape(m[i].w, m[i].h);
+            char hz[16] = "";
+            int n;
+            if (m[i].mhz)
+                snprintf(hz, sizeof hz, GUI_T(", %u Hz"), (m[i].mhz + 500) / 1000);
+            snprintf(card_modes[ncard], sizeof card_modes[0], "%dx%dx%u", m[i].w, m[i].h, m[i].bits);
+            n = snprintf(card_labels[ncard], sizeof card_labels[0], "%s%s%s%s", card_modes[ncard], sh ? ", " : "",
+                         sh ? sh : "", hz);
+            if (m[i].kind < sizeof kinds / sizeof kinds[0] && m[i].kind)
+                snprintf(card_labels[ncard] + n, sizeof card_labels[0] - (size_t)n, ", %s", GUI_T(kinds[m[i].kind]));
+            ncard++;
+        }
 }
 
 static const char *const titles[] = { GUI_N("Display"), GUI_N("Input"), GUI_N("Joystick"), GUI_N("USB"),
@@ -277,7 +309,7 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
         int i;
         c->kind = k->type == CFG_MODE ? W_MODE : W_CHOICE;
         row = gui_row(form, k->label, &c->label);
-        c->w = gui_choice(row, k->type == CFG_MODE ? 14 : 10);
+        c->w = gui_choice(row, k->type == CFG_MODE ? 30 : 10);
         if (c->kind == W_MODE && ncard) {       /* none, and what the card has */
             c->choice[0] = modes[0];
             for (c->nchoice = 1; c->nchoice <= ncard; c->nchoice++)
@@ -286,8 +318,8 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
             for (c->nchoice = 0; c->nchoice < (int)(sizeof modes / sizeof *modes); c->nchoice++)
                 c->choice[c->nchoice] = modes[c->nchoice];
         }
-        for (i = 0; i < c->nchoice; i++)
-            gui_choice_add(c->w, c->choice[i]);
+        for (i = 0; i < c->nchoice; i++)        /* (the card's modes by their labels: M5) */
+            gui_choice_add(c->w, c->kind == W_MODE && ncard && i ? card_labels[i - 1] : c->choice[i]);
     } else if (k->type == CFG_ENV) {
         c->kind = W_ENV;
         row = gui_row(form, k->label, &c->label);
@@ -611,11 +643,16 @@ static void try_command(struct gui_window *w, int id)  /* Keep (1) or Back (2) *
 /* The new screen mode, tried: 1 kept; 0 the old one again. */
 static int try_mode(void)
 {
+    return control_try(win);
+}
+
+int control_try(struct gui_window *owner)
+{
     char err[96];
     int r;
     if (!(try_w = gui_load_text(try_res, err, sizeof err)))
         return 0;                               /* (no question to ask: the old screen again, to be safe) */
-    try_w->owner = win;
+    try_w->owner = owner;
     try_w->on_command = try_command;
     try_text = gui_named(try_w, "Says");
     try_left = TRY_SECONDS;
@@ -661,6 +698,38 @@ static void show_val(const struct val *v)
     } else if (!strcmp(v->k->section, "open")) {
         gui_tabs_set(tabs, types_page);
     }
+}
+
+/* (M5) The modes read again after Custom Resolutions changed the monitor's list: each Screen list made again, its
+   choice kept where it still is (else the value as the file has it). */
+void control_modes_changed(void)
+{
+    static char cur[MAXCTL][16];
+    int i, j;
+    for (i = 0; i < nctl; i++)
+        if (ctls[i].kind == W_MODE)
+            snprintf(cur[i], sizeof cur[i], "%s", ctls[i].choice[gui_value(ctls[i].w)]);
+    modes_read();
+    for (i = 0; i < nctl; i++) {
+        struct ctl *c = &ctls[i];
+        if (c->kind != W_MODE || !ncard)
+            continue;
+        gui_choice_clear(c->w);
+        c->choice[0] = modes[0];
+        for (c->nchoice = 1; c->nchoice <= ncard; c->nchoice++)
+            c->choice[c->nchoice] = card_modes[c->nchoice - 1];
+        for (j = 0; j < c->nchoice; j++)
+            gui_choice_add(c->w, j ? card_labels[j - 1] : c->choice[0]);
+        for (j = 0; j < c->nchoice && strcmp(c->choice[j], cur[i]); j++)
+            ;
+        if (j < c->nchoice)
+            gui_set_value(c->w, j);
+        else
+            ctl_load(c);
+    }
+    status_display_changed();
+    printf("CONTROL modes read\nCONTROL modes count=%d\n", ncard);
+    fflush(stdout);
 }
 
 /* A setting whose change is tried for fifteen seconds and goes back unless kept: the screen's mode, and its
@@ -912,7 +981,7 @@ int main(int argc, char **argv)
         if (!strcmp(sec, "sound"))
             status_add_sound(page);             /* (two notes, to hear that there is sound) */
         if (!strcmp(sec, "display"))
-            status_add_display(page);           /* (the card, its memory and the mode now) */
+            status_add_display(win, page);      /* (the card, its memory, the mode now, the monitor: M5) */
         if (zone)
             status_add_zone(page, zone->w);     /* (the time zone chosen by place) */
         if (!strcmp(sec, "time"))

@@ -499,6 +499,8 @@ struct glos_ev_state {
                                                            a window's (DOS-GL's software renderer; pictures) */
 #define GLOS_DRAW_MODES   GLOS_FN(GLOS_AREA_DRAW, 9)    /* struct glos_modes: the screen modes the card has (for the
                                                            Control Panel; the mode itself is [display] mode) */
+#define GLOS_DRAW_MONITOR GLOS_FN(GLOS_AREA_DRAW, 11)   /* 2.17, struct glos_monitor: the monitor's EDID, and an
+                                                           override of it written (display modes M5) */
 #define GLOS_DRAW_CACHE   GLOS_FN(GLOS_AREA_DRAW, 10)   /* struct glos_cache: how the CPU caches some of the
                                                            program's DOS memory, or a page of a video card's
                                                            (2.11); for any program (1.4's CACHE) */
@@ -540,6 +542,54 @@ struct glos_modes {
     unsigned room;              /* how many there is room for */
     unsigned count;             /* -> how many the card has (GLOS_E_ROOM: more than fit; those that fit given). 0:
                                    no card GLOS can put in a graphics mode */
+    unsigned entry;             /* (2.17) each entry's size: sizeof (struct glos_mode_info) for those below, or
+                                   sizeof (struct glos_mode) (as a program of 2.16 or before, without this field) */
+};
+
+/* (2.17, display modes M5) A mode with its refresh and where it comes from: what the Control Panel shows. */
+struct glos_mode_info {
+    int w, h;
+    unsigned bits;              /* 8, 16 or 32 */
+    unsigned mhz;               /* its refresh, thousandths of a hertz (0: the BIOS's own, not known) */
+    unsigned kind;              /* GLOS_MODE_ below */
+    unsigned flags;             /* GLOS_MODE_OWN, GLOS_MODE_ZOOM */
+};
+#define GLOS_MODE_BIOS     0    /* a mode of the card's BIOS of a size the monitor doesn't list */
+#define GLOS_MODE_NATIVE   1    /* the monitor's native size */
+#define GLOS_MODE_MONITOR  2    /* a size the monitor lists */
+#define GLOS_MODE_CUSTOM   3    /* a size only the override lists (the Custom Resolutions editor's) */
+#define GLOS_MODE_STANDARD 4    /* a standard size GLOS times itself (VESA DMT, or CVT) */
+#define GLOS_MODE_QUARTER  5    /* half the width and height of one the monitor lists, at its timing */
+#define GLOS_MODE_OWN  0x01     /* (flags) GLOS times it itself (its own CRTC and clock), not the BIOS */
+#define GLOS_MODE_ZOOM 0x02     /* each pixel shown two by two */
+
+/* (2.17) MONITOR: the monitor's EDID as GLOS reads it, and an override in its place, as CRU's is for Windows: a
+   file EDID\MMMPPPP.BIN in GLOS's folder (the monitor's maker and product; EDID\DEFAULT.BIN for a monitor that
+   gives none), read at every start in place of the monitor's own. SET writes it and CLEAR takes it away; either
+   reads the EDID again and lists the modes again (a mode GLOS times then has the new timing). The Control Panel's
+   Custom Resolutions editor's; GLOS_E_ARGUMENT for bytes that aren't a good EDID, GLOS_E_REFUSED if the file
+   couldn't be written (or the system VM is busy: again later). */
+#define GLOS_MONITOR_GET   0    /* the EDID in use */
+#define GLOS_MONITOR_OWN   1    /* the monitor's own (not an override's) */
+#define GLOS_MONITOR_SET   2    /* buffer's room bytes written as the override */
+#define GLOS_MONITOR_CLEAR 3    /* the override taken away */
+#define GLOS_MONITOR_FROM_NONE     0
+#define GLOS_MONITOR_FROM_MONITOR  1
+#define GLOS_MONITOR_FROM_OVERRIDE 2
+struct glos_monitor {
+    unsigned size;
+    unsigned what;              /* GLOS_MONITOR_ */
+    unsigned buffer;            /* the bytes: GET and OWN into it, SET from it */
+    unsigned room;              /* GET, OWN: its size (512 holds any EDID GLOS reads; GLOS_E_ROOM if short, length
+                                   saying how many); SET: the bytes (blocks of 128, four at most) */
+    unsigned length;            /* -> GET, OWN: the EDID's bytes (0: none) */
+    unsigned from;              /* -> GLOS_MONITOR_FROM_: where the one in use comes from */
+    unsigned changed;           /* -> SET, CLEAR: 1 if the desktop's mode was set again (GLOS times it and its timing
+                                   changed): ask whether to keep it, as the Control Panel asks of a new mode, and SET
+                                   the bytes before again (or CLEAR) if not */
+    char maker[4];              /* -> the monitor's maker, its PNP id ("": it gave no EDID) ... */
+    unsigned product;           /* -> ... and product: the override's file is named by them */
+    char file[96];              /* -> the override's path, whether there is one or not */
 };
 
 /* BLIT: a rectangle of pixels the app has, in any format of 8, 16 or 32 bits, into the window's client area at

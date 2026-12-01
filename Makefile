@@ -322,8 +322,8 @@ define app_host
 build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
                  kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
-	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) -Dmain=app_main -c -o build/host/$(1)-app.o apps/$(1)/$(1).c
-	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) -o $$@ build/host/$(1)-app.o $$(filter-out apps/$(1)/$(1).c,$$(wildcard apps/$(1)/*.c)) \
+	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -Dmain=app_main -c -o build/host/$(1)-app.o apps/$(1)/$(1).c
+	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -o $$@ build/host/$(1)-app.o $$(filter-out apps/$(1)/$(1).c,$$(wildcard apps/$(1)/*.c)) \
 	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
@@ -430,8 +430,11 @@ APP_LINK_pdf := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/PDF.map -Wl,--cref
 APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF.map
 # The Control Panel's Devices page: the PCI devices' names (tools/mkpciids.py made the file from the PCI ID
 # Project's list; THIRD_PARTY.md), beside the program.
-APP_LIBS_control := apps/shared/pciids.c loader/inflate.c
-APP_HOST_LIBS_control := apps/shared/pciids.c loader/inflate.c
+# (Custom Resolutions, display modes M5: RetroGPU's HAL's EDID editing and timing formulas, as the kernel links them)
+APP_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c
+APP_HOST_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c \
+                         $(RETROGPU)/hal/src/mode/timing.c
+APP_CFLAGS_control := -I$(RETROGPU)/hal/include
 APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
 	@mkdir -p build/apps
@@ -1435,7 +1438,7 @@ define app_exe
 build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2))
 	@mkdir -p build/apps
 	$$(Q)echo "  DJCC    apps/$(2)"
-	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
+	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
 	  $$(APP_LIBS_$(2)) build/sdk/libglos.a -lm $$(APP_LINK_$(2))
 	$$(Q)$$(or $$(APP_AFTER_$(2)),true)
 	$$(Q)python3 tools/glosmark.py $$@

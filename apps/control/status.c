@@ -37,6 +37,7 @@
 #include <string.h>
 
 #include "control.h"
+#include "mode/edid.h"
 
 #define LINES 4
 
@@ -522,6 +523,50 @@ void status_add_services(struct gui_window *win, struct gui_widget *page, struct
 
 static struct gui_widget *card_line, *mode_line;
 static char card_seen[96], mode_seen[96];
+static struct gui_widget *mon_line;
+static struct gui_window *display_win;
+static int mon_dirty = 1;
+
+void status_display_changed(void) { mon_dirty = 1; }
+
+/* (display modes M5) The monitor as its EDID says (API 2.17's DRAW MONITOR, parsed by RetroGPU's HAL): its name, its
+   native mode; whether GLOS reads an override in its place. */
+static void monitor_poll(void)
+{
+    static unsigned char raw[512];
+    static struct edid_info e;
+    struct glos_monitor q;
+    char t[160];
+    if (!mon_line || !mon_dirty)
+        return;
+    mon_dirty = 0;
+    memset(&q, 0, sizeof q);
+    q.what = GLOS_MONITOR_GET;
+    q.buffer = (unsigned)raw;
+    q.room = sizeof raw;
+    if (glos_monitor(&q) != 0)
+        snprintf(t, sizeof t, "%s", GUI_T("Monitor: not known (this GLOS has no API 2.17)"));
+    else if (!q.length || edid_parse(raw, q.length, &e) != 0)
+        snprintf(t, sizeof t, "%s", GUI_T("Monitor: it gives no EDID (the card's own modes, and Custom Resolutions')"));
+    else {
+        int n = snprintf(t, sizeof t, GUI_T("Monitor: %s (%s%04X)"), e.name[0] ? e.name : GUI_T("no name"), e.maker,
+                         e.product);
+        if (e.preferred >= 0)
+            n += snprintf(t + n, sizeof t - (size_t)n, GUI_T(", native %u by %u at %u Hz"), e.modes[e.preferred].w,
+                          e.modes[e.preferred].h, (unsigned)(e.modes[e.preferred].mhz + 500) / 1000);
+        if (q.from == GLOS_MONITOR_FROM_OVERRIDE)
+            snprintf(t + n, sizeof t - (size_t)n, "%s", GUI_T("; custom"));
+    }
+    gui_set_text(mon_line, t);
+    printf("CONTROL monitor from=%u bytes=%u\n", q.from, q.length);
+    fflush(stdout);
+}
+
+static void custom_button(struct gui_widget *b, int what)
+{
+    (void)b, (void)what;
+    custres_open(display_win);
+}
 
 static void display_poll(void)
 {
@@ -572,10 +617,16 @@ static void display_poll(void)
 }
 
 /* The Display page's card and mode, under its settings. */
-void status_add_display(struct gui_widget *page)
+void status_add_display(struct gui_window *win, struct gui_widget *page)
 {
+    struct gui_widget *row;
+    display_win = win;
     card_line = gui_label(page, "");
     mode_line = gui_label(page, "");
+    mon_line = gui_label(page, "");
+    row = gui_hbox(page, 6, 0);
+    gui_button(row, GUI_T("C&ustom Resolutions..."), custom_button, 0);
+    gui_space(row, 0, 0);
 }
 
 /* ---- the network */
@@ -646,6 +697,7 @@ void status_poll(void)
     clock_poll();
     sl_poll();
     display_poll();
+    monitor_poll();
     zone_poll();
     secrets_poll();
     if (!net[0] || (last && now - last < 1000))

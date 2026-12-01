@@ -113,6 +113,8 @@ int glos_show_quiet(glos_handle w, unsigned state);     /* glos_show without tak
 int glos_theme(struct glos_theme *t);                   /* the theme now (again at GLOS_EV_THEME) */
 int glos_region(struct glos_region *r);                 /* the region's formats now */
 int glos_modes(struct glos_mode *out, unsigned room, unsigned *count);  /* the screen modes the card has */
+int glos_modes_info(struct glos_mode_info *out, unsigned room, unsigned *count);        /* ... with refresh, kind (2.17) */
+int glos_monitor(struct glos_monitor *q);       /* DRAW MONITOR (2.17): q->size set here */
 unsigned glos_idle(void);                               /* milliseconds since the last key, movement or press */
 glos_handle glos_awake(void);                           /* the screen stays on until this is closed; 0 if refused */
 int glos_saver(unsigned what, struct glos_saver *state);        /* GLOS_SAVER_; state may be NULL */
