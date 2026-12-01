@@ -1006,12 +1006,15 @@ void kcfg_init(const struct bootinfo *bi)
         memcpy(aside, bi->cfg_aside, sizeof bi->cfg_aside);
         aside[sizeof aside - 1] = 0;
         for (p = aside; *p;) {                  /* (each said: what this start has in place of GLOS.CFG's) */
-            const char *e = p;
+            char one[sizeof aside];
+            u32 n = 0;
 
-            while (*e && *e != '\n')
-                e++;
-            kprintf("GLOS-CFG aside %.*s\n", (int)(e - p), p);
-            p = *e ? e + 1 : e;
+            while (*p && *p != '\n')
+                one[n++] = *p++;
+            one[n] = 0;
+            kprintf("GLOS-CFG aside %s\n", one);
+            if (*p)
+                p++;
         }
     }
     memcpy(c.path, bi->cfg_path, sizeof c.path);
