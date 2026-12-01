@@ -10811,8 +10811,9 @@ def nboot_hotkey_case(profile, card):
     when the loader looks) opens "Start GLOS how?" though there is no menu of systems; Enter, the normal start."""
     name = "nhotkey-%s" % profile
     taps = ",".join("%.1f:0x42" % (t / 2.0) for t in range(1, 41))
-    args = native_args(name, ["--machine", profile, "--timeout", "150", "--idle", "60", "--cmd", "C:\\TEST\\GLOS.EXE",
-                              "--keys", taps + ",@GLOS-BOOT options shown,25:0x1c"])
+    args = native_args(name, GLOS_FILES + ["--machine", profile, "--timeout", "150", "--idle", "60",
+                                           "--cmd", "C:\\TEST\\GLOS.EXE",
+                                           "--keys", taps + ",@GLOS-BOOT options shown,25:0x1c"])
     if args is None:
         return "  %-22s FAIL no native image" % name, False
     st, serial = run(name, args)
