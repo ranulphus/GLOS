@@ -548,6 +548,15 @@ static void mount_c(void)
         m = nv_mount(n);
         kprintf("GLOS-NATIVE step=drive %c: dl=%02x disk=%s base=%u type=%02x mount=%d\n", 'A' + (int)bv->letter, (u32)bv->dl,
                 dev ? dev->model : "bios", (u32)bv->start, (u32)bv->type, m);
+        if (m != 0 && dev && bd) {              /* GLOS's own driver failed it (bench H's VIA SATA, native mode, 2026-12-01:
+                                                   the first sector read once, then I/O errors): the BIOS's way again,
+                                                   which reads it */
+            memset(n, 0, sizeof *n);
+            n->dev = dev = 0, n->bd = bd, n->base = bv->start;
+            m = nv_mount(n);
+            kprintf("GLOS-NATIVE step=drive %c: dl=%02x disk=bios base=%u type=%02x mount=%d (after GLOS's driver)\n",
+                    'A' + (int)bv->letter, (u32)bv->dl, (u32)bv->start, (u32)bv->type, m);
+        }
         if (m != 0)
             continue;                           /* (its memory stays: a few KB, once) */
         vd.vol[bv->letter] = &n->v;
