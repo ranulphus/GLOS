@@ -151,6 +151,8 @@ static void vfmt(struct out *o, const char *f, __builtin_va_list ap)
         f++;
         if (*f == '0') { pad = '0'; f++; }
         while (*f >= '0' && *f <= '9') width = width * 10 + (*f++ - '0');
+        if (*f == 'l' && f[1] != 'l')           /* (long: 32 bits here, as int; "ll" isn't taken) */
+            f++;
         switch (*f) {
         case 's':
             s = __builtin_va_arg(ap, const char *);

@@ -156,6 +156,7 @@ glos_handle glos_fs_watch(const char *path);            /* GLOS_EV_FS when the f
                                                            refused */
 int glos_fs_sectors(struct glos_fs_sectors *s);         /* (size set here) */
 int glos_fs_format(struct glos_fs_format *f);           /* (2.14) a floppy's track formatted (size set here) */
+int glos_fs_defrag(struct glos_fs_defrag *d);           /* (2.16) a drive defragmented: begun, looked in on */
 
 /* SHELL */
 int glos_shell(int on);                                 /* the app is the shell (GLOS_EV_SHELL), or no longer */

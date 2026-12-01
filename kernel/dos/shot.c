@@ -772,7 +772,14 @@ int shot_poll(struct shot *s)
         }
         if (s->got <= 0)
             return fail(s, s->why);
-        display_sync();                         /* (what a drawing engine had queued is on the screen) */
+        {
+            u32 t = timer_ticks();
+            if (t - s->t0 > 1024)               /* (a slow capture: the VM busy, or waiting for a lock) */
+                kprintf("GLOS-SHOT slow step=capture ms=%u\n", (t - s->t0) * 1000 / 1024);
+            display_sync();                     /* (what a drawing engine had queued is on the screen) */
+            if (timer_ticks() - t > 1024)
+                kprintf("GLOS-SHOT slow step=sync ms=%u\n", (timer_ticks() - t) * 1000 / 1024);
+        }
         row = s->raw ? s->w * 3 : 1 + (depth(s) == 24 ? s->w * 3 : depth(s) == 8 ? s->w : (s->w + 1) / 2);
         planes = s->kind == K_PLANAR || s->kind == K_MODEX ? 4 : 1;
         s->group = GROUP / row ? GROUP / row : 1;

@@ -10,8 +10,11 @@ void kmutex_lock(struct kmutex *m)
 {
     u32 f = irq_save();
 
-    if (m->holder && m->holder != current)
+    if (m->holder && m->holder != current) {
         m->waits++;
+        if (vm.thread && current == vm.thread)
+            vm.lock_wait = 1;                   /* (the vif-stuck watchdog's: a wait of the kernel's, not the program's) */
+    }
     while (m->holder && m->holder != current) {
         if (vm.thread && current == vm.thread) {
             /* The system VM's thread: the holder may be waiting for it (a BIOS disk's sectors, posted). That
@@ -32,6 +35,8 @@ void kmutex_lock(struct kmutex *m)
         }
         thread_block(&m->q);
     }
+    if (vm.thread && current == vm.thread)
+        vm.lock_wait = 0;
     m->holder = current;
     m->depth++;
     irq_restore(f);

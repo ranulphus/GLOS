@@ -467,6 +467,22 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   a drive's blocks on 05h already (native-dos's cache drops what a format overwrites). Tests: APITEST's
   `fs-format` (refusals; a floppy read by a layout given); the host's `diskjob_test` (a full format, bad
   clusters marked) and Disk Tools' `disks-format`; Help's `help-showme`.
+- **2.16 (2026-11-30): a drive defragmented** (the owner's DEFRAG, [defrag.md](defrag.md), D3; 2.15 is the
+  Terminal's JOB FRAME, N6e). FS's DEFRAG (6) runs the shell's DEFRAG's engine for an app, on a thread of
+  GLOS's own: with `handle` 0 it begins a run on a drive of GLOS's own DOS (`drive`, `way` LOOK, FILES or FULL,
+  GLOS_DEFRAG_HIDDEN) and gives its handle (GLOS_HK_DEFRAG, 17); a hosted start answers GLOS_E_REFUSED, `text`
+  saying why. With the handle, the run's state (STARTING while CHKDSK's checker and the look run; RUNNING; DONE,
+  STOPPED; REFUSED with errors on the drive; FAILED) and figures as they are now (how far,
+  the files in pieces now and at the start, the free space's runs, the moves and KB moved, the seconds, the
+  drive's clusters and their size, the way advised, the open files left be, the looks again: the run takes the
+  drive's lock a move at a time, others going on between), and with `map` and `cells` the map: a byte a cell for the
+  clusters spread evenly over them (GLOS_DEFRAG_C_: free, in use, in pieces, staying, bad, being read, being
+  written). GLOS_DEFRAG_STOP stops it after the move under way (the drive whole); GLOS_DEFRAG_NAME puts in
+  `text` the path (short names) of the file in cell `cell`. The map and the name are made on a thread of their
+  own (a drive's clusters may be millions: an app's call runs with interrupts off). Closing the handle, or the
+  app's end, stops a run still going. Disk Tools' Defragment window is its first use. An older GLOS answers
+  GLOS_E_FUNCTION. Tests: APITEST's `fs-defrag` (refusals; natively C: looked at, its map and a cell named;
+  hosted refused); the native GUI run `dfgui` (tests/gui/disks-defrag.txt).
 - **2.11 (2026-11-21): a write-combining page of a video card's own**, asked for by DOS-GL's Rage 128 layer,
   whose command words were each an uncached write. DRAW's CACHE, until now for the program's conventional
   memory alone, also takes memory of a video card's that the program has mapped (DPMI 0800h): 4 to 64 KB, a
