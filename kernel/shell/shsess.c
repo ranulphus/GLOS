@@ -1446,7 +1446,7 @@ static int h_setting(void *ctx, const char *section, const char *key, const char
     struct shsess *s = ctx;
     if (value)
         return kcfg_set(section, key, value, out, room) < 0 ? -1 : 0;
-    if (kcfg_get(section, key, out, room) < 0) {
+    if (kcfg_get_file(section, key, out, room) < 0) {     /* (the file's: F8's set-aside values aren't saved) */
         sh_fmt(out, room, "no such setting: [%s] %s", section, key);
         return -1;
     }
@@ -1885,13 +1885,13 @@ static const struct {
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
     { "HOSTNAME", "hostname" }, { "PING", "ping" }, { "TRACERT", "tracert" }, { "TRACEROUTE", "traceroute" },
     { "ARP", "arp" }, { "NETSTAT", "netstat" }, { "SS", "ss" }, { "NSLOOKUP", "nslookup" }, { "HOST", "host" },
-    { "DIG", "dig" }, { "ROUTE", "route" }, { "NC", "nc" } };
+    { "DIG", "dig" }, { "ROUTE", "route" }, { "NC", "nc" }, { "DEFRAG", "defrag" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
     "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", "PING", "TRACERT",
-    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", "NC", 0 };
+    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", "NC", "DEFRAG", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1911,6 +1911,7 @@ static const char *const own_help[] = {
     "SENDTEXT text, SENDKEYS codes, SENDMOUSE ...    keys and the mouse, as if at the PC",
     "DISK [n [NEW | FORMAT [p] | BOOT [p]]]          the hard disks; one laid out anew, formatted, made to start",
     "DD IF=source OF=destination [SKIP= SEEK= COUNT=]   a raw copy: DISKn, DISKn:p, A:, a file, - (the connection)",
+    "DEFRAG d: [/F | /U] [/H] [/Q]                   a drive's files each made one run (natively; Esc stops)",
     "SHOT, REC                                       the screen as a picture, a recording",
     "DATE [YYYY-MM-DD], TIME [HH:MM[:SS]], CHCP      GLOS's clock, shown or set (local time); the code page",
     "SHUTDOWN, RESTART, REBOOT                       GLOS left, started again; the PC restarted",
@@ -2776,6 +2777,11 @@ void shsess_fed(struct shsess *s, int code)
     s->ext_evt = 1;
     thread_wake(&s->wq);
     irq_restore(f);
+}
+
+void shsess_size(const struct shsess *s, u32 *cols, u32 *rows)
+{
+    *cols = s->cols, *rows = s->rows;
 }
 
 void shsess_resize(struct shsess *s, u32 cols, u32 rows)

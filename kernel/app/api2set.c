@@ -69,7 +69,7 @@ static int get(struct trapframe *tf)
         || a2_text_in(tf, q.key, key, sizeof key) < 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     out[0] = 0;
-    if ((r = kcfg_get(sec, key, out, sizeof out)) < 0)
+    if ((r = kcfg_get_file(sec, key, out, sizeof out)) < 0)
         return a2_fail(tf, GLOS_E_SETTING);
     q.length = (u32)strlen(out);
     q.set = (u32)r;

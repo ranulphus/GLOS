@@ -569,6 +569,23 @@ static int cmd_list(struct ndcmd *c)
 
 static int snum(const char **p, int *v);
 
+/* NDOS FULL id, NDOS WINDOW id (N6f.3): machine id full-screen on the PC's card, or back in its window, at its
+   next safe point (as Alt+Enter: the Terminal's ESC ] 7801 ; full BEL, the card's Alt+Enter). */
+static int cmd_full(struct ndcmd *c, const char *p, int on)
+{
+    int id;
+
+    if (snum(&p, &id) != 0) {
+        say(c, on ? "NDOS FULL id\n" : "NDOS WINDOW id\n");
+        return 2;
+    }
+    if (ndm_full((u32)id, on) != 0) {
+        say(c, "NDOS %s: no machine %d\n", on ? "FULL" : "WINDOW", id);
+        return 1;
+    }
+    return 0;
+}
+
 /* (the CRC-32 of NDOS FRAME's lines: zlib's) */
 static u32 crc32(const u8 *b, u32 n)
 {
@@ -696,6 +713,7 @@ static int run(struct ndcmd *c)
     /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
        cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
     int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS") || word(&q, "FRAME")
+                 || word(&q, "FULL") || word(&q, "WINDOW")
                  || (word(&q, "RUN") && (q = q[0] == '/' && q[1] && q[2] == ' ' ? q + 3 : q, 1) && q[0] && q[1] == ':'
                      && q[0] != 'N' && q[0] != 'n');
 
@@ -724,8 +742,12 @@ static int run(struct ndcmd *c)
         return cmd_focus(c, p);
     if (word(&p, "FRAME"))
         return cmd_frame(c, p);
+    if (word(&p, "FULL"))
+        return cmd_full(c, p, 1);
+    if (word(&p, "WINDOW"))
+        return cmd_full(c, p, 0);
     say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path|d:\\path [tail] | RUN HELLO"
-           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id | FRAME id\n");
+           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id | FRAME id | FULL id | WINDOW id\n");
     return 2;
 }
 

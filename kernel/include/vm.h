@@ -69,6 +69,8 @@ struct vm {
     u32 stuck_since;
     u32 stuck_n;                        /* ... the timer's interrupts that have come since */
     u8 stuck_warned;
+    u8 lock_wait;                       /* (kmutex.c) the VM thread waits for a lock another thread holds: no
+                                           program of its keeps its interrupts off meanwhile (vdev.c's watchdog) */
     u8 bios_slow;                       /* a BIOS call of GLOS's own that keeps interrupts off for long (the monitor's
                                            EDID by DDC, 4F15h): not a program's, so not warned of (gfx/display.c) */
     /* counts for the leave line */
@@ -184,6 +186,7 @@ u8 vkbc_cmd(void);
 void vkbc_restore(u8 cmd);
 void vkbc_leds(u8 l);                           /* the lock keys' lights set now, the BIOS told so (a kill's) */
 void vkbc_vmouse(int on);
+int vkbc_vmouse_on(void);                        /* (the PS/2 mouse reporting for GLOS's INT 33h, or a full-screen machine's: N6f) */
 int  vkbc_peek(u8 *b);                          /* the output buffer's byte (0: the mouse's) */
 int  vkeyb_int09(void);                         /* vkeyb.c: INT 09h's ARPL, 1 if GLOS answered the key */
 struct dos_regs86;

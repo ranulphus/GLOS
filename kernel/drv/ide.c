@@ -61,7 +61,7 @@ static unsigned long k_ms(void *ctx)
     (void)ctx;
     /* (A native machine's thread is patient too, N6a: its disk waits leave the processor to the others. The
        hooks are the system VM's alone.) */
-    if (patient == current || current->user == TU_NDOS) {
+    if (patient == current || current->user == TU_NDOS || current->patient_io) {
         int vm_own = patient == current;
         /* The system VM's DOS at work (kernel/vm/vdos.c): its call runs with interrupts on, as a program's wait
            for its disk does in the VM, so the clock ticks and other threads have their turns by the scheduler's

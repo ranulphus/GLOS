@@ -11,7 +11,7 @@ typedef unsigned int   bi_u32;
 #endif
 
 #define BOOTINFO_MAGIC   0x4F4F4247UL           /* "GBOO" */
-#define BOOTINFO_VERSION 17
+#define BOOTINFO_VERSION 18
 
 #define KERNEL_MAGIC     0x4B4F4C47UL           /* "GLOK", first word of GLOSK.BIN */
 #define KERNEL_LINK      0xC0100000UL           /* where the kernel is linked */
@@ -49,6 +49,9 @@ typedef unsigned int   bi_u32;
                                                    first network card's (pci.c: Loop A's boards share none) */
 #define BI_F_RTLCPLUS    0x8000                 /* /RTLCPLUS (a test's): an RTL8139C+ driven in its C+ mode by
                                                    drv/rtl8169.c (86Box models that mode, and has no 8169) */
+#define BI_F_SAFE        0x20000                /* the start-up menu's F8, safe start: GLOS's own drivers set aside
+                                                   for this start (cfg_aside; docs/v1/native-dos.md, the boot manager) */
+#define BI_F_NODESK      0x40000                /* ... text console only: no desktop this start */
 
 /* glos_call() functions (the ARPL at bp_call_off, AX = fn, EBX = arg). */
 #define GLOS_CALL_LEAVE  1                      /* stop the VM, back to real mode; arg = exit code */
@@ -210,6 +213,10 @@ struct bootinfo {
     bi_u32 ems_kb;                              /* 0: auto; BI_EMS_OFF: off; else the KB (64 to 32768) */
     bi_u32 display_card;                        /* [display] card: 0 auto (the BIOS's); else BI_CARD_SET |
                                                    bus << 8 | device << 3 | function */
+    /* version 18: settings set aside for this start (the start-up menu's F8: a safe start, the text console):
+       "section.key=value" lines, '\n' between them, which the kernel's own readers get in place of GLOS.CFG's
+       (kcfg_get; never written to the file, nor what apps read: kcfg_get_file); empty: none */
+    char cfg_aside[256];
 };
 #define BI_CARD_SET 0x80000000u
 #define BI_EMS_OFF 0xFFFFFFFFu

@@ -185,9 +185,9 @@ int pci_uses_line(const struct pci_dev *d) { return d->pin >= 1 && d->pin <= 4 &
 
 /* The video card's linear framebuffer, by PCI: the display device's first prefetchable memory BAR (the
    framebuffer; registers are never prefetchable), sized as PCI sizes one. Its base in *base, the card in *card
-   (if asked), and its size, capped: 32 MB (no card of the period has more behind it), and 16 MB for S3's, whose
-   64 MB range has the card's registers at its sixteenth megabyte. 0: none found. (kernel/arch/mtrr.c's
-   write-combining: the MTRR command and [display] write_combining.) */
+   (if asked), and its size, capped: 32 MB (most cards of the period have no more behind it), 16 MB for S3's,
+   whose 64 MB range has the card's registers at its sixteenth megabyte, and more for the later cards below. 0:
+   none found. (kernel/arch/mtrr.c's write-combining: the MTRR command and [display] write_combining.) */
 /* A memory BAR's size, by the all-ones write (interrupts off for it: nothing decodes there meanwhile). */
 static u32 bar_size(const struct pci_dev *d, int k)
 {
@@ -279,9 +279,13 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
             u32 b = d->bar[k], size, cap = d->vendor == 0x5333 ? 16u << 20
                                            : d->vendor == 0x1002 && (d->device == 0x5159 || d->device == 0x5157
                                                                      || d->device == 0x5B63)
-                                             ? 64u << 20 : 32u << 20;      /* (the X550's 128 MB BAR is two 64 MB
+                                             ? 64u << 20
+                                           : d->vendor == 0x10DE && d->device == 0x0322
+                                             ? 128u << 20 : 32u << 20;     /* (the X550's 128 MB BAR is two 64 MB
                                                    apertures of the same memory, the second byte-swapped: the
-                                                   first alone, as the native-dos session measured, 2026-11-25) */
+                                                   first alone, as the native-dos session measured, 2026-11-25.
+                                                   The GeForce FX 5200 (NV34, 10DE:0322): its 128 MB BAR 1 whole,
+                                                   DOS-GL's trial on bench G, 2026-12-01) */
             int matrox_fb = d->vendor == 0x102B && k == 0;      /* (Matrox's G-series: BAR 0 is the framebuffer,
                                                    whatever its flags say: 86Box's G100 has it not prefetchable) */
             if (!b || (b & 1) || (!(b & 8) && !matrox_fb) || (b & 6))   /* (I/O; not prefetchable; 64-bit or below 1 MB) */

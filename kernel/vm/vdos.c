@@ -212,11 +212,20 @@ static int xd_write(struct xdisk *x, unsigned long lba, const unsigned char *buf
    calls (the VM thread's alone). Nonzero: an error. */
 static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *buf, unsigned count)
 {
+    static u32 said;
+    int r;
+
     if (!n->dev)
         return bios_rw(n->bd, write, (u32)(n->base + lba), buf, count) != 0;
-    if (write)
-        return cache_kwrite(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
-    return cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf) != 0;
+    r = write ? cache_kwrite(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf)
+              : cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf);
+    if (r && said < 8) {                        /* (what the drive said, the first few times: bench H's VIA SATA
+                                                   in native mode reads its sector 0 but fails a mount's reads) */
+        said++;
+        kprintf("GLOS-NATIVE ide-%s failed lba=%u n=%u r=%d status=%02x err=%02x chan=%x\n", write ? "write" : "read",
+                (u32)(n->base + lba), count, r, n->dev->status, n->dev->err, n->dev->ch ? n->dev->ch->base : 0u);
+    }
+    return r != 0;
 }
 
 /* ... for a native machine's thread (N6a): GLOS's IDE driver from that thread while the disk cache traps every

@@ -17,6 +17,7 @@
 #include "glos/tz.h"
 #include "bdisk.h"
 #include "shsess.h"
+#include "../fs/defragrun.h"
 #include "agent.h"
 #include "cache.h"
 #include "clip.h"
@@ -419,6 +420,7 @@ struct stream {
     void *arg;
     u8 brk;                                     /* (C3b) Ctrl+C for it: a 03h on its channel, or typed at the shell
                                                    that asked for it (sshd_ask_break) */
+    u8 go;                                      /* (DEFRAG) Enter for it, the same ways */
 };
 static struct stream streams[8];
 static u32 stream_due;                          /* the tick a stream next wants a turn at whatever happens; 0: none */
@@ -441,6 +443,7 @@ static int stream_add(struct ssh_chan *ch, int (*turn)(struct ssh_chan *, void *
     streams[i].drop = drop;
     streams[i].arg = arg;
     streams[i].brk = 0;
+    streams[i].go = 0;
     streams[i].ch = ch;
     return 0;
 }
@@ -461,6 +464,36 @@ static void stream_break(struct ssh_chan *ch)
         if (streams[i].ch == ch)
             streams[i].brk = 1;
     stream_at(timer_ticks());
+}
+
+static void stream_go(struct ssh_chan *ch)     /* (DEFRAG) Enter has come for the stream on ch */
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(streams); i++)
+        if (streams[i].ch == ch)
+            streams[i].go = 1;
+    stream_at(timer_ticks());
+}
+
+static int stream_went(struct ssh_chan *ch)     /* Enter had come for it: taken */
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(streams); i++)
+        if (streams[i].ch == ch && streams[i].go) {
+            streams[i].go = 0;
+            return 1;
+        }
+    return 0;
+}
+
+/* (DEFRAG) What a key typed at it is: 1 a stop (Esc alone, not a key's sequence; Q; Ctrl+C), 2 Enter, 0 nothing. */
+static int defrag_key(const u8 *d, u32 n, u32 k)
+{
+    if (d[k] == 3 || d[k] == 'q' || d[k] == 'Q')
+        return 1;
+    if (d[k] == 0x1B)
+        return k + 1 < n && (d[k + 1] == '[' || d[k + 1] == 'O') ? 0 : 1;
+    return d[k] == '\r' || d[k] == '\n' ? 2 : 0;
 }
 
 static void streams_turn(void)
@@ -491,7 +524,7 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
     static u8 piece[SHOT_PIECE];
     struct shot *sh = arg;
     int st = shot_poll(sh);
-    u32 n;
+    u32 n = 1;
     if (!st)
         return 0;
     if (st < 0) {
@@ -501,14 +534,19 @@ static int shot_turn(struct ssh_chan *ch, void *arg)
         ssh_chan_exit(ch, 1);
         return 1;
     }
-    while (ssh_chan_pending(ch) < ROOM) {
-        if (!(n = shot_read(sh, piece))) {
-            ssh_chan_exit(ch, 0);
-            return 1;
+    {
+        u32 t0 = timer_ticks();                 /* (a turn's encoding over a second: said, with why it may be) */
+        while (ssh_chan_pending(ch) < ROOM) {
+            if (!(n = shot_read(sh, piece))) {
+                ssh_chan_exit(ch, 0);
+                break;
+            }
+            ssh_chan_write(ch, 0, piece, n);
         }
-        ssh_chan_write(ch, 0, piece, n);
+        if (timer_ticks() - t0 > 1024)
+            kprintf("GLOS-SHOT slow step=encode ms=%u\n", (timer_ticks() - t0) * 1000 / 1024);
+        return n ? 0 : 1;
     }
-    return 0;
 }
 
 static void shot_drop(void *arg) { shot_free(arg); }
@@ -935,7 +973,7 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
             say(ch, 1, "glos config: no such setting\n");
             ssh_chan_exit(ch, 2);
         } else if (word_is(w, n, "get")) {
-            kcfg_get(sec, key, b, 0x6000);
+            kcfg_get_file(sec, key, b, 0x6000);  /* (GLOS.CFG's: what F8's start set aside is said at start) */
             n = strlen(b);
             b[n++] = '\n';
             ssh_chan_write(ch, 0, (const uint8_t *)b, n);
@@ -1409,6 +1447,274 @@ static int ping_turn(struct ssh_chan *ch, void *arg)
     }
     stream_at(g->waiting ? now + 8 : g->next_at);
     return 0;
+}
+
+/* ---- (DEFRAG, docs/v1/defrag.md D2) a drive of GLOS's own DOS defragmented: the engine on a thread of its own
+   (fs/defragrun.c), shown here: at a terminal MS-DOS 6 DEFRAG's block map (the alternate screen, the map's cells
+   drawn again as they change, a status line), elsewhere a line every tenth and a summary. Esc, Q or Ctrl+C stop
+   it after the move under way, the volume whole. With neither /U nor /F, at a terminal: the map and the advice,
+   and Enter starts the way advised (Esc leaves); elsewhere the advice alone. Exit code 0 done (or looked at), 1
+   stopped, 2 refused. */
+static struct shsess *ask_session_of(struct ssh_chan *ch, int esc_stops);
+
+struct defragger {
+    struct dfr *r;
+    unsigned long seen_moves, seen_relooks;     /* (a run that makes no headway: said every 8 s) */
+    u32 seen_at;
+    char drv;
+    int tty, cols, rows, map_w, map_h, drawn, last_tenth, asked;
+    u32 t0;
+    unsigned char *cells, *shown;
+};
+
+/* (the code page's blocks, as the shell's other output is: it makes them UTF-8 for the terminal; 437's, 850's, 852's
+   and 866's alike) free, used, in pieces, staying, bad, being read, being written */
+static const char *const df_glyph[7] = { "\xb0", "\xdb", "\xb2", "X", "B", "r", "W" };
+
+static const char *df_s(unsigned long n)       /* a plural's s */
+{
+    return n == 1 ? "" : "s";
+}
+
+static void defragger_drop(void *arg)
+{
+    struct defragger *g = arg;
+    dfr_let_go(g->r);
+    kfree(g->cells);
+    kfree(g->shown);
+    kfree(g);
+}
+
+static const char *df_way(int way)
+{
+    return way == FDG_FULL ? "Full optimization" : way == FDG_FILES ? "Unfragment files only" : "Analysis";
+}
+
+/* At a terminal: the frame and legend once, then the map's cells that changed and the status line. */
+static void df_draw(struct ssh_chan *ch, struct defragger *g)
+{
+    struct dfr *r = g->r;
+    u32 room = 16384, n = (u32)(g->map_w * g->map_h), i;
+    char *b = kmalloc(room), *p;
+    int last = -2;
+    if (!b)
+        return;
+    p = b;
+    if (!g->drawn) {
+        unsigned long kb = r->d.v->clusters * r->d.v->spc / 2;
+        p += ksnprintf(p, 400, "\x1b[?1049h\x1b[?25l\x1b[0;37;40m\x1b[2J\x1b[1;1H GLOS DEFRAG  %c:  %s   %lu %s,"
+                       " %u KB clusters\x1b[%d;2H%s used  %s in pieces  %s free  X stays  B bad  r reading  W writing",
+                       g->drv, df_way(r->way), kb >= 10240 ? kb / 1024 : kb, kb >= 10240 ? "MB" : "KB",
+                       r->d.v->spc / 2, g->rows - 1, df_glyph[1], df_glyph[2], df_glyph[0]);
+        memset(g->shown, 0xFF, n);
+        g->drawn = 1;
+    }
+    if (dfr_map(r, g->cells, n))
+        for (i = 0; i < n && (u32)(p - b) < room - 120; i++) {
+            if (g->cells[i] == g->shown[i])
+                continue;
+            if ((int)i != last + 1 || !(i % (u32)g->map_w))
+                p += ksnprintf(p, 24, "\x1b[%u;%uH", 3 + i / (u32)g->map_w, 2 + i % (u32)g->map_w);
+            p += ksnprintf(p, 8, "%s", df_glyph[g->cells[i] < 7 ? g->cells[i] : 0]);
+            g->shown[i] = g->cells[i];
+            last = (int)i;
+        }
+    if (r->way == FDG_LOOK) {                   /* (looked: the advice, and the keys) */
+        int a = r->advice;
+        p += ksnprintf(p, 120, "\x1b[%d;1H\x1b[K %lu of %lu files in pieces: %s", g->rows, r->d.in_pieces, r->d.files,
+                       a == FDG_FULL ? "Full recommended.  Enter starts it, Esc leaves"
+                       : a == FDG_FILES ? "Unfragment files only recommended.  Enter starts it, Esc leaves"
+                       : "no need to defragment it.  Esc leaves");
+    } else {
+        u32 sec = (timer_ticks() - g->t0) / 1024;
+        p += ksnprintf(p, 120, "\x1b[%d;1H\x1b[K %3u%%  %lu move%s, %lu KB moved  %u:%02u   Esc stops", g->rows,
+                       fdg_permille(&r->d) / 10, r->d.moves, df_s(r->d.moves), r->d.moved_clusters * r->d.v->spc / 2,
+                       sec / 60, sec % 60);
+    }
+    ssh_chan_write(ch, 0, (const uint8_t *)b, (uint32_t)(p - b));
+    kfree(b);
+}
+
+static void df_summary(struct ssh_chan *ch, struct defragger *g)
+{
+    struct dfr *r = g->r;
+    char b[420];
+    if (g->drawn)
+        say(ch, 0, "\x1b[?25h\x1b[?1049l");
+    if (r->state == DFR_REFUSED || r->state == DFR_FAILED) {
+        ksnprintf(b, sizeof b, "DEFRAG %c: %s\n", g->drv, r->why);
+        say(ch, 1, b);
+        return;
+    }
+    if (r->way == FDG_LOOK) {
+        int a = r->advice;
+        char how[40];
+        if (a == FDG_LOOK)
+            ksnprintf(how, sizeof how, "no need to defragment it");
+        else
+            ksnprintf(how, sizeof how, "DEFRAG %c: %s recommended", g->drv, a == FDG_FULL ? "/F" : "/U");
+        ksnprintf(b, sizeof b, "DEFRAG %c: %lu of %lu files in pieces; the free space in %lu run%s: %s\n", g->drv,
+                  r->d.in_pieces, r->d.files, r->d.free_runs, df_s(r->d.free_runs), how);
+    } else {
+        unsigned long was = r->d.in_pieces_before;
+        ksnprintf(b, sizeof b, "DEFRAG %c: %s: %lu file%s %s in pieces, %lu %s; the free space in %lu run%s; %lu move%s"
+                  " (%lu KB) in %u s\n", g->drv, r->stopped ? "stopped" : "done", was, df_s(was), was == 1 ? "was" : "were",
+                  r->d.in_pieces, r->d.in_pieces == 1 ? "is" : "are", r->d.free_runs, df_s(r->d.free_runs), r->d.moves,
+                  df_s(r->d.moves), r->d.moved_clusters * r->d.v->spc / 2, (timer_ticks() - g->t0) / 1024);
+        if (r->d.open_left || r->d.relooks) {   /* (D3: open files left be; the drive changed under it) */
+            char *e = b + strlen(b) - 1;        /* (before the line's end) */
+            if (r->d.open_left)
+                e += ksnprintf(e, sizeof b - (u32)(e - b), "; %lu open file%s left as %s", r->d.open_left,
+                               df_s(r->d.open_left), r->d.open_left == 1 ? "it was" : "they were");
+            if (r->d.relooks)
+                e += ksnprintf(e, sizeof b - (u32)(e - b), "; looked at again %lu time%s (the drive changed)",
+                               r->d.relooks, df_s(r->d.relooks));
+            ksnprintf(e, sizeof b - (u32)(e - b), "\n");
+        }
+    }
+    say(ch, 0, b);
+}
+
+static int defrag_turn(struct ssh_chan *ch, void *arg)
+{
+    struct defragger *g = arg;
+    struct dfr *r = g->r;
+    u32 now = timer_ticks();
+    if (stream_broken(ch))
+        r->stop = 1;
+    if (r->state == DFR_RUNNING && (r->d.moves != g->seen_moves || r->d.relooks != g->seen_relooks || !g->seen_at)) {
+        g->seen_moves = r->d.moves, g->seen_relooks = r->d.relooks, g->seen_at = now;
+    } else if (r->state == DFR_RUNNING && now - g->seen_at > 8192) {
+        kprintf("GLOS-DEFRAG %c: no headway where=%s thread=%u moves=%lu phase=%d item=%lu cur=%lu cursor=%lu at=%lu "
+                "vm=%u lockw=%u\n", g->drv, r->where ? r->where : "?", r->thread ? r->thread->state : 9u,
+                r->d.moves, r->d.phase, r->d.item, r->d.cur, r->d.cursor, r->d.at, vm.thread ? vm.thread->state : 9u,
+                vm.lock_wait);
+        g->seen_at = now;
+    }
+    if (ssh_chan_pending(ch) > ROOM / 2 || r->state == DFR_STARTING) {
+        stream_at(now + 64);
+        return 0;
+    }
+    if (g->tty && r->way == FDG_LOOK && r->state == DFR_DONE && r->finished && !stream_broken(ch)) {
+        if (!g->asked) {                        /* (looked, at a terminal: the map, the advice; a key) */
+            df_draw(ch, g);
+            g->asked = 1;
+        }
+        if (stream_went(ch) && r->advice != FDG_LOOK) {
+            char why[120];
+            struct dfr *n = dfr_start(g->drv - 'A', r->advice, r->hidden, why, sizeof why);
+            if (n) {                            /* (the run: its own header, its map from the start) */
+                dfr_free(r);
+                g->r = n, g->drawn = 0, g->t0 = now;
+            }
+        }
+        stream_at(now + 128);
+        return 0;
+    }
+    if (r->state == DFR_RUNNING || (r->state == DFR_DONE && r->way != FDG_LOOK)) {
+        if (g->tty)
+            df_draw(ch, g);
+        else if ((int)(fdg_permille(&r->d) / 100) > g->last_tenth && r->state == DFR_RUNNING) {
+            char b[80];
+            g->last_tenth = (int)(fdg_permille(&r->d) / 100);
+            ksnprintf(b, sizeof b, "DEFRAG %c: %d%%, %lu move%s\n", g->drv, g->last_tenth * 10, r->d.moves,
+                      df_s(r->d.moves));
+            say(ch, 0, b);
+        }
+    }
+    if ((r->state == DFR_DONE || r->state == DFR_REFUSED || r->state == DFR_FAILED) && r->finished) {
+        df_summary(ch, g);
+        ssh_chan_exit(ch, r->state != DFR_DONE ? 2 : r->stopped ? 1 : 0);
+        return 1;
+    }
+    stream_at(now + 256);
+    return 0;
+}
+
+/* DEFRAG d: [/F | /U] [/H] [/Q]: /F Full, /U Files only, neither: looked at and advised; /H hidden files moved too;
+   /Q the plain lines even at a terminal. */
+static void defrag_cmd(struct ssh_chan *ch, const char *a)
+{
+    struct defragger *g;
+    struct shsess *s;
+    char why[120], word[16];
+    int drive = -1, way = FDG_LOOK, hidden = 0, quiet = 0;
+    u32 cols = 80, rows = 25, n;
+    while (*a) {
+        u32 k = 0;
+        while (*a == ' ')
+            a++;
+        while (*a && *a != ' ' && k < sizeof word - 1)
+            word[k++] = *a++;
+        word[k] = 0;
+        if (!k)
+            break;
+        if (k == 2 && word[1] == ':' && ((word[0] | 32) >= 'a' && (word[0] | 32) <= 'z'))
+            drive = (word[0] | 32) - 'a';
+        else if (!strcmp(word, "/F") || !strcmp(word, "/f"))
+            way = FDG_FULL;
+        else if (!strcmp(word, "/U") || !strcmp(word, "/u"))
+            way = FDG_FILES;
+        else if (!strcmp(word, "/H") || !strcmp(word, "/h"))
+            hidden = 1;
+        else if (!strcmp(word, "/Q") || !strcmp(word, "/q"))
+            quiet = 1;
+        else if (!strcmp(word, "/?")) {
+            say(ch, 0, "Moves the parts of files together on a disk, so that each is one run.\n\n"
+                       "DEFRAG d: [/F | /U] [/H] [/Q]\n\n"
+                       "  d:  The drive (a fixed disk of GLOS's own DOS).\n"
+                       "  /F  Full optimization: files one after another, the free space after them.\n"
+                       "  /U  Unfragment files only: each file one run, the free space as it falls.\n"
+                       "  /H  Moves hidden files too (system files always stay).\n"
+                       "  /Q  Progress as plain lines, even at a terminal.\n\n"
+                       "With neither /F nor /U the drive is looked at, and the way it needs said.\n"
+                       "Esc, Q or Ctrl+C stop it after the move under way.\n");
+            ssh_chan_exit(ch, 0);
+            return;
+        } else {
+            ksnprintf(why, sizeof why, "Invalid switch - %s\n", word);
+            say(ch, 1, why);
+            ssh_chan_exit(ch, 2);
+            return;
+        }
+    }
+    if (drive < 0) {
+        say(ch, 1, "DEFRAG d: [/F | /U] [/H] [/Q]  (DEFRAG /? says more)\n");
+        ssh_chan_exit(ch, 2);
+        return;
+    }
+    if ((s = ask_session_of(ch, 1)) != 0 && shsess_tty(s) && !quiet)
+        shsess_size(s, &cols, &rows);
+    if (!(g = kmalloc(sizeof *g))) {
+        say(ch, 1, "no memory\n");
+        ssh_chan_exit(ch, 2);
+        return;
+    }
+    memset(g, 0, sizeof *g);
+    g->drv = (char)('A' + drive);
+    g->tty = s && shsess_tty(s) && !quiet && cols >= 40 && rows >= 12;
+    g->cols = (int)cols, g->rows = (int)rows;
+    g->map_w = (int)cols - 2, g->map_h = (int)rows - 4;
+    g->last_tenth = -1;
+    g->t0 = timer_ticks();
+    n = (u32)(g->map_w * g->map_h);
+    if (g->tty && (!(g->cells = kmalloc(n)) || !(g->shown = kmalloc(n))))
+        g->tty = 0;
+    if (!(g->r = dfr_start(drive, way, hidden, why, sizeof why))) {
+        say(ch, 1, "DEFRAG: ");
+        say(ch, 1, why);
+        say(ch, 1, "\n");
+        ssh_chan_exit(ch, 2);
+        defragger_drop(g);
+        return;
+    }
+    if (stream_add(ch, defrag_turn, defragger_drop, g) != 0) {
+        say(ch, 1, "DEFRAG: busy\n");
+        ssh_chan_exit(ch, 2);
+        defragger_drop(g);
+        return;
+    }
+    stream_at(timer_ticks());
 }
 
 /* PING target [-n N | -c N] [-l size | -s size] [-w ms | -W s] [-t] [-i TTL] [-4]; TRACERT [-d] [-h hops] [-w ms]
@@ -3348,6 +3654,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         dnsq_cmd(ch, DQ_HOST, cmd[9] ? cmd + 10 : "");
     } else if (!strcmp(cmd, "glos dig") || !strncmp(cmd, "glos dig ", 9)) {
         dnsq_cmd(ch, DQ_DIG, cmd[8] ? cmd + 9 : "");
+    } else if (!strcmp(cmd, "glos defrag") || !strncmp(cmd, "glos defrag ", 12)) {
+        defrag_cmd(ch, cmd[11] ? cmd + 12 : "");
     } else if (!strcmp(cmd, "glos ping") || !strncmp(cmd, "glos ping ", 10)) {
         ping_cmd(ch, PG_PING, cmd[9] ? cmd + 10 : "");
     } else if (!strcmp(cmd, "glos tracert") || !strncmp(cmd, "glos tracert ", 13)) {
@@ -3819,6 +4127,8 @@ static struct {
                                                    staged by any thread, given it by asks_turn */
     volatile u32 tin_h, tin_t;
     volatile u8 tin_eof, typed;
+    volatile u8 esc_stops;                      /* (DEFRAG) what is typed at its shell: Esc, Q or Ctrl+C stop it */
+    volatile u8 go;                             /* (DEFRAG) Enter typed there, for its stream */
 } asks[NSHELL];
 
 /* (C3d) The command a session runs, or -1. */
@@ -3831,10 +4141,23 @@ static int ask_of_session(const struct shsess *s)
     return -1;
 }
 
+/* (DEFRAG) The session of the shell whose ask runs on ch, or 0; esc_stops: what is typed there stops it. */
+static struct shsess *ask_session_of(struct ssh_chan *ch, int esc_stops)
+{
+    u32 i;
+    for (i = 0; i < NSHELL; i++)
+        if (asks[i].state == 2 && asks[i].ch == ch) {
+            if (esc_stops)
+                asks[i].esc_stops = 1;
+            return asks[i].s;
+        }
+    return 0;
+}
+
 int sshd_ask_wants(struct shsess *s)
 {
     u32 f = irq_save();
-    int i = ask_of_session(s), r = i >= 0 && asks[i].in;
+    int i = ask_of_session(s), r = i >= 0 && (asks[i].in || asks[i].esc_stops);
     irq_restore(f);
     return r;
 }
@@ -3843,7 +4166,13 @@ u32 sshd_ask_input(struct shsess *s, const u8 *d, u32 n, int typed)
 {
     u32 f = irq_save(), k = 0;
     int i = ask_of_session(s);
-    if (i >= 0 && asks[i].in) {
+    if (i >= 0 && asks[i].esc_stops && !asks[i].in) {  /* (DEFRAG: Esc, Q or Ctrl+C stop it; the rest is dropped) */
+        for (; k < n; k++)
+            if (defrag_key(d, n, k) == 1)
+                asks[i].brk = 1;
+            else if (defrag_key(d, n, k) == 2)
+                asks[i].go = 1;
+    } else if (i >= 0 && asks[i].in) {
         u32 room = sizeof asks[i].tin - (asks[i].tin_t - asks[i].tin_h);
         for (; k < n && k < room; k++)
             asks[i].tin[(asks[i].tin_t + k) % sizeof asks[i].tin] = d[k];
@@ -3917,6 +4246,8 @@ int sshd_ask(struct shsess *s, const char *line)
         asks[i].in = 0;
         asks[i].tin_h = asks[i].tin_t = 0;
         asks[i].tin_eof = 0;
+        asks[i].esc_stops = 0;
+        asks[i].go = 0;
         asks[i].state = 1;
     }
     irq_restore(f);
@@ -3982,6 +4313,10 @@ static void asks_turn(void)
             if (asks[i].brk) {
                 asks[i].brk = 0;
                 stream_break(asks[i].ch);
+            }
+            if (asks[i].go) {
+                asks[i].go = 0;
+                stream_go(asks[i].ch);
             }
             while (asks[i].in && asks[i].tin_t != asks[i].tin_h) {     /* (C3d) its staged input, as it has room */
                 u8 b[256];
@@ -4071,6 +4406,13 @@ static void k_data(struct ssh_chan *ch, const uint8_t *d, uint32_t n)
                 return;
             } else if (streams[i].ch == ch && streams[i].turn == nc_turn) {
                 nc_feed(streams[i].arg, d, n, 0, 1);    /* (C3d: nc's input, every byte) */
+                return;
+            } else if (streams[i].ch == ch && streams[i].turn == defrag_turn) {
+                for (k = 0; k < n; k++)                 /* (DEFRAG: Esc, Q or Ctrl+C stop it; Enter starts) */
+                    if (defrag_key(d, n, k) == 1)
+                        stream_break(ch);
+                    else if (defrag_key(d, n, k) == 2)
+                        stream_go(ch);
                 return;
             }
     }

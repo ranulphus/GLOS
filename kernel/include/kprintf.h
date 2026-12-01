@@ -9,7 +9,7 @@
 void serial_init(u16 port);
 void serial_putc(u16 port, char c);
 int serial_getc(u16 port);              /* -1 when nothing is waiting */
-void kprintf(const char *fmt, ...);     /* to COM1: %s %c %d %u %x %p, width and 0 flag */
+void kprintf(const char *fmt, ...);     /* to COM1: %s %c %d %u %x %p, width, 0 flag, l */
 int ksnprintf(char *buf, size_t n, const char *fmt, ...);
 void kvprintf(const char *fmt, __builtin_va_list ap);
 extern void (*kprintf_screen)(const char *s, u32 n);    /* /VERBOSE: lines on the text screen too (vm/vcon.c) */
