@@ -36,6 +36,8 @@
 #include "devlist.h"
 #include "desk.h"
 #include "display.h"
+#include "mode/edid.h"
+#include "mode/timing.h"
 #include "io.h"
 #include "idle.h"
 #include "joy.h"
@@ -918,6 +920,126 @@ static int word_is(const char *w, u32 n, const char *lit)
         if ((w[i] >= 'A' && w[i] <= 'Z' ? w[i] + 32 : w[i]) != lit[i])
             return 0;
     return i == n && !lit[i];
+}
+
+/* (Display modes M5) glos display modes | add WxH[@HZ] [cvt|rb|rb2|gtf|dmt|native] | remove WxH[@HZ] | reset: the
+   modes with their kinds and refresh; a detailed resolution added to the EDID GLOS reads (written as the override,
+   EDID\MMMPPPP.BIN, as Custom Resolutions writes it), one taken out (every listing of the size), the override taken
+   away. The shell's DISPLAY MODES, ADD, REMOVE, RESET. 1 if it was one of these (answered). */
+static int display_m5(struct ssh_chan *ch, const char *arg)
+{
+    static const char *const kinds[] = { "bios", "native", "monitor", "custom", "standard", "quarter" };
+    static const char *const ways[] = { "cvt", "rb", "rb2", "gtf", "dmt", "native" };
+    char q[64], b[160];
+    u32 i, n, from, product, changed = 0;
+    int w = 0, h = 0, hz = 0, way = -1, r;
+    const char *p;
+    for (i = 0; arg[i] && i < sizeof q - 1; i++)
+        q[i] = (char)(arg[i] >= 'A' && arg[i] <= 'Z' ? arg[i] + 32 : arg[i]);
+    q[i] = 0;
+    if (!strcmp(q, "modes")) {
+        struct display_mode *m = kmalloc(DISPLAY_MODES * sizeof *m);
+        int k = m ? display_modes(m, DISPLAY_MODES) : -1;
+        for (i = 0; k > 0 && i < (u32)k; i++) {
+            n = (u32)ksnprintf(b, sizeof b, "%ux%ux%u %s", m[i].w, m[i].h, m[i].bits,
+                               kinds[m[i].kind < 6 ? m[i].kind : 0]);
+            if (m[i].mhz)
+                n += (u32)ksnprintf(b + n, sizeof b - n, " %u.%03uHz", m[i].mhz / 1000, m[i].mhz % 1000);
+            n += (u32)ksnprintf(b + n, sizeof b - n, "%s%s\n", (m[i].flags & DISPLAY_MODE_OWN) ? " own" : "",
+                                (m[i].flags & DISPLAY_MODE_ZOOM) ? " zoom" : "");
+            ssh_chan_write(ch, 0, (const uint8_t *)b, n);
+        }
+        kfree(m);
+        if (k < 0)
+            say(ch, 1, "glos display: the modes aren't known yet (a session has the system VM)\n");
+        ssh_chan_exit(ch, k < 0 ? 1 : 0);
+        return 1;
+    }
+    if (!strcmp(q, "reset")) {
+        r = display_edid_set(0, 0, &changed);
+        ksnprintf(b, sizeof b, r ? "glos display: the override couldn't be taken away (%d)\n"
+                                 : "display reset changed=%u\n", r ? r : (int)changed);
+        say(ch, r ? 1 : 0, b);
+        ssh_chan_exit(ch, r ? 1 : 0);
+        return 1;
+    }
+    if (strncmp(q, "add ", 4) && strncmp(q, "remove ", 7))
+        return 0;
+    p = q + (q[0] == 'a' ? 4 : 7);
+    while (*p == ' ')
+        p++;
+    if (number(&p, &w) != 0 || *p++ != 'x' || number(&p, &h) != 0 || (*p == '@' && (p++, number(&p, &hz) != 0)))
+        w = 0;
+    while (*p == ' ')
+        p++;
+    for (i = 0; *p && i < 6; i++)
+        if (!strcmp(p, ways[i]))
+            way = (int)i;
+    if (!w || w > 4095 || h <= 0 || h > 4095 || hz < 0 || hz > 240 || (*p && way < 0) || (q[0] == 'r' && *p)) {
+        say(ch, 1, "glos display: usage: glos display add WxH[@HZ] [cvt|rb|rb2|gtf|dmt|native] | remove WxH[@HZ]"
+                   " | modes | reset\n");
+        ssh_chan_exit(ch, 2);
+        return 1;
+    }
+    {
+        struct edid_edit *ed = kmalloc(sizeof *ed);
+        u8 *raw = kmalloc(4 * EDID_BLOCK);
+        char maker[4], file[4];
+        struct hal_timing t;
+        int why = 0, len;
+        if (!ed || !raw) {
+            kfree(ed);
+            kfree(raw);
+            say(ch, 1, "glos: no memory\n");
+            ssh_chan_exit(ch, 1);
+            return 1;
+        }
+        n = display_edid_get(0, raw, 4 * EDID_BLOCK, &from, maker, &product, file, 0);
+        if (!n || edid_edit_load(ed, raw, n) != 0)
+            edid_edit_new(ed, maker[0] ? maker : "GLS", (u16)product, 1);
+        if (q[0] == 'a') {
+            if (!hz)
+                hz = 60;
+            if (way < 0)                        /* (a digital monitor: reduced blanking; an analogue one: CVT's) */
+                way = (ed->base[20] & 0x80) ? 1 : 0;
+            r = way <= 2 ? hal_timing_cvt((u32)w, (u32)h, (u32)hz, way == 0 ? HAL_CVT : way == 1 ? HAL_CVT_RB : HAL_CVT_RB2, &t)
+              : way == 3 ? hal_timing_gtf((u32)w, (u32)h, (u32)hz, &t)
+              : way == 4 ? hal_timing_dmt((u32)w, (u32)h, (u32)hz, 0, &t)
+              : ed->ndetailed ? hal_timing_native((u32)w, (u32)h, (u32)hz, &ed->detailed[0], &t) : -1;
+            if (r != 0) {
+                ksnprintf(b, sizeof b, "glos display: no %s timing for %ux%u at %u Hz\n", ways[way], w, h, hz);
+                r = 2;
+            } else if (edid_edit_add(ed, &t) != 0) {
+                ksnprintf(b, sizeof b, "glos display: no room for it in the EDID (%s)\n", edid_edit_why(EDID_ED_E_EXT_ROOM));
+                r = 1;
+            }
+        } else {
+            r = edid_edit_remove(ed, (u32)w, (u32)h, (u32)hz * 1000u) ? 0 : 2;
+            if (r)
+                ksnprintf(b, sizeof b, "glos display: the EDID lists no %ux%u%s\n", w, h, hz ? " at that rate" : "");
+        }
+        if (!r && (len = edid_edit_save(ed, raw, 4 * EDID_BLOCK, &why)) < 0) {
+            ksnprintf(b, sizeof b, "glos display: %s\n", edid_edit_why(why));
+            r = 1;
+        }
+        if (!r) {
+            r = display_edid_set(raw, (u32)len, &changed);
+            if (r)
+                ksnprintf(b, sizeof b, "glos display: the override couldn't be written (%d)\n", r);
+            else if (q[0] == 'a')
+                ksnprintf(b, sizeof b, "display added %ux%u@%u.%03u pclk=%u total=%ux%u way=%s bytes=%d changed=%u\n",
+                          t.h_active, t.v_active, hal_timing_mhz(&t) / 1000, hal_timing_mhz(&t) % 1000, t.pclk_khz,
+                          hal_timing_htotal(&t), hal_timing_vtotal(&t), ways[way], len, changed);
+            else
+                ksnprintf(b, sizeof b, "display removed %ux%u bytes=%d changed=%u\n", w, h, len, changed);
+            r = r ? 1 : 0;
+        }
+        kfree(ed);
+        kfree(raw);
+        say(ch, r ? 1 : 0, b);
+        ssh_chan_exit(ch, r);
+    }
+    return 1;
 }
 
 static void config_cmd(struct ssh_chan *ch, const char *arg)
@@ -3286,6 +3408,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             kfree(t);
             ssh_chan_exit(ch, n ? 0 : 1);
             return 0;
+        } else if (display_m5(ch, q)) {
+            return 0;                           /* (modes, add, remove, reset: display modes M5) */
         } else if (!strcmp(q, "hz")) {
             u32 hz = display_measure_hz();
             ksnprintf(b, sizeof b, "display hz=%u.%02u\n", hz / 100, hz % 100);
@@ -3310,7 +3434,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             what = -2;
         if ((what < 0 && *q) || what == -2) {
             say(ch, 1, "glos display: usage: glos display [on [WxHxBITS] | card [WxHxBITS] | off | vram KB | hz | monitor"
-                       " | edid] (BITS 8, 16 or 32)\n");
+                       " | edid | modes | add WxH[@HZ] [cvt|rb|rb2|gtf|dmt|native] | remove WxH[@HZ] | reset] (BITS 8,"
+                       " 16 or 32)\n");
             ssh_chan_exit(ch, 2);
         } else if (what < 0) {
             ssh_chan_write(ch, 0, (const uint8_t *)b, display_stat(b, sizeof b));

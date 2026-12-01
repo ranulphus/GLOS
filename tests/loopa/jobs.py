@@ -6242,6 +6242,82 @@ def own_case(profile, vcard, card, mode):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+CUSTOM_CASES = [("bf6", "g400", "ne2kpci")]
+
+
+def custom_case(profile, vcard, card):
+    """Custom resolutions by the shell (display modes M5): 86Box's G400 with the made-up 1920x1080 monitor as its
+    override, the desktop at 1600x900x16 (a standard size GLOS times: DMT's 60 Hz). DISPLAY MODES lists the
+    kinds (native 1080p, its quarter zoomed, 1600x900 standard); DISPLAY ADD 1600x900@75 CVT writes the override
+    with a detailed timing more, which the desktop's size now takes (custom, 75 Hz): the desktop set again
+    (changed=1), the retraces 75 a second, the shot still 1600x900; DISPLAY REMOVE takes it out (60 Hz again);
+    DISPLAY RESET takes the override away (86Box's own monitor, 800x600: the desktop set again)."""
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    cfg = ["--file", batfile("custom-%s/GLOS.CFG" % tag, ["[display]", "mode = 1600x900x16"]) + "=/TEST/GLOS.CFG"]
+    edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1),
+                     ((1680, 1050, 0, 60), (1280, 720, 3, 60)))
+    path = os.path.join(ROOT, "out", "bat", "custom-%s" % tag, "BOX0000.BIN")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(edid)
+    cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    agent = Agent("custom-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START custom", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def hz():
+        m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
+        return int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
+
+    def settled(n_lines):                       # (the desktop set again: its own line once more, whole)
+        t0 = time.time()
+        while time.time() - t0 < 120 and len(re.findall(r"GLOS-DISPLAY own 1600x900x16 .* zoom=\d+\n", agent.log())) < n_lines:
+            time.sleep(0.5)
+
+    try:
+        settled(1)
+        modes = agent.ssh("glos display modes")[1]
+        checks["modes"] = all(re.search(x, modes, re.M) for x in (
+            r"^1920x1080x16 native 60\.0\d\dHz own$", r"^960x540x16 quarter 60\.0\d\dHz own zoom$",
+            r"^1600x900x16 standard 60\.\d+Hz own$"))
+        h0 = hz()
+        rc, out = agent.ssh("glos display add 1600x900@75 cvt")[:2]
+        info += " add=" + out.strip().replace(" ", ",")[:120]
+        checks["add"] = rc == 0 and out.startswith("display added 1600x900@74.") and "changed=1" in out
+        settled(2)
+        h1 = hz()
+        modes = agent.ssh("glos display modes")[1]
+        checks["custom"] = re.search(r"^1600x900x16 custom 74\.\d+Hz own$", modes, re.M) is not None
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        checks["shot"] = pic is not None and pic[0] == 1600 and pic[1] == 900
+        rc, out = agent.ssh("glos display remove 1600x900@75")[:2]
+        checks["remove"] = rc == 0 and out.startswith("display removed 1600x900") and "changed=1" in out
+        settled(3)
+        h2 = hz()
+        info += " hz=%.2f,%.2f,%.2f" % (h0, h1, h2)
+        checks["hz"] = abs(h0 - 60.0) < 0.6 and abs(h1 - 74.9) < 0.8 and abs(h2 - 60.0) < 0.6
+        rc, out = agent.ssh("glos display remove 1234x567")[:2]
+        checks["remove-none"] = rc == 1 and "lists no 1234x567" in out
+        rc, out = agent.ssh("glos display add 1600x900@75 nonsense")[:2]
+        checks["usage"] = rc != 0 and "usage" in out
+        rc, out = agent.ssh("glos display reset")[:2]
+        checks["reset"] = rc == 0 and out.startswith("display reset changed=1")
+        mon = agent.ssh("glos display monitor")[1]
+        checks["own-again"] = mon.startswith("monitor own maker=BOX")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["log"] = "GLOS-DISPLAY edid written file=" in text and "GLOS-DISPLAY edid cleared file=" in text \
+        and "GLOS-DISPLAY edid desktop-again 1600x900x16" in text
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("custom-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 DESK_CASES = [("bf6", "vbe", "ne2kpci"), ("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k"), ("bf6", "g400", "ne2kpci"),
               ("bf6", "g450", "ne2kpci"), ("486dx2", "g200pci", "ne2k"), ("486dx2", "g450pci", "ne2k")]
 
@@ -16988,14 +17064,16 @@ def main():
         return 0 if all(r[1] for r in matrix(gpu_case, cases, a.jobs)) else 1
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
-        only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor: those alone)
-        res = [] if only in ("refresh", "monitor", "own") else matrix(display_case, cases, a.jobs)
-        if only not in ("monitor", "own"):
+        only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
+        res = [] if only in ("refresh", "monitor", "own", "custom") else matrix(display_case, cases, a.jobs)
+        if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
-        if only not in ("refresh", "own"):      # (display modes M1: the monitor read whole, its own and overridden)
+        if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
             res += matrix(monitor_case, [c for c in MONITOR_CASES if not a.profile or c[0] in a.profile], a.jobs)
-        if only not in ("refresh", "monitor"):  # (M3: a mode GLOS times itself)
+        if only in (None, "", "own"):           # (M3: a mode GLOS times itself)
             res += matrix(own_case, [c for c in OWN_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "custom"):        # (M5: custom resolutions by the shell)
+            res += matrix(custom_case, [c for c in CUSTOM_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

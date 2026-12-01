@@ -69,6 +69,8 @@ static const char *hp_of(const char *fmt, const char *dir)
 #define hp(fmt)  hp_of(fmt, home)
 #define hps(fmt) hp_of(fmt, home_slash)
 
+static void monitor_case(const struct glos_mode *modes, unsigned count);
+
 static void check(const char *name, int ok, const char *fmt, ...)
 {
     char line[160], what[100] = "";
@@ -128,6 +130,7 @@ static void before(void)
     check("version", glos_version(&v) == 0 && v.major == 2 && v.minor == GLOS_MINOR && v.build[0]
           && v.functions[GLOS_AREA_CORE][0] == 0x1FFFu && GLOS_HAS(&v, GLOS_CORE_RANDOM)
           && GLOS_HAS(&v, GLOS_WIN_CREATE) && GLOS_HAS(&v, GLOS_DRAW_SCREEN) && GLOS_HAS(&v, GLOS_WIN_EMBED)
+          && GLOS_HAS(&v, GLOS_DRAW_MONITOR) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DRAW, 12))
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_WIN, 7))
           && GLOS_HAS(&v, GLOS_SHELL_SCHEDULE) && GLOS_HAS(&v, GLOS_SHELL_SHOW) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SHELL, 11))
           && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && GLOS_HAS(&v, GLOS_FS_DEFRAG)
@@ -723,6 +726,7 @@ static void settings(void)
     n = 0;
     r = glos_modes(modes, 1, &n);
     check("modes-room", r == GLOS_E_ROOM && n == count, "r=%d count=%u", r, n);
+    monitor_case(modes, count);
 
     n = glos_idle();
     glos_sleep(300);
@@ -865,6 +869,59 @@ static struct glos_fs_entry *entry_named(void *buf, unsigned count, const char *
         if (!strcmp(e->name, name))
             return e;
     return 0;
+}
+
+/* (2.17) DRAW's MODES with kinds and refresh (the same modes, in the same order), and MONITOR: the EDID in use and
+   the monitor's own; bad bytes refused; the bytes in use written as the override (from=override, the same bytes,
+   the desktop not set again) and taken away again. */
+static void monitor_case(const struct glos_mode *modes, unsigned count)
+{
+    static struct glos_mode_info info[128];
+    static unsigned char edid[512], own[512], zero[128];
+    struct glos_monitor q, o;
+    unsigned n = 0, i, same = 1, kinds = 1;
+    int r = glos_modes_info(info, 128, &n);
+    for (i = 0; r == 0 && i < n && i < count && i < 64; i++) {
+        same &= info[i].w == modes[i].w && info[i].h == modes[i].h && info[i].bits == modes[i].bits;
+        kinds &= info[i].kind <= GLOS_MODE_QUARTER && (info[i].kind != GLOS_MODE_QUARTER || (info[i].flags & GLOS_MODE_ZOOM));
+    }
+    check("modes-info", r == 0 && n == count && same && kinds, "r=%d count=%u same=%u kinds=%u", r, n, same, kinds);
+    memset(&q, 0, sizeof q);
+    q.what = GLOS_MONITOR_GET, q.buffer = (unsigned)edid, q.room = sizeof edid;
+    r = glos_monitor(&q);
+    memset(&o, 0, sizeof o);
+    o.what = GLOS_MONITOR_OWN, o.buffer = (unsigned)own, o.room = sizeof own;
+    i = (unsigned)glos_monitor(&o);
+    check("monitor-get", r == 0 && i == 0 && q.length % 128 == 0 && q.from <= GLOS_MONITOR_FROM_OVERRIDE
+          && (!q.length || (edid[0] == 0 && edid[1] == 0xFF && edid[7] == 0)) && q.file[0]
+          && (q.from != GLOS_MONITOR_FROM_MONITOR || (o.length == q.length && !memcmp(own, edid, q.length))),
+          "r=%d own=%d length=%u from=%u own-length=%u maker=%s product=%04x file=%s", r, (int)i, q.length, q.from,
+          o.length, q.maker, q.product, q.file);
+    memset(&o, 0, sizeof o);
+    o.what = GLOS_MONITOR_SET, o.buffer = (unsigned)zero, o.room = sizeof zero;
+    r = glos_monitor(&o);
+    o.room = 100;
+    i = (unsigned)glos_monitor(&o);
+    check("monitor-refused", r == GLOS_E_ARGUMENT && i == GLOS_E_ARGUMENT, "r=%d short=%d", r, (int)i);
+    if (!q.length || q.from != GLOS_MONITOR_FROM_MONITOR)
+        return;                                 /* (no EDID, or an override there already: left as it is) */
+    memset(&o, 0, sizeof o);
+    o.what = GLOS_MONITOR_SET, o.buffer = (unsigned)edid, o.room = q.length;
+    r = glos_monitor(&o);
+    memset(&q, 0, sizeof q);
+    q.what = GLOS_MONITOR_GET, q.buffer = (unsigned)own, q.room = sizeof own;
+    i = (unsigned)glos_monitor(&q);
+    check("monitor-set", r == 0 && o.changed == 0 && i == 0 && q.from == GLOS_MONITOR_FROM_OVERRIDE
+          && q.length == o.room && !memcmp(own, edid, q.length), "r=%d changed=%u get=%d from=%u length=%u", r,
+          o.changed, (int)i, q.from, q.length);
+    memset(&o, 0, sizeof o);
+    o.what = GLOS_MONITOR_CLEAR;
+    r = glos_monitor(&o);
+    memset(&q, 0, sizeof q);
+    q.what = GLOS_MONITOR_GET, q.buffer = (unsigned)own, q.room = sizeof own;
+    i = (unsigned)glos_monitor(&q);
+    check("monitor-clear", r == 0 && i == 0 && q.from == GLOS_MONITOR_FROM_MONITOR, "r=%d get=%d from=%u", r, (int)i,
+          q.from);
 }
 
 /* (2.16) FS's DEFRAG: the arguments refused; C: looked at (natively: the run's state to its end, the figures, a

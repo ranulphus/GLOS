@@ -483,6 +483,20 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   app's end, stops a run still going. Disk Tools' Defragment window is its first use. An older GLOS answers
   GLOS_E_FUNCTION. Tests: APITEST's `fs-defrag` (refusals; natively C: looked at, its map and a cell named;
   hosted refused); the native GUI run `dfgui` (tests/gui/disks-defrag.txt).
+- **2.17 (2026-12-01): the monitor's EDID, and modes with their refresh and kind** (the owner's custom
+  resolutions, [display-modes.md](display-modes.md), M5). DRAW's MONITOR (11) gives the EDID GLOS reads (GET) or
+  the monitor's own (OWN), its bytes and where it comes from (none, the monitor, an override), the monitor's maker
+  and product and the override's file (EDID\MMMPPPP.BIN in GLOS's folder, as CRU's override is for Windows);
+  SET writes bytes as the override and CLEAR takes it away, either reading the EDID again and listing the modes
+  again, `changed` saying the desktop's mode was set again (GLOS times it and its timing changed: the caller
+  asks whether to keep it, as a new mode is tried for 15 seconds, and SETs the old bytes again if not). Bytes
+  that aren't a good EDID: GLOS_E_ARGUMENT; the file not written: GLOS_E_REFUSED. DRAW's MODES gives struct
+  glos_mode_info when glos_modes' new `entry` says its size: each mode's refresh (thousandths of a hertz; 0 for
+  a BIOS's own) and kind (GLOS_MODE_NATIVE, MONITOR, CUSTOM, STANDARD, QUARTER, BIOS) and whether GLOS times it
+  (OWN) and zooms it (ZOOM); a program of 2.16 or before gets struct glos_mode as before. The Control Panel's
+  Screen list and Custom Resolutions are the first uses. An older GLOS answers GLOS_E_FUNCTION. Tests: APITEST's
+  `modes-info`, `monitor-get`, `monitor-refused`, `monitor-set`, `monitor-clear`; the GUI script
+  control-custres.txt.
 - **2.11 (2026-11-21): a write-combining page of a video card's own**, asked for by DOS-GL's Rage 128 layer,
   whose command words were each an uncached write. DRAW's CACHE, until now for the program's conventional
   memory alone, also takes memory of a video card's that the program has mapped (DPMI 0800h): 4 to 64 KB, a

@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 16           /* (2.16: FS's DEFRAG, a drive of GLOS's own DOS defragmented (Disk Tools);
+#define GLOS_MINOR 17           /* (2.17: DRAW's MONITOR, the monitor's EDID and an override of it (Custom
+                                   Resolutions); DRAW's MODES with each mode's refresh and kind (glos_mode_info);
+                                   2.16: FS's DEFRAG, a drive of GLOS's own DOS defragmented (Disk Tools);
                                    2.15: JOB's FRAME, the picture of the native machine a shell's session runs
                                    (N6e: CGA, Hercules, 13h, drawn by the Terminal in its tab);
                                    2.14: SHELL's SHOW, a part of the shell shown (the launcher: the tour's "show

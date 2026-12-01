@@ -123,6 +123,16 @@ for "draw this again" and must not be trusted for "this is hidden".
   refusing the timings: then the plain mode set). It applies to the desktop's mode and to full-screen apps' own
   modes; a change through the Control Panel is tried for fifteen seconds as a new mode is. `glos display hz`
   counts the card's retraces (3DAh bit 3) for the rate it really makes; `glos display` has `refresh=`.
+- **The monitor and custom resolutions** (display modes, [v1/display-modes.md](v1/display-modes.md)): the EDID
+  read whole at the first mode set (`glos display monitor`, `glos display edid`), or an override in its place
+  (EDID\MMMPPPP.BIN in GLOS's folder, as CRU's is for Windows). `glos display modes` lists every mode with its
+  kind (native, monitor, custom, standard, quarter, bios), its refresh where GLOS times it, `own` and `zoom`.
+  `glos display add WxH[@HZ] [cvt|rb|rb2|gtf|dmt|native]` adds a detailed resolution to the override (reduced
+  blanking by default on a digital monitor, CVT on an analogue one; native: the native mode's blanking),
+  `glos display remove WxH[@HZ]` takes every listing of a size out, `glos display reset` takes the override
+  away; each reads the EDID again and lists the modes again, and says `changed=1` when the desktop's mode was
+  set again (its size now has another timing). The shell's DISPLAY MODES, ADD, REMOVE, RESET are these; the
+  Control Panel's Custom Resolutions edits the same file by pages (M5).
 
 ### 2.2 Sessions
 
