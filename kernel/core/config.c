@@ -194,7 +194,45 @@ static int find_section(const char *section, u32 *end)
 int kcfg_loaded(void) { return c.loaded; }
 int kcfg_settled(void) { return c.settled; }
 
+/* A start's settings set aside (the start-up menu's F8, docs/v1/native-dos.md: bootinfo's cfg_aside), copied at
+   kcfg_init: "section.key=value" lines. */
+static char aside[sizeof ((struct bootinfo *)0)->cfg_aside + 1];
+
+/* Setting section.key in this start's set-aside list into out: 1, or -1 (not there). */
+static int aside_get(const char *section, const char *key, char *out, u32 room)
+{
+    const char *p = aside;
+    u32 sn = (u32)strlen(section), kn = (u32)strlen(key);
+
+    while (*p) {
+        const char *e = p, *v;
+        u32 n;
+
+        while (*e && *e != '\n')
+            e++;
+        if ((u32)(e - p) > sn + kn + 1 && !strncmp(p, section, sn) && p[sn] == '.' && !strncmp(p + sn + 1, key, kn)
+            && p[sn + 1 + kn] == '=') {
+            v = p + sn + kn + 2;
+            n = (u32)(e - v);
+            if (n > room - 1)
+                n = room - 1;
+            memcpy(out, v, n);
+            out[n] = 0;
+            return 1;
+        }
+        p = *e ? e + 1 : e;
+    }
+    return -1;
+}
+
 int kcfg_get(const char *section, const char *key, char *out, u32 room)
+{
+    if (room && aside[0] && cfg_find(section, key) && aside_get(section, key, out, room) > 0)
+        return 1;
+    return kcfg_get_file(section, key, out, room);
+}
+
+int kcfg_get_file(const char *section, const char *key, char *out, u32 room)
 {
     const struct cfg_key *k = cfg_find(section, key);
     u32 end, i, n = 0;
@@ -962,6 +1000,20 @@ int kcfg_pending(void) { return c.dirty || c.writing || kdata_dirty() || secrets
 
 void kcfg_init(const struct bootinfo *bi)
 {
+    if (bi->version >= 18 && bi->cfg_aside[0]) {
+        const char *p;
+
+        memcpy(aside, bi->cfg_aside, sizeof bi->cfg_aside);
+        aside[sizeof aside - 1] = 0;
+        for (p = aside; *p;) {                  /* (each said: what this start has in place of GLOS.CFG's) */
+            const char *e = p;
+
+            while (*e && *e != '\n')
+                e++;
+            kprintf("GLOS-CFG aside %.*s\n", (int)(e - p), p);
+            p = *e ? e + 1 : e;
+        }
+    }
     memcpy(c.path, bi->cfg_path, sizeof c.path);
     c.path[sizeof c.path - 1] = 0;
     if (!c.path[0] || !(bi->flags & BI_F_AGENT)) {     /* (the DOS server is the agent's) */

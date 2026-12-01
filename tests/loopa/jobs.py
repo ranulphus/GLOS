@@ -10805,6 +10805,24 @@ def boot_menu_look(png, entries):
     return bars[0] if len(bars) == 1 else 0
 
 
+def nboot_hotkey_case(profile, card):
+    """F8 with GLOS alone on its disk (docs/v1/native-dos.md, the boot manager; the owner's F8, 2026-12-01): F8
+    tapped while the PC starts (86Box's keyboard, every half second from its power-on: in the BIOS's keyboard buffer
+    when the loader looks) opens "Start GLOS how?" though there is no menu of systems; Enter, the normal start."""
+    name = "nhotkey-%s" % profile
+    taps = ",".join("%.1f:0x42" % (t / 2.0) for t in range(1, 41))
+    args = native_args(name, ["--machine", profile, "--timeout", "150", "--idle", "60",
+                              "--keys", taps + ",@GLOS-BOOT options shown,25:0x1c"])
+    if args is None:
+        return "  %-22s FAIL no native image" % name, False
+    st, serial = run(name, args)
+    ok = "GLOS-BOOT menu hotkey" in serial and "GLOS-BOOT options shown" in serial \
+        and "GLOS-BOOT options chosen=normal" in serial and "GLOS-BOOT step=enter" in serial \
+        and "GLOS-CFG aside" not in serial and "GLOS-PANIC" not in serial
+    info = "" if ok else " log=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l][:10]
+    return "  %-22s %s%s" % (name, "PASS" if ok else "FAIL", info), ok
+
+
 def nboot_dual_case(profile, card, msdos=False):
     """GLOS installed beside another system, and the start-up menu (docs/v1/native-dos.md, the boot manager). A hard
     disk with FreeDOS on its first partition (GLOS's formatter and boot code naming KERNEL.SYS, FreeDOS's kernel and
@@ -11033,6 +11051,35 @@ def nboot_dual_case(profile, card, msdos=False):
             and "GLOS-BOOT menu chosen=2 partition=1 FreeDOS" in serial and "HX-FREEDOS started" in serial
         if not (checks["menu-arrows"] and checks["menu-count-stops"]):
             info += " menu=%r" % [l for l in serial.split("\n") if "GLOS-BOOT menu" in l][:6]
+        # 8 and 9: F8, how GLOS starts (the owner's entries, 2026-12-01), with a desktop in GLOS.CFG. 8: F8, Esc back
+        # to the systems, F8 again, 3: a safe start with the console only: GLOS.CFG's settings set aside (each
+        # said), C: by the BIOS's calls, the devices left to DOS, no desktop; the file as it was. 9: F8, 2: a safe
+        # start: the desktop on, its drawing engine off.
+        def opts_run(letter, key, extra=""):
+            boot_cfg(["default = glos", "timeout = 3", "[display]", "mode = 640x480x16"])
+            return run(tag + letter, ["--hdd", disk, "--machine", profile, "--timeout", "150", "--idle", "60",
+                                      "--keys", "@GLOS-BOOT menu choices,1:0x42" + extra
+                                      + ",@GLOS-BOOT options shown,1:%s" % key])[1]
+        serial = opts_run("h", "0x04", ",@GLOS-BOOT options shown,1:0x01,@GLOS-BOOT options back,1:0x42")
+        aside = re.findall(r"GLOS-CFG aside (\S+)", serial)
+        checks["f8-safe-text"] = "GLOS-BOOT options back" in serial and "GLOS-BOOT options chosen=safe-text" in serial \
+            and "GLOS-BOOT menu chosen=1 glos" in serial and "devices.off=all" in aside and "display.mode=none" in aside \
+            and "display.accel=off" in aside and "usb.enabled=off" in aside \
+            and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None \
+            and "GLOS-DEV off id=" in serial and "GLOS-DISPLAY on mode=" not in serial and "GLOS-PANIC" not in serial
+        if not checks["f8-safe-text"]:
+            info += " f8-safe-text=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
+                                          or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
+        serial = opts_run("i", "0x03")
+        checks["f8-safe"] = "GLOS-BOOT options chosen=safe" in serial and "display.mode=none" not in serial \
+            and "GLOS-CFG aside display.accel=off" in serial and "GLOS-DISPLAY on mode=" in serial \
+            and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None and "GLOS-PANIC" not in serial
+        if not checks["f8-safe"]:
+            info += " f8-safe=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
+                                     or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
+        checks["f8-file-kept"] = b"devices" not in subprocess.run(
+            ["mtype", "-i", "%s@@%d" % (disk, start2 * 512), "::GLOS/GLOS.CFG"], capture_output=True,
+            env=dict(os.environ, MTOOLS_SKIP_CHECK="1")).stdout       # (nothing of F8's written to the file)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
         not bad
@@ -17004,7 +17051,10 @@ def main():
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         if os.environ.get("NBOOT_MSDOS"):
             cases = [c + (True,) for c in cases if c[0] == "bf6"]
-        return 0 if all(r[1] for r in matrix(nboot_dual_case, cases, a.jobs)) else 1
+        res = matrix(nboot_dual_case, cases, a.jobs)
+        if not os.environ.get("NBOOT_MSDOS"):
+            res += matrix(nboot_hotkey_case, cases, a.jobs)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "upgrade":  # (a hosted GLOS made native on its volume)
         cases = [c + (f,) for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile
                  for f in (16, 32) if c[0] == "bf6" or f == 16]       # (the 486's FAT16 alone, as in the suite)
@@ -17038,6 +17088,7 @@ def main():
         res += matrix(nboot_setup_case, cases, a.jobs)          # (the setup floppy with no DOS: the 486 for 13 min)
         res += matrix(nboot_setup_text_case, cases, a.jobs)     # (... and its installer at the PC itself)
         res += matrix(nboot_dual_case, cases, a.jobs)           # (GLOS beside another system: the start-up menu)
+        res += matrix(nboot_hotkey_case, cases, a.jobs)         # (... and F8 with GLOS alone)
         res += matrix(nboot_dual_case, [c + (True,) for c in cases if c[0] == "bf6"], a.jobs)  # (... beside MS-DOS 7.1)
         res += matrix(nboot_upgrade_case, [c + (f,) for c in cases for f in (16, 32) if c[0] == "bf6" or f == 16],
                       a.jobs)                   # (a hosted GLOS made to start by itself on its own volume)

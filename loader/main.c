@@ -220,6 +220,46 @@ static void a20_set(int on)
 /* ---- memory */
 
 static struct bootinfo bi;
+
+/* The start-up menu's F8 (docs/v1/native-dos.md, the boot manager; the owner's entries, 2026-12-01): how GLOS starts
+   this time. Applied as the bootinfo is finished, after GLOS.CFG's settings are in it: never written to the file. */
+enum { OPT_NORMAL, OPT_SAFE, OPT_SAFE_TEXT, OPT_TEXT, OPT_VERBOSE, OPT_N };
+static int boot_opt;
+static const char *const opt_word[OPT_N] = { "normal", "safe", "safe-text", "text", "verbose" };
+
+static void aside(const char *line)            /* (one more setting set aside: bootinfo's cfg_aside) */
+{
+    size_t n = strlen(bi.cfg_aside);
+
+    if (n + strlen(line) + 2 <= sizeof bi.cfg_aside)
+        sprintf(bi.cfg_aside + n, "%s%s", n ? "\n" : "", line);
+}
+
+static void boot_opt_apply(void)
+{
+    if (boot_opt == OPT_SAFE || boot_opt == OPT_SAFE_TEXT) {
+        /* GLOS's own drivers set aside: the disks by the BIOS, no cache, every device left to DOS, the card by
+           its BIOS alone, no background programs */
+        bi.flags |= BI_F_SAFE | BI_F_BIOSDISK;
+        bi.cache_mode = BI_CACHE_OFF;
+        strcpy(bi.dev_off, "all");
+        bi.display_flags |= BI_DISPLAY_NOACCEL;
+        aside("devices.off=all");
+        aside("display.accel=off");
+        aside("display.write_combining=off");
+        aside("display.clocks=bios");
+        aside("cache.driver=bios");
+        aside("usb.enabled=off");
+        aside("services.run=");
+    }
+    if (boot_opt == OPT_SAFE_TEXT || boot_opt == OPT_TEXT) {
+        bi.flags |= BI_F_NODESK;                /* (no desktop this start) */
+        bi.display_w = bi.display_h = bi.display_bpp = 0;
+        aside("display.mode=none");
+    }
+    if (boot_opt == OPT_VERBOSE)
+        bi.flags |= BI_F_VERBOSE;
+}
 static unsigned xms_handles[4], n_xms;
 static unsigned buf_seg, tab_seg;                       /* the kernel image and the first page tables */
 static int shell;                                       /* GLOS is the DOS shell */
@@ -906,6 +946,7 @@ static int glos_main(int argc, char **argv)
     bi.int2f_entry = (unsigned long)_psp << 16 | BI_INT2F_PSP;       /* (not in the stub: it moves, or leaves) */
     bi.detached_off = stub_off(glos_detached);
     bi.stub_paras = (stub_off(stub_end) + 15) >> 4;
+    boot_opt_apply();                           /* (the start-up menu's F8: after GLOS.CFG's, before the cache's) */
     disks_probe();                              /* the disk cache's block buffer (4 KB and its DAP) is kept after */
     bi.cache_paras = (bi.cache_mode == BI_CACHE_ON || bi.cache_mode == BI_CACHE_VERIFY) && !bi.smartdrv
                      && bi.n_disks ? BI_CACHE_PARAS : 0;        /* the stub when it goes resident (P7: 8 KB) */
@@ -1659,6 +1700,120 @@ static void video_mode3(int cursor)
     }
 }
 
+/* The screen behind a dialog: the cyan bar at the top (GLOS's name, "Start-up"), the blue desktop, the keys in the
+   grey strip at the bottom. */
+static void menu_frame(const char *gname, const char *keys)
+{
+    fill(0, 0, 80, 1, ' ', A_TOP);
+    text(1, 0, gname, A_TOP, 30);
+    text(80 - 1 - 8, 0, "Start-up", A_TOP, 8);
+    fill(0, 1, 80, 23, ' ', A_DESK);
+    fill(0, 24, 80, 1, ' ', A_KEYS);
+    text(0, 24, keys, A_KEYS, 80);
+}
+
+/* A grey dialog w x h at (x0, y0), its title in the top border, EDIT's shadow beside and under it. */
+static void menu_dialog(unsigned x0, unsigned y0, unsigned w, unsigned h, const char *title)
+{
+    unsigned i, n = (unsigned)strlen(title);
+
+    shade(x0 + 2, y0 + 1, w, h);                /* (drawn first, under the dialog: only its edge shows) */
+    fill(x0, y0, w, h, ' ', A_DLG);
+    cell(x0, y0, 0xDA, A_DLG), cell(x0 + w - 1, y0, 0xBF, A_DLG);
+    cell(x0, y0 + h - 1, 0xC0, A_DLG), cell(x0 + w - 1, y0 + h - 1, 0xD9, A_DLG);
+    for (i = 1; i < w - 1; i++)
+        cell(x0 + i, y0, 0xC4, A_DLG), cell(x0 + i, y0 + h - 1, 0xC4, A_DLG);
+    for (i = 1; i < h - 1; i++)
+        cell(x0, y0 + i, 0xB3, A_DLG), cell(x0 + w - 1, y0 + i, 0xB3, A_DLG);
+    i = x0 + (w - n - 2) / 2;                   /* (" title ", centred in the top border) */
+    cell(i, y0, ' ', A_DLG);
+    text(i + 1, y0, title, A_DLG, n);
+    cell(i + 1 + n, y0, ' ', A_DLG);
+}
+
+/* The keyboard: the BIOS's next key (AX of INT 16h 00h), or 0 if none waits. */
+static unsigned menu_key(void)
+{
+    union REGS r;
+
+    if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
+        return 0;                               /* (the BIOS's keyboard buffer: empty) */
+    r.h.ah = 0x00;
+    int86(0x16, &r, &r);
+    return r.x.ax ? r.x.ax : 0xFFFF;
+}
+
+/* F8's dialog, "Start GLOS how?" (the owner's entries, 2026-12-01): the option chosen (OPT_*), or -1 (Esc: back). */
+static int native_options(const char *gname)
+{
+    static const char *const item[OPT_N] = { "Normal start", "Safe start", "Safe start, console only",
+                                             "Text console only", "Show every step" };
+    static const char *const about[OPT_N] = {
+        "GLOS as GLOS.CFG says.",
+        "GLOS's own drivers set aside: disks by the BIOS, no cache, the card by its BIOS.",
+        "As a safe start, and no desktop: GLOS's prompt on this screen.",
+        "No desktop this time: GLOS's prompt on this screen.",
+        "The kernel's start-up log on this screen, to see where it stops." };
+    unsigned x0 = 6, w = 68, h = OPT_N + 6, y0 = (25 - h) / 2, i, key;
+    int sel = 0, was = -1;
+
+    menu_frame(gname, " \x18\x19 Choose   Enter Start   1-5 That one   Esc Back");
+    menu_dialog(x0, y0, w, h, "Start GLOS how?");
+    log_line("GLOS-BOOT options shown");
+    for (;;) {
+        if (sel != was) {
+            for (i = 0; i < OPT_N; i++) {
+                char row[40];
+
+                sprintf(row, " %u  %s", i + 1, item[i]);
+                text(x0 + 2, y0 + 2 + i, row, (int)i == sel ? A_SEL : A_DLG, w - 4);
+            }
+            text(x0 + 2, y0 + h - 3, about[sel], A_DLG, w - 4);
+            was = sel;
+        }
+        if (!(key = menu_key()))
+            continue;
+        if ((key & 0xFF) == '\r')
+            break;
+        if ((key & 0xFF) == 0x1B) {
+            log_line("GLOS-BOOT options back");
+            return -1;
+        }
+        if ((key & 0xFF) >= '1' && (key & 0xFF) < '1' + OPT_N) {
+            sel = (int)(key & 0xFF) - '1';
+            break;
+        }
+        if ((key & 0xFF) == 0 || (key & 0xFF) == 0xE0) {
+            if ((key >> 8) == 0x48 && sel > 0)
+                sel--;
+            else if ((key >> 8) == 0x50 && sel < OPT_N - 1)
+                sel++;
+            else if ((key >> 8) == 0x47 || (key >> 8) == 0x49)
+                sel = 0;
+            else if ((key >> 8) == 0x4F || (key >> 8) == 0x51)
+                sel = OPT_N - 1;
+        }
+    }
+    log_line("GLOS-BOOT options chosen=%s", opt_word[sel]);
+    return sel;
+}
+
+/* F8 tapped while the PC started (in the BIOS's keyboard buffer: taken out), or Shift held now: 1. No wait. */
+static int boot_hotkey(void)
+{
+    unsigned head = *(unsigned __far *)MK_FP(0x40, 0x1A), tail = *(unsigned __far *)MK_FP(0x40, 0x1C), at, f8 = 0;
+    unsigned start = *(unsigned __far *)MK_FP(0x40, 0x80), end = *(unsigned __far *)MK_FP(0x40, 0x82);
+
+    if (start < 0x1E || end <= start)
+        start = 0x1E, end = 0x3E;               /* (the BIOS's own buffer where 0040:0080h says nothing) */
+    for (at = head; at != tail; at = at + 2 >= end ? start : at + 2)
+        if (*(unsigned __far *)MK_FP(0x40, at) == 0x4200)
+            f8 = 1;
+    if (f8)
+        *(unsigned __far *)MK_FP(0x40, 0x1A) = tail;    /* (the keys tapped then: not the menu's) */
+    return f8 || (*(unsigned char __far *)MK_FP(0x40, 0x17) & 0x03);
+}
+
 /* The count's line: what starts and when, with the bar (left of total ticks), or, the count stopped or off, what
    Enter does. */
 static void menu_count(unsigned x, unsigned y, const char *what, unsigned long left, unsigned long total, int counting)
@@ -1677,7 +1832,26 @@ static void menu_count(unsigned x, unsigned y, const char *what, unsigned long l
         cell(x + MENU_W - 4 - COUNT_W + i, y, i < full ? 0xB2 : 0xB0, A_DLG);
 }
 
+static int native_systems(int hot);
+
 static void native_menu(void)
+{
+    const char *gname = boot_glos_name[0] ? boot_glos_name : "GLOS";
+    int hot = boot_hotkey(), opt;
+
+    if (hot)
+        log_line("GLOS-BOOT menu hotkey");
+    if (native_systems(hot) || !hot)
+        return;
+    video_mode3(0);                             /* GLOS alone, F8 or Shift: how it starts */
+    opt = native_options(gname);
+    boot_opt = opt < 0 ? OPT_NORMAL : opt;
+    video_mode3(1);
+}
+
+/* The menu of the systems on the disk: 1 if it was shown (GLOS chosen: other systems never come back here), 0 if
+   there is nothing else to start. hot: F8 or Shift at the start, which shows it when the timeout is 0. */
+static int native_systems(int hot)
 {
     static unsigned char mbr[512], bs[5][512];
     static char names[5][28];
@@ -1690,7 +1864,7 @@ static void native_menu(void)
     FILE *f;
 
     if (native_disk < 0x80 || native_sector(0, mbr) != 0 || mbr[510] != 0x55 || mbr[511] != 0xAA)
-        return;
+        return 0;
     /* The system that started from GLOS's own volume before GLOS did (DISK n INSTALL p's upgrade kept its boot
        sector as BOOTSECT.DOS in GLOS's folder): first, so that [boot] default = dos is it. */
     sprintf(path, "%sBOOTSECT.DOS", boot_dir);
@@ -1727,7 +1901,9 @@ static void native_menu(void)
         n++;
     }
     if (!n)
-        return;
+        return 0;
+    if (hot && boot_timeout == 0)
+        boot_timeout = -1;                      /* (F8 or Shift: the menu, waiting, though it would start at once) */
     /* [boot] default: dos is the first other system listed, partition N the one on that partition; one that
        isn't there leaves GLOS the default, said so. dos_name names the dos default's entry (the first other). */
     if (boot_kind == 'd')
@@ -1757,31 +1933,22 @@ static void native_menu(void)
     if (boot_timeout != 0) {                    /* (0: the default at once, nothing drawn) */
         unsigned x0 = (80 - MENU_W) / 2, h = n + 1 + 6, y0 = (25 - h) / 2, i, sel_was = 99;
         unsigned long total = boot_timeout > 0 ? (unsigned long)boot_timeout * 182 / 10 : 0, shown = ~0ul;
-        int counting = boot_timeout >= 0;
+        int counting = boot_timeout >= 0, drawn = 0;
         char row[80];
 
         video_mode3(0);
-        fill(0, 0, 80, 1, ' ', A_TOP);
-        text(1, 0, gname, A_TOP, 30);
-        text(80 - 1 - 8, 0, "Start-up", A_TOP, 8);
-        fill(0, 1, 80, 23, ' ', A_DESK);
-        fill(0, 24, 80, 1, ' ', A_KEYS);
-        sprintf(row, " \x18\x19 Choose   Enter Start   1-%u That one", n + 1);
-        text(0, 24, row, A_KEYS, 80);
-        shade(x0 + 2, y0 + 1, MENU_W, h);       /* (drawn first, under the dialog: only its edge shows) */
-        fill(x0, y0, MENU_W, h, ' ', A_DLG);
-        cell(x0, y0, 0xDA, A_DLG), cell(x0 + MENU_W - 1, y0, 0xBF, A_DLG);
-        cell(x0, y0 + h - 1, 0xC0, A_DLG), cell(x0 + MENU_W - 1, y0 + h - 1, 0xD9, A_DLG);
-        for (i = 1; i < MENU_W - 1; i++)
-            cell(x0 + i, y0, 0xC4, A_DLG), cell(x0 + i, y0 + h - 1, 0xC4, A_DLG);
-        for (i = 1; i < h - 1; i++)
-            cell(x0, y0 + i, 0xB3, A_DLG), cell(x0 + MENU_W - 1, y0 + i, 0xB3, A_DLG);
-        text(x0 + (MENU_W - 22) / 2, y0, " Start which system? ", A_DLG, 21);
         t0 = *ticks;
         for (;;) {
             unsigned long passed = *ticks - t0, left = passed < total ? total - passed : 0;
             unsigned char ah;
+            unsigned key;
 
+            if (!drawn) {                       /* (again after F8's dialog) */
+                sprintf(row, " \x18\x19 Choose   Enter Start   1-%u That one   F8 How GLOS starts", n + 1);
+                menu_frame(gname, row);
+                menu_dialog(x0, y0, MENU_W, h, "Start which system?");
+                drawn = 1, sel_was = 99;
+            }
             if (choice != (int)sel_was) {       /* the list, the chosen one a black bar */
                 for (i = 0; i <= n; i++) {
                     if (!i)
@@ -1802,11 +1969,9 @@ static void native_menu(void)
                 shown = counting ? COUNT_SECS(left) << 8 | COUNT_FULL(left, total) : 0xFFFFul;
                 menu_count(x0 + 2, y0 + h - 3, choice ? names[choice - 1] : gname, left, total, counting);
             }
-            if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
-                continue;                       /* (the BIOS's keyboard buffer: empty) */
-            r.h.ah = 0x00;
-            int86(0x16, &r, &r);
-            ah = r.h.ah;
+            if (!(key = menu_key()))
+                continue;
+            r.x.ax = key, ah = r.h.ah;
             if (counting) {                     /* any key stops the count, as GRUB's and Windows' menus do */
                 counting = 0;
                 log_line("GLOS-BOOT menu count stopped");
@@ -1816,6 +1981,17 @@ static void native_menu(void)
             if (r.h.al >= '1' && r.h.al < '2' + n) {
                 choice = r.h.al - '1';
                 break;
+            }
+            if (r.h.al == 0 && ah == 0x42) {    /* F8: how GLOS starts; one chosen starts GLOS so, Esc comes back */
+                int opt = native_options(gname);
+
+                if (opt >= 0) {
+                    boot_opt = opt;
+                    choice = 0;
+                    break;
+                }
+                drawn = 0;
+                continue;
             }
             if (r.h.al == 0 || r.h.al == 0xE0) {        /* (an extended key: the arrows, also the keypad's) */
                 if (ah == 0x48 && choice > 0)
@@ -1832,7 +2008,7 @@ static void native_menu(void)
     }
     if (!choice) {
         say("GLOS-BOOT menu chosen=1 glos");
-        return;
+        return 1;
     }
     k = (unsigned)choice - 1;
     say("GLOS-BOOT menu chosen=%d partition=%u %s", choice + 1, entry[k] + 1, names[k]);
@@ -1845,6 +2021,7 @@ static void native_menu(void)
             say("GLOS-BOOT menu active=%u", entry[k] + 1);
     }
     native_chain(mbr + 446, entry[k], bs[k]);
+    return 1;                                   /* (not reached: the other system has the PC) */
 }
 
 /* How the BIOS reaches the disk GLOS started from, where it says: INT 13h 48h's interface type (EDD 3.0: the
