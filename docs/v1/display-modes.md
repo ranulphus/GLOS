@@ -202,6 +202,15 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
     full-screen Terminal stays graphical at the desktop's size. Checked on the benches' monitors: an LCD on VGA
     may sample 132-column text at the wrong width; the 8x8 font of the 43- and 50-row modes is the BIOS's, code
     page 437 unless GLOS loads DOS's.
+    **Built 2026-12-01 (branch `modes-m10`):** `[shell] text_mode` (beside `[shell] prompt`: the Control Panel's
+    Shell page), `[program NAME] text_mode = keep`. The VM thread sets it (display_text: mode 3; mode 3 and the 8x8
+    font for 80x50; the BIOS's VESA text mode of the size for 132 columns, 80x25 where it has none, its text modes
+    said: 86Box's S3 has 132x25/43/50, its G400 132x43 alone). The console sets it before its first screen, and
+    again after a DOS program: the program's 80x25 screen taken into its cells first, then the size, then the
+    cells redrawn. A program at the prompt starts in 80x25 (the screen cleared, a mode set's) unless its profile
+    keeps the wide mode; its session's starting mode is then 3, so its end doesn't set the wide one's number as
+    a plain mode. glos shot --text reads a VESA text mode of GLOS's. The Control Panel's Programs page scrolls too
+    (its last rows were past the page before). Loop A: display's text cases (S3 132x43 and 80x50; G400 132x43).
 11. Then the gates, the benches' monitors, and the owner's merge and push.
 
 ## Tests

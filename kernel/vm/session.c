@@ -546,6 +546,15 @@ void session_exec(const struct trapframe *tf)
     ses.grab = 0;
     ses.n++;
     ses.prof = profile_for(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog, &ses.prof_copy);
+    /* (display modes M10: 80x25 for it, unless its profile keeps the console's wide text: [program NAME]
+       text_mode = keep) */
+    if (!ses.console && !ses.hint) {
+        char sec[24], v[8];
+        ksnprintf(sec, sizeof sec, "program %s", ses.prog);
+        display_text_session(kcfg_get(sec, "text_mode", v, sizeof v) >= 0 && !strcmp(v, "keep"));
+        /* (the mode it starts in: 3 now, not the wide one's number, which its end would set again as a plain mode) */
+        ses.mode = vm_rd8(0x449);
+    }
     {                                           /* (phase F) its own pad mapping: the virtual game port's while it runs */
         char jm[48];
         if (kcfg_profile_key(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog, "joymap", jm, sizeof jm) > 0)

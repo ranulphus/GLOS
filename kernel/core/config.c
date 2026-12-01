@@ -22,6 +22,7 @@
 #include "cache.h"
 #include "clock.h"
 #include "display.h"
+#include "lcon.h"
 #include "gpu.h"
 #include "joy.h"
 #include "usb.h"
@@ -596,6 +597,8 @@ void kcfg_apply(const char *section, const char *key, const char *v)
             display_ask(DISPLAY_ON, w, h, b);
     } else if (same(section, "display") && same(key, "refresh")) {
         display_refresh_changed();
+    } else if (same(section, "shell") && same(key, "text_mode")) {
+        lcon_text_mode_changed();               /* (display modes M10: the PC's screen at its next turn) */
     } else if (same(section, "display") && (same(key, "quarter") || same(key, "aspect"))) {
         display_quarter_changed();              /* (display modes M6: the modes listed again) */
     } else if (same(section, "display") && same(key, "gpu_watchdog")) {

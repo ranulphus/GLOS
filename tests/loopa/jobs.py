@@ -6560,20 +6560,20 @@ def dosvbe_case(profile, vcard, card, how):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1440x900x8"), ("bf6", "virge", "ne2kpci", "720x450x16")]
+VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1280x768x8"), ("bf6", "virge", "ne2kpci", "640x384x16")]
 
 
 def virge_case(profile, vcard, card, mode):
     """The ViRGE's own modes (display modes M8; RetroGPU's hal/src/virge/mode.c): 86Box's ViRGE/DX, whose BIOS has
-    no 1440x900, with a made-up 1440x900 monitor (CVT's reduced blanking, 88.75 MHz) as its EDID's override.
-    1440x900x8: GLOS's timing from a BIOS mode of the depth (the DCLK 88.75 MHz). 720x450x16: the quarter, half
-    the clock across and each line scanned twice (zoom=2; at 16 bits two DCLKs a pixel: 88.75 MHz again). Either
-    way the monitor's own rate (59.90 Hz) counted by the retraces, glos display's size, the shot's."""
+    no 1280x768, with a made-up 1280x768 monitor (CVT's reduced blanking, 68.25 MHz: under the 80 MHz an 8-bit mode
+    takes without the DAC's pixel multiplexing) as its EDID's override. 1280x768x8: GLOS's timing from a BIOS mode
+    of the depth. 640x384x16: the quarter, half the clock across and each line scanned twice (zoom=2). Either way
+    the monitor's own rate (60.0 Hz) counted by the retraces, glos display's size, the shot's."""
     import time
     tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
     w, h = (int(x) for x in mode.split("x")[:2])
     cfg = ["--file", batfile("virgeown-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
-    edid = made_edid("GLS", 0x1440, "GLOS WXGA+ 19", (88750, 1440, 48, 32, 80, 900, 3, 6, 17, 1, 0), ())
+    edid = made_edid("GLS", 0x1280, "GLOS WXGA 15", (68250, 1280, 48, 32, 80, 768, 3, 7, 12, 1, 0), ())
     path = os.path.join(ROOT, "out", "bat", "virgeown-%s" % tag, "BOX0000.BIN")
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "wb").write(edid)
@@ -6587,12 +6587,12 @@ def virge_case(profile, vcard, card, mode):
             time.sleep(0.5)
         log = agent.log()
         checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=virge", log) is not None
-        checks["set"] = ("GLOS-DISPLAY own %s total=1600x926 pclk=88750" % mode) in log \
-            and (" ref=14318 " in log) and ("zoom=%d" % (1440 // w)) in log
+        checks["set"] = ("GLOS-DISPLAY own %s total=1440x790 pclk=68250" % mode) in log \
+            and (" ref=14318 " in log) and ("zoom=%d" % (1280 // w)) in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
         hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
         info += " hz=%.2f" % hz
-        checks["hz"] = abs(hz - 59.90) < 0.6
+        checks["hz"] = abs(hz - 60.0) < 0.6
         out = agent.ssh("glos display")[1]
         checks["size"] = ("%dx%d" % (w, h)) in out
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
@@ -6617,7 +6617,7 @@ CENTRE_CASES = [("bf6", "g400", "ne2kpci", "1024x768x16"), ("bf6", "g400", "ne2k
 def centre_case(profile, vcard, card, mode):
     """A narrow mode centred on a widescreen monitor (display modes M9; [display] aspect = centre): the made-up
     1920x1080 monitor on 86Box's G400 (1024x768x16 at its own pixels; 640x480x16 twice as large, zoom 2: 1280x960)
-    or the made-up 1440x900 one on its ViRGE (640x480x8: twice wouldn't fit). The monitor's native timing kept (its
+    or the made-up 1280x768 one on its ViRGE (640x480x8: twice wouldn't fit). The monitor's native timing kept (its
     totals and clock in the log, its rate by the retraces), the list's entry centred, glos shot the mode's size."""
     import time
     virge = vcard == "virge"
@@ -6626,8 +6626,8 @@ def centre_case(profile, vcard, card, mode):
     cfg = ["--file", batfile("centre-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode, "aspect = centre"])
            + "=/TEST/GLOS.CFG"]
     if virge:
-        edid = made_edid("GLS", 0x1440, "GLOS WXGA+ 19", (88750, 1440, 48, 32, 80, 900, 3, 6, 17, 1, 0), ())
-        total, pclk, rate, nw, nh = "1600x926", 88750, 59.90, 1440, 900
+        edid = made_edid("GLS", 0x1280, "GLOS WXGA 15", (68250, 1280, 48, 32, 80, 768, 3, 7, 12, 1, 0), ())
+        total, pclk, rate, nw, nh = "1440x790", 68250, 60.0, 1280, 768
     else:
         edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
         total, pclk, rate, nw, nh = "2200x1125", 148500, 60.0, 1920, 1080
@@ -6667,6 +6667,69 @@ def centre_case(profile, vcard, card, mode):
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("centre-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+TEXT_CASES = [("bf6", "vbe", "ne2kpci", "132x43"), ("bf6", "g400", "ne2kpci", "132x43"),
+              ("bf6", "vbe", "ne2kpci", "80x50")]
+
+
+def text_case(profile, vcard, card, size):
+    """The console's text modes (display modes M10; [shell] text_mode): GLOS with no desktop, the PC's own screen
+    at 132x43 (the BIOS's VESA text mode of the size: 86Box's S3 and G400; the G400's BIOS has no other 132-column
+    one) or 80x50 (the 8x8 font). The
+    BIOS's data area says the size; a line of 100 characters typed at the prompt fits on one row (132 columns); a
+    DOS program run there (ECHOARGS) has 80x25 (it starts in it, the screen cleared by the mode's set: no profile
+    keeps the wide mode), and when it has ended the prompt is at the wide size again, the program's lines kept
+    above it."""
+    import time
+    tag = "%s-%s-%s" % (profile, vcard, size)
+    cols, rows = (int(x) for x in size.split("x"))
+    cfg = ["--file", batfile("text-%s/GLOS.CFG" % tag, ["[shell]", "text_mode = " + size]) + "=/TEST/GLOS.CFG",
+           "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE"]
+    agent = Agent("text-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START text", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def lines():
+        return [l for l in agent.ssh("glos shot --text")[1].replace("\r", "").split("\n") if not l.startswith("cursor=")]
+
+    def wait_for(pred, limit=60):
+        t9 = time.time()
+        while time.time() - t9 < limit:
+            if pred():
+                return True
+            time.sleep(0.5)
+        return False
+    try:
+        want = r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d)" % (cols, rows, cols, rows, rows)
+        checks["set"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
+        checks["screen"] = wait_for(lambda: len(lines()) >= rows - 1, 60)
+        info += " rows=%d" % len(lines())
+        if cols > 80:
+            agent.ssh("glos type echo " + "x" * 100 + "\\n")
+            checks["wide"] = wait_for(lambda: any("x" * 100 in l for l in lines()), 30)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        agent.ssh("glos type echoargs WIDE\\n")
+        checks["program"] = wait_for(lambda: len(re.findall(r"GLOS-DISPLAY text %dx%d" % (cols, rows), agent.log()))
+                                     >= 2, 120)
+        got = lines()
+        # (its 80x25 began blank, a mode set's: what it wrote is kept when the console's size comes back)
+        checks["kept"] = wait_for(lambda: any("echoargs: 1 arguments" in l for l in lines()), 30)
+        checks["after"] = len(lines()) >= rows - 1
+        with open(os.path.join(ROOT, "out", "text-" + tag, "screen.txt"), "w") as f:
+            f.write("\n".join(lines()) + "\n")  # (the screen at the end, for a failure's reading)
+        if not checks["kept"]:
+            info += " screen=%r" % got[-6:]
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("text-" + tag, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
@@ -17915,7 +17978,7 @@ def main():
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
         only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
-        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe", "virge", "centre") else matrix(display_case, cases, a.jobs)
+        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe", "virge", "centre", "text") else matrix(display_case, cases, a.jobs)
         if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
@@ -17932,6 +17995,8 @@ def main():
             res += matrix(virge_case, [c for c in VIRGE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "centre"):        # (M9: narrow modes centred on a widescreen monitor)
             res += matrix(centre_case, [c for c in CENTRE_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "text"):          # (M10: the console's text modes)
+            res += matrix(text_case, [c for c in TEXT_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

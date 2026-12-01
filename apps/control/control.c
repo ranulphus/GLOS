@@ -939,7 +939,7 @@ int main(int argc, char **argv)
             b = gui_hbox(left, 6, 0);
             gui_button(b, GUI_T("&New..."), prog_new, 0);
             prog_remove = gui_button(b, GUI_T("&Remove"), prog_del, 0);
-            form = gui_form(row);
+            form = gui_form(gui_scroll(row));   /* (more rows than a 640x480 page: it scrolls, M10) */
             gui_grow(form, 1);
         } else if (!strcmp(sec, "desktop")) {   /* its settings, and the desktop's look beside them (look.c) */
             row = gui_hbox(page, 10, 0);

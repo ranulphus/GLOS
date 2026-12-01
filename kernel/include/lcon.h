@@ -8,7 +8,8 @@ struct shsess;
 void lcon_init(void);                   /* its thread (agent mode alone); it waits for lcon_ready() */
 void lcon_ready(void);                  /* the VM thread, at its idle screen for the first time */
 int lcon_on(void);                      /* 0 once it is known to be off ([shell] prompt = off, no agent, leaving) */
-void lcon_leave(void);                  /* GLOS is leaving: the screen and the keyboard are DOS's */
+void lcon_leave(void);
+void lcon_text_mode_changed(void);      /* (display modes M10) [shell] text_mode changed: set at the next turn */                  /* GLOS is leaving: the screen and the keyboard are DOS's */
 int lcon_key(u8 b);                     /* (interrupts off) a byte from the keyboard: 1 if the terminal took it */
 void lcon_note(const char *text);       /* (any context) a line the person at the PC should see: above the prompt */
 void lcon_network(const char *ip, const char *name);     /* ... the network has an address (ip), or has lost it (0) */

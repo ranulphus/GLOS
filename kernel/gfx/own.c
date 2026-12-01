@@ -46,6 +46,9 @@ const char *own_family(void)
    CRTC counts two clocks a pixel: the pixel clock is held to half of it there (the RAMDAC's own rate, cautiously),
    half the clock for a quarter. */
 #define VIRGE_DCLK_MAX 135000u
+/* At 8 bits, past 80 MHz the ViRGE/DX's DAC wants its pixel multiplexing (CR67, SR15, SR18 bit 7: X.org's s3virge),
+   which a BIOS mode GLOS writes over sets only if it is fast itself: refused without it (DOS-GL's review). */
+#define VIRGE_DCLK_8 80000u
 
 u32 own_max_khz(void)
 {
@@ -71,7 +74,8 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom)
         return 0;
     switch (family()) {
     case F_MATROX: return pclk_khz <= mga_own_max_khz();       /* (the zoom repeats pixels at t's clock) */
-    case F_VIRGE: return pclk_khz * (bpp == 16 ? 2u : 1u) / (zoom ? zoom : 1u) <= VIRGE_DCLK_MAX;
+    case F_VIRGE:                               /* (8 bits: 80 MHz without the DAC's pixel multiplexing, below) */
+        return pclk_khz * (bpp == 16 ? 2u : 1u) / (zoom ? zoom : 1u) <= (bpp == 8 ? VIRGE_DCLK_8 : VIRGE_DCLK_MAX);
     }
     return 0;
 }
@@ -87,13 +91,16 @@ static int virge_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom
 {
     struct virge_crtc_set s;
     struct virge_pll p;
+    u8 sr18;
+    outb(0x3C4, 0x08), outb(0x3C5, 0x06);       /* (S3's sequencer registers unlocked: SR18 read) */
+    outb(0x3C4, 0x18), sr18 = inb(0x3C5);
     if (virge_crtc_compute(t, bpp, pitch_px, zoom, &s) != 0) {
         kprintf("GLOS-VIRGE own refused=crtc %ux%u total=%ux%u bpp=%u pitch=%u zoom=%u\n", t->h_active, t->v_active,
                 hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
         return -1;
     }
-    if (s.dclk_khz > VIRGE_DCLK_MAX || virge_pll_compute(s.dclk_khz, 14318, 270000, virge_device == 0x8A01 ? 7 : 3,
-                                                         &p) != 0) {
+    if (s.dclk_khz > VIRGE_DCLK_MAX || (bpp == 8 && s.dclk_khz > VIRGE_DCLK_8 && !(sr18 & 0x80))
+        || virge_pll_compute(s.dclk_khz, 14318, 270000, virge_device == 0x8A01 ? 7 : 3, &p) != 0) {
         kprintf("GLOS-VIRGE own refused=dclk dclk=%u\n", s.dclk_khz);
         return -1;
     }

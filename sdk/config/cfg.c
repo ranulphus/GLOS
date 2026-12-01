@@ -222,6 +222,10 @@ const struct cfg_key cfg_schema[] = {
       "As the shell: the batch file run first (empty: the boot drive's \\AUTOEXEC.BAT)" },
     { "shell", "console", CFG_TEXT, CFG_RESTART, 0, 127, "line", "", "C&onsole",
       "As the shell: run (through COMSPEC /C) instead of the prompt" },
+    { "shell", "text_mode", CFG_CHOICE, CFG_NOW, 0, 0, "80x25|80x50|132x25|132x43|132x50", "80x25", "&Text mode",
+      "The PC's own screen with GLOS's prompt (no desktop): its columns and rows. 132 columns where the card's BIOS has "
+      "the mode (VESA's text modes; 80x25 where it hasn't); DOS programs start in 80x25 unless their profile keeps "
+      "it (display modes M10)" },
     { "shell", "prompt", CFG_CHOICE, CFG_RESTART, 0, 0, "on|off", "on", "&Prompt on the PC's screen",
       "With no desktop: GLOS's shell at the PC's own screen and keyboard (off: a line that says GLOS runs)" },
     { "shell", "envsize", CFG_NUMBER, CFG_RESTART, 256, 32768, 0, "1024", "&Environment (bytes)",
@@ -262,6 +266,9 @@ const struct cfg_key cfg_schema[] = {
       "It runs at IOPL 3 with the PC's ports (PRD D20)" },
     { "program", "machine", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Own machine",
       "From the terminal, a DOS machine of its own beside others (text programs: N6c)" },
+    { "program", "text_mode", CFG_CHOICE, CFG_PROGRAM, 0, 0, "80x25|keep", "80x25", "Te&xt mode",
+      "At the PC's own prompt with a wider text mode ([shell] text_mode): 80x25 for it, or keep the wide one (a "
+      "program that asks the BIOS for its screen's size)" },
     { "program", "memory", CFG_NUMBER, CFG_PROGRAM, 0, 1048576, 0, "0", "&Memory (KB)",
       "The most DPMI memory it is given (0: no limit)" },
     { "program", "group", CFG_TEXT, CFG_NOW, 0, 31, "line", "", "Gro&up",

@@ -134,6 +134,10 @@ static struct {
     u32 vbe_mem;                                /* the card's memory, bytes (4F00h's) */
     u32 dos_cur;                                /* the one a program set, its index + 1 (0: none, or the BIOS's) */
     u32 dos_x, dos_y;                           /* its display start (4F07h) */
+    /* (M10) The PC's own text screen at a size of [shell] text_mode's (the console's, with no desktop). */
+    volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
+    int text_result;
+    u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
 
 /* The VGA's memory as the desktop leaves it: hidden behind a spare frame, or not there (a console job's). */
@@ -668,6 +672,25 @@ static u64 retrace(u64 limit)
    it), the middle one taken. Hundredths of a Hz, or 0 (no TSC: a 486; no retrace seen). Interrupts are off for
    up to 60 ms at a time. (A read of 3DAh also resets the attribute controller's flip-flop: a diagnostic, not for
    while a session programs the VGA.) */
+u32 display_measure_hz(void);
+
+/* (M8, DOS-GL's review) A mode of GLOS's own timing on the card: its refresh measured (the TSC against the PIT, the
+   middle of five frames) against the timing's, twice before it is given up: more than 3% off, the BIOS's mode goes
+   back (a clock or a scale wrong on a card: silicon tells what 86Box doesn't). 1 if right, or not measurable. */
+static int own_rate_ok(const struct hal_timing *t)
+{
+    u32 want = hal_timing_mhz(t), got = 0, i;   /* (thousandths of a Hz; hundredths measured) */
+    for (i = 0; i < 2; i++) {
+        got = display_measure_hz();
+        if (!got || !want)
+            return 1;                           /* (no TSC: a 486) */
+        if (got * 10u * 100u >= want * 97u && got * 10u * 100u <= want * 103u)
+            return 1;
+    }
+    kprintf("GLOS-DISPLAY own error=rate want=%u.%03u got=%u.%02u\n", want / 1000, want % 1000, got / 100, got % 100);
+    return 0;
+}
+
 u32 display_measure_hz(void)
 {
     u32 f, i, k, c, p[5];
@@ -1355,7 +1378,7 @@ static int mode_set(void)
     if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
         const struct own_mode *o = &d.own[d.own_i];
         u32 px = own_pitch_px(d.w, d.bpp);      /* (the framebuffer's) */
-        if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0) {
+        if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
             memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
             r.eax = 0x4F02;
             r.ebx = d.mode | 0x4000u;
@@ -1740,7 +1763,7 @@ int display_ask(int what, u32 w, u32 h, u32 bpp)
     return r;
 }
 
-int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask || d.edid_ask; }
+int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.app_ask || d.edid_ask || d.text_ask; }
 
 /* (display modes M7) GLOS.CFG read (the settings thread): with no desktop, the modes are listed all the same, once
    (by the VM thread, idle), so that DPMI programs' VBE has GLOS's own; a card without GLOS's mode setter has none. */
@@ -1806,9 +1829,96 @@ void display_power_post(int state)
 
 static void turn(int what);
 
+/* (M10) The text screen at cols x rows (the VM thread, idle): 80x25 by mode 3; 80x50 by mode 3 and the 8x8 font
+   (INT 10h 1112h); 132 columns by the BIOS's VESA text mode of the size (4F01h: a text mode, its size in characters).
+   0, or -1 (the BIOS hasn't it: 80x25). */
+static int text_set(u32 cols, u32 rows)
+{
+    struct rmregs r;
+    u16 list[128];
+    u8 m[64];
+    u32 n, i;
+    memset(&r, 0, sizeof r);
+    if (cols == 80) {
+        r.eax = 0x0003;
+        vbe(&r);
+        if (rows == 50) {
+            memset(&r, 0, sizeof r);
+            r.eax = 0x1112;                     /* (the 8x8 font: 50 rows) */
+            vbe(&r);
+        }
+        d.text_wide = rows != 25;
+        kprintf("GLOS-DISPLAY text %ux%u rows=%u\n", cols, rows, vm_rd8(0x484) + 1u);
+        return vm_rd8(0x484) + 1u == rows ? 0 : -1;
+    }
+    char have[64];
+    u32 hn = 0;
+    have[0] = 0;
+    n = bios_modes(list, ARRAY_SIZE(list));
+    for (i = 0; i < n; i++) {
+        if (!describe(list[i], m) || (le16(m) & 0x11) != 0x01)
+            continue;                           /* (a text mode the BIOS supports) */
+        if (hn + 10 < sizeof have)
+            hn += (u32)ksnprintf(have + hn, sizeof have - hn, " %ux%u", le16(m + 0x12), le16(m + 0x14));
+        if (le16(m + 0x12) == cols && le16(m + 0x14) == rows) {
+            memset(&r, 0, sizeof r);
+            r.eax = 0x4F02;
+            r.ebx = list[i];
+            if (vbe(&r)) {
+                d.text_wide = 1;
+                kprintf("GLOS-DISPLAY text %ux%u mode=%x bda=%ux%u\n", cols, rows, list[i],
+                        vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, vm_rd8(0x484) + 1u);
+                return 0;
+            }
+        }
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    vbe(&r);
+    d.text_wide = 0;
+    kprintf("GLOS-DISPLAY text %ux%u none: 80x25 (the BIOS's text modes:%s)\n", cols, rows, hn ? have : " none");
+    return -1;
+}
+
+/* (M10) The text screen at cols x rows, made by the VM thread (any thread that may wait: the console's): 0, or -1
+   (not made: 80x25 then, or the VM busy ten seconds). */
+int display_text(u32 cols, u32 rows)
+{
+    u32 f = irq_save(), until = timer_ticks() + 10 * 1024u;
+    int r;
+    d.text_ask = cols << 16 | rows;
+    vm_kick();
+    while (d.text_ask && thread_wait(&d.asked, until))
+        ;
+    r = d.text_ask ? -1 : d.text_result;
+    d.text_ask = 0;
+    irq_restore(f);
+    return r;
+}
+
+int display_text_wide(void) { return d.text_wide; }
+
+/* (M10) A program starts with the PC's own text screen (no desktop): 80x25 again, unless its profile keeps the
+   wide mode ([program NAME] text_mode = keep). The VM thread. */
+void display_text_session(int keep)
+{
+    if (!d.on && d.text_wide && !keep) {
+        text_mode();
+        d.text_wide = 0;
+    }
+}
+
 void display_vm_turn(void)
 {
     int what;
+    if (d.text_ask) {                           /* (M10: the console's text screen) */
+        u32 f;
+        d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
+        f = irq_save();
+        d.text_ask = 0;
+        thread_wake(&d.asked);
+        irq_restore(f);
+    }
     if (d.list_ask || d.power_ask || d.edid_ask) {
         u32 f;
         if (d.list_ask && !d.edid_asked) {      /* (no mode set before it, the desktop's: the monitor first, M7) */

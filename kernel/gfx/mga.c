@@ -364,7 +364,8 @@ int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u3
                 hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
         return -1;
     }
-    if (mga_pll_compute(t->pclk_khz, ref_khz, mga.family == MGA_FAMILY_G400 ? 310000 : max, &p) != 0) {
+    if (mga_pll_compute(t->pclk_khz, ref_khz, mga.family == MGA_FAMILY_G400 ? 310000 : max,
+                        mga.family == MGA_FAMILY_G400, &p) != 0) {
         kprintf("GLOS-MGA own refused=pll pclk=%u ref=%u\n", t->pclk_khz, ref_khz);
         return -1;
     }

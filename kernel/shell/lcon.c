@@ -75,7 +75,8 @@ static int geom(struct geom *g)
     g->page = vm_rd8(0x462);
     g->cols = vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8;
     g->rows = vm_rd8(0x484) + 1u;
-    if ((mode != 2 && mode != 3 && mode != 7) || g->cols < 40 || g->cols > VT_COLS_MAX || g->rows < 25
+    if ((mode != 2 && mode != 3 && mode != 7 && !display_text_wide()) || g->cols < 40 || g->cols > VT_COLS_MAX
+        || g->rows < 25
         || g->rows > VT_ROWS_MAX || g->page > 7)
         return 0;
     g->scr = (u16 *)vm_ptr((mode == 7 ? 0xB0000u : 0xB8000u) + g->page * (vm_rd8(0x44C) | (u32)vm_rd8(0x44D) << 8));
@@ -89,7 +90,7 @@ static int ours(void)
     if (l.off || display_desktop_bpp() || display_fb() || agent_vm_screen())
         return 0;
     mode = session_bios_mode();
-    return mode == 2 || mode == 3 || mode == 7;
+    return mode == 2 || mode == 3 || mode == 7 || display_text_wide();     /* (M10: a VESA text mode of GLOS's) */
 }
 
 /* A colour of the sixteen as xterm numbers it and as the VGA does: red and blue change places. */
@@ -181,6 +182,50 @@ static int adopt(void)
     if (t->x)                                   /* (a program's last line had no end: ours start on a fresh row) */
         vt_feed(t, (const unsigned char *)"\r\n", 2);
     return 1;
+}
+
+/* (display modes M10) [shell] text_mode: the PC's screen set to that size where it isn't (80x25, 80x50, 132x25,
+   132x43, 132x50: the card's BIOS's text modes; 80x25 where it hasn't one). 1 if a mode was set. */
+static volatile u8 want_widen;
+
+static int widen(void)
+{
+    char v[12];
+    u32 c = 0, r = 0, i = 0;
+    struct geom g;
+    if (kcfg_get("shell", "text_mode", v, sizeof v) < 0 || !v[0])
+        return 0;
+    for (; v[i] >= '0' && v[i] <= '9'; i++)
+        c = c * 10 + (u32)(v[i] - '0');
+    for (i += v[i] == 'x'; v[i] >= '0' && v[i] <= '9'; i++)
+        r = r * 10 + (u32)(v[i] - '0');
+    if (!c || !r || !geom(&g) || (g.cols == c && g.rows == r))
+        return 0;
+    display_text(c, r);
+    return 1;
+}
+
+/* After a size changed: the terminal's cells kept at the new size (the screen redrawn whole). */
+static void resized(void)
+{
+    struct geom g;
+    int y;
+    if (!geom(&g))
+        return;
+    vt_resize(l.vt, (int)g.cols, (int)g.rows);
+    if (l.s)
+        shsess_resize(l.s, g.cols, g.rows);
+    for (y = 0; y < l.vt->rows; y++)
+        l.vt->dirty[y] = 1;
+}
+
+/* (M10) The setting changed (the settings thread): the next turn sets it. */
+void lcon_text_mode_changed(void)
+{
+    u32 f = irq_save();
+    want_widen = 1;
+    thread_wake(&l.wq);
+    irq_restore(f);
 }
 
 static void say(const char *text)
@@ -413,6 +458,9 @@ static void turn(void)
     if (!l.had) {
         if (!adopt())
             return;
+        /* (M10: the program's screen kept in the terminal's cells, the console's own size again) */
+        if (widen())
+            resized();
         l.had = 1;
         l.seen = had;
         f = irq_save();
@@ -425,6 +473,11 @@ static void turn(void)
             shsess_redraw(l.s);                 /* (another session's program wrote over the prompt: the prompt
                                                    again, below. After its own program the session writes its
                                                    prompt itself) */
+    }
+    if (want_widen) {                           /* (M10: [shell] text_mode changed) */
+        want_widen = 0;
+        if (widen())
+            resized();
     }
     for (;;) {
         u8 b;
@@ -496,6 +549,8 @@ static void lcon_thread(void *arg)
                                                    after ten seconds: AUTOEXEC.BAT without a terminal) */
             nap(128);
         }
+        if (widen() && !geom(&g))               /* (M10: the console's own size first: [shell] text_mode) */
+            continue;
         vt_init(l.vt, (int)g.cols, (int)g.rows);
         if (!adopt()) {
             nap(128);

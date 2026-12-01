@@ -3310,8 +3310,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         u8 mode = session_bios_mode(), page = vm_rd8(0x462);
         u32 cols = vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, rows = vm_rd8(0x484) + 1u, x, y;
         int cp = kcfg_region()->codepage ? kcfg_region()->codepage : 437;
-        if ((mode != 2 && mode != 3 && mode != 7) || display_fb() || cols < 40 || cols > 132 || rows < 25 || rows > 60
-            || page > 7) {
+        if ((mode != 2 && mode != 3 && mode != 7 && !display_text_wide()) || display_fb() || cols < 40 || cols > 132
+            || rows < 25 || rows > 60 || page > 7) {   /* (M10: a VESA text mode GLOS set, its own number in 40:49h) */
             say(ch, 1, "glos shot --text: the screen is not in a text mode (glos shot has its picture)\n");
             ssh_chan_exit(ch, 1);
         } else {

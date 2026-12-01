@@ -144,6 +144,10 @@ for "draw this again" and must not be trusted for "this is hidden".
 - **Narrow modes on a widescreen monitor** (display modes M9): `[display] aspect = centre` shows a 4:3 or 5:4 mode in
   the middle at its own pixels (twice as large where that fits), with black bars, on the monitor's native timing
   (an own mode: Matrox G100-G400, the ViRGE); stretch (the default) leaves it to the monitor.
+- **The console's text modes** (display modes M10): `[shell] text_mode = 80x25 | 80x50 | 132x25 | 132x43 | 132x50` for
+  the PC's own screen with GLOS's prompt and no desktop (132 columns where the card's BIOS has the VESA text mode:
+  `GLOS-DISPLAY text 132x43 mode=10a`; else 80x25, its text modes said). DOS programs started there have 80x25
+  unless their profile says `text_mode = keep`; the console's size comes back after them, their screen kept.
 - **DOS programs' VBE** (display modes M7): a DPMI program (DOS/4GW's and DJGPP's games, DOS-GL) is shown GLOS's
   own modes beside the BIOS's in 4F00h's list (numbers from 160h; a linear framebuffer only) and can set them
   (4F02h: the BIOS's mode of the depth, then GLOS's timing; `GLOS-DISPLAY dos mode=160 1920x1080x32 ...`);

@@ -71,7 +71,10 @@ struct trapframe;
 struct rmregs;
 int display_vbe(struct trapframe *from, struct rmregs *r);      /* (display modes M7) a DPMI program's INT 10h:
                                                                    GLOS's own modes in its VBE; 1 if answered */
-void display_cfg_settled(void);                 /* (M7) GLOS.CFG read: with no desktop, the modes listed once */
+void display_cfg_settled(void);
+int display_text(u32 cols, u32 rows);           /* (M10) the PC's text screen at that size (a thread that may wait) */
+int display_text_wide(void);                    /* (M10) a text mode GLOS set other than 80x25 is on */
+void display_text_session(int keep);            /* (M10) a program's start: 80x25 again unless it keeps the mode */                 /* (M7) GLOS.CFG read: with no desktop, the modes listed once */
 int display_quiet(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, int app);    /* a program's INT 10h while the desktop
                                                    has the screen: 1 if answered here, not by the BIOS */
 
