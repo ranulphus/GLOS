@@ -189,7 +189,7 @@ class Background(subprocess.Popen):
 # own files where the case has them (C:\TEST: the loader's command line says so); a case that can't be made one
 # (GLOS.EXE /RUN, /ROUNDTRIP, HIMEM's XMS mode, the DOS's COMMAND.COM under GLOS, a game's own disk, no GLOS at
 # all) is hosted only, and skipped.
-NATIVE = bool(os.environ.get("LOOPA_NATIVE"))
+NATIVE = os.environ.get("LOOPA_NATIVE", "") not in ("", "0")   # (merge-gate.sh: 1 unless LOOPA_NATIVE=0, N7)
 NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=")
 HX_TOOLS = ("UTEXIT.COM", "SERSAY.COM", "WAITSEC.COM", "REBOOT.COM", "VMODE.COM", "KEYWAIT.COM", "VECCHK.COM", "SBCHK.COM")
 _native_lock = threading.Lock()
