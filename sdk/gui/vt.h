@@ -57,6 +57,10 @@ struct vt {
     int gfx_set, gfx_w, gfx_h;
     unsigned gfx_id;
     char gfx_mode[8];
+    /* (N6f.3) a GLOS machine's program has the screen: any 7801 seen since its alternate screen came (gfx, or the
+       text a machine announces with it), cleared when the alternate screen goes. Alt+Enter is then its: the
+       terminal sends ESC ] 7801 ; full BEL, never to a shell or a remote host. */
+    int machine;
     unsigned char dirty[VT_ROWS_MAX];   /* rows changed since the terminal last drew */
     int bell;
     char reply[64];                     /* bytes to send back (DSR, DA): the terminal sends and clears them */

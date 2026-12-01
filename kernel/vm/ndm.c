@@ -30,6 +30,7 @@
 #include "glos/cp.h"
 #include "ndm.h"
 #include "ndscreen.h"
+#include "vgasave.h"
 #include "sched.h"
 #include "session.h"
 #include "v86dec.h"
@@ -195,6 +196,14 @@ struct ndm {
     /* the screen machine (N6f): it has the PC's own card, full-screen (ndscreen.c), its A0000h-BFFFFh the card's
        memory and its VGA's ports the card's; the PS/2 mouse's packet as it comes */
     u8 full, aux[3], aux_n, kext, seq_idx, kseen, mouse_on;
+    /* switched away from (N6f.2): asked by Ctrl+Alt+Tab (sw_req), paused while away (its thread asleep on pq), the
+       card's state kept for its return */
+    u8 sw_req, away, full_alt;                  /* (sw_req: 1 Ctrl+Alt+Tab, 2 into full-screen, 3 back into its
+                                                   window: N6f.3; full_alt: it went full-screen by Alt+Enter, its
+                                                   text modes too stay on the card) */
+    u32 away_at;
+    struct vga_saved vs;
+    struct waitq pq;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -219,6 +228,9 @@ static void v_out(struct ndm *m, const char *s, u32 n);
 static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) */
 static int full_video(struct ndm *m, struct trapframe *tf);
 static void full_give(struct ndm *m);
+static void full_switch(struct ndm *m);
+static void screen_req(struct ndm *m);
+static int full_from_13h(struct ndm *m);
 static void kb_put(struct ndm *m, u8 b);
 static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons);
 
@@ -592,6 +604,8 @@ void ndm_idle(void)
 
     if (!vpic_pending(&m->pic) && !m->owed)
         thread_wait(&m->wq, timer_ticks() + vpit_until(&m->pit));
+    if (m->sw_req)
+        screen_req(m);
 }
 
 int ndm_screen_fault(u32 lin, u32 err)
@@ -629,8 +643,8 @@ void ndm_mix(s32 *acc, u32 frames, u32 rate)
     u32 i, n = frames > 512 ? 512 : frames;
 
     for (m = machines; m; m = m->next) {
-        if (!m->sb_on || !vsb_playing(&m->sb))
-            continue;
+        if (!m->sb_on || m->away || !vsb_playing(&m->sb))
+            continue;                           /* (switched away from: paused, silent: the owner's, N6f) */
         memset(one, 0, n * 2 * sizeof one[0]);
         if (!vsb_mix(&m->sb, one, n, rate))
             continue;
@@ -672,8 +686,17 @@ u32 ndm_list(char *buf, u32 room)
     u32 n = 0, f = irq_save();
     struct ndm *m;
 
-    for (m = machines; m && n + 48 < room; m = m->next)
-        n += (u32)ksnprintf(buf + n, room - n, "%u %s %s\n", m->id, m->name, m->stop ? "ending" : "running");
+    for (m = machines; m && n + 128 < room; m = m->next)        /* (and its clock, screen and PIC: a stuck one's
+                                                   state at a glance) */
+    {
+        const struct trapframe *t = m->t ? (const struct trapframe *)(m->t->esp0 - sizeof *t) : 0;
+
+        n += (u32)ksnprintf(buf + n, room - n, "%u %s %s ticks=%u full=%u away=%u irr=%02x isr=%02x imr=%02x "
+                            "owed=%u at=%04x:%04x fl=%05x sw=%u\n", m->id, m->name, m->stop ? "ending" : "running",
+                            m->mem ? (u32)(m->mem[0x46C] | m->mem[0x46D] << 8 | m->mem[0x46E] << 16) : 0, m->full,
+                            m->away, m->pic.p[0].irr, m->pic.p[0].isr, m->pic.p[0].imr, m->owed,
+                            t ? t->cs & 0xFFFF : 0, t ? t->eip & 0xFFFF : 0, t ? t->eflags & 0xFFFFF : 0, m->sw_req);
+    }
     irq_restore(f);
     return n;
 }
@@ -689,6 +712,7 @@ int ndm_kill(u32 id)
         kprintf("GLOS-NDOS kill id=%u prog=%s\n", m->id, m->name);
         m->stop = 1;
         thread_wake(&m->kq);
+        thread_wake(&m->pq);                    /* (switched away from: it ends from there, N6f.2) */
     }
     irq_restore(f);
     return m ? 0 : -1;
@@ -706,6 +730,7 @@ static void end(struct ndm *m, int code, const char *why)
     if (m->full)
         full_give(m);                           /* (the desktop back; its own frames in its space again, before
                                                    the space goes: the card's pages are no frames of its) */
+    vga_saved_free(&m->vs);                     /* (switched away from: the card's state it kept, N6f.2) */
     dos_m_close(&m->dos);
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
@@ -1777,7 +1802,7 @@ static void full_give(struct ndm *m)
 
     if (screen_m == m)
         screen_m = 0;
-    m->full = 0;
+    m->full = 0, m->full_alt = 0;
     irq_restore(f);
     if (m->mouse_on) {
         vkbc_vmouse(0);
@@ -1785,6 +1810,229 @@ static void full_give(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+}
+
+/* Switched away from (Ctrl+Alt+Tab, on its own thread at a safe point: N6f.2): the card's state kept, the screen
+   the desktop's (or text) again, paused until it is brought back (its thread asleep: no ticks, its Sound Blaster
+   silent), or ended. Back: the screen taken, the mode set by the card's BIOS (its memory kept: it is all written
+   next), the state put back; its clock left behind, as a paused PC's would be. */
+static void full_switch(struct ndm *m)
+{
+    struct rmregs r;
+    u32 fl = irq_save(), f;
+
+    sti();
+    m->sw_req = 0;
+    if (!m->full || vga_save(&m->vs) != 0) {
+        if (m->full)
+            kprintf("GLOS-NDOS full prog=%s away=refused (no memory)\n", m->name);
+        irq_restore(fl);
+        return;
+    }
+    f = irq_save();
+    if (screen_m == m)
+        screen_m = 0;
+    m->full = 0, m->away = 1, m->away_at = timer_ticks();
+    irq_restore(f);
+    if (m->mouse_on) {
+        vkbc_vmouse(0);
+        m->mouse_on = 0;
+    }
+    screen_map(m, 0);
+    nds_give(m->id);
+    kprintf("GLOS-NDOS full prog=%s id=%u away\n", m->name, m->id);
+    for (;;) {
+        while (!m->sw_req && !m->stop)
+            thread_wait(&m->pq, 0);
+        if (m->stop)
+            break;
+        m->sw_req = 0;
+        if (nds_take(m->id) == 0)
+            break;                              /* (another machine has the screen: still away) */
+    }
+    if (m->stop) {
+        irq_restore(fl);
+        return;                                 /* (turn() ends it; its kept state goes with it) */
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = (m->mem[0x449] & 0x7F) | 0x80;      /* (its mode, the BIOS's data as the card's BIOS left it) */
+    nds_int(0x10, &r, NDS_NONE, 0, 0);
+    vga_restore(&m->vs);
+    vga_saved_free(&m->vs);
+    screen_map(m, 1);
+    m->mem[0x417] &= (u8)~0x0C;                 /* (Ctrl and Alt: their releases went elsewhere) */
+    m->pit.at = timer_ticks(), m->owed = 0;
+    f = irq_save();
+    m->full = 1, m->away = 0, m->aux_n = 0;
+    screen_m = m;
+    irq_restore(f);
+    if (!vkbc_vmouse_on()) {
+        vkbc_vmouse(1);
+        m->mouse_on = 1;
+    }
+    kprintf("GLOS-NDOS full prog=%s id=%u back after=%u\n", m->name, m->id, timer_ticks() - m->away_at);
+    irq_restore(fl);
+}
+
+/* A mode a window shows (N6e) that the card has too: text, CGA's 4, 5, 6, chained 13h. */
+static int windowable(u32 mode)
+{
+    mode &= 0x7F;
+    return mode <= 7 || mode == 0x13;
+}
+
+/* Alt+Enter in its window (N6f.3): its picture onto the card, full-screen. The mode set by the card's BIOS, its
+   memory, palette and cursor copied there; 13h's as full_from_13h's. Hercules' (no VGA mode) and a mode no window
+   shows: refused, said in the log. */
+static void full_enter(struct ndm *m)
+{
+    u32 kind = m->vga.st.kind, mode = m->vga.st.mode & 0x7F, cx = m->mem[0x450], cy = m->mem[0x451], n;
+    u8 shape_lo = m->mem[0x460], shape_hi = m->mem[0x461];
+    struct rmregs r;
+
+    if (m->full || m->away)
+        return;
+    if (kind == VGA_HGC || kind == VGA_OTHER) {
+        kprintf("GLOS-NDOS full prog=%s refused (%s)\n", m->name, kind == VGA_HGC ? "hercules" : "mode");
+        return;
+    }
+    if (kind == VGA_13H) {
+        if (full_from_13h(m) == 0)
+            m->full_alt = 1;
+        return;
+    }
+    n = kind == VGA_TEXT ? v_cols(m) * v_rows(m) * 2 : 0x4000;
+    if (full_take(m) != 0)
+        return;
+    memset(&r, 0, sizeof r);
+    r.eax = mode | 0x80;                        /* (its memory: copied next) */
+    nds_int(0x10, &r, NDS_NONE, 0, 0);
+    memcpy(vm_ptr(0xB8000), m->mem + TEXT_BASE, n);
+    if (kind == VGA_CGA4) {                     /* (its background and palette, as INT 10h 0Bh gives them) */
+        memset(&r, 0, sizeof r);
+        r.eax = 0x0B00, r.ebx = m->vga.st.cga_colour & 0x1F;
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        r.eax = 0x0B00, r.ebx = 0x0100 | ((m->vga.st.cga_colour >> 5) & 1);
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+    }
+    if (kind == VGA_TEXT) {                     /* (its cursor: its place and shape) */
+        memset(&r, 0, sizeof r);
+        r.eax = 0x0200, r.edx = cy << 8 | cx;
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        r.eax = 0x0100, r.ecx = (u32)shape_hi << 8 | shape_lo;
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+    }
+    full_bda(m);
+    m->full_alt = 1;
+    kprintf("GLOS-NDOS full prog=%s id=%u alt-enter mode=%02x\n", m->name, m->id, mode);
+}
+
+/* Alt+Enter on the card (N6f.3): back into its window, the card's memory and palette read into its own (13h's 64 KB
+   and DAC, CGA's 16 KB, a text screen's cells and cursor) before the screen goes back. Refused (still full-screen)
+   for a mode no window shows, or 13h unchained. */
+static void full_window(struct ndm *m)
+{
+    u32 mode = m->mem[0x449] & 0x7F, k, n;
+    u8 seq4;
+
+    if (!m->full)
+        return;
+    outb(0x3C4, 4);
+    seq4 = inb(0x3C5);
+    if (!windowable(mode) || (mode == 0x13 && !(seq4 & 0x08))) {
+        kprintf("GLOS-NDOS full prog=%s window refused mode=%02x\n", m->name, mode);
+        return;
+    }
+    if (mode == 0x13) {
+        if (!m->aframe[0] && vmem_take(m, m->aframe, 0xA0000, 16) != 0)
+            return;
+        vvga_mode(&m->vga, mode);
+        memcpy(m->mem + 0xA0000, vm_ptr(0xA0000), 64000);
+        m->vga.st.dac_mask = inb(0x3C6);
+        outb(0x3C7, 0);
+        for (k = 0; k < 256; k++)
+            m->vga.st.dac[k][0] = inb(0x3C9) & 63, m->vga.st.dac[k][1] = inb(0x3C9) & 63,
+            m->vga.st.dac[k][2] = inb(0x3C9) & 63;
+    } else {
+        vvga_mode(&m->vga, mode);
+        if (mode == 4 || mode == 5)
+            m->vga.st.cga_colour = m->mem[0x466];       /* (the BIOS's copy of CGA's colour register) */
+        n = mode >= 4 && mode <= 6 ? 0x4000 : v_cols(m) * v_rows(m) * 2;
+        memcpy(m->mem + TEXT_BASE, vm_ptr(0xB8000), n);
+    }
+    m->vga.st.changes++;
+    full_give(m);
+    kprintf("GLOS-NDOS full prog=%s id=%u window mode=%02x\n", m->name, m->id, mode);
+}
+
+/* A request at a safe point of its own thread (turn, its idle and key waits): N6f.2's switch, N6f.3's two ways. */
+static void screen_req(struct ndm *m)
+{
+    u8 r = m->sw_req;
+    u32 fl = irq_save();
+
+    sti();
+    m->sw_req = 0;
+    if (r == 1)
+        full_switch(m);
+    else if (r == 2)
+        full_enter(m);
+    else if (r == 3)
+        full_window(m);
+    irq_restore(fl);
+}
+
+/* Machine id full-screen (on) or back in its window (glos ndos full and window; the Terminal's ESC ] 7801 ; full
+   BEL): 0, or -1 (no such machine). Made at its next safe point. */
+int ndm_full(u32 id, int on)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    if (m) {
+        m->sw_req = on ? 2 : 3;
+        thread_wake(&m->kq);
+        thread_wake(&m->wq);
+    }
+    irq_restore(f);
+    return m ? 0 : -1;
+}
+
+/* Alt+Enter on the card (vkbc.c, the keyboard's interrupt): 1 if the machine with the screen is in a mode its
+   window shows (it goes back there), else 0 (the key is its program's). */
+int ndm_screen_window(void)
+{
+    struct ndm *m = screen_m;
+
+    if (!m || !windowable(m->mem[0x449]))
+        return 0;
+    m->sw_req = 3;
+    thread_wake(&m->kq);
+    thread_wake(&m->wq);
+    return 1;
+}
+
+/* Ctrl+Alt+Tab (vkbc.c, the keyboard's interrupt): the machine with the screen switched away from, or, with none,
+   the one switched away from last brought back. 1 if there was one (the key is then GLOS's). */
+int ndm_screen_switch(void)
+{
+    struct ndm *m = screen_m, *k;
+    u32 f = irq_save();
+
+    if (!m)
+        for (k = machines; k; k = k->next)
+            if (k->away && !k->stop && (!m || (s32)(k->away_at - m->away_at) > 0))
+                m = k;
+    if (m) {
+        m->sw_req = 1;
+        thread_wake(&m->kq);
+        thread_wake(&m->wq);
+        thread_wake(&m->pq);
+    }
+    irq_restore(f);
+    return m != 0;
 }
 
 /* A windowed 13h program unchains its memory (mode X: no window can show it): the screen taken, 13h set on the
@@ -1807,7 +2055,7 @@ static int full_from_13h(struct ndm *m)
     outb(0x3C8, 0);
     for (k = 0; k < 256; k++)
         outb(0x3C9, m->vga.st.dac[k][0]), outb(0x3C9, m->vga.st.dac[k][1]), outb(0x3C9, m->vga.st.dac[k][2]);
-    kprintf("GLOS-NDOS full prog=%s from=13h (unchained)\n", m->name);
+    kprintf("GLOS-NDOS full prog=%s from=13h\n", m->name);
     return 0;
 }
 
@@ -1822,8 +2070,9 @@ static int full_video(struct ndm *m, struct trapframe *tf)
     int where = NDS_NONE;
     u32 len = 0;
 
-    if (ah == 0x00 && ((al & 0x7F) <= 3 || (al & 0x7F) == 7)) {
-        full_give(m);                           /* (text: in its window again) */
+    if (ah == 0x00 && ((al & 0x7F) <= 3 || (al & 0x7F) == 7) && !m->full_alt) {
+        full_give(m);                           /* (text: in its window again; not one put full-screen by
+                                                   Alt+Enter, N6f.3) */
         return 0;
     }
     if (ah == 0x11 && al == 0x30)
@@ -2522,8 +2771,10 @@ static void out8(struct ndm *m, u32 port, u8 v)
     if (!m->full && port == 0x3C4)
         m->seq_idx = v;                         /* (the sequencer's index, for mode X below) */
     if (!m->full && port == 0x3C5 && m->seq_idx == 4 && !(v & 0x08) && m->vga.st.kind == VGA_13H
-        && full_from_13h(m) == 0)
+        && full_from_13h(m) == 0) {
+        kprintf("GLOS-NDOS full prog=%s unchained\n", m->name);
         outb(0x3C4, m->seq_idx);                /* (chain-4 off: mode X, full-screen, N6f; the write made below) */
+    }
     if (m->full && port >= 0x3B0 && port < 0x3E0) {
         outb(port, v);                          /* (full-screen: the card's own VGA, N6f) */
         return;
@@ -2769,6 +3020,8 @@ void ndm_exception(struct trapframe *tf)
    the next once the last one's interrupt has ended); its screen's changes to its reader; its keys to its 8042. */
 static void turn(struct ndm *m)
 {
+    if (m->sw_req)
+        screen_req(m);                          /* (Ctrl+Alt+Tab, Alt+Enter: between its instructions, N6f) */
     if (m->stop)
         end(m, 255, "stopped");
     seq_due(m);
@@ -2859,7 +3112,9 @@ static int key_wait(void *ctx)
     if (m->stop || m->gone || (m->eof && !m->full))
         return -1;                              /* (full-screen, its keys are the PC's keyboard's: its stream's
                                                    end is no end of its input, N6f) */
-    thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));  /* (a second at most: then it looks again; a
+    thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));
+    if (m->sw_req)
+        screen_req(m);                          /* (its INT 16h's wait: a safe point too, N6f) */  /* (a second at most: then it looks again; a
                                                    held Esc's key in 30 ms) */
     f = irq_save();
     seq_due(m);
@@ -2968,6 +3223,15 @@ void ndm_type(struct ndm *m, const u8 *b, u32 n)
         if (m->seq_n && c == 0x1B)              /* (a new Esc: the old sequence as it is first) */
             seq_done(m);
         m->seq[m->seq_n++] = c, m->seq_at = timer_ticks();
+        if (m->seq_n >= 2 && m->seq[1] == ']') {        /* (an OSC, the Terminal's: N6f.3's ESC ] 7801 ; full BEL;
+                                                   any other taken and dropped, not typed) */
+            if (c == 0x07 || m->seq_n == sizeof m->seq) {
+                if (c == 0x07 && m->seq_n == 12 && !memcmp(m->seq + 2, "7801;full", 9) && !m->full)
+                    m->sw_req = 2;
+                m->seq_n = 0;
+            }
+            continue;
+        }
         if (m->seq_n == 2 && c != '[' && c != 'O') {
             m->seq_n = 1, seq_done(m);          /* (Esc and a key: Esc's own, then that key) */
             put_keys(m, &c, 1);
@@ -3237,11 +3501,12 @@ u32 ndm_read(struct ndm *m, char *buf, u32 room)
         irq_restore(f);
         if (n)
             return n;
-        if (m->screen == 2 && !m->alt && room >= 16) {
-            memcpy(buf, "\x1b[?1049h", 8);       /* (the terminal's alternate screen) */
+        if (m->screen == 2 && !m->alt && room >= 32) {
+            memcpy(buf, "\x1b[?1049h\x1b]7801;text\x07", 20);     /* (the terminal's alternate screen; a machine's,
+                                                   OSC 7801: its Alt+Enter the machine's, N6f.3) */
             m->alt = 1;
             vtext_reset(&m->vt);
-            return 8;
+            return 20;
         }
         {                                       /* (N6e: its graphics announced, OSC 7801; the pixels its viewer's,
                                                    ndm_frame, not the stream's) */

@@ -198,6 +198,19 @@ static int hotkey(u8 b)
             return 1;
         }
         return 0;
+    case 0x1C:                                  /* Alt+Enter on a full-screen machine: back to its window (N6f.3) */
+        if (!brk && (mods & M_ALT) && !(mods & M_CTRL) && !desk_on && ndm_screen_window()) {
+            swallow = 0x9C;
+            return 1;
+        }
+        return 0;
+    case 0x0F:                                  /* Ctrl+Alt+Tab: a full-screen machine switched away from, or
+                                                   back (N6f.2; Alt+Tab is the desktop's) */
+        if (!brk && (mods & M_CTRL) && (mods & M_ALT) && ndm_screen_switch()) {
+            swallow = 0x8F;
+            return 1;
+        }
+        return 0;
     case 0x53:
         if (!brk && (mods & M_CTRL) && (mods & M_ALT)) {
             if (!desk_on && vm_idle_headless()) {

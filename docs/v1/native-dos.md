@@ -1720,6 +1720,35 @@ refitting it; the shell's lines come back at the program's end, as for text.
   and a mouse move with its left button held, from 86Box's own keyboard and mouse once the machine is
   full-screen).
 
+### N6f.2 and N6f.3, as built: switching and Alt+Enter (2026-12-01, branch n6f)
+
+- **Ctrl+Alt+Tab** (vkbc.c's hotkeys) with a machine full-screen: at its next safe point on its own thread (its
+  return to V86 code, its HLT's wait, its INT 16h's wait) the card's state is kept (kernel/vm/vgasave.c: the
+  miscellaneous output and feature control, the sequencer's, CRTC's, graphics and attribute controllers'
+  registers with their indexes, the DAC with its mask and index, and the four planes' 256 KB, read as glos shot
+  reads them). The screen goes back to the desktop (or text mode), and the machine is paused: its thread
+  asleep, no ticks, its Sound Blaster silent. Ctrl+Alt+Tab again brings back the machine switched away from last.
+  Its mode is set by the card's BIOS, with its memory kept since all of it is written next, then the state goes
+  back in the VGA's order: planes, sequencer in reset, miscellaneous, CRTC unprotected, graphics, attribute, DAC.
+  Its PIT is put at now, so no ticks are owed for the time away, and Ctrl and Alt are released in its shift
+  flags. A machine killed while away ends from there.
+- **Alt+Enter**: in the Terminal, a tab whose session has sent OSC 7801 (gfx, or the text a machine announces
+  with its alternate screen) sends `ESC ] 7801 ; full BEL` for Alt+Enter (sdk/gui/term.c, vt.c's `machine`, which
+  goes when the alternate screen goes). The machine's ndm_type takes the whole OSC and types none of it. It then
+  goes full-screen: 13h as mode X does (its frames and DAC copied); CGA's 4, 5 and 6 and text by a BIOS mode set
+  with its memory kept, its 16 KB or its cells copied, CGA's background and palette by INT 10h 0Bh, a text
+  cursor's place and shape. Entered this way, its text mode sets stay on the card. Alt+Enter on the card (vkbc.c,
+  when its mode is one a window shows and chained) reads the card back into its own frames and DAC and returns it
+  to its window. Hercules is refused (no VGA mode). `glos ndos full ID` and `glos ndos window ID` do the same.
+- **glos ndos list** says each machine's clock, screen and PIC (ticks, full, away, irr/isr/imr, owed, its last
+  trap's CS:IP and flags, a switch asked for).
+- **Loop A:** ndswitch (12h and mode X, away and back pixel-exact, headless and with the desktop, the bf6 and the
+  486), ndalt (13h, CGA 4: window to the card and back, its own memory and DAC the same), termalt (the Terminal's
+  tab to the card by 86Box's Alt+Enter and back, g200 and vbe). Waits are in the guest's time: 86Box runs at a
+  third of real time on a busy host.
+- **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
+  start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

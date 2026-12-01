@@ -90,6 +90,9 @@ void ndm_dpmi_return(struct trapframe *tf);             /* back into its client'
 int ndm_screen_key(u8 b);
 int ndm_screen_aux(u8 b);
 int ndm_screen_kill(void);
+int ndm_screen_switch(void);                     /* Ctrl+Alt+Tab: 1 if a full-screen machine went or came (N6f.2) */
+int ndm_screen_window(void);                     /* Alt+Enter on the card: 1 if it goes back to its window (N6f.3) */
+int ndm_full(u32 id, int on);                    /* glos ndos full/window: 0, or -1 (no such machine) */
 struct vga_state;
 int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st);
 
