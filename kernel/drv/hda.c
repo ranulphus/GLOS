@@ -236,6 +236,8 @@ static int codec_up(void)
         return -1;
     for (o = 0; o < hd.npath; o++) {            /* each node on it: its input chosen, its amplifiers open */
         u32 nid = hd.path[o], caps = param(nid, 0x09), oc;
+        if (caps & 0x400)                       /* (a widget with power control of its own: D0) */
+            verb(nid, 0x705, 0);
         if (o + 1 < hd.npath && wtype(nid) != W_MIXER)
             verb(nid, 0x701, hd.sel[o]);        /* (a pin or a selector: the input the path goes through) */
         if (caps & 0x2) {                       /* (input amplifiers: the path's input unmuted, a mixer's others muted) */
