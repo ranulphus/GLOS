@@ -96,6 +96,7 @@ void display_power_post(int state);             /* ... asked for without waiting
 int display_power_now(void);                    /* ... as it is */
 
 int display_desktop_bpp(void);                  /* the desktop's depth, the screen its or held by a session; 0: none */
+int display_held(void);                         /* a session has the screen (display_session(1)): N6f */
 int display_dac_bits(void);                     /* the DAC's bits a colour at 8 bits a pixel: 8, or 6 (VNC: M10) */
 
 #endif

@@ -194,7 +194,45 @@ static int find_section(const char *section, u32 *end)
 int kcfg_loaded(void) { return c.loaded; }
 int kcfg_settled(void) { return c.settled; }
 
+/* A start's settings set aside (the start-up menu's F8, docs/v1/native-dos.md: bootinfo's cfg_aside), copied at
+   kcfg_init: "section.key=value" lines. */
+static char aside[sizeof ((struct bootinfo *)0)->cfg_aside + 1];
+
+/* Setting section.key in this start's set-aside list into out: 1, or -1 (not there). */
+static int aside_get(const char *section, const char *key, char *out, u32 room)
+{
+    const char *p = aside;
+    u32 sn = (u32)strlen(section), kn = (u32)strlen(key);
+
+    while (*p) {
+        const char *e = p, *v;
+        u32 n;
+
+        while (*e && *e != '\n')
+            e++;
+        if ((u32)(e - p) > sn + kn + 1 && !strncmp(p, section, sn) && p[sn] == '.' && !strncmp(p + sn + 1, key, kn)
+            && p[sn + 1 + kn] == '=') {
+            v = p + sn + kn + 2;
+            n = (u32)(e - v);
+            if (n > room - 1)
+                n = room - 1;
+            memcpy(out, v, n);
+            out[n] = 0;
+            return 1;
+        }
+        p = *e ? e + 1 : e;
+    }
+    return -1;
+}
+
 int kcfg_get(const char *section, const char *key, char *out, u32 room)
+{
+    if (room && aside[0] && cfg_find(section, key) && aside_get(section, key, out, room) > 0)
+        return 1;
+    return kcfg_get_file(section, key, out, room);
+}
+
+int kcfg_get_file(const char *section, const char *key, char *out, u32 room)
 {
     const struct cfg_key *k = cfg_find(section, key);
     u32 end, i, n = 0;
@@ -467,8 +505,9 @@ static struct region region = { REGION_YMD, '-', 0, '.', ',', 1, 0, "us", "en" }
 /* [display] write_combining (the owner, 2026-11-14, after the MTRR command's trial): the video card's linear
    framebuffer made write-combining as GLOS starts. auto (the default): for the cards it has been checked on with
    real hardware, whose registers are in a range of their own (Matrox's G-series: the G400 measured; NVIDIA's
-   TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E); on: any card with a framebuffer PCI shows; off. A card auto leaves alone
-   is said in the log, and MTRR LFB ON still tries it by hand. (ATI's Rage Pro and S3's cards have registers
+   TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E; NV34, the FX 5200: bench G); on: any
+   card with a framebuffer PCI shows; off. A card auto leaves alone is said in the log, and MTRR LFB ON still
+   tries it by hand. (ATI's Rage Pro and S3's cards have registers
    inside the framebuffer's range: not auto's until looked at. The Rage 128 Pro, 1002:5046, has them in a BAR of
    its own: auto's since 2026-11-23, after DOS-GL's Glide and DOS-GL conformance and GTA's replays were the same
    with its aperture write-combining on bench B.) */
@@ -489,9 +528,13 @@ static void wc_config(void)
     known = (card->vendor == 0x102B && (card->device == 0x0520 || card->device == 0x0521 || card->device == 0x0525
                                         || card->device == 0x1000 || card->device == 0x1001 || card->device == 0x2527))
         || (card->vendor == 0x10DE && (card->device == 0x0020 || (card->device >= 0x0028 && card->device <= 0x002F)
-                                       || (card->device >= 0x0110 && card->device <= 0x0113)))  /* (NV11: GeForce2
+                                       || (card->device >= 0x0110 && card->device <= 0x0113)    /* (NV11: GeForce2
                                                    MX, Quadro2 MXR; bench E's 0113 by DOS-GL: conformance 44/44,
                                                    GLQuake 65.0 -> 70.1 fps, nothing wrong, 2026-11-27) */
+                                       || card->device == 0x0322))     /* (NV34, the GeForce FX 5200, bench G, its
+                                                   whole 128 MB by DOS-GL, 2026-12-01: conformance 45/45 at 16 and
+                                                   32 bits, Glide 26/27 as without, GTA's and Screamer Rally's
+                                                   replays the same, GLQuake 71.2 -> 75.3 fps) */
         || (card->vendor == 0x1002 && (card->device == 0x5046      /* (phase H tier 2: the Rage 128 Pro, its
                                                    registers in a BAR of their own; checked on bench B by DOS-GL,
                                                    2026-11-23) */
@@ -986,6 +1029,23 @@ int kcfg_pending(void) { return c.dirty || c.writing || kdata_dirty() || secrets
 
 void kcfg_init(const struct bootinfo *bi)
 {
+    if (bi->version >= 18 && bi->cfg_aside[0]) {
+        const char *p;
+
+        memcpy(aside, bi->cfg_aside, sizeof bi->cfg_aside);
+        aside[sizeof aside - 1] = 0;
+        for (p = aside; *p;) {                  /* (each said: what this start has in place of GLOS.CFG's) */
+            char one[sizeof aside];
+            u32 n = 0;
+
+            while (*p && *p != '\n')
+                one[n++] = *p++;
+            one[n] = 0;
+            kprintf("GLOS-CFG aside %s\n", one);
+            if (*p)
+                p++;
+        }
+    }
     memcpy(c.path, bi->cfg_path, sizeof c.path);
     c.path[sizeof c.path - 1] = 0;
     if (!c.path[0] || !(bi->flags & BI_F_AGENT)) {     /* (the DOS server is the agent's) */

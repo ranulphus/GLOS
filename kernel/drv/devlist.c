@@ -83,7 +83,8 @@ void dev_note(const char *id, const char *driver, int state, const char *why, co
     n->state = (u8)state;
 }
 
-/* 1 if the text has the word (its words: spaces or commas between them), letters' case aside. */
+/* 1 if the text has the word (its words: spaces or commas between them), letters' case aside; "all" has every
+   one (a safe start's, the start-up menu's F8). */
 static int has(const char *v, const char *id)
 {
     char w[16];
@@ -96,7 +97,7 @@ static int has(const char *v, const char *id)
             if (k + 1 < sizeof w)
                 w[k++] = *p;
         w[k] = 0;
-        if (k && same(w, id))
+        if (k && (same(w, id) || same(w, "all")))
             return 1;
     }
     return 0;
@@ -115,7 +116,8 @@ static int listed(const char *id)
         v[sizeof vm.bi->dev_off] = 0;
         return has(v, id);
     }
-    return kcfg_get("devices", "off", v, sizeof v) >= 0 && has(v, id);
+    return kcfg_get_file("devices", "off", v, sizeof v) >= 0 && has(v, id);     /* (the file's: F8's "all" is
+                                                                                   this start's alone) */
 }
 
 /* ... and as GLOS started (the loader's copy: the network card's driver looks before the kernel reads

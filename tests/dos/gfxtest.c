@@ -5,6 +5,13 @@
  *     GFXTEST 4 [secs]    mode 4; palette 0 and a blue background by INT 10h 0Bh; B8000h's byte i = 13i & FFh
  *     GFXTEST 6 [secs]    mode 6; B8000h's byte i = 13i & FFh
  *     GFXTEST h [secs]    Hercules' graphics by its ports (3BFh 1, 3B8h 0Ah); B0000h's byte i = 7i & FFh
+ *     GFXTEST 12 [secs]   mode 12h (a mode not windowed: the machine takes the PC's card, N6f): plane p's byte i
+ *                         = (i (2p + 3) + 7p) & FFh, written through the sequencer's map mask
+ *     GFXTEST x [secs]    unchained 256 colours (13h, then chain-4 and the CRTC's dword mode off: "mode Y"): pixel
+ *                         (x, y) = (x + 3y) & FFh, plane x & 3, offset 80y + x / 4
+ *     GFXTEST k           full-screen keys and mouse (N6f): mode 12h; INT 33h reset; three keys read by INT 16h
+ *                         00h; the mouse's place and buttons (INT 33h 03h); then text: "GFXTEST keys=AAAA BBBB CCCC
+ *                         shift=FF mouse=X,Y,B"
  *     GFXTEST t           text in graphics as the BIOS draws it, checked by its own INT 10h 08h (so whatever the
  *                         card's 8x8 font): 13h's 09h, 0Eh's scroll, DOS's 02h; mode 4's XOR (twice: blank again)
  *                         and 06h; mode 6's 0Ah. "GFXTEST text fails=N" (each failure before it), ends with 0 or 1
@@ -15,6 +22,7 @@
 #include <i86.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void wait_secs(unsigned secs)
 {
@@ -133,10 +141,34 @@ static void text_checks(void)
 int main(int argc, char **argv)
 {
     unsigned secs = argc > 2 ? (unsigned)atoi(argv[2]) : 5, i, x, y;
-    char m = argc > 1 ? argv[1][0] : '1';
+    const char *md = argc > 1 ? argv[1] : "13";
+    char m = strcmp(md, "13") == 0 ? '1' : strcmp(md, "12") == 0 ? 'p' : md[0];
     union REGS r;
 
     printf("GFXTEST mode=%s ready\n", argc > 1 ? argv[1] : "13");
+    if (m == 'k' || m == 'K') {
+        unsigned k[3], shift, mx, my, mb;
+
+        mode(0x12);
+        r.x.ax = 0;
+        int86(0x33, &r, &r);
+        for (i = 0; i < 3; i++) {
+            r.h.ah = 0;
+            int86(0x16, &r, &r);
+            k[i] = r.x.ax;
+        }
+        r.h.ah = 2;
+        int86(0x16, &r, &r);
+        shift = r.h.al;
+        wait_secs(3);                           /* (the mouse's moves, after the keys) */
+        r.x.ax = 3;
+        int86(0x33, &r, &r);
+        mx = r.x.cx, my = r.x.dx, mb = r.x.bx;
+        mode(3);
+        printf("GFXTEST keys=%04X %04X %04X shift=%02X mouse=%u,%u,%u\n", k[0], k[1], k[2], shift, mx, my, mb);
+        printf("GFXTEST end\n");
+        return 0;
+    }
     if (m == 't' || m == 'T') {
         text_checks();
         mode(3);
@@ -146,7 +178,30 @@ int main(int argc, char **argv)
         printf("GFXTEST end\n");
         return fails != 0;
     }
-    if (m == '1') {
+    if (m == 'p') {
+        unsigned char far *a = (unsigned char far *)MK_FP(0xA000, 0);
+        unsigned p;
+
+        mode(0x12);
+        for (p = 0; p < 4; p++) {
+            outp(0x3C4, 2), outp(0x3C5, 1 << p);        /* (the map mask: plane p alone) */
+            for (i = 0; i < 38400u; i++)
+                a[i] = (unsigned char)(i * (2 * p + 3) + 7 * p);
+        }
+        outp(0x3C4, 2), outp(0x3C5, 0x0F);
+    } else if (m == 'x' || m == 'X') {
+        unsigned char far *a = (unsigned char far *)MK_FP(0xA000, 0);
+
+        mode(0x13);
+        outp(0x3C4, 4), outp(0x3C5, 0x06);              /* (chain-4 off, odd/even off) */
+        outp(0x3D4, 0x14), outp(0x3D5, 0x00);           /* (the CRTC's dword mode off) */
+        outp(0x3D4, 0x17), outp(0x3D5, 0xE3);           /* (its byte mode on) */
+        for (y = 0; y < 200; y++)
+            for (x = 0; x < 320; x++) {
+                outp(0x3C4, 2), outp(0x3C5, 1 << (x & 3));
+                a[y * 80 + (x >> 2)] = (unsigned char)(x + 3 * y);
+            }
+    } else if (m == '1') {
         unsigned char far *a = (unsigned char far *)MK_FP(0xA000, 0);
 
         mode(0x13);

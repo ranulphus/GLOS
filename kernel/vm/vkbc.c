@@ -41,6 +41,7 @@
 #include "kprintf.h"
 #include "timer.h"
 #include "usb.h"
+#include "ndm.h"
 #include "vm.h"
 
 #define QSIZE 64                                /* a power of two: the indices wrap */
@@ -186,6 +187,7 @@ static int hotkey(u8 b)
             last_kill = timer_ticks() | 1;
             if (desk_on) {                      /* the app in front, not DOS's program */
                 desk_in(DESK_KILL, 0, 0, 0);
+            } else if (ndm_screen_kill()) {     /* (a full-screen machine's: it ends, N6f) */
             } else {
                 vm.kill_req = 1;
                 vm.kill_reason = "hotkey";
@@ -193,6 +195,19 @@ static int hotkey(u8 b)
                 vm_kick();
             }
             swallow = 0x81;
+            return 1;
+        }
+        return 0;
+    case 0x1C:                                  /* Alt+Enter on a full-screen machine: back to its window (N6f.3) */
+        if (!brk && (mods & M_ALT) && !(mods & M_CTRL) && !desk_on && ndm_screen_window()) {
+            swallow = 0x9C;
+            return 1;
+        }
+        return 0;
+    case 0x0F:                                  /* Ctrl+Alt+Tab: a full-screen machine switched away from, or
+                                                   back (N6f.2; Alt+Tab is the desktop's) */
+        if (!brk && (mods & M_CTRL) && (mods & M_ALT) && ndm_screen_switch()) {
+            swallow = 0x8F;
             return 1;
         }
         return 0;
@@ -239,6 +254,8 @@ static void drain(void)
         } else if (s & 0x20) {
             if (desk_on)
                 desk_in(DESK_AUX, b, aux_wheel, 0);
+            else if (ndm_screen_aux(b))         /* (a full-screen machine's mouse, N6f) */
+                ;
             else if (vm_mouse)
                 vmouse_aux(b, aux_wheel);       /* (GLOS's INT 33h: the packets its own) */
             else
@@ -250,6 +267,8 @@ static void drain(void)
         } else if (!hotkey(b)) {
             if (desk_on)
                 desk_in(DESK_KEY, b, 0, 0);
+            else if (ndm_screen_key(b))         /* (a full-screen machine's keyboard, N6f) */
+                ;
             else if (!lcon_key(b))              /* (the prompt on the PC's own screen, while no program has it) */
                 enqueue(b, 0);
         } else {
@@ -768,6 +787,8 @@ void vkbc_vmouse(int on)
     }
     irq_restore(f);
 }
+
+int vkbc_vmouse_on(void) { return vm_mouse; }
 
 void vkbc_direct(int on)
 {

@@ -1850,6 +1850,8 @@ static void turn(int what)
 
 int display_desktop_bpp(void) { return d.on ? d.bpp : 0; }
 
+int display_held(void) { return d.held; }
+
 int display_dac_bits(void) { return d.dac == 8 ? 8 : 6; }
 
 void display_session(int begin)

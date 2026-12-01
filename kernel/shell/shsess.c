@@ -1446,7 +1446,7 @@ static int h_setting(void *ctx, const char *section, const char *key, const char
     struct shsess *s = ctx;
     if (value)
         return kcfg_set(section, key, value, out, room) < 0 ? -1 : 0;
-    if (kcfg_get(section, key, out, room) < 0) {
+    if (kcfg_get_file(section, key, out, room) < 0) {     /* (the file's: F8's set-aside values aren't saved) */
         sh_fmt(out, room, "no such setting: [%s] %s", section, key);
         return -1;
     }

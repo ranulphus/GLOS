@@ -85,6 +85,14 @@ void ndm_dpmi_return(struct trapframe *tf);             /* back into its client'
    (a mode, a colour or a pixel changed: glos/vgapix.h) is no longer since, its mode's memory copied into dst (room
    bytes: VGA_MEM_MAX) and its state into *st; the counter, == since when nothing changed (nothing copied), or -1
    (no such machine, or a text mode). The viewer's right to it is the caller's to check (ndm_id: the session's). */
+/* The screen machine (N6f): the PC's keyboard's and mouse's bytes while a machine has the screen (from their
+   interrupt: 1 if that machine took it), and the kill hotkey (1 if a machine had the screen: it ends). */
+int ndm_screen_key(u8 b);
+int ndm_screen_aux(u8 b);
+int ndm_screen_kill(void);
+int ndm_screen_switch(void);                     /* Ctrl+Alt+Tab: 1 if a full-screen machine went or came (N6f.2) */
+int ndm_screen_window(void);                     /* Alt+Enter on the card: 1 if it goes back to its window (N6f.3) */
+int ndm_full(u32 id, int on);                    /* glos ndos full/window: 0, or -1 (no such machine) */
 struct vga_state;
 int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st);
 

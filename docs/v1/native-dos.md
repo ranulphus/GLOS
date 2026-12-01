@@ -1023,6 +1023,53 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
   default (said), `dos_name` names that entry, off waits for a key (Enter: the default). `loopa-nboot`'s dual
   case: `default = dos` with no wait starts FreeDOS under its new name; `partition 1` with `timeout = off` waits,
   2 starts it.
+- **The menu's look (the owner, 2026-12-01: "more like GRUB or Windows' legacy boot menu ... arrow keys, a nice
+  countdown"; chose GLOS's own look, EDIT's colours).** Built 2026-12-01 (branch bootmenu, loader/main.c's
+  native_menu): 80 x 25 text written into the card's memory, the cursor off. A blue desktop, a cyan bar at the
+  top ("GLOS", "Start-up"), a grey dialog with EDIT's shadow ("Start which system?") listing GLOS and each other
+  system (its partition and size, or "GLOS's volume"), the chosen one a black bar, and beneath them the count:
+  "GLOS starts in 5 s" with a bar of 20 cells that shrinks tick by tick. A grey strip at the bottom names the
+  keys. Up, Down, Home, End (and Page Up and Down) move the bar; Enter starts it; 1 to N start that one at once,
+  as before; any key stops the count, as GRUB's and Windows' do ("Enter starts the highlighted system."). The
+  screen is cleared (mode 3 again) before what is chosen starts. The serial lines are as they were (Loop A's
+  nboot reads them: "This disk can start:", the list, "GLOS-BOOT menu choices=...", "Press 1 to N"), with
+  "GLOS-BOOT menu count stopped" when a key stops the count. Loop A: the dual case's steps 6 (86Box's pictures:
+  each part's colour, the bar on GLOS, then Down on FreeDOS; Enter starts FreeDOS) and 7 (a 3 s count stopped
+  by Down: FreeDOS starts at 9 s, where the count would have started GLOS at 3 s).
+- **F8: how GLOS starts (the owner, 2026-12-01: "Yes, an F8 options screen"; its entries the owner's: safe
+  start, text console, every step shown, and "Safe Start Console-only").** F8 on the menu opens a second dialog
+  in the same look, "Start GLOS how?":
+  1. **Normal** (the default; Esc goes back to the systems).
+  2. **Safe start:** GLOS's own drivers set aside for this start, the PC's own BIOS and DOS's ways in their place:
+     the disks through the BIOS (`/BIOSDISK`), no disk cache (`/CACHE=off`), every device the Device Manager
+     lists left to DOS (`[devices] off = all`: GLOS's sound, network, USB and card drivers not started), the
+     card by its VESA BIOS alone (`[display] accel = off`, `write_combining = off`, `clocks = bios`; the desktop
+     at 640 x 480 if it starts), no background programs (`[services] run`) and no programs started with the
+     desktop (`[desktop] start`).
+  3. **Safe start, console only:** the safe start's settings and no desktop (as Windows' "Safe Mode with
+     Command Prompt").
+  4. **Text console only:** the desktop not started this time (`[display] mode = none`): GLOS's prompt on the
+     PC's screen, SSH and the rest as ever.
+  5. **Show every step:** the kernel's log on the screen as it starts (`/VERBOSE`), to see where a new PC stops.
+  - **How a choice reaches the kernel:** for this start only, never written to GLOS.CFG. The loader puts its
+    flags in bootinfo's flags (`/BIOSDISK`, `/CACHE`, `/VERBOSE` as they are) and the settings set aside as
+    a short list of `section.key=value` in bootinfo (a new field), which the kernel's `kcfg_get` reads before
+    GLOS.CFG's own lines. The Control Panel shows the file's values, with a line at its top saying a safe start
+    has set some aside; `[devices] off` learns the word `all`.
+  - **With GLOS alone on the disk** (no menu): F8 tapped while the PC starts (in the BIOS's keyboard buffer
+    when the loader looks, as Windows' F8 was), or Shift held then, opens the same dialog. No wait is added to a
+    normal start.
+  - **The log:** "GLOS-BOOT options chosen=normal|safe|safe-text|text|verbose"; the kernel says each setting
+    set aside.
+  - **Loop A:** F8 at the menu, Down, Enter: a safe start (its disks through the BIOS, no driver of GLOS's
+    started, the log saying so); text console (glos display: off); GLOS alone with F8 sent during the BIOS's
+    start: the options dialog (86Box's picture), Enter: a normal start.
+- **Once: `BOOTNEXT`** (2026-12-01, for starting the benches' native GLOS from afar while their menus' default
+  is DOS, as GRUB's `grub-reboot`): a file `BOOTNEXT` in GLOS's folder whose first line is `glos [OPTION]`,
+  `dos` or `partition N` (OPTION one of F8's: normal, safe, safe-text, text, verbose; `ECHO glos > C:\GLOS\BOOTNEXT`
+  from GLOS's shell, over SSH, or from DOS) decides the next start at once, then is marked used: the loader writes
+  `-` over its first byte in the one sector that holds it (no FAT or folder written), so that a start that goes
+  wrong is followed by the usual one. "GLOS-BOOT next=... used=yes". Loop A: the dual case's step 10.
 - **Windows 9x and MS-DOS's SYS rewrite the boot sector** (a reinstall, `SYS C:`, some disk tools): GLOS's start
   is then lost and DOS starts as before. `DISK n BOOT` puts GLOS's back and keeps the new DOS sector as the saved
   one. From the setup floppy too.
@@ -1620,6 +1667,135 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Loop A:** GFXTEST (13, 4, 6, h: a known picture; t: text, checked by its own INT 10h 08h so whatever the
   card's font) and NDOS FRAME id (the CRC32s of the memory and the DAC) in ndos_gfx_case (`ndgfx`).
 
+### N6f, the design (2026-11-30, before building)
+
+**What the owner has decided (2026-11-29):**
+- **Alt+Enter** takes a windowed machine full-screen on the real card, and takes it back again.
+- A mode that can't be windowed (planar, mode X, VESA) takes the real card at once.
+- **Ctrl+Alt+Tab** gives the screen to the desktop or to another machine (Alt+Tab stays the desktop's).
+- A graphics machine in the background pauses, and its sound is silent; a text machine in the background runs on,
+  and is heard.
+- A program's profile may say it starts full-screen.
+
+- **One screen machine at a time.** At most one machine has the real card: the screen machine. While it does,
+  the desktop is down as for a session (display_session's way: the hardware cursor off, the VGA's memory no
+  longer hidden, text mode, the keyboard the machine's). Unlike a session, GLOS's apps and the other machines go
+  on running; only their drawing waits. The Terminal's tab of a full-screen machine says so ("full-screen:
+  Ctrl+Alt+Tab"). A second machine that sets a planar or VESA mode while another has the screen is paused at once,
+  as if switched away from. It waits for Ctrl+Alt+Tab, and its tab says so.
+- **Its mode sets go to the real BIOS through the system VM.** This is how the desktop already sets its modes:
+  display.c's vbe(), rm_call on context 0. The machine's INT 10h 00h, 4F02h, and the calls that read or set the
+  card (10h's palette and DAC calls, 11h's fonts, 12h, 1Ah, 1Bh, 1Ch, 4F00h-4F0Ah) are made there with its
+  registers. Their buffers are copied between the machine's memory and the stub's (glos shot's way), and the
+  BIOS data the BIOS changes is copied back into the machine's own: 449h-466h, 484h-48Ah, 4A8h. The text
+  services of a full-screen text mode go the same way. A machine never runs the card's ROM itself: no ROM, PCI
+  BIOS or unreal-mode trick has to work in V86.
+- **Its memory and ports are the card's.** The real A0000h-BFFFFh is mapped into its space in place of its own
+  frames, which are kept for its window. Its VGA ports (3B0h-3DFh) are forwarded to the card in in8/out8 (and
+  16-bit accesses split). A banked VESA mode's window function, which 4F01h names as a far pointer into the ROM,
+  is given as an entry in the machine's own BIOS page (F000:F0xx), which makes 4F05h. A DPMI client's 0800h for
+  the card's linear frame buffer (and only that range) is mapped while it has the screen. Every port trapping is
+  the first build; if the 486 (no VME) shows mode X's plane switches too slow (measured: a loop of 3C4h/3C5h
+  pairs, fps trapped against direct), the VGA ports are opened in the TSS's map while the screen machine's thread
+  runs and closed at every switch from it (6 bytes).
+- **Switching away and back.** Switching away happens on Ctrl+Alt+Tab, on Alt+Enter back to a window, and on
+  another machine taking the screen. The machine is paused: its thread isn't run, its PIT's ticks and its Sound
+  Blaster stop, and its clock is left behind as a paused DOS's would be. The card's state is then read into the
+  machine's own copy:
+  - the registers: miscellaneous output, sequencer, CRTC, graphics controller, attribute controller, the DAC;
+  - in a VGA mode, its 256 KB of planes, read one at a time (read map select, chain-4 and odd/even off for the read);
+  - in a VESA mode, the mode's number, the part of the frame buffer it shows (pitch x height, by the LFB or the
+    banks), the start (4F07h) and the window (4F05h).
+  Then the desktop's mode is set again and repainted (display_session's end). Back to the machine: the desktop
+  goes down, the mode is set by its number through the system VM, the registers are written back in the VGA's
+  order (sequencer reset, miscellaneous, sequencer, CRTC unlocked, CRTC, graphics, attribute, DAC), the memory
+  plane by plane, and the machine resumes. Extended (SVGA) registers aren't saved as such: the VESA mode set
+  makes them again, and memory, DAC, start and window are put back on top.
+- **Alt+Enter for a windowed mode (13h, CGA's 4/5/6, a text mode).** The real mode is set to the same number. The
+  machine's own frames are copied into the card's memory (13h's 64 KB as they are; CGA's B8000h halves as a VGA
+  keeps them), along with the DAC or CGA palette from vvga's state. Then the card's memory is mapped, and the
+  window shows "full-screen". Alt+Enter again reads the card's memory and DAC back into its frames and vvga,
+  maps its own frames again, and the Terminal's tab draws it as before. Hercules has no VGA mode: its Alt+Enter is
+  refused and it stays in its window (said in the tab).
+- **Keys and the mouse.** The screen machine has the keyboard, and GLOS catches only Ctrl+Alt+Tab, Alt+Enter and
+  the kill hotkey. INT 33h's moves come from the real mouse in the mode's own coordinates.
+- **The profile.** `full = 1` in a program's [program NAME.EXT] makes its machine take the screen at its start;
+  `full = 0` (the default) starts it in a window.
+
+**Loop A (86Box's VGA and its Matrox, natively):**
+1. GFXTEST 13 windowed, then Alt+Enter: the real screen's shot is the window's picture at 1:1. Alt+Enter again:
+   the tab's picture is the same as before.
+2. A planar test (12h: a known pattern in all four planes) takes the screen. Ctrl+Alt+Tab shows the desktop, and
+   back again the picture is the same, every plane put back.
+3. A mode X program the same way.
+4. VESA 640x480x8, banked (Open Watcom) and by the LFB (DJGPP), the same way.
+5. A full-screen program's tick count stops while it is switched away from.
+6. Two machines: the second's planar mode set waits paused until Ctrl+Alt+Tab.
+7. On the 486: the port cost (the measurement above).
+
+**The order:**
+- N6f.1: the screen machine (desktop down, mode sets through the system VM, the real memory and ports) for VGA modes.
+- N6f.2: switching (pause, the state read and written back, Ctrl+Alt+Tab).
+- N6f.3: Alt+Enter for the windowed modes.
+- N6f.4: VESA, banked and LFB.
+- N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
+  card's own registers and the trap cost are real.
+
+### N6f.1, as built: the screen machine for VGA modes (2026-12-01, branch n6f)
+
+- **Who has the screen** (kernel/vm/ndscreen.c): one machine at a time. Taking it brings the desktop down as a
+  session does (display_session); headless, there is nothing to bring down. Giving it back brings the desktop's
+  mode and picture back, or headless, text mode 3. A session that already has the screen (display_held) refuses
+  the take, and the machine stays in its window as before ("not windowed").
+- **Its BIOS calls** are made by the system VM's thread at the stub's NEXT (v86.c's vm_next: nds_vm_turn, beside
+  the desktop's own mode sets), one at a time. The machine's thread waits for each, for 30 s at most; a call the
+  VM thread has already begun is always waited out. Buffers go through the stub's EXEC buffers, as glos shot's
+  and the desktop's 4F01h do: 256 bytes, so the DAC's blocks go 85 entries at a time and a font 256 bytes at a time.
+- **What makes a machine take it:** a mode set to a mode no window shows (anything but text, 4, 5, 6 and 13h), or
+  a windowed 13h program turning chain-4 off (mode X: 13h is set on the card, the machine's 64 KB and DAC copied
+  there, then its write made). Its A0000h-BFFFFh is then the card's memory (its own frames kept for its window),
+  its ports 3B0h-3DFh the card's, its INT 10h the card's BIOS (1130h's fonts and VESA, N6f.4, apart), and DOS's
+  output the card's teletype. Its BIOS data (0040:0049h-0066h, 0084h-008Ah) is copied from the system VM's after
+  each call. A text mode set gives the screen back (N6f.1's rule: text is windowed), as its end does.
+- **The PC's keyboard and mouse** go to it (vkbc.c's drain, before the local console's prompt). The keyboard's
+  bytes go to its 8042 as they came, and through an INT 09h of its own: the shift flags at 0040:0017h, and a key
+  and its character ([region] layout's, in the code page) into its INT 16h. While it has the screen, its INT 16h
+  waits for these past its stream's end. The PS/2 mouse's reports are turned on while it has the screen; its
+  packets move its INT 33h (whose reset now sizes the screen by the mode: 350 or 480 lines). The kill hotkey ends it.
+- **Loop A:** ndfull (GFXTEST 12, planar, and x, mode X: glos shot of the card against Loop A's own picture, 0
+  pixels differing, headless and with the desktop, the bf6 and the 486) and ndkeys (GFXTEST k: A, Shift+B, Enter
+  and a mouse move with its left button held, from 86Box's own keyboard and mouse once the machine is
+  full-screen).
+
+### N6f.2 and N6f.3, as built: switching and Alt+Enter (2026-12-01, branch n6f)
+
+- **Ctrl+Alt+Tab** (vkbc.c's hotkeys) with a machine full-screen: at its next safe point on its own thread (its
+  return to V86 code, its HLT's wait, its INT 16h's wait) the card's state is kept (kernel/vm/vgasave.c: the
+  miscellaneous output and feature control, the sequencer's, CRTC's, graphics and attribute controllers'
+  registers with their indexes, the DAC with its mask and index, and the four planes' 256 KB, read as glos shot
+  reads them). The screen goes back to the desktop (or text mode), and the machine is paused: its thread
+  asleep, no ticks, its Sound Blaster silent. Ctrl+Alt+Tab again brings back the machine switched away from last.
+  Its mode is set by the card's BIOS, with its memory kept since all of it is written next, then the state goes
+  back in the VGA's order: planes, sequencer in reset, miscellaneous, CRTC unprotected, graphics, attribute, DAC.
+  Its PIT is put at now, so no ticks are owed for the time away, and Ctrl and Alt are released in its shift
+  flags. A machine killed while away ends from there.
+- **Alt+Enter**: in the Terminal, a tab whose session has sent OSC 7801 (gfx, or the text a machine announces
+  with its alternate screen) sends `ESC ] 7801 ; full BEL` for Alt+Enter (sdk/gui/term.c, vt.c's `machine`, which
+  goes when the alternate screen goes). The machine's ndm_type takes the whole OSC and types none of it. It then
+  goes full-screen: 13h as mode X does (its frames and DAC copied); CGA's 4, 5 and 6 and text by a BIOS mode set
+  with its memory kept, its 16 KB or its cells copied, CGA's background and palette by INT 10h 0Bh, a text
+  cursor's place and shape. Entered this way, its text mode sets stay on the card. Alt+Enter on the card (vkbc.c,
+  when its mode is one a window shows and chained) reads the card back into its own frames and DAC and returns it
+  to its window. Hercules is refused (no VGA mode). `glos ndos full ID` and `glos ndos window ID` do the same.
+- **glos ndos list** says each machine's clock, screen and PIC (ticks, full, away, irr/isr/imr, owed, its last
+  trap's CS:IP and flags, a switch asked for).
+- **Loop A:** ndswitch (12h and mode X, away and back pixel-exact, headless and with the desktop, the bf6 and the
+  486), ndalt (13h, CGA 4: window to the card and back, its own memory and DAC the same), termalt (the Terminal's
+  tab to the card by 86Box's Alt+Enter and back, g200 and vbe). Waits are in the guest's time: 86Box runs at a
+  third of real time on a busy host.
+- **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
+  start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
@@ -1648,8 +1824,11 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     drive C:, [shell] command = dos hosted only).
   - the ESS ES1688 case: the harness's too (its driver's stop line is GLOS-ESS's, not GLOS-SB's: hx_sbchk).
   - open: the native (apps') suite's runs natively over an hour (hosted
-    29-42 min) and its Files shots differing (a native C: has other folders: goldens of its own, or the same
-    layout), the 7 suites with no native case.
+    29-42 min), the 7 suites with no native case.
+  - the Files shots (settled 2026-12-01, branch n7-files): 11 files-* scripts differed on every native profile
+    because the native image put FreeDOS's programs at C:\FREEDOS\BIN, a folder the hosted goldens' C: hasn't
+    (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
+    (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
 ## The order, and how each step shows it works
 

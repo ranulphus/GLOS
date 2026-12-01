@@ -466,6 +466,12 @@ static int tm_event(struct gui_widget *w, struct gui_ev *e)
     if (e->key == 0x2A || e->key == 0x36 || e->key == 0x1D || e->key == 0x38 || e->key == 0x11D || e->key == 0x138
         || e->key == 0x3A || e->key == 0x45)
         return 1;                               /* (the modifiers alone are no keys) */
+    if ((e->mods & GLOS_MOD_ALT) && !(e->mods & GLOS_MOD_CTRL) && (e->key == 0x1C || e->key == 0x11C)
+        && t->vt->machine && !t->ended) {       /* Alt+Enter, a GLOS machine's program on the tab: full-screen on
+                                                   the PC's card (N6f.3; the machine reads it, never typed) */
+        send(t, "\x1b]7801;full\x07", 12, 1);
+        return 1;
+    }
     if (e->mods & GLOS_MOD_ALT)
         return 0;                               /* (the menu's) */
     if (t->ended)
