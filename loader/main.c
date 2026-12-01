@@ -1996,6 +1996,10 @@ static int native_systems(int hot)
         char row[80];
 
         video_mode3(0);
+        /* The BIOS's keyboard buffer emptied as the menu comes up (F8 was looked for already: boot_hotkey): a key
+           there from before, a byte a keyboard controller's reset left (the P3, 2026-12-01, after native GLOS's
+           own restart, never came back: the count, which any key stops, perhaps stopped by one), stops nothing. */
+        *(unsigned __far *)MK_FP(0x40, 0x1A) = *(unsigned __far *)MK_FP(0x40, 0x1C);
         t0 = *ticks;
         for (;;) {
             unsigned long passed = *ticks - t0, left = passed < total ? total - passed : 0;

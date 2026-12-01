@@ -10910,6 +10910,24 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
         if checks["native"]:
             ls = agent.ssh("dir C:\\GLOS")
             checks["runs"] = ls[0] == 0 and "BOOTSECT" in ls[1]
+            # 2b (the P3, 2026-12-01: native GLOS set its menu's default and restarted the PC, which didn't come
+            # back): GLOS.CFG written natively on the DOS's own volume, then glos reboot from native GLOS: the PC
+            # starts again, by the menu's default, natively, its C: mounted, answering.
+            set1 = agent.ssh("glos config set boot default glos")
+            set2 = agent.ssh("glos config set boot timeout 5")
+            checks["native-cfg"] = set1[0] == 0 and set2[0] == 0
+            agent.ssh("glos reboot", timeout=60)
+            t0 = time.time()
+            while time.time() - t0 < 400 and agent.log().count("GLOS-NATIVE step=kernel") < 2:
+                time.sleep(2)
+            text2 = agent.log()
+            back = agent.listening(after="GLOS-REBOOT") if text2.count("GLOS-NATIVE step=kernel") >= 2 else False
+            ver = agent.ssh("glos ver") if back else (255, "", "")
+            checks["native-reboot"] = back and ver[0] == 0 and text2.count("GLOS-BOOT menu chosen=1 glos") >= 2 \
+                and len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)) >= 2
+            if not checks["native-reboot"]:
+                info += " reboot=%r" % [l for l in text2.split("\n") if "GLOS-BOOT step" in l or "GLOS-REBOOT" in l
+                                        or "step=c " in l or "PANIC" in l or "GLOS-CFG" in l][-12:]
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout-2"] = False
