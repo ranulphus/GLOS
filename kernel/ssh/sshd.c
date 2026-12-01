@@ -973,7 +973,7 @@ static void config_cmd(struct ssh_chan *ch, const char *arg)
             say(ch, 1, "glos config: no such setting\n");
             ssh_chan_exit(ch, 2);
         } else if (word_is(w, n, "get")) {
-            kcfg_get(sec, key, b, 0x6000);
+            kcfg_get_file(sec, key, b, 0x6000);  /* (GLOS.CFG's: what F8's start set aside is said at start) */
             n = strlen(b);
             b[n++] = '\n';
             ssh_chan_write(ch, 0, (const uint8_t *)b, n);

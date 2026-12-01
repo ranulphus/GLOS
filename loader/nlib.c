@@ -173,6 +173,19 @@ int native_mount(void)
     return 0;
 }
 
+/* The disk's sector of file path's first bytes (its first cluster's first sector): 0, or -1 (no such file, or an
+   empty one). For a file the loader marks in place (BOOTNEXT): that sector alone written, no FAT or folder. */
+int native_file_sector(const char *path, unsigned long *lba)
+{
+    struct fat_file f;
+
+    if (!mounted || fat_open(&vol, path[0] && path[1] == ':' ? path + 2 : path, &f) != 0 || f.first < 2
+        || f.size < 1)
+        return -1;
+    *lba = vol_lba + vol.data_start + (f.first - 2) * (unsigned long)vol.spc;
+    return 0;
+}
+
 /* ---- files */
 
 struct nfile {
