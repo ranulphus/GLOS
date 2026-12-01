@@ -1777,8 +1777,11 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     drive C:, [shell] command = dos hosted only).
   - the ESS ES1688 case: the harness's too (its driver's stop line is GLOS-ESS's, not GLOS-SB's: hx_sbchk).
   - open: the native (apps') suite's runs natively over an hour (hosted
-    29-42 min) and its Files shots differing (a native C: has other folders: goldens of its own, or the same
-    layout), the 7 suites with no native case.
+    29-42 min), the 7 suites with no native case.
+  - the Files shots (settled 2026-12-01, branch n7-files): 11 files-* scripts differed on every native profile
+    because the native image put FreeDOS's programs at C:\FREEDOS\BIN, a folder the hosted goldens' C: hasn't
+    (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
+    (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
 ## The order, and how each step shows it works
 
