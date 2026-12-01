@@ -12043,6 +12043,65 @@ def ndos_alt_case(profile, card, mode="13", desk=False):
                                   "; ".join(notes)), not bad
 
 
+def ndos_vesa_case(profile, vcard, card):
+    """N6f.4 (docs/v1/native-dos.md, N6f): GFXTEST v in a machine: VBE's 4F00h (VBE2, mode 101h listed) and 4F01h
+    through the system VM, their far pointers the machine's own (the mode list copied into its block, the window
+    function GLOS's stub in its BIOS page); 4F02h 101h takes the card full-screen; its 640 x 480 x 8 picture drawn
+    through the banks, by INT 10h 4F05h and by the window function's far call by turns: glos shot of the card is
+    Loop A's own picture, 0 pixels differing. Ends with 0, the screen given back."""
+    import threading
+    tag = "%s-%s" % (profile, vcard)
+    name = "ndvesa-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, notes = {"listen": agent.listening()}, []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+    dac = vga_default_dac()
+
+    def six(v):
+        return (v & 63) << 2 | (v & 63) >> 4
+    pal = [six(e[0]) << 16 | six(e[1]) << 8 | six(e[2]) for e in dac]
+    pix = [pal[(x ^ y) & 255] for y in range(480) for x in range(640)]
+
+    def shot(n):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, n), "wb").write(p.stdout)
+        return os.path.join(out, n)
+    try:
+        if checks["listen"]:
+            res = {}
+
+            def run():
+                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE v 30", timeout=900)
+            t = threading.Thread(target=run)
+            t.start()
+            found, k, t0 = (None, None), 0, time.time()
+            while time.time() - t0 < 300 and t.is_alive() and (found[0] is None or found[1] != 0):
+                time.sleep(4)
+                k += 1
+                found = find_picture(shot("vesa-%d.png" % k), 640, 480, pix, 1, 1)
+            checks["picture"] = found[0] is not None and found[1] == 0
+            notes.append("at %s, %s differ" % found)
+            t.join()
+            r = res.get("r") or (255, "", "")
+            m = re.search(r"GFXTEST vesa ver=(\w+) modes=(\d+) has101=(\d) gran=(\d+) seg=(\w+) fn=(\d)", r[1])
+            notes.append(m.group(0) if m else repr(r[1][-160:]))
+            checks["ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            checks["vbe"] = bool(m) and m.group(3) == "1" and m.group(6) == "1"
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["vesa-set"] = bool(re.search(r"GLOS-NDOS full prog=GFXTEST\.EXE id=\d+ vesa=101", text))
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s (%s)" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
+                                  "; ".join(notes)), not bad
+
+
 def ndos_fullkeys_case(profile, card):
     """N6f.1's keyboard and mouse (docs/v1/native-dos.md, N6f): GFXTEST k in a machine sets 12h, so it has the PC's
     card full-screen, and the PC's own keyboard and mouse (86Box's, by its monitor, once GLOS says the machine is
@@ -17648,6 +17707,8 @@ def main():
                           [c for c in [("bf6", "ne2kpci", False), ("bf6", "ne2kpci", True), ("486dx2", "ne2k", False)]
                            if not a.profile or c[0] in a.profile], a.jobs)
             res += matrix(ndos_fullkeys_case, cases, a.jobs)    # (N6f: its keyboard and mouse full-screen)
+            res += matrix(ndos_vesa_case, [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci")]
+                                           if not a.profile or c[0] in a.profile], a.jobs)  # (N6f.4: VESA, banked)
             res += matrix(lambda pr, c, md, d: ndos_alt_case(pr, c, md, d),     # (N6f.3: window to the card and back)
                           [c for c in [("bf6", "ne2kpci", "13", False), ("bf6", "ne2kpci", "4", True),
                                        ("486dx2", "ne2k", "13", False)] if not a.profile or c[0] in a.profile], a.jobs)

@@ -80,6 +80,8 @@
 #define BIOS_INT21 0xF00Au
 #define BIOS_RMCB 0xF010u               /* NRMCB of them */
 #define BIOS_RESET 0xF0F0u              /* FFFF:0000's jump goes here: an ARPL, its end ("reboot") */
+#define BIOS_WINFN 0xF0E8u              /* VBE's window function as 4F01h names it (N6f.4): PUSH AX, MOV AX,4F05h,
+                                           INT 10h, POP AX, RETF (the card's own is in a ROM it can't reach) */
 #define BIOS_XMS  0xF060u               /* its XMS driver's entry (INT 2Fh 4310h): a short jump, three NOPs (as
                                            drivers start, for those that hook them), the ARPL, a RETF */
 #define EMM_SEG   0xFF10u               /* its EMM's device header at FF10:0000 (EMMXXXX0 at 0Ah), INT 67h at the
@@ -198,6 +200,9 @@ struct ndm {
     u8 full, aux[3], aux_n, kext, seq_idx, kseen, mouse_on;
     /* switched away from (N6f.2): asked by Ctrl+Alt+Tab (sw_req), paused while away (its thread asleep on pq), the
        card's state kept for its return */
+    u16 vesa_mode;                              /* (a VESA mode it has set on the card, 0 none: N6f.4; its linear
+                                                   frame buffer and the card's memory, from 4F01h and 4F00h) */
+    u32 lfb_base, vram;
     u8 sw_req, away, full_alt;                  /* (sw_req: 1 Ctrl+Alt+Tab, 2 into full-screen, 3 back into its
                                                    window: N6f.3; full_alt: it went full-screen by Alt+Enter, its
                                                    text modes too stay on the card) */
@@ -231,6 +236,7 @@ static void full_give(struct ndm *m);
 static void full_switch(struct ndm *m);
 static void screen_req(struct ndm *m);
 static int full_from_13h(struct ndm *m);
+static void vesa_video(struct ndm *m, struct trapframe *tf);
 static void kb_put(struct ndm *m, u8 b);
 static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons);
 
@@ -330,6 +336,11 @@ static void bios_fill(struct ndm *m)
         u8 *h = m->mem + EMM_SEG * 16u;
 
         memcpy(b + (BIOS_XMS - 0xF000u), xms, sizeof xms);
+        {
+            static const u8 winfn[] = { 0x50, 0xB8, 0x05, 0x4F, 0xCD, 0x10, 0x58, 0xCB };
+
+            memcpy(b + (BIOS_WINFN - 0xF000u), winfn, sizeof winfn);
+        }
         memset(h, 0xFF, 4);                     /* (no next driver) */
         h[4] = 0x00, h[5] = 0xC0;               /* (a character device, IOCTL) */
         h[6] = 0x12, h[7] = 0, h[8] = 0x12, h[9] = 0;   /* (its strategy and interrupt: a RETF; nothing calls them) */
@@ -1802,7 +1813,7 @@ static void full_give(struct ndm *m)
 
     if (screen_m == m)
         screen_m = 0;
-    m->full = 0, m->full_alt = 0;
+    m->full = 0, m->full_alt = 0, m->vesa_mode = 0;
     irq_restore(f);
     if (m->mouse_on) {
         vkbc_vmouse(0);
@@ -1872,6 +1883,169 @@ static void full_switch(struct ndm *m)
     }
     kprintf("GLOS-NDOS full prog=%s id=%u back after=%u\n", m->name, m->id, timer_ticks() - m->away_at);
     irq_restore(fl);
+}
+
+/* ---- VESA (N6f.4): the card's VBE through the system VM. 4F00h's and 4F01h's blocks carried, their far pointers
+   made the machine's (4F00h's mode list and strings copied into its own block's spare room; 4F01h's window function
+   GLOS's, in its BIOS page); a VESA mode set takes the screen; a mode under 100h is INT 10h 00h's. */
+
+static void vesa_rm(const struct trapframe *tf, struct rmregs *r)
+{
+    memset(r, 0, sizeof *r);
+    r->eax = tf->eax, r->ebx = tf->ebx, r->ecx = tf->ecx, r->edx = tf->edx;
+    r->esi = tf->esi, r->edi = tf->edi, r->ebp = tf->ebp;
+    r->es = (u16)tf->v86_es, r->ds = (u16)tf->v86_ds;
+}
+
+/* 4F00h's far pointer at buf[at] made the machine's: into its own block (es:di) if the BIOS pointed into the
+   system VM's copy of it, else what it points at (a mode list to FFFFh, or a string) copied to buf[*room...]. */
+static void vesa_ptr(u8 *buf, u32 at, u32 len, u32 *room, u32 end, u32 es, u32 di, int list)
+{
+    u32 sys = nds_last_buf(), seg = buf[at + 2] | (u32)buf[at + 3] << 8, off = buf[at] | (u32)buf[at + 1] << 8;
+    u32 from = (seg << 4) + off, base = ((sys >> 16) << 4) + (sys & 0xFFFF), n = 0, k;
+
+    if (!seg && !off)
+        return;
+    if (from >= base && from < base + len) {
+        k = di + (from - base);
+    } else {
+        k = di + *room;
+        while (*room + n + (list ? 2 : 1) <= end) {
+            u8 c0 = vm_rd8(from + n), c1 = list ? vm_rd8(from + n + 1) : 0;
+
+            buf[*room + n] = c0;
+            if (list)
+                buf[*room + n + 1] = c1;
+            n += list ? 2 : 1;
+            if (list ? (c0 == 0xFF && c1 == 0xFF) : !c0)
+                break;
+        }
+        *room += n;
+    }
+    buf[at] = (u8)k, buf[at + 1] = (u8)(k >> 8), buf[at + 2] = (u8)es, buf[at + 3] = (u8)(es >> 8);
+}
+
+static void vesa_video(struct ndm *m, struct trapframe *tf)
+{
+    u32 al = tf->eax & 0xFF, at, k, len, mode, room;
+    struct rmregs r;
+    u8 buf[NDS_BIG];
+
+    vesa_rm(tf, &r);
+    switch (al) {
+    case 0x00:                                  /* the controller's block at ES:DI: 512 bytes asked for by "VBE2" */
+        at = lin_of(tf->v86_es, tf->edi);
+        len = rd8(at) == 'V' && rd8(at + 1) == 'B' && rd8(at + 2) == 'E' && rd8(at + 3) == '2' ? 512 : 256;
+        memset(buf, 0, 512);
+        for (k = 0; k < 4; k++)
+            buf[k] = rd8(at + k);
+        if (nds_int(0x10, &r, NDS_ESDI, buf, 512) != 0 || (r.eax & 0xFFFF) != 0x004F)
+            break;
+        room = len == 512 ? 0x100 : 0x22;       /* (the spare: VBE 2's OEM data, or 1.2's reserved bytes) */
+        vesa_ptr(buf, 0x0E, 512, &room, len, tf->v86_es & 0xFFFF, tf->edi & 0xFFFF, 1);
+        vesa_ptr(buf, 0x06, 512, &room, len, tf->v86_es & 0xFFFF, tf->edi & 0xFFFF, 0);
+        if (len == 512 && buf[5] >= 2)
+            for (k = 0x16; k <= 0x1E; k += 4)
+                vesa_ptr(buf, k, 512, &room, len, tf->v86_es & 0xFFFF, tf->edi & 0xFFFF, 0);
+        m->vram = (u32)(buf[0x12] | buf[0x13] << 8) << 16;
+        for (k = 0; k < len; k++)
+            wr8(at + k, buf[k]);
+        break;
+    case 0x01:                                  /* a mode's block at ES:DI: its window function made GLOS's */
+        at = lin_of(tf->v86_es, tf->edi);
+        memset(buf, 0, 256);
+        if (nds_int(0x10, &r, NDS_ESDI, buf, 256) != 0 || (r.eax & 0xFFFF) != 0x004F)
+            break;
+        if (buf[0x0C] | buf[0x0D] | buf[0x0E] | buf[0x0F])
+            buf[0x0C] = (u8)BIOS_WINFN, buf[0x0D] = (u8)(BIOS_WINFN >> 8), buf[0x0E] = 0x00, buf[0x0F] = 0xF0;
+        if ((buf[0] & 0x80) && (buf[0x28] | buf[0x29] | buf[0x2A] | buf[0x2B]))
+            m->lfb_base = buf[0x28] | (u32)buf[0x29] << 8 | (u32)buf[0x2A] << 16 | (u32)buf[0x2B] << 24;
+        for (k = 0; k < 256; k++)
+            wr8(at + k, buf[k]);
+        break;
+    case 0x02:                                  /* a mode set: BX's mode (bit 14 its linear frame buffer, bit 15
+                                                   its memory kept) */
+        mode = tf->ebx & 0x1FF;
+        if (mode < 0x100) {                     /* (a VGA mode: INT 10h 00h's way) */
+            tf->eax = (tf->eax & 0xFFFF0000u) | (mode & 0x7F) | ((tf->ebx & 0x8000) ? 0x80 : 0);
+            video(m, tf);
+            LO16(tf->eax, 0x004F);
+            return;
+        }
+        if (full_take(m) != 0) {
+            LO16(tf->eax, 0x014F);
+            return;
+        }
+        if (nds_int(0x10, &r, NDS_NONE, 0, 0) != 0)
+            break;
+        if ((r.eax & 0xFFFF) == 0x004F) {
+            m->vesa_mode = (u16)mode;
+            vvga_mode(&m->vga, 0x7F);           /* (no window shows it) */
+            kprintf("GLOS-NDOS full prog=%s id=%u vesa=%03x%s\n", m->name, m->id, mode,
+                    (tf->ebx & 0x4000) ? " lfb" : "");
+        }
+        full_bda(m);
+        break;
+    case 0x03:                                  /* the mode now */
+        if (!m->full) {
+            LO16(tf->eax, 0x004F), LO16(tf->ebx, m->mem[0x449]);
+            return;
+        }
+        if (m->vesa_mode) {
+            LO16(tf->eax, 0x004F), LO16(tf->ebx, m->vesa_mode);
+            return;
+        }
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        break;
+    case 0x05: case 0x06: case 0x07: case 0x08:  /* the window, the scan line, the display's start, the DAC's width */
+        if (!m->full) {
+            LO16(tf->eax, 0x014F);
+            return;
+        }
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        break;
+    case 0x09: {                                /* the palette's entries at ES:DI, 4 bytes each, 64 at a time */
+        u32 first = tf->edx & 0xFFFF, count = tf->ecx & 0xFFFF, n, get = (tf->ebx & 0xFF) == 1;
+
+        if (!m->full) {
+            LO16(tf->eax, 0x014F);
+            return;
+        }
+        at = lin_of(tf->v86_es, tf->edi);
+        while (count) {
+            n = count > 64 ? 64 : count;
+            if (!get)
+                for (k = 0; k < n * 4; k++)
+                    buf[k] = rd8(at + k);
+            r.eax = 0x4F09, r.ecx = n, r.edx = first;
+            if (nds_int(0x10, &r, NDS_ESDI, buf, n * 4) != 0 || (r.eax & 0xFFFF) != 0x004F)
+                break;
+            if (get)
+                for (k = 0; k < n * 4; k++)
+                    wr8(at + k, buf[k]);
+            first += n, count -= n, at += n * 4;
+        }
+        break;
+    }
+    default:                                    /* (4F04h's state, 4F0Ah's protected-mode table, DDC, power: not
+                                                   carried: "failed") */
+        LO16(tf->eax, 0x014F);
+        return;
+    }
+    tf->eax = (tf->eax & 0xFFFF0000u) | (r.eax & 0xFFFF);
+    tf->ebx = (tf->ebx & 0xFFFF0000u) | (r.ebx & 0xFFFF);
+    tf->ecx = (tf->ecx & 0xFFFF0000u) | (r.ecx & 0xFFFF);
+    tf->edx = (tf->edx & 0xFFFF0000u) | (r.edx & 0xFFFF);
+}
+
+/* DPMI 0800h for a machine's client (dpmi/mem.c): 1 if [phys, phys + size) is its card's linear frame buffer while
+   it has the screen (N6f.4). */
+int ndm_lfb_ok(u32 phys, u32 size)
+{
+    struct ndm *m = machine();
+
+    return m && m->full && m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram
+           && phys + size > phys;
 }
 
 /* A mode a window shows (N6e) that the card has too: text, CGA's 4, 5, 6, chained 13h. */
@@ -2025,6 +2199,11 @@ int ndm_screen_switch(void)
         for (k = machines; k; k = k->next)
             if (k->away && !k->stop && (!m || (s32)(k->away_at - m->away_at) > 0))
                 m = k;
+    if (m && m->full && m->vesa_mode) {         /* (a VESA mode's memory isn't kept yet: N6f.4b; the key is its
+                                                   program's) */
+        irq_restore(f);
+        return 0;
+    }
     if (m) {
         m->sw_req = 1;
         thread_wake(&m->kq);
@@ -2077,10 +2256,8 @@ static int full_video(struct ndm *m, struct trapframe *tf)
     }
     if (ah == 0x11 && al == 0x30)
         return 0;
-    if (ah == 0x4F) {                           /* (VESA: N6f.4) */
-        tf->eax &= 0xFFFF0000u;
-        return 1;
-    }
+    if (ah == 0x4F)
+        return 0;                               /* (VESA: vesa_video, N6f.4) */
     memset(&r, 0, sizeof r);
     r.eax = tf->eax, r.ebx = tf->ebx, r.ecx = tf->ecx, r.edx = tf->edx;
     r.esi = tf->esi, r.edi = tf->edi, r.ebp = tf->ebp;
@@ -2585,6 +2762,10 @@ static void video(struct ndm *m, struct trapframe *tf)
 
     if (ah == 0x00 || ah == 0x02 || ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x13)
         take_screen(m);                         /* (the screen as a screen, not a stream's teletype) */
+    if (ah == 0x4F) {
+        vesa_video(m, tf);                      /* (VESA, windowed or not: N6f.4) */
+        return;
+    }
     if (m->full && full_video(m, tf))
         return;                                 /* (full-screen: the card's BIOS, N6f) */
     if (ah == 0x00 && v_mode(m, al)) {

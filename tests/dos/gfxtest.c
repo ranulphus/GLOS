@@ -12,6 +12,11 @@
  *     GFXTEST k           full-screen keys and mouse (N6f): mode 12h; INT 33h reset; three keys read by INT 16h
  *                         00h; the mouse's place and buttons (INT 33h 03h); then text: "GFXTEST keys=AAAA BBBB CCCC
  *                         shift=FF mouse=X,Y,B"
+ *     GFXTEST v [secs]    VESA, banked (N6f.4): 4F00h ("VBE2": the signature, mode 101h listed), 4F01h for 101h
+ *                         (its window's granularity and segment, the window function), 4F02h 101h (640 x 480 x 8);
+ *                         pixel (x, y) = (x ^ y) & FFh, the window moved by INT 10h 4F05h for even banks and by the
+ *                         window function (a far call: DX the place, BX 0) for odd ones; then text: "GFXTEST vesa
+ *                         ver=V modes=N has101=1 gran=G seg=S fn=1"
  *     GFXTEST t           text in graphics as the BIOS draws it, checked by its own INT 10h 08h (so whatever the
  *                         card's 8x8 font): 13h's 09h, 0Eh's scroll, DOS's 02h; mode 4's XOR (twice: blank again)
  *                         and 06h; mode 6's 0Ah. "GFXTEST text fails=N" (each failure before it), ends with 0 or 1
@@ -146,6 +151,66 @@ int main(int argc, char **argv)
     union REGS r;
 
     printf("GFXTEST mode=%s ready\n", argc > 1 ? argv[1] : "13");
+    if (m == 'v' || m == 'V') {
+        static unsigned char info[512], mi[256];
+        unsigned char far *a;
+        unsigned ver = 0, modes = 0, has101 = 0, gran = 0, wseg = 0, fn = 0, bank = 0xFFFF;
+        unsigned short far *list;
+        typedef void (__far *wfn_t)(unsigned ax, unsigned dx, unsigned bx);   /* (Watcom: AX, DX, BX) */
+        wfn_t wf = 0;
+        struct SREGS sr;
+        unsigned long o, win;
+
+        memcpy(info, "VBE2", 4);
+        segread(&sr);
+        r.x.ax = 0x4F00, r.x.di = FP_OFF(info), sr.es = FP_SEG(info);
+        int86x(0x10, &r, &r, &sr);
+        if (r.x.ax == 0x004F && !memcmp(info, "VESA", 4)) {
+            ver = info[4] | info[5] << 8;
+            list = (unsigned short far *)MK_FP(info[0x10] | info[0x11] << 8, info[0x0E] | info[0x0F] << 8);
+            for (; modes < 200 && list[modes] != 0xFFFF; modes++)
+                if (list[modes] == 0x101)
+                    has101 = 1;
+        }
+        segread(&sr);
+        r.x.ax = 0x4F01, r.x.cx = 0x101, r.x.di = FP_OFF(mi), sr.es = FP_SEG(mi);
+        int86x(0x10, &r, &r, &sr);
+        if (r.x.ax == 0x004F) {
+            gran = mi[4] | mi[5] << 8, wseg = mi[8] | mi[9] << 8;
+            if (mi[0x0C] | mi[0x0D] | mi[0x0E] | mi[0x0F]) {
+                wf = (wfn_t)MK_FP(mi[0x0E] | mi[0x0F] << 8, mi[0x0C] | mi[0x0D] << 8);
+                fn = 1;
+            }
+        }
+        if (!has101 || !gran || !wseg) {
+            printf("GFXTEST vesa ver=%04X modes=%u has101=%u gran=%u seg=%04X fn=%u unusable\n", ver, modes, has101,
+                   gran, wseg, fn);
+            return 1;
+        }
+        r.x.ax = 0x4F02, r.x.bx = 0x101;
+        int86(0x10, &r, &r);
+        a = (unsigned char far *)MK_FP(wseg, 0);
+        for (y = 0; y < 480; y++)
+            for (x = 0; x < 640; x++) {
+                o = (unsigned long)y * 640 + x;
+                win = o >> 16;                  /* (64 KB windows; granularity units) */
+                if (win != bank) {
+                    bank = (unsigned)win;
+                    if ((bank & 1) && wf)
+                        wf(0, (unsigned)(win * (64u / gran)), 0);
+                    else {
+                        r.x.ax = 0x4F05, r.x.bx = 0, r.x.dx = (unsigned)(win * (64u / gran));
+                        int86(0x10, &r, &r);
+                    }
+                }
+                a[(unsigned)(o & 0xFFFF)] = (unsigned char)(x ^ y);
+            }
+        wait_secs(secs);
+        mode(3);
+        printf("GFXTEST vesa ver=%04X modes=%u has101=%u gran=%u seg=%04X fn=%u\n", ver, modes, has101, gran, wseg, fn);
+        printf("GFXTEST end\n");
+        return 0;
+    }
     if (m == 'k' || m == 'K') {
         unsigned k[3], shift, mx, my, mb;
 

@@ -17,6 +17,7 @@
  * map) and in the PCI window E0000000h-FFBFFFFFh, uncached; elsewhere at a
  * fresh linear range. */
 #include "arch.h"
+#include "ndm.h"
 #include "dpmi.h"
 #include "gpu.h"
 #include "kprintf.h"
@@ -398,8 +399,9 @@ int phys_map(u32 phys, u32 size, u32 *lin)
         *lin = phys;
         return 0;
     }
-    if (dctx->machine)
-        return 0x8021;                          /* (a machine has no device of the PC's: N6f gives a card) */
+    if (dctx->machine && !ndm_lfb_ok(phys, size))
+        return 0x8021;                          /* (a machine has no device of the PC's but, full-screen, its card's
+                                                   linear frame buffer: N6f.4) */
     if (base >= PHYS_WINDOW && base + (n << 12) <= 0xFFC00000u && base + (n << 12) > base)
         at = base;
     else if (!(at = place(n << 12, USER_BASE, 0)))
