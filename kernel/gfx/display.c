@@ -653,15 +653,15 @@ static int own_fits(const struct hal_timing *t, u32 max_khz)
     return 1;
 }
 
-static void own_add(u32 w, u32 h, const struct hal_timing *t)
+static void own_add(u32 w, u32 h, u32 zoom, const struct hal_timing *t)
 {
     u32 k;
-    if (d.nown >= ARRAY_SIZE(d.own) || bios_has(w, h))
+    if (d.nown >= ARRAY_SIZE(d.own) || (zoom == 1 && bios_has(w, h)) || w < 320 || h < 200)
         return;
     for (k = 0; k < d.nown; k++)
         if (d.own[k].w == w && d.own[k].h == h)
             return;
-    d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = 1;
+    d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = (u8)zoom;
     d.own[d.nown].t = *t;
     d.nown++;
 }
@@ -681,7 +681,17 @@ static void own_list(void)
     for (i = 0; i < d.mon.nmodes; i++) {        /* (the monitor's own, at their exact timings) */
         const struct edid_mode *e = &d.mon.modes[i];
         if ((e->flags & EDID_M_TIMED) && own_fits(&e->t, max))
-            own_add(e->w, e->h, &e->t);
+            own_add(e->w, e->h, 1, &e->t);
+    }
+    /* Quarter modes (M4): half the width and half the height of the native mode and of the monitor's other
+       timed modes 1280 wide or more, at their timing, each pixel shown two by two (the DAC's XZOOMCTRL, CRTC9's
+       maxscan): sharp, whether or not the size is a standard one; before the standard sizes, so an exact quarter
+       of the native is this, not the monitor's scaling of another timing. */
+    for (i = 0; i < d.mon.nmodes; i++) {
+        const struct edid_mode *e = &d.mon.modes[i];
+        if ((e->flags & EDID_M_TIMED) && e->w >= 1280 && !(e->flags & EDID_M_INTERLACE) && own_fits(&e->t, max)
+            && ((int)i == d.mon.preferred || (e->w <= nw && e->h <= nh)))
+            own_add(e->w / 2, e->h / 2, 2, &e->t);
     }
     for (i = 0; i < ARRAY_SIZE(std_sizes); i++) {
         u32 w = std_sizes[i][0], h = std_sizes[i][1];
@@ -691,16 +701,20 @@ static void own_list(void)
             if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, max))
                 if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, max))
                     continue;
-        own_add(w, h, &t);
+        own_add(w, h, 1, &t);
     }
     for (k = 0; k < d.nmodes; k++)
         depths |= 1u << (d.modes[k].bits / 8);
     for (i = 0; i < d.nown; i++)
         for (b = 8; b <= 32; b *= 2) {
             struct display_mode v, tmp;
+            u32 j;
             if (b == 24 || !(depths & (1u << (b / 8))) || d.nmodes == DISPLAY_MODES)
                 continue;
             v.w = d.own[i].w, v.h = d.own[i].h, v.bits = (u16)b;
+            for (j = 0; j < d.nmodes && (d.modes[j].w != v.w || d.modes[j].h != v.h || d.modes[j].bits != v.bits); j++) ;
+            if (j < d.nmodes)
+                continue;                       /* (a quarter the BIOS has at that depth too: listed once) */
             for (k = d.nmodes++; k && (d.modes[k - 1].w > v.w || (d.modes[k - 1].w == v.w && (d.modes[k - 1].h > v.h
                  || (d.modes[k - 1].h == v.h && d.modes[k - 1].bits > v.bits)))); k--) {
                 tmp = d.modes[k - 1];
@@ -874,7 +888,9 @@ static int mode_set(void)
         list_modes();
     if (!d.mode)
         d.own_i = -1;                           /* (a size found anew; the same again, refresh's: it stays) */
-    if (!d.mode && !(d.mode = (u16)find(m))) {
+    if (!d.mode && (own_find(d.w, d.h) < 0 || d.own[own_find(d.w, d.h)].zoom == 1))
+        d.mode = (u16)find(m);                  /* (a quarter mode (M4): the sharp way before a BIOS mode of the size) */
+    if (!d.mode) {
         u32 w = d.w, h = d.h;                   /* (display modes M3: one GLOS times, from a BIOS mode of the depth) */
         int oi = own_find(w, h);
         if (oi >= 0) {
@@ -911,7 +927,7 @@ static int mode_set(void)
     }
     if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
         const struct own_mode *o = &d.own[d.own_i];
-        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (d.w / o->zoom + per - 1) / per * per;
+        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (d.w + per - 1) / per * per;  /* (the framebuffer's) */
         if (!d.pll_ref)
             d.pll_ref = pll_ref_measure();
         if (mga_own_mode(&o->t, d.bpp, px, o->zoom, d.pll_ref, &d.own_pclk) != 0) {
@@ -1070,19 +1086,44 @@ void display_app_refuse(void)
    seen, and the engine's state is not the kernel's to draw with. */
 int display_app_busy(void) { return d.on && (d.app_w || d.app_ask); }
 
+/* (M4) An own mode on the card from a BIOS mode of its depth (base), the card's memory kept (an app's full-screen
+   mode, or the desktop's own one back after it): its pitch in *pitch. 0, or -1. */
+static int own_apply(int oi, u32 base, u32 *pitch)
+{
+    const struct own_mode *o = &d.own[oi];
+    u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (o->w + per - 1) / per * per;
+    struct rmregs r;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4F02;
+    r.ebx = base | 0x4000u | 0x8000u;
+    if (!vbe(&r))
+        return -1;
+    if (!d.pll_ref)
+        d.pll_ref = pll_ref_measure();
+    if (mga_own_mode(&o->t, d.bpp, px, o->zoom, d.pll_ref, &d.own_pclk) != 0)
+        return -1;
+    *pitch = px * (d.bpp / 8u);
+    return 0;
+}
+
 static void app_turn(void)                      /* (the VM thread) */
 {
     u32 w = d.want_w, h = d.want_h, mode = d.mode, pitch = d.fb.pitch;
-    int dead;
+    int dead, oi = w ? -1 : d.own_i;            /* (an own mode: the app's, or the desktop's own one back) */
     struct rmregs r;
     u8 m[64];
     d.app_ask = 0;
     if (d.on && !d.held && (w != d.app_w || h != d.app_h)) {
         if (w) {
+            oi = own_find(w, h);
             fit_w = (u16)w, fit_h = (u16)h;
-            mode = find(m);
+            mode = oi >= 0 && d.own[oi].zoom > 1 ? 0 : find(m);    /* (a quarter mode: its sharp way first) */
             fit_w = fit_h = 0;
+            if (mode)
+                oi = -1;
             pitch = mode ? (le16(m + 0x32) >= w * (d.fb.fmt.bpp / 8u) ? le16(m + 0x32) : le16(m + 0x10)) : 0;
+            if (!mode && oi >= 0)
+                mode = d.mode;                  /* (an own mode's base: the desktop's BIOS mode, its depth) */
         }
         if (!mode) {
             d.bad_w = (u16)w, d.bad_h = (u16)h;
@@ -1094,7 +1135,7 @@ static void app_turn(void)                      /* (the VM thread) */
             memset(&r, 0, sizeof r);
             r.eax = 0x4F02;
             r.ebx = mode | 0x4000u | 0x8000u;   /* its linear framebuffer; the card's memory kept */
-            if (dead || !vbe_set(&r, w ? w : d.w, w ? h : d.h)) {
+            if (dead || (oi >= 0 ? own_apply(oi, mode, &pitch) != 0 : !vbe_set(&r, w ? w : d.w, w ? h : d.h))) {
                 if (dead)
                     kprintf("GLOS-DISPLAY app error=card-stuck mode=%x\n", mode);
                 else
@@ -1104,7 +1145,8 @@ static void app_turn(void)                      /* (the VM thread) */
                     memset(&r, 0, sizeof r);
                     r.eax = 0x4F02;
                     r.ebx = d.mode | 0x4000u | 0x8000u;
-                    vbe(&r);
+                    if (d.own_i < 0 || own_apply(d.own_i, d.mode, &pitch) != 0)
+                        vbe(&r);
                 }
                 w = h = 0;
                 pitch = d.fb.pitch;
@@ -1113,7 +1155,8 @@ static void app_turn(void)                      /* (the VM thread) */
             mga_mode_end(pitch, w ? app_x : 0, w ? app_y : 0);
             app_changing = 0;
             if (w)
-                kprintf("GLOS-DISPLAY app mode=%x %ux%ux%u pitch=%u\n", mode, w, h, d.bpp, pitch);
+                kprintf("GLOS-DISPLAY app mode=%x %ux%ux%u pitch=%u%s\n", mode, w, h, d.bpp, pitch,
+                        oi >= 0 ? (d.own[oi].zoom > 1 ? " own quarter" : " own") : "");
             else
                 kprintf("GLOS-DISPLAY app off\n");
         }

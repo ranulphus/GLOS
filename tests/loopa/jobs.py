@@ -6076,18 +6076,20 @@ def monitor_case(profile, vcard, card, override):
                              "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-OWN_CASES = [("bf6", "g400", "ne2kpci")]
+OWN_CASES = [("bf6", "g400", "ne2kpci", "1920x1080x16"), ("bf6", "g400", "ne2kpci", "960x540x16")]
 
 
-def own_case(profile, vcard, card):
+def own_case(profile, vcard, card, mode):
     """A mode GLOS times itself (display modes M3; RetroGPU's hal/src/crtc.c): 86Box's G400, whose BIOS stops at
     1280x1024, with a made-up 1920x1080 monitor (CEA's 1080p timing, 148.5 MHz) as its EDID's override; GLOS.CFG
     asks for 1920x1080x16. The list has the own modes; the desktop comes up in it from a BIOS mode of the depth,
     the PLL's reference measured (86Box's model: 14.318 MHz); the retraces counted are 60 a second within 1%;
-    glos display says the size."""
+    glos display says the size. 960x540x16 (M4): the quarter mode, the native timing with each pixel two by two
+    (zoom=2): the same rate, the shot 960x540."""
     import time
-    tag = "%s-%s" % (profile, vcard)
-    cfg = ["--file", batfile("own-%s/GLOS.CFG" % tag, ["[display]", "mode = 1920x1080x16"]) + "=/TEST/GLOS.CFG"]
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    w, h = (int(x) for x in mode.split("x")[:2])
+    cfg = ["--file", batfile("own-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
     edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1),
                      ((1680, 1050, 0, 60), (1280, 720, 3, 60)))
     path = os.path.join(ROOT, "out", "bat", "own-%s" % tag, "BOX0000.BIN")
@@ -6099,23 +6101,24 @@ def own_case(profile, vcard, card):
     checks, info = {"listen": agent.listening()}, ""
     try:
         t0 = time.time()
-        while time.time() - t0 < 600 and not re.search(r"GLOS-DISPLAY own 1920x1080x16 .* zoom=\d+\n", agent.log()):
+        while time.time() - t0 < 600 and not re.search(r"GLOS-DISPLAY own %s .* zoom=\d+\n" % mode, agent.log()):
             # (the whole line: the serial port writes it a piece at a time)
             time.sleep(0.5)
         log = agent.log()
         checks["own-modes"] = re.search(r"GLOS-DISPLAY own-modes=([1-9]\d*)", log) is not None
-        checks["set"] = "GLOS-DISPLAY own 1920x1080x16 total=2200x1125 pclk=148500" in log
+        checks["set"] = ("GLOS-DISPLAY own %s total=2200x1125 pclk=148500" % mode) in log \
+            and ("zoom=%d\n" % (1920 // w)) in log
         checks["ref"] = "pll-ref measured=" in log and " ref=14318 " in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
         hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
         info += " hz=%.2f" % hz
         checks["hz"] = abs(hz - 60.0) < 0.6
         out = agent.ssh("glos display")[1]
-        checks["size"] = "1920x1080" in out
+        checks["size"] = ("%dx%d" % (w, h)) in out
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
-        checks["shot"] = pic is not None and pic[0] == 1920 and pic[1] == 1080
+        checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
