@@ -6610,6 +6610,66 @@ def virge_case(profile, vcard, card, mode):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+CENTRE_CASES = [("bf6", "g400", "ne2kpci", "1024x768x16"), ("bf6", "g400", "ne2kpci", "640x480x16"),
+                ("bf6", "virge", "ne2kpci", "640x480x8")]
+
+
+def centre_case(profile, vcard, card, mode):
+    """A narrow mode centred on a widescreen monitor (display modes M9; [display] aspect = centre): the made-up
+    1920x1080 monitor on 86Box's G400 (1024x768x16 at its own pixels; 640x480x16 twice as large, zoom 2: 1280x960)
+    or the made-up 1440x900 one on its ViRGE (640x480x8: twice wouldn't fit). The monitor's native timing kept (its
+    totals and clock in the log, its rate by the retraces), the list's entry centred, glos shot the mode's size."""
+    import time
+    virge = vcard == "virge"
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    w, h = (int(x) for x in mode.split("x")[:2])
+    cfg = ["--file", batfile("centre-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode, "aspect = centre"])
+           + "=/TEST/GLOS.CFG"]
+    if virge:
+        edid = made_edid("GLS", 0x1440, "GLOS WXGA+ 19", (88750, 1440, 48, 32, 80, 900, 3, 6, 17, 1, 0), ())
+        total, pclk, rate, nw, nh = "1600x926", 88750, 59.90, 1440, 900
+    else:
+        edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
+        total, pclk, rate, nw, nh = "2200x1125", 148500, 60.0, 1920, 1080
+    zoom = 2 if 2 * w <= nw and 2 * h <= nh else 1
+    path = os.path.join(ROOT, "out", "bat", "centre-%s" % tag, "BOX0000.BIN")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(edid)
+    cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    agent = Agent("centre-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START centre", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 600 and not re.search(r"GLOS-DISPLAY own %s .* zoom=\d+\r?\n" % mode, agent.log()):
+            time.sleep(0.5)
+        log = agent.log()
+        checks["set"] = ("GLOS-DISPLAY own %s total=%s pclk=%d" % (mode, total, pclk)) in log \
+            and re.search(r"GLOS-DISPLAY own %s .* zoom=%d\r?\n" % (mode, zoom), log) is not None
+        modes = agent.ssh("glos display modes")[1].replace("\r", "")
+        checks["listed"] = re.search(r"^%s .* own%s centred$" % (mode, " zoom" if zoom == 2 else ""), modes,
+                                     re.M) is not None
+        if not checks["listed"]:
+            info += " modes=%r" % [x for x in modes.split("\n") if x.startswith(mode)]
+        m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
+        hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
+        info += " hz=%.2f zoom=%d" % (hz, zoom)
+        checks["hz"] = abs(hz - rate) < 0.6
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+        checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("centre-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 CUSTOM_CASES = [("bf6", "g400", "ne2kpci")]
 
 
@@ -17855,7 +17915,7 @@ def main():
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
         only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
-        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe", "virge") else matrix(display_case, cases, a.jobs)
+        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe", "virge", "centre") else matrix(display_case, cases, a.jobs)
         if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
@@ -17870,6 +17930,8 @@ def main():
             res += matrix(dosvbe_case, [c for c in DOSVBE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "virge"):         # (M8: the ViRGE's own modes)
             res += matrix(virge_case, [c for c in VIRGE_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "centre"):        # (M9: narrow modes centred on a widescreen monitor)
+            res += matrix(centre_case, [c for c in CENTRE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

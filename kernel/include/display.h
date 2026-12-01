@@ -87,6 +87,7 @@ enum { DISPLAY_KIND_BIOS, DISPLAY_KIND_NATIVE, DISPLAY_KIND_MONITOR, DISPLAY_KIN
 #define DISPLAY_MODE_OWN  0x01
 #define DISPLAY_MODE_ZOOM 0x02
 #define DISPLAY_MODE_DRAWN 0x04                 /* (M6) a quarter mode drawn doubled into a BIOS mode twice its size */
+#define DISPLAY_MODE_CENTRED 0x08               /* (M9) in the middle of a wider monitor, black bars round it */
 int display_modes(struct display_mode *out, u32 max);   /* the modes the card has (listed by the VM thread the first
                                                    time: may wait); how many, or -1 if not known yet */
 enum { DISPLAY_POWER_ON, DISPLAY_POWER_STANDBY, DISPLAY_POWER_SUSPEND, DISPLAY_POWER_OFF };

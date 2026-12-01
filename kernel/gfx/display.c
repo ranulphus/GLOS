@@ -109,7 +109,7 @@ static struct {
     u8 edid_new[4 * EDID_BLOCK];
     /* Modes GLOS times itself (display modes M3: a Matrox G100-G400, RetroGPU's hal/src/crtc.c): the sizes the
        BIOS lacks that the monitor has or takes, each with its timing; the one the desktop is in (-1: a BIOS's) */
-    struct own_mode { u16 w, h; u8 zoom, kind; struct hal_timing t; } own[48];
+    struct own_mode { u16 w, h; u8 zoom, kind, centred; struct hal_timing t; } own[48];
     u32 nown;
     int own_i;
     u32 pll_ref;                                /* the pixel PLL's reference, kHz (measured once; 0: not yet) */
@@ -806,6 +806,7 @@ static u8 kind_of(u32 w, u32 h, u8 otherwise)
 }
 
 static void dos_list(const u16 *list, u32 n);
+static int bios_has(u32 w, u32 h);
 
 static void list_modes(void)
 {
@@ -862,8 +863,9 @@ static void dos_list(const u16 *list, u32 n)
         for (k = 0; k < 3; k++) {
             u32 pitch = own_pitch_px(d.own[i].w, depths[k]) * (depths[k] / 8u);
             if (!d.dos_base[k] || (d.vbe_mem && pitch * d.own[i].h > d.vbe_mem) || d.ndos >= ARRAY_SIZE(d.dosm)
-                || !own_clock_ok(d.own[i].t.pclk_khz, depths[k], d.own[i].zoom))
-                continue;
+                || !own_clock_ok(d.own[i].t.pclk_khz, depths[k], d.own[i].zoom)
+                || (d.own[i].centred && bios_has(d.own[i].w, d.own[i].h)))
+                continue;                       /* (M9: no second mode of a size the BIOS's list has) */
             for (;; num++) {                    /* (a number the BIOS hasn't) */
                 for (j = 0; j < n && (list[j] & 0x1FFu) != num; j++)
                     ;
@@ -938,7 +940,47 @@ static void own_add(u32 w, u32 h, u32 zoom, u8 kind, const struct hal_timing *t)
             return;
     d.own[d.nown].w = (u16)w, d.own[d.nown].h = (u16)h, d.own[d.nown].zoom = (u8)zoom, d.own[d.nown].kind = kind;
     d.own[d.nown].t = *t;
+    d.own[d.nown].centred = 0;
     d.nown++;
+}
+
+/* (M9) [display] aspect = centre: a mode narrower than the monitor's shape shown in its middle at its own pixels
+   (twice as large where that fits), black bars around it. */
+static int aspect_centre(void)
+{
+    char v[12];
+    v[0] = 0;
+    kcfg_get("display", "aspect", v, sizeof v);
+    return !strcmp(v, "centre");
+}
+
+/* (M9) One centred: the native timing n, its active part narrowed to the mode (zoomed), the rest of each line and
+   frame borders in the porches, which the CRTC blanks (a monitor on VGA sees its native timing, the bars black; a
+   digital one sees the narrower active part and may scale it). The borders in whole characters (8 pixels, 16
+   zoomed). In place of a BIOS mode of the size, or an own one. */
+static void own_centre(const struct hal_timing *n, u32 w, u32 h)
+{
+    struct hal_timing t = *n;
+    u32 z = (2 * w <= n->h_active && 2 * h <= n->v_active) ? 2 : 1, k;
+    u32 bx = (n->h_active - w * z) / 2 / (8 * z) * (8 * z), by = (n->v_active - h * z) / 2;
+    t.h_active = (u16)(w * z);
+    t.h_front = (u16)(n->h_front + (n->h_active - w * z - bx));     /* (the right bar) */
+    t.h_back = (u16)(n->h_back + bx);                               /* (the left) */
+    t.v_active = (u16)(h * z);
+    t.v_front = (u16)(n->v_front + (n->v_active - h * z - by));     /* (the bottom bar) */
+    t.v_back = (u16)(n->v_back + by);                               /* (the top) */
+    if (!own_fits(&t, z))
+        return;
+    for (k = 0; k < d.nown && (d.own[k].w != w || d.own[k].h != h); k++)
+        ;
+    if (k == d.nown) {
+        if (d.nown >= ARRAY_SIZE(d.own))
+            return;
+        d.nown++;
+    }
+    d.own[k].w = (u16)w, d.own[k].h = (u16)h, d.own[k].zoom = (u8)z, d.own[k].kind = kind_of(w, h, DISPLAY_KIND_STANDARD);
+    d.own[k].t = t;
+    d.own[k].centred = 1;
 }
 
 /* The own modes, and each at the depths the BIOS has (its modes are the base an own one is set from): into the
@@ -988,6 +1030,15 @@ static void own_list(void)
                     continue;
         own_add(w, h, 1, kind_of(w, h, DISPLAY_KIND_STANDARD), &t);     /* (a size the monitor lists: its kind) */
     }
+    if (aspect_centre() && d.mon.preferred >= 0 && (d.mon.modes[d.mon.preferred].flags & EDID_M_TIMED)) {
+        static const u16 narrow[][2] = { { 640, 480 }, { 800, 600 }, { 1024, 768 }, { 1152, 864 }, { 1280, 960 },
+                                         { 1280, 1024 }, { 1400, 1050 }, { 1600, 1200 } };
+        for (i = 0; i < ARRAY_SIZE(narrow); i++) {      /* (M9: the 4:3 and 5:4 sizes narrower than the native) */
+            u32 w = narrow[i][0], h = narrow[i][1];
+            if (w <= nw && h <= nh && w * nh * 100u < h * nw * 98u)
+                own_centre(&d.mon.modes[d.mon.preferred].t, w, h);
+        }
+    }
     for (k = 0; k < d.nmodes; k++)
         depths |= 1u << (d.modes[k].bits / 8);
     for (i = 0; i < d.nown; i++)
@@ -997,11 +1048,16 @@ static void own_list(void)
             if (b == 24 || !(depths & (1u << (b / 8))) || d.nmodes == DISPLAY_MODES)
                 continue;
             v.w = d.own[i].w, v.h = d.own[i].h, v.bits = (u16)b, v.kind = d.own[i].kind;
-            v.flags = (u8)(DISPLAY_MODE_OWN | (d.own[i].zoom > 1 ? DISPLAY_MODE_ZOOM : 0));
+            v.flags = (u8)(DISPLAY_MODE_OWN | (d.own[i].zoom > 1 ? DISPLAY_MODE_ZOOM : 0)
+                           | (d.own[i].centred ? DISPLAY_MODE_CENTRED : 0));
             v.mhz = hal_timing_mhz(&d.own[i].t);
             for (j = 0; j < d.nmodes && (d.modes[j].w != v.w || d.modes[j].h != v.h || d.modes[j].bits != v.bits); j++) ;
-            if (j < d.nmodes)
-                continue;                       /* (a quarter the BIOS has at that depth too: listed once) */
+            if (j < d.nmodes) {                 /* (a quarter the BIOS has at that depth too: listed once; a centred
+                                                   one is GLOS's in the BIOS's place, M9) */
+                if (d.own[i].centred)
+                    d.modes[j].flags = v.flags, d.modes[j].mhz = v.mhz;
+                continue;
+            }
             for (k = d.nmodes++; k && (d.modes[k - 1].w > v.w || (d.modes[k - 1].w == v.w && (d.modes[k - 1].h > v.h
                  || (d.modes[k - 1].h == v.h && d.modes[k - 1].bits > v.bits)))); k--) {
                 tmp = d.modes[k - 1];
@@ -1259,8 +1315,8 @@ static int mode_set(void)
         if (d.mode)
             d.drawn = 1;
     }
-    if (!d.mode && (own_find(d.w, d.h) < 0 || d.own[own_find(d.w, d.h)].zoom == 1))
-        d.mode = (u16)find(m);                  /* (a quarter mode (M4): the sharp way before a BIOS mode of the size) */
+    if (!d.mode && (own_find(d.w, d.h) < 0 || (d.own[own_find(d.w, d.h)].zoom == 1 && !d.own[own_find(d.w, d.h)].centred)))
+        d.mode = (u16)find(m);                  /* (a quarter mode (M4), a centred one (M9): GLOS's before the BIOS's) */
     if (!d.mode) {
         u32 w = d.w, h = d.h;                   /* (display modes M3: one GLOS times, from a BIOS mode of the depth) */
         int oi = own_find(w, h);
@@ -1484,9 +1540,10 @@ void display_quarter_changed(void)
         display_ask(DISPLAY_ON, w, h, b ? b : d.bpp);   /* (it fell back without the way's modes: again) */
         return;
     }
-    if (d.on && !d.held && (d.drawn || (d.own_i >= 0 && d.own[d.own_i].kind == DISPLAY_KIND_QUARTER))) {
+    if (d.on && !d.held) {                      /* (the desktop's size found anew, the new way: a quarter's, or a
+                                                   centred one in the BIOS's place, M9; the VM thread lists first) */
         u32 f = irq_save();
-        d.mode = 0;                             /* (the desktop in a quarter mode: found anew, the new way) */
+        d.mode = 0;
         irq_restore(f);
         display_ask(DISPLAY_ON, 0, 0, 0);
     }
@@ -1591,7 +1648,8 @@ static void app_turn(void)                      /* (the VM thread) */
         if (w) {
             oi = own_find(w, h);
             fit_w = (u16)w, fit_h = (u16)h;
-            mode = oi >= 0 && d.own[oi].zoom > 1 ? 0 : find(m);    /* (a quarter mode: its sharp way first) */
+            /* (a quarter mode: its sharp way first; a centred one, M9) */
+            mode = oi >= 0 && (d.own[oi].zoom > 1 || d.own[oi].centred) ? 0 : find(m);
             fit_w = fit_h = 0;
             if (mode)
                 oi = -1;

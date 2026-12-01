@@ -288,6 +288,7 @@ struct gui_widget *gui_row(struct gui_widget *form, const char *label, struct gu
 struct gui_widget *gui_group(struct gui_widget *parent, const char *title);    /* a frame with a title, a vbox in it */
 struct gui_widget *gui_space(struct gui_widget *parent, int w, int h);         /* grow 1 if both are 0 */
 struct gui_widget *gui_scroll(struct gui_widget *parent);      /* a vbox that scrolls up and down */
+void gui_scroll_reveal(struct gui_widget *w);   /* (M9) w scrolled into view in its scrolling area (gui_focus does) */
 /* A splitter (toolkit 2): two panes, made in it by the app (the first, then the second), and a bar between them,
    side by side (vertical 0: the bar upright) or one above the other (1). at: the first pane's size in pixels, kept
    as the window's size changes; less than 0: minus the second pane's, kept instead. The bar is dragged, or takes

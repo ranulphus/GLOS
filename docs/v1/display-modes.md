@@ -9,7 +9,9 @@ Control Panel's Screen list with shapes, refresh and kinds, the monitor's line a
 DISPLAY MODES, ADD, REMOVE, RESET), M6 (`[display] quarter`: drawn doubled, any card, 640x512 of 86Box's S3 at
 1280x1024; the monitor's scaler, 960x540 at its own CVT timing on the G400), M7 (GLOS's own modes in a DPMI
 program's VBE, on branch `modes-m7`: 960x540 zoomed and 1920x1080 on 86Box's G400, with the desktop up and with
-none). Silicon owed (bench A's G400 and G100). M8 next.** The owner, 2026-11-30: "Please do plan the custom
+none), M8's ViRGE (its own modes and a quarter by half clock and double scan; its desktop on a VBE 1.2 BIOS; on
+branch `modes-m8`, with main merged), M9 (narrow modes centred). Silicon owed (bench A's G400, bench C's ViRGE: the
+owner's sessions of 2026-12-02). Next: M10, then M8's other families on their benches.** The owner, 2026-11-30: "Please do plan the custom
 resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
 screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
 1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
@@ -179,6 +181,17 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    to choose when M8 starts.
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
+   **Built 2026-12-01 (branch `modes-m8`):** `[display] aspect = stretch | centre` (the Control Panel's "Narrow
+   modes"). With centre, each 4:3 and 5:4 size narrower than the monitor's native one (640x480 to 1600x1200) is an
+   own mode on a card GLOS times modes for: the native timing, its active part narrowed to the mode, twice as large
+   where that fits (640x480 as 1280x960 on 1920x1080: Matrox's zoom, the ViRGE's half clock and double scan), the
+   rest of each line and frame in the porches, which the CRTC blanks: a monitor on VGA sees its own timing and black
+   bars (a digital one sees the narrower active part and may scale it: then stretch is what it does anyway). It takes
+   the BIOS's mode of the size's place (`glos display modes`: own, centred); DOS programs keep the BIOS's mode of a
+   size the BIOS has. Not yet: centring drawn into a BIOS native mode on a card without GLOS's setter. The Control
+   Panel's Display page scrolls now (its rows past a 640x480 page), the focus kept in view (the toolkit's
+   gui_scroll_reveal on every focus change). Loop A: display's centre cases (G400 1024x768 and 640x480 zoomed on
+   1080p; ViRGE 640x480 on 1440x900).
 10. **M10, the console's text modes** (the owner, 2026-12-01: "Console setting", "80x25 unless profiled", "After
     M9, before UAT"): `[console] text mode` (80x25, 80x50, 132x25, 132x43, 132x50; the Control Panel offers the
     ones the card has: VBE 108h-10Ch in 4F00h's list, or GLOS's mode setter where it has one) for the PC's own

@@ -568,8 +568,9 @@ int kcfg_layout(void)                       /* keymap.h's number for [region] la
 static void quarter_config(void)
 {
     char v[12];
-    if (kcfg_get("display", "quarter", v, sizeof v) >= 0 && !same(v, "auto"))
-        display_quarter_changed();
+    if ((kcfg_get("display", "quarter", v, sizeof v) >= 0 && !same(v, "auto"))
+        || (kcfg_get("display", "aspect", v, sizeof v) >= 0 && !same(v, "stretch")))
+        display_quarter_changed();              /* (M9's aspect the same way) */
 }
 
 static void refresh_config(void)
@@ -595,7 +596,7 @@ void kcfg_apply(const char *section, const char *key, const char *v)
             display_ask(DISPLAY_ON, w, h, b);
     } else if (same(section, "display") && same(key, "refresh")) {
         display_refresh_changed();
-    } else if (same(section, "display") && same(key, "quarter")) {
+    } else if (same(section, "display") && (same(key, "quarter") || same(key, "aspect"))) {
         display_quarter_changed();              /* (display modes M6: the modes listed again) */
     } else if (same(section, "display") && same(key, "gpu_watchdog")) {
         gpu_watchdog(same(v, "off") ? 0 : num(v));

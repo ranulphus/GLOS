@@ -141,6 +141,9 @@ for "draw this again" and must not be trusted for "this is hidden".
   `drawn`; the log `GLOS-DISPLAY on mode=... 960x540x16 drawn of 1920x1080`). auto is zoom where GLOS has the
   card's mode setter (Matrox), and every way is draw on a card without one (M8 adds half the clock and double
   scan there). `glos shot` shows the screen's own pixels (the native size, drawn doubled).
+- **Narrow modes on a widescreen monitor** (display modes M9): `[display] aspect = centre` shows a 4:3 or 5:4 mode in
+  the middle at its own pixels (twice as large where that fits), with black bars, on the monitor's native timing
+  (an own mode: Matrox G100-G400, the ViRGE); stretch (the default) leaves it to the monitor.
 - **DOS programs' VBE** (display modes M7): a DPMI program (DOS/4GW's and DJGPP's games, DOS-GL) is shown GLOS's
   own modes beside the BIOS's in 4F00h's list (numbers from 160h; a linear framebuffer only) and can set them
   (4F02h: the BIOS's mode of the depth, then GLOS's timing; `GLOS-DISPLAY dos mode=160 1920x1080x32 ...`);

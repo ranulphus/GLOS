@@ -1575,6 +1575,26 @@ static int scroll_event(struct gui_widget *w, struct gui_ev *e)
 static const struct gui_class scroll_class = { "scroll", 0, scroll_draw, scroll_event, scroll_measure, scroll_layout,
                                                NULL };
 
+/* (display modes M9) A widget given the focus inside a scrolling area: scrolled into view (the keyboard reaches
+   every row of a page taller than its room). */
+void gui_scroll_reveal(struct gui_widget *w)
+{
+    struct gui_widget *p;
+    for (p = w ? w->parent : NULL; p; p = p->parent)
+        if (p->cls == &scroll_class) {
+            struct scroll *s = (struct scroll *)p;
+            int top = w->r.y - p->r.y, bottom = top + w->r.h, old = s->sb.pos;
+            if (top < 0)
+                s->sb.pos += top;
+            else if (bottom > p->r.h)
+                s->sb.pos += bottom - p->r.h < top ? bottom - p->r.h : top;
+            gui_sb_clamp(&s->sb);
+            if (s->sb.pos != old && p->win)
+                gui_relayout(p->win);
+            return;
+        }
+}
+
 struct gui_widget *gui_scroll(struct gui_widget *parent)
 {
     struct gui_widget *s = gui_new(parent, &scroll_class, sizeof(struct scroll));

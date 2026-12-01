@@ -35,6 +35,10 @@ const struct cfg_key cfg_schema[] = {
       "zoom, the card's own (each pixel two by two at the monitor's timing: sharp; a Matrox card's); monitor, a "
       "timing of its own that the monitor scales; draw, the picture doubled into the whole size (any card, a copy "
       "a frame); auto, the first of them the card has" },
+    { "display", "aspect", CFG_CHOICE, CFG_NOW, 0, 0, "stretch|centre", "stretch", "&Narrow modes",
+      "How a mode narrower than a widescreen monitor (1024x768 on 1920x1080) is shown: stretch, the monitor's own "
+      "way; centre, in the middle at its own pixels with black bars (twice as large where that fits), the "
+      "monitor's timing kept (display modes M9: a card GLOS times modes for)" },
     { "display", "gpu_watchdog", CFG_NUMBER, CFG_NOW, 50, 60000, "off", "500", "Engine &watchdog (ms)",
       "How long the desktop waits for an app's turn with the engine before ending the app" },
     { "display", "font_smoothing", CFG_CHOICE, CFG_PROGRAM, 0, 0, "on|off", "off", "Smooth &text",

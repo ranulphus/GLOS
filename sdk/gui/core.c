@@ -941,6 +941,7 @@ void gui_focus(struct gui_widget *w)
     if (w->cls->event)
         w->cls->event(w, &e);
     gui_damage(w);
+    gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
 }
 
 void gui_focus_next(struct gui_window *win, int back)

@@ -947,6 +947,10 @@ int main(int argc, char **argv)
             form = gui_form(row);
             gui_grow(form, 1);
             side = gui_vbox(row, 6, 0);
+        } else if (!strcmp(sec, "display")) {   /* (its settings and lines past a 640x480 page: it scrolls, the
+                                                   focus kept in view; display modes M9) */
+            page = gui_scroll(page);
+            form = gui_form(page);
         } else {
             form = gui_form(page);
         }
