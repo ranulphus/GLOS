@@ -1645,6 +1645,55 @@ static void read_boot(const char *self)
         boot_glos_name, boot_dos_name);
 }
 
+#ifdef NATIVE
+int native_file_sector(const char *path, unsigned long *lba);
+int native_sector(unsigned long lba, void *buf);
+int native_sector_out(unsigned long lba, void *buf);
+
+/* BOOTNEXT in GLOS's folder (ECHO glos safe > C:\GLOS\BOOTNEXT, from GLOS's shell, over SSH, or DOS's: its first
+   line "glos [OPTION]", "dos" or "partition N", OPTION one of F8's: normal, safe, safe-text, text, verbose): this
+   start's choice, once, as GRUB's grub-reboot is. Read, then marked used in place ('-' over its first byte: the one
+   sector written, no FAT or folder), so that a start that goes wrong is followed by the usual one. The menu's count
+   is 0 for it: what it names starts at once. */
+static void read_next(void)
+{
+    static unsigned char s[513], raw[512];
+    char path[140], w[16], o[16];
+    unsigned long lba;
+    int n, part = 0, i;
+    FILE *f;
+
+    if (!boot_dir[0])
+        return;
+    sprintf(path, "%sBOOTNEXT", boot_dir);
+    if (!(f = fopen(path, "rb")))
+        return;
+    n = (int)fread(s, 1, 512, f);
+    fclose(f);
+    if (n < 1 || s[0] == '-' || native_file_sector(path, &lba) != 0 || native_sector(lba, raw) != 0)
+        return;
+    s[n] = 0;
+    w[0] = o[0] = 0;
+    sscanf((char *)s, "%15s %15s", w, o);
+    if (!stricmp(w, "glos"))
+        boot_kind = 'g';
+    else if (!stricmp(w, "dos"))
+        boot_kind = 'd';
+    else if (!stricmp(w, "partition") && (part = atoi(o)) >= 1 && part <= 4)
+        boot_kind = 'p', boot_part = part, o[0] = 0;
+    else {
+        log_line("GLOS-BOOT next=? (not glos, dos or partition N): left as it is");
+        return;
+    }
+    for (i = 0; o[0] && i < OPT_N; i++)
+        if (!stricmp(o, opt_word[i]))
+            boot_opt = i;
+    boot_timeout = 0;
+    raw[0] = '-';                               /* (used: the next start is the usual one) */
+    log_line("GLOS-BOOT next=%s%s%s used=%s", w, o[0] ? " " : "", o, native_sector_out(lba, raw) == 0 ? "yes" : "no");
+}
+#endif
+
 /* ---- the menu's screen (the owner's choice, 2026-12-01: GLOS's own look, EDIT's colours): 80 x 25 text written
    into the card's memory at B800h, a blue desktop, a cyan bar at the top, a grey dialog with a shadow listing the
    systems, the chosen one a black bar, the seconds left and a bar that shrinks with them, the keys at the bottom. */
@@ -2141,6 +2190,7 @@ void __cdecl native_main(void)
         if (w[0] == '\\' && strlen(w) < sizeof self - 12)
             sprintf(self, "C:%s\\GLOS.EXE", strupr(w));
     read_boot(self);
+    read_next();                                /* (glos boot next's once: before the menu, which it decides) */
     native_menu();                              /* (another system chosen there never comes back) */
     bi.cache_mode = BI_CACHE_ON;
     bi.boot_dl = native_disk;

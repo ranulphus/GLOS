@@ -11077,6 +11077,24 @@ def nboot_dual_case(profile, card, msdos=False):
         if not checks["f8-safe"]:
             info += " f8-safe=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
                                      or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
+        # 10: BOOTNEXT, a once (GRUB's grub-reboot): GLOS's folder has "glos safe-text" (as ECHO ... > writes it),
+        # the menu's default DOS: this start is GLOS's, safe with the console only, and the file's first byte is
+        # then '-'; the start after it is the usual one, FreeDOS.
+        boot_cfg(["default = dos", "timeout = 3"])
+        nxt = batfile(tag + "/BOOTNEXT", ["glos safe-text"])
+        put = subprocess.run(["mcopy", "-o", "-i", "%s@@%d" % (disk, start2 * 512), nxt, "::GLOS/BOOTNEXT"],
+                             env=dict(os.environ, MTOOLS_SKIP_CHECK="1"), capture_output=True).returncode == 0
+        serial = run(tag + "j", ["--hdd", disk, "--machine", profile, "--timeout", "150", "--idle", "60"])[1]
+        used = subprocess.run(["mtype", "-i", "%s@@%d" % (disk, start2 * 512), "::GLOS/BOOTNEXT"], capture_output=True,
+                              env=dict(os.environ, MTOOLS_SKIP_CHECK="1")).stdout
+        serial2 = run(tag + "k", ["--hdd", disk, "--machine", profile, "--timeout", "120", "--idle", "100"])[1]
+        checks["boot-next"] = put and "GLOS-BOOT next=glos safe-text used=yes" in serial \
+            and "GLOS-CFG aside display.mode=none" in serial and used[:1] == b"-" \
+            and "GLOS-BOOT next=" not in serial2 and "GLOS-BOOT menu chosen=2 partition=1 FreeDOS" in serial2 \
+            and "HX-FREEDOS started" in serial2
+        if not checks["boot-next"]:
+            info += " boot-next=%r used=%r then=%r" % ([l for l in serial.split("\n") if "GLOS-BOOT" in l][:6], used[:16],
+                                                      [l for l in serial2.split("\n") if "GLOS-BOOT" in l][:6])
         checks["f8-file-kept"] = b"devices" not in subprocess.run(
             ["mtype", "-i", "%s@@%d" % (disk, start2 * 512), "::GLOS/GLOS.CFG"], capture_output=True,
             env=dict(os.environ, MTOOLS_SKIP_CHECK="1")).stdout       # (nothing of F8's written to the file)

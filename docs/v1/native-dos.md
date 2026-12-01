@@ -1064,6 +1064,12 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
   - **Loop A:** F8 at the menu, Down, Enter: a safe start (its disks through the BIOS, no driver of GLOS's
     started, the log saying so); text console (glos display: off); GLOS alone with F8 sent during the BIOS's
     start: the options dialog (86Box's picture), Enter: a normal start.
+- **Once: `BOOTNEXT`** (2026-12-01, for starting the benches' native GLOS from afar while their menus' default
+  is DOS, as GRUB's `grub-reboot`): a file `BOOTNEXT` in GLOS's folder whose first line is `glos [OPTION]`,
+  `dos` or `partition N` (OPTION one of F8's: normal, safe, safe-text, text, verbose; `ECHO glos > C:\GLOS\BOOTNEXT`
+  from GLOS's shell, over SSH, or from DOS) decides the next start at once, then is marked used: the loader writes
+  `-` over its first byte in the one sector that holds it (no FAT or folder written), so that a start that goes
+  wrong is followed by the usual one. "GLOS-BOOT next=... used=yes". Loop A: the dual case's step 10.
 - **Windows 9x and MS-DOS's SYS rewrite the boot sector** (a reinstall, `SYS C:`, some disk tools): GLOS's start
   is then lost and DOS starts as before. `DISK n BOOT` puts GLOS's back and keeps the new DOS sector as the saved
   one. From the setup floppy too.
