@@ -1694,6 +1694,32 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
   card's own registers and the trap cost are real.
 
+### N6f.1, as built: the screen machine for VGA modes (2026-12-01, branch n6f)
+
+- **Who has the screen** (kernel/vm/ndscreen.c): one machine at a time. Taking it brings the desktop down as a
+  session does (display_session); headless, there is nothing to bring down. Giving it back brings the desktop's
+  mode and picture back, or headless, text mode 3. A session that already has the screen (display_held) refuses
+  the take, and the machine stays in its window as before ("not windowed").
+- **Its BIOS calls** are made by the system VM's thread at the stub's NEXT (v86.c's vm_next: nds_vm_turn, beside
+  the desktop's own mode sets), one at a time. The machine's thread waits for each, for 30 s at most; a call the
+  VM thread has already begun is always waited out. Buffers go through the stub's EXEC buffers, as glos shot's
+  and the desktop's 4F01h do: 256 bytes, so the DAC's blocks go 85 entries at a time and a font 256 bytes at a time.
+- **What makes a machine take it:** a mode set to a mode no window shows (anything but text, 4, 5, 6 and 13h), or
+  a windowed 13h program turning chain-4 off (mode X: 13h is set on the card, the machine's 64 KB and DAC copied
+  there, then its write made). Its A0000h-BFFFFh is then the card's memory (its own frames kept for its window),
+  its ports 3B0h-3DFh the card's, its INT 10h the card's BIOS (1130h's fonts and VESA, N6f.4, apart), and DOS's
+  output the card's teletype. Its BIOS data (0040:0049h-0066h, 0084h-008Ah) is copied from the system VM's after
+  each call. A text mode set gives the screen back (N6f.1's rule: text is windowed), as its end does.
+- **The PC's keyboard and mouse** go to it (vkbc.c's drain, before the local console's prompt). The keyboard's
+  bytes go to its 8042 as they came, and through an INT 09h of its own: the shift flags at 0040:0017h, and a key
+  and its character ([region] layout's, in the code page) into its INT 16h. While it has the screen, its INT 16h
+  waits for these past its stream's end. The PS/2 mouse's reports are turned on while it has the screen; its
+  packets move its INT 33h (whose reset now sizes the screen by the mode: 350 or 480 lines). The kill hotkey ends it.
+- **Loop A:** ndfull (GFXTEST 12, planar, and x, mode X: glos shot of the card against Loop A's own picture, 0
+  pixels differing, headless and with the desktop, the bf6 and the 486) and ndkeys (GFXTEST k: A, Shift+B, Enter
+  and a mouse move with its left button held, from 86Box's own keyboard and mouse once the machine is
+  full-screen).
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

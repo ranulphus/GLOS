@@ -24,7 +24,12 @@
 #include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "kcfg.h"
+#include "keymap.h"
+#include "glos/region.h"
+#include "glos/cp.h"
 #include "ndm.h"
+#include "ndscreen.h"
 #include "sched.h"
 #include "session.h"
 #include "v86dec.h"
@@ -187,6 +192,9 @@ struct ndm {
        2 pixels) and whether its program uses INT 33h */
     u8 seq[24], seq_n, mouse_sent, mouse_used;
     u32 seq_at, mbuttons;
+    /* the screen machine (N6f): it has the PC's own card, full-screen (ndscreen.c), its A0000h-BFFFFh the card's
+       memory and its VGA's ports the card's; the PS/2 mouse's packet as it comes */
+    u8 full, aux[3], aux_n, kext, seq_idx, kseen, mouse_on;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -209,6 +217,10 @@ static u32 v_cols(struct ndm *m);
 static u32 v_rows(struct ndm *m);
 static void v_out(struct ndm *m, const char *s, u32 n);
 static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) */
+static int full_video(struct ndm *m, struct trapframe *tf);
+static void full_give(struct ndm *m);
+static void kb_put(struct ndm *m, u8 b);
+static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons);
 
 /* ---- its memory, through its window from any thread (what's past A0000h reads 0 and takes no write) */
 
@@ -508,7 +520,7 @@ int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st)
     for (m = machines; m && m->id != id; m = m->next)
         ;
     irq_restore(f);
-    if (!m || !m->mem || m->done || !gfx(m) || m->vga.st.kind == VGA_OTHER || room < m->vga.st.bytes) {
+    if (!m || !m->mem || m->done || m->full || !gfx(m) || m->vga.st.kind == VGA_OTHER || room < m->vga.st.bytes) {
         kmutex_unlock(&view_mx);
         return -1;
     }
@@ -691,6 +703,9 @@ static void end(struct ndm *m, int code, const char *why)
     listed(m, 0);
     dpmi_machine_end();                         /* (its DPMI client's context, if it has one: N6d) */
     sti();
+    if (m->full)
+        full_give(m);                           /* (the desktop back; its own frames in its space again, before
+                                                   the space goes: the card's pages are no frames of its) */
     dos_m_close(&m->dos);
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
@@ -854,8 +869,9 @@ static void keyboard(struct ndm *m, struct trapframe *tf)
             LO16(tf->eax, (u32)k);
         }
         return;
-    case 0x02:
-        tf->eax &= 0xFFFFFF00u;                 /* (no shift key down) */
+    case 0x02:                                  /* the shift flags (0040:0017h: the PC's keyboard's while it has
+                                                   the screen, N6f; none held otherwise) */
+        tf->eax = (tf->eax & 0xFFFFFF00u) | (m->full ? m->mem[0x417] : 0);
         return;
     case 0x12:
         tf->eax &= 0xFFFF0000u;
@@ -1264,8 +1280,13 @@ static void ms_reset(struct ndm *m)
     memset(&m->ms, 0, sizeof m->ms);
     m->ms.installed = 1;
     m->ms.shown = -1;
-    m->ms.maxx = 639, m->ms.maxy = 199;
-    m->ms.x = 320, m->ms.y = 100;
+    m->ms.maxx = 639, m->ms.maxy = 199;         /* (the mode's height, as Microsoft's driver takes it from the
+                                                   BIOS's mode byte: EGA's 350 lines, VGA's 480, N6f) */
+    if (m->mem && (m->mem[0x449] == 0x0F || m->mem[0x449] == 0x10))
+        m->ms.maxy = 349;
+    else if (m->mem && (m->mem[0x449] == 0x11 || m->mem[0x449] == 0x12))
+        m->ms.maxy = 479;
+    m->ms.x = 320, m->ms.y = (m->ms.maxy + 1) / 2;
     m->ms.hratio = 8, m->ms.vratio = 16;
     m->ms.speed = 64;
 }
@@ -1654,7 +1675,13 @@ static void v_out(struct ndm *m, const char *s, u32 n)
     u32 i;
 
     for (i = 0; i < n; i++)                     /* (in a graphics mode: DOS's colour 7, as its CON asks) */
-        if (gfx(m))
+        if (m->full) {                          /* (full-screen: the card's own teletype, N6f) */
+            struct rmregs r;
+
+            memset(&r, 0, sizeof r);
+            r.eax = 0x0E00 | (u8)s[i], r.ebx = 0x0007;
+            nds_int(0x10, &r, NDS_NONE, 0, 0);
+        } else if (gfx(m))
             g_tty(m, (u8)s[i], 7);
         else
             v_tty(m, (u8)s[i]);
@@ -1689,6 +1716,298 @@ static int v_mode(struct ndm *m, u32 mode)
 
 static int gfx(const struct ndm *m) { return m->vga.st.kind != VGA_TEXT; }
 
+/* ---- full-screen (N6f): the PC's own card, its BIOS through the system VM (ndscreen.c) */
+
+static struct ndm *screen_m;                    /* (the machine with the screen: for the keyboard's interrupt) */
+
+/* A0000h-BFFFFh in its space: the card's memory (on), or its own frames again (A0000h's and B0000h's if it took
+   them, its text screen's), the rest unmapped. */
+static void screen_map(struct ndm *m, int on)
+{
+    u32 lin, k;
+
+    for (lin = 0xA0000; lin < 0xC0000; lin += 0x1000) {
+        u32 own = 0;
+
+        k = (lin - 0xA0000) >> 12;
+        if (lin < 0xB0000)
+            own = m->aframe[k];
+        else if (lin < TEXT_BASE)
+            own = m->hframe[k - 16];
+        else
+            own = m->tframe[k - 24];
+        mm_space_set(m->space, lin, on ? lin | 1u | MM_W | MM_U : own ? own | 1u | MM_W | MM_U : 0);
+        invlpg(lin);                            /* (its client's space may be the loaded one: the same table) */
+    }
+}
+
+/* The BIOS's video data, as the card's BIOS left it, in its own (programs read the mode, the columns, the
+   cursor there). */
+static void full_bda(struct ndm *m)
+{
+    nds_bda(m->mem + 0x449, m->mem + 0x484);
+}
+
+/* It takes the screen: 0, or -1 (another has it; a session has it). */
+static int full_take(struct ndm *m)
+{
+    u32 f;
+
+    if (m->full)
+        return 0;
+    if (nds_take(m->id) != 0)
+        return -1;
+    screen_map(m, 1);
+    f = irq_save();
+    m->full = 1, m->aux_n = 0;
+    screen_m = m;
+    irq_restore(f);
+    if (!vkbc_vmouse_on()) {                    /* (the PS/2 mouse's reports on, for its INT 33h, if GLOS's own
+                                                   INT 33h hasn't them on already; off again at the end) */
+        vkbc_vmouse(1);
+        m->mouse_on = 1;
+    }
+    kprintf("GLOS-NDOS full prog=%s id=%u\n", m->name, m->id);
+    return 0;
+}
+
+static void full_give(struct ndm *m)
+{
+    u32 f = irq_save();
+
+    if (screen_m == m)
+        screen_m = 0;
+    m->full = 0;
+    irq_restore(f);
+    if (m->mouse_on) {
+        vkbc_vmouse(0);
+        m->mouse_on = 0;
+    }
+    screen_map(m, 0);
+    nds_give(m->id);
+}
+
+/* A windowed 13h program unchains its memory (mode X: no window can show it): the screen taken, 13h set on the
+   card, its 64 KB and its DAC copied there (the card chained still: a byte a pixel as in its own frames). 0, or -1
+   (the screen is another's: it stays in its window, the write not made). */
+static int full_from_13h(struct ndm *m)
+{
+    struct rmregs r;
+    u32 k;
+
+    if (full_take(m) != 0)
+        return -1;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0013;
+    nds_int(0x10, &r, NDS_NONE, 0, 0);
+    full_bda(m);
+    memcpy(vm_ptr(0xA0000), m->mem + 0xA0000, 64000);   /* (the system VM's view of the card's memory: shown
+                                                   since the desktop went down) */
+    outb(0x3C6, m->vga.st.dac_mask);
+    outb(0x3C8, 0);
+    for (k = 0; k < 256; k++)
+        outb(0x3C9, m->vga.st.dac[k][0]), outb(0x3C9, m->vga.st.dac[k][1]), outb(0x3C9, m->vga.st.dac[k][2]);
+    kprintf("GLOS-NDOS full prog=%s from=13h (unchained)\n", m->name);
+    return 0;
+}
+
+/* INT 10h while it has the screen: 1 if answered (by the card's BIOS, its buffers carried: the DAC's blocks 85
+   entries at a time, a font 256 bytes at a time), 0 for its own answer (a text mode set: the screen back first,
+   N6f.1's rule that text is windowed; 1130h's fonts, which the machine has no ROM to point at). */
+static int full_video(struct ndm *m, struct trapframe *tf)
+{
+    u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, k, n, at;
+    struct rmregs r;
+    u8 buf[NDS_BUF];
+    int where = NDS_NONE;
+    u32 len = 0;
+
+    if (ah == 0x00 && ((al & 0x7F) <= 3 || (al & 0x7F) == 7)) {
+        full_give(m);                           /* (text: in its window again) */
+        return 0;
+    }
+    if (ah == 0x11 && al == 0x30)
+        return 0;
+    if (ah == 0x4F) {                           /* (VESA: N6f.4) */
+        tf->eax &= 0xFFFF0000u;
+        return 1;
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = tf->eax, r.ebx = tf->ebx, r.ecx = tf->ecx, r.edx = tf->edx;
+    r.esi = tf->esi, r.edi = tf->edi, r.ebp = tf->ebp;
+    r.es = (u16)tf->v86_es, r.ds = (u16)tf->v86_ds;
+    if (ah == 0x10 && (al == 0x12 || al == 0x17)) {     /* the DAC's entries, a block at ES:DX */
+        u32 first = tf->ebx & 0xFFFF, count = tf->ecx & 0xFFFF;
+
+        at = lin_of(tf->v86_es, tf->edx);
+        while (count) {
+            n = count > 85 ? 85 : count;
+            if (al == 0x12)
+                for (k = 0; k < n * 3; k++)
+                    buf[k] = rd8(at + k);
+            r.eax = tf->eax, r.ebx = first, r.ecx = n;
+            if (nds_int(0x10, &r, NDS_ESDX, buf, n * 3) != 0)
+                break;
+            if (al == 0x17)
+                for (k = 0; k < n * 3; k++)
+                    wr8(at + k, buf[k]);
+            first += n, count -= n, at += n * 3;
+        }
+        full_bda(m);
+        return 1;
+    }
+    if (ah == 0x11 && (al & 0x0F) == 0x00 && (tf->ebx >> 8 & 0xFF)) {  /* a font loaded from ES:BP, CX characters
+                                                   of BH bytes from DX */
+        u32 h = (tf->ebx >> 8) & 0xFF, per = NDS_BUF / h, ch = tf->edx & 0xFFFF, count = tf->ecx & 0xFFFF;
+
+        at = lin_of(tf->v86_es, tf->ebp);
+        while (count) {
+            n = count > per ? per : count;
+            for (k = 0; k < n * h; k++)
+                buf[k] = rd8(at + k);
+            r.eax = tf->eax, r.ebx = tf->ebx, r.ecx = n, r.edx = ch;
+            if (nds_int(0x10, &r, NDS_ESBP, buf, n * h) != 0)
+                break;
+            ch += n, count -= n, at += n * h;
+        }
+        full_bda(m);
+        return 1;
+    }
+    if (ah == 0x10 && (al == 0x02 || al == 0x09))       /* the 16 palette registers and the border, at ES:DX */
+        where = NDS_ESDX, len = 17;
+    else if (ah == 0x13)                        /* a string at ES:BP (bit 1: an attribute after each character) */
+        where = NDS_ESBP, len = (tf->ecx & 0xFFFF) * (al & 2 ? 2 : 1);
+    else if (ah == 0x1B)                        /* the state's 64 bytes, at ES:DI */
+        where = NDS_ESDI, len = 64;
+    if (len > NDS_BUF)
+        len = NDS_BUF;
+    at = where == NDS_ESDX ? lin_of(tf->v86_es, tf->edx) : where == NDS_ESBP ? lin_of(tf->v86_es, tf->ebp)
+       : lin_of(tf->v86_es, tf->edi);
+    if (where != NDS_NONE && !(ah == 0x10 && al == 0x09) && ah != 0x1B)
+        for (k = 0; k < len; k++)
+            buf[k] = rd8(at + k);
+    if (nds_int(0x10, &r, where, buf, len) != 0) {
+        kprintf("GLOS-NDOS full prog=%s int10=%04x no-answer\n", m->name, tf->eax & 0xFFFF);
+        return 1;
+    }
+    if (where != NDS_NONE && ((ah == 0x10 && al == 0x09) || ah == 0x1B))
+        for (k = 0; k < len; k++)
+            wr8(at + k, buf[k]);
+    tf->eax = (tf->eax & 0xFFFF0000u) | (r.eax & 0xFFFF);
+    tf->ebx = (tf->ebx & 0xFFFF0000u) | (r.ebx & 0xFFFF);
+    tf->ecx = (tf->ecx & 0xFFFF0000u) | (r.ecx & 0xFFFF);
+    tf->edx = (tf->edx & 0xFFFF0000u) | (r.edx & 0xFFFF);
+    tf->eflags = (tf->eflags & ~1u) | (r.flags & 1u);
+    full_bda(m);
+    return 1;
+}
+
+/* A set 1 byte from the PC's keyboard as a BIOS's INT 09h takes it, for INT 16h: the shift flags at 0040:0017h
+   and a key with its character ([region] layout's, in its code page) into its DOS's buffer. The function keys with
+   Shift, Ctrl or Alt as the BIOS gives them; an Alt key its code alone. */
+static void raw_key(struct ndm *m, u8 b)
+{
+    u8 *f = m->mem + 0x417;
+    u32 code = b & 0x7F, ext = m->kext, shift, ctrl, alt, ch;
+    int brk = (b & 0x80) != 0, layout = kcfg_layout(), byte;
+
+    if (b == 0xE0 || b == 0xE1) {
+        m->kext = 1;
+        return;
+    }
+    m->kext = 0;
+    switch (code) {
+    case 0x2A: case 0x36:                       /* (the left and right Shift; an E0 one is a fake: none) */
+        if (!ext)
+            *f = (u8)(brk ? *f & ~(code == 0x2A ? 2 : 1) : *f | (code == 0x2A ? 2 : 1));
+        return;
+    case 0x1D:
+        *f = (u8)(brk ? *f & ~4 : *f | 4);
+        return;
+    case 0x38:
+        *f = (u8)(brk ? *f & ~8 : *f | 8);
+        return;
+    case 0x3A: case 0x45: case 0x46:            /* (Caps, Num and Scroll Lock: a press toggles) */
+        if (!brk && !(ext && code == 0x46))
+            *f ^= (u8)(code == 0x3A ? 0x40 : code == 0x45 ? 0x20 : 0x10);
+        return;
+    }
+    if (brk)
+        return;
+    shift = (*f & 3) != 0, ctrl = (*f & 4) != 0, alt = (*f & 8) != 0;
+    if (code >= 0x3B && code <= 0x44) {         /* F1-F10 */
+        dos_key_push(&m->dos, (code + (alt ? 0x2D : ctrl ? 0x23 : shift ? 0x19 : 0)) << 8);
+        return;
+    }
+    if (code == 0x57 || code == 0x58) {         /* F11, F12 */
+        dos_key_push(&m->dos, ((code == 0x57 ? 0x85 : 0x86) + (alt ? 6 : ctrl ? 4 : shift ? 2 : 0)) << 8);
+        return;
+    }
+    if (ext && code >= 0x47 && code <= 0x53) {  /* (the grey keys: arrows, Home, End, Insert, Delete) */
+        dos_key_push(&m->dos, code << 8);
+        return;
+    }
+    ch = keymap_char_in(layout, ext ? 0x100 | code : code, (int)shift, (int)ctrl, (int)alt, 0, (*f & 0x40) != 0,
+                        (*f & 0x20) != 0);
+    if (alt || !ch) {                           /* (Alt with a key, or a key with no character: its code alone) */
+        if (code)
+            dos_key_push(&m->dos, code << 8);
+        return;
+    }
+    byte = ch < 0x80 ? (int)ch : cp_byte(kcfg_region()->codepage ? kcfg_region()->codepage : 437, ch);
+    if (byte >= 0)
+        dos_key_push(&m->dos, code << 8 | (u32)byte);
+}
+
+/* A byte from the PC's keyboard while a machine has the screen (vkbc.c, its interrupt): 1 if that machine's. Its
+   8042 has it as it came (programs that read port 60h), and INT 16h its key. */
+int ndm_screen_key(u8 b)
+{
+    struct ndm *m = screen_m;
+
+    if (!m)
+        return 0;
+    if (!m->kseen) {
+        m->kseen = 1;
+        kprintf("GLOS-NDOS full key=%02x prog=%s\n", b, m->name);     /* (the first: it has the keyboard) */
+    }
+    kb_put(m, b);
+    raw_key(m, b);
+    thread_wake(&m->kq);                        /* (INT 16h's wait) */
+    thread_wake(&m->wq);
+    return 1;
+}
+
+/* A byte from the PC's mouse (PS/2: three to a packet, the first with bit 3 set): 1 if a machine with the screen
+   took it, as its mouse's moves and buttons (its driver's pixels a count each). */
+int ndm_screen_aux(u8 b)
+{
+    struct ndm *m = screen_m;
+    s32 dx, dy;
+
+    if (!m)
+        return 0;
+    if (!m->aux_n && !(b & 0x08))
+        return 1;                               /* (out of step: wait for a first byte) */
+    m->aux[m->aux_n++] = b;
+    if (m->aux_n < 3)
+        return 1;
+    m->aux_n = 0;
+    dx = (s32)m->aux[1] - ((m->aux[0] & 0x10) ? 256 : 0);
+    dy = (s32)m->aux[2] - ((m->aux[0] & 0x20) ? 256 : 0);
+    ms_at(m, m->ms.x + dx, m->ms.y - dy, m->aux[0] & 7);      /* (left, right, middle: INT 33h's order too) */
+    thread_wake(&m->wq);
+    return 1;
+}
+
+/* The kill hotkey while a machine has the screen (vkbc.c): 1 if one had it (it ends). */
+int ndm_screen_kill(void)
+{
+    struct ndm *m = screen_m;
+
+    return m ? ndm_kill(m->id) == 0 : 0;
+}
+
 /* INT 10h 00h for a mode that isn't text: the registers and DAC (vvga.c), the memory it draws in (taken the first
    time, cleared unless bit 7), the BIOS's data for it. 1, or 0: no memory for it (text kept). */
 static int g_mode(struct ndm *m, u32 mode)
@@ -1699,6 +2018,16 @@ static int g_mode(struct ndm *m, u32 mode)
     if (md == 0x13 && !m->aframe[0] && vmem_take(m, m->aframe, 0xA0000, 16) != 0) {
         kprintf("GLOS-NDOS video mode=13 prog=%s no-memory\n", m->name);
         return 0;
+    }
+    if (md != 0x13 && md != 4 && md != 5 && md != 6 && full_take(m) == 0) {
+        struct rmregs r;                        /* (a mode not windowed: full-screen, the card's own, N6f) */
+
+        vvga_mode(&m->vga, md);
+        memset(&r, 0, sizeof r);
+        r.eax = mode & 0xFF;
+        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        full_bda(m);
+        return 1;
     }
     kind = vvga_mode(&m->vga, md);
     b[0x49] = (u8)md;
@@ -2007,6 +2336,8 @@ static void video(struct ndm *m, struct trapframe *tf)
 
     if (ah == 0x00 || ah == 0x02 || ah == 0x06 || ah == 0x07 || ah == 0x09 || ah == 0x0A || ah == 0x13)
         take_screen(m);                         /* (the screen as a screen, not a stream's teletype) */
+    if (m->full && full_video(m, tf))
+        return;                                 /* (full-screen: the card's BIOS, N6f) */
     if (ah == 0x00 && v_mode(m, al)) {
         vvga_mode(&m->vga, al & 0x7F);          /* (text: its registers too, N6e) */
         return;
@@ -2131,6 +2462,8 @@ static u8 in8(struct ndm *m, u32 port)
     u8 v;
     unsigned g;
 
+    if (m->full && port >= 0x3B0 && port < 0x3E0)
+        return inb(port);                       /* (full-screen: the card's own VGA, N6f) */
     if (sb_in(m, port, &v))
         return v;
     if (vvga_in(&m->vga, port, &g))             /* (its DAC and CGA's colour register: N6e) */
@@ -2186,6 +2519,15 @@ static u8 in8(struct ndm *m, u32 port)
 
 static void out8(struct ndm *m, u32 port, u8 v)
 {
+    if (!m->full && port == 0x3C4)
+        m->seq_idx = v;                         /* (the sequencer's index, for mode X below) */
+    if (!m->full && port == 0x3C5 && m->seq_idx == 4 && !(v & 0x08) && m->vga.st.kind == VGA_13H
+        && full_from_13h(m) == 0)
+        outb(0x3C4, m->seq_idx);                /* (chain-4 off: mode X, full-screen, N6f; the write made below) */
+    if (m->full && port >= 0x3B0 && port < 0x3E0) {
+        outb(port, v);                          /* (full-screen: the card's own VGA, N6f) */
+        return;
+    }
     if (sb_out(m, port, v))
         return;
     if ((port == 0x3B8 || port == 0x3BF) && (v & 0x03) && !m->hframe[0] && vmem_take(m, m->hframe, 0xB0000, 8) != 0)
@@ -2514,8 +2856,9 @@ static int key_wait(void *ctx)
 
     u32 f;
 
-    if (m->stop || m->gone || m->eof)
-        return -1;
+    if (m->stop || m->gone || (m->eof && !m->full))
+        return -1;                              /* (full-screen, its keys are the PC's keyboard's: its stream's
+                                                   end is no end of its input, N6f) */
     thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));  /* (a second at most: then it looks again; a
                                                    held Esc's key in 30 ms) */
     f = irq_save();

@@ -39,6 +39,7 @@
 #include "umapage.h"
 #include "v86dec.h"
 #include "ndm.h"
+#include "ndscreen.h"
 #include "vm.h"
 #include "vdos.h"
 #include "vsbdev.h"
@@ -1110,6 +1111,7 @@ static void vm_next(struct trapframe *tf, u32 result)
 {
     static u8 ran;
     display_vm_turn();                          /* the desktop's mode set or given up (gfx/display.c) */
+    nds_vm_turn();                              /* the screen machine's BIOS calls (ndscreen.c, N6f) */
     app_vm_turn();                              /* apps' calls into the system VM, now that it is idle (M6) */
     bdisk_vm_turn();                            /* disks' sectors read and written (disk/bdisk.c) */
     if (vm.bi->flags & BI_F_AGENT) {

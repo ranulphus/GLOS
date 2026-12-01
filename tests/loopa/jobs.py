@@ -2614,15 +2614,69 @@ def vga_picture(g):
     return 720, 348, out
 
 
+def read_png_rgb(path):
+    """A PNG as (width, height, RGB bytes): colour types 2 (RGB) and 6 (RGBA) at 8 bits, 3 (a palette) at 1, 2, 4
+    or 8 bits, not interlaced (glos shot's palette shots of the VGA's own modes among them; MGA-Glide's reader
+    takes RGB only)."""
+    import struct
+    import zlib
+    b = open(path, "rb").read()
+    assert b[:8] == b"\x89PNG\r\n\x1a\n", "not a PNG"
+    i, idat, plte = 8, b"", b""
+    w = h = depth = ctype = 0
+    while i < len(b):
+        n, kind = struct.unpack(">I4s", b[i:i + 8])
+        data = b[i + 8:i + 8 + n]
+        if kind == b"IHDR":
+            w, h, depth, ctype, _, _, inter = struct.unpack(">IIBBBBB", data)
+            assert not inter, "interlaced"
+        elif kind == b"PLTE":
+            plte = data
+        elif kind == b"IDAT":
+            idat += data
+        i += 12 + n
+    raw = zlib.decompress(idat)
+    chans = {2: 3, 6: 4, 3: 1}[ctype]
+    bpp = max(1, chans * depth // 8)            # (bytes back the filters look: at least one)
+    stride = (w * chans * depth + 7) // 8
+    rows, prev, k = [], bytearray(stride), 0
+    for _ in range(h):
+        f, line = raw[k], bytearray(raw[k + 1:k + 1 + stride])
+        k += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            up, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + up) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + up) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(up - c), abs(a - c), abs(a + up - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else up if pb <= pc else c)) & 255
+        rows.append(line)
+        prev = line
+    out = bytearray(w * h * 3)
+    for y, line in enumerate(rows):
+        for x in range(w):
+            o = (y * w + x) * 3
+            if ctype == 3:
+                bit = x * depth
+                v = (line[bit >> 3] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)
+                out[o:o + 3] = plte[v * 3:v * 3 + 3]
+            else:
+                out[o:o + 3] = line[x * chans:x * chans + 3]
+    return w, h, bytes(out)
+
+
 def find_picture(png, w, h, pix, sx, sy, tol=12):
     """Where a machine's picture (w x h, pix as vga_picture's) is in a shot, drawn sx times as wide and sy as tall:
     ((left, top), the pixels that differ by more than tol in a channel: a 16-bit desktop's rounding is less), or
     (None, None). Found by its first row's first 64 pixels, then compared whole."""
-    sys.path.insert(0, os.path.join(MGA, "tools", "loopa"))
-    import png as mga_png
     try:
-        W, H, p = mga_png.read_png(png)
-    except (OSError, ValueError, AssertionError):
+        W, H, p = read_png_rgb(png)
+    except (OSError, ValueError, AssertionError, KeyError, IndexError, Exception):
         return None, None
 
     def near(i, c):
@@ -11342,6 +11396,128 @@ def ndos_gfx_case(profile, card):
         not bad
 
 
+def gfxtest_card_picture(mode):
+    """What GFXTEST 12 or x leaves on the PC's own card (N6f), as glos shot shows it: (width, height, [0xRRGGBB])."""
+    if mode == "12":
+        planes = [bytes((i * (2 * p + 3) + 7 * p) & 255 for i in range(38400)) for p in range(4)]
+        out = []
+        for y in range(480):
+            row = [pl[y * 80:(y + 1) * 80] for pl in planes]
+            for x in range(640):
+                b, bit = x >> 3, 7 - (x & 7)
+                c = sum(((row[p][b] >> bit) & 1) << p for p in range(4))
+                out.append(VGA_RGBI[c])
+        return 640, 480, out
+    dac = vga_default_dac()
+
+    def six(v):
+        return (v & 63) << 2 | (v & 63) >> 4
+    pal = [six(e[0]) << 16 | six(e[1]) << 8 | six(e[2]) for e in dac]
+    return 320, 200, [pal[(x + 3 * y) & 255] for y in range(200) for x in range(320)]
+
+
+def ndos_full_case(profile, card, desk=False):
+    """N6f.1 (docs/v1/native-dos.md, N6f; the owner's approval of 2026-12-01), on a native boot: GFXTEST in a machine
+    sets a mode no window shows (12h, 16-colour planar; then unchained 256 colours), so the machine takes the PC's own
+    card full-screen (GLOS-NDOS screen ... taken), its mode set by the card's BIOS through the system VM, its writes
+    to A0000h the card's memory, its VGA ports the card's. glos shot of the screen meanwhile is GFXTEST's picture as
+    Loop A draws it from the same data (fewer than 1% of its pixels differ); when it sets text mode again the
+    screen is given back (GLOS-NDOS screen ... given back): headless, text mode; with the desktop (desk), the
+    desktop's own mode again. Each program ends with 0; no fault, no panic."""
+    import threading
+    tag = "%s-%s%s" % (profile, card, "-desk" if desk else "")
+    name = "ndfull-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, (["--card", "g200"] if desk else [])
+                  + ["--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                     "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, notes = {"listen": agent.listening()}, []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+
+    def shot(n):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, n), "wb").write(p.stdout)
+        return os.path.join(out, n)
+    try:
+        if checks["listen"]:
+            if desk:
+                agent.ssh("glos display on")
+                t0 = time.time()
+                while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+                    time.sleep(0.5)
+                checks["desk-before"] = " 800x600x16 " in agent.ssh("glos display")[1]
+            for mode in ("12", "x"):
+                w, h, pix = gfxtest_card_picture(mode)
+                res = {}
+
+                def run():
+                    res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s 25" % mode, timeout=400)
+                t = threading.Thread(target=run)
+                t.start()
+                found, t0, k = (None, None), time.time(), 0
+                while time.time() - t0 < 90 and t.is_alive() and (found[0] is None or found[1] >= w * h // 100):
+                    time.sleep(3)                       # (until it is all drawn: the 486's mode X takes a while,
+                    k += 1                              # two OUTs a pixel, each trapped)
+                    found = find_picture(shot("full-%s-%d.png" % (mode, k)), w, h, pix, 1, 1)
+                checks["picture-" + mode] = found[0] is not None and found[1] < w * h // 100
+                notes.append("%s at %s, %s differ" % (mode, found[0], found[1]))
+                t.join()
+                r = res.get("r") or (255, "", "")
+                checks["ran-" + mode] = r[0] == 0 and "GFXTEST end" in r[1]
+                time.sleep(3)
+                if desk:
+                    checks["desk-back-" + mode] = " 800x600x16 " in agent.ssh("glos display")[1]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["taken"] = len(re.findall(r"GLOS-NDOS screen id=\d+ taken desk=%d" % (1 if desk else 0), text)) == 2
+    checks["given"] = len(re.findall(r"GLOS-NDOS screen id=\d+ given back", text)) == 2
+    checks["ended"] = len(re.findall(r"GLOS-NDOS end prog=GFXTEST\.EXE code=0 ", text)) == 2
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s (%s)" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
+                                  "; ".join(notes)), not bad
+
+
+def ndos_fullkeys_case(profile, card):
+    """N6f.1's keyboard and mouse (docs/v1/native-dos.md, N6f): GFXTEST k in a machine sets 12h, so it has the PC's
+    card full-screen, and the PC's own keyboard and mouse (86Box's, by its monitor, once GLOS says the machine is
+    full-screen): A, Shift+B, Enter through its own INT 09h's work (INT 16h's 1E61h, 3042h, 1C0Dh; the shift flags
+    clear after), and its INT 33h's place moved from 12h's centre (320, 240) by the mouse's move, its left button
+    held (1). Ends with 0, the screen given back."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndkeys-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    keys = ("@GLOS-NDOS full prog=GFXTEST.EXE,3:0x1e,4:0x2a:down,4.3:0x30,4.6:0x2a:up,5.5:0x1c,"
+            "7:mouse:40:-20:0,8:mouse:0:0:1")
+    agent = Agent(name, profile, card, ["--mouse", "ps2", "--keys", keys,
+                                        "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            r = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE k", timeout=300)
+            m = re.search(r"GFXTEST keys=(\w+) (\w+) (\w+) shift=(\w+) mouse=(\d+),(\d+),(\d+)", r[1])
+            info = " " + (m.group(0) if m else repr(r[1][-200:]))
+            checks["ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            checks["keys"] = bool(m) and m.group(1, 2, 3) == ("1E61", "3042", "1C0D")
+            checks["shift"] = bool(m) and int(m.group(4), 16) & 3 == 0
+            checks["mouse-moved"] = bool(m) and (int(m.group(5)), int(m.group(6))) != (320, 240)
+            checks["mouse-button"] = bool(m) and m.group(7) == "1"
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "", info), \
+        not bad
+
+
 def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
@@ -16836,6 +17012,10 @@ def main():
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
+            res += matrix(lambda pr, c, d: ndos_full_case(pr, c, d),     # (N6f: full-screen on the card)
+                          [c for c in [("bf6", "ne2kpci", False), ("bf6", "ne2kpci", True), ("486dx2", "ne2k", False)]
+                           if not a.profile or c[0] in a.profile], a.jobs)
+            res += matrix(ndos_fullkeys_case, cases, a.jobs)    # (N6f: its keyboard and mouse full-screen)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
