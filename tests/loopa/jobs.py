@@ -6409,6 +6409,56 @@ def dosvbe_case(profile, vcard, card, how):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+VIRGE_CASES = [("bf6", "virge", "ne2kpci", "1440x900x8"), ("bf6", "virge", "ne2kpci", "720x450x16")]
+
+
+def virge_case(profile, vcard, card, mode):
+    """The ViRGE's own modes (display modes M8; RetroGPU's hal/src/virge/mode.c): 86Box's ViRGE/DX, whose BIOS has
+    no 1440x900, with a made-up 1440x900 monitor (CVT's reduced blanking, 88.75 MHz) as its EDID's override.
+    1440x900x8: GLOS's timing from a BIOS mode of the depth (the DCLK 88.75 MHz). 720x450x16: the quarter, half
+    the clock across and each line scanned twice (zoom=2; at 16 bits two DCLKs a pixel: 88.75 MHz again). Either
+    way the monitor's own rate (59.90 Hz) counted by the retraces, glos display's size, the shot's."""
+    import time
+    tag = "%s-%s-%s" % (profile, vcard, mode.split("x")[0])
+    w, h = (int(x) for x in mode.split("x")[:2])
+    cfg = ["--file", batfile("virgeown-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode]) + "=/TEST/GLOS.CFG"]
+    edid = made_edid("GLS", 0x1440, "GLOS WXGA+ 19", (88750, 1440, 48, 32, 80, 900, 3, 6, 17, 1, 0), ())
+    path = os.path.join(ROOT, "out", "bat", "virgeown-%s" % tag, "BOX0000.BIN")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(edid)
+    cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    agent = Agent("virgeown-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START virgeown", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 600 and not re.search(r"GLOS-DISPLAY own %s .* zoom=\d+\r?\n" % mode, agent.log()):
+            time.sleep(0.5)
+        log = agent.log()
+        checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=virge", log) is not None
+        checks["set"] = ("GLOS-DISPLAY own %s total=1600x926 pclk=88750" % mode) in log \
+            and (" ref=14318 " in log) and ("zoom=%d" % (1440 // w)) in log
+        m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
+        hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
+        info += " hz=%.2f" % hz
+        checks["hz"] = abs(hz - 59.90) < 0.6
+        out = agent.ssh("glos display")[1]
+        checks["size"] = ("%dx%d" % (w, h)) in out
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+        checks["shot"] = pic is not None and pic[0] == w and pic[1] == h
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("virgeown-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 CUSTOM_CASES = [("bf6", "g400", "ne2kpci")]
 
 
@@ -17237,7 +17287,7 @@ def main():
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
         only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
-        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe") else matrix(display_case, cases, a.jobs)
+        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter", "dosvbe", "virge") else matrix(display_case, cases, a.jobs)
         if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
@@ -17250,6 +17300,8 @@ def main():
             res += matrix(quarter_case, [c for c in QUARTER_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "dosvbe"):        # (M7: GLOS's own modes in a DPMI program's VBE)
             res += matrix(dosvbe_case, [c for c in DOSVBE_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "virge"):         # (M8: the ViRGE's own modes)
+            res += matrix(virge_case, [c for c in VIRGE_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

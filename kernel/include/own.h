@@ -1,0 +1,33 @@
+/* GLOS's own mode setter, whichever family the card is (display modes M8; kernel/gfx/own.c): Matrox's G100-G400
+ * (gfx/mga.c, M3) and S3's ViRGE and ViRGE/DX (RetroGPU's hal/src/virge/mode.c). display.c lists, sets and moves
+ * modes of GLOS's own timing through these, not through a family's calls. */
+#ifndef GLOS_OWN_H
+#define GLOS_OWN_H
+
+#include "types.h"
+#include "mode/timing.h"
+
+const char *own_family(void);           /* "matrox", "virge", or 0: no setter of GLOS's */
+u32 own_max_khz(void);                  /* the largest pixel clock at 8 bits, zoom 1 (0: no setter) */
+int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom);     /* the card's clock makes t's at this depth and zoom */
+int own_depth_ok(u32 bpp);              /* the setter takes this depth (the ViRGE: 8 and 16) */
+u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as the CRTC counts it */
+/* t (the monitor's timing) on the card, over the BIOS's mode of the depth just set: bpp, a row of pitch_px
+   pixels, zoom 1 or 2 (a quarter: Matrox's DAC repeats; the ViRGE halves the clock and scans each line twice).
+   The clock made in *pclk_khz (the pixel clock t's pixels run at). 0, or -1. */
+int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
+u32 own_ref_khz(void);                  /* the pixel PLL's reference (Matrox's measured; the ViRGE's 14318) */
+void own_start(u32 off);                /* the display's start, in bytes, in a mode own_set set */
+int own_zoomed(void);                   /* a zoom a BIOS mode set leaves on (Matrox's DAC) */
+void own_zoom_reset(void);              /* ... off again */
+/* A BIOS whose modes have no linear framebuffer (86Box's ViRGE BIOS, VBE 1.2): GLOS opens the chip's own window
+   after each of its graphics mode sets (as RetroGPU's ViRGE layer does). own_lfb_fix gives a 4F01h description
+   (64 bytes at least) the window; own_bios_bx is the 4F02h BX to give such a BIOS (no linear framebuffer bit);
+   own_bios_mode_done follows every BIOS mode set GLOS makes (the window; Matrox's zoom off). */
+void own_lfb_fix(u8 *info, u32 vram_bytes);
+u32 own_bios_bx(u32 bx);
+void own_bios_mode_done(u32 ax, u32 bx);
+
+u32 display_pll_ref(void);              /* (display.c) Matrox's pixel PLL's reference, measured once */
+
+#endif

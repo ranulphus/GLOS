@@ -44,6 +44,7 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mgadisp.h"
+#include "own.h"
 #include "mixer.h"
 #include "mm.h"
 #include "pci.h"
@@ -145,15 +146,16 @@ static u32 le32(const u8 *p) { return le16(p) | le16(p + 2) << 16; }
    1 if the BIOS answers 004Fh. */
 static int vbe(struct rmregs *r)
 {
-    u32 ax = r->eax & 0xFFFF;
+    u32 ax = r->eax & 0xFFFF, bx = r->ebx & 0xFFFF;
     int ok;
     r->ss = vm.loader_cs;
     r->sp = (u16)vm.bi->kill_sp;
     r->flags = 2;
+    if (ax == 0x4F02)
+        r->ebx = own_bios_bx(r->ebx);           /* (M8: a BIOS with no linear framebuffer isn't asked for one) */
     mm_vga_hide(0);
     ok = rm_call(0, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
-    if (!(ax >> 8) || ax == 0x4F02)
-        mga_zoom_reset();                       /* (the BIOS leaves a zoom of GLOS's on: M7) */
+    own_bios_mode_done(ax, bx);                 /* (Matrox's zoom off, M7; the ViRGE's window, M8) */
     mm_vga_hide(hidden());
     return ok;
 }
@@ -174,8 +176,10 @@ static int describe(u32 mode, u8 *info)
     r.es = vm.loader_cs;
     r.edi = off;
     ok = vbe(&r);
-    if (ok)
+    if (ok) {
         memcpy(info, vm_ptr(buf), 64);
+        own_lfb_fix(info, d.vbe_mem);           /* (M8: a VBE 1.2 ViRGE's modes, the chip's window as their LFB) */
+    }
     memcpy(vm_ptr(buf), keep, 256);
     return ok;
 }
@@ -215,14 +219,15 @@ static void big_put(u32 seg)
 static int vbe_big(struct rmregs *r, u32 seg)   /* INT 10h on the block's stack: 1 if the BIOS answers 004Fh */
 {
     int ok;
-    u32 ax = r->eax & 0xFFFF;
+    u32 ax = r->eax & 0xFFFF, bx = r->ebx & 0xFFFF;
     r->ss = (u16)seg;
     r->sp = BIG_PARAS * 16 - 2;
     r->flags = 2;
+    if (ax == 0x4F02)
+        r->ebx = own_bios_bx(r->ebx);
     mm_vga_hide(0);
     ok = rm_call(0, r, RM_INT, 0x10, 0, 0) == 0 && (r->eax & 0xFFFF) == 0x004F;
-    if (!(ax >> 8) || ax == 0x4F02)
-        mga_zoom_reset();                       /* (as vbe's) */
+    own_bios_mode_done(ax, bx);                 /* (as vbe's) */
     mm_vga_hide(hidden());
     return ok;
 }
@@ -851,13 +856,13 @@ static void dos_list(const u16 *list, u32 n)
     u32 i, k, j, num = 0x160;
     d.ndos = 0;
     d.dos_cur = 0;
-    if (!mga_own_max_khz())
+    if (!own_max_khz())
         return;
     for (i = 0; i < d.nown; i++)
         for (k = 0; k < 3; k++) {
-            u32 per = depths[k] == 8 ? 16 : depths[k] == 16 ? 8 : 4;
-            u32 pitch = (d.own[i].w + per - 1) / per * per * (depths[k] / 8u);
-            if (!d.dos_base[k] || (d.vbe_mem && pitch * d.own[i].h > d.vbe_mem) || d.ndos >= ARRAY_SIZE(d.dosm))
+            u32 pitch = own_pitch_px(d.own[i].w, depths[k]) * (depths[k] / 8u);
+            if (!d.dos_base[k] || (d.vbe_mem && pitch * d.own[i].h > d.vbe_mem) || d.ndos >= ARRAY_SIZE(d.dosm)
+                || !own_clock_ok(d.own[i].t.pclk_khz, depths[k], d.own[i].zoom))
                 continue;
             for (;; num++) {                    /* (a number the BIOS hasn't) */
                 for (j = 0; j < n && (list[j] & 0x1FFu) != num; j++)
@@ -899,21 +904,23 @@ enum { QW_ZOOM, QW_MONITOR, QW_DRAW };
 static int quarter_way(void)
 {
     char v[12];
-    int setter = mga_own_max_khz() != 0;
+    int setter = own_max_khz() != 0;
     v[0] = 0;
     kcfg_get("display", "quarter", v, sizeof v);
     if (!strcmp(v, "draw") || !setter)
-        return QW_DRAW;                         /* (no mode setter of GLOS's: drawn is the one way, M8 adds clock) */
+        return QW_DRAW;                         /* (no mode setter of GLOS's: drawn is the one way) */
     if (!strcmp(v, "monitor"))
         return QW_MONITOR;
     return QW_ZOOM;
 }
 
-static int own_fits(const struct hal_timing *t, u32 max_khz)
+/* t is a mode the card's setter can make (at 8 bits: a depth's own limit is the set's to check) at zoom, and the
+   monitor takes it. */
+static int own_fits(const struct hal_timing *t, u32 zoom)
 {
     const struct edid_info *e = &d.mon;
     u32 khz_line = hal_timing_hz_line(t) / 1000, hz = (hal_timing_mhz(t) + 500) / 1000;
-    if (t->pclk_khz > max_khz || (t->flags & HAL_T_INTERLACE))
+    if (!own_clock_ok(t->pclk_khz, 8, zoom) || (t->flags & HAL_T_INTERLACE))
         return 0;
     if (e->has_limits && ((e->max_pclk_khz && t->pclk_khz > e->max_pclk_khz) || khz_line > e->hmax || khz_line < e->hmin
                           || hz > e->vmax || hz < e->vmin))
@@ -939,7 +946,7 @@ static void own_add(u32 w, u32 h, u32 zoom, u8 kind, const struct hal_timing *t)
    no size its BIOS hasn't). */
 static void own_list(void)
 {
-    u32 max = mga_own_max_khz(), i, k, b, nw = 0, nh = 0, depths = 0;
+    u32 max = own_max_khz(), i, k, b, nw = 0, nh = 0, depths = 0;
     struct hal_timing t;
     d.nown = 0;
     if (!max || !d.edid_src)
@@ -948,7 +955,7 @@ static void own_list(void)
         nw = d.mon.modes[d.mon.preferred].w, nh = d.mon.modes[d.mon.preferred].h;
     for (i = 0; i < d.mon.nmodes; i++) {        /* (the monitor's own, at their exact timings) */
         const struct edid_mode *e = &d.mon.modes[i];
-        if ((e->flags & EDID_M_TIMED) && own_fits(&e->t, max))
+        if ((e->flags & EDID_M_TIMED) && own_fits(&e->t, 1))
             own_add(e->w, e->h, 1, kind_of(e->w, e->h, DISPLAY_KIND_MONITOR), &e->t);
     }
     /* Quarter modes (M4): half the width and half the height of the native mode and of the monitor's other
@@ -957,7 +964,8 @@ static void own_list(void)
        of the native is this, not the monitor's scaling of another timing. */
     for (i = 0; i < d.mon.nmodes && quarter_way() != QW_DRAW; i++) {
         const struct edid_mode *e = &d.mon.modes[i];
-        if ((e->flags & EDID_M_TIMED) && e->w >= 1280 && !(e->flags & EDID_M_INTERLACE) && own_fits(&e->t, max)
+        if ((e->flags & EDID_M_TIMED) && e->w >= 1280 && !(e->flags & EDID_M_INTERLACE)
+            && own_fits(&e->t, quarter_way() == QW_ZOOM ? 2 : 1)
             && ((int)i == d.mon.preferred || (e->w <= nw && e->h <= nh))) {
             if (quarter_way() == QW_ZOOM) {
                 own_add(e->w / 2, e->h / 2, 2, DISPLAY_KIND_QUARTER, &e->t);
@@ -965,7 +973,7 @@ static void own_list(void)
                                                    reduced blanking for a digital one) */
                 struct hal_timing q;
                 if (hal_timing_cvt(e->w / 2, e->h / 2, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &q) == 0
-                    && own_fits(&q, max))
+                    && own_fits(&q, 1))
                     own_add(e->w / 2, e->h / 2, 1, DISPLAY_KIND_QUARTER, &q);
             }
         }
@@ -974,9 +982,9 @@ static void own_list(void)
         u32 w = std_sizes[i][0], h = std_sizes[i][1];
         if (nw && (w > nw || h > nh))
             continue;
-        if (hal_timing_dmt(w, h, 60, 0, &t) != 0 || !own_fits(&t, max))
-            if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, max))
-                if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, max))
+        if (hal_timing_dmt(w, h, 60, 0, &t) != 0 || !own_fits(&t, 1))
+            if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, 1))
+                if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, 1))
                     continue;
         own_add(w, h, 1, kind_of(w, h, DISPLAY_KIND_STANDARD), &t);     /* (a size the monitor lists: its kind) */
     }
@@ -1001,7 +1009,7 @@ static void own_list(void)
             }
             d.modes[k] = v;
         }
-    kprintf("GLOS-DISPLAY own-modes=%u max-pclk=%u\n", d.nown, max);
+    kprintf("GLOS-DISPLAY own-modes=%u max-pclk=%u family=%s\n", d.nown, max, own_family() ? own_family() : "none");
 }
 
 /* (M6) Quarter modes drawn doubled: half of each mode the monitor lists (1280 wide or more, the native or within
@@ -1093,6 +1101,14 @@ static u32 pll_ref_measure(void)
     if (ref > 27000 * 97 / 100 && ref < 27000 * 103 / 100)
         return 27000;
     return ref;
+}
+
+/* (M8) Matrox's pixel PLL's reference for own.c: measured once. */
+u32 display_pll_ref(void)
+{
+    if (!d.pll_ref)
+        d.pll_ref = pll_ref_measure();
+    return d.pll_ref;
 }
 
 /* The screen's power (VBE/PM, 4F10h; the VM thread): what the card can do, asked once; then the state. */
@@ -1282,10 +1298,8 @@ static int mode_set(void)
     }
     if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
         const struct own_mode *o = &d.own[d.own_i];
-        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (d.w + per - 1) / per * per;  /* (the framebuffer's) */
-        if (!d.pll_ref)
-            d.pll_ref = pll_ref_measure();
-        if (mga_own_mode(&o->t, d.bpp, px, o->zoom, d.pll_ref, &d.own_pclk) != 0) {
+        u32 px = own_pitch_px(d.w, d.bpp);      /* (the framebuffer's) */
+        if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0) {
             memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
             r.eax = 0x4F02;
             r.ebx = d.mode | 0x4000u;
@@ -1305,9 +1319,8 @@ static int mode_set(void)
             f.rsize = m[0x36], f.rpos = m[0x37], f.gsize = m[0x38], f.gpos = m[0x39], f.bsize = m[0x3A], f.bpos = m[0x3B];
     }
     d.phys = le32(m + 0x28);
-    if (d.own_i >= 0) {                         /* (its own pitch: the width in 128 bits) */
-        u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4;
-        pitch = (d.w + per - 1) / per * per * (f.bpp / 8u);
+    if (d.own_i >= 0) {                         /* (its own pitch: as the family's CRTC counts it) */
+        pitch = own_pitch_px(d.w, d.bpp) * (f.bpp / 8u);
         d.own_pitch = pitch;
     }
     if (d.drawn) {                              /* (M6: the screen is the whole size; the desktop's surface the half,
@@ -1358,7 +1371,7 @@ static int mode_set(void)
         const struct hal_timing *t = &d.own[d.own_i].t;
         u32 mhz = hal_timing_mhz(t);
         kprintf("GLOS-DISPLAY own %ux%ux%u total=%ux%u pclk=%u got=%u ref=%u refresh=%u.%03u zoom=%u\n", d.w, d.h,
-                d.bpp, hal_timing_htotal(t), hal_timing_vtotal(t), t->pclk_khz, d.own_pclk, d.pll_ref, mhz / 1000,
+                d.bpp, hal_timing_htotal(t), hal_timing_vtotal(t), t->pclk_khz, d.own_pclk, own_ref_khz(), mhz / 1000,
                 mhz % 1000, d.own[d.own_i].zoom);
     }
     if (!d.held)
@@ -1554,16 +1567,14 @@ int display_app_busy(void) { return d.on && (d.app_w || d.app_ask); }
 static int own_apply(int oi, u32 base, u32 *pitch)
 {
     const struct own_mode *o = &d.own[oi];
-    u32 per = d.bpp == 8 ? 16 : d.bpp == 16 ? 8 : 4, px = (o->w + per - 1) / per * per;
+    u32 px = own_pitch_px(o->w, d.bpp);
     struct rmregs r;
     memset(&r, 0, sizeof r);
     r.eax = 0x4F02;
     r.ebx = base | 0x4000u | 0x8000u;
     if (!vbe(&r))
         return -1;
-    if (!d.pll_ref)
-        d.pll_ref = pll_ref_measure();
-    if (mga_own_mode(&o->t, d.bpp, px, o->zoom, d.pll_ref, &d.own_pclk) != 0)
+    if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0)
         return -1;
     *pitch = px * (d.bpp / 8u);
     return 0;
@@ -1678,7 +1689,7 @@ int display_vm_pending(void) { return d.ask || d.list_ask || d.power_ask || d.ap
 void display_cfg_settled(void)
 {
     u32 f = irq_save();
-    if (!d.listed && !d.on && !d.ask && mga_own_max_khz()) {
+    if (!d.listed && !d.on && !d.ask && own_max_khz()) {
         d.list_ask = 1;
         vm_kick();
     }
@@ -1845,7 +1856,7 @@ void display_session(int begin)
 {
     if (!begin) {                               /* (M7: a program that ended in a mode of GLOS's, no desktop to come
                                                    back: text mode, the zoom off) */
-        if (!d.on && (d.dos_cur || mga_zoomed()))
+        if (!d.on && (d.dos_cur || own_zoomed()))
             text_mode();
         d.dos_cur = 0;
     }
@@ -2084,6 +2095,15 @@ static int dos_mode_info(struct trapframe *from, struct rmregs *r)     /* 4F01h 
         return 1;
     }
     vbe_back(r, &k);
+    {                                           /* (M8: a VBE 1.2 ViRGE's base, the chip's window as its LFB) */
+        u8 head[64];
+        u32 i;
+        for (i = 0; i < 64; i++)
+            head[i] = vm_rd8(blk + i);
+        own_lfb_fix(head, d.vbe_mem);
+        for (i = 0; i < 64; i++)
+            vm_wr8(blk + i, head[i]);
+    }
     pages = d.vbe_mem / (m->pitch * m->h);
     pages = pages ? pages - 1 : 0;
     if (pages > 255)
@@ -2109,16 +2129,16 @@ static int dos_set(struct trapframe *from, struct rmregs *r)   /* 4F02h, one of 
     const struct own_mode *o = &d.own[m->own];
     struct rmregs k = *r;
     u32 pclk = 0;
-    k.ebx = m->base | 0x4000u | (r->ebx & 0x8000u);    /* (the base, its memory cleared unless the program said) */
+    /* (the base, its memory cleared unless the program said) */
+    k.ebx = own_bios_bx(m->base | 0x4000u | (r->ebx & 0x8000u));
     d.dos_cur = 0;
     if (!vbe_bios(from, r, &k)) {
         vbe_back(r, &k);
         return 1;
     }
     vbe_back(r, &k);
-    if (!d.pll_ref)
-        d.pll_ref = pll_ref_measure();
-    if (mga_own_mode(&o->t, m->bpp, m->pitch / (m->bpp / 8u), o->zoom, d.pll_ref, &pclk) != 0) {
+    own_bios_mode_done(0x4F02, m->base);        /* (the ViRGE's window, M8) */
+    if (own_set(&o->t, m->bpp, m->pitch / (m->bpp / 8u), o->zoom, &pclk) != 0) {
         kprintf("GLOS-DISPLAY dos error=mode-set num=%x %ux%ux%u\n", m->num, m->w, m->h, m->bpp);
         SET16(r->eax, 0x014F);                  /* (the base's on the screen: the program is told it failed) */
         return 1;
@@ -2151,11 +2171,11 @@ int display_vbe(struct trapframe *from, struct rmregs *r)
         return 0;
     if (!(ax >> 8) || (ax == 0x4F02 && !dos_find(r->ebx))) {
         d.dos_cur = 0;
-        if (mga_zoomed()) {                     /* (the BIOS's mode, made here: the zoom it leaves taken off after) */
+        if (own_zoomed()) {                     /* (the BIOS's mode, made here: the zoom it leaves taken off after) */
             struct rmregs k = *r;
             vbe_bios(from, r, &k);
             vbe_back(r, &k);
-            mga_zoom_reset();
+            own_zoom_reset();
             return 1;
         }
         return 0;
@@ -2225,7 +2245,7 @@ int display_vbe(struct trapframe *from, struct rmregs *r)
         }
         if (bl & 0x80)
             retrace_wait();
-        mga_dos_start(off & ~7u);
+        own_start(off & ~7u);
         break;
     default:
         return 0;
