@@ -374,12 +374,24 @@ static void (*chain[16][CHAIN])(struct trapframe *);
 #define STALL 64
 static u32 line_n[16], line_since, flight_since[16];
 
+/* (bench H, 2026-12-01) This interrupt of the line was a device of GLOS's: its handler found its own device asking
+   (vm_irq_mine). Not given to the VM then: a BIOS's disk handler takes any interrupt of its line for its transfer's
+   end, and bench H's (its SATA on IRQ 10, with GLOS's network card and HD Audio) then gave back sectors it had not
+   read yet, without an error: every volume mounted by its calls failed. */
+static volatile u16 mine_lines;
+void vm_irq_mine(int irq)
+{
+    if (irq >= 0 && irq < 16)
+        mine_lines |= (u16)(1u << irq);
+}
+
 static void chained(struct trapframe *tf)
 {
     u32 irq = (tf->vec - IRQ_BASE_MASTER) & 15, k;
+    mine_lines &= (u16)~(1u << irq);
     for (k = 0; k < CHAIN && chain[irq][k]; k++)
         chain[irq][k](tf);
-    if (!(dos_lines & (1u << irq)) || (storm_lines & (1u << irq)))
+    if (!(dos_lines & (1u << irq)) || (storm_lines & (1u << irq)) || (mine_lines & (1u << irq)))
         return;
     if (++line_n[irq] >= STORM) {
         storm_lines |= (u16)(1u << irq);

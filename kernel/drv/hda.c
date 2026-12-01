@@ -387,6 +387,7 @@ static void irq(struct trapframe *tf)
     u8 s;
     if (!(st & 0x80000000u))
         return;
+    vm_irq_mine(hd.irq);                        /* (its own: not given to a DOS driver on the line, v86.c) */
     for (rounds = 0; rounds < 4 && ((s = rd8(hd.sd + SD_STS)) & STS_ALL); rounds++) {
         wr8(hd.sd + SD_STS, s & STS_ALL);
         if (s & 0x18)

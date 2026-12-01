@@ -156,7 +156,14 @@ static void rtl_stop(struct nic *c)
 
 /* Its interrupts off (the IRQ handler's: IMR 0, so the line it shares stays open for the BIOS's disk) and on
    again after the service (anything still pending in ISR asks again at once). */
-static void rtl_irq_off(struct nic *c) { (void)c; wr16(IMR, 0); }
+static void rtl_irq_off(struct nic *c)
+{
+    u16 imr = rd16(IMR), isr = rd16(ISR);
+    (void)c;
+    wr16(IMR, 0);
+    if (isr != 0xFFFF && (isr & imr))           /* (it was this card that asked: not the VM's, v86.c's vm_irq_mine) */
+        vm_irq_mine(rtl.irq);
+}
 static void rtl_irq_on(struct nic *c) { (void)c; wr16(IMR, INTS); }
 
 static int rtl_send(struct nic *c, const void *frame, u32 len)
