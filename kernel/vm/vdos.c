@@ -471,29 +471,39 @@ static void mount_c(void)
             "same=%d differ=%d failed=%d\n", dl, bdsk ? (u32)bdsk->cyls : 0, bdsk ? (u32)bdsk->heads : 0,
             bdsk ? (u32)bdsk->spt : 0, bdsk ? (u32)bdsk->flags : 0, asked, s0[0], s0[1], s0[2], s0[510], s0[511],
             hits, differ, failed);
-    if (cbios) {
-        memcpy(s, s0, 512);
-        r = 0;
-    } else if (cdev) {
-        r = ata_read(cdev, 0, 0, 1, s, 0);
-    }
-    if (r == 0) {
-        r = -1;
-        cbase = 0;
-        if (said)                               /* (the loader's volume: the partition GLOS started from, active
+    for (;;) {
+        if (cbios) {
+            memcpy(s, s0, 512);
+            r = 0;
+        } else if (cdev) {
+            r = ata_read(cdev, 0, 0, 1, s, 0);
+        }
+        if (r == 0) {
+            r = -1;
+            cbase = 0;
+            if (said)                           /* (the loader's volume: the partition GLOS started from, active
                                                    or not) */
-            cbase = vm.bi->boot_lba;
-        else if (!fat_first(s) && s[510] == 0x55 && s[511] == 0xAA)
-            for (i = 0; i < 4; i++)
-                if ((s[446 + i * 16] & 0x80) && is_fat(s[446 + i * 16 + 4])) {
-                    cbase = (unsigned long)s[446 + i * 16 + 8] | (unsigned long)s[446 + i * 16 + 9] << 8
-                            | (unsigned long)s[446 + i * 16 + 10] << 16 | (unsigned long)s[446 + i * 16 + 11] << 24;
-                    break;
-                }
-        own.dev = cbios ? 0 : cdev;
-        own.bd = bdsk;
-        own.base = cbase;
-        r = nv_mount(&own);
+                cbase = vm.bi->boot_lba;
+            else if (!fat_first(s) && s[510] == 0x55 && s[511] == 0xAA)
+                for (i = 0; i < 4; i++)
+                    if ((s[446 + i * 16] & 0x80) && is_fat(s[446 + i * 16 + 4])) {
+                        cbase = (unsigned long)s[446 + i * 16 + 8] | (unsigned long)s[446 + i * 16 + 9] << 8
+                                | (unsigned long)s[446 + i * 16 + 10] << 16
+                                | (unsigned long)s[446 + i * 16 + 11] << 24;
+                        break;
+                    }
+            own.dev = cbios ? 0 : cdev;
+            own.bd = bdsk;
+            own.base = cbase;
+            r = nv_mount(&own);
+        }
+        /* GLOS's own driver failed it, by a read or the mount (bench H's VIA SATA in native mode, 2026-12-01: the
+           first sector read once, then I/O errors): the BIOS's calls again, which read it */
+        if (r == 0 || cbios || !cdev || !bdsk || (!asked && bios_rw(bdsk, 0, 0, s0, 1) != 0))
+            break;
+        kprintf("GLOS-NATIVE step=c dl=%02x disk=%s mount=%d: by the BIOS's calls again\n", dl, cdev->model, r);
+        memset(&own, 0, sizeof own);
+        cdev = 0, cbios = 1;
     }
     letter = vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES ? (int)vm.bi->boot_drive - 1 : 2;
     vd.vol[letter] = r == 0 ? &own.v : 0;
@@ -548,6 +558,15 @@ static void mount_c(void)
         m = nv_mount(n);
         kprintf("GLOS-NATIVE step=drive %c: dl=%02x disk=%s base=%u type=%02x mount=%d\n", 'A' + (int)bv->letter, (u32)bv->dl,
                 dev ? dev->model : "bios", (u32)bv->start, (u32)bv->type, m);
+        if (m != 0 && dev && bd) {              /* GLOS's own driver failed it (bench H's VIA SATA, native mode, 2026-12-01:
+                                                   the first sector read once, then I/O errors): the BIOS's way again,
+                                                   which reads it */
+            memset(n, 0, sizeof *n);
+            n->dev = dev = 0, n->bd = bd, n->base = bv->start;
+            m = nv_mount(n);
+            kprintf("GLOS-NATIVE step=drive %c: dl=%02x disk=bios base=%u type=%02x mount=%d (after GLOS's driver)\n",
+                    'A' + (int)bv->letter, (u32)bv->dl, (u32)bv->start, (u32)bv->type, m);
+        }
         if (m != 0)
             continue;                           /* (its memory stays: a few KB, once) */
         vd.vol[bv->letter] = &n->v;
