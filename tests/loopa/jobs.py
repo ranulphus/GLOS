@@ -6242,6 +6242,86 @@ def own_case(profile, vcard, card, mode):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+QUARTER_CASES = [("bf6", "vbe", "ne2kpci", "auto"), ("bf6", "g400", "ne2kpci", "draw"),
+                 ("bf6", "g400", "ne2kpci", "monitor")]
+
+
+def quarter_case(profile, vcard, card, way):
+    """Quarter modes the other ways (display modes M6). Drawn doubled: a made-up 1024x768 monitor (VESA DMT's
+    timing) as the EDID's override, [display] quarter = auto on 86Box's S3 (no mode setter of GLOS's: drawn) or draw
+    on its G400; the list has 512x384 as a quarter drawn of the BIOS's 1024x768; the desktop at 512x384x16 is
+    on the screen as 1024x768, every pixel two by two (glos shot: the screen's own pixels). The monitor's scaler: the
+    made-up 1920x1080 monitor, quarter = monitor on the G400: 960x540 at a CVT timing of its own (zoom 1), 60 Hz."""
+    import time
+    tag = "%s-%s-%s" % (profile, vcard, way)
+    big, sxga = way == "monitor", vcard == "vbe"     # (the S3's BIOS has 512x384 itself: 640x512 of 1280x1024)
+    mode = "960x540x16" if big else "640x512x16" if sxga else "512x384x16"
+    small, whole = ("640x512", "1280x1024") if sxga else ("512x384", "1024x768")
+    cfg = ["--file", batfile("quarter-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode, "quarter = " + way])
+           + "=/TEST/GLOS.CFG"]
+    if big:
+        edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
+    elif sxga:
+        edid = made_edid("GLS", 0x1280, "GLOS SXGA 17", (108000, 1280, 48, 112, 248, 1024, 1, 3, 38, 1, 1), ())
+    else:
+        edid = made_edid("GLS", 0x1024, "GLOS XGA 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), ())
+    path = os.path.join(ROOT, "out", "bat", "quarter-%s" % tag, "BOX0000.BIN")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(edid)
+    cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    agent = Agent("quarter-" + tag, profile, card, ["--card", vcard] + cfg + [
+        "--cmd", "SERSAY HX-START quarter", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        t0 = time.time()
+        want = (r"GLOS-DISPLAY own 960x540x16 .* zoom=1\n" if big
+                else r"GLOS-DISPLAY on mode=\w+ %sx16 drawn of %s" % (small, whole))
+        while time.time() - t0 < 300 and not re.search(want, agent.log()):
+            time.sleep(0.5)
+        log = agent.log()
+        checks["set"] = re.search(want, log) is not None
+        modes = agent.ssh("glos display modes")[1].replace("\r", "")
+        checks["listed"] = (re.search(r"^960x540x16 quarter 59\.\d+Hz own$|^960x540x16 quarter 60\.\d+Hz own$", modes, re.M)
+                            if big else re.search(r"^%sx16 quarter drawn$" % small, modes, re.M)) is not None
+        if not checks["listed"]:
+            info += " modes=%r" % [x for x in modes.split("\n") if x.startswith(("512", "640x512", "960"))]
+        if big:
+            m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
+            hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
+            info += " hz=%.2f" % hz
+            checks["hz"] = abs(hz - 60.0) < 0.8
+        time.sleep(3)                           # (the desktop's first picture composed)
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
+        info += " shot=%s" % ("%dx%d" % (pic[0], pic[1]) if pic else "none")
+        if big:
+            checks["shot"] = pic is not None and pic[0] == 960 and pic[1] == 540
+        else:
+            ww, wh = (int(x) for x in whole.split("x"))
+            checks["shot"] = pic is not None and pic[0] == ww and pic[1] == wh
+            if pic and checks["shot"]:          # (every pixel two by two, and something on the screen)
+                w, px = pic[0], pic[2]
+                odd = 0
+                for y in range(0, pic[1], 2):
+                    for x in range(0, w, 2):
+                        a = px[(y * w + x) * 3:(y * w + x) * 3 + 3]
+                        if (a != px[(y * w + x + 1) * 3:(y * w + x + 1) * 3 + 3]
+                                or a != px[((y + 1) * w + x) * 3:((y + 1) * w + x) * 3 + 3]):
+                            odd += 1
+                info += " odd=%d colours=%d" % (odd, len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97))))
+                checks["doubled"] = odd == 0
+                checks["drawn"] = len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97))) > 2
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("quarter-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 CUSTOM_CASES = [("bf6", "g400", "ne2kpci")]
 
 
@@ -17070,7 +17150,7 @@ def main():
     if a.suite == "display":
         cases = [c for c in DISPLAY_CASES if not a.profile or c[0] in a.profile]
         only = os.environ.get("DISPLAY_ONLY")    # (refresh, monitor, own, custom: that alone)
-        res = [] if only in ("refresh", "monitor", "own", "custom") else matrix(display_case, cases, a.jobs)
+        res = [] if only in ("refresh", "monitor", "own", "custom", "quarter") else matrix(display_case, cases, a.jobs)
         if only in (None, "", "refresh"):
             res += matrix(refresh_case, [c for c in REFRESH_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "monitor"):       # (display modes M1: the monitor read whole, its own and overridden)
@@ -17079,6 +17159,8 @@ def main():
             res += matrix(own_case, [c for c in OWN_CASES if not a.profile or c[0] in a.profile], a.jobs)
         if only in (None, "", "custom"):        # (M5: custom resolutions by the shell)
             res += matrix(custom_case, [c for c in CUSTOM_CASES if not a.profile or c[0] in a.profile], a.jobs)
+        if only in (None, "", "quarter"):       # (M6: quarter modes drawn doubled and by the monitor's scaler)
+            res += matrix(quarter_case, [c for c in QUARTER_CASES if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]

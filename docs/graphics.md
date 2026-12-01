@@ -133,6 +133,14 @@ for "draw this again" and must not be trusted for "this is hidden".
   away; each reads the EDID again and lists the modes again, and says `changed=1` when the desktop's mode was
   set again (its size now has another timing). The shell's DISPLAY MODES, ADD, REMOVE, RESET are these; the
   Control Panel's Custom Resolutions edits the same file by pages (M5).
+- **Quarter modes** (half the native width and height: 960x540 of 1920x1080; display modes M4, M6) come by one
+  of four ways, `[display] quarter`: auto (the best the card has), zoom (Matrox's: the native timing, each pixel
+  and line twice), monitor (a timing of the quarter's own size, CVT, for the monitor's scaler: a card with GLOS's
+  mode setter), draw (a BIOS mode of the native size, the desktop drawn at the quarter's size into memory of its
+  own and doubled into the screen at each picture: any card, the hardware cursor off; `glos display modes` says
+  `drawn`; the log `GLOS-DISPLAY on mode=... 960x540x16 drawn of 1920x1080`). auto is zoom where GLOS has the
+  card's mode setter (Matrox), and every way is draw on a card without one (M8 adds half the clock and double
+  scan there). `glos shot` shows the screen's own pixels (the native size, drawn doubled).
 
 ### 2.2 Sessions
 

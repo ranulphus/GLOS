@@ -43,6 +43,7 @@ static char applied[256];
 int display_ask(int what, u32 w, u32 h, u32 b) { snprintf(applied, sizeof applied, "display %d %ux%ux%u", what, w, h, b); return 0; }
 void gpu_watchdog(u32 ms) { snprintf(applied, sizeof applied, "watchdog %u", ms); }
 void display_refresh_changed(void) { snprintf(applied, sizeof applied, "refresh"); }
+void display_quarter_changed(void) { snprintf(applied, sizeof applied, "quarter"); }       /* (display modes M6) */
 void mixer_enable(int on) { snprintf(applied, sizeof applied, "mixer %d", on); }
 void mixer_set_rate(u32 r) { snprintf(applied, sizeof applied, "rate %u", r); }
 void net_setting_changed(const char *key) { snprintf(applied, sizeof applied, "net %s", key); }  /* (C3a) */
@@ -246,6 +247,10 @@ int main(void)
     CHECK(r == CFG_NOW && !strcmp(applied, "display 1 800x600x16"), "set mode: %d %s", r, applied);
     r = kcfg_set("display", "gpu_watchdog", "off", why, sizeof why);
     CHECK(r == CFG_NOW && !strcmp(applied, "watchdog 0"), "set watchdog: %d %s", r, applied);
+    r = kcfg_set("display", "quarter", "draw", why, sizeof why);           /* (display modes M6) */
+    CHECK(r == CFG_NOW && !strcmp(applied, "quarter"), "set quarter: %d %s", r, applied);
+    CHECK(kcfg_set("display", "quarter", "sideways", why, sizeof why) < 0, "a wrong quarter way refused");
+    CHECK(kcfg_set("display", "quarter", 0, why, sizeof why) == CFG_NOW, "unset quarter");     /* (the file below) */
     CHECK(kcfg_set("display", "mode", "800x600x24", why, sizeof why) < 0 && why[0], "a wrong mode refused");
     CHECK(kcfg_set("display", "colour", "red", why, sizeof why) < 0, "an unknown key refused");
     r = kcfg_set("input", "repeat_rate", "20", why, sizeof why);

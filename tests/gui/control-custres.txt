@@ -2,27 +2,27 @@
 # reads it (API 2.17's DRAW MONITOR; the host's made-up GLOS LCD 19, 1280x1024; Loop A's 86Box monitor, BOX0000)
 # on four pages: a detailed resolution added (CVT at the native's size, its refresh typed: 75 Hz) and OK'd, so the
 # override is written and the Screen list read again; then Reset takes the override away. (The heading, the
-# lists, the timing's numbers and the limits are the monitor's: masked.)
+# lists and their scroll bars, the timing's numbers, the limits and the monitor's name are the monitor's: masked.)
 run CONTROL.EXE display
 wait "Control Panel"
 key alt+u
 wait "Custom Resolutions"
-shot cr-detailed "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+shot cr-detailed "Custom Resolutions" 0 0 572 22 20 80 440 110 0 196 572 20
 key alt+a
 wait "Add a Detailed Resolution"
-shot cr-add "Add a Detailed Resolution" 80 30 354 150
+shot cr-add "Add a Detailed Resolution" 80 30 354 150 60 156 24 16
 key alt+r home shift+end
 type 75
-shot cr-add-75 "Add a Detailed Resolution" 80 30 354 150
+shot cr-add-75 "Add a Detailed Resolution" 80 30 354 150 60 156 24 16
 key enter
 gone "Add a Detailed Resolution"
-shot cr-added "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+shot cr-added "Custom Resolutions" 0 0 572 22 20 80 440 110 0 196 572 20
 key ctrl+tab
-shot cr-standard "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+shot cr-standard "Custom Resolutions" 0 0 572 22 20 80 440 110 0 196 572 20 456 60 16 136
 key ctrl+tab
-shot cr-tv "Custom Resolutions" 0 0 572 18 20 80 440 110 0 196 572 20
+shot cr-tv "Custom Resolutions" 0 0 572 22 20 80 440 110 0 196 572 20
 key ctrl+tab
-shot cr-limits "Custom Resolutions" 0 0 572 18 160 30 412 180
+shot cr-limits "Custom Resolutions" 0 0 572 22 160 30 412 180 170 218 110 14
 key enter
 gone "Custom Resolutions"
 key alt+u

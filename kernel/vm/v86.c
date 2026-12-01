@@ -229,7 +229,7 @@ void vm_idle(u32 until)
     vm.waiting = 1;
     while (!vm.kill_req && !(current->vif && vpic_pending(&vm.pic)) && !vm_work_due()
            && !(until && (s32)(timer_ticks() - until) >= 0)
-           && !(vm.idle_agent && (vm.notice_due || vm.reboot_req))
+           && !(vm.idle_agent && ((vm.notice_due && vm_idle_headless()) || vm.reboot_req))
            && !(vm.idle_agent && (agent_vm_wake_pending() || app_vm_pending() || display_vm_pending()
                                   || bdisk_vm_pending()))
            && !(vm.idle_cmd && cmdcom_pending()))
@@ -1054,15 +1054,21 @@ static void vm_agent_next(struct trapframe *tf, u32 result)
            till then, and a program started meanwhile loads 32 KB higher; a TSR among them is left above a
            32 KB hole once the buffer goes (mempage's ag-refused, 2026-11-09, under host load). The settings
            thread's release kicks the stub, which frees the buffer above (dos_vm_next) before the job. At
-           most 10 s after the start, in case DOS never answers. */
+           most 10 s after the start, or after DOS's last answer, in case DOS never answers: the settings may
+           set a mode between their reads, and a video BIOS's mode set may take seconds (it clears the card's
+           memory: 86Box's G400, display modes M6), which isn't DOS failing to answer. */
         if (!kcfg_settled()) {
             static u8 warned;
-            if (timer_ticks() < 10240u) {          /* (10 s of the 1024 Hz tick) */
+            u32 now = timer_ticks(), from = dos_answered_at();
+            /* (10 s of the 1024 Hz tick; from may be a tick ahead of now, its low bit set: a signed difference) */
+            if (now < 10240u || (from && (s32)(now - from) < 10240)) {
                 tf->eax = 2;
                 return;
             }
-            if (!warned++)
+            if (!warned) {                      /* (once: a counter's wrap said it again every 256 asks) */
+                warned = 1;
                 kprintf("GLOS-WARN agent-start cfg=unsettled\n");
+            }
         }
     }
     if (result == 0xFFFFFFFEu) {                /* (a call the agent asked for: what DOS said) */
@@ -1661,7 +1667,8 @@ static void vm_gp(struct trapframe *tf)
            else ended the wait goes back to the stub as before. */
         for (;;) {
             vm_idle(0);
-            if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req || vm.notice_due || vm_work_due()
+            if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req
+                || (vm.notice_due && vm_idle_headless()) || vm_work_due()
                 || (current->vif && vpic_pending(&vm.pic)) || agent_vm_wake_pending() || display_vm_pending()
                 || bdisk_vm_pending())
                 break;                          /* (other work for the VM has its turn by the stub's asking, as it had) */

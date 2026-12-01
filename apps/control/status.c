@@ -616,17 +616,19 @@ static void display_poll(void)
     }
 }
 
-/* The Display page's card and mode, under its settings. */
+/* The Display page's card and mode, under its settings. Custom Resolutions' button is at the mode line's end, not
+   on a row of its own: with [display] quarter's row (display modes M6) a row of its own put it below the page's
+   foot at 640x480. */
 void status_add_display(struct gui_window *win, struct gui_widget *page)
 {
     struct gui_widget *row;
     display_win = win;
     card_line = gui_label(page, "");
-    mode_line = gui_label(page, "");
-    mon_line = gui_label(page, "");
     row = gui_hbox(page, 6, 0);
-    gui_button(row, GUI_T("C&ustom Resolutions..."), custom_button, 0);
+    mode_line = gui_label(row, "");
     gui_space(row, 0, 0);
+    gui_button(row, GUI_T("C&ustom Resolutions..."), custom_button, 0);
+    mon_line = gui_label(page, "");
 }
 
 /* ---- the network */

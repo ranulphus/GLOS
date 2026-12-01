@@ -30,6 +30,11 @@ const struct cfg_key cfg_schema[] = {
     { "display", "refresh", CFG_CHOICE, CFG_NOW, 0, 0, "auto|60|70|75|85", "auto", "&Refresh rate (Hz)",
       "The screen's refresh rate, where the card's BIOS can set one (VBE 3.0) and the monitor says it takes it "
       "(its EDID): auto keeps the BIOS's own" },
+    { "display", "quarter", CFG_CHOICE, CFG_NOW, 0, 0, "auto|zoom|monitor|draw", "auto", "&Quarter modes",
+      "How a quarter mode (half the width and height of one the monitor lists: 960x540 of 1920x1080) is shown: "
+      "zoom, the card's own (each pixel two by two at the monitor's timing: sharp; a Matrox card's); monitor, a "
+      "timing of its own that the monitor scales; draw, the picture doubled into the whole size (any card, a copy "
+      "a frame); auto, the first of them the card has" },
     { "display", "gpu_watchdog", CFG_NUMBER, CFG_NOW, 50, 60000, "off", "500", "Engine &watchdog (ms)",
       "How long the desktop waits for an app's turn with the engine before ending the app" },
     { "display", "font_smoothing", CFG_CHOICE, CFG_PROGRAM, 0, 0, "on|off", "off", "Smooth &text",

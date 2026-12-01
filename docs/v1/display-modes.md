@@ -6,7 +6,9 @@ read whole, overrides, DISPLAY MONITOR/EDID, caps), M2 (DMT, CVT, CVT-RB, RB2, G
 setter: 1920x1080 on 86Box's G400, whose BIOS stops at 1280x1024), M4 (quarter modes: 960x540 at 1080p's timing,
 zoom 2), M5 (the editor: RetroGPU's edid_edit and hal_timing_native; API 2.17's DRAW MONITOR and mode kinds; the
 Control Panel's Screen list with shapes, refresh and kinds, the monitor's line and Custom Resolutions; the shell's
-DISPLAY MODES, ADD, REMOVE, RESET). Silicon owed (bench A's G400 and G100). M6 next.** The owner, 2026-11-30: "Please do plan the custom
+DISPLAY MODES, ADD, REMOVE, RESET), M6 (`[display] quarter`: drawn doubled, any card, 640x512 of 86Box's S3 at
+1280x1024; the monitor's scaler, 960x540 at its own CVT timing on the G400). Silicon owed (bench A's G400 and
+G100). M7 next.** The owner, 2026-11-30: "Please do plan the custom
 resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
 screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
 1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
@@ -147,7 +149,17 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    (silicon only), each with its quarter way (half clock and double scan where it has no zoom).
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
-10. Then the gates, the benches' monitors, and the owner's merge and push.
+10. **M10, the console's text modes** (the owner, 2026-12-01: "Console setting", "80x25 unless profiled", "After
+    M9, before UAT"): `[console] text mode` (80x25, 80x50, 132x25, 132x43, 132x50; the Control Panel offers the
+    ones the card has: VBE 108h-10Ch in 4F00h's list, or GLOS's mode setter where it has one) for the PC's own
+    text screen wherever GLOS's prompt has it: the text-only start, and after the desktop goes. The console
+    (kernel/shell/lcon.c) already follows the BIOS's columns and rows (40:4Ah, 40:84h; up to 132x60). DOS programs
+    start in 80x25 unless their profile keeps the wide mode; the wide mode comes back when they end, the screen
+    redrawn from the console's own copy. GLOS's own commands and tools keep it. With the desktop up, a
+    full-screen Terminal stays graphical at the desktop's size. Checked on the benches' monitors: an LCD on VGA
+    may sample 132-column text at the wrong width; the 8x8 font of the 43- and 50-row modes is the BIOS's, code
+    page 437 unless GLOS loads DOS's.
+11. Then the gates, the benches' monitors, and the owner's merge and push.
 
 ## Tests
 

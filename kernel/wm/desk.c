@@ -379,6 +379,7 @@ static void desk_thread(void *arg)
                     display_scanout(0);
                 }
                 gfx_fill(fb, 0, 0, fb->w, fb->h, 0x000000);
+                display_present(0);
                 display_sync();
                 if (vnc_viewers()) {
                     drawn.n = 1;
@@ -413,8 +414,8 @@ static void desk_thread(void *arg)
             bar_text(m);
             wake_at = deskshell_turn(m, 1);     /* the tray's tooltip, the notification shown (deskshell.c) */
             dirty = m->dirty.n != 0;
-            if ((vnc = vnc_viewers() != 0))
-                drawn = m->dirty;
+            drawn = m->dirty;                   /* (what is drawn: VNC's viewers' and, doubled, a quarter mode's (M6)) */
+            vnc = vnc_viewers() != 0;
             if (scan_turn(m, fb, vnc)) {        /* (a full-screen window's own pixels are on the display) */
                 dirty = 0;
             } else {
@@ -423,6 +424,7 @@ static void desk_thread(void *arg)
                     drawn.r[0].x = drawn.r[0].y = 0, drawn.r[0].w = fb->w, drawn.r[0].h = fb->h;
                 }
                 wm_compose(m, fb);
+                display_present(&drawn);        /* (M6: a quarter drawn doubled: what changed, to the screen) */
                 if (scan_left) {                /* the screen is whole again: the display back on it */
                     scan_left = 0;
                     display_sync();

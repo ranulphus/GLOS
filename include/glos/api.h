@@ -566,6 +566,7 @@ struct glos_mode_info {
 #define GLOS_MODE_QUARTER  5    /* half the width and height of one the monitor lists, at its timing */
 #define GLOS_MODE_OWN  0x01     /* (flags) GLOS times it itself (its own CRTC and clock), not the BIOS */
 #define GLOS_MODE_ZOOM 0x02     /* each pixel shown two by two */
+#define GLOS_MODE_DRAWN 0x04    /* (M6) drawn doubled into a mode of the whole size: a copy a frame */
 
 /* (2.17) MONITOR: the monitor's EDID as GLOS reads it, and an override in its place, as CRU's is for Windows: a
    file EDID\MMMPPPP.BIN in GLOS's folder (the monitor's maker and product; EDID\DEFAULT.BIN for a monitor that

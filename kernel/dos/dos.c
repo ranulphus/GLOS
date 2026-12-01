@@ -23,6 +23,7 @@
 #include "io.h"
 #include "kprintf.h"
 #include "sched.h"
+#include "timer.h"
 #include "vm.h"
 
 #define XFER_PARAS 2048u                        /* 32 KB */
@@ -38,6 +39,7 @@ static u8 state, alloc_failed;
 static u16 strategy;                            /* DOS's allocation strategy, put back after the buffer's allocation */
 static u8 strategy_saved;
 static void (*kick)(void);
+static u32 answered_at;                         /* the tick of the last request's end (0: none yet) */
 
 /* ---- the ssh thread's side */
 
@@ -169,6 +171,7 @@ static void finish(struct dos_req *q)
     if (q->out && q->out_len && cur_seg && q->out_at + q->out_len <= cur_paras * 16u)
         memcpy(q->out, vm_ptr(x + q->out_at), q->out_len);
     q->state = DR_DONE;
+    answered_at = timer_ticks() | 1;
     if (q->waiter)
         thread_wake(q->waiter);
     else if (kick)
@@ -176,6 +179,8 @@ static void finish(struct dos_req *q)
 }
 
 int dos_vm_next(int ran, u32 regs_lin) { return dos_vm_next_for(0, ran, regs_lin, 0, 0); }
+
+u32 dos_answered_at(void) { return answered_at; }
 
 /* The program that made via's calls has gone without finishing them (DOS ended it, or it was killed): the
    request under way and those that wait end with an error. */

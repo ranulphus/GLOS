@@ -116,6 +116,15 @@ static struct {
     u32 own_pitch;                              /* ... its pitch (bytes) */
     u16 hz;                                     /* the refresh the card was set to, in hundredths of a Hz (0: the
                                                    BIOS's own) */
+    /* (M6) Quarter modes drawn doubled, for a card without a mode setter of GLOS's (or [display] quarter = draw):
+       the desktop's surface (fb) in memory at the quarter size, each change copied twice as large into the BIOS's
+       mode of the whole size (real). */
+    struct drawn_mode { u16 w, h, bw, bh; } dm[16];
+    u32 ndm;
+    u8 drawn;                                   /* the desktop is in one now */
+    struct gfx_surface real;
+    void *half;
+    u32 half_bytes;
 } d;
 
 /* The VGA's memory as the desktop leaves it: hidden behind a spare frame, or not there (a console job's). */
@@ -276,6 +285,7 @@ static int edid_override(u32 seg)
    monitor plugged in later is seen at GLOS's next start). */
 static void list_modes(void);
 static void own_list(void);
+static void drawn_list(void);
 static void edid_take(u32 seg);
 static int own_find(u32 w, u32 h);
 
@@ -806,6 +816,7 @@ static void list_modes(void)
         d.modes[k] = v;
     }
     own_list();
+    drawn_list();
     d.listed = 1;
     kprintf("GLOS-DISPLAY modes=%u\n", d.nmodes);
 }
@@ -825,6 +836,21 @@ static int bios_has(u32 w, u32 h)
         if (d.modes[k].w == w && d.modes[k].h == h)
             return 1;
     return 0;
+}
+
+/* (M6) How quarter modes are shown: [display] quarter, and what the card has. */
+enum { QW_ZOOM, QW_MONITOR, QW_DRAW };
+static int quarter_way(void)
+{
+    char v[12];
+    int setter = mga_own_max_khz() != 0;
+    v[0] = 0;
+    kcfg_get("display", "quarter", v, sizeof v);
+    if (!strcmp(v, "draw") || !setter)
+        return QW_DRAW;                         /* (no mode setter of GLOS's: drawn is the one way, M8 adds clock) */
+    if (!strcmp(v, "monitor"))
+        return QW_MONITOR;
+    return QW_ZOOM;
 }
 
 static int own_fits(const struct hal_timing *t, u32 max_khz)
@@ -873,11 +899,20 @@ static void own_list(void)
        timed modes 1280 wide or more, at their timing, each pixel shown two by two (the DAC's XZOOMCTRL, CRTC9's
        maxscan): sharp, whether or not the size is a standard one; before the standard sizes, so an exact quarter
        of the native is this, not the monitor's scaling of another timing. */
-    for (i = 0; i < d.mon.nmodes; i++) {
+    for (i = 0; i < d.mon.nmodes && quarter_way() != QW_DRAW; i++) {
         const struct edid_mode *e = &d.mon.modes[i];
         if ((e->flags & EDID_M_TIMED) && e->w >= 1280 && !(e->flags & EDID_M_INTERLACE) && own_fits(&e->t, max)
-            && ((int)i == d.mon.preferred || (e->w <= nw && e->h <= nh)))
-            own_add(e->w / 2, e->h / 2, 2, DISPLAY_KIND_QUARTER, &e->t);
+            && ((int)i == d.mon.preferred || (e->w <= nw && e->h <= nh))) {
+            if (quarter_way() == QW_ZOOM) {
+                own_add(e->w / 2, e->h / 2, 2, DISPLAY_KIND_QUARTER, &e->t);
+            } else {                            /* (M6: a timing of the quarter size's own, which the monitor scales:
+                                                   reduced blanking for a digital one) */
+                struct hal_timing q;
+                if (hal_timing_cvt(e->w / 2, e->h / 2, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &q) == 0
+                    && own_fits(&q, max))
+                    own_add(e->w / 2, e->h / 2, 1, DISPLAY_KIND_QUARTER, &q);
+            }
+        }
     }
     for (i = 0; i < ARRAY_SIZE(std_sizes); i++) {
         u32 w = std_sizes[i][0], h = std_sizes[i][1];
@@ -911,6 +946,68 @@ static void own_list(void)
             d.modes[k] = v;
         }
     kprintf("GLOS-DISPLAY own-modes=%u max-pclk=%u\n", d.nown, max);
+}
+
+/* (M6) Quarter modes drawn doubled: half of each mode the monitor lists (1280 wide or more, the native or within
+   it) that the BIOS has at its whole size, where neither the BIOS nor GLOS's own modes have the half; listed at
+   each depth the BIOS has the whole size in. */
+static int bios_has_depth(u32 w, u32 h, u32 bits)
+{
+    u32 k;
+    for (k = 0; k < d.nmodes; k++)
+        if (d.modes[k].w == w && d.modes[k].h == h && d.modes[k].bits == bits
+            && !(d.modes[k].flags & (DISPLAY_MODE_OWN | DISPLAY_MODE_DRAWN)))
+            return 1;
+    return 0;
+}
+
+static void drawn_list(void)
+{
+    u32 i, k, b, nw = 0, nh = 0;
+    d.ndm = 0;
+    if (!d.edid_src || quarter_way() != QW_DRAW)
+        return;
+    if (d.mon.preferred >= 0)
+        nw = d.mon.modes[d.mon.preferred].w, nh = d.mon.modes[d.mon.preferred].h;
+    for (i = 0; i < d.mon.nmodes && d.ndm < ARRAY_SIZE(d.dm); i++) {
+        const struct edid_mode *e = &d.mon.modes[i];
+        u32 w = e->w / 2, h = e->h / 2;
+        if (e->w < 1024 || (e->flags & EDID_M_INTERLACE) || w < 320 || h < 200
+            || ((int)i != d.mon.preferred && (e->w > nw || e->h > nh)) || !bios_has(e->w, e->h) || bios_has(w, h)
+            || own_find(w, h) >= 0)
+            continue;
+        for (k = 0; k < d.ndm && (d.dm[k].w != w || d.dm[k].h != h); k++) ;
+        if (k < d.ndm)
+            continue;
+        d.dm[d.ndm].w = (u16)w, d.dm[d.ndm].h = (u16)h, d.dm[d.ndm].bw = e->w, d.dm[d.ndm].bh = e->h;
+        d.ndm++;
+    }
+    for (i = 0; i < d.ndm; i++)
+        for (b = 8; b <= 32; b *= 2) {
+            struct display_mode v, tmp;
+            if (b == 24 || !bios_has_depth(d.dm[i].bw, d.dm[i].bh, b) || d.nmodes == DISPLAY_MODES)
+                continue;
+            v.w = d.dm[i].w, v.h = d.dm[i].h, v.bits = (u16)b, v.kind = DISPLAY_KIND_QUARTER;
+            v.flags = DISPLAY_MODE_DRAWN, v.mhz = 0;
+            for (k = d.nmodes++; k && (d.modes[k - 1].w > v.w || (d.modes[k - 1].w == v.w && (d.modes[k - 1].h > v.h
+                 || (d.modes[k - 1].h == v.h && d.modes[k - 1].bits > v.bits)))); k--) {
+                tmp = d.modes[k - 1];
+                d.modes[k] = tmp;
+            }
+            d.modes[k] = v;
+        }
+    if (d.ndm)
+        kprintf("GLOS-DISPLAY drawn-quarters=%u first=%ux%u of %ux%u\n", d.ndm, d.dm[0].w, d.dm[0].h, d.dm[0].bw,
+                d.dm[0].bh);
+}
+
+static int drawn_find(u32 w, u32 h)
+{
+    u32 i;
+    for (i = 0; i < d.ndm; i++)
+        if (d.dm[i].w == w && d.dm[i].h == h)
+            return (int)i;
+    return -1;
 }
 
 static int own_find(u32 w, u32 h)
@@ -1076,6 +1173,20 @@ static int mode_set(void)
         list_modes();
     if (!d.mode)
         d.own_i = -1;                           /* (a size found anew; the same again, refresh's: it stays) */
+    if (d.half) {                               /* (M6: the last drawn quarter's surface given back) */
+        mm_win_free(d.half, d.half_bytes);
+        d.half = 0, d.half_bytes = 0;
+    }
+    d.drawn = 0;
+    if (!d.mode && !bios_has_depth(d.w, d.h, d.bpp) && own_find(d.w, d.h) < 0 && drawn_find(d.w, d.h) >= 0) {
+        u32 w = d.w, h = d.h;                   /* (a quarter drawn doubled: the BIOS's mode of the whole size) */
+        int di = drawn_find(w, h);
+        d.w = d.dm[di].bw, d.h = d.dm[di].bh;
+        d.mode = (u16)find(m);
+        d.w = (u16)w, d.h = (u16)h;
+        if (d.mode)
+            d.drawn = 1;
+    }
     if (!d.mode && (own_find(d.w, d.h) < 0 || d.own[own_find(d.w, d.h)].zoom == 1))
         d.mode = (u16)find(m);                  /* (a quarter mode (M4): the sharp way before a BIOS mode of the size) */
     if (!d.mode) {
@@ -1143,6 +1254,35 @@ static int mode_set(void)
         pitch = (d.w + per - 1) / per * per * (f.bpp / 8u);
         d.own_pitch = pitch;
     }
+    if (d.drawn) {                              /* (M6: the screen is the whole size; the desktop's surface the half,
+                                                   in memory, each change copied doubled: display_present) */
+        u32 bw = le16(m + 0x12), bh = le16(m + 0x14);
+        if (!(fb = mm_fb_map(d.phys, pitch * bh))) {
+            text_mode();
+            kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * bh);
+            return -1;
+        }
+        gfx_init(&d.real, fb, bw, bh, pitch, &f);
+        d.half_bytes = (u32)d.w * d.h * (f.bpp / 8u);
+        if (!(d.half = mm_win_alloc(d.half_bytes))) {
+            text_mode();
+            kprintf("GLOS-DISPLAY error=no-memory drawn=%ux%u\n", d.w, d.h);
+            d.half_bytes = 0, d.drawn = 0;
+            return -1;
+        }
+        gfx_init(&d.fb, d.half, d.w, d.h, (u32)d.w * (f.bpp / 8u), &f);
+        gfx_fill(&d.real, 0, 0, bw, bh, 0x000000);
+        if (f.bpp == 8)
+            palette();
+        d.on = 1;
+        mm_vga_hide(hidden());
+        vkbc_desk(!d.held);
+        kprintf("GLOS-DISPLAY on mode=%x %ux%ux%u drawn of %ux%u pitch=%u lfb=%08x\n", d.mode, d.w, d.h, d.bpp, bw,
+                bh, pitch, d.phys);
+        if (!d.held)
+            mixer_desktop(1);
+        return 0;
+    }
     if (!(fb = mm_fb_map(d.phys, pitch * d.h))) {
         text_mode();
         kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * d.h);
@@ -1202,7 +1342,86 @@ int display_vram_free(void *p) { return mga_store_free(p); }
 const struct gfx_dev *display_vram_dev(const void *p) { return mga_store_dev(p); }
 void display_vram_limit(u32 bytes) { mga_store_limit(bytes); }
 
-int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && mga_cursor(on, x, y); }
+int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && !d.drawn && mga_cursor(on, x, y); }
+
+/* (M6) What the desktop drew, doubled onto the screen: each pixel of the half two by two of the whole. */
+static void present_rect(s32 x, s32 y, s32 w, s32 h)
+{
+    u32 bpp = d.fb.fmt.bpp / 8u, r, c;
+    if (x < 0)
+        w += x, x = 0;
+    if (y < 0)
+        h += y, y = 0;
+    if (x + w > d.fb.w)
+        w = d.fb.w - x;
+    if (y + h > d.fb.h)
+        h = d.fb.h - y;
+    if (w <= 0 || h <= 0)
+        return;
+    for (r = 0; r < (u32)h; r++) {
+        const u8 *s = d.fb.pix + (u32)(y + (s32)r) * d.fb.pitch + (u32)x * bpp;
+        u8 *t0 = d.real.pix + (u32)(2 * (y + (s32)r)) * d.real.pitch + (u32)(2 * x) * bpp, *t1 = t0 + d.real.pitch;
+        if (bpp == 2) {
+            const u16 *s16 = (const u16 *)s;
+            u32 *a = (u32 *)t0, *b = (u32 *)t1;
+            for (c = 0; c < (u32)w; c++) {
+                u32 v = s16[c] | (u32)s16[c] << 16;
+                a[c] = v, b[c] = v;
+            }
+        } else if (bpp == 4) {
+            const u32 *s32 = (const u32 *)s;
+            u32 *a = (u32 *)t0, *b = (u32 *)t1;
+            for (c = 0; c < (u32)w; c++)
+                a[2 * c] = a[2 * c + 1] = b[2 * c] = b[2 * c + 1] = s32[c];
+        } else {
+            for (c = 0; c < (u32)w; c++)
+                t0[2 * c] = t0[2 * c + 1] = t1[2 * c] = t1[2 * c + 1] = s[c];
+        }
+    }
+}
+
+void display_present(const struct gfx_region *rg)
+{
+    u32 i;
+    if (!d.drawn || !d.on || d.held)
+        return;
+    if (!rg) {
+        present_rect(0, 0, d.fb.w, d.fb.h);
+        return;
+    }
+    for (i = 0; i < (u32)rg->n; i++)
+        present_rect(rg->r[i].x, rg->r[i].y, rg->r[i].w, rg->r[i].h);
+}
+
+void display_quarter_changed(void)
+{
+    char v[24];
+    u32 w = 0, h = 0, b = 0, i = 0;
+    if (d.listed) {
+        u32 f = irq_save();                     /* (a wake: interrupts off, any thread: the config's here) */
+        d.list_ask = 1;                         /* (the VM thread lists them again) */
+        vm_kick();
+        irq_restore(f);
+    }
+    if (kcfg_get("display", "mode", v, sizeof v) >= 0) {        /* (WxHxBITS: the mode asked for) */
+        for (; v[i] >= '0' && v[i] <= '9'; i++)
+            w = w * 10 + (u32)(v[i] - '0');
+        for (i += v[i] == 'x'; v[i] >= '0' && v[i] <= '9'; i++)
+            h = h * 10 + (u32)(v[i] - '0');
+        for (i += v[i] == 'x'; v[i] >= '0' && v[i] <= '9'; i++)
+            b = b * 10 + (u32)(v[i] - '0');
+    }
+    if (d.on && !d.held && w && h && (w != d.w || h != d.h)) {
+        display_ask(DISPLAY_ON, w, h, b ? b : d.bpp);   /* (it fell back without the way's modes: again) */
+        return;
+    }
+    if (d.on && !d.held && (d.drawn || (d.own_i >= 0 && d.own[d.own_i].kind == DISPLAY_KIND_QUARTER))) {
+        u32 f = irq_save();
+        d.mode = 0;                             /* (the desktop in a quarter mode: found anew, the new way) */
+        irq_restore(f);
+        display_ask(DISPLAY_ON, 0, 0, 0);
+    }
+}
 
 /* The display on a surface in the card's memory that is not the screen's own (a full-screen window's pixels,
    an app's: docs/v1/fullscreen-apps.md), or with NULL on the screen again. 1 if it is there now. */
@@ -1537,6 +1756,7 @@ static void turn(int what)
         }
         d.paint = what == DISPLAY_CARD ? gfx_testcard : d.home;
         d.paint(&d.fb);
+        display_present(0);                     /* (M6: a quarter drawn doubled: the whole of it) */
         if (!was && what == DISPLAY_ON)
             kcfg_desktop_started();             /* ([desktop] start: the shell, M9) */
     }

@@ -630,6 +630,7 @@ static int modes(struct trapframe *tf)
     give = q.room < (u32)n ? q.room : (u32)n;
     for (i = 0; i < give; i++) {
         struct glos_mode_info m = { list[i].w, list[i].h, list[i].bits, list[i].mhz, list[i].kind, list[i].flags };
+        /* (flags: DISPLAY_MODE_ are GLOS_MODE_'s values: OWN 1, ZOOM 2, DRAWN 4) */
         if (user_wr((u16)tf->ds, q.buffer + i * q.entry, &m, q.entry) != 0)    /* (glos_mode: its first three) */
             return a2_fail(tf, GLOS_E_ARGUMENT);
     }

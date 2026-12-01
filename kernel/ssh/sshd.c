@@ -945,8 +945,9 @@ static int display_m5(struct ssh_chan *ch, const char *arg)
                                kinds[m[i].kind < 6 ? m[i].kind : 0]);
             if (m[i].mhz)
                 n += (u32)ksnprintf(b + n, sizeof b - n, " %u.%03uHz", m[i].mhz / 1000, m[i].mhz % 1000);
-            n += (u32)ksnprintf(b + n, sizeof b - n, "%s%s\n", (m[i].flags & DISPLAY_MODE_OWN) ? " own" : "",
-                                (m[i].flags & DISPLAY_MODE_ZOOM) ? " zoom" : "");
+            n += (u32)ksnprintf(b + n, sizeof b - n, "%s%s%s\n", (m[i].flags & DISPLAY_MODE_OWN) ? " own" : "",
+                                (m[i].flags & DISPLAY_MODE_ZOOM) ? " zoom" : "",
+                                (m[i].flags & DISPLAY_MODE_DRAWN) ? " drawn" : "");
             ssh_chan_write(ch, 0, (const uint8_t *)b, n);
         }
         kfree(m);

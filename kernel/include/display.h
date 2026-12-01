@@ -12,6 +12,11 @@ void display_init(const struct bootinfo *bi);   /* GLOS.CFG's [display] mode: as
 int display_card_settle(void);           /* a stuck Radeon engine reset before a BIOS mode set (gfx/radeon.c): 0, or
                                            -1 (stuck past two resets: no mode set may be made) */
 void display_refresh_changed(void);
+void display_quarter_changed(void);             /* (M6) [display] quarter changed: the modes listed again */
+/* (M6) The desktop has drawn these rectangles of display_fb(): a quarter mode drawn doubled copies them, twice as
+   large, to the screen (r NULL: all of it). Nothing to do otherwise. */
+struct gfx_region;
+void display_present(const struct gfx_region *r);
 u32 display_measure_hz(void);            /* the refresh the card makes, measured: hundredths of a Hz (0: none seen) */      /* [display] refresh: the desktop's mode set again at the new rate */
 int display_ask(int what, u32 w, u32 h, u32 bpp);       /* from any thread: DISPLAY_ (w 0: the mode as it is, or
                                                    the configured one); done by the VM thread when the stub
@@ -76,6 +81,7 @@ enum { DISPLAY_KIND_BIOS, DISPLAY_KIND_NATIVE, DISPLAY_KIND_MONITOR, DISPLAY_KIN
        DISPLAY_KIND_QUARTER };              /* (api.h's GLOS_MODE_ the same) */
 #define DISPLAY_MODE_OWN  0x01
 #define DISPLAY_MODE_ZOOM 0x02
+#define DISPLAY_MODE_DRAWN 0x04                 /* (M6) a quarter mode drawn doubled into a BIOS mode twice its size */
 int display_modes(struct display_mode *out, u32 max);   /* the modes the card has (listed by the VM thread the first
                                                    time: may wait); how many, or -1 if not known yet */
 enum { DISPLAY_POWER_ON, DISPLAY_POWER_STANDBY, DISPLAY_POWER_SUSPEND, DISPLAY_POWER_OFF };
