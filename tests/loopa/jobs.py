@@ -2903,6 +2903,69 @@ def termalt_case(profile, vcard, card):
                                   "; ".join(notes)), not bad
 
 
+def termfull_case(profile, vcard, card):
+    """N6f.5 (docs/v1/native-dos.md, N6f): a program whose profile says machine = 1 and full = 1, started from the
+    Terminal's shell (SCRDRAW, a text program), has its machine put on the PC's card full-screen from its start (as
+    Alt+Enter would: GLOS-NDOS ... alt-enter mode=03, the desktop down for it); when it ends the screen is given
+    back and the desktop's own mode is there again (800x600x16). Ends with 0."""
+    import threading
+    tag = "%s-%s" % (profile, vcard)
+    name = "termfull-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("termfull-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6f.5's full = 1", "[program SCRDRAW.EXE]",
+                                                "machine = 1", "full = 1"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START termfull", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+    term = None
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        time.sleep(6)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        time.sleep(2)
+        agent.ssh("glos type scrdraw wait 10\\n")
+        t0, seen_full = time.time(), False
+        while time.time() - t0 < 400:
+            time.sleep(3)
+            st = agent.ssh("glos ndos list")[1]
+            seen_full = seen_full or " full=1 " in st
+            if seen_full and "SCRDRAW.EXE running" not in st:
+                break
+        checks["was-full"] = seen_full
+        time.sleep(4)
+        checks["desk-back"] = " 800x600x16 " in agent.ssh("glos display")[1]
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+    text = agent.wait()
+    checks["alt-enter"] = bool(re.search(r"GLOS-NDOS full prog=SCRDRAW\.EXE id=\d+ alt-enter mode=03", text))
+    checks["taken-desk"] = bool(re.search(r"GLOS-NDOS screen id=\d+ taken desk=1", text))
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
+    checks["ended"] = bool(re.search(r"GLOS-NDOS end prog=SCRDRAW\.EXE code=0 ", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def termrom_case(profile, vcard, card):
     """N6c's Terminal side (docs/v1/native-dos.md; the owner's choices of 2026-11-29): a DOS program that takes the
     tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
@@ -17397,7 +17460,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt") else matrix(desk_case, cases, a.jobs)
+                                                    "termgfx", "termalt", "termfull") else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]
@@ -17422,6 +17485,8 @@ def main():
             return 0 if all(r[1] for r in matrix(termgfx_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termalt":    # (DESK_ONLY=termalt: Alt+Enter to the card and back, N6f.3)
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: full = 1 from its start, N6f.5)
+            return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -17430,6 +17495,7 @@ def main():
         res += matrix(termmachine_case, roms, a.jobs)   # ... and a machine's program in it, natively (N6c)
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
+        res += matrix(termfull_case, roms, a.jobs)      # ... and full = 1 from a program's start (N6f.5)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

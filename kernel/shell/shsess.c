@@ -1544,6 +1544,8 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                 s->mjob = m;
                 s->job_on = 1;
                 s->job_esc = s->job_full = 0;
+                if (kcfg_profile_key(b ? b + 1 : prog, "full", v, sizeof v) == 1 && v[0] == '1')
+                    ndm_full(ndm_id(m), 1);     /* (full = 1: on the PC's card from its start, N6f.5) */
                 return 1;
             }
             kprintf("GLOS-SHELL machine refused prog=%s dos-error=%02x (the system VM's instead)\n", prog, e);

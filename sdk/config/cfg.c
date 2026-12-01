@@ -253,6 +253,8 @@ const struct cfg_key cfg_schema[] = {
       "It runs at IOPL 3 with the PC's ports (PRD D20)" },
     { "program", "machine", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Own machine",
       "From the terminal, a DOS machine of its own beside others (text programs: N6c)" },
+    { "program", "full", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Full-screen",
+      "Its own machine on the PC's card full-screen from its start (N6f: Alt+Enter back to its window)" },
     { "program", "memory", CFG_NUMBER, CFG_PROGRAM, 0, 1048576, 0, "0", "&Memory (KB)",
       "The most DPMI memory it is given (0: no limit)" },
     { "program", "group", CFG_TEXT, CFG_NOW, 0, 31, "line", "", "Gro&up",
