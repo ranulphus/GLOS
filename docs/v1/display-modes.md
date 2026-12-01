@@ -1,7 +1,7 @@
 # Display modes: plan (widescreen, the monitor's own modes, quarter modes, a CRU-like editor)
 
-**Status: approved by the owner (2026-12-01, "Approve (Recommended)"); M1-M5 before UAT, M6-M9 after it; the
-mode setter in RetroGPU's HAL. Nothing built yet.** The owner, 2026-11-30: "Please do plan the custom
+**Status: approved by the owner (2026-12-01, "Approve (Recommended)"); all of it, M1-M9, before UAT; the mode
+setter in RetroGPU's HAL. Nothing built yet.** The owner, 2026-11-30: "Please do plan the custom
 resolution / widescreen monitor capability. I would also like quarter-resolution options, so that a 1920x1080
 screen also offers 960x540, 1920x1200 offers 960x600, 1680x1050 offers 840x525 etc. I'm expecting that a
 1920x1080p screen would also offer all other supported, standard, lower resolutions...but I mean also
@@ -166,6 +166,7 @@ without the editor's say.
 - **The plan:** "Approve (Recommended)" (2026-12-01).
 - **Where the mode setter lives:** "RetroGPU HAL (Recommended)": shared, as the 2D engine and cursor are; GLOS's
   kernel links it, and DOS-GL and Glide under plain DOS gain the same modes.
-- **When:** "M1-M5 before UAT (Recommended)": the monitor read and caps, the timings, Matrox's mode setter, quarter
-  modes on Matrox and the editor before UAT on the benches; M6-M9 (the other cards' fallbacks, DOS programs' VBE,
-  the other families, 4:3 centred) after UAT, still in v1.
+- **When:** all of it before UAT (the owner, 2026-12-01: "Sorry, all of it before UAT. Not just M1-M5", after
+  first choosing M1-M5): the monitor read and caps, the timings, Matrox's mode setter, quarter modes, the editor,
+  the other cards' fallbacks, DOS programs' VBE, the other families (ViRGE, TNT/TNT2, Rage 128, Radeon) and 4:3
+  centred, then UAT on the benches.
