@@ -76,6 +76,7 @@ extern const struct sound_card sb16_card, crystal_card, cmi8738_card, es1371_car
 extern const struct sound_card via8233_card;    /* (via686.c's, for the VT8233 family) */
 extern const struct sound_card hda_card;        /* (bench H) Intel High Definition Audio, hda.c */
 int hda_init(void);                             /* an HDA controller (PCI 0403h) and a codec with an output path: 0 */
+void hda_leave(void);                           /* glos exit and before a reset: its stream stopped, held in reset */
 int via686_is8233(void);
 int via686_init(void);                          /* (phase H) VIA's VT82C686 AC'97 found and its codec ready: 0 */
 void via686_leave(void);

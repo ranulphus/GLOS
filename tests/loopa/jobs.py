@@ -2291,8 +2291,9 @@ def reboot_case(profile, card):
     """glos reboot (M5 A5): refused while a job runs, then the machine resets, comes up and starts GLOS again
     (Loop A's boot runs the same RUN.BAT), which answers and leaves."""
     import time
-    tag = "reboot-%s-%s" % (profile, card)
-    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START reboot", "--cmd", "C:\\TEST\\GLOS.EXE",
+    tag = "reboot-%s-%s" % (profile, card.replace(":", "-"))
+    card, switch, _ = nic_card(card)            # (bench H: the bus masters stopped before the reset, vm_quiet_for_reset)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START reboot", "--cmd", "C:\\TEST\\GLOS.EXE" + switch,
                                                 "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks = {"listen": agent.listening()}
     try:
@@ -16507,7 +16508,7 @@ def main():
             return 0 if all(r[1] for r in matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         res = matrix(ssh_case, SSH_CASES, a.jobs)
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
-            res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

@@ -4237,6 +4237,7 @@ static void ssh_main(void *arg)
             if ((s32)(timer_ticks() - reboot_at) >= 0) {
                 kprintf("GLOS-REBOOT\n");
                 kprintf_flush(1);
+                vm_quiet_for_reset();
                 cpu_reboot();
             }
             stream_at(reboot_at);

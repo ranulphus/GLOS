@@ -500,3 +500,17 @@ static int hda_chan(int chan, int set, u8 *left, u8 *right, u8 *mute)
 
 const struct sound_card hda_card = { "hda", hda_start, hda_stop, hda_running, hda_irqs, hda_errors, hda_chan, 0, 0,
                                      0, hda_kick };
+
+/* glos exit, and before a reset (a reset by the keyboard controller is the CPU's alone: a bus master left running
+   goes on reading and writing memory the next system is loading into, bench H 2026-12-01): the stream stopped,
+   the controller held in reset (its DMA engines off). */
+void hda_leave(void)
+{
+    if (!hd.found)
+        return;
+    stream_reset();
+    hd.running = 0;
+    wr32(INTCTL, 0);
+    wr32(GCTL, rd32(GCTL) & ~1u);
+    kprintf("GLOS-HDA left\n");
+}
