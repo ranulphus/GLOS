@@ -584,6 +584,9 @@ DOSBench within 3% under native GLOS of plain DOS (the P1 target, kept). Phase H
   look with nano's keys), C3 the network tools (IPCONFIG /RENEW /RELEASE and static or DHCP, PING, TRACERT,
   NSLOOKUP, NETSTAT, ROUTE, ARP, HOSTNAME, nc; Windows and Linux names; live and saved). C4 (archives, checksums)
   and C5 (the Linux set, real tools with Linux flags) after UAT, before v1's release;
+- **DEFRAG** (the owner, 2026-11-30: before UAT; a text map in the shell, `DEFRAG d: /F | /U`, and Disk Tools'
+  page with the same map; natively, on CHKDSK's checker; [v1/defrag.md](v1/defrag.md)): D1 the engine and its
+  interrupted-run tests, D2 the shell's DEFRAG, D3 Disk Tools' page;
 - ~~the Games Library's overwritten output~~ (found 2026-11-26: putchar, unwrapped; see Open faults), and any
   `GLOS-WARN pmm-` line (the loose kernel frame);
 - ~~Crystal's automatic look taking another maker's WSS codec at 534h~~ (closed 2026-11-25: its control port must

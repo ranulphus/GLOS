@@ -64,6 +64,10 @@ struct fat_vol {
     unsigned long fsinfo_free;          /* FSInfo's free count, 0xFFFFFFFF if it doesn't say */
     unsigned long serial;
     unsigned long free_count;           /* free clusters as far as known (0xFFFFFFFF: unknown) */
+    unsigned long changes;              /* (DEFRAG D3) the volume's content written: a FAT or folder sector
+                                           changed, sectors written straight (not the clean bit, FSInfo or a
+                                           held sector going out): another program's, between two of a run's
+                                           moves, makes the run look again */
     unsigned long next_free;            /* where the next search for one starts */
     int dirty;                          /* the clean bit cleared on the disk, until fat_flush */
     int was_dirty;                      /* it was already when mounted: fat_flush leaves it so (ScanDisk's) */
@@ -173,6 +177,8 @@ int fat_free_chain(struct fat_vol *v, unsigned long first);
 int fat_set(struct fat_vol *v, unsigned long n, unsigned long value);
 int fat_sector_get(struct fat_vol *v, unsigned long lba, unsigned char out[FAT_SECTOR]);
 int fat_sector_put(struct fat_vol *v, unsigned long lba, const unsigned char in[FAT_SECTOR]);
+/* (DEFRAG) count sectors written from buf straight to the disk, the cache's copies of them kept the same. */
+int fat_sectors_write(struct fat_vol *v, unsigned long lba, const unsigned char *buf, unsigned long count);
 int fat_mkdir(struct fat_vol *v, const char *path);
 int fat_rmdir(struct fat_vol *v, const char *path);
 /* A file or folder given another name, in the same folder or another (a folder never into itself). */

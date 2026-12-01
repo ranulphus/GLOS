@@ -44,6 +44,9 @@ struct thread {
     u8 vif;                             /* ... whose virtual interrupt flag this is (EFLAGS.VIF in V86 mode with VME) */
     u8 front;                           /* woken, it goes first in its class, whatever it has run (the VM thread) */
     u8 ahead;                           /* in a run queue: it goes first */
+    u8 patient_io;                      /* its disk waits run with interrupts on and nap (ide.c's k_ms): a kernel
+                                           thread that does long disk work (DEFRAG's run) and leaves the CPU to the
+                                           others meanwhile, as the VM's DOS calls do (ide_patient) */
     u32 vrun;                           /* the normal class: ticks it has run, from the class's floor when it began */
     void *ctx;                          /* ... in this DPMI context (struct dpmi_ctx), or 0; TU_NDOS: its machine */
     u32 space;                          /* TU_NDOS: its machine's address space (a page directory) */

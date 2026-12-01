@@ -357,9 +357,12 @@ static void rtc_tick(u8 c)
    on devserver, 2026-11-14 and 15.) */
 static void watchdog(struct trapframe *tf, u32 now)
 {
-    if (vm.thread->vif || !vpic_pending(&vm.pic) || vm.direct || gdbp_stopped() || vm.bios_slow) {    /* (direct
-                                                   mode: the real IF, the program's own; glos gdb holds a stopped
-                                                   one; the BIOS's DDC for GLOS) */
+    if (vm.thread->vif || !vpic_pending(&vm.pic) || vm.direct || gdbp_stopped() || vm.bios_slow
+        || vm.lock_wait) {                      /* (direct mode: the real IF, the program's own; glos gdb holds a
+                                                   stopped one; the BIOS's DDC for GLOS; the VM thread waiting in
+                                                   the kernel for a lock another thread holds (a DOS call on a
+                                                   volume DEFRAG's run or CHKDSK /F has: kmutex.c), not a
+                                                   program's own stretch: real DOS has its interrupts on there) */
         vm.stuck_since = 0;
         vm.stuck_n = 0;
         vm.stuck_warned = 0;
@@ -384,7 +387,8 @@ static void watchdog(struct trapframe *tf, u32 now)
         struct trapframe *f = vm_frame();       /* the same frame as tf when the tick hit V86 code */
         (void)tf;
         vm.stuck_warned = 1;
-        kprintf("GLOS-WARN vif-stuck at=%04x:%04x%s\n", f->cs, f->eip & 0xFFFF, vm.waiting ? " hlt" : "");
+        kprintf("GLOS-WARN vif-stuck at=%04x:%04x%s state=%u lockw=%u work=%u\n", f->cs, f->eip & 0xFFFF,
+                vm.waiting ? " hlt" : "", vm.thread->state, vm.lock_wait, vm_work_running());
         if ((f->cs & 0xFFFF) >= 0xF000)         /* in the BIOS: as a rule it waits for the keyboard */
             vkbc_trace();
     }

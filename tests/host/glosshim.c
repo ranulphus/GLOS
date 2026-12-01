@@ -295,6 +295,14 @@ int glos_fs_sectors(struct glos_fs_sectors *s)
     return 0;
 }
 
+/* (2.16) DEFRAG: the host has no drive of GLOS's own DOS (refused, as a hosted start is) */
+int glos_fs_defrag(struct glos_fs_defrag *d)
+{
+    d->size = sizeof *d;
+    snprintf(d->text, sizeof d->text, "DEFRAG works on GLOS's own DOS's fixed disks (a native start)");
+    return GLOS_E_REFUSED;
+}
+
 /* (2.14) A track formatted: the 1.44 MB drive makes 720 KB and 1.44 MB disks (9 and 18 sectors a track, 80
    cylinders); its sectors filled as a BIOS fills them (F6h). The drive's a hard disk's: refused. */
 int glos_fs_format(struct glos_fs_format *f)

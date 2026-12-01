@@ -196,6 +196,27 @@ int fsv_locked_idle(struct fsv_vol *v, int (*fn)(struct fsv_vol *v, void *arg), 
     return r;
 }
 
+int fsv_locked(struct fsv_vol *v, int (*fn)(struct fsv_vol *v, void *arg), void *arg)
+{
+    int r;
+
+    lock(v);
+    flush_held(v);
+    r = fn(v, arg);
+    unlock(v);
+    return r;
+}
+
+int fsv_is_open(const struct fsv_vol *v, unsigned long first)
+{
+    int i;
+
+    for (i = 0; first && i < FSV_NODES; i++)
+        if (v->node[i].refs && !v->node[i].gone && v->node[i].first == first)
+            return 1;
+    return 0;
+}
+
 int fsv_read_raw(struct fsv_vol *v, unsigned long lba, unsigned long n, void *buf)
 {
     int r;

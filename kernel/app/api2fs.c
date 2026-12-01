@@ -18,12 +18,14 @@
 #include "api2int.h"
 #include "dpmi.h"
 #include "fslist.h"
+#include "../fs/defragrun.h"
 #include "glos/bootinfo.h"
 #include "glos/region.h"
 #include "io.h"
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "timer.h"
 #include "vm.h"
 #include "watch.h"
 
@@ -1129,11 +1131,79 @@ static int format(struct app *a, struct trapframe *tf)
     return j.bios ? a2_fail(tf, GLOS_E_REFUSED) : a2_ok(tf, 0);
 }
 
+/* ---- (2.16) DEFRAG: a run of the shell's DEFRAG's (fs/defragrun.c) for an app */
+
+static unsigned defrag_state(const struct dfr *r)
+{
+    if (!r->finished)
+        return r->state == DFR_STARTING ? GLOS_DEFRAG_ST_STARTING : GLOS_DEFRAG_ST_RUNNING;
+    return r->state == DFR_REFUSED ? GLOS_DEFRAG_ST_REFUSED : r->state == DFR_FAILED ? GLOS_DEFRAG_ST_FAILED
+        : r->stopped ? GLOS_DEFRAG_ST_STOPPED : GLOS_DEFRAG_ST_DONE;
+}
+
+static int defrag(struct app *a, struct trapframe *tf)
+{
+    struct glos_fs_defrag q;
+    struct dfr *r;
+    u32 size;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < sizeof q || q.cells > 65536 || (q.map && !q.cells)
+        || ((q.flags & GLOS_DEFRAG_NAME) && q.cell >= q.cells))
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    q.text[0] = 0;
+    if (!q.handle) {                            /* (begun) */
+        if (q.drive > 25 || q.way > GLOS_DEFRAG_FULL || (q.flags & ~(u32)(GLOS_DEFRAG_HIDDEN | GLOS_DEFRAG_NAME)))
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+        if (!(r = dfr_start((int)q.drive, (int)q.way, (q.flags & GLOS_DEFRAG_HIDDEN) != 0, q.text, sizeof q.text))) {
+            a2_wr(tf, &q, sizeof q, size);
+            return a2_fail(tf, GLOS_E_REFUSED);
+        }
+        if (!(q.handle = handle_new(&a->v2->h, GLOS_HK_DEFRAG, r))) {
+            dfr_let_go(r);
+            return a2_fail(tf, GLOS_E_MEMORY);
+        }
+    } else if (!(r = handle_obj(&a->v2->h, q.handle, GLOS_HK_DEFRAG))) {
+        return a2_fail(tf, handle_kind(&a->v2->h, q.handle) ? GLOS_E_KIND : GLOS_E_HANDLE);
+    }
+    if (q.flags & GLOS_DEFRAG_STOP)
+        r->stop = 1;
+    q.state = defrag_state(r);
+    q.drive = (unsigned)r->drive, q.way = (unsigned)r->way;
+    q.advice = (unsigned)r->advice;
+    q.seconds = (timer_ticks() - r->t0) / 1024;
+    if (r->d.v) {                               /* (looked at: the figures, words the run's thread writes) */
+        q.permille = fdg_permille(&r->d);
+        q.files = r->d.files, q.in_pieces = r->d.in_pieces, q.in_pieces_before = r->d.in_pieces_before;
+        q.free_runs = r->d.free_runs, q.moves = r->d.moves;
+        q.open_left = r->d.open_left, q.relooks = r->d.relooks;
+        q.moved_kb = r->d.moved_clusters * r->d.v->spc / 2;
+        q.clusters = r->d.v->clusters, q.cluster_bytes = r->d.v->spc * 512;
+    }
+    if (q.state == GLOS_DEFRAG_ST_REFUSED || q.state == GLOS_DEFRAG_ST_FAILED)
+        ksnprintf(q.text, sizeof q.text, "%s", r->why);
+    if (q.map && r->d.v) {                      /* (made on a thread of its own: interrupts are off here) */
+        unsigned char *cells = kmalloc(q.cells);
+        int bad;
+        if (!cells)
+            return a2_fail(tf, GLOS_E_MEMORY);
+        bad = dfr_map_wait(r, cells, q.cells) == 0 && user_wr((u16)tf->ds, q.map, cells, q.cells) != 0;
+        kfree(cells);
+        if (bad)
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+    }
+    if ((q.flags & GLOS_DEFRAG_NAME) && r->d.v && dfr_name_wait(r, q.cell, q.cells, q.text, sizeof q.text) != 0)
+        q.text[0] = 0;
+    if (a2_wr(tf, &q, sizeof q, size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    return a2_ok(tf, 0);
+}
+
 /* ---- the handles' ends, the calls */
 
 void api2_fs_close(struct app *a, int kind, void *obj, int ending)
 {
-    if (kind == GLOS_HK_WATCH) {
+    if (kind == GLOS_HK_DEFRAG) {
+        dfr_let_go(obj);                        /* (a run still going stops after the move under way) */
+    } else if (kind == GLOS_HK_WATCH) {
         watch_remove(a, (u32)obj);
     } else {
         struct listing *l = obj;
@@ -1154,6 +1224,7 @@ int api2_fs(struct app *a, struct trapframe *tf, u32 n)
     case GLOS_FS_WATCH & 0xFF: return watch(a, tf);
     case GLOS_FS_SECTORS & 0xFF: return sectors(a, tf);
     case GLOS_FS_FORMAT & 0xFF: return format(a, tf);
+    case GLOS_FS_DEFRAG & 0xFF: return defrag(a, tf);
     }
     return a2_fail(tf, GLOS_E_FUNCTION);
 }
