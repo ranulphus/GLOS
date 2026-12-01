@@ -887,7 +887,7 @@ static void own_list(void)
             if (hal_timing_cvt(w, h, 60, d.mon.digital ? HAL_CVT_RB : HAL_CVT, &t) != 0 || !own_fits(&t, max))
                 if (hal_timing_cvt(w, h, 60, HAL_CVT_RB, &t) != 0 || !own_fits(&t, max))
                     continue;
-        own_add(w, h, 1, DISPLAY_KIND_STANDARD, &t);
+        own_add(w, h, 1, kind_of(w, h, DISPLAY_KIND_STANDARD), &t);     /* (a size the monitor lists: its kind) */
     }
     for (k = 0; k < d.nmodes; k++)
         depths |= 1u << (d.modes[k].bits / 8);

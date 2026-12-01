@@ -978,7 +978,7 @@ static int display_m5(struct ssh_chan *ch, const char *arg)
     if (!w || w > 4095 || h <= 0 || h > 4095 || hz < 0 || hz > 240 || (*p && way < 0) || (q[0] == 'r' && *p)) {
         say(ch, 1, "glos display: usage: glos display add WxH[@HZ] [cvt|rb|rb2|gtf|dmt|native] | remove WxH[@HZ]"
                    " | modes | reset\n");
-        ssh_chan_exit(ch, 2);
+        ssh_chan_exit(ch, 2);                   /* (2: how it was asked; 1: it couldn't be done) */
         return 1;
     }
     {
@@ -1014,7 +1014,7 @@ static int display_m5(struct ssh_chan *ch, const char *arg)
                 r = 1;
             }
         } else {
-            r = edid_edit_remove(ed, (u32)w, (u32)h, (u32)hz * 1000u) ? 0 : 2;
+            r = edid_edit_remove(ed, (u32)w, (u32)h, (u32)hz * 1000u) ? 0 : 1;
             if (r)
                 ksnprintf(b, sizeof b, "glos display: the EDID lists no %ux%u%s\n", w, h, hz ? " at that rate" : "");
         }

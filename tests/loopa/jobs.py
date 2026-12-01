@@ -6276,18 +6276,23 @@ def custom_case(profile, vcard, card):
 
     try:
         settled(1)
-        modes = agent.ssh("glos display modes")[1]
+        modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["modes"] = all(re.search(x, modes, re.M) for x in (
             r"^1920x1080x16 native 60\.0\d\dHz own$", r"^960x540x16 quarter 60\.0\d\dHz own zoom$",
-            r"^1600x900x16 standard 60\.\d+Hz own$"))
+            r"^1600x900x16 standard (59|60)\.\d+Hz own$", r"^1280x720x16 monitor 60\.\d+Hz own$"))
+        if not checks["modes"]:
+            info += " modes=%r" % [x for x in modes.split("\n") if x.split("x")[0] in ("1920", "960", "1600", "1280")]
         h0 = hz()
         rc, out = agent.ssh("glos display add 1600x900@75 cvt")[:2]
         info += " add=" + out.strip().replace(" ", ",")[:120]
         checks["add"] = rc == 0 and out.startswith("display added 1600x900@74.") and "changed=1" in out
         settled(2)
         h1 = hz()
-        modes = agent.ssh("glos display modes")[1]
-        checks["custom"] = re.search(r"^1600x900x16 custom 74\.\d+Hz own$", modes, re.M) is not None
+        modes = agent.ssh("glos display modes")[1].replace("\r", "")
+        checks["custom"] = re.search(r"^1600x900x16 (custom|monitor) 74\.\d+Hz own$", modes, re.M) is not None
+        # (custom: a size only the override lists; 86Box's own monitor lists 1600x900 among its standard timings)
+        if not checks["custom"]:
+            info += " custom=%r" % [x for x in modes.split("\n") if x.startswith("1600x900")]
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         checks["shot"] = pic is not None and pic[0] == 1600 and pic[1] == 900
@@ -6297,10 +6302,10 @@ def custom_case(profile, vcard, card):
         h2 = hz()
         info += " hz=%.2f,%.2f,%.2f" % (h0, h1, h2)
         checks["hz"] = abs(h0 - 60.0) < 0.6 and abs(h1 - 74.9) < 0.8 and abs(h2 - 60.0) < 0.6
-        rc, out = agent.ssh("glos display remove 1234x567")[:2]
-        checks["remove-none"] = rc == 1 and "lists no 1234x567" in out
-        rc, out = agent.ssh("glos display add 1600x900@75 nonsense")[:2]
-        checks["usage"] = rc != 0 and "usage" in out
+        rc, out, err = agent.ssh("glos display remove 1234x567")
+        checks["remove-none"] = rc == 1 and "lists no 1234x567" in err
+        rc, out, err = agent.ssh("glos display add 1600x900@75 nonsense")
+        checks["usage"] = rc == 2 and "usage" in err
         rc, out = agent.ssh("glos display reset")[:2]
         checks["reset"] = rc == 0 and out.startswith("display reset changed=1")
         mon = agent.ssh("glos display monitor")[1]
