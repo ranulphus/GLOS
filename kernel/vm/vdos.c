@@ -78,22 +78,8 @@ static int bios13(struct rmregs *r)
     r->ss = (u16)xseg;
     r->sp = X_HEAD;
     r->flags = 2;
-    vm_bios_disk(1);                            /* (its disk's interrupt latched for the BIOS: v86.c, bench H) */
     made = rm_call(0, r, RM_INT, 0x13, 0, 0) == 0;
-    vm_bios_disk(0);
     irq_restore(f);
-    {
-        static u32 said, times;
-        u32 i, d = 0;
-        for (i = 0; i < 16; i++)
-            d += vm_line_dropped((int)i);
-        if (d != said && times < 8) {           /* (shared lines' interrupts the VM had masked: not given it; the
-                                                   first eight changes: a network card on the line adds to it) */
-            said = d, times++;
-            kprintf("GLOS-NATIVE bios13 ah=%02x dropped-irqs=%u irq10=%u\n", (r->eax >> 8) & 0xFF, d,
-                    vm_line_dropped(10));
-        }
-    }
     if (!made)
         return 0xFF;
     if (!(r->flags & 1))

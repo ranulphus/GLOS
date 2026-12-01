@@ -373,15 +373,6 @@ static void (*chain[16][CHAIN])(struct trapframe *);
 #define STORM 20000
 #define STALL 64
 static u32 line_n[16], line_since, flight_since[16];
-/* (bench H, 2026-12-01) While GLOS itself has the BIOS read or write a disk (vdos.c's bios13: the native boot's
-   volumes on a controller GLOS's driver can't use), the VM waits for exactly that disk's interrupt: one of a line
-   GLOS shares is then latched on the VM's PIC even if the VM has it masked there. Bench H's BIOS takes its SATA
-   controller's IRQ 10 so (masked at the moment it comes, unmasked after): without this every BIOS read failed
-   once GLOS's network card shared the line (mount=-7). Dropped otherwise, as before; counted. */
-static volatile u32 bios_disk;
-static u32 line_dropped[16];
-void vm_bios_disk(int on) { if (on) bios_disk++; else if (bios_disk) bios_disk--; }
-u32 vm_line_dropped(int irq) { return irq >= 0 && irq < 16 ? line_dropped[irq] : 0; }
 
 static void chained(struct trapframe *tf)
 {
@@ -397,15 +388,12 @@ static void chained(struct trapframe *tf)
         vm_sync_mask();
         return;
     }
-    if (!(vpic_imr(&vm.pic) >> irq & 1) || bios_disk) {     /* (DOS has it: its handler's turn; or GLOS's own
-                                                   BIOS disk call waits for it: latched, given at the unmask) */
+    if (!(vpic_imr(&vm.pic) >> irq & 1)) {      /* (DOS has it: its handler's turn) */
         if (!(vm.pic.inflight >> irq & 1))
             flight_since[irq] = timer_ticks();
         vpic_raise_hw(&vm.pic, irq);
         vm_sync_mask();
         vm_kick();
-    } else {
-        line_dropped[irq]++;
     }
 }
 
