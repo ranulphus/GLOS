@@ -229,6 +229,9 @@ void vkbc_direct(int on);                       /* a direct-mode session begins 
 void vkbc_typematic(u32 delay_ms, u32 rate);   /* the keyboard's repeat while the desktop has it (M9) */
 void vkbc_desk(int on);                         /* the desktop has the keyboard and the mouse (1), or the VM again (0) */
 void vkbc_leave(void);
+void vm_bios_disk(int on);                      /* GLOS's own BIOS disk call under way (vdos.c): a shared line's
+                                                   interrupt latched for the VM even while it masks it */
+u32 vm_line_dropped(int irq);                   /* a shared line's interrupts the VM had masked: not given it */
 void vm_quiet_for_reset(void);                  /* before cpu_reboot: GLOS's bus masters stopped (a keyboard
                                                    controller reset leaves the PCI bus running) */
 void vkbc_trace(void);                          /* GLOS-KBC lines: its last 64 events (with a vif-stuck warning) */
