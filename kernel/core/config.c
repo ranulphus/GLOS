@@ -467,8 +467,9 @@ static struct region region = { REGION_YMD, '-', 0, '.', ',', 1, 0, "us", "en" }
 /* [display] write_combining (the owner, 2026-11-14, after the MTRR command's trial): the video card's linear
    framebuffer made write-combining as GLOS starts. auto (the default): for the cards it has been checked on with
    real hardware, whose registers are in a range of their own (Matrox's G-series: the G400 measured; NVIDIA's
-   TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E); on: any card with a framebuffer PCI shows; off. A card auto leaves alone
-   is said in the log, and MTRR LFB ON still tries it by hand. (ATI's Rage Pro and S3's cards have registers
+   TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E; NV34, the FX 5200: bench G); on: any
+   card with a framebuffer PCI shows; off. A card auto leaves alone is said in the log, and MTRR LFB ON still
+   tries it by hand. (ATI's Rage Pro and S3's cards have registers
    inside the framebuffer's range: not auto's until looked at. The Rage 128 Pro, 1002:5046, has them in a BAR of
    its own: auto's since 2026-11-23, after DOS-GL's Glide and DOS-GL conformance and GTA's replays were the same
    with its aperture write-combining on bench B.) */
@@ -489,9 +490,13 @@ static void wc_config(void)
     known = (card->vendor == 0x102B && (card->device == 0x0520 || card->device == 0x0521 || card->device == 0x0525
                                         || card->device == 0x1000 || card->device == 0x1001 || card->device == 0x2527))
         || (card->vendor == 0x10DE && (card->device == 0x0020 || (card->device >= 0x0028 && card->device <= 0x002F)
-                                       || (card->device >= 0x0110 && card->device <= 0x0113)))  /* (NV11: GeForce2
+                                       || (card->device >= 0x0110 && card->device <= 0x0113)    /* (NV11: GeForce2
                                                    MX, Quadro2 MXR; bench E's 0113 by DOS-GL: conformance 44/44,
                                                    GLQuake 65.0 -> 70.1 fps, nothing wrong, 2026-11-27) */
+                                       || card->device == 0x0322))     /* (NV34, the GeForce FX 5200, bench G, its
+                                                   whole 128 MB by DOS-GL, 2026-12-01: conformance 45/45 at 16 and
+                                                   32 bits, Glide 26/27 as without, GTA's and Screamer Rally's
+                                                   replays the same, GLQuake 71.2 -> 75.3 fps) */
         || (card->vendor == 0x1002 && (card->device == 0x5046      /* (phase H tier 2: the Rage 128 Pro, its
                                                    registers in a BAR of their own; checked on bench B by DOS-GL,
                                                    2026-11-23) */
