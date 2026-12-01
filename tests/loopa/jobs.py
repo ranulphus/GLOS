@@ -3502,7 +3502,7 @@ def edit_case(profile, card):
     and what the agent puts there pasted; the shell's prompt back each time. EDIT /N's shortcut bar (E4). On the
     PC's own screen (glos shot --text, glos type, glos key): [edit] tabs = 4 and shortcuts = on, a file with tabs
     typed and shown four columns apart (Enter keeping the indentation), saved by Ctrl+O, the prompt back after
-    Ctrl+X, the file's bytes."""
+    Ctrl+X, the file's bytes; Alt+F there opens EDIT's File menu (the console's Alt keys, bench H)."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -3586,9 +3586,23 @@ def edit_case(profile, card):
         checks["console-tabs"] = "    one" in con and "    ab  two" in con and "Col:12" in con
         agent.ssh("glos key 0:0x1D:down,0.1:0x18,0.3:0x1D:up")      # (Ctrl+O)
         time.sleep(2)
+        # (Alt+F at the PC's own screen opens the File menu: the console sends ESC f, as a terminal does. It sent
+        # nothing with Alt held until bench H, 2026-12-01: keymap_char_in has no character with Alt)
+        agent.ssh("glos key 0:0x38:down,0.1:0x21,0.3:0x38:up")      # (Alt+F)
+        menu = until(lambda o: "Save As..." in o, 20)
+        checks["console-alt"] = "Save As..." in menu
+        agent.ssh("glos key 0:0x01")                                 # (Esc: the menu closed, the bar's)
+        until(lambda o: "Save As..." not in o, 20)
+        agent.ssh("glos key 0:0x01")                                 # (Esc again: out of the bar)
+        shut = until(lambda o: "Save As..." not in o and "Esc: back" not in o, 20)
+        checks["console-menu-shut"] = "Save As..." not in shut and "Esc: back" not in shut
+        if not checks["console-menu-shut"]:
+            info += " menu=%r" % shut[-600:]
         agent.ssh("glos key 0:0x1D:down,0.1:0x2D,0.3:0x1D:up")      # (Ctrl+X)
         con2 = until(lambda o: "^G Help" not in o and home_prompt() in o, 30)
         checks["console-back"] = "^G Help" not in con2 and home_prompt() in con2
+        if not checks["console-back"]:
+            info += " back=%r" % con2[-600:]
         rc, out5, _ = agent.ssh("type c:\\test\\tabs.txt")
         checks["console-saved"] = rc == 0 and out5 == "\tone\r\n\tab\ttwo"
         if not checks["console-tabs"] or not checks["console-saved"]:
