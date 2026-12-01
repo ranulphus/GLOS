@@ -84,9 +84,9 @@ only.
 |---|---|---|---|
 | Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL | yes: 86Box models the CRTC and PLL set C (its G400 reference clock fixed to the real 27 MHz first) | bench A (G400, G100), G450, G550 |
 | S3 ViRGE | M8: CR registers, CR5D/5E, SR12/13's clock | yes (86Box models them) | bench C |
-| NVIDIA TNT, TNT2 | M8: CRTC's extended registers, VPLL | no (no 86Box model) | the TNT2 bench |
+| NVIDIA TNT, TNT2 | M8: CRTC's extended registers, VPLL (hal/src/tnt2's layer serves TNT/TNT2, NV11 and FX 5200 by tnt2.arch 4, 10, 30: the setter keeps to arch 4) | no (no 86Box model) | the TNT2 bench |
 | ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL (the R100's PLL read erratum: the X.Org driver's way) | no | bench B (the 7500), the Rage 128 |
-| NVIDIA NV11, FX 5200; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md); the others have no HAL layer | - | VBE modes and quarter modes by drawing (below) |
+| NVIDIA NV11, FX 5200; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md: nvkm's rule, the NV11's alone); the FX 5200 (NV34) could have one (its layer writes its CRTC already: the pitch, the cursor, as X.org's NV30 code does; DOS-GL, 2026-12-01): left out by choice, the owner asked at M8; the RV370 has no display layer | - | VBE modes and quarter modes by drawing (below) |
 
 ### Quarter modes: four ways to show them, the best the card and output have
 
