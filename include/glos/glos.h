@@ -207,6 +207,12 @@ int glos_job_status(glos_handle job, struct glos_job_status *out);
 glos_handle glos_job_shell(const char *line, unsigned cols, unsigned rows);
 glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, unsigned rows);  /* ... in a folder */
 int glos_job_size(glos_handle job, unsigned cols, unsigned rows);                  /* its terminal's size now */
+/* (2.15, N6e) The picture of the native machine a shell job's session runs (the stream's ESC ] 7801 ; gfx ; id=N):
+   its video memory into pixels (room: VGA_MEM_MAX) and its state (glos/vgapix.h: vga_pixels makes it RGB), when the
+   change count isn't `since` any more; *changes the count now (== since: nothing copied). 0, or a GLOS_E_ code. */
+struct vga_state;
+int glos_job_frame(glos_handle job, unsigned id, unsigned since, void *pixels, unsigned room, struct vga_state *st,
+                   unsigned *changes);
 
 /* ---- sound (AUDIO) */
 /* A stream out: rate samples a second, 1 or 2 channels of signed 16 bits, a ring of bytes (a power of two, 4096

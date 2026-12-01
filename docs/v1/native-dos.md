@@ -1564,6 +1564,62 @@ app's (whose real-mode calls the VM thread makes for it). The steps, each with i
   - **Loop A (ndos):** ndos_dpmi_case (DPMICONF machine, alone and two pairs at once) and ndos_ext_case (XMSTEST
     stdout against the system VM's lines, EMSTEST, two of each at once). Free memory is steady between rounds.
 
+### N6e, the design (2026-11-30, before building)
+
+**The owner's choice (2026-11-30, question tool):** a machine's CGA, Hercules or mode 13h program started from the
+Terminal shows "in the Terminal's tab": the tab turns from the program's text screen to its pixels in place,
+320x200 drawn at 2x (640x400: the ROM-font Terminal's own size, so the window doesn't change), Hercules' 720x348
+refitting it; the shell's lines come back at the program's end, as for text.
+
+- **The machine's video (ROSS, kernel/vm/ndm.c and a new kernel/vm/vvga.c, pure C with a host test):** per machine,
+  the modes whose memory holds the pixels: CGA 4/5 (320x200x4, B8000h's two interleaved halves; palettes by 3D9h
+  and INT 10h 0Bh), 6 (640x200x2), Hercules graphics (720x348, B0000h's four interleaved banks; 3B8h, 3BFh, the
+  6845 at 3B4h/3B5h), 13h (A0000h, 64 KB of frames of its own, mapped when the mode is set; the DAC at 3C6h-3C9h,
+  INT 10h 10h's 10h/12h/15h/17h). 3DAh's (and 3BAh's) retrace bits from the machine's clock at 70 Hz, so programs
+  that wait for the retrace run at the real rate. INT 10h 00h, 0Fh, 0Ch/0Dh (a pixel), 0Bh, 11h's font calls
+  where a 13h program draws text. Any other mode (EGA/VGA planar, mode X, VESA) is N6f's: until then the machine
+  keeps running and says so ("GLOS-NDOS mode=12h not windowed"), its picture not shown.
+- **The control channel stays the terminal's stream (ROSS's sending, GLOS's parsing).** On a windowed graphics
+  mode: the alternate screen as for text (?1049h first), then a private OSC naming the machine and the mode:
+  `ESC ] 7801 ; gfx ; id=N ; mode=13 ; w=320 ; h=200 BEL`; back in a text mode, `ESC ] 7801 ; text BEL` and the
+  text screen re-sent (vtext_reset). Mouse reporting (?1003h and ?1006h) while the program has INT 33h's handler
+  or is in a graphics mode; the shell's session decodes `CSI < b;x;y M/m` into the machine's mouse (ndm_mouse, in
+  its 640x200 virtual screen or the mode's pixels). A terminal that doesn't know 7801 (an SSH client) ignores it:
+  the machine runs on and its last text stays (said once in the stream as plain text: "(graphics: shown in GLOS's
+  Terminal)").
+- **The pixels by a mapping, not the stream (GLOS: the API and TERM).** A new API call (its number GLOS's): map
+  machine N's video into the calling app, read-only: its pixel memory (the frames at A0000h, or B8000h/B0000h),
+  and a page with the mode, the DAC (256 x 3) or the CGA/Hercules registers, a change counter and the retrace
+  phase. Only for a machine the caller's own session started (the tab's job: the session's mjob), refused
+  otherwise. TERM draws it into the tab at the program's rate (on the change counter, 30-70 Hz), doubling 320x200
+  and 640x200 (rows) to 640x400, Hercules at 1:1; its keys go to the session as now.
+- **Loop A:** M13TEST, CGATEST, HERCTEST (Open Watcom, real mode): each draws a known picture and waits; in TERM
+  (termmach's way) the tab's shot against the picture drawn by Loop A itself from the same data, before, during
+  and after the same window; over SSH the OSC and the plain note, the machine ending normally; two at once in two
+  tabs. N6f then adds Alt+Enter and the planar modes.
+
+### N6e, as built: the machine's side (2026-11-30, branch n6e)
+
+- **A copy, not a mapping** (agreed with GLOS): `ndm_frame(id, since, dst, room, st)` (kernel/include/ndm.h)
+  copies the mode's memory and its `struct vga_state` (include/glos/vgapix.h) when the change counter has moved
+  since the caller's last one. The counter moves for a mode set, a DAC entry, a CGA or Hercules register, a pixel
+  (the frames' PTE dirty bits, cleared as they are read) and the kernel's own drawing. It works under the view
+  kmutex, which the machine's end also takes. The picture itself comes from `vga_pixels` (sdk/vga/vgapix.c), the
+  same code in the kernel's host test and in TERM. GLOS's API call (GLOS_MACHINE_FRAME) and TERM's drawing are
+  GLOS's.
+- **The stream:** `ESC ] 7801 ; gfx ; id=N ; mode=13 ; w=320 ; h=200 BEL` when the mode changes to a windowed
+  graphics mode, `ESC ] 7801 ; text BEL` back in text. The mouse is asked for by ?1003h with ?1006h (cells, text)
+  or ?1016h (pixels of the 2x picture, graphics) while the program uses INT 33h, and released at the end. Typed
+  escape sequences are held until they are whole (a lone Esc goes after 30 ticks), so arrows are one key, and
+  SGR mouse reports (`CSI < b;x;y M/m`) become INT 33h's position and buttons.
+- **Text in graphics as the BIOS draws it:** INT 10h 06h, 07h, 08h, 09h, 0Ah, 0Eh and 13h, and DOS's console
+  output (colour 7, as its CON asks), in CGA 4/5/6 and 13h. Cells are 8x8 (40 or 80 by 25) in the card's own 8x8
+  font, read from the system VM's low memory at the addresses the loader got by INT 10h 1130h (bootinfo's font8
+  and font8hi). CGA's colours XOR with BL bit 7; 13h draws BL on 0; the teletype scrolls the picture a row. 08h
+  matches the cell against the font. Hercules has no BIOS of its own, so text there isn't drawn.
+- **Loop A:** GFXTEST (13, 4, 6, h: a known picture; t: text, checked by its own INT 10h 08h so whatever the
+  card's font) and NDOS FRAME id (the CRC32s of the memory and the DAC) in ndos_gfx_case (`ndgfx`).
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.

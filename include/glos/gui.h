@@ -836,8 +836,16 @@ struct gui_term_cb {
     /* (N6c) the program asked for a size, xterm's way (CSI 8;rows;cols t and CSI 4;height;width t): its columns
        and rows, its screen's pixels (0: not said). The app may resize its window to fit (gui_term_fit). */
     void (*want)(struct gui_widget *w, int cols, int rows, int px_w, int px_h);
+    /* (N6e) GLOS's machine's program went into a graphics mode (on 1: ESC ] 7801 ; gfx ; id ; mode ; w ; h: JOB's
+       FRAME has its picture, gui_term_picture shows it) or back to text (on 0). May be 0. */
+    void (*gfx)(struct gui_widget *w, int on, unsigned id, const char *mode, int px_w, int px_h);
 };
 struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept);
+/* (N6e) A picture shown in place of the text (rgb: px_w by px_h 0x00RRGGBB, the app's, kept until another or NULL:
+   the text again), at the grid's top left. The mouse's reports, while the program asks for them, are its pixels
+   (?1016h) or the cells under them. */
+void gui_term_picture(struct gui_widget *w, const unsigned *rgb, int px_w, int px_h);
+void gui_term_cell(struct gui_widget *w, int *cw, int *ch);     /* (N6e) a character cell's pixels in its font */
 void gui_term_callbacks(struct gui_widget *w, const struct gui_term_cb *cb);
 /* (phase F) A terminal's own look: colours (0xRRGGBB) for the text and the ground its program leaves as they
    are, in place of the theme's (on 0: the theme's again); its own text, a monospaced font of gui_font_get's

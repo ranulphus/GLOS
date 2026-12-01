@@ -26,6 +26,7 @@
 #include "mm.h"
 #include "ndcmd.h"
 #include "ndm.h"
+#include "glos/vgapix.h"
 #include "sched.h"
 #include "timer.h"
 #include "vm.h"
@@ -566,6 +567,52 @@ static int cmd_list(struct ndcmd *c)
     return 0;
 }
 
+static int snum(const char **p, int *v);
+
+/* (the CRC-32 of NDOS FRAME's lines: zlib's) */
+static u32 crc32(const u8 *b, u32 n)
+{
+    u32 c = 0xFFFFFFFFu, k;
+
+    while (n--) {
+        c ^= *b++;
+        for (k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
+/* NDOS FRAME id (N6e): the machine's picture as its viewer gets it (ndm_frame): its state, and the CRCs of its
+   mode's memory and its DAC, for Loop A to compare with the picture it knows. */
+static int cmd_frame(struct ndcmd *c, const char *p)
+{
+    static struct vga_state st;
+    static struct kmutex frame_mx;
+    u8 *buf;
+    int id, r;
+
+    if (snum(&p, &id) != 0) {                 /* (0: a number) */
+        say(c, "NDOS FRAME id\n");
+        return 2;
+    }
+    if (!(buf = kmalloc(VGA_MEM_MAX))) {
+        say(c, "NDOS FRAME: no memory\n");
+        return 1;
+    }
+    kmutex_lock(&frame_mx);
+    r = ndm_frame((u32)id, 0xFFFFFFFFu, buf, VGA_MEM_MAX, &st);
+    if (r < 0)
+        say(c, "NDOS FRAME: machine %d has no picture (none such, or in a text mode)\n", id);
+    else
+        say(c, "NDOS FRAME id=%d kind=%u mode=%02x w=%u h=%u base=%05x bytes=%u counter=%d mem=%08x dac=%08x "
+               "cga=%02x/%02x hgc=%02x/%02x mask=%02x\n", id, st.kind, st.mode, st.w, st.h, st.base, st.bytes, r,
+            crc32(buf, st.bytes), crc32(&st.dac[0][0], sizeof st.dac), st.cga_mode, st.cga_colour, st.hgc_mode,
+            st.hgc_conf, st.dac_mask);
+    kmutex_unlock(&frame_mx);
+    kfree(buf);
+    return r < 0;
+}
+
 /* A signed number at *p, past it and the spaces after. */
 static int snum(const char **p, int *v)
 {
@@ -648,7 +695,7 @@ static int run(struct ndcmd *c)
     const char *p = c->args, *q = c->args;
     /* (a machine on the system VM's drives, LIST and KILL don't touch the native volume: they don't need the
        cache to keep GLOS's disk work from the BIOS's, which vdos.c's posted work does without it) */
-    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS")
+    int system = word(&q, "LIST") || word(&q, "KILL") || word(&q, "MOUSE") || word(&q, "FOCUS") || word(&q, "FRAME")
                  || (word(&q, "RUN") && (q = q[0] == '/' && q[1] && q[2] == ' ' ? q + 3 : q, 1) && q[0] && q[1] == ':'
                      && q[0] != 'N' && q[0] != 'n');
 
@@ -675,8 +722,10 @@ static int run(struct ndcmd *c)
         return cmd_mouse(c, p);
     if (word(&p, "FOCUS"))
         return cmd_focus(c, p);
+    if (word(&p, "FRAME"))
+        return cmd_frame(c, p);
     say(c, "NDOS DISKS | FORMAT n | DIR [N:\\path] | COPY d:\\path N:\\path | RUN N:\\path|d:\\path [tail] | RUN HELLO"
-           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id\n");
+           " | LIST | KILL id | MOUSE id dx dy buttons | FOCUS id | FRAME id\n");
     return 2;
 }
 

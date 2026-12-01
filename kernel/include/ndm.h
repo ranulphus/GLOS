@@ -81,4 +81,11 @@ int ndm_screen_fault(u32 lin, u32 err);                 /* a write to its seamle
 void ndm_return(struct trapframe *tf);                  /* back into its V86 code */
 void ndm_dpmi_return(struct trapframe *tf);             /* back into its client's protected-mode code */
 
+/* A machine's picture for its viewer (N6e; the API's machine frame, the Terminal's tab): if machine id's counter
+   (a mode, a colour or a pixel changed: glos/vgapix.h) is no longer since, its mode's memory copied into dst (room
+   bytes: VGA_MEM_MAX) and its state into *st; the counter, == since when nothing changed (nothing copied), or -1
+   (no such machine, or a text mode). The viewer's right to it is the caller's to check (ndm_id: the session's). */
+struct vga_state;
+int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st);
+
 #endif
