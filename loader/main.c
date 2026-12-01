@@ -251,6 +251,16 @@ static void boot_opt_apply(void)
         aside("cache.driver=bios");
         aside("usb.enabled=off");
         aside("services.run=");
+        if (bi.display_w && boot_opt == OPT_SAFE) {     /* (a desktop asked for: 640 x 480, 16 bits at most, as
+                                                           Windows' safe mode has the VGA's) */
+            char m[32];
+
+            bi.display_w = 640, bi.display_h = 480;
+            if (bi.display_bpp > 16)
+                bi.display_bpp = 16;
+            sprintf(m, "display.mode=640x480x%lu", (unsigned long)bi.display_bpp);
+            aside(m);
+        }
     }
     if (boot_opt == OPT_SAFE_TEXT || boot_opt == OPT_TEXT) {
         bi.flags |= BI_F_NODESK;                /* (no desktop this start) */

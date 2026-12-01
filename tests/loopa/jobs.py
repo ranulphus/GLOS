@@ -11056,7 +11056,7 @@ def nboot_dual_case(profile, card, msdos=False):
         # said), C: by the BIOS's calls, the devices left to DOS, no desktop; the file as it was. 9: F8, 2: a safe
         # start: the desktop on, its drawing engine off.
         def opts_run(letter, key, extra=""):
-            boot_cfg(["default = glos", "timeout = 3", "[display]", "mode = 640x480x16"])
+            boot_cfg(["default = glos", "timeout = 3", "[display]", "mode = 800x600x16"])
             return run(tag + letter, ["--hdd", disk, "--machine", profile, "--timeout", "150", "--idle", "60",
                                       "--keys", "@GLOS-BOOT menu choices,1:0x42" + extra
                                       + ",@GLOS-BOOT options shown,1:%s" % key])[1]
@@ -11072,7 +11072,8 @@ def nboot_dual_case(profile, card, msdos=False):
                                           or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
         serial = opts_run("i", "0x03")
         checks["f8-safe"] = "GLOS-BOOT options chosen=safe" in serial and "display.mode=none" not in serial \
-            and "GLOS-CFG aside display.accel=off" in serial and "GLOS-DISPLAY on mode=" in serial \
+            and "GLOS-CFG aside display.accel=off" in serial and " 640x480x16 " in serial \
+            and "GLOS-CFG aside display.mode=640x480x16" in serial \
             and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None and "GLOS-PANIC" not in serial
         if not checks["f8-safe"]:
             info += " f8-safe=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
