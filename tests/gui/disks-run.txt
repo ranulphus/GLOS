@@ -1,4 +1,4 @@
-#loopa-run-only (the PC's real floppy drive, by the BIOS: the emulated PC's own boot floppy in A:; disks.txt is the host's, with pictures)
+#loopa-run-only #boot-floppy (the PC's real floppy drive, by the BIOS: the emulated PC's own boot floppy in A:; disks.txt is the host's, with pictures)
 # Disk Tools on a real GLOS (apps/disks; phase F): a new image made of a folder's files, opened, a folder of it
 # copied out; then the floppy in A: (the machine's boot floppy, a copy of the harness's: FreeDOS's): its image
 # read to a file, the image opened; the image written back to the floppy (the same bytes: the floppy is as it

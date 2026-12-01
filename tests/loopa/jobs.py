@@ -16264,6 +16264,10 @@ def native_case(profile, vcard, card, bits):
         scripts = [f for f in scripts if "#pentium" not in open(os.path.join(ROOT, "tests", "gui", f)).readline()]
     scripts = [f for f in scripts               # (#ndos-only: a run of its own, on GLOS's own DOS: defrag_gui_case)
                if "#ndos-only" not in open(os.path.join(ROOT, "tests", "gui", f)).readline()]
+    if NATIVE:                                  # (#boot-floppy: the hosted machine's boot floppy in A:; a native run
+        scripts = [f for f in scripts           # starts from its disk with A: empty, and run.py's --floppy would be
+                   if "#boot-floppy" not in open(os.path.join(ROOT, "tests", "gui", f)).readline()]   # booted: Disk
+                                                # Tools' disks-run said "no disk 00" and stalled, 2026-12-01)
     if not scripts:                             # (NATIVE_ONLY's are not this machine's: nothing to run, not all of them)
         return "  %-22s PASS (no script for it)" % ("native-%s-%s-%d" % (profile, vcard, bits)), True
     return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="native",
