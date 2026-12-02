@@ -296,13 +296,15 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
                two 64 MB apertures of the same memory, the second byte-swapped: the first alone, as the native-dos
                session measured, 2026-11-25. 128 MB for the GeForce FX 5200 (NV34, 10DE:0322), its BAR 1 whole:
                DOS-GL's trial on bench G, 2026-12-01; and for the GeForce 6200 (NV43, 10DE:014F), whose BAR 1 is a
-               64-bit one: p4cuda, 2026-12-02.) */
+               64-bit one: p4cuda, 2026-12-02. 256 MB for the GeForce 7600 GT (G73, 10DE:0391), its BAR 1 (64-bit)
+               whole: p4cuda, the same evening.) */
             u32 b = d->bar[k], size, cap = d->vendor == 0x5333 ? 16u << 20
                                            : d->vendor == 0x1002 && (d->device == 0x5159 || d->device == 0x5157
                                                                      || d->device == 0x5B63)
                                              ? 64u << 20
                                            : d->vendor == 0x10DE && (d->device == 0x0322 || d->device == 0x014F)
-                                             ? 128u << 20 : 32u << 20;
+                                             ? 128u << 20
+                                           : d->vendor == 0x10DE && d->device == 0x0391 ? 256u << 20 : 32u << 20;
             int matrox_fb = d->vendor == 0x102B && k == 0;      /* (Matrox's G-series: BAR 0 is the framebuffer,
                                                    whatever its flags say: 86Box's G100 has it not prefetchable) */
             int mem = bar_mem32(d, k, &next);

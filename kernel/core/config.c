@@ -506,7 +506,7 @@ static struct region region = { REGION_YMD, '-', 0, '.', ',', 1, 0, "us", "en" }
    framebuffer made write-combining as GLOS starts. auto (the default): for the cards it has been checked on with
    real hardware, whose registers are in a range of their own (Matrox's G-series: the G400 measured; NVIDIA's
    TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E; NV34, the FX 5200: bench G; NV43, the
-   GeForce 6200: p4cuda); on: any card with a framebuffer PCI shows; off. A card auto leaves alone is said in the
+   GeForce 6200, and G73, the GeForce 7600 GT: p4cuda); on: any card with a framebuffer PCI shows; off. A card auto leaves alone is said in the
    log, and MTRR LFB ON still tries it by hand. (ATI's Rage Pro and S3's cards have registers
    inside the framebuffer's range: not auto's until looked at. The Rage 128 Pro, 1002:5046, has them in a BAR of
    its own: auto's since 2026-11-23, after DOS-GL's Glide and DOS-GL conformance and GTA's replays were the same
@@ -518,7 +518,10 @@ static struct region region = { REGION_YMD, '-', 0, '.', ',', 1, 0, "us", "en" }
    - NV43, the GeForce 6200 (014F), p4cuda, 128 MB of a 64-bit BAR 1 (MTRR WC E0000000 128): conformance 46/46 at
      16 and 32 bits, Glide 26/27 (t22: a capture device), GTA's and Screamer Rally's replays as without, no trap,
      time-out or GLOS-WARN; GLQuake demo1 640x480 68.5 -> 191.1 fps, -mtex 59.1 -> 171.5, 320x200 59.8 -> 139.0,
-     -mtex 52.0 -> 135.1 (2026-12-02). */
+     -mtex 52.0 -> 135.1 (2026-12-02).
+   - G73, the GeForce 7600 GT (0391), p4cuda, 256 MB of a 64-bit BAR 1 (MTRR WC D0000000 256): conformance 46/46 at
+     16 and 32 bits, Glide 26/27 (t22), GTA's and Screamer Rally's replays as on the 6200, no trap or GLOS-WARN;
+     GLQuake demo1 640x480 229.8 fps (-mtex 216.5), 320x200 139.8 (138.3) (2026-12-02, the 6200 swapped out). */
 static void wc_config(void)
 {
     static u8 done;
@@ -537,7 +540,7 @@ static void wc_config(void)
                                         || card->device == 0x1000 || card->device == 0x1001 || card->device == 0x2527))
         || (card->vendor == 0x10DE && (card->device == 0x0020 || (card->device >= 0x0028 && card->device <= 0x002F)
                                        || (card->device >= 0x0110 && card->device <= 0x0113)
-                                       || card->device == 0x0322 || card->device == 0x014F))
+                                       || card->device == 0x0322 || card->device == 0x014F || card->device == 0x0391))
         || (card->vendor == 0x1002 && (card->device == 0x5046      /* (phase H tier 2: the Rage 128 Pro, its
                                                    registers in a BAR of their own; checked on bench B by DOS-GL,
                                                    2026-11-23) */
