@@ -11383,7 +11383,8 @@ def ndos_job_case(profile, card):
     ECHOARGS's stdout comes back as the command's output and its stderr line apart, its exit code 7 as the
     command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
     system VM's do (DOS-GL's HX lines). N6g.1b: GFXTEST's 13h, with no terminal to show its window, on the PC's own
-    screen (glos shot: its picture), and its end said on stdout."""
+    screen (glos shot: its picture), and its end said on stdout. N6g.2: PCILIST in a machine (as PCIM.EXE, its
+    profile's) finds the same PCI functions by CF8h/CFCh and the PCI BIOS as in the system VM (PCILIST.EXE)."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "ndjob-" + tag
@@ -11391,9 +11392,11 @@ def ndos_job_case(profile, card):
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
                                               "[program SERSAY.COM]", "machine = 1", "[program GFXTEST.EXE]",
-                                              "machine = 1"])
+                                              "machine = 1", "[program PCIM.EXE]", "machine = 1"])
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
                                         "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCILIST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCIM.EXE",
                                         "--file", cfg + "=/TEST/GLOS.CFG",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
@@ -11436,6 +11439,13 @@ def ndos_job_case(profile, card):
             checks["gfx-ran"] = r[0] == 0 and "GFXTEST end" in r[1]
             if not checks["gfx-full"]:
                 info += " 13h at %s, %s differ" % found
+            pv = agent.ssh("C:\\TEST\\PCILIST.EXE")
+            pm = agent.ssh("C:\\TEST\\PCIM.EXE")
+            lines = [l for l in pm[1].replace("\r", "").split("\n") if l.startswith("PCILIST ")]
+            checks["pci"] = pv[0] == 0 and pm[0] == 0 and pm[1] == pv[1] and len(lines) >= 3 \
+                and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
+            if not checks["pci"]:
+                info += " pci vm=%r machine=%r" % (pv[1][-160:], pm[1][-160:])
         agent.ssh("glos exit")
     finally:
         agent.wait()

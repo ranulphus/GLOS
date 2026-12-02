@@ -21,6 +21,7 @@
 #include "arch.h"
 #include "dpmi.h"
 #include "io.h"
+#include "pci.h"
 #include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -132,6 +133,8 @@ struct ndm {
     struct vpit pit;
     u32 owed;
     u8 p61;
+    u32 pci_addr;                       /* its CF8h (N6g.2): the configuration address it last wrote */
+    u8 pci_said;
     struct waitq wq;                    /* its HLT: woken by an interrupt for it, or the next timer period */
     /* its 8042 (N6b): set 1 scan codes from what's typed for it, a byte presented at a time on IRQ 1 (port 60h
        gives it again until the next comes, after that interrupt has ended: a handler that chains to the BIOS's
@@ -240,6 +243,7 @@ static void extended_end(struct ndm *m);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
+static void pci_bios(struct ndm *m, struct trapframe *tf);
 static int gfx(const struct ndm *m);
 static void g_tty(struct ndm *m, u8 c, u8 col);
 static int gfx(const struct ndm *m);
@@ -980,6 +984,10 @@ static void timer_int(struct ndm *m, struct trapframe *tf)
 
 static void clock_int(struct ndm *m, struct trapframe *tf)
 {
+    if (((tf->eax >> 8) & 0xFF) == 0xB1) {      /* (the PCI BIOS, N6g.2) */
+        pci_bios(m, tf);
+        return;
+    }
     if (((tf->eax >> 8) & 0xFF) == 0x00) {      /* ticks since midnight (18.2065 a second), no midnight passed */
         u32 ticks = clock_local() % 86400u * 18206u / 1000u;
 
@@ -3071,6 +3079,108 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
         kprintf("GLOS-NDOS port %s prog=%s port=%04x\n", dir, m->name, port);
 }
 
+/* ---- PCI's configuration (N6g.2): CF8h/CFCh and INT 1Ah's PCI BIOS over the PC's own, as the system VM sees
+   it (vdev.c: a function GLOS keeps reads as nothing there); written only where it is the card it has
+   full-screen (another machine's devices, and the system VM's, are no machine's to set up). */
+
+static int pci_mine(struct ndm *m, u32 addr)
+{
+    u32 base;
+    const struct pci_dev *card = 0, *d = pci_by_addr(addr);
+
+    return m->full && d && pci_lfb_range(&base, &card) && card == d;
+}
+
+static u32 pci_cfg_in(struct ndm *m, u32 addr, u32 reg, int w)
+{
+    u32 f, v;
+
+    (void)m;
+    addr = (addr & ~0xFFu) | (reg & 0xFC) | 0x80000000u;
+    if (pci_owned_addr(addr))
+        return w == 4 ? 0xFFFFFFFFu : w == 2 ? 0xFFFFu : 0xFFu;
+    f = irq_save();                             /* (the address and the data as one: another thread may want CF8h) */
+    outl(0xCF8, addr);
+    v = w == 4 ? inl(0xCFC) : w == 2 ? inw((u16)(0xCFC + (reg & 2))) : inb((u16)(0xCFC + (reg & 3)));
+    irq_restore(f);
+    return v;
+}
+
+static int pci_cfg_out(struct ndm *m, u32 addr, u32 reg, u32 v, int w)
+{
+    u32 f;
+
+    addr = (addr & ~0xFFu) | (reg & 0xFC) | 0x80000000u;
+    if (pci_owned_addr(addr) || !pci_mine(m, addr)) {
+        if (!m->pci_said++)
+            kprintf("GLOS-NDOS pci-write refused prog=%s addr=%08x reg=%02x: not its card\n", m->name, addr, reg);
+        return -1;
+    }
+    f = irq_save();
+    outl(0xCF8, addr);
+    if (w == 4)
+        outl(0xCFC, v);
+    else if (w == 2)
+        outw((u16)(0xCFC + (reg & 2)), (u16)v);
+    else
+        outb((u16)(0xCFC + (reg & 3)), (u8)v);
+    irq_restore(f);
+    return 0;
+}
+
+/* INT 1Ah B1xxh (PCI BIOS 2.10): present, find a device or a class, configuration reads and writes. */
+static void pci_bios(struct ndm *m, struct trapframe *tf)
+{
+    u32 al = tf->eax & 0xFF, bus = (tf->ebx >> 8) & 0xFF, df = tf->ebx & 0xFF, reg = tf->edi & 0xFF, k, n, last = 0;
+    u32 addr = 0x80000000u | bus << 16 | df << 8;
+    struct pci_dev *d;
+    int ah = 0;
+
+    switch (al) {
+    case 0x01:
+        for (k = 0; (d = pci_at((int)k)) != 0; k++)
+            if (d->bus > last)
+                last = d->bus;
+        LO16(tf->eax, 0x0001);                  /* (AH 0: present; AL: configuration mechanism 1) */
+        LO16(tf->ebx, 0x0210);
+        tf->ecx = (tf->ecx & ~0xFFu) | last;
+        tf->edx = 0x20494350u;                  /* "PCI " */
+        tf->eflags &= ~EFL_CF;
+        return;
+    case 0x02:                                  /* a device by vendor (DX) and device (CX), the SI'th */
+    case 0x03:                                  /* ... by class code (ECX's low 24 bits) */
+        ah = 0x86;
+        for (k = 0, n = 0; (d = pci_at((int)k)) != 0; k++) {
+            u32 cc = (u32)d->class << 16 | (u32)d->subclass << 8 | d->progif;
+
+            if (d->keeper == DEV_GLOS)
+                continue;
+            if (al == 0x02 ? (d->vendor == (tf->edx & 0xFFFF) && d->device == (tf->ecx & 0xFFFF))
+                           : cc == (tf->ecx & 0xFFFFFF)) {
+                if (n++ == (tf->esi & 0xFFFF)) {
+                    LO16(tf->ebx, (u32)d->bus << 8 | (u32)d->dev << 3 | d->fn);
+                    ah = 0;
+                    break;
+                }
+            }
+        }
+        break;
+    case 0x08: tf->ecx = (tf->ecx & ~0xFFu) | pci_cfg_in(m, addr, reg, 1); break;
+    case 0x09: LO16(tf->ecx, pci_cfg_in(m, addr, reg, 2)); break;
+    case 0x0A: tf->ecx = pci_cfg_in(m, addr, reg, 4); break;
+    case 0x0B: ah = pci_cfg_out(m, addr, reg, tf->ecx & 0xFF, 1) ? 0x87 : 0; break;
+    case 0x0C: ah = pci_cfg_out(m, addr, reg, tf->ecx & 0xFFFF, 2) ? 0x87 : 0; break;
+    case 0x0D: ah = pci_cfg_out(m, addr, reg, tf->ecx, 4) ? 0x87 : 0; break;
+    default:
+        ah = 0x81;                              /* (a function it hasn't) */
+    }
+    tf->eax = (tf->eax & ~0xFF00u) | (u32)ah << 8;
+    if (ah)
+        tf->eflags |= EFL_CF;
+    else
+        tf->eflags &= ~EFL_CF;
+}
+
 /* ---- its serial ports (N6g.1): COM1-COM4 as 16550As that send at once and never receive. A line written to one
    goes to GLOS's log (and the serial port GLOS writes its own lines to) whole, as the system VM's COM1 lines do
    (vdev.c): DOS-GL's HX lines, Loop A's HX-DONE. */
@@ -3308,6 +3418,12 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
 {
     u32 v = 0, i;
 
+    if (port == 0xCF8 && width == 4)            /* (PCI's configuration, N6g.2: whole, not a byte at a time) */
+        return m->pci_addr;
+    if (port >= 0xCFC && port <= 0xCFF)
+        return (m->pci_addr & 0x80000000u) ? pci_cfg_in(m, m->pci_addr, (m->pci_addr & 0xFC) | (port & 3), (int)width)
+                                           : (width == 4 ? 0xFFFFFFFFu : width == 2 ? 0xFFFFu : 0xFFu);
+
     for (i = 0; i < width; i++)
         v |= (u32)in8(m, port + i) << (8 * i);
     return v;
@@ -3316,6 +3432,16 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
 static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
 {
     u32 i;
+
+    if (port == 0xCF8 && width == 4) {
+        m->pci_addr = v;
+        return;
+    }
+    if (port >= 0xCFC && port <= 0xCFF) {
+        if (m->pci_addr & 0x80000000u)
+            pci_cfg_out(m, m->pci_addr, (m->pci_addr & 0xFC) | (port & 3), v, (int)width);
+        return;
+    }
 
     for (i = 0; i < width; i++)
         out8(m, port + i, (u8)(v >> (8 * i)));
