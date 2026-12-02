@@ -1833,7 +1833,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
   port-trap cost of mode X against the TSS's I/O map).
 
-### N6g, the design (2026-12-02, before building; for the owner's review)
+### N6g, the design (2026-12-02; approved by the owner the same day: "Approve, start N6g.1", machines by default, `[dos] autoexec` and a profile's own)
 
 **The aim** (the plan above): every DOS program in a machine of its own; the system VM keeps only GLOS's own calls
 to the BIOS; apps become processes of their own. Then two DOS programs never share a DOS, a crash ends one
