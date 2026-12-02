@@ -1791,6 +1791,23 @@ static void menu_dialog(unsigned x0, unsigned y0, unsigned w, unsigned h, const 
     cell(i + 1 + n, y0, ' ', A_DLG);
 }
 
+/* The CMOS clock's seconds (0-59), read when no update is in progress. */
+static unsigned rtc_seconds(void)
+{
+    unsigned v, n;
+
+    for (n = 0; n < 2000; n++) {                /* (register A's bit 7: an update under way) */
+        outp(0x70, 0x0A);
+        if (!(inp(0x71) & 0x80))
+            break;
+    }
+    outp(0x70, 0x0B);
+    n = inp(0x71);
+    outp(0x70, 0x00);
+    v = inp(0x71);
+    return (n & 0x04) ? v % 60 : ((v >> 4) * 10 + (v & 15)) % 60;     /* (BCD unless register B says binary) */
+}
+
 /* The keyboard: the BIOS's next key (AX of INT 16h 00h), or 0 if none waits. */
 static unsigned menu_key(void)
 {
@@ -2001,6 +2018,7 @@ static int native_systems(int hot)
         unsigned x0 = (80 - MENU_W) / 2, h = n + 1 + 6, y0 = (25 - h) / 2, i, sel_was = 99;
         unsigned long total = boot_timeout > 0 ? (unsigned long)boot_timeout * 182 / 10 : 0, shown = ~0ul;
         int counting = boot_timeout >= 0, drawn = 0;
+        unsigned rtc_was, rtc_secs = 0;
         char row[80];
 
         video_mode3(0);
@@ -2008,11 +2026,21 @@ static int native_systems(int hot)
            there from before, a byte a keyboard controller's reset left (the P3, 2026-12-01, after native GLOS's
            own restart, never came back: the count, which any key stops, perhaps stopped by one), stops nothing. */
         *(unsigned __far *)MK_FP(0x40, 0x1A) = *(unsigned __far *)MK_FP(0x40, 0x1C);
+        rtc_was = rtc_seconds();
         t0 = *ticks;
         for (;;) {
-            unsigned long passed = *ticks - t0, left = passed < total ? total - passed : 0;
+            unsigned long passed = *ticks - t0, left;
+            unsigned rtc = rtc_seconds();
             unsigned char ah;
             unsigned key;
+
+            /* (the CMOS clock's seconds too: a start whose BIOS tick stood still, after a warm reset that left the
+               timer or the interrupt controllers as the last system had them, would never end its count) */
+            if (rtc != rtc_was)
+                rtc_secs += (rtc + 60 - rtc_was) % 60, rtc_was = rtc;
+            if ((unsigned long)rtc_secs * 182 / 10 > passed + 36)
+                passed = (unsigned long)rtc_secs * 182 / 10;
+            left = passed < total ? total - passed : 0;
 
             if (!drawn) {                       /* (again after F8's dialog) */
                 sprintf(row, " \x18\x19 Choose   Enter Start   1-%u That one   F8 How GLOS starts", n + 1);

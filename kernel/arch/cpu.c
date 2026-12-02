@@ -452,6 +452,14 @@ void cpu_reboot(void)
     __asm__("" : "=r"(warm) : "0"(0x472));       /* (an address in low memory, not a null pointer's field) */
     cli();
     ide_release();                              /* (the drives' interrupts the BIOS's again: its INT 13h waits on them) */
+    /* The interrupt controllers on the BIOS's vectors (08h, 70h) and the timer at 18.2 Hz again, as a PC starts:
+       the keyboard controller's pulse resets the CPU alone, and a warm start (472h's 1234h) after GLOS's own
+       set-up had no timer tick in the loader's menu, whose count then never ended (nboot's upgrade step 2b, and
+       the P3, 2026-12-01) */
+    outb(0x20, 0x11), outb(0x21, 0x08), outb(0x21, 0x04), outb(0x21, 0x01);
+    outb(0xA0, 0x11), outb(0xA1, 0x70), outb(0xA1, 0x02), outb(0xA1, 0x01);
+    outb(0x21, 0xB8), outb(0xA1, 0x8F);         /* (the timer, keyboard, cascade, floppy; the RTC, the disks) */
+    outb(0x43, 0x36), outb(0x40, 0x00), outb(0x40, 0x00);
     *warm = 0x1234;
     for (n = 0; n < 100000 && (inb(0x64) & 2); n++) ;
     outb(0x64, 0xFE);
