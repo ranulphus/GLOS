@@ -16,6 +16,8 @@ u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as th
    pixels, zoom 1 or 2 (a quarter: Matrox's DAC repeats; the ViRGE halves the clock and scans each line twice).
    The clock made in *pclk_khz (the pixel clock t's pixels run at). 0, or -1. */
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
+/* (a diagnostic, glos display regs) The family's display registers as text: its length, or 0 (none for it). */
+u32 own_regs(char *buf, u32 max);
 /* The pixel PLL's reference: Matrox's measured, the ViRGE's 14318, NV's and the Radeon's crystal. */
 u32 own_ref_khz(void);
 void own_start(u32 off);                /* the display's start, in bytes, in a mode own_set set */

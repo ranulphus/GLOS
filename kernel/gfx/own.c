@@ -317,6 +317,9 @@ static int radeon_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoo
             t->v_active / (zoom ? zoom : 1u), bpp, p.khz, p.fb_div, p.ref_div, p.post_div, g, old, zoom);
     if (radeon_mode_write(rd_mmio, rd_flags, &s, &p, g, sys_delay_us) != 0)
         kprintf("GLOS-WARN radeon-pll update not taken\n");
+    /* (the DVI's side, where the BIOS has it on: the RV200's TMDS PLL split at 150 MHz, the R100 and RV100's 120) */
+    if (radeon_fp_write(rd_mmio, &s, rd_device == 0x5157 || rd_device == 0x5158 ? 15000u : 12000u))
+        kprintf("GLOS-RADEON own fp=dvi\n");
     rd_htotal = s.htotal_cntl;
     *pclk_khz = p.khz * (zoom ? zoom : 1u);
     return 0;
@@ -390,6 +393,24 @@ void own_start(u32 off)
         *(volatile u32 *)(r128_mmio + 0x224) = off & ~7u;
         break;
     }
+}
+
+u32 own_regs(char *buf, u32 max)
+{
+    static const u16 r[] = { 0x050, 0x054, 0x05C, 0x200, 0x204, 0x208, 0x20C, 0x210, 0x224, 0x228, 0x22C, 0x2F0,
+                             0x250, 0x254, 0x2C4, 0x2C8, 0x28C, 0x290, 0x284, 0x2A4, 0x2A8, 0x27C, 0x278, 0x008 };
+    static const u8 pl[] = { 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09 };
+    u32 n = 0, i;
+    if (family() != F_RADEON)
+        return 0;
+    n += (u32)ksnprintf(buf + n, max - n, "radeon mmio:");
+    for (i = 0; i < sizeof r / sizeof r[0] && n < max; i++)
+        n += (u32)ksnprintf(buf + n, max - n, "%s%03x=%08x", i % 4 ? " " : "\n ", r[i], *(volatile u32 *)(rd_mmio + r[i]));
+    n += (u32)ksnprintf(buf + n, max - n, "\nradeon pll:");
+    for (i = 0; i < sizeof pl && n < max; i++)
+        n += (u32)ksnprintf(buf + n, max - n, " %02x=%08x", pl[i], radeon_pll_read(rd_mmio, rd_flags, pl[i], sys_delay_us));
+    n += (u32)ksnprintf(buf + n, max - n, "\n");
+    return n < max ? n : max;
 }
 
 u32 own_ref_khz(void)

@@ -36,6 +36,7 @@
 #include "devlist.h"
 #include "desk.h"
 #include "display.h"
+#include "own.h"
 #include "mode/edid.h"
 #include "mode/timing.h"
 #include "io.h"
@@ -3412,6 +3413,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             return 0;
         } else if (display_m5(ch, q)) {
             return 0;                           /* (modes, add, remove, reset: display modes M5) */
+        } else if (!strcmp(q, "regs")) {      /* (a diagnostic: the own family's display registers) */
+            char *t = kmalloc(1024);
+            if (t) {
+                say(ch, 0, own_regs(t, 1024) ? t : "display regs: none for this card\n");
+                kfree(t);
+            }
+            ssh_chan_exit(ch, t ? 0 : 1);
+            return 0;
         } else if (!strcmp(q, "hz")) {
             u32 hz = display_measure_hz();
             ksnprintf(b, sizeof b, "display hz=%u.%02u\n", hz / 100, hz % 100);

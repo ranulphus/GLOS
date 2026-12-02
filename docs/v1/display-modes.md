@@ -207,8 +207,16 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    the PPLL from the BIOS's table (the Radeon's layout, XCLK where the Radeon has its memory clock; no /16), the
    DDA from X.org's RAM table by MEM_CNTL (a mode the memory can't feed refused); test_r128_mode (87 checks).
    own.c's F_R128 (RetroGPU's r128 IDs; BAR2's 16 KB; GLOS-OWN r128, GLOS-R128 own); at most 250 MHz.
-   Silicon owed: the Radeon 7500 on bench B (next), the TNT2 when fitted, then bench G's FX 5200, the Rage 128
-   Pro when it is back in a bench.
+   **Bench B's Radeon 7500, 2026-12-02 (hosted GLOS on the P3; the owner at its DVI monitor, a 1600x1200 one):**
+   the first own mode (1280x960) gave no picture: the DVI takes its timing from the flat panel's registers, and
+   the BIOS's mode had them set for itself with the RMX scaler stretching 1024x768 to a 1280x1024 panel size (and
+   GLOS's refresh measurement saw no retrace). RetroGPU's radeon_fp_write now writes the FP copies of the timing
+   and no scaling when FP_GEN_CNTL has the DVI on (xf86-video-ati's RMX/FP set-up), and the TMDS PLL's setting by
+   the clock (A1Bh below 150 MHz on the RV200, A3Fh above). Then 1280x960x16 (108.000 MHz, 60.00 Hz), the native
+   1600x1200x32 (162 MHz, 60.00 Hz, the TMDS PLL high) and 1366x768x16 (shown 1368 wide: a width not in 8s is
+   rounded out now, not refused; 85.5 MHz, 59.79 Hz) all right by the owner's eye. `glos display regs` dumps the
+   Radeon's CRTC, FP, PLL and status registers (a diagnostic). Silicon owed: the TNT2 when fitted, then bench G's
+   FX 5200, the Rage 128 Pro when it is back in a bench.
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
    **Built 2026-12-01 (branch `modes-m8`):** `[display] aspect = stretch | centre` (the Control Panel's "Narrow
