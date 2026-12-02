@@ -10933,8 +10933,8 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
     if not checks.get("upgrade"):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
-    # 2: the disk alone, no key: the menu, then GLOS by itself.
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    # 2: the disk alone, no key: the menu, then GLOS by itself (and 2b's restart: time for two starts, the 486's too).
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=1800, files=False)
     try:
         checks["native"] = agent.listening()
         if checks["native"]:
