@@ -10950,14 +10950,20 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
             t0 = time.time()
             while time.time() - t0 < 400 and agent.log().count("GLOS-NATIVE step=kernel") < 2:
                 time.sleep(2)
+            back = agent.listening(after="GLOS-REBOOT") if agent.log().count("GLOS-NATIVE step=kernel") >= 2 else False
+            ver = (255, "", "")
+            for _ in range(8 if back else 0):   # (its SSH a moment after the listen line: a reset at first)
+                ver = agent.ssh("glos ver")
+                if ver[0] == 0:
+                    break
+                time.sleep(3)
             text2 = agent.log()
-            back = agent.listening(after="GLOS-REBOOT") if text2.count("GLOS-NATIVE step=kernel") >= 2 else False
-            ver = agent.ssh("glos ver") if back else (255, "", "")
             checks["native-reboot"] = back and ver[0] == 0 and text2.count("GLOS-BOOT menu chosen=1 glos") >= 2 \
                 and len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)) >= 2
             if not checks["native-reboot"]:
-                info += " reboot=%r" % [l for l in text2.split("\n") if "GLOS-BOOT step" in l or "GLOS-REBOOT" in l
-                                        or "step=c " in l or "PANIC" in l or "GLOS-CFG" in l][-12:]
+                info += " back=%s ver=%r chosen=%d mounts=%d" % (back, (ver[0], (ver[1] + ver[2])[-120:]),
+                                                                   text2.count("GLOS-BOOT menu chosen=1 glos"),
+                                                                   len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)))
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout-2"] = False
