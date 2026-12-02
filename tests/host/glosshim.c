@@ -1608,6 +1608,18 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *count = 0;
         return sizeof devs - 1 > room ? GLOS_E_ROOM : 0;
     }
+    /* (Made up: bench-g400's G400, its BIOS's one 132-column text mode 132x43, the made-up monitor up to 75 Hz: the
+       Control Panel's lists.) */
+    if (kind == GLOS_STAT_DISPLAY) {
+        static const char disp[] = "display on mode=111 640x480x16 pitch=1280 lfb=f4000000 rgb=5.6.5 dac=0 refresh=bios\n"
+            "caps display.quarter=auto|zoom|monitor|draw display.aspect=stretch|centre display.refresh=auto|60|70|75 "
+            "display.clocks=auto|bios shell.text_mode=80x25|80x50|132x43\n";
+        unsigned n = sizeof disp - 1 < room ? sizeof disp - 1 : room;
+        memcpy(out, disp, n);
+        if (length)
+            *length = sizeof disp - 1;
+        return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
+    }
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
         static const char none[] = "no services ([services] run)\n";
         unsigned n = sizeof none - 1 < room ? sizeof none - 1 : room;

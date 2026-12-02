@@ -148,6 +148,9 @@ for "draw this again" and must not be trusted for "this is hidden".
   the PC's own screen with GLOS's prompt and no desktop (132 columns where the card's BIOS has the VESA text mode:
   `GLOS-DISPLAY text 132x43 mode=10a`; else 80x25, its text modes said). DOS programs started there have 80x25
   unless their profile says `text_mode = keep`; the console's size comes back after them, their screen kept.
+- **The Control Panel's lists** offer what the card and the monitor take: `glos display`'s `caps` line (the quarter
+  ways and centring with GLOS's own mode setter, refresh rates with VBE 3.0 within the monitor's range, the clocks'
+  choice on Matrox cards, the BIOS's 132-column text modes).
 - **DOS programs' VBE** (display modes M7): a DPMI program (DOS/4GW's and DJGPP's games, DOS-GL) is shown GLOS's
   own modes beside the BIOS's in 4F00h's list (numbers from 160h; a linear framebuffer only) and can set them
   (4F02h: the BIOS's mode of the depth, then GLOS's timing; `GLOS-DISPLAY dos mode=160 1920x1080x32 ...`);

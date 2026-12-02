@@ -6466,6 +6466,13 @@ def quarter_case(profile, vcard, card, way):
                             if big else re.search(r"^%sx16 quarter drawn$" % small, modes, re.M)) is not None
         if not checks["listed"]:
             info += " modes=%r" % [x for x in modes.split("\n") if x.startswith(("512", "640x512", "960"))]
+        # The Control Panel's lists (the owner, 2026-12-02): the S3 has no mode setter of GLOS's, so drawn and
+        # stretched alone; the G400 every way.
+        caps = agent.ssh("glos display")[1]
+        checks["caps"] = (("display.quarter=auto|draw display.aspect=stretch " in caps) if vcard == "vbe" else
+                          ("display.quarter=auto|zoom|monitor|draw display.aspect=stretch|centre " in caps))
+        if not checks["caps"]:
+            info += " caps=%r" % [x for x in caps.replace("\r", "").split("\n") if x.startswith("caps")]
         if big:
             m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
             hz = int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
@@ -6740,6 +6747,16 @@ def text_case(profile, vcard, card, size):
         checks["set"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
         checks["screen"] = wait_for(lambda: len(lines()) >= rows - 1, 60)
         info += " rows=%d" % len(lines())
+        # The Control Panel's list of text modes: the BIOS's own 132-column ones (the owner, 2026-12-02). 86Box's S3
+        # lists 132x25 and 132x43 (VESA's 109h, 10Ah); its G400 132x43 alone. The choices come with the modes' list, which the Control
+        # Panel's desktop always has: listed here first (a text console on a card without GLOS's mode setter has
+        # none until asked).
+        agent.ssh("glos display modes")
+        caps = agent.ssh("glos display")[1].replace("\r", "")
+        checks["caps"] = ("shell.text_mode=80x25|80x50|132x25|132x43\n" if vcard == "vbe"
+                          else "shell.text_mode=80x25|80x50|132x43\n") in caps
+        if not checks["caps"]:
+            info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
         if cols > 80:
             agent.ssh("glos type echo " + "x" * 100 + "\\n")
             checks["wide"] = wait_for(lambda: any("x" * 100 in l for l in lines()), 30)

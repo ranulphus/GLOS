@@ -1,0 +1,8 @@
+#host-only (the host's made-up card says its choices: a G400 whose BIOS has 132x43 alone)
+# The Control Panel's lists filtered to what the card takes (the owner, 2026-12-02): the Shell page's text modes,
+# 80x25, 80x50 and 132x43 alone.
+run CONTROL.EXE shell
+wait "Control Panel"
+key alt+t space
+shot caps-text ""
+key esc

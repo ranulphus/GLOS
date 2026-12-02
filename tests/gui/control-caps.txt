@@ -1,0 +1,8 @@
+#host-only (the host's made-up card says its choices: a G400 whose BIOS has 132x43 alone, a monitor up to 75 Hz)
+# The Control Panel's lists filtered to what the card and the monitor take (the owner, 2026-12-02; the display's
+# "caps" line, GLOS_STAT_DISPLAY): the Display page's refresh rates without 85.
+run CONTROL.EXE display
+wait "Control Panel"
+key alt+r space
+shot caps-refresh ""
+key esc

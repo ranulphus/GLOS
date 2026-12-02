@@ -568,6 +568,19 @@ static void custom_button(struct gui_widget *b, int what)
     custres_open(display_win);
 }
 
+/* glos display's lines (GLOS_STAT_DISPLAY), "" if none. Cut at the buffer's end rather than refused: on a card
+   with an engine the text is long (the engine's lines), and the lines read here are the first ones. */
+static const char *display_text(void)
+{
+    static char t[2048];
+    unsigned len = 0;
+    int r = glos_sys_stat(GLOS_STAT_DISPLAY, t, sizeof t - 1, &len, 0);
+    if (r != 0 && r != GLOS_E_ROOM)
+        len = 0;
+    t[len < sizeof t ? len : sizeof t - 1] = 0;
+    return t;
+}
+
 static void display_poll(void)
 {
     static unsigned last;
@@ -593,15 +606,11 @@ static void display_poll(void)
     if (sys.screen_w) {
         /* (the refresh the card was set to, from glos display's line: "refresh=75.02", or "refresh=bios" for the
            BIOS's own timings; G2, 2026-11-25) */
-        char t[512], hz[24] = "";
-        const char *r;
-        unsigned len = 0;
-        if (glos_sys_stat(GLOS_STAT_DISPLAY, t, sizeof t - 1, &len, 0) == 0 && len < sizeof t) {
-            t[len] = 0;
-            if ((r = strstr(t, " refresh=")) != NULL && strncmp(r + 9, "bios", 4)) {
-                size_t k = strcspn(r + 9, " \r\n");
-                snprintf(hz, sizeof hz, GUI_T(", %.*s Hz"), (int)(k < 8 ? k : 8), r + 9);
-            }
+        char hz[24] = "";
+        const char *t = display_text(), *r;
+        if ((r = strstr(t, " refresh=")) != NULL && strncmp(r + 9, "bios", 4)) {
+            size_t k = strcspn(r + 9, " \r\n");
+            snprintf(hz, sizeof hz, GUI_T(", %.*s Hz"), (int)(k < 8 ? k : 8), r + 9);
         }
         snprintf(b, sizeof b, GUI_T("Now: %u by %u, %u bits%s"), sys.screen_w, sys.screen_h, sys.screen_bpp, hz);
     } else
@@ -614,6 +623,32 @@ static void display_poll(void)
         strcpy(mode_seen, b);
         gui_set_text(mode_line, b);
     }
+}
+
+int status_caps(const char *section, const char *key, char *out, size_t room)
+{
+    static char t[1024];
+    static int read;
+    char want[48];
+    const char *p, *e;
+    size_t n;
+    /* (read until GLOS has said them, then kept: the card's and the monitor's choices, for the whole run; none
+       while the display is changing) */
+    if (!read) {
+        snprintf(t, sizeof t, "%s", display_text());
+        read = strstr(t, "caps ") != NULL;
+    }
+    if (!(p = strstr(t, "\ncaps ")) && strncmp(t, "caps ", 5))
+        return 0;
+    snprintf(want, sizeof want, " %s.%s=", section, key);
+    if (!(p = strstr(p ? p : t, want)))
+        return 0;
+    p += strlen(want);
+    e = p + strcspn(p, " \r\n");
+    n = (size_t)(e - p) < room - 1 ? (size_t)(e - p) : room - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return 1;
 }
 
 /* The Display page's card and mode, under its settings. Custom Resolutions' button is at the mode line's end, not

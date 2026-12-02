@@ -54,6 +54,8 @@ struct ctl {
     int kind, page;
     const char *choice[MAXCHOICE];
     int nchoice;
+    const char *held[MAXCHOICE];                /* choices this card or monitor can't take: listed only while set */
+    int nheld;
 };
 static struct ctl ctls[MAXCTL];
 static int nctl;
@@ -220,6 +222,15 @@ static void ctl_load(struct ctl *c)
             snprintf(mode_extra, sizeof mode_extra, "%s", t);
             gui_choice_add(c->w, mode_extra);
             c->choice[c->nchoice++] = mode_extra;
+        } else if (i == c->nchoice && c->kind == W_CHOICE && c->nchoice < MAXCHOICE) {
+            /* (a choice the card can't take, set in GLOS.CFG: listed, so that Apply keeps it as it is) */
+            int h;
+            for (h = 0; h < c->nheld && !same(c->held[h], t); h++)
+                ;
+            if (h < c->nheld) {
+                gui_choice_add(c->w, c->held[h]);
+                c->choice[c->nchoice++] = c->held[h];
+            }
         }
         gui_set_value(c->w, i < c->nchoice ? i : 0);
         break;
@@ -283,6 +294,17 @@ static void load_page(int page)
             ctl_load(&ctls[i]);
 }
 
+/* 1 if word is one of list's "a|b|c" (any case). */
+static int in_list(const char *list, const char *word)
+{
+    size_t n = strlen(word);
+    const char *p;
+    for (p = list; *p; p += strcspn(p, "|"), p += *p == '|')
+        if (!strncasecmp(p, word, n) && (p[n] == '|' || !p[n]))
+            return 1;
+    return 0;
+}
+
 static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int page)
 {
     struct ctl *c = &ctls[nctl < MAXCTL - 1 ? nctl++ : nctl];   /* (past the last: the last's widget again) */
@@ -292,11 +314,17 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
     c->k = k;
     c->page = page;
     if (k->type == CFG_CHOICE) {                /* "a|b|c" into its parts */
-        char *p = choices[nctl - 1], *e;
+        char *p = choices[nctl - 1], *e, allow[96];
+        int caps = status_caps(k->section, k->key, allow, sizeof allow);
         snprintf(p, sizeof choices[0], "%s", k->choices);
         for (; p && c->nchoice < MAXCHOICE; p = e ? e + 1 : NULL) {
             if ((e = strchr(p, '|')) != NULL)
                 *e = 0;
+            if (caps && !in_list(allow, p)) {   /* (the card or the monitor can't: the owner, 2026-12-02) */
+                if (c->nheld < MAXCHOICE)
+                    c->held[c->nheld++] = p;
+                continue;
+            }
             c->choice[c->nchoice++] = p;
         }
     }

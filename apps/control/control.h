@@ -29,6 +29,9 @@ void custres_open(struct gui_window *owner);
 /* control.c's, for it: a new screen tried for fifteen seconds (1 kept); the modes read again (the Screen list) */
 int control_try(struct gui_window *owner);
 void control_modes_changed(void);
+/* (The owner, 2026-12-02) The choices the card and the monitor take for a setting, from the display's "caps" line
+   (GLOS_STAT_DISPLAY): "a|b|c" into out, 1; 0 when GLOS says nothing of it (every choice then). */
+int status_caps(const char *section, const char *key, char *out, size_t room);
 
 /* devices.c: the Devices page (phase F): every device, what serves it, Turn off and Turn on */
 void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_widget *field, const char *argv0);

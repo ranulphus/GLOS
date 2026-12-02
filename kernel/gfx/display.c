@@ -137,6 +137,7 @@ static struct {
     /* (M10) The PC's own text screen at a size of [shell] text_mode's (the console's, with no desktop). */
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
+    u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
     int text_result;
     u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
@@ -839,12 +840,17 @@ static void list_modes(void)
     u32 n = bios_modes(list, ARRAY_SIZE(list)), i, k;
     d.nmodes = 0;
     d.dos_base[0] = d.dos_base[1] = d.dos_base[2] = 0;
+    d.text_have = 0;
     for (i = 0; i < (n ? n : 0x100); i++) {
         struct display_mode v, t;
         u32 attr, bpp, model;
         if (!describe(n ? list[i] : 0x100 + i, m))
             continue;
         attr = le16(m), bpp = m[0x19], model = m[0x1B];
+        if ((attr & 0x11) == 0x01 && le16(m + 0x12) == 132) {  /* (M10: a text mode, its size in characters) */
+            u32 rows = le16(m + 0x14);
+            d.text_have |= rows == 25 ? 1 : rows == 43 ? 2 : rows == 50 ? 4 : 0;
+        }
         if ((attr & 0x91) != 0x91 || m[0x18] != 1 || !le32(m + 0x28))
             continue;
         k = bpp == 8 && model == 4 ? 0 : bpp == 16 && m[0x21] == 6 ? 1 : bpp == 32 ? 2 : 3;
@@ -2441,6 +2447,36 @@ int display_vbe(struct trapframe *from, struct rmregs *r)
    made, it says so and no more: the mode's numbers are already the new ones, and "on" with them would be a
    mode that is not on the screen yet (gate 29: two suites took their pictures by it, a mode too early, when
    the VM thread was a second late: it was still starting the console). */
+/* (The owner, 2026-12-02: the Control Panel's lists filtered to what the card and the monitor take.) The choices
+   of the settings that depend on them, as "caps SECTION.KEY=A|B ...": the quarter ways and centring with GLOS's
+   mode setter alone, the refresh rates with a VBE 3.0 BIOS and within the monitor's range, the clocks' choice on a
+   Matrox card, the console's 132-column text modes the BIOS has. Once the modes are listed. */
+static u32 caps_line(char *buf, u32 max)
+{
+    static const u8 rates[4] = { 60, 70, 75, 85 };
+    int setter = own_max_khz() != 0;
+    const char *fam = own_family();
+    char rf[24], tx[48];
+    u32 i, rn = 0, tn = 0;
+    if (!d.listed)
+        return 0;
+    rn += (u32)ksnprintf(rf, sizeof rf, "auto");
+    for (i = 0; i < 4 && d.vbe_ver >= 0x300; i++)
+        if (!d.mon.has_limits || (rates[i] >= d.mon.vmin && rates[i] <= d.mon.vmax))
+            rn += (u32)ksnprintf(rf + rn, sizeof rf - rn, "|%u", rates[i]);
+    tn += (u32)ksnprintf(tx, sizeof tx, "80x25|80x50");
+    if (d.text_have & 1)
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x25");
+    if (d.text_have & 2)
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x43");
+    if (d.text_have & 4)
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x50");
+    return (u32)ksnprintf(buf, max, "caps display.quarter=%s display.aspect=%s display.refresh=%s display.clocks=%s "
+                          "shell.text_mode=%s\n", setter ? "auto|zoom|monitor|draw" : "auto|draw",
+                          setter ? "stretch|centre" : "stretch", rf,
+                          fam && !strcmp(fam, "matrox") ? "auto|bios" : "auto", tx);
+}
+
 u32 display_stat(char *buf, u32 max)
 {
     u32 n;
@@ -2459,6 +2495,8 @@ u32 display_stat(char *buf, u32 max)
                            d.fb.fmt.gsize, d.fb.fmt.bsize, d.fb.fmt.bpp == 8 ? d.dac : 0, hz);
     if (d.on && d.app_w && n < max)             /* (a full-screen window's own mode is what the card is in) */
         n += (u32)ksnprintf(buf + n, max - n, "app mode %ux%u\n", d.app_w, d.app_h);
+    if (n < max)
+        n += caps_line(buf + n, max - n);
     if (n < max)
         n += mga_display_stat(buf + n, max - n);
     if (n < max && mga_display_on())

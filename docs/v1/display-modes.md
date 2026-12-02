@@ -214,12 +214,21 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
     **Built 2026-12-01 (branch `modes-m10`):** `[shell] text_mode` (beside `[shell] prompt`: the Control Panel's
     Shell page), `[program NAME] text_mode = keep`. The VM thread sets it (display_text: mode 3; mode 3 and the 8x8
     font for 80x50; the BIOS's VESA text mode of the size for 132 columns, 80x25 where it has none, its text modes
-    said: 86Box's S3 has 132x25/43/50, its G400 132x43 alone). The console sets it before its first screen, and
+    said: 86Box's S3 lists 132x25 and 132x43, its G400 132x43 alone). The console sets it before its first screen, and
     again after a DOS program: the program's 80x25 screen taken into its cells first, then the size, then the
     cells redrawn. A program at the prompt starts in 80x25 (the screen cleared, a mode set's) unless its profile
     keeps the wide mode; its session's starting mode is then 3, so its end doesn't set the wide one's number as
     a plain mode. glos shot --text reads a VESA text mode of GLOS's. The Control Panel's Programs page scrolls too
     (its last rows were past the page before). Loop A: display's text cases (S3 132x43 and 80x50; G400 132x43).
+    **The Control Panel's lists filtered (the owner, 2026-12-02: "Yes please do filter the lists"):** glos display
+    (GLOS_STAT_DISPLAY) adds a line, once the modes are listed, of the choices this card and monitor take:
+    `caps display.quarter=auto|zoom|monitor|draw display.aspect=stretch|centre display.refresh=auto|60|70|75
+    display.clocks=auto|bios shell.text_mode=80x25|80x50|132x43` (the quarter ways and centring with GLOS's mode
+    setter alone, else `auto|draw` and `stretch`; refresh rates with a VBE 3.0 BIOS and within the monitor's
+    range; the clocks' choice on a Matrox card; the 132-column text modes the BIOS lists). The Control Panel
+    (status.c's status_caps) leaves the others out of its lists; a value GLOS.CFG already has that the card can't
+    take is listed while it is the value, so Apply keeps it. Host: control-caps, control-capstext (the popups);
+    Loop A: the quarter and text cases read the line.
 11. Then the gates, the benches' monitors, and the owner's merge and push.
 
 ## Tests

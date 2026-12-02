@@ -3440,8 +3440,13 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                        " 16 or 32)\n");
             ssh_chan_exit(ch, 2);
         } else if (what < 0) {
-            ssh_chan_write(ch, 0, (const uint8_t *)b, display_stat(b, sizeof b));
-            ssh_chan_exit(ch, 0);
+            /* (the lines are longer than b: the Control Panel's caps line, the engine's, the GPU's) */
+            char *t = kmalloc(2048);
+            if (t) {
+                ssh_chan_write(ch, 0, (const uint8_t *)t, display_stat(t, 2048));
+                kfree(t);
+            }
+            ssh_chan_exit(ch, t ? 0 : 1);
         } else if (display_ask(what, (u32)w, (u32)h, (u32)bits) != 0) {
             say(ch, 1, "glos display: busy\n");
             ssh_chan_exit(ch, 1);
