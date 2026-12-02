@@ -1863,9 +1863,16 @@ static int boot_hotkey(void)
     unsigned head = *(unsigned __far *)MK_FP(0x40, 0x1A), tail = *(unsigned __far *)MK_FP(0x40, 0x1C), at, f8 = 0;
     unsigned start = *(unsigned __far *)MK_FP(0x40, 0x80), end = *(unsigned __far *)MK_FP(0x40, 0x82);
 
-    if (start < 0x1E || end <= start)
-        start = 0x1E, end = 0x3E;               /* (the BIOS's own buffer where 0040:0080h says nothing) */
-    for (at = head; at != tail; at = at + 2 >= end ? start : at + 2)
+    unsigned n;
+
+    if (start < 0x1E || end <= start || end > 0x100 || ((end - start) & 1))
+        start = 0x1E, end = 0x3E;               /* (the BIOS's own buffer where 0040:0080h says nothing sound) */
+    /* (head and tail checked, the walk bounded: after native GLOS's own restart the BIOS data's keyboard pointers
+       were not a cold start's, and a walk from a head it could never step to the tail from never ended: the P3,
+       2026-12-01, which hung here before its menu) */
+    if (head < start || head >= end || tail < start || tail >= end || ((head - start) & 1) || ((tail - start) & 1))
+        return *(unsigned char __far *)MK_FP(0x40, 0x17) & 0x03;
+    for (at = head, n = 0; at != tail && n < (end - start) / 2; at = at + 2 >= end ? start : at + 2, n++)
         if (*(unsigned __far *)MK_FP(0x40, at) == 0x4200)
             f8 = 1;
     if (f8)
