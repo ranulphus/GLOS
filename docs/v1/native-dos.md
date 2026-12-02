@@ -1894,6 +1894,30 @@ VM's DOS.
 - Resident programs (step 4): a `[dos] autoexec` every machine runs first, plus a profile's own (recommended), or
   only the profile's.
 
+### N6g.1 and N6g.2's first parts, as built (2026-12-02, branch n6g-design)
+
+- **Jobs with no terminal** (`ssh pc PROG`, the shell's session with no TTY) start a machine where the program's
+  profile says `machine = 1`, as a terminal's do (`shsess.c`): `NDM_SPLIT`, a stream machine whose writes to CON
+  by handle 2 (40h with BX 2: dos21 tells the console callback the handle, `out_handle`) go to a second ring
+  (`ndm_read_err`), the client's stderr; the rest its stdout; its exit code the line's. Redirection, batch files
+  and START stay the system VM's (N6g.3).
+- **COM1-COM4 in a machine**: 16550As that send at once (the line status says the transmitter is empty) and never
+  receive; a line written goes whole to GLOS's log and serial line by `kprintf`, as the system VM's COM1 lines do
+  (`vdev.c`): DOS-GL's HX lines, Loop A's HX-DONE.
+- **Graphics with no terminal**: a windowable mode set (CGA, 13h) in a machine nobody's terminal shows takes the
+  PC's own screen at once, Alt+Enter's way (N6f.3), as a system-VM job's graphics have it; planar, mode X and VESA
+  took the card already.
+- **PCI** (N6g.2): CF8h/CFCh whole (not a byte at a time) and INT 1Ah's PCI BIOS (B101h-B10Dh) over the PC's own,
+  as the system VM sees them (a function GLOS keeps reads as nothing); written only where it is the card the
+  machine has full-screen. **DPMI 0800h** in a full-screen machine maps any memory BAR of that card (its control
+  registers, as DOS-GL's HAL maps them), no other device's.
+- **Owed in N6g.2:** the system VM's floppies, CDs and images; DPMI 0506h's physical addresses; GLOS's DPMI vendor
+  API's MTRR call from a machine (the fixed MTRRs are physical below 1 MB, a machine's first megabyte other
+  frames: to be refused or translated, with GLOS).
+- **Loop A** (`ndos` suite, natively): `ndjob` runs ECHOARGS (stdout, stderr, code 7), SERSAY (its COM1 line in
+  the log), GFXTEST 13 (on the PC's screen) and PCILIST as PCIM.EXE (the same functions as PCILIST.EXE finds in
+  the system VM) with `ssh pc PROG` and their profiles' `machine = 1`.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
