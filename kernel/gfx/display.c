@@ -138,6 +138,7 @@ static struct {
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
+    u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits */
     int text_result;
     u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
@@ -1111,6 +1112,19 @@ static int bios_has_depth(u32 w, u32 h, u32 bits)
     return 0;
 }
 
+/* (bench A, 2026-12-02) A drawn quarter's whole size at a depth: the BIOS's mode, or GLOS's own timing of it (not
+   zoomed): on an LCD whose native size GLOS times itself the BIOS's entries of the size give way to the own one
+   (the G400's BIOS's 1024x768 out of a 57-63 Hz LCD's range), and the quarter is drawn into that. */
+static int whole_has_depth(u32 w, u32 h, u32 bits)
+{
+    u32 k;
+    for (k = 0; k < d.nmodes; k++)
+        if (d.modes[k].w == w && d.modes[k].h == h && d.modes[k].bits == bits
+            && !(d.modes[k].flags & (DISPLAY_MODE_ZOOM | DISPLAY_MODE_DRAWN)))
+            return 1;
+    return 0;
+}
+
 static void drawn_list(void)
 {
     u32 i, k, b, nw = 0, nh = 0;
@@ -1135,7 +1149,7 @@ static void drawn_list(void)
     for (i = 0; i < d.ndm; i++)
         for (b = 8; b <= 32; b *= 2) {
             struct display_mode v, tmp;
-            if (b == 24 || !bios_has_depth(d.dm[i].bw, d.dm[i].bh, b) || d.nmodes == DISPLAY_MODES)
+            if (b == 24 || !whole_has_depth(d.dm[i].bw, d.dm[i].bh, b) || d.nmodes == DISPLAY_MODES)
                 continue;
             v.w = d.dm[i].w, v.h = d.dm[i].h, v.bits = (u16)b, v.kind = DISPLAY_KIND_QUARTER;
             v.flags = DISPLAY_MODE_DRAWN, v.mhz = 0;
@@ -1310,6 +1324,22 @@ int display_card_settle(void)
 }
 
 /* The desktop's mode set: 0, or -1 with why in the log. */
+/* (display modes M3) The BIOS's mode an own timing is written over: any of the BIOS's at d.bpp, 640x480 first.
+   Its number (m: its 4F01h block), or 0. d.w and d.h are left as 640x480 or as they were: the caller sets them. */
+static u32 own_base(u8 *m)
+{
+    u16 list[128];
+    u32 n, i, mode;
+    d.w = 640, d.h = 480;
+    if ((mode = find(m)) != 0)
+        return mode;
+    n = bios_modes(list, ARRAY_SIZE(list));
+    for (i = 0; i < n; i++)
+        if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
+            return list[i];
+    return 0;
+}
+
 static int mode_set(void)
 {
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
@@ -1342,9 +1372,16 @@ static int mode_set(void)
         d.mode = 0;
     if (!d.mode && !bios_has_depth(d.w, d.h, d.bpp) && own_find(d.w, d.h) < 0 && drawn_find(d.w, d.h) >= 0) {
         u32 w = d.w, h = d.h;                   /* (a quarter drawn doubled: the BIOS's mode of the whole size) */
-        int di = drawn_find(w, h);
+        int di = drawn_find(w, h), oi = own_find(d.dm[di].bw, d.dm[di].bh);
         d.w = d.dm[di].bw, d.h = d.dm[di].bh;
-        d.mode = (u16)find(m);
+        if (oi >= 0 && d.own[oi].zoom == 1 && !d.own[oi].centred) {
+            /* (the whole size is GLOS's own timing: its base mode, then the timing, as an own mode's set) */
+            d.mode = (u16)own_base(m);
+            if (d.mode)
+                d.own_i = oi;
+        } else {
+            d.mode = (u16)find(m);
+        }
         d.w = (u16)w, d.h = (u16)h;
         if (d.mode)
             d.drawn = 1;
@@ -1355,15 +1392,7 @@ static int mode_set(void)
         u32 w = d.w, h = d.h;                   /* (display modes M3: one GLOS times, from a BIOS mode of the depth) */
         int oi = own_find(w, h);
         if (oi >= 0) {
-            d.w = 640, d.h = 480;               /* (the base: any of the BIOS's at the depth, 640x480 first) */
-            d.mode = (u16)find(m);
-            if (!d.mode) {
-                u16 list[128];
-                u32 n = bios_modes(list, ARRAY_SIZE(list)), i;
-                for (i = 0; i < n && !d.mode; i++)
-                    if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
-                        d.mode = list[i];
-            }
+            d.mode = (u16)own_base(m);
             d.w = (u16)w, d.h = (u16)h;
             if (d.mode)
                 d.own_i = oi;
@@ -1388,7 +1417,8 @@ static int mode_set(void)
     }
     if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
         const struct own_mode *o = &d.own[d.own_i];
-        u32 px = own_pitch_px(d.w, d.bpp);      /* (the framebuffer's) */
+        /* (the framebuffer's: a drawn quarter's screen is the own timing's whole width) */
+        u32 px = own_pitch_px(d.drawn ? o->t.h_active : d.w, d.bpp);
         if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
             memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
             r.eax = 0x4F02;
@@ -1410,12 +1440,14 @@ static int mode_set(void)
     }
     d.phys = le32(m + 0x28);
     if (d.own_i >= 0) {                         /* (its own pitch: as the family's CRTC counts it) */
-        pitch = own_pitch_px(d.w, d.bpp) * (f.bpp / 8u);
+        pitch = own_pitch_px(d.drawn ? d.own[d.own_i].t.h_active : d.w, d.bpp) * (f.bpp / 8u);
         d.own_pitch = pitch;
     }
     if (d.drawn) {                              /* (M6: the screen is the whole size; the desktop's surface the half,
                                                    in memory, each change copied doubled: display_present) */
         u32 bw = le16(m + 0x12), bh = le16(m + 0x14);
+        if (d.own_i >= 0)                       /* (the own timing's size, not its base mode's) */
+            bw = d.own[d.own_i].t.h_active, bh = d.own[d.own_i].t.v_active;
         if (!(fb = mm_fb_map(d.phys, pitch * bh))) {
             text_mode();
             kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * bh);
@@ -1476,6 +1508,8 @@ int display_own_now(u32 *w, u32 *h, u32 *pitch)
     if (!d.on || d.held || d.own_i < 0)
         return 0;
     *w = d.w, *h = d.h, *pitch = d.own_pitch;
+    if (d.drawn)                                /* (a quarter drawn into it: the screen is the timing's whole size) */
+        *w = d.real.w, *h = d.real.h;
     return 1;
 }
 
@@ -1841,6 +1875,24 @@ void display_power_post(int state)
 
 static void turn(int what);
 
+/* (M10, bench A 2026-12-02) A BIOS text mode's refresh, measured, against what the monitor takes: within its range
+   limits, or a rate one of its listed modes has (bench A's LCD, 57-63 Hz, lists 720x400 at 70: mode 3's). The
+   G400's BIOS's 132x43 runs at 80 Hz, which that LCD refuses ("OUT OF RANGE 31.6kHz 80Hz"). 1 if it takes it, or
+   nothing is known (no EDID, no TSC). hz: the rate measured, hundredths. */
+static int text_rate_ok(u32 *hz)
+{
+    u32 i;
+    *hz = display_measure_hz();
+    if (!*hz || !d.edid_src)
+        return 1;
+    if (d.mon.has_limits && *hz + 50u >= d.mon.vmin * 100u && *hz <= d.mon.vmax * 100u + 50u)
+        return 1;
+    for (i = 0; i < d.mon.nmodes; i++)
+        if (d.mon.modes[i].mhz && *hz * 10u + 1000u >= d.mon.modes[i].mhz && *hz * 10u <= d.mon.modes[i].mhz + 1000u)
+            return 1;
+    return !d.mon.has_limits && !d.mon.nmodes;
+}
+
 /* (M10) The text screen at cols x rows (the VM thread, idle): 80x25 by mode 3; 80x50 by mode 3 and the 8x8 font
    (INT 10h 1112h); 132 columns by the BIOS's VESA text mode of the size (4F01h: a text mode, its size in characters).
    0, or -1 (the BIOS hasn't it: 80x25). */
@@ -1866,20 +1918,38 @@ static int text_set(u32 cols, u32 rows)
     char have[64];
     u32 hn = 0;
     have[0] = 0;
+    /* (the monitor read first, as the modes' list does: a text-only start sets this before any mode was listed) */
+    if (!d.edid_asked) {
+        u32 seg = big_get();
+        if (seg) {
+            edid_read(seg);
+            big_put(seg);
+        }
+    }
     n = bios_modes(list, ARRAY_SIZE(list));
     for (i = 0; i < n; i++) {
         if (!describe(list[i], m) || (le16(m) & 0x11) != 0x01)
             continue;                           /* (a text mode the BIOS supports) */
         if (hn + 10 < sizeof have)
             hn += (u32)ksnprintf(have + hn, sizeof have - hn, " %ux%u", le16(m + 0x12), le16(m + 0x14));
-        if (le16(m + 0x12) == cols && le16(m + 0x14) == rows) {
+        if (le16(m + 0x12) == cols && le16(m + 0x14) == rows
+            && !(d.text_bad & (rows == 25 ? 1 : rows == 43 ? 2 : rows == 50 ? 4 : 0))) {
+            /* (a mode the monitor refused once isn't tried again: the console widens after every DOS program) */
             memset(&r, 0, sizeof r);
             r.eax = 0x4F02;
             r.ebx = list[i];
             if (vbe(&r)) {
+                u32 hz;
+                if (!text_rate_ok(&hz)) {
+                    /* (the monitor can't show it: 80x25, and the mode left out of the choices from now on) */
+                    d.text_bad |= rows == 25 ? 1 : rows == 43 ? 2 : rows == 50 ? 4 : 0;
+                    kprintf("GLOS-DISPLAY text %ux%u mode=%x refused=rate hz=%u.%02u monitor=%u-%u\n", cols, rows,
+                            list[i], hz / 100, hz % 100, d.mon.vmin, d.mon.vmax);
+                    break;
+                }
                 d.text_wide = 1;
-                kprintf("GLOS-DISPLAY text %ux%u mode=%x bda=%ux%u\n", cols, rows, list[i],
-                        vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, vm_rd8(0x484) + 1u);
+                kprintf("GLOS-DISPLAY text %ux%u mode=%x bda=%ux%u hz=%u.%02u\n", cols, rows, list[i],
+                        vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, vm_rd8(0x484) + 1u, hz / 100, hz % 100);
                 return 0;
             }
         }
@@ -2465,11 +2535,11 @@ static u32 caps_line(char *buf, u32 max)
         if (!d.mon.has_limits || (rates[i] >= d.mon.vmin && rates[i] <= d.mon.vmax))
             rn += (u32)ksnprintf(rf + rn, sizeof rf - rn, "|%u", rates[i]);
     tn += (u32)ksnprintf(tx, sizeof tx, "80x25|80x50");
-    if (d.text_have & 1)
+    if (d.text_have & ~d.text_bad & 1)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x25");
-    if (d.text_have & 2)
+    if (d.text_have & ~d.text_bad & 2)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x43");
-    if (d.text_have & 4)
+    if (d.text_have & ~d.text_bad & 4)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x50");
     return (u32)ksnprintf(buf, max, "caps display.quarter=%s display.aspect=%s display.refresh=%s display.clocks=%s "
                           "shell.text_mode=%s\n", setter ? "auto|zoom|monitor|draw" : "auto|draw",

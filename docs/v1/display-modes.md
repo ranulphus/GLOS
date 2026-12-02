@@ -229,6 +229,19 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
     (status.c's status_caps) leaves the others out of its lists; a value GLOS.CFG already has that the card can't
     take is listed while it is the value, so Apply keeps it. Host: control-caps, control-capstext (the popups);
     Loop A: the quarter and text cases read the line.
+    **Bench A, 2026-12-02 (the owner at the monitor; the G400 and a Sony SDM-HS53 LCD, 1024x768, 57-63 Hz,
+    28-49 kHz, 720x400 at 70 among its established modes):** GLOS's own 1024x768 sharp (65.000 MHz, 60.01 Hz
+    measured); a CVT 960x720 custom timing fine (55.741 MHz); VBEGLOS's DOS program on GLOS's own 1024x768x16 right,
+    the desktop back after it. Two faults, fixed: (1) the G400 BIOS's 132x43 runs at 80 Hz (31.6 kHz), which the LCD
+    refused ("OUT OF RANGE"): a BIOS text mode's refresh is now measured once set, and a rate neither within the
+    monitor's range nor one of its listed modes' (mode 3's 70 Hz is 720x400's) goes back to 80x25, the mode left
+    out of the Control Panel's list and not tried again (the monitor read first on a text-only start); (2) the
+    drawn quarter 512x384 wasn't listed: the G400's BIOS leaves out its own 1024x768 for that monitor (it reads the
+    DDC), so GLOS's own timing had the size, and the drawn list counted the BIOS's entries alone: a drawn quarter
+    is now drawn into GLOS's own timing of the whole size where that is what the size has. The card's zoom
+    (XZOOMCTRL) wasn't checked there (zoomed quarters are for monitors 1280 wide or more). Loop A: text's
+    132x43-lcd (the G400 with that LCD's EDID: refused at 86Box's 68 Hz, 80x25, the caps without 132x43),
+    quarter's draw-lcd (a 1280x768 CVT LCD: 640x384 drawn into GLOS's own 1280x768).
 11. Then the gates, the benches' monitors, and the owner's merge and push.
 
 ## Tests

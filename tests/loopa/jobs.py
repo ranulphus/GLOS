@@ -6282,10 +6282,11 @@ def refresh_case(profile, vcard, card):
 MONITOR_CASES = [("bf6", "g400", "ne2kpci", 0), ("bf6", "g400", "ne2kpci", 1)]
 
 
-def made_edid(maker, product, name, t, extra_std=()):
+def made_edid(maker, product, name, t, extra_std=(), limits=(50, 75, 30, 120, 30), est=(0, 0, 0)):
     """A made-up monitor's EDID 1.4 base block (display modes M1's tests): maker (three letters), product, name;
     t its preferred timing (pclk_khz, ha, hf, hs, hb, va, vf, vs, vb, hpos, vpos); extra_std (w, h aspect 0-3, hz)
-    standard timings; range limits 50-75 Hz, 30-120 kHz, 300 MHz."""
+    standard timings; limits (Hz, Hz, kHz, kHz, 10 MHz: 50-75 Hz, 30-120 kHz, 300 MHz unless said); est its
+    established timings' three bytes (35-37: 80h of the first is 720x400 at 70 Hz)."""
     import struct
     b = bytearray(128)
     b[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
@@ -6293,6 +6294,7 @@ def made_edid(maker, product, name, t, extra_std=()):
     b[8:10] = struct.pack(">H", m)
     b[10:12] = struct.pack("<H", product)
     b[18], b[19], b[20], b[21], b[22] = 1, 4, 0x80, 52, 32
+    b[35:38] = bytes(est)
     for i in range(8):
         b[38 + 2 * i], b[39 + 2 * i] = 1, 1
     for i, (w, h, asp, hz) in enumerate(extra_std[:8]):
@@ -6303,7 +6305,7 @@ def made_edid(maker, product, name, t, extra_std=()):
                          va & 255, vbl & 255, (va >> 8) << 4 | vbl >> 8, hf & 255, hs & 255, (vf & 15) << 4 | vs & 15,
                          (hf >> 8) << 6 | (hs >> 8) << 4 | (vf >> 4) << 2 | vs >> 4, 0, 0, 0, 0, 0,
                          0x18 | (4 if vp else 0) | (2 if hp else 0)])
-    b[72:90] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 120, 30, 0x0A] + [0x20] * 7)
+    b[72:90] = bytes([0, 0, 0, 0xFD, 0] + list(limits) + [0x0A] + [0x20] * 7)
     nm = name.encode()[:13]
     b[90:108] = bytes([0, 0, 0, 0xFC, 0]) + nm + (b"\x0a" + b" " * (12 - len(nm)) if len(nm) < 13 else b"")
     b[127] = (256 - sum(b[:127]) % 256) % 256
@@ -6424,7 +6426,7 @@ def own_case(profile, vcard, card, mode):
 
 
 QUARTER_CASES = [("bf6", "vbe", "ne2kpci", "auto"), ("bf6", "g400", "ne2kpci", "draw"),
-                 ("bf6", "g400", "ne2kpci", "monitor")]
+                 ("bf6", "g400", "ne2kpci", "monitor"), ("bf6", "g400", "ne2kpci", "draw-lcd")]
 
 
 def quarter_case(profile, vcard, card, way):
@@ -6435,15 +6437,24 @@ def quarter_case(profile, vcard, card, way):
     made-up 1920x1080 monitor, quarter = monitor on the G400: 960x540 at a CVT timing of its own (zoom 1), 60 Hz."""
     import time
     tag = "%s-%s-%s" % (profile, vcard, way)
+    # (way "draw-lcd": a quarter drawn into GLOS's own timing of the whole size, as on bench A 2026-12-02, where the
+    # G400's BIOS left out its 1024x768 for that LCD and GLOS's own timing had the size: here a 1280x768 LCD (CVT,
+    # 57-63 Hz), a size no BIOS has, its 640x384 quarter drawn into GLOS's 1280x768)
+    lcd = way.endswith("-lcd")
+    way = way.split("-")[0]
     big, sxga = way == "monitor", vcard == "vbe"     # (the S3's BIOS has 512x384 itself: 640x512 of 1280x1024)
-    mode = "960x540x16" if big else "640x512x16" if sxga else "512x384x16"
-    small, whole = ("640x512", "1280x1024") if sxga else ("512x384", "1024x768")
+    mode = "960x540x16" if big else "640x512x16" if sxga else "640x384x16" if lcd else "512x384x16"
+    small, whole = (("640x512", "1280x1024") if sxga else ("640x384", "1280x768") if lcd
+                    else ("512x384", "1024x768"))
     cfg = ["--file", batfile("quarter-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode, "quarter = " + way])
            + "=/TEST/GLOS.CFG"]
     if big:
         edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
     elif sxga:
         edid = made_edid("GLS", 0x1280, "GLOS SXGA 17", (108000, 1280, 48, 112, 248, 1024, 1, 3, 38, 1, 1), ())
+    elif lcd:
+        edid = made_edid("GLS", 0x1280, "GLOS LCD 15W", (79500, 1280, 64, 128, 192, 768, 3, 7, 20, 0, 1), (),
+                         (57, 63, 28, 49, 9), (0xA1, 0x00, 0x00))
     else:
         edid = made_edid("GLS", 0x1024, "GLOS XGA 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), ())
     path = os.path.join(ROOT, "out", "bat", "quarter-%s" % tag, "BOX0000.BIN")
@@ -6461,6 +6472,8 @@ def quarter_case(profile, vcard, card, way):
             time.sleep(0.5)
         log = agent.log()
         checks["set"] = re.search(want, log) is not None
+        if lcd:                                 # (the whole size on GLOS's timing: CVT's 1664x798 at 79.5 MHz)
+            checks["own-whole"] = re.search(r"GLOS-DISPLAY own \d+x\d+x16 total=1664x798 pclk=79500", log) is not None
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["listed"] = (re.search(r"^960x540x16 quarter 59\.\d+Hz own$|^960x540x16 quarter 60\.\d+Hz own$", modes, re.M)
                             if big else re.search(r"^%sx16 quarter drawn$" % small, modes, re.M)) is not None
@@ -6712,7 +6725,7 @@ def centre_case(profile, vcard, card, mode):
 
 
 TEXT_CASES = [("bf6", "vbe", "ne2kpci", "132x43"), ("bf6", "g400", "ne2kpci", "132x43"),
-              ("bf6", "vbe", "ne2kpci", "80x50")]
+              ("bf6", "vbe", "ne2kpci", "80x50"), ("bf6", "g400", "ne2kpci", "132x43-lcd")]
 
 
 def text_case(profile, vcard, card, size):
@@ -6725,9 +6738,20 @@ def text_case(profile, vcard, card, size):
     above it."""
     import time
     tag = "%s-%s-%s" % (profile, vcard, size)
+    lcd = size.endswith("-lcd")
+    size = size.split("-")[0]
     cols, rows = (int(x) for x in size.split("x"))
     cfg = ["--file", batfile("text-%s/GLOS.CFG" % tag, ["[shell]", "text_mode = " + size]) + "=/TEST/GLOS.CFG",
            "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE"]
+    if lcd:
+        # (bench A's LCD, 2026-12-02: 57-63 Hz, 28-49 kHz, 90 MHz, 1024x768 native, 720x400 at 70 among its
+        # established modes; the G400 BIOS's 132x43 runs at 80 Hz: refused by its measured rate, 80x25 instead)
+        edid = made_edid("GLS", 0x1015, "GLOS LCD 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), (),
+                         (57, 63, 28, 49, 9), (0xA1, 0x00, 0x00))
+        path = os.path.join(ROOT, "out", "bat", "text-%s" % tag, "BOX0000.BIN")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(edid)
+        cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
     agent = Agent("text-" + tag, profile, card, ["--card", vcard] + cfg + [
         "--cmd", "SERSAY HX-START text", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
@@ -6743,6 +6767,19 @@ def text_case(profile, vcard, card, size):
             time.sleep(0.5)
         return False
     try:
+        if lcd:
+            want = r"GLOS-DISPLAY text %dx%d mode=\w+ refused=rate hz=(\d+)\.\d+ monitor=57-63" % (cols, rows)
+            checks["refused"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
+            m = re.search(want, agent.log())
+            info += " hz=%s" % (m.group(1) if m else "?")
+            checks["text"] = wait_for(lambda: len(lines()) >= 24, 60) and len(lines()) < 30
+            agent.ssh("glos display modes")
+            caps = agent.ssh("glos display")[1].replace("\r", "")
+            checks["caps"] = "shell.text_mode=80x25|80x50\n" in caps
+            if not checks["caps"]:
+                info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+            raise StopIteration
         want = r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d)" % (cols, rows, cols, rows, rows)
         checks["set"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
         checks["screen"] = wait_for(lambda: len(lines()) >= rows - 1, 60)
@@ -6774,6 +6811,8 @@ def text_case(profile, vcard, card, size):
         if not checks["kept"]:
             info += " screen=%r" % got[-6:]
         checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except StopIteration:
+        pass
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     text = agent.wait()
