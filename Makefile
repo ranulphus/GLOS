@@ -738,11 +738,12 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c virge/mode.c) \
+            mode/timing.c virge/mode.c tnt2/mode.c radeon/mode.c) \
             $(MGAHAL)/port/glos.c
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
-                                 $(MGAHAL)/include/virge/*.h kernel/include/*.h)
+                                 $(MGAHAL)/include/virge/*.h $(MGAHAL)/include/tnt2/mode.h \
+                                 $(MGAHAL)/include/radeon/mode.h kernel/include/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  HAL     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -MMD -MP -c -o $@ $<

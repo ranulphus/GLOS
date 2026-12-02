@@ -95,9 +95,9 @@ only.
 |---|---|---|---|
 | Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL; the PLL's reference clock per card (bench A's G400 27 MHz, 86Box's model 14.318 MHz, which its BIOS's tables need: not patched): from the BIOS's PInS where it says, else measured (the BIOS's own mode: its M/N/P, the CRTC's totals and the retraces timed give the clock) | yes: 86Box models the CRTC and PLL set C | bench A (G400, G100), G450, G550 |
 | S3 ViRGE | M8: CR registers, CR5D/5E, SR12/13's clock | yes (86Box models them) | bench C |
-| NVIDIA TNT, TNT2 | M8: CRTC's extended registers, VPLL (hal/src/tnt2's layer serves TNT/TNT2, NV11 and FX 5200 by tnt2.arch 4, 10, 30: the setter keeps to arch 4) | no (no 86Box model) | the TNT2 bench |
-| ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL (the R100's PLL read erratum: the X.Org driver's way) | no | bench B (the 7500), the Rage 128 |
-| NVIDIA NV11, FX 5200; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md: nvkm's rule, the NV11's alone); the FX 5200 (NV34) could have one (its layer writes its CRTC already: the pitch, the cursor, as X.org's NV30 code does; DOS-GL, 2026-12-01): left out by choice, the owner asked at M8; the RV370 has no display layer | - | VBE modes and quarter modes by drawing (below) |
+| NVIDIA TNT, TNT2, FX 5200 | M8: CRTC's extended registers, the VPLL (one stage on both: X.org's two-stage PLL is the NV31's and NV36's), the FIFO's arbitration (hal/src/tnt2/mode.c, arch 4 and 30; the owner 2026-12-01: the FX 5200 "Yes, after TNT2") | no (no 86Box model) | the TNT2 (the P3's M64 when fitted), then bench G's FX 5200 |
+| ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL from the BIOS's PLL table, GRPH_BUFFER_CNTL (hal/src/radeon/mode.c: the R100 family) | no | bench B (the 7500), the Rage 128 |
+| NVIDIA NV11; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md: nvkm's rule, the NV11's alone); the RV370 has no display layer | - | VBE modes and quarter modes by drawing (below) |
 
 ### Quarter modes: four ways to show them, the best the card and output have
 
@@ -182,12 +182,27 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    **NV (TNT/TNT2, then the FX 5200), designed 2026-12-02 from X.org's MIT nv driver 2.1.23 (local:
    ~/bench-archive/nv10-src):** a mode of GLOS's own written over a BIOS mode of the depth, as on Matrox and the ViRGE:
    the CRTC's VGA registers and NV's extended ones (the overflows CR25/CR2D/CR41-style, the row's CR19/CR13, the
-   pixel format left as the BIOS's), the VPLL (PRAMDAC 0508h: M, N, P, one stage on the TNT2 (CalcVClock), two on
-   NV31 and later (CalcVClock2Stage: the FX 5200)), and the FIFO's arbitration (nv4/nv10CalcArbitration: burst and
+   pixel format left as the BIOS's), the VPLL (PRAMDAC 0508h: M, N, P, one stage (CalcVClock) on the TNT2 and the
+   FX 5200 alike: X.org's twoStagePLL is the NV31's and NV36's alone, and bench G's NVPLL 00012502 reads its core's
+   250 MHz as one stage from a 27 MHz crystal), and the FIFO's arbitration (nv4/nv10CalcArbitration: burst and
    low-water from the pixel clock, the memory clock and its width), which a BIOS mode of a lower clock leaves too
    low for a higher one: recomputed for each mode, or the CRTC starves (the ViRGE's FIFO has the same question,
    bench C to answer). Silicon only (86Box has no NV card): the TNT2 where the owner puts one, the FX 5200 on bench G
    (m925g), the refresh check (M10) the first guard; the NV11 stays out (its PLL writes lock it: docs/nv10.md).
+   **NV and Radeon built 2026-12-02 (GLOS branch `modes-m8x`, RetroGPU `m8modes`; the owner: "NV code now, TNT2
+   later", the Radeon 7500 meanwhile):** RetroGPU's hal/src/tnt2/mode.c (arch 4 and 30: NVDACInit's CRTC
+   conventions, CR19/1A/25/2D/41, MISC 23h with the clock the VPLL's by PLL_COEFF_SELECT as nouveau keeps it,
+   CalcVClock, nv4CalcArbitration on arch 4 (a mode beyond the memory refused) and arch 30's fixed values; a
+   quarter by half clock and double scan; a centred mode's long blank ends early within its porch) and
+   hal/src/radeon/mode.c (the R100 family's CRTC 1 exact to the pixel with HTOTAL_CNTL; the PPLL from the video
+   BIOS's COMBIOS PLL table, written as xf86-video-ati's RADEONRestorePLLRegisters with the RV200's and RV100's
+   PLL errata; GRPH_BUFFER_CNTL from Linux's r100_bandwidth_update in its own 20.12 fixed point); host tests
+   test_tnt2_mode (210 checks) and test_radeon_mode (114), their expected values from scratch Python ports of
+   X.org's and Linux's code. GLOS's own.c finds them (an NV card by device: TNT 0020, TNT2 0028/0029/002C/002D/
+   00A0, NV34 032x; a Radeon R100 5144-5147, RV200 5157/5158, RV100 5159/515A), maps only the registers it
+   writes (NV: BAR0's first 6.5 MB; the Radeon's 64 KB), logs `GLOS-OWN nv|radeon ...` with the clocks it read,
+   and `GLOS-NV own` / `GLOS-RADEON own` with each mode's PLL and FIFO values. Pitch in 64 bytes on both.
+   Silicon owed: the Radeon 7500 on bench B (next), the TNT2 when fitted, then bench G's FX 5200.
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
    **Built 2026-12-01 (branch `modes-m8`):** `[display] aspect = stretch | centre` (the Control Panel's "Narrow
@@ -246,7 +261,7 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
 ## Not in v1
 
 Interlaced modes (1080i), a second monitor (G450/G550's dual head, CRTC2), DVI on the Matrox G450/G550 (CRTC2 and
-the TMDS: measured first), the NV11's and FX 5200's mode setters, DisplayID, refresh above what the EDID allows
+the TMDS: measured first), the NV11's mode setter, DisplayID, refresh above what the EDID allows
 without the editor's say.
 
 ## Decided by the owner

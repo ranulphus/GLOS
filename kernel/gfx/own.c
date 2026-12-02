@@ -5,22 +5,106 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "pci.h"
+#include "mm.h"
+#include "vm.h"
+#include "mga/sys.h"
+#include "radeon/mode.h"
+#include "tnt2/mode.h"
 #include "virge/mode.h"
 
-enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE };
+enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON };
 
 static u8 fam;
 static u16 virge_device;
 static u32 virge_bar0;                          /* its PCI window (64 MB): the framebuffer at its start */
 static u32 virge_vram;
 static u8 virge_window;                         /* its BIOS has no linear framebuffer: GLOS opens the window */
+/* (M8) NVIDIA's TNT and TNT2 (arch 4) and the NV34 (arch 30): the registers the setter writes, BAR0's first
+   6.5 MB (PRMVIO 0C0000h to PRAMDAC 680000h), and the card's clocks. The NV11 (arch 10) has none: docs/nv10.md. */
+static u16 nv_device;
+static int nv_arch;
+static volatile u8 *nv_regs;
+static struct tnt2_mem nv_mem;
+/* (M8) ATI's R100 family (the R100, RV100, RV200): CRTC 1, its registers (BAR2, 64 KB), its BIOS's PLL table. */
+static u16 rd_device;
+static unsigned rd_flags;
+static volatile u8 *rd_mmio;
+static struct radeon_pll_info rd_pi;
+static struct radeon_mem rd_mem;
+static u8 rd_htotal;                            /* HTOTAL_CNTL as GLOS's last own mode left it */
+#define NV_REGS_BYTES 0x682000u
 
-/* The family, found once: a Matrox card the kernel drives (gfx/mga.c, the G100-G400), or an S3 ViRGE (5631h) or
-   ViRGE/DX/GX (8A01h) on the PCI bus. */
+static int nv_arch_of(u16 dev)
+{
+    switch (dev) {
+    case 0x0020: case 0x0028: case 0x0029: case 0x002C: case 0x002D: case 0x00A0:
+        return 4;
+    }
+    return (dev & 0xFFF0) == 0x0320 ? 30 : 0;
+}
+
+/* An NV card GLOS times modes for: its registers mapped, its clocks read. */
+static int nv_found(struct pci_dev *p)
+{
+    nv_arch = nv_arch_of(p->device);
+    if (!nv_arch || (p->bar[0] & 1) || !(p->bar[0] & ~0xFu))
+        return 0;
+    if (!(nv_regs = mm_dev_map(p->bar[0] & ~0xFu, NV_REGS_BYTES)))
+        return 0;
+    nv_device = p->device;
+    if (tnt2_mem_read(nv_regs, nv_arch, &nv_mem) != 0) {
+        kprintf("GLOS-OWN nv device=%04x arch=%d refused=clocks\n", p->device, nv_arch);
+        return 0;
+    }
+    kprintf("GLOS-OWN nv device=%04x arch=%d ref=%u mclk=%u nvclk=%u width=%u cas=%u miss=%u\n", p->device, nv_arch,
+            nv_mem.ref_khz, nv_mem.mclk_khz, nv_mem.nvclk_khz, nv_mem.width, nv_mem.cas, nv_mem.page_miss);
+    return 1;
+}
+
+/* An R100-family Radeon: its registers mapped, the video BIOS's PLL table (C000:0000, the shadow the system VM
+   sees), its memory read. */
+static int radeon_found(struct pci_dev *p)
+{
+    unsigned rv100, small;
+    u32 len;
+    switch (p->device) {
+    case 0x5144: case 0x5145: case 0x5146: case 0x5147:
+        rd_flags = 0, rv100 = 0, small = 0;
+        break;
+    case 0x5157: case 0x5158:
+        rd_flags = 8, rv100 = 0, small = 1;     /* (RV200: two dummy reads after the PLL's index) */
+        break;
+    case 0x5159: case 0x515A:
+        rd_flags = 4, rv100 = 1, small = 1;     /* (RV100: 5 ms after a PLL access) */
+        break;
+    default:
+        return 0;
+    }
+    if ((p->bar[2] & 1) || !(p->bar[2] & ~0xFu))
+        return 0;
+    len = vm_rd8(0xC0002) * 512u;
+    if (radeon_bios_pll(vm_ptr(0xC0000), len > 0x10000 ? 0x10000 : len, &rd_pi) != 0) {
+        kprintf("GLOS-OWN radeon device=%04x refused=bios-pll\n", p->device);
+        return 0;
+    }
+    if (!(rd_mmio = mm_dev_map(p->bar[2] & ~0xFu, 0x10000)))
+        return 0;
+    rd_device = p->device;
+    radeon_mem_read(rd_mmio, &rd_pi, rv100, small, &rd_mem);
+    kprintf("GLOS-OWN radeon device=%04x ref=%u refdiv=%u vco=%u-%u sclk=%u mclk=%u width=%u ddr=%u\n", p->device,
+            rd_pi.ref_10khz * 10u, rd_pi.ref_div, rd_pi.out_min * 10u, rd_pi.out_max * 10u, rd_pi.sclk * 10u,
+            rd_pi.mclk * 10u, rd_mem.width, rd_mem.ddr);
+    return 1;
+}
+
+/* The family, found once: a Matrox card the kernel drives (gfx/mga.c, the G100-G400), an S3 ViRGE (5631h) or
+   ViRGE/DX/GX (8A01h), an NVIDIA TNT, TNT2 or FX 5200, or an R100-family Radeon on the PCI bus (the first display
+   controller of them). */
 static int family(void)
 {
     if (fam == F_UNKNOWN) {
         struct pci_dev *p;
+        int i;
         fam = F_NONE;
         if (mga_own_max_khz()) {
             fam = F_MATROX;
@@ -28,9 +112,25 @@ static int family(void)
             fam = F_VIRGE;
             virge_device = p->device;
             virge_bar0 = p->bar[0] & 0xFC000000u;
+        } else {
+            for (i = 0; (p = pci_at(i)) != 0 && fam == F_NONE; i++) {
+                if (p->class != 0x03)
+                    continue;
+                if (p->vendor == 0x10DE && nv_found(p))
+                    fam = F_NV;
+                else if (p->vendor == 0x1002 && radeon_found(p))
+                    fam = F_RADEON;
+            }
         }
     }
     return fam;
+}
+
+/* (M8) The Radeon's largest pixel clock: its DAC's 350 MHz, or less where the BIOS's VCO range ends lower. */
+static u32 radeon_max_khz(void)
+{
+    u32 hi = rd_pi.out_max * 10u;
+    return hi && hi < 350000u ? hi : 350000u;
 }
 
 const char *own_family(void)
@@ -38,6 +138,8 @@ const char *own_family(void)
     switch (family()) {
     case F_MATROX: return "matrox";
     case F_VIRGE: return "virge";
+    case F_NV: return "nv";
+    case F_RADEON: return "radeon";
     }
     return 0;
 }
@@ -55,6 +157,8 @@ u32 own_max_khz(void)
     switch (family()) {
     case F_MATROX: return mga_own_max_khz();
     case F_VIRGE: return VIRGE_DCLK_MAX;
+    case F_NV: return tnt2_vclk_max(nv_arch, nv_device);
+    case F_RADEON: return radeon_max_khz();
     }
     return 0;
 }
@@ -64,6 +168,8 @@ int own_depth_ok(u32 bpp)
     switch (family()) {
     case F_MATROX: return bpp == 8 || bpp == 16 || bpp == 32;
     case F_VIRGE: return bpp == 8 || bpp == 16;
+    case F_NV:
+    case F_RADEON: return bpp == 8 || bpp == 16 || bpp == 32;
     }
     return 0;
 }
@@ -76,14 +182,27 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom)
     case F_MATROX: return pclk_khz <= mga_own_max_khz();       /* (the zoom repeats pixels at t's clock) */
     case F_VIRGE:                               /* (8 bits: 80 MHz without the DAC's pixel multiplexing, below) */
         return pclk_khz * (bpp == 16 ? 2u : 1u) / (zoom ? zoom : 1u) <= (bpp == 8 ? VIRGE_DCLK_8 : VIRGE_DCLK_MAX);
+    case F_NV: {                                /* (and the FIFO's arbitration can feed it) */
+        struct tnt2_arb a;
+        u32 k = pclk_khz / (zoom ? zoom : 1u);
+        return k <= tnt2_vclk_max(nv_arch, nv_device) && tnt2_arb_compute(nv_arch, k, bpp, &nv_mem, &a) == 0;
+    }
+    case F_RADEON: {
+        /* (and the memory can feed it: the levels' width, 640 here, doesn't change whether it can) */
+        u32 k = pclk_khz / (zoom ? zoom : 1u), g;
+        return k <= radeon_max_khz() && radeon_bw_compute(&rd_mem, k, 640, bpp / 8u, 0, &g) == 0;
+    }
     }
     return 0;
 }
 
 u32 own_pitch_px(u32 w, u32 bpp)
 {
-    /* Matrox: the CRTC's offset counts 128 bits (16, 8, 4 pixels at 8, 16, 32 bits); the ViRGE's 8 bytes. */
-    u32 per = family() == F_VIRGE ? (bpp == 8 ? 8 : 4) : (bpp == 8 ? 16 : bpp == 16 ? 8 : 4);
+    /* Matrox: the CRTC's offset counts 128 bits (16, 8, 4 pixels at 8, 16, 32 bits); the ViRGE's 8 bytes; NV and
+       the Radeon 64 bytes (their CRTCs take 8, their engines' surfaces 64). */
+    u32 per = family() == F_VIRGE ? (bpp == 8 ? 8 : 4)
+              : family() == F_NV || family() == F_RADEON ? 64u / (bpp / 8u ? bpp / 8u : 1u)
+              : (bpp == 8 ? 16 : bpp == 16 ? 8 : 4);
     return (w + per - 1) / per * per;
 }
 
@@ -110,11 +229,59 @@ static int virge_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom
     return 0;
 }
 
+static int nv_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
+{
+    struct tnt2_crtc_set s;
+    struct tnt2_pll p;
+    struct tnt2_arb a;
+    if (tnt2_crtc_compute(t, bpp, pitch_px, zoom, nv_arch, &s) != 0) {
+        kprintf("GLOS-NV own refused=crtc %ux%u total=%ux%u bpp=%u pitch=%u zoom=%u\n", t->h_active, t->v_active,
+                hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
+        return -1;
+    }
+    if (s.vclk_khz > tnt2_vclk_max(nv_arch, nv_device) || tnt2_vpll_compute(s.vclk_khz, nv_mem.ref_khz, &p) != 0
+        || tnt2_arb_compute(nv_arch, p.khz, bpp, &nv_mem, &a) != 0) {
+        kprintf("GLOS-NV own refused=clock vclk=%u\n", s.vclk_khz);
+        return -1;
+    }
+    kprintf("GLOS-NV own %ux%ux%u vclk=%u m=%u n=%u p=%u burst=%u lwm=%u zoom=%u\n", t->h_active / (zoom ? zoom : 1u),
+            t->v_active / (zoom ? zoom : 1u), bpp, p.khz, p.m, p.n, p.p, a.burst, a.lwm, zoom);
+    tnt2_mode_write(nv_regs, nv_arch, &s, &p, &a);
+    *pclk_khz = p.khz * (zoom ? zoom : 1u);
+    return 0;
+}
+
+static int radeon_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
+{
+    struct radeon_crtc_set s;
+    struct radeon_ppll p;
+    u32 g, old = *(volatile u32 *)(rd_mmio + 0x2F0);
+    if (radeon_crtc_compute(t, bpp, pitch_px, zoom, &s) != 0) {
+        kprintf("GLOS-RADEON own refused=crtc %ux%u total=%ux%u bpp=%u pitch=%u zoom=%u\n", t->h_active,
+                t->v_active, hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
+        return -1;
+    }
+    if (s.pclk_khz > radeon_max_khz() || radeon_ppll_compute(s.pclk_khz, &rd_pi, &p) != 0
+        || radeon_bw_compute(&rd_mem, p.khz, s.h_display, bpp / 8u, old, &g) != 0) {
+        kprintf("GLOS-RADEON own refused=clock pclk=%u\n", s.pclk_khz);
+        return -1;
+    }
+    kprintf("GLOS-RADEON own %ux%ux%u pclk=%u fb=%u ref=%u post=%u grph=%08x was=%08x zoom=%u\n", s.h_display,
+            t->v_active / (zoom ? zoom : 1u), bpp, p.khz, p.fb_div, p.ref_div, p.post_div, g, old, zoom);
+    if (radeon_mode_write(rd_mmio, rd_flags, &s, &p, g, sys_delay_us) != 0)
+        kprintf("GLOS-WARN radeon-pll update not taken\n");
+    rd_htotal = s.htotal_cntl;
+    *pclk_khz = p.khz * (zoom ? zoom : 1u);
+    return 0;
+}
+
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
 {
     switch (family()) {
     case F_MATROX: return mga_own_mode(t, bpp, pitch_px, zoom, display_pll_ref(), pclk_khz);
     case F_VIRGE: return virge_set(t, bpp, pitch_px, zoom, pclk_khz);
+    case F_NV: return nv_set(t, bpp, pitch_px, zoom, pclk_khz);
+    case F_RADEON: return radeon_set(t, bpp, pitch_px, zoom, pclk_khz);
     }
     return -1;
 }
@@ -136,6 +303,12 @@ void own_start(u32 off)
         irq_restore(f);
         break;
     }
+    case F_NV:                                  /* (PCRTC's start, in bytes, 4-aligned: X.org's NVAdjustFrame) */
+        *(volatile u32 *)(nv_regs + 0x600800) = off & ~3u;
+        break;
+    case F_RADEON:                              /* (CRTC_OFFSET, 8-aligned: RetroGPU's radeon_set_start) */
+        *(volatile u32 *)(rd_mmio + 0x224) = off & ~7u;
+        break;
     }
 }
 
@@ -144,6 +317,8 @@ u32 own_ref_khz(void)
     switch (family()) {
     case F_MATROX: return display_pll_ref();
     case F_VIRGE: return 14318;
+    case F_NV: return nv_mem.ref_khz;
+    case F_RADEON: return rd_pi.ref_10khz * 10u;
     }
     return 0;
 }
@@ -179,6 +354,12 @@ void own_bios_mode_done(u32 ax, u32 bx)
     if ((ax & 0xFFFF) != 0x4F02 && (ax >> 8 & 0xFF))
         return;
     own_zoom_reset();
+    /* (the Radeon's HTOTAL_CNTL, which a BIOS's mode set may leave as GLOS's own mode had it: its pixels past the
+       total's last 8) */
+    if (family() == F_RADEON && rd_htotal) {
+        radeon_pll_write(rd_mmio, rd_flags, 0x09, 0, sys_delay_us);
+        rd_htotal = 0;
+    }
     if (family() == F_VIRGE && virge_window && (ax & 0xFFFF) == 0x4F02 && (bx & 0x1FF) >= 0x100) {
         /* The ViRGE's linear window over its memory (S3's registers unlocked: CR38, CR39), its enhanced functions
            on; CR58's size 3 for 4 MB, 2 for 2 MB; the position its PCI BAR's (CR59, CR5A). */
