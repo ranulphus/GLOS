@@ -1867,7 +1867,7 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
     (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
-## Hosted mode's end: the plan (draft, 2026-12-01, for the owner's approval once the benches run native)
+## Hosted mode's end: the plan (approved 2026-12-02: steps 1, 3 and 4 now, step 2 later)
 
 Where the owner's condition stands (2026-12-01): the acceptance set and the conformance program run on native
 boots (N2, N7's census gate); the gate boots natively by default (n7-default: `LOOPA_NATIVE=0` for the hosted
@@ -1887,6 +1887,26 @@ What goes, in steps, each its own merge:
 3. **The DOS server's users move onto fsv.c** (GLOS.CFG, GLOS.DAT, the secrets, SFTP, the shell's file calls, DISK's
    DD): natively GLOS's own DOS answers them already, so this is a cleanup, done where it is simplest.
 4. **The docs and the installer** say native only (docs/floppy.md, the user guide's install pages after UAT).
+
+**The owner's decision (2026-12-02, after ibm300pl, the P3 and the 486 started native GLOS by default; GLOS's
+T42 too):** steps 1, 3 and 4 now; step 2 later. Hosted GLOS (`ECHO dos > C:\GLOS\BOOTNEXT`) is the only way to
+reach a bench from afar when its native start fails (the P3, 2026-12-02), so GLOS.EXE from DOS stays as that
+rescue until the native benches have gone a week without needing it; the owner is asked again before step 2.
+Step 1 waits for GLOS's display-modes merge (the display suite's native twins).
+
+**Step 3 as built, first part (2026-12-02): the DOS server's requests on a thread of their own**
+(`kernel/dos/dosnat.c`). Natively the server's requests were made by the resident stub in the system VM while it
+idled: each waited for the VM's thread, and the P3's SFTP put 64 KB in 20 s (COPY, inside a session, was fast
+there). A user whose calls need nothing of the system VM's DOS but its drives has them made instead by GLOS's own
+DOS over a context of its own, as a machine's but with no program, on the system VM's fixed drives (the same
+volumes, caches and locks: `vdos_machine_drives`), from a kernel thread whose disk waits nap (`patient_io`). The
+requests stay the server's (`struct dos_req`), so a user posts the same request to either side; a handle or a
+search is the side's that made it. **SFTP** first: a session has its own context; a path on a fixed drive goes
+there, a floppy's, a CD's or an image's to the server, a handle's calls to the side that opened it, the session's
+home (the system VM's drive and folder) asked of the server. Hosted, nothing changes. The shell's file calls stay
+the server's: its folder is the system VM's (a program starts there). GLOS.CFG, GLOS.DAT and the secrets stay
+the server's until step 2: each holds a handle across two requests (open, then read and close), rare and not
+slow; with hosted mode gone they move together with the server's own end.
 
 What stays until N6g (a machine per DOS program, the system VM a BIOS host): sessions in the system VM, `serve()`
 for apps' DOS calls, and two display paths N6g moves into a full-screen machine's INT 10h (GLOS's VBE modes for

@@ -60,6 +60,13 @@ void dos_release(void)
     irq_restore(f);
 }
 
+/* A request has finished elsewhere (kernel/dos/dosnat.c): the ssh thread told, as finish() tells it. */
+void dos_kick(void)
+{
+    if (kick)
+        kick();
+}
+
 u32 dos_xfer_size(void) { return xfer_paras ? xfer_paras * 16u : XFER_PARAS * 16u; }
 
 int dos_post(struct dos_req *q)

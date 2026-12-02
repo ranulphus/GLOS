@@ -44,6 +44,7 @@ void dos_vm_gone(void *via);                    /* (the VM's thread) the program
                                                    requests end with an error */
 int dos_call(struct dos_req *q);                /* for a thread of its own (a shell's session): made and waited
                                                    for. 0 (its DOS error, if any, in q->error), or -1 as dos_post */
+void dos_kick(void);                            /* (dosnat.c) a request done: the ssh thread told */
 u32 dos_xfer_size(void);                        /* the transfer buffer's size (32 KB, or less) */
 
 /* The VM thread's side (trap context). */
