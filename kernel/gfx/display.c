@@ -136,6 +136,7 @@ static struct {
     u32 dos_x, dos_y;                           /* its display start (4F07h) */
     /* (M10) The PC's own text screen at a size of [shell] text_mode's (the console's, with no desktop). */
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
+    u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     int text_result;
     u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
@@ -1772,6 +1773,7 @@ void display_cfg_settled(void)
     u32 f = irq_save();
     if (!d.listed && !d.on && !d.ask && own_max_khz()) {
         d.list_ask = 1;
+        d.prelist = 1;
         vm_kick();
     }
     irq_restore(f);
@@ -1911,6 +1913,9 @@ void display_text_session(int keep)
 void display_vm_turn(void)
 {
     int what;
+    /* (M7: the start's own listing, with no desktop, after the jobs that wait: its EDID read and its descriptions
+       take seconds, which a first command shouldn't wait for) */
+    int defer = d.list_ask && d.prelist && agent_vm_wake_pending();
     if (d.text_ask) {                           /* (M10: the console's text screen) */
         u32 f;
         d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
@@ -1919,17 +1924,19 @@ void display_vm_turn(void)
         thread_wake(&d.asked);
         irq_restore(f);
     }
-    if (d.list_ask || d.power_ask || d.edid_ask) {
+    if ((d.list_ask && !defer) || d.power_ask || d.edid_ask) {
         u32 f;
-        if (d.list_ask && !d.edid_asked) {      /* (no mode set before it, the desktop's: the monitor first, M7) */
+        if (d.list_ask && !defer && !d.edid_asked) {    /* (no mode set before it: the monitor first, M7) */
             u32 seg = big_get();
             if (seg) {
                 edid_read(seg);
                 big_put(seg);
             }
         }
-        if (d.list_ask)
+        if (d.list_ask && !defer) {
             list_modes();
+            d.prelist = 0;
+        }
         if (d.power_ask)
             power_set((int)d.power_ask - 2);
         if (d.edid_ask)
@@ -1937,7 +1944,9 @@ void display_vm_turn(void)
         f = irq_save();
         if (d.edid_ask && d.edid_changed && !d.ask)
             take(DISPLAY_ON, 0, 0, 0);          /* (the desktop's mode again, its new timing: below) */
-        d.list_ask = d.power_ask = d.edid_ask = 0;
+        d.power_ask = d.edid_ask = 0;
+        if (!defer)
+            d.list_ask = 0;
         thread_wake(&d.asked);
         irq_restore(f);
     }
