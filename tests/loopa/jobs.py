@@ -11890,7 +11890,9 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
 
     def combo(t):
         return ("%g:" % t) + cat % ("%g" % (t + 0.2), "%g" % (t + 0.4), "%g" % (t + 0.6), "%g" % (t + 0.8))
-    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (combo(12 if mode == "x" else 8), combo(12))
+    # (the switch once the picture is drawn: the 486 draws 12h's in about 6 shots under load, 2026-12-01/02)
+    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (
+        combo(16 if profile.startswith("486") else 12 if mode == "x" else 8), combo(12))
     agent = Agent(name, profile, card, (["--card", "g200"] if desk else []) + ["--keys", keys,
                   "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
