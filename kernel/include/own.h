@@ -7,7 +7,7 @@
 #include "types.h"
 #include "mode/timing.h"
 
-const char *own_family(void);           /* "matrox", "virge", "nv", "radeon", or 0: no setter of GLOS's */
+const char *own_family(void);           /* "matrox", "virge", "nv", "radeon", "r128", or 0: none of GLOS's */
 u32 own_max_khz(void);                  /* the largest pixel clock at 8 bits, zoom 1 (0: no setter) */
 int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom);     /* the card's clock makes t's at this depth and zoom */
 int own_depth_ok(u32 bpp);              /* the setter takes this depth (the ViRGE: 8 and 16) */

@@ -96,7 +96,7 @@ only.
 | Matrox G100, G200, G400, G450, G550 (the VGA output) | M3: CRTC + CRTCEXT, MISC, the pixel PLL's set C (per chip: G100-G400's formula, G450/G550's own), XMULCTRL; the PLL's reference clock per card (bench A's G400 27 MHz, 86Box's model 14.318 MHz, which its BIOS's tables need: not patched): from the BIOS's PInS where it says, else measured (the BIOS's own mode: its M/N/P, the CRTC's totals and the retraces timed give the clock) | yes: 86Box models the CRTC and PLL set C | bench A (G400, G100), G450, G550 |
 | S3 ViRGE | M8: CR registers, CR5D/5E, SR12/13's clock | yes (86Box models them) | bench C |
 | NVIDIA TNT, TNT2, FX 5200 | M8: CRTC's extended registers, the VPLL (one stage on both: X.org's two-stage PLL is the NV31's and NV36's), the FIFO's arbitration (hal/src/tnt2/mode.c, arch 4 and 30; the owner 2026-12-01: the FX 5200 "Yes, after TNT2") | no (no 86Box model) | the TNT2 (the P3's M64 when fitted), then bench G's FX 5200 |
-| ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL from the BIOS's PLL table, GRPH_BUFFER_CNTL (hal/src/radeon/mode.c: the R100 family) | no | bench B (the 7500), the Rage 128 |
+| ATI Rage 128, Radeon R100/RV200 | M8: CRTC_H/V_TOTAL_DISP etc., the PPLL from the BIOS's PLL table, the FIFO (the Radeon's GRPH_BUFFER_CNTL, the Rage 128's DDA): hal/src/radeon/mode.c, hal/src/r128/mode.c | no | bench B (the 7500), the Rage 128 |
 | NVIDIA NV11; Radeon RV370 | not in v1: the NV11 locks up on pixel PLL writes (docs/nv10.md: nvkm's rule, the NV11's alone); the RV370 has no display layer | - | VBE modes and quarter modes by drawing (below) |
 
 ### Quarter modes: four ways to show them, the best the card and output have
@@ -202,7 +202,13 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    00A0, NV34 032x; a Radeon R100 5144-5147, RV200 5157/5158, RV100 5159/515A), maps only the registers it
    writes (NV: BAR0's first 6.5 MB; the Radeon's 64 KB), logs `GLOS-OWN nv|radeon ...` with the clocks it read,
    and `GLOS-NV own` / `GLOS-RADEON own` with each mode's PLL and FIFO values. Pitch in 64 bytes on both.
-   Silicon owed: the Radeon 7500 on bench B (next), the TNT2 when fitted, then bench G's FX 5200.
+   **The Rage 128 (2026-12-02):** hal/src/r128/mode.c (xf86-video-r128 6.12.1, MIT): CRTC 1 in the Radeon's
+   layout with the sync fudge by depth, the total rounded to 8 pixels and the clock made to keep the line rate,
+   the PPLL from the BIOS's table (the Radeon's layout, XCLK where the Radeon has its memory clock; no /16), the
+   DDA from X.org's RAM table by MEM_CNTL (a mode the memory can't feed refused); test_r128_mode (87 checks).
+   own.c's F_R128 (RetroGPU's r128 IDs; BAR2's 16 KB; GLOS-OWN r128, GLOS-R128 own); at most 250 MHz.
+   Silicon owed: the Radeon 7500 on bench B (next), the TNT2 when fitted, then bench G's FX 5200, the Rage 128
+   Pro when it is back in a bench.
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
    **Built 2026-12-01 (branch `modes-m8`):** `[display] aspect = stretch | centre` (the Control Panel's "Narrow

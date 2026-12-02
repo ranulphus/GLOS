@@ -8,11 +8,12 @@
 #include "mm.h"
 #include "vm.h"
 #include "mga/sys.h"
+#include "r128/mode.h"
 #include "radeon/mode.h"
 #include "tnt2/mode.h"
 #include "virge/mode.h"
 
-enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON };
+enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON, F_R128 };
 
 static u8 fam;
 static u16 virge_device;
@@ -32,6 +33,11 @@ static volatile u8 *rd_mmio;
 static struct radeon_pll_info rd_pi;
 static struct radeon_mem rd_mem;
 static u8 rd_htotal;                            /* HTOTAL_CNTL as GLOS's last own mode left it */
+/* (M8) ATI's Rage 128 (and Pro): CRTC 1, its registers (BAR2, 16 KB), the BIOS's PLL table (the Radeon's layout:
+   its mclk is the Rage 128's XCLK), its RAM's timings. */
+static volatile u8 *r128_mmio;
+static struct radeon_pll_info r128_pi;
+static struct r128_ram r128_ramt;
 #define NV_REGS_BYTES 0x682000u
 
 static int nv_arch_of(u16 dev)
@@ -58,6 +64,31 @@ static int nv_found(struct pci_dev *p)
     }
     kprintf("GLOS-OWN nv device=%04x arch=%d ref=%u mclk=%u nvclk=%u width=%u cas=%u miss=%u\n", p->device, nv_arch,
             nv_mem.ref_khz, nv_mem.mclk_khz, nv_mem.nvclk_khz, nv_mem.width, nv_mem.cas, nv_mem.page_miss);
+    return 1;
+}
+
+/* A Rage 128 (RetroGPU's r128 layer's IDs): its registers mapped, the video BIOS's PLL table, its RAM's timings
+   (MEM_CNTL and the chip, as X.org's table). */
+static int r128_found(struct pci_dev *p)
+{
+    u16 id = p->device;
+    u32 len;
+    if (!((id >= 0x5041 && id <= 0x5058) || (id >= 0x5245 && id <= 0x524C) || (id >= 0x5345 && id <= 0x534E)
+          || (id >= 0x5446 && id <= 0x5455) || id == 0x4C45 || id == 0x4C46 || id == 0x4D46 || id == 0x4D4C))
+        return 0;
+    if ((p->bar[2] & 1) || !(p->bar[2] & ~0xFu))
+        return 0;
+    len = vm_rd8(0xC0002) * 512u;
+    if (radeon_bios_pll(vm_ptr(0xC0000), len > 0x10000 ? 0x10000 : len, &r128_pi) != 0) {
+        kprintf("GLOS-OWN r128 device=%04x refused=bios-pll\n", id);
+        return 0;
+    }
+    if (!(r128_mmio = mm_dev_map(p->bar[2] & ~0xFu, 0x4000)))
+        return 0;
+    r128_ram_of(*(volatile u32 *)(r128_mmio + 0x140), id, &r128_ramt);
+    kprintf("GLOS-OWN r128 device=%04x ref=%u refdiv=%u vco=%u-%u xclk=%u mem_cntl=%08x\n", id,
+            r128_pi.ref_10khz * 10u, r128_pi.ref_div, r128_pi.out_min * 10u, r128_pi.out_max * 10u,
+            r128_pi.mclk * 10u, *(volatile u32 *)(r128_mmio + 0x140));
     return 1;
 }
 
@@ -120,10 +151,19 @@ static int family(void)
                     fam = F_NV;
                 else if (p->vendor == 0x1002 && radeon_found(p))
                     fam = F_RADEON;
+                else if (p->vendor == 0x1002 && r128_found(p))
+                    fam = F_R128;
             }
         }
     }
     return fam;
+}
+
+/* (M8) The Rage 128's largest pixel clock: the BIOS's VCO range's top (250 MHz on the cards X.org knows). */
+static u32 r128_max_khz(void)
+{
+    u32 hi = r128_pi.out_max * 10u;
+    return hi && hi < 250000u ? hi : 250000u;
 }
 
 /* (M8) The Radeon's largest pixel clock: its DAC's 350 MHz, or less where the BIOS's VCO range ends lower. */
@@ -140,6 +180,7 @@ const char *own_family(void)
     case F_VIRGE: return "virge";
     case F_NV: return "nv";
     case F_RADEON: return "radeon";
+    case F_R128: return "r128";
     }
     return 0;
 }
@@ -159,6 +200,7 @@ u32 own_max_khz(void)
     case F_VIRGE: return VIRGE_DCLK_MAX;
     case F_NV: return tnt2_vclk_max(nv_arch, nv_device);
     case F_RADEON: return radeon_max_khz();
+    case F_R128: return r128_max_khz();
     }
     return 0;
 }
@@ -169,7 +211,8 @@ int own_depth_ok(u32 bpp)
     case F_MATROX: return bpp == 8 || bpp == 16 || bpp == 32;
     case F_VIRGE: return bpp == 8 || bpp == 16;
     case F_NV:
-    case F_RADEON: return bpp == 8 || bpp == 16 || bpp == 32;
+    case F_RADEON:
+    case F_R128: return bpp == 8 || bpp == 16 || bpp == 32;
     }
     return 0;
 }
@@ -192,6 +235,10 @@ int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom)
         u32 k = pclk_khz / (zoom ? zoom : 1u), g;
         return k <= radeon_max_khz() && radeon_bw_compute(&rd_mem, k, 640, bpp / 8u, 0, &g) == 0;
     }
+    case F_R128: {                              /* (and the DDA can keep its FIFO fed) */
+        u32 k = pclk_khz / (zoom ? zoom : 1u), a, b;
+        return k <= r128_max_khz() && r128_dda_compute(r128_pi.mclk, (k + 5) / 10, bpp, &r128_ramt, &a, &b) == 0;
+    }
     }
     return 0;
 }
@@ -201,7 +248,7 @@ u32 own_pitch_px(u32 w, u32 bpp)
     /* Matrox: the CRTC's offset counts 128 bits (16, 8, 4 pixels at 8, 16, 32 bits); the ViRGE's 8 bytes; NV and
        the Radeon 64 bytes (their CRTCs take 8, their engines' surfaces 64). */
     u32 per = family() == F_VIRGE ? (bpp == 8 ? 8 : 4)
-              : family() == F_NV || family() == F_RADEON ? 64u / (bpp / 8u ? bpp / 8u : 1u)
+              : family() == F_NV || family() == F_RADEON || family() == F_R128 ? 64u / (bpp / 8u ? bpp / 8u : 1u)
               : (bpp == 8 ? 16 : bpp == 16 ? 8 : 4);
     return (w + per - 1) / per * per;
 }
@@ -275,6 +322,35 @@ static int radeon_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoo
     return 0;
 }
 
+static int r128_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
+{
+    struct r128_crtc_set s;
+    struct r128_ppll p;
+    u32 cfg, onoff, v10;
+    if (r128_crtc_compute(t, bpp, pitch_px, zoom, &s) != 0) {
+        kprintf("GLOS-R128 own refused=crtc %ux%u total=%ux%u bpp=%u pitch=%u zoom=%u\n", t->h_active, t->v_active,
+                hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
+        return -1;
+    }
+    if (s.pclk_khz > r128_max_khz() || r128_ppll_compute(s.pclk_khz, &r128_pi, &p) != 0) {
+        kprintf("GLOS-R128 own refused=clock pclk=%u\n", s.pclk_khz);
+        return -1;
+    }
+    /* (the DDA by the clock as the PLL makes it, in 10 kHz: X.org's VclkFreq) */
+    v10 = (r128_pi.ref_10khz * p.fb_div + (u32)p.ref_div * p.post_div / 2) / ((u32)p.ref_div * p.post_div);
+    if (r128_dda_compute(r128_pi.mclk, v10, bpp, &r128_ramt, &cfg, &onoff) != 0) {
+        kprintf("GLOS-R128 own refused=dda pclk=%u\n", p.khz);
+        return -1;
+    }
+    kprintf("GLOS-R128 own %ux%ux%u pclk=%u fb=%u ref=%u post=%u dda=%08x,%08x zoom=%u\n",
+            t->h_active / (zoom ? zoom : 1u), t->v_active / (zoom ? zoom : 1u), bpp, p.khz, p.fb_div, p.ref_div,
+            p.post_div, cfg, onoff, zoom);
+    if (r128_mode_write(r128_mmio, &s, &p, cfg, onoff, sys_delay_us) != 0)
+        kprintf("GLOS-WARN r128-pll update not taken\n");
+    *pclk_khz = p.khz * (zoom ? zoom : 1u);
+    return 0;
+}
+
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz)
 {
     switch (family()) {
@@ -282,6 +358,7 @@ int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pc
     case F_VIRGE: return virge_set(t, bpp, pitch_px, zoom, pclk_khz);
     case F_NV: return nv_set(t, bpp, pitch_px, zoom, pclk_khz);
     case F_RADEON: return radeon_set(t, bpp, pitch_px, zoom, pclk_khz);
+    case F_R128: return r128_set(t, bpp, pitch_px, zoom, pclk_khz);
     }
     return -1;
 }
@@ -309,6 +386,9 @@ void own_start(u32 off)
     case F_RADEON:                              /* (CRTC_OFFSET, 8-aligned: RetroGPU's radeon_set_start) */
         *(volatile u32 *)(rd_mmio + 0x224) = off & ~7u;
         break;
+    case F_R128:                                /* (CRTC_OFFSET, as the Radeon's) */
+        *(volatile u32 *)(r128_mmio + 0x224) = off & ~7u;
+        break;
     }
 }
 
@@ -319,6 +399,7 @@ u32 own_ref_khz(void)
     case F_VIRGE: return 14318;
     case F_NV: return nv_mem.ref_khz;
     case F_RADEON: return rd_pi.ref_10khz * 10u;
+    case F_R128: return r128_pi.ref_10khz * 10u;
     }
     return 0;
 }
