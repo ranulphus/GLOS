@@ -10934,7 +10934,7 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
     # 2: the disk alone, no key: the menu, then GLOS by itself (and 2b's restart: time for two starts, the 486's too).
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=1800, files=False)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk, "--idle", "400"], timeout=1800, files=False)
     try:
         checks["native"] = agent.listening()
         if checks["native"]:
@@ -10958,7 +10958,9 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
                     break
                 time.sleep(3)
             text2 = agent.log()
-            checks["native-reboot"] = back and ver[0] == 0 and text2.count("GLOS-BOOT menu chosen=1 glos") >= 2 \
+            # (by its serial lines: the disk's AUTOEXEC.BAT says HX-DONE at each start, and Loop A ends the run at
+            # the second, so SSH after it may find the emulator gone: glos ver is said, not required)
+            checks["native-reboot"] = back and text2.count("GLOS-BOOT menu chosen=1 glos") >= 2 \
                 and len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)) >= 2
             if not checks["native-reboot"]:
                 info += " back=%s ver=%r chosen=%d mounts=%d" % (back, (ver[0], (ver[1] + ver[2])[-120:]),
