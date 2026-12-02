@@ -1511,10 +1511,11 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child;
                                                    START /WAIT there waits as its EXEC does) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
-    if (!detach && s->tty && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
+    if (!detach && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
         /* N6c: a program of its own machine's, as its profile asks (machine = 1: DPMI, EMS and graphics modes
            are the system VM's yet, N6d-N6f), at a terminal: seamless, its output there as text until it takes
-           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible). Not at the
+           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible); with none
+           (`ssh pc PROG`, N6g.1) a stream, stdout and stderr apart, its exit code the line's. Not at the
            PC's own console (lcon: no alternate screen there; the system VM gives it the PC's screen, as before),
            nor where the folder or the path doesn't fit a machine's DOS (its CDS holds 64 bytes, its EXEC's
            path 127: the system VM's then, as before) */
@@ -1538,8 +1539,10 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                 sh_fmt(dir, sizeof dir, "%s", sd);
         }
         if (want && strlen(mp) < 127 && strlen(dir) < 64) {
+            /* (N6g.1: with no terminal, as `ssh pc PROG` has it, a stream: what it writes to stderr apart, as an
+               agent job's) */
             m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
-                              mjob_kick, s, NDM_SEAMLESS, dir, env, &e);
+                              mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, env, &e);
             if (m) {
                 s->mjob = m;
                 s->job_on = 1;
@@ -1646,6 +1649,8 @@ static void mjob_turn(struct shsess *s)
 
     while ((n = ndm_read(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
         term_bytes(s, s->mbuf, n);
+    while (!s->tty && (n = ndm_read_err(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
+        stream_bytes(s, 1, s->mbuf, n);         /* (no terminal: its stderr apart, N6g.1) */
     if (!done)
         return;
     s->nahead = (u8)ndm_unread(s->mjob, s->ahead, sizeof s->ahead);    /* (typed ahead and never read: the

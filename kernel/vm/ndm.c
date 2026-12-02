@@ -57,6 +57,7 @@
 #define TEXT_PAGES 8u
 #define STUB_SEG  0x0060u               /* the ARPLs every vector points at: 0060:0000-01FFh */
 #define OUT_RING  8192u
+#define ERR_RING  4096u
 #define EFL_VM    0x00020000u
 #define EFL_IF    0x00000200u
 #define EFL_CF    0x00000001u
@@ -102,6 +103,15 @@ struct ndm {
     struct trapframe start;
     char out[OUT_RING];
     u32 head, tail, lost;
+    char eout[ERR_RING];                /* (NDM_SPLIT, N6g.1) what 40h wrote CON by handle 2: its stderr */
+    u32 ehead, etail;
+    int split;
+    struct vuart {                      /* its COM1-COM4 (N6g.1): a line written goes to GLOS's log as the
+                                           system VM's COM1 lines do; nothing comes in */
+        u8 lcr, ier, mcr, scr, dll, dlm;
+        u32 n;
+        char line[160];
+    } com[4];
     volatile int done;
     int code, gone;
     void (*kick)(void *ctx);
@@ -466,6 +476,22 @@ static void slot_free(struct ndm *m)
 }
 
 /* ---- what it writes */
+
+/* (NDM_SPLIT) its stderr: what 40h wrote CON by handle 2, for a reader that keeps the two apart (N6g.1) */
+static void say_err(struct ndm *m, const char *s, u32 n)
+{
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        if (m->ehead - m->etail >= ERR_RING) {
+            m->lost++;
+            continue;
+        }
+        m->eout[m->ehead++ % ERR_RING] = s[i];
+    }
+    if (m->kick)
+        m->kick(m->kick_ctx);
+}
 
 static void say(struct ndm *m, const char *s, u32 n)
 {
@@ -1737,8 +1763,12 @@ static void v_out(struct ndm *m, const char *s, u32 n)
             g_tty(m, (u8)s[i], 7);
         else
             v_tty(m, (u8)s[i]);
-    if (!m->screen || m->line)
-        say(m, s, n);
+    if (!m->screen || m->line) {
+        if (m->split && m->dos.out_handle == 2)
+            say_err(m, s, n);
+        else
+            say(m, s, n);
+    }
 }
 
 /* A text mode set (00h): 0 and 1 40 columns, 2, 3 and 7 80 (7 as 3: a colour screen), 25 rows of 8x16, the screen
@@ -3038,6 +3068,89 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
         kprintf("GLOS-NDOS port %s prog=%s port=%04x\n", dir, m->name, port);
 }
 
+/* ---- its serial ports (N6g.1): COM1-COM4 as 16550As that send at once and never receive. A line written to one
+   goes to GLOS's log (and the serial port GLOS writes its own lines to) whole, as the system VM's COM1 lines do
+   (vdev.c): DOS-GL's HX lines, Loop A's HX-DONE. */
+
+static int com_of(u32 port, u32 *reg)
+{
+    static const u16 base[4] = { 0x3F8, 0x2F8, 0x3E8, 0x2E8 };
+    int k;
+
+    for (k = 0; k < 4; k++)
+        if (port >= base[k] && port < base[k] + 8u) {
+            *reg = port - base[k];
+            return k;
+        }
+    return -1;
+}
+
+static void com_line(struct ndm *m, struct vuart *u)
+{
+    if (u->n && u->line[u->n - 1] == '\r')
+        u->n--;
+    u->line[u->n] = 0;
+    kprintf("%s\n", u->line);
+    u->n = 0;
+    (void)m;
+}
+
+static int com_out(struct ndm *m, u32 port, u8 v)
+{
+    u32 reg;
+    int k = com_of(port, &reg);
+    struct vuart *u;
+
+    if (k < 0)
+        return 0;
+    u = &m->com[k];
+    switch (reg) {
+    case 0:
+        if (u->lcr & 0x80)
+            u->dll = v;
+        else if (v == '\n')
+            com_line(m, u);
+        else if (v != '\r' || u->n) {         /* (a line's own CR kept to its end: dropped there) */
+            u->line[u->n++] = (char)v;
+            if (u->n == sizeof u->line - 1)
+                com_line(m, u);
+        }
+        break;
+    case 1:
+        if (u->lcr & 0x80)
+            u->dlm = v;
+        else
+            u->ier = v;
+        break;
+    case 3: u->lcr = v; break;
+    case 4: u->mcr = v; break;
+    case 7: u->scr = v; break;
+    }
+    return 1;
+}
+
+static int com_in(struct ndm *m, u32 port, u8 *v)
+{
+    u32 reg;
+    int k = com_of(port, &reg);
+    struct vuart *u;
+
+    if (k < 0)
+        return 0;
+    u = &m->com[k];
+    switch (reg) {
+    case 0: *v = (u->lcr & 0x80) ? u->dll : 0; break;
+    case 1: *v = (u->lcr & 0x80) ? u->dlm : u->ier; break;
+    case 2: *v = 0x01; break;                   /* (no interrupt waiting) */
+    case 3: *v = u->lcr; break;
+    case 4: *v = u->mcr; break;
+    case 5: *v = 0x60; break;                   /* (the transmitter empty: a byte goes at once) */
+    case 6: *v = 0xB0; break;                   /* (DCD, DSR, CTS: a cable's other end ready) */
+    default: *v = u->scr; break;
+    }
+    return 1;
+}
+
 static u8 in8(struct ndm *m, u32 port)
 {
     u8 v;
@@ -3046,6 +3159,8 @@ static u8 in8(struct ndm *m, u32 port)
     if (m->full && port >= 0x3B0 && port < 0x3E0)
         return inb(port);                       /* (full-screen: the card's own VGA, N6f) */
     if (sb_in(m, port, &v))
+        return v;
+    if (com_in(m, port, &v))
         return v;
     if (vvga_in(&m->vga, port, &g))             /* (its DAC and CGA's colour register: N6e) */
         return (u8)g;
@@ -3112,6 +3227,8 @@ static void out8(struct ndm *m, u32 port, u8 v)
         return;
     }
     if (sb_out(m, port, v))
+        return;
+    if (com_out(m, port, v))
         return;
     if ((port == 0x3B8 || port == 0x3BF) && (v & 0x03) && !m->hframe[0] && vmem_take(m, m->hframe, 0xB0000, 8) != 0)
         kprintf("GLOS-NDOS hercules prog=%s no-memory\n", m->name);   /* (Hercules' first page: N6e) */
@@ -3699,6 +3816,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->kick_ctx = kick_ctx;
     m->vdos = vdos;
     m->screen = (flags & NDM_SEAMLESS) ? 2 : (flags & NDM_SCREEN) ? 1 : 0;
+    m->split = (flags & NDM_SPLIT) != 0;
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
     vvga_reset(&m->vga);
@@ -3817,6 +3935,16 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         return 0;
     }
     return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err);
+}
+
+u32 ndm_read_err(struct ndm *m, char *buf, u32 room)
+{
+    u32 n = 0, f = irq_save();
+
+    while (n < room && m->etail != m->ehead)
+        buf[n++] = m->eout[m->etail++ % ERR_RING];
+    irq_restore(f);
+    return n;
 }
 
 u32 ndm_read(struct ndm *m, char *buf, u32 room)

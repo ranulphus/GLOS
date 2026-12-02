@@ -11377,6 +11377,48 @@ def nboot_dual_case(profile, card, msdos=False):
         not bad
 
 
+def ndos_job_case(profile, card):
+    """N6g.1 (docs/v1/native-dos.md, N6g): a program run by `ssh pc PROG` with no terminal, whose profile says
+    machine = 1, runs in a machine of its own (GLOS-NDOS end prog=...), as an agent job would in the system VM:
+    ECHOARGS's stdout comes back as the command's output and its stderr line apart, its exit code 7 as the
+    command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
+    system VM's do (DOS-GL's HX lines)."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndjob-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
+                                              "[program SERSAY.COM]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            before = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE")
+            rc, out, err = agent.ssh("C:\\TEST\\ECHOARGS.EXE from afar")
+            ended = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE") - before
+            o, e = out.replace("\r", ""), err.replace("\r", "")
+            checks["machine"] = ended == 1
+            checks["stdout"] = o == "from afar\nnine two six int29\n"
+            checks["stderr"] = e == "echoargs: 2 arguments\n"
+            checks["code"] = rc == 7
+            if not (checks["stdout"] and checks["stderr"] and checks["code"]):
+                info += " rc=%d out=%r err=%r" % (rc, out[-120:], err[-120:])
+            rc2, _, _ = agent.ssh("SERSAY HX-NDJOB com1 from a machine")
+            log = agent.log()
+            checks["com1"] = rc2 == 0 and "\nHX-NDJOB com1 from a machine\n" in log \
+                and "GLOS-NDOS end prog=SERSAY.COM" in log
+            if not checks["com1"]:
+                info += " sersay rc=%d" % rc2
+        agent.ssh("glos exit")
+    finally:
+        agent.wait()
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def ndos_case(profile, card):
     """A native machine (docs/v1/native-dos.md, native-DOS sessions, NS1: kernel/vm/ndm.c): GLOS's second V86 machine,
     no DOS under it, its INT 21h GLOS's own. Through the agent, twice (the first machine's memory and thread
@@ -17791,6 +17833,7 @@ def main():
             res += matrix(ndos_dev_case, cases, a.jobs)
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
+            res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
