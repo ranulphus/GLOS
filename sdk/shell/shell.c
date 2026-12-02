@@ -4518,8 +4518,8 @@ static int run_program(struct sh *s, const char *line, int how)
     args = p;
     if ((strpbrk(line, "<>|") && !s->h->io) || dos_own(s, first)
         || (!s->nbat && s->h->as_typed && s->h->as_typed(s->h->ctx)
-            && !(s->h->own_machine && find_program(s, first, prog, sizeof prog) == 0
-                 && s->h->own_machine(s->h->ctx, prog)))) {
+            && !(s->h->own_machine && s->h->own_machine(s->h->ctx, first)     /* (its name first: no search) */
+                 && find_program(s, first, prog, sizeof prog) == 0 && s->h->own_machine(s->h->ctx, prog)))) {
         /* a pipe, a redirection, a command of DOS's own, or a host that finds programs itself: the line whole
            (in a batch file the shell looks all the same: a batch file named there takes this one's place) */
         sh_fmt(command, sizeof command, "%s", line);

@@ -2130,13 +2130,22 @@ static int h_as_typed(void *ctx)
 static int h_own_machine(void *ctx, const char *prog)
 {
     struct shsess *s = ctx;
-    const char *b = strrchr(prog, '\\');
-    char v[8];
-    size_t n = strlen(prog);
+    const char *b = strrchr(prog, '\\'), *name = b ? b + 1 : strrchr(prog, ':') ? strrchr(prog, ':') + 1 : prog;
+    char v[8], with[20];
+    size_t n = strlen(name);
+    int i;
 
-    if (s->tty || s->local || s->via || !vdos_on() || (n > 4 && !strcmp(prog + n - 4, ".BAT")))
+    if (s->tty || s->local || s->via || !vdos_on() || !n || n > 12 || (n > 4 && !strcmp(name + n - 4, ".BAT")))
         return 0;
-    return kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1';
+    if (strchr(name, '.'))
+        return kcfg_profile_key(name, "machine", v, sizeof v) == 1 && v[0] == '1';
+    for (i = 0; i < 2; i++) {                   /* (a name typed with no extension: a .COM's profile, or an .EXE's) */
+        memcpy(with, name, n);
+        memcpy(with + n, i ? ".EXE" : ".COM", 5);
+        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1 && v[0] == '1')
+            return 1;
+    }
+    return 0;
 }
 
 static void *h_alloc(void *ctx, unsigned n) { (void)ctx; return kmalloc(n); }
