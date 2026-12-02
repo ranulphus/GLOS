@@ -27,6 +27,13 @@ done at bit 1, the 82540's at 8 and 4; the 82543 and 82544 have none). The link 
 inside, read from STATUS. Interrupts as bench H's RTL8169: the card's own mask off in the IRQ handler and on after
 the service (its line stays open for others on it), ICR's causes kept as it clears on reading.
 
+Generation 3 (igb.c) keeps the legacy transmit descriptors but uses its queue 0's own registers (C000h,
+E000h), each queue enabled by its control's bit 25, and the "advanced, one buffer" receive descriptors (SRRCTL):
+the status, errors and length are written back over the buffer's address, so a descriptor given back has its
+address written again. (QEMU's 82576 writes that format whatever SRRCTL says: legacy receive descriptors came back
+in it, unread.) Its copper PHY is powered up and its autonegotiation restarted through MDIC after the reset (QEMU's
+waits for the restart before it says the link).
+
 Generation 2's start differs (the 8257x and ICH manuals): the card's PCIe master disabled and its pending bit seen
 clear before the reset; after it the NVM's load waited for (the 82571/72's EECD auto-read, the 82573/74/83's
 EEMNGCTL configuration done, the ICH's LAN_INIT_DONE, then cleared); CTRL_EXT.DRV_LOAD set (cleared again at leave,
