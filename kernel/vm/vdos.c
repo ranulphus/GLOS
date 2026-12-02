@@ -225,6 +225,17 @@ static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *
         kprintf("GLOS-NATIVE ide-%s failed lba=%u n=%u r=%d status=%02x err=%02x chan=%x\n", write ? "write" : "read",
                 (u32)(n->base + lba), count, r, n->dev->status, n->dev->err, n->dev->ch ? n->dev->ch->base : 0u);
     }
+    /* Still failing after the driver's own reset and retry (ata.c's transfer): the volume is the BIOS's calls from
+       now on, as a mount that fails is (mount_c), and this call is made again through them where it may be (the
+       VM thread's: the BIOS). The P3's Maxtor, 2026-12-02: every write timed out, the drive busy, and with no way
+       round it the volume's files hung and one was left cut short. */
+    if (r && n->bd) {
+        kprintf("GLOS-NATIVE ide-gives-up disk=%02x base=%u resets=%u: the BIOS's calls from now on\n",
+                (u32)n->bd->dl, (u32)n->base, n->dev->resets);
+        n->dev = 0;
+        if (current == vm.thread)
+            r = bios_rw(n->bd, write, (u32)(n->base + lba), buf, count);
+    }
     return r != 0;
 }
 

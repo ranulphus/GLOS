@@ -45,6 +45,7 @@ struct ata_dev {
     unsigned cyls, heads, spt;          /* the current CHS translation (for drives without LBA) */
     char model[41], serial[21];
     unsigned char err, status;          /* the last command's error and status registers */
+    unsigned resets;                    /* soft resets after a command that timed out (transfer's retry) */
     unsigned short id[256];             /* IDENTIFY (PACKET) DEVICE's words */
 };
 
