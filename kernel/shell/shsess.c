@@ -2289,8 +2289,13 @@ static void lfn_probe(struct shsess *s, int drive)
     s->q.r[0].di = PATH2_AT;
     if (made(s) == 0 && s->q.r[0].ax != 0x7100 && (s->q.r[0].bx & 0x4000)) {
         s->sh.lfn = 1;
-    } else if (s->q.error == 0x7100 && drive != 2) {
-        s->nolfn |= 1u << drive;                /* (a CD's drive, say: C:'s asked, where the DOS may have them) */
+    } else if (drive != 2) {
+        /* (C:'s asked, where the DOS may have them: a CD's drive says 7100h; a drive with nothing in it can't say
+           (not ready). Until 2026-12-02 only 7100h asked again: a session started on an empty A: or D: kept short
+           names for good, natively too, as the current drive the scripts before it had left: term.txt's long
+           names came and went with the order of a full run.) */
+        if (s->q.error == 0x7100)
+            s->nolfn |= 1u << drive;
         s->lfn_known = 0;
         lfn_probe(s, 2);
     }
