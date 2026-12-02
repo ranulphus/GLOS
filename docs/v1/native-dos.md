@@ -491,9 +491,9 @@ second V86 machine, the one N6 needs anyway. What it is:
     (`kernel/ndos/`); Loop A: test programs of GLOS's own (Open Watcom), the census's programs. **Part 1 built
     2026-11-22:** `kernel/ndos/dos21.c`, GLOS's own INT 21h over the groundwork, plain C over a machine's memory
     and registers (`tests/host/dos21_test.c` runs programs' calls simulated). A machine's low memory: the vector
-    table, the List of Lists (0540h), DOS's own bytes and swappable area (05F0h), the ARPLs (0600h), the file
-    table (0800h), a root PSP of GLOS's own (1180h, its own parent: where the first program's five handles come
-    from), the memory chain from 1280h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
+    table, DOS's own bytes and swappable area (05A0h), the ARPLs (0600h), the file table (0800h), the List of Lists
+    (1156h: 0113:0026h, as MS-DOS's at its data segment's 26h; 0540h until 2026-12-02), a root PSP of GLOS's own
+    (11D0h, its own parent: where the first program's five handles come from), the memory chain from 12D0h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
     PSP, its return in the child's INT 22h, the child's INT 22h-24h given back, its handles closed and memory freed);
     4B01h and 4B03h; 31h; devices by name in any folder; 03h for a folder on the way that isn't there. Answered:
     00h, 02h, 06h (output), 09h, 0Bh, 0Dh, 0Eh, 19h, 1Ah, 25h, 29h, 2Ah-2Fh, 30h, 31h, 33h, 34h-36h, 38h, 39h-43h,
@@ -609,7 +609,7 @@ bootinfo); and the ways out (`glos exit` back to DOS, DOWN, /ROUNDTRIP).
   stub, the agent, sessions, apps and the DPMI host's ends work as they do, and the DOS server works unchanged
   (its INT 21h, made by the stub, is answered by GLOS's DOS). Moving the kernel's own files off the DOS server
   onto `fsv.c` is a later cleanup, not a condition of native boot.
-- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-1280h; the system VM's
+- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-12D0h; the system VM's
   first 64 KB hold the loader (GLOS's boot sector loads it at 0060:0000), so there GLOS's DOS puts its tables in
   a block of its own (owner 0008h, as DOS's) after the loader's.
 - **No wait blocks the system VM's thread in a trap.** A native machine's thread is its own; the system VM's

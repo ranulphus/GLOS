@@ -577,6 +577,8 @@ int main(void)
     CHECK(w(lin(r.es, r.bx) - 2) == dos_layout_machine.first_mcb && w(lin(r.es, r.bx) + 4) == (dos_layout_machine.sft & 0xF)
           && w(lin(r.es, r.bx) + 6) == (dos_layout_machine.sft >> 4) && !memcmp(mem + lin(r.es, r.bx) + 0x2C, "NUL     ", 8),
           "52h's list");
+    CHECK(r.bx == 0x26 && r.es >= 0x70 && r.es < dos_layout_machine.first_mcb && w(lin(r.es, 0x8C)) == 0xFFFF,
+          "52h at ES:0026h (MS-DOS's place; MEM reads ES:008Ch, no upper memory) %04x:%04x", r.es, r.bx);
     call(&r, 0x5D06);
     CHECK(!(r.flags & 1) && lin(r.ds, r.si) == dos_layout_machine.sda && r.cx == DOS_SDA_SIZE, "5D06h");
     r.ds = psp;
@@ -1561,6 +1563,24 @@ int main(void)
     for (i = 0; i < FSV_NODES; i++)
         CHECK(vol.node[i].refs == 0, "node %u still open after dos_m_close", i);
 
+    /* ---- the system VM's DOS on a native boot, the loader's PSP at 007Ch (GLOSLDR.SYS's): the List of Lists low,
+       at 0070:0026h under the first MCB (007Bh), as MS-DOS's MEM reads it (2026-12-02) */
+    {
+        unsigned s2;
+
+        memset(mem, 0, SIZE);
+        memset(mem + 0x7C0, 0x55, (0x1744 - 0x7C) * 16);
+        mem[0x7C0] = 0xCD, mem[0x7C1] = 0x20;
+        res = dos_m_init_vm(&m, mem, SIZE, 0x7C, 0x1744, 0x9FC0, &vol, 2, 437, 0x840, &s2);
+        m.out = con, m.now = now, m.wait = no_more, m.idle = idle;
+        CHECK(res == 0 && dos_mem_check(&m.mcb) == 0 && m.lay.lol == 0x726, "init_vm, PSP 007Ch: %d %05lx", res,
+              m.lay.lol);
+        call(&r, 0x5200);
+        CHECK(r.es == 0x70 && r.bx == 0x26 && w(0x724) == 0x7B && w(0x78C) == 0xFFFF && mem[0x7B0] == 'M',
+              "52h at 0070:0026h, the first MCB 007Bh at its -2, no upper memory at ES:008Ch: %04x:%04x %04x",
+              r.es, r.bx, w(0x724));
+        CHECK(lin(m.lay.sda, 0) >= 0x90000, "the swappable area still in the block at the top %05lx", m.lay.sda);
+    }
     /* ---- the system VM's DOS on a native boot: the loader there adopted (dos_m_init_vm) */
     {
         struct dos_m *vm = &m;
@@ -1578,10 +1598,13 @@ int main(void)
               mem[0x780], w(0x781), w(0x783));
         CHECK(dos_cur_psp(vm) == 0x79 && w(0x790 + 0x16) == 0x79 && mem[0x790 + 0x18] == 1 && w(0x790 + 0x32) == 20,
               "the loader the running program, its own parent, its handles");
-        top = (unsigned)((vm->lay.lol - 0x12) >> 4);
+        top = (unsigned)((vm->lay.sda - 0x70 - 0x26) >> 4);
         CHECK(vm->lay.lol > 0x90000 && w((top - 1) * 16 + 1) == 8 && mem[(top - 1) * 16] == 'Z', "DOS's tables at "
               "the top %05lx", vm->lay.lol);
         CHECK(memcmp(mem + 0x890, "\x55\x55", 2) == 0, "the loader's memory past its PSP left as it was");
+        call(&r, 0x5200);
+        CHECK(r.bx == 0x26 && lin(r.es, r.bx) == vm->lay.lol && w(lin(r.es, 0x8C)) == 0xFFFF,
+              "52h: no room under the loader, the table at the top, ES:0026h %04x:%04x", r.es, r.bx);
         /* the stub's own first calls: its block made small, an environment, a program run and back */
         r.es = 0x79, r.bx = 0xC0;
         r.cs = 0x89, r.ip = 0x10, r.ss = 0x89, r.sp = 0x800, r.ds = 0x89;

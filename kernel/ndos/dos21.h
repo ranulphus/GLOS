@@ -27,7 +27,7 @@ struct dos_regs86 {
 #define DOS_SDA_SIZE  0x30u             /* the swappable data area's bytes (5D06h) */
 
 /* Where a machine's DOS keeps its tables (linear addresses; segments in paragraphs). A native machine's are
-   dos_layout_machine's, in its DOS area (0500h-1280h); the system VM's on a native boot are after the loader's
+   dos_layout_machine's, in its DOS area (0500h-12D0h); the system VM's on a native boot are after the loader's
    memory (kernel/vm/vdos.c). */
 struct dos_layout {
     unsigned long lol;                  /* the List of Lists (52h; its words from lol - 12h) */

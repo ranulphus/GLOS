@@ -340,6 +340,8 @@ static void bios_fill(struct ndm *m)
     b[BIOS_RESET - 0xF000u] = 0x63, b[BIOS_RESET - 0xF000u + 1] = 0xC0;
                                                 /* (FFFF:0000, the reset: JMP F000:F0F0 as a BIOS's, an ARPL there) */
     b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
+    m->mem[0x413] = (u8)(LOW_END >> 10), m->mem[0x414] = (u8)(LOW_END >> 18);  /* (the BDA's memory size: 640 KB,
+                                                   INT 12h's answer) */
     {
         static const u8 xms[] = { 0xEB, 0x03, 0x90, 0x90, 0x90, 0x63, 0xC0, 0xCB };
         u8 *h = m->mem + EMM_SEG * 16u;
@@ -1020,6 +1022,10 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         video(m, tf);
     else if (n == 0x1A)
         clock_int(m, tf);
+    else if (n == 0x12)                         /* (the base memory's KB, the BDA's: MS-DOS 7.1's MEM sizes the
+                                                   conventional memory by it; unanswered, its AX was left and MEM
+                                                   said 25,088K, 2026-12-02) */
+        LO16(tf->eax, m->mem[0x413] | (u32)m->mem[0x414] << 8);
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1687)
         dpmi_1687(tf);                          /* (the DPMI host, its entry in its BIOS page: N6d) */
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x4300 && m->xms)
