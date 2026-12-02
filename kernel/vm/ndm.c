@@ -354,8 +354,6 @@ static void bios_fill(struct ndm *m)
     b[BIOS_RESET - 0xF000u] = 0x63, b[BIOS_RESET - 0xF000u + 1] = 0xC0;
                                                 /* (FFFF:0000, the reset: JMP F000:F0F0 as a BIOS's, an ARPL there) */
     b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
-    m->mem[0x413] = (u8)(LOW_END >> 10), m->mem[0x414] = (u8)(LOW_END >> 18);  /* (the BDA's memory size: 640 KB,
-                                                   INT 12h's answer) */
     {
         static const u8 xms[] = { 0xEB, 0x03, 0x90, 0x90, 0x90, 0x63, 0xC0, 0xCB };
         u8 *h = m->mem + EMM_SEG * 16u;
@@ -988,12 +986,13 @@ static void clock_int(struct ndm *m, struct trapframe *tf)
         pci_bios(m, tf);
         return;
     }
-    if (((tf->eax >> 8) & 0xFF) == 0x00) {      /* ticks since midnight (18.2065 a second), no midnight passed */
-        u32 ticks = clock_local() % 86400u * 18206u / 1000u;
-
-        LO16(tf->ecx, ticks >> 16);
-        LO16(tf->edx, ticks);
-        tf->eax &= 0xFFFFFF00u;
+    if (((tf->eax >> 8) & 0xFF) == 0x00) {      /* ticks since midnight: the BDA's, which its IRQ 0 counts (bda()
+                                                   set it from the clock; until 2026-12-02 the clock's seconds
+                                                   made into ticks here, a second's steps: PCILIST TIME read 0 ms) */
+        LO16(tf->ecx, rd16(0x46E));
+        LO16(tf->edx, rd16(0x46C));
+        tf->eax = (tf->eax & 0xFFFFFF00u) | m->mem[0x470];
+        m->mem[0x470] = 0;                      /* (midnight passed: said once, as the BIOS says it) */
         return;
     }
     if (((tf->eax >> 8) & 0xFF) == 0x02) {      /* the RTC's time, BCD (N6b: the PC's clock, as its ports read it) */
