@@ -45,6 +45,7 @@ int rtl8169_probe(void);                 /* (bench H) the RTL8169/8110 family, k
 int e100_probe(void);
 int e1000_probe(void);                  /* (the owner, 2026-12-02) Intel's PRO/1000 family, kernel/drv/e1000.c */
 int igb_probe(void);                    /* ... and its igb generation (82575 to I211), kernel/drv/igb.c */
+int bge_probe(void);                    /* (the owner, 2026-12-02) Broadcom NetXtreme 5705-plus, kernel/drv/bge.c */
 int rhine_probe(void);
 int pcnet_probe(void);                  /* (phase H) AMD PCnet-PCI, kernel/drv/pcnet.c */
 int tulip_probe(void);                  /* (phase H) DEC's 21140 and 21143, kernel/drv/tulip.c */
