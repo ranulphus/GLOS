@@ -2955,6 +2955,9 @@ static void video(struct ndm *m, struct trapframe *tf)
     }
     if (ah == 0x00) {
         g_mode(m, al);
+        if (m->split && !m->full && gfx(m))
+            m->sw_req = 2;                      /* (no terminal to show its window, N6g.1: the PC's own screen, as a
+                                                   system VM job's graphics have it; Alt+Enter's way, N6f.3) */
         return;
     }
     if (g_video(m, tf))

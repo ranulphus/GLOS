@@ -11382,14 +11382,18 @@ def ndos_job_case(profile, card):
     machine = 1, runs in a machine of its own (GLOS-NDOS end prog=...), as an agent job would in the system VM:
     ECHOARGS's stdout comes back as the command's output and its stderr line apart, its exit code 7 as the
     command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
-    system VM's do (DOS-GL's HX lines)."""
+    system VM's do (DOS-GL's HX lines). N6g.1b: GFXTEST's 13h, with no terminal to show its window, on the PC's own
+    screen (glos shot: its picture), and its end said on stdout."""
+    import threading
     tag = "%s-%s" % (profile, card)
     name = "ndjob-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
-                                              "[program SERSAY.COM]", "machine = 1"])
+                                              "[program SERSAY.COM]", "machine = 1", "[program GFXTEST.EXE]",
+                                              "machine = 1"])
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+                                        "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                                         "--file", cfg + "=/TEST/GLOS.CFG",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
@@ -11411,6 +11415,27 @@ def ndos_job_case(profile, card):
                 and "GLOS-NDOS end prog=SERSAY.COM" in log
             if not checks["com1"]:
                 info += " sersay rc=%d" % rc2
+            w, h, pix = vga_picture(gfxtest_state("13"))     # (as N6f.3's Alt+Enter case has 13h's)
+            res, out_dir = {}, os.path.join(ROOT, "out", agent.proc.run_name)
+
+            def run():
+                res["r"] = agent.ssh("C:\\TEST\\GFXTEST.EXE 13 20", timeout=300)
+            t = threading.Thread(target=run)
+            t.start()
+            found, t0, k = (None, None), time.time(), 0
+            while time.time() - t0 < 60 and t.is_alive() and (found[0] is None or found[1] >= w * h // 100):
+                time.sleep(3)
+                k += 1
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+                fn = os.path.join(out_dir, "job13-%d.png" % k)
+                open(fn, "wb").write(p.stdout)
+                found = find_picture(fn, w, h, pix, 1, 1)
+            checks["gfx-full"] = found[0] is not None and found[1] < w * h // 100
+            t.join()
+            r = res.get("r") or (255, "", "")
+            checks["gfx-ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            if not checks["gfx-full"]:
+                info += " 13h at %s, %s differ" % found
         agent.ssh("glos exit")
     finally:
         agent.wait()
