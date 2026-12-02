@@ -2237,9 +2237,24 @@ static void vesa_back(struct ndm *m)
 int ndm_lfb_ok(u32 phys, u32 size)
 {
     struct ndm *m = machine();
+    const struct pci_dev *card = 0;
+    u32 base, k;
 
-    return m && m->full && m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram
-           && phys + size > phys;
+    if (!m || !m->full || phys + size <= phys)
+        return 0;
+    if (m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram)
+        return 1;
+    /* (N6g.2: any memory BAR of that card, its control registers too, as DOS-GL's HAL maps them; no other
+       device's) */
+    if (!pci_lfb_range(&base, &card) || !card)
+        return 0;
+    for (k = 0; k < 6; k++) {
+        u32 b = card->bar[k] & ~0xFu;
+
+        if (!(card->bar[k] & 1) && b && card->bar_size[k] && phys >= b && phys + size <= b + card->bar_size[k])
+            return 1;
+    }
+    return 0;
 }
 
 /* A mode a window shows (N6e) that the card has too: text, CGA's 4, 5, 6, chained 13h. */
