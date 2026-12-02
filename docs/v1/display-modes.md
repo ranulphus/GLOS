@@ -177,8 +177,17 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
    behaviour from X.Org's MIT drivers (s3virge, nv, r128, ati); and in GLOS an own-mode interface (the largest
    clock, a timing set from a BIOS base mode of the depth, the display start) that display.c calls for any card,
    Matrox's the first. The ViRGE first: 86Box models its CRTC (CR5D/CR5E's overflows) and its clock (SR12/SR13:
-   (M+2)/((N+2)x2^R) x 14.318 MHz), so its Loop A cases come before bench C. The FX 5200 (NV34) is the owner's
-   to choose when M8 starts.
+   (M+2)/((N+2)x2^R) x 14.318 MHz), so its Loop A cases come before bench C. The FX 5200 (NV34): the owner, 2026-12-01,
+   "Yes, after TNT2".
+   **NV (TNT/TNT2, then the FX 5200), designed 2026-12-02 from X.org's MIT nv driver 2.1.23 (local:
+   ~/bench-archive/nv10-src):** a mode of GLOS's own written over a BIOS mode of the depth, as on Matrox and the ViRGE:
+   the CRTC's VGA registers and NV's extended ones (the overflows CR25/CR2D/CR41-style, the row's CR19/CR13, the
+   pixel format left as the BIOS's), the VPLL (PRAMDAC 0508h: M, N, P, one stage on the TNT2 (CalcVClock), two on
+   NV31 and later (CalcVClock2Stage: the FX 5200)), and the FIFO's arbitration (nv4/nv10CalcArbitration: burst and
+   low-water from the pixel clock, the memory clock and its width), which a BIOS mode of a lower clock leaves too
+   low for a higher one: recomputed for each mode, or the CRTC starves (the ViRGE's FIFO has the same question,
+   bench C to answer). Silicon only (86Box has no NV card): the TNT2 where the owner puts one, the FX 5200 on bench G
+   (m925g), the refresh check (M10) the first guard; the NV11 stays out (its PLL writes lock it: docs/nv10.md).
 9. **M9, 4:3 on widescreen:** a mode narrower than the monitor's shape centred with bars (the native timing with
    borders, or drawn), as a choice beside the monitor's own stretching.
    **Built 2026-12-01 (branch `modes-m8`):** `[display] aspect = stretch | centre` (the Control Panel's "Narrow
