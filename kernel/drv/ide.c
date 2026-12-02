@@ -125,6 +125,9 @@ static void k_hold(void *ctx, int on)
 
 void ide_hold(int on) { k_hold(0, on); }
 
+/* (a failure's log line: how deep the channels' hold is, 0 none, and whether this thread has it) */
+unsigned ide_hold_depth(void) { return held | (holder == current ? 0x80000000u : 0); }
+
 void ide_release(void)
 {
     int i;

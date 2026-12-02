@@ -222,8 +222,16 @@ static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *
     if (r && said < 8) {                        /* (what the drive said, the first few times: bench H's VIA SATA
                                                    in native mode reads its sector 0 but fails a mount's reads) */
         said++;
+        u32 at, lc = cache_last_cmd(&at);
+
         kprintf("GLOS-NATIVE ide-%s failed lba=%u n=%u r=%d status=%02x err=%02x chan=%x\n", write ? "write" : "read",
                 (u32)(n->base + lba), count, r, n->dev->status, n->dev->err, n->dev->ch ? n->dev->ch->base : 0u);
+        /* (who else had the drive: the last command the cache's port watch saw, made by the cache's own BIOS call
+           (inside) or not, and how long ago; the channels' hold; the cache inside the BIOS now. The 486's Quantum,
+           2026-12-02: DRQ set at a command's start, status 58h, with no command of GLOS's unfinished) */
+        kprintf("GLOS-NATIVE ide-who last=%02x inside=%u ago=%ums hold=%u mine=%u cache_busy=%d vm=%d\n",
+                lc & 0xFF, (lc >> 8) & 1, lc ? (timer_ticks() - at) * 1000u / 1024u : 0u, ide_hold_depth() & 0xFFFF,
+                ide_hold_depth() >> 31, cache_busy(), current == vm.thread);
     }
     /* Still failing after the driver's own reset and retry (ata.c's transfer): the volume is the BIOS's calls from
        now on, as a mount that fails is (mount_c), and this call is made again through them where it may be (the
