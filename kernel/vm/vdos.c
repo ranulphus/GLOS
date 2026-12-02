@@ -229,9 +229,10 @@ static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *
         /* (who else had the drive: the last command the cache's port watch saw, made by the cache's own BIOS call
            (inside) or not, and how long ago; the channels' hold; the cache inside the BIOS now. The 486's Quantum,
            2026-12-02: DRQ set at a command's start, status 58h, with no command of GLOS's unfinished) */
-        kprintf("GLOS-NATIVE ide-who last=%02x inside=%u ago=%ums hold=%u mine=%u cache_busy=%d vm=%d\n",
-                lc & 0xFF, (lc >> 8) & 1, lc ? (timer_ticks() - at) * 1000u / 1024u : 0u, ide_hold_depth() & 0xFFFF,
-                ide_hold_depth() >> 31, cache_busy(), current == vm.thread);
+        kprintf("GLOS-NATIVE ide-who last=%02x inside=%u ago=%ums hold=%u mine=%u cache_busy=%d vm=%d drq_left=%u "
+                "drq_status=%02x after=%02x\n", lc & 0xFF, (lc >> 8) & 1, lc ? (timer_ticks() - at) * 1000u / 1024u
+                : 0u, ide_hold_depth() & 0xFFFF, ide_hold_depth() >> 31, cache_busy(), current == vm.thread,
+                n->dev->drq_left, n->dev->drq_status, n->dev->drq_cmd);
     }
     /* Still failing after the driver's own reset and retry (ata.c's transfer): the volume is the BIOS's calls from
        now on, as a mount that fails is (mount_c), and this call is made again through them where it may be (the
@@ -529,7 +530,9 @@ static void mount_c(void)
            first sector read once, then I/O errors): the BIOS's calls again, which read it */
         if (r == 0 || cbios || !cdev || !bdsk || (!asked && bios_rw(bdsk, 0, 0, s0, 1) != 0))
             break;
-        kprintf("GLOS-NATIVE step=c dl=%02x disk=%s mount=%d: by the BIOS's calls again\n", dl, cdev->model, r);
+        kprintf("GLOS-NATIVE step=c dl=%02x disk=%s mount=%d status=%02x err=%02x drq_left=%u drq_status=%02x "
+                "after=%02x: by the BIOS's calls again\n", dl, cdev->model, r, cdev->status, cdev->err, cdev->drq_left,
+                cdev->drq_status, cdev->drq_cmd);
         memset(&own, 0, sizeof own);
         cdev = 0, cbios = 1;
     }

@@ -88,7 +88,13 @@ static int select_dev(struct ata_dev *d, unsigned bits)
     r = not_busy(ch, ATA_T_CMD, &s);
     if (r)
         return r;
-    return (s & S_DRQ) ? ATA_EDEVICE : ATA_OK;  /* (DRQ left over from something unfinished) */
+    if (s & S_DRQ) {                            /* (DRQ left over from something unfinished: what, said) */
+        d->drq_left++;
+        d->drq_status = s;
+        d->drq_cmd = d->last_cmd;
+        return ATA_EDEVICE;
+    }
+    return ATA_OK;
 }
 
 /* The end of a command: the status register read (which clears a pending interrupt), the interrupt allowed
@@ -158,6 +164,7 @@ static int identify(struct ata_dev *d, unsigned cmd)
     if (r)
         return finish(d, r);
     out(ch, R_STATUS, cmd);
+    d->last_cmd = (unsigned char)cmd;
     settle(ch);
     if (!alt(ch)) {                     /* (status 0: no device there, the other answering for it) */
         control(ch, 0);
@@ -188,6 +195,7 @@ static void set_multiple(struct ata_dev *d)
     }
     out(ch, R_COUNT, m);
     out(ch, R_STATUS, 0xC6);
+    d->last_cmd = 0xC6;
     settle(ch);
     if (finish(d, block_ready(d, ATA_T_CMD, 0)) == ATA_OK)
         d->multiple = m;
@@ -406,6 +414,7 @@ static int issue(struct ata_dev *d, unsigned long lo, unsigned long hi, unsigned
         out(ch, R_LBA2, (cyl >> 8) & 0xFF);
     }
     out(ch, R_STATUS, cmd);
+    d->last_cmd = (unsigned char)cmd;
     settle(ch);
     return ATA_OK;
 }
