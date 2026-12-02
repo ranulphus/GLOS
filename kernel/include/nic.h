@@ -42,6 +42,7 @@ int rtl8139_probe(void);
 int rtl8169_probe(void);                 /* (bench H) the RTL8169/8110 family, kernel/drv/rtl8169.c; an
                                            RTL8139C+ in C+ mode with /RTLCPLUS */
 int e100_probe(void);
+int e1000_probe(void);                  /* (the owner, 2026-12-02) Intel's PRO/1000 family, kernel/drv/e1000.c */
 int rhine_probe(void);
 int pcnet_probe(void);                  /* (phase H) AMD PCnet-PCI, kernel/drv/pcnet.c */
 int tulip_probe(void);                  /* (phase H) DEC's 21140 and 21143, kernel/drv/tulip.c */
