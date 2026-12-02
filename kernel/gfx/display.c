@@ -1330,6 +1330,10 @@ static int mode_set(void)
         d.half = 0, d.half_bytes = 0;
     }
     d.drawn = 0;
+    /* (a drawn quarter's mode is the BIOS's of the whole size: kept in d.mode, a set again (a session's end) would
+       take it for the quarter's own: found anew) */
+    if (d.mode && !bios_has_depth(d.w, d.h, d.bpp) && own_find(d.w, d.h) < 0 && drawn_find(d.w, d.h) >= 0)
+        d.mode = 0;
     if (!d.mode && !bios_has_depth(d.w, d.h, d.bpp) && own_find(d.w, d.h) < 0 && drawn_find(d.w, d.h) >= 0) {
         u32 w = d.w, h = d.h;                   /* (a quarter drawn doubled: the BIOS's mode of the whole size) */
         int di = drawn_find(w, h);

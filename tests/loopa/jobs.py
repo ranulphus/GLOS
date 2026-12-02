@@ -6452,14 +6452,18 @@ def quarter_case(profile, vcard, card, way):
             checks["shot"] = pic is not None and pic[0] == ww and pic[1] == wh
             if pic and checks["shot"]:          # (every pixel two by two, and something on the screen)
                 w, px = pic[0], pic[2]
-                odd = 0
+                odd, box = 0, None
+                open(os.path.join(ROOT, "out", "quarter-" + tag, "shot.png"), "wb").write(p.stdout)
                 for y in range(0, pic[1], 2):
                     for x in range(0, w, 2):
                         a = px[(y * w + x) * 3:(y * w + x) * 3 + 3]
                         if (a != px[(y * w + x + 1) * 3:(y * w + x + 1) * 3 + 3]
                                 or a != px[((y + 1) * w + x) * 3:((y + 1) * w + x) * 3 + 3]):
                             odd += 1
+                            box = (min(box[0], x), min(box[1], y), max(box[2], x), max(box[3], y)) if box else (x, y, x, y)
                 info += " odd=%d colours=%d" % (odd, len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97))))
+                if box:
+                    info += " box=%d,%d-%d,%d" % box
                 checks["doubled"] = odd == 0
                 checks["drawn"] = len(set(px[i:i + 3] for i in range(0, len(px), 3 * 97))) > 2
         checks["exit"] = agent.ssh("glos exit")[0] == 0
