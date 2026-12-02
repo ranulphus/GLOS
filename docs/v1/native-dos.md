@@ -1833,6 +1833,67 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
   port-trap cost of mode X against the TSS's I/O map).
 
+### N6g, the design (2026-12-02, before building; for the owner's review)
+
+**The aim** (the plan above): every DOS program in a machine of its own; the system VM keeps only GLOS's own calls
+to the BIOS; apps become processes of their own. Then two DOS programs never share a DOS, a crash ends one
+machine, and the DOS server, the stub's EXEC loop and `serve()` can go (hosted mode's end, steps 2 and 3).
+
+**Where programs run today, natively** (a survey of `shsess.c`, `agent.c`, `ndm.c`, 2026-12-02): a machine only
+for a program started from a terminal session (SSH or the Terminal app), with no redirection, whose profile says
+`machine = 1`. Everything else is the system VM's: `ssh pc COMMAND` with no terminal (DOS-GL's runner and the
+gate's suites), the PC's own console, batch files and AUTOEXEC.BAT, `<`, `>` and `|`, START, GLOS's COMMAND.COM's
+children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call by `serve()`).
+
+**What machines lack** (each is a step below):
+- **No terminal.** A machine's console output is one stream with no handle (`con_out`); the agent's jobs keep
+  stdout and stderr apart, give an exit code, and are listed, waited for and killed by number (`glos ps`, `glos
+  kill`). A machine has no COM ports: DOS-GL's HX lines (port 3F8h) are the log's in the system VM.
+- **The PC's other drives.** Floppies, CD drives (MSCDEX, CD audio), mounted images: the system VM's alone.
+- **Hardware for DOS-GL and the games.** No PCI BIOS (INT 1Ah B1xxh); the card's ports and memory are a
+  full-screen machine's (N6f) but not its MMIO control registers by DPMI 0800h, bus-master memory (physical
+  addresses), or GLOS's own INT 2Fh API (MTRR, idle).
+- **COMMAND.COM.** Batch files, redirection, pipes, FOR, CALL and START are GLOS's COMMAND.COM's (cmdcom.c), which
+  runs in the system VM; a machine runs one program.
+- **The PC's console** (`lcon`): its programs are given the PC's screen and keyboard by the system VM.
+- **Resident programs**: a TSR loaded by AUTOEXEC.BAT (a mouse driver, DOSLFN, a CD driver) is the system VM's;
+  a machine starts clean.
+
+**The steps** (each its own merge, its Loop A proof, the gate natively):
+1. **N6g.1, jobs without a terminal in machines** (`profile machine = 1` still asks): a machine's output by handle
+   (stdout, stderr), its exit code, the agent's job number, `glos ps`/`glos kill`/the wait as a system-VM job's;
+   COM1-COM4 in a machine: written lines to the log as the system VM's are (or to the port when a cable link has
+   it). Loop A: the dos and dpmi suites' jobs run with `machine = 1` give the same output, codes and HX lines.
+2. **N6g.2, the rest of the PC in machines:** the system VM's floppies, CD drives and images (MSCDEX's calls and
+   CD audio through `cdrom.c`, as the system VM's MSCDEX has them; a floppy's sectors through the VM thread, as
+   `rw_off_vm` does); INT 1Ah's PCI BIOS; DPMI 0800h for the full-screen card's MMIO; DPMI 0506h's physical
+   addresses (bus mastering); GLOS's INT 2Fh API. Loop A: GLQuake with CD audio, DOS-GL's conformance, Quake 2
+   from a CD image, all in machines.
+3. **N6g.3, COMMAND.COM in a machine:** GLOS's COMMAND.COM runs in the machine as a program does (batch files,
+   redirection, pipes, FOR, CALL, START /WAIT); `ssh pc COMMAND` and the shell's batch files run there. Loop A:
+   the shell's batch and redirection cases with `machine = 1`.
+4. **N6g.4, resident programs:** a machine's own AUTOEXEC (`[program NAME] autoexec = FILE.BAT`, and a
+   `[dos] autoexec` every machine runs first): its TSRs are that machine's. Loop A: CuteMouse and DOSLFN from a
+   machine's AUTOEXEC.
+5. **N6g.5, every program in a machine by default** (`machine = 0` in a profile keeps it in the system VM while
+   this settles): the gate's suites, the census and the benches (DOS-GL's runner on bench A, the P3, the 486)
+   unchanged in their results. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
+6. **N6g.6, apps as processes of their own** (GLOS's and ROSS's together: the app API is GLOS's): an app's DOS
+   context its own, `serve()` gone. Design first, with GLOS.
+7. **N6g.7, the system VM a BIOS host:** the stub's EXEC loop and sessions go; GLOS's VBE modes for DPMI programs
+   and the console's 132-column text move into a full-screen machine's INT 10h; hosted mode's end step 2 may then
+   take the DOS server with it.
+
+**What doesn't change:** a machine's 640 KB and its profile's caps; Ctrl+Alt+Tab and Alt+Enter (N6f); the
+shell's commands, which are the kernel's; hosted GLOS (until step 2 of hosted mode's end), which keeps the system
+VM's DOS.
+
+**Questions for the owner:**
+- The default (step 5): every DOS program in a machine once steps 1-4 pass the gate, with `machine = 0` as the way
+  back for a program that needs it (recommended), or machines only where a profile asks, for good.
+- Resident programs (step 4): a `[dos] autoexec` every machine runs first, plus a profile's own (recommended), or
+  only the profile's.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
