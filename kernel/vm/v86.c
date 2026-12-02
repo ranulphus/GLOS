@@ -375,12 +375,24 @@ static void (*chain[16][CHAIN])(struct trapframe *);
 #define STALL 64
 static u32 line_n[16], line_since, flight_since[16];
 
+/* (bench H, 2026-12-01) This interrupt of the line was a device of GLOS's: its handler found its own device asking
+   (vm_irq_mine). Not given to the VM then: a BIOS's disk handler takes any interrupt of its line for its transfer's
+   end, and bench H's (its SATA on IRQ 10, with GLOS's network card and HD Audio) then gave back sectors it had not
+   read yet, without an error: every volume mounted by its calls failed. */
+static volatile u16 mine_lines;
+void vm_irq_mine(int irq)
+{
+    if (irq >= 0 && irq < 16)
+        mine_lines |= (u16)(1u << irq);
+}
+
 static void chained(struct trapframe *tf)
 {
     u32 irq = (tf->vec - IRQ_BASE_MASTER) & 15, k;
+    mine_lines &= (u16)~(1u << irq);
     for (k = 0; k < CHAIN && chain[irq][k]; k++)
         chain[irq][k](tf);
-    if (!(dos_lines & (1u << irq)) || (storm_lines & (1u << irq)))
+    if (!(dos_lines & (1u << irq)) || (storm_lines & (1u << irq)) || (mine_lines & (1u << irq)))
         return;
     if (++line_n[irq] >= STORM) {
         storm_lines |= (u16)(1u << irq);
@@ -453,6 +465,21 @@ void vm_claim_irq(int irq, void (*fn)(struct trapframe *))
 }
 
 static void vm_irq_line(struct trapframe *tf);
+
+/* (bench H, 2026-12-01) Before a reset: every bus master of GLOS's stopped. cpu_reboot's first way, the keyboard
+   controller's pulse, resets the CPU alone, not the PCI bus: a network card left receiving, a sound stream left
+   running or a USB controller left walking its lists went on writing memory the next system was loading into
+   (bench H's USB stick then started garbled and hung). */
+void vm_quiet_for_reset(void)
+{
+    nic_leave();
+    cmi8738_leave();
+    es1371_leave();
+    ich97_leave();
+    via686_leave();
+    hda_leave();
+    usb_leave();
+}
 
 void vm_unclaim_irq(int irq)                    /* (every driver's claim of it: an ISA card's line, given back) */
 {
@@ -809,6 +836,7 @@ static void vm_leave(u32 code)
     es1371_leave();
     ich97_leave();
     via686_leave();
+    hda_leave();
     usb_leave();                                /* (its controllers stopped, reset, given back) */
     cache_end();
     if (vm.bi->flags & BI_F_SELFTEST)
@@ -1677,6 +1705,7 @@ static void vm_gp(struct trapframe *tf)
             if (vm_idle_headless()) {           /* (still nothing running) */
                 kprintf("GLOS-REBOOT source=cad\n");
                 kprintf_flush(1);
+                vm_quiet_for_reset();
                 cpu_reboot();
             }
         }

@@ -232,7 +232,13 @@ void vkbc_direct(int on);                       /* a direct-mode session begins 
 void vkbc_typematic(u32 delay_ms, u32 rate);   /* the keyboard's repeat while the desktop has it (M9) */
 void vkbc_desk(int on);                         /* the desktop has the keyboard and the mouse (1), or the VM again (0) */
 void vkbc_leave(void);
+void vm_irq_mine(int irq);                      /* (a driver's IRQ handler) its own device asked: this interrupt of
+                                                   a line shared with DOS is not given to the VM (v86.c) */
+void vm_quiet_for_reset(void);                  /* before cpu_reboot: GLOS's bus masters stopped (a keyboard
+                                                   controller reset leaves the PCI bus running) */
 void vkbc_trace(void);                          /* GLOS-KBC lines: its last 64 events (with a vif-stuck warning) */
+u32 vkbc_trace_text(char *buf, u32 max);        /* ... as text, a line each (glos kbc) */
+void vkbc_note(char what, u8 a, u8 b);          /* an event of another's in that trace (the console's: lcon.c) */
 int vkbc_key(u32 code, int down);               /* injected: a set 1 code (100h up: with E0); 0, or -1: no room */
 int vkbc_vm_key(u32 code, int down);            /* ... for the VM's program, whatever has the keyboard */
 int vkbc_key_busy(void);                        /* the app the keys go to is behind: they should wait a moment */

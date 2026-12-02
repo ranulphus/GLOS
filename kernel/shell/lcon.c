@@ -241,12 +241,16 @@ static void key_byte(u8 b)
     if (!down || !l.s)
         return;
     layout = kcfg_layout();
+    /* The key's character without Alt (an AltGr layout's right Alt still makes its characters): Alt+F is ESC f, as
+       a terminal sends it (vt_key puts the ESC first for GLOS_MOD_ALT). keymap_char_in gives nothing with Alt, as
+       DOS's keyboard calls do: EDIT's menus never opened at the PC's own screen (bench H, 2026-12-01). */
     ch = keymap_char_in(layout, code, (l.mods & (M_LSHIFT | M_RSHIFT)) != 0, (l.mods & (M_LCTRL | M_RCTRL)) != 0,
-                        (l.mods & M_LALT) != 0, (l.mods & M_RALT) != 0, l.caps, l.num);
+                        0, keymap_altgr(layout) && (l.mods & M_RALT), l.caps, l.num);
     mods = (l.mods & (M_LSHIFT | M_RSHIFT) ? GLOS_MOD_SHIFT : 0u) | (l.mods & (M_LCTRL | M_RCTRL) ? GLOS_MOD_CTRL : 0u)
         | (l.mods & (keymap_altgr(layout) ? M_LALT : M_LALT | M_RALT) ? GLOS_MOD_ALT : 0u);
     n = vt_key(l.vt, code, ch, mods, out, sizeof out);
-    if (n > 0)
+    vkbc_note(n > 0 ? 's' : 'x', n > 0 ? (u8)out[0] : (u8)code, n > 0 ? (u8)(n > 1 ? out[1] : 0) : (u8)mods);
+    if (n > 0)                                  /* (s: the bytes sent, the first two; x: none, the key and its mods) */
         shsess_write(l.s, (const u8 *)out, (u32)n);
 }
 
