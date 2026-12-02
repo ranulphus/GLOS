@@ -26,14 +26,16 @@
 # LOOPA_MIN_FREE_MB (8192: an emulator starts only while that machine has this much memory available; the owner's
 # choice of 2026-11-17, after a gate's 5 GB helped the kernel's OOM killer end another project's job there). There
 # the gate's processes are also the first the OOM killer ends (LOOPA_OOM_FIRST, tests/loopa/jobs.py).
-# LOOPA_NATIVE=1: every suite's cases on native boots (jobs.py --native: those that need a DOS under GLOS
-# skipped), here and there (docs/v1/native-dos.md, N7).
+# LOOPA_NATIVE: every suite's cases on native boots (jobs.py's NATIVE: those that need a DOS under GLOS skipped),
+# here and there (docs/v1/native-dos.md, N7): the gate's default since 2026-12-01; LOOPA_NATIVE=0 for the hosted
+# boots (GLOS.EXE from FreeDOS), as the gate was before.
 set -euo pipefail
 # (The whole of it is read before any of it runs, in these braces: a script changed on disk while it waits,
 # by an edit or a checkout, would go on from the wrong place.)
 {
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
+export LOOPA_NATIVE=${LOOPA_NATIVE-1}           # (N7: native boots unless LOOPA_NATIVE=0, or empty, says hosted)
 rgpu=${RETROGPU:-$HOME/RetroGPU}
 
 # The suites, the long ones first (the lanes fill better: xargs hands them out in this order), by their minutes in
