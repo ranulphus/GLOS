@@ -189,7 +189,7 @@ class Background(subprocess.Popen):
 # own files where the case has them (C:\TEST: the loader's command line says so); a case that can't be made one
 # (GLOS.EXE /RUN, /ROUNDTRIP, HIMEM's XMS mode, the DOS's COMMAND.COM under GLOS, a game's own disk, no GLOS at
 # all) is hosted only, and skipped.
-NATIVE = bool(os.environ.get("LOOPA_NATIVE"))
+NATIVE = os.environ.get("LOOPA_NATIVE", "") not in ("", "0")   # (merge-gate.sh: 1 unless LOOPA_NATIVE=0, N7)
 NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=")
 HX_TOOLS = ("UTEXIT.COM", "SERSAY.COM", "WAITSEC.COM", "REBOOT.COM", "VMODE.COM", "KEYWAIT.COM", "VECCHK.COM", "SBCHK.COM")
 _native_lock = threading.Lock()
@@ -1305,13 +1305,26 @@ def shell(profile, boot):
 NET_CASES = [("bf6", "ne2kpci"), ("bf6", "ne2k"), ("486dx2", "ne2k"), ("486dx2", "ne2kpci"), ("486dx4", "ne2kpci"),
              ("bf6", "rtl8139c+"), ("bf6", "i82557"), ("bf6", "i82558"), ("486dx2", "rtl8139c+"), ("486dx4", "i82557"),
              ("bf6", "pcnetpci"), ("486dx2", "pcnetpci"),  # (phase H: AMD PCnet-PCI, kernel/drv/pcnet.c)
-             ("bf6", "dec_21140_tulip_migrate"), ("bf6", "dec_21143_tulip")]   # (... DEC's Tulip, kernel/drv/tulip.c)
+             ("bf6", "dec_21140_tulip_migrate"), ("bf6", "dec_21143_tulip"),   # (... DEC's Tulip, kernel/drv/tulip.c)
+             ("bf6", "rtl8139c+:cplus"), ("486dx2", "rtl8139c+:cplus")]   # (bench H: kernel/drv/rtl8169.c, in C+ mode)
+
+
+def nic_card(card):
+    """A case's card: run.py's card, GLOS.EXE's switch, and the driver's name in GLOS-NET card=. "rtl8139c+:cplus":
+    86Box's RTL8139C+ driven in its C+ mode by the RTL8169's driver (GLOS.EXE /RTLCPLUS; bench H's 8110SC is that
+    family, which 86Box hasn't)."""
+    if card.endswith(":cplus"):
+        return card[:-6], " /RTLCPLUS", "rtl8139c+"
+    return card, "", {"ne2kpci": "rtl8029", "rtl8139c+": "rtl8139", "i82557": "i8255x", "i82558": "i8255x",
+                      "pcnetpci": "pcnet", "dec_21140_tulip_migrate": "tulip", "dec_21143_tulip": "tulip"}.get(card,
+                                                                                                         "ne2000")
 try:                                            # (the PCnet only where RetroGPU's run.py knows the card: its
     _nics = open(os.path.join(os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU")),   # branch glos-pcnet,
                               "tools", "loopa", "hostio.py")).read()                          # until merged)
 except OSError:
     _nics = ""
-NET_CASES = [c for c in NET_CASES if '"%s"' % c[1] in _nics or c[1] in ("ne2k", "ne2kpci", "rtl8139c+", "i82557", "i82558")]
+NET_CASES = [c for c in NET_CASES if '"%s"' % c[1] in _nics
+             or c[1] in ("ne2k", "ne2kpci", "rtl8139c+", "i82557", "i82558", "rtl8139c+:cplus")]
 if os.environ.get("NET_ONLY"):                  # e.g. NET_ONLY=rtl8139c+,i82557
     NET_CASES = [c for c in NET_CASES if c[1] in os.environ["NET_ONLY"].split(",")]
 
@@ -1320,17 +1333,17 @@ def net(profile, card):
     """A card found and claimed, DHCP, a TCP echo from the host, and the mDNS responder answering for its name
     (GLOS asks it itself under /SELFTEST: SLiRP carries no multicast). On bf6 with the RTL8029 the name
     comes from GLOS.CFG's [net] section; elsewhere it is "glos"."""
-    tag = "%s-%s" % (profile, card)
+    tag = "%s-%s" % (profile, card.replace(":", "-"))
     line = "hello-glos-" + tag
     name = "bench-g450" if (profile, card) == ("bf6", "ne2kpci") else "glos"
     cfg = ["--file", batfile("net-%s/GLOS.CFG" % tag, ["[net]", "hostname = " + name]) + "=/TEST/GLOS.CFG"] \
         if name != "glos" else []
+    card, switch, want = nic_card(card)
     st, serial = run("net-" + tag, ["--machine", profile, "--net", card, "--net-fwd", "7",
                                     "--tcp-send", "GLOS-NET dhcp|net:7|" + line] + GLOS_FILES + cfg + [
-        "--cmd", "SERSAY HX-START net", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 12",
+        "--cmd", "SERSAY HX-START net", "--cmd", "VECCHK save",
+        "--cmd", "C:\\TEST\\GLOS.EXE" + switch + " /SELFTEST /RUN WAITSEC 12",     # (/RUN's command: the rest)
         "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"])
-    want = {"ne2kpci": "rtl8029", "rtl8139c+": "rtl8139", "i82557": "i8255x", "i82558": "i8255x",
-            "pcnetpci": "pcnet", "dec_21140_tulip_migrate": "tulip", "dec_21143_tulip": "tulip"}.get(card, "ne2000")
     echo = os.path.join(ROOT, "out", "net-" + tag, "tcp-0.txt")
     echo = open(echo, "rb").read().decode("latin-1") if os.path.exists(echo) else ""
     checks = {
@@ -1356,7 +1369,8 @@ def net(profile, card):
 # SSH_ONE=1 runs one case (SSH_PROFILE, SSH_CARD); SSH_TAG suffixes its name; SSH_EXTRA adds run.py options.
 SSH_CASES = ([(os.environ.get("SSH_PROFILE", "bf6"), os.environ.get("SSH_CARD", "ne2kpci"))] if os.environ.get("SSH_ONE")
              else [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "ne2k"), ("bf6", "rtl8139c+"), ("bf6", "i82557"),
-                   ("bf6", "i82558"), ("486dx2", "rtl8139c+")])    # (M5 A6: the bus-master cards)
+                   ("bf6", "i82558"), ("486dx2", "rtl8139c+"),     # (M5 A6: the bus-master cards)
+                   ("bf6", "rtl8139c+:cplus")])    # (bench H's RTL8169 driver, kernel/drv/rtl8169.c, in C+ mode)
 if os.environ.get("SSH_ONLY"):                  # e.g. SSH_ONLY=rtl8139c+,i82557: those cards' cases, no reboot ones
     SSH_CASES = [c for c in SSH_CASES if c[1] in os.environ["SSH_ONLY"].split(",")]
 KEYS = ["--file", "tests/keys/hostkey=/TEST/KEYS/HOSTKEY", "--file", "tests/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS"]
@@ -2283,8 +2297,9 @@ def reboot_case(profile, card):
     """glos reboot (M5 A5): refused while a job runs, then the machine resets, comes up and starts GLOS again
     (Loop A's boot runs the same RUN.BAT), which answers and leaves."""
     import time
-    tag = "reboot-%s-%s" % (profile, card)
-    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START reboot", "--cmd", "C:\\TEST\\GLOS.EXE",
+    tag = "reboot-%s-%s" % (profile, card.replace(":", "-"))
+    card, switch, _ = nic_card(card)            # (bench H: the bus masters stopped before the reset, vm_quiet_for_reset)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START reboot", "--cmd", "C:\\TEST\\GLOS.EXE" + switch,
                                                 "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks = {"listen": agent.listening()}
     try:
@@ -3750,7 +3765,7 @@ def edit_case(profile, card):
     and what the agent puts there pasted; the shell's prompt back each time. EDIT /N's shortcut bar (E4). On the
     PC's own screen (glos shot --text, glos type, glos key): [edit] tabs = 4 and shortcuts = on, a file with tabs
     typed and shown four columns apart (Enter keeping the indentation), saved by Ctrl+O, the prompt back after
-    Ctrl+X, the file's bytes."""
+    Ctrl+X, the file's bytes; Alt+F there opens EDIT's File menu (the console's Alt keys, bench H)."""
     import time
     tag = "edit-%s-%s" % (profile, card)
     agent = Agent("ssh-" + tag, profile, card, ["--file", "build/apps/EDIT.EXE=/TEST/EDIT.EXE",
@@ -3834,9 +3849,23 @@ def edit_case(profile, card):
         checks["console-tabs"] = "    one" in con and "    ab  two" in con and "Col:12" in con
         agent.ssh("glos key 0:0x1D:down,0.1:0x18,0.3:0x1D:up")      # (Ctrl+O)
         time.sleep(2)
+        # (Alt+F at the PC's own screen opens the File menu: the console sends ESC f, as a terminal does. It sent
+        # nothing with Alt held until bench H, 2026-12-01: keymap_char_in has no character with Alt)
+        agent.ssh("glos key 0:0x38:down,0.1:0x21,0.3:0x38:up")      # (Alt+F)
+        menu = until(lambda o: "Save As..." in o, 20)
+        checks["console-alt"] = "Save As..." in menu
+        agent.ssh("glos key 0:0x01")                                 # (Esc: the menu closed, the bar's)
+        until(lambda o: "Save As..." not in o, 20)
+        agent.ssh("glos key 0:0x01")                                 # (Esc again: out of the bar)
+        shut = until(lambda o: "Save As..." not in o and "Esc: back" not in o, 20)
+        checks["console-menu-shut"] = "Save As..." not in shut and "Esc: back" not in shut
+        if not checks["console-menu-shut"]:
+            info += " menu=%r" % shut[-600:]
         agent.ssh("glos key 0:0x1D:down,0.1:0x2D,0.3:0x1D:up")      # (Ctrl+X)
         con2 = until(lambda o: "^G Help" not in o and home_prompt() in o, 30)
         checks["console-back"] = "^G Help" not in con2 and home_prompt() in con2
+        if not checks["console-back"]:
+            info += " back=%r" % con2[-600:]
         rc, out5, _ = agent.ssh("type c:\\test\\tabs.txt")
         checks["console-saved"] = rc == 0 and out5 == "\tone\r\n\tab\ttwo"
         if not checks["console-tabs"] or not checks["console-saved"]:
@@ -5013,10 +5042,11 @@ def restart_case(profile, card):
 
 def ssh_case(profile, card):
     import time
-    tag = "%s-%s%s" % (profile, card, os.environ.get("SSH_TAG", ""))
+    tag = "%s-%s%s" % (profile, card.replace(":", "-"), os.environ.get("SSH_TAG", ""))
+    card, switch, _ = nic_card(card)
     agent = Agent("ssh-" + tag, profile, card, [
         "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
-        "--cmd", "SERSAY HX-START ssh", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
+        "--cmd", "SERSAY HX-START ssh", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE" + switch,
         "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     serial, tmp, key, port, base, opts, ssh = (agent.serial, agent.tmp, agent.key, agent.port, agent.base,
                                                agent.opts, agent.ssh)
@@ -11472,13 +11502,41 @@ def nboot_upgrade_case(profile, card, fat=16, msdos=False):
     if not checks.get("upgrade"):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
-    # 2: the disk alone, no key: the menu, then GLOS by itself.
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    # 2: the disk alone, no key: the menu, then GLOS by itself (and 2b's restart: time for two starts, the 486's too).
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk, "--idle", "400"], timeout=1800, files=False)
     try:
         checks["native"] = agent.listening()
         if checks["native"]:
             ls = agent.ssh("dir C:\\GLOS")
             checks["runs"] = ls[0] == 0 and "BOOTSECT" in ls[1]
+            if not profile.startswith("486"):   # (Loop A ends a 486's run in its long-silent warm start, after
+                                                # the first start's HX-DONE: the bench's own 486 shows it)
+                # 2b (the P3, 2026-12-01: native GLOS set its menu's default and restarted the PC, which didn't come
+                # back): GLOS.CFG written natively on the DOS's own volume, then glos reboot from native GLOS: the PC
+                # starts again, by the menu's default, natively, its C: mounted, answering.
+                set1 = agent.ssh("glos config set boot default glos")
+                set2 = agent.ssh("glos config set boot timeout 5")
+                checks["native-cfg"] = set1[0] == 0 and set2[0] == 0
+                agent.ssh("glos reboot", timeout=60)
+                t0 = time.time()
+                while time.time() - t0 < 400 and agent.log().count("GLOS-NATIVE step=kernel") < 2:
+                    time.sleep(2)
+                back = agent.listening(after="GLOS-REBOOT") if agent.log().count("GLOS-NATIVE step=kernel") >= 2 else False
+                ver = (255, "", "")
+                for _ in range(8 if back else 0):   # (its SSH a moment after the listen line: a reset at first)
+                    ver = agent.ssh("glos ver")
+                    if ver[0] == 0:
+                        break
+                    time.sleep(3)
+                text2 = agent.log()
+                # (by its serial lines: the disk's AUTOEXEC.BAT says HX-DONE at each start, and Loop A ends the run at
+                # the second, so SSH after it may find the emulator gone: glos ver is said, not required)
+                checks["native-reboot"] = back and text2.count("GLOS-BOOT menu chosen=1 glos") >= 2 \
+                    and len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)) >= 2
+                if not checks["native-reboot"]:
+                    info += " back=%s ver=%r chosen=%d mounts=%d" % (back, (ver[0], (ver[1] + ver[2])[-120:]),
+                                                                       text2.count("GLOS-BOOT menu chosen=1 glos"),
+                                                                       len(re.findall(r"GLOS-NATIVE step=c dl=80 \S.* mount=0 drive=C", text2)))
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout-2"] = False
@@ -17795,7 +17853,7 @@ def main():
             return 0 if all(r[1] for r in matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         res = matrix(ssh_case, SSH_CASES, a.jobs)
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
-            res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

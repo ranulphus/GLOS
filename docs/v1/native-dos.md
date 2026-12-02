@@ -1830,6 +1830,31 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
     (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
+## Hosted mode's end: the plan (draft, 2026-12-01, for the owner's approval once the benches run native)
+
+Where the owner's condition stands (2026-12-01): the acceptance set and the conformance program run on native
+boots (N2, N7's census gate); the gate boots natively by default (n7-default: `LOOPA_NATIVE=0` for the hosted
+boots); N4's CD-ROM, EMS and USB sticks are built; the start-up menu (EDIT's colours, F8's ways to start, BOOTNEXT)
+is on main. m925g and athlon64 run native GLOS beside their systems; ibm300pl, the P3 and the 486 are next (the
+owner's choice of 2026-12-01): `DISK n INSTALL p` from their hosted GLOS, their menus' default DOS, BOOTNEXT to
+start GLOS natively from afar.
+
+What goes, in steps, each its own merge:
+1. **The gate native-only.** After GLOS's display suite has native twins of its hosted cases (display, refresh,
+   monitor, own, custom, quarter: GLOS adds them with the display-modes work) and the EDID override's write is
+   proven natively, the gate's `LOOPA_NATIVE=0` path goes; jobs.py's hosted-only cases are dropped or made native.
+2. **GLOS.EXE from DOS.** The hosted loader (loader/main.c's non-NATIVE path, GLOS.EXE), `/RUN`, the exits back
+   to DOS (`glos exit` to a DOS prompt, DOWN, `/ROUNDTRIP`) and the FreeDOS setup floppy (`make floppy`) are
+   retired; `make native-floppy`, the USB stick and the CD are the ways to install. The benches' hosted starts
+   (their CONFIG.SYS menus' GLOS entries) are taken out, their DOS left as it was.
+3. **The DOS server's users move onto fsv.c** (GLOS.CFG, GLOS.DAT, the secrets, SFTP, the shell's file calls, DISK's
+   DD): natively GLOS's own DOS answers them already, so this is a cleanup, done where it is simplest.
+4. **The docs and the installer** say native only (docs/floppy.md, the user guide's install pages after UAT).
+
+What stays until N6g (a machine per DOS program, the system VM a BIOS host): sessions in the system VM, `serve()`
+for apps' DOS calls, and two display paths N6g moves into a full-screen machine's INT 10h (GLOS's VBE modes for
+DPMI programs, the console's 132-column text): GLOS's and ROSS's together.
+
 ## The order, and how each step shows it works
 
 | Step | What | Shows it works |

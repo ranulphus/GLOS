@@ -307,7 +307,10 @@ int net_address(char ip[16], const char **name)
 void net_irq(struct trapframe *tf)
 {
     (void)tf;
-    vm_kmask(nic0->irq, 1);
+    if (nic0->irq_off)
+        nic0->irq_off(nic0);                    /* (the card quiet, the line open for another's on it) */
+    else
+        vm_kmask(nic0->irq, 1);
     pending = 1;
     thread_wake(&netq);
 }
@@ -771,7 +774,10 @@ static void net_thread(void *arg)
         if (nic0) {
             nic0->service(nic0);
             cli();
-            vm_kmask(nic0->irq, 0);
+            if (nic0->irq_on)
+                nic0->irq_on(nic0);
+            else
+                vm_kmask(nic0->irq, 0);
             sti();
         }
         slip_turn();

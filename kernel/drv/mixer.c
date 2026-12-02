@@ -165,6 +165,8 @@ static void late(void)
         mx.card = &ich97_card;
     else if (via686_init() == 0)                /* (... VIA's VT82C686 AC'97, or its VT8233 family's: via686.c) */
         mx.card = via686_is8233() ? &via8233_card : &via686_card;
+    else if (hda_init() == 0)                   /* (... High Definition Audio's controller and codec: hda.c) */
+        mx.card = &hda_card;
     /* Last, on a PC with no BLASTER and none of the above: the ISA Plug and Play cards are looked for (pnpbus.c:
        the only place a scan of them is made by itself), for an AudioDrive, then a Sound Blaster 16 or ALS100. */
     else if (!mx.bi->sb_port && ess_init_pnp() == 0)

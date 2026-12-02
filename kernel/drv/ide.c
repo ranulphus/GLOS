@@ -125,6 +125,15 @@ static void k_hold(void *ctx, int on)
 
 void ide_hold(int on) { k_hold(0, on); }
 
+void ide_release(void)
+{
+    int i;
+
+    for (i = 0; i < nchans; i++)
+        if (chans[i].ctl)
+            outb((u16)chans[i].ctl, 0x00);
+}
+
 static const struct ata_io kio = { k_in8, k_out8, k_in16s, k_out16s, k_ms, 0, k_hold };
 
 static void add_chan(unsigned base, unsigned ctl)

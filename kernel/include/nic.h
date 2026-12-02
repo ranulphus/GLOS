@@ -21,6 +21,12 @@ struct nic {
     int (*send)(struct nic *n, const void *frame, u32 len);    /* 0, or -1 if the card is busy or broken */
     void (*service)(struct nic *n);     /* the net thread: interrupts acknowledged, frames to net_rx() */
     void (*stop)(struct nic *n);        /* at leave: the card quiet, no more DMA or interrupts */
+    /* (bench H, 2026-12-01) The card's own interrupts off (its IRQ handler's) and on again (after the net thread's
+       service): a card that has them keeps its interrupt line open, for a BIOS's or DOS's device on the same line
+       (bench H's IRQ 10: the BIOS's SATA, mounting the boot disk before the net thread first runs). NULL: the line
+       is masked at the PIC until the service, as before. */
+    void (*irq_off)(struct nic *n);
+    void (*irq_on)(struct nic *n);
     u32 rx_frames, tx_frames, rx_errors, overruns;
 };
 
@@ -33,6 +39,8 @@ void nic_pci_on(struct pci_dev *d);     /* I/O and bus mastering on: as found ag
 void nic_leave(void);                   /* GLOS leaving: the card stopped, its PCI command as found */
 int ne2k_probe(void);                   /* each: 0 once it has claimed its card */
 int rtl8139_probe(void);
+int rtl8169_probe(void);                 /* (bench H) the RTL8169/8110 family, kernel/drv/rtl8169.c; an
+                                           RTL8139C+ in C+ mode with /RTLCPLUS */
 int e100_probe(void);
 int rhine_probe(void);
 int pcnet_probe(void);                  /* (phase H) AMD PCnet-PCI, kernel/drv/pcnet.c */
