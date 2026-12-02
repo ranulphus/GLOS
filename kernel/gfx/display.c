@@ -1426,6 +1426,12 @@ static int mode_set(void)
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
         return -1;
     }
+    /* (M6) A drawn quarter has no engine: one left up by the mode before (a whole one, then the EDID's override
+       making the size a drawn quarter) kept the desktop's windows in its memory after that mode's screen, which
+       the doubled screen now covers: every present wrote over them, and after a DOS session they came back as
+       the desktop's colour (loopa-display's quarter draw-lcd, natively, 2026-12-02). */
+    if (d.drawn)
+        mga_display_down();
     if (!describe(d.mode, m))
         return -1;
     if (radeon_settle(1) == RADEON_DEAD) {
