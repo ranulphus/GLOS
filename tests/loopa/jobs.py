@@ -5570,9 +5570,11 @@ def panic_case(profile, card, how="asked"):
             checks["frames"] = (m_g is not None and m_g.group(1) != m_g.group(2)
                                 and "GLOS-WARN pmm-free-kernel frame phys=%s " % m_g.group(1) in lg
                                 and "GLOS-WARN pmm-take-kernel run phys=%s " % m_g.group(1) in lg)
+            # (glos fault writes the framebuffer window's last word, FB_BASE + FB_MAX - 4: c1fffffc since display
+            # modes M1 made the window 20 MB, c13ffffc before)
             checks["told"] = (re.search(r"GLOS-PANIC why=exception vec=e err=2 .* thread=\S+ user=\d+\n", lg) is not None
                               and re.search(r"GLOS-PANIC calls sp=c[0-9a-f]{7} top=c[0-9a-f]{7}:( c0[0-9a-f]{6})+\n", lg) is not None
-                              and re.search(r"GLOS-PANIC fault lin=c13ffffc cr3=[0-9a-f]{8} kernel=[0-9a-f]{8} "
+                              and re.search(r"GLOS-PANIC fault lin=c1fffffc cr3=[0-9a-f]{8} kernel=[0-9a-f]{8} "
                                             r"kpde=[0-9a-f]{8} kpte=00000000 fb_mapped=\d+\n", lg) is not None
                               and "GLOS-PANIC fault loaded-pde=" in lg)
             if not (checks["guard"] and checks["told"] and checks["frames"]):

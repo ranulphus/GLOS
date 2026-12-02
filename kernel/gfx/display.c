@@ -126,6 +126,10 @@ static struct {
     struct gfx_surface real;
     void *half;
     u32 half_bytes;
+    /* (the presents under way, and a half given back during one: half_free, display_present) */
+    volatile u32 presenting;
+    void *half_old;
+    u32 half_old_bytes;
     /* (M7) GLOS's own modes in a DPMI program's VBE: each own mode (own[]) at each depth the BIOS has a mode of
        with a linear framebuffer (its base: set first, then GLOS's timing), under a number the BIOS doesn't use. */
     struct dos_mode { u16 num, w, h, base; u8 bpp, own; u32 pitch; } dosm[64];
@@ -1324,6 +1328,25 @@ int display_card_settle(void)
     return 0;
 }
 
+/* (M6) A drawn quarter's surface given back. A display_present under way in the desk thread still reads it: then
+   it is parked, and that present gives it back when it ends. */
+static void half_free(void)
+{
+    u32 f;
+    if (!d.half)
+        return;
+    f = irq_save();
+    if (d.presenting && !d.half_old) {
+        d.half_old = d.half, d.half_old_bytes = d.half_bytes;
+        d.half = 0, d.half_bytes = 0;
+        irq_restore(f);
+        return;
+    }
+    irq_restore(f);
+    mm_win_free(d.half, d.half_bytes);
+    d.half = 0, d.half_bytes = 0;
+}
+
 /* The desktop's mode set: 0, or -1 with why in the log. */
 /* (display modes M3) The BIOS's mode an own timing is written over: any of the BIOS's at d.bpp, 640x480 first.
    Its number (m: its 4F01h block), or 0. d.w and d.h are left as 640x480 or as they were: the caller sets them. */
@@ -1362,10 +1385,10 @@ static int mode_set(void)
         list_modes();
     if (!d.mode)
         d.own_i = -1;                           /* (a size found anew; the same again, refresh's: it stays) */
-    if (d.half) {                               /* (M6: the last drawn quarter's surface given back) */
-        mm_win_free(d.half, d.half_bytes);
-        d.half = 0, d.half_bytes = 0;
-    }
+    /* (M6: the last drawn quarter's surface is kept here, and given back below only when the new mode needs another
+       size or none. A session's end sets the desktop's mode again from the session's thread, while the desk thread
+       may be in display_present still, reading it: freed here, its pages were gone under that read, a kernel page
+       fault, loopa-display's quarter draw-lcd case, 2026-12-02.) */
     d.drawn = 0;
     /* (a drawn quarter's mode is the BIOS's of the whole size: kept in d.mode, a set again (a session's end) would
        take it for the quarter's own: found anew) */
@@ -1455,12 +1478,16 @@ static int mode_set(void)
             return -1;
         }
         gfx_init(&d.real, fb, bw, bh, pitch, &f);
-        d.half_bytes = (u32)d.w * d.h * (f.bpp / 8u);
-        if (!(d.half = mm_win_alloc(d.half_bytes))) {
-            text_mode();
-            kprintf("GLOS-DISPLAY error=no-memory drawn=%ux%u\n", d.w, d.h);
-            d.half_bytes = 0, d.drawn = 0;
-            return -1;
+        if (d.half && d.half_bytes != (u32)d.w * d.h * (f.bpp / 8u))
+            half_free();                        /* (another size: the surface before given back) */
+        if (!d.half) {
+            d.half_bytes = (u32)d.w * d.h * (f.bpp / 8u);
+            if (!(d.half = mm_win_alloc(d.half_bytes))) {
+                text_mode();
+                kprintf("GLOS-DISPLAY error=no-memory drawn=%ux%u\n", d.w, d.h);
+                d.half_bytes = 0, d.drawn = 0;
+                return -1;
+            }
         }
         gfx_init(&d.fb, d.half, d.w, d.h, (u32)d.w * (f.bpp / 8u), &f);
         gfx_fill(&d.real, 0, 0, bw, bh, 0x000000);
@@ -1475,6 +1502,7 @@ static int mode_set(void)
             mixer_desktop(1);
         return 0;
     }
+    half_free();                                /* (a whole mode: a drawn quarter's surface no longer needed) */
     if (!(fb = mm_fb_map(d.phys, pitch * d.h))) {
         text_mode();
         kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * d.h);
@@ -1538,23 +1566,27 @@ void display_vram_limit(u32 bytes) { mga_store_limit(bytes); }
 
 int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && !d.drawn && mga_cursor(on, x, y); }
 
-/* (M6) What the desktop drew, doubled onto the screen: each pixel of the half two by two of the whole. */
-static void present_rect(s32 x, s32 y, s32 w, s32 h)
+/* (M6) What the desktop drew, doubled onto the screen: each pixel of the half (src) two by two of the whole (dst). */
+static void present_rect(const struct gfx_surface *src, const struct gfx_surface *dst, s32 x, s32 y, s32 w, s32 h)
 {
-    u32 bpp = d.fb.fmt.bpp / 8u, r, c;
+    u32 bpp = src->fmt.bpp / 8u, r, c;
     if (x < 0)
         w += x, x = 0;
     if (y < 0)
         h += y, y = 0;
-    if (x + w > d.fb.w)
-        w = d.fb.w - x;
-    if (y + h > d.fb.h)
-        h = d.fb.h - y;
+    if (x + w > src->w)
+        w = src->w - x;
+    if (y + h > src->h)
+        h = src->h - y;
+    if (2 * (x + w) > dst->w)
+        w = dst->w / 2 - x;
+    if (2 * (y + h) > dst->h)
+        h = dst->h / 2 - y;
     if (w <= 0 || h <= 0)
         return;
     for (r = 0; r < (u32)h; r++) {
-        const u8 *s = d.fb.pix + (u32)(y + (s32)r) * d.fb.pitch + (u32)x * bpp;
-        u8 *t0 = d.real.pix + (u32)(2 * (y + (s32)r)) * d.real.pitch + (u32)(2 * x) * bpp, *t1 = t0 + d.real.pitch;
+        const u8 *s = src->pix + (u32)(y + (s32)r) * src->pitch + (u32)x * bpp;
+        u8 *t0 = dst->pix + (u32)(2 * (y + (s32)r)) * dst->pitch + (u32)(2 * x) * bpp, *t1 = t0 + dst->pitch;
         if (bpp == 2) {
             const u16 *s16 = (const u16 *)s;
             u32 *a = (u32 *)t0, *b = (u32 *)t1;
@@ -1574,17 +1606,31 @@ static void present_rect(s32 x, s32 y, s32 w, s32 h)
     }
 }
 
+/* (The surfaces as they are when it starts: a mode set from another thread meanwhile (a session's end, a setting)
+   leaves the half it reads mapped, half_free's parking, until it ends.) */
 void display_present(const struct gfx_region *rg)
 {
-    u32 i;
-    if (!d.drawn || !d.on || d.held)
-        return;
-    if (!rg) {
-        present_rect(0, 0, d.fb.w, d.fb.h);
+    struct gfx_surface src, dst;
+    void *old = 0;
+    u32 i, bytes = 0, f = irq_save();
+    if (!d.drawn || !d.on || d.held) {
+        irq_restore(f);
         return;
     }
-    for (i = 0; i < (u32)rg->n; i++)
-        present_rect(rg->r[i].x, rg->r[i].y, rg->r[i].w, rg->r[i].h);
+    src = d.fb, dst = d.real;
+    d.presenting++;
+    irq_restore(f);
+    if (!rg)
+        present_rect(&src, &dst, 0, 0, src.w, src.h);
+    else
+        for (i = 0; i < (u32)rg->n; i++)
+            present_rect(&src, &dst, rg->r[i].x, rg->r[i].y, rg->r[i].w, rg->r[i].h);
+    f = irq_save();
+    if (!--d.presenting && d.half_old)
+        old = d.half_old, bytes = d.half_old_bytes, d.half_old = 0, d.half_old_bytes = 0;
+    irq_restore(f);
+    if (old)
+        mm_win_free(old, bytes);
 }
 
 void display_quarter_changed(void)
