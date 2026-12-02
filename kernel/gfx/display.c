@@ -126,6 +126,7 @@ static struct {
     struct gfx_surface real;
     void *half;
     u32 half_bytes;
+    u8 own_live;                                /* GLOS's own timing is on the card now (own_set's), not the BIOS's */
     /* (the presents under way, and a half given back during one: half_free, display_present) */
     volatile u32 presenting;
     void *half_old;
@@ -1254,6 +1255,7 @@ static void text_mode(void)
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     vbe(&r);
+    d.own_live = 0;
 }
 
 /* The DAC for an 8-bit mode: the GLOS palette. */
@@ -1426,12 +1428,18 @@ static int mode_set(void)
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
         return -1;
     }
-    /* (M6) A drawn quarter has no engine: one left up by the mode before (a whole one, then the EDID's override
-       making the size a drawn quarter) kept the desktop's windows in its memory after that mode's screen, which
-       the doubled screen now covers: every present wrote over them, and after a DOS session they came back as
-       the desktop's colour (loopa-display's quarter draw-lcd, natively, 2026-12-02). */
-    if (d.drawn)
-        mga_display_down();
+    /* The engine down (drained, apps' views out) before the BIOS sets a mode: the mode set (re)programs the card
+       under it, and mode_set brings it up again for a whole mode. (M6, 2026-12-02) Left up, a drawn quarter, which
+       has no engine, kept the desktop's windows in its memory after the mode before's screen (a whole one, then
+       the EDID's override making the size a drawn quarter), which the doubled screen covers: every present wrote
+       over them, and after a DOS session they came back as the desktop's colour (quarter draw-lcd, natively). */
+    mga_display_down();
+    /* From GLOS's own timing, the BIOS's mode set by way of its text mode: started from the own timing's registers
+       and clock, the G400 BIOS's 4F02h clear of the card's memory crawled natively in 86Box (8.8 KB in 22 s:
+       loopa-display's custom case after an EDID override; its mode sets from text mode, a session's end, were
+       quick). */
+    if (d.own_live)
+        text_mode();
     if (!describe(d.mode, m))
         return -1;
     if (radeon_settle(1) == RADEON_DEAD) {
@@ -1449,6 +1457,7 @@ static int mode_set(void)
         const struct own_mode *o = &d.own[d.own_i];
         /* (the framebuffer's: a drawn quarter's screen is the own timing's whole width) */
         u32 px = own_pitch_px(d.drawn ? o->t.h_active : d.w, d.bpp);
+        d.own_live = 1;
         if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
             memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
             r.eax = 0x4F02;
@@ -1752,6 +1761,7 @@ static int own_apply(int oi, u32 base, u32 *pitch)
     r.ebx = base | 0x4000u | 0x8000u;
     if (!vbe(&r))
         return -1;
+    d.own_live = 1;
     if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0)
         return -1;
     *pitch = px * (d.bpp / 8u);

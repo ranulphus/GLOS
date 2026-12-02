@@ -6928,13 +6928,19 @@ def custom_case(profile, vcard, card):
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
         return int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
 
-    def settled(n_lines):                       # (the desktop set again: its own line once more, whole)
+    def owns():
+        return len(re.findall(r"GLOS-DISPLAY own 1600x900x16 .* zoom=\d+\n", agent.log()))
+
+    # (the desktop set again: its own line once more, whole. Counted from the lines there before the step:
+    # natively the agent's commands run as DOS sessions after the desktop is up, and each one's end sets the
+    # desktop's mode again, with a line of its own: settled(2) as a total returned before the add's set)
+    def settled(before):
         t0 = time.time()
-        while time.time() - t0 < 120 and len(re.findall(r"GLOS-DISPLAY own 1600x900x16 .* zoom=\d+\n", agent.log())) < n_lines:
+        while time.time() - t0 < 120 and owns() <= before:
             time.sleep(0.5)
 
     try:
-        settled(1)
+        settled(0)
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["modes"] = all(re.search(x, modes, re.M) for x in (
             r"^1920x1080x16 native 60\.0\d\dHz own$", r"^960x540x16 quarter 60\.0\d\dHz own zoom$",
@@ -6942,10 +6948,11 @@ def custom_case(profile, vcard, card):
         if not checks["modes"]:
             info += " modes=%r" % [x for x in modes.split("\n") if x.split("x")[0] in ("1920", "960", "1600", "1280")]
         h0 = hz()
+        n_own = owns()
         rc, out = agent.ssh("glos display add 1600x900@75 cvt")[:2]
         info += " add=" + out.strip().replace(" ", ",")[:120]
         checks["add"] = rc == 0 and out.startswith("display added 1600x900@74.") and "changed=1" in out
-        settled(2)
+        settled(n_own)
         h1 = hz()
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["custom"] = re.search(r"^1600x900x16 (custom|monitor) 74\.\d+Hz own$", modes, re.M) is not None
@@ -6955,9 +6962,10 @@ def custom_case(profile, vcard, card):
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         checks["shot"] = pic is not None and pic[0] == 1600 and pic[1] == 900
+        n_own = owns()
         rc, out = agent.ssh("glos display remove 1600x900@75")[:2]
         checks["remove"] = rc == 0 and out.startswith("display removed 1600x900") and "changed=1" in out
-        settled(3)
+        settled(n_own)
         h2 = hz()
         info += " hz=%.2f,%.2f,%.2f" % (h0, h1, h2)
         checks["hz"] = abs(h0 - 60.0) < 0.6 and abs(h1 - 74.9) < 0.8 and abs(h2 - 60.0) < 0.6
