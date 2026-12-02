@@ -491,9 +491,9 @@ second V86 machine, the one N6 needs anyway. What it is:
     (`kernel/ndos/`); Loop A: test programs of GLOS's own (Open Watcom), the census's programs. **Part 1 built
     2026-11-22:** `kernel/ndos/dos21.c`, GLOS's own INT 21h over the groundwork, plain C over a machine's memory
     and registers (`tests/host/dos21_test.c` runs programs' calls simulated). A machine's low memory: the vector
-    table, the List of Lists (0540h), DOS's own bytes and swappable area (05F0h), the ARPLs (0600h), the file
-    table (0800h), a root PSP of GLOS's own (1180h, its own parent: where the first program's five handles come
-    from), the memory chain from 1280h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
+    table, DOS's own bytes and swappable area (05A0h), the ARPLs (0600h), the file table (0800h), the List of Lists
+    (1156h: 0113:0026h, as MS-DOS's at its data segment's 26h; 0540h until 2026-12-02), a root PSP of GLOS's own
+    (11D0h, its own parent: where the first program's five handles come from), the memory chain from 12D0h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
     PSP, its return in the child's INT 22h, the child's INT 22h-24h given back, its handles closed and memory freed);
     4B01h and 4B03h; 31h; devices by name in any folder; 03h for a folder on the way that isn't there. Answered:
     00h, 02h, 06h (output), 09h, 0Bh, 0Dh, 0Eh, 19h, 1Ah, 25h, 29h, 2Ah-2Fh, 30h, 31h, 33h, 34h-36h, 38h, 39h-43h,
@@ -609,7 +609,7 @@ bootinfo); and the ways out (`glos exit` back to DOS, DOWN, /ROUNDTRIP).
   stub, the agent, sessions, apps and the DPMI host's ends work as they do, and the DOS server works unchanged
   (its INT 21h, made by the stub, is answered by GLOS's DOS). Moving the kernel's own files off the DOS server
   onto `fsv.c` is a later cleanup, not a condition of native boot.
-- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-1280h; the system VM's
+- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-12D0h; the system VM's
   first 64 KB hold the loader (GLOS's boot sector loads it at 0060:0000), so there GLOS's DOS puts its tables in
   a block of its own (owner 0008h, as DOS's) after the loader's.
 - **No wait blocks the system VM's thread in a trap.** A native machine's thread is its own; the system VM's
@@ -1720,7 +1720,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Keys and the mouse.** The screen machine has the keyboard, and GLOS catches only Ctrl+Alt+Tab, Alt+Enter and
   the kill hotkey. INT 33h's moves come from the real mouse in the mode's own coordinates.
 - **The profile.** `full = 1` in a program's [program NAME.EXT] makes its machine take the screen at its start;
-  `full = 0` (the default) starts it in a window.
+  `full = 0` (the default) starts it in a window. (As built: the profile's existing `screen = full`, below.)
 
 **Loop A (86Box's VGA and its Matrox, natively):**
 1. GFXTEST 13 windowed, then Alt+Enter: the real screen's shot is the window's picture at 1:1. Alt+Enter again:
@@ -1738,7 +1738,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - N6f.2: switching (pause, the state read and written back, Ctrl+Alt+Tab).
 - N6f.3: Alt+Enter for the windowed modes.
 - N6f.4: VESA, banked and LFB.
-- N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
+- N6f.5: the profile's full-screen start, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
   card's own registers and the trap cost are real.
 
 ### N6f.1, as built: the screen machine for VGA modes (2026-12-01, branch n6f)
@@ -1794,7 +1794,44 @@ refitting it; the shell's lines come back at the program's end, as for text.
   tab to the card by 86Box's Alt+Enter and back, g200 and vbe). Waits are in the guest's time: 86Box runs at a
   third of real time on a busy host.
 - **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
-  start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
+  start with the desktop up, not seen again. VESA is N6f.4; the profile's full-screen start and the benches are N6f.5.
+
+### N6f.4 and N6f.5, as built: VESA and the profile's `screen = full` (2026-12-01, branch n6f4)
+
+- **VBE through the system VM** (kernel/vm/ndm.c, its VESA part): 4F00h and 4F01h are made by the card's BIOS as
+  the machine's other calls are (ndscreen.c), their blocks up to 1 KB in a DOS block of the system VM's
+  (NDS_BIG). Their far pointers are made the machine's: 4F00h's mode list and strings, if the BIOS pointed
+  outside the block, are copied into the block's spare room; 4F01h's window function is GLOS's own, an entry in
+  the machine's BIOS page (F000:F0E8h: PUSH AX, MOV AX,4F05h, INT 10h, POP AX, RETF), since the card's own is in
+  a ROM the machine can't reach. A 4F01h made before any 4F00h asks 4F00h itself for the card's memory size.
+- **4F02h with a VESA mode takes the screen** (a mode under 100h is INT 10h 00h's, N6f.1); 4F03h-4F0Ah then go to
+  the card. A DPMI client's 0800h is refused for physical memory in general, as before, but allowed for the
+  card's linear frame buffer while its machine has the screen (ndm_lfb_ok: the range inside the LFB and the
+  card's memory).
+- **Switching away from a VESA mode** keeps what the mode set doesn't make again: the mode's layout by 4F01h, the
+  display start (4F07h), window A's place (4F05h), the DAC's width (4F08h) and all 256 entries, and the frame
+  buffer's first two pages (pitch x height x 2, at most the card's memory and 8 MB) in page frames of GLOS's own,
+  read through the LFB if the program asked for it, else through window A's banks. Back again: 4F02h with its
+  memory kept (bit 15, and bit 14 if by the LFB), the DAC's width, the frame buffer, the DAC, the display start
+  and the window, then its BIOS data as after any call. ("GLOS-NDOS full prog=... vesa=101 kept=600 KB banked".)
+- **The DAC at a take:** entries 64-255 are made black whenever a machine takes the card, as a PC has them after
+  its start. Text mode's BIOS call loads only the first 64, and the G200's VBE loads 248 of 256 for 101h, so the
+  desktop's palette (or the last machine's) would otherwise show in a program's picture that uses the BIOS's own.
+- **The VM thread's wait** ends for the screen machine's requests too (nds_vm_pending, beside the desktop's,
+  apps' and disks'), so a machine's BIOS call never waits for the system VM's next tick once that thread really
+  idles with the desktop up.
+- **The profile** (N6f.5): the program's existing `screen = full` (the Control Panel's Screen, the Games app's
+  full-screen choice), with `machine = 1`, puts its machine on the card from its start as Alt+Enter would
+  (kernel/shell/shsess.c: ndm_full). A text program takes the card in its text mode; Alt+Enter brings it to its
+  window. (A key of its own, `full = 1`, was built first: it duplicated Screen, and its Control Panel row's
+  letter was Folder's.)
+- **Loop A:** ndvesa (GFXTEST v: 101h banked, by Open Watcom, its picture on the card 0 pixels differing; VESALFB,
+  DJGPP: 4101h and the LFB by DPMI 0800h, the same; bf6 with vbe and g200), ndswitch v-desk (101h away and back
+  with the desktop up, pixel-exact), termfull (SCRDRAW with screen = full from the Terminal: on the card from its
+  start, the desktop's 800x600x16 back after it; g200 and vbe). loopa-ndos 31 of 31 and loopa-desk 24 of 24
+  natively (devserver, d4b4ab9 and e1cb814).
+- **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
+  port-trap cost of mode X against the TSS's I/O map).
 
 ## N7: Loop A and the gate on native boots
 

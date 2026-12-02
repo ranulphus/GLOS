@@ -887,8 +887,8 @@ int vdos_init(struct bootinfo *bi)
     set_vec(0x09, arpl[V09]);                   /* (the layout's, in front of the BIOS's handler: vkeyb.c) */
     set_vec(0x2F, arpl[V21] + 2 * NV);          /* (INT 2Fh's chain ends here: GLOS's int2f_hook answers before it) */
     ready = 1;
-    kprintf("GLOS-NATIVE step=dos psp=%04x top=%04x tables=%05x sda=%05x\n", psp, top, (u32)(vd.lay.lol - 0x12),
-            (u32)vd.lay.sda);
+    kprintf("GLOS-NATIVE step=dos psp=%04x top=%04x tables=%05x sda=%05x lol=%05x\n", psp, top,
+            (u32)(vd.lay.sda - 0x70 - 0x26), (u32)vd.lay.sda, (u32)vd.lay.lol);
     return 0;
 }
 

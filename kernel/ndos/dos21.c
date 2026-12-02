@@ -13,7 +13,11 @@
 
 #define CF      0x0001u
 #define ZF      0x0040u
-const struct dos_layout dos_layout_machine = { 0x0540, 0x05A0, 0x05E0, 0x0800, 0x0118, 0x0128, 0xA000, 0 };
+/* A machine's: the List of Lists after the file table (0800h + 6 + 40 entries = 113Eh), at 0113:0026h as MS-DOS's
+   is at its data segment's 26h (MS-DOS 7.1's MEM reads its fields from 52h's ES, not ES:BX, and takes that ES for
+   DOS's segment, sized up to the first MCB: at 0540h it said IO below nothing and 25 MB conventional, 2026-12-02);
+   the root PSP and the chain 50h bytes up for it. */
+const struct dos_layout dos_layout_machine = { 0x1156, 0x05A0, 0x05E0, 0x0800, 0x011D, 0x012D, 0xA000, 0 };
 
 /* ---- the machine's memory: nothing outside it is read (0) or written */
 
@@ -885,9 +889,9 @@ void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, con
     memset(mem + lay->sda, 0, DOS_SDA_SIZE);
     memset(mem + lay->misc, 0, 6);
     mem[lay->misc + 2] = 0xCB;                  /* (RETF) */
-    lol_make(m);
-    dos_files_init(&m->files, mem, m->lay.sft, DOS_FILES);
     dos_mem_init(&m->mcb, mem, size, m->lay.first_mcb, m->lay.low_top, 0, 0);
+    lol_make(m);                                /* (after the chain: its upper memory field, 66h, is the chain's) */
+    dos_files_init(&m->files, mem, m->lay.sft, DOS_FILES);
     if (!m->lay.tables) {                       /* (DOS's own block, "SD", the chain's first) */
         unsigned tseg;
 
@@ -945,7 +949,7 @@ void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, con
 int dos_m_init_vm(struct dos_m *m, unsigned char *mem, unsigned long size, unsigned psp, unsigned top,
                   unsigned low_top, struct fsv_vol *v, int drive, int cp, unsigned extra, unsigned *extra_seg)
 {
-    unsigned long bytes = 0x12 + 0x70 + DOS_SDA_SIZE + DOS_MISC + DOS_TABLES + 6 + (unsigned long)DOS_FILES * DOS_SFT_SIZE;
+    unsigned long bytes = 0x26 + 0x70 + DOS_SDA_SIZE + DOS_MISC + DOS_TABLES + 6 + (unsigned long)DOS_FILES * DOS_SFT_SIZE;
     unsigned paras = (unsigned)((bytes + 15) / 16), seg, largest, i;
     struct dos_psp_init pin;
     unsigned long base;
@@ -970,11 +974,21 @@ int dos_m_init_vm(struct dos_m *m, unsigned char *mem, unsigned long size, unsig
         mem[lin(seg - 1, 8) + i] = (unsigned char)"SD\0\0\0\0\0\0"[i];
     base = lin(seg, 0);
     memset(mem + base, 0, (unsigned long)paras * 16);
-    m->lay.lol = base + 0x12;
+    m->lay.lol = base + 0x26;                   /* (52h: ES the block's, BX 26h, as MS-DOS's; below) */
     m->lay.sda = m->lay.lol + 0x70;
     m->lay.misc = m->lay.sda + DOS_SDA_SIZE;
     m->lay.tables = m->lay.misc + DOS_MISC;     /* (misc: 10h on, the system VM's own: vdos.c) */
     m->lay.sft = m->lay.tables + DOS_TABLES;
+    /* The List of Lists low, at 0070:0026h, in DOS's own area up to the first MCB, when the start left room there
+       (a native start: the prelude's bytes, which never run again, and its command line, read by then; PSP 007Ch,
+       the first MCB 007Bh): MS-DOS 7.1's MEM takes 52h's ES for DOS's segment, sizes it up to the first MCB and
+       reads the table's fields at fixed offsets from that ES (66h's, the first upper-memory MCB, at ES:008Ch). With
+       the table in the block at the top it said "IO" 635K, "MSDOS" below nothing, all 640K used and again as upper
+       memory (2026-12-02, the P3). */
+    if ((unsigned long)(psp - 1) * 16 >= 0x726 + 0x6E) {
+        memset(mem + 0x700, 0, 0x26 + 0x6E);
+        m->lay.lol = 0x726;
+    }
     m->lay.root_psp = psp;
     m->lay.first_mcb = psp - 1;
     m->lay.low_top = low_top;
@@ -1397,6 +1411,10 @@ static void lol_make(struct dos_m *m)
     wr16(m, l + 0x26, 0x8004);                  /* (a character device, NUL) */
     for (i = 0; i < 8; i++)
         wr8(m, l + 0x2C + i, (unsigned char)"NUL     "[i]);
+    /* DOS 5+'s first MCB of upper memory (the "SC" link block over A000h), or FFFFh when the chain is the base
+       640 KB's alone: MS-DOS 7.1's MEM reads it to tell conventional from upper memory (0, as this table was
+       left: all 640 KB said used and again as upper, 2026-12-01, the P3) */
+    wr16(m, l + 0x66, m->mcb.link ? m->mcb.link : 0xFFFF);
 }
 
 /* 7303h: FAT32's free space for DS:DX's root ("C:\\"), at ES:DI (CX bytes). */
@@ -3255,7 +3273,8 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
         r->bx = cur_psp(m);
         return DOS21_DONE;
     case 0x52:
-        r->es = (unsigned)(m->lay.lol >> 4), r->bx = (unsigned)(m->lay.lol & 0xF);
+        /* (ES:BX with BX 26h where the table's place allows, as MS-DOS's: programs read its fields from ES) */
+        r->es = (unsigned)((m->lay.lol - 0x26) >> 4), r->bx = (unsigned)(m->lay.lol - ((m->lay.lol - 0x26) & ~0xFUL));
         return DOS21_DONE;
     case 0x54:
         set_al(r, m->verify);
