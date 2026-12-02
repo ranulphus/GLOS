@@ -199,21 +199,38 @@ static u32 bar_size(const struct pci_dev *d, int k)
     return size;
 }
 
-/* 1 if the bytes from base are all inside one memory range of a video card's own (a 32-bit memory BAR of a
-   display-class function, above 1 MB): what may be made write-combining a page at a time (kernel/arch/mtrr.c's
-   mtrr_wc_page), and nothing else may. */
+/* BAR k's kind for the two below: 1 a memory BAR at a 32-bit address (a 32-bit BAR, or a 64-bit one whose high half,
+   BAR k + 1, is 0: the GeForce 6200's framebuffer, BAR 1, p4cuda), 0 anything else (I/O, below 1 MB's kind, a 64-bit
+   BAR above 4 GB). A 64-bit BAR's high half is never a BAR of its own: *next is where the next one is. */
+static int bar_mem32(const struct pci_dev *d, int k, int *next)
+{
+    u32 b = d->bar[k];
+    *next = k + 1;
+    if (b & 1)
+        return 0;
+    if ((b & 6) == 4) {
+        *next = k + 2;
+        return k < 5 && !d->bar[k + 1];
+    }
+    return !(b & 6);
+}
+
+/* 1 if the bytes from base are all inside one memory range of a video card's own (a memory BAR of a
+   display-class function at a 32-bit address, above 1 MB): what may be made write-combining a page at a time
+   (kernel/arch/mtrr.c's mtrr_wc_page), and nothing else may. */
 int pci_video_mem(u32 base, u32 bytes)
 {
     struct pci_dev *d;
-    int i, k;
+    int i, k, next;
     if (!bytes || base + bytes < base)
         return 0;
     for (i = 0; (d = pci_at(i)) != 0; i++) {
         if (d->class != 0x03)
             continue;
-        for (k = 0; k < 6; k++) {
+        for (k = 0; k < 6; k = next) {
             u32 b = d->bar[k], size;
-            if (!b || (b & 1) || (b & 6) || (b & ~15u) < 0x100000u || base < (b & ~15u))
+            int mem = bar_mem32(d, k, &next);
+            if (!b || !mem || (b & ~15u) < 0x100000u || base < (b & ~15u))
                 continue;
             size = bar_size(d, k);
             if (size >= 0x1000u && !(size & (size - 1)) && base - (b & ~15u) < size && bytes <= size - (base - (b & ~15u)))
@@ -268,27 +285,28 @@ void pci_share_test(void)
 u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
 {
     struct pci_dev *d;
-    int i, k;
+    int i, k, next;
     for (i = 0; (d = pci_at(i)) != 0; i++) {
         if (d->class != 0x03)
             continue;
-        for (k = 0; k < 6; k++) {
+        for (k = 0; k < 6; k = next) {
             /* (The range's most: 16 MB for S3's, 32 MB for the rest; 64 MB for the Radeon 7000 (1002:5159) and the
                Radeon 7500 LE (1002:5157), whose frame buffers and BARs are 64 MB and whose registers are in a BAR
-               of their own: DOS-GL, bench B, 2026-11-24.) */
+               of their own: DOS-GL, bench B, 2026-11-24. 64 MB too for the X550 (1002:5B63), whose 128 MB BAR is
+               two 64 MB apertures of the same memory, the second byte-swapped: the first alone, as the native-dos
+               session measured, 2026-11-25. 128 MB for the GeForce FX 5200 (NV34, 10DE:0322), its BAR 1 whole:
+               DOS-GL's trial on bench G, 2026-12-01; and for the GeForce 6200 (NV43, 10DE:014F), whose BAR 1 is a
+               64-bit one: p4cuda, 2026-12-02.) */
             u32 b = d->bar[k], size, cap = d->vendor == 0x5333 ? 16u << 20
                                            : d->vendor == 0x1002 && (d->device == 0x5159 || d->device == 0x5157
                                                                      || d->device == 0x5B63)
                                              ? 64u << 20
-                                           : d->vendor == 0x10DE && d->device == 0x0322
-                                             ? 128u << 20 : 32u << 20;     /* (the X550's 128 MB BAR is two 64 MB
-                                                   apertures of the same memory, the second byte-swapped: the
-                                                   first alone, as the native-dos session measured, 2026-11-25.
-                                                   The GeForce FX 5200 (NV34, 10DE:0322): its 128 MB BAR 1 whole,
-                                                   DOS-GL's trial on bench G, 2026-12-01) */
+                                           : d->vendor == 0x10DE && (d->device == 0x0322 || d->device == 0x014F)
+                                             ? 128u << 20 : 32u << 20;
             int matrox_fb = d->vendor == 0x102B && k == 0;      /* (Matrox's G-series: BAR 0 is the framebuffer,
                                                    whatever its flags say: 86Box's G100 has it not prefetchable) */
-            if (!b || (b & 1) || (!(b & 8) && !matrox_fb) || (b & 6))   /* (I/O; not prefetchable; 64-bit or below 1 MB) */
+            int mem = bar_mem32(d, k, &next);
+            if (!b || !mem || (!(b & 8) && !matrox_fb))         /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
                 continue;
             size = bar_size(d, k);
             if (size < (1u << 20) || (size & (size - 1)))
