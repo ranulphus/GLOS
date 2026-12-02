@@ -12528,7 +12528,10 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
 
     def combo(t):
         return ("%g:" % t) + cat % ("%g" % (t + 0.2), "%g" % (t + 0.4), "%g" % (t + 0.6), "%g" % (t + 0.8))
-    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (combo(12 if mode == "x" else 8), combo(12))
+    # (the switch once the picture is drawn: the 486 draws 12h's in about 6 shots under load, 2026-12-01/02; its
+    # program then holds its picture 25 s, not 15, so that the switch still finds it there)
+    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (
+        combo(14 if profile.startswith("486") else 12 if mode == "x" else 8), combo(12))
     agent = Agent(name, profile, card, (["--card", "g200"] if desk else []) + ["--keys", keys,
                   "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
@@ -12550,7 +12553,8 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
             res = {}
 
             def run():
-                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s 15" % mode, timeout=600)
+                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s %d"
+                                     % (mode, 25 if profile.startswith("486") else 15), timeout=600)
             t = threading.Thread(target=run)
             t.start()
             states, k, t0, desk_away = [], 0, time.time(), None

@@ -48,7 +48,7 @@ struct drive {
     unsigned last_cmd;
     /* faults */
     u64 bad_read, bad_write;            /* (~0: none) */
-    int stuck;                          /* BSY for ever */
+    int stuck;                          /* BSY for ever; 2: until a soft reset (the P3's Maxtor, 2026-12-02) */
     /* written sectors */
     u64 wlba[MAXW];
     unsigned char *wdata[MAXW];
@@ -550,6 +550,8 @@ static void soft_reset(void)
 
         if (!d->present)
             continue;
+        if (d->stuck == 2)
+            d->stuck = 0;
         d->count[0] = 1, d->lba0[0] = 1;
         d->lba1[0] = d->atapi ? 0x14 : 0, d->lba2[0] = d->atapi ? 0xEB : 0;
         d->err = 1;
@@ -1040,7 +1042,8 @@ static void t_faults(void)
     CHECK(r == ATA_EDEVICE && done == 10, "bad write: %d done %lu", r, done);
     left_clean("bad write");
 
-    /* A drive that stays busy: the time allowed, then ATA_ETIMEOUT. */
+    /* A drive that stays busy: the time allowed, a soft reset and the time a reset is allowed (transfer's one
+       retry: it stays busy), then ATA_ETIMEOUT. */
     setup();
     ata_disk(&ch.d[0], "STUCK", 100000, 1, 0, 16);
     probe();
@@ -1048,8 +1051,25 @@ static void t_faults(void)
     t0 = ch.us;
     r = ata_read(&dev[0], 0, 0, 1, buf, &done);
     CHECK(r == ATA_ETIMEOUT, "stuck: %d", r);
-    CHECK(ch.us - t0 >= (ATA_T_CMD - 1) * 1000 && ch.us - t0 < ATA_T_CMD * 3000, "stuck: %llu us", ch.us - t0);
+    CHECK(ch.us - t0 >= (ATA_T_CMD - 1) * 1000 && ch.us - t0 < (ATA_T_CMD + ATA_T_RESET) * 2000, "stuck: %llu us",
+          ch.us - t0);
+    CHECK(dev[0].resets == 1, "stuck: resets %u", dev[0].resets);
     CHECK(!ch.nien, "stuck: nIEN left set");
+
+    /* A drive busy until a soft reset (the P3's Maxtor): transfer's reset and its retry a sector a block, and the
+       write is made. */
+    setup();
+    ata_disk(&ch.d[0], "RESETME", 100000, 1, 0, 16);
+    probe();
+    ch.d[0].stuck = 2;
+    memset(buf, 0x5A, 4 * 512);
+    r = ata_write(&dev[0], 300, 0, 4, buf, &done);
+    CHECK(r == ATA_OK && done == 4, "busy until a reset: %d done %lu", r, done);
+    CHECK(dev[0].resets == 1, "busy until a reset: resets %u", dev[0].resets);
+    memset(buf, 0, 4 * 512);
+    r = ata_read(&dev[0], 300, 0, 4, buf, &done);
+    CHECK(r == ATA_OK && buf[0] == 0x5A && buf[4 * 512 - 1] == 0x5A, "busy until a reset: read back %d %02x", r, buf[0]);
+    left_clean("busy until a reset");
 
     /* Verify: no data moves; a bad sector's place told. */
     setup();

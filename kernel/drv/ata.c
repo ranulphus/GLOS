@@ -419,9 +419,39 @@ static unsigned long chunk(const struct ata_dev *d, unsigned long lo, unsigned l
     return n < 256 ? n : 256;
 }
 
+/* After a command that timed out with the drive still busy (the P3's Maxtor, 2026-12-02: every write, status D0h,
+   and nothing after it either): the channel's soft reset, the drive ready again (31 s at most), its multiple mode
+   set again as the reset cleared it. ATA_OK, or ATA_ETIMEOUT if it stays busy. */
+static int recover(struct ata_dev *d)
+{
+    struct ata_chan *ch = d->ch;
+    unsigned long t0;
+    unsigned char s;
+    int was = d->multiple != 0;
+
+    control(ch, C_NIEN | C_SRST);
+    t0 = now(ch);
+    while (now(ch) - t0 < 2)            /* (5 us at least; 2 ms is the clock's grain) */
+        ;
+    control(ch, C_NIEN);
+    t0 = now(ch);
+    while (now(ch) - t0 < 3)
+        ;
+    if (not_busy(ch, ATA_T_RESET, &s) != ATA_OK) {
+        control(ch, 0);
+        return ATA_ETIMEOUT;
+    }
+    ch->selected = -1;
+    if (was)
+        set_multiple(d);
+    control(ch, 0);
+    return ATA_OK;
+}
+
 static int transfer(struct ata_dev *d, unsigned long lo, unsigned long hi, unsigned long n, unsigned char *buf,
                     unsigned long *done, int writing)
 {
+    int retried = 0, single = 0;
     struct ata_chan *ch = d->ch;
     unsigned long did = 0;
     int r = ATA_OK;
@@ -433,10 +463,12 @@ static int transfer(struct ata_dev *d, unsigned long lo, unsigned long hi, unsig
     if (!n || !in_range(d, lo, hi, n))
         return ATA_ERANGE;
     while (did < n && !r) {
-        int ext;
-        unsigned long c = chunk(d, lo, hi, n - did, &ext), left = c, blk = d->multiple ? d->multiple : 1, pend = 0;
-        unsigned cmd = writing ? (d->multiple ? (ext ? 0x39 : 0xC5) : (ext ? 0x34 : 0x30))
-                               : (d->multiple ? (ext ? 0x29 : 0xC4) : (ext ? 0x24 : 0x20));
+        int ext, multi = d->multiple && !single;
+        unsigned long c = chunk(d, lo, hi, n - did, &ext), left = c, blk = multi ? d->multiple : 1, pend = 0,
+                      did0 = did;
+        unsigned char *buf0 = buf;
+        unsigned cmd = writing ? (multi ? (ext ? 0x39 : 0xC5) : (ext ? 0x34 : 0x30))
+                               : (multi ? (ext ? 0x29 : 0xC4) : (ext ? 0x24 : 0x20));
 
         control(ch, C_NIEN);
         r = issue(d, lo, hi, c == 65536UL ? 0 : c, ext, cmd);
@@ -466,6 +498,14 @@ static int transfer(struct ata_dev *d, unsigned long lo, unsigned long hi, unsig
                 did += pend;
         }
         r = finish(d, r);
+        if (r == ATA_ETIMEOUT && !retried) {    /* (once: a reset, then the chunk again a sector a block) */
+            retried = 1, single = 1;
+            d->resets++;
+            if (recover(d) == ATA_OK) {
+                did = did0, buf = buf0, r = ATA_OK;
+                continue;
+            }
+        }
         lo += c;
         hi += lo < c;
     }
