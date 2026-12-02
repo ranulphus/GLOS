@@ -242,6 +242,16 @@ showing a 4:3 mode on a widescreen monitor later (step M9: stretched by the moni
     (XZOOMCTRL) wasn't checked there (zoomed quarters are for monitors 1280 wide or more). Loop A: text's
     132x43-lcd (the G400 with that LCD's EDID: refused at 86Box's 68 Hz, 80x25, the caps without 132x43),
     quarter's draw-lcd (a 1280x768 CVT LCD: 640x384 drawn into GLOS's own 1280x768).
+    **GLOS's own text timings (the owner, 2026-12-02, after bench A's 80 Hz 132x43: "Both, in M10"):** `[shell]
+    text_mode` gains 80x30 and 80x60 (mode 3, then 640x480's 25.175 MHz clock, 8-dot characters, mode 12h's 480
+    lines, the 8x8 font for 60; any VGA card; offered where the monitor takes 640x480 at 60) and native (the
+    monitor's preferred timing as text: characters of 8x16, so 128x48 on 1024x768; the VGA CRTC's reach, a total of
+    260 characters and 1025 lines, so up to 1280x960; the card's clock set by GLOS in VGA mode, own_text_clock:
+    Matrox's set C with MISC's select 3, the ViRGE's DCLK to 80 MHz). Each set's refresh is measured: off, 80x25
+    and the choice left out (d.text_bad). Matrox's PLL reference is measured from a BIOS graphics mode first when a
+    text-only start hasn't had one (86Box's G400 is 14.318 MHz: the 27 MHz guess gave 31.8 Hz, refused). Loop A:
+    text's 80x30 (S3), 80x60 (G400), native on the G400 and the ViRGE (128x48 at 65 MHz, 59.99 Hz). Silicon owed:
+    the G400's text engine at 65 MHz on bench A's LCD.
 11. Then the gates, the benches' monitors, and the owner's merge and push.
 
 ## Tests

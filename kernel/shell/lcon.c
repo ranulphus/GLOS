@@ -188,6 +188,8 @@ static int adopt(void)
    132x43, 132x50: the card's BIOS's text modes; 80x25 where it hasn't one). 1 if a mode was set. */
 static volatile u8 want_widen;
 
+static u32 native_c, native_r;                  /* (the size "native" came to, once set: not set again) */
+
 static int widen(void)
 {
     char v[12];
@@ -195,6 +197,14 @@ static int widen(void)
     struct geom g;
     if (kcfg_get("shell", "text_mode", v, sizeof v) < 0 || !v[0])
         return 0;
+    if (!strcmp(v, "native")) {                 /* (display modes M10: the monitor's own size, its own timing) */
+        if (!geom(&g) || (native_c && g.cols == native_c && g.rows == native_r))
+            return 0;
+        display_text(DISPLAY_TEXT_NATIVE, 0);
+        if (geom(&g) && g.cols != 80)
+            native_c = g.cols, native_r = g.rows;
+        return 1;
+    }
     for (; v[i] >= '0' && v[i] <= '9'; i++)
         c = c * 10 + (u32)(v[i] - '0');
     for (i += v[i] == 'x'; v[i] >= '0' && v[i] <= '9'; i++)

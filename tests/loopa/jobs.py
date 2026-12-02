@@ -6725,7 +6725,9 @@ def centre_case(profile, vcard, card, mode):
 
 
 TEXT_CASES = [("bf6", "vbe", "ne2kpci", "132x43"), ("bf6", "g400", "ne2kpci", "132x43"),
-              ("bf6", "vbe", "ne2kpci", "80x50"), ("bf6", "g400", "ne2kpci", "132x43-lcd")]
+              ("bf6", "vbe", "ne2kpci", "80x50"), ("bf6", "g400", "ne2kpci", "132x43-lcd"),
+              ("bf6", "vbe", "ne2kpci", "80x30"), ("bf6", "g400", "ne2kpci", "80x60"),
+              ("bf6", "g400", "ne2kpci", "native"), ("bf6", "virge", "ne2kpci", "native")]
 
 
 def text_case(profile, vcard, card, size):
@@ -6740,7 +6742,9 @@ def text_case(profile, vcard, card, size):
     tag = "%s-%s-%s" % (profile, vcard, size)
     lcd = size.endswith("-lcd")
     size = size.split("-")[0]
-    cols, rows = (int(x) for x in size.split("x"))
+    # (native: the made-up 1024x768 monitor's own size and timing as text, 128x48 of 8x16, GLOS's own clock)
+    native = size == "native"
+    cols, rows = (128, 48) if native else (int(x) for x in size.split("x"))
     cfg = ["--file", batfile("text-%s/GLOS.CFG" % tag, ["[shell]", "text_mode = " + size]) + "=/TEST/GLOS.CFG",
            "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE"]
     if lcd:
@@ -6748,6 +6752,12 @@ def text_case(profile, vcard, card, size):
         # established modes; the G400 BIOS's 132x43 runs at 80 Hz: refused by its measured rate, 80x25 instead)
         edid = made_edid("GLS", 0x1015, "GLOS LCD 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), (),
                          (57, 63, 28, 49, 9), (0xA1, 0x00, 0x00))
+        path = os.path.join(ROOT, "out", "bat", "text-%s" % tag, "BOX0000.BIN")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(edid)
+        cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    if native:
+        edid = made_edid("GLS", 0x1024, "GLOS XGA 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), ())
         path = os.path.join(ROOT, "out", "bat", "text-%s" % tag, "BOX0000.BIN")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "wb").write(edid)
@@ -6775,12 +6785,13 @@ def text_case(profile, vcard, card, size):
             checks["text"] = wait_for(lambda: len(lines()) >= 24, 60) and len(lines()) < 30
             agent.ssh("glos display modes")
             caps = agent.ssh("glos display")[1].replace("\r", "")
-            checks["caps"] = "shell.text_mode=80x25|80x50\n" in caps
+            checks["caps"] = "shell.text_mode=80x25|80x50|80x30|80x60|native\n" in caps
             if not checks["caps"]:
                 info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
             checks["exit"] = agent.ssh("glos exit")[0] == 0
             raise StopIteration
-        want = r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d)" % (cols, rows, cols, rows, rows)
+        want = (r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d|timing=640x480 hz=59|timing=640x480 hz=60|"
+                r"native timing=1024x768 pclk=65000)" % (cols, rows, cols, rows, rows))
         checks["set"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
         checks["screen"] = wait_for(lambda: len(lines()) >= rows - 1, 60)
         info += " rows=%d" % len(lines())
@@ -6790,8 +6801,10 @@ def text_case(profile, vcard, card, size):
         # none until asked).
         agent.ssh("glos display modes")
         caps = agent.ssh("glos display")[1].replace("\r", "")
-        checks["caps"] = ("shell.text_mode=80x25|80x50|132x25|132x43\n" if vcard == "vbe"
-                          else "shell.text_mode=80x25|80x50|132x43\n") in caps
+        # (GLOS's own: 80x30 and 80x60 where the monitor takes 640x480 at 60, native where GLOS sets the clock)
+        checks["caps"] = vcard == "virge" or ("shell.text_mode=80x25|80x50|80x30|80x60|132x25|132x43\n"
+                                              if vcard == "vbe" else
+                                              "shell.text_mode=80x25|80x50|80x30|80x60|132x43|native\n") in caps
         if not checks["caps"]:
             info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
         if cols > 80:

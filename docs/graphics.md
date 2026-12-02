@@ -144,9 +144,13 @@ for "draw this again" and must not be trusted for "this is hidden".
 - **Narrow modes on a widescreen monitor** (display modes M9): `[display] aspect = centre` shows a 4:3 or 5:4 mode in
   the middle at its own pixels (twice as large where that fits), with black bars, on the monitor's native timing
   (an own mode: Matrox G100-G400, the ViRGE); stretch (the default) leaves it to the monitor.
-- **The console's text modes** (display modes M10): `[shell] text_mode = 80x25 | 80x50 | 132x25 | 132x43 | 132x50` for
-  the PC's own screen with GLOS's prompt and no desktop (132 columns where the card's BIOS has the VESA text mode:
-  `GLOS-DISPLAY text 132x43 mode=10a`; else 80x25, its text modes said). DOS programs started there have 80x25
+- **The console's text modes** (display modes M10): `[shell] text_mode = 80x25 | 80x50 | 80x30 | 80x60 | 132x25 |
+  132x43 | 132x50 | native` for the PC's own screen with GLOS's prompt and no desktop. 80x30 and 80x60 are GLOS's
+  own timing of 640x480 at 60 Hz (any VGA card; sharp on an LCD on VGA: `GLOS-DISPLAY text 80x30 timing=640x480`);
+  132 columns where the card's BIOS has the VESA text mode (`GLOS-DISPLAY text 132x43 mode=10a`), its refresh
+  measured: a rate the monitor doesn't take goes back to 80x25 (`refused=rate`); native is the monitor's own size in
+  characters of 8x16 at its own timing, GLOS setting the clock (Matrox G100-G400, the ViRGE; up to 1280x960:
+  `GLOS-DISPLAY text 128x48 native timing=1024x768`). Else 80x25. DOS programs started there have 80x25
   unless their profile says `text_mode = keep`; the console's size comes back after them, their screen kept.
 - **The Control Panel's lists** offer what the card and the monitor take: `glos display`'s `caps` line (the quarter
   ways and centring with GLOS's own mode setter, refresh rates with VBE 3.0 within the monitor's range, the clocks'

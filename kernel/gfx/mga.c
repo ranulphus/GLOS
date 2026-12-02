@@ -38,6 +38,7 @@
 #include "mga/mmio.h"
 #include "mga/regs_mga.h"
 #include "mga/crtc.h"
+#include "mga/sys.h"
 
 #define OWN_SCREEN 1u                           /* (VRAM owners) */
 #define OWN_CURSOR 2u
@@ -382,6 +383,43 @@ int mga_own_mode(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u3
    2026-12-01: the desktop's 800x600 shown zoomed after a DOS program's quarter mode): after a mode a zoom of GLOS's
    had, every mode set through the BIOS is followed by this. */
 int mga_zoomed(void) { return zoomed; }
+
+static u8 dac_rd(u8 i)
+{
+    MGA_WR8(MGAREG_PALWTADD, i);
+    return MGA_RD8(MGAREG_X_DATAREG);
+}
+
+static void dac_wr(u8 i, u8 v)
+{
+    MGA_WR8(MGAREG_PALWTADD, i);
+    MGA_WR8(MGAREG_X_DATAREG, v);
+}
+
+int mga_text_clock(u32 khz, u8 misc, u32 ref_khz, u32 *got)
+{
+    struct mga_pll p;
+    u32 max = mga_own_max_khz(), t0;
+    u8 clk;
+    if (!max || !mapped() || khz > max)
+        return -1;
+    if (mga_pll_compute(khz, ref_khz, mga.family == MGA_FAMILY_G400 ? 310000 : max, mga.family == MGA_FAMILY_G400,
+                        &p) != 0)
+        return -1;
+    /* (as mga_mode_set's: the clock stopped, set C written, MISC's select 3, the lock waited for, started again;
+       XPIXCLKCTRL 1Ah, XPIXPLLCM-CP 4Ch-4Eh, XPIXPLLSTAT 4Fh) */
+    clk = dac_rd(0x1A);
+    dac_wr(0x1A, (u8)(clk | 0x04 | 0x08));
+    dac_wr(0x4C, p.m), dac_wr(0x4D, p.n), dac_wr(0x4E, p.ps);
+    MGA_WR8(0x1FC2, misc);                      /* (VGA 3C2h, MISC's write, in the MMIO's VGA window) */
+    t0 = sys_time_us();
+    while (!(dac_rd(0x4F) & 0x40))
+        if ((u32)(sys_time_us() - t0) > 10000u)
+            return -1;
+    dac_wr(0x1A, (u8)((clk & ~0x07) | 0x08 | 0x01));
+    *got = p.khz;
+    return 0;
+}
 
 void mga_zoom_reset(void)
 {

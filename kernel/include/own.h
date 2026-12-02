@@ -16,6 +16,10 @@ u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as th
    pixels, zoom 1 or 2 (a quarter: Matrox's DAC repeats; the ViRGE halves the clock and scans each line twice).
    The clock made in *pclk_khz (the pixel clock t's pixels run at). 0, or -1. */
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
+/* (M10) A text mode at the monitor's timing: the families whose clock GLOS sets in VGA mode (Matrox, the ViRGE: 1);
+   the pixel clock set (MISC's select 3 and its syncs' polarities in misc), the clock made in got. 0, or -1. */
+int own_text_ok(void);
+int own_text_clock(u32 khz, u8 misc, u32 *got);
 u32 own_ref_khz(void);                  /* the pixel PLL's reference (Matrox's measured; the ViRGE's 14318) */
 void own_start(u32 off);                /* the display's start, in bytes, in a mode own_set set */
 int own_zoomed(void);                   /* a zoom a BIOS mode set leaves on (Matrox's DAC) */

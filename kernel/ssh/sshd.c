@@ -3384,6 +3384,58 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ssh_chan_write(ch, 0, (const uint8_t *)b, n);
         kfree(b);
         ssh_chan_exit(ch, 0);
+    } else if (!strcmp(cmd, "glos vga") || !strncmp(cmd, "glos vga ", 9)) {
+        /* glos vga [cr|sr|ext|ar|misc INDEX VALUE] (a diagnostic, display modes M10 on bench A): the VGA's registers
+           read (MISC, SR0-4, CR0-18h, AR10h-14h, Matrox's CRTCEXT0-5 at 3DEh/3DFh), or one written (hex). */
+        const char *q = cmd + 8;
+        char b[600];
+        u32 n = 0, i, idx = 0, val = 0, k;
+        char what[8];
+        while (*q == ' ')
+            q++;
+        for (k = 0; k < sizeof what - 1 && q[k] && q[k] != ' '; k++)
+            what[k] = q[k];
+        what[k] = 0;
+        q += k;
+        if (what[0]) {
+            while (*q == ' ')
+                q++;
+            for (; (*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F'); q++)
+                idx = idx * 16 + (u32)(*q <= '9' ? *q - '0' : (*q | 0x20) - 'a' + 10);
+            while (*q == ' ')
+                q++;
+            for (; (*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F'); q++)
+                val = val * 16 + (u32)(*q <= '9' ? *q - '0' : (*q | 0x20) - 'a' + 10);
+            if (!strcmp(what, "cr"))
+                outb(0x3D4, (u8)idx), outb(0x3D5, (u8)val);
+            else if (!strcmp(what, "sr"))
+                outb(0x3C4, (u8)idx), outb(0x3C5, (u8)val);
+            else if (!strcmp(what, "ext"))
+                outb(0x3DE, (u8)idx), outb(0x3DF, (u8)val);
+            else if (!strcmp(what, "ar"))
+                (void)inb(0x3DA), outb(0x3C0, (u8)(idx | 0x20)), outb(0x3C0, (u8)val);
+            else if (!strcmp(what, "misc"))
+                outb(0x3C2, (u8)idx);
+        }
+        n += (u32)ksnprintf(b + n, sizeof b - n, "misc=%02x sr=", inb(0x3CC));
+        for (i = 0; i < 5; i++)
+            outb(0x3C4, (u8)i), n += (u32)ksnprintf(b + n, sizeof b - n, "%02x ", inb(0x3C5));
+        n += (u32)ksnprintf(b + n, sizeof b - n, "\ncr=");
+        for (i = 0; i < 0x19; i++)
+            outb(0x3D4, (u8)i), n += (u32)ksnprintf(b + n, sizeof b - n, "%02x ", inb(0x3D5));
+        n += (u32)ksnprintf(b + n, sizeof b - n, "\next=");
+        for (i = 0; i < 6; i++)
+            outb(0x3DE, (u8)i), n += (u32)ksnprintf(b + n, sizeof b - n, "%02x ", inb(0x3DF));
+        n += (u32)ksnprintf(b + n, sizeof b - n, "\nar=");
+        for (i = 0x10; i < 0x15; i++) {
+            (void)inb(0x3DA);
+            outb(0x3C0, (u8)(i | 0x20));
+            n += (u32)ksnprintf(b + n, sizeof b - n, "%02x ", inb(0x3C1));
+        }
+        (void)inb(0x3DA);
+        n += (u32)ksnprintf(b + n, sizeof b - n, "\n");
+        ssh_chan_write(ch, 0, (const uint8_t *)b, n);
+        ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos display") || !strncmp(cmd, "glos display ", 13)) {
         /* glos display [on [WxHxBITS] | off | card [WxHxBITS] | vram KB | hz]: the desktop's screen (gfx/display.c).
            The VM thread does it when the stub next asks: the answer says only that it was asked. vram: at most

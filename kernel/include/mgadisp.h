@@ -47,6 +47,9 @@ u32 mga_regs_phys(void);
 int mga_handover(int kernel, int reset);        /* the engine changes hands: drained (reset: reset first); kernel:
                                                    the kernel's HAL resynchronised. -1 if it had hung (reset) */
 u32 mga_display_stat(char *buf, u32 max);       /* glos display: a line */
+/* (M10) The pixel PLL's set C at khz and MISC (misc: select 3, the syncs' polarities), in VGA mode: a text mode at
+   a monitor's own timing. The clock made in got. 0, or -1. */
+int mga_text_clock(u32 khz, u8 misc, u32 ref_khz, u32 *got);
 int mga_is(u32 bus, u32 dev, u32 fn);   /* 1 if that PCI function is the Matrox card GLOS's engine drives */
 
 

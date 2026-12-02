@@ -138,7 +138,8 @@ static struct {
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
-    u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits */
+    u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits;
+                                                   8: native, 16: 80x30 and 80x60 (GLOS's timings) */
     int text_result;
     u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
@@ -1893,6 +1894,198 @@ static int text_rate_ok(u32 *hz)
     return !d.mon.has_limits && !d.mon.nmodes;
 }
 
+/* (M10, the owner 2026-12-02: "Both, in M10") 640x480's timing (VGA's 25.175 MHz, 60 Hz) takes the monitor: no
+   EDID, its range, or a 640x480 at 60 it lists. */
+static int text_480_fits(void)
+{
+    u32 i;
+    if (!d.edid_src || (!d.mon.has_limits && !d.mon.nmodes))
+        return 1;
+    if (d.mon.has_limits && d.mon.hmin <= 31 && d.mon.hmax >= 32 && d.mon.vmin <= 60 && d.mon.vmax >= 60)
+        return 1;
+    for (i = 0; i < d.mon.nmodes; i++)
+        if (d.mon.modes[i].w == 640 && d.mon.modes[i].h == 480 && d.mon.modes[i].mhz >= 59000 && d.mon.modes[i].mhz <= 61000)
+            return 1;
+    return 0;
+}
+
+/* (M10) The monitor's native timing as a text mode's: characters of 8x16, the VGA CRTC's own reach (a total of 260
+   characters, 1025 lines: 1280x960 and 1024x768, not 1080p), the console's (200 x 100) and the text buffer's (32 KB);
+   a card whose clock GLOS sets (own_text_ok). 1 with t, cols and rows (any may be 0), or 0. */
+static int text_native_timing(struct hal_timing *out, u32 *cols, u32 *rows)
+{
+    const struct edid_mode *e;
+    u32 c, r;
+    if (!own_text_ok() || !d.edid_src || d.mon.preferred < 0)
+        return 0;
+    e = &d.mon.modes[d.mon.preferred];
+    if (!(e->flags & EDID_M_TIMED) || (e->t.flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN)) || e->t.h_active % 8
+        || (hal_timing_htotal(&e->t) + 4) / 8 > 260 || hal_timing_vtotal(&e->t) > 1025)
+        return 0;
+    c = e->t.h_active / 8, r = e->t.v_active / 16;
+    if (c < 80 || c > 200 || r < 25 || r > 100 || c * r * 2 > 32768 || !own_clock_ok(e->t.pclk_khz, 8, 1))
+        return 0;
+    if (out)
+        *out = e->t;
+    if (cols)
+        *cols = c;
+    if (rows)
+        *rows = r;
+    return 1;
+}
+
+static void cr_wr(u8 i, u8 v) { outb(0x3D4, i), outb(0x3D5, v); }
+
+/* The attribute controller's horizontal panning 0 (8-dot characters; mode 3's 9-dot ones have 8). */
+static void text_8dot(void)
+{
+    u8 v;
+    outb(0x3C4, 0x00), outb(0x3C5, 0x01);       /* (the sequencer held while the clock changes) */
+    outb(0x3C4, 0x01), v = inb(0x3C5), outb(0x3C5, (u8)(v | 0x01));
+    (void)inb(0x3DA);
+    outb(0x3C0, 0x13 | 0x20), outb(0x3C0, 0x00);
+}
+
+static void text_bda(u32 cols, u32 rows, u32 cell)
+{
+    vm_wr16(0x44A, (u16)cols);
+    vm_wr8(0x484, (u8)(rows - 1));
+    vm_wr16(0x485, (u16)cell);
+    vm_wr16(0x44C, (u16)((cols * rows * 2 + 0xFF) & ~0xFFu));
+}
+
+/* (M10) 80x30 or 80x60 on 640x480's timing (any VGA: mode 3, then the 25.175 MHz clock, 8-dot characters, mode
+   12h's 480 lines; the 8x8 font for 60), the refresh measured (59-61 Hz, or the card didn't take the clock: 80x25).
+   0, or -1. */
+static int text_480(u32 rows)
+{
+    static const u8 vregs[][2] = { { 0x04, 0x54 }, { 0x05, 0x80 }, { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
+                                   { 0x11, 0x8C }, { 0x12, 0xDF }, { 0x15, 0xE7 }, { 0x16, 0x04 } };
+    struct rmregs r;
+    u32 i, hz;
+    u8 v;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    vbe(&r);
+    if (rows == 60) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x1112;                         /* (the 8x8 font) */
+        vbe(&r);
+    }
+    text_8dot();
+    outb(0x3C2, 0xE3);                          /* (25.175 MHz; both syncs negative: 480 lines) */
+    outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+    outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
+    for (i = 0; i < ARRAY_SIZE(vregs); i++)
+        cr_wr(vregs[i][0], vregs[i][1]);
+    cr_wr(0x09, rows == 60 ? 0x47 : 0x4F);
+    cr_wr(0x0A, rows == 60 ? 0x06 : 0x0E), cr_wr(0x0B, rows == 60 ? 0x07 : 0x0F);
+    text_bda(80, rows, rows == 60 ? 8 : 16);
+    if (!(hz = display_measure_hz()))
+        hz = display_measure_hz();              /* (once more: a first read straight after the set can see none) */
+    if (hz && (hz < 5900 || hz > 6100)) {
+        d.text_bad |= 16;
+        kprintf("GLOS-DISPLAY text 80x%u refused=rate hz=%u.%02u: 80x25\n", rows, hz / 100, hz % 100);
+        text_mode();
+        return -1;
+    }
+    d.text_wide = 1;
+    kprintf("GLOS-DISPLAY text 80x%u timing=640x480 hz=%u.%02u\n", rows, hz / 100, hz % 100);
+    return 0;
+}
+
+/* (M10) The monitor's native size as text at its own timing (text_native_timing): mode 3, then 8-dot characters,
+   the card's pixel clock (own_text_clock), the VGA CRTC as the timing's (characters of 8, 16 lines each), the
+   refresh measured against the timing's (3%: else 80x25, not tried again). 0, or -1. */
+static int text_native(void)
+{
+    struct hal_timing t;
+    struct rmregs r;
+    u32 cols, rows, HD, HS, HE, HT, hbe, vd, vs, ve, vt, vbs, vbend, got = 0, hz, want;
+    u8 v, cr[0x19];
+    if ((d.text_bad & 8) || !text_native_timing(&t, &cols, &rows)) {
+        kprintf("GLOS-DISPLAY text native none: 80x25\n");
+        text_mode();
+        return -1;
+    }
+    /* (bench A, 2026-12-02, the owner at the monitor: the G400's text at 65 MHz shows its characters 4 later than
+       the sync places them (a text pipeline's delay: VGA's own mode 3 has its sync 3 characters past a graphics
+       mode's place), so the sync goes that much later: 4 on Matrox, measured; 3 elsewhere, VGA's) */
+    u32 skew = own_family() && !strcmp(own_family(), "matrox") ? 4u : 3u;
+    HD = t.h_active / 8, HS = (t.h_active + t.h_front + 4) / 8 + skew;
+    HE = (t.h_active + t.h_front + t.h_sync + 4) / 8 + skew;
+    HT = (hal_timing_htotal(&t) + 4) / 8;
+    /* (the blank's end at the line's start, 0: bench A's G400 never matched a blank end of 167 in text mode and
+       blanked the next line's first 39 characters (its compare isn't VGA's 6 bits there); 0 ends it at the wrap,
+       or at once where only 6 or 7 bits are compared, the rest of the line the border's black either way) */
+    hbe = 0;
+    vd = t.v_active - 1, vs = t.v_active + t.v_front, ve = vs + t.v_sync, vt = hal_timing_vtotal(&t) - 2;
+    vbs = t.v_active, vbend = vt + 1 - vbs > 255 ? vbs + 255 : vt + 1;
+    if (HE <= HS || HE - HS > 31 || HE >= HT || t.v_sync > 15) {
+        kprintf("GLOS-DISPLAY text native refused=timing: 80x25\n");
+        text_mode();
+        return -1;
+    }
+    memset(cr, 0, sizeof cr);
+    cr[0x00] = (u8)(HT - 5), cr[0x01] = (u8)(HD - 1), cr[0x02] = (u8)HD;
+    cr[0x03] = (u8)(0x80 | (hbe & 0x1F)), cr[0x04] = (u8)HS;
+    cr[0x05] = (u8)(((hbe & 0x20) << 2) | (HE & 0x1F));
+    cr[0x06] = (u8)vt;
+    cr[0x07] = (u8)(((vt & 0x100) >> 8) | ((vd & 0x100) >> 7) | ((vs & 0x100) >> 6) | ((vbs & 0x100) >> 5) | 0x10
+                    | ((vt & 0x200) >> 4) | ((vd & 0x200) >> 3) | ((vs & 0x200) >> 2));
+    cr[0x08] = 0;
+    cr[0x09] = (u8)(0x40 | ((vbs & 0x200) >> 4) | 0x0F);
+    cr[0x10] = (u8)vs, cr[0x11] = (u8)(0x80 | (ve & 0x0F)), cr[0x12] = (u8)vd;
+    cr[0x13] = (u8)(cols / 2), cr[0x15] = (u8)vbs, cr[0x16] = (u8)vbend, cr[0x18] = 0xFF;
+    /* (Matrox's PLL reference is measured from a BIOS graphics mode on set C (pll_ref_measure): a text-only start
+       has had none, and mode 3 isn't one. The BIOS's base mode once, then; 86Box's G400 is 14.318 MHz, bench A's
+       27: a guess half out gave 31.8 Hz for 60) */
+    if (!d.pll_ref && own_family() && !strcmp(own_family(), "matrox")) {
+        u32 base = d.dos_base[0] ? d.dos_base[0] : d.dos_base[1];
+        if (base) {
+            memset(&r, 0, sizeof r);
+            r.eax = 0x4F02;
+            r.ebx = base | 0x4000u;
+            if (vbe(&r))
+                display_pll_ref();
+        }
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    vbe(&r);
+    text_8dot();
+    if (own_text_clock(t.pclk_khz, (u8)(0x2F | ((t.flags & HAL_T_HPOS) ? 0 : 0x40) | ((t.flags & HAL_T_VPOS) ? 0 : 0x80)),
+                       &got) != 0) {
+        outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+        d.text_bad |= 8;
+        kprintf("GLOS-DISPLAY text native refused=clock pclk=%u: 80x25\n", t.pclk_khz);
+        text_mode();
+        return -1;
+    }
+    outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+    outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
+    for (v = 0; v < 0x19; v++)
+        if (v != 0x0A && v != 0x0B && v != 0x0C && v != 0x0D && v != 0x0E && v != 0x0F && v != 0x11 && v != 0x14
+            && v != 0x17)
+            cr_wr(v, cr[v]);
+    cr_wr(0x11, cr[0x11]);
+    text_bda(cols, rows, 16);
+    want = hal_timing_mhz(&t);
+    if (!(hz = display_measure_hz()))
+        hz = display_measure_hz();              /* (once more: a first read straight after the set can see none) */
+    if (hz && want && (hz * 1000u < want * 97u || hz * 1000u > want * 103u)) {
+        d.text_bad |= 8;
+        kprintf("GLOS-DISPLAY text %ux%u native refused=rate want=%u.%03u hz=%u.%02u: 80x25\n", cols, rows,
+                want / 1000, want % 1000, hz / 100, hz % 100);
+        text_mode();
+        return -1;
+    }
+    d.text_wide = 1;
+    kprintf("GLOS-DISPLAY text %ux%u native timing=%ux%u pclk=%u got=%u hz=%u.%02u\n", cols, rows, t.h_active,
+            t.v_active, t.pclk_khz, got, hz / 100, hz % 100);
+    return 0;
+}
+
 /* (M10) The text screen at cols x rows (the VM thread, idle): 80x25 by mode 3; 80x50 by mode 3 and the 8x8 font
    (INT 10h 1112h); 132 columns by the BIOS's VESA text mode of the size (4F01h: a text mode, its size in characters).
    0, or -1 (the BIOS hasn't it: 80x25). */
@@ -1903,6 +2096,25 @@ static int text_set(u32 cols, u32 rows)
     u8 m[64];
     u32 n, i;
     memset(&r, 0, sizeof r);
+    if (cols == DISPLAY_TEXT_NATIVE || (cols == 80 && (rows == 30 || rows == 60))) {
+        if (!d.edid_asked) {                    /* (the monitor read first: what fits it) */
+            u32 seg = big_get();
+            if (seg) {
+                edid_read(seg);
+                big_put(seg);
+            }
+        }
+        if (!d.listed)                          /* (the modes: native's base for a Matrox's reference) */
+            list_modes();
+        if (cols == DISPLAY_TEXT_NATIVE)
+            return text_native();
+        if (!text_480_fits() || (d.text_bad & 16)) {
+            kprintf("GLOS-DISPLAY text 80x%u none: the monitor takes no 640x480 at 60: 80x25\n", rows);
+            text_mode();
+            return -1;
+        }
+        return text_480(rows);
+    }
     if (cols == 80) {
         r.eax = 0x0003;
         vbe(&r);
@@ -2526,7 +2738,7 @@ static u32 caps_line(char *buf, u32 max)
     static const u8 rates[4] = { 60, 70, 75, 85 };
     int setter = own_max_khz() != 0;
     const char *fam = own_family();
-    char rf[24], tx[48];
+    char rf[24], tx[64];
     u32 i, rn = 0, tn = 0;
     if (!d.listed)
         return 0;
@@ -2535,12 +2747,16 @@ static u32 caps_line(char *buf, u32 max)
         if (!d.mon.has_limits || (rates[i] >= d.mon.vmin && rates[i] <= d.mon.vmax))
             rn += (u32)ksnprintf(rf + rn, sizeof rf - rn, "|%u", rates[i]);
     tn += (u32)ksnprintf(tx, sizeof tx, "80x25|80x50");
+    if (!(d.text_bad & 16) && text_480_fits())
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|80x30|80x60");
     if (d.text_have & ~d.text_bad & 1)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x25");
     if (d.text_have & ~d.text_bad & 2)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x43");
     if (d.text_have & ~d.text_bad & 4)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x50");
+    if (!(d.text_bad & 8) && text_native_timing(0, 0, 0))
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|native");
     return (u32)ksnprintf(buf, max, "caps display.quarter=%s display.aspect=%s display.refresh=%s display.clocks=%s "
                           "shell.text_mode=%s\n", setter ? "auto|zoom|monitor|draw" : "auto|draw",
                           setter ? "stretch|centre" : "stretch", rf,

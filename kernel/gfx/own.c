@@ -139,6 +139,33 @@ void own_start(u32 off)
     }
 }
 
+int own_text_ok(void) { return family() == F_MATROX || family() == F_VIRGE; }
+
+int own_text_clock(u32 khz, u8 misc, u32 *got)
+{
+    switch (family()) {
+    case F_MATROX:
+        return mga_text_clock(khz, misc, display_pll_ref(), got);
+    case F_VIRGE: {
+        /* (the DCLK: text's 8-dot characters at the pixel clock; past 80 MHz the DAC would want its pixel
+           multiplexing, a graphics mode's: refused) */
+        struct virge_pll p;
+        u8 sr15;
+        if (khz > VIRGE_DCLK_8 || virge_pll_compute(khz, 14318, 270000, virge_device == 0x8A01 ? 7 : 3, &p) != 0)
+            return -1;
+        outb(0x3C4, 0x08), outb(0x3C5, 0x06);   /* (S3's sequencer registers unlocked) */
+        outb(0x3C4, 0x12), outb(0x3C5, (u8)(p.n | p.r << 5));
+        outb(0x3C4, 0x13), outb(0x3C5, p.m);
+        outb(0x3C4, 0x15), sr15 = (u8)(inb(0x3C5) & ~0x21);
+        outb(0x3C5, (u8)(sr15 | 0x02)), outb(0x3C5, (u8)(sr15 | 0x22)), outb(0x3C5, (u8)(sr15 | 0x02)), outb(0x3C5, sr15);
+        outb(0x3C2, misc);
+        *got = p.khz;
+        return 0;
+    }
+    }
+    return -1;
+}
+
 u32 own_ref_khz(void)
 {
     switch (family()) {
