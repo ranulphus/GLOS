@@ -2125,6 +2125,20 @@ static int h_as_typed(void *ctx)
                                                    queue of the agent's for it) */
 }
 
+/* (N6g.1) A line with no terminal (`ssh pc PROG`) goes to the agent as typed, but a program whose profile says
+   machine = 1 is found here and given to h_run, which starts its machine. */
+static int h_own_machine(void *ctx, const char *prog)
+{
+    struct shsess *s = ctx;
+    const char *b = strrchr(prog, '\\');
+    char v[8];
+    size_t n = strlen(prog);
+
+    if (s->tty || s->local || s->via || !vdos_on() || (n > 4 && !strcmp(prog + n - 4, ".BAT")))
+        return 0;
+    return kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1';
+}
+
 static void *h_alloc(void *ctx, unsigned n) { (void)ctx; return kmalloc(n); }
 static void h_free(void *ctx, void *p) { (void)ctx; kfree(p); }
 
@@ -2665,7 +2679,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
         h_is_dir, h_stat, h_open, h_read, h_put, h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space,
         h_run, h_as_typed,
         own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
-        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check };
+        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check, h_own_machine };
     struct shsess *s;
     if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))
         return 0;

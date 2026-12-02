@@ -11441,9 +11441,11 @@ def ndos_job_case(profile, card):
                 info += " 13h at %s, %s differ" % found
             pv = agent.ssh("C:\\TEST\\PCILIST.EXE")
             pm = agent.ssh("C:\\TEST\\PCIM.EXE")
-            lines = [l for l in pm[1].replace("\r", "").split("\n") if l.startswith("PCILIST ")]
-            checks["pci"] = pv[0] == 0 and pm[0] == 0 and pm[1] == pv[1] and len(lines) >= 3 \
-                and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
+            def fns(t):                         # (the functions found by CF8h/CFCh, without the BIOS's verdict:
+                return [l.split(" bios=")[0] for l in t.replace("\r", "").split("\n")   # the PC's own BIOS may
+                        if l.startswith("PCILIST ") and " at " in l]                       # miss some, bf6's 7)
+            checks["pci"] = pm[0] == 0 and "PCILIST end" in pm[1] and " bad=0" in pm[1] and len(fns(pm[1])) >= 3 \
+                and fns(pm[1]) == fns(pv[1]) and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
             if not checks["pci"]:
                 info += " pci vm=%r machine=%r" % (pv[1][-160:], pm[1][-160:])
         agent.ssh("glos exit")
