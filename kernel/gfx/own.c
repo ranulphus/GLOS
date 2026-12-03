@@ -340,14 +340,29 @@ static int radeon_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoo
                 t->v_active, hal_timing_htotal(t), hal_timing_vtotal(t), bpp, pitch_px, zoom);
         return -1;
     }
-    if (s.pclk_khz > radeon_max_khz() || radeon_ppll_compute(s.pclk_khz, &rd_pi, &p) != 0
-        || radeon_bw_compute(&rd_mem, p.khz, s.h_display, bpp / 8u, old, &g) != 0) {
+    if (rd_lvds) {
+        /* (a panel: the PPLL left as the BIOS keeps it, at the panel's own clock; that clock read back from its
+           dividers (PPLL_REF_DIV, PPLL_DIV_3's feedback and post codes) for the FIFO's levels) */
+        static const u8 post[8] = { 1, 2, 4, 8, 3, 16, 6, 12 };
+        u32 rdiv = radeon_pll_read(rd_mmio, rd_flags, 0x03, sys_delay_us) & 0x3FFu;
+        u32 d3 = radeon_pll_read(rd_mmio, rd_flags, 0x07, sys_delay_us);
+        memset(&p, 0, sizeof p);
+        p.ref_div = (u16)rdiv, p.fb_div = (u16)(d3 & 0x7FFu), p.post_code = (u8)((d3 >> 16) & 7u);
+        p.post_div = post[p.post_code];
+        p.khz = rdiv ? rd_pi.ref_10khz * 10u * p.fb_div / (rdiv * p.post_div) : 0;
+        if (!p.khz || p.khz < s.pclk_khz * 97u / 100u || p.khz > s.pclk_khz * 103u / 100u
+            || radeon_bw_compute(&rd_mem, p.khz, s.h_display, bpp / 8u, old, &g) != 0) {
+            kprintf("GLOS-RADEON own refused=panel-clock bios=%u panel=%u\n", p.khz, s.pclk_khz);
+            return -1;
+        }
+    } else if (s.pclk_khz > radeon_max_khz() || radeon_ppll_compute(s.pclk_khz, &rd_pi, &p) != 0
+               || radeon_bw_compute(&rd_mem, p.khz, s.h_display, bpp / 8u, old, &g) != 0) {
         kprintf("GLOS-RADEON own refused=clock pclk=%u\n", s.pclk_khz);
         return -1;
     }
     kprintf("GLOS-RADEON own %ux%ux%u pclk=%u fb=%u ref=%u post=%u grph=%08x was=%08x zoom=%u\n", s.h_display,
             t->v_active / (zoom ? zoom : 1u), bpp, p.khz, p.fb_div, p.ref_div, p.post_div, g, old, zoom);
-    if (radeon_mode_write(rd_mmio, rd_flags, &s, &p, g, sys_delay_us) != 0)
+    if (radeon_mode_write(rd_mmio, rd_flags, &s, rd_lvds ? 0 : &p, g, sys_delay_us) != 0)
         kprintf("GLOS-WARN radeon-pll update not taken\n");
     /* (a panel's scaler; else the DVI's side, where the BIOS has it on: the RV200's TMDS PLL split at 150 MHz, the
        R100 and RV100's 120) */
