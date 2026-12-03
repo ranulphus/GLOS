@@ -28,7 +28,11 @@
 #include "../ndos/mcb.h"
 
 #define CTX_BYTES   0x18000u                    /* its memory: the DOS area, its chain (tables, environment) */
-#define XFER_PARAS  2048u                       /* the transfer buffer, 32 KB (as the DOS server's) */
+#define XFER_PARAS  2080u                       /* the transfer buffer: 32 KB of data after SFTP's 512 bytes of paths
+                                                   and DTA (sftp.c's DATA_AT), so that a client's 32 KB WRITE is one
+                                                   DOS write of 64 sectors. At 32 KB it was 63 and then a lone one,
+                                                   which real disks took about 10 s to write (the P3's IDE, the 486's
+                                                   BIOS calls): SFTP uploads at 154 ms a sector, 2026-12-03 */
 
 struct dosnat {
     struct dos_m dos;

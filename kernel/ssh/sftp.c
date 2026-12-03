@@ -488,13 +488,22 @@ static void find(struct sftp *s, int first, const u8 *dta)
 
 /* ---- requests */
 
-/* WRITE's next piece, as much as the transfer buffer holds: seek, write. */
+/* A WRITE's next piece: what is left of it, or as much of whole 4 KB as the transfer buffer holds, so that no lone
+   sector is left for the next piece (a real disk took 10 s to write one: dosnat.c's XFER_PARAS, 2026-12-03). The
+   piece made and the piece checked when DOS answers are this one. */
+static u32 write_piece(struct sftp *s)
+{
+    u32 k = s->len - s->done, room = xfer(s) - DATA_AT;
+    if (k > room)
+        k = room >= 4096 ? room & ~4095u : room;
+    return k;
+}
+
+/* WRITE's next piece: seek, write. */
 static void write_chunk(struct sftp *s)
 {
     struct handle *h = &s->h[s->hidx];
-    u32 k = s->len - s->done, room = xfer(s) - DATA_AT;
-    if (k > room)
-        k = room;
+    u32 k = write_piece(s);
     memset(&s->req, 0, sizeof s->req);
     s->req.in = s->wdata + s->done;
     s->req.in_len = k;
@@ -861,9 +870,7 @@ static int resume(struct sftp *s)
             return 1;
         }
     case FXP_WRITE: {
-            u32 k = s->len - s->done, room = xfer(s) - DATA_AT;
-            if (k > room)
-                k = room;
+            u32 k = write_piece(s);
             if (q->r[1].ax != k)
                 return status(s, FX_FAILURE, "disk full"), 1;
             s->done += k;
