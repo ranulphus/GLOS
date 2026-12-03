@@ -2319,6 +2319,9 @@ def reboot_case(profile, card):
             time.sleep(1)
         rc, out, _ = agent.ssh("glos ver")
         checks["again"] = rc == 0 and out.startswith("GLOS ")
+        while time.time() - t0 < 400 and said_lines(agent.log(), "HX-START reboot") < 2:
+            time.sleep(1)                       # (natively the second start's AUTOEXEC runs after the network is
+                                                # up: glos exit won the race to it once, GLOS's gate 2026-12-03)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
