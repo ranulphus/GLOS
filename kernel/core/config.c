@@ -510,7 +510,7 @@ static struct region region = { REGION_YMD, '-', 0, '.', ',', 1, 0, "us", "en" }
    TNT and TNT2: the TNT2 M64 measured; NV11, the Quadro2 MXR: bench E; NV34, the FX 5200: bench G; NV43, the
    GeForce 6200, and G73, the GeForce 7600 GT: p4cuda); on: any card with a framebuffer PCI shows; off. A card auto leaves alone is said in the
    log, and MTRR LFB ON still tries it by hand. (ATI's Rage Pro and S3's cards have registers
-   inside the framebuffer's range: not auto's until looked at. The Rage 128 Pro, 1002:5046, has them in a BAR of
+   inside the framebuffer's range: not auto's until looked at; the Trio3D since 2026-12-03, below. The Rage 128 Pro, 1002:5046, has them in a BAR of
    its own: auto's since 2026-11-23, after DOS-GL's Glide and DOS-GL conformance and GTA's replays were the same
    with its aperture write-combining on bench B.)
    The NVIDIA cards' checks by DOS-GL, each its framebuffer's whole range:
@@ -549,8 +549,14 @@ static void wc_config(void)
                                        || card->device == 0x5159      /* (... and the Radeon 7000 VE, the same way:
                                                    DOS-GL's and Glide's conformance and its own tests, 2026-11-24) */
                                        || card->device == 0x5157      /* (... and the Radeon 7500 LE, the same day) */
-                                       || card->device == 0x5B63));   /* (... and the Radeon X550, RV370, bench F:
+                                       || card->device == 0x5B63))    /* (... and the Radeon X550, RV370, bench F:
                                                    65 -> 1,286 MB/s, nothing wrong, 2026-11-25) */
+        /* (S3's Trio3D, 5333:8904, bench A: its registers at +16 MB in the one 64 MB BAR, the range BAR 0's first
+           16 MB (pci_lfb_range's S3 cap), so they stay outside it. DOS-GL, 2026-12-03, its range f4000000 16 MB:
+           Glide's conformance 26/27 and DOS-GL's 48/48 the same as without; GTA's replay's frame the same; VWC's
+           stores 48 -> 174 MB/s (dwords), 24 -> 171 (16-bit), a 640x480x16 frame 13.0 -> 3.4 ms, the read-back
+           and the engine's view of the CPU's writes exact both ways) */
+        || (card->vendor == 0x5333 && card->device == 0x8904);
     if (!same(v, "on") && !known) {
         kprintf("GLOS-MTRR wc skip card=%04x:%04x reason=unchecked-card (MTRR LFB ON tries it)\n", card->vendor, card->device);
         return;
