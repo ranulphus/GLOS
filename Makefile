@@ -771,9 +771,11 @@ build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 # (each object's headers, local ones too: kernel/app/appint.h, kernel/wm/deskint.h, the HAL's)
 # Dependency files that name a HAL other than MGAHAL's (the vendored third_party/mgahal that went on 2026-11-02,
 # MGA-Glide's checkout until 2026-11-08, or another RETROGPU): they and their objects are dropped once, so the next
-# build makes them afresh from this one.
-$(foreach d,$(shell grep -rlE 'third_party/mgahal/|/hal/include/mga/' build --include='*.d' 2>/dev/null \
-  | xargs -r grep -L '$(MGAHAL)/include/mga/' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o)))
+# build makes them afresh from this one. Any of the HAL's headers or sources counts (its mode code's objects,
+# build/mgahal/src/mode/, name hal/src/mode/*.c and hal/include/mode/: a gate after one with another RETROGPU tree
+# stopped at "No rule to make target", 2026-12-03).
+$(foreach d,$(shell grep -rlE 'third_party/mgahal/|/hal/(include|src)/' build --include='*.d' 2>/dev/null \
+  | xargs -r grep -L '$(MGAHAL)/' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o)))
 -include $(KOBJS:.o=.d) $(HAL_OBJS:.o=.d)
 TINYSSH_OBJS := $(patsubst third_party/tinyssh/%.c,build/tinyssh/%.o,$(TINYSSH_SRCS))
 build/tinyssh/%.o: third_party/tinyssh/%.c
