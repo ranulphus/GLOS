@@ -199,7 +199,8 @@ static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rou
                 wm_pointer(mp, rin(-5, SW + 5), rin(-5, SH + 5), rnd() % 4 != 0);
             } else if (framed) {                /* the outline of a move or a new size */
                 struct gfx_rect g = { rin(-40, SW), rin(-40, SH), rin(1, 150), rin(1, 120) };
-                wm_ghost(mp, rnd() % 3 ? &g : 0);
+                int sized = rnd() % 3;          /* (2.18: with its size in steps in its middle, or none) */
+                wm_ghost_sized(mp, rnd() % 3 ? &g : 0, sized == 0 ? "" : sized == 1 ? "80x25" : "132x43");
             }
             break;
         default:
@@ -789,8 +790,22 @@ static void groups(void)
     wm_bar(&m, 0);
 }
 
+/* (2.18) A size in steps: down to the last whole step, up to the least, down to the most. */
+static void steps(void)
+{
+    CHECK(wm_step_fit(100, 20, 8, 0, 4096) == 100);     /* (on a step: as it is) */
+    CHECK(wm_step_fit(107, 20, 8, 0, 4096) == 100);     /* (between: the one below) */
+    CHECK(wm_step_fit(108, 20, 8, 0, 4096) == 108);
+    CHECK(wm_step_fit(10, 20, 8, 0, 4096) == 20);       /* (below the base: none of them) */
+    CHECK(wm_step_fit(30, 20, 8, 80, 4096) == 84);      /* (the least: the first step at or above it) */
+    CHECK(wm_step_fit(500, 20, 8, 80, 299) == 292);     /* (the most: the last at or below it) */
+    CHECK(wm_step_fit(500, 20, 8, 80, 10) == 20);       /* (a most below the base: the base) */
+    CHECK(wm_step_fit(77, 20, 0, 0, 4096) == 77);       /* (no steps: any size) */
+}
+
 int main(void)
 {
+    steps();
     churn(&gfx_fmt8, "8", 0, 30000, 0);
     churn(&gfx_fmt565, "16", 0, 30000, 0);
     churn(&gfx_fmt888, "32", 0, 30000, 0);

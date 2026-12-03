@@ -716,6 +716,8 @@ void gui_fit(struct gui_window *w)
         w->w = pw, w->h = ph;
 }
 
+static void put_steps(struct gui_window *w);
+
 void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
 {
     unsigned f = 0, kind = GLOS_WK_NORMAL;
@@ -751,6 +753,8 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
     w->relayout = 1;
     if (w->icon[0])                             /* (its own picture, asked for before GLOS's window was there) */
         gui_window_icon(w, w->icon);
+    if (w->steps[2] || w->steps[3])             /* (2.18: its steps, likewise) */
+        put_steps(w);
     if (gui_dnd_hook)                           /* (its widgets' drop targets: the window's DND target) */
         gui_dnd_register(w);
 }
@@ -856,6 +860,23 @@ static void new_pixels(struct gui_window *w)
     w->relayout = 1;
     free(w->back_mem);
     w->back_mem = NULL;
+}
+
+static void put_steps(struct gui_window *w)
+{
+    glos_set(w->id, GLOS_PROP_WIN_BASE_W, w->steps[0]);
+    glos_set(w->id, GLOS_PROP_WIN_BASE_H, w->steps[1]);
+    glos_set(w->id, GLOS_PROP_WIN_STEP_W, w->steps[2]);
+    glos_set(w->id, GLOS_PROP_WIN_STEP_H, w->steps[3]);
+}
+
+void gui_window_steps(struct gui_window *w, int base_w, int base_h, int step_w, int step_h)
+{
+    if (w->steps[0] == base_w && w->steps[1] == base_h && w->steps[2] == step_w && w->steps[3] == step_h)
+        return;
+    w->steps[0] = base_w, w->steps[1] = base_h, w->steps[2] = step_w, w->steps[3] = step_h;
+    if (w->id)
+        put_steps(w);
 }
 
 void gui_resize(struct gui_window *w, int cw, int ch)
