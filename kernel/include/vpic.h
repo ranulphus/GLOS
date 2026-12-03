@@ -31,5 +31,15 @@ u8 vpic_read(struct vpic *v, u16 port);
 int vpic_pending(const struct vpic *v);         /* 1 if an INTA now would return a vector */
 int vpic_ack(struct vpic *v);                   /* INTA: the vector, or -1 */
 u16 vpic_imr(const struct vpic *v);             /* master in bits 0-7, slave in 8-15 */
+u16 vpic_isr(const struct vpic *v);             /* the levels in service: master in bits 0-7, slave in 8-15 */
+
+/* Real-mode calls of GLOS's own made inside whatever the VM's code is doing (posted work, v86.c): the levels in
+   service put aside for the call, their lines masked meanwhile, then both as they were (vpic_unhold). */
+struct vpic_held {
+    u8 isr[2];                  /* the levels that were in service */
+    u8 masked[2];               /* the lines vpic_hold masked (not masked before) */
+};
+int vpic_hold(struct vpic *v, struct vpic_held *h);     /* 1 if anything was in service */
+void vpic_unhold(struct vpic *v, const struct vpic_held *h);
 
 #endif

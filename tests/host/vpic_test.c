@@ -152,6 +152,53 @@ int main(void)
     vpic_write(&v, 0xA0, 0x11);
     CHECK(v.inflight == 0x0020);
 
+    /* GLOS's own call inside a handler before its EOI (vpic_hold, v86.c's posted work): the timer's level in
+       service held back IRQ 14 (Loop A's 486, 2026-12-03); held, IRQ 14 comes through, the timer doesn't come again
+       inside itself, and afterwards the timer is in service as it was and its next request waits for its EOI. */
+    {
+        struct vpic_held h;
+
+        post(&v);
+        vpic_write(&v, 0x21, 0xB8);             /* IRQ 0, 1, 2, 6 open; the slave's 14 open */
+        vpic_write(&v, 0xA1, 0x8F & ~0x40);
+        vpic_raise_hw(&v, 0);
+        CHECK(vpic_ack(&v) == 0x08);            /* INT 08, before its EOI */
+        CHECK(vpic_isr(&v) == 0x0001);
+        vpic_raise_hw(&v, 14);
+        CHECK(!vpic_pending(&v));               /* IRQ 14 held back by IRQ 0's level */
+        CHECK(vpic_hold(&v, &h) == 1);
+        CHECK(vpic_isr(&v) == 0 && (vpic_imr(&v) & 0x0001));
+        vpic_raise_hw(&v, 0);                   /* a tick inside the call: waits */
+        CHECK(vpic_pending(&v));
+        CHECK(vpic_ack(&v) == 0x76);            /* IRQ 14 */
+        vpic_write(&v, 0xA0, 0x20);             /* the BIOS's IRQ 14 handler's EOIs */
+        vpic_write(&v, 0x20, 0x20);
+        CHECK(vpic_isr(&v) == 0 && !vpic_pending(&v));
+        vpic_write(&v, 0xA1, vpic_read(&v, 0xA1) | 0x01);       /* a mask the call changed stays */
+        vpic_unhold(&v, &h);
+        CHECK(vpic_isr(&v) == 0x0001);
+        CHECK((vpic_imr(&v) & 0x0001) == 0 && (vpic_imr(&v) & 0x0100));
+        CHECK(!vpic_pending(&v));               /* the tick waits for INT 08's own EOI */
+        vpic_write(&v, 0x20, 0x20);
+        CHECK(vpic_isr(&v) == 0 && vpic_pending(&v) && vpic_ack(&v) == 0x08);
+        vpic_write(&v, 0x20, 0x20);
+        CHECK(vpic_hold(&v, &h) == 0);          /* nothing in service: nothing changed */
+        vpic_raise_hw(&v, 9);                   /* a slave line in service: the cascade stays open */
+        vpic_write(&v, 0xA1, vpic_read(&v, 0xA1) & ~0x02);
+        CHECK(vpic_ack(&v) == 0x71);
+        CHECK(vpic_isr(&v) == 0x0204);
+        CHECK(vpic_hold(&v, &h) == 1 && (vpic_imr(&v) & 0x0204) == 0x0200);
+        vpic_raise_hw(&v, 14);
+        CHECK(vpic_ack(&v) == 0x76);
+        vpic_write(&v, 0xA0, 0x20);
+        vpic_write(&v, 0x20, 0x20);
+        vpic_unhold(&v, &h);
+        CHECK(vpic_isr(&v) == 0x0204 && (vpic_imr(&v) & 0x0200) == 0);
+        vpic_write(&v, 0xA0, 0x20);
+        vpic_write(&v, 0x20, 0x20);
+        CHECK(vpic_isr(&v) == 0);
+    }
+
     printf("vpic_test: %d failures\n", fails);
     return fails != 0;
 }

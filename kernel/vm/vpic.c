@@ -195,3 +195,40 @@ int vpic_ack(struct vpic *v)
 }
 
 u16 vpic_imr(const struct vpic *v) { return (u16)(v->p[0].imr | (v->p[1].imr << 8)); }
+
+u16 vpic_isr(const struct vpic *v) { return (u16)(v->p[0].isr | (v->p[1].isr << 8)); }
+
+/* A level in service holds back its own line and every line below it, the slave's (IRQ 8-15, on the master's IR2)
+   below IRQ 0 and 1 among them. A BIOS disk call made then waits for an IRQ 14 that never comes: Loop A's 486,
+   2026-12-03, posted disk work run inside the BIOS's INT 08 handler before its EOI (ISR 01h), each write timing out
+   (80h after 10 s, three times over) and lost; the real 486 hung for good (its BIOS's wait counts timer ticks,
+   which IRQ 0's level held back too). So the call runs with nothing in service, as a call made at the top would,
+   and the lines that were in service masked, so that no handler is entered again inside itself (the master's IR2
+   is the slave's way in and stays open; IRQ 14 and 15, the disks', too). Their requests wait in IRR. Afterwards
+   the levels are in service again, for the handler's own EOI, and the masks the call didn't change as they were. */
+int vpic_hold(struct vpic *v, struct vpic_held *h)
+{
+    int c;
+
+    h->isr[0] = v->p[0].isr, h->isr[1] = v->p[1].isr;
+    h->masked[0] = h->masked[1] = 0;
+    if (!h->isr[0] && !h->isr[1])
+        return 0;
+    h->masked[0] = (u8)(h->isr[0] & ~0x04 & ~v->p[0].imr);
+    h->masked[1] = (u8)(h->isr[1] & ~0xC0 & ~v->p[1].imr);
+    for (c = 0; c < 2; c++) {
+        v->p[c].imr |= h->masked[c];
+        v->p[c].isr = 0;
+    }
+    return 1;
+}
+
+void vpic_unhold(struct vpic *v, const struct vpic_held *h)
+{
+    int c;
+
+    for (c = 0; c < 2; c++) {
+        v->p[c].isr |= h->isr[c];
+        v->p[c].imr &= (u8)~h->masked[c];
+    }
+}

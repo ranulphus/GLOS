@@ -167,10 +167,14 @@ int vm_unpost(struct vm_work *w)
     return got;
 }
 
+/* Work runs where the VM's code could take an interrupt: its IF on and no level in service (not inside a handler
+   before its EOI, which would hold back the IRQs the work's own BIOS calls wait for: vpic_hold), or once it has
+   waited its patience; never inside an INT 13h the disk cache makes (§17.2). */
 static int due(const struct vm_work *w)
 {
-    return w && w->state == VW_POSTED && (vm.thread->vif || timer_ticks() - w->posted >= w->patience)
-           && !cache_busy();                    /* (not inside an INT 13h the disk cache makes: §17.2) */
+    return w && w->state == VW_POSTED
+           && ((vm.thread->vif && !vpic_isr(&vm.pic)) || timer_ticks() - w->posted >= w->patience)
+           && !cache_busy();
 }
 
 int vm_work_due(void) { return due(slots[0]) || due(slots[1]); }
@@ -185,17 +189,29 @@ static int run_slot(int s, struct trapframe *tf)
 {
     u32 f = irq_save();
     struct vm_work *w = slots[s];
+    struct vpic_held h;
+    int held, again;
+
     if (!w || w->state != VW_POSTED) {
         irq_restore(f);
         return 0;
     }
     w->state = VW_RUNNING;                      /* (its real-mode calls return to user mode too) */
+    held = vpic_hold(&vm.pic, &h);              /* (inside a handler before its EOI: past patience, or a lock's wait) */
+    if (held)
+        vm_sync_mask();
     irq_restore(f);
-    if (w->fn(w, tf)) {
+    again = w->fn(w, tf);
+    f = irq_save();
+    if (held) {
+        vpic_unhold(&vm.pic, &h);
+        vm_sync_mask();
+    }
+    if (again) {
         w->state = VW_POSTED;                   /* (not done: again later) */
+        irq_restore(f);
         return 1;
     }
-    f = irq_save();
     slots[s] = 0;
     w->state = VW_DONE;
     if (w->done)
