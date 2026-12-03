@@ -727,6 +727,14 @@ static int glos_main(int argc, char **argv)
 
     /* Refusals (supervisor.md §2.1). */
     if (!cpu_is486()) return refuse("cpu");
+    if (cpu_v86() && getenv("OS_NAME") != NULL && !stricmp(getenv("OS_NAME"), "GLOS")) {
+        /* Inside a running GLOS (native GLOS's environment says so: OS_NAME=GLOS): an AUTOEXEC.BAT that a DOS start
+           and a native start share runs GLOS.EXE in both. Nothing to do, and no refusal to alarm (the owner saw
+           "cannot start: v86" at every native start of the 486, 2026-12-03): said, and 0 (no ERRORLEVEL loop). */
+        say("GLOS-LOADER running-already");
+        printf("GLOS is running already.\n");
+        return 0;
+    }
     if (cpu_v86()) return refuse("v86");
 #ifdef NATIVE
     bi.flags |= BI_F_NATIVE;
@@ -2287,6 +2295,11 @@ void __cdecl native_main(void)
         env[strlen(env) - 3] = letter;
         n = strlen(env) + 1;
         n += (unsigned)sprintf(env + n, "COMSPEC=%s", bi.comspec) + 1;
+        /* OS_NAME=GLOS (FreeDOS's variable): an AUTOEXEC.BAT that a DOS start and this one share can tell them apart,
+           IF "%OS_NAME%"=="GLOS" GOTO ...; GLOS.EXE run here says GLOS is running already (the 486's, 2026-12-03:
+           its hosted lines refused "v86" and put GLOS.BAK back over GLOS.CFG at every native start). Machines have
+           it from the shell's environment. */
+        n += (unsigned)sprintf(env + n, "OS_NAME=GLOS") + 1;
         env[n++] = 0;                           /* (the strings' end, and no program's name after them) */
         env[n++] = 0;
         env[n++] = 0;

@@ -434,6 +434,11 @@ it for everything GLOS starts.
   history: what a program's "DOS shell" needs.
 - **`COMSPEC`** for the agent's jobs and in the master environment becomes `X:\...\GLOS\COMMAND.COM` (the
   folder GLOS runs from); `[shell] comspec = dos` leaves the DOS's.
+- **`OS_NAME=GLOS`** in the master environment of a native start (with no DOS: since 2026-12-03). It is FreeDOS's
+  variable, so an `AUTOEXEC.BAT` that a DOS start and a native start share can tell them apart:
+  `IF "%OS_NAME%"=="GLOS" GOTO native`. `install.py`'s lines that start GLOS from DOS skip themselves so.
+  `GLOS.EXE` run inside a running GLOS with it says "GLOS is running already" and returns 0, where it used to
+  refuse with "cannot start: v86".
 
 ### S4c as built (2026-11-16)
 

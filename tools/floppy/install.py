@@ -48,7 +48,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH"]
 SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR beside GLOS.EXE)
 
-AUTOEXEC_LINES = [":glosrun", "C:\\GLOS\\GLOS.EXE", "IF ERRORLEVEL 200 GOTO glosrun"]
+# (natively GLOS runs the same AUTOEXEC.BAT itself, its DOS's OS_NAME=GLOS: the hosted start then skipped)
+AUTOEXEC_LINES = ['IF "%OS_NAME%"=="GLOS" GOTO glosdone', ":glosrun", "C:\\GLOS\\GLOS.EXE",
+                  "IF ERRORLEVEL 200 GOTO glosrun", ":glosdone"]
 # A new disk (docs/v1/shell.md, S4d): FreeDOS's kernel with GLOS as its shell, which runs this AUTOEXEC.BAT itself.
 NEW_FDCONFIG = ["LASTDRIVE=Z", "BUFFERS=20", "FILES=40", "SHELL=C:\\GLOS\\GLOS.EXE /SHELL"]
 NEW_AUTOEXEC = ["@ECHO OFF", "SET PATH=C:\\GLOS;C:\\FREEDOS\\BIN"]
