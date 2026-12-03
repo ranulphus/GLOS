@@ -56,6 +56,10 @@ struct ssh_chan {
     uint8_t held;                               /* the window reopens only as the platform consumes */
     uint8_t forward;                            /* a direct-tcpip channel: no exec, no exit status */
     uint8_t unconfirmed;                        /* its open isn't answered yet: nothing may go out on it */
+    /* (a request of its being answered: what it writes, its exit and its close wait for the answer, which goes
+       first. A quick command's exit-status, EOF and CLOSE went out before the exec's SUCCESS, and OpenSSH, its
+       channel freed by then, said "channel_by_id: 0: bad id: channel free": bench A, 2026-12-03) */
+    uint8_t answering;
     uint32_t unconsumed;                        /* held: input delivered and not yet consumed */
     uint32_t exit_status;
     uint32_t pty_cols, pty_rows;                /* the terminal a pty-req asked for (0: none) */
@@ -563,7 +567,7 @@ static void flush(struct ssh_chan *ch)
     if (!c)                                     /* (no connection: ssh_chan_local_turn() hands it over) */
         return;
     m = c->twork + TX_PAYLOAD;                  /* built where send_packet wants it */
-    if (c->kex || c->dead || ch->close_sent || ch->unconfirmed)
+    if (c->kex || c->dead || ch->close_sent || ch->unconfirmed || ch->answering)
         return;
     for (s = 0; s < 2; s++)
         while (ch->out_len[s] && ch->peer_window) {
@@ -743,6 +747,7 @@ static int chan_request(struct ssh_conn *c, const uint8_t *p, uint32_t n)
     want = sr_u8(&r);
     if (r.err || !ch)
         return 0;
+    ch->answering = 1;
     if ((sr_streq(type, tlen, "exec") || sr_streq(type, tlen, "subsystem")) && !ch->started) {
         arg = sr_string(&r, &alen);
         if (!r.err && alen < sizeof cmd) {
@@ -777,11 +782,13 @@ static int chan_request(struct ssh_conn *c, const uint8_t *p, uint32_t n)
             ok = 0;
         }
     }
-    if (want) {
+    ch->answering = 0;
+    if (want && !ch->close_sent) {              /* (nothing after a channel's CLOSE) */
         m[0] = ok == 0 ? MSG_CHANNEL_SUCCESS : MSG_CHANNEL_FAILURE;
         put_be32(m + 1, ch->peer);
         send_packet(c, m, 5);
     }
+    flush(ch);                                  /* (what waited for the answer; it may free ch) */
     return 0;
 }
 
