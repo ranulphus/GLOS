@@ -7,7 +7,7 @@ blue desktop, cyan top bar, grey dialogs with EDIT's shadow and keys in the bott
 
     SETUP [/LOG]        /LOG: each screen and step said on COM1 ("HX-SETUP screen=NAME", for Loop A)
 
-Open Watcom, 16-bit real mode, large model, 386 instructions (`setup/`, built as `build/ow/SETUP.EXE`, 50 KB).
+Open Watcom, 16-bit real mode, large model, 386 instructions (`setup/`, built as `build/ow/SETUP.EXE`, 62 KB).
 It uses DOS's calls only, so it runs under any DOS and in GLOS's own DOS.
 
 ## The owner's choices (2026-12-03)
@@ -17,6 +17,8 @@ It uses DOS's calls only, so it runs under any DOS and in GLOS's own DOS.
   - updating an installed GLOS;
   - in free disk space;
   - on a whole disk, erasing it.
+
+  All four are built (S1, S2, S4).
 - **One SETUP.EXE everywhere.** Under GLOS, the disk work (partitions, formatting) goes through GLOS's `DISK`.
 - **It asks for:**
   - the PC's name (`[net] hostname`);
@@ -91,10 +93,38 @@ offers GLOS and that DOS.
 SETUP finds `X:\GLOS\GLOS.CFG` on fixed drives. Updating copies the medium's files over the installed ones and
 leaves `GLOS.CFG`, `KEYS\` and the boot sector as they are.
 
+## In free disk space, and on a whole disk (S4)
+
+These are `DISK n INSTALL /FREE` and `/ERASE`, done from plain DOS. SETUP is built with GLOS's own
+`kernel/disk/mbr.c` and `fatfmt.c`, compiled 16-bit (`-dSETUP16`: the boot code's bytes come from `bootcode.h`,
+made from `fdboot.S` and `mbrboot.S` by `tools/setup/bootcode.py`). So SETUP and DISK lay disks out alike. All
+disk work goes through the BIOS (INT 13h, with the LBA calls where the BIOS has them), via a buffer that crosses
+no 64 KB DMA line.
+
+- **The disks offered:**
+  - Free space: `mbr_add` on each disk gives GLOS's partition in its largest free stretch. A disk without a
+    table, with a full table, or with no stretch of 32 MB is greyed, with the reason.
+  - Whole disk: `mbr_one`, one partition over all of it. A disk that any of DOS's drives is on is greyed (each
+    FAT volume's serial there, primary or logical, against DOS's drives). To erase that disk, start SETUP from
+    GLOS's floppy, stick or CD.
+- **Erasing is asked twice:** an "Erase the disk?" screen with an "Erase it" button, then the summary.
+- **The order of the writes:**
+  1. The new partition's first sector is zeroed, then the table is written and read back.
+  2. The volume is formatted (`fat_format`, named GLOS, its serial from the seed).
+  3. The files are written. DOS sees the new volume only after a restart, so `setup/fatnew.c` writes them: every
+     file and folder takes the clusters after the last, so each is one run, and the FATs are written from the
+     runs at the end.
+  4. The volume's boot code (`fat_boot`, loading `GLOSLDR SYS`) is written.
+  5. Last, the disk's first sector's code (`mbr_boot_part`): it starts GLOS's partition whichever is active.
+
+  A stop part-way therefore leaves the PC starting as it did, with only an extra partition.
+- **What stays:** with free space, the active partition stays the other system's (Windows gives its letters by
+  it), and GLOS's start-up menu offers it. The disk's first sector as it was is kept in `GLOS\DISKn.MBR`
+  (`DD IF=it OF=DISKn COUNT=1 /Y` puts it back).
+- **Under Windows:** in a Windows DOS box (INT 2Fh 1600h) SETUP asks for MS-DOS mode instead.
+
 ## To come
 
-- **S4, free space and whole disk from plain DOS:** partitioning and `fatfmt` in 16-bit. Today the two ways are
-  greyed "(to come)".
 - **S5, SETUP.EXE on GLOS's native media:** it replaces `SETUP.BAT`. Under GLOS the disk work goes through `DISK`.
 
 ## Tests

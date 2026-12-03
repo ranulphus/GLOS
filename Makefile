@@ -614,16 +614,24 @@ $(eval $(call dos_test,XMSBIG,xmsbig))
 $(eval $(call dos_test,ECHOARGS,echoargs))
 $(eval $(call dos_test,PCILIST,pcilist))
 # SETUP.EXE (docs/v1/setup.md): GLOS's installer for plain DOS and GLOS's own media, in GLOS's look. The large
-# model (its copy buffer and screens' tables far), 386 instructions; GLOS's boot code from fdboot.S's bytes.
-SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c
-SETUP_OBJS := $(patsubst setup/%.c,build/ow/setup/obj/%.obj,$(SETUP_SRCS))
-build/ow/setup/bootcode.h: kernel/disk/fdboot.S tools/setup/bootcode.py
+# model (its copy buffer and screens' tables far), 386 instructions. GLOS's own partition and format code
+# (kernel/disk/mbr.c, fatfmt.c) built 16-bit for it (SETUP16: the boot code's bytes from bootcode.h, made from
+# fdboot.S and mbrboot.S), so SETUP and DISK INSTALL lay disks out alike.
+SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c setup/fatnew.c
+SETUP_KSRCS := kernel/disk/mbr.c kernel/disk/fatfmt.c
+SETUP_OBJS := $(patsubst setup/%.c,build/ow/setup/obj/%.obj,$(SETUP_SRCS)) \
+              $(patsubst kernel/disk/%.c,build/ow/setup/obj/k_%.obj,$(SETUP_KSRCS))
+build/ow/setup/bootcode.h: kernel/disk/fdboot.S kernel/disk/mbrboot.S tools/setup/bootcode.py
 	@mkdir -p build/ow/setup
-	$(Q)python3 tools/setup/bootcode.py $< $@
-build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) build/ow/setup/bootcode.h
+	$(Q)python3 tools/setup/bootcode.py $@ kernel/disk/fdboot.S kernel/disk/mbrboot.S
+build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) kernel/disk/disk.h build/ow/setup/bootcode.h
 	@mkdir -p build/ow/setup/obj
 	$(Q)echo "  WCC16   $<"
-	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -fo=$@ $<
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+build/ow/setup/obj/k_%.obj: kernel/disk/%.c kernel/disk/disk.h build/ow/setup/bootcode.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $< (SETUP16)"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -za -dSETUP16 -i=build/ow/setup -i=kernel/disk -fo=$@ $<
 build/ow/SETUP.EXE: $(SETUP_OBJS)
 	$(Q)$(WLINK) system dos option quiet option stack=8k name $@ $(foreach o,$(SETUP_OBJS),file $(o))
 $(eval $(call dos_test,SHAREDOS,sharedos))

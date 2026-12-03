@@ -3,12 +3,24 @@
 #include <direct.h>
 #include <dos.h>
 #include <i86.h>
+#include <malloc.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "dosio.h"
 
-static char __far big[16384];                   /* a copy's buffer */
+static char __far *big;                         /* a copy's buffer, 16 KB (the far heap's: not in the EXE) */
+static unsigned char __far *bounce2;            /* the BIOS's transfers' buffer, 32 KB (a 16 KB window of it crosses
+                                                   no 64 KB line) */
+
+int dos_buffers(void)
+{
+    if (!big)
+        big = _fmalloc(16384);
+    if (!bounce2)
+        bounce2 = _fmalloc(32768);
+    return big && bounce2 ? 0 : -1;
+}
 
 int dos_boot_drive(void)
 {
@@ -149,7 +161,7 @@ int dos_copy(const char *from, const char *to)
         return -1;
     }
     for (;;) {
-        if (_dos_read(in, big, sizeof big, &got) != 0) {
+        if (_dos_read(in, big, 16384, &got) != 0) {
             r = -1;
             break;
         }
@@ -210,16 +222,16 @@ static int walk(const char *top, const char *rel, int (*skip)(const char *rel),
     char pat[160], path[160], sub[128];
     unsigned rc;
 
-    sprintf(pat, "%s%s%s\\*.*", top, *rel ? "\\" : "", rel);
+    snprintf(pat, sizeof pat, "%s%s%s\\*.*", top, *rel ? "\\" : "", rel);
     for (rc = _dos_findfirst(pat, _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH | _A_SUBDIR, &f); rc == 0;
          rc = _dos_findnext(&f)) {
         if (f.name[0] == '.')
             continue;
-        sprintf(sub, "%s%s%s", rel, *rel ? "\\" : "", f.name);
+        snprintf(sub, sizeof sub, "%s%s%s", rel, *rel ? "\\" : "", f.name);
         upper(sub);
         if (skip && skip(sub))
             continue;
-        sprintf(path, "%s\\%s", top, sub);
+        snprintf(path, sizeof path, "%s\\%s", top, sub);
         if (f.attrib & _A_SUBDIR) {
             if (fn(path, sub, 0xFFFFFFFFUL, ctx) != 0 || walk(top, sub, skip, fn, ctx) != 0)
                 return -1;
@@ -243,6 +255,12 @@ static int add(const char *path, const char *rel, unsigned long size, void *ctx)
     if (size != 0xFFFFFFFFUL)
         z->bytes += size, z->files++;
     return 0;
+}
+
+int dos_walk(const char *top, int (*skip)(const char *rel),
+             int (*fn)(const char *path, const char *rel, unsigned long size, void *ctx), void *ctx)
+{
+    return walk(top, "", skip, fn, ctx);
 }
 
 int dos_tree_size(const char *src, unsigned long *bytes, unsigned *files, int (*skip)(const char *rel))
@@ -269,10 +287,10 @@ static int one(const char *path, const char *rel, unsigned long size, void *ctx)
     struct copying *c = ctx;
     char to[160];
 
-    sprintf(to, "%s\\%s", c->dst, rel);
+    snprintf(to, sizeof to, "%s\\%s", c->dst, rel);
     if (size == 0xFFFFFFFFUL) {
         if (!dos_exists(to) && mkdir(to) != 0) {
-            sprintf(c->msg, "The folder %s could not be made.", to);
+            snprintf(c->msg, c->room, "The folder %s could not be made.", to);
             return -1;
         }
         return 0;
@@ -280,7 +298,7 @@ static int one(const char *path, const char *rel, unsigned long size, void *ctx)
     if (c->tick)
         c->tick(c->done, rel);
     if (dos_copy(path, to) != 0) {
-        sprintf(c->msg, "%s could not be copied to %s (the disk full, or the file read-only?).", path, to);
+        snprintf(c->msg, c->room, "%s could not be copied to %s (the disk full, or the file read-only?).", path, to);
         return -1;
     }
     c->done += size;
@@ -295,7 +313,7 @@ int dos_tree_copy(const char *src, const char *dst, int (*skip)(const char *rel)
     c.dst = dst, c.done = 0, c.tick = tick, c.msg = msg, c.room = room;
     msg[0] = 0;
     if (dos_mkdirs(dst) != 0) {
-        sprintf(msg, "The folder %s could not be made.", dst);
+        snprintf(msg, room, "The folder %s could not be made.", dst);
         return -1;
     }
     if (walk(src, "", skip, one, &c) != 0)
@@ -385,4 +403,140 @@ void dos_reboot(void)
     outp(0x64, 0xFE);
     for (;;)
         ;
+}
+
+int dos_in_windows(void)
+{
+    union REGS r;
+
+    r.x.ax = 0x1600;
+    int86(0x2F, &r, &r);
+    return r.h.al != 0 && r.h.al != 0x80 && r.h.al != 0x01 && r.h.al != 0xFF ? 1 : 0;
+}
+
+void dos_now(unsigned *date, unsigned *time)
+{
+    struct dosdate_t d;
+    struct dostime_t t;
+
+    _dos_getdate(&d);
+    _dos_gettime(&t);
+    *date = (unsigned)((d.year - 1980) << 9 | d.month << 5 | d.day);
+    *time = (unsigned)(t.hour << 11 | t.minute << 5 | t.second / 2);
+}
+
+/* ---- the BIOS's hard disks */
+
+static unsigned char __far *bounce(void)
+{
+    unsigned long p = ((unsigned long)FP_SEG(bounce2) << 4) + FP_OFF(bounce2);
+
+    if ((p & 0xFFFF0000UL) != ((p + 16383) & 0xFFFF0000UL))
+        return bounce2 + 16384;
+    return bounce2;
+}
+
+int bios_disks(void)
+{
+    union REGS r;
+    struct SREGS s;
+
+    segread(&s);
+    r.h.ah = 0x08, r.h.dl = 0x80, r.x.di = 0, s.es = 0;
+    int86x(0x13, &r, &r, &s);
+    return r.x.cflag ? 0 : r.h.dl;
+}
+
+int bios_disk(int drive, struct bdisk *b)
+{
+    static unsigned char ep[30];
+    union REGS r;
+    struct SREGS s;
+
+    memset(b, 0, sizeof *b);
+    b->drive = drive;
+    segread(&s);
+    r.h.ah = 0x08, r.h.dl = (unsigned char)drive, r.x.di = 0, s.es = 0;
+    int86x(0x13, &r, &r, &s);
+    if (r.x.cflag || !(r.h.cl & 0x3F))
+        return -1;
+    b->spt = r.h.cl & 0x3F, b->heads = r.h.dh + 1u;
+    b->sectors = ((unsigned long)(r.h.ch | (r.h.cl & 0xC0) << 2) + 1) * b->heads * b->spt;
+    r.h.ah = 0x41, r.x.bx = 0x55AA, r.h.dl = (unsigned char)drive;
+    int86(0x13, &r, &r);
+    if (!r.x.cflag && r.x.bx == 0xAA55 && (r.x.cx & 1)) {
+        b->ext = 1;
+        memset(ep, 0, sizeof ep);
+        *(unsigned short *)ep = sizeof ep;
+        segread(&s);
+        r.h.ah = 0x48, r.h.dl = (unsigned char)drive, r.x.si = FP_OFF(ep), s.ds = FP_SEG(ep);
+        int86x(0x13, &r, &r, &s);
+        if (!r.x.cflag && *(unsigned long *)(ep + 20) == 0 && *(unsigned long *)(ep + 16) > b->sectors)
+            b->sectors = *(unsigned long *)(ep + 16);          /* (a disk past 2 TB: its first 2 TB) */
+    }
+    return 0;
+}
+
+static struct {
+    unsigned char size, zero;
+    unsigned short count;
+    void __far *buf;
+    unsigned long lba_lo, lba_hi;
+} dap;
+
+static int io_once(const struct bdisk *b, unsigned long lba, unsigned count, unsigned char __far *at, int write)
+{
+    union REGS r;
+    struct SREGS s;
+    int tries, err = 0xFF;
+
+    for (tries = 0; tries < 3; tries++) {
+        segread(&s);
+        if (b->ext) {
+            dap.size = 16, dap.zero = 0, dap.count = (unsigned short)count, dap.buf = at;
+            dap.lba_lo = lba, dap.lba_hi = 0;
+            r.h.ah = write ? 0x43 : 0x42, r.h.al = 0, r.h.dl = (unsigned char)b->drive;
+            r.x.si = FP_OFF(&dap), s.ds = FP_SEG(&dap);
+        } else {
+            unsigned long c = lba / ((unsigned long)b->heads * b->spt);
+            unsigned h = (unsigned)(lba / b->spt % b->heads), sec = (unsigned)(lba % b->spt) + 1;
+
+            if (c > 1023)
+                return 0x04;                    /* (past the CHS calls' reach, and no LBA calls) */
+            if (count > b->spt - (sec - 1))
+                count = b->spt - (sec - 1);     /* (some BIOSes stop at a track's end) */
+            r.h.ah = write ? 0x03 : 0x02, r.h.al = (unsigned char)count;
+            r.h.ch = (unsigned char)c, r.h.cl = (unsigned char)(sec | (c >> 2 & 0xC0));
+            r.h.dh = (unsigned char)h, r.h.dl = (unsigned char)b->drive;
+            r.x.bx = FP_OFF(at), s.es = FP_SEG(at);
+        }
+        int86x(0x13, &r, &r, &s);
+        if (!r.x.cflag)
+            return -(int)count;                 /* (done: the sectors moved, as a negative) */
+        err = r.h.ah ? r.h.ah : 0xFF;
+        r.h.ah = 0x00, r.h.dl = (unsigned char)b->drive;  /* (the disk reset, and again) */
+        int86(0x13, &r, &r);
+    }
+    return err;
+}
+
+int bios_io(const struct bdisk *b, unsigned long lba, unsigned count, void __far *buf, int write)
+{
+    unsigned char __far *p = buf, __far *w = bounce();
+
+    while (count) {
+        unsigned n = count > 32 ? 32 : count;
+        int e;
+
+        if (write)
+            _fmemcpy(w, p, n * 512);
+        e = io_once(b, lba, n, w, write);
+        if (e > 0)
+            return e;
+        n = (unsigned)-e;
+        if (!write)
+            _fmemcpy(p, w, n * 512);
+        p += n * 512, lba += n, count -= n;
+    }
+    return 0;
 }

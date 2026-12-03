@@ -1,7 +1,14 @@
 /* The partition table (disk.h). */
 #include "disk.h"
 
+#ifdef SETUP16                                  /* (SETUP.EXE, 16-bit: the same bytes, tools/setup/bootcode.py's) */
+#define BOOTCODE_MBR
+#include "bootcode.h"
+#define mbr_code_end (mbr_code + sizeof mbr_code)
+#define mbr_code_part (mbr_code + MBR_CODE_PART)
+#else
 extern const unsigned char mbr_code[], mbr_code_end[], mbr_code_part[];
+#endif
 
 static unsigned long rd32(const unsigned char *p)
 {
