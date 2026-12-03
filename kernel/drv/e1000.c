@@ -21,6 +21,7 @@
 #include "mm.h"
 #include "nic.h"
 #include "pci.h"
+#include "timer.h"
 #include "vm.h"
 
 #define CTRL     0x0000
@@ -64,6 +65,7 @@
 #define CTRL_RST   (1u << 26)
 #define CTRL_VME   (1u << 30)
 #define CTRL_PHY_RST (1u << 31)
+#define MDIC     0x0020                 /* (the PHY's registers: data, register, PHY address, op; ready, error) */
 
 #define RCTL_EN    (1u << 1)
 #define RCTL_MPE   (1u << 4)            /* every multicast (mDNS's group among them) */
@@ -135,8 +137,52 @@ static void link_say(void)                      /* STATUS's link, when it change
     if (s == link_was)
         return;
     link_was = s;
-    kprintf("GLOS-NET %s link=%s speed=%u %s\n", e1.name, (s & 2) ? "up" : "down",
-            !(s & 2) ? 0u : sp == 0 ? 10u : sp == 1 ? 100u : 1000u, (s & 1) ? "full" : "half");
+    kprintf("GLOS-NET %s link=%s speed=%u %s ticks=%u\n", e1.name, (s & 2) ? "up" : "down",
+            !(s & 2) ? 0u : sp == 0 ? 10u : sp == 1 ? 100u : 1000u, (s & 1) ? "full" : "half", timer_ticks());
+}
+
+/* A PHY register through MDIC (the internal PHY at address 1): read (op 2) or written (op 1); -1 on an error or a
+   time-out (igb.c's). */
+static int mdic(u32 op, u32 reg, u32 data)
+{
+    u32 i, v;
+    wr(MDIC, (data & 0xFFFF) | reg << 16 | 1u << 21 | op << 26);
+    for (i = 0; i < 2000; i++) {
+        v = rd(MDIC);
+        if (v & (1u << 28))
+            return (v & (1u << 30)) ? -1 : (int)(v & 0xFFFF);
+        delay(5);
+    }
+    return -1;
+}
+
+/* (The PHY as the last system left it isn't GLOS's to keep: Windows 98's PRO/1000 driver leaves it, for its
+   Wake-on-LAN, advertising 10 and 100 alone, and the standby power keeps that through a shutdown. The T42 came
+   up at 100 after Windows 98 and later lost its link until its cable was put in again, 2026-12-03.) The 8254x's
+   PHY reset (CTRL's PHY_RST for 10 ms: not the 82541's, whose IGP PHY wants an init script after one, nor the
+   82543's, reset by its pins), then every speed advertised (MII 4: 10 and 100, half and full; 9: 1000 full) and the
+   autonegotiation begun again (MII 0: on, restart, the power-down bit clear). */
+static void phy_fresh(u32 ctrl)
+{
+    int a, g, b;
+    if (gen != G_8254X && gen != G_82541)
+        return;
+    if (gen == G_8254X) {
+        wr(CTRL, ctrl | CTRL_PHY_RST);
+        delay(10000);
+        wr(CTRL, ctrl);
+        delay(1000);
+    }
+    a = mdic(2, 4, 0), g = mdic(2, 9, 0), b = mdic(2, 0, 0);
+    if (a < 0 || g < 0 || b < 0) {
+        kprintf("GLOS-WARN %s phy unread: the link as the PHY has it\n", e1.name);
+        return;
+    }
+    mdic(1, 4, ((u32)a & ~0x03E0u) | 0x01E0u);
+    mdic(1, 9, ((u32)g & ~0x0100u) | 0x0200u);    /* (1000 full alone: the 8254x has no 1000 half) */
+    mdic(1, 0, ((u32)b & ~0x0800u) | 0x1000u | 0x0200u);
+    kprintf("GLOS-NET %s phy reset=%d adv=%04x/%04x was=%04x/%04x\n", e1.name, gen == G_8254X,
+            ((u32)a & ~0x03E0u) | 0x01E0u, ((u32)g & ~0x0100u) | 0x0200u, (u32)a, (u32)g);
 }
 
 /* A word of the EEPROM through EERD (words 0-2: the MAC address), or 0xFFFF on a time-out (or no EERD). */
@@ -211,6 +257,7 @@ static int start(void)
     c |= CTRL_SLU | CTRL_ASDE;
     c &= ~(CTRL_LRST | CTRL_PHY_RST | CTRL_VME | CTRL_ILOS);
     wr(CTRL, c);
+    phy_fresh(c);
     for (n = 0; n < 128; n++)
         wr(MTA + n * 4, 0);
     rings();

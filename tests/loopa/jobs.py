@@ -3300,6 +3300,39 @@ def termsnap_case(profile, vcard, card):
     info = (" " + "; ".join(notes)) if bad and notes else ""
     return "  %-22s %s%s" % ("termsnap-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
 
+
+def s3lfb_case(profile, vcard, card):
+    """(2026-12-03, DOS-GL's finding on bench A's Trio3D) An S3 card's framebuffer found by PCI though its BAR 0
+    isn't marked prefetchable (its registers are in the same 64 MB window, at +16 MB): glos mtrr lfb on makes the
+    first 16 MB of BAR 0 write-combining, never more, listed as GLOS's, and off again. 86Box's Trio64V2/DX
+    (5333:8901) has the same unprefetchable BAR 0 as the real card."""
+    import re
+    tag = "%s-%s" % (profile, vcard)
+    agent = Agent("s3lfb-" + tag, profile, card, ["--card", vcard, "--cmd", "SERSAY HX-START s3lfb",
+                                                  "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"])
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        pci = agent.ssh("glos pci")[1]
+        m = re.search(r"^\S+ 5333:[0-9a-f]{4} class=03\S* .* mem0=([0-9a-f]+)", pci, re.M)
+        bar = int(m.group(1), 16) if m else 0
+        checks["s3-unprefetchable"] = bool(m) and not (bar & 8)
+        rc, on, _ = agent.ssh("glos mtrr lfb on")
+        listed = agent.ssh("glos mtrr")[1]
+        checks["lfb-on"] = rc == 0 and ("Write-combining is on for %x, 16 MB." % (bar & ~15)) in on \
+            and ("%08x, 16384 KB, write-combining (GLOS's)" % (bar & ~15)) in listed
+        checks["off"] = agent.ssh("glos mtrr off")[0] == 0 and "(GLOS's)" not in agent.ssh("glos mtrr")[1]
+        if not all(checks.values()):
+            info = " pci=%r on=%r listed=%r" % (pci[:300], on[:200], listed[:300])
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("s3lfb-" + tag, "PASS" if not bad else "FAIL",
+                             (" failed: " + " ".join(bad) + info) if bad else ""), not bad
+
+
 def host_address():
     """This host's own address on its network (the one a UDP socket bound elsewhere would go from: nothing is
     sent), or None: off SLiRP's 10.0.2.0/24, so the guest reaches it through the gateway (SLiRP's NAT)."""
@@ -18674,7 +18707,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "termsnap") else matrix(desk_case, cases, a.jobs)
+                                                    "termgfx", "termalt", "termfull", "s3lfb", "termsnap") else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]
@@ -18701,6 +18734,9 @@ def main():
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: screen = full from its start, N6f.5)
             return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
+        s3 = [c for c in [("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "s3lfb":      # (DESK_ONLY=s3lfb: an S3 card's framebuffer by PCI)
+            return 0 if all(r[1] for r in matrix(s3lfb_case, s3, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termsnap":   # (DESK_ONLY=termsnap: sized in whole characters, API 2.18)
             return 0 if all(r[1] for r in matrix(termsnap_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
@@ -18712,6 +18748,7 @@ def main():
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
         res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
+        res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
