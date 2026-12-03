@@ -1524,6 +1524,15 @@ static int mode_set(void)
         return -1;
     }
     gfx_init(&d.fb, fb, d.w, d.h, pitch, &f);
+    {
+        /* Each line's padding beyond the width black: a width not in 8s (1366) is shown to the next character's end
+           (1368), its last columns the padding's, which nothing draws: the FX 5200 showed the card's memory there as
+           noise, bench G 2026-12-03. */
+        u32 used = (u32)d.w * (f.bpp / 8u), y;
+        if (pitch > used)
+            for (y = 0; y < d.h; y++)
+                memset((u8 *)fb + y * pitch + used, 0, pitch - used);
+    }
     if (f.bpp == 8)
         palette();
     if (mga_display_up(d.fb.pix, d.phys, pitch, f.bpp, d.h))
