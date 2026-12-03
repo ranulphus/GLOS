@@ -522,14 +522,17 @@ def native_watch(name, proc):
     return t
 
 
-def run(name, args, background=False):
+def run(name, args, background=False, own_shell=False):
+    """(own_shell: a glosshell case's lines, natively, in GLOS's own shell: native_args's; the session cases of
+    profiles and direct mode, whose programs GLOS's shell runs in the system VM by session.c's paths natively too:
+    their twins since the gate went native, 2026-12-03)"""
     if os.environ.get("GLOS_SET"):              # GLOS.EXE's flags for the whole run (GLOS_SET=/DIRECT: forced direct mode;
         args = ["--pre", "SET GLOS=" + os.environ["GLOS_SET"]] + args      # not as the shell, started before RUN.BAT)
     name += os.environ.get("LOOPA_SUFFIX", "")  # (tools/soak.sh: the same case several times at once, each run
     out = os.path.join(ROOT, "out", name)       # under a name and in a folder of its own)
     native = NATIVE and "--hdd" not in args
     if native:
-        conv = native_args(name, args)
+        conv = native_args(name, args, own_shell=own_shell)
         if conv is None:
             native = False                      # (a reference run with no GLOS in it: on Loop A's DOS, as it is)
         else:
@@ -5649,7 +5652,7 @@ def sess(profile, boot, how):
     args = ["--machine", profile, "--boot-cfg", cfg] + SESS_FILES + (GLOS_FILES_DOS if how == "shell" else GLOS_FILES)
     for c in ["SERSAY HX-START sess"] + steps + ["SERSAY HX-DONE 0"]:
         args += ["--cmd", c]
-    st, serial = run("sess-" + tag, args)
+    st, serial = run("sess-" + tag, args, own_shell=how == "shell")
     left = sess_left(serial)
     checks = {"status": st == "PASS", "ran": "HX-SESS done" in serial and left is not None}
     if how == "base":                           # the test changes each of these
@@ -5678,7 +5681,7 @@ def sess_prof(profile, boot):
         "--file", "build/dj/PROFCHK.EXE=/TEST/NOPROF.EXE"]
     for c in ["SERSAY HX-START sess-prof", "C:\\TEST\\PROFCHK.EXE", "C:\\TEST\\NOPROF.EXE", "SERSAY HX-DONE 0"]:
         args += ["--cmd", c]
-    st, serial = run("sess-" + tag, args)
+    st, serial = run("sess-" + tag, args, own_shell=True)
     lines = re.findall(r"HX-PROF var=(\S+) path=(\S*) largest=(\d+) got=(\d+)", serial)
     checks = {"status": st == "PASS", "ran": len(lines) == 2,
               "profile": bool(re.search(r"GLOS-SESSION begin n=\d+ prog=PROFCHK.EXE .* profile=PROFCHK.EXE", serial)),
@@ -5727,7 +5730,7 @@ def sess_direct(profile, boot):
     for c in cmds:
         args += ["--cmd", c]
     st, serial = run("sess-" + tag, args + ["--keys", "@HX-DIRECT armed-key,1:0x1c,@HX-DIRECT armed-key,1:0x1c,"
-                                            "@HX-SESS armed," + KILL_KEYS_SPACED])
+                                            "@HX-SESS armed," + KILL_KEYS_SPACED], own_shell=True)
     files = os.path.join(ROOT, "out", "sess-" + tag, "files")
 
     def read(n):
@@ -5736,10 +5739,12 @@ def sess_direct(profile, boot):
 
     def dirtest(part):
         return dict(kv for l in part.splitlines() if l.startswith("HX-DIRECT ") for kv in re.findall(r"(\w+)=(\w+)", l))
-    d = serial.split("HX-DIRTEST0")
-    d1, d0 = (dirtest(d[0].split("HX-DIRTEST")[-1]), dirtest(d[1].split("HX-SESSTEST")[0])) if len(d) == 2 else ({}, {})
-    sess_part = serial[serial.find("HX-SESSTEST"):serial.find("HX-KILL")]
-    kill_part = serial[serial.find("HX-KILL"):]
+    # (the markers as whole lines: natively GLOS's log has each command too, "cmd=\"SERSAY HX-DIRTEST0\"")
+    d = serial.split("\nHX-DIRTEST0\n")
+    d1, d0 = (dirtest(d[0].split("\nHX-DIRTEST\n")[-1]), dirtest(d[1].split("\nHX-SESSTEST\n")[0])) if len(d) == 2 \
+        else ({}, {})
+    sess_part = serial[serial.find("\nHX-SESSTEST\n"):serial.find("\nHX-KILL\n")]
+    kill_part = serial[serial.find("\nHX-KILL\n"):]
     left = sess_left(sess_part)
     checks = {
         "status": st == "PASS",
@@ -18919,6 +18924,8 @@ def main():
         return 0 if all(r[1] for r in matrix(shot_case, cases, a.jobs)) else 1
     if a.suite == "sess" and os.environ.get("SESS_ONLY") == "direct":   # (the direct-mode cases alone)
         return 0 if all(r[1] for r in matrix(sess_direct, combos, a.jobs)) else 1
+    if a.suite == "sess" and os.environ.get("SESS_ONLY") == "prof":     # (the profiles' cases alone)
+        return 0 if all(r[1] for r in matrix(sess_prof, combos, a.jobs)) else 1
     if a.suite == "sess" and os.environ.get("SESS_ONLY") == "kill":     # (the kill's cases alone)
         return 0 if all(r[1] for r in matrix(sess_kill, combos, a.jobs)) else 1
     if a.suite == "sess":

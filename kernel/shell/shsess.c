@@ -1586,6 +1586,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     for (i = 0; i + 2 < sizeof r.env && (env[i] || (i && env[i - 1])); i++)
         r.env[i] = env[i];                      /* (NAME=VALUE strings, to their double NUL) */
     o.notify = job_notify;
+    o.env_base = 1;                             /* (the session's environment: under the program's profile) */
     if (s->io_in[0])                            /* (< and >, and a pipe's files: the shell's, h_io) */
         o.file[0] = s->io_in;
     if (s->io_out[0]) {

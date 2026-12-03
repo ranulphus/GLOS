@@ -50,6 +50,9 @@ struct agent_opts {
     u8 hidden;                                  /* (with KRUN_CONSOLE) no window: beside the desktop, its output
                                                    kept by stream */
     const char *profile;                        /* the profile it runs with, or NULL */
+    u8 env_base;                                /* its krun's env is what it inherits (a shell's whole environment:
+                                                   kernel/shell), under its profile's strings; else (an app's RUN)
+                                                   over them */
     const char *command;                        /* its command line when longer than struct krun holds (NULL:
                                                    the structure's) */
     const char *file[3];                        /* files for its standard input, output and error (NULL: none) */

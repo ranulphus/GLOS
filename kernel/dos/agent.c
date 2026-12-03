@@ -90,6 +90,7 @@ struct agent_job {
     u8 missing;                                 /* its program was found nowhere: COMMAND.COM was left to say so */
     u8 shell;                                   /* running as COMSPEC /C */
     u8 direct;                                  /* glos run --direct */
+    u8 env_base;                                /* (agent_opts's) env inherited: under the profile's */
     u8 exclusive;                               /* glos run: 1 --exclusive, 2 --app */
     u8 app;                                     /* its program runs on as a GLOS app */
     char profile[16];                           /* glos run --profile NAME, or empty */
@@ -330,6 +331,7 @@ int agent_post_job(void *app, const struct krun *r, const struct agent_opts *o, 
     j->kill = 0;
     j->app = 0;
     j->direct = (u8)(o && o->direct);
+    j->env_base = (u8)(o && o->env_base);
     j->exclusive = (u8)(o ? o->exclusive : 0);
     for (i = 0; o && o->profile && o->profile[i] && i < sizeof j->profile - 1; i++)
         j->profile[i] = o->profile[i];
@@ -1224,7 +1226,7 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
         }
         goto files;
     }
-    session_job(0, 0, "", "");
+    session_job(0, 0, "", "", 0);
     if (exit_req && (s32)(timer_ticks() - exit_at) >= 0) {
         static u32 settle;                      /* the tick SSH's last news of a job will have gone out by */
         u32 since = (s32)(done_at - exit_at) > 0 ? done_at : exit_at;   /* (ten seconds for that from the exit, or
@@ -1297,7 +1299,7 @@ exec:
     j = running;
     if (!j->shell)
         long_line(j);
-    session_job(j->direct, j->console ? (j->full ? 4 : 3) : j->exclusive, j->profile, j->env);     /* for the
+    session_job(j->direct, j->console ? (j->full ? 4 : 3) : j->exclusive, j->profile, j->env, j->env_base);     /* for the
                                                    session this EXEC begins (3: a console job's, 4: full-screen from
                                                    the start), with its own environment's strings */
     x->longtail = 0;

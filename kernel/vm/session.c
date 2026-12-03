@@ -341,10 +341,10 @@ static void end(const char *why)
 }
 
 /* glos run's options for the session the stub's next EXEC begins (E4). */
-static struct { u8 direct, exclusive, app, console; char profile[16]; char env[1536]; } job;
+static struct { u8 direct, exclusive, app, console, env_base; char profile[16]; char env[1536]; } job;
 
 /* how: 0 as the program asks, 1 --exclusive, 2 --app, 3 a console job's, 4 ... full-screen from the start. */
-void session_job(int direct, int how, const char *profile, const char *env)
+void session_job(int direct, int how, const char *profile, const char *env, int env_base)
 {
     u32 i;
     for (i = 0; i < sizeof job.env - 2 && (env[i] || (i && env[i - 1])); i++)
@@ -352,6 +352,7 @@ void session_job(int direct, int how, const char *profile, const char *env)
     job.env[i] = 0;
     job.env[i + 1 < sizeof job.env ? i + 1 : i] = 0;
     job.direct = (u8)(direct != 0);
+    job.env_base = (u8)(env_base != 0);
     job.exclusive = (u8)(how == 1);
     job.app = (u8)(how == 2);
     job.console = (u8)(how == 3);
@@ -621,22 +622,30 @@ void session_exec(const struct trapframe *tf)
                 n += 8 + (u32)strlen(cmdcom_path()) + 1;
             }
         }
-        for (e = ses.prof ? ses.prof->env : ""; *e; e += l) {
-            const char *j;
-            int keep = 1;
-            l = (u32)strlen(e) + 1;
-            for (j = psp == vm.loader_psp ? job.env : ""; *j && keep; j += strlen(j) + 1)
-                keep = !same_var(e, j);
-            if (keep && n + l < sizeof add - 1) {
-                memcpy(add + n, e, l);
-                n += l;
+        /* (the profile's and the job's strings: an app's job's (API RUN) over the profile's, supervisor.md's
+           "the profile's, then the app's on top"; a shell's (env_base: what the program inherits, the session's
+           whole environment on a native boot) under them, as DOS's own environment is under a profile's: natively
+           the profile's PATH= lost to the shell's, the sess suite's native prof case, 2026-12-03) */
+        {
+            const char *over = job.env_base ? (ses.prof ? ses.prof->env : "") : (psp == vm.loader_psp ? job.env : "");
+            const char *under = job.env_base ? (psp == vm.loader_psp ? job.env : "") : (ses.prof ? ses.prof->env : "");
+            for (e = under; *e; e += l) {
+                const char *j;
+                int keep = 1;
+                l = (u32)strlen(e) + 1;
+                for (j = over; *j && keep; j += strlen(j) + 1)
+                    keep = !same_var(e, j);
+                if (keep && n + l < sizeof add - 1) {
+                    memcpy(add + n, e, l);
+                    n += l;
+                }
             }
-        }
-        for (e = psp == vm.loader_psp ? job.env : ""; *e; e += l) {
-            l = (u32)strlen(e) + 1;
-            if (n + l < sizeof add - 1) {
-                memcpy(add + n, e, l);
-                n += l;
+            for (e = over; *e; e += l) {
+                l = (u32)strlen(e) + 1;
+                if (n + l < sizeof add - 1) {
+                    memcpy(add + n, e, l);
+                    n += l;
+                }
             }
         }
         add[n] = 0;
