@@ -2474,6 +2474,86 @@ def reboot_case(profile, card):
         not bad
 
 
+def sftpconc_case(profile, card, bios):
+    r"""Two SFTP sessions at once, natively: an upload and a download, each session's DOS calls on its own thread
+    (dosnat.c), C: by GLOS's IDE driver or (bios) by the BIOS's calls. Both files whole afterwards, the upload read
+    back as sent, in each round. 2026-12-03: the sessions shared one buffer for their requests' paths (sftp.c's
+    begin), which a request copies only when it runs: one session's OPEN could act on the other's path (an upload
+    refused "Permission denied", or one that never ended). And on the 486 by the BIOS's calls, whole 32 KB writes
+    were lost (zeros on the disk, the client told OK) and the real 486 hung: a session's sectors, posted to the VM
+    thread, ran inside the BIOS's INT 08 handler before its EOI, and the BIOS waited for an IRQ 14 that IRQ 0's
+    level held back (v86.c's due and vpic_hold)."""
+    import hashlib
+    import threading
+    tag = "sftpconc-%s%s" % (profile, "-bios" if bios else "")
+    d = os.path.join(ROOT, "out", tag + "-img")
+    os.makedirs(d, exist_ok=True)
+    img = os.path.join(d, "c.img")
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py ssh: two SFTP sessions at once"])
+    mk = subprocess.run(["sh", "tools/ndos/native-image.sh", img, cfg + "=\\GLOS\\GLOS.CFG",
+                         "build/glos/COMMAND.COM=\\GLOS\\COMMAND.COM", "tests/keys/hostkey=\\GLOS\\KEYS\\HOSTKEY",
+                         "tests/keys/AUTHKEYS=\\GLOS\\KEYS\\AUTHKEYS"], cwd=ROOT, capture_output=True,
+                        env=dict(os.environ, GLOS_CMDLINE="/BIOSDISK" if bios else ""))
+    if mk.returncode != 0:
+        return "  %-22s FAIL image=%r" % (tag, mk.stderr.decode("latin-1")[-300:]), False
+    two = os.path.join(d, "TWO.BIN")
+    data2 = hashlib.sha256(b"two").digest() * (2097152 // 32)
+    open(two, "wb").write(data2)
+    agent = Agent(tag + "-" + card, profile, card, ["--hdd", img], timeout=1800, files=False, idle=1500)
+
+    def sftp(batch, t):
+        return subprocess.run(["sftp", "-P", str(agent.port)] + agent.base[3:] + ["-i", agent.key, "-b", "-",
+                               "glos@127.0.0.1"], input=batch.encode(), capture_output=True, timeout=t)
+    checks, info = {}, ""
+    try:
+        checks["listen"] = agent.listening()
+        p = sftp('put %s "/C/TWO.BIN"\n' % two, 600)
+        checks["first-put"] = p.returncode == 0
+        for k in range(2):
+            four = os.path.join(d, "FOUR%d.BIN" % k)
+            data4 = hashlib.sha256(b"four%d" % k).digest() * (4194304 // 32)
+            open(four, "wb").write(data4)
+            res = {}
+
+            def up():
+                try:
+                    q = sftp('put %s "/C/FOUR.BIN"\n' % four, 600)
+                    res["put"] = q.returncode
+                    res["err"] = (q.stdout + q.stderr).decode("latin-1")[-200:] if q.returncode else ""
+                except subprocess.TimeoutExpired:
+                    res["put"] = "timeout"
+            th = threading.Thread(target=up)
+            th.start()
+            time.sleep(2)
+            back = os.path.join(d, "back.bin")
+            if os.path.exists(back):
+                os.remove(back)
+            try:
+                g = sftp('get "/C/TWO.BIN" %s\n' % back, 600).returncode
+            except subprocess.TimeoutExpired:
+                g = "timeout"
+            th.join()
+            down_ok = g == 0 and os.path.exists(back) and open(back, "rb").read() == data2
+            back4 = os.path.join(d, "back4.bin")
+            if os.path.exists(back4):
+                os.remove(back4)
+            g4 = sftp('get "/C/FOUR.BIN" %s\n' % back4, 600).returncode
+            up_ok = res.get("put") == 0 and g4 == 0 and open(back4, "rb").read() == data4
+            checks["round%d" % k] = down_ok and up_ok
+            if not checks["round%d" % k]:
+                info += " round%d: put=%s get=%s down=%s up=%s %r" % (k, res.get("put"), g, down_ok, up_ok,
+                                                                      res.get("err", ""))
+        checks["alive"] = agent.ssh("ver", timeout=60)[0] == 0
+    except Exception as e:
+        checks["exception"] = False
+        info += " %r" % e
+    finally:
+        agent.proc.kill()
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def killed_case(profile, card):
     """Clients killed while GLOS writes to them (bench C, 2026-11-27, found by ROSS): each of five SSH clients
     starts `glos log --follow` and is killed (SIGKILL) while the log streams, so the host's side resets the
@@ -18727,6 +18807,9 @@ def main():
             cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                      if not os.environ.get("SSH_PROFILE") or c[0] == os.environ["SSH_PROFILE"]]
             return 0 if all(r[1] for r in matrix(batch_case, cases, a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "conc":        # (SSH_ONLY=conc: two SFTP sessions at once, alone)
+            return 0 if all(r[1] for r in matrix(sftpconc_case, [("bf6", "ne2kpci", False), ("486dx2", "ne2k", True)],
+                                                 a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "killed":      # (SSH_ONLY=killed: the killed clients' case alone)
             return 0 if all(r[1] for r in matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "devices":     # (SSH_ONLY=devices: the devices' cases alone)
@@ -18740,6 +18823,8 @@ def main():
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)
+            if NATIVE:                          # (two SFTP sessions at once: dosnat's threads, natively)
+                res += matrix(sftpconc_case, [("bf6", "ne2kpci", False), ("486dx2", "ne2k", True)], a.jobs)
             res += matrix(cli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(edit_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(netcli_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

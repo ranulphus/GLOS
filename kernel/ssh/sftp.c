@@ -92,6 +92,10 @@ struct sftp {
     struct dos_req req;
     struct dosnat *nat;                         /* natively: the session's own DOS for the fixed drives (dosnat.c) */
     u8 to_nat;                                  /* ... and this request goes there */
+    u8 paths[512];                              /* a request's paths, the session's own: a request copies them when
+                                                   it runs, which another session's begin() could precede (each
+                                                   session has its own DOS thread natively, dosnat.c, 2026-12-03:
+                                                   an upload and a download at once mixed their paths up) */
     struct handle h[NHANDLES];
     u32 gen;
     char home[NAMES];                           /* "/C/DIR", for relative paths */
@@ -420,9 +424,9 @@ static void post(struct sftp *s)
 /* A request that sends a path (and a second one) to DOS. */
 static void begin(struct sftp *s, const char *dos1, const char *dos2)
 {
-    static u8 paths[512];
+    u8 *paths = s->paths;
     memset(&s->req, 0, sizeof s->req);
-    memset(paths, 0, sizeof paths);
+    memset(paths, 0, sizeof s->paths);
     /* (natively, a fixed drive's paths go to the session's own DOS; a floppy's, a CD's, the server's) */
     s->to_nat = (u8)(s->nat && (dos1 || dos2) && (!dos1 || dosnat_has(s->nat, dos1))
                      && (!dos2 || dosnat_has(s->nat, dos2)));
