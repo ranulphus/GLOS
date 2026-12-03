@@ -909,11 +909,13 @@ loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
 # is the benches' rescue (step 2 waits), this smoke proves that path hosted: m1 on the bf6 (FreeDOS, GLOS.EXE,
 # glos exit back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server), and the custom
 # display case on the G400 (an own timing, the EDID override through the real DOS, a BIOS mode set from it).
+# (LOOPA_SUFFIX=-hosted: its runs in folders of their own; ssh-bf6-ne2kpci by the same name in loopa-ssh's lane, at
+# the same time, wrote over its log, and the native case failed "clean done": the mustfix gate, 2026-12-03)
 loopa-hosted: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE \
               build/apps/EDIT.EXE host-test check-deps
-	$(Q)LOOPA_NATIVE=0 $(DEV) python3 tests/loopa/jobs.py m1 --profile bf6
-	$(Q)LOOPA_NATIVE=0 SSH_ONLY=ne2kpci python3 tests/loopa/jobs.py ssh --profile bf6
-	$(Q)LOOPA_NATIVE=0 DISPLAY_ONLY=custom python3 tests/loopa/jobs.py display
+	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted $(DEV) python3 tests/loopa/jobs.py m1 --profile bf6
+	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted SSH_ONLY=ne2kpci python3 tests/loopa/jobs.py ssh --profile bf6
+	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted DISPLAY_ONLY=custom python3 tests/loopa/jobs.py display
 # The desktop (M6 step D): the demonstration's windows on the S3 and the G200 against the host's composition.
 loopa-desk: all dos-tests apps host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py desk -j $(JOBS)

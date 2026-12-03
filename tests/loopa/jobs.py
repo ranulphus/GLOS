@@ -5452,7 +5452,7 @@ def ssh_case(profile, card):
         checks["shot-rows"] = text_rows([home_prompt(), "GOLDEN", "nine two six int29", "echoargs: 1 arguments",
                                          home_prompt()])
         p = subprocess.run(opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
-        open(os.path.join(ROOT, "out", "ssh-" + tag, "shot.png"), "wb").write(p.stdout)
+        open(os.path.join(ROOT, "out", agent.proc.run_name, "shot.png"), "wb").write(p.stdout)    # (LOOPA_SUFFIX's)
         px = png_pixels(p.stdout)
         checks["shot"] = p.returncode == 0 and px is not None and px[:2] == (640, 400) \
             and (NATIVE or golden("shot-" + profile, px[2]))   # (the golden picture has the hosted prompt, A:\\>)
