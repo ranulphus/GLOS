@@ -550,9 +550,17 @@ ARPL (#UD in V86) is the breakpoint instruction for host stubs in the resident s
 - **Work posted to the VM thread** (M5, `vm_post()` in `kernel/vm/v86.c`): a function another thread hands
   over, which the VM thread runs with interrupts off on its way back to the program, in V86 mode
   (`vm_return`) or to a DPMI client (`dpmi_return`). `glos shot`'s capture is the one user (§17.7).
-  - It runs where the program would take an interrupt: its virtual IF is on. What the work does to the
-    machine is then what an interrupt handler of the program's might do. If the virtual IF stays off for the
-    work's `patience` (a quarter of a second for a screenshot), it runs wherever the program is.
+  - It runs where the program would take an interrupt: its virtual IF is on and no level of the virtual PIC
+    is in service. What the work does to the machine is then what an interrupt handler of the program's might
+    do. If that doesn't happen within the work's `patience` (a quarter of a second for a screenshot), it runs
+    wherever the program is.
+  - A level in service holds back its own line and every line below it, IRQ 14 among them while IRQ 0's is.
+    So work that runs inside a handler before its EOI (past its patience, or inside a lock's wait, as a
+    machine's disk sectors may) gets the levels put aside for its call, with those lines masked so that no
+    handler is entered again inside itself. The master's IR2 and IRQ 14/15 stay open. Afterwards the levels
+    are in service again for the handler's own EOI (`vpic_hold`, `kernel/vm/vpic.c`). Loop A's 486,
+    2026-12-03: posted disk writes run inside the BIOS's INT 08 handler before its EOI timed out and were lost.
+    The real 486 hung.
   - The program is stopped between two instructions, and the work may make real-mode calls (`rm_call`),
     which nest as any other.
   - A halted VM is woken for it. One piece of work at a time; the poster can withdraw it until it starts.

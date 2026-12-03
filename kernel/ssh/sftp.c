@@ -67,6 +67,10 @@ struct handle {
     u8 found;                                   /* ... given (an empty root has none) */
     char lname[256];                            /* ... and its first entry's name, kept for READDIR */
     u8 nat;                                     /* opened by the session's own DOS (dosnat.c), not the server */
+    u8 werr;                                    /* a WRITE to it failed: its later WRITEs and its CLOSE fail too. A
+                                                   client may not hear one failure among many answers: OpenSSH's
+                                                   sftp keeps only the last (Loop A's 486, 2026-12-03: uploads lost
+                                                   32 KB, "put" said nothing); its CLOSE's it checks */
 };
 
 struct sftp {
@@ -703,6 +707,8 @@ static int start(struct sftp *s, const u8 *p, u32 n)
             return status(s, FX_FAILURE, "bad write"), 1;
         if (s->off >> 32)
             return status(s, FX_FAILURE, "past 4 GB"), 1;
+        if (s->h[s->hidx].werr)
+            return status(s, FX_FAILURE, "an earlier write failed"), 1;
         s->done = 0;
         write_chunk(s);
         return 0;
@@ -753,6 +759,8 @@ static int resume(struct sftp *s)
         return 1;
     }
     if (q->error) {
+        if (s->type == FXP_WRITE)
+            h->werr = 1;
         if (q->error == 0x7100 && s->cur && s->path[1] && s->type != FXP_READDIR && s->type != FXP_CLOSE) {
             s->nolfn |= 1u << ((s->path[1] | 32) - 'a');    /* (refused there, a CD's drive: short names on it from
                                                    now, and the request again, made the short way) */
@@ -858,6 +866,8 @@ static int resume(struct sftp *s)
         if (s->phase == 9)
             return status(s, FX_FAILURE, "too many handles"), 1;
         h->used = 0;
+        if (h->werr)
+            return status(s, FX_FAILURE, "an earlier write failed"), 1;
         return status(s, FX_OK, ""), 1;
     case FXP_FSTAT: {
             u8 dta[43], at[32];
@@ -875,8 +885,10 @@ static int resume(struct sftp *s)
         }
     case FXP_WRITE: {
             u32 k = write_piece(s);
-            if (q->r[1].ax != k)
+            if (q->r[1].ax != k) {
+                h->werr = 1;
                 return status(s, FX_FAILURE, "disk full"), 1;
+            }
             s->done += k;
             if (s->done < s->len) {
                 write_chunk(s);
