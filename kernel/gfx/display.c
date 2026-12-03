@@ -1524,6 +1524,15 @@ static int mode_set(void)
         return -1;
     }
     gfx_init(&d.fb, fb, d.w, d.h, pitch, &f);
+    {
+        /* Each line's padding beyond the width black: a width not in 8s (1366) is shown to the next character's end
+           (1368), its last columns the padding's, which nothing draws: the FX 5200 showed the card's memory there as
+           noise, bench G 2026-12-03. */
+        u32 used = (u32)d.w * (f.bpp / 8u), y;
+        if (pitch > used)
+            for (y = 0; y < d.h; y++)
+                memset((u8 *)fb + y * pitch + used, 0, pitch - used);
+    }
     if (f.bpp == 8)
         palette();
     if (mga_display_up(d.fb.pix, d.phys, pitch, f.bpp, d.h))
@@ -2021,8 +2030,12 @@ static void text_bda(u32 cols, u32 rows, u32 cell)
    0, or -1. */
 static int text_480(u32 rows)
 {
-    static const u8 vregs[][2] = { { 0x04, 0x54 }, { 0x05, 0x80 }, { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
+    static const u8 vregs[][2] = { { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
                                    { 0x11, 0x8C }, { 0x12, 0xDF }, { 0x15, 0xE7 }, { 0x16, 0x04 } };
+    /* (the sync as text_native's: 640x480's at 656 (character 82) and 752 (94), each the text pipeline's skew later,
+       4 on Matrox, 3 elsewhere. Mode 12h's graphics place, 2 later, left the ViRGE's 80x30 a character and a half
+       right on the VW195: 2 columns cut on the right, bench C 2026-12-03, the owner at the monitor) */
+    u32 skew = own_family() && !strcmp(own_family(), "matrox") ? 4u : 3u;
     struct rmregs r;
     u32 i, hz;
     u8 v;
@@ -2040,6 +2053,8 @@ static int text_480(u32 rows)
     outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
     for (i = 0; i < ARRAY_SIZE(vregs); i++)
         cr_wr(vregs[i][0], vregs[i][1]);
+    cr_wr(0x04, (u8)(82 + skew));
+    cr_wr(0x05, (u8)(0x80 | ((94 + skew) & 0x1F)));     /* (the blank's end's bit 5, as mode 12h's) */
     cr_wr(0x09, rows == 60 ? 0x47 : 0x4F);
     cr_wr(0x0A, rows == 60 ? 0x06 : 0x0E), cr_wr(0x0B, rows == 60 ? 0x07 : 0x0F);
     text_bda(80, rows, rows == 60 ? 8 : 16);
@@ -2240,8 +2255,11 @@ static int text_set(u32 cols, u32 rows)
    (not made: 80x25 then, or the VM busy ten seconds). */
 int display_text(u32 cols, u32 rows)
 {
-    u32 f = irq_save(), until = timer_ticks() + 10 * 1024u;
+    u32 f, until = timer_ticks() + 10 * 1024u;
     int r;
+    if (d.on)                                   /* (the desktop's screen: not the console's to change) */
+        return -1;
+    f = irq_save();
     d.text_ask = cols << 16 | rows;
     vm_kick();
     while (d.text_ask && thread_wait(&d.asked, until))
@@ -2272,7 +2290,14 @@ void display_vm_turn(void)
     int defer = d.list_ask && d.prelist && agent_vm_wake_pending();
     if (d.text_ask) {                           /* (M10: the console's text screen) */
         u32 f;
-        d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
+        /* (not over the desktop: going from one of its modes to another passes through text mode 3, where the
+           console saw its own screen and asked for its size; the new mode came first. Bench C, 2026-12-03: the
+           ViRGE's 1280x800 set, then 80x60 over it, on `glos display on` with [shell] text_mode = 80x60) */
+        if (d.on) {
+            kprintf("GLOS-DISPLAY text %ux%u refused=desktop\n", d.text_ask >> 16, d.text_ask & 0xFFFF);
+            d.text_result = -1;
+        } else
+            d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
         f = irq_save();
         d.text_ask = 0;
         thread_wake(&d.asked);

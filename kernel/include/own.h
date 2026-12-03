@@ -7,7 +7,7 @@
 #include "types.h"
 #include "mode/timing.h"
 
-const char *own_family(void);           /* "matrox", "virge", or 0: no setter of GLOS's */
+const char *own_family(void);           /* "matrox", "virge", "nv", "radeon", "r128", or 0: none of GLOS's */
 u32 own_max_khz(void);                  /* the largest pixel clock at 8 bits, zoom 1 (0: no setter) */
 int own_clock_ok(u32 pclk_khz, u32 bpp, u32 zoom);     /* the card's clock makes t's at this depth and zoom */
 int own_depth_ok(u32 bpp);              /* the setter takes this depth (the ViRGE: 8 and 16) */
@@ -16,11 +16,14 @@ u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as th
    pixels, zoom 1 or 2 (a quarter: Matrox's DAC repeats; the ViRGE halves the clock and scans each line twice).
    The clock made in *pclk_khz (the pixel clock t's pixels run at). 0, or -1. */
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
+/* (a diagnostic, glos display regs) The family's display registers as text: its length, or 0 (none for it). */
+u32 own_regs(char *buf, u32 max);
 /* (M10) A text mode at the monitor's timing: the families whose clock GLOS sets in VGA mode (Matrox, the ViRGE: 1);
    the pixel clock set (MISC's select 3 and its syncs' polarities in misc), the clock made in got. 0, or -1. */
 int own_text_ok(void);
 int own_text_clock(u32 khz, u8 misc, u32 *got);
-u32 own_ref_khz(void);                  /* the pixel PLL's reference (Matrox's measured; the ViRGE's 14318) */
+/* The pixel PLL's reference: Matrox's measured, the ViRGE's 14318, NV's and the Radeon's crystal. */
+u32 own_ref_khz(void);
 void own_start(u32 off);                /* the display's start, in bytes, in a mode own_set set */
 int own_zoomed(void);                   /* a zoom a BIOS mode set leaves on (Matrox's DAC) */
 void own_zoom_reset(void);              /* ... off again */
