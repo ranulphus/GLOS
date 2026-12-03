@@ -2255,8 +2255,11 @@ static int text_set(u32 cols, u32 rows)
    (not made: 80x25 then, or the VM busy ten seconds). */
 int display_text(u32 cols, u32 rows)
 {
-    u32 f = irq_save(), until = timer_ticks() + 10 * 1024u;
+    u32 f, until = timer_ticks() + 10 * 1024u;
     int r;
+    if (d.on)                                   /* (the desktop's screen: not the console's to change) */
+        return -1;
+    f = irq_save();
     d.text_ask = cols << 16 | rows;
     vm_kick();
     while (d.text_ask && thread_wait(&d.asked, until))
@@ -2287,7 +2290,14 @@ void display_vm_turn(void)
     int defer = d.list_ask && d.prelist && agent_vm_wake_pending();
     if (d.text_ask) {                           /* (M10: the console's text screen) */
         u32 f;
-        d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
+        /* (not over the desktop: going from one of its modes to another passes through text mode 3, where the
+           console saw its own screen and asked for its size; the new mode came first. Bench C, 2026-12-03: the
+           ViRGE's 1280x800 set, then 80x60 over it, on `glos display on` with [shell] text_mode = 80x60) */
+        if (d.on) {
+            kprintf("GLOS-DISPLAY text %ux%u refused=desktop\n", d.text_ask >> 16, d.text_ask & 0xFFFF);
+            d.text_result = -1;
+        } else
+            d.text_result = text_set(d.text_ask >> 16, d.text_ask & 0xFFFF);
         f = irq_save();
         d.text_ask = 0;
         thread_wake(&d.asked);
