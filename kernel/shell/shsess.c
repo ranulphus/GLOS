@@ -1511,10 +1511,11 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child;
                                                    START /WAIT there waits as its EXEC does) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
-    if (!detach && s->tty && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
+    if (!detach && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
         /* N6c: a program of its own machine's, as its profile asks (machine = 1: DPMI, EMS and graphics modes
            are the system VM's yet, N6d-N6f), at a terminal: seamless, its output there as text until it takes
-           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible). Not at the
+           its screen, then that screen (the owner's choice, 2026-11-29: as seamless as possible); with none
+           (`ssh pc PROG`, N6g.1) a stream, stdout and stderr apart, its exit code the line's. Not at the
            PC's own console (lcon: no alternate screen there; the system VM gives it the PC's screen, as before),
            nor where the folder or the path doesn't fit a machine's DOS (its CDS holds 64 bytes, its EXEC's
            path 127: the system VM's then, as before) */
@@ -1538,12 +1539,16 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                 sh_fmt(dir, sizeof dir, "%s", sd);
         }
         if (want && strlen(mp) < 127 && strlen(dir) < 64) {
+            /* (N6g.1: with no terminal, as `ssh pc PROG` has it, a stream: what it writes to stderr apart, as an
+               agent job's) */
             m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
-                              mjob_kick, s, NDM_SEAMLESS, dir, env, &e);
+                              mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, env, &e);
             if (m) {
                 s->mjob = m;
                 s->job_on = 1;
                 s->job_esc = s->job_full = 0;
+                if (kcfg_profile_key(b ? b + 1 : prog, "screen", v, sizeof v) == 1 && !strcmp(v, "full"))
+                    ndm_full(ndm_id(m), 1);     /* (screen = full: on the PC's card from its start, N6f.5) */
                 return 1;
             }
             kprintf("GLOS-SHELL machine refused prog=%s dos-error=%02x (the system VM's instead)\n", prog, e);
@@ -1644,6 +1649,8 @@ static void mjob_turn(struct shsess *s)
 
     while ((n = ndm_read(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
         term_bytes(s, s->mbuf, n);
+    while (!s->tty && (n = ndm_read_err(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
+        stream_bytes(s, 1, s->mbuf, n);         /* (no terminal: its stderr apart, N6g.1) */
     if (!done)
         return;
     s->nahead = (u8)ndm_unread(s->mjob, s->ahead, sizeof s->ahead);    /* (typed ahead and never read: the
@@ -2118,6 +2125,29 @@ static int h_as_typed(void *ctx)
                                                    queue of the agent's for it) */
 }
 
+/* (N6g.1) A line with no terminal (`ssh pc PROG`) goes to the agent as typed, but a program whose profile says
+   machine = 1 is found here and given to h_run, which starts its machine. */
+static int h_own_machine(void *ctx, const char *prog)
+{
+    struct shsess *s = ctx;
+    const char *b = strrchr(prog, '\\'), *name = b ? b + 1 : strrchr(prog, ':') ? strrchr(prog, ':') + 1 : prog;
+    char v[8], with[20];
+    size_t n = strlen(name);
+    int i;
+
+    if (s->tty || s->local || s->via || !vdos_on() || !n || n > 12 || (n > 4 && !strcmp(name + n - 4, ".BAT")))
+        return 0;
+    if (strchr(name, '.'))
+        return kcfg_profile_key(name, "machine", v, sizeof v) == 1 && v[0] == '1';
+    for (i = 0; i < 2; i++) {                   /* (a name typed with no extension: a .COM's profile, or an .EXE's) */
+        memcpy(with, name, n);
+        memcpy(with + n, i ? ".EXE" : ".COM", 5);
+        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1 && v[0] == '1')
+            return 1;
+    }
+    return 0;
+}
+
 static void *h_alloc(void *ctx, unsigned n) { (void)ctx; return kmalloc(n); }
 static void h_free(void *ctx, void *p) { (void)ctx; kfree(p); }
 
@@ -2268,8 +2298,13 @@ static void lfn_probe(struct shsess *s, int drive)
     s->q.r[0].di = PATH2_AT;
     if (made(s) == 0 && s->q.r[0].ax != 0x7100 && (s->q.r[0].bx & 0x4000)) {
         s->sh.lfn = 1;
-    } else if (s->q.error == 0x7100 && drive != 2) {
-        s->nolfn |= 1u << drive;                /* (a CD's drive, say: C:'s asked, where the DOS may have them) */
+    } else if (drive != 2) {
+        /* (C:'s asked, where the DOS may have them: a CD's drive says 7100h; a drive with nothing in it can't say
+           (not ready). Until 2026-12-02 only 7100h asked again: a session started on an empty A: or D: kept short
+           names for good, natively too, as the current drive the scripts before it had left: term.txt's long
+           names came and went with the order of a full run.) */
+        if (s->q.error == 0x7100)
+            s->nolfn |= 1u << drive;
         s->lfn_known = 0;
         lfn_probe(s, 2);
     }
@@ -2658,7 +2693,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
         h_is_dir, h_stat, h_open, h_read, h_put, h_close, h_mkdir, h_rmdir, h_unlink, h_rename, h_space,
         h_run, h_as_typed,
         own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
-        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check };
+        h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check, h_own_machine };
     struct shsess *s;
     if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))
         return 0;

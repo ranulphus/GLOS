@@ -18,6 +18,7 @@ struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 
    volume's lock between them), path a full DOS path ("C:\TEST\NDOSTEST.EXE"); the machine starts on its drive. */
 #define NDM_SCREEN 1                    /* (flags) its screen is what its reader gets, as xterm has it (N6c: a
                                            terminal's); else what it writes, as a stream */
+#define NDM_SPLIT 4                     /* ... (a stream's) what it writes to stderr kept apart: ndm_read_err (N6g.1) */
 #define NDM_SEAMLESS 2                  /* ... a stream until it takes its screen, then its screen on the terminal's
                                            alternate one until it ends (the shell's programs: the owner's choice) */
 /* cwd: "D:\\PATH", the folder it starts in (the shell's; 0: its program's), env: NAME=VALUE strings ending with an
@@ -38,6 +39,7 @@ int ndm_focus(u32 id);
 /* What the machines' Sound Blasters play, added to acc (GLOS's mixer's period: its card's interrupt). */
 void ndm_mix(s32 *acc, u32 frames, u32 rate);
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
+u32 ndm_read_err(struct ndm *m, char *buf, u32 room);   /* (NDM_SPLIT) ... to stderr (N6g.1) */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
 void ndm_free(struct ndm *m);                           /* its reader has done with it (or gone) */
 /* The characters typed for it that it never read (its end: the shell's type-ahead, as DOS's buffer keeps them for
@@ -93,6 +95,7 @@ int ndm_screen_kill(void);
 int ndm_screen_switch(void);                     /* Ctrl+Alt+Tab: 1 if a full-screen machine went or came (N6f.2) */
 int ndm_screen_window(void);                     /* Alt+Enter on the card: 1 if it goes back to its window (N6f.3) */
 int ndm_full(u32 id, int on);                    /* glos ndos full/window: 0, or -1 (no such machine) */
+int ndm_lfb_ok(u32 phys, u32 size);              /* DPMI 0800h: the screen machine's card's LFB (N6f.4) */
 struct vga_state;
 int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st);
 

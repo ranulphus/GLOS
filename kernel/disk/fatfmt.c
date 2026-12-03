@@ -232,8 +232,19 @@ int fat_format(const struct fat_geo *g, fat_write_fn write, void *ctx, struct fa
     return 0;
 }
 
+#ifdef SETUP16                                  /* (SETUP.EXE, 16-bit: the same bytes, tools/setup/bootcode.py's) */
+#define BOOTCODE_FDBOOT
+#include "bootcode.h"
+#define fdboot12_code fdboot12
+#define fdboot12_end (fdboot12 + sizeof fdboot12)
+#define fdboot16_code fdboot16
+#define fdboot16_end (fdboot16 + sizeof fdboot16)
+#define fdboot32_code fdboot32
+#define fdboot32_end (fdboot32 + sizeof fdboot32)
+#else
 extern const unsigned char fdboot12_code[], fdboot12_end[], fdboot16_code[], fdboot16_end[], fdboot32_code[],
     fdboot32_end[];
+#endif
 
 int fat_boot(unsigned char *s, int fat)
 {

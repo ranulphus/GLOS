@@ -46,7 +46,7 @@ LOOPA_SUITES="loopa-native-a loopa-gui loopa-native-b loopa-nboot loopa-audio lo
     loopa-sess loopa-floppy loopa-games loopa-win loopa-cdrom loopa-gpu loopa-glwin loopa-cache loopa-apps
     loopa-display loopa-vnc loopa-pkg loopa-sdlwin loopa-m5exit loopa-m1 loopa-control loopa-console loopa-dpmi
     loopa-time loopa-thr loopa-netapp loopa-ndos loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https
-    loopa-sshc"
+    loopa-sshc loopa-hosted"
 HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc"
 if [ -n "${ONLY:-}" ]; then
     HOST_SUITES=$(for s in $HOST_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
@@ -64,7 +64,7 @@ line() {    # SUITE RC SECONDS LOG: the summary's line for a suite
 if [ "${1:-}" != remote ]; then
     log=out/gate; mkdir -p $log
     t0=$(date +%s) bad=0
-    "$rgpu/tools/dev" make -s all > $log/build.log 2>&1 || { echo "build failed: $log/build.log"; exit 1; }
+    "$rgpu/tools/dev" env RETROGPU="$rgpu" make -s all > $log/build.log 2>&1 || { echo "build failed: $log/build.log"; exit 1; }
     for s in $HOST_SUITES $LOOPA_SUITES; do
         s0=$(date +%s) rc=0
         make -s JOBS="$jobs" "$s" > "$log/$s.log" 2>&1 || rc=$?
@@ -185,7 +185,7 @@ if [ -n "$here" ]; then                         # (meanwhile, here)
     else
         git worktree add -q --detach "$hdir" "$commit"
     fi
-    ( cd "$hdir" && "$rgpu/tools/dev" make -s all ) > "$dest/here-build.log" 2>&1 \
+    ( cd "$hdir" && "$rgpu/tools/dev" env RETROGPU="$rgpu" make -s all ) > "$dest/here-build.log" 2>&1 \
         || { echo "merge-gate: the build here failed ($dest/here-build.log)"; bad=1; }
     for s in $here; do
         s0=$(date +%s) rc=0

@@ -84,7 +84,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
                                                 # in every install, for DISK n INSTALL p's upgrade)
 
@@ -612,6 +612,28 @@ $(eval $(call dos_test,HOSTILE,hostile))
 $(eval $(call dos_test,XMSTEST,xmstest))
 $(eval $(call dos_test,XMSBIG,xmsbig))
 $(eval $(call dos_test,ECHOARGS,echoargs))
+$(eval $(call dos_test,PCILIST,pcilist))
+# SETUP.EXE (docs/v1/setup.md): GLOS's installer for plain DOS and GLOS's own media, in GLOS's look. The large
+# model (its copy buffer and screens' tables far), 386 instructions. GLOS's own partition and format code
+# (kernel/disk/mbr.c, fatfmt.c) built 16-bit for it (SETUP16: the boot code's bytes from bootcode.h, made from
+# fdboot.S and mbrboot.S), so SETUP and DISK INSTALL lay disks out alike.
+SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c setup/fatnew.c
+SETUP_KSRCS := kernel/disk/mbr.c kernel/disk/fatfmt.c
+SETUP_OBJS := $(patsubst setup/%.c,build/ow/setup/obj/%.obj,$(SETUP_SRCS)) \
+              $(patsubst kernel/disk/%.c,build/ow/setup/obj/k_%.obj,$(SETUP_KSRCS))
+build/ow/setup/bootcode.h: kernel/disk/fdboot.S kernel/disk/mbrboot.S tools/setup/bootcode.py
+	@mkdir -p build/ow/setup
+	$(Q)python3 tools/setup/bootcode.py $@ kernel/disk/fdboot.S kernel/disk/mbrboot.S
+build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) kernel/disk/disk.h build/ow/setup/bootcode.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $<"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+build/ow/setup/obj/k_%.obj: kernel/disk/%.c kernel/disk/disk.h build/ow/setup/bootcode.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $< (SETUP16)"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -za -dSETUP16 -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+build/ow/SETUP.EXE: $(SETUP_OBJS)
+	$(Q)$(WLINK) system dos option quiet option stack=8k name $@ $(foreach o,$(SETUP_OBJS),file $(o))
 $(eval $(call dos_test,SHAREDOS,sharedos))
 $(eval $(call dos_test,SCRTEXT,scrtext))
 $(eval $(call dos_test,CLOCKCHK,clockchk))
@@ -669,7 +691,7 @@ build/ow/dos/DPMI16.EXE: tests/dos/dpmi16/dpmi16.c tests/dos/dpmi16/dpmi16a.asm
 	$(Q)$(OWENV) $(OWBIN)/wasm -q -fpi87 -fo=build/ow/dos/obj/dpmi16a.obj tests/dos/dpmi16/dpmi16a.asm
 	$(Q)$(WLINK) system dos option quiet option stack=4k name $@ \
 	  file build/ow/dos/obj/dpmi16.obj,build/ow/dos/obj/dpmi16a.obj
-DOS_TESTS := build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSBIG.EXE build/ow/dos/ECHOARGS.EXE build/ow/dos/DPMIMINI.COM \
+DOS_TESTS := build/ow/dos/PCILIST.EXE build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSBIG.EXE build/ow/dos/ECHOARGS.EXE build/ow/dos/DPMIMINI.COM \
              build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE \
              build/ow/dos/SHOTTEST.EXE build/ow/dos/TYPEIN.EXE build/ow/dos/CONIN.EXE build/ow/dos/MOUSEHND.EXE build/ow/dos/CDTEST.EXE build/ow/dos/EMSTEST.EXE build/ow/dos/SHAREDOS.EXE build/ow/dos/CLOCKCHK.EXE build/ow/dos/SBTEST.EXE \
              build/ow/dos/I2FTSR.EXE build/ow/dos/STUBTSR.EXE build/ow/dos/UMBRD.EXE build/ow/dos/FMTEST.EXE \
@@ -692,14 +714,14 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c \
+         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c \
          kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
          kernel/ssh/sshd.c \
          kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/umapage.c \
          kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vdev.c kernel/vm/vcon.c \
          kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/ehci.c kernel/drv/cmi8738.c kernel/drv/es1371.c kernel/drv/ess.c kernel/drv/opti.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ich97.c kernel/drv/via686.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
-         kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/ssh/sftp.c \
+         kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c kernel/ssh/sftp.c \
          kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/fatfmt.c kernel/disk/fdboot.S \
          kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/rhine.c kernel/drv/pcnet.c kernel/drv/tulip.c kernel/drv/rtl8169.c kernel/drv/hda.c \
          kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c \
@@ -771,9 +793,11 @@ build/kernel/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 # (each object's headers, local ones too: kernel/app/appint.h, kernel/wm/deskint.h, the HAL's)
 # Dependency files that name a HAL other than MGAHAL's (the vendored third_party/mgahal that went on 2026-11-02,
 # MGA-Glide's checkout until 2026-11-08, or another RETROGPU): they and their objects are dropped once, so the next
-# build makes them afresh from this one.
-$(foreach d,$(shell grep -rlE 'third_party/mgahal/|/hal/include/mga/' build --include='*.d' 2>/dev/null \
-  | xargs -r grep -L '$(MGAHAL)/include/mga/' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o)))
+# build makes them afresh from this one. Any of the HAL's headers or sources counts (its mode code's objects,
+# build/mgahal/src/mode/, name hal/src/mode/*.c and hal/include/mode/: a gate after one with another RETROGPU tree
+# stopped at "No rule to make target", 2026-12-03).
+$(foreach d,$(shell grep -rlE 'third_party/mgahal/|/hal/(include|src)/' build --include='*.d' 2>/dev/null \
+  | xargs -r grep -L '$(MGAHAL)/' 2>/dev/null),$(shell rm -f $(d) $(d:.d=.o)))
 -include $(KOBJS:.o=.d) $(HAL_OBJS:.o=.d)
 TINYSSH_OBJS := $(patsubst third_party/tinyssh/%.c,build/tinyssh/%.o,$(TINYSSH_SRCS))
 build/tinyssh/%.o: third_party/tinyssh/%.c
@@ -828,9 +852,9 @@ loopa-xfer: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
-loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE check-deps
+loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
-loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE check-deps
+loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
 # N4's CD-ROM (docs/v1/native-dos.md, C1-C7), native: a disc in 86Box's drive (RetroGPU's run.py --cdrom), its
 # audio, and images as drives (glos cdrom mount); CDTEST's MSCDEX checks, DISKRD's DJGPP read.
@@ -878,6 +902,15 @@ loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE check-deps
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py display -j $(JOBS)
+# Hosted mode's end, step 1 (docs/v1/native-dos.md): the gate's suites run natively; while GLOS.EXE started from DOS
+# is the benches' rescue (step 2 waits), this smoke proves that path hosted: m1 on the bf6 (FreeDOS, GLOS.EXE,
+# glos exit back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server), and the custom
+# display case on the G400 (an own timing, the EDID override through the real DOS, a BIOS mode set from it).
+loopa-hosted: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE \
+              build/apps/EDIT.EXE host-test check-deps
+	$(Q)LOOPA_NATIVE=0 $(DEV) python3 tests/loopa/jobs.py m1 --profile bf6
+	$(Q)LOOPA_NATIVE=0 SSH_ONLY=ne2kpci python3 tests/loopa/jobs.py ssh --profile bf6
+	$(Q)LOOPA_NATIVE=0 DISPLAY_ONLY=custom python3 tests/loopa/jobs.py display
 # The desktop (M6 step D): the demonstration's windows on the S3 and the G200 against the host's composition.
 loopa-desk: all dos-tests apps host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py desk -j $(JOBS)
@@ -1025,6 +1058,11 @@ build/dj/DPMICONF.EXE: tests/dos/dpmiconf.c tests/dos/dpmiconf_h.S
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $^
+# VESALFB (tests/dos/vesalfb.c): VESA by its linear frame buffer from a DPMI client in a native machine (N6f.4).
+build/dj/VESALFB.EXE: tests/dos/vesalfb.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 # PROFCHK (tests/dos/profchk.c): what a profile gives a program, its environment and memory (M4e).
 build/dj/PROFCHK.EXE: tests/dos/profchk.c
 	@mkdir -p $(dir $@)

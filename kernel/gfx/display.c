@@ -126,6 +126,11 @@ static struct {
     struct gfx_surface real;
     void *half;
     u32 half_bytes;
+    u8 own_live;                                /* GLOS's own timing is on the card now (own_set's), not the BIOS's */
+    /* (the presents under way, and a half given back during one: half_free, display_present) */
+    volatile u32 presenting;
+    void *half_old;
+    u32 half_old_bytes;
     /* (M7) GLOS's own modes in a DPMI program's VBE: each own mode (own[]) at each depth the BIOS has a mode of
        with a linear framebuffer (its base: set first, then GLOS's timing), under a number the BIOS doesn't use. */
     struct dos_mode { u16 num, w, h, base; u8 bpp, own; u32 pitch; } dosm[64];
@@ -138,6 +143,8 @@ static struct {
     volatile u32 text_ask;                      /* columns << 16 | rows asked for (0: none) */
     u8 prelist;                                 /* (M7) list_ask is the start's own, with no desktop: it gives way */
     u8 text_have;                               /* (M10) the BIOS's VESA text modes: 132x25 1, 132x43 2, 132x50 4 */
+    u8 text_bad;                                /* ... those the monitor refused (their rate measured): the same bits;
+                                                   8: native, 16: 80x30 and 80x60 (GLOS's timings) */
     int text_result;
     u8 text_wide;                               /* a text mode GLOS set other than 80x25 is on */
 } d;
@@ -1111,6 +1118,19 @@ static int bios_has_depth(u32 w, u32 h, u32 bits)
     return 0;
 }
 
+/* (bench A, 2026-12-02) A drawn quarter's whole size at a depth: the BIOS's mode, or GLOS's own timing of it (not
+   zoomed): on an LCD whose native size GLOS times itself the BIOS's entries of the size give way to the own one
+   (the G400's BIOS's 1024x768 out of a 57-63 Hz LCD's range), and the quarter is drawn into that. */
+static int whole_has_depth(u32 w, u32 h, u32 bits)
+{
+    u32 k;
+    for (k = 0; k < d.nmodes; k++)
+        if (d.modes[k].w == w && d.modes[k].h == h && d.modes[k].bits == bits
+            && !(d.modes[k].flags & (DISPLAY_MODE_ZOOM | DISPLAY_MODE_DRAWN)))
+            return 1;
+    return 0;
+}
+
 static void drawn_list(void)
 {
     u32 i, k, b, nw = 0, nh = 0;
@@ -1135,7 +1155,7 @@ static void drawn_list(void)
     for (i = 0; i < d.ndm; i++)
         for (b = 8; b <= 32; b *= 2) {
             struct display_mode v, tmp;
-            if (b == 24 || !bios_has_depth(d.dm[i].bw, d.dm[i].bh, b) || d.nmodes == DISPLAY_MODES)
+            if (b == 24 || !whole_has_depth(d.dm[i].bw, d.dm[i].bh, b) || d.nmodes == DISPLAY_MODES)
                 continue;
             v.w = d.dm[i].w, v.h = d.dm[i].h, v.bits = (u16)b, v.kind = DISPLAY_KIND_QUARTER;
             v.flags = DISPLAY_MODE_DRAWN, v.mhz = 0;
@@ -1235,6 +1255,7 @@ static void text_mode(void)
     memset(&r, 0, sizeof r);
     r.eax = 0x0003;
     vbe(&r);
+    d.own_live = 0;
 }
 
 /* The DAC for an 8-bit mode: the GLOS palette. */
@@ -1309,7 +1330,42 @@ int display_card_settle(void)
     return 0;
 }
 
+/* (M6) A drawn quarter's surface given back. A display_present under way in the desk thread still reads it: then
+   it is parked, and that present gives it back when it ends. */
+static void half_free(void)
+{
+    u32 f;
+    if (!d.half)
+        return;
+    f = irq_save();
+    if (d.presenting && !d.half_old) {
+        d.half_old = d.half, d.half_old_bytes = d.half_bytes;
+        d.half = 0, d.half_bytes = 0;
+        irq_restore(f);
+        return;
+    }
+    irq_restore(f);
+    mm_win_free(d.half, d.half_bytes);
+    d.half = 0, d.half_bytes = 0;
+}
+
 /* The desktop's mode set: 0, or -1 with why in the log. */
+/* (display modes M3) The BIOS's mode an own timing is written over: any of the BIOS's at d.bpp, 640x480 first.
+   Its number (m: its 4F01h block), or 0. d.w and d.h are left as 640x480 or as they were: the caller sets them. */
+static u32 own_base(u8 *m)
+{
+    u16 list[128];
+    u32 n, i, mode;
+    d.w = 640, d.h = 480;
+    if ((mode = find(m)) != 0)
+        return mode;
+    n = bios_modes(list, ARRAY_SIZE(list));
+    for (i = 0; i < n; i++)
+        if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
+            return list[i];
+    return 0;
+}
+
 static int mode_set(void)
 {
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
@@ -1331,10 +1387,10 @@ static int mode_set(void)
         list_modes();
     if (!d.mode)
         d.own_i = -1;                           /* (a size found anew; the same again, refresh's: it stays) */
-    if (d.half) {                               /* (M6: the last drawn quarter's surface given back) */
-        mm_win_free(d.half, d.half_bytes);
-        d.half = 0, d.half_bytes = 0;
-    }
+    /* (M6: the last drawn quarter's surface is kept here, and given back below only when the new mode needs another
+       size or none. A session's end sets the desktop's mode again from the session's thread, while the desk thread
+       may be in display_present still, reading it: freed here, its pages were gone under that read, a kernel page
+       fault, loopa-display's quarter draw-lcd case, 2026-12-02.) */
     d.drawn = 0;
     /* (a drawn quarter's mode is the BIOS's of the whole size: kept in d.mode, a set again (a session's end) would
        take it for the quarter's own: found anew) */
@@ -1342,9 +1398,16 @@ static int mode_set(void)
         d.mode = 0;
     if (!d.mode && !bios_has_depth(d.w, d.h, d.bpp) && own_find(d.w, d.h) < 0 && drawn_find(d.w, d.h) >= 0) {
         u32 w = d.w, h = d.h;                   /* (a quarter drawn doubled: the BIOS's mode of the whole size) */
-        int di = drawn_find(w, h);
+        int di = drawn_find(w, h), oi = own_find(d.dm[di].bw, d.dm[di].bh);
         d.w = d.dm[di].bw, d.h = d.dm[di].bh;
-        d.mode = (u16)find(m);
+        if (oi >= 0 && d.own[oi].zoom == 1 && !d.own[oi].centred) {
+            /* (the whole size is GLOS's own timing: its base mode, then the timing, as an own mode's set) */
+            d.mode = (u16)own_base(m);
+            if (d.mode)
+                d.own_i = oi;
+        } else {
+            d.mode = (u16)find(m);
+        }
         d.w = (u16)w, d.h = (u16)h;
         if (d.mode)
             d.drawn = 1;
@@ -1355,15 +1418,7 @@ static int mode_set(void)
         u32 w = d.w, h = d.h;                   /* (display modes M3: one GLOS times, from a BIOS mode of the depth) */
         int oi = own_find(w, h);
         if (oi >= 0) {
-            d.w = 640, d.h = 480;               /* (the base: any of the BIOS's at the depth, 640x480 first) */
-            d.mode = (u16)find(m);
-            if (!d.mode) {
-                u16 list[128];
-                u32 n = bios_modes(list, ARRAY_SIZE(list)), i;
-                for (i = 0; i < n && !d.mode; i++)
-                    if (describe(list[i], m) && le16(m + 0x12) <= 1600 && (m[0x19] == d.bpp || (m[0x19] == 15 && d.bpp == 16)))
-                        d.mode = list[i];
-            }
+            d.mode = (u16)own_base(m);
             d.w = (u16)w, d.h = (u16)h;
             if (d.mode)
                 d.own_i = oi;
@@ -1373,6 +1428,18 @@ static int mode_set(void)
         kprintf("GLOS-DISPLAY error=no-mode want=%ux%ux%u\n", d.w, d.h, d.bpp);
         return -1;
     }
+    /* The engine down (drained, apps' views out) before the BIOS sets a mode: the mode set (re)programs the card
+       under it, and mode_set brings it up again for a whole mode. (M6, 2026-12-02) Left up, a drawn quarter, which
+       has no engine, kept the desktop's windows in its memory after the mode before's screen (a whole one, then
+       the EDID's override making the size a drawn quarter), which the doubled screen covers: every present wrote
+       over them, and after a DOS session they came back as the desktop's colour (quarter draw-lcd, natively). */
+    mga_display_down();
+    /* From GLOS's own timing, the BIOS's mode set by way of its text mode: started from the own timing's registers
+       and clock, the G400 BIOS's 4F02h clear of the card's memory crawled natively in 86Box (8.8 KB in 22 s:
+       loopa-display's custom case after an EDID override; its mode sets from text mode, a session's end, were
+       quick). */
+    if (d.own_live)
+        text_mode();
     if (!describe(d.mode, m))
         return -1;
     if (radeon_settle(1) == RADEON_DEAD) {
@@ -1388,7 +1455,9 @@ static int mode_set(void)
     }
     if (d.own_i >= 0) {                         /* (the BIOS's mode the base; then the timing GLOS has for it) */
         const struct own_mode *o = &d.own[d.own_i];
-        u32 px = own_pitch_px(d.w, d.bpp);      /* (the framebuffer's) */
+        /* (the framebuffer's: a drawn quarter's screen is the own timing's whole width) */
+        u32 px = own_pitch_px(d.drawn ? o->t.h_active : d.w, d.bpp);
+        d.own_live = 1;
         if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0 || !own_rate_ok(&o->t)) {
             memset(&r, 0, sizeof r);            /* (the BIOS's mode again, whole) */
             r.eax = 0x4F02;
@@ -1410,24 +1479,30 @@ static int mode_set(void)
     }
     d.phys = le32(m + 0x28);
     if (d.own_i >= 0) {                         /* (its own pitch: as the family's CRTC counts it) */
-        pitch = own_pitch_px(d.w, d.bpp) * (f.bpp / 8u);
+        pitch = own_pitch_px(d.drawn ? d.own[d.own_i].t.h_active : d.w, d.bpp) * (f.bpp / 8u);
         d.own_pitch = pitch;
     }
     if (d.drawn) {                              /* (M6: the screen is the whole size; the desktop's surface the half,
                                                    in memory, each change copied doubled: display_present) */
         u32 bw = le16(m + 0x12), bh = le16(m + 0x14);
+        if (d.own_i >= 0)                       /* (the own timing's size, not its base mode's) */
+            bw = d.own[d.own_i].t.h_active, bh = d.own[d.own_i].t.v_active;
         if (!(fb = mm_fb_map(d.phys, pitch * bh))) {
             text_mode();
             kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * bh);
             return -1;
         }
         gfx_init(&d.real, fb, bw, bh, pitch, &f);
-        d.half_bytes = (u32)d.w * d.h * (f.bpp / 8u);
-        if (!(d.half = mm_win_alloc(d.half_bytes))) {
-            text_mode();
-            kprintf("GLOS-DISPLAY error=no-memory drawn=%ux%u\n", d.w, d.h);
-            d.half_bytes = 0, d.drawn = 0;
-            return -1;
+        if (d.half && d.half_bytes != (u32)d.w * d.h * (f.bpp / 8u))
+            half_free();                        /* (another size: the surface before given back) */
+        if (!d.half) {
+            d.half_bytes = (u32)d.w * d.h * (f.bpp / 8u);
+            if (!(d.half = mm_win_alloc(d.half_bytes))) {
+                text_mode();
+                kprintf("GLOS-DISPLAY error=no-memory drawn=%ux%u\n", d.w, d.h);
+                d.half_bytes = 0, d.drawn = 0;
+                return -1;
+            }
         }
         gfx_init(&d.fb, d.half, d.w, d.h, (u32)d.w * (f.bpp / 8u), &f);
         gfx_fill(&d.real, 0, 0, bw, bh, 0x000000);
@@ -1442,6 +1517,7 @@ static int mode_set(void)
             mixer_desktop(1);
         return 0;
     }
+    half_free();                                /* (a whole mode: a drawn quarter's surface no longer needed) */
     if (!(fb = mm_fb_map(d.phys, pitch * d.h))) {
         text_mode();
         kprintf("GLOS-DISPLAY error=too-big bytes=%u\n", pitch * d.h);
@@ -1476,6 +1552,8 @@ int display_own_now(u32 *w, u32 *h, u32 *pitch)
     if (!d.on || d.held || d.own_i < 0)
         return 0;
     *w = d.w, *h = d.h, *pitch = d.own_pitch;
+    if (d.drawn)                                /* (a quarter drawn into it: the screen is the timing's whole size) */
+        *w = d.real.w, *h = d.real.h;
     return 1;
 }
 
@@ -1503,23 +1581,27 @@ void display_vram_limit(u32 bytes) { mga_store_limit(bytes); }
 
 int display_cursor(int on, s32 x, s32 y) { return d.on && !d.held && !d.drawn && mga_cursor(on, x, y); }
 
-/* (M6) What the desktop drew, doubled onto the screen: each pixel of the half two by two of the whole. */
-static void present_rect(s32 x, s32 y, s32 w, s32 h)
+/* (M6) What the desktop drew, doubled onto the screen: each pixel of the half (src) two by two of the whole (dst). */
+static void present_rect(const struct gfx_surface *src, const struct gfx_surface *dst, s32 x, s32 y, s32 w, s32 h)
 {
-    u32 bpp = d.fb.fmt.bpp / 8u, r, c;
+    u32 bpp = src->fmt.bpp / 8u, r, c;
     if (x < 0)
         w += x, x = 0;
     if (y < 0)
         h += y, y = 0;
-    if (x + w > d.fb.w)
-        w = d.fb.w - x;
-    if (y + h > d.fb.h)
-        h = d.fb.h - y;
+    if (x + w > src->w)
+        w = src->w - x;
+    if (y + h > src->h)
+        h = src->h - y;
+    if (2 * (x + w) > dst->w)
+        w = dst->w / 2 - x;
+    if (2 * (y + h) > dst->h)
+        h = dst->h / 2 - y;
     if (w <= 0 || h <= 0)
         return;
     for (r = 0; r < (u32)h; r++) {
-        const u8 *s = d.fb.pix + (u32)(y + (s32)r) * d.fb.pitch + (u32)x * bpp;
-        u8 *t0 = d.real.pix + (u32)(2 * (y + (s32)r)) * d.real.pitch + (u32)(2 * x) * bpp, *t1 = t0 + d.real.pitch;
+        const u8 *s = src->pix + (u32)(y + (s32)r) * src->pitch + (u32)x * bpp;
+        u8 *t0 = dst->pix + (u32)(2 * (y + (s32)r)) * dst->pitch + (u32)(2 * x) * bpp, *t1 = t0 + dst->pitch;
         if (bpp == 2) {
             const u16 *s16 = (const u16 *)s;
             u32 *a = (u32 *)t0, *b = (u32 *)t1;
@@ -1539,17 +1621,31 @@ static void present_rect(s32 x, s32 y, s32 w, s32 h)
     }
 }
 
+/* (The surfaces as they are when it starts: a mode set from another thread meanwhile (a session's end, a setting)
+   leaves the half it reads mapped, half_free's parking, until it ends.) */
 void display_present(const struct gfx_region *rg)
 {
-    u32 i;
-    if (!d.drawn || !d.on || d.held)
-        return;
-    if (!rg) {
-        present_rect(0, 0, d.fb.w, d.fb.h);
+    struct gfx_surface src, dst;
+    void *old = 0;
+    u32 i, bytes = 0, f = irq_save();
+    if (!d.drawn || !d.on || d.held) {
+        irq_restore(f);
         return;
     }
-    for (i = 0; i < (u32)rg->n; i++)
-        present_rect(rg->r[i].x, rg->r[i].y, rg->r[i].w, rg->r[i].h);
+    src = d.fb, dst = d.real;
+    d.presenting++;
+    irq_restore(f);
+    if (!rg)
+        present_rect(&src, &dst, 0, 0, src.w, src.h);
+    else
+        for (i = 0; i < (u32)rg->n; i++)
+            present_rect(&src, &dst, rg->r[i].x, rg->r[i].y, rg->r[i].w, rg->r[i].h);
+    f = irq_save();
+    if (!--d.presenting && d.half_old)
+        old = d.half_old, bytes = d.half_old_bytes, d.half_old = 0, d.half_old_bytes = 0;
+    irq_restore(f);
+    if (old)
+        mm_win_free(old, bytes);
 }
 
 void display_quarter_changed(void)
@@ -1665,6 +1761,7 @@ static int own_apply(int oi, u32 base, u32 *pitch)
     r.ebx = base | 0x4000u | 0x8000u;
     if (!vbe(&r))
         return -1;
+    d.own_live = 1;
     if (own_set(&o->t, d.bpp, px, o->zoom, &d.own_pclk) != 0)
         return -1;
     *pitch = px * (d.bpp / 8u);
@@ -1841,6 +1938,216 @@ void display_power_post(int state)
 
 static void turn(int what);
 
+/* (M10, bench A 2026-12-02) A BIOS text mode's refresh, measured, against what the monitor takes: within its range
+   limits, or a rate one of its listed modes has (bench A's LCD, 57-63 Hz, lists 720x400 at 70: mode 3's). The
+   G400's BIOS's 132x43 runs at 80 Hz, which that LCD refuses ("OUT OF RANGE 31.6kHz 80Hz"). 1 if it takes it, or
+   nothing is known (no EDID, no TSC). hz: the rate measured, hundredths. */
+static int text_rate_ok(u32 *hz)
+{
+    u32 i;
+    *hz = display_measure_hz();
+    if (!*hz || !d.edid_src)
+        return 1;
+    if (d.mon.has_limits && *hz + 50u >= d.mon.vmin * 100u && *hz <= d.mon.vmax * 100u + 50u)
+        return 1;
+    for (i = 0; i < d.mon.nmodes; i++)
+        if (d.mon.modes[i].mhz && *hz * 10u + 1000u >= d.mon.modes[i].mhz && *hz * 10u <= d.mon.modes[i].mhz + 1000u)
+            return 1;
+    return !d.mon.has_limits && !d.mon.nmodes;
+}
+
+/* (M10, the owner 2026-12-02: "Both, in M10") 640x480's timing (VGA's 25.175 MHz, 60 Hz) takes the monitor: no
+   EDID, its range, or a 640x480 at 60 it lists. */
+static int text_480_fits(void)
+{
+    u32 i;
+    if (!d.edid_src || (!d.mon.has_limits && !d.mon.nmodes))
+        return 1;
+    if (d.mon.has_limits && d.mon.hmin <= 31 && d.mon.hmax >= 32 && d.mon.vmin <= 60 && d.mon.vmax >= 60)
+        return 1;
+    for (i = 0; i < d.mon.nmodes; i++)
+        if (d.mon.modes[i].w == 640 && d.mon.modes[i].h == 480 && d.mon.modes[i].mhz >= 59000 && d.mon.modes[i].mhz <= 61000)
+            return 1;
+    return 0;
+}
+
+/* (M10) The monitor's native timing as a text mode's: characters of 8x16, the VGA CRTC's own reach (a total of 260
+   characters, 1025 lines: 1280x960 and 1024x768, not 1080p), the console's (200 x 100) and the text buffer's (32 KB);
+   a card whose clock GLOS sets (own_text_ok). 1 with t, cols and rows (any may be 0), or 0. */
+static int text_native_timing(struct hal_timing *out, u32 *cols, u32 *rows)
+{
+    const struct edid_mode *e;
+    u32 c, r;
+    if (!own_text_ok() || !d.edid_src || d.mon.preferred < 0)
+        return 0;
+    e = &d.mon.modes[d.mon.preferred];
+    if (!(e->flags & EDID_M_TIMED) || (e->t.flags & (HAL_T_INTERLACE | HAL_T_DBLSCAN)) || e->t.h_active % 8
+        || (hal_timing_htotal(&e->t) + 4) / 8 > 260 || hal_timing_vtotal(&e->t) > 1025)
+        return 0;
+    c = e->t.h_active / 8, r = e->t.v_active / 16;
+    if (c < 80 || c > 200 || r < 25 || r > 100 || c * r * 2 > 32768 || !own_clock_ok(e->t.pclk_khz, 8, 1))
+        return 0;
+    if (out)
+        *out = e->t;
+    if (cols)
+        *cols = c;
+    if (rows)
+        *rows = r;
+    return 1;
+}
+
+static void cr_wr(u8 i, u8 v) { outb(0x3D4, i), outb(0x3D5, v); }
+
+/* The attribute controller's horizontal panning 0 (8-dot characters; mode 3's 9-dot ones have 8). */
+static void text_8dot(void)
+{
+    u8 v;
+    outb(0x3C4, 0x00), outb(0x3C5, 0x01);       /* (the sequencer held while the clock changes) */
+    outb(0x3C4, 0x01), v = inb(0x3C5), outb(0x3C5, (u8)(v | 0x01));
+    (void)inb(0x3DA);
+    outb(0x3C0, 0x13 | 0x20), outb(0x3C0, 0x00);
+}
+
+static void text_bda(u32 cols, u32 rows, u32 cell)
+{
+    vm_wr16(0x44A, (u16)cols);
+    vm_wr8(0x484, (u8)(rows - 1));
+    vm_wr16(0x485, (u16)cell);
+    vm_wr16(0x44C, (u16)((cols * rows * 2 + 0xFF) & ~0xFFu));
+}
+
+/* (M10) 80x30 or 80x60 on 640x480's timing (any VGA: mode 3, then the 25.175 MHz clock, 8-dot characters, mode
+   12h's 480 lines; the 8x8 font for 60), the refresh measured (59-61 Hz, or the card didn't take the clock: 80x25).
+   0, or -1. */
+static int text_480(u32 rows)
+{
+    static const u8 vregs[][2] = { { 0x04, 0x54 }, { 0x05, 0x80 }, { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
+                                   { 0x11, 0x8C }, { 0x12, 0xDF }, { 0x15, 0xE7 }, { 0x16, 0x04 } };
+    struct rmregs r;
+    u32 i, hz;
+    u8 v;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    vbe(&r);
+    if (rows == 60) {
+        memset(&r, 0, sizeof r);
+        r.eax = 0x1112;                         /* (the 8x8 font) */
+        vbe(&r);
+    }
+    text_8dot();
+    outb(0x3C2, 0xE3);                          /* (25.175 MHz; both syncs negative: 480 lines) */
+    outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+    outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
+    for (i = 0; i < ARRAY_SIZE(vregs); i++)
+        cr_wr(vregs[i][0], vregs[i][1]);
+    cr_wr(0x09, rows == 60 ? 0x47 : 0x4F);
+    cr_wr(0x0A, rows == 60 ? 0x06 : 0x0E), cr_wr(0x0B, rows == 60 ? 0x07 : 0x0F);
+    text_bda(80, rows, rows == 60 ? 8 : 16);
+    if (!(hz = display_measure_hz()))
+        hz = display_measure_hz();              /* (once more: a first read straight after the set can see none) */
+    if (hz && (hz < 5900 || hz > 6100)) {
+        d.text_bad |= 16;
+        kprintf("GLOS-DISPLAY text 80x%u refused=rate hz=%u.%02u: 80x25\n", rows, hz / 100, hz % 100);
+        text_mode();
+        return -1;
+    }
+    d.text_wide = 1;
+    kprintf("GLOS-DISPLAY text 80x%u timing=640x480 hz=%u.%02u\n", rows, hz / 100, hz % 100);
+    return 0;
+}
+
+/* (M10) The monitor's native size as text at its own timing (text_native_timing): mode 3, then 8-dot characters,
+   the card's pixel clock (own_text_clock), the VGA CRTC as the timing's (characters of 8, 16 lines each), the
+   refresh measured against the timing's (3%: else 80x25, not tried again). 0, or -1. */
+static int text_native(void)
+{
+    struct hal_timing t;
+    struct rmregs r;
+    u32 cols, rows, HD, HS, HE, HT, hbe, vd, vs, ve, vt, vbs, vbend, got = 0, hz, want;
+    u8 v, cr[0x19];
+    if ((d.text_bad & 8) || !text_native_timing(&t, &cols, &rows)) {
+        kprintf("GLOS-DISPLAY text native none: 80x25\n");
+        text_mode();
+        return -1;
+    }
+    /* (bench A, 2026-12-02, the owner at the monitor: the G400's text at 65 MHz shows its characters 4 later than
+       the sync places them (a text pipeline's delay: VGA's own mode 3 has its sync 3 characters past a graphics
+       mode's place), so the sync goes that much later: 4 on Matrox, measured; 3 elsewhere, VGA's) */
+    u32 skew = own_family() && !strcmp(own_family(), "matrox") ? 4u : 3u;
+    HD = t.h_active / 8, HS = (t.h_active + t.h_front + 4) / 8 + skew;
+    HE = (t.h_active + t.h_front + t.h_sync + 4) / 8 + skew;
+    HT = (hal_timing_htotal(&t) + 4) / 8;
+    /* (the blank's end at the line's start, 0: bench A's G400 never matched a blank end of 167 in text mode and
+       blanked the next line's first 39 characters (its compare isn't VGA's 6 bits there); 0 ends it at the wrap,
+       or at once where only 6 or 7 bits are compared, the rest of the line the border's black either way) */
+    hbe = 0;
+    vd = t.v_active - 1, vs = t.v_active + t.v_front, ve = vs + t.v_sync, vt = hal_timing_vtotal(&t) - 2;
+    vbs = t.v_active, vbend = vt + 1 - vbs > 255 ? vbs + 255 : vt + 1;
+    if (HE <= HS || HE - HS > 31 || HE >= HT || t.v_sync > 15) {
+        kprintf("GLOS-DISPLAY text native refused=timing: 80x25\n");
+        text_mode();
+        return -1;
+    }
+    memset(cr, 0, sizeof cr);
+    cr[0x00] = (u8)(HT - 5), cr[0x01] = (u8)(HD - 1), cr[0x02] = (u8)HD;
+    cr[0x03] = (u8)(0x80 | (hbe & 0x1F)), cr[0x04] = (u8)HS;
+    cr[0x05] = (u8)(((hbe & 0x20) << 2) | (HE & 0x1F));
+    cr[0x06] = (u8)vt;
+    cr[0x07] = (u8)(((vt & 0x100) >> 8) | ((vd & 0x100) >> 7) | ((vs & 0x100) >> 6) | ((vbs & 0x100) >> 5) | 0x10
+                    | ((vt & 0x200) >> 4) | ((vd & 0x200) >> 3) | ((vs & 0x200) >> 2));
+    cr[0x08] = 0;
+    cr[0x09] = (u8)(0x40 | ((vbs & 0x200) >> 4) | 0x0F);
+    cr[0x10] = (u8)vs, cr[0x11] = (u8)(0x80 | (ve & 0x0F)), cr[0x12] = (u8)vd;
+    cr[0x13] = (u8)(cols / 2), cr[0x15] = (u8)vbs, cr[0x16] = (u8)vbend, cr[0x18] = 0xFF;
+    /* (Matrox's PLL reference is measured from a BIOS graphics mode on set C (pll_ref_measure): a text-only start
+       has had none, and mode 3 isn't one. The BIOS's base mode once, then; 86Box's G400 is 14.318 MHz, bench A's
+       27: a guess half out gave 31.8 Hz for 60) */
+    if (!d.pll_ref && own_family() && !strcmp(own_family(), "matrox")) {
+        u32 base = d.dos_base[0] ? d.dos_base[0] : d.dos_base[1];
+        if (base) {
+            memset(&r, 0, sizeof r);
+            r.eax = 0x4F02;
+            r.ebx = base | 0x4000u;
+            if (vbe(&r))
+                display_pll_ref();
+        }
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = 0x0003;
+    vbe(&r);
+    text_8dot();
+    if (own_text_clock(t.pclk_khz, (u8)(0x2F | ((t.flags & HAL_T_HPOS) ? 0 : 0x40) | ((t.flags & HAL_T_VPOS) ? 0 : 0x80)),
+                       &got) != 0) {
+        outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+        d.text_bad |= 8;
+        kprintf("GLOS-DISPLAY text native refused=clock pclk=%u: 80x25\n", t.pclk_khz);
+        text_mode();
+        return -1;
+    }
+    outb(0x3C4, 0x00), outb(0x3C5, 0x03);
+    outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
+    for (v = 0; v < 0x19; v++)
+        if (v != 0x0A && v != 0x0B && v != 0x0C && v != 0x0D && v != 0x0E && v != 0x0F && v != 0x11 && v != 0x14
+            && v != 0x17)
+            cr_wr(v, cr[v]);
+    cr_wr(0x11, cr[0x11]);
+    text_bda(cols, rows, 16);
+    want = hal_timing_mhz(&t);
+    if (!(hz = display_measure_hz()))
+        hz = display_measure_hz();              /* (once more: a first read straight after the set can see none) */
+    if (hz && want && (hz * 1000u < want * 97u || hz * 1000u > want * 103u)) {
+        d.text_bad |= 8;
+        kprintf("GLOS-DISPLAY text %ux%u native refused=rate want=%u.%03u hz=%u.%02u: 80x25\n", cols, rows,
+                want / 1000, want % 1000, hz / 100, hz % 100);
+        text_mode();
+        return -1;
+    }
+    d.text_wide = 1;
+    kprintf("GLOS-DISPLAY text %ux%u native timing=%ux%u pclk=%u got=%u hz=%u.%02u\n", cols, rows, t.h_active,
+            t.v_active, t.pclk_khz, got, hz / 100, hz % 100);
+    return 0;
+}
+
 /* (M10) The text screen at cols x rows (the VM thread, idle): 80x25 by mode 3; 80x50 by mode 3 and the 8x8 font
    (INT 10h 1112h); 132 columns by the BIOS's VESA text mode of the size (4F01h: a text mode, its size in characters).
    0, or -1 (the BIOS hasn't it: 80x25). */
@@ -1851,6 +2158,25 @@ static int text_set(u32 cols, u32 rows)
     u8 m[64];
     u32 n, i;
     memset(&r, 0, sizeof r);
+    if (cols == DISPLAY_TEXT_NATIVE || (cols == 80 && (rows == 30 || rows == 60))) {
+        if (!d.edid_asked) {                    /* (the monitor read first: what fits it) */
+            u32 seg = big_get();
+            if (seg) {
+                edid_read(seg);
+                big_put(seg);
+            }
+        }
+        if (!d.listed)                          /* (the modes: native's base for a Matrox's reference) */
+            list_modes();
+        if (cols == DISPLAY_TEXT_NATIVE)
+            return text_native();
+        if (!text_480_fits() || (d.text_bad & 16)) {
+            kprintf("GLOS-DISPLAY text 80x%u none: the monitor takes no 640x480 at 60: 80x25\n", rows);
+            text_mode();
+            return -1;
+        }
+        return text_480(rows);
+    }
     if (cols == 80) {
         r.eax = 0x0003;
         vbe(&r);
@@ -1866,20 +2192,38 @@ static int text_set(u32 cols, u32 rows)
     char have[64];
     u32 hn = 0;
     have[0] = 0;
+    /* (the monitor read first, as the modes' list does: a text-only start sets this before any mode was listed) */
+    if (!d.edid_asked) {
+        u32 seg = big_get();
+        if (seg) {
+            edid_read(seg);
+            big_put(seg);
+        }
+    }
     n = bios_modes(list, ARRAY_SIZE(list));
     for (i = 0; i < n; i++) {
         if (!describe(list[i], m) || (le16(m) & 0x11) != 0x01)
             continue;                           /* (a text mode the BIOS supports) */
         if (hn + 10 < sizeof have)
             hn += (u32)ksnprintf(have + hn, sizeof have - hn, " %ux%u", le16(m + 0x12), le16(m + 0x14));
-        if (le16(m + 0x12) == cols && le16(m + 0x14) == rows) {
+        if (le16(m + 0x12) == cols && le16(m + 0x14) == rows
+            && !(d.text_bad & (rows == 25 ? 1 : rows == 43 ? 2 : rows == 50 ? 4 : 0))) {
+            /* (a mode the monitor refused once isn't tried again: the console widens after every DOS program) */
             memset(&r, 0, sizeof r);
             r.eax = 0x4F02;
             r.ebx = list[i];
             if (vbe(&r)) {
+                u32 hz;
+                if (!text_rate_ok(&hz)) {
+                    /* (the monitor can't show it: 80x25, and the mode left out of the choices from now on) */
+                    d.text_bad |= rows == 25 ? 1 : rows == 43 ? 2 : rows == 50 ? 4 : 0;
+                    kprintf("GLOS-DISPLAY text %ux%u mode=%x refused=rate hz=%u.%02u monitor=%u-%u\n", cols, rows,
+                            list[i], hz / 100, hz % 100, d.mon.vmin, d.mon.vmax);
+                    break;
+                }
                 d.text_wide = 1;
-                kprintf("GLOS-DISPLAY text %ux%u mode=%x bda=%ux%u\n", cols, rows, list[i],
-                        vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, vm_rd8(0x484) + 1u);
+                kprintf("GLOS-DISPLAY text %ux%u mode=%x bda=%ux%u hz=%u.%02u\n", cols, rows, list[i],
+                        vm_rd8(0x44A) | (u32)vm_rd8(0x44B) << 8, vm_rd8(0x484) + 1u, hz / 100, hz % 100);
                 return 0;
             }
         }
@@ -2456,7 +2800,7 @@ static u32 caps_line(char *buf, u32 max)
     static const u8 rates[4] = { 60, 70, 75, 85 };
     int setter = own_max_khz() != 0;
     const char *fam = own_family();
-    char rf[24], tx[48];
+    char rf[24], tx[64];
     u32 i, rn = 0, tn = 0;
     if (!d.listed)
         return 0;
@@ -2465,12 +2809,16 @@ static u32 caps_line(char *buf, u32 max)
         if (!d.mon.has_limits || (rates[i] >= d.mon.vmin && rates[i] <= d.mon.vmax))
             rn += (u32)ksnprintf(rf + rn, sizeof rf - rn, "|%u", rates[i]);
     tn += (u32)ksnprintf(tx, sizeof tx, "80x25|80x50");
-    if (d.text_have & 1)
+    if (!(d.text_bad & 16) && text_480_fits())
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|80x30|80x60");
+    if (d.text_have & ~d.text_bad & 1)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x25");
-    if (d.text_have & 2)
+    if (d.text_have & ~d.text_bad & 2)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x43");
-    if (d.text_have & 4)
+    if (d.text_have & ~d.text_bad & 4)
         tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|132x50");
+    if (!(d.text_bad & 8) && text_native_timing(0, 0, 0))
+        tn += (u32)ksnprintf(tx + tn, sizeof tx - tn, "|native");
     return (u32)ksnprintf(buf, max, "caps display.quarter=%s display.aspect=%s display.refresh=%s display.clocks=%s "
                           "shell.text_mode=%s\n", setter ? "auto|zoom|monitor|draw" : "auto|draw",
                           setter ? "stretch|centre" : "stretch", rf,

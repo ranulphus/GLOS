@@ -27,7 +27,7 @@ struct dos_regs86 {
 #define DOS_SDA_SIZE  0x30u             /* the swappable data area's bytes (5D06h) */
 
 /* Where a machine's DOS keeps its tables (linear addresses; segments in paragraphs). A native machine's are
-   dos_layout_machine's, in its DOS area (0500h-1280h); the system VM's on a native boot are after the loader's
+   dos_layout_machine's, in its DOS area (0500h-12D0h); the system VM's on a native boot are after the loader's
    memory (kernel/vm/vdos.c). */
 struct dos_layout {
     unsigned long lol;                  /* the List of Lists (52h; its words from lol - 12h) */
@@ -69,6 +69,7 @@ struct dos_m {
     long time_offset;                   /* its own clock's offset from GLOS's (2Bh, 2Dh) */
     unsigned long (*now)(void *ctx);    /* GLOS's local time: seconds since 1980 */
     void (*out)(void *ctx, const char *s, unsigned n);  /* CON's output */
+    unsigned out_handle;                /* (during out) the handle 40h wrote CON by: 2 stderr; else 0 (N6g.1) */
     void *ctx;
     unsigned char ctrl_break, verify;
     unsigned exit_code;                 /* 4Dh's: the last child's AL, AH its kind (00h normal) */

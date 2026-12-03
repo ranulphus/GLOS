@@ -28,6 +28,8 @@ void display_session(int begin);                /* the VM thread: a session take
 struct gfx_surface *display_fb(void);           /* the screen, or NULL while it isn't the desktop's */
 void display_painter(void (*paint)(struct gfx_surface *fb));    /* who draws the whole screen when it comes (back) */
 u32 display_stat(char *buf, u32 max);
+/* (M10) display_text's cols for the monitor's native size in characters of 8x16 (rows then ignored). */
+#define DISPLAY_TEXT_NATIVE 0xFFFFu
 int display_own_now(u32 *w, u32 *h, u32 *pitch);   /* (display modes M3) the desktop in a mode GLOS times itself:
                                                    its size and pitch (glos shot's: the BIOS knows only its base) */
 u32 display_monitor(char *buf, u32 max);        /* (M1) the monitor as its EDID says: lines; 0 if none read */

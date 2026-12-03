@@ -81,7 +81,11 @@ static unsigned long k_ms(void *ctx)
         now = timer_ticks();
         if (now != at)
             at = now, looks = 0;
-        else if (++looks >= 64) {
+        else if (++looks >= (vm_own ? 64u : 1024u)) {
+            /* (Another thread's (a machine's, DEFRAG's, an SFTP session's own DOS) looks longer first: its nap is a
+               whole tick, where the VM's ends at the VM's next interrupt, and a drive busy for a moment after
+               each sector it writes cost it most of a tick a sector: SFTP's 1 MB put in Loop A 2.9 s, 1.9 s with
+               1024 looks, the VM's 1.8 s, 2026-12-02. It is preempted as any thread meanwhile: interrupts on.) */
             if (wait_nap && vm_own)
                 wait_nap();
             else
@@ -124,6 +128,9 @@ static void k_hold(void *ctx, int on)
 }
 
 void ide_hold(int on) { k_hold(0, on); }
+
+/* (a failure's log line: how deep the channels' hold is, 0 none, and whether this thread has it) */
+unsigned ide_hold_depth(void) { return held | (holder == current ? 0x80000000u : 0); }
 
 void ide_release(void)
 {

@@ -222,10 +222,12 @@ const struct cfg_key cfg_schema[] = {
       "As the shell: the batch file run first (empty: the boot drive's \\AUTOEXEC.BAT)" },
     { "shell", "console", CFG_TEXT, CFG_RESTART, 0, 127, "line", "", "C&onsole",
       "As the shell: run (through COMSPEC /C) instead of the prompt" },
-    { "shell", "text_mode", CFG_CHOICE, CFG_NOW, 0, 0, "80x25|80x50|132x25|132x43|132x50", "80x25", "&Text mode",
-      "The PC's own screen with GLOS's prompt (no desktop): its columns and rows. 132 columns where the card's BIOS has "
-      "the mode (VESA's text modes; 80x25 where it hasn't); DOS programs start in 80x25 unless their profile keeps "
-      "it (display modes M10)" },
+    { "shell", "text_mode", CFG_CHOICE, CFG_NOW, 0, 0, "80x25|80x50|80x30|80x60|132x25|132x43|132x50|native", "80x25",
+      "&Text mode",
+      "The PC's own screen with GLOS's prompt (no desktop): its columns and rows. 80x30 and 80x60 on 640x480's timing "
+      "(any card); 132 columns where the card's BIOS has the mode (VESA's text modes); native: the monitor's own "
+      "size in characters of 8x16 at its own timing (cards GLOS times modes for); 80x25 where a choice can't be "
+      "had or the monitor refuses it. DOS programs start in 80x25 unless their profile keeps it (display modes M10)" },
     { "shell", "prompt", CFG_CHOICE, CFG_RESTART, 0, 0, "on|off", "on", "&Prompt on the PC's screen",
       "With no desktop: GLOS's shell at the PC's own screen and keyboard (off: a line that says GLOS runs)" },
     { "shell", "envsize", CFG_NUMBER, CFG_RESTART, 256, 32768, 0, "1024", "&Environment (bytes)",

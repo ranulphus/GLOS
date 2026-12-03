@@ -18,6 +18,10 @@ u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as th
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
 /* (a diagnostic, glos display regs) The family's display registers as text: its length, or 0 (none for it). */
 u32 own_regs(char *buf, u32 max);
+/* (M10) A text mode at the monitor's timing: the families whose clock GLOS sets in VGA mode (Matrox, the ViRGE: 1);
+   the pixel clock set (MISC's select 3 and its syncs' polarities in misc), the clock made in got. 0, or -1. */
+int own_text_ok(void);
+int own_text_clock(u32 khz, u8 misc, u32 *got);
 /* The pixel PLL's reference: Matrox's measured, the ViRGE's 14318, NV's and the Radeon's crystal. */
 u32 own_ref_khz(void);
 void own_start(u32 off);                /* the display's start, in bytes, in a mode own_set set */

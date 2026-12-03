@@ -2319,6 +2319,9 @@ def reboot_case(profile, card):
             time.sleep(1)
         rc, out, _ = agent.ssh("glos ver")
         checks["again"] = rc == 0 and out.startswith("GLOS ")
+        while time.time() - t0 < 400 and said_lines(agent.log(), "HX-START reboot") < 2:
+            time.sleep(1)                       # (natively the second start's AUTOEXEC runs after the network is
+                                                # up: glos exit won the race to it once, GLOS's gate 2026-12-03)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -2901,6 +2904,69 @@ def termalt_case(profile, vcard, card):
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s (%s)" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
                                   "; ".join(notes)), not bad
+
+
+def termfull_case(profile, vcard, card):
+    """N6f.5 (docs/v1/native-dos.md, N6f): a program whose profile says machine = 1 and screen = full, started from the
+    Terminal's shell (SCRDRAW, a text program), has its machine put on the PC's card full-screen from its start (as
+    Alt+Enter would: GLOS-NDOS ... alt-enter mode=03, the desktop down for it); when it ends the screen is given
+    back and the desktop's own mode is there again (800x600x16). Ends with 0."""
+    import threading
+    tag = "%s-%s" % (profile, vcard)
+    name = "termfull-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("termfull-%s/GLOS.CFG" % tag, ["; jobs.py desk, N6f.5's screen = full", "[program SCRDRAW.EXE]",
+                                                "machine = 1", "screen = full"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/ow/dos/SCRDRAW.EXE=/TEST/SCRDRAW.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START termfull", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+    term = None
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        time.sleep(6)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        time.sleep(2)
+        agent.ssh("glos type scrdraw wait 10\\n")
+        t0, seen_full = time.time(), False
+        while time.time() - t0 < 400:
+            time.sleep(3)
+            st = agent.ssh("glos ndos list")[1]
+            seen_full = seen_full or " full=1 " in st
+            if seen_full and "SCRDRAW.EXE running" not in st:
+                break
+        checks["was-full"] = seen_full
+        time.sleep(4)
+        checks["desk-back"] = " 800x600x16 " in agent.ssh("glos display")[1]
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+    text = agent.wait()
+    checks["alt-enter"] = bool(re.search(r"GLOS-NDOS full prog=SCRDRAW\.EXE id=\d+ alt-enter mode=03", text))
+    checks["taken-desk"] = bool(re.search(r"GLOS-NDOS screen id=\d+ taken desk=1", text))
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
+    checks["ended"] = bool(re.search(r"GLOS-NDOS end prog=SCRDRAW\.EXE code=0 ", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
 def termrom_case(profile, vcard, card):
@@ -5570,9 +5636,11 @@ def panic_case(profile, card, how="asked"):
             checks["frames"] = (m_g is not None and m_g.group(1) != m_g.group(2)
                                 and "GLOS-WARN pmm-free-kernel frame phys=%s " % m_g.group(1) in lg
                                 and "GLOS-WARN pmm-take-kernel run phys=%s " % m_g.group(1) in lg)
+            # (glos fault writes the framebuffer window's last word, FB_BASE + FB_MAX - 4: c1fffffc since display
+            # modes M1 made the window 20 MB, c13ffffc before)
             checks["told"] = (re.search(r"GLOS-PANIC why=exception vec=e err=2 .* thread=\S+ user=\d+\n", lg) is not None
                               and re.search(r"GLOS-PANIC calls sp=c[0-9a-f]{7} top=c[0-9a-f]{7}:( c0[0-9a-f]{6})+\n", lg) is not None
-                              and re.search(r"GLOS-PANIC fault lin=c13ffffc cr3=[0-9a-f]{8} kernel=[0-9a-f]{8} "
+                              and re.search(r"GLOS-PANIC fault lin=c1fffffc cr3=[0-9a-f]{8} kernel=[0-9a-f]{8} "
                                             r"kpde=[0-9a-f]{8} kpte=00000000 fb_mapped=\d+\n", lg) is not None
                               and "GLOS-PANIC fault loaded-pde=" in lg)
             if not (checks["guard"] and checks["told"] and checks["frames"]):
@@ -6282,10 +6350,11 @@ def refresh_case(profile, vcard, card):
 MONITOR_CASES = [("bf6", "g400", "ne2kpci", 0), ("bf6", "g400", "ne2kpci", 1)]
 
 
-def made_edid(maker, product, name, t, extra_std=()):
+def made_edid(maker, product, name, t, extra_std=(), limits=(50, 75, 30, 120, 30), est=(0, 0, 0)):
     """A made-up monitor's EDID 1.4 base block (display modes M1's tests): maker (three letters), product, name;
     t its preferred timing (pclk_khz, ha, hf, hs, hb, va, vf, vs, vb, hpos, vpos); extra_std (w, h aspect 0-3, hz)
-    standard timings; range limits 50-75 Hz, 30-120 kHz, 300 MHz."""
+    standard timings; limits (Hz, Hz, kHz, kHz, 10 MHz: 50-75 Hz, 30-120 kHz, 300 MHz unless said); est its
+    established timings' three bytes (35-37: 80h of the first is 720x400 at 70 Hz)."""
     import struct
     b = bytearray(128)
     b[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
@@ -6293,6 +6362,7 @@ def made_edid(maker, product, name, t, extra_std=()):
     b[8:10] = struct.pack(">H", m)
     b[10:12] = struct.pack("<H", product)
     b[18], b[19], b[20], b[21], b[22] = 1, 4, 0x80, 52, 32
+    b[35:38] = bytes(est)
     for i in range(8):
         b[38 + 2 * i], b[39 + 2 * i] = 1, 1
     for i, (w, h, asp, hz) in enumerate(extra_std[:8]):
@@ -6303,7 +6373,7 @@ def made_edid(maker, product, name, t, extra_std=()):
                          va & 255, vbl & 255, (va >> 8) << 4 | vbl >> 8, hf & 255, hs & 255, (vf & 15) << 4 | vs & 15,
                          (hf >> 8) << 6 | (hs >> 8) << 4 | (vf >> 4) << 2 | vs >> 4, 0, 0, 0, 0, 0,
                          0x18 | (4 if vp else 0) | (2 if hp else 0)])
-    b[72:90] = bytes([0, 0, 0, 0xFD, 0, 50, 75, 30, 120, 30, 0x0A] + [0x20] * 7)
+    b[72:90] = bytes([0, 0, 0, 0xFD, 0] + list(limits) + [0x0A] + [0x20] * 7)
     nm = name.encode()[:13]
     b[90:108] = bytes([0, 0, 0, 0xFC, 0]) + nm + (b"\x0a" + b" " * (12 - len(nm)) if len(nm) < 13 else b"")
     b[127] = (256 - sum(b[:127]) % 256) % 256
@@ -6424,7 +6494,7 @@ def own_case(profile, vcard, card, mode):
 
 
 QUARTER_CASES = [("bf6", "vbe", "ne2kpci", "auto"), ("bf6", "g400", "ne2kpci", "draw"),
-                 ("bf6", "g400", "ne2kpci", "monitor")]
+                 ("bf6", "g400", "ne2kpci", "monitor"), ("bf6", "g400", "ne2kpci", "draw-lcd")]
 
 
 def quarter_case(profile, vcard, card, way):
@@ -6435,15 +6505,24 @@ def quarter_case(profile, vcard, card, way):
     made-up 1920x1080 monitor, quarter = monitor on the G400: 960x540 at a CVT timing of its own (zoom 1), 60 Hz."""
     import time
     tag = "%s-%s-%s" % (profile, vcard, way)
+    # (way "draw-lcd": a quarter drawn into GLOS's own timing of the whole size, as on bench A 2026-12-02, where the
+    # G400's BIOS left out its 1024x768 for that LCD and GLOS's own timing had the size: here a 1280x768 LCD (CVT,
+    # 57-63 Hz), a size no BIOS has, its 640x384 quarter drawn into GLOS's 1280x768)
+    lcd = way.endswith("-lcd")
+    way = way.split("-")[0]
     big, sxga = way == "monitor", vcard == "vbe"     # (the S3's BIOS has 512x384 itself: 640x512 of 1280x1024)
-    mode = "960x540x16" if big else "640x512x16" if sxga else "512x384x16"
-    small, whole = ("640x512", "1280x1024") if sxga else ("512x384", "1024x768")
+    mode = "960x540x16" if big else "640x512x16" if sxga else "640x384x16" if lcd else "512x384x16"
+    small, whole = (("640x512", "1280x1024") if sxga else ("640x384", "1280x768") if lcd
+                    else ("512x384", "1024x768"))
     cfg = ["--file", batfile("quarter-%s/GLOS.CFG" % tag, ["[display]", "mode = " + mode, "quarter = " + way])
            + "=/TEST/GLOS.CFG"]
     if big:
         edid = made_edid("GLS", 0x1080, "GLOS HD 24", (148500, 1920, 88, 44, 148, 1080, 4, 5, 36, 1, 1), ())
     elif sxga:
         edid = made_edid("GLS", 0x1280, "GLOS SXGA 17", (108000, 1280, 48, 112, 248, 1024, 1, 3, 38, 1, 1), ())
+    elif lcd:
+        edid = made_edid("GLS", 0x1280, "GLOS LCD 15W", (79500, 1280, 64, 128, 192, 768, 3, 7, 20, 0, 1), (),
+                         (57, 63, 28, 49, 9), (0xA1, 0x00, 0x00))
     else:
         edid = made_edid("GLS", 0x1024, "GLOS XGA 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), ())
     path = os.path.join(ROOT, "out", "bat", "quarter-%s" % tag, "BOX0000.BIN")
@@ -6461,6 +6540,8 @@ def quarter_case(profile, vcard, card, way):
             time.sleep(0.5)
         log = agent.log()
         checks["set"] = re.search(want, log) is not None
+        if lcd:                                 # (the whole size on GLOS's timing: CVT's 1664x798 at 79.5 MHz)
+            checks["own-whole"] = re.search(r"GLOS-DISPLAY own \d+x\d+x16 total=1664x798 pclk=79500", log) is not None
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["listed"] = (re.search(r"^960x540x16 quarter 59\.\d+Hz own$|^960x540x16 quarter 60\.\d+Hz own$", modes, re.M)
                             if big else re.search(r"^%sx16 quarter drawn$" % small, modes, re.M)) is not None
@@ -6712,7 +6793,9 @@ def centre_case(profile, vcard, card, mode):
 
 
 TEXT_CASES = [("bf6", "vbe", "ne2kpci", "132x43"), ("bf6", "g400", "ne2kpci", "132x43"),
-              ("bf6", "vbe", "ne2kpci", "80x50")]
+              ("bf6", "vbe", "ne2kpci", "80x50"), ("bf6", "g400", "ne2kpci", "132x43-lcd"),
+              ("bf6", "vbe", "ne2kpci", "80x30"), ("bf6", "g400", "ne2kpci", "80x60"),
+              ("bf6", "g400", "ne2kpci", "native"), ("bf6", "virge", "ne2kpci", "native")]
 
 
 def text_case(profile, vcard, card, size):
@@ -6725,9 +6808,28 @@ def text_case(profile, vcard, card, size):
     above it."""
     import time
     tag = "%s-%s-%s" % (profile, vcard, size)
-    cols, rows = (int(x) for x in size.split("x"))
+    lcd = size.endswith("-lcd")
+    size = size.split("-")[0]
+    # (native: the made-up 1024x768 monitor's own size and timing as text, 128x48 of 8x16, GLOS's own clock)
+    native = size == "native"
+    cols, rows = (128, 48) if native else (int(x) for x in size.split("x"))
     cfg = ["--file", batfile("text-%s/GLOS.CFG" % tag, ["[shell]", "text_mode = " + size]) + "=/TEST/GLOS.CFG",
            "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE"]
+    if lcd:
+        # (bench A's LCD, 2026-12-02: 57-63 Hz, 28-49 kHz, 90 MHz, 1024x768 native, 720x400 at 70 among its
+        # established modes; the G400 BIOS's 132x43 runs at 80 Hz: refused by its measured rate, 80x25 instead)
+        edid = made_edid("GLS", 0x1015, "GLOS LCD 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), (),
+                         (57, 63, 28, 49, 9), (0xA1, 0x00, 0x00))
+        path = os.path.join(ROOT, "out", "bat", "text-%s" % tag, "BOX0000.BIN")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(edid)
+        cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
+    if native:
+        edid = made_edid("GLS", 0x1024, "GLOS XGA 15", (65000, 1024, 24, 136, 160, 768, 3, 6, 29, 0, 0), ())
+        path = os.path.join(ROOT, "out", "bat", "text-%s" % tag, "BOX0000.BIN")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(edid)
+        cfg += ["--file", path + "=/TEST/EDID/BOX0000.BIN"]
     agent = Agent("text-" + tag, profile, card, ["--card", vcard] + cfg + [
         "--cmd", "SERSAY HX-START text", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
@@ -6743,7 +6845,21 @@ def text_case(profile, vcard, card, size):
             time.sleep(0.5)
         return False
     try:
-        want = r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d)" % (cols, rows, cols, rows, rows)
+        if lcd:
+            want = r"GLOS-DISPLAY text %dx%d mode=\w+ refused=rate hz=(\d+)\.\d+ monitor=57-63" % (cols, rows)
+            checks["refused"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
+            m = re.search(want, agent.log())
+            info += " hz=%s" % (m.group(1) if m else "?")
+            checks["text"] = wait_for(lambda: len(lines()) >= 24, 60) and len(lines()) < 30
+            agent.ssh("glos display modes")
+            caps = agent.ssh("glos display")[1].replace("\r", "")
+            checks["caps"] = "shell.text_mode=80x25|80x50|80x30|80x60|native\n" in caps
+            if not checks["caps"]:
+                info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+            raise StopIteration
+        want = (r"GLOS-DISPLAY text %dx%d (mode=\w+ bda=%dx%d|rows=%d|timing=640x480 hz=59|timing=640x480 hz=60|"
+                r"native timing=1024x768 pclk=65000)" % (cols, rows, cols, rows, rows))
         checks["set"] = wait_for(lambda: re.search(want, agent.log()) is not None, 300)
         checks["screen"] = wait_for(lambda: len(lines()) >= rows - 1, 60)
         info += " rows=%d" % len(lines())
@@ -6753,8 +6869,10 @@ def text_case(profile, vcard, card, size):
         # none until asked).
         agent.ssh("glos display modes")
         caps = agent.ssh("glos display")[1].replace("\r", "")
-        checks["caps"] = ("shell.text_mode=80x25|80x50|132x25|132x43\n" if vcard == "vbe"
-                          else "shell.text_mode=80x25|80x50|132x43\n") in caps
+        # (GLOS's own: 80x30 and 80x60 where the monitor takes 640x480 at 60, native where GLOS sets the clock)
+        checks["caps"] = vcard == "virge" or ("shell.text_mode=80x25|80x50|80x30|80x60|132x25|132x43\n"
+                                              if vcard == "vbe" else
+                                              "shell.text_mode=80x25|80x50|80x30|80x60|132x43|native\n") in caps
         if not checks["caps"]:
             info += " caps=%r" % [x for x in caps.split("\n") if x.startswith("caps")]
         if cols > 80:
@@ -6774,6 +6892,8 @@ def text_case(profile, vcard, card, size):
         if not checks["kept"]:
             info += " screen=%r" % got[-6:]
         checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except StopIteration:
+        pass
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     text = agent.wait()
@@ -6811,13 +6931,19 @@ def custom_case(profile, vcard, card):
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])
         return int(m.group(1)) + int(m.group(2)) / 100.0 if m else 0.0
 
-    def settled(n_lines):                       # (the desktop set again: its own line once more, whole)
+    def owns():
+        return len(re.findall(r"GLOS-DISPLAY own 1600x900x16 .* zoom=\d+\n", agent.log()))
+
+    # (the desktop set again: its own line once more, whole. Counted from the lines there before the step:
+    # natively the agent's commands run as DOS sessions after the desktop is up, and each one's end sets the
+    # desktop's mode again, with a line of its own: settled(2) as a total returned before the add's set)
+    def settled(before):
         t0 = time.time()
-        while time.time() - t0 < 120 and len(re.findall(r"GLOS-DISPLAY own 1600x900x16 .* zoom=\d+\n", agent.log())) < n_lines:
+        while time.time() - t0 < 120 and owns() <= before:
             time.sleep(0.5)
 
     try:
-        settled(1)
+        settled(0)
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["modes"] = all(re.search(x, modes, re.M) for x in (
             r"^1920x1080x16 native 60\.0\d\dHz own$", r"^960x540x16 quarter 60\.0\d\dHz own zoom$",
@@ -6825,10 +6951,11 @@ def custom_case(profile, vcard, card):
         if not checks["modes"]:
             info += " modes=%r" % [x for x in modes.split("\n") if x.split("x")[0] in ("1920", "960", "1600", "1280")]
         h0 = hz()
+        n_own = owns()
         rc, out = agent.ssh("glos display add 1600x900@75 cvt")[:2]
         info += " add=" + out.strip().replace(" ", ",")[:120]
         checks["add"] = rc == 0 and out.startswith("display added 1600x900@74.") and "changed=1" in out
-        settled(2)
+        settled(n_own)
         h1 = hz()
         modes = agent.ssh("glos display modes")[1].replace("\r", "")
         checks["custom"] = re.search(r"^1600x900x16 (custom|monitor) 74\.\d+Hz own$", modes, re.M) is not None
@@ -6838,9 +6965,10 @@ def custom_case(profile, vcard, card):
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
         pic = png_rgb(p.stdout) if p.returncode == 0 and p.stdout else None
         checks["shot"] = pic is not None and pic[0] == 1600 and pic[1] == 900
+        n_own = owns()
         rc, out = agent.ssh("glos display remove 1600x900@75")[:2]
         checks["remove"] = rc == 0 and out.startswith("display removed 1600x900") and "changed=1" in out
-        settled(3)
+        settled(n_own)
         h2 = hz()
         info += " hz=%.2f,%.2f,%.2f" % (h0, h1, h2)
         checks["hz"] = abs(h0 - 60.0) < 0.6 and abs(h1 - 74.9) < 0.8 and abs(h2 - 60.0) < 0.6
@@ -11619,6 +11747,241 @@ def nboot_hotkey_case(profile, card):
     return "  %-22s %s%s" % (name, "PASS" if ok else "FAIL", info), ok
 
 
+def setupexe_image(d, disk, cyls, auto, cfg):
+    """SETUP.EXE's cases' disk (cyls cylinders of 16 x 63): FreeDOS on its first 64 cylinders, AUTOEXEC.BAT auto, and
+    C:\\SETUP\\SETUP.EXE with GLOS's files in C:\\SETUP\\GLOS (GLOS.CFG cfg). (FreeDOS's partition's start, error)."""
+    gold = subprocess.run([os.path.join(MGA, "tools/loopa/mkgolden.sh")], capture_output=True,
+                          cwd=MGA).stdout.decode().strip().splitlines()[-1]
+    first = 64 * 16 * 63
+    script = "\n".join([
+        "set -e", "t=$(mktemp -d)", "trap 'rm -rf $t' EXIT", "export MTOOLS_SKIP_CHECK=1",
+        "gcc -m32 -O1 -Ikernel/include -Iinclude -o $t/mkvol tools/ndos/mkvol.c kernel/disk/fatfmt.c kernel/disk/mbr.c "
+        "kernel/disk/mbrboot.S kernel/disk/fdboot.S sdk/config/cp.c sdk/config/cp_tables.c",
+        "gcc -m32 -O1 -o $t/mkmbr tools/ndos/mkmbr.c kernel/disk/mbr.c kernel/disk/mbrboot.S",
+        "rm -f %s" % disk, "$t/mkmbr %d 0 16 > $t/mbr 2> $t/part" % first, "read start sectors < $t/part",
+        "truncate -s %d %s" % (cyls * 16 * 63 * 512, disk), "dd if=$t/mbr of=%s conv=notrunc status=none" % disk,
+        "MKVOL_BOOT='KERNEL  SYS' $t/mkvol %s $start $sectors FREEDOS 16" % disk,
+        "i=%s@@$((start * 512))" % disk,
+        "mcopy -i %s/boot.img ::KERNEL.SYS $t/" % gold,
+        "mcopy -i %s/boot.img ::COMMAND.COM $t/ 2> /dev/null || mcopy -i %s/boot.img ::FREEDOS/BIN/COMMAND.COM $t/" % (gold, gold),
+        "mcopy -i $i $t/KERNEL.SYS $t/COMMAND.COM %s %s ::" % (os.path.join(MGA, "build/ow/dos/SERSAY.COM"), auto),
+        "mmd -i $i ::SETUP ::SETUP/GLOS",
+        "mcopy -i $i build/ow/SETUP.EXE ::SETUP/",
+        "mcopy -i $i build/ow/GLOS.EXE build/ow/GLOSLDR.SYS build/glos/COMMAND.COM %s ::SETUP/GLOS/" % cfg,
+        "mcopy -i $i build/kernel/GLOSK.PAK ::SETUP/GLOS/GLOSK.BIN",
+        "echo $start > %s/start" % d])
+    mk = subprocess.run(["sh", "-c", script], cwd=ROOT, capture_output=True)
+    if mk.returncode != 0:
+        return 0, mk.stderr.decode("latin-1")[-400:]
+    return int(open(os.path.join(d, "start")).read()), ""
+
+
+def nboot_setupexe_disk_case(profile, card, erase):
+    r"""SETUP.EXE from plain DOS, S4 (docs/v1/setup.md): GLOS in a disk's free space (erase False), or on a whole disk,
+    erased (True). The disk: FreeDOS on the first 64 of its cylinders, SETUP in C:\SETUP; for the whole disk a blank
+    second disk (--scratch-hdd), the FreeDOS one not offered (DOS's C: is on it). Then the new partition's volume:
+    fsck.fat finds nothing wrong; GLOS's files byte for byte the medium's; GLOS.CFG's settings, KEYS\PASSWD's hash
+    (Python's PBKDF2), SEED.BIN; GLOSLDR.SYS in its root and its boot code loading it; the disk's first sector GLOS's
+    code, starting GLOS's partition. Free space: the FreeDOS partition's entry and every sector of it as they were,
+    the first sector as it was kept in GLOS\DISK1.MBR, and from the disk GLOS's menu starts native GLOS, then FreeDOS
+    with 2. Whole disk: one partition, active, and the disk started by itself starts native GLOS."""
+    import hashlib
+    import shutil
+    tag = "setupexe-%s-%s" % ("erase" if erase else "free", profile)
+    d = os.path.join(ROOT, "out", tag + "-img")
+    os.makedirs(d, exist_ok=True)
+    disk = os.path.join(d, "c.img")
+    mtenv = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0"])
+    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "SERSAY HX-DONE 0"])
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source", "[net]", "hostname = glos-setup"])
+    start, err = setupexe_image(d, disk, 64 if erase else 264, auto, cfg)
+    if err:
+        return "  %-22s FAIL image=%r" % (tag, err), False
+    sector0 = open(disk, "rb").read(512)
+
+    def part_sum(img, entry):
+        with open(img, "rb") as f:
+            f.seek(int.from_bytes(entry[8:12], "little") * 512)
+            return hashlib.sha256(f.read(int.from_bytes(entry[12:16], "little") * 512)).hexdigest()
+
+    dos_sum = part_sum(disk, sector0[446:462])
+    enter = "0.6:0x1c"
+    keys = ",".join([
+        "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", "0.6:0x05" if erase else "0.6:0x04",
+        "@HX-SETUP screen=Which disk?", enter] + (["@HX-SETUP screen=Erase the disk?", enter] if erase else []) + [
+        "@HX-SETUP screen=The PC's name", typed_keys("\b\b\b\bsetup2\n", start=0.6),
+        "@HX-SETUP screen=Starting the PC", enter, "@HX-SETUP screen=Starting the PC", enter,
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=Install?", enter, "@HX-SETUP screen=Done", "0.6:0x150", "1.2:0x1c"])
+    checks, info = {}, ""
+    args = ["--hdd", disk, "--machine", profile, "--timeout", "900", "--idle", "400", "--keys", keys]
+    if erase:
+        args += ["--scratch-hdd", "100", "--keep-vm"]           # (the second disk, kept for what follows)
+    st, serial = run(tag + "a", args)
+    checks["ran"] = "HX-SETUP step=done" in serial and "HX-DONE 0" in serial and "HX-SETUP error" not in serial
+    if not checks["ran"]:
+        info += " status=%s serial=%r" % (st, serial[-500:])
+        return "  %-22s FAIL failed: ran%s" % (tag, info), False
+    target = disk
+    if erase:                                   # (the second disk as it was left: started by itself next)
+        target = os.path.join(d, "glos.img")
+        kept = os.path.join(ROOT, "out", tag + "a" + os.environ.get("LOOPA_SUFFIX", ""), "vm", "scratch.img")
+        if not os.path.exists(kept):
+            return "  %-22s FAIL failed: scratch (no %s)" % (tag, kept), False
+        shutil.copyfile(kept, target)
+    first = open(target, "rb").read(512)
+    entries = [first[446 + 16 * i:462 + 16 * i] for i in range(4)]
+    glos_i = 0 if erase else 1
+    g = entries[glos_i]
+    gstart, gsize = int.from_bytes(g[8:12], "little"), int.from_bytes(g[12:16], "little")
+    code_part = int(re.search(r"#define MBR_CODE_PART (\d+)", open(os.path.join(ROOT, "build/ow/setup/bootcode.h")).read()).group(1))
+    checks["table"] = g[4] in (0x04, 0x06, 0x0E) and gsize > 0 and first[510:] == b"\x55\xaa" \
+        and first[code_part] == glos_i + 1
+    if erase:
+        checks["table"] = checks["table"] and g[0] == 0x80 and all(e[4] == 0 for e in entries[1:])
+    else:
+        checks["table"] = checks["table"] and entries[0] == sector0[446:462] and entries[0][0] == 0x80 and g[0] == 0 \
+            and part_sum(disk, entries[0]) == dos_sum
+    if not checks["table"]:
+        info += " table=%s" % first[446:510].hex()
+    vol = os.path.join(d, "vol.img")             # (the new volume alone, for fsck.fat and mtools)
+    with open(target, "rb") as f, open(vol, "wb") as o:
+        f.seek(gstart * 512)
+        o.write(f.read(gsize * 512))
+    fs = subprocess.run(["fsck.fat", "-n", "-v", vol], capture_output=True)
+    fs_out = (fs.stdout + fs.stderr).decode("latin-1")
+    checks["fsck"] = fs.returncode == 0 and "differ" not in fs_out
+    if not checks["fsck"]:
+        info += " fsck=%r" % fs_out[-400:]
+
+    def mread(path):
+        r = subprocess.run(["mtype", "-i", vol, path], capture_output=True, env=mtenv)
+        return r.stdout if r.returncode == 0 else None
+
+    same = [("::GLOS/GLOSK.BIN", "build/kernel/GLOSK.PAK"), ("::GLOS/GLOS.EXE", "build/ow/GLOS.EXE"),
+            ("::GLOS/COMMAND.COM", "build/glos/COMMAND.COM"), ("::GLOSLDR.SYS", "build/ow/GLOSLDR.SYS")]
+    checks["files"] = all(mread(a) == open(os.path.join(ROOT, b), "rb").read() for a, b in same)
+    gc = (mread("::GLOS/GLOS.CFG") or b"").decode("latin-1")
+    checks["cfg"] = "hostname = setup2" in gc and "default = glos" in gc and "timeout = 5" in gc
+    pw = (mread("::GLOS/KEYS/PASSWD") or b"").decode("latin-1").strip().split(":")
+    checks["passwd"] = len(pw) == 5 and pw[:3] == ["glos", "pbkdf2-sha256", "10000"] and \
+        hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4]
+    checks["seed"] = len(mread("::GLOS/KEYS/SEED.BIN") or b"") == 32
+    if not erase:
+        checks["kept"] = mread("::GLOS/DISK1.MBR") == sector0
+    vs = open(vol, "rb").read(512)
+    checks["boot"] = b"GLOSLDR SYS" in vs and vs[510:] == b"\x55\xaa"
+    # the disk by itself: GLOS's menu (free space: GLOS and FreeDOS), native GLOS
+    st, serial = run(tag + "b", ["--hdd", target, "--machine", profile, "--timeout", "200", "--idle", "150"])
+    checks["native"] = "GLOS-NATIVE step=kernel" in serial
+    if not checks["native"]:
+        info += " start=%r" % serial[-300:]
+    if not erase:
+        checks["menu"] = "GLOS-BOOT menu choices=2" in serial
+        subprocess.run(["mcopy", "-o", "-i", "%s@@%d" % (disk, start * 512), auto2, "::AUTOEXEC.BAT"], capture_output=True,
+                       env=mtenv)
+        st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "120", "--idle", "100",
+                                     "--keys", "@GLOS-BOOT menu choices,1:0x03"])
+        checks["dos-again"] = "HX-FREEDOS started" in serial
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
+def nboot_setupexe_case(profile, card):
+    r"""SETUP.EXE from plain DOS (docs/v1/setup.md, S1: the owner's choices, 2026-12-03). A hard disk with FreeDOS on
+    its one (active) partition, C:\SETUP\SETUP.EXE and GLOS's files in C:\SETUP\GLOS; FreeDOS's AUTOEXEC.BAT runs
+    SETUP /LOG, and the keys (each screen says its name on COM1) take it through "beside DOS on a drive": C:, the
+    name setup1, the menu starting GLOS after 5 seconds, a password typed twice. Then on the disk: C:\GLOS with
+    GLOS's files and its GLOS.CFG ([net] hostname, [boot] default and timeout), KEYS\PASSWD whose PBKDF2-HMAC-SHA256
+    is the password's (checked here with Python's), KEYS\SEED.BIN's 32 bytes, no host key copied; BOOTSECT.DOS the
+    volume's first sector as it was, GLOSLDR.SYS in C:\, and the volume's first sector now GLOS's boot code, its
+    parameters kept. The PC started again from the disk: GLOS's start-up menu, and native GLOS by itself; and with
+    2 pressed at the menu, FreeDOS again."""
+    import hashlib
+    tag = "setupexe-" + profile
+    d = os.path.join(ROOT, "out", tag + "-img")
+    os.makedirs(d, exist_ok=True)
+    disk = os.path.join(d, "c.img")
+    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0"])
+    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "C:\\SETUP\\SETUP.EXE /LOG",
+                                            "SERSAY HX-DONE 0"])
+    newer = batfile(tag + "/NEWER.TXT", ["a file the update brings"])
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source", "[net]", "hostname = glos-setup"])
+    start, err = setupexe_image(d, disk, 66, auto, cfg)
+    if err:
+        return "  %-22s FAIL image=%r" % (tag, err), False
+    vol0 = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    img = "%s@@%d" % (disk, start * 512)
+    down, enter = "0.6:0x150", "0.6:0x1c"
+    keys = ",".join([
+        "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter, "@HX-SETUP screen=Which drive?", enter,
+        "@HX-SETUP screen=The PC's name", typed_keys("\b\b\b\bsetup1\n", start=0.6),
+        "@HX-SETUP screen=Starting the PC", enter, "@HX-SETUP screen=Starting the PC", enter,
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=Install?", enter, "@HX-SETUP screen=Done", down, "1.2:0x1c"])
+    checks, info = {}, ""
+    st, serial = run(tag + "a", ["--hdd", disk, "--machine", profile, "--timeout", "600", "--idle", "300", "--keys", keys])
+    checks["ran"] = "HX-SETUP step=done" in serial and "HX-DONE 0" in serial and "HX-SETUP error" not in serial
+    if not checks["ran"]:
+        info += " status=%s serial=%r" % (st, serial[-400:])
+        failed = [k for k, v in checks.items() if not v]
+        return "  %-22s FAIL failed: %s%s" % (tag, " ".join(failed), info), False
+
+    def mt(path):
+        return subprocess.run(["mtype", "-i", img, path], capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1")).stdout
+
+    def mread(path):
+        f = os.path.join(d, "got.bin")
+        subprocess.run(["mcopy", "-o", "-n", "-i", img, path, f], capture_output=True,
+                       env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+        return open(f, "rb").read() if os.path.exists(f) else b""
+
+    g = mt("::GLOS/GLOS.CFG").decode("latin-1")
+    checks["cfg"] = re.search(r"hostname = setup1\r?\n", g) is not None and re.search(r"default = glos", g) is not None \
+        and re.search(r"timeout = 5", g) is not None
+    pw = mt("::GLOS/KEYS/PASSWD").decode("latin-1").strip().split(":")
+    checks["passwd"] = len(pw) == 5 and pw[0] == "glos" and pw[1] == "pbkdf2-sha256" and pw[2] == "10000" and \
+        hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4]
+    if not checks["passwd"]:
+        info += " passwd=%r" % pw
+    checks["seed"] = len(mread("::GLOS/KEYS/SEED.BIN")) == 32
+    checks["no-hostkey"] = mt("::GLOS/KEYS/HOSTKEY") == b""
+    checks["kept"] = mread("::GLOS/BOOTSECT.DOS") == vol0
+    checks["loader"] = len(mread("::GLOSLDR.SYS")) > 1000
+    now = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    checks["boot"] = b"GLOSLDR SYS" in now and now[3:62] == vol0[3:62] and now[510:] == b"\x55\xaa"
+    # 2: the disk alone: the menu, then native GLOS by itself (5 seconds)
+    st, serial = run(tag + "b", ["--hdd", disk, "--machine", profile, "--timeout", "200", "--idle", "150"])
+    checks["menu"] = "GLOS-BOOT menu" in serial
+    checks["native"] = "GLOS-NATIVE step=kernel" in serial
+    if not checks["native"]:
+        info += " start=%r" % serial[-300:]
+    # 3: 2 at the menu: FreeDOS, and SETUP again: the update (S2), chosen first now that C:\GLOS has a GLOS.CFG.
+    # A file new on the medium arrives; GLOS.CFG, KEYS\ and the boot sectors stay as they were.
+    mtenv = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    subprocess.run(["mcopy", "-o", "-i", img, auto2, "::AUTOEXEC.BAT"], capture_output=True, env=mtenv)
+    subprocess.run(["mcopy", "-o", "-i", img, newer, "::SETUP/GLOS/NEWER.TXT"], capture_output=True, env=mtenv)
+    before = {f: mread(f) for f in ("::GLOS/GLOS.CFG", "::GLOS/KEYS/PASSWD", "::GLOS/KEYS/SEED.BIN", "::GLOS/BOOTSECT.DOS")}
+    sector = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "300", "--idle", "200", "--keys", ",".join([
+        "@GLOS-BOOT menu choices", "1:0x03", "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter,
+        "@HX-SETUP screen=Update GLOS", enter, "@HX-SETUP screen=Done", enter])])
+    checks["dos-again"] = "HX-FREEDOS started" in serial
+    checks["update"] = "HX-SETUP step=done" in serial and "HX-DONE 0" in serial and "HX-SETUP error" not in serial \
+        and mread("::GLOS/NEWER.TXT").startswith(b"a file the update brings")
+    if not checks["update"]:
+        info += " update=%r" % serial[-300:]
+    checks["update-kept"] = all(mread(f) == b for f, b in before.items()) \
+        and open(disk, "rb").read()[start * 512:start * 512 + 512] == sector
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def nboot_dual_case(profile, card, msdos=False):
     """GLOS installed beside another system, and the start-up menu (docs/v1/native-dos.md, the boot manager). A hard
     disk with FreeDOS on its first partition (GLOS's formatter and boot code naming KERNEL.SYS, FreeDOS's kernel and
@@ -11898,6 +12261,85 @@ def nboot_dual_case(profile, card, msdos=False):
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
         not bad
+
+
+def ndos_job_case(profile, card):
+    """N6g.1 (docs/v1/native-dos.md, N6g): a program run by `ssh pc PROG` with no terminal, whose profile says
+    machine = 1, runs in a machine of its own (GLOS-NDOS end prog=...), as an agent job would in the system VM:
+    ECHOARGS's stdout comes back as the command's output and its stderr line apart, its exit code 7 as the
+    command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
+    system VM's do (DOS-GL's HX lines). N6g.1b: GFXTEST's 13h, with no terminal to show its window, on the PC's own
+    screen (glos shot: its picture), and its end said on stdout. N6g.2: PCILIST in a machine (as PCIM.EXE, its
+    profile's) finds the same PCI functions by CF8h/CFCh and the PCI BIOS as in the system VM (PCILIST.EXE)."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndjob-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
+                                              "[program SERSAY.COM]", "machine = 1", "[program GFXTEST.EXE]",
+                                              "machine = 1", "[program PCIM.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+                                        "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCILIST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCIM.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            before = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE")
+            rc, out, err = agent.ssh("C:\\TEST\\ECHOARGS.EXE from afar")
+            ended = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE") - before
+            o, e = out.replace("\r", ""), err.replace("\r", "")
+            checks["machine"] = ended == 1
+            checks["stdout"] = o == "from afar\nnine two six int29\n"
+            checks["stderr"] = e == "echoargs: 2 arguments\n"
+            checks["code"] = rc == 7
+            if not (checks["stdout"] and checks["stderr"] and checks["code"]):
+                info += " rc=%d out=%r err=%r" % (rc, out[-120:], err[-120:])
+            rc2, _, _ = agent.ssh("SERSAY HX-NDJOB com1 from a machine")
+            log = agent.log()
+            checks["com1"] = rc2 == 0 and "\nHX-NDJOB com1 from a machine\n" in log \
+                and "GLOS-NDOS end prog=SERSAY.COM" in log
+            if not checks["com1"]:
+                info += " sersay rc=%d" % rc2
+            w, h, pix = vga_picture(gfxtest_state("13"))     # (as N6f.3's Alt+Enter case has 13h's)
+            res, out_dir = {}, os.path.join(ROOT, "out", agent.proc.run_name)
+
+            def run():
+                res["r"] = agent.ssh("C:\\TEST\\GFXTEST.EXE 13 20", timeout=300)
+            t = threading.Thread(target=run)
+            t.start()
+            found, t0, k = (None, None), time.time(), 0
+            while time.time() - t0 < 60 and t.is_alive() and (found[0] is None or found[1] >= w * h // 100):
+                time.sleep(3)
+                k += 1
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+                fn = os.path.join(out_dir, "job13-%d.png" % k)
+                open(fn, "wb").write(p.stdout)
+                found = find_picture(fn, w, h, pix, 1, 1)
+            checks["gfx-full"] = found[0] is not None and found[1] < w * h // 100
+            t.join()
+            r = res.get("r") or (255, "", "")
+            checks["gfx-ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            if not checks["gfx-full"]:
+                info += " 13h at %s, %s differ" % found
+            pv = agent.ssh("C:\\TEST\\PCILIST.EXE")
+            pm = agent.ssh("C:\\TEST\\PCIM.EXE")
+            def fns(t):                         # (the functions found by CF8h/CFCh, without the BIOS's verdict:
+                return [l.split(" bios=")[0] for l in t.replace("\r", "").split("\n")   # the PC's own BIOS may
+                        if l.startswith("PCILIST ") and " at " in l]                       # miss some, bf6's 7)
+            checks["pci"] = pm[0] == 0 and "PCILIST end" in pm[1] and " bad=0" in pm[1] and len(fns(pm[1])) >= 3 \
+                and fns(pm[1]) == fns(pv[1]) and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
+            if not checks["pci"]:
+                info += " pci vm=%r machine=%r" % (pv[1][-160:], pm[1][-160:])
+        agent.ssh("glos exit")
+    finally:
+        agent.wait()
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
 
 
 def ndos_case(profile, card):
@@ -12376,7 +12818,14 @@ def ndos_gfx_case(profile, card):
 
 
 def gfxtest_card_picture(mode):
-    """What GFXTEST 12 or x leaves on the PC's own card (N6f), as glos shot shows it: (width, height, [0xRRGGBB])."""
+    """What GFXTEST 12, x or v leaves on the PC's own card (N6f), as glos shot shows it: (width, height, [0xRRGGBB])."""
+    if mode == "v":                             # (VESA 101h: 640 x 480 x 8, (x ^ y) through the BIOS's DAC)
+        dac = vga_default_dac()
+
+        def six8(v):
+            return (v & 63) << 2 | (v & 63) >> 4
+        pal = [six8(e[0]) << 16 | six8(e[1]) << 8 | six8(e[2]) for e in dac]
+        return 640, 480, [pal[(x ^ y) & 255] for y in range(480) for x in range(640)]
     if mode == "12":
         planes = [bytes((i * (2 * p + 3) + 7 * p) & 255 for i in range(38400)) for p in range(4)]
         out = []
@@ -12476,7 +12925,10 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
 
     def combo(t):
         return ("%g:" % t) + cat % ("%g" % (t + 0.2), "%g" % (t + 0.4), "%g" % (t + 0.6), "%g" % (t + 0.8))
-    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (combo(12 if mode == "x" else 8), combo(12))
+    # (the switch once the picture is drawn: the 486 draws 12h's in about 6 shots under load, 2026-12-01/02; its
+    # program then holds its picture 25 s, not 15, so that the switch still finds it there)
+    keys = "@GLOS-NDOS screen id=1 taken,%s,@id=1 away,%s" % (
+        combo(14 if profile.startswith("486") else 12 if mode in ("x", "v") else 8), combo(12))
     agent = Agent(name, profile, card, (["--card", "g200"] if desk else []) + ["--keys", keys,
                   "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
@@ -12498,7 +12950,8 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
             res = {}
 
             def run():
-                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s 15" % mode, timeout=600)
+                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE %s %d"
+                                     % (mode, 25 if profile.startswith("486") else 15), timeout=600)
             t = threading.Thread(target=run)
             t.start()
             states, k, t0, desk_away = [], 0, time.time(), None
@@ -12619,6 +13072,83 @@ def ndos_alt_case(profile, card, mode="13", desk=False):
     checks["entered"] = bool(re.search(r"GLOS-NDOS (full prog=GFXTEST\.EXE id=\d+ alt-enter|full prog=GFXTEST\.EXE "
                                        r"from=13h)", text))
     checks["windowed-again"] = bool(re.search(r"GLOS-NDOS full prog=GFXTEST\.EXE id=\d+ window mode=", text))
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s (%s)" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
+                                  "; ".join(notes)), not bad
+
+
+def ndos_vesa_case(profile, vcard, card):
+    """N6f.4 (docs/v1/native-dos.md, N6f): GFXTEST v in a machine: VBE's 4F00h (VBE2, mode 101h listed) and 4F01h
+    through the system VM, their far pointers the machine's own (the mode list copied into its block, the window
+    function GLOS's stub in its BIOS page); 4F02h 101h takes the card full-screen; its 640 x 480 x 8 picture drawn
+    through the banks, by INT 10h 4F05h and by the window function's far call by turns: glos shot of the card is
+    Loop A's own picture, 0 pixels differing. Ends with 0, the screen given back."""
+    import threading
+    tag = "%s-%s" % (profile, vcard)
+    name = "ndvesa-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--file", "build/dj/VESALFB.EXE=/TEST/VESALFB.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
+    checks, notes = {"listen": agent.listening()}, []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+    dac = vga_default_dac()
+
+    def six(v):
+        return (v & 63) << 2 | (v & 63) >> 4
+    pal = [six(e[0]) << 16 | six(e[1]) << 8 | six(e[2]) for e in dac]
+    pix = [pal[(x ^ y) & 255] for y in range(480) for x in range(640)]
+
+    def shot(n):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+        open(os.path.join(out, n), "wb").write(p.stdout)
+        return os.path.join(out, n)
+    try:
+        if checks["listen"]:
+            res = {}
+
+            def run():
+                res["r"] = agent.ssh("glos ndos run C:\\TEST\\GFXTEST.EXE v 30", timeout=900)
+            t = threading.Thread(target=run)
+            t.start()
+            found, k, t0 = (None, None), 0, time.time()
+            while time.time() - t0 < 300 and t.is_alive() and (found[0] is None or found[1] != 0):
+                time.sleep(4)
+                k += 1
+                found = find_picture(shot("vesa-%d.png" % k), 640, 480, pix, 1, 1)
+            checks["picture"] = found[0] is not None and found[1] == 0
+            notes.append("at %s, %s differ" % found)
+            t.join()
+            r = res.get("r") or (255, "", "")
+            m = re.search(r"GFXTEST vesa ver=(\w+) modes=(\d+) has101=(\d) gran=(\d+) seg=(\w+) fn=(\d)", r[1])
+            notes.append(m.group(0) if m else repr(r[1][-160:]))
+            checks["ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            checks["vbe"] = bool(m) and m.group(3) == "1" and m.group(6) == "1"
+            res2 = {}                           # (the same picture by the LFB, from a DPMI client: 0800h)
+
+            def run2():
+                res2["r"] = agent.ssh("glos ndos run C:\\TEST\\VESALFB.EXE 30", timeout=900)
+            t2 = threading.Thread(target=run2)
+            t2.start()
+            found2, k, t0 = (None, None), 0, time.time()
+            while time.time() - t0 < 300 and t2.is_alive() and (found2[0] is None or found2[1] != 0):
+                time.sleep(4)
+                k += 1
+                found2 = find_picture(shot("lfb-%d.png" % k), 640, 480, pix, 1, 1)
+            checks["lfb-picture"] = found2[0] is not None and found2[1] == 0
+            t2.join()
+            r2 = res2.get("r") or (255, "", "")
+            checks["lfb-ran"] = r2[0] == 0 and "VESALFB end" in r2[1] and "mapped=1" in r2[1]
+            notes.append("lfb %s, %s differ; %s" % (found2[0], found2[1],
+                                                     " ".join(l for l in r2[1].splitlines() if "VESALFB" in l)[:160]))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["vesa-set"] = bool(re.search(r"GLOS-NDOS full prog=GFXTEST\.EXE id=\d+ vesa=101", text))
+    checks["given"] = bool(re.search(r"GLOS-NDOS screen id=\d+ given back", text))
     checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s (%s)" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
@@ -17895,7 +18425,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt") else matrix(desk_case, cases, a.jobs)
+                                                    "termgfx", "termalt", "termfull") else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]
@@ -17920,6 +18450,8 @@ def main():
             return 0 if all(r[1] for r in matrix(termgfx_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termalt":    # (DESK_ONLY=termalt: Alt+Enter to the card and back, N6f.3)
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: screen = full from its start, N6f.5)
+            return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -17928,6 +18460,7 @@ def main():
         res += matrix(termmachine_case, roms, a.jobs)   # ... and a machine's program in it, natively (N6c)
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
+        res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \
@@ -18191,6 +18724,15 @@ def main():
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setuptext":    # (the on-PC installer alone)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(nboot_setup_text_case, cases, a.jobs)) else 1
+    if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setupexe":     # (SETUP.EXE from plain DOS alone)
+        cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        res = matrix(nboot_setupexe_case, cases, a.jobs)
+        res += matrix(nboot_setupexe_disk_case, [c + (e,) for c in cases for e in (False, True)], a.jobs)
+        return 0 if all(r[1] for r in res) else 1
+    if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setupdisk":    # (... its free space and whole disk)
+        cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        return 0 if all(r[1] for r in matrix(nboot_setupexe_disk_case, [c + (e,) for c in cases for e in (False, True)],
+                                                     a.jobs)) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setup":    # (the setup floppy with no DOS alone)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(nboot_setup_case, cases, a.jobs)) else 1
@@ -18220,6 +18762,8 @@ def main():
         res += matrix(nboot_upgrade_case, [c + (f,) for c in cases for f in (16, 32) if c[0] == "bf6" or f == 16],
                       a.jobs)                   # (a hosted GLOS made to start by itself on its own volume)
         res += matrix(nboot_upgrade_case, [c + (32, True) for c in cases if c[0] == "bf6"], a.jobs)    # (... MS-DOS 7.1's)
+        res += matrix(nboot_setupexe_case, [c for c in cases if c[0] == "bf6"], a.jobs)    # (SETUP.EXE from plain DOS)
+        res += matrix(nboot_setupexe_disk_case, [c + (e,) for c in cases if c[0] == "bf6" for e in (False, True)], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "cdrom":                      # (N4's CD-ROM natively: the bf6, the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
@@ -18241,6 +18785,7 @@ def main():
             res += matrix(ndos_dev_case, cases, a.jobs)
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
+            res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
@@ -18248,11 +18793,14 @@ def main():
                           [c for c in [("bf6", "ne2kpci", False), ("bf6", "ne2kpci", True), ("486dx2", "ne2k", False)]
                            if not a.profile or c[0] in a.profile], a.jobs)
             res += matrix(ndos_fullkeys_case, cases, a.jobs)    # (N6f: its keyboard and mouse full-screen)
+            res += matrix(ndos_vesa_case, [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci")]
+                                           if not a.profile or c[0] in a.profile], a.jobs)  # (N6f.4: VESA, banked)
             res += matrix(lambda pr, c, md, d: ndos_alt_case(pr, c, md, d),     # (N6f.3: window to the card and back)
                           [c for c in [("bf6", "ne2kpci", "13", False), ("bf6", "ne2kpci", "4", True),
                                        ("486dx2", "ne2k", "13", False)] if not a.profile or c[0] in a.profile], a.jobs)
             res += matrix(lambda pr, c, md, d: ndos_switch_case(pr, c, md, d),  # (N6f.2: Ctrl+Alt+Tab away and back)
                           [c for c in [("bf6", "ne2kpci", "12", False), ("bf6", "ne2kpci", "x", True),
+                                       ("bf6", "ne2kpci", "v", True),   # (N6f.4b: VESA, its frame buffer kept)
                                        ("486dx2", "ne2k", "12", False), ("486dx2", "ne2k", "x", False)]
                            if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1

@@ -29,8 +29,9 @@ static struct {
     int result;
     u32 id, len;
     struct rmregs r;
-    u8 data[NDS_BUF];                           /* (the call's buffer, here: not the caller's stack, which a
+    u8 data[NDS_BIG];                           /* (the call's buffer, here: not the caller's stack, which a
                                                    request given up leaves) */
+    u32 buf_at;                                 /* (where it was in the system VM: seg << 16 | off) */
     struct waitq q;
 } s;
 
@@ -88,7 +89,7 @@ int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len)
 {
     int res;
 
-    if (len > NDS_BUF || (where != NDS_NONE && !buf))
+    if (len > NDS_BIG || (where != NDS_NONE && !buf))
         return -1;
     kmutex_lock(&s.mx);
     s.vec = vec, s.r = *r, s.where = (u8)where, s.len = where != NDS_NONE ? len : 0;
@@ -104,6 +105,8 @@ int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len)
     return res;
 }
 
+u32 nds_last_buf(void) { return s.buf_at; }
+
 void nds_bda(u8 *b49, u8 *b84)
 {
     u32 k;
@@ -116,17 +119,39 @@ void nds_bda(u8 *b49, u8 *b84)
 
 /* ---- the VM thread's side */
 
+/* INT 21h 48h/49h in the system VM, as the desktop's 4F00h has its block (display.c's bios_modes): the block's
+   segment, or 0. */
+static u32 dos_block(u32 paras, u32 seg)
+{
+    struct rmregs r;
+
+    memset(&r, 0, sizeof r);
+    r.eax = seg ? 0x4900 : 0x4800, r.ebx = paras, r.es = (u16)seg;
+    r.ss = vm.loader_cs, r.sp = (u16)vm.bi->kill_sp, r.flags = 2;
+    if (rm_call(0, &r, RM_INT, 0x21, 0, 0) != 0 || (r.flags & FL_CF))
+        return 0;
+    return seg ? seg : r.eax & 0xFFFF;
+}
+
 static int bios_int(void)
 {
-    u32 off = __builtin_offsetof(struct stub_data, path), lin = vm_lin(vm.loader_cs, off);
+    u32 off = __builtin_offsetof(struct stub_data, path), seg = vm.loader_cs, block = 0, lin;
     u8 keep[NDS_BUF];
     int r;
 
-    memcpy(keep, vm_ptr(lin), NDS_BUF);         /* (the stub's EXEC buffers, lent as glos shot and the desktop's
+    if (s.len > NDS_BUF) {                      /* (a VBE block: in DOS memory of the system VM's) */
+        if (!(block = dos_block((s.len + 15) / 16, 0)))
+            return -2;
+        seg = block, off = 0;
+    }
+    lin = vm_lin(seg, off);
+    if (!block)
+        memcpy(keep, vm_ptr(lin), NDS_BUF);     /* (the stub's EXEC buffers, lent as glos shot and the desktop's
                                                    4F01h lend them, and put back) */
+    s.buf_at = seg << 16 | off;
     if (s.where != NDS_NONE) {
         memcpy(vm_ptr(lin), s.data, s.len);
-        s.r.es = vm.loader_cs;
+        s.r.es = (u16)seg;
         if (s.where == NDS_ESDI)
             s.r.edi = (s.r.edi & 0xFFFF0000u) | off;
         else if (s.where == NDS_ESDX)
@@ -140,13 +165,16 @@ static int bios_int(void)
     r = rm_call(0, &s.r, RM_INT, s.vec, 0, 0);
     if (s.where != NDS_NONE)
         memcpy(s.data, vm_ptr(lin), s.len);
-    memcpy(vm_ptr(lin), keep, NDS_BUF);
+    if (block)
+        dos_block(0, block);
+    else
+        memcpy(vm_ptr(lin), keep, NDS_BUF);
     return r == 0 ? 0 : -2;
 }
 
 void nds_vm_turn(void)
 {
-    u32 f = irq_save();
+    u32 f = irq_save(), k;
     int r = 0, kind = s.kind;
 
     if (kind)
@@ -163,6 +191,13 @@ void nds_vm_turn(void)
         s.had_desk = display_desktop_bpp() != 0;
         if (s.had_desk)
             display_session(1);                 /* (the desktop down, text mode, the keyboard not the desktop's) */
+        /* The DAC's entries 64-255 black, as a PC's after its start: text mode's BIOS call loads only the first
+           64, and a VESA BIOS's 256-colour mode set may load fewer than all (the G200's loads 248), so what the
+           desktop or the last machine left there would show in a program's picture that uses the BIOS's palette
+           (Loop A's ndswitch v-desk, 2026-12-01: the desktop's green ramp in 248-255). */
+        outb(0x3C8, 64);
+        for (k = 64 * 3; k < 256 * 3; k++)
+            outb(0x3C9, 0);
         s.owner = s.id;
         kprintf("GLOS-NDOS screen id=%u taken desk=%u\n", s.id, s.had_desk);
         break;

@@ -491,9 +491,9 @@ second V86 machine, the one N6 needs anyway. What it is:
     (`kernel/ndos/`); Loop A: test programs of GLOS's own (Open Watcom), the census's programs. **Part 1 built
     2026-11-22:** `kernel/ndos/dos21.c`, GLOS's own INT 21h over the groundwork, plain C over a machine's memory
     and registers (`tests/host/dos21_test.c` runs programs' calls simulated). A machine's low memory: the vector
-    table, the List of Lists (0540h), DOS's own bytes and swappable area (05F0h), the ARPLs (0600h), the file
-    table (0800h), a root PSP of GLOS's own (1180h, its own parent: where the first program's five handles come
-    from), the memory chain from 1280h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
+    table, DOS's own bytes and swappable area (05A0h), the ARPLs (0600h), the file table (0800h), the List of Lists
+    (1156h: 0113:0026h, as MS-DOS's at its data segment's 26h; 0540h until 2026-12-02), a root PSP of GLOS's own
+    (11D0h, its own parent: where the first program's five handles come from), the memory chain from 12D0h to A000h. EXEC and a program's end as DOS does them (the parent's SS:SP in its
     PSP, its return in the child's INT 22h, the child's INT 22h-24h given back, its handles closed and memory freed);
     4B01h and 4B03h; 31h; devices by name in any folder; 03h for a folder on the way that isn't there. Answered:
     00h, 02h, 06h (output), 09h, 0Bh, 0Dh, 0Eh, 19h, 1Ah, 25h, 29h, 2Ah-2Fh, 30h, 31h, 33h, 34h-36h, 38h, 39h-43h,
@@ -609,7 +609,7 @@ bootinfo); and the ways out (`glos exit` back to DOS, DOWN, /ROUNDTRIP).
   stub, the agent, sessions, apps and the DPMI host's ends work as they do, and the DOS server works unchanged
   (its INT 21h, made by the stub, is answered by GLOS's DOS). Moving the kernel's own files off the DOS server
   onto `fsv.c` is a later cleanup, not a condition of native boot.
-- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-1280h; the system VM's
+- **Its places are a layout, not constants**: a native machine's DOS area is at 0500h-12D0h; the system VM's
   first 64 KB hold the loader (GLOS's boot sector loads it at 0060:0000), so there GLOS's DOS puts its tables in
   a block of its own (owner 0008h, as DOS's) after the loader's.
 - **No wait blocks the system VM's thread in a trap.** A native machine's thread is its own; the system VM's
@@ -1720,7 +1720,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - **Keys and the mouse.** The screen machine has the keyboard, and GLOS catches only Ctrl+Alt+Tab, Alt+Enter and
   the kill hotkey. INT 33h's moves come from the real mouse in the mode's own coordinates.
 - **The profile.** `full = 1` in a program's [program NAME.EXT] makes its machine take the screen at its start;
-  `full = 0` (the default) starts it in a window.
+  `full = 0` (the default) starts it in a window. (As built: the profile's existing `screen = full`, below.)
 
 **Loop A (86Box's VGA and its Matrox, natively):**
 1. GFXTEST 13 windowed, then Alt+Enter: the real screen's shot is the window's picture at 1:1. Alt+Enter again:
@@ -1738,7 +1738,7 @@ refitting it; the shell's lines come back at the program's end, as for text.
 - N6f.2: switching (pause, the state read and written back, Ctrl+Alt+Tab).
 - N6f.3: Alt+Enter for the windowed modes.
 - N6f.4: VESA, banked and LFB.
-- N6f.5: the profile's `full`, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
+- N6f.5: the profile's full-screen start, the Loop A cases above, and the benches: bench A's G400 and the 486, where a
   card's own registers and the trap cost are real.
 
 ### N6f.1, as built: the screen machine for VGA modes (2026-12-01, branch n6f)
@@ -1794,7 +1794,129 @@ refitting it; the shell's lines come back at the program's end, as for text.
   tab to the card by 86Box's Alt+Enter and back, g200 and vbe). Waits are in the guest's time: 86Box runs at a
   third of real time on a busy host.
 - **Open:** one GLOS-PANIC (a write to an unmapped page, a heap block's header looking corrupt) at a machine's
-  start with the desktop up, not seen again. VESA is N6f.4; the profile's `full` and the benches are N6f.5.
+  start with the desktop up, not seen again. VESA is N6f.4; the profile's full-screen start and the benches are N6f.5.
+
+### N6f.4 and N6f.5, as built: VESA and the profile's `screen = full` (2026-12-01, branch n6f4)
+
+- **VBE through the system VM** (kernel/vm/ndm.c, its VESA part): 4F00h and 4F01h are made by the card's BIOS as
+  the machine's other calls are (ndscreen.c), their blocks up to 1 KB in a DOS block of the system VM's
+  (NDS_BIG). Their far pointers are made the machine's: 4F00h's mode list and strings, if the BIOS pointed
+  outside the block, are copied into the block's spare room; 4F01h's window function is GLOS's own, an entry in
+  the machine's BIOS page (F000:F0E8h: PUSH AX, MOV AX,4F05h, INT 10h, POP AX, RETF), since the card's own is in
+  a ROM the machine can't reach. A 4F01h made before any 4F00h asks 4F00h itself for the card's memory size.
+- **4F02h with a VESA mode takes the screen** (a mode under 100h is INT 10h 00h's, N6f.1); 4F03h-4F0Ah then go to
+  the card. A DPMI client's 0800h is refused for physical memory in general, as before, but allowed for the
+  card's linear frame buffer while its machine has the screen (ndm_lfb_ok: the range inside the LFB and the
+  card's memory).
+- **Switching away from a VESA mode** keeps what the mode set doesn't make again: the mode's layout by 4F01h, the
+  display start (4F07h), window A's place (4F05h), the DAC's width (4F08h) and all 256 entries, and the frame
+  buffer's first two pages (pitch x height x 2, at most the card's memory and 8 MB) in page frames of GLOS's own,
+  read through the LFB if the program asked for it, else through window A's banks. Back again: 4F02h with its
+  memory kept (bit 15, and bit 14 if by the LFB), the DAC's width, the frame buffer, the DAC, the display start
+  and the window, then its BIOS data as after any call. ("GLOS-NDOS full prog=... vesa=101 kept=600 KB banked".)
+- **The DAC at a take:** entries 64-255 are made black whenever a machine takes the card, as a PC has them after
+  its start. Text mode's BIOS call loads only the first 64, and the G200's VBE loads 248 of 256 for 101h, so the
+  desktop's palette (or the last machine's) would otherwise show in a program's picture that uses the BIOS's own.
+- **The VM thread's wait** ends for the screen machine's requests too (nds_vm_pending, beside the desktop's,
+  apps' and disks'), so a machine's BIOS call never waits for the system VM's next tick once that thread really
+  idles with the desktop up.
+- **The profile** (N6f.5): the program's existing `screen = full` (the Control Panel's Screen, the Games app's
+  full-screen choice), with `machine = 1`, puts its machine on the card from its start as Alt+Enter would
+  (kernel/shell/shsess.c: ndm_full). A text program takes the card in its text mode; Alt+Enter brings it to its
+  window. (A key of its own, `full = 1`, was built first: it duplicated Screen, and its Control Panel row's
+  letter was Folder's.)
+- **Loop A:** ndvesa (GFXTEST v: 101h banked, by Open Watcom, its picture on the card 0 pixels differing; VESALFB,
+  DJGPP: 4101h and the LFB by DPMI 0800h, the same; bf6 with vbe and g200), ndswitch v-desk (101h away and back
+  with the desktop up, pixel-exact), termfull (SCRDRAW with screen = full from the Terminal: on the card from its
+  start, the desktop's 800x600x16 back after it; g200 and vbe). loopa-ndos 31 of 31 and loopa-desk 24 of 24
+  natively (devserver, d4b4ab9 and e1cb814).
+- **Open:** the benches (bench A's G400: a real card's own registers under the VESA mode sets; the 486: the
+  port-trap cost of mode X against the TSS's I/O map).
+
+### N6g, the design (2026-12-02; approved by the owner the same day: "Approve, start N6g.1", machines by default, `[dos] autoexec` and a profile's own)
+
+**The aim** (the plan above): every DOS program in a machine of its own; the system VM keeps only GLOS's own calls
+to the BIOS; apps become processes of their own. Then two DOS programs never share a DOS, a crash ends one
+machine, and the DOS server, the stub's EXEC loop and `serve()` can go (hosted mode's end, steps 2 and 3).
+
+**Where programs run today, natively** (a survey of `shsess.c`, `agent.c`, `ndm.c`, 2026-12-02): a machine only
+for a program started from a terminal session (SSH or the Terminal app), with no redirection, whose profile says
+`machine = 1`. Everything else is the system VM's: `ssh pc COMMAND` with no terminal (DOS-GL's runner and the
+gate's suites), the PC's own console, batch files and AUTOEXEC.BAT, `<`, `>` and `|`, START, GLOS's COMMAND.COM's
+children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call by `serve()`).
+
+**What machines lack** (each is a step below):
+- **No terminal.** A machine's console output is one stream with no handle (`con_out`); the agent's jobs keep
+  stdout and stderr apart, give an exit code, and are listed, waited for and killed by number (`glos ps`, `glos
+  kill`). A machine has no COM ports: DOS-GL's HX lines (port 3F8h) are the log's in the system VM.
+- **The PC's other drives.** Floppies, CD drives (MSCDEX, CD audio), mounted images: the system VM's alone.
+- **Hardware for DOS-GL and the games.** No PCI BIOS (INT 1Ah B1xxh); the card's ports and memory are a
+  full-screen machine's (N6f) but not its MMIO control registers by DPMI 0800h, bus-master memory (physical
+  addresses), or GLOS's own INT 2Fh API (MTRR, idle).
+- **COMMAND.COM.** Batch files, redirection, pipes, FOR, CALL and START are GLOS's COMMAND.COM's (cmdcom.c), which
+  runs in the system VM; a machine runs one program.
+- **The PC's console** (`lcon`): its programs are given the PC's screen and keyboard by the system VM.
+- **Resident programs**: a TSR loaded by AUTOEXEC.BAT (a mouse driver, DOSLFN, a CD driver) is the system VM's;
+  a machine starts clean.
+
+**The steps** (each its own merge, its Loop A proof, the gate natively):
+1. **N6g.1, jobs without a terminal in machines** (`profile machine = 1` still asks): a machine's output by handle
+   (stdout, stderr), its exit code, the agent's job number, `glos ps`/`glos kill`/the wait as a system-VM job's;
+   COM1-COM4 in a machine: written lines to the log as the system VM's are (or to the port when a cable link has
+   it). Loop A: the dos and dpmi suites' jobs run with `machine = 1` give the same output, codes and HX lines.
+2. **N6g.2, the rest of the PC in machines:** the system VM's floppies, CD drives and images (MSCDEX's calls and
+   CD audio through `cdrom.c`, as the system VM's MSCDEX has them; a floppy's sectors through the VM thread, as
+   `rw_off_vm` does); INT 1Ah's PCI BIOS; DPMI 0800h for the full-screen card's MMIO; DPMI 0506h's physical
+   addresses (bus mastering); GLOS's INT 2Fh API. Loop A: GLQuake with CD audio, DOS-GL's conformance, Quake 2
+   from a CD image, all in machines.
+3. **N6g.3, COMMAND.COM in a machine:** GLOS's COMMAND.COM runs in the machine as a program does (batch files,
+   redirection, pipes, FOR, CALL, START /WAIT); `ssh pc COMMAND` and the shell's batch files run there. Loop A:
+   the shell's batch and redirection cases with `machine = 1`.
+4. **N6g.4, resident programs:** a machine's own AUTOEXEC (`[program NAME] autoexec = FILE.BAT`, and a
+   `[dos] autoexec` every machine runs first): its TSRs are that machine's. Loop A: CuteMouse and DOSLFN from a
+   machine's AUTOEXEC.
+5. **N6g.5, every program in a machine by default** (`machine = 0` in a profile keeps it in the system VM while
+   this settles): the gate's suites, the census and the benches (DOS-GL's runner on bench A, the P3, the 486)
+   unchanged in their results. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
+6. **N6g.6, apps as processes of their own** (GLOS's and ROSS's together: the app API is GLOS's): an app's DOS
+   context its own, `serve()` gone. Design first, with GLOS.
+7. **N6g.7, the system VM a BIOS host:** the stub's EXEC loop and sessions go; GLOS's VBE modes for DPMI programs
+   and the console's 132-column text move into a full-screen machine's INT 10h; hosted mode's end step 2 may then
+   take the DOS server with it.
+
+**What doesn't change:** a machine's 640 KB and its profile's caps; Ctrl+Alt+Tab and Alt+Enter (N6f); the
+shell's commands, which are the kernel's; hosted GLOS (until step 2 of hosted mode's end), which keeps the system
+VM's DOS.
+
+**Questions for the owner:**
+- The default (step 5): every DOS program in a machine once steps 1-4 pass the gate, with `machine = 0` as the way
+  back for a program that needs it (recommended), or machines only where a profile asks, for good.
+- Resident programs (step 4): a `[dos] autoexec` every machine runs first, plus a profile's own (recommended), or
+  only the profile's.
+
+### N6g.1 and N6g.2's first parts, as built (2026-12-02, branch n6g-design)
+
+- **Jobs with no terminal** (`ssh pc PROG`, the shell's session with no TTY) start a machine where the program's
+  profile says `machine = 1`, as a terminal's do (`shsess.c`): `NDM_SPLIT`, a stream machine whose writes to CON
+  by handle 2 (40h with BX 2: dos21 tells the console callback the handle, `out_handle`) go to a second ring
+  (`ndm_read_err`), the client's stderr; the rest its stdout; its exit code the line's. Redirection, batch files
+  and START stay the system VM's (N6g.3).
+- **COM1-COM4 in a machine**: 16550As that send at once (the line status says the transmitter is empty) and never
+  receive; a line written goes whole to GLOS's log and serial line by `kprintf`, as the system VM's COM1 lines do
+  (`vdev.c`): DOS-GL's HX lines, Loop A's HX-DONE.
+- **Graphics with no terminal**: a windowable mode set (CGA, 13h) in a machine nobody's terminal shows takes the
+  PC's own screen at once, Alt+Enter's way (N6f.3), as a system-VM job's graphics have it; planar, mode X and VESA
+  took the card already.
+- **PCI** (N6g.2): CF8h/CFCh whole (not a byte at a time) and INT 1Ah's PCI BIOS (B101h-B10Dh) over the PC's own,
+  as the system VM sees them (a function GLOS keeps reads as nothing); written only where it is the card the
+  machine has full-screen. **DPMI 0800h** in a full-screen machine maps any memory BAR of that card (its control
+  registers, as DOS-GL's HAL maps them), no other device's.
+- **Owed in N6g.2:** the system VM's floppies, CDs and images; DPMI 0506h's physical addresses; GLOS's DPMI vendor
+  API's MTRR call from a machine (the fixed MTRRs are physical below 1 MB, a machine's first megabyte other
+  frames: to be refused or translated, with GLOS).
+- **Loop A** (`ndos` suite, natively): `ndjob` runs ECHOARGS (stdout, stderr, code 7), SERSAY (its COM1 line in
+  the log), GFXTEST 13 (on the PC's screen) and PCILIST as PCIM.EXE (the same functions as PCILIST.EXE finds in
+  the system VM) with `ssh pc PROG` and their profiles' `machine = 1`.
 
 ## N7: Loop A and the gate on native boots
 
@@ -1830,7 +1952,7 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
     (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
-## Hosted mode's end: the plan (draft, 2026-12-01, for the owner's approval once the benches run native)
+## Hosted mode's end: the plan (approved 2026-12-02: steps 1, 3 and 4 now, step 2 later)
 
 Where the owner's condition stands (2026-12-01): the acceptance set and the conformance program run on native
 boots (N2, N7's census gate); the gate boots natively by default (n7-default: `LOOPA_NATIVE=0` for the hosted
@@ -1850,6 +1972,39 @@ What goes, in steps, each its own merge:
 3. **The DOS server's users move onto fsv.c** (GLOS.CFG, GLOS.DAT, the secrets, SFTP, the shell's file calls, DISK's
    DD): natively GLOS's own DOS answers them already, so this is a cleanup, done where it is simplest.
 4. **The docs and the installer** say native only (docs/floppy.md, the user guide's install pages after UAT).
+
+**The owner's decision (2026-12-02, after ibm300pl, the P3 and the 486 started native GLOS by default; GLOS's
+T42 too):** steps 1, 3 and 4 now; step 2 later. Hosted GLOS (`ECHO dos > C:\GLOS\BOOTNEXT`) is the only way to
+reach a bench from afar when its native start fails (the P3, 2026-12-02), so GLOS.EXE from DOS stays as that
+rescue until the native benches have gone a week without needing it; the owner is asked again before step 2.
+Step 1 waits for GLOS's display-modes merge (the display suite's native twins).
+
+**Step 1 as built (2026-12-03):** the gate's suites all run natively (`merge-gate.sh` exports `LOOPA_NATIVE=1`
+since 2026-12-01; a native gate's logs show no case skipped as "hosted only", only the two that need the private
+MS-DOS 7.1 disk), the display suite's too since GLOS's display modes (M1-M10, main 2ae83e40). While GLOS.EXE from
+DOS stays the benches' rescue (step 2 waits), the gate proves that path with **`loopa-hosted`**: m1 on the bf6
+(FreeDOS, GLOS.EXE, `glos exit` back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server)
+and the custom display case on the G400 (an own timing, the EDID override written through the real DOS, a BIOS
+mode set from it), each with `LOOPA_NATIVE=0` for its own commands. jobs.py keeps its hosted variant for these
+until step 2; they go with it.
+
+**Step 4, first part (2026-12-03):** `docs/floppy.md` and `install.py`'s help say that the way to install is
+native (the native floppy, a USB stick or a CD, then `DISK n INSTALL` or `install.py --native`), and that the
+FreeDOS setup floppy's hosted way stays only until step 2. The user guide's install pages come after UAT.
+
+**Step 3 as built, first part (2026-12-02): the DOS server's requests on a thread of their own**
+(`kernel/dos/dosnat.c`). Natively the server's requests were made by the resident stub in the system VM while it
+idled: each waited for the VM's thread, and the P3's SFTP put 64 KB in 20 s (COPY, inside a session, was fast
+there). A user whose calls need nothing of the system VM's DOS but its drives has them made instead by GLOS's own
+DOS over a context of its own, as a machine's but with no program, on the system VM's fixed drives (the same
+volumes, caches and locks: `vdos_machine_drives`), from a kernel thread whose disk waits nap (`patient_io`). The
+requests stay the server's (`struct dos_req`), so a user posts the same request to either side; a handle or a
+search is the side's that made it. **SFTP** first: a session has its own context; a path on a fixed drive goes
+there, a floppy's, a CD's or an image's to the server, a handle's calls to the side that opened it, the session's
+home (the system VM's drive and folder) asked of the server. Hosted, nothing changes. The shell's file calls stay
+the server's: its folder is the system VM's (a program starts there). GLOS.CFG, GLOS.DAT and the secrets stay
+the server's until step 2: each holds a handle across two requests (open, then read and close), rare and not
+slow; with hosted mode gone they move together with the server's own end.
 
 What stays until N6g (a machine per DOS program, the system VM a BIOS host): sessions in the system VM, `serve()`
 for apps' DOS calls, and two display paths N6g moves into a full-screen machine's INT 10h (GLOS's VBE modes for
