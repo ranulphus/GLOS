@@ -84,7 +84,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
                                                 # in every install, for DISK n INSTALL p's upgrade)
 
@@ -880,6 +880,15 @@ loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE check-deps
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py display -j $(JOBS)
+# Hosted mode's end, step 1 (docs/v1/native-dos.md): the gate's suites run natively; while GLOS.EXE started from DOS
+# is the benches' rescue (step 2 waits), this smoke proves that path hosted: m1 on the bf6 (FreeDOS, GLOS.EXE,
+# glos exit back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server), and the custom
+# display case on the G400 (an own timing, the EDID override through the real DOS, a BIOS mode set from it).
+loopa-hosted: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE \
+              build/apps/EDIT.EXE host-test check-deps
+	$(Q)LOOPA_NATIVE=0 $(DEV) python3 tests/loopa/jobs.py m1 --profile bf6
+	$(Q)LOOPA_NATIVE=0 SSH_ONLY=ne2kpci python3 tests/loopa/jobs.py ssh --profile bf6
+	$(Q)LOOPA_NATIVE=0 DISPLAY_ONLY=custom python3 tests/loopa/jobs.py display
 # The desktop (M6 step D): the demonstration's windows on the S3 and the G200 against the host's composition.
 loopa-desk: all dos-tests apps host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py desk -j $(JOBS)

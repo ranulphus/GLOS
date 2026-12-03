@@ -1979,6 +1979,15 @@ reach a bench from afar when its native start fails (the P3, 2026-12-02), so GLO
 rescue until the native benches have gone a week without needing it; the owner is asked again before step 2.
 Step 1 waits for GLOS's display-modes merge (the display suite's native twins).
 
+**Step 1 as built (2026-12-03):** the gate's suites all run natively (`merge-gate.sh` exports `LOOPA_NATIVE=1`
+since 2026-12-01; a native gate's logs show no case skipped as "hosted only", only the two that need the private
+MS-DOS 7.1 disk), the display suite's too since GLOS's display modes (M1-M10, main 2ae83e40). While GLOS.EXE from
+DOS stays the benches' rescue (step 2 waits), the gate proves that path with **`loopa-hosted`**: m1 on the bf6
+(FreeDOS, GLOS.EXE, `glos exit` back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server)
+and the custom display case on the G400 (an own timing, the EDID override written through the real DOS, a BIOS
+mode set from it), each with `LOOPA_NATIVE=0` for its own commands. jobs.py keeps its hosted variant for these
+until step 2; they go with it.
+
 **Step 3 as built, first part (2026-12-02): the DOS server's requests on a thread of their own**
 (`kernel/dos/dosnat.c`). Natively the server's requests were made by the resident stub in the system VM while it
 idled: each waited for the VM's thread, and the P3's SFTP put 64 KB in 20 s (COPY, inside a session, was fast
