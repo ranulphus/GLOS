@@ -616,6 +616,27 @@ $(eval $(call dos_test,XMSTEST,xmstest))
 $(eval $(call dos_test,XMSBIG,xmsbig))
 $(eval $(call dos_test,ECHOARGS,echoargs))
 $(eval $(call dos_test,PCILIST,pcilist))
+# SETUP.EXE (docs/v1/setup.md): GLOS's installer for plain DOS and GLOS's own media, in GLOS's look. The large
+# model (its copy buffer and screens' tables far), 386 instructions. GLOS's own partition and format code
+# (kernel/disk/mbr.c, fatfmt.c) built 16-bit for it (SETUP16: the boot code's bytes from bootcode.h, made from
+# fdboot.S and mbrboot.S), so SETUP and DISK INSTALL lay disks out alike.
+SETUP_SRCS := setup/setup.c setup/tui.c setup/dosio.c setup/sha256.c setup/fatnew.c
+SETUP_KSRCS := kernel/disk/mbr.c kernel/disk/fatfmt.c
+SETUP_OBJS := $(patsubst setup/%.c,build/ow/setup/obj/%.obj,$(SETUP_SRCS)) \
+              $(patsubst kernel/disk/%.c,build/ow/setup/obj/k_%.obj,$(SETUP_KSRCS))
+build/ow/setup/bootcode.h: kernel/disk/fdboot.S kernel/disk/mbrboot.S tools/setup/bootcode.py
+	@mkdir -p build/ow/setup
+	$(Q)python3 tools/setup/bootcode.py $@ kernel/disk/fdboot.S kernel/disk/mbrboot.S
+build/ow/setup/obj/%.obj: setup/%.c $(wildcard setup/*.h) kernel/disk/disk.h build/ow/setup/bootcode.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $<"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+build/ow/setup/obj/k_%.obj: kernel/disk/%.c kernel/disk/disk.h build/ow/setup/bootcode.h
+	@mkdir -p build/ow/setup/obj
+	$(Q)echo "  WCC16   $< (SETUP16)"
+	$(Q)$(WCC16) -bt=dos -ml -3 -os -zq -we -za -dSETUP16 -i=build/ow/setup -i=kernel/disk -fo=$@ $<
+build/ow/SETUP.EXE: $(SETUP_OBJS)
+	$(Q)$(WLINK) system dos option quiet option stack=8k name $@ $(foreach o,$(SETUP_OBJS),file $(o))
 $(eval $(call dos_test,SHAREDOS,sharedos))
 $(eval $(call dos_test,SCRTEXT,scrtext))
 $(eval $(call dos_test,CLOCKCHK,clockchk))
@@ -835,7 +856,7 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
-loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE check-deps
+loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
 # N4's CD-ROM (docs/v1/native-dos.md, C1-C7), native: a disc in 86Box's drive (RetroGPU's run.py --cdrom), its
 # audio, and images as drives (glos cdrom mount); CDTEST's MSCDEX checks, DISKRD's DJGPP read.
