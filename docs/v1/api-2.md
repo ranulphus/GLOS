@@ -109,6 +109,8 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   - cursor (one of the standard ones: arrow, busy, text, hand, crosshair, the resize arrows; or the app's own
     picture);
   - minimum and maximum client size; resizable or not;
+  - (2.18) a size in steps: the user sizes it by whole steps over a base and sees the size in them (the
+    Terminal's characters, "100x37");
   - owner, modal;
   - on top; task bar button (yes, no, or grouped under another);
   - the task bar button's flash (asking for attention: Chat), progress (a bar across it: copies, downloads) and

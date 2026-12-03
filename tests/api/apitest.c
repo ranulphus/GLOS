@@ -396,6 +396,12 @@ static void windows(void)
           && glos_get_text(w, GLOS_PROP_WIN_TITLE, title, sizeof title) == 0 && !strcmp(title, "Renamed"), "r=%d %s", r, title);
     check("win-limits", glos_set(w, GLOS_PROP_WIN_MIN_W, 120) == 0 && prop(w, GLOS_PROP_WIN_MIN_W) == 120
           && glos_set(w, GLOS_PROP_WIN_MAX_H, -1) == GLOS_E_ARGUMENT && glos_set(w, GLOS_PROP_WIN_W, 5) == GLOS_E_PROPERTY, 0);
+    check("win-steps", prop(w, GLOS_PROP_WIN_STEP_W) == 0 && glos_set(w, GLOS_PROP_WIN_STEP_W, 8) == 0     /* (2.18) */
+          && glos_set(w, GLOS_PROP_WIN_STEP_H, 16) == 0 && glos_set(w, GLOS_PROP_WIN_BASE_W, 30) == 0
+          && glos_set(w, GLOS_PROP_WIN_BASE_H, 70) == 0 && prop(w, GLOS_PROP_WIN_STEP_W) == 8
+          && prop(w, GLOS_PROP_WIN_STEP_H) == 16 && prop(w, GLOS_PROP_WIN_BASE_W) == 30
+          && prop(w, GLOS_PROP_WIN_BASE_H) == 70 && glos_set(w, GLOS_PROP_WIN_STEP_W, 5000) == GLOS_E_ARGUMENT
+          && glos_set(w, GLOS_PROP_WIN_STEP_W, 0) == 0 && glos_set(w, GLOS_PROP_WIN_STEP_H, 0) == 0, 0);
     check("win-cursor", glos_set(w, GLOS_PROP_WIN_CURSOR, GLOS_CURSOR_HAND) == 0
           && prop(w, GLOS_PROP_WIN_CURSOR) == GLOS_CURSOR_HAND && glos_set(w, GLOS_PROP_WIN_CURSOR, 99) == GLOS_E_ARGUMENT, 0);
 

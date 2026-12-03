@@ -36,6 +36,7 @@
 #include "devlist.h"
 #include "desk.h"
 #include "display.h"
+#include "own.h"
 #include "mode/edid.h"
 #include "mode/timing.h"
 #include "io.h"
@@ -67,6 +68,7 @@
 #include "ssh.h"
 #include "sshbuf.h"
 #include "sshd.h"
+#include "sshauth.h"
 #include "sock.h"
 #include "timer.h"
 #include "vm.h"
@@ -92,11 +94,16 @@ struct sconn {
     struct ring rx, tx;
     u32 since;
     u32 done_at;                                /* the net thread's: when it first saw ssh_done (0: not yet) */
+    u32 ip;                                     /* the client's address (sshauth.c: wrong passwords counted by it) */
 };
 
 #define LINGER     (3 * 1024)                   /* ticks a done session's output may take to drain: then dropped */
 
 static struct sconn conns[NCONN];
+static u8 ssh_is_on;                            /* (a host key: connections are taken) */
+static u8 hostkey_wanted, hostkey_seeded;
+static volatile u8 net_listening;               /* (a network, and port 22 listened on) */
+void kcfg_writer_kick(void);
 static struct ssh_server srv;
 static struct waitq sshq;
 static struct thread *ssh_thread;
@@ -214,6 +221,12 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     (void)arg;
     if (err != ERR_OK || !pcb)
         return ERR_VAL;
+    if (!ssh_is_on || sshauth_held(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)))) {
+        /* (no host key yet: it is being made, at first start; or an address that kept guessing, its 30 s) */
+        kprintf("GLOS-SSH refuse reason=%s\n", ssh_is_on ? "held" : "no-hostkey-yet");
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
     for (i = 0; i < NCONN && conns[i].used; i++) ;
     if (i == NCONN) {
         kprintf("GLOS-SSH refuse reason=busy\n");
@@ -226,6 +239,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     conns[i].pcb = pcb;
     conns[i].since = timer_ticks();
     conns[i].done_at = 0;
+    conns[i].ip = ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip));
     tcp_arg(pcb, &conns[i]);
     tcp_recv(pcb, on_recv);
     tcp_sent(pcb, on_sent);
@@ -248,6 +262,9 @@ void sshd_net_start(void (*kick)(void))
     }
     tcp_accept(pcb, on_accept);
     kprintf("GLOS-SSH listen port=22 authkeys=%u\n", srv.n_authkeys);
+    net_listening = 1;
+    if (hostkey_wanted)
+        kcfg_writer_kick();                     /* (its host key made now that it can be reached: sshauth.c) */
 }
 
 /* Something for a client has still to leave the PC: bytes waiting for TCP, or given to TCP and not yet sent or
@@ -3464,6 +3481,14 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             return 0;
         } else if (display_m5(ch, q)) {
             return 0;                           /* (modes, add, remove, reset: display modes M5) */
+        } else if (!strcmp(q, "regs")) {      /* (a diagnostic: the own family's display registers) */
+            char *t = kmalloc(1024);
+            if (t) {
+                say(ch, 0, own_regs(t, 1024) ? t : "display regs: none for this card\n");
+                kfree(t);
+            }
+            ssh_chan_exit(ch, t ? 0 : 1);
+            return 0;
         } else if (!strcmp(q, "hz")) {
             u32 hz = display_measure_hz();
             ksnprintf(b, sizeof b, "display hz=%u.%02u\n", hz / 100, hz % 100);
@@ -4686,8 +4711,10 @@ static void sftp_turn(void)
         }
 }
 
+static int k_password(void *io, const uint8_t *pw, uint32_t len);
+static uint32_t k_msec(void);
 static const struct ssh_ops ops = { k_alloc, k_free, k_send, k_log, k_exec, k_subsystem, k_data, k_eof, k_gone, k_tcpip,
-                                    k_shell, k_resize };
+                                    k_shell, k_resize, k_password, k_msec };
 
 static void finish(struct sconn *s, const char *why)
 {
@@ -4782,9 +4809,60 @@ static void ssh_main(void *arg)
     }
 }
 
-static u8 ssh_is_on;
-
 int sshd_on(void) { return ssh_is_on; }
+
+/* (sshauth.c) A host key to make: none was there, and there is a network to be reached on (with none, nothing is
+   made: a PC that can't be reached needs none, and its timing alone would make a thin one). */
+int sshd_hostkey_wanted(int *seeded)
+{
+    *seeded = hostkey_seeded;
+    return hostkey_wanted && net_listening;
+}
+
+static int rings(void)
+{
+    int i;
+    for (i = 0; i < NCONN; i++) {
+        if (!conns[i].rx.buf)
+            conns[i].rx.buf = kmalloc(RING);
+        if (!conns[i].tx.buf)
+            conns[i].tx.buf = kmalloc(RING);
+        if (!conns[i].rx.buf || !conns[i].tx.buf)
+            return -1;
+    }
+    return 0;
+}
+
+/* (the config thread: sshauth.c) The host key made at first start: connections are taken from now on. */
+void sshd_hostkey(const u8 sk[64], const u8 pk[32])
+{
+    u32 f;
+    if (rings() != 0) {
+        hostkey_wanted = 0;                     /* (asked no more: the config thread would make keys for ever) */
+        kprintf("GLOS-SSH off reason=no-memory\n");
+        return;
+    }
+    memcpy(srv.host_sk, sk, 64);
+    memcpy(srv.host_pk, pk, 32);
+    f = irq_save();
+    hostkey_wanted = 0;
+    ssh_is_on = 1;
+    irq_restore(f);
+    wake_ssh();
+}
+
+/* (the SSH thread) Password logins: sshauth.c's answer for this connection's address; a wrong one's failure is
+   answered a second late, so the thread is woken then. */
+static int k_password(void *io, const uint8_t *pw, uint32_t len)
+{
+    struct sconn *s = io;
+    int r = sshauth_password(s->ip, pw, len);
+    if (pw && r == 0)
+        stream_at((timer_ticks() + 1024 + 16) | 1);
+    return r;
+}
+
+static uint32_t k_msec(void) { return timer_ticks() * 1000u / 1024u; }
 
 void sshd_start(const struct bootinfo *bi)
 {
@@ -4795,16 +4873,20 @@ void sshd_start(const struct bootinfo *bi)
     agent_mode = (bi->flags & BI_F_AGENT) != 0;
     agent_init(wake_ssh);
     dos_init(wake_ssh);
-    if (!bi->hostkey_len || ssh_parse_privkey(bi->hostkey, bi->hostkey_len, srv.host_sk, srv.host_pk) != 0)
-        kprintf("GLOS-SSH off reason=%s\n", bi->hostkey_len ? "bad-hostkey" : "no-hostkey");
-    else
+    if (!bi->hostkey_len) {
+        /* (the owner, 2026-12-03: every install a host of its own) none yet: the config thread makes one once there
+           is randomness enough (sshauth.c), and SSH takes connections from then on */
+        hostkey_wanted = 1;
+        hostkey_seeded = bi->seed_len == sizeof bi->seed;
+        kprintf("GLOS-SSH off reason=no-hostkey: one is made at first start\n");
+    } else if (ssh_parse_privkey(bi->hostkey, bi->hostkey_len, srv.host_sk, srv.host_pk) != 0) {
+        kprintf("GLOS-SSH off reason=bad-hostkey\n");
+    } else {
         ssh_is_on = 1;                          /* (connections are taken; the thread runs either way: the sessions
                                                    of apps and of the PC's own screen ask GLOS's own commands of it) */
-    for (i = 0; i < NCONN && ssh_is_on; i++) {
-        conns[i].rx.buf = kmalloc(RING);
-        conns[i].tx.buf = kmalloc(RING);
-        if (!conns[i].rx.buf || !conns[i].tx.buf)
-            panic("sshd-rings", NULL);
     }
+    if (ssh_is_on && rings() != 0)
+        panic("sshd-rings", NULL);
+    (void)i;
     ssh_thread = thread_create("ssh", PRIO_BULK, ssh_main, NULL);
 }

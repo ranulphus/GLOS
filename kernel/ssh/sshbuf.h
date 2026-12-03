@@ -47,5 +47,18 @@ int ssh_parse_privkey(const char *text, uint32_t n, uint8_t sk[64], uint8_t pk[3
 int ssh_parse_authkeys(const char *text, uint32_t n, uint8_t (*pks)[32], int max);     /* how many */
 uint32_t b64_decode(uint8_t *out, uint32_t cap, const char *in, uint32_t n);
 uint32_t b64_encode(char *out, uint32_t cap, const uint8_t *in, uint32_t n);
+/* (the owner, 2026-12-03: a host key of its own made at first start) An ed25519 key in OpenSSH's unencrypted
+   format as ssh-keygen writes it (base64 in lines of 70, LF), and its public line "ssh-ed25519 BASE64 comment\n".
+   check: the private section's check words. Their length, or 0 if out hadn't room. */
+uint32_t ssh_format_privkey(char *out, uint32_t cap, const uint8_t sk[64], const uint8_t pk[32], uint32_t check,
+                            const char *comment);
+uint32_t ssh_format_pubkey(char *out, uint32_t cap, const uint8_t pk[32], const char *comment);
+/* KEYS\PASSWD (the owner, 2026-12-03: a password set at install, its salted hash alone): one line
+   "glos:pbkdf2-sha256:ITERATIONS:SALT:HASH", the salt 16 bytes and the hash (PBKDF2-HMAC-SHA-256, RFC 8018) 32,
+   in lower-case hex; 1000 to 1000000 iterations. 0, or -1. */
+struct ssh_passwd { uint32_t iters; uint8_t salt[16], hash[32]; };
+int ssh_parse_passwd(const char *text, uint32_t n, struct ssh_passwd *out);
+/* (sshpw.c) 1 if pw is the password p hashes, else 0. */
+int ssh_passwd_check(const struct ssh_passwd *p, const uint8_t *pw, uint32_t len);
 
 #endif

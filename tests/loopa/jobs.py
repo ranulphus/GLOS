@@ -2168,7 +2168,7 @@ class Agent:
     """GLOS headless (the agent) in a background Loop A run with the test keys,
     and OpenSSH's ssh to it through SLiRP's forward of port 22 (on the host)."""
 
-    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300):
+    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300, keys=None):
         import socket
         import tempfile
         s = socket.socket()
@@ -2177,7 +2177,8 @@ class Agent:
         s.close()
         self.proc = run(name, os.environ.get("SSH_EXTRA", "").split() + [
             "--machine", profile, "--net", card, "--net-fwd", "%d:22" % self.port, "--timeout", str(timeout),
-            "--idle", str(idle)] + (GLOS_FILES + KEYS if files else []) + args, background=True)   # (files: a native
+            "--idle", str(idle)] + (GLOS_FILES + (KEYS if keys is None else keys) if files else []) + args,
+            background=True)                    # (files: a native
                                                                     # boot's disk has them: --hdd takes none)
         self.autoexec = NATIVE and files        # (a native run's RUN.BAT is run by GLOS, after it starts: listening)
         self.serial = os.path.join(ROOT, "out", self.proc.run_name, "serial.log")
@@ -2291,6 +2292,96 @@ def xfer_case(profile, boot):
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("xfer-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+
+
+def sshkeys_case(profile, card):
+    """A host key of its own and password logins (the owner, 2026-12-03; kernel/ssh/sshauth.c): GLOS started with no
+    KEYS\\HOSTKEY makes one (SETUP's KEYS\\SEED.BIN on the bf6, none on the 486: made all the same, said thin),
+    writes HOSTKEY and HOSTKEY.PUB, and then takes connections with it; KEYS\\PASSWD's password logs in as glos,
+    three wrong ones are refused a second apart, keys go on, and [ssh] passwords = off takes passwords away."""
+    import hashlib
+    import tempfile
+    import time
+    tag = "%s-%s" % (profile, card)
+    tmp = tempfile.mkdtemp()
+    put = os.path.join(ROOT, "out", "bat", "sshkeys-" + tag)    # (what goes on the PC's disk: the dev container sees
+    os.makedirs(put, exist_ok=True)                             # the tree, not the host's /tmp)
+    salt = bytes(range(16))
+    pwline = "glos:pbkdf2-sha256:1000:%s:%s\r\n" % (salt.hex(), hashlib.pbkdf2_hmac("sha256", b"secret12", salt, 1000).hex())
+    open(os.path.join(put, "PASSWD"), "w", newline="").write(pwline)
+    keys = ["--file", "tests/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS", "--file", os.path.join(put, "PASSWD") + "=/TEST/KEYS/PASSWD"]
+    seeded = profile == "bf6"
+    if seeded:
+        open(os.path.join(put, "SEED.BIN"), "wb").write(os.urandom(32))
+        keys += ["--file", os.path.join(put, "SEED.BIN") + "=/TEST/KEYS/SEED.BIN"]
+    agent = Agent("sshkeys-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshkeys", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                    "--cmd", "SERSAY HX-DONE 0"], timeout=900, keys=keys)
+    checks, info = {"listen": agent.listening()}, ""
+    known = os.path.join(tmp, "known")
+    for name, word in (("right", "secret12"), ("wrong", "secret13")):
+        open(os.path.join(tmp, "askpass-" + name), "w").write("#!/bin/sh\necho %s\n" % word)
+        os.chmod(os.path.join(tmp, "askpass-" + name), 0o755)
+    base = ["ssh", "-p", str(agent.port), "-o", "UserKnownHostsFile=" + known, "-o", "ConnectTimeout=60",
+            "-o", "LogLevel=ERROR"]
+    bykey = base + ["-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-i", agent.key]
+    bypw = base + ["-o", "StrictHostKeyChecking=yes", "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                   "-o", "KbdInteractiveAuthentication=no", "-o", "NumberOfPasswordPrompts=3", "-o", "BatchMode=no"]
+
+    def pw(which, cmd):
+        env = dict(os.environ, SSH_ASKPASS=os.path.join(tmp, "askpass-" + which), SSH_ASKPASS_REQUIRE="force")
+        p = subprocess.run(bypw + ["glos@127.0.0.1", cmd], capture_output=True, timeout=180, env=env, stdin=subprocess.DEVNULL)
+        return p.returncode, p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
+
+    def fp_of(line):
+        k = os.path.join(tmp, "k.pub")
+        open(k, "w").write(line.strip() + "\n")
+        p = subprocess.run(["ssh-keygen", "-l", "-f", k], capture_output=True)
+        m = re.search(r"SHA256:(\S+)", p.stdout.decode())
+        return m.group(1) if m else ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+            time.sleep(1)
+        m = re.search(r"GLOS-SSH hostkey made key=SHA256:(\S+) seeded=(\d) events=(\d+)", agent.log())
+        checks["made"] = m is not None and m.group(2) == ("1" if seeded else "0")
+        made = m.group(1) if m else ""
+        if m:
+            info += " events=%s" % m.group(3)
+        p = subprocess.run(base + ["-o", "StrictHostKeyChecking=accept-new", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                                   "-i", agent.key, "glos@127.0.0.1", "TYPE C:\\TEST\\KEYS\\HOSTKEY.PUB"],
+                           capture_output=True, timeout=180)
+        pub = p.stdout.decode("latin-1")
+        checks["pub"] = p.returncode == 0 and pub.startswith("ssh-ed25519 ") and made != "" and fp_of(pub) == made
+        checks["known"] = os.path.exists(known) and made != "" and fp_of(open(known).read().split(" ", 1)[1]) == made
+        p = subprocess.run(bykey + ["glos@127.0.0.1", "TYPE C:\\TEST\\KEYS\\HOSTKEY"], capture_output=True, timeout=180)
+        open(os.path.join(tmp, "hostkey"), "w").write(p.stdout.decode("latin-1").replace("\r", ""))
+        os.chmod(os.path.join(tmp, "hostkey"), 0o600)
+        q = subprocess.run(["ssh-keygen", "-y", "-f", os.path.join(tmp, "hostkey")], capture_output=True)
+        checks["hostkey"] = q.returncode == 0 and fp_of(q.stdout.decode()) == made     # (what the next start reads)
+        rc, out, _ = pw("right", "VER")
+        checks["password"] = rc == 0 and "GLOS" in out
+        t0 = time.time()
+        rc, _, _ = pw("wrong", "VER")
+        took = time.time() - t0
+        info += " wrong=%.1fs" % took
+        checks["wrong"] = rc == 255 and took >= 1.9
+        checks["keys"] = subprocess.run(bykey + ["glos@127.0.0.1", "VER"], capture_output=True, timeout=180).returncode == 0
+        checks["off"] = subprocess.run(bykey + ["glos@127.0.0.1", "glos config set ssh passwords off"], capture_output=True,
+                                       timeout=180).returncode == 0
+        rc, _, err = pw("right", "VER")
+        checks["not-offered"] = rc == 255 and "(publickey)" in err
+        checks["exit"] = subprocess.run(bykey + ["glos@127.0.0.1", "glos exit"], capture_output=True, timeout=180).returncode == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["log"] = "GLOS-SSH off reason=no-hostkey" in text and "auth ok user=glos password" in text \
+        and "auth fail password tries=2" in text and "GLOS-SSH password set iterations=1000" in text
+    warns = [w for w in re.findall(r"GLOS-WARN \S+", text) if w != "GLOS-WARN ssh-hostkey-thin"]
+    checks["clean"] = "GLOS-PANIC" not in text and not warns and (("GLOS-WARN ssh-hostkey-thin" in text) != seeded)
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("sshkeys-" + tag, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
 
 
 def reboot_case(profile, card):
@@ -3072,6 +3163,144 @@ def termrom_case(profile, vcard, card):
     return "  %-22s %s%s" % ("termrom-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
 
 
+def termsnap_case(profile, vcard, card):
+    """(API 2.18, the owner 2026-12-03: "Add snapping") The Terminal sized by the user in whole characters: its
+    corner dragged by the mouse twice (smaller, then larger), and Alt-F8 with the arrows; each time the
+    client area is the same base plus whole characters (each axis' step the same throughout, the base too), the
+    program told the new columns and rows (TERMSIZE), and while the mouse drags, the size in characters is shown
+    in the outline's middle (white there in the shot, where the Terminal's own ground is dark)."""
+    import re
+    import threading
+    import time
+    tag = "%s-%s" % (profile, vcard)
+    agent = Agent("termsnap-" + tag, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                                     "--cmd", "SERSAY HX-START termsnap", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                     "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, notes, lines = {"listen": agent.listening()}, [], []
+    out = os.path.join(ROOT, "out", agent.proc.run_name)
+    BORDER, TITLE = 1, 18                       # the look's sizes (kernel/wm/wm.c), as win_case's
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+
+    def sizes():                                # the sizes said so far: its first (TERM size), each new one
+        got = []                                # (TERMSIZE); (cols, rows)
+        for l in lines:
+            m = re.match(r"TERMSIZE cols=(\d+) rows=(\d+)", l) or re.match(r"TERM size (\d+)x(\d+)$", l)
+            if m:
+                got.append((int(m.group(1)), int(m.group(2))))
+        return got
+
+    def desk():
+        text = agent.ssh("glos desk")[1].replace("\r", "")
+        m = re.search(r"pointer=(-?\d+),(-?\d+)", text)
+        d = {"ptr": (int(m.group(1)), int(m.group(2))) if m else (0, 0), "term": None}
+        for w in re.finditer(r'^window (\d+) (\w+)(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) "(.*)"$', text, re.M):
+            if w.group(7).endswith("Terminal"):
+                d["term"] = {"x": int(w.group(3)), "y": int(w.group(4)), "w": int(w.group(5)), "h": int(w.group(6))}
+        return d
+
+    def settle(before, limit=40):               # the Terminal's size once it differs from before and a TERMSIZE says so
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            t = desk()["term"]
+            if t and (t["w"], t["h"]) != before and len(sizes()) > n_sizes[0]:
+                time.sleep(1)
+                n_sizes[0] = len(sizes())
+                return desk()["term"], sizes()[-1]
+            time.sleep(0.5)
+        notes.append("no new size after %s" % (before,))
+        return None, None
+
+    def point(x, y):
+        px, py = desk()["ptr"]
+        agent.ssh("glos mouse %d %d" % (x - px, y - py))
+
+    def shot(name):
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        open(os.path.join(out, name + ".png"), "wb").write(p.stdout)
+        return png_rgb(p.stdout) if p.returncode == 0 else None
+
+    def whites(pic, cx, cy, hw=10, hh=3):       # white pixels round a point (all three F0h up: 16 bits' white too)
+        if not pic:
+            return -1
+        n = 0
+        for y in range(cy - hh, cy + hh + 1):
+            for x in range(cx - hw, cx + hw + 1):
+                if 0 <= x < pic[0] and 0 <= y < pic[1] and min(pic[2][(y * pic[0] + x) * 3:(y * pic[0] + x) * 3 + 3]) >= 0xF0:
+                    n += 1
+        return n
+    term, n_sizes, got = None, [0], []
+    try:
+        checks["display"] = agent.ssh("glos display on")[0] == 0
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        t0 = time.time()
+        while time.time() - t0 < 90 and not (desk()["term"] and sizes()):
+            time.sleep(1)
+        time.sleep(3)
+        t, n_sizes[0] = desk()["term"], len(sizes())
+        checks["started"] = bool(t and sizes())
+        if t:
+            got.append(((t["w"], t["h"]), sizes()[-1]))
+            # the mouse: its corner 53 left and 37 up, then 30 right and 20 down (it opens near the screen's corner:
+            # growing it first would take the pointer to the screen's edge)
+            for i, (dx, dy) in enumerate(((-53, -37), (30, 20))):
+                fx, fy = t["x"], t["y"]
+                cx, cy = fx + t["w"] + 2 * BORDER - 5, fy + t["h"] + 2 * BORDER + TITLE + 1 - 5     # (as win_case's)
+                point(cx, cy)
+                agent.ssh("glos mouse 0 0 1")
+                agent.ssh("glos mouse %d %d" % (dx, dy))
+                time.sleep(1)
+                if i == 0:
+                    pic = shot("drag")
+                    mx, my = fx + (t["w"] + dx) // 2, fy + (t["h"] + TITLE + dy) // 2
+                    w_in = whites(pic, mx, my)
+                    notes.append("white in the outline's middle %d" % w_in)
+                    checks["label"] = w_in >= 60
+                agent.ssh("glos mouse 0 0 0")
+                t, sz = settle((t["w"], t["h"]))
+                if not t:
+                    break
+                got.append(((t["w"], t["h"]), sz))
+            # the keys: Alt-F8, two steps right and one down, Enter
+            if t:
+                agent.ssh("glos key 0x38:down,0x42,0x38:up,0x14D,0x14D,0x150,0x1C")
+                t2, sz = settle((t["w"], t["h"]))
+                if t2:
+                    got.append(((t2["w"], t2["h"]), sz))
+                    checks["keys"] = sz == (got[-2][1][0] + 2, got[-2][1][1] + 1)
+                else:
+                    checks["keys"] = False
+        notes.append("sizes %s" % got)
+        ok = len(got) == 4
+        if ok:                                  # each axis: one step and one base in the sizes the user made (its
+            (w0, h0), (c0, r0) = got[1]         # first, the app's own, has the part of a character left over)
+            (w1, h1), (c1, r1) = got[2]
+            cw = (w1 - w0) // (c1 - c0) if c1 != c0 else 0
+            ch = (h1 - h0) // (r1 - r0) if r1 != r0 else 0
+            ok = cw > 0 and ch > 0 and all(w - c * cw == w0 - c0 * cw and h - r * ch == h0 - r0 * ch
+                                           for (w, h), (c, r) in got[2:])
+            notes.append("step %dx%d" % (cw, ch))
+        checks["whole"] = ok
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+        with open(os.path.join(out, "term.txt"), "w") as f:
+            f.write("\n".join(lines))
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    info = (" " + "; ".join(notes)) if bad and notes else ""
+    return "  %-22s %s%s" % ("termsnap-" + tag, "PASS" if not bad else "FAIL", (" failed: " + " ".join(bad) if bad else "") + info), not bad
+
+
 def s3lfb_case(profile, vcard, card):
     """(2026-12-03, DOS-GL's finding on bench A's Trio3D) An S3 card's framebuffer found by PCI though its BAR 0
     isn't marked prefetchable (its registers are in the same 64 MB window, at +16 MB): glos mtrr lfb on makes the
@@ -3102,6 +3331,7 @@ def s3lfb_case(profile, vcard, card):
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("s3lfb-" + tag, "PASS" if not bad else "FAIL",
                              (" failed: " + " ".join(bad) + info) if bad else ""), not bad
+
 
 def host_address():
     """This host's own address on its network (the one a UDP socket bound elsewhere would go from: nothing is
@@ -18429,6 +18659,8 @@ def main():
                                                                if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
+            return 0 if all(r[1] for r in matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
             return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
@@ -18450,6 +18682,7 @@ def main():
         res = matrix(ssh_case, SSH_CASES, a.jobs)
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
+            res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
@@ -18474,7 +18707,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "s3lfb") else matrix(desk_case, cases, a.jobs)
+                                                    "termgfx", "termalt", "termfull", "s3lfb", "termsnap") else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]
@@ -18504,6 +18737,8 @@ def main():
         s3 = [c for c in [("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
         if os.environ.get("DESK_ONLY") == "s3lfb":      # (DESK_ONLY=s3lfb: an S3 card's framebuffer by PCI)
             return 0 if all(r[1] for r in matrix(s3lfb_case, s3, a.jobs)) else 1
+        if os.environ.get("DESK_ONLY") == "termsnap":   # (DESK_ONLY=termsnap: sized in whole characters, API 2.18)
+            return 0 if all(r[1] for r in matrix(termsnap_case, roms, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -18514,6 +18749,7 @@ def main():
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
         res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
         res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
+        res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

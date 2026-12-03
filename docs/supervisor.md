@@ -1678,7 +1678,22 @@ place where nothing else is in DOS by construction.
 - **Files:** `KEYS\` beside `GLOS.EXE` holds `SEED.BIN` (entropy carried across boots), `HOSTKEY` (an OpenSSH
   ed25519 private key without a passphrase) and `AUTHKEYS` (`authorized_keys` lines; ed25519 only). The loader
   reads them into bootinfo; the kernel keeps its own copy and GLOS.EXE's is freed with the rest of its data.
-  Without `HOSTKEY` there is no SSH server (`GLOS-SSH off`). Loop A uses the public test keys in `tests/keys/`.
+  Loop A uses the public test keys in `tests/keys/`.
+- **A host key of its own** (the owner, 2026-12-03: every install a host of its own; ROSS's SETUP.EXE writes no
+  host key): without `HOSTKEY`, SSH starts off (`GLOS-SSH off reason=no-hostkey`) and the config thread makes an
+  ed25519 key once there is randomness enough (`kernel/ssh/sshauth.c`): 64 interrupts' timing on top of
+  `SEED.BIN`, which SETUP fills from the timing of the typing at its prompts, or 1024 without one (a 486's timing is
+  the tick's alone: made all the same after 30 s at most, `GLOS-WARN ssh-hostkey-thin`). `HOSTKEY` (OpenSSH's
+  format as ssh-keygen writes it) and `HOSTKEY.PUB` (`ssh-ed25519 ... glos@NAME`) are written beside `AUTHKEYS`
+  and the server takes connections from then on (`GLOS-SSH hostkey made key=SHA256:...`); before, a connection is
+  refused (`reason=no-hostkey-yet`). The next start reads the key as any other.
+- **Passwords** (the owner, 2026-12-03): `PASSWD` beside them, written by SETUP, one line
+  `glos:pbkdf2-sha256:ITERATIONS:SALT:HASH` (16 bytes of salt and PBKDF2-HMAC-SHA-256's 32, in hex; 1000 to
+  1000000 iterations, SETUP's 10000), the password's salted hash alone. The config thread reads it as GLOS
+  starts; while it was read and `[ssh] passwords` (the Control Panel's SSH page) isn't `off`, user `glos` logs
+  in with the password as well as with a key, and the failure's list of methods says `publickey,password`.
+  Guessing is slowed: a wrong password's failure is answered a second late, three end the connection, and an
+  address with nine wrong ones in ten minutes is refused for 30 s (`GLOS-SSH hold`).
 - **Randomness** (`kernel/core/random.c`): every IRQ adds its timing (the TSC where there is one) to a small
   buffer; requests fold it and a counter into a SHA-512 pool, which keys ChaCha20 with fast key erasure. The
   seed file is mixed in at start; writing a fresh one back waits for the DOS server (item 9).
@@ -1686,7 +1701,7 @@ place where nothing else is in DOS by construction.
   Ed25519 signatures are hedged (randomised), so known-answer tests check RFC 8032's signatures by
   verification. `/SELFTEST` runs RFC 7748, 8032 and 8439 vectors in a bulk thread (`GLOS-CRYPTO`).
 - **Protocol** (`kernel/ssh/ssh.c`, also built natively for `tests/host/sshd`): curve25519-sha256 with strict
-  KEX, ssh-ed25519, chacha20-poly1305@openssh.com, re-keying, public-key authentication for user `glos`,
+  KEX, ssh-ed25519, chacha20-poly1305@openssh.com, re-keying, public-key and password authentication for user `glos`,
   `session` channels with `exec` and window flow control. Commands are built-in `glos …` ones until the agent
   shell (§17.3) runs DOS commands.
 - **Threads:** lwIP's TCP runs in the net thread (urgent); the protocol runs in the ssh thread (bulk: a key

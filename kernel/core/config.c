@@ -18,6 +18,7 @@
 #include "glos/bootinfo.h"
 #include "glos/config.h"
 #include "kcfg.h"
+#include "sshauth.h"
 #include "agent.h"
 #include "cache.h"
 #include "clock.h"
@@ -994,14 +995,20 @@ static void writer(void *arg)
     load();                                     /* read or written: kept for good, it cost programs 32 KB of */
     kdata_load();
     secrets_load();                             /* (SECRETS.DAT beside them: kernel/core/secrets.c) */
+    sshauth_load();                             /* (KEYS\PASSWD: password logins, kernel/ssh/sshauth.c) */
     c.settled = 1;                              /* conventional memory in agent mode (P7) */
     dos_release();                              /* (and the agent's first job waits for this: kcfg_settled) */
     display_cfg_settled();                      /* (display modes M7: the modes listed with no desktop) */
     for (;;) {
         u32 f = irq_save();
         int cfg;
-        while (!c.dirty && !kdata_dirty() && !secrets_dirty())
+        while (!c.dirty && !kdata_dirty() && !secrets_dirty() && !sshauth_due())
             thread_block(&c.q);
+        if (sshauth_due()) {                    /* (no KEYS\HOSTKEY, and a network now: one made, kernel/ssh/sshauth.c) */
+            irq_restore(f);
+            sshauth_hostkey_first();
+            continue;
+        }
         cfg = c.dirty;
         c.writing = 1;
         irq_restore(f);

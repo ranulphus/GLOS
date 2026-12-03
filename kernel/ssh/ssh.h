@@ -43,6 +43,12 @@ struct ssh_ops {
        chan_data. May be NULL: no logins. */
     int (*shell)(struct ssh_chan *ch, uint32_t cols, uint32_t rows);
     void (*resize)(struct ssh_chan *ch, uint32_t cols, uint32_t rows);  /* its terminal's size has changed */
+    /* (the owner, 2026-12-03) Password logins (RFC 4252 8) beside keys: 1 if pw is the user's password, 0 if not,
+       -1 if passwords aren't taken now (none set, or switched off). With pw NULL: 1 if they are taken now (the
+       failure's list of methods says "password" then). May be NULL: keys alone. */
+    int (*password)(void *io, const uint8_t *pw, uint32_t len);
+    /* A millisecond clock: a wrong password's failure is answered a second late. May be NULL (answered at once). */
+    uint32_t (*msec)(void);
 };
 
 struct ssh_server {
@@ -88,5 +94,7 @@ void ssh_chan_local_free(struct ssh_chan *ch);
 void ssh_chan_hold(struct ssh_chan *ch);
 void ssh_chan_consumed(struct ssh_chan *ch, uint32_t n);
 void ssh_chan_unhold(struct ssh_chan *ch);     /* (C3d) the window opens as before (a borrowed channel given back) */
+/* An ed25519 public key's fingerprint as ssh-keygen -l shows it, after "SHA256:" (43 characters). */
+void ssh_key_fingerprint(char out[48], const uint8_t pk[32]);
 
 #endif

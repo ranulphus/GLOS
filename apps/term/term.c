@@ -271,6 +271,21 @@ static void term_send(struct gui_widget *w, const char *d, int n, int typed)
         poll();                                 /* (what it answers at once: the echo) */
 }
 
+/* (API 2.18) The window sized by the user in the shown tab's characters: the step a character's cell, the base
+   all that is round the grid (the menu bar, the tabs, the page's margins, the grid's own edge and scroll bar),
+   as laid out now. */
+static void steps_now(void)
+{
+    struct tab *t = tab_shown();
+    int cw = 0, ch = 0, pw, ph;
+    if (!t || !win || win->relayout || t->grid->r.w <= 0 || t->grid->r.h <= 0)
+        return;
+    gui_term_cell(t->grid, &cw, &ch);
+    gui_term_fit(t->grid, 0, 0, &pw, &ph);
+    if (cw > 0 && ch > 0)
+        gui_window_steps(win, win->w - t->grid->r.w + pw, win->h - t->grid->r.h + ph, cw, ch);
+}
+
 static void term_resize(struct gui_widget *w, int cols, int rows)
 {
     struct tab *t = tab_of(w);
@@ -280,6 +295,8 @@ static void term_resize(struct gui_widget *w, int cols, int rows)
     }
     if (t && t->job && !t->ended)
         glos_job_size(t->job, (unsigned)cols, (unsigned)rows);
+    if (t == tab_shown())
+        steps_now();
 }
 
 static void term_on(struct gui_widget *w, int what)    /* the title a program set: the tab's */
@@ -1284,6 +1301,7 @@ static void tick(void *arg)
     static unsigned polled;
     struct tab *t = tab_shown();
     (void)arg;
+    steps_now();                                /* (another tab's font, a ROM font's: another step) */
     if (!any_gfx() || glos_ticks() - polled >= 100) {   /* (the jobs as before; the picture more often) */
         polled = glos_ticks();
         poll();

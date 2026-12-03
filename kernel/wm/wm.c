@@ -1454,12 +1454,39 @@ void wm_pointer_masks(const struct wm *m, u8 and_mask[512], u8 xor_mask[512], s3
     *hx = c->hx, *hy = c->hy;
 }
 
-/* The outline's four sides. */
+/* (2.18) The box of the outline's text, in its middle. 0: none. */
+static int ghost_label(const struct wm *m, struct gfx_rect *r)
+{
+    if (!m->ghost_on || !m->ghost_text[0] || !m->look.font)
+        return 0;
+    r->w = gfx_text_width(m->look.font, m->ghost_text, -1) + 10;
+    r->h = m->look.font->height + 6;
+    r->x = m->ghost.x + (m->ghost.w - r->w) / 2;
+    r->y = m->ghost.y + (m->ghost.h - r->h) / 2;
+    return 1;
+}
+
+s32 wm_step_fit(s32 v, s32 base, s32 step, s32 lo, s32 hi)
+{
+    s32 n;
+    if (step <= 0)
+        return v;
+    n = v > base ? (v - base) / step : 0;
+    if (base + n * step < lo)
+        n = (lo - base + step - 1) / step;
+    if (base + n * step > hi)
+        n = hi > base ? (hi - base) / step : 0;
+    return base + n * step;
+}
+
+/* The outline's four sides, and its text. */
 static void ghost_damage(struct wm *m)
 {
     struct gfx_rect g = m->ghost, r;
     if (!m->ghost_on)
         return;
+    if (ghost_label(m, &r))
+        damage(m, &r);
     r = g, r.h = 2;
     damage(m, &r);
     r.y = g.y + g.h - 2;
@@ -1470,16 +1497,27 @@ static void ghost_damage(struct wm *m)
     damage(m, &r);
 }
 
-void wm_ghost(struct wm *m, const struct gfx_rect *r)
+void wm_ghost_sized(struct wm *m, const struct gfx_rect *r, const char *text)
 {
-    if (r && m->ghost_on && r->x == m->ghost.x && r->y == m->ghost.y && r->w == m->ghost.w && r->h == m->ghost.h)
+    u32 i;
+    if (!text || !r)
+        text = "";
+    for (i = 0; i < sizeof m->ghost_text - 1 && text[i] == m->ghost_text[i] && text[i]; i++)
+        ;
+    if (r && m->ghost_on && r->x == m->ghost.x && r->y == m->ghost.y && r->w == m->ghost.w && r->h == m->ghost.h
+        && text[i] == m->ghost_text[i])
         return;
     ghost_damage(m);
     m->ghost_on = r != 0;
     if (r)
         m->ghost = *r;
+    for (i = 0; i < sizeof m->ghost_text - 1 && text[i]; i++)
+        m->ghost_text[i] = text[i];
+    m->ghost_text[i] = 0;
     ghost_damage(m);
 }
+
+void wm_ghost(struct wm *m, const struct gfx_rect *r) { wm_ghost_sized(m, r, ""); }
 
 void wm_ext(struct wm *m, struct wm_window *w, const struct gfx_surface *s)
 {
@@ -1624,6 +1662,14 @@ static void draw_pointer(const struct wm *m, struct gfx_surface *scr)
     if (m->ghost_on) {
         gfx_frame(scr, m->ghost.x, m->ghost.y, m->ghost.w, m->ghost.h, 0x000000);
         gfx_frame(scr, m->ghost.x + 1, m->ghost.y + 1, m->ghost.w - 2, m->ghost.h - 2, 0xFFFFFF);
+    }
+    {
+        struct gfx_rect r;                      /* (2.18) the size being made, in steps: black on white as the outline */
+        if (ghost_label(m, &r)) {
+            gfx_fill(scr, r.x, r.y, r.w, r.h, 0xFFFFFF);
+            gfx_frame(scr, r.x, r.y, r.w, r.h, 0x000000);
+            gfx_text(scr, r.x + 5, r.y + 3, m->look.font, m->ghost_text, -1, 0x000000);
+        }
     }
     if (!m->pointer || m->hw_pointer)
         return;

@@ -226,6 +226,7 @@ struct gui_window {
                                                    the events (no widget has it): for an app that wants keys held
                                                    together as the events had them, not as the keyboard is now
                                                    (MIDI Studio's chords); 0: none */
+    int steps[4];                       /* (2.18) gui_window_steps': base_w, base_h, step_w, step_h */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
@@ -236,6 +237,9 @@ void gui_close(struct gui_window *w);   /* gone, with its widgets */
 void gui_close_later(struct gui_window *w);     /* ... once the event being handled is done */
 void gui_title(struct gui_window *w, const char *title);
 void gui_resize(struct gui_window *w, int cw, int ch);
+/* (API 2.18) The user sizes it in steps: its client area base + n * step wide and high (a terminal's characters),
+   the size in steps shown as it is sized. Steps 0: any size. Kept for GLOS's window if that isn't made yet. */
+void gui_window_steps(struct gui_window *w, int base_w, int base_h, int step_w, int step_h);
 void gui_fit(struct gui_window *w);     /* the size its widgets want */
 int gui_origin(struct gui_window *w, int *x, int *y);  /* the client area's corner on the screen */
 void gui_screen_size(int *w, int *h);

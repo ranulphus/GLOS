@@ -56,6 +56,10 @@ struct ssh_chan {
     uint8_t held;                               /* the window reopens only as the platform consumes */
     uint8_t forward;                            /* a direct-tcpip channel: no exec, no exit status */
     uint8_t unconfirmed;                        /* its open isn't answered yet: nothing may go out on it */
+    /* (a request of its being answered: what it writes, its exit and its close wait for the answer, which goes
+       first. A quick command's exit-status, EOF and CLOSE went out before the exec's SUCCESS, and OpenSSH, its
+       channel freed by then, said "channel_by_id: 0: bad id: channel free": bench A, 2026-12-03) */
+    uint8_t answering;
     uint32_t unconsumed;                        /* held: input delivered and not yet consumed */
     uint32_t exit_status;
     uint32_t pty_cols, pty_rows;                /* the terminal a pty-req asked for (0: none) */
@@ -72,6 +76,8 @@ struct ssh_conn {
     const struct ssh_ops *ops;
     void *io;
     int got_version, authed, service_ok, auth_fails, dead;
+    int pw_fails, pw_pending;                   /* (password logins) wrong ones so far; a failure not yet answered */
+    uint32_t pw_due;                            /* ... answered then (ops->msec's) */
     int ending;                                 /* channels whose program has ended and whose close the client has
                                                    not yet answered: until it has, it may not have their exit status */
     uint8_t *rx, *rwork, *twork;
@@ -377,15 +383,64 @@ static void fingerprint(char out[48], const uint8_t pk[32])
     out[43] = 0;                                /* as ssh-keygen -l: no '=' */
 }
 
+void ssh_key_fingerprint(char out[48], const uint8_t pk[32]) { fingerprint(out, pk); }
+
 static void auth_failure(struct ssh_conn *c)
 {
     uint8_t m[32];
     struct sbuf b;
     sb_init(&b, m, sizeof m);
     sb_u8(&b, MSG_USERAUTH_FAILURE);
-    sb_cstr(&b, "publickey");
+    sb_cstr(&b, c->ops->password && c->ops->password(c->io, NULL, 0) == 1 ? "publickey,password" : "publickey");
     sb_u8(&b, 0);
     send_sb(c, &b);
+}
+
+/* (password logins) A wrong password's failure, answered a second late (ops->msec), so that guessing goes at a
+   guess a second on a connection; three wrong ones end it. 0, or -1: the connection is over. */
+#define PW_TRIES 3
+#define PW_PAUSE 1000
+
+static int password_failed(struct ssh_conn *c)
+{
+    if (++c->pw_fails >= PW_TRIES)
+        return disconnect(c, DISC_NO_MORE_AUTH, "too many passwords"), -1;
+    if (!c->ops->msec) {
+        auth_failure(c);
+        return 0;
+    }
+    c->pw_pending = 1;
+    c->pw_due = c->ops->msec() + PW_PAUSE;
+    return 0;
+}
+
+/* The password method (RFC 4252 8): FALSE (no new password), then the password. */
+static int password_auth(struct ssh_conn *c, struct sread *r)
+{
+    const uint8_t *pw;
+    uint32_t plen;
+    uint8_t change = sr_u8(r);
+    int ok;
+    pw = sr_string(r, &plen);
+    if (r->err || change || !c->ops->password) {
+        auth_failure(c);
+        return 0;
+    }
+    ok = c->ops->password(c->io, pw, plen);
+    memset((uint8_t *)pw, 0, plen);             /* (the plaintext out of the packet's buffer) */
+    if (ok == 1) {
+        uint8_t m = MSG_USERAUTH_SUCCESS;
+        c->authed = 1;
+        c->ops->log("auth ok user=glos password");
+        send_packet(c, &m, 1);
+        return 0;
+    }
+    if (ok < 0) {
+        auth_failure(c);
+        return 0;
+    }
+    c->ops->log("auth fail password tries=%d", c->pw_fails + 1);
+    return password_failed(c);
 }
 
 static int userauth(struct ssh_conn *c, const uint8_t *p, uint32_t n)
@@ -407,8 +462,12 @@ static int userauth(struct ssh_conn *c, const uint8_t *p, uint32_t n)
     method = sr_string(&r, &mlen);
     if (r.err)
         return disconnect(c, DISC_PROTOCOL_ERROR, "bad userauth"), -1;
+    if (c->pw_pending)                          /* (a request before a wrong password's answer: guessing) */
+        return disconnect(c, DISC_NO_MORE_AUTH, "too fast"), -1;
     if (++c->auth_fails > 20)
         return disconnect(c, DISC_NO_MORE_AUTH, "too many attempts"), -1;
+    if (sr_streq(user, ulen, USER) && sr_streq(service, slen, "ssh-connection") && sr_streq(method, mlen, "password"))
+        return password_auth(c, &r);
     if (!sr_streq(user, ulen, USER) || !sr_streq(service, slen, "ssh-connection")
         || !sr_streq(method, mlen, "publickey")) {
         auth_failure(c);
@@ -508,7 +567,7 @@ static void flush(struct ssh_chan *ch)
     if (!c)                                     /* (no connection: ssh_chan_local_turn() hands it over) */
         return;
     m = c->twork + TX_PAYLOAD;                  /* built where send_packet wants it */
-    if (c->kex || c->dead || ch->close_sent || ch->unconfirmed)
+    if (c->kex || c->dead || ch->close_sent || ch->unconfirmed || ch->answering)
         return;
     for (s = 0; s < 2; s++)
         while (ch->out_len[s] && ch->peer_window) {
@@ -688,6 +747,7 @@ static int chan_request(struct ssh_conn *c, const uint8_t *p, uint32_t n)
     want = sr_u8(&r);
     if (r.err || !ch)
         return 0;
+    ch->answering = 1;
     if ((sr_streq(type, tlen, "exec") || sr_streq(type, tlen, "subsystem")) && !ch->started) {
         arg = sr_string(&r, &alen);
         if (!r.err && alen < sizeof cmd) {
@@ -722,11 +782,13 @@ static int chan_request(struct ssh_conn *c, const uint8_t *p, uint32_t n)
             ok = 0;
         }
     }
-    if (want) {
+    ch->answering = 0;
+    if (want && !ch->close_sent) {              /* (nothing after a channel's CLOSE) */
         m[0] = ok == 0 ? MSG_CHANNEL_SUCCESS : MSG_CHANNEL_FAILURE;
         put_be32(m + 1, ch->peer);
         send_packet(c, m, 5);
     }
+    flush(ch);                                  /* (what waited for the answer; it may free ch) */
     return 0;
 }
 
@@ -1044,6 +1106,10 @@ int ssh_conn_input(struct ssh_conn *c, const uint8_t *data, uint32_t len)
     int rc;
     if (c->dead)
         return -1;
+    if (c->pw_pending && (int32_t)(c->ops->msec() - c->pw_due) >= 0) {
+        c->pw_pending = 0;                      /* (a wrong password's failure, its second over) */
+        auth_failure(c);
+    }
     while (len) {
         uint32_t k = RX_CAP - c->rx_len;
         if (!k)

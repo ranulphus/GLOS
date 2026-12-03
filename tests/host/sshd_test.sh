@@ -24,6 +24,12 @@ check() {                                       # check NAME CONDITION...
 
 out=$(ssh "${opts[@]}" glos@127.0.0.1 echo hello from glos)
 check "exec echo" [ "$out" = "hello from glos" ]
+# (a quick command's exec answered before its channel's close: the answer went after its exit-status, EOF and
+# CLOSE, and a slow link let OpenSSH free the channel between them: "channel_by_id: 0: bad id: channel free",
+# bench A 2026-12-03. Here the order, as the client's debug2 log says it; ssh's first -o wins)
+order=$(ssh -o LogLevel=DEBUG2 "${opts[@]}" glos@127.0.0.1 echo quick 2>&1 >/dev/null \
+        | grep -oE 'status_confirm|rcvd close' | tr '\n' ' ')
+check "the exec answered before the close ($order)" [ "$order" = "status_confirm rcvd close " ]
 ssh "${opts[@]}" glos@127.0.0.1 exit 7; rc=$?
 check "exit status 7" [ $rc -eq 7 ]
 err=$(ssh "${opts[@]}" glos@127.0.0.1 err oops 2>&1 >/dev/null); rc=$?
@@ -65,5 +71,43 @@ ssh "${opts[@]}" root@127.0.0.1 echo no 2>/dev/null; rc=$?
 check "user root refused" [ $rc -eq 255 ]
 out=$(ssh "${opts[@]}" glos@127.0.0.1 nosuch 2>&1); rc=$?
 check "unknown command: 127" [ $rc -eq 127 -a "$out" = "unknown command" ]
+# ---- a host key of GLOS's own making, and password logins (the owner, 2026-12-03)
+"$sshd" --make-key "$tmp/made" "glos@hosttest" && chmod 600 "$tmp/made"     # (ssh-keygen refuses a key others may read)
+check "made key: ssh-keygen reads it" [ "$(ssh-keygen -y -f "$tmp/made" 2>/dev/null | cut -d' ' -f1,2)" = "$(cut -d' ' -f1,2 "$tmp/made.pub")" ]
+pwline() {                                      # pwline PASSWORD ITERATIONS: KEYS\PASSWD's line, by Python's hashlib
+    python3 -c 'import hashlib, sys; s = bytes(range(16)); print("glos:pbkdf2-sha256:%s:%s:%s\r" % (sys.argv[2], s.hex(), hashlib.pbkdf2_hmac("sha256", sys.argv[1].encode(), s, int(sys.argv[2])).hex()))' "$1" "$2"
+}
+pwline secret12 10000 > "$tmp/PASSWD"
+pport=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+"$sshd" "$pport" "$tmp/made" "$root/tests/keys/AUTHKEYS" "$tmp/PASSWD" > "$tmp/pready" 2> "$tmp/plog" &
+ppid=$!
+for _ in $(seq 50); do grep -q ready "$tmp/pready" 2>/dev/null && break; sleep 0.1; done
+echo "[127.0.0.1]:$pport $(cut -d' ' -f1,2 "$tmp/made.pub")" > "$tmp/pknown"
+printf '#!/bin/sh\necho secret12\n' > "$tmp/askpass-right"
+printf '#!/bin/sh\necho secret13\n' > "$tmp/askpass-wrong"
+chmod +x "$tmp/askpass-right" "$tmp/askpass-wrong"
+popts=(-p "$pport" -o UserKnownHostsFile="$tmp/pknown" -o StrictHostKeyChecking=yes -o LogLevel=ERROR
+       -o PubkeyAuthentication=no -o PreferredAuthentications=password -o KbdInteractiveAuthentication=no
+       -o NumberOfPasswordPrompts=3 -o BatchMode=no)
+out=$(SSH_ASKPASS="$tmp/askpass-right" SSH_ASKPASS_REQUIRE=force ssh "${popts[@]}" glos@127.0.0.1 echo by password < /dev/null)
+check "password login, host key made by GLOS" [ "$out" = "by password" ]
+t0=$(date +%s%N)
+SSH_ASKPASS="$tmp/askpass-wrong" SSH_ASKPASS_REQUIRE=force ssh "${popts[@]}" glos@127.0.0.1 echo no < /dev/null > /dev/null 2>&1; rc=$?
+took=$(( ($(date +%s%N) - t0) / 1000000 ))     # (milliseconds; no bc: the dev container hasn't it)
+check "wrong password x3 refused, a second each (${took} ms)" [ $rc -eq 255 -a $took -ge 1900 ]
+grep -q "too many passwords" "$tmp/plog"
+check "three wrong ones end the connection" [ $? -eq 0 ]
+out=$(ssh -p "$pport" -i "$tmp/client" -o IdentitiesOnly=yes -o BatchMode=yes -o UserKnownHostsFile="$tmp/pknown" \
+      -o StrictHostKeyChecking=yes -o LogLevel=ERROR glos@127.0.0.1 echo by key)
+check "keys still taken beside passwords" [ "$out" = "by key" ]
+kill $ppid 2>/dev/null
+"$sshd" "$pport" "$tmp/made" "$root/tests/keys/AUTHKEYS" "$tmp/PASSWD" off > "$tmp/pready2" 2> "$tmp/plog2" &
+ppid=$!
+for _ in $(seq 50); do grep -q ready "$tmp/pready2" 2>/dev/null && break; sleep 0.1; done
+err=$(SSH_ASKPASS="$tmp/askpass-right" SSH_ASKPASS_REQUIRE=force ssh "${popts[@]}" glos@127.0.0.1 echo no < /dev/null 2>&1); rc=$?
+check "passwords off: not offered" [ $rc -eq 255 ] && case "$err" in *"(publickey)"*) true;; *) false;; esac
+check "passwords off: the failure lists publickey alone" [ -n "$(echo "$err" | grep -F '(publickey)')" ]
+kill $ppid 2>/dev/null
+
 echo "sshd_test: $fails failures"
 [ $fails -eq 0 ] || { echo "--- server log"; tail -20 "$tmp/log"; exit 1; }

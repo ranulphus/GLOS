@@ -285,6 +285,7 @@ static void outline(struct wm *m, const struct wm_window *w, struct gfx_rect g, 
     s32 ew = w->frame.w - w->store.w, eh = w->frame.h - w->store.h;     /* the frame's own part */
     s32 floor = m->h - (m->bar ? m->bar->frame.h : 0) - m->look.title_h;
     s32 right = g.x + g.w, bottom = g.y + g.h, lw, lh, hw, hh;
+    char text[16] = "";
     wm_limits(m, w, &lw, &lh, &hw, &hh);
     if (hw + ew > m->w)
         hw = m->w - ew;
@@ -315,7 +316,20 @@ static void outline(struct wm *m, const struct wm_window *w, struct gfx_rect g, 
         if (g.x < 40 - g.w)
             g.x = 40 - g.w;
     }
-    wm_ghost(m, &g);
+    /* (2.18) A window sized in steps (the Terminal's characters): the client area to the last whole step within
+       its limits, the edges that stay where they were; its size in steps shown in the outline's middle */
+    if (dir && (w->step_w > 0 || w->step_h > 0)) {
+        s32 cw = wm_step_fit(g.w - ew, w->base_w, w->step_w, lw, hw);
+        s32 ch = wm_step_fit(g.h - eh, w->base_h, w->step_h, lh, hh);
+        g.w = cw + ew, g.h = ch + eh;
+        if (dir & WD_W)
+            g.x = right - g.w;
+        if (dir & WD_N)
+            g.y = bottom - g.h;
+        ksnprintf(text, sizeof text, "%dx%d", w->step_w > 0 ? (cw - w->base_w) / w->step_w : cw,
+                  w->step_h > 0 ? (ch - w->base_h) / w->step_h : ch);
+    }
+    wm_ghost_sized(m, &g, text);
 }
 
 /* The frame the window would have in its own place. */
@@ -431,16 +445,22 @@ static void drag_key(struct wm *m, u32 key)
 {
     struct wm_window *w = wm_find(m, drag_id);
     struct gfx_rect g = m->ghost;
-    s32 step = kmods & KM_SHIFT ? 1 : 8, dx = 0, dy = 0;
+    s32 step = kmods & KM_SHIFT ? 1 : 8, sx = step, sy = step, dx = 0, dy = 0;
     if (!w) {
         drag_stop(m);
         return;
     }
+    if (drag == D_KEY_SIZE) {                   /* (2.18) a window sized in steps: a step a key */
+        if (w->step_w > 0)
+            sx = w->step_w;
+        if (w->step_h > 0)
+            sy = w->step_h;
+    }
     switch (key & 0xFF) {
-    case 0x48: dy = -step; break;
-    case 0x50: dy = step; break;
-    case 0x4B: dx = -step; break;
-    case 0x4D: dx = step; break;
+    case 0x48: dy = -sy; break;
+    case 0x50: dy = sy; break;
+    case 0x4B: dx = -sx; break;
+    case 0x4D: dx = sx; break;
     case 0x1C: drag_end(m, 1); return;
     case 0x01: drag_end(m, 0); return;
     default: return;

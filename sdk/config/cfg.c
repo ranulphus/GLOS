@@ -10,7 +10,7 @@
 
 const char *const cfg_sections[] = { "display", "input", "joystick", "usb", "sound", "net", "devices", "time", "region", "cache",
                                      "memory", "vnc", "desktop", "saver", "services", "shell", "open", "program",
-                                     "boot", "edit", 0 };
+                                     "boot", "edit", "ssh", 0 };
 
 const struct cfg_key cfg_schema[] = {
     /* [display] (M6, M7, M8) */
@@ -248,6 +248,11 @@ const struct cfg_key cfg_schema[] = {
       "The columns a tab moves to the next multiple of, as EDIT shows a file's tabs" },
     { "edit", "shortcuts", CFG_CHOICE, CFG_PROGRAM, 0, 0, "on|off", "off", "Nano's &shortcut bar",
       "EDIT shows nano's keys in two rows at the bottom of its screen (EDIT /N: on for that time)" },
+    /* [ssh] (the owner, 2026-12-03: a password set at install beside authorized keys, switchable off) */
+    { "ssh", "passwords", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "&Password logins",
+      "Logins over SSH as glos with the password set at install (KEYS\\PASSWD), as well as with authorized keys: "
+      "off, keys alone. A wrong password is answered a second late, three end the connection, and an address that "
+      "keeps trying waits half a minute" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },

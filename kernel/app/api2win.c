@@ -393,7 +393,8 @@ static int w_num(struct app *a, void *o, s32 *v, int which)
     *v = which == 0 ? (s32)state_of(d.state) : which == 1 ? d.cx : which == 2 ? d.cy : which == 3 ? d.w : which == 4 ? d.h
        : which == 5 ? d.min_w : which == 6 ? d.min_h : which == 7 ? d.max_w : which == 8 ? d.max_h : which == 9 ? d.cursor
        : which == 10 ? (s32)d.id : which == 11 ? (d.wf & WF_TOPMOST) != 0 : which == 12 ? !(d.wf & WF_NOBAR)
-       : which == 13 ? d.flash : d.progress;
+       : which == 13 ? d.flash : which == 14 ? d.progress : which == 15 ? d.step_w : which == 16 ? d.step_h
+       : which == 17 ? d.base_w : d.base_h;
     return 0;
 }
 #define W_GET(name, which) \
@@ -401,6 +402,7 @@ static int w_num(struct app *a, void *o, s32 *v, int which)
 W_GET(w_state_get, 0) W_GET(w_x_get, 1) W_GET(w_y_get, 2) W_GET(w_w_get, 3) W_GET(w_h_get, 4)
 W_GET(w_minw_get, 5) W_GET(w_minh_get, 6) W_GET(w_maxw_get, 7) W_GET(w_maxh_get, 8) W_GET(w_cursor_get, 9)
 W_GET(w_id_get, 10) W_GET(w_top_get, 11) W_GET(w_bar_get, 12) W_GET(w_flash_get, 13) W_GET(w_prog_get, 14)
+W_GET(w_stepw_get, 15) W_GET(w_steph_get, 16) W_GET(w_basew_get, 17) W_GET(w_baseh_get, 18)
 #define W_SET(name, what) \
     static int name(struct app *a, void *o, s32 v, const char *x, u32 l) \
     { (void)x; (void)l; return desk_win_set(a, (u32)o, what, v, 0, 0); }
@@ -452,6 +454,7 @@ static int w_help_get(struct app *a, void *o, s32 *v, char *x, u32 *l)
     static int name(struct app *a, void *o, s32 v, const char *x, u32 l) \
     { (void)x; (void)l; return desk_win_limit(a, (u32)o, which, v); }
 W_LIMIT(w_minw_set, 0) W_LIMIT(w_minh_set, 1) W_LIMIT(w_maxw_set, 2) W_LIMIT(w_maxh_set, 3)
+W_LIMIT(w_stepw_set, 4) W_LIMIT(w_steph_set, 5) W_LIMIT(w_basew_set, 6) W_LIMIT(w_baseh_set, 7)
 
 static int w_cursor_set(struct app *a, void *o, s32 v, const char *x, u32 l)
 {
@@ -480,6 +483,10 @@ const struct propdef api2_win_props[] = {
     { GLOS_PROP_WIN_POINTER, P_DATA, w_pointer_get, w_pointer_set },
     { GLOS_PROP_WIN_HELP, P_TEXT, w_help_get, w_help_set },
     { GLOS_PROP_WIN_ICON_BIG, P_DATA | P_BIG, w_icon_big_get, w_icon_big_set },
+    { GLOS_PROP_WIN_STEP_W, P_NUM, w_stepw_get, w_stepw_set },
+    { GLOS_PROP_WIN_STEP_H, P_NUM, w_steph_get, w_steph_set },
+    { GLOS_PROP_WIN_BASE_W, P_NUM, w_basew_get, w_basew_set },
+    { GLOS_PROP_WIN_BASE_H, P_NUM, w_baseh_get, w_baseh_set },
 };
 const u32 api2_win_nprops = ARRAY_SIZE(api2_win_props);
 

@@ -72,6 +72,7 @@ struct wm_window {
     s32 pulled_to_x, pulled_to_y;       /* was, and where it was put; it goes back when it fits there again, */
     u8 pulled;                          /* unless it has been moved since */
     s32 min_w, min_h, max_w, max_h;     /* the client area's limits for the user (0: the manager's) */
+    s32 step_w, step_h, base_w, base_h; /* (2.18) the user sizes it in steps: base + n * step (0: any size) */
     u8 cursor;                          /* WC_: the pointer's shape over its client area */
     u32 tag;                            /* its owner's own word for it (the API's kind and flags) */
     u32 parent;                         /* the window it belongs to (a dialog's owner), by id; 0: none. It stays
@@ -135,6 +136,7 @@ struct wm {
     u8 hw_pointer;                      /* the card shows it (its hardware cursor): not drawn here */
     u8 ghost_on;
     struct gfx_rect ghost;              /* an outline above every window: where one is being moved or sized to */
+    char ghost_text[16];                /* (2.18) in its middle: the size in steps being made (""): none */
     u32 next_id, count;
     char clock[12], note[16];            /* the task bar's right end: the time, and a note (a remote session's, D35) */
     struct {                            /* ... and the tray's icons, left of them (API 2.0's SHELL TRAY) */
@@ -211,6 +213,10 @@ void wm_pointer_masks(const struct wm *m, u8 and_mask[512], u8 xor_mask[512], s3
                                                 /* the pointer's shape now as a 64 x 64 AND/XOR cursor (colour 0
                                                    black, colour 1 white), and its hot spot in it */
 void wm_ghost(struct wm *m, const struct gfx_rect *r);  /* the outline, two pixels wide; NULL: none */
+void wm_ghost_sized(struct wm *m, const struct gfx_rect *r, const char *text);   /* ... with text in its middle */
+/* (2.18) A size v in steps of step over base: the last at or below v, but not below lo (the first at or above it)
+   nor above hi (the last at or below it, base at the least). */
+s32 wm_step_fit(s32 v, s32 base, s32 step, s32 lo, s32 hi);
 void wm_bar(struct wm *m, int on);                      /* the task bar: made, or taken away */
 void wm_bar_text(struct wm *m, const char *clock, const char *note);
 int wm_bar_mark(const struct wm *m, s32 x, s32 y);     /* GLOS's mark at the task bar's start (the launcher) */

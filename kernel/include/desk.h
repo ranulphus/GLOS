@@ -58,6 +58,7 @@ struct desk_info {
     s32 x, y, w, h;                     /* the frame's corner; the client area's size */
     s32 cx, cy;                         /* the client area's corner on the screen */
     s32 min_w, min_h, max_w, max_h;
+    s32 step_w, step_h, base_w, base_h; /* (2.18) */
     int cursor;
     int flash, progress;                /* progress: 0 to 100, or -1 */
     char help[32];
@@ -69,7 +70,8 @@ int desk_win_place(struct app *a, u32 id, int move, s32 x, s32 y, int size, s32 
 int desk_win_info(struct app *a, u32 id, struct desk_info *out);
 u32 desk_win_list(struct desk_info *out, u32 max);      /* every window but the task bar, front to back: how many
                                                            there are (as many as fit given) */
-int desk_win_limit(struct app *a, u32 id, int which, s32 v);   /* 0 min_w, 1 min_h, 2 max_w, 3 max_h */
+int desk_win_limit(struct app *a, u32 id, int which, s32 v);   /* 0 min_w, 1 min_h, 2 max_w, 3 max_h; (2.18) 4 step_w,
+                                                                   5 step_h, 6 base_w, 7 base_h */
 int desk_win_cursor(struct app *a, u32 id, int shape);
 int desk_win_focus_id(u32 id);          /* any window, by its id */
 enum { DW_TOPMOST, DW_TASKBAR, DW_FLASH, DW_PROGRESS, DW_ICON, DW_CURSOR_IMG, DW_HELP, DW_ICON_BIG };
