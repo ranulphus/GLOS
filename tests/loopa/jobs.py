@@ -11747,6 +11747,106 @@ def nboot_hotkey_case(profile, card):
     return "  %-22s %s%s" % (name, "PASS" if ok else "FAIL", info), ok
 
 
+def nboot_setupexe_case(profile, card):
+    r"""SETUP.EXE from plain DOS (docs/v1/setup.md, S1: the owner's choices, 2026-12-03). A hard disk with FreeDOS on
+    its one (active) partition, C:\SETUP\SETUP.EXE and GLOS's files in C:\SETUP\GLOS; FreeDOS's AUTOEXEC.BAT runs
+    SETUP /LOG, and the keys (each screen says its name on COM1) take it through "beside DOS on a drive": C:, the
+    name setup1, the menu starting GLOS after 5 seconds, a password typed twice. Then on the disk: C:\GLOS with
+    GLOS's files and its GLOS.CFG ([net] hostname, [boot] default and timeout), KEYS\PASSWD whose PBKDF2-HMAC-SHA256
+    is the password's (checked here with Python's), KEYS\SEED.BIN's 32 bytes, no host key copied; BOOTSECT.DOS the
+    volume's first sector as it was, GLOSLDR.SYS in C:\, and the volume's first sector now GLOS's boot code, its
+    parameters kept. The PC started again from the disk: GLOS's start-up menu, and native GLOS by itself; and with
+    2 pressed at the menu, FreeDOS again."""
+    import hashlib
+    tag = "setupexe-" + profile
+    d = os.path.join(ROOT, "out", tag + "-img")
+    os.makedirs(d, exist_ok=True)
+    disk = os.path.join(d, "c.img")
+    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0"])
+    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "SERSAY HX-DONE 0"])
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source", "[net]", "hostname = glos-setup"])
+    gold = subprocess.run([os.path.join(MGA, "tools/loopa/mkgolden.sh")], capture_output=True,
+                          cwd=MGA).stdout.decode().strip().splitlines()[-1]
+    first = 64 * 16 * 63
+    script = "\n".join([
+        "set -e", "t=$(mktemp -d)", "trap 'rm -rf $t' EXIT", "export MTOOLS_SKIP_CHECK=1",
+        "gcc -m32 -O1 -Ikernel/include -Iinclude -o $t/mkvol tools/ndos/mkvol.c kernel/disk/fatfmt.c kernel/disk/mbr.c "
+        "kernel/disk/mbrboot.S kernel/disk/fdboot.S sdk/config/cp.c sdk/config/cp_tables.c",
+        "gcc -m32 -O1 -o $t/mkmbr tools/ndos/mkmbr.c kernel/disk/mbr.c kernel/disk/mbrboot.S",
+        "rm -f %s" % disk, "$t/mkmbr %d 0 16 > $t/mbr 2> $t/part" % first, "read start sectors < $t/part",
+        "truncate -s %d %s" % (66 * 16 * 63 * 512, disk), "dd if=$t/mbr of=%s conv=notrunc status=none" % disk,
+        "MKVOL_BOOT='KERNEL  SYS' $t/mkvol %s $start $sectors FREEDOS 16" % disk,
+        "i=%s@@$((start * 512))" % disk,
+        "mcopy -i %s/boot.img ::KERNEL.SYS $t/" % gold,
+        "mcopy -i %s/boot.img ::COMMAND.COM $t/ 2> /dev/null || mcopy -i %s/boot.img ::FREEDOS/BIN/COMMAND.COM $t/" % (gold, gold),
+        "mcopy -i $i $t/KERNEL.SYS $t/COMMAND.COM %s %s ::" % (os.path.join(MGA, "build/ow/dos/SERSAY.COM"), auto),
+        "mmd -i $i ::SETUP ::SETUP/GLOS",
+        "mcopy -i $i build/ow/SETUP.EXE ::SETUP/",
+        "mcopy -i $i build/ow/GLOS.EXE build/ow/GLOSLDR.SYS build/glos/COMMAND.COM %s ::SETUP/GLOS/" % cfg,
+        "mcopy -i $i build/kernel/GLOSK.PAK ::SETUP/GLOS/GLOSK.BIN",
+        "echo $start > %s/start" % d])
+    mk = subprocess.run(["sh", "-c", script], cwd=ROOT, capture_output=True)
+    if mk.returncode != 0:
+        return "  %-22s FAIL image=%r" % (tag, mk.stderr.decode("latin-1")[-400:]), False
+    start = int(open(os.path.join(d, "start")).read())
+    vol0 = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    img = "%s@@%d" % (disk, start * 512)
+    down, enter = "0.6:0x150", "0.6:0x1c"
+    keys = ",".join([
+        "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter, "@HX-SETUP screen=Which drive?", enter,
+        "@HX-SETUP screen=The PC's name", typed_keys("\b\b\b\bsetup1\n", start=0.6),
+        "@HX-SETUP screen=Starting the PC", enter, "@HX-SETUP screen=Starting the PC", enter,
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=A password", typed_keys("secret12\n", start=0.6),
+        "@HX-SETUP screen=Install?", enter, "@HX-SETUP screen=Done", down, "1.2:0x1c"])
+    checks, info = {}, ""
+    st, serial = run(tag + "a", ["--hdd", disk, "--machine", profile, "--timeout", "600", "--idle", "300", "--keys", keys])
+    checks["ran"] = "HX-SETUP step=done" in serial and "HX-DONE 0" in serial and "HX-SETUP error" not in serial
+    if not checks["ran"]:
+        info += " status=%s serial=%r" % (st, serial[-400:])
+        failed = [k for k, v in checks.items() if not v]
+        return "  %-22s FAIL failed: %s%s" % (tag, " ".join(failed), info), False
+
+    def mt(path):
+        return subprocess.run(["mtype", "-i", img, path], capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1")).stdout
+
+    def mread(path):
+        f = os.path.join(d, "got.bin")
+        subprocess.run(["mcopy", "-o", "-n", "-i", img, path, f], capture_output=True,
+                       env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+        return open(f, "rb").read() if os.path.exists(f) else b""
+
+    g = mt("::GLOS/GLOS.CFG").decode("latin-1")
+    checks["cfg"] = re.search(r"hostname = setup1\r?\n", g) is not None and re.search(r"default = glos", g) is not None \
+        and re.search(r"timeout = 5", g) is not None
+    pw = mt("::GLOS/KEYS/PASSWD").decode("latin-1").strip().split(":")
+    checks["passwd"] = len(pw) == 5 and pw[0] == "glos" and pw[1] == "pbkdf2-sha256" and pw[2] == "10000" and \
+        hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4]
+    if not checks["passwd"]:
+        info += " passwd=%r" % pw
+    checks["seed"] = len(mread("::GLOS/KEYS/SEED.BIN")) == 32
+    checks["no-hostkey"] = mt("::GLOS/KEYS/HOSTKEY") == b""
+    checks["kept"] = mread("::GLOS/BOOTSECT.DOS") == vol0
+    checks["loader"] = len(mread("::GLOSLDR.SYS")) > 1000
+    now = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    checks["boot"] = b"GLOSLDR SYS" in now and now[3:62] == vol0[3:62] and now[510:] == b"\x55\xaa"
+    # 2: the disk alone: the menu, then native GLOS by itself (5 seconds)
+    st, serial = run(tag + "b", ["--hdd", disk, "--machine", profile, "--timeout", "200", "--idle", "150"])
+    checks["menu"] = "GLOS-BOOT menu" in serial
+    checks["native"] = "GLOS-NATIVE step=kernel" in serial
+    if not checks["native"]:
+        info += " start=%r" % serial[-300:]
+    # 3: 2 at the menu: FreeDOS (its AUTOEXEC.BAT now a line on COM1)
+    subprocess.run(["mcopy", "-o", "-i", img, auto2, "::AUTOEXEC.BAT"], capture_output=True,
+                   env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+    st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "120", "--idle", "100",
+                                 "--keys", "@GLOS-BOOT menu choices,1:0x03"])
+    checks["dos-again"] = "HX-FREEDOS started" in serial
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def nboot_dual_case(profile, card, msdos=False):
     """GLOS installed beside another system, and the start-up menu (docs/v1/native-dos.md, the boot manager). A hard
     disk with FreeDOS on its first partition (GLOS's formatter and boot code naming KERNEL.SYS, FreeDOS's kernel and
@@ -18489,6 +18589,9 @@ def main():
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setuptext":    # (the on-PC installer alone)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(nboot_setup_text_case, cases, a.jobs)) else 1
+    if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setupexe":     # (SETUP.EXE from plain DOS alone)
+        cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        return 0 if all(r[1] for r in matrix(nboot_setupexe_case, cases, a.jobs)) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setup":    # (the setup floppy with no DOS alone)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(nboot_setup_case, cases, a.jobs)) else 1
@@ -18518,6 +18621,7 @@ def main():
         res += matrix(nboot_upgrade_case, [c + (f,) for c in cases for f in (16, 32) if c[0] == "bf6" or f == 16],
                       a.jobs)                   # (a hosted GLOS made to start by itself on its own volume)
         res += matrix(nboot_upgrade_case, [c + (32, True) for c in cases if c[0] == "bf6"], a.jobs)    # (... MS-DOS 7.1's)
+        res += matrix(nboot_setupexe_case, [c for c in cases if c[0] == "bf6"], a.jobs)    # (SETUP.EXE from plain DOS)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "cdrom":                      # (N4's CD-ROM natively: the bf6, the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
