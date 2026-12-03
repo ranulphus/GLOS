@@ -10416,11 +10416,18 @@ def nboot_dos_case(profile, card, bios=False):
     img = os.path.join(ROOT, "out", tag + "-img-" + profile, "c.img")
     os.makedirs(os.path.dirname(img), exist_ok=True)
     cfg = batfile("%s-%s/GLOS.CFG" % (tag, profile), ["; jobs.py nboot: NB2 (SNTP on: the clock, as every run's)"])
+    # C:\AUTOEXEC.BAT as a DOS start and a native one share it: install.py's lines that start GLOS from DOS, which
+    # natively (DOS's OS_NAME=GLOS) are skipped (the 486's, 2026-12-03: "cannot start: v86" at every native start)
+    sys.path.insert(0, os.path.join(ROOT, "tools", "floppy"))
+    import install
+    auto = batfile("%s-%s/AUTOEXEC.BAT" % (tag, profile), ["@ECHO OFF", "ECHO before> C:\\AUTO1.TXT"]
+                   + install.AUTOEXEC_LINES + ["ECHO after> C:\\AUTO2.TXT"])
     mk = subprocess.run(["sh", "tools/ndos/native-image.sh", img, cfg + "=\\GLOS\\GLOS.CFG",
                          "build/glos/COMMAND.COM=\\GLOS\\COMMAND.COM", "tests/keys/hostkey=\\GLOS\\KEYS\\HOSTKEY",
                          "tests/keys/AUTHKEYS=\\GLOS\\KEYS\\AUTHKEYS", "build/ow/dos/TYPEIN.EXE=\\GLOS\\TYPEIN.EXE",
                          "build/ow/dos/CONTEST.EXE=\\GLOS\\CONTEST.EXE", "build/ow/dos/NDOSTEST.EXE=\\GLOS\\NDOSTEST.EXE",
-                         "build/ow/dos/DOSDIFF.EXE=\\GLOS\\DOSDIFF.EXE", "build/dj/DOSCALLS.EXE=\\GLOS\\DOSCALLS.EXE"],
+                         "build/ow/dos/DOSDIFF.EXE=\\GLOS\\DOSDIFF.EXE", "build/dj/DOSCALLS.EXE=\\GLOS\\DOSCALLS.EXE",
+                         "build/ow/GLOS.EXE=\\GLOS\\GLOS.EXE", auto + "=\\AUTOEXEC.BAT"],
                         cwd=ROOT, capture_output=True, env=dict(os.environ, GLOS_CMDLINE="/BIOSDISK" if bios else ""))
     checks, info = {"image": mk.returncode == 0}, ""
     agent = Agent("%s-%s-%s" % (tag, profile, card), profile, card, ["--hdd", img], timeout=600, files=False)
@@ -10437,6 +10444,17 @@ def nboot_dos_case(profile, card, bios=False):
             checks["write-read"] = wr[0] == 0 and rd[0] == 0 and "written natively" in rd[1]
             checks["job"] = job[0] == 0 and "GLOS" in job[1]
             info += " ver=%r dir=%r rd=%r job=%r" % (ver[1][:60], ls[1][:160], rd[1][:60], (job[1] + job[2])[:120])
+            # natively DOS's OS_NAME=GLOS: GLOS.EXE (a DOS start's) says GLOS is running already, 0, not a refusal;
+            # the AUTOEXEC.BAT above ran by itself at the start, its hosted lines skipped
+            env = agent.ssh("C:\\GLOS\\COMMAND.COM /C SET")
+            again = agent.ssh("C:\\GLOS\\GLOS.EXE")
+            a1, a2 = agent.ssh("type C:\\AUTO1.TXT"), agent.ssh("type C:\\AUTO2.TXT")
+            checks["os-name"] = env[0] == 0 and "OS_NAME=GLOS" in env[1]
+            checks["glos-again"] = again[0] == 0 and "GLOS is running already" in again[1]
+            checks["autoexec"] = "before" in a1[1] and "after" in a2[1] \
+                and agent.log().count("GLOS-LOADER running-already") == 1      # (the one above: none from AUTOEXEC)
+            if not (checks["os-name"] and checks["glos-again"] and checks["autoexec"]):
+                info += " env=%r again=%r auto=%r" % (env[1][-200:], (again[1] + again[2])[:120], a1[1] + a2[1])
             # NB3: the console. TYPEIN reads a line through DOS (3Fh, cooked) as glos type types it at the VM's
             # keyboard (the BIOS's INT 09h, its buffer, GLOS's DOS taking a key at a time).
             import time
