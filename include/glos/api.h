@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 17           /* (2.17: DRAW's MONITOR, the monitor's EDID and an override of it (Custom
+#define GLOS_MINOR 18           /* (2.18: a window sized in steps, its size in them shown as it is sized (a terminal's
+                                   characters: GLOS_PROP_WIN_STEP_W and _H, BASE_W and _H);
+                                   2.17: DRAW's MONITOR, the monitor's EDID and an override of it (Custom
                                    Resolutions); DRAW's MODES with each mode's refresh and kind (glos_mode_info);
                                    2.16: FS's DEFRAG, a drive of GLOS's own DOS defragmented (Disk Tools);
                                    2.15: JOB's FRAME, the picture of the native machine a shell's session runs
@@ -449,6 +451,15 @@ struct glos_win_drag {
                                                                 32 by 32 pixels as GLOS_PROP_WIN_ICON's, 4096
                                                                 bytes; none: taken away (the small one is then
                                                                 drawn twice the size) */
+/* (2.18) A window the user sizes in steps: its client area is BASE + n * STEP wide and high (a terminal's
+   characters: the step the character's size, the base what is round the grid). The outline of a sizing by the
+   mouse or Alt-F8 keeps to them and shows the size in steps ("100x37"); the arrows of Alt-F8 move a step. STEP 0
+   (as it starts): any size. The app's own PLACE, maximising and snapping to a half of the screen are not held to
+   them. */
+#define GLOS_PROP_WIN_STEP_W   GLOS_PROP(GLOS_HK_WINDOW, 20) /* 0 to 4096 */
+#define GLOS_PROP_WIN_STEP_H   GLOS_PROP(GLOS_HK_WINDOW, 21)
+#define GLOS_PROP_WIN_BASE_W   GLOS_PROP(GLOS_HK_WINDOW, 22) /* 0 to 4096 */
+#define GLOS_PROP_WIN_BASE_H   GLOS_PROP(GLOS_HK_WINDOW, 23)
 
 /* The pointer's shapes. */
 #define GLOS_CURSOR_ARROW  0

@@ -484,6 +484,7 @@ static void info(const struct wm *m, const struct wm_window *w, struct desk_info
     o->x = w->frame.x, o->y = w->frame.y, o->w = w->store.w, o->h = w->store.h;
     o->cx = c.x, o->cy = c.y;
     o->min_w = w->min_w, o->min_h = w->min_h, o->max_w = w->max_w, o->max_h = w->max_h;
+    o->step_w = w->step_w, o->step_h = w->step_h, o->base_w = w->base_w, o->base_h = w->base_h;
     o->cursor = w->cursor;
     o->flash = w->flash;
     o->progress = w->progress ? w->progress - 1 : -1;
@@ -528,7 +529,11 @@ int desk_win_limit(struct app *a, u32 id, int which, s32 v)
         if (which == 0) w->min_w = v;
         else if (which == 1) w->min_h = v;
         else if (which == 2) w->max_w = v;
-        else w->max_h = v;
+        else if (which == 3) w->max_h = v;
+        else if (which == 4) w->step_w = v;
+        else if (which == 5) w->step_h = v;
+        else if (which == 6) w->base_w = v;
+        else w->base_h = v;
     }
     desk_unlock();
     return w ? 0 : GLOS_E_HANDLE;
