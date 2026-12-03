@@ -375,6 +375,18 @@ static void edid_take(u32 seg)
     }
     edid_override(seg);
     if (!d.edid_src) {
+        struct hal_timing n;
+        /* (m7-lvds: a laptop's panel says nothing over DDC; its own size and timing from the video BIOS, as the
+           setter has them, stand for the monitor's: its one timed mode, digital, no limits) */
+        if (own_panel(&n)) {
+            d.mon.nmodes = 1, d.mon.preferred = 0, d.mon.digital = 1;
+            d.mon.modes[0].w = n.h_active, d.mon.modes[0].h = n.v_active, d.mon.modes[0].mhz = hal_timing_mhz(&n);
+            d.mon.modes[0].source = EDID_SRC_DTD, d.mon.modes[0].flags = EDID_M_TIMED, d.mon.modes[0].t = n;
+            memcpy(d.mon.maker, "LCD", 4);
+            d.edid_src = 3;
+        }
+    }
+    if (!d.edid_src) {
         kprintf("GLOS-DISPLAY edid none\n");
         if (d.listed)
             list_modes();
@@ -393,10 +405,11 @@ static void edid_take(u32 seg)
         const struct edid_mode *m = &d.mon.modes[d.mon.preferred];
         kprintf("GLOS-DISPLAY monitor maker=%s product=%04x native=%ux%u@%u.%03u modes=%u blocks=%u from=%s\n",
                 d.mon.maker, d.mon.product, m->w, m->h, m->mhz / 1000, m->mhz % 1000, d.mon.nmodes,
-                d.edid_len / EDID_BLOCK, d.edid_src == 2 ? "override" : "monitor");
+                d.edid_len / EDID_BLOCK, d.edid_src == 2 ? "override" : d.edid_src == 3 ? "panel" : "monitor");
     } else {
         kprintf("GLOS-DISPLAY monitor maker=%s product=%04x native=none modes=%u blocks=%u from=%s\n", d.mon.maker,
-                d.mon.product, d.mon.nmodes, d.edid_len / EDID_BLOCK, d.edid_src == 2 ? "override" : "monitor");
+                d.mon.product, d.mon.nmodes, d.edid_len / EDID_BLOCK,
+                d.edid_src == 2 ? "override" : d.edid_src == 3 ? "panel" : "monitor");
     }
 }
 

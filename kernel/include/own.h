@@ -18,6 +18,9 @@ u32 own_pitch_px(u32 w, u32 bpp);       /* a framebuffer row for w pixels, as th
 int own_set(const struct hal_timing *t, u32 bpp, u32 pitch_px, u32 zoom, u32 *pclk_khz);
 /* (a diagnostic, glos display regs) The family's display registers as text: its length, or 0 (none for it). */
 u32 own_regs(char *buf, u32 max);
+/* (m7-lvds) A laptop's panel the setter drives (the Radeon Mobility's LVDS): its own size and timing, from the
+   BIOS, in native; every own mode is scaled to it. 1, or 0 (none). */
+int own_panel(struct hal_timing *native);
 /* (M10) A text mode at the monitor's timing: the families whose clock GLOS sets in VGA mode (Matrox, the ViRGE: 1);
    the pixel clock set (MISC's select 3 and its syncs' polarities in misc), the clock made in got. 0, or -1. */
 int own_text_ok(void);

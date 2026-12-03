@@ -3482,9 +3482,9 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         } else if (display_m5(ch, q)) {
             return 0;                           /* (modes, add, remove, reset: display modes M5) */
         } else if (!strcmp(q, "regs")) {      /* (a diagnostic: the own family's display registers) */
-            char *t = kmalloc(1024);
+            char *t = kmalloc(4096);
             if (t) {
-                say(ch, 0, own_regs(t, 1024) ? t : "display regs: none for this card\n");
+                say(ch, 0, own_regs(t, 4096) ? t : "display regs: none for this card\n");
                 kfree(t);
             }
             ssh_chan_exit(ch, t ? 0 : 1);
