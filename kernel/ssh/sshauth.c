@@ -6,8 +6,8 @@
  *   passwords isn't off; keys go on as before.
  * - Guessing slowed: a wrong password is answered a second late and three end a connection (kernel/ssh/ssh.c);
  *   an address with nine wrong ones in ten minutes is refused for 30 s (sshd.c's accept asks sshauth_held).
- * - With no KEYS\HOSTKEY, SSH starts off and the config thread makes an ed25519 key once there is randomness
- *   enough (KEYS\SEED.BIN's, which SETUP fills from the typing's timing, and the interrupts' since): KEYS\HOSTKEY
+ * - With no KEYS\HOSTKEY, SSH starts off and, once there is a network (sshd_net_start wakes it), the config
+ *   thread makes an ed25519 key when there is randomness enough (KEYS\SEED.BIN's, which SETUP fills from the typing's timing, and the interrupts' since): KEYS\HOSTKEY
  *   in OpenSSH's format and KEYS\HOSTKEY.PUB, then SSH takes connections. Every install is a host of its own. */
 #include <string.h>
 #include "types.h"
@@ -169,6 +169,12 @@ int sshauth_password(u32 ip, const u8 *p, u32 len)
 #define EVENTS_SEEDED 64                        /* (interrupts' timing on top of SETUP's seed) */
 #define EVENTS_ALONE  1024                      /* (with no seed: a 486's timing is the tick's alone, coarse) */
 #define EVENTS_WAIT   (30u * 1024)              /* (ticks to wait for them at most) */
+
+int sshauth_due(void)
+{
+    int seeded;
+    return sshd_hostkey_wanted(&seeded);
+}
 
 void sshauth_hostkey_first(void)
 {

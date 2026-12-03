@@ -999,12 +999,16 @@ static void writer(void *arg)
     c.settled = 1;                              /* conventional memory in agent mode (P7) */
     dos_release();                              /* (and the agent's first job waits for this: kcfg_settled) */
     display_cfg_settled();                      /* (display modes M7: the modes listed with no desktop) */
-    sshauth_hostkey_first();                    /* (no KEYS\HOSTKEY: one made, after the agent's first job may go) */
     for (;;) {
         u32 f = irq_save();
         int cfg;
-        while (!c.dirty && !kdata_dirty() && !secrets_dirty())
+        while (!c.dirty && !kdata_dirty() && !secrets_dirty() && !sshauth_due())
             thread_block(&c.q);
+        if (sshauth_due()) {                    /* (no KEYS\HOSTKEY, and a network now: one made, kernel/ssh/sshauth.c) */
+            irq_restore(f);
+            sshauth_hostkey_first();
+            continue;
+        }
         cfg = c.dirty;
         c.writing = 1;
         irq_restore(f);

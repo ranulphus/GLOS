@@ -100,6 +100,9 @@ struct sconn {
 
 static struct sconn conns[NCONN];
 static u8 ssh_is_on;                            /* (a host key: connections are taken) */
+static u8 hostkey_wanted, hostkey_seeded;
+static volatile u8 net_listening;               /* (a network, and port 22 listened on) */
+void kcfg_writer_kick(void);
 static struct ssh_server srv;
 static struct waitq sshq;
 static struct thread *ssh_thread;
@@ -258,6 +261,9 @@ void sshd_net_start(void (*kick)(void))
     }
     tcp_accept(pcb, on_accept);
     kprintf("GLOS-SSH listen port=22 authkeys=%u\n", srv.n_authkeys);
+    net_listening = 1;
+    if (hostkey_wanted)
+        kcfg_writer_kick();                     /* (its host key made now that it can be reached: sshauth.c) */
 }
 
 /* Something for a client has still to leave the PC: bytes waiting for TCP, or given to TCP and not yet sent or
@@ -4794,14 +4800,14 @@ static void ssh_main(void *arg)
     }
 }
 
-static u8 hostkey_wanted, hostkey_seeded;
-
 int sshd_on(void) { return ssh_is_on; }
 
+/* (sshauth.c) A host key to make: none was there, and there is a network to be reached on (with none, nothing is
+   made: a PC that can't be reached needs none, and its timing alone would make a thin one). */
 int sshd_hostkey_wanted(int *seeded)
 {
     *seeded = hostkey_seeded;
-    return hostkey_wanted;
+    return hostkey_wanted && net_listening;
 }
 
 static int rings(void)
@@ -4823,6 +4829,7 @@ void sshd_hostkey(const u8 sk[64], const u8 pk[32])
 {
     u32 f;
     if (rings() != 0) {
+        hostkey_wanted = 0;                     /* (asked no more: the config thread would make keys for ever) */
         kprintf("GLOS-SSH off reason=no-memory\n");
         return;
     }
