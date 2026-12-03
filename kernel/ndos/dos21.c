@@ -1081,7 +1081,9 @@ static int file_io(struct dos_m *m, struct dos_regs86 *r, unsigned ah)
         if (ah == 0x40) {
             if (!raw && break_waiting(m))
                 return DOS21_CTRLC;
+            m->out_handle = r->bx;              /* (stderr's kept apart where nobody's terminal shows it: N6g.1) */
             con_out(m, (const char *)m->mem + a, (unsigned)cnt);
+            m->out_handle = 0;
             r->ax = (unsigned)cnt;
             return ok(r);
         }

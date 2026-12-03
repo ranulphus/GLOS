@@ -2,7 +2,8 @@
 # completion, redirection, CLS, in C:\TERM (a folder no other script writes: in Loop A the scripts share one
 # machine). (Programs: term-run.txt, in Loop A.)
 # (The first prompt's drive letter is masked in the shots that show it, 11 81 7 10: hosted Loop A's shell starts on
-# A:, a native GLOS's on C:. 2026-11-29)
+# A:, a native GLOS's on C:. 2026-11-29) (The names it makes are typed in capitals: a native GLOS's shell has long
+# names and keeps a name's case as typed, as Windows 98's DOS does; the host's goldens have none. 2026-12-02)
 run TERM.EXE -theme
 wait "Terminal"
 shot start "Terminal" 11 81 7 10
@@ -12,22 +13,22 @@ type dir /w\n
 shot dir "Terminal" 11 81 7 10
 type set X=hello\n
 type echo %X% world && ver\n
-type md new && cd new && echo made\n
+type md NEW && cd NEW && echo made\n
 type cd .. || echo not shown\n
 type cd nosuch || echo no such folder\n
-type copy notes.txt new\n
-type dir new /b\n
+type copy notes.txt NEW\n
+type dir NEW /b\n
 shot commands "Terminal" 11 81 7 10
-type echo kept > out.txt\n
-type echo more >> out.txt\n
+type echo kept > OUT.TXT\n
+type echo more >> OUT.TXT\n
 file C:\TERM\OUT.TXT kept \r\nmore \r\n
-type type out.txt\n
+type type OUT.TXT\n
 type ty
 key tab
 type ou
 key tab
 key enter
-type ren out.txt done.txt && del new\\*.* && rd new\n
+type ren OUT.TXT DONE.TXT && del NEW\\*.* && rd NEW\n
 type nosuch\n
 key up up
 shot history "Terminal" 11 81 7 10

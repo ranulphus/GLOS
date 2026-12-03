@@ -401,7 +401,7 @@ int phys_map(u32 phys, u32 size, u32 *lin)
     }
     if (dctx->machine && !ndm_lfb_ok(phys, size))
         return 0x8021;                          /* (a machine has no device of the PC's but, full-screen, its card's
-                                                   linear frame buffer: N6f.4) */
+                                                   linear frame buffer, N6f.4, and its other memory BARs, N6g.2) */
     if (base >= PHYS_WINDOW && base + (n << 12) <= 0xFFC00000u && base + (n << 12) > base)
         at = base;
     else if (!(at = place(n << 12, USER_BASE, 0)))

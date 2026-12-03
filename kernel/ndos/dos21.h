@@ -69,6 +69,7 @@ struct dos_m {
     long time_offset;                   /* its own clock's offset from GLOS's (2Bh, 2Dh) */
     unsigned long (*now)(void *ctx);    /* GLOS's local time: seconds since 1980 */
     void (*out)(void *ctx, const char *s, unsigned n);  /* CON's output */
+    unsigned out_handle;                /* (during out) the handle 40h wrote CON by: 2 stderr; else 0 (N6g.1) */
     void *ctx;
     unsigned char ctrl_break, verify;
     unsigned exit_code;                 /* 4Dh's: the last child's AL, AH its kind (00h normal) */

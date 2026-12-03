@@ -148,7 +148,19 @@ struct pci_dev *pci_by_addr(u32 cf8)
 int pci_owned_addr(u32 cf8)
 {
     struct pci_dev *d = pci_by_addr(cf8);
-    return d && d->keeper == DEV_GLOS;
+    int i;
+
+    if (d)
+        return d->keeper == DEV_GLOS;
+    /* Another function of a device GLOS keeps whose scan found only its function 0: one that ignores the function
+       number answers there as itself (86Box's NE2000 PCI at 00:08.1-7, 2026-12-02: GLOS's card again, seen by a
+       program that walks every function). */
+    if (!(d = pci_by_addr(cf8 & ~0x700u)) || d->keeper != DEV_GLOS)
+        return 0;
+    for (i = 0; i < ndevs; i++)
+        if (devs[i].bus == d->bus && devs[i].dev == d->dev && devs[i].fn)
+            return 0;                           /* (a multi-function device: its other functions are their own) */
+    return 1;
 }
 
 /* Where PCI memory BARs and enabled expansion-ROM BARs start below 1 MB, for

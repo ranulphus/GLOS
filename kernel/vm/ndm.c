@@ -21,6 +21,7 @@
 #include "arch.h"
 #include "dpmi.h"
 #include "io.h"
+#include "pci.h"
 #include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -57,6 +58,7 @@
 #define TEXT_PAGES 8u
 #define STUB_SEG  0x0060u               /* the ARPLs every vector points at: 0060:0000-01FFh */
 #define OUT_RING  8192u
+#define ERR_RING  4096u
 #define EFL_VM    0x00020000u
 #define EFL_IF    0x00000200u
 #define EFL_CF    0x00000001u
@@ -102,6 +104,15 @@ struct ndm {
     struct trapframe start;
     char out[OUT_RING];
     u32 head, tail, lost;
+    char eout[ERR_RING];                /* (NDM_SPLIT, N6g.1) what 40h wrote CON by handle 2: its stderr */
+    u32 ehead, etail;
+    int split;
+    struct vuart {                      /* its COM1-COM4 (N6g.1): a line written goes to GLOS's log as the
+                                           system VM's COM1 lines do; nothing comes in */
+        u8 lcr, ier, mcr, scr, dll, dlm;
+        u32 n;
+        char line[160];
+    } com[4];
     volatile int done;
     int code, gone;
     void (*kick)(void *ctx);
@@ -122,6 +133,8 @@ struct ndm {
     struct vpit pit;
     u32 owed;
     u8 p61;
+    u32 pci_addr;                       /* its CF8h (N6g.2): the configuration address it last wrote */
+    u8 pci_said;
     struct waitq wq;                    /* its HLT: woken by an interrupt for it, or the next timer period */
     /* its 8042 (N6b): set 1 scan codes from what's typed for it, a byte presented at a time on IRQ 1 (port 60h
        gives it again until the next comes, after that interrupt has ended: a handler that chains to the BIOS's
@@ -230,6 +243,7 @@ static void extended_end(struct ndm *m);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
+static void pci_bios(struct ndm *m, struct trapframe *tf);
 static int gfx(const struct ndm *m);
 static void g_tty(struct ndm *m, u8 c, u8 col);
 static int gfx(const struct ndm *m);
@@ -340,8 +354,6 @@ static void bios_fill(struct ndm *m)
     b[BIOS_RESET - 0xF000u] = 0x63, b[BIOS_RESET - 0xF000u + 1] = 0xC0;
                                                 /* (FFFF:0000, the reset: JMP F000:F0F0 as a BIOS's, an ARPL there) */
     b[0xFFE] = 0xFC;                            /* (F000:FFFE: the model, an AT) */
-    m->mem[0x413] = (u8)(LOW_END >> 10), m->mem[0x414] = (u8)(LOW_END >> 18);  /* (the BDA's memory size: 640 KB,
-                                                   INT 12h's answer) */
     {
         static const u8 xms[] = { 0xEB, 0x03, 0x90, 0x90, 0x90, 0x63, 0xC0, 0xCB };
         u8 *h = m->mem + EMM_SEG * 16u;
@@ -466,6 +478,22 @@ static void slot_free(struct ndm *m)
 }
 
 /* ---- what it writes */
+
+/* (NDM_SPLIT) its stderr: what 40h wrote CON by handle 2, for a reader that keeps the two apart (N6g.1) */
+static void say_err(struct ndm *m, const char *s, u32 n)
+{
+    u32 i;
+
+    for (i = 0; i < n; i++) {
+        if (m->ehead - m->etail >= ERR_RING) {
+            m->lost++;
+            continue;
+        }
+        m->eout[m->ehead++ % ERR_RING] = s[i];
+    }
+    if (m->kick)
+        m->kick(m->kick_ctx);
+}
 
 static void say(struct ndm *m, const char *s, u32 n)
 {
@@ -954,12 +982,17 @@ static void timer_int(struct ndm *m, struct trapframe *tf)
 
 static void clock_int(struct ndm *m, struct trapframe *tf)
 {
-    if (((tf->eax >> 8) & 0xFF) == 0x00) {      /* ticks since midnight (18.2065 a second), no midnight passed */
-        u32 ticks = clock_local() % 86400u * 18206u / 1000u;
-
-        LO16(tf->ecx, ticks >> 16);
-        LO16(tf->edx, ticks);
-        tf->eax &= 0xFFFFFF00u;
+    if (((tf->eax >> 8) & 0xFF) == 0xB1) {      /* (the PCI BIOS, N6g.2) */
+        pci_bios(m, tf);
+        return;
+    }
+    if (((tf->eax >> 8) & 0xFF) == 0x00) {      /* ticks since midnight: the BDA's, which its IRQ 0 counts (bda()
+                                                   set it from the clock; until 2026-12-02 the clock's seconds
+                                                   made into ticks here, a second's steps: PCILIST TIME read 0 ms) */
+        LO16(tf->ecx, rd16(0x46E));
+        LO16(tf->edx, rd16(0x46C));
+        tf->eax = (tf->eax & 0xFFFFFF00u) | m->mem[0x470];
+        m->mem[0x470] = 0;                      /* (midnight passed: said once, as the BIOS says it) */
         return;
     }
     if (((tf->eax >> 8) & 0xFF) == 0x02) {      /* the RTC's time, BCD (N6b: the PC's clock, as its ports read it) */
@@ -1737,8 +1770,12 @@ static void v_out(struct ndm *m, const char *s, u32 n)
             g_tty(m, (u8)s[i], 7);
         else
             v_tty(m, (u8)s[i]);
-    if (!m->screen || m->line)
-        say(m, s, n);
+    if (!m->screen || m->line) {
+        if (m->split && m->dos.out_handle == 2)
+            say_err(m, s, n);
+        else
+            say(m, s, n);
+    }
 }
 
 /* A text mode set (00h): 0 and 1 40 columns, 2, 3 and 7 80 (7 as 3: a colour screen), 25 rows of 8x16, the screen
@@ -2199,9 +2236,24 @@ static void vesa_back(struct ndm *m)
 int ndm_lfb_ok(u32 phys, u32 size)
 {
     struct ndm *m = machine();
+    const struct pci_dev *card = 0;
+    u32 base, k;
 
-    return m && m->full && m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram
-           && phys + size > phys;
+    if (!m || !m->full || phys + size <= phys)
+        return 0;
+    if (m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram)
+        return 1;
+    /* (N6g.2: any memory BAR of that card, its control registers too, as DOS-GL's HAL maps them; no other
+       device's) */
+    if (!pci_lfb_range(&base, &card) || !card)
+        return 0;
+    for (k = 0; k < 6; k++) {
+        u32 b = card->bar[k] & ~0xFu;
+
+        if (!(card->bar[k] & 1) && b && card->bar_size[k] && phys >= b && phys + size <= b + card->bar_size[k])
+            return 1;
+    }
+    return 0;
 }
 
 /* A mode a window shows (N6e) that the card has too: text, CGA's 4, 5, 6, chained 13h. */
@@ -2925,6 +2977,9 @@ static void video(struct ndm *m, struct trapframe *tf)
     }
     if (ah == 0x00) {
         g_mode(m, al);
+        if (m->split && !m->full && gfx(m))
+            m->sw_req = 2;                      /* (no terminal to show its window, N6g.1: the PC's own screen, as a
+                                                   system VM job's graphics have it; Alt+Enter's way, N6f.3) */
         return;
     }
     if (g_video(m, tf))
@@ -3038,6 +3093,191 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
         kprintf("GLOS-NDOS port %s prog=%s port=%04x\n", dir, m->name, port);
 }
 
+/* ---- PCI's configuration (N6g.2): CF8h/CFCh and INT 1Ah's PCI BIOS over the PC's own, as the system VM sees
+   it (vdev.c: a function GLOS keeps reads as nothing there); written only where it is the card it has
+   full-screen (another machine's devices, and the system VM's, are no machine's to set up). */
+
+static int pci_mine(struct ndm *m, u32 addr)
+{
+    u32 base;
+    const struct pci_dev *card = 0, *d = pci_by_addr(addr);
+
+    return m->full && d && pci_lfb_range(&base, &card) && card == d;
+}
+
+static u32 pci_cfg_in(struct ndm *m, u32 addr, u32 reg, int w)
+{
+    u32 f, v;
+
+    (void)m;
+    addr = (addr & ~0xFFu) | (reg & 0xFC) | 0x80000000u;
+    if (pci_owned_addr(addr))
+        return w == 4 ? 0xFFFFFFFFu : w == 2 ? 0xFFFFu : 0xFFu;
+    f = irq_save();                             /* (the address and the data as one: another thread may want CF8h) */
+    outl(0xCF8, addr);
+    v = w == 4 ? inl(0xCFC) : w == 2 ? inw((u16)(0xCFC + (reg & 2))) : inb((u16)(0xCFC + (reg & 3)));
+    irq_restore(f);
+    return v;
+}
+
+static int pci_cfg_out(struct ndm *m, u32 addr, u32 reg, u32 v, int w)
+{
+    u32 f;
+
+    addr = (addr & ~0xFFu) | (reg & 0xFC) | 0x80000000u;
+    if (pci_owned_addr(addr) || !pci_mine(m, addr)) {
+        if (!m->pci_said++)
+            kprintf("GLOS-NDOS pci-write refused prog=%s addr=%08x reg=%02x: not its card\n", m->name, addr, reg);
+        return -1;
+    }
+    f = irq_save();
+    outl(0xCF8, addr);
+    if (w == 4)
+        outl(0xCFC, v);
+    else if (w == 2)
+        outw((u16)(0xCFC + (reg & 2)), (u16)v);
+    else
+        outb((u16)(0xCFC + (reg & 3)), (u8)v);
+    irq_restore(f);
+    return 0;
+}
+
+/* INT 1Ah B1xxh (PCI BIOS 2.10): present, find a device or a class, configuration reads and writes. */
+static void pci_bios(struct ndm *m, struct trapframe *tf)
+{
+    u32 al = tf->eax & 0xFF, bus = (tf->ebx >> 8) & 0xFF, df = tf->ebx & 0xFF, reg = tf->edi & 0xFF, k, n, last = 0;
+    u32 addr = 0x80000000u | bus << 16 | df << 8;
+    struct pci_dev *d;
+    int ah = 0;
+
+    switch (al) {
+    case 0x01:
+        for (k = 0; (d = pci_at((int)k)) != 0; k++)
+            if (d->bus > last)
+                last = d->bus;
+        LO16(tf->eax, 0x0001);                  /* (AH 0: present; AL: configuration mechanism 1) */
+        LO16(tf->ebx, 0x0210);
+        tf->ecx = (tf->ecx & ~0xFFu) | last;
+        tf->edx = 0x20494350u;                  /* "PCI " */
+        tf->eflags &= ~EFL_CF;
+        return;
+    case 0x02:                                  /* a device by vendor (DX) and device (CX), the SI'th */
+    case 0x03:                                  /* ... by class code (ECX's low 24 bits) */
+        ah = 0x86;
+        for (k = 0, n = 0; (d = pci_at((int)k)) != 0; k++) {
+            u32 cc = (u32)d->class << 16 | (u32)d->subclass << 8 | d->progif;
+
+            if (d->keeper == DEV_GLOS)
+                continue;
+            if (al == 0x02 ? (d->vendor == (tf->edx & 0xFFFF) && d->device == (tf->ecx & 0xFFFF))
+                           : cc == (tf->ecx & 0xFFFFFF)) {
+                if (n++ == (tf->esi & 0xFFFF)) {
+                    LO16(tf->ebx, (u32)d->bus << 8 | (u32)d->dev << 3 | d->fn);
+                    ah = 0;
+                    break;
+                }
+            }
+        }
+        break;
+    case 0x08: tf->ecx = (tf->ecx & ~0xFFu) | pci_cfg_in(m, addr, reg, 1); break;
+    case 0x09: LO16(tf->ecx, pci_cfg_in(m, addr, reg, 2)); break;
+    case 0x0A: tf->ecx = pci_cfg_in(m, addr, reg, 4); break;
+    case 0x0B: ah = pci_cfg_out(m, addr, reg, tf->ecx & 0xFF, 1) ? 0x87 : 0; break;
+    case 0x0C: ah = pci_cfg_out(m, addr, reg, tf->ecx & 0xFFFF, 2) ? 0x87 : 0; break;
+    case 0x0D: ah = pci_cfg_out(m, addr, reg, tf->ecx, 4) ? 0x87 : 0; break;
+    default:
+        ah = 0x81;                              /* (a function it hasn't) */
+    }
+    tf->eax = (tf->eax & ~0xFF00u) | (u32)ah << 8;
+    if (ah)
+        tf->eflags |= EFL_CF;
+    else
+        tf->eflags &= ~EFL_CF;
+}
+
+/* ---- its serial ports (N6g.1): COM1-COM4 as 16550As that send at once and never receive. A line written to one
+   goes to GLOS's log (and the serial port GLOS writes its own lines to) whole, as the system VM's COM1 lines do
+   (vdev.c): DOS-GL's HX lines, Loop A's HX-DONE. */
+
+static int com_of(u32 port, u32 *reg)
+{
+    static const u16 base[4] = { 0x3F8, 0x2F8, 0x3E8, 0x2E8 };
+    int k;
+
+    for (k = 0; k < 4; k++)
+        if (port >= base[k] && port < base[k] + 8u) {
+            *reg = port - base[k];
+            return k;
+        }
+    return -1;
+}
+
+static void com_line(struct ndm *m, struct vuart *u)
+{
+    if (u->n && u->line[u->n - 1] == '\r')
+        u->n--;
+    u->line[u->n] = 0;
+    kprintf("%s\n", u->line);
+    u->n = 0;
+    (void)m;
+}
+
+static int com_out(struct ndm *m, u32 port, u8 v)
+{
+    u32 reg;
+    int k = com_of(port, &reg);
+    struct vuart *u;
+
+    if (k < 0)
+        return 0;
+    u = &m->com[k];
+    switch (reg) {
+    case 0:
+        if (u->lcr & 0x80)
+            u->dll = v;
+        else if (v == '\n')
+            com_line(m, u);
+        else if (v != '\r' || u->n) {         /* (a line's own CR kept to its end: dropped there) */
+            u->line[u->n++] = (char)v;
+            if (u->n == sizeof u->line - 1)
+                com_line(m, u);
+        }
+        break;
+    case 1:
+        if (u->lcr & 0x80)
+            u->dlm = v;
+        else
+            u->ier = v;
+        break;
+    case 3: u->lcr = v; break;
+    case 4: u->mcr = v; break;
+    case 7: u->scr = v; break;
+    }
+    return 1;
+}
+
+static int com_in(struct ndm *m, u32 port, u8 *v)
+{
+    u32 reg;
+    int k = com_of(port, &reg);
+    struct vuart *u;
+
+    if (k < 0)
+        return 0;
+    u = &m->com[k];
+    switch (reg) {
+    case 0: *v = (u->lcr & 0x80) ? u->dll : 0; break;
+    case 1: *v = (u->lcr & 0x80) ? u->dlm : u->ier; break;
+    case 2: *v = 0x01; break;                   /* (no interrupt waiting) */
+    case 3: *v = u->lcr; break;
+    case 4: *v = u->mcr; break;
+    case 5: *v = 0x60; break;                   /* (the transmitter empty: a byte goes at once) */
+    case 6: *v = 0xB0; break;                   /* (DCD, DSR, CTS: a cable's other end ready) */
+    default: *v = u->scr; break;
+    }
+    return 1;
+}
+
 static u8 in8(struct ndm *m, u32 port)
 {
     u8 v;
@@ -3046,6 +3286,8 @@ static u8 in8(struct ndm *m, u32 port)
     if (m->full && port >= 0x3B0 && port < 0x3E0)
         return inb(port);                       /* (full-screen: the card's own VGA, N6f) */
     if (sb_in(m, port, &v))
+        return v;
+    if (com_in(m, port, &v))
         return v;
     if (vvga_in(&m->vga, port, &g))             /* (its DAC and CGA's colour register: N6e) */
         return (u8)g;
@@ -3112,6 +3354,8 @@ static void out8(struct ndm *m, u32 port, u8 v)
         return;
     }
     if (sb_out(m, port, v))
+        return;
+    if (com_out(m, port, v))
         return;
     if ((port == 0x3B8 || port == 0x3BF) && (v & 0x03) && !m->hframe[0] && vmem_take(m, m->hframe, 0xB0000, 8) != 0)
         kprintf("GLOS-NDOS hercules prog=%s no-memory\n", m->name);   /* (Hercules' first page: N6e) */
@@ -3188,6 +3432,12 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
 {
     u32 v = 0, i;
 
+    if (port == 0xCF8 && width == 4)            /* (PCI's configuration, N6g.2: whole, not a byte at a time) */
+        return m->pci_addr;
+    if (port >= 0xCFC && port <= 0xCFF)
+        return (m->pci_addr & 0x80000000u) ? pci_cfg_in(m, m->pci_addr, (m->pci_addr & 0xFC) | (port & 3), (int)width)
+                                           : (width == 4 ? 0xFFFFFFFFu : width == 2 ? 0xFFFFu : 0xFFu);
+
     for (i = 0; i < width; i++)
         v |= (u32)in8(m, port + i) << (8 * i);
     return v;
@@ -3196,6 +3446,16 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
 static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
 {
     u32 i;
+
+    if (port == 0xCF8 && width == 4) {
+        m->pci_addr = v;
+        return;
+    }
+    if (port >= 0xCFC && port <= 0xCFF) {
+        if (m->pci_addr & 0x80000000u)
+            pci_cfg_out(m, m->pci_addr, (m->pci_addr & 0xFC) | (port & 3), v, (int)width);
+        return;
+    }
 
     for (i = 0; i < width; i++)
         out8(m, port + i, (u8)(v >> (8 * i)));
@@ -3699,6 +3959,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->kick_ctx = kick_ctx;
     m->vdos = vdos;
     m->screen = (flags & NDM_SEAMLESS) ? 2 : (flags & NDM_SCREEN) ? 1 : 0;
+    m->split = (flags & NDM_SPLIT) != 0;
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
     vvga_reset(&m->vga);
@@ -3817,6 +4078,16 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         return 0;
     }
     return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err);
+}
+
+u32 ndm_read_err(struct ndm *m, char *buf, u32 room)
+{
+    u32 n = 0, f = irq_save();
+
+    while (n < room && m->etail != m->ehead)
+        buf[n++] = m->eout[m->etail++ % ERR_RING];
+    irq_restore(f);
+    return n;
 }
 
 u32 ndm_read(struct ndm *m, char *buf, u32 room)

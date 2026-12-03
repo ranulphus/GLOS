@@ -12025,6 +12025,85 @@ def nboot_dual_case(profile, card, msdos=False):
         not bad
 
 
+def ndos_job_case(profile, card):
+    """N6g.1 (docs/v1/native-dos.md, N6g): a program run by `ssh pc PROG` with no terminal, whose profile says
+    machine = 1, runs in a machine of its own (GLOS-NDOS end prog=...), as an agent job would in the system VM:
+    ECHOARGS's stdout comes back as the command's output and its stderr line apart, its exit code 7 as the
+    command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
+    system VM's do (DOS-GL's HX lines). N6g.1b: GFXTEST's 13h, with no terminal to show its window, on the PC's own
+    screen (glos shot: its picture), and its end said on stdout. N6g.2: PCILIST in a machine (as PCIM.EXE, its
+    profile's) finds the same PCI functions by CF8h/CFCh and the PCI BIOS as in the system VM (PCILIST.EXE)."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndjob-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
+                                              "[program SERSAY.COM]", "machine = 1", "[program GFXTEST.EXE]",
+                                              "machine = 1", "[program PCIM.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+                                        "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCILIST.EXE",
+                                        "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCIM.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            before = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE")
+            rc, out, err = agent.ssh("C:\\TEST\\ECHOARGS.EXE from afar")
+            ended = agent.log().count("GLOS-NDOS end prog=ECHOARGS.EXE") - before
+            o, e = out.replace("\r", ""), err.replace("\r", "")
+            checks["machine"] = ended == 1
+            checks["stdout"] = o == "from afar\nnine two six int29\n"
+            checks["stderr"] = e == "echoargs: 2 arguments\n"
+            checks["code"] = rc == 7
+            if not (checks["stdout"] and checks["stderr"] and checks["code"]):
+                info += " rc=%d out=%r err=%r" % (rc, out[-120:], err[-120:])
+            rc2, _, _ = agent.ssh("SERSAY HX-NDJOB com1 from a machine")
+            log = agent.log()
+            checks["com1"] = rc2 == 0 and "\nHX-NDJOB com1 from a machine\n" in log \
+                and "GLOS-NDOS end prog=SERSAY.COM" in log
+            if not checks["com1"]:
+                info += " sersay rc=%d" % rc2
+            w, h, pix = vga_picture(gfxtest_state("13"))     # (as N6f.3's Alt+Enter case has 13h's)
+            res, out_dir = {}, os.path.join(ROOT, "out", agent.proc.run_name)
+
+            def run():
+                res["r"] = agent.ssh("C:\\TEST\\GFXTEST.EXE 13 20", timeout=300)
+            t = threading.Thread(target=run)
+            t.start()
+            found, t0, k = (None, None), time.time(), 0
+            while time.time() - t0 < 60 and t.is_alive() and (found[0] is None or found[1] >= w * h // 100):
+                time.sleep(3)
+                k += 1
+                p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
+                fn = os.path.join(out_dir, "job13-%d.png" % k)
+                open(fn, "wb").write(p.stdout)
+                found = find_picture(fn, w, h, pix, 1, 1)
+            checks["gfx-full"] = found[0] is not None and found[1] < w * h // 100
+            t.join()
+            r = res.get("r") or (255, "", "")
+            checks["gfx-ran"] = r[0] == 0 and "GFXTEST end" in r[1]
+            if not checks["gfx-full"]:
+                info += " 13h at %s, %s differ" % found
+            pv = agent.ssh("C:\\TEST\\PCILIST.EXE")
+            pm = agent.ssh("C:\\TEST\\PCIM.EXE")
+            def fns(t):                         # (the functions found by CF8h/CFCh, without the BIOS's verdict:
+                return [l.split(" bios=")[0] for l in t.replace("\r", "").split("\n")   # the PC's own BIOS may
+                        if l.startswith("PCILIST ") and " at " in l]                       # miss some, bf6's 7)
+            checks["pci"] = pm[0] == 0 and "PCILIST end" in pm[1] and " bad=0" in pm[1] and len(fns(pm[1])) >= 3 \
+                and fns(pm[1]) == fns(pv[1]) and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
+            if not checks["pci"]:
+                info += " pci vm=%r machine=%r" % (pv[1][-160:], pm[1][-160:])
+        agent.ssh("glos exit")
+    finally:
+        agent.wait()
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def ndos_case(profile, card):
     """A native machine (docs/v1/native-dos.md, native-DOS sessions, NS1: kernel/vm/ndm.c): GLOS's second V86 machine,
     no DOS under it, its INT 21h GLOS's own. Through the agent, twice (the first machine's memory and thread
@@ -18457,6 +18536,7 @@ def main():
             res += matrix(ndos_dev_case, cases, a.jobs)
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
+            res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)

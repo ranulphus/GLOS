@@ -166,6 +166,11 @@ struct sh_host {
        sector by sector, or, mending, one it can't write), or it couldn't be done. say 0: only whether it can
        be (asked first: 0 or -1). May be 0: CHKDSK then checks nothing, and says so. */
     int (*check)(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r);
+    /* (N6g.1) A host that takes lines as typed (as_typed) but runs some programs itself: 1 if the program is one,
+       asked first of the name as typed (no extension: .COM's or .EXE's; nothing searched for, so a line no
+       program of the host's is in costs nothing), then of the program found (its whole path), which the shell
+       then gives run() found, as a terminal's line has it. May be 0. */
+    int (*own_machine)(void *ctx, const char *prog);
 };
 
 /* A batch file being run (S4): where it is, how far it has got, what it was given. */

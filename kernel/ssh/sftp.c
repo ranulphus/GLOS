@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include "dos.h"
+#include "dosnat.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "sftp.h"
@@ -65,6 +66,7 @@ struct handle {
     u16 find;                                   /* (long names) a directory's search, 714Eh's handle ... */
     u8 found;                                   /* ... given (an empty root has none) */
     char lname[256];                            /* ... and its first entry's name, kept for READDIR */
+    u8 nat;                                     /* opened by the session's own DOS (dosnat.c), not the server */
 };
 
 struct sftp {
@@ -88,6 +90,8 @@ struct sftp {
     u32 len, done;
     const u8 *wdata;
     struct dos_req req;
+    struct dosnat *nat;                         /* natively: the session's own DOS for the fixed drives (dosnat.c) */
+    u8 to_nat;                                  /* ... and this request goes there */
     struct handle h[NHANDLES];
     u32 gen;
     char home[NAMES];                           /* "/C/DIR", for relative paths */
@@ -370,6 +374,7 @@ static int new_handle(struct sftp *s)
             memset(&s->h[i], 0, sizeof s->h[i]);
             s->h[i].used = 1;
             s->h[i].gen = ++s->gen;
+            s->h[i].nat = s->to_nat;            /* (its later calls go to the side that opened it) */
             return (int)i;
         }
     return -1;
@@ -400,9 +405,12 @@ static void call(struct dos_req *q, u32 k, u16 ax, u16 bx, u16 cx, u16 dx)
         q->n = k + 1;
 }
 
+/* The transfer buffer's bytes on this request's side. */
+static u32 xfer(struct sftp *s) { return s->to_nat ? dosnat_xfer_size(s->nat) : dos_xfer_size(); }
+
 static void post(struct sftp *s)
 {
-    if (dos_post(&s->req) != 0) {
+    if ((s->to_nat ? dosnat_post(s->nat, &s->req) : dos_post(&s->req)) != 0) {
         s->req.state = DR_DONE;
         s->req.error = 1;
     }
@@ -415,6 +423,9 @@ static void begin(struct sftp *s, const char *dos1, const char *dos2)
     static u8 paths[512];
     memset(&s->req, 0, sizeof s->req);
     memset(paths, 0, sizeof paths);
+    /* (natively, a fixed drive's paths go to the session's own DOS; a floppy's, a CD's, the server's) */
+    s->to_nat = (u8)(s->nat && (dos1 || dos2) && (!dos1 || dosnat_has(s->nat, dos1))
+                     && (!dos2 || dosnat_has(s->nat, dos2)));
     if (dos1)
         strcpy((char *)paths + PATH_AT, dos1);
     if (dos2)
@@ -481,7 +492,7 @@ static void find(struct sftp *s, int first, const u8 *dta)
 static void write_chunk(struct sftp *s)
 {
     struct handle *h = &s->h[s->hidx];
-    u32 k = s->len - s->done, room = dos_xfer_size() - DATA_AT;
+    u32 k = s->len - s->done, room = xfer(s) - DATA_AT;
     if (k > room)
         k = room;
     memset(&s->req, 0, sizeof s->req);
@@ -574,6 +585,7 @@ static int start(struct sftp *s, const u8 *p, u32 n)
         if ((i = find_handle(s, &r)) < 0)
             return status(s, FX_FAILURE, "no such handle"), 1;
         s->hidx = (u32)i;
+        s->to_nat = s->h[i].nat;
         break;
     case FXP_SETSTAT:
         return status(s, FX_OK, ""), 1;         /* DOS has nothing to set that we keep */
@@ -657,8 +669,8 @@ static int start(struct sftp *s, const u8 *p, u32 n)
             return status(s, FX_FAILURE, "bad read"), 1;
         if (s->off >> 32)
             return status(s, FX_EOF, ""), 1;
-        if (s->len > dos_xfer_size() - DATA_AT)
-            s->len = dos_xfer_size() - DATA_AT;
+        if (s->len > xfer(s) - DATA_AT)
+            s->len = xfer(s) - DATA_AT;
         if (s->len > 32768)
             s->len = 32768;
         memset(&s->req, 0, sizeof s->req);
@@ -849,7 +861,7 @@ static int resume(struct sftp *s)
             return 1;
         }
     case FXP_WRITE: {
-            u32 k = s->len - s->done, room = dos_xfer_size() - DATA_AT;
+            u32 k = s->len - s->done, room = xfer(s) - DATA_AT;
             if (k > room)
                 k = room;
             if (q->r[1].ax != k)
@@ -884,6 +896,8 @@ struct sftp *sftp_open(struct ssh_chan *ch)
     s->homing = 1;
     ssh_chan_hold(ch);
     dos_hold();
+    s->nat = dosnat_open();                     /* (natively: the fixed drives' calls on a thread of their own, off
+                                                   the system VM's; 0 hosted, or if it couldn't be had) */
     return s;
 }
 
@@ -891,6 +905,7 @@ struct sftp *sftp_open(struct ssh_chan *ch)
    clear and BX's bit 14); the current directory (47h, or 7147h's long names). */
 static void home_ask(struct sftp *s)
 {
+    s->to_nat = 0;                              /* (the drive and folder the system VM's DOS is in: the server's) */
     if (s->homing == 1) {
         memset(&s->req, 0, sizeof s->req);
         call(&s->req, 0, 0x1900, 0, 0, 0);
@@ -901,6 +916,7 @@ static void home_ask(struct sftp *s)
         s->req.r[0].di = PATH2_AT;
     } else {
         memset(&s->req, 0, sizeof s->req);
+        s->to_nat = 0;
         s->cur = s->lfn && !(s->nolfn >> s->drive & 1);
         call(&s->req, 0, s->cur ? 0x7147 : 0x4700, 0, 0, 0);
         s->req.r[0].si = PATH_AT;
@@ -993,6 +1009,7 @@ int sftp_service(struct sftp *s)
             if (s->h[i].used && s->h[i].dir && s->h[i].lfn && s->h[i].found) {
                 s->h[i].used = 0;               /* (long names: a directory's search given back) */
                 lfind_end(s, s->h[i].find);
+                s->to_nat = s->h[i].nat;        /* (on the side that made it) */
                 s->type = FXP_CLOSE;
                 s->phase = 8;
                 post(s);
@@ -1003,6 +1020,7 @@ int sftp_service(struct sftp *s)
                 s->h[i].used = 0;
                 memset(&s->req, 0, sizeof s->req);
                 call(&s->req, 0, 0x3E00, s->h[i].dos, 0, 0);
+                s->to_nat = s->h[i].nat;
                 s->type = FXP_CLOSE;
                 s->phase = 8;
                 post(s);
@@ -1046,6 +1064,7 @@ void sftp_close(struct sftp *s) { s->gone = 1; }
 
 void sftp_free(struct sftp *s)
 {
+    dosnat_close(s->nat);                       /* (its thread closes what's left and frees it) */
     dos_release();
     kfree(s->in);
     kfree(s);

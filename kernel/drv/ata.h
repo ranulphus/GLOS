@@ -46,6 +46,9 @@ struct ata_dev {
     char model[41], serial[21];
     unsigned char err, status;          /* the last command's error and status registers */
     unsigned resets;                    /* soft resets after a command that timed out (transfer's retry) */
+    unsigned drq_left;                  /* (diagnostics) commands refused with DRQ set at their start, and the */
+    unsigned char drq_status, drq_cmd;  /* ... status then, and the last command this driver gave the drive */
+    unsigned char last_cmd;
     unsigned short id[256];             /* IDENTIFY (PACKET) DEVICE's words */
 };
 

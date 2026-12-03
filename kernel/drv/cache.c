@@ -47,6 +47,7 @@
 #include "mm.h"
 #include "pci.h"
 #include "sched.h"
+#include "timer.h"
 #include "vm.h"
 
 #define KEEP_FREE   512u                        /* frames the cache leaves free (2 MB) */
@@ -1061,10 +1062,24 @@ static int harmless(u8 cmd)                     /* ATA commands that never chang
     return cmd >= 0x10 && cmd <= 0x1F;         /* recalibrate */
 }
 
+static u8 last_cmd, last_inside;               /* (diagnostics) the last command byte the port watch saw */
+static u32 last_at;
+
+/* The last command written to a watched port: (byte | inside << 8 | 0x10000 if any), its tick in *at. */
+u32 cache_last_cmd(u32 *at)
+{
+    *at = last_at;
+    return last_at ? (u32)last_cmd | (u32)last_inside << 8 | 0x10000u : 0;
+}
+
 void cache_port_out(u16 port, u8 v)
 {
     static u32 logged;
     u32 i;
+    if (c.ports_on)
+        for (i = 0; i < c.nports; i++)
+            if (c.ports[i] == port)
+                last_cmd = v, last_inside = (u8)c.inside, last_at = timer_ticks() | 1;
     if (!c.ports_on || c.inside)
         return;
     for (i = 0; i < c.nports; i++)
