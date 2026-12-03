@@ -2030,8 +2030,12 @@ static void text_bda(u32 cols, u32 rows, u32 cell)
    0, or -1. */
 static int text_480(u32 rows)
 {
-    static const u8 vregs[][2] = { { 0x04, 0x54 }, { 0x05, 0x80 }, { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
+    static const u8 vregs[][2] = { { 0x06, 0x0B }, { 0x07, 0x3E }, { 0x10, 0xEA },
                                    { 0x11, 0x8C }, { 0x12, 0xDF }, { 0x15, 0xE7 }, { 0x16, 0x04 } };
+    /* (the sync as text_native's: 640x480's at 656 (character 82) and 752 (94), each the text pipeline's skew later,
+       4 on Matrox, 3 elsewhere. Mode 12h's graphics place, 2 later, left the ViRGE's 80x30 a character and a half
+       right on the VW195: 2 columns cut on the right, bench C 2026-12-03, the owner at the monitor) */
+    u32 skew = own_family() && !strcmp(own_family(), "matrox") ? 4u : 3u;
     struct rmregs r;
     u32 i, hz;
     u8 v;
@@ -2049,6 +2053,8 @@ static int text_480(u32 rows)
     outb(0x3D4, 0x11), v = inb(0x3D5), outb(0x3D5, (u8)(v & 0x7F));
     for (i = 0; i < ARRAY_SIZE(vregs); i++)
         cr_wr(vregs[i][0], vregs[i][1]);
+    cr_wr(0x04, (u8)(82 + skew));
+    cr_wr(0x05, (u8)(0x80 | ((94 + skew) & 0x1F)));     /* (the blank's end's bit 5, as mode 12h's) */
     cr_wr(0x09, rows == 60 ? 0x47 : 0x4F);
     cr_wr(0x0A, rows == 60 ? 0x06 : 0x0E), cr_wr(0x0B, rows == 60 ? 0x07 : 0x0F);
     text_bda(80, rows, rows == 60 ? 8 : 16);
