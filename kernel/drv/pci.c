@@ -317,10 +317,13 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
                                            : d->vendor == 0x10DE && (d->device == 0x0322 || d->device == 0x014F)
                                              ? 128u << 20
                                            : d->vendor == 0x10DE && d->device == 0x0391 ? 256u << 20 : 32u << 20;
-            int matrox_fb = d->vendor == 0x102B && k == 0;      /* (Matrox's G-series: BAR 0 is the framebuffer,
-                                                   whatever its flags say: 86Box's G100 has it not prefetchable) */
+            /* (BAR 0 is the framebuffer whatever its flags say on Matrox's G-series (86Box's G100 has it not
+               prefetchable) and on S3's ViRGE family, whose one 64 MB BAR has its registers at +16 MB and so isn't
+               marked prefetchable: the Trio3D (5333:8904) on bench A wasn't found at all, DOS-GL 2026-12-03. The
+               16 MB cap above keeps a range off those registers.) */
+            int fb0 = (d->vendor == 0x102B || d->vendor == 0x5333) && k == 0;
             int mem = bar_mem32(d, k, &next);
-            if (!b || !mem || (!(b & 8) && !matrox_fb))         /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
+            if (!b || !mem || (!(b & 8) && !fb0))               /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
                 continue;
             size = bar_size(d, k);
             if (size < (1u << 20) || (size & (size - 1)))
