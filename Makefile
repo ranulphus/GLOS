@@ -176,6 +176,9 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/crypto_kat.c $(TINYSSH_SRCS) && build/host/crypto_kat
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint \
 	  -o build/host/secstore_test tests/host/secstore_test.c kernel/core/secstore.c $(TINYSSH_SRCS) && build/host/secstore_test
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint \
+	  -o build/host/sshpw_test tests/host/sshpw_test.c kernel/ssh/sshkeys.c kernel/ssh/sshbuf.c kernel/ssh/sshpw.c \
+	  $(TINYSSH_SRCS) && build/host/sshpw_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/gfx_test \
 	  tests/host/gfx_test.c tests/host/qdev.c $(GFX_SRCS) kernel/lib/png.c && build/host/gfx_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/wm_test \
@@ -522,7 +525,7 @@ icons:
 
 # The SSH layer (kernel/ssh) on host sockets against OpenSSH's client
 # (tests/host/sshd_test.sh): native, on the host, which has ssh.
-SSH_SRCS := kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c
+SSH_SRCS := kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c kernel/ssh/sshpw.c
 build/host/sshd: tests/host/sshd.c $(SSH_SRCS) $(wildcard kernel/ssh/*.h) $(TINYSSH_SRCS)
 	@mkdir -p build/host
 	$(Q)echo "  CC      $@"
@@ -696,7 +699,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c \
          kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
-         kernel/ssh/sshd.c \
+         kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
          kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/umapage.c \
          kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vdev.c kernel/vm/vcon.c \
          kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/ehci.c kernel/drv/cmi8738.c kernel/drv/es1371.c kernel/drv/ess.c kernel/drv/opti.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ich97.c kernel/drv/via686.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \

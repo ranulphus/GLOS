@@ -2168,7 +2168,7 @@ class Agent:
     """GLOS headless (the agent) in a background Loop A run with the test keys,
     and OpenSSH's ssh to it through SLiRP's forward of port 22 (on the host)."""
 
-    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300):
+    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300, keys=None):
         import socket
         import tempfile
         s = socket.socket()
@@ -2177,7 +2177,8 @@ class Agent:
         s.close()
         self.proc = run(name, os.environ.get("SSH_EXTRA", "").split() + [
             "--machine", profile, "--net", card, "--net-fwd", "%d:22" % self.port, "--timeout", str(timeout),
-            "--idle", str(idle)] + (GLOS_FILES + KEYS if files else []) + args, background=True)   # (files: a native
+            "--idle", str(idle)] + (GLOS_FILES + (KEYS if keys is None else keys) if files else []) + args,
+            background=True)                    # (files: a native
                                                                     # boot's disk has them: --hdd takes none)
         self.autoexec = NATIVE and files        # (a native run's RUN.BAT is run by GLOS, after it starts: listening)
         self.serial = os.path.join(ROOT, "out", self.proc.run_name, "serial.log")
@@ -2291,6 +2292,96 @@ def xfer_case(profile, boot):
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("xfer-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+
+
+def sshkeys_case(profile, card):
+    """A host key of its own and password logins (the owner, 2026-12-03; kernel/ssh/sshauth.c): GLOS started with no
+    KEYS\\HOSTKEY makes one (SETUP's KEYS\\SEED.BIN on the bf6, none on the 486: made all the same, said thin),
+    writes HOSTKEY and HOSTKEY.PUB, and then takes connections with it; KEYS\\PASSWD's password logs in as glos,
+    three wrong ones are refused a second apart, keys go on, and [ssh] passwords = off takes passwords away."""
+    import hashlib
+    import tempfile
+    import time
+    tag = "%s-%s" % (profile, card)
+    tmp = tempfile.mkdtemp()
+    put = os.path.join(ROOT, "out", "bat", "sshkeys-" + tag)    # (what goes on the PC's disk: the dev container sees
+    os.makedirs(put, exist_ok=True)                             # the tree, not the host's /tmp)
+    salt = bytes(range(16))
+    pwline = "glos:pbkdf2-sha256:1000:%s:%s\r\n" % (salt.hex(), hashlib.pbkdf2_hmac("sha256", b"secret12", salt, 1000).hex())
+    open(os.path.join(put, "PASSWD"), "w", newline="").write(pwline)
+    keys = ["--file", "tests/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS", "--file", os.path.join(put, "PASSWD") + "=/TEST/KEYS/PASSWD"]
+    seeded = profile == "bf6"
+    if seeded:
+        open(os.path.join(put, "SEED.BIN"), "wb").write(os.urandom(32))
+        keys += ["--file", os.path.join(put, "SEED.BIN") + "=/TEST/KEYS/SEED.BIN"]
+    agent = Agent("sshkeys-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshkeys", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                    "--cmd", "SERSAY HX-DONE 0"], timeout=900, keys=keys)
+    checks, info = {"listen": agent.listening()}, ""
+    known = os.path.join(tmp, "known")
+    for name, word in (("right", "secret12"), ("wrong", "secret13")):
+        open(os.path.join(tmp, "askpass-" + name), "w").write("#!/bin/sh\necho %s\n" % word)
+        os.chmod(os.path.join(tmp, "askpass-" + name), 0o755)
+    base = ["ssh", "-p", str(agent.port), "-o", "UserKnownHostsFile=" + known, "-o", "ConnectTimeout=60",
+            "-o", "LogLevel=ERROR"]
+    bykey = base + ["-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-i", agent.key]
+    bypw = base + ["-o", "StrictHostKeyChecking=yes", "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                   "-o", "KbdInteractiveAuthentication=no", "-o", "NumberOfPasswordPrompts=3", "-o", "BatchMode=no"]
+
+    def pw(which, cmd):
+        env = dict(os.environ, SSH_ASKPASS=os.path.join(tmp, "askpass-" + which), SSH_ASKPASS_REQUIRE="force")
+        p = subprocess.run(bypw + ["glos@127.0.0.1", cmd], capture_output=True, timeout=180, env=env, stdin=subprocess.DEVNULL)
+        return p.returncode, p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
+
+    def fp_of(line):
+        k = os.path.join(tmp, "k.pub")
+        open(k, "w").write(line.strip() + "\n")
+        p = subprocess.run(["ssh-keygen", "-l", "-f", k], capture_output=True)
+        m = re.search(r"SHA256:(\S+)", p.stdout.decode())
+        return m.group(1) if m else ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+            time.sleep(1)
+        m = re.search(r"GLOS-SSH hostkey made key=SHA256:(\S+) seeded=(\d) events=(\d+)", agent.log())
+        checks["made"] = m is not None and m.group(2) == ("1" if seeded else "0")
+        made = m.group(1) if m else ""
+        if m:
+            info += " events=%s" % m.group(3)
+        p = subprocess.run(base + ["-o", "StrictHostKeyChecking=accept-new", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                                   "-i", agent.key, "glos@127.0.0.1", "TYPE C:\\TEST\\KEYS\\HOSTKEY.PUB"],
+                           capture_output=True, timeout=180)
+        pub = p.stdout.decode("latin-1")
+        checks["pub"] = p.returncode == 0 and pub.startswith("ssh-ed25519 ") and made != "" and fp_of(pub) == made
+        checks["known"] = os.path.exists(known) and made != "" and fp_of(open(known).read().split(" ", 1)[1]) == made
+        p = subprocess.run(bykey + ["glos@127.0.0.1", "TYPE C:\\TEST\\KEYS\\HOSTKEY"], capture_output=True, timeout=180)
+        open(os.path.join(tmp, "hostkey"), "w").write(p.stdout.decode("latin-1").replace("\r", ""))
+        os.chmod(os.path.join(tmp, "hostkey"), 0o600)
+        q = subprocess.run(["ssh-keygen", "-y", "-f", os.path.join(tmp, "hostkey")], capture_output=True)
+        checks["hostkey"] = q.returncode == 0 and fp_of(q.stdout.decode()) == made     # (what the next start reads)
+        rc, out, _ = pw("right", "VER")
+        checks["password"] = rc == 0 and "GLOS" in out
+        t0 = time.time()
+        rc, _, _ = pw("wrong", "VER")
+        took = time.time() - t0
+        info += " wrong=%.1fs" % took
+        checks["wrong"] = rc == 255 and took >= 1.9
+        checks["keys"] = subprocess.run(bykey + ["glos@127.0.0.1", "VER"], capture_output=True, timeout=180).returncode == 0
+        checks["off"] = subprocess.run(bykey + ["glos@127.0.0.1", "glos config set ssh passwords off"], capture_output=True,
+                                       timeout=180).returncode == 0
+        rc, _, err = pw("right", "VER")
+        checks["not-offered"] = rc == 255 and "(publickey)" in err
+        checks["exit"] = subprocess.run(bykey + ["glos@127.0.0.1", "glos exit"], capture_output=True, timeout=180).returncode == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["log"] = "GLOS-SSH off reason=no-hostkey" in text and "auth ok user=glos password" in text \
+        and "auth fail password tries=2" in text and "GLOS-SSH password set iterations=1000" in text
+    warns = [w for w in re.findall(r"GLOS-WARN \S+", text) if w != "GLOS-WARN ssh-hostkey-thin"]
+    checks["clean"] = "GLOS-PANIC" not in text and not warns and (("GLOS-WARN ssh-hostkey-thin" in text) != seeded)
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("sshkeys-" + tag, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
 
 
 def reboot_case(profile, card):
@@ -18145,6 +18236,8 @@ def main():
                                                                if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
+            return 0 if all(r[1] for r in matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
             return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
@@ -18166,6 +18259,7 @@ def main():
         res = matrix(ssh_case, SSH_CASES, a.jobs)
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
+            res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

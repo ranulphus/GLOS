@@ -25,6 +25,7 @@
 #include <unistd.h>
 
 #include "randombytes.h"
+#include "crypto_sign_ed25519.h"
 #include "ssh.h"
 #include "sshbuf.h"
 
@@ -203,8 +204,44 @@ static void x_gone(struct ssh_chan *ch)
         drop_job(j);
 }
 
+/* Password logins (the owner, 2026-12-03): KEYS\PASSWD's line given as the fourth argument; "off" fifth: as GLOS
+   with [ssh] passwords = off. */
+static struct ssh_passwd passwd;
+static int passwd_have, passwd_off;
+
+static int x_password(void *io, const uint8_t *pw, uint32_t len)
+{
+    (void)io;
+    if (!passwd_have || passwd_off)
+        return -1;
+    return !pw ? 1 : ssh_passwd_check(&passwd, pw, len);
+}
+
+static uint32_t x_msec(void) { return (uint32_t)now_ms(); }
+
 static const struct ssh_ops ops = { x_alloc, x_free, x_send, x_log, x_exec, x_subsystem, x_data, x_eof, x_gone, x_tcpip,
-                                    0, 0 };
+                                    0, 0, x_password, x_msec };
+
+/* sshd --make-key FILE COMMENT: an ed25519 key by GLOS's own writer (kernel/ssh/sshkeys.c), FILE and FILE.pub, as
+   GLOS makes its host key at first start; ssh-keygen must read it (tests/host/sshd_test.sh). */
+static int make_key(const char *path, const char *comment)
+{
+    static char text[1024], pub[200], pubpath[256];
+    uint8_t sk[64], pk[32];
+    uint32_t check, n, m;
+    FILE *f;
+    crypto_sign_ed25519_keypair(pk, sk);
+    randombytes(&check, sizeof check);
+    n = ssh_format_privkey(text, sizeof text, sk, pk, check, comment);
+    m = ssh_format_pubkey(pub, sizeof pub, pk, comment);
+    snprintf(pubpath, sizeof pubpath, "%s.pub", path);
+    if (!n || !m || !(f = fopen(path, "wb")) || fwrite(text, 1, n, f) != n || fclose(f) != 0
+        || !(f = fopen(pubpath, "wb")) || fwrite(pub, 1, m, f) != m || fclose(f) != 0) {
+        perror(path);
+        return 2;
+    }
+    return 0;
+}
 
 /* The jobs that produce output over time. */
 static void run_jobs(void)
@@ -271,9 +308,21 @@ int main(int argc, char **argv)
     char *t;
     int ls, one = 1, i;
 
-    if (argc != 4) {
-        fprintf(stderr, "usage: sshd PORT HOSTKEY AUTHKEYS\n");
+    if (argc == 4 && !strcmp(argv[1], "--make-key"))
+        return make_key(argv[2], argv[3]);
+    if (argc < 4 || argc > 6) {
+        fprintf(stderr, "usage: sshd PORT HOSTKEY AUTHKEYS [PASSWD [off]] | sshd --make-key FILE COMMENT\n");
         return 2;
+    }
+    if (argc >= 5) {
+        t = slurp(argv[4], &n);
+        if (ssh_parse_passwd(t, n, &passwd) != 0) {
+            fprintf(stderr, "sshd: bad PASSWD %s\n", argv[4]);
+            return 2;
+        }
+        free(t);
+        passwd_have = 1;
+        passwd_off = argc == 6 && !strcmp(argv[5], "off");
     }
     t = slurp(argv[2], &n);
     if (ssh_parse_privkey(t, n, srv.host_sk, srv.host_pk) != 0) {
@@ -332,6 +381,14 @@ int main(int argc, char **argv)
                 ssize_t k = read(cl->fd, buf, sizeof buf);
                 if (k <= 0 || ssh_conn_input(cl->conn, buf, (uint32_t)k) != 0) {
                     if (cl->out_len)            /* a last DISCONNECT */
+                        (void)!write(cl->fd, cl->out, cl->out_len);
+                    close_client(cl);
+                    continue;
+                }
+            } else {
+                uint8_t none = 0;               /* (a turn with no bytes: a wrong password's late answer) */
+                if (ssh_conn_input(cl->conn, &none, 0) != 0) {
+                    if (cl->out_len)
                         (void)!write(cl->fd, cl->out, cl->out_len);
                     close_client(cl);
                     continue;
