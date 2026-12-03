@@ -11763,7 +11763,9 @@ def nboot_setupexe_case(profile, card):
     os.makedirs(d, exist_ok=True)
     disk = os.path.join(d, "c.img")
     auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0"])
-    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "SERSAY HX-DONE 0"])
+    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "C:\\SETUP\\SETUP.EXE /LOG",
+                                            "SERSAY HX-DONE 0"])
+    newer = batfile(tag + "/NEWER.TXT", ["a file the update brings"])
     cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source", "[net]", "hostname = glos-setup"])
     gold = subprocess.run([os.path.join(MGA, "tools/loopa/mkgolden.sh")], capture_output=True,
                           cwd=MGA).stdout.decode().strip().splitlines()[-1]
@@ -11836,12 +11838,23 @@ def nboot_setupexe_case(profile, card):
     checks["native"] = "GLOS-NATIVE step=kernel" in serial
     if not checks["native"]:
         info += " start=%r" % serial[-300:]
-    # 3: 2 at the menu: FreeDOS (its AUTOEXEC.BAT now a line on COM1)
-    subprocess.run(["mcopy", "-o", "-i", img, auto2, "::AUTOEXEC.BAT"], capture_output=True,
-                   env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
-    st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "120", "--idle", "100",
-                                 "--keys", "@GLOS-BOOT menu choices,1:0x03"])
+    # 3: 2 at the menu: FreeDOS, and SETUP again: the update (S2), chosen first now that C:\GLOS has a GLOS.CFG.
+    # A file new on the medium arrives; GLOS.CFG, KEYS\ and the boot sectors stay as they were.
+    mtenv = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+    subprocess.run(["mcopy", "-o", "-i", img, auto2, "::AUTOEXEC.BAT"], capture_output=True, env=mtenv)
+    subprocess.run(["mcopy", "-o", "-i", img, newer, "::SETUP/GLOS/NEWER.TXT"], capture_output=True, env=mtenv)
+    before = {f: mread(f) for f in ("::GLOS/GLOS.CFG", "::GLOS/KEYS/PASSWD", "::GLOS/KEYS/SEED.BIN", "::GLOS/BOOTSECT.DOS")}
+    sector = open(disk, "rb").read()[start * 512:start * 512 + 512]
+    st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "300", "--idle", "200", "--keys", ",".join([
+        "@GLOS-BOOT menu choices", "1:0x03", "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter,
+        "@HX-SETUP screen=Update GLOS", enter, "@HX-SETUP screen=Done", enter])])
     checks["dos-again"] = "HX-FREEDOS started" in serial
+    checks["update"] = "HX-SETUP step=done" in serial and "HX-DONE 0" in serial and "HX-SETUP error" not in serial \
+        and mread("::GLOS/NEWER.TXT").startswith(b"a file the update brings")
+    if not checks["update"]:
+        info += " update=%r" % serial[-300:]
+    checks["update-kept"] = all(mread(f) == b for f, b in before.items()) \
+        and open(disk, "rb").read()[start * 512:start * 512 + 512] == sector
     failed = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
                                info), not failed

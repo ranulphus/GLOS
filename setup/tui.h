@@ -36,6 +36,7 @@ int tui_choose(const char *title, const char *intro, const char *const *items, u
 int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide);
 /* A message: Enter (1) or Esc (0). */
 int tui_say(const char *title, const char *text, int warn);
+int tui_button(const char *title, const char *text, int warn, const char *button);     /* (its button's word) */
 /* A progress dialog: the box drawn once (tui_progress_begin), its bar and line then (tui_progress). */
 void tui_progress_begin(const char *title, const char *what);
 void tui_progress(unsigned long done, unsigned long total, const char *line);

@@ -498,7 +498,7 @@ int main(int argc, char **argv)
             n = installed[0];
             sprintf(msg, "GLOS's files on drive %c: are replaced by these; its settings (GLOS.CFG), keys and "
                     "password stay as they are.", 'A' + n - 1);
-            if (!tui_say("Update GLOS", msg, 0))
+            if (!tui_button("Update GLOS", msg, 0, "Update"))
                 continue;
             if (install(n, 1) != 0)
                 break;
@@ -516,7 +516,7 @@ int main(int argc, char **argv)
                 "%d seconds\n  Password:      set\n\nDOS's files are not changed. The drive's boot sector is kept as "
                 "%c:\\GLOS\\BOOTSECT.DOS. Enter installs; Esc goes back.", 'A' + n - 1, name,
                 start_glos ? "GLOS" : "DOS", wait_secs, 'A' + n - 1);
-        if (!tui_say("Install?", msg, 0))
+        if (!tui_button("Install?", msg, 0, "Install"))
             continue;
         if (install(n, 0) != 0)
             break;

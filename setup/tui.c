@@ -198,7 +198,7 @@ static void said(const char *title)
 int tui_choose(const char *title, const char *intro, const char *const *items, unsigned n, unsigned at,
                unsigned long off)
 {
-    unsigned w = 64, x = (80 - 64) / 2, lines = intro ? measure(w - 4, intro) : 0, h = lines + n + 4 + (lines ? 1 : 0);
+    unsigned w = 64, x = (80 - 64) / 2, lines = intro ? measure(w - 4, intro) : 0, h = lines + n + 4;
     unsigned y = (25 - h) / 2, i, k;
 
     if (at >= n)
@@ -243,7 +243,7 @@ int tui_choose(const char *title, const char *intro, const char *const *items, u
 
 int tui_ask(const char *title, const char *intro, const char *label, char *buf, unsigned room, int hide)
 {
-    unsigned w = 64, x = (80 - 64) / 2, lines = intro ? measure(w - 4, intro) : 0, h = lines + 6;
+    unsigned w = 64, x = (80 - 64) / 2, lines = intro ? measure(w - 4, intro) : 0, h = lines + 5;
     unsigned y = (25 - h) / 2, fx = x + 3 + (unsigned)strlen(label), fw = x + w - 3 - fx, n = (unsigned)strlen(buf), k, i;
 
     tui_frame(title, "Type, then Enter: go on   Esc: back");
@@ -278,12 +278,20 @@ int tui_ask(const char *title, const char *intro, const char *label, char *buf, 
 
 int tui_say(const char *title, const char *text, int warn)
 {
+    return tui_button(title, text, warn, "OK");
+}
+
+int tui_button(const char *title, const char *text, int warn, const char *button)
+{
     unsigned w = 64, x = (80 - 64) / 2, lines = measure(w - 4, text), h = lines + 4, y = (25 - h) / 2, k;
+    unsigned bw = (unsigned)strlen(button) + 4;
 
     tui_frame(title, "Enter: go on   Esc: back");
     tui_dialog(x, y, w, h, title);
     tui_wrap(x + 2, y + 1, w - 4, text, warn ? A_WARN : A_DLG);
-    tui_text(x + (w - 8) / 2, y + h - 2, "< OK >", A_SEL, 0);
+    tui_text(x + (w - bw) / 2, y + h - 2, "< ", A_SEL, 0);
+    tui_text(x + (w - bw) / 2 + 2, y + h - 2, button, A_SEL, 0);
+    tui_text(x + (w - bw) / 2 + bw - 2, y + h - 2, " >", A_SEL, 0);
     said(title);
     for (;;) {
         k = tui_key();
