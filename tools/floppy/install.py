@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """install.py HOST: GLOS put on a PC's hard disk over the network (docs/floppy.md).
+The way to install is native: --native, below, from the native floppy, a USB stick or a CD (hosted mode's end,
+step 4: docs/v1/native-dos.md). The setup floppy's way, GLOS.EXE from a DOS, stays until step 2 retires it.
 
 The PC has been started from GLOS's setup floppy (make floppy: build/floppy/glos1440.img), so GLOS runs there
 with its network, SSH and SFTP, and answers as HOST (glos-setup.local, or its address). From this computer:

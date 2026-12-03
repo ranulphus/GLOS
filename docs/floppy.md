@@ -4,6 +4,12 @@ A floppy (3.5" 1.44 MB or 5.25" 1.2 MB) that boots a PC into GLOS with its netwo
 can be put on the PC's hard disk from another computer, over SSH and SFTP. For bench PCs, and any PC with a floppy drive and a network card GLOS
 drives (NE2000 and its clones, ISA or PCI; the RTL8139 family; Intel's PRO/100).
 
+**The way to install GLOS is native** (hosted mode's end, step 4: [v1/native-dos.md](v1/native-dos.md)): start it
+with no DOS from the native floppy ([below](#with-no-dos-since-2026-11-24)), a USB stick (`make usb-stick`) or a
+CD ([below](#from-a-cd-since-2026-11-26)), then `DISK n INSTALL` or `install.py`. The FreeDOS floppy described
+first here starts GLOS.EXE from DOS (hosted): it stays, with hosted GLOS on the benches as their remote rescue,
+until step 2 retires both (the owner decides when).
+
 GLOS itself is small enough for it: `GLOS.EXE` (55 KB) and `GLOSK.BIN` (780 KB; 400 KB packed) are the whole of
 GLOS with its network, SSH and SFTP. The programs (Files, the Terminal and the rest: about 4.5 MB) go to the hard
 disk.

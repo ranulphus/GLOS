@@ -1988,6 +1988,10 @@ and the custom display case on the G400 (an own timing, the EDID override writte
 mode set from it), each with `LOOPA_NATIVE=0` for its own commands. jobs.py keeps its hosted variant for these
 until step 2; they go with it.
 
+**Step 4, first part (2026-12-03):** `docs/floppy.md` and `install.py`'s help say that the way to install is
+native (the native floppy, a USB stick or a CD, then `DISK n INSTALL` or `install.py --native`), and that the
+FreeDOS setup floppy's hosted way stays only until step 2. The user guide's install pages come after UAT.
+
 **Step 3 as built, first part (2026-12-02): the DOS server's requests on a thread of their own**
 (`kernel/dos/dosnat.c`). Natively the server's requests were made by the resident stub in the system VM while it
 idled: each waited for the VM's thread, and the P3's SFTP put 64 KB in 20 s (COPY, inside a session, was fast
