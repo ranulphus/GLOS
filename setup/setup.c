@@ -17,6 +17,7 @@
 #include <conio.h>
 #include <dos.h>
 #include <i86.h>
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,6 +166,38 @@ static int find_source(const char *argv0)
         return 0;
     strcat(src, "\\GLOS");
     return has_glos(src) ? 0 : -1;
+}
+
+/* (S5) Under GLOS, as SETUP.BAT did: GLOS's boot CD's \GLOS where a drive has GLOSCD.ID in its root (DISK's
+   /FROM:), else the GLOS running, its COMMAND.COM's folder (the floppy's or the stick's A:\GLOS: no GLOS.EXE there,
+   and GLOSLDR.SYS in the root; DISK takes the running GLOS's own). 0, or -1. */
+static int from_cd;
+static int under_glos(void);
+
+static int glos_source(void)
+{
+    char p[160], *b, *comspec = getenv("COMSPEC");
+    int d;
+
+    for (d = 'C'; d <= 'Z'; d++) {
+        snprintf(p, sizeof p, "%c:\\GLOSCD.ID", d);
+        if (dos_exists(p)) {
+            snprintf(src, sizeof src, "%c:\\GLOS", d);
+            snprintf(p, sizeof p, "%s\\GLOSK.BIN", src);
+            if (dos_exists(p)) {
+                from_cd = 1;
+                return 0;
+            }
+        }
+    }
+    if (!comspec || strlen(comspec) >= sizeof src)
+        return -1;
+    strcpy(src, comspec);
+    if (!(b = strrchr(src, '\\')))
+        return -1;
+    *b = 0;
+    snprintf(p, sizeof p, "%s\\GLOSK.BIN", src);
+    return dos_exists(p) ? 0 : -1;
 }
 
 /* What isn't copied as it is: GLOS.CFG (written from cfg), a medium's host key, password and seed (each PC its
@@ -425,11 +458,40 @@ static int one_item(const char *path, const char *rel, unsigned long size, void 
 }
 
 /* GLOS's files, GLOS.CFG, the password and the seed (a new install), where the targets above put them */
+/* KEYS\PASSWD's line (CR LF ended) and SEED.BIN's 32 bytes: the password's hash, its salt from the seed so far
+   (GLOS's SSH server's format); then the seed, with the derived key (never the password itself). The password
+   and the key are wiped. */
+static void make_keys(char *line, unsigned room, unsigned char sd[32])
+{
+    unsigned char salt[16], dk[32];
+
+    tui_progress_begin("The password", "Making the password's hash (a few seconds):");
+    stir();
+    {
+        struct sha256 c = seed;
+
+        sha256_add(&c, "salt", 4);
+        sha256_end(&c, dk);
+        memcpy(salt, dk, 16);
+    }
+    pbkdf2_sha256((const unsigned char *)password, (unsigned)strlen(password), salt, 16, ITERATIONS, dk, hash_tick);
+    memset(password, 0, sizeof password);
+    snprintf(line, room, "glos:pbkdf2-sha256:%lu:", ITERATIONS);
+    hex(line + strlen(line), salt, 16);
+    strcat(line, ":");
+    hex(line + strlen(line), dk, 32);
+    strcat(line, "\r\n");
+    stir();
+    sha256_add(&seed, dk, 32);
+    sha256_end(&seed, sd);
+    memset(dk, 0, sizeof dk);
+}
+
 static int put_files(int update, const unsigned char *keep_mbr, int disk_no)
 {
     char path[64], line[200];
     unsigned files;
-    unsigned char salt[16], dk[32], sd[32];
+    unsigned char sd[32];
 
     updating = update;
     dos_tree_size(src, &total_bytes, &files, skip);
@@ -456,32 +518,15 @@ static int put_files(int update, const unsigned char *keep_mbr, int disk_no)
     cfg_set("boot", "timeout", line);
     if (t_data("GLOS\\GLOS.CFG", cfg, (unsigned)strlen(cfg)) != 0)
         return -1;
-    /* the password's hash, its salt from the seed so far (KEYS\PASSWD: GLOS's SSH server's format) */
-    tui_progress_begin("The password", "Making the password's hash (a few seconds):");
-    stir();
-    {
-        struct sha256 c = seed;
-
-        sha256_add(&c, "salt", 4);
-        sha256_end(&c, dk);
-        memcpy(salt, dk, 16);
-    }
-    pbkdf2_sha256((const unsigned char *)password, (unsigned)strlen(password), salt, 16, ITERATIONS, dk, hash_tick);
-    memset(password, 0, sizeof password);
+    make_keys(line, sizeof line, sd);
     if (t_mkdir("GLOS\\KEYS") != 0)
         return -1;
-    snprintf(line, sizeof line, "glos:pbkdf2-sha256:%lu:", ITERATIONS);
-    hex(line + strlen(line), salt, 16);
-    strcat(line, ":");
-    hex(line + strlen(line), dk, 32);
-    strcat(line, "\r\n");
     if (t_data("GLOS\\KEYS\\PASSWD", line, (unsigned)strlen(line)) != 0)
         return -1;
-    stir();
-    sha256_add(&seed, dk, 32);                  /* (never the password itself) */
-    sha256_end(&seed, sd);
+    memset(line, 0, sizeof line);
     if (t_data("GLOS\\KEYS\\SEED.BIN", sd, 32) != 0)
         return -1;
+    memset(sd, 0, sizeof sd);
     tui_serial("HX-SETUP step=keys");
     return 0;
 }
@@ -744,6 +789,78 @@ static int install_disk(int erase, int disk_no)
     return 0;
 }
 
+/* (S5) Under GLOS (its own floppy, USB stick or CD started it: OS_NAME=GLOS, the native loader's): SETUP writes no
+   sector itself. The disk's partition, format, files and boot code are GLOS's DISK command's (DISK n INSTALL), run
+   by EXEC of GLOS's COMMAND.COM (/C), whose DOS calls GLOS's DOS makes while SETUP waits (docs/v1/setup.md). The
+   password's line and the seed go to DISK in that COMMAND.COM's environment (GLOS_SETUP_PASSWD, GLOS_SETUP_SEED),
+   never on a command line, which may be said or logged. */
+static int under_glos(void)
+{
+    const char *o = getenv("OS_NAME");
+
+    return o && !stricmp(o, "GLOS");
+}
+
+static int install_by_disk(int erase, int disk_no)
+{
+    static char env_pw[240], env_seed[96], cmd[128], *envp[64];
+    char line[200], hs[72], *comspec = getenv("COMSPEC");
+    unsigned char sd[32];
+    unsigned n = 0, i;
+    int rc;
+
+    if (!comspec || !comspec[0]) {
+        snprintf(msg, sizeof msg, "COMSPEC isn't set: GLOS's COMMAND.COM can't be found.");
+        return -1;
+    }
+    snprintf(cmd, sizeof cmd, "DISK %d INSTALL %s%s%s /SET:net.hostname=%s /SET:boot.default=%s "
+             "/SET:boot.timeout=%d /Y", disk_no, erase ? "/ERASE" : "/FREE", from_cd ? " /FROM:" : "",
+             from_cd ? src : "", name, start_glos ? "glos" : "dos", wait_secs);
+    if (strlen(cmd) > 120) {                    /* (a DOS command line's 126 bytes, with "/C ") */
+        snprintf(msg, sizeof msg, "The DISK command is too long for DOS's command line (GLOS's folder %s).", src);
+        return -1;
+    }
+    make_keys(line, sizeof line, sd);
+    line[strcspn(line, "\r\n")] = 0;           /* (DISK ends the line) */
+    hex(hs, sd, 32);
+    memset(sd, 0, sizeof sd);
+    snprintf(env_pw, sizeof env_pw, "GLOS_SETUP_PASSWD=%s", line);
+    snprintf(env_seed, sizeof env_seed, "GLOS_SETUP_SEED=%s", hs);
+    memset(line, 0, sizeof line);
+    memset(hs, 0, sizeof hs);
+    for (i = 0; environ && environ[i] && n < 60; i++)       /* SETUP's own environment, and the two */
+        if (strncmp(environ[i], "GLOS_SETUP_", 11))
+            envp[n++] = environ[i];
+    envp[n++] = env_pw;
+    envp[n++] = env_seed;
+    envp[n] = 0;
+    snprintf(msg, sizeof msg, "HX-SETUP disk-cmd %s", cmd);
+    tui_serial(msg);
+    tui_end();                                  /* (DISK says its steps on the screen) */
+    printf("GLOS Setup: GLOS's DISK command puts GLOS on disk %d.\n\n", disk_no);
+    rc = (int)spawnle(P_WAIT, comspec, comspec, "/C", cmd, (char *)0, envp);
+    memset(env_pw, 0, sizeof env_pw);
+    memset(env_seed, 0, sizeof env_seed);
+    snprintf(msg, sizeof msg, "HX-SETUP disk-done code=%d", rc);
+    tui_serial(msg);
+    if (rc != 0) {
+        printf("\nPress a key.\n");
+        (void)getch();
+    }
+    tui_start();
+    if (rc < 0) {
+        snprintf(msg, sizeof msg, "GLOS's COMMAND.COM (%s) couldn't be started.", comspec);
+        return -1;
+    }
+    if (rc != 0) {
+        snprintf(msg, sizeof msg, "GLOS's DISK command stopped (exit code %d), having said why. The disk may have GLOS's "
+                 "partition on it, empty or part copied: run GLOS Setup again.", rc);
+        return -1;
+    }
+    tui_serial("HX-SETUP step=keys");
+    return 0;
+}
+
 static int find_installed(int *drives, unsigned room)
 {
     char p[24];
@@ -754,6 +871,8 @@ static int find_installed(int *drives, unsigned room)
         struct drive d;
 
         snprintf(p, sizeof p, "%c:\\GLOS\\GLOS.CFG", 'A' + k - 1);
+        if (under_glos() && (src[0] & 0xDF) == 'A' + k - 1)
+            continue;                           /* (the stick GLOS started from is the medium, not an install) */
         if (dos_drive(k, &d) == 0 && d.fixed && dos_exists(p))
             drives[n++] = k;
     }
@@ -763,10 +882,14 @@ static int find_installed(int *drives, unsigned room)
 static void finished(const char *what, const char *then_text)
 {
     static const char *const then[] = { "Restart the PC now", "Leave GLOS Setup (back to DOS)" };
-    int r = tui_choose("Done", then_text, then, 2, 0, 0);
+    static const char *const then_glos[] = { "Restart the PC now", "Leave GLOS Setup (back to GLOS's prompt)" };
+    int r = tui_choose("Done", then_text, under_glos() ? then_glos : then, 2, 0, 0);
+    char *comspec = getenv("COMSPEC");
 
     tui_end();
-    if (r == 0)
+    if (r == 0 && under_glos() && comspec)      /* (GLOS's own restart: its REBOOT, as SETUP.BAT's) */
+        (void)spawnl(P_WAIT, comspec, comspec, "/C", "REBOOT", (char *)0);
+    else if (r == 0)
         dos_reboot();
     printf("GLOS Setup: %s\n", what);
 }
@@ -789,7 +912,7 @@ int main(int argc, char **argv)
         printf("GLOS Setup: not enough memory.\n");
         return 2;
     }
-    if (find_source(argv[0]) != 0) {
+    if (under_glos() ? glos_source() != 0 : find_source(argv[0]) != 0) {
         printf("GLOS Setup: GLOS's files (GLOSK.BIN, GLOS.EXE, GLOSLDR.SYS) are not beside SETUP.EXE or in its "
                "folder GLOS.\n");
         tui_serial("HX-SETUP error=no-source");
@@ -813,6 +936,8 @@ int main(int argc, char **argv)
         unsigned long off = 0;
 
         items[0] = "Install GLOS beside DOS on a drive";
+        if (under_glos())                       /* (its boot sector is SETUP's own write: from DOS only) */
+            items[0] = "Install GLOS beside DOS on a drive (from DOS only)", off |= 1UL << 0;
         if (ni)
             snprintf(upd, sizeof upd, "Update GLOS on drive %c:", 'A' + installed[0] - 1);
         else
@@ -820,7 +945,7 @@ int main(int argc, char **argv)
         items[1] = upd;
         items[2] = "Install GLOS in a disk's free space";
         items[3] = "Install GLOS on a whole disk, erasing it";
-        way = tui_choose("How?", "What should GLOS Setup do?", items, 4, ni ? 1 : 0, off);
+        way = tui_choose("How?", "What should GLOS Setup do?", items, 4, ni ? 1 : under_glos() ? 2 : 0, off);
         if (way < 0) {
             tui_end();
             printf("GLOS Setup: nothing was changed.\n");
@@ -868,7 +993,7 @@ int main(int argc, char **argv)
                     "first sector as it was is kept in GLOS's folder.");
             if (!tui_button("Install?", msg, erase, "Install"))
                 continue;
-            if (install_disk(erase, disk_no) != 0)
+            if ((under_glos() ? install_by_disk(erase, disk_no) : install_disk(erase, disk_no)) != 0)
                 break;
             snprintf(path, sizeof path, "GLOS installed on disk %d, partition %u.", disk_no, D.slot + 1);
             finished(path, erase ? "GLOS is installed. Take out any floppy or CD: the PC starts GLOS from the disk."

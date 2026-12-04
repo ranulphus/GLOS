@@ -4089,7 +4089,18 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
     } else if (!strcmp(cmd, "glos disk") || !strncmp(cmd, "glos disk ", 10) || !strcmp(cmd, "glos dd")
                || !strncmp(cmd, "glos dd ", 8)) {
         int dd = cmd[6] == 'd';
-        struct diskcmd *d = diskcmd_start(dd ? cmd[7] ? cmd + 8 : "" : cmd[9] ? cmd + 10 : "", wake_ssh, dd);
+        static struct diskcmd_from from;        /* (S5) a shell's ask: its COMMAND.COM makes the calls (a program's
+                                                   /C, SETUP.EXE's), and INSTALL takes the keys SETUP gave it */
+        struct shsess *as = ask_session_of(ch, 0);
+        struct diskcmd *d;
+        memset(&from, 0, sizeof from);
+        if (as) {
+            from.via = shsess_dos_via(as, &from.xfer, &from.gone);
+            (void)shsess_cmd_env(as, "GLOS_SETUP_PASSWD", from.passwd, sizeof from.passwd);
+            (void)shsess_cmd_env(as, "GLOS_SETUP_SEED", from.seed, sizeof from.seed);
+        }
+        d = diskcmd_start(dd ? cmd[7] ? cmd + 8 : "" : cmd[9] ? cmd + 10 : "", wake_ssh, dd, as ? &from : 0);
+        memset(&from, 0, sizeof from);
         if (!d || stream_add(ch, disk_turn, disk_drop, d) != 0) {
             if (d)
                 diskcmd_free(d);

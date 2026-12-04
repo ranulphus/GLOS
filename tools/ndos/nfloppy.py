@@ -2,8 +2,9 @@
 """nfloppy.py OUT.img: GLOS's setup floppy with no DOS on it (docs/floppy.md, "With no DOS"; docs/v1/native-dos.md,
 N5). A FAT12 floppy of GLOS's own formatter whose boot sector loads GLOSLDR.SYS; in A:\\GLOS the kernel (packed),
 GLOS's own COMMAND.COM, a GLOS.CFG that names the PC, and KEYS\\ (a host key of the floppy's own, kept from one
-image to the next; AUTHKEYS: who may log in), and SETUP.BAT (tools/ndos/SETUP.BAT: GLOS put on a hard disk from
-the PC itself, text in GLOS's shell: phase G's installer). Started from it, a PC runs GLOS with its network and
+image to the next; AUTHKEYS: who may log in), and SETUP.EXE (setup/: GLOS put on a hard disk from the PC
+itself, its text screens; under GLOS its disk work is GLOS's DISK INSTALL: docs/v1/setup.md, S5; it replaced
+tools/ndos/SETUP.BAT, 2026-12-04). Started from it, a PC runs GLOS with its network and
 SSH: SETUP at its prompt, or `tools/floppy/install.py --native` from another computer (GLOS's DISK command lays
 out and formats the disk and copies GLOS there, then the programs go over SFTP).
 
@@ -43,12 +44,13 @@ def main():
     authkeys = a.authkeys or os.path.join(a.keys, "AUTHKEYS")
     files = [("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS"), ("build/kernel/GLOSK.PAK", "GLOS/GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "GLOS/COMMAND.COM"), ("build/glos/KEYS/PKG/GLOS.PUB", "GLOS/KEYS/PKG/GLOS.PUB"),
-             (hostkey, "GLOS/KEYS/HOSTKEY"), (authkeys, "GLOS/KEYS/AUTHKEYS")]
+             (hostkey, "GLOS/KEYS/HOSTKEY"), (authkeys, "GLOS/KEYS/AUTHKEYS"), ("build/ow/SETUP.EXE", "SETUP.EXE")]
     if a.size == 1440:
         files.append(("build/apps/EDIT.EXE", "GLOS/EDIT.EXE"))
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
-        sys.exit("nfloppy: not built: %s (make all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE)"
+        sys.exit("nfloppy: not built: %s (make all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE "
+                 "build/ow/SETUP.EXE)"
                  % ", ".join(missing))
     sectors, heads = SHAPES[a.size]
     out = os.path.abspath(a.out)
@@ -76,7 +78,6 @@ def main():
             [mkvol, out, "0", str(sectors), "GLOSSETUP", str(heads), "0"],
             ["mmd", "-i", out, "::GLOS", "::GLOS/KEYS", "::GLOS/KEYS/PKG"],
             ["mcopy", "-i", out, cfg, "::GLOS/GLOS.CFG"], ["mcopy", "-i", out, bat, "::AUTOEXEC.BAT"],
-            ["mcopy", "-i", out, os.path.join(ROOT, "tools/ndos/SETUP.BAT"), "::SETUP.BAT"],
         ] + [["mcopy", "-i", out, os.path.join(ROOT, src), "::" + dst] for src, dst in files]
         env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
         for s in steps:

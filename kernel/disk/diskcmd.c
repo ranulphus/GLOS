@@ -20,7 +20,7 @@
  *                                    records (the first sector's code starts GLOS's partition whichever is
  *                                    active; GLOS's loader offers the others), the files
  *   DISK n INSTALL p [/ERASE] /Y     ... into partition p (one that holds a volume: only with /ERASE)
- *   ... INSTALL ... /SET:section.key=value   (up to four) GLOS.CFG's copy on the new volume with that setting,
+ *   ... INSTALL ... /SET:section.key=value   (up to eight) GLOS.CFG's copy on the new volume with that setting,
  *                                    checked against the schema first (the setup floppy's installer: the PC's
  *                                    name, its keyboard; the floppy's own GLOS.CFG as it was)
  *   ... INSTALL ... /FROM:X:\FOLDER  GLOS's files (and GLOSLDR.SYS) from that folder, not from the one GLOS runs
@@ -89,6 +89,23 @@ struct diskcmd {
     struct waitq roomq;                         /* the worker waits here for room in it */
 };
 #define DATA 32768u
+
+/* (S5) Who asked for the command under way (one at a time): its DOS calls are that COMMAND.COM's to make while it
+   runs a program's /C (SETUP.EXE's, under GLOS), in that COMMAND.COM's own buffer; else the resident stub's, in the
+   server's 32 KB. A /C COMMAND.COM waits in V86 asking for its session's next request, inside the program that
+   shelled out, so the system VM's DOS makes them meanwhile (dos_vm_next_for); left the stub's, they would wait for
+   that program to end, which waits for them (shsess.c refused DISK and DD there until 2026-12-04). */
+static struct diskcmd_from asked;
+
+static int dcall(struct dos_req *q)
+{
+    q->via = asked.via;
+    if (asked.via)
+        q->gone = asked.gone;
+    return dos_call(q);
+}
+
+static u32 dxfer(void) { return asked.via && asked.xfer ? asked.xfer : dos_xfer_size(); }
 
 struct vol {
     u8 n;                                       /* 1-4 the table's; 5 on: logical drives, in their order */
@@ -270,7 +287,7 @@ static int dos_serial(u8 letter, u32 *serial)
         q.r[0].ax = 0x440D, q.r[0].bx = (u16)(letter - 'A' + 1), q.r[0].cx = kinds[k], q.r[0].dx = 0;
         q.r[0].ds = q.r[0].es = DOS_XFER;
         q.out = id, q.out_len = sizeof id, q.out_at = 0;
-        if (dos_call(&q) != 0)
+        if (dcall(&q) != 0)
             return -1;
         if (!q.error && !(q.r[0].flags & 1)) {
             *serial = rd32(id + 2);
@@ -298,7 +315,7 @@ static void own_volumes(struct diskcmd *c)
     dos_hold();
     memset(&q, 0, sizeof q);
     q.n = 1, q.r[0].ax = 0x3305;                /* the drive DOS started from, in DL */
-    if (dos_call(&q) == 0 && !q.error && (q.r[0].dx & 0xFF) >= 1 && (q.r[0].dx & 0xFF) <= 26)
+    if (dcall(&q) == 0 && !q.error && (q.r[0].dx & 0xFF) >= 1 && (q.r[0].dx & 0xFF) <= 26)
         letters[2] = (char)('A' + (q.r[0].dx & 0xFF) - 1);
     for (i = 0; i < 3; i++) {
         char l = letters[i];
@@ -701,7 +718,7 @@ static void dq(struct dos_req *q, u16 ax, u16 bx, u16 cx, u16 dx)
     q->r[0].ds = q->r[0].es = DOS_XFER;
 }
 
-static int dq_made(struct dos_req *q) { return dos_call(q) != 0 || q->error || (q->r[0].flags & 1) ? -1 : 0; }
+static int dq_made(struct dos_req *q) { return dcall(q) != 0 || q->error || (q->r[0].flags & 1) ? -1 : 0; }
 
 static int f_open(const char *path, int create, u16 *h)
 {
@@ -753,7 +770,7 @@ static void f_close(u16 h)
 {
     struct dos_req q;
     dq(&q, 0x3E00, h, 0, 0);
-    (void)dos_call(&q);
+    (void)dcall(&q);
 }
 
 static void f_unlink(const char *path)
@@ -764,7 +781,7 @@ static void f_unlink(const char *path)
     strcpy(p, path);
     dq(&q, 0x4100, 0, 0, 0);
     q.in = (const u8 *)p, q.in_len = sizeof p, q.in_at = 0;
-    (void)dos_call(&q);
+    (void)dcall(&q);
 }
 
 /* ---- DISK n INSTALL: GLOS put on a disk, to start from it with no DOS
@@ -792,7 +809,7 @@ static struct kmutex ifs_mx;                    /* (its lock: one thread uses it
 static void ifs_lock(void *ctx) { kmutex_lock(ctx); }
 static void ifs_unlock(void *ctx) { kmutex_unlock(ctx); }
 static const struct fsv_lock ifs_lk = { ifs_lock, ifs_unlock, &ifs_mx };
-static struct { char sec[24], key[24], val[64]; } sets[4];     /* /SET's, for GLOS.CFG's copy */
+static struct { char sec[24], key[24], val[64]; } sets[8];     /* /SET's, for GLOS.CFG's copy */
 static u32 nsets;
 static u8 cfg_copied;
 static char from_dir[80];                       /* /FROM's folder ("" without it) */
@@ -876,7 +893,7 @@ static int i_find(const char *pattern, u8 *dta, int first)
         q.in = dta, q.in_len = 43, q.in_at = I_DTA;
     }
     q.out = dta, q.out_len = 43, q.out_at = I_DTA;
-    if (dos_call(&q) != 0)
+    if (dcall(&q) != 0)
         return -1;
     return q.error || q.ran < 2 || (q.r[1].flags & 1) ? 1 : 0;
 }
@@ -961,6 +978,86 @@ static int i_file(struct inst *I, const char *src, const char *dst, const u8 *dt
 }
 
 /* A folder's files and folders, the folders' own after: 0, or 1 with the reason said. */
+/* GLOS's KEYS\ files that are a PC's own: its host key (GLOS makes one at its first start: the owner, 2026-12-03, "a
+   new host key on every install"), its password and its seed. In SETUP.EXE's install (it gave a password and a
+   seed: S5) a medium's are not copied to the disk installed from it; AUTHKEYS and PKG\'s keys are. (A DISK INSTALL
+   typed, or install.py --native's, still copies the medium's host key, as before: its PCs share it.) */
+static int own_key(const char *folder, const char *name)
+{
+    static const char *const own[] = { "HOSTKEY", "HOSTKEY.PUB", "PASSWD", "SEED.BIN" };
+    u32 n = (u32)strlen(folder), i;
+
+    if (n < 5 || strcmp(folder + n - 5, "\\KEYS") != 0)
+        return 0;
+    for (i = 0; i < sizeof own / sizeof *own; i++)
+        if (!strcmp(name, own[i]))
+            return 1;
+    return 0;
+}
+
+/* KEYS\PASSWD's line and SEED.BIN's 32 bytes that the program which asked gave (GLOS_SETUP_PASSWD, GLOS_SETUP_SEED:
+   S5, SETUP.EXE under GLOS), on the new volume in dst\KEYS. Never said: an error names the file alone. 0, or 1. */
+static int i_secrets(struct inst *I, const char *dst)
+{
+    char p[128];
+    u8 seed[32];
+    struct fsv_file f;
+    u32 i, n;
+    int e = 0;
+
+    if (!asked.passwd[0] && !asked.seed[0])
+        return 0;
+    ksnprintf(p, sizeof p, "%s\\KEYS", dst);
+    (void)fsv_mkdir(&ifs, p);                   /* (there already, from the medium: its failure is nothing) */
+    if (asked.passwd[0]) {
+        char line[204];
+        n = (u32)ksnprintf(line, sizeof line, "%s\r\n", asked.passwd);
+        ksnprintf(p, sizeof p, "%s\\KEYS\\PASSWD", dst);
+        if (fsv_create(&ifs, p, 0x20, 1, FSV_WRITE, FSV_DENY_NONE, &f) != 0)
+            e = 1;
+        else {
+            e = fsv_write(&f, line, n) != (long)n;
+            if (fsv_close(&f) != 0)
+                e = 1;
+        }
+        memset(line, 0, sizeof line);
+        if (e) {
+            say(I->c, "DISK: KEYS\\PASSWD can't be made on the new volume\n");
+            return 1;
+        }
+    }
+    if (asked.seed[0]) {
+        for (i = 0; i < 32; i++) {
+            u32 v = 0, k;
+            for (k = 0; k < 2; k++) {
+                char ch = asked.seed[2 * i + k];
+                v = v << 4 | (u32)(ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+                                   : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : 0x100);
+            }
+            if (v > 0xFF) {
+                say(I->c, "DISK: GLOS_SETUP_SEED isn't 64 hex digits\n");
+                return 1;
+            }
+            seed[i] = (u8)v;
+        }
+        ksnprintf(p, sizeof p, "%s\\KEYS\\SEED.BIN", dst);
+        if (fsv_create(&ifs, p, 0x20, 1, FSV_WRITE, FSV_DENY_NONE, &f) != 0)
+            e = 1;
+        else {
+            e = fsv_write(&f, seed, 32) != 32;
+            if (fsv_close(&f) != 0)
+                e = 1;
+        }
+        memset(seed, 0, sizeof seed);
+        if (e) {
+            say(I->c, "DISK: KEYS\\SEED.BIN can't be made on the new volume\n");
+            return 1;
+        }
+    }
+    kprintf("GLOS-DISK install keys passwd=%d seed=%d\n", asked.passwd[0] != 0, asked.seed[0] != 0);
+    return 0;
+}
+
 static int i_folder(struct inst *I, const char *src, const char *dst, u32 depth)
 {
     u8 *dta = kmalloc(43 + 2 * 128);
@@ -985,6 +1082,8 @@ static int i_folder(struct inst *I, const char *src, const char *dst, u32 depth)
         }
         ksnprintf(s, 128, "%s\\%s", src, name);
         ksnprintf(d, 128, "%s\\%s", dst, name);
+        if (depth == 1 && !(attr & 0x10) && (asked.passwd[0] || asked.seed[0]) && own_key(src, name))
+            continue;                           /* (SETUP's install: the medium's own never another PC's) */
         if (attr & 0x10) {
             if (fsv_mkdir(&ifs, d) != 0) {
                 say(I->c, "DISK: the folder %s can't be made on the new volume\n", d);
@@ -1371,7 +1470,7 @@ static int do_install(struct diskcmd *c, u32 n, u32 p, int into_free, int erase,
     say(c, "Partition %u is formatted (%s, %u MB). Copying GLOS's files...\n", p, type_name(v->type), mb(v->sectors));
     memset(&I, 0, sizeof I);
     I.c = c, I.drive = (u8)(0x7F + n), I.base = v->start;
-    I.chunk = dos_xfer_size() & ~511u;
+    I.chunk = dxfer() & ~511u;
     if (I.chunk > 32768)
         I.chunk = 32768;
     if (!I.chunk || !(I.buf = kmalloc(I.chunk))) {
@@ -1417,6 +1516,8 @@ static int do_install(struct diskcmd *c, u32 n, u32 p, int into_free, int erase,
     }
     if (!e)
         e = i_folder(&I, dir, dir + 2, 0);
+    if (!e)
+        e = i_secrets(&I, dir + 2);
     if (!e && nsets && !cfg_copied && cfg_src[1] == ':') {     /* (no GLOS.CFG there: one of /SET's alone) */
         char t[512];
         struct fsv_file f;
@@ -1672,8 +1773,8 @@ static int run_dd(struct diskcmd *c)
     run = bdisk_run();                          /* (the most the BIOS's calls take here) */
     if (run > 64)
         run = 64;
-    if ((in.kind == 'f' || out.kind == 'f') && run > dos_xfer_size() / 512)
-        run = dos_xfer_size() / 512;            /* (a file's pieces by the DOS server's buffer) */
+    if ((in.kind == 'f' || out.kind == 'f') && run > dxfer() / 512)
+        run = dxfer() / 512;            /* (a file's pieces by the DOS server's buffer) */
     if (!run)
         run = 1;
     t0 = timer_ticks();
@@ -1746,7 +1847,7 @@ static const char usage[] =
     "DISK n INSTALL p [/ERASE] /Y      ... in partition p, which is made empty\n"
     "DISK n INSTALL p /Y               p GLOS's own volume: this GLOS made to start with no DOS\n"
     "DISK d: [FORMAT|BOOT] ...          the same for drive d:'s partition (FORMAT d:, SYS d:)\n"
-    "  ... /SET:section.key=value      GLOS.CFG's copy with that setting (up to four)\n"
+    "  ... /SET:section.key=value      GLOS.CFG's copy with that setting (up to eight)\n"
     "  ... /FROM:X:\\FOLDER             GLOS's files copied from that folder (a boot CD's \\GLOS)\n"
     "Without /Y a command says what would be lost and does nothing. The disk GLOS or DOS runs\n"
     "from is never written.\n";
@@ -1916,6 +2017,7 @@ static void worker(void *arg)
     bdisk_open();
     c->code = c->dd ? run_dd(c) : run(c);
     bdisk_close();
+    memset(&asked, 0, sizeof asked);            /* (the password's line and the seed gone with the command) */
     f = irq_save();
     busy = 0;
     gone = c->gone, kick = c->kick;
@@ -1929,7 +2031,7 @@ static void worker(void *arg)
     thread_exit();
 }
 
-struct diskcmd *diskcmd_start(const char *args, void (*kick)(void), int dd)
+struct diskcmd *diskcmd_start(const char *args, void (*kick)(void), int dd, const struct diskcmd_from *from)
 {
     struct diskcmd *c;
     u32 f = irq_save();
@@ -1939,6 +2041,9 @@ struct diskcmd *diskcmd_start(const char *args, void (*kick)(void), int dd)
     }
     busy = 1;
     irq_restore(f);
+    memset(&asked, 0, sizeof asked);
+    if (from)
+        asked = *from;
     if (!(c = kmalloc(sizeof *c))) {
         busy = 0;
         return 0;

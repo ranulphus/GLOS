@@ -1486,6 +1486,26 @@ static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N
 /* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app.
    The test and the read with interrupts off: the session's own thread frees s->mjob at the machine's end (ROSS's
    review: a caller not in a trap path would otherwise read the freed struct). */
+void *shsess_dos_via(struct shsess *s, u32 *xfer, const volatile u8 **gone)
+{
+    *xfer = s->via ? s->cmd_xfer : dos_xfer_size();
+    *gone = &s->closing;
+    return s->via;
+}
+
+int shsess_cmd_env(struct shsess *s, const char *name, char *out, u32 room)
+{
+    const char *e;
+    u32 n = (u32)strlen(name);
+
+    for (e = s->cmd_env; e && *e; e += strlen(e) + 1)
+        if (!strncmp(e, name, n) && e[n] == '=' && strlen(e + n + 1) < room) {
+            strcpy(out, e + n + 1);
+            return 1;
+        }
+    return 0;
+}
+
 u32 shsess_machine_id(struct shsess *s)
 {
     u32 f, id;
@@ -2009,13 +2029,6 @@ static int h_extra(void *ctx, int argc, char **argv, const char *line)
         rest++;
     while (*rest && *rest != ' ' && *rest != '\t')      /* (past the command's own name) */
         rest++;
-    if (s->via && (same_word(argv[0], "DISK") || same_word(argv[0], "DD")
-                   || (same_word(argv[0], "GLOS") && argc > 1 && (same_word(argv[1], "DISK") || same_word(argv[1], "DD"))))) {
-        static const char no[] = "DISK and DD are for GLOS's own prompt, not for a program's COMMAND.COM.\r\n";
-        cmd_out(s, 1, (const u8 *)no, sizeof no - 1);  /* (they wait for the DOS server, which waits for the
-                                                           program that shelled out: for ever) */
-        return 1;
-    }
     if (same_word(argv[0], "GLOS")) {           /* GLOS NAME ...: the name as the server knows it, small */
         while (*rest == ' ' || *rest == '\t')
             rest++;

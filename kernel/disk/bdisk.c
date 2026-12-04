@@ -103,8 +103,13 @@ static int buffer_take(void)
         if (paras < HEAD_PARAS + 2 * 32 || !rm(&r, 0x21))
             paras = 0;
     }
-    if (paras)
+    if (paras) {
         b.seg = (u16)r.eax, b.paras = (u16)paras;
+        /* (S5) the resident stub's, whoever's turn this is: taken in a /C COMMAND.COM's turn (cmdcom.c, a DISK that
+           SETUP.EXE asked for) it would be that COMMAND.COM's, and DOS would free it when that ends, the buffer
+           still held here (GLOS saw it, 2026-12-04). Freed by buffer_free at a later turn, as before. */
+        vm_wr16(((u32)(b.seg - 1) << 4) + 1, vm.loader_psp);
+    }
     if (have) {
         memset(&r, 0, sizeof r);
         r.eax = 0x5801, r.ebx = strategy;

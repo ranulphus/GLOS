@@ -32,6 +32,11 @@ u32 shsess_waiting(const struct shsess *s);              /* ... how much of it i
 u32 shsess_write(struct shsess *s, const u8 *d, u32 n);  /* what was typed there: the bytes taken (the rest is lost) */
 void shsess_resize(struct shsess *s, u32 cols, u32 rows);
 u32 shsess_machine_id(struct shsess *s);        /* (N6e) the native machine it runs (ndm_id), 0 if none */
+/* (S5) For a command the session asked the server for (DISK): who makes its DOS calls (0: the resident stub; else
+   the COMMAND.COM of GLOS's whose session this is, with its buffer's size and the flag set when it goes), and a
+   variable of that COMMAND.COM's environment as the program that started it gave it (1, or 0: not there). */
+void *shsess_dos_via(struct shsess *s, u32 *xfer, const volatile u8 **gone);
+int shsess_cmd_env(struct shsess *s, const char *name, char *out, u32 room);
 void shsess_size(const struct shsess *s, u32 *cols, u32 *rows);      /* (DEFRAG) its terminal's */
 int shsess_ended(const struct shsess *s, int *code);     /* 1 once it has ended (EXIT, Ctrl+D): its exit code */
 void shsess_free(struct shsess *s);                      /* the terminal has gone, or the end is taken: the session

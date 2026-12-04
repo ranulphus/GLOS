@@ -21,6 +21,7 @@
  * without leaving through here (killed) is found out when the one below it, or the resident stub, next asks. */
 #include <string.h>
 
+#include "bdisk.h"
 #include "cmdcom.h"
 #include "glos/bootinfo.h"
 #include "dos.h"
@@ -181,6 +182,9 @@ static u32 next(struct cmdcom *c, u32 result)
         c->clear = 0;
         shsess_cmd_wake(c->sess);
     }
+    bdisk_vm_turn();                            /* (S5) disks' sectors for a DISK this COMMAND.COM's session asked for
+                                                   (SETUP.EXE's /C): here it waits outside DOS and the BIOS, as the
+                                                   stub does at its NEXT, which can't come while its program runs */
     if (dos_vm_next_for(c, ran, base + B_REGS, c->xfer_seg, c->xfer_paras))
         return 3;
     if (c->clear == 1) {

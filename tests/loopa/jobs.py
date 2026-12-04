@@ -2171,7 +2171,7 @@ class Agent:
     """GLOS headless (the agent) in a background Loop A run with the test keys,
     and OpenSSH's ssh to it through SLiRP's forward of port 22 (on the host)."""
 
-    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300, keys=None):
+    def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300, keys=None, new_host=False):
         import socket
         import tempfile
         s = socket.socket()
@@ -2190,10 +2190,13 @@ class Agent:
         self.key, known = os.path.join(self.tmp, "client"), os.path.join(self.tmp, "known")
         open(self.key, "w").write(open(os.path.join(ROOT, "tests/keys/client")).read())
         os.chmod(self.key, 0o600)
-        open(known, "w").write("[127.0.0.1]:%d %s" % (self.port,
-                                                      open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read()))
+        # (new_host: a PC with a host key of its own, made at its first start, as SETUP.EXE's installs have: taken at
+        # the first connection, then held to)
+        open(known, "w").write("" if new_host else "[127.0.0.1]:%d %s" % (
+            self.port, open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read()))
         self.base = ["ssh", "-p", str(self.port), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-                     "-o", "StrictHostKeyChecking=yes", "-o", "UserKnownHostsFile=" + known,
+                     "-o", "StrictHostKeyChecking=" + ("accept-new" if new_host else "yes"),
+                     "-o", "UserKnownHostsFile=" + known,
                      "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR"]
         self.opts = self.base + ["-i", self.key]
 
@@ -11125,14 +11128,83 @@ def nboot_fda_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def setupexe_native(agent, way_key, name, erase, since):
+    """SETUP.EXE at a native GLOS's own prompt (S5: its floppy's or its CD's): SETUP /LOG typed there, then each
+    screen's keys once its HX-SETUP line is on COM1 (agent.log() from offset since): way_key "3" a disk's free space,
+    "4" all of a disk; the first disk; the name (four backspaces over "glos" first); the menu's defaults; the
+    password secret12 twice; Install. Then DISK INSTALL's run, to SETUP's Done, where "Leave" goes back to the
+    prompt. (ok, why)"""
+    import time
+
+    def wait(screen_name, nth=1, limit=180):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if agent.log()[since:].count("HX-SETUP screen=" + screen_name) >= nth:
+                time.sleep(0.6)
+                return True
+            time.sleep(0.5)
+        return False
+    agent.ssh("glos type SETUP /LOG\\n")
+    steps = [("Welcome", 1, ["key 0x1c"]), ("How?", 1, ["type " + way_key]), ("Which disk?", 1, ["key 0x1c"])]
+    if erase:
+        steps.append(("Erase the disk?", 1, ["key 0x1c"]))
+    steps += [("The PC's name", 1, ["key 0x0e,0.1:0x0e,0.2:0x0e,0.3:0x0e", "type " + name, "key 0x1c"]),
+              ("Starting the PC", 1, ["key 0x1c"]), ("Starting the PC", 2, ["key 0x1c"]),
+              ("A password", 1, ["type secret12", "key 0x1c"]), ("A password", 2, ["type secret12", "key 0x1c"]),
+              ("Install?", 1, ["key 0x1c"])]
+    for screen_name, nth, acts in steps:
+        if not wait(screen_name, nth):
+            return False, "stuck-before=%s log=%r" % (screen_name, agent.log()[since:][-300:])
+        for act in acts:
+            agent.ssh("glos " + act)
+    t0 = time.time()
+    while time.time() - t0 < 900 and "HX-SETUP disk-done" not in agent.log()[since:]:
+        time.sleep(1)
+    if "HX-SETUP disk-done code=0" not in agent.log()[since:]:
+        time.sleep(1)                           # (SETUP waits for a key with what DISK said still on the screen)
+        return False, "disk=%r screen=%r" % (agent.log()[since:][-300:],
+                                             agent.ssh("glos shot --text")[1].replace("\r", "")[-900:])
+    if not wait("Done", 1, 120):
+        return False, "no-done"
+    agent.ssh("glos key 0x150,0.6:0x1c")         # ("Leave GLOS Setup": back to GLOS's prompt)
+    return True, ""
+
+
+def setupexe_file(disk, name):
+    """A file's bytes on the disk's first partition (mtools), b"" if it isn't there."""
+    sec0 = open(disk, "rb").read(512)
+    img = "%s@@%d" % (disk, int.from_bytes(sec0[454:458], "little") * 512)
+    p = subprocess.run(["mtype", "-i", img, name], capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
+    return p.stdout if p.returncode == 0 else b""
+
+
+def setupexe_secrets(disk, logs):
+    """The KEYS\\PASSWD line and SEED.BIN SETUP gave DISK INSTALL, from the disk's first partition: the password's
+    hash checked with Python's PBKDF2, the seed 32 bytes, and neither the hash nor the seed's hex anywhere in the
+    serial logs given (they went to DISK in an environment, never on a command line). (checks, info)"""
+    import hashlib
+    pw = setupexe_file(disk, "::GLOS/KEYS/PASSWD").decode("latin-1").strip().split(":")
+    seed = setupexe_file(disk, "::GLOS/KEYS/SEED.BIN")
+    checks = {"passwd": len(pw) == 5 and pw[0] == "glos" and pw[1] == "pbkdf2-sha256" and pw[2] == "10000"
+              and hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4],
+              "seed": len(seed) == 32}
+    text = "".join(logs).lower()
+    checks["secrets-unlogged"] = len(pw) == 5 and pw[4].lower() not in text and pw[3].lower() not in text \
+        and seed.hex() not in text and "glos_setup_" not in text
+    return checks, "" if checks["passwd"] else " passwd=%r" % ":".join(pw)
+
+
 def nboot_setup_text_case(profile, card):
-    """Phase G's on-PC installer (tools/ndos/SETUP.BAT on nfloppy.py's floppy, text in GLOS's shell, CHOICE and SET
-    /P): a PC with a blank hard disk started from the floppy. At the PC's own prompt, as a person types there
-    (glos type, the screen read by glos shot --text): SETUP stopped at its first question (0), the disk still
-    blank (CHOICE's answers for nobody at a keyboard are tests/shell/choice.txt's); then SETUP, disk 1, all of it, yes, the
-    name setuppc, the UK keyboard, yes: DISK INSTALL with /SET. The disk alone then starts the installed GLOS, its
-    GLOS.CFG with the name and the layout."""
+    """GLOS's on-PC installer from its setup floppy (S5: SETUP.EXE, setup/, on nfloppy.py's floppy; it replaced
+    SETUP.BAT, 2026-12-04): a PC with a blank hard disk started from the floppy. At the PC's own prompt, as a person
+    types there (glos type and glos key, each screen said on COM1 by SETUP /LOG): SETUP left at its first screen
+    (Esc), the disk still blank; then SETUP, all of a disk, the first, the name setuppc, the menu's defaults, the
+    password secret12: GLOS's DISK INSTALL /ERASE with /SET, the password's line and the seed given it in its
+    COMMAND.COM's environment, never in a log. The disk then: KEYS\\PASSWD the password's PBKDF2, SEED.BIN's 32
+    bytes, no host key copied. The disk alone then starts the installed GLOS: a host key of its own made from that
+    seed, the password logs in, its GLOS.CFG with the name, the editor there."""
     import shutil
+    import tempfile
     import time
     tag = "nsetupt-" + profile
     d = os.path.join(ROOT, "out", tag + "-img")
@@ -11149,7 +11221,7 @@ def nboot_setup_text_case(profile, card):
     checks, info = {"image": mk.returncode == 0}, ""
     if not checks["image"]:
         return "  %-22s FAIL image=%r" % (tag, (mk.stdout + mk.stderr).decode("latin-1")[-300:]), False
-    agent = Agent(tag + "a-" + card, profile, card, ["--hdd", disk, "--floppy", fimg], timeout=1500, files=False)
+    agent = Agent(tag + "a-" + card, profile, card, ["--hdd", disk, "--floppy", fimg], timeout=1800, files=False)
 
     def screen():
         return agent.ssh("glos shot --text")[1].replace("\r", "")
@@ -11165,32 +11237,30 @@ def nboot_setup_text_case(profile, card):
     try:
         checks["listen"] = agent.listening()
         if checks["listen"]:
-            # (stopped at the first question: nothing written; CHOICE's answers for nobody at a keyboard are
-            # tests/shell/choice.txt's)
             checks["prompt"] = until("A:\\>", 180)          # (the PC's own prompt, after AUTOEXEC.BAT: keys typed
                                                     # before it are lost)
-            agent.ssh("glos type SETUP\\n")
-            checks["asks-disk"] = until("Which disk?")
-            agent.ssh("glos type 0")
-            checks["stop-unchanged"] = until("nothing was changed") and open(disk, "rb").read(512) == b"\0" * 512
-            until("A:\\>", 30)
-            steps = [("SETUP\\n", "Which disk?"), ("1", "How?"), ("2", "Erase it"), ("y", "name on the network"),
-                     ("setuppc\\n", "Keyboard?"), ("2", "Put GLOS there now")]
-            ok = True
-            for keys_, want in steps:
-                agent.ssh("glos type " + keys_)
-                if not until(want):
-                    ok = False
-                    info += " stuck-before=%r screen=%r" % (want, screen()[-300:])
-                    break
+            since = len(agent.log())
+            agent.ssh("glos type SETUP /LOG\\n")
+            t0 = time.time()
+            while time.time() - t0 < 120 and "HX-SETUP screen=Welcome" not in agent.log()[since:]:
+                time.sleep(0.5)
+            checks["welcome"] = "HX-SETUP screen=Welcome" in agent.log()[since:]
+            time.sleep(1)
+            agent.ssh("glos key 0x01")              # (Esc: left, nothing written)
+            checks["stop-unchanged"] = until("A:\\>", 60) and open(disk, "rb").read(512) == b"\0" * 512
+            since = len(agent.log())
+            ok, why = setupexe_native(agent, "4", "setuppc", True, since)
             checks["questions"] = ok
-            if ok:
-                agent.ssh("glos type y")
-                t0 = time.time()
-                while time.time() - t0 < 600 and not re.search(r"GLOS-DISK install disk=80 .* ok=1", agent.log()):
-                    time.sleep(1)
-                checks["installed"] = re.search(r"GLOS-DISK install disk=80 .* ok=1", agent.log()) is not None \
-                    and "GLOS-DISK install settings=2" in agent.log() and until("press a key", 60)
+            if not ok:
+                info += " " + why
+            text = agent.log()[since:]
+            checks["installed"] = ok and re.search(r"GLOS-DISK install disk=80 .* ok=1", text) is not None \
+                and "GLOS-DISK install settings=3" in text and "GLOS-DISK install keys passwd=1 seed=1" in text
+            checks["no-from"] = "HX-SETUP disk-cmd DISK 1 INSTALL /ERASE /SET:" in text     # (the floppy's own GLOS)
+            # (after SETUP's COMMAND.COM has gone: a program run where DOS had memory, then DISK again, by the stub:
+            # its sectors' buffer, taken in that COMMAND.COM's turn, was the stub's, not freed with it: bdisk.c)
+            checks["after"] = until("A:\\>", 60) and agent.ssh("glos type COMMAND /C VER\\n")[0] == 0 and until("A:\\>", 30) \
+                and re.search(r"(?m)^\s*1\s.*GLOS", agent.ssh("glos disk 1")[1]) is not None
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():
@@ -11199,17 +11269,36 @@ def nboot_setup_text_case(profile, card):
         checks["timeout-1"] = False
     agent.proc.kill()
     agent.proc.wait()
-    text = agent.log()
-    checks["clean-1"] = "GLOS-PANIC" not in text and "GLOS-REFUSE" not in text
+    log1 = agent.log()
+    checks["clean-1"] = "GLOS-PANIC" not in log1 and "GLOS-REFUSE" not in log1
     if not checks.get("installed"):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    checks["no-hostkey-copied"] = setupexe_file(disk, "::GLOS/KEYS/HOSTKEY") == b""     # (each PC its own)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False, new_host=True)
+    tmp = tempfile.mkdtemp()
+    askpass = os.path.join(tmp, "askpass")
+    open(askpass, "w").write("#!/bin/sh\necho secret12\n")
+    os.chmod(askpass, 0o755)
     try:
         checks["from-disk"] = agent.listening()
         if checks["from-disk"]:
-            cfg = agent.ssh("type C:\\GLOS\\GLOS.CFG")[1]
-            checks["settings"] = "hostname = setuppc" in cfg and "layout = uk" in cfg
+            t0 = time.time()
+            while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+                time.sleep(1)
+            checks["hostkey-made"] = re.search(r"GLOS-SSH hostkey made key=SHA256:\S+ seeded=1 ", agent.log()) is not None
+            base = list(agent.base)             # (ssh takes an option's first value: the Agent's BatchMode=yes out)
+            del base[base.index("BatchMode=yes") - 1:base.index("BatchMode=yes") + 1]
+            p = subprocess.run(base + ["-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                                             "-o", "KbdInteractiveAuthentication=no", "-o", "BatchMode=no",
+                                             "-o", "NumberOfPasswordPrompts=1", "glos@127.0.0.1", "VER"],
+                               capture_output=True, timeout=180, stdin=subprocess.DEVNULL,
+                               env=dict(os.environ, SSH_ASKPASS=askpass, SSH_ASKPASS_REQUIRE="force"))
+            checks["ssh-password"] = p.returncode == 0 and "GLOS" in p.stdout.decode("latin-1")
+            if not checks["ssh-password"]:
+                info += " ssh=%d %r" % (p.returncode, p.stderr.decode("latin-1")[-160:])
+            cfg = agent.ssh("type C:\\GLOS\\GLOS.CFG")[1]  # (by key now: AUTHKEYS came from the floppy)
+            checks["settings"] = "hostname = setuppc" in cfg and "default = glos" in cfg and "timeout = 5" in cfg
             if not checks["settings"]:
                 info += " cfg=%r" % cfg[-300:]
             ed = agent.ssh("dir C:\\GLOS\\EDIT.EXE")[1]   # (the editor, from the 1440 KB floppy: no network needed)
@@ -11224,6 +11313,10 @@ def nboot_setup_text_case(profile, card):
         checks["timeout-2"] = False
     agent.proc.kill()
     agent.proc.wait()
+    checks["hostkey-saved"] = setupexe_file(disk, "::GLOS/KEYS/HOSTKEY").startswith(b"-----BEGIN OPENSSH PRIVATE KEY")
+    sc, si = setupexe_secrets(disk, [log1, agent.log()])
+    checks.update(sc)
+    info += si
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad) + info), \
         not bad

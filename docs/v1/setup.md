@@ -123,11 +123,52 @@ no 64 KB DMA line.
   (`DD IF=it OF=DISKn COUNT=1 /Y` puts it back).
 - **Under Windows:** in a Windows DOS box (INT 2Fh 1600h) SETUP asks for MS-DOS mode instead.
 
-## To come
+## On GLOS's own media (S5)
 
-- **S5, SETUP.EXE on GLOS's native media:** it replaces `SETUP.BAT`. Under GLOS the disk work goes through `DISK`.
+GLOS's setup floppy, USB stick and boot CD start GLOS with no DOS. Their `AUTOEXEC.BAT` says to type `SETUP`,
+which is this `SETUP.EXE` (it replaced `SETUP.BAT`, 2026-12-04). SETUP knows it runs under GLOS by `OS_NAME=GLOS`
+(the native loader's environment). There it writes no sector itself:
+
+- **The source:** a drive with `GLOSCD.ID` in its root is GLOS's boot CD, and its `\GLOS` is the source
+  (`/FROM:X:\GLOS`). Otherwise the source is the GLOS running, its COMMAND.COM's folder (the floppy's or the
+  stick's), and DISK takes the running GLOS's own files.
+- **The ways:**
+  - in a disk's free space, and on a whole disk: the same questions as from DOS, then GLOS's
+    `DISK n INSTALL /FREE` or `/ERASE` with `/SET:net.hostname=`, `/SET:boot.default=` and `/SET:boot.timeout=`;
+  - update: as from DOS (DOS's file calls only), the medium's own drive never offered as an installed GLOS;
+  - beside DOS on a drive: greyed ("from DOS only": its boot sector is SETUP's own write).
+- **How DISK runs:** by EXEC of `%COMSPEC% /C "DISK ..."`, GLOS's COMMAND.COM. Its session makes DISK's DOS
+  calls through that COMMAND.COM (the request's `via`, in its own 4 KB buffer), which waits in V86 asking for
+  them, inside SETUP. DISK's BIOS sector calls (`bdisk.c`) run at the same point (`cmdcom.c`). Their buffer is
+  given to the resident stub, so it doesn't go when that COMMAND.COM ends. DISK says its steps on the screen;
+  SETUP shows its own screen again after, with DISK's exit code.
+- **The password and the seed** go to DISK in that COMMAND.COM's environment, as `GLOS_SETUP_PASSWD` (PASSWD's
+  line) and `GLOS_SETUP_SEED` (64 hex digits). They are never on a command line, which may be said or logged.
+  DISK INSTALL writes them as the new volume's `KEYS\PASSWD` and `KEYS\SEED.BIN`. In this install the medium's
+  `HOSTKEY`, `HOSTKEY.PUB`, `PASSWD` and `SEED.BIN` are not copied, so GLOS makes the PC's own host key at its
+  first start. `AUTHKEYS` and `PKG\` are copied.
+- **At the end:** restart is GLOS's `REBOOT`; Leave goes back to GLOS's prompt.
 
 ## Tests
+
+`nboot_setup_text_case` (loopa-nboot, natively): GLOS's setup floppy and a blank disk. At the PC's own prompt,
+SETUP is first left at its first screen (the disk still blank). Then SETUP runs: a whole disk, the name
+setuppc, the menu's defaults, a password. DISK INSTALL runs with no `/FROM:`, its settings 3 and its keys given
+(`GLOS-DISK install keys passwd=1 seed=1`). The checks after it:
+
+- no host key on the new volume;
+- a program then runs and `DISK` reads the disks (the sector buffer outlived SETUP's COMMAND.COM).
+
+The disk alone then:
+
+- makes its host key from the seed;
+- logs in with the password;
+- has its GLOS.CFG settings and the editor;
+- keeps the key it saved.
+
+`KEYS\PASSWD` is the password's PBKDF2 and `SEED.BIN` 32 bytes. Neither the hash, nor the salt, nor the seed's
+hex, nor `GLOS_SETUP_` is in either start's serial log.
+
 
 `NBOOT_ONLY=setupexe python3 tests/loopa/jobs.py nboot --profile bf6` (in the dev container), also part of
 `loopa-nboot`. It uses a FreeDOS disk, with `C:\SETUP\SETUP.EXE` and GLOS's files in `C:\SETUP\GLOS`.
