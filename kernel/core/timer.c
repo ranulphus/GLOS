@@ -36,12 +36,67 @@ void pic_set_mask(u16 mask)
     outb(0xA1, (u8)(mask >> 8));
 }
 
-static u8 cmos(u8 reg) { outb(0x70, reg); return inb(0x71); }
-static void cmos_set(u8 reg, u8 v) { outb(0x70, reg); outb(0x71, v); }
+/* A register's index then its data, with no interrupt between: the RTC's own handler leaves the index at 0Ch,
+   and code it came between would read or write register C instead of its own (GLOS, 2026-12-04). */
+static u8 cmos(u8 reg)
+{
+    u32 f = irq_save();
+    u8 v;
+
+    outb(0x70, reg);
+    v = inb(0x71);
+    irq_restore(f);
+    return v;
+}
+
+static void cmos_set(u8 reg, u8 v)
+{
+    u32 f = irq_save();
+
+    outb(0x70, reg);
+    outb(0x71, v);
+    irq_restore(f);
+}
+
+/* The RTC's interrupts counted as they come (not the tick, which the PIT's check moves on by itself), and the
+   watch on them from IRQ 0. The MC146818 raises IRQ 8 and holds it up until register C is read; one left up
+   without a new edge, and the PIC, edge-triggered, sees no more: GLOS's tick stops and with it everything timed
+   by it. The 486 under two SFTP transfers at once, 2026-12-04: no ping, no IRQ 8 or 10 while IRQ 0 went on,
+   the real PICs idle and register C D0h; read, it gave the ticks back at once. So IRQ 0 reads C when no RTC
+   interrupt has come across two PIT interrupts of GLOS's own (110 ms), or 64 of a program's PIT. */
+static u32 rtc_n, watch_n, watch_seen, rearms;
+static u8 stalled;                              /* (glos rtcstall, /SELFTEST: the RTC's interrupts ignored until
+                                                   register C is read, as the 486's stopped coming: 86Box's RTC
+                                                   interrupts again with C unread, so a lost edge is acted) */
+
+void timer_rtc_stall(void) { stalled = 1; }
+
+static void rtc_watch(int ours)
+{
+    u8 c;
+
+    if (rtc_n != watch_n) {
+        watch_n = rtc_n;
+        watch_seen = 0;
+        return;
+    }
+    if (++watch_seen < (ours ? 2u : 64u))
+        return;
+    watch_seen = 0;
+    c = cmos(0x0C);
+    stalled = 0;
+    if (rearms++ < 8)
+        kprintf("GLOS-WARN rtc-rearm c=%02x n=%u: the RTC's interrupt had stopped (register C read)\n", c, rearms);
+}
 
 static void rtc_irq(struct trapframe *tf)
 {
-    u8 c = cmos(0x0C);
+    u8 c;
+
+    if (stalled)                                /* (the test's lost edge: none of them counts till C is read) */
+        return;
+    rtc_n++;
+    c = cmos(0x0C);
     if (c & 0x40) {                             /* PF: a periodic interrupt */
         ticks++;
         sched_tick();
@@ -109,6 +164,7 @@ void timer_pit_irq(int ours)
 {
     u32 want, late;
     s32 behind;
+    rtc_watch(ours);
     if (!ours) {                                /* (a session: the check starts again after it) */
         pit_on = pit_off = 0;
         return;

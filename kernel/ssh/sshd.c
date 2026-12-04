@@ -4141,6 +4141,15 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             mm_guard_test();
             *(volatile u32 *)(FB_BASE + FB_MAX - 4) = 0;    /* (beyond any screen's mapping) */
         }
+    } else if (!strcmp(cmd, "glos rtcstall")) { /* (the suites': the RTC's interrupt left up with C unread, a lost
+                                                   edge, for IRQ 0's watch to re-arm: core/timer.c. /SELFTEST alone) */
+        if (!(vm.bi->flags & BI_F_SELFTEST)) {
+            say(ch, 1, "glos rtcstall: only under GLOS /SELFTEST\n");
+            ssh_chan_exit(ch, 2);
+        } else {
+            timer_rtc_stall();
+            ssh_chan_exit(ch, 0);
+        }
     } else if (!strcmp(cmd, "glos stuck")) {    /* (the suites': a thread that never lets go, for the scheduler's
                                                    watch to find after half a minute. /SELFTEST alone) */
         if (!(vm.bi->flags & BI_F_SELFTEST)) {

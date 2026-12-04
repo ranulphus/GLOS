@@ -6121,6 +6121,48 @@ def wavcheck_run(args, **kw):
     return subprocess.run(args, preexec_fn=wav_limit, **kw)
 
 
+def rtcstall_case(profile, card):
+    """GLOS's tick when the RTC's interrupt is left up with register C unread: a lost edge, which the PIC (edge-
+    triggered) never sees, stopped GLOS's tick on the 486 and everything timed by it (2026-12-04: no ping, the real
+    PICs idle, register C D0h; reading it gave the ticks back). Under GLOS /SELFTEST, glos rtcstall has the RTC's
+    interrupts ignored until register C is read, as the 486's stopped coming (86Box's RTC interrupts again with C
+    unread); IRQ 0's watch reads C after 110 ms (GLOS-WARN rtc-rearm, core/timer.c) and the tick goes on: glos
+    tick's count two seconds later grown (by a quarter of a second at least: 86Box's PCs run slower than the
+    wall), the PC answering. Without the watch the tick stops for good."""
+    import json
+    import time
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("rtcstall-" + tag, profile, card, ["--cmd", "SERSAY HX-START rtcstall",
+        "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST", "--cmd", "SERSAY HX-DONE 0"], timeout=300)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def ticks():
+        rc, out, _ = agent.ssh("glos tick", timeout=60)
+        m = re.search(r"ticks=(\d+)", out)
+        return int(m.group(1)) if rc == 0 and m else None
+    try:
+        rc, _, _ = agent.ssh("glos rtcstall", timeout=60)
+        checks["asked"] = rc == 0
+        t0 = time.time()
+        while time.time() - t0 < 30 and "GLOS-WARN rtc-rearm" not in agent.log():
+            time.sleep(0.5)
+        checks["rearmed"] = re.search(r"GLOS-WARN rtc-rearm c=[0-9a-f]{2} n=1:", agent.log()) is not None
+        a = ticks()
+        time.sleep(2)
+        b = ticks()
+        checks["ticking"] = a is not None and b is not None and b - a >= 256  # (on: 86Box's PCs run slower than
+                                                                       # the wall; stopped, it stands still)
+        info = " ticks=%s..%s" % (a, b)
+        checks["exit"] = agent.ssh("glos exit", timeout=60)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    agent.proc.kill()
+    agent.proc.wait()
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("rtcstall-" + tag, "PASS" if not bad else "FAIL",
+                               " failed: " + " ".join(bad) if bad else "", info), not bad
+
+
 def panic_case(profile, card, how="asked"):
     """A panic's last words at the PC (kernel/arch/cpu.c, 2026-11-19: the 486 bench stood dead twice with no
     serial cable and nothing to say why). Asked for under GLOS /SELFTEST (glos panic), the log has its line,
@@ -19495,6 +19537,7 @@ def main():
         res += matrix(panic_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("stuck",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(panic_case, [c + ("fault",) for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
+        res += matrix(rtcstall_case, [c for c in SESS_AGENT if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "dpmi":
         res = matrix(dpmi, combos, a.jobs) + matrix(dpmiconf, combos, a.jobs) + matrix(lazy, combos, a.jobs)
