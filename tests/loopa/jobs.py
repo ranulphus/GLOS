@@ -9438,7 +9438,10 @@ def duke3d_case(profile, vcard, card, desk, renderer):
                 % (16 if renderer == "gl" else 8))
     game = ["--games-file", os.path.join(g, "duke3d.json"), "--game", "duke3d",
             "--file", os.path.join(g, "DUKEDGL.EXE") + "=D:/DUKE3D/DUKEDGL.EXE", "--file", cfg + "=D:/DUKE3D/DUKE3D.CFG"]
-    duke = "DUKEDGL.EXE -nosetup -ns -nm -v1 -l1 -s2 -dktest DUKEHASH -dknoexit -dktics 300 -dkshot 150:HASH"
+    # (-dkfixed: one tic a frame, the clock moved by the frame hook, so the frame saved draws moving things where the
+    # tic has them, not where the real time since it would: without it two plain-DOS runs' frames differed, RetroGPU
+    # 96c212e's run.sh, 2026-12-04)
+    duke = "DUKEDGL.EXE -nosetup -ns -nm -v1 -l1 -s2 -dktest DUKEHASH -dknoexit -dkfixed -dktics 300 -dkshot 150:HASH"
     checks, info = {"inputs": all(os.path.exists(os.path.join(g, f)) for f in ("DUKEDGL.EXE", "duke3d.json"))}, ""
 
     def hashes(text):
@@ -9484,12 +9487,9 @@ def duke3d_case(profile, vcard, card, desk, renderer):
         checks["ended"] = "GLOS-APP end" in t and "GLOS-APP kill" not in t
         checks["hashes"] = bool(dos_hashes) and mine == dos_hashes
         checks["gl"] = "DGL-STUB" not in t and "DGL-GLERR" not in t
-        # The frame: classic's byte for byte; Polymost's within 30 pixels, since on plain DOS alone two runs of it
-        # differ in about 11 fixed places, values off by up to 173 (the same hashes: something drawn from memory
-        # never written, a texture's padding or an edge; told to the port and DOS-GL, 2026-12-04)
         shot = os.path.join(out, "HASH0000.PNG")
         px = png_differ(shot, dos_shot) if fetch("/D/DUKE3D/HASH0000.PNG", shot) and os.path.exists(dos_shot) else None
-        checks["frame"] = px is not None and px <= (30 if renderer == "gl" else 0)
+        checks["frame"] = px == 0
         info += " hashes=%d/%d frame=%s" % (len(mine), len(dos_hashes), "?" if px is None else "%dpx" % px)
         fetch("/D/DUKE3D/DUKE3D.LOG", os.path.join(out, "DUKE3D.LOG"))     # (the game's own log, for a failure)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
