@@ -11931,6 +11931,10 @@ def cdboot_case(profile, card, free=False):
     agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False, new_host=True)
     try:
         checks["from-disk"] = agent.listening()     # (its own host key, made at its first start: SETUP's install)
+        t0 = time.time()                        # (connections are refused until that key is made)
+        while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+            time.sleep(1)
+        checks["hostkey-made"] = re.search(r"GLOS-SSH hostkey made key=SHA256:\S+ seeded=1 ", agent.log()) is not None
         if checks["from-disk"]:
             own = "D" if free else "C"
             cfg = agent.ssh("type %s:\\GLOS\\GLOS.CFG" % own)[1]
