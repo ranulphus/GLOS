@@ -38,6 +38,20 @@ void (*sched_switch)(struct thread *next);
 static struct thread idle_thread;
 static struct thread *rq_head[3], *rq_tail[3];
 static struct thread *sleepers, *dead, *all_threads;
+/* The sleepers' earliest wake-up, or no earlier than it (a sleeper woken early leaves it stale, which costs one walk
+   that wakes no one): the tick walks the list only when that time has come. Each tick walked every sleeper before,
+   ~1,000 cycles 1024 times a second on bench A's Pentium II (P1, 2026-12-04) */
+static u32 next_wake;
+static u8 wake_known;
+
+static void sleeper_add(struct thread *t, u32 tick)
+{
+    t->wake_at = tick;
+    t->snext = sleepers;
+    sleepers = t;
+    if (!wake_known || (s32)(tick - next_wake) < 0)
+        next_wake = tick, wake_known = 1;
+}
 static u32 need_resched, preempt_count, n_switches;
 static u32 bulk_used, window_start;
 static u32 bulk_contended, normal_contended;    /* ticks run while the other class was ready */
@@ -422,10 +436,8 @@ void thread_sleep_until(u32 tick)
 {
     u32 f = irq_save();
     if ((s32)(tick - timer_ticks()) > 0) {
-        current->wake_at = tick;
         current->state = T_BLOCKED;
-        current->snext = sleepers;
-        sleepers = current;
+        sleeper_add(current, tick);
         schedule();
     }
     irq_restore(f);
@@ -437,11 +449,8 @@ int thread_wait(struct waitq *q, u32 tick)
     int woken = 1;
     if (!tick || (s32)(tick - timer_ticks()) > 0) {
         current->timed_out = 0;
-        if (tick) {
-            current->wake_at = tick;
-            current->snext = sleepers;
-            sleepers = current;
-        }
+        if (tick)
+            sleeper_add(current, tick);
         thread_block(q);
         woken = !current->timed_out;
     } else {
@@ -498,16 +507,21 @@ void sched_tick(void)
         window_start = now;
         bulk_used = 0;
     }
-    while ((t = *pp)) {
-        if ((s32)(now - t->wake_at) >= 0) {
-            *pp = t->snext;
-            if (t->waiting_on) {
-                unwait(t);
-                t->timed_out = 1;
+    if (sleepers && (!wake_known || (s32)(now - next_wake) >= 0)) {
+        wake_known = 0;
+        while ((t = *pp)) {
+            if ((s32)(now - t->wake_at) >= 0) {
+                *pp = t->snext;
+                if (t->waiting_on) {
+                    unwait(t);
+                    t->timed_out = 1;
+                }
+                wake(t);
+            } else {
+                if (!wake_known || (s32)(t->wake_at - next_wake) < 0)
+                    next_wake = t->wake_at, wake_known = 1;
+                pp = &t->snext;
             }
-            wake(t);
-        } else {
-            pp = &t->snext;
         }
     }
     if (current != &idle_thread && current->slice && --current->slice == 0)
