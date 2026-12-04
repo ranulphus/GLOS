@@ -61,6 +61,18 @@ static int same(const char *a, const char *b, unsigned n)
     return 1;
 }
 
+/* Drive k's own \GLOS is where GLOS's files come from: never an install to update, nor a drive to install on (its
+   files would be copied onto themselves). A USB stick DOS sees through the BIOS is a fixed drive, its \GLOS
+   GLOS.CFG and all: the nc6000, 2026-12-04, SETUP run from bench H's stick offered "Update GLOS on drive D:", the
+   stick itself, as its first choice. */
+static int src_is(int k)
+{
+    char p[8];
+
+    snprintf(p, sizeof p, "%c:\\GLOS", 'A' + k - 1);
+    return strlen(src) == strlen(p) && same(src, p, (unsigned)strlen(p));
+}
+
 static void cfg_set(const char *section, const char *key, const char *value)
 {
     char line[96];
@@ -323,9 +335,9 @@ static int ask_drive(unsigned long need_kb)
         if (dos_drive(k, &d) != 0 || !d.fixed)
             continue;
         snprintf(lines[n], sizeof lines[n], "%c:  %lu MB free of %lu MB%s", 'A' + k - 1, d.free_kb / 1024, d.total_kb / 1024,
-                !d.fat ? "  (not FAT)" : !d.primary ? "  (can't start a PC)" : d.free_kb < need_kb ? "  (too full)"
-                : !d.active ? "  (not the active partition)" : "");
-        if (!d.fat || !d.primary || d.free_kb < need_kb)
+                src_is(k) ? "  (GLOS's files come from here)" : !d.fat ? "  (not FAT)" : !d.primary ? "  (can't start a PC)"
+                : d.free_kb < need_kb ? "  (too full)" : !d.active ? "  (not the active partition)" : "");
+        if (src_is(k) || !d.fat || !d.primary || d.free_kb < need_kb)
             off |= 1UL << n;
         if (k == boot)
             at = n;
@@ -533,6 +545,10 @@ static int put_files(int update, const unsigned char *keep_mbr, int disk_no)
 
 static int install(int n, int update)
 {
+    if (src_is(n)) {                            /* (the menus never offer it: this is the last word) */
+        snprintf(msg, sizeof msg, "GLOS's files come from %s: they can't be copied onto themselves.", src);
+        return -1;
+    }
     sprintf(droot, "%c:\\", 'A' + n - 1);
     if (put_files(update, 0, 0) != 0)
         return -1;
@@ -871,8 +887,9 @@ static int find_installed(int *drives, unsigned room)
         struct drive d;
 
         snprintf(p, sizeof p, "%c:\\GLOS\\GLOS.CFG", 'A' + k - 1);
-        if (under_glos() && (src[0] & 0xDF) == 'A' + k - 1)
-            continue;                           /* (the stick GLOS started from is the medium, not an install) */
+        if ((under_glos() && (src[0] & 0xDF) == 'A' + k - 1) || src_is(k))
+            continue;                           /* (the stick GLOS started from is the medium, not an install; nor
+                                                   is the folder SETUP takes GLOS's files from, under DOS too) */
         if (dos_drive(k, &d) == 0 && d.fixed && dos_exists(p))
             drives[n++] = k;
     }

@@ -12475,9 +12475,11 @@ def nboot_hotkey_case(profile, card):
     return "  %-22s %s%s" % (name, "PASS" if ok else "FAIL", info), ok
 
 
-def setupexe_image(d, disk, cyls, auto, cfg):
+def setupexe_image(d, disk, cyls, auto, cfg, where="SETUP"):
     """SETUP.EXE's cases' disk (cyls cylinders of 16 x 63): FreeDOS on its first 64 cylinders, AUTOEXEC.BAT auto, and
-    C:\\SETUP\\SETUP.EXE with GLOS's files in C:\\SETUP\\GLOS (GLOS.CFG cfg). (FreeDOS's partition's start, error)."""
+    C:\\SETUP\\SETUP.EXE with GLOS's files in C:\\SETUP\\GLOS (GLOS.CFG cfg); where "": SETUP.EXE in C:\\ and the
+    files in C:\\GLOS, as on a stick of GLOS's. (FreeDOS's partition's start, error)."""
+    sub = where + "/" if where else ""
     gold = subprocess.run([os.path.join(MGA, "tools/loopa/mkgolden.sh")], capture_output=True,
                           cwd=MGA).stdout.decode().strip().splitlines()[-1]
     first = 64 * 16 * 63
@@ -12493,10 +12495,10 @@ def setupexe_image(d, disk, cyls, auto, cfg):
         "mcopy -i %s/boot.img ::KERNEL.SYS $t/" % gold,
         "mcopy -i %s/boot.img ::COMMAND.COM $t/ 2> /dev/null || mcopy -i %s/boot.img ::FREEDOS/BIN/COMMAND.COM $t/" % (gold, gold),
         "mcopy -i $i $t/KERNEL.SYS $t/COMMAND.COM %s %s ::" % (os.path.join(MGA, "build/ow/dos/SERSAY.COM"), auto),
-        "mmd -i $i ::SETUP ::SETUP/GLOS",
-        "mcopy -i $i build/ow/SETUP.EXE ::SETUP/",
-        "mcopy -i $i build/ow/GLOS.EXE build/ow/GLOSLDR.SYS build/glos/COMMAND.COM %s ::SETUP/GLOS/" % cfg,
-        "mcopy -i $i build/kernel/GLOSK.PAK ::SETUP/GLOS/GLOSK.BIN",
+        "mmd -i $i %s::%sGLOS" % ("::%s " % where if where else "", sub),
+        "mcopy -i $i build/ow/SETUP.EXE ::%s" % sub,
+        "mcopy -i $i build/ow/GLOS.EXE build/ow/GLOSLDR.SYS build/glos/COMMAND.COM %s ::%sGLOS/" % (cfg, sub),
+        "mcopy -i $i build/kernel/GLOSK.PAK ::%sGLOS/GLOSK.BIN" % sub,
         "echo $start > %s/start" % d])
     mk = subprocess.run(["sh", "-c", script], cwd=ROOT, capture_output=True)
     if mk.returncode != 0:
@@ -12616,6 +12618,48 @@ def nboot_setupexe_disk_case(profile, card, erase):
     failed = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
                                info), not failed
+
+
+def nboot_setupexe_src_case(profile):
+    r"""SETUP.EXE run from a drive whose own \GLOS holds GLOS's files (the nc6000, 2026-12-04: bench H's stick, which
+    DOS sees through the BIOS as a fixed disk, D:\SETUP.EXE and D:\GLOS with its GLOS.CFG): that folder is no
+    installed GLOS and no drive to install on, or its files would be copied onto themselves. Here C:\SETUP.EXE and
+    C:\GLOS: "How?" starts at "Install GLOS beside DOS on a drive" (no "Update GLOS on drive C:" to take), "Which
+    drive?" has C: greyed (GLOS's files come from here) and Enter on it does nothing; Esc twice leaves with nothing
+    written: the volume's first sector, C:\GLOS's files and no GLOSLDR.SYS in C:\ as they were."""
+    tag = "setupexe-src-" + profile
+    d = os.path.join(ROOT, "out", tag + "-img")
+    os.makedirs(d, exist_ok=True)
+    disk = os.path.join(d, "c.img")
+    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", 'IF "%OS_NAME%"=="GLOS" GOTO end', "C:\\SETUP.EXE /LOG",
+                                           "SERSAY HX-DONE 0", ":end"])
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source, a stick's", "[net]", "hostname = bench-x"])
+    start, err = setupexe_image(d, disk, 66, auto, cfg, where="")
+    if err:
+        return "  %-22s FAIL image=%r" % (tag, err), False
+    img = "%s@@%d" % (disk, start * 512)
+    env = dict(os.environ, MTOOLS_SKIP_CHECK="1")
+
+    def mt(path):
+        return subprocess.run(["mtype", "-i", img, path], capture_output=True, env=env).stdout
+    vol0, kernel0, cfg0 = open(disk, "rb").read()[start * 512:start * 512 + 512], mt("::GLOS/GLOSK.BIN"), mt("::GLOS/GLOS.CFG")
+    enter, esc = "0.6:0x1c", "1.0:0x01"       # (a segment's times are from its anchor, not one after another)
+    keys = ",".join(["@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter,
+                     "@HX-SETUP screen=Which drive?", enter, "1.5:0x1c", "2.5:0x01", "@HX-SETUP screen=How?", esc])
+    st, serial = run(tag, ["--hdd", disk, "--machine", profile, "--timeout", "300", "--idle", "120", "--keys", keys])
+    after = serial[serial.find("HX-SETUP screen=How?"):]
+    checks = {
+        "left": "HX-DONE 0" in serial and "HX-SETUP error" not in serial,
+        "install-first": "HX-SETUP screen=Which drive?" in after and "HX-SETUP screen=Update GLOS" not in serial,
+        "greyed": "HX-SETUP screen=The PC's name" not in serial and serial.count("HX-SETUP screen=How?") == 2,
+        "nothing-written": "HX-SETUP step=" not in serial
+                           and open(disk, "rb").read()[start * 512:start * 512 + 512] == vol0
+                           and mt("::GLOS/GLOSK.BIN") == kernel0 and len(kernel0) > 100000
+                           and mt("::GLOS/GLOS.CFG") == cfg0 and mt("::GLOSLDR.SYS") == b"",
+    }
+    bad = [k for k, v in checks.items() if not v]
+    info = "" if not bad else " status=%s serial=%r" % (st, serial[-300:])
+    return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL failed: " + " ".join(bad), info), not bad
 
 
 def nboot_setupexe_case(profile, card="ne2kpci"):
@@ -19538,6 +19582,7 @@ def main():
         cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
         res = matrix(nboot_setupexe_case, cases, a.jobs)
         res += matrix(nboot_setupexe_disk_case, [c + (e,) for c in cases for e in (False, True)], a.jobs)
+        res += matrix(nboot_setupexe_src_case, [c[:1] for c in cases], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setupdisk":    # (... its free space and whole disk)
         cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
@@ -19573,6 +19618,7 @@ def main():
                       a.jobs)                   # (a hosted GLOS made to start by itself on its own volume)
         res += matrix(nboot_upgrade_case, [c + (32, True) for c in cases if c[0] == "bf6"], a.jobs)    # (... MS-DOS 7.1's)
         res += matrix(nboot_setupexe_case, [c for c in cases if c[0] == "bf6"], a.jobs)    # (SETUP.EXE from plain DOS)
+        res += matrix(nboot_setupexe_src_case, [("bf6",)], a.jobs)  # (run from a drive's own \\GLOS: a stick's)
         res += matrix(nboot_setupexe_disk_case, [c + (e,) for c in cases if c[0] == "bf6" for e in (False, True)], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "cdrom":                      # (N4's CD-ROM natively: the bf6, the 486)

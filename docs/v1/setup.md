@@ -68,6 +68,11 @@ The drives offered are DOS's fixed drives. Some are greyed:
 - not a primary partition of the first disk: the volume's BPB hidden-sectors figure must match an entry in disk
   80h's table, read by INT 13h 02h;
 - too full.
+- the drive whose own `\GLOS` holds the files SETUP copies, "(GLOS's files come from here)". A USB stick
+  DOS sees through the BIOS is a fixed drive: run from one (`D:\SETUP.EXE`, `D:\GLOS`), SETUP once offered
+  that stick as an installed GLOS, and Update as its first choice (the nc6000, 2026-12-04).
+
+With every drive greyed, Enter does nothing; Esc goes back.
 
 A drive that isn't the active partition is offered, but said so. Nothing is written before the last question
 ("Install?"). Then:
@@ -91,7 +96,8 @@ offers GLOS and that DOS.
 ## Update (S2)
 
 SETUP finds `X:\GLOS\GLOS.CFG` on fixed drives. Updating copies the medium's files over the installed ones and
-leaves `GLOS.CFG`, `KEYS\` and the boot sector as they are.
+leaves `GLOS.CFG`, `KEYS\` and the boot sector as they are. The folder SETUP takes GLOS's files from is never one of
+them, under DOS as under GLOS, and `install()` refuses it as a target in any case.
 
 ## In free disk space, and on a whole disk (S4)
 
@@ -172,6 +178,11 @@ The disk alone then:
 `KEYS\PASSWD` is the password's PBKDF2 and `SEED.BIN` 32 bytes. Neither the hash, nor the salt, nor the seed's
 hex, nor `GLOS_SETUP_` is in either start's serial log.
 
+
+`nboot_setupexe_src_case` (in `NBOOT_ONLY=setupexe` and `loopa-nboot`): `C:\SETUP.EXE` with the files in
+`C:\GLOS`, a stick's layout. "How?" starts at "beside DOS" with no Update to take; "Which drive?" has C: greyed
+and Enter on it does nothing; two Escs leave with the boot sector, `C:\GLOS` and `C:\` as they were. On main's
+SETUP before the fix, Enter on "How?" went straight to "Update GLOS".
 
 `NBOOT_ONLY=setupexe python3 tests/loopa/jobs.py nboot --profile bf6` (in the dev container), also part of
 `loopa-nboot`. It uses a FreeDOS disk, with `C:\SETUP\SETUP.EXE` and GLOS's files in `C:\SETUP\GLOS`.

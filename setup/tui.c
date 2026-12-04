@@ -220,7 +220,7 @@ int tui_choose(const char *title, const char *intro, const char *const *items, u
         k = tui_key();
         if (k == K_ESC)
             return -1;
-        if (k == K_ENTER)
+        if (k == K_ENTER && !((off >> at) & 1))  /* (every choice greyed: Enter does nothing, Esc goes back) */
             return (int)at;
         if (k == K_UP || k == K_DOWN) {
             unsigned j = at;
