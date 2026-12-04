@@ -39,9 +39,20 @@ start:
         jc      short xfer
         mov     env_seg, ax
         mov     word ptr env_par, 256
-xfer:   mov     bx, 256                         ; and 4 KB for the DOS calls' data (1.5 KB where memory is short):
-        mov     ah, 48h                         ; our own, not the DOS server's 32 KB, which the program that
-        int     21h                             ; shelled out may not have to spare
+xfer:   mov     bx, 0FFFFh                      ; the DOS calls' data: 32 KB where the largest free block leaves
+        mov     ah, 48h                         ; 128 KB beside it (a copy's reads in pieces as large as the DOS
+        int     21h                             ; server's: SETUP's DISK INSTALL from a CD, every 4 KB its own
+        cmp     bx, 2800h                       ; ATAPI command, took past 15 minutes, ROSS 2026-12-04), else 4 KB,
+        jb      short small                     ; else 1.5 KB where memory is short: our own, not the DOS server's,
+        mov     bx, 800h                        ; which the program that shelled out may not have to spare
+        mov     ah, 48h
+        int     21h
+        jc      short small
+        mov     bx, 800h
+        jmp     short got2
+small:  mov     bx, 256
+        mov     ah, 48h
+        int     21h
         jnc     short got
         mov     bx, 96
         mov     ah, 48h
