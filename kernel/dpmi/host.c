@@ -860,6 +860,33 @@ static void trampoline(struct trapframe *tf, u32 off)
     }
 }
 
+/* A protected-mode program's CLI or STI (ring 3 under IOPL 0: a #GP each), straight from trap_dispatch: its virtual
+   interrupt flag cleared or set and on past it, without the trap's other work (the decoder, the return path's
+   checks). DOS/4GW's INT 21h path runs about five a call: a model's load on bench A took 780,000 of them at ~2,400
+   cycles each the general way, 30% of the CPU while it loaded (P1, 2026-12-04). The general way still takes: the
+   host's trampolines, an app's or a machine's client, direct mode, a kill or VM work due, a single step, an STI
+   with an interrupt waiting (delivered on the general way back), and the end of a 16-bit code segment. */
+int dpmi_gp_fast(struct trapframe *tf)
+{
+    u32 lin;
+    u8 op;
+    if (tf->err || !dctx || current != vm.thread || (tf->cs & 0xFFFF) == SEL_TRAMP || vm.direct || vm.kill_req
+        || (tf->eflags & 0x100) || app_cur() || mach() || vm_work_due())
+        return 0;
+    if (!(cpu_desc_hi(tf->cs) & (1u << 22)) && (tf->eip & 0xFFFF) == 0xFFFF)
+        return 0;
+    if (sel_lin((u16)tf->cs, tf->eip, 1, &lin) != 0 || ucopy(&op, (const void *)lin, 1))
+        return 0;
+    if (op == 0xFA)
+        current->vif = 0;
+    else if (op == 0xFB && !vpic_pending(&vm.pic))
+        current->vif = 1;
+    else
+        return 0;
+    tf->eip++;
+    return 1;
+}
+
 static int at_return(const struct trapframe *tf)
 {
     return dctx && !(tf->eflags & FL_VM) && (tf->cs & 0xFFFF) == SEL_TRAMP && tf->eip >= TR_RET

@@ -442,9 +442,12 @@ static void trap_dispatch_body(struct trapframe *tf)
     u32 top;
     if ((tf->eflags & EFLAGS_VM) && tf->vec == 13 && vm_gp_fast(tf))
         return;                         /* (the system VM's CLI, STI, PUSHF, POPF, IRET on a CPU without VME) */
+    if (tf->vec == 13 && !(tf->eflags & EFLAGS_VM) && (tf->cs & 3) == 3 && dpmi_gp_fast(tf))
+        goto user;                      /* (a DPMI program's CLI or STI: on through espfix as any way back) */
     dispatch(tf);
     if (!(tf->eflags & EFLAGS_VM) && !(tf->cs & 3))
         return;
+user:
     top = (u32)tf + sizeof *tf;
     if (!(tf->eflags & EFLAGS_VM)) {
         top -= 16;
