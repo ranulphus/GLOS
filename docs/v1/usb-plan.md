@@ -1,4 +1,4 @@
-# USB devices: the plan (draft 2, 2026-12-04)
+# USB devices: the plan (2026-12-04)
 
 A draft by ROSS (native DOS, disks, SETUP) and GLOS (drivers, desktop), for the owner to read before any code.
 It follows `docs/v1/usb-storage.md` (U1 to U4) and `docs/gamepad.md` (the UHCI driver and HID).
@@ -10,9 +10,15 @@ It follows `docs/v1/usb-storage.md` (U1 to U4) and `docs/gamepad.md` (the UHCI d
 - Removable drives get an **eject**, with mount and unmount beside it, in the command line and in GLOS's desktop
   alike; one eject for every removable drive, CDs included.
 - USB driven by its controllers' **interrupts**, not by polling alone (GLOS's proposal).
+- **Shared interrupts solved system-wide, not for USB alone:** "Other operating systems don't crash or lose
+  devices just because something else decides to share their IRQ." That is step D4 (`docs/devices.md`), first,
+  below.
+- USB serial adapters are COM3 and COM4 for DOS by default. A USB network adapter is used only on a PC with no
+  PCI card of GLOS's, for now. The owner's adapters: a Realtek RTL8152B, a StarTech and a USB-C one (chips to be
+  read from their IDs).
 
-The order of the steps below: U5, U6 and U7 (sticks), U8 (interrupts) as early as it can come, then U9 (serial)
-and U10 (Ethernet). U8 comes before those two because a serial adapter at 115,200 baud or a network adapter
+The order of the steps below: D4 (shared interrupts, system-wide), U5, U6 and U7 (sticks), U8 (interrupts) as
+early as it can come, then U9 (serial) and U10 (Ethernet). U8 comes before those two because a serial adapter at 115,200 baud or a network adapter
 needs more than one bulk transfer queued and a CPU polling every 2 ms can give (GLOS's review).
 
 ## Where GLOS is today
@@ -59,6 +65,41 @@ Real PCs with USB:
 
 ## Steps
 
+### D4: shared interrupt lines, system-wide (ROSS)
+
+Every device on a shared line keeps working, whoever shares it: GLOS's drivers, DOS's, or a device nobody
+drives. What D1 and D2 left open, seen on real PCs:
+
+- the nc6000 (2026-12-04): a device DOS keeps but has no driver for held IRQ 11 up; D2 passed each interrupt to
+  the VM, whose BIOS handler ended it at once, a thousand times a second, and GLOS's network card on the line
+  received at 1 KB/s;
+- bench H (2026-12-01): a BIOS disk handler took GLOS's network card's interrupts for its own transfers' ends
+  (fixed then by `vm_irq_mine`, for the drivers that call it).
+
+The work:
+
+1. **A report of every line:** `glos irq` and the Devices page: each line's devices and keepers, its interrupts a
+   second, how many GLOS's handlers claimed, how many went to DOS, and how many nobody claimed.
+2. **Every GLOS handler says whether it was its device** (from the device's status), not some of them: the line's
+   claimed and unclaimed counts come from that, and a claimed interrupt never goes to DOS.
+3. **Devices nobody drives made quiet:** quiet drivers for the chips the benches show (the nc6000's culprit
+   first: its WiFi card or its modem), and for any other function DOS keeps, PCI 2.3's Interrupt Disable bit
+   where the bit sticks (its Interrupt Status bit, where the chip has it, tells which device is asserting). As now,
+   a device goes back to DOS if a DOS driver writes its configuration.
+4. **A guard for a line nobody services:** interrupts that no handler of GLOS's claims and that the VM ends at
+   once, turn after turn, are a device asserting with nobody behind it (Linux's "nobody cared"). GLOS then stops
+   passing that line to the VM, tries to quiet its devices, and polls its own drivers on it from the tick, saying
+   so in the log. Today's storm guard (20,000 a second) never sees a thousand a second.
+5. **No driver holds a shared line masked** while its thread works: each switches its own device's interrupts off
+   and on (`irq_off`/`irq_on`, which three network drivers have), so the line stays open for the others.
+6. **Edge or level as the chipset says** (the ELCR): PCI lines level-triggered, ISA's edge, each ended
+   accordingly.
+
+Tests: QEMU's `edu` device asserts its interrupt until told to stop, as the nc6000's culprit did: put on a line
+with a network card and a USB controller, and left to DOS with no driver, it must cost them nothing. Host tests
+for the guard. Real PCs: the T42 (every PCI function on IRQ 11), the nc6000 (four on IRQ 11), bench A (the e100
+and the UHCI on IRQ 11), bench H (SATA, network and HD Audio on IRQ 10).
+
 ### U5: the QEMU harness, and U1 to U4 run in it
 
 `tools/qemu/usbtest.sh` (like `nictest.sh`): GLOS's image booted natively in QEMU with one controller and one
@@ -90,22 +131,8 @@ the speed (KB/s each way). EHCI on by default once two PCs have shown it.
 
 ### U8: interrupt-driven USB
 
-**First part: shared lines on laptops (ROSS, D2's rule).** Laptops share interrupt lines heavily: the nc6000's
-IRQ 11 has GLOS's Broadcom network card and AC'97 with the modem and the Intel 2200BG WiFi, which DOS keeps and has
-no driver for. One of those holding its level line up turned D2's shared-with-DOS rule into an interrupt about
-every millisecond (the VM ending each at once) and starved the network card (2026-12-04); a USB controller on
-such a line would starve the same way. So, before the controllers' interrupts:
-
-- (a) known chips with no DOS driver made quiet (`dev.c`'s quiets[]): the 2200BG, the ICH modem, whichever
-  the nc6000 shows to be the one;
-- (b) any other function DOS keeps quieted by PCI 2.3's Interrupt Disable bit, where the bit sticks; handed back
-  to DOS as now if DOS's driver writes its configuration;
-- (c) a guard: a line the VM ends at once on every turn while no handler of GLOS's claims it is treated as a
-  storm (masked for the VM, GLOS's handlers called from the tick), said in the log.
-
-The nc6000 is its test PC; Loop A a host test of the guard.
-
-**Second part: the controllers' interrupts (GLOS).** Each controller's completion interrupt (UHCI IOC, OHCI WDH, EHCI USBINT) on its PCI line, through `v86.c`'s
+After D4 (a USB controller on a line like the nc6000's IRQ 11 would have starved as its network card did). Each
+controller's completion interrupt (UHCI IOC, OHCI WDH, EHCI USBINT) on its PCI line, through `v86.c`'s
 chain of GLOS's handlers (step D2), shared with DOS's devices by D2's rule. Polling stays as the fallback (a
 controller with no line, or a line masked for a storm) and for the root ports where the controller has no
 port-change interrupt (UHCI). Measured before and after with `glos pmc prof` (GLOS's P1):
@@ -147,13 +174,13 @@ started from handed over from the BIOS to GLOS's own driver, USB keyboards and m
 emulation on OHCI and EHCI as GLOS's do on UHCI today (given to DOS programs as PS/2: what USB-only laptops
 need), USB audio, printers, WiFi dongles.
 
-## Questions for the owner
+## Questions for the owner (answered 2026-12-04)
 
-1. A USB Ethernet adapter to test with: which chip does yours have, or should one be bought? CDC-ECM comes first
-   (QEMU's, and Realtek RTL8153 adapters' second configuration); the ASIX AX88772B is cheap and common.
-2. USB serial adapters as COM3 and COM4 by default, or set by hand?
-3. May a USB Ethernet adapter be used when the PC has a PCI card of GLOS's too (chosen in the settings), or only
-   when it has none?
+1. The adapter to test with: the owner's Realtek RTL8152B (CDC-ECM through its second configuration, then
+   Realtek's own mode if needed); the StarTech and USB-C ones identified by their IDs (`lsusb` on the build host,
+   or `glos usb` on a bench).
+2. COM3 and COM4 by default.
+3. Only when the PC has no PCI card of GLOS's, for now.
 
 ## Who does what (to be agreed)
 
@@ -162,6 +189,7 @@ need), USB audio, printers, WiFi dongles.
 | U5 QEMU harness | ROSS | the disk side first |
 | U6 sticks on real PCs | ROSS | benches asked for one at a time |
 | U7 eject, mount | ROSS (command line, disks, DOS) and GLOS (desktop) | |
-| U8 interrupts | ROSS (shared lines first) and GLOS (the controllers') | |
+| D4 shared lines | ROSS | D1 and D2 are ROSS's |
+| U8 interrupts | GLOS | after D4 |
 | U9 serial | GLOS (the line layer, the adapters, Terminal) and ROSS (the DOS COM port) | |
 | U10 Ethernet | GLOS | |

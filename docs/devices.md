@@ -64,6 +64,12 @@ to switch a device's interrupts off, and (from D2) whether it is asserting.
   - It sets the common chips' Sound Blaster mode and mixer: Crystal CS4232/4236/4237, OPTi 82C93x, ESS
     ES1868/1869, Yamaha OPL3-SAx, Analog Devices AD1816, and Creative's SB16/AWE PnP.
   - Each card is then the SB16 mixer's (keeper GLOS) or DOS's.
+- **D4 (2026-12-04, the owner: "other operating systems don't crash or lose devices just because something else
+  decides to share their IRQ").** Shared lines system-wide: a report of every line (`glos irq`), every GLOS
+  handler saying whether it was its device, devices nobody drives made quiet (PCI 2.3's Interrupt Disable where
+  no quiet driver knows the chip), a guard for a line nobody services (D2's pass-through, the VM ending each at
+  once: the nc6000's IRQ 11 at a thousand a second), no driver holding a shared line masked, edge or level as the
+  ELCR says. Plan: `docs/v1/usb-plan.md`, step D4.
 - **Later.** Full GLOS drivers, a class at a time, where GLOS gains something: USB keyboard, mouse and storage
   (OHCI, UHCI, EHCI), IDE, PCI sound. The first is under way: **UHCI** (docs/gamepad.md J2, D74), after which a
   UHCI's keeper is GLOS (its quiet driver only holds it until GLOS.CFG is read). More quiet drivers as bench PCs need them: AC'97, HDA, bus-master IDE,
