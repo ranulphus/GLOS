@@ -196,6 +196,14 @@ void sshauth_hostkey_first(void)
     ksnprintf(comment, sizeof comment, "glos@%s", host);
     n = ssh_format_privkey(text, sizeof text, sk, pk, check, comment);
     m = ssh_format_pubkey(pub, sizeof pub, pk, comment);
+    /* (in use at once, saved after: the save waits for DOS, which a full-screen program the start's AUTOEXEC.BAT
+       runs holds until it ends; SSH refused every connection meanwhile, "no-hostkey-yet": ROSS's SETUP case,
+       2026-12-04. A start that ends before the save makes another key at the next) */
+    ssh_key_fingerprint(fp, pk);
+    kprintf("GLOS-SSH hostkey made key=SHA256:%s seeded=%d events=%u ticks=%u\n", fp, seeded, random_events(),
+            timer_ticks() - since);
+    sshd_hostkey(sk, pk);
+    memset(sk, 0, sizeof sk);
     dos_hold();
     keys_path(path, sizeof path, "");
     {
@@ -212,11 +220,8 @@ void sshauth_hostkey_first(void)
     e2 = m ? file_write(path, pub, m) : -1;
     dos_release();
     memset(text, 0, sizeof text);
-    ssh_key_fingerprint(fp, pk);
     if (e1 || e2)
         kprintf("GLOS-WARN ssh-hostkey-unsaved hostkey=%d pub=%d: this start's alone\n", e1, e2);
-    kprintf("GLOS-SSH hostkey made key=SHA256:%s seeded=%d events=%u ticks=%u\n", fp, seeded, random_events(),
-            timer_ticks() - since);
-    sshd_hostkey(sk, pk);
-    memset(sk, 0, sizeof sk);
+    else
+        kprintf("GLOS-SSH hostkey saved ticks=%u\n", timer_ticks() - since);
 }

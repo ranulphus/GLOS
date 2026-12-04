@@ -2297,6 +2297,51 @@ def xfer_case(profile, boot):
     return "  %-22s %s%s" % ("xfer-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
+def sshkeys_busy_case(profile, card):
+    """(ROSS's SETUP case, 2026-12-04) A first start whose AUTOEXEC.BAT runs a program that holds DOS (KEYWAIT 120,
+    as SETUP.EXE at its Welcome screen did), the host key made while it runs (the 486 with no seed: its events come
+    after the start's lines begin): the key in use at once, so a login by key works while the program still waits
+    (before its "HX-KEY none"), and saved once DOS is free, after it. Natively only (the lines before GLOS.EXE are
+    the start's AUTOEXEC there). Its own ssh, which takes the new key (the Agent's knows the test key only)."""
+    import time
+    if not NATIVE:
+        return "  %-22s SKIP native only" % ("sshbusy-%s-%s" % (profile, card)), True
+    tag = "%s-%s" % (profile, card)
+    keys = ["--file", "tests/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS"]
+    agent = Agent("sshbusy-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshbusy", "--cmd", "C:\\HX\\KEYWAIT 120",
+                                                    "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900, keys=keys)
+    ssh = ["ssh", "-p", str(agent.port), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+           "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR",
+           "-i", agent.key, "glos@127.0.0.1"]
+    checks, info, rc = {}, "", -1
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 300 and not ("HX-KEYWAIT ready" in agent.log() and "GLOS-SSH hostkey made" in agent.log()):
+            time.sleep(1)
+        log = agent.log()
+        checks["made-while-busy"] = "HX-KEYWAIT ready" in log and "GLOS-SSH hostkey made" in log \
+            and "HX-KEY none" not in log
+        p = subprocess.run(ssh + ["glos ver"], capture_output=True, timeout=120)
+        rc, log = p.returncode, agent.log()
+        checks["login-while-busy"] = rc == 0 and p.stdout.strip() != b"" and "HX-KEY none" not in log
+        t0 = time.time()
+        while time.time() - t0 < 200 and "GLOS-SSH hostkey saved" not in agent.log():
+            time.sleep(2)
+        log = agent.log()
+        checks["saved-after"] = "GLOS-SSH hostkey saved" in log and 0 <= log.find("HX-KEY none") < log.find("GLOS-SSH hostkey saved")
+        if not all(checks.values()):
+            info = " rc=%d err=%r" % (rc, p.stderr.decode("latin-1")[-200:])
+        checks["exit"] = subprocess.run(ssh + ["glos exit"], capture_output=True, timeout=120).returncode == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("sshbusy-" + tag, "PASS" if not bad else "FAIL",
+                             (" failed: " + " ".join(bad) + info) if bad else ""), not bad
+
+
 def sshkeys_case(profile, card):
     """A host key of its own and password logins (the owner, 2026-12-03; kernel/ssh/sshauth.c): GLOS started with no
     KEYS\\HOSTKEY makes one (SETUP's KEYS\\SEED.BIN on the bf6, none on the 486: made all the same, said thin),
@@ -2343,10 +2388,11 @@ def sshkeys_case(profile, card):
         return m.group(1) if m else ""
     try:
         t0 = time.time()
-        while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+        while time.time() - t0 < 120 and not re.search(r"GLOS-SSH hostkey saved|GLOS-WARN ssh-hostkey-unsaved", agent.log()):
             time.sleep(1)
         m = re.search(r"GLOS-SSH hostkey made key=SHA256:(\S+) seeded=(\d) events=(\d+)", agent.log())
         checks["made"] = m is not None and m.group(2) == ("1" if seeded else "0")
+        checks["saved"] = "GLOS-SSH hostkey saved" in agent.log()     # (after it was in use: 2026-12-04)
         made = m.group(1) if m else ""
         if m:
             info += " events=%s" % m.group(3)
@@ -18665,7 +18711,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
-            return 0 if all(r[1] for r in matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+            return 0 if all(r[1] for r in matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+                            + matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "lfn":         # (SSH_ONLY=lfn: long names in the shell, natively)
             return 0 if all(r[1] for r in matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "netcli":      # (SSH_ONLY=netcli: the network commands' cases alone)
@@ -18688,6 +18735,7 @@ def main():
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
