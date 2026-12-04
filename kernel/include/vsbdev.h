@@ -9,6 +9,7 @@ struct bootinfo;
 
 void vsbdev_init(const struct bootinfo *bi);    /* once the mixer has its card and GLOS.CFG is read: on, unless
                                                    [sound] virtual = off or the mixer has no card */
+int vsbdev_wants_card(void);                     /* on, and playing or played in the last 2 s: the real card running */
 int vsbdev_on(void);                            /* programs have it now (not: a session in direct mode has the screen,
                                                    and the real card with it) */
 const char *vsbdev_blaster(void);               /* BLASTER for programs ("A220 I5 D1 H5 T6"); 0: not theirs now */

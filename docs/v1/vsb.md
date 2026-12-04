@@ -92,7 +92,11 @@ out (a master clear becomes a cleared flip-flop and the other channels' masks).
 - **The interrupt** is raised in the virtual interrupt controller, on `BLASTER`'s line, whatever line the real
   card under the mixer has (GLOS's own driver has that one).
 - **The mixer keeps the card all the time** while the virtual card is on: it was given to a session and taken
-  back after. A program that wants the real card itself runs with `[sound] virtual = off`.
+  back after. It plays the card while the virtual one plays, and for 2 s after; idle, the real card is stopped
+  but stays the mixer's (`GLOS-AUDIO idle`), and a block the program begins starts it again, its first period a
+  period later than before. Running it all the time cost a busy program 0.4% on bench A (P1, 2026-12-04). A
+  hand-over to a session is said as `GLOS-AUDIO out`, and `GLOS-AUDIO back` when the mixer has it again. A
+  program that wants the real card itself runs with `[sound] virtual = off`.
 - **A session in direct mode** (`[program NAME] direct = 1`: its protected-mode code reaches the PC's ports
   untrapped) has the real card, as it always did: the mixer hands that over for the session and takes it back,
   the ports its real-mode code uses go to the real card too, and `BLASTER` is the real card's.

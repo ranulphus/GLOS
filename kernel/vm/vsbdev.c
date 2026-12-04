@@ -21,6 +21,7 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mixer.h"
+#include "timer.h"
 #include "session.h"
 #include "vdma.h"
 #include "vm.h"
@@ -38,6 +39,7 @@ static struct {
     char blaster[32];
     u32 irqs, starts, said, peak, frames;       /* since the session before ended (the log's): interrupts,
                                                    blocks asked for, sounds begun and said in the log, ... */
+    u32 busy_at;                                /* the tick it last played (or began to) */
 } v;
 
 /* The program's bytes under a DMA channel (interrupt time). A buffer above the VM's first megabyte is not
@@ -109,6 +111,15 @@ void vsbdev_init(const struct bootinfo *bi)
    card too, and BLASTER is the real card's. */
 int vsbdev_on(void) { return v.on && !session_direct(); }
 
+/* The real card runs for the virtual one only while it plays, and for 2 s after (a game's next sound comes soon):
+   idle, it ran all the time, its interrupt 85 times a second at ~19,000 cycles each, 0.4% of a busy program's
+   time on bench A's Pentium II and its Crystal chip (P1, 2026-12-04). A block begun starts it again (vsbdev_out);
+   the first comes a period later than it would have. */
+int vsbdev_wants_card(void)
+{
+    return vsbdev_on() && (vsb_playing(&v.sb) || timer_ticks() - v.busy_at < 2048);
+}
+
 const char *vsbdev_blaster(void) { return vsbdev_on() ? v.blaster : 0; }
 
 int vsbdev_port(u16 port)
@@ -145,6 +156,7 @@ u8 vsbdev_in(u16 port)
 
 void vsbdev_out(u16 port, u8 val)
 {
+    int wake = 0;
     u32 f = irq_save();
     int began = 0;
     if (port >= v.base && port < v.base + 16) {
@@ -156,6 +168,8 @@ void vsbdev_out(u16 port, u8 val)
             u32 was = v.sb.begun, fresh = v.sb.fresh;
             vsb_out(&v.sb, reg, val);
             v.starts += v.sb.begun - was;
+            if (v.sb.begun != was)
+                v.busy_at = timer_ticks(), wake = 1;
             began = v.sb.fresh != fresh;        /* (not a block that goes on from the one before it) */
         }
     } else {
@@ -166,6 +180,8 @@ void vsbdev_out(u16 port, u8 val)
             outb(real.port[i], real.val[i]);
     }
     irq_restore(f);
+    if (wake)
+        mixer_refresh();                        /* (the real card running again, if idle had stopped it) */
     if (began && v.said++ < 8)                  /* (the first few sounds a session begins: what it plays, how) */
         kprintf("GLOS-VSB play rate=%u bits=%u channels=%u block=%u auto=%u\n", v.sb.rate, v.sb.wide ? 16 : 8,
                 v.sb.stereo ? 2 : 1, v.sb.block, v.sb.auto_init);
@@ -177,6 +193,7 @@ void vsbdev_mix(s32 *acc, u32 frames, u32 rate)
     u32 i, n = frames > PERIOD_MAX ? PERIOD_MAX : frames;
     if (!v.on || !vsb_playing(&v.sb))
         return;
+    v.busy_at = timer_ticks();
     memset(one, 0, n * 2 * sizeof one[0]);
     i = v.sb.played;
     if (!vsb_mix(&v.sb, one, n, rate))

@@ -375,23 +375,40 @@ static int session_streams(void)        /* streams of a program that is not an a
 }
 
 /* The card plays while the desktop has the screen, or a full-screen program has a stream of its own; otherwise
-   a session (or no desktop) has the card. With the virtual Sound Blaster on it plays all the time: what a
-   session's program finds is that card, and the real one stays the mixer's. But for a session in direct mode,
-   whose ports are not trapped: its program reaches the real card, which is the session's as it ever was
-   (vsbdev_on() says no for as long). */
+   a session (or no desktop) has the card. With the virtual Sound Blaster on, the real one stays the mixer's: what
+   a session's program finds is the virtual card, which the real one plays while it plays (and for 2 s after:
+   idle, the real card is stopped but still the mixer's; running it all the time cost a busy program 0.4% on
+   bench A, P1, 2026-12-04). But for a session in direct mode, whose ports are not trapped: its program reaches
+   the real card, which is the session's as it ever was (vsbdev_on() says no for as long). GLOS-AUDIO out and
+   back say when the card goes to a session and comes back (a driver's own stop line is said for an idle stop
+   too). */
 static void card_want(void)
 {
+    static u32 idle_said;
     if (!mx.on)
         return;
-    if (mx.desk || session_streams() || vsbdev_on() || cdaudio_on()) {
+    if (mx.desk || session_streams() || vsbdev_wants_card() || cdaudio_on()) {
+        if (mx.out)
+            kprintf("GLOS-AUDIO back card=%s\n", mx.card->name);
         mx.out = 0;
         if (!mx.card->running() && mx.card->start(mx.rate, PERIOD, fill) != 0)
             mx.on = 0;
+    } else if (vsbdev_on()) {                   /* the virtual card idle: the real one still the mixer's, stopped */
+        if (mx.out)
+            kprintf("GLOS-AUDIO back card=%s\n", mx.card->name);
+        mx.out = 0;
+        if (mx.card->running()) {
+            if (idle_said++ < 4)
+                kprintf("GLOS-AUDIO idle card=%s\n", mx.card->name);
+            mx.card->stop();
+        }
     } else {
         if (recording && mx.card->rec_stop)
             mx.card->rec_stop();                /* (a session's from here: both ways) */
         recording = 0;
         mx.card->stop();
+        if (!mx.out)
+            kprintf("GLOS-AUDIO out card=%s\n", mx.card->name);
         mx.out = 1;
     }
     rec_update();
@@ -846,6 +863,8 @@ void mixer_tick(void)
     static u32 seen, since;
     u32 n, now = timer_ticks();
     u8 mirr, misr, sirr, sisr;
+    if (!(now & 1023) && mx.on && !mx.out && mx.card && mx.card->running() && vsbdev_on() && !vsbdev_wants_card())
+        card_want();                            /* (the virtual card idle 2 s: the real one stopped) */
     if (!mx.on || mx.out || !mx.card || !mx.card->kick || !mx.card->running()) {
         since = now;
         return;

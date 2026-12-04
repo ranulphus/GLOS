@@ -8563,7 +8563,9 @@ def vsb_case(profile, vcard, card, sound="sb16", virtual=True):
                 and int(end.group(3)) > 33000 and 24000 <= int(end.group(4)) <= 28672
             if end:
                 info += " played=%s peak=%s" % (end.group(3), end.group(4))
-            checks["kept"] = "GLOS-SB stop" not in t        # (the real card stayed the mixer's through the session)
+            # (the real card stayed the mixer's through the session: never handed over, GLOS-AUDIO out; idle, it is
+            # stopped but still the mixer's, GLOS-AUDIO idle, the driver's stop line said too, P1, 2026-12-04)
+            checks["kept"] = "GLOS-AUDIO out" not in t
         elif direct:                            # handed over for the session, nothing of the virtual card's played,
             checks["handed"] = "GLOS-SB stop" in t and "GLOS-VSB play" not in t and "GLOS-VSB end" not in t   # and back
             t0 = time.time()
@@ -8884,7 +8886,9 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         on, off = ("GLOS-SOUND start", "GLOS-SOUND stop") if crystal else ("GLOS-CMI start", "GLOS-CMI stop") if cmi \
             else ("GLOS-ES start", "GLOS-ES stop") if es else ("GLOS-ESS start", "GLOS-ESS stop") if ess \
             else ("GLOS-SB start", "GLOS-SB stop")
-        checks["handed-over"] = (log.count(on) >= 2 and off in log) if not virtual else off not in log
+        # (with the virtual card: the real one never handed over, though stopped while the virtual card is idle,
+        # GLOS-AUDIO idle, with the driver's stop line: P1, 2026-12-04)
+        checks["handed-over"] = (log.count(on) >= 2 and off in log) if not virtual else "GLOS-AUDIO out" not in log
         info += " periods=%d" % n
         if crystal:                             # (phase H: 86Box's Crystal cards are ISA Plug and Play cards: GLOS's
             rc_pnp, o_pnp, _ = agent.ssh("glos pnp")       # own scan finds the card, its devices as crystal.c set them)
