@@ -11128,7 +11128,7 @@ def nboot_fda_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-def setupexe_native(agent, way_key, name, erase, since):
+def setupexe_native(agent, way_key, name, erase, since, disk_limit=900):
     """SETUP.EXE at a native GLOS's own prompt (S5: its floppy's or its CD's): SETUP /LOG typed there, then each
     screen's keys once its HX-SETUP line is on COM1 (agent.log() from offset since): way_key "3" a disk's free space,
     "4" all of a disk; the first disk; the name (four backspaces over "glos" first); the menu's defaults; the
@@ -11158,8 +11158,9 @@ def setupexe_native(agent, way_key, name, erase, since):
         for act in acts:
             agent.ssh("glos " + act)
     t0 = time.time()
-    while time.time() - t0 < 900 and "HX-SETUP disk-done" not in agent.log()[since:]:
+    while time.time() - t0 < disk_limit and "HX-SETUP disk-done" not in agent.log()[since:]:
         time.sleep(1)
+    took = time.time() - t0
     if "HX-SETUP disk-done code=0" not in agent.log()[since:]:
         time.sleep(1)                           # (SETUP waits for a key with what DISK said still on the screen)
         return False, "disk=%r screen=%r" % (agent.log()[since:][-300:],
@@ -11167,24 +11168,24 @@ def setupexe_native(agent, way_key, name, erase, since):
     if not wait("Done", 1, 120):
         return False, "no-done"
     agent.ssh("glos key 0x150,0.6:0x1c")         # ("Leave GLOS Setup": back to GLOS's prompt)
-    return True, ""
+    return True, " disk=%ds" % took
 
 
-def setupexe_file(disk, name):
-    """A file's bytes on the disk's first partition (mtools), b"" if it isn't there."""
+def setupexe_file(disk, name, part=0):
+    """A file's bytes on the disk's partition part (0: the table's first; mtools), b"" if it isn't there."""
     sec0 = open(disk, "rb").read(512)
-    img = "%s@@%d" % (disk, int.from_bytes(sec0[454:458], "little") * 512)
+    img = "%s@@%d" % (disk, int.from_bytes(sec0[454 + 16 * part:458 + 16 * part], "little") * 512)
     p = subprocess.run(["mtype", "-i", img, name], capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))
     return p.stdout if p.returncode == 0 else b""
 
 
-def setupexe_secrets(disk, logs):
+def setupexe_secrets(disk, logs, part=0):
     """The KEYS\\PASSWD line and SEED.BIN SETUP gave DISK INSTALL, from the disk's first partition: the password's
     hash checked with Python's PBKDF2, the seed 32 bytes, and neither the hash nor the seed's hex anywhere in the
     serial logs given (they went to DISK in an environment, never on a command line). (checks, info)"""
     import hashlib
-    pw = setupexe_file(disk, "::GLOS/KEYS/PASSWD").decode("latin-1").strip().split(":")
-    seed = setupexe_file(disk, "::GLOS/KEYS/SEED.BIN")
+    pw = setupexe_file(disk, "::GLOS/KEYS/PASSWD", part).decode("latin-1").strip().split(":")
+    seed = setupexe_file(disk, "::GLOS/KEYS/SEED.BIN", part)
     checks = {"passwd": len(pw) == 5 and pw[0] == "glos" and pw[1] == "pbkdf2-sha256" and pw[2] == "10000"
               and hashlib.pbkdf2_hmac("sha256", b"secret12", bytes.fromhex(pw[3]), 10000).hex() == pw[4],
               "seed": len(seed) == 32}
@@ -11305,6 +11306,9 @@ def nboot_setup_text_case(profile, card):
             checks["editor"] = "EDIT     EXE" in ed
             if not checks["editor"]:
                 info += " edit=%r" % ed[-200:]
+            t0 = time.time()                    # (the host key on the disk: said once it is, ea8fabfb)
+            while time.time() - t0 < 60 and "GLOS-SSH hostkey saved" not in agent.log():
+                time.sleep(1)
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():
@@ -11837,10 +11841,11 @@ def cdboot_case(profile, card, free=False):
     """N4's boot CD (C8: `make cd-image`, tools/ndos/cdimage.py): a PC with a blank hard disk and the CD in its
     drive, its BIOS set to start from a CD first (tests/loopa/nvr/cdboot, by run.py --nvr). The BIOS starts the
     CD's El Torito image, the setup floppy with no DOS, as A:; GLOS's own CD driver gives the CD C: (the disk has
-    no volume yet). At the PC's own prompt, as setuptext types there: SETUP finds the CD by its GLOSCD.ID, then
-    disk 1, all of it, yes, the name cdpc, the US keyboard, yes: DISK INSTALL /FROM:C:\\GLOS. The disk alone (no
-    CD) then starts the installed GLOS: its GLOS.CFG the CD's with the name in it, the programs and data files
-    there at their sizes. On the bf6 and the 486 (Award's 6.00PG and 4.51PG, each with its CMOS's boot order
+    no volume yet). At the PC's own prompt, as setuptext types there: SETUP (SETUP.EXE, S5) finds the CD by its
+    GLOSCD.ID, then all of disk 1, the name cdpc, a password: DISK INSTALL /FROM:C:\\GLOS, the password and seed
+    given it, the CD's host key not copied. The disk alone (no CD) then starts the installed GLOS, a host key of its
+    own: its GLOS.CFG the CD's with the name in it, the programs and data files there at their sizes; neither the
+    password's hash nor the seed in a log. On the bf6 and the 486 (Award's 6.00PG and 4.51PG, each with its CMOS's boot order
     set). Skipped until RetroGPU's run.py has --nvr.
 
     free: the disk has a FAT volume on its first 32 MB (the CD is then D:) and SETUP's answer is "beside":
@@ -11899,25 +11904,14 @@ def cdboot_case(profile, card, free=False):
             text = agent.log()                  # (the drives are said after the network's lines: read at the prompt)
             checks["from-cd"] = "GLOS-BOOT step=start" in text and " disk=00 " in text \
                 and "GLOS-NATIVE step=drive %s: cdrom 0" % cd in text
-            steps = [("SETUP\\n", "from the CD in %s:\\GLOS" % cd), ("", "Which disk?"), ("1", "How?")] \
-                + ([("1", "name on the network")] if free else [("2", "Erase it"), ("y", "name on the network")]) \
-                + [("cdpc\\n", "Keyboard?"), ("1", "Put GLOS there now")]
-            ok = True
-            for keys_, want in steps:
-                if keys_:
-                    agent.ssh("glos type " + keys_)
-                if not until(want):
-                    ok = False
-                    info += " stuck-before=%r screen=%r" % (want, screen()[-300:])
-                    break
+            since = len(text)                   # (SETUP.EXE, S5: the free space beside the FAT volume, or all of
+            ok, why = setupexe_native(agent, "3" if free else "4", "cdpc", not free, since, 1800)   # the blank disk)
             checks["questions"] = ok
-            if ok:
-                agent.ssh("glos type y")
-                t0 = time.time()
-                while time.time() - t0 < 900 and not re.search(r"GLOS-DISK install disk=80 .* ok=1", agent.log()):
-                    time.sleep(1)
-                checks["installed"] = re.search(r"GLOS-DISK install disk=80 .* ok=1", agent.log()) is not None \
-                    and until("Take the CD out", 60)
+            info += " " + why
+            text = agent.log()[since:]
+            checks["installed"] = ok and re.search(r"GLOS-DISK install disk=80 .* ok=1", text) is not None \
+                and "HX-SETUP disk-cmd DISK 1 INSTALL %s /FROM:%s:\\GLOS " % ("/FREE" if free else "/ERASE", cd) in text \
+                and "GLOS-DISK install keys passwd=1 seed=1" in text
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():
@@ -11931,9 +11925,12 @@ def cdboot_case(profile, card, free=False):
     if not checks.get("installed"):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    log1 = agent.log()
+    gpart = 1 if free else 0                    # (GLOS's partition: the table's second beside the FAT volume)
+    checks["no-hostkey-copied"] = setupexe_file(disk, "::GLOS/KEYS/HOSTKEY", gpart) == b""     # (not the CD's)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False, new_host=True)
     try:
-        checks["from-disk"] = agent.listening()
+        checks["from-disk"] = agent.listening()     # (its own host key, made at its first start: SETUP's install)
         if checks["from-disk"]:
             own = "D" if free else "C"
             cfg = agent.ssh("type %s:\\GLOS\\GLOS.CFG" % own)[1]
@@ -11972,6 +11969,9 @@ def cdboot_case(profile, card, free=False):
     agent.proc.kill()
     agent.proc.wait()
     checks["clean-2"] = "GLOS-PANIC" not in agent.log() and "GLOS-REFUSE" not in agent.log()
+    sc, si = setupexe_secrets(disk, [log1, agent.log()], gpart)
+    checks.update(sc)
+    info += si
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad) + info), \
         not bad
@@ -12486,7 +12486,9 @@ def nboot_setupexe_case(profile, card="ne2kpci"):
                             "-o", "BatchMode=no", "glos@127.0.0.1", "VER"], capture_output=True, timeout=180,
                            stdin=subprocess.DEVNULL, env=dict(os.environ, SSH_ASKPASS=askpass, SSH_ASKPASS_REQUIRE="force"))
         out = p.stdout.decode("latin-1")
-        time.sleep(2)
+        t0 = time.time()                        # (the key is in use at once, on the disk when DOS was free: saved)
+        while time.time() - t0 < 60 and "GLOS-SSH hostkey saved" not in agent.log():
+            time.sleep(1)
         checks["ssh-password"] = p.returncode == 0 and "GLOS" in out and "auth ok user=glos password" in agent.log()
         if not checks["ssh-password"]:
             info += " ssh=%d %r %r" % (p.returncode, out[-120:], p.stderr.decode("latin-1")[-160:])

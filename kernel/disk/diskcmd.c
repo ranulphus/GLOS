@@ -97,8 +97,15 @@ struct diskcmd {
    that program to end, which waits for them (shsess.c refused DISK and DD there until 2026-12-04). */
 static struct diskcmd_from asked;
 
+static u32 dxfer(void);
+
 static int dcall(struct dos_req *q)
 {
+    if ((q->in && q->in_at + q->in_len > dxfer()) || (q->out && q->out_at + q->out_len > dxfer())) {
+        kprintf("GLOS-WARN disk request larger than its buffer in=%u out=%u buffer=%u: refused\n", q->in_len,
+                q->out_len, dxfer());           /* (it would write past it, or its bytes never come back) */
+        return -1;
+    }
     q->via = asked.via;
     if (asked.via)
         q->gone = asked.gone;
@@ -914,8 +921,9 @@ static int i_file(struct inst *I, const char *src, const char *dst, const u8 *dt
             return 1;
         }
         if (f_open(src, 0, &h) == 0) {
-            while (n < ROOM / 2 && f_read(h, (u8 *)t + n, (u32)(ROOM / 2 - n), &got) == 0 && got)
-                n += (int)got;
+            while (n < ROOM / 2 && f_read(h, (u8 *)t + n, (u32)(ROOM / 2 - n) < dxfer() ? (u32)(ROOM / 2 - n)
+                                          : dxfer(), &got) == 0 && got)
+                n += (int)got;                  /* (each read the buffer's size at most: a COMMAND.COM's 4 KB) */
             f_close(h);
         }
         n = n < ROOM / 2 ? with_sets(t, n, ROOM) : -1;
