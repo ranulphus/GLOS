@@ -716,7 +716,12 @@ void vkbc_tick(void)
             q[--qh % QSIZE] = (u16)(0xFA | REPLY);
         kprintf("GLOS-KBC ack=made-up n=%u\n", ++acks_made);       /* (the keyboard gave none in 20 ms) */
     }
-    drain();
+    /* The chip read on every 8th tick, and on every one while an answer is awaited: its interrupts and the program's
+       status reads take each byte as it comes, and the tick's read is for a line lost or masked (86Box's IRQ 12, a
+       program's own mask). Each is a slow port read, ~900 cycles 1024 times a second: 0.24% of a busy program's
+       time on bench A's Pentium II (P1, 2026-12-04) */
+    if (replies || !(timer_ticks() & 7))
+        drain();
     refill();
 }
 
