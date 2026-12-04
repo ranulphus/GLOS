@@ -200,10 +200,12 @@ void sshauth_hostkey_first(void)
        runs holds until it ends; SSH refused every connection meanwhile, "no-hostkey-yet": ROSS's SETUP case,
        2026-12-04. A start that ends before the save makes another key at the next) */
     ssh_key_fingerprint(fp, pk);
+    sshd_hostkey(sk, pk);                       /* (in use before it is said: a client that connects on the line was
+                                                   refused, no-hostkey-yet, in the moment between: sshbusy on
+                                                   devserver, 2026-12-04) */
+    memset(sk, 0, sizeof sk);
     kprintf("GLOS-SSH hostkey made key=SHA256:%s seeded=%d events=%u ticks=%u\n", fp, seeded, random_events(),
             timer_ticks() - since);
-    sshd_hostkey(sk, pk);
-    memset(sk, 0, sizeof sk);
     dos_hold();
     keys_path(path, sizeof path, "");
     {
