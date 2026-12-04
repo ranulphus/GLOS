@@ -129,6 +129,101 @@ if os.environ.get("LOOPA_OOM_FIRST"):
         pass
 
 
+# A case's time by what it waited on (the owner, 2026-12-04: what makes a full gate 2.5 hours?): matrix() starts
+# a clock in each case's thread and prints, when the case ends, one line
+#   LOOPA-TIME case=NAME ok=1|0|skip total=S queue=S setup=S boot=S vm=S ssh=S tools=S wait=S other=S emus=N
+# queue: waiting for an emulator's room (LOOPA_MIN_FREE_MB here, LOOPA_MAX_VMS's slot in run.py: until 86Box's
+# own log is written); setup: an Agent's making (its disk, its emulator started); boot: an Agent waiting for GLOS
+# to be up and listening (every start of the case's, restarts too); vm: a run waited on to its end (the emulator's
+# whole life, its boot in it); ssh: an Agent's SSH commands; tools: other programs (sftp, scp, mtools, images, a
+# case's own ssh beside it: run, or a Popen's communicate and wait);
+# wait: the case's own sleeps, its polling for lines and files; other: the rest, Python's own work and threads the
+# case started. emus: emulators started. A clock inside another counts its own time, the outer one the rest (an
+# Agent's queue inside its setup); sleeps and programs count only outside every other clock (a sleep inside boot is
+# boot, ssh's own program is ssh). tools/loopa-times.py adds a gate's lines up.
+_CT = threading.local()
+
+
+class _clock:
+    def __init__(self, kind, loose=False):
+        self.kind, self.loose = kind, loose     # (loose: counted only outside every other clock)
+
+    def __enter__(self):
+        st = getattr(_CT, "stack", None)
+        if st is None:
+            st = _CT.stack = []
+        self.on = not (self.loose and st)
+        if self.on:
+            st.append([time.time(), 0.0])
+        return self
+
+    def __exit__(self, *exc):
+        if self.on:
+            st = _CT.stack
+            t0, inner = st.pop()
+            spent = time.time() - t0
+            c = getattr(_CT, "c", None)
+            if c is not None:
+                c[self.kind] = c.get(self.kind, 0.0) + spent - inner
+            if st:
+                st[-1][1] += spent
+        return False
+
+
+def _count(kind, n=1):
+    c = getattr(_CT, "c", None)
+    if c is not None:
+        c[kind] = c.get(kind, 0) + n
+
+
+_sleep0, _srun0 = time.sleep, subprocess.run
+
+
+def _sleep(secs):
+    with _clock("wait", loose=True):
+        _sleep0(secs)
+
+
+def _srun(*args, **kw):
+    with _clock("tools", loose=True):
+        return _srun0(*args, **kw)
+
+
+_comm0, _pwait0 = subprocess.Popen.communicate, subprocess.Popen.wait
+
+
+def _comm(self, *args, **kw):                   # (a case's own programs beside it: ssh, sftp, a session's other side)
+    with _clock("tools", loose=True):
+        return _comm0(self, *args, **kw)
+
+
+def _pwait(self, *args, **kw):
+    with _clock("tools", loose=True):
+        return _pwait0(self, *args, **kw)
+
+
+time.sleep, subprocess.run = _sleep, _srun
+subprocess.Popen.communicate, subprocess.Popen.wait = _comm, _pwait
+
+
+def emu_up(out, since, proc=None, limit=1800):
+    """(the queue's end) an emulator of run.py's in `out` started at `since` or after: 86Box's own log written,
+    which run.py has it do only once LOOPA_MAX_VMS's slot is taken. False if the run ended first."""
+    log = os.path.join(out, "86box.log")
+    with _clock("queue"):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            try:
+                if os.path.getmtime(log) >= since - 1:
+                    return True
+            except OSError:
+                pass
+            if proc is not None and proc.poll() is not None:
+                return False
+            _sleep0(0.25)
+    return False
+
+
 def memory_room():
     """LOOPA_MIN_FREE_MB=N (devserver's gates, the owner's choice of 2026-11-17, 8192 there): an emulator starts
     only while the machine has N MB available (/proc/meminfo's MemAvailable, the machine's own in Docker too),
@@ -543,21 +638,28 @@ def run(name, args, background=False, own_shell=False):
             os.remove(os.path.join(out, stale))
     env = dict(os.environ, MGA_DOCKER_NETWORK="host") if not IN_CONTAINER else None
     cmd = runpy_cmd() + ["--name", name, "--out", out, "--idle", "60", "--boot-grace", "60", "--timeout", "300"] + args
-    memory_room()
+    with _clock("queue"):
+        memory_room()
+    _count("emus")
+    since = time.time()
     if background or native:
         proc = Background(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
         proc.run_name = name
         proc.native_starts = NATIVE_STARTS.get(name, 1) if native else 1
         proc.native_img = args[args.index("--hdd") + 1] if native else None     # (its C:\\OUT, at its end: Agent.wait)
+        proc.since, proc.out = since, out       # (LOOPA-TIME: the Agent's queue, by 86Box's log)
         watcher = native_watch(name, proc) if native else None
         if background:
             return proc
-        proc.wait()
-        watcher.join(timeout=90)
+        emu_up(out, since, proc)
+        with _clock("vm"):
+            proc.wait()
+            watcher.join(timeout=90)
         if native:
             native_collect(name, args[args.index("--hdd") + 1])
     else:
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
+        with _clock("vm"):
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ROOT, env=env)
     status = open(os.path.join(out, "status")).read().strip() if os.path.exists(os.path.join(out, "status")) else "?"
     serial = open(os.path.join(out, "serial.log"), "rb").read().decode("latin-1").replace("\r", "") \
         if os.path.exists(os.path.join(out, "serial.log")) else ""
@@ -2172,8 +2274,13 @@ class Agent:
     and OpenSSH's ssh to it through SLiRP's forward of port 22 (on the host)."""
 
     def __init__(self, name, profile, card, args, timeout=600, files=True, idle=300, keys=None, new_host=False):
+        with _clock("setup"):
+            self._init(name, profile, card, args, timeout, files, idle, keys, new_host)
+
+    def _init(self, name, profile, card, args, timeout, files, idle, keys, new_host):
         import socket
         import tempfile
+        self.queued = False                     # (LOOPA-TIME: its emulator's wait for room counted, at listening)
         s = socket.socket()
         s.bind(("0.0.0.0", 0))
         self.port = s.getsockname()[1]
@@ -2206,6 +2313,13 @@ class Agent:
 
     def listening(self, limit=240, after=None):
         """GLOS up with its network and listening (after the line `after`, for a second start)."""
+        if not self.queued and getattr(self.proc, "out", None):
+            self.queued = True                  # (LOOPA-TIME: the first start's wait for an emulator's room)
+            emu_up(self.proc.out, self.proc.since, self.proc)
+        with _clock("boot"):
+            return self._listening(limit, after)
+
+    def _listening(self, limit, after):
         import time
         t0 = time.time()
         while time.time() - t0 < limit:
@@ -2226,12 +2340,14 @@ class Agent:
     def ssh(self, cmd, keyfile=None, timeout=180, input=None):
         if self.restarts and cmd.strip() == "glos exit":    # (N7: natively no DOS starts GLOS again after it: the
             cmd, self.restarts = "glos restart", self.restarts - 1      # PC restarts, RUN.BAT's next stage: native_args)
-        p = subprocess.run((self.base + ["-i", keyfile] if keyfile else self.opts) + ["glos@127.0.0.1", cmd],
-                           capture_output=True, timeout=timeout, input=input)
+        with _clock("ssh"):
+            p = subprocess.run((self.base + ["-i", keyfile] if keyfile else self.opts) + ["glos@127.0.0.1", cmd],
+                               capture_output=True, timeout=timeout, input=input)
         return p.returncode, p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
 
     def wait(self):
-        self.proc.wait()
+        with _clock("vm"):                      # (LOOPA-TIME: its emulator waited on to its end)
+            self.proc.wait()
         if getattr(self.proc, "native_img", None):  # (N7: a native run's C:\\OUT, as run.py takes the golden disk's)
             native_collect(self.proc.run_name, self.proc.native_img)
         return self.log()
@@ -18988,10 +19104,25 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
 
 def matrix(fn, combos, jobs):
     def one(pb):
+        _CT.c, _CT.stack, t0, ok = {}, [], time.time(), "0"
         try:
-            return fn(*pb)
+            r = fn(*pb)
+            ok = "1" if r[1] else "0"
+            return r
         except HostedOnly as why:               # (the native variant: a case that needs a DOS under GLOS)
+            ok = "skip"
             return "  %-22s SKIP hosted only (%s)" % ("%s %s" % (fn.__name__, "-".join(str(x) for x in pb)), why), True
+        finally:
+            c, total = _CT.c, time.time() - t0
+            _CT.c = None
+            kinds = ("queue", "setup", "boot", "vm", "ssh", "tools", "wait")
+            try:                                # (the clock never changes a case's result)
+                print("LOOPA-TIME case=%s ok=%s total=%.1f %s other=%.1f emus=%d" % (
+                    "-".join([fn.__name__] + [str(x) for x in pb]).replace(" ", "_"), ok, total,
+                    " ".join("%s=%.1f" % (k, c.get(k, 0.0)) for k in kinds),
+                    max(0.0, total - sum(c.get(k, 0.0) for k in kinds)), c.get("emus", 0)), flush=True)
+            except (OSError, ValueError):
+                pass
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
         results = list(ex.map(one, combos))
     for r in results:
