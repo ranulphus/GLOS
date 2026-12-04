@@ -1260,7 +1260,11 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
            to tell", and nothing was unsent yet. With the client's app the last ended by the exit, on a 486, GLOS
            left first and the client never heard: apps-486dx2 with a service running, two runs in three,
            2026-11-18. An interactive session is not waited for: it has no end of its own.) */
-        if (sshd_commands() && (s32)(timer_ticks() - since) < 10 * 1024) {
+        /* (Not while apps are left: a command's session that waits for an app ends only after the app does, and the
+           apps are asked to end only once this lets go: ten seconds lost at every glos exit with one, and the
+           apps' last words then raced the end. They end first, and this waits for the sessions after: apishell,
+           ROSS's S5 gate, 2026-12-04) */
+        if (sshd_commands() && !app_count() && (s32)(timer_ticks() - since) < 10 * 1024) {
             settle = (timer_ticks() + 300) | 1;
             if (kick_ssh)
                 kick_ssh();

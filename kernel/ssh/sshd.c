@@ -4584,11 +4584,17 @@ static void shells_turn(void)
     for (i = 0; i < NSHELL; i++) {
         if (!shells[i].ch)
             continue;
+        int wrote = 0;
         for (stream = 0; stream < 2; stream++)
             while (ssh_chan_pending(shells[i].ch) < 0x8000
-                   && (n = shsess_read(shells[i].s, stream, buf, sizeof buf)) != 0)
+                   && (n = shsess_read(shells[i].s, stream, buf, sizeof buf)) != 0) {
                 ssh_chan_write(shells[i].ch, stream, buf, n);
-        if (shsess_ended(shells[i].s, &code) && !shsess_waiting(shells[i].s)) {  /* (its last words have gone) */
+                wrote = 1;
+            }
+        /* (its end a turn after its last words, not with them: the exit status, EOF and CLOSE went in the same
+           burst as a program's last line, and a client sharing one connection (OpenSSH's ControlMaster) lost
+           that line when GLOS left just after: apishell's "ended", ROSS's S5 gate, 2026-12-04) */
+        if (!wrote && shsess_ended(shells[i].s, &code) && !shsess_waiting(shells[i].s)) {  /* (its last words gone) */
             struct ssh_chan *ch = shells[i].ch;
             shell_drop(ch);
             ssh_chan_exit(ch, (u32)code);
