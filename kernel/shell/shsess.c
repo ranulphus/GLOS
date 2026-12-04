@@ -1483,9 +1483,7 @@ static void job_notify(void *owner)             /* (the agent's: any thread, int
 
 static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N6c) */
 
-/* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app.
-   The test and the read with interrupts off: the session's own thread frees s->mjob at the machine's end (ROSS's
-   review: a caller not in a trap path would otherwise read the freed struct). */
+/* (S5) shsess.h: for DISK, which a COMMAND.COM's session asked the server for. */
 void *shsess_dos_via(struct shsess *s, u32 *xfer, const volatile u8 **gone)
 {
     *xfer = s->via ? s->cmd_xfer : dos_xfer_size();
@@ -1506,6 +1504,9 @@ int shsess_cmd_env(struct shsess *s, const char *name, char *out, u32 room)
     return 0;
 }
 
+/* (N6e) The machine the session runs (ndm_id), 0 if none: JOB's FRAME gives its picture only to this session's app.
+   The test and the read with interrupts off: the session's own thread frees s->mjob at the machine's end (ROSS's
+   review: a caller not in a trap path would otherwise read the freed struct). */
 u32 shsess_machine_id(struct shsess *s)
 {
     u32 f, id;
