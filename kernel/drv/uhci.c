@@ -1206,8 +1206,14 @@ static void usb_thread(void *arg)
                 hub_poll(&hc[dev[i].hc_i], i);
         if (timer_ticks() - last_hubs > 1024)
             last_hubs = timer_ticks();
-        if (timer_ticks() - last_scan < 102) {  /* (the pipes every 2 ms; the root ports every 100) */
-            thread_sleep_until(timer_ticks() + 2);
+        /* (the pipes every 2 ms; the root ports every 100. With no pipe open, no device to hear from, the next scan
+           at once: the 2 ms round was 500 thread switches a second for nothing on a PC whose keyboard and mouse
+           aren't USB's, 1.5% of a busy DOS program's time on bench A's Pentium II, P1, 2026-12-04) */
+        if (timer_ticks() - last_scan < 102) {
+            int open = 0;
+            for (i = 0; i < MAX_DEV && !open; i++)
+                open = dev[i].used && dev[i].pipe;
+            thread_sleep_until(open ? timer_ticks() + 2 : last_scan + 102);
             continue;
         }
         last_scan = timer_ticks();
