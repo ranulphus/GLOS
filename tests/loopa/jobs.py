@@ -2862,6 +2862,15 @@ def vga_picture(g):
     return 720, 348, out
 
 
+def png_differ(a, b):
+    """How many pixels of two PNGs (read_png_rgb's kinds) differ in any channel; None if their sizes differ."""
+    wa, ha, pa = read_png_rgb(a)
+    wb, hb, pb = read_png_rgb(b)
+    if (wa, ha) != (wb, hb):
+        return None
+    return sum(1 for i in range(0, len(pa), 3) if pa[i:i + 3] != pb[i:i + 3])
+
+
 def read_png_rgb(path):
     """A PNG as (width, height, RGB bytes): colour types 2 (RGB) and 6 (RGBA) at 8 bits, 3 (a palette) at 1, 2, 4
     or 8 bits, not interlaced (glos shot's palette shots of the VGA's own modes among them; MGA-Glide's reader
@@ -9402,6 +9411,95 @@ def games_case(profile, vcard, card, desk):
     checks["done"] = "GLOS-EXIT code=0" in text and hx_vecchk(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("games-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+# (machine, video card, network card, the desktop, the renderer: gl = Polymost on DOS-GL at 16 bits; classic = the
+# 8-bit software one, under GLOS upsampled into an RGB565 window: SDL lists the desktop's modes only, and the port
+# takes 8 bits as an INDEX8 mode alone where there is one, fork 6fb2038, 2026-12-04)
+DUKE3D_CASES = [("bf6", "g450", "ne2kpci", "800x600x16", "gl"), ("bf6", "g450", "ne2kpci", "800x600x16", "classic")]
+
+
+def duke3d_case(profile, vcard, card, desk, renderer):
+    """JFDuke3D (RetroGPU's tools/duke3d: one DUKEDGL.EXE on SDL3, DOS-GL and dgk, and the shareware 1.3D data with
+    its licence on D:\\DUKE3D; make games-inputs) in the games suite: the game's deterministic run (-dktest: 300 tics
+    of E1L1 at skill 2, its state hashed on COM1 every 30 tics, the frame at tic 150 saved as HASH0000.PNG; sound off,
+    since CON scripts ask whether a sound still plays) full-screen on plain DOS, then from a GLOS desktop, the same
+    EXE (a full-screen SDL window: full screen as a GLOS app, in its own mode, SDL patch 0011 and GLOS's F3): the 11
+    hashes and the frame the same, no GL call refused, and the game's own end (SDL_Quit) an app's clean end."""
+    tag = "%s-%s-%s" % (profile, vcard, renderer)
+    g = os.path.join(ROOT, "build/games")
+    out = os.path.join(ROOT, "out", "duke3d-" + tag + os.environ.get("LOOPA_SUFFIX", ""))
+    os.makedirs(out, exist_ok=True)
+    cfg = os.path.join(ROOT, "out", "duke3d-%s.cfg" % tag)     # (not in a run's own directory: run.py empties it)
+    with open(cfg, "w", newline="") as f:                       # (the game's own settings: the screen, sound off)
+        f.write("[Screen Setup]\r\nScreenWidth = 640\r\nScreenHeight = 480\r\nScreenMode = 1\r\nScreenBPP = %d\r\n"
+                "[Sound Setup]\r\nFXDevice = 0\r\nMusicDevice = 0\r\nSoundToggle = 0\r\nMusicToggle = 0\r\n"
+                % (16 if renderer == "gl" else 8))
+    game = ["--games-file", os.path.join(g, "duke3d.json"), "--game", "duke3d",
+            "--file", os.path.join(g, "DUKEDGL.EXE") + "=D:/DUKE3D/DUKEDGL.EXE", "--file", cfg + "=D:/DUKE3D/DUKE3D.CFG"]
+    duke = "DUKEDGL.EXE -nosetup -ns -nm -v1 -l1 -s2 -dktest DUKEHASH -dknoexit -dktics 300 -dkshot 150:HASH"
+    checks, info = {"inputs": all(os.path.exists(os.path.join(g, f)) for f in ("DUKEDGL.EXE", "duke3d.json"))}, ""
+
+    def hashes(text):
+        return [l.strip() for l in text.split("\n") if l.startswith("DUKE-HASH")]
+
+    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0) and 16-bit colour, as in a window (games_case's
+    # reasons for PrBoom-plus); no sound card (no BLASTER: SDL finds no device, the game goes on silent)
+    name = "duke3d-dos-" + tag
+    run(name, ["--machine", profile, "--card", vcard, "--sound", "", "--mem", "64", "--timeout", "2400",
+               "--idle", "300", "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0", "--pre", "SET DGL_COLOR_BITS=16"]
+        + game + ["--cmd", "SERSAY HX-START duke3d", "--cmd", "D:", "--cmd", "CD \\DUKE3D",
+                  "--cmd", duke + " > C:\\OUT\\DUKE.LOG", "--cmd", "COPY HASH0000.PNG C:\\OUT > NUL", "--cmd", "C:",
+                  "--cmd", "SERSAY HX-DONE 0"])
+    serial = os.path.join(ROOT, "out", name, "serial.log")
+    dos = open(serial, "rb").read().decode("latin-1").replace("\r", "") if os.path.exists(serial) else ""
+    dos_hashes = hashes(dos)
+    checks["dos-ran"] = len(dos_hashes) == 11
+    dos_shot = os.path.join(ROOT, "out", name, "files", "HASH0000.PNG")
+    checks["dos-frame"] = os.path.exists(dos_shot)
+    # On GLOS: started in the game's directory by a batch file (its data and settings are read there)
+    gcfg = os.path.join(ROOT, "out", "duke3d-%s-glos.cfg" % tag)
+    with open(gcfg, "w") as f:
+        f.write("[program DUKEDGL.EXE]\nenv = LFN=n\nenv = DGL_COLOR_BITS=16\n")
+    bat = batfile("duke3d-%s/DUKE.BAT" % tag, ["@ECHO OFF", "D:", "CD \\DUKE3D", duke, "C:"])
+    agent = Agent("duke3d-" + tag, profile, card, ["--card", vcard, "--sound", "", "--mem", "64",
+        "--file", gcfg + "=/TEST/GLOS.CFG", "--file", bat + "=/TEST/DUKE.BAT"] + game + [
+        "--cmd", "SERSAY HX-START duke3d", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
+        "--cmd", "VECCHK check", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"], timeout=5400)
+    checks["listen"] = agent.listening()
+
+    def fetch(remote, local):
+        p = subprocess.run(["scp", "-q", "-P", str(agent.port)] + agent.opts[agent.opts.index("-o"):] +
+                           ["glos@127.0.0.1:" + remote, local], capture_output=True, timeout=300)
+        return p.returncode == 0 and os.path.exists(local)
+
+    try:
+        checks["on"] = agent.ssh("glos display on " + desk)[0] == 0
+        m = len(agent.log())
+        rc, o, _ = agent.ssh("CALL C:\\TEST\\DUKE.BAT", timeout=2400)
+        t = agent.log()[m:]
+        mine = hashes(t)
+        checks["ran"] = rc == 0 and "GLOS-APP start" in t
+        checks["ended"] = "GLOS-APP end" in t and "GLOS-APP kill" not in t
+        checks["hashes"] = bool(dos_hashes) and mine == dos_hashes
+        checks["gl"] = "DGL-STUB" not in t and "DGL-GLERR" not in t
+        # The frame: classic's byte for byte; Polymost's within 30 pixels, since on plain DOS alone two runs of it
+        # differ in about 11 fixed places, values off by up to 173 (the same hashes: something drawn from memory
+        # never written, a texture's padding or an edge; told to the port and DOS-GL, 2026-12-04)
+        shot = os.path.join(out, "HASH0000.PNG")
+        px = png_differ(shot, dos_shot) if fetch("/D/DUKE3D/HASH0000.PNG", shot) and os.path.exists(dos_shot) else None
+        checks["frame"] = px is not None and px <= (30 if renderer == "gl" else 0)
+        info += " hashes=%d/%d frame=%s" % (len(mine), len(dos_hashes), "?" if px is None else "%dpx" % px)
+        fetch("/D/DUKE3D/DUKE3D.LOG", os.path.join(out, "DUKE3D.LOG"))     # (the game's own log, for a failure)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_vecchk(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("duke3d-" + tag, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
@@ -19109,9 +19207,14 @@ def main():
         return 0 if all(r[1] for r in matrix(gui_case, cases, a.jobs)) else 1
     if a.suite == "games":
         cases = [c for c in GAMES_CASES if not a.profile or c[0] in a.profile]
+        dukes = [c for c in DUKE3D_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GAMES_ONLY"):
             cases = [c for c in cases if c[1] in os.environ["GAMES_ONLY"].split(",")]
-        return 0 if all(r[1] for r in matrix(games_case, cases, a.jobs)) else 1
+            dukes = [c for c in dukes if c[1] in os.environ["GAMES_ONLY"].split(",")]
+        only = os.environ.get("GAMES_GAME", "")         # fw, doom or duke3d: that game alone
+        res = matrix(games_case, cases, a.jobs) if only != "duke3d" else []
+        res += matrix(duke3d_case, dukes, a.jobs) if only in ("", "duke3d") else []
+        return 0 if res and all(r[1] for r in res) else 1
     if a.suite == "sdlwin":
         cases = [c for c in SDLWIN_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("SDLWIN_ONLY"):

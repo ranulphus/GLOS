@@ -126,8 +126,8 @@ box=.cache/mga-glide/86box/bin/86Box-$key
 optdir() { sed -n "s|^$1 *?= *\$(HOME)/||p" config.mk; }
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" "$box"
        .cache/mga-glide/86box/roms .cache/mga-glide/loopa .cache/mga-glide/dl .cache/mga-glide/games
-       .cache/mga-glide/glos FifthWheel/build/dos/FWHEEL.EXE FifthWheel/build/data/WORLD.PAK
-       RetroGPU/gl/build/exe RetroGPU/gl/build/doom RetroGPU/gl/build/lib)
+       .cache/mga-glide/glos .cache/mga-glide/fixtures/games FifthWheel/build/dos/FWHEEL.EXE FifthWheel/build/data/WORLD.PAK
+       RetroGPU/gl/build/exe RetroGPU/gl/build/doom RetroGPU/gl/build/duke3d RetroGPU/gl/build/lib)
 present=()
 for p in "${paths[@]}"; do
     case "$p" in
@@ -144,7 +144,7 @@ ssh -o BatchMode=yes "$host" '
 ( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
       --exclude /.cache/mga-glide/glos/trace "${present[@]}" "$host:" )
 if [ -n "$other" ]; then
-    for d in exe doom lib; do
+    for d in exe doom duke3d lib; do
         if [ -d "$other/gl/build/$d" ]; then
             ssh -o BatchMode=yes "$host" "mkdir -p RetroGPU/gl/build"
             rsync -a --delete --exclude __pycache__ "$other/gl/build/$d" "$host:RetroGPU/gl/build/"
