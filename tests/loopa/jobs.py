@@ -12300,7 +12300,7 @@ def nboot_setupexe_disk_case(profile, card, erase):
                                info), not failed
 
 
-def nboot_setupexe_case(profile, card):
+def nboot_setupexe_case(profile, card="ne2kpci"):
     r"""SETUP.EXE from plain DOS (docs/v1/setup.md, S1: the owner's choices, 2026-12-03). A hard disk with FreeDOS on
     its one (active) partition, C:\SETUP\SETUP.EXE and GLOS's files in C:\SETUP\GLOS; FreeDOS's AUTOEXEC.BAT runs
     SETUP /LOG, and the keys (each screen says its name on COM1) take it through "beside DOS on a drive": C:, the
@@ -12308,16 +12308,22 @@ def nboot_setupexe_case(profile, card):
     GLOS's files and its GLOS.CFG ([net] hostname, [boot] default and timeout), KEYS\PASSWD whose PBKDF2-HMAC-SHA256
     is the password's (checked here with Python's), KEYS\SEED.BIN's 32 bytes, no host key copied; BOOTSECT.DOS the
     volume's first sector as it was, GLOSLDR.SYS in C:\, and the volume's first sector now GLOS's boot code, its
-    parameters kept. The PC started again from the disk: GLOS's start-up menu, and native GLOS by itself; and with
-    2 pressed at the menu, FreeDOS again."""
+    parameters kept. The PC started again from the disk: GLOS's start-up menu, and native GLOS by itself, which makes
+    its host key from SETUP's seed at its first start, and the password typed to SETUP logs in over SSH as glos
+    (the medium has no AUTHKEYS: the password is the only way in); and with 2 pressed at the menu, FreeDOS again,
+    whose SETUP updates GLOS and keeps that host key."""
     import hashlib
+    import tempfile
+    import time
     tag = "setupexe-" + profile
     d = os.path.join(ROOT, "out", tag + "-img")
     os.makedirs(d, exist_ok=True)
     disk = os.path.join(d, "c.img")
-    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0"])
-    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", "SERSAY HX-FREEDOS started", "C:\\SETUP\\SETUP.EXE /LOG",
-                                            "SERSAY HX-DONE 0"])
+    # (native GLOS runs C:\AUTOEXEC.BAT too: FreeDOS's lines guarded, as on the benches, docs/v1/shell.md)
+    auto = batfile(tag + "/AUTOEXEC.BAT", ["@ECHO OFF", 'IF "%OS_NAME%"=="GLOS" GOTO end', "C:\\SETUP\\SETUP.EXE /LOG",
+                                           "SERSAY HX-DONE 0", ":end"])
+    auto2 = batfile(tag + "/AUTOEXE2.BAT", ["@ECHO OFF", 'IF "%OS_NAME%"=="GLOS" GOTO end', "SERSAY HX-FREEDOS started",
+                                            "C:\\SETUP\\SETUP.EXE /LOG", "SERSAY HX-DONE 0", ":end"])
     newer = batfile(tag + "/NEWER.TXT", ["a file the update brings"])
     cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py nboot: SETUP.EXE's source", "[net]", "hostname = glos-setup"])
     start, err = setupexe_image(d, disk, 66, auto, cfg)
@@ -12364,18 +12370,46 @@ def nboot_setupexe_case(profile, card):
     checks["loader"] = len(mread("::GLOSLDR.SYS")) > 1000
     now = open(disk, "rb").read()[start * 512:start * 512 + 512]
     checks["boot"] = b"GLOSLDR SYS" in now and now[3:62] == vol0[3:62] and now[510:] == b"\x55\xaa"
-    # 2: the disk alone: the menu, then native GLOS by itself (5 seconds)
-    st, serial = run(tag + "b", ["--hdd", disk, "--machine", profile, "--timeout", "200", "--idle", "150"])
-    checks["menu"] = "GLOS-BOOT menu" in serial
-    checks["native"] = "GLOS-NATIVE step=kernel" in serial
-    if not checks["native"]:
-        info += " start=%r" % serial[-300:]
+    # 2: the disk alone, with a network card: the menu, then native GLOS by itself (5 seconds); its host key made
+    # from SETUP's seed at its first start; the password SETUP was given logs in as glos (accepting that new key)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False, idle=400)
+    tmp = tempfile.mkdtemp()
+    askpass = os.path.join(tmp, "askpass")
+    open(askpass, "w").write("#!/bin/sh\necho secret12\n")
+    os.chmod(askpass, 0o755)
+    try:
+        listen = agent.listening(limit=300)
+        t0 = time.time()
+        while time.time() - t0 < 120 and "GLOS-SSH hostkey made" not in agent.log():
+            time.sleep(1)
+        serial = agent.log()
+        checks["menu"] = "GLOS-BOOT menu" in serial
+        checks["native"] = "GLOS-NATIVE step=kernel" in serial and listen
+        checks["hostkey-made"] = re.search(r"GLOS-SSH hostkey made key=SHA256:\S+ seeded=1 ", serial) is not None
+        p = subprocess.run(["ssh", "-p", str(agent.port), "-o", "UserKnownHostsFile=" + os.path.join(tmp, "known"),
+                            "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR",
+                            "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password",
+                            "-o", "KbdInteractiveAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
+                            "-o", "BatchMode=no", "glos@127.0.0.1", "VER"], capture_output=True, timeout=180,
+                           stdin=subprocess.DEVNULL, env=dict(os.environ, SSH_ASKPASS=askpass, SSH_ASKPASS_REQUIRE="force"))
+        out = p.stdout.decode("latin-1")
+        time.sleep(2)
+        checks["ssh-password"] = p.returncode == 0 and "GLOS" in out and "auth ok user=glos password" in agent.log()
+        if not checks["ssh-password"]:
+            info += " ssh=%d %r %r" % (p.returncode, out[-120:], p.stderr.decode("latin-1")[-160:])
+        if not checks["native"]:
+            info += " start=%r" % serial[-300:]
+    finally:
+        agent.proc.kill()
+        agent.proc.wait(timeout=60)
     # 3: 2 at the menu: FreeDOS, and SETUP again: the update (S2), chosen first now that C:\GLOS has a GLOS.CFG.
     # A file new on the medium arrives; GLOS.CFG, KEYS\ and the boot sectors stay as they were.
     mtenv = dict(os.environ, MTOOLS_SKIP_CHECK="1")
     subprocess.run(["mcopy", "-o", "-i", img, auto2, "::AUTOEXEC.BAT"], capture_output=True, env=mtenv)
     subprocess.run(["mcopy", "-o", "-i", img, newer, "::SETUP/GLOS/NEWER.TXT"], capture_output=True, env=mtenv)
-    before = {f: mread(f) for f in ("::GLOS/GLOS.CFG", "::GLOS/KEYS/PASSWD", "::GLOS/KEYS/SEED.BIN", "::GLOS/BOOTSECT.DOS")}
+    before = {f: mread(f) for f in ("::GLOS/GLOS.CFG", "::GLOS/KEYS/PASSWD", "::GLOS/KEYS/SEED.BIN", "::GLOS/BOOTSECT.DOS",
+                                    "::GLOS/KEYS/HOSTKEY")}
+    checks["hostkey-written"] = len(before["::GLOS/KEYS/HOSTKEY"]) > 100
     sector = open(disk, "rb").read()[start * 512:start * 512 + 512]
     st, serial = run(tag + "c", ["--hdd", disk, "--machine", profile, "--timeout", "300", "--idle", "200", "--keys", ",".join([
         "@GLOS-BOOT menu choices", "1:0x03", "@HX-SETUP screen=Welcome", enter, "@HX-SETUP screen=How?", enter,

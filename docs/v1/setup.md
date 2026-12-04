@@ -141,6 +141,11 @@ checks:
 - `BOOTSECT.DOS` equals the old sector;
 - the new boot code with the BPB kept.
 
-Then the disk alone starts GLOS's menu and native GLOS. Next, 2 at the menu starts FreeDOS again, and SETUP
-runs a second time to update. A file new on the medium arrives, while `GLOS.CFG`, `PASSWD`, `SEED.BIN`,
-`BOOTSECT.DOS` and the boot sector stay byte for byte as they were.
+Then the disk alone, with a network card, starts GLOS's menu and native GLOS. At its first start GLOS makes its
+host key from SETUP's seed (`GLOS-SSH hostkey made ... seeded=1`). The password typed to SETUP then logs in over
+SSH as `glos`, and the log says `auth ok user=glos password`. The medium has no `AUTHKEYS`, so the password is
+the only way in.
+
+Next, 2 at the menu starts FreeDOS again, and SETUP runs a second time to update. A file new on the medium
+arrives. `GLOS.CFG`, `PASSWD`, `SEED.BIN`, `BOOTSECT.DOS`, the host key GLOS made and the boot sector stay byte for
+byte as they were.
