@@ -17,7 +17,8 @@ void prof_slot_add(u32 slot, u64 cycles);
 const char *prof_ctl(u32 cpuid_edx, int on);
 u32 prof_dump(char *out, u32 room, u32 *at);            /* the next line from *at (0 to start); 0 when done */
 enum { PS_CMOS, PS_STICK, PS_SWATCH, PS_HOOK, PS_RTC, PS_VKBC, PS_INT15, PS_JOY, PS_AGENT, PS_MIDI, PS_MIXER,
-       PS_LINES, PS_APP, PS_KICK, PS_WDOG, PS_UENTRY, PS_EOI, PS_PUMP, PS_TEXIT, PS_BACK, PS_ESPFIX, PS_IRQ0,
+       PS_LINES, PS_APP, PS_KICK, PS_WDOG, PS_UENTRY, PS_EOI, PS_PUMP, PS_TEXIT, PS_BACK, PS_ESPFIX, PS_DR_KILLWIN, PS_DR_APP,
+       PS_DR_FORCE, PS_DR_WORK, PS_DR_GDB, PS_DR_PIC, PS_DR_TAIL, PS_GP0, PS_IRQ0 = PS_GP0 + 13,
        PS_N = PS_IRQ0 + 16 };
 #define PROF(slot, call) do { if (prof_on) { u64 t_ = prof_tsc(); call; prof_slot_add(slot, prof_tsc() - t_); } \
                               else { call; } } while (0)

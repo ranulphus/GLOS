@@ -47,6 +47,7 @@
 #include "arch.h"
 #include "display.h"
 #include "dpmi.h"
+#include "pmc.h"
 #include "gdbprog.h"
 #include "io.h"
 #include "gpu.h"
@@ -889,6 +890,8 @@ static void general_protection(struct trapframe *tf)
         return;
     }
     v86_decode_size(b, n, &in, (cpu_desc_hi(tf->cs) & (1u << 22)) ? 4 : 2);
+    if (prof_on && (u32)in.kind < 13)
+        prof_slot_add(PS_GP0 + (u32)in.kind, 0);        /* (a count: what a protected-mode #GP was) */
     port = in.port_dx ? (tf->edx & 0xFFFF) : in.imm;
     switch (in.kind) {
     case V86_CLI:
@@ -990,8 +993,10 @@ static int loadable(u32 sel, int kind)
 
 void dpmi_return(struct trapframe *tf)
 {
-    struct app *a = app_cur();
-    vm_kill_window();                           /* (a handler in GLOS's DOS's open window: v86.c) */
+    struct app *a;
+    u64 t_ = prof_on ? prof_tsc() : 0;
+    PROF(PS_DR_APP, a = app_cur());
+    PROF(PS_DR_KILLWIN, vm_kill_window());      /* (a handler in GLOS's DOS's open window: v86.c) */
     if (a) {
         app_return(a, tf);                      /* its kill, its pause (it has no real mode to return to) */
         gdbp_return(tf);                        /* (API 2.0's DEBUG: a stop its debugger asked for) */
@@ -1008,14 +1013,18 @@ void dpmi_return(struct trapframe *tf)
             vm_return(tf);
             return;
         }
-        if (!(tf->eflags & FL_VM) && app_force(tf)) {   /* glos run --app: on as an app, this thread at */
+        int forced;
+        PROF(PS_DR_FORCE, forced = !(tf->eflags & FL_VM) && app_force(tf));
+        if (forced) {                           /* glos run --app: on as an app, this thread at */
             vm_return(tf);                      /* the stub */
             return;
         }
         if (!(tf->eflags & FL_VM)) {
-            vm_work_turn(tf);                   /* (in real mode: vm_return's) */
-            gdbp_return(tf);                    /* glos gdb: a stop it was asked for */
+            PROF(PS_DR_WORK, vm_work_turn(tf)); /* (in real mode: vm_return's) */
+            PROF(PS_DR_GDB, gdbp_return(tf));   /* glos gdb: a stop it was asked for */
         }
+        if (prof_on)
+            prof_slot_add(PS_DR_PIC, 0);
         while (current->vif && vpic_pending(&vm.pic) && dctx) {
             int vec = vpic_ack(&vm.pic);
             if (vm.direct)
@@ -1045,6 +1054,8 @@ void dpmi_return(struct trapframe *tf)
             vm_return(tf);
         return;
     }
+    if (prof_on)
+        prof_slot_add(PS_DR_TAIL, prof_tsc() - t_);     /* (the whole of a return that gets this far) */
     tf->eflags = (tf->eflags & ~(FL_HI | FL_VM)) | FL_IF;
     fpu_msw_set(dctx->fpu_msw);
     if (dctx->db_rf) {                          /* back at an execute watchpoint that fired: past it once */
