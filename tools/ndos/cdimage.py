@@ -6,8 +6,8 @@ emulation: GLOS runs from it as A: (the PC's own floppy drive, if it has one, is
 driver gives the CD a letter after the hard disks', and SETUP (SETUP.EXE, setup/: S5) puts GLOS on a hard disk with
 `DISK n INSTALL /FROM:X:\\GLOS`: the whole system from the CD's \\GLOS, as tools/floppy/install.py puts it on a hard
 disk (GLOS.EXE and GLOS's kernel, its own COMMAND.COM, the programs, the savers, the data files, the package key,
-GLOSLDR.SYS), with a GLOS.CFG naming the PC and KEYS\\ (a host key of the CD's own, which every PC installed from
-it shares; AUTHKEYS: who may log in). GLOSCD.ID in the CD's root is how SETUP knows the CD from a hard disk with
+GLOSLDR.SYS), with a GLOS.CFG naming the PC and KEYS\\ (a host key of the CD's own, for the CD's own start: no PC
+installed from it gets it, each makes its own at its first start; AUTHKEYS: who may log in). GLOSCD.ID in the CD's root is how SETUP knows the CD from a hard disk with
 a GLOS on it. ISO 9660 level 1 (tools/ndos/mkiso.py), no tool of a CD writer's.
 
   tools/ndos/cdimage.py build/cd/glos.iso --keys build/cd/keys [--name glos] [--quiet]

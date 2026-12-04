@@ -2216,7 +2216,8 @@ class Agent:
                 text = text[k:] if k >= 0 else text[text.index(after):] if after in text else ""    # start; a
                                                 # command's line, glos reboot's, ends its own start: after it)
             if ("GLOS-NET dhcp" in text or "GLOS-NET cable member" in text) and "GLOS-SSH listen" in text \
-                    and (not self.autoexec or "GLOS-SHELL autoexec done" in text):
+                    and (not self.autoexec or "GLOS-SHELL autoexec done" in text) \
+                    and ("GLOS-SSH off reason=no-hostkey" not in text or "GLOS-SSH hostkey made" in text):
                 return True                     # (an address by a card, or by a cable that is the PC's network;
                                                 # natively, RUN.BAT's lines before GLOS.EXE done as well)
             time.sleep(1)
@@ -10983,7 +10984,7 @@ def nboot_install_case(profile, card, bios=False):
             checks["not-done"] = "no partition table" in disk("2")[1]
             rc, out = disk("2 install /y", 900)
             m = re.search(r"Done: (\d+) files, (\d+) KB, in (\d+) seconds", out)
-            checks["install"] = rc == 0 and m is not None and int(m.group(1)) >= 8
+            checks["install"] = rc == 0 and m is not None and int(m.group(1)) >= 7
             info += " first=%s" % (m.group(0) if m else repr(out[-300:]))
             rc, out = disk("2")
             checks["listed"] = rc == 0 and re.search(r"  1  FAT\d\d \[\w\w\] +\d+ MB  active .*GLOS", out) is not None
@@ -10991,7 +10992,7 @@ def nboot_install_case(profile, card, bios=False):
             checks["wants-erase"] = rc == 2 and "/ERASE" in out and "Nothing was done" in out
             rc, out = disk("2 install /erase /y", 900)
             m = re.search(r"Done: (\d+) files, (\d+) KB, in (\d+) seconds", out)
-            checks["again"] = rc == 0 and m is not None and int(m.group(1)) >= 8
+            checks["again"] = rc == 0 and m is not None and int(m.group(1)) >= 7
             info += " again=%s" % (m.group(0) if m else repr(out[-300:]))
             before = [listing(agent.ssh("dir " + d)[1]) for d in ("C:\\", "C:\\GLOS", "C:\\GLOS\\KEYS", "C:\\GLOS\\KEYS\\PKG")]
             agent.ssh("glos exit")
@@ -11009,14 +11010,19 @@ def nboot_install_case(profile, card, bios=False):
     checks["disk"] = os.path.exists(scratch)
     if checks["disk"] and checks.get("again"):
         shutil.copyfile(scratch, disk2)
-        agent = Agent(tag + "x-" + card, profile, card, ["--hdd", disk2], timeout=600, files=False)
+        agent = Agent(tag + "x-" + card, profile, card, ["--hdd", disk2], timeout=600, files=False,
+                      new_host=True)            # (a host key of its own: the medium's isn't copied)
         try:
             checks["starts"] = agent.listening()
             if checks["starts"]:
                 after = [listing(agent.ssh("dir " + d)[1]) for d in ("C:\\", "C:\\GLOS", "C:\\GLOS\\KEYS", "C:\\GLOS\\KEYS\\PKG")]
-                checks["files"] = all(before) and before == after      # (names, sizes, dates and times; the folders' too)
-                if not checks["files"]:
+                own = lambda ls: [e for e in ls if not re.match(r"(HOSTKEY|SEED)\b", e[0])]  # (a PC's own: not copied)
+                checks["files"] = all(before) and [own(x) for x in before] == [own(x) for x in after]
+                if not checks["files"]:                # (names, sizes, dates and times; the folders' too)
                     info += " before=%r after=%r" % (before, after)
+                pub = agent.ssh("type C:\\GLOS\\KEYS\\HOSTKEY.PUB")[1]
+                checks["own-hostkey"] = pub.startswith("ssh-ed25519 ") and \
+                    pub.split()[1] != open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read().split()[1]
                 job = agent.ssh("C:\\GLOS\\KEYS\\PKG\\DEEP.COM /C VER")
                 import time
                 t0 = time.time()                # (the clock set first: NDOSTEST checks the date)
@@ -11256,7 +11262,7 @@ def nboot_setup_text_case(profile, card):
                 info += " " + why
             text = agent.log()[since:]
             checks["installed"] = ok and re.search(r"GLOS-DISK install disk=80 .* ok=1", text) is not None \
-                and "GLOS-DISK install settings=3" in text and "GLOS-DISK install keys passwd=1 seed=1" in text
+                and "GLOS-DISK install settings=3" in text and "GLOS-DISK install keys passwd=1 seed=given" in text
             checks["no-from"] = "HX-SETUP disk-cmd DISK 1 INSTALL /ERASE /SET:" in text     # (the floppy's own GLOS)
             # (after SETUP's COMMAND.COM has gone: a program run where DOS had memory, then DISK again, by the stub:
             # its sectors' buffer, taken in that COMMAND.COM's turn, was the stub's, not freed with it: bdisk.c)
@@ -11379,7 +11385,8 @@ def nboot_setup_case(profile, card):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
     # the disk alone: the installed GLOS, its name, its programs
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False,
+                  new_host=True)                # (a host key of its own: neither DISK nor install.py copy the floppy's)
     try:
         checks["from-disk"] = agent.listening()
         if checks["from-disk"]:
@@ -11911,7 +11918,7 @@ def cdboot_case(profile, card, free=False):
             text = agent.log()[since:]
             checks["installed"] = ok and re.search(r"GLOS-DISK install disk=80 .* ok=1", text) is not None \
                 and "HX-SETUP disk-cmd DISK 1 INSTALL %s /FROM:%s:\\GLOS " % ("/FREE" if free else "/ERASE", cd) in text \
-                and "GLOS-DISK install keys passwd=1 seed=1" in text
+                and "GLOS-DISK install keys passwd=1 seed=given" in text
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():
@@ -12654,7 +12661,8 @@ def nboot_dual_case(profile, card, msdos=False):
         bad = [k for k, v in checks.items() if not v]
         return "  %-22s FAIL%s failed: %s" % (tag, info, " ".join(bad)), False
     # 2: the disk alone, no key: the menu, then GLOS from its own partition.
-    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False)
+    agent = Agent(tag + "b-" + card, profile, card, ["--hdd", disk], timeout=600, files=False,
+                  new_host=True)                # (a host key of its own: the floppy's isn't copied)
     try:
         checks["glos"] = agent.listening()
         if checks["glos"]:
@@ -15911,15 +15919,19 @@ def floppy_case(profile, card, size):
                            + b"HX-DONE 0\r\n\0")
     checks, notes = {}, []
 
-    def start(name, extra):
+    def start(name, extra, own_key=False):
         s = socket.socket()
         s.bind(("0.0.0.0", 0))
         port = s.getsockname()[1]
         s.close()
         proc = run(name, ["--machine", profile, "--net", card, "--net-fwd", "%d:22" % port, "--hdd", disk,
                           "--timeout", "3600", "--idle", "1500"] + extra, background=True)
-        open(known, "w").write("[127.0.0.1]:%d %s" % (port, open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read()))
-        opts = ["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        # (own_key: the installed disk's GLOS, with a host key of its own made at its first start: taken at the
+        # first connection, then held to; install.py puts no floppy's key there)
+        open(known, "w").write("" if own_key else "[127.0.0.1]:%d %s" % (
+            port, open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read()))
+        opts = ["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
+                "-o", "StrictHostKeyChecking=" + ("accept-new" if own_key else "yes"),
                 "-o", "UserKnownHostsFile=" + known, "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR", "-i", key]
         return proc, port, opts, os.path.join(ROOT, "out", name, "serial.log")
 
@@ -15929,7 +15941,9 @@ def floppy_case(profile, card, size):
     def listening(serial, limit=600):
         t0 = time.time()
         while time.time() - t0 < limit:
-            if ("GLOS-NET cable member" if lpt else "GLOS-NET dhcp") in log(serial) and "GLOS-SSH listen" in log(serial):
+            t = log(serial)
+            if ("GLOS-NET cable member" if lpt else "GLOS-NET dhcp") in t and "GLOS-SSH listen" in t \
+                    and ("GLOS-SSH off reason=no-hostkey" not in t or "GLOS-SSH hostkey made" in t):
                 return True
             time.sleep(1)
         return False
@@ -15985,7 +15999,7 @@ def floppy_case(profile, card, size):
         t1 = log(serial)
         checks["floppy-clean"] = "GLOS-PANIC" not in t1 and "GLOS-CRASH" not in t1
         # 2. From the disk alone.
-        proc, port, opts, serial = start("floppy-%s-disk" % tag, [])
+        proc, port, opts, serial = start("floppy-%s-disk" % tag, [], own_key=True)
         checks["disk-up"] = listening(serial)
         rc, o = ssh(port, opts, "glos ver")
         checks["disk-ssh"] = rc == 0 and "GLOS" in o            # (the same host key: ssh checks it)

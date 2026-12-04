@@ -1182,7 +1182,8 @@ Before hosted mode goes (the owner, 2026-11-20), native GLOS has all of this sec
   **C8 built (2026-11-26):** `make cd-image` (tools/ndos/cdimage.py): build/cd/glos.iso, the setup floppy with no
   DOS (nfloppy.py's, 1.44 MB) as its El Torito image, the whole system in \GLOS as install.py and the USB stick
   have it (47 files, 24 MB: GLOS.EXE, the kernel, COMMAND.COM, the programs, savers, data files, GLOSLDR.SYS, a
-  GLOS.CFG, KEYS\ with a host key of the CD's own), GLOSCD.ID in its root. The BIOS starts the image by floppy
+  GLOS.CFG, KEYS\ with a host key of the CD's own, for its own start: an installed PC makes its own), GLOSCD.ID
+  in its root. The BIOS starts the image by floppy
   emulation: GLOS runs from it as A: (the PC's floppy drive is then B:), GLOS's CD driver gives the CD the letter
   after the hard disks'. SETUP (SETUP.BAT) looks for GLOSCD.ID on C: to Z: and, found, installs with `DISK n
   INSTALL /FROM:X:\GLOS`, DISK's new switch: GLOS's files and GLOSLDR.SYS from that folder instead of the one GLOS

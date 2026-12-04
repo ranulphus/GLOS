@@ -144,9 +144,12 @@ which is this `SETUP.EXE` (it replaced `SETUP.BAT`, 2026-12-04). SETUP knows it 
   SETUP shows its own screen again after, with DISK's exit code.
 - **The password and the seed** go to DISK in that COMMAND.COM's environment, as `GLOS_SETUP_PASSWD` (PASSWD's
   line) and `GLOS_SETUP_SEED` (64 hex digits). They are never on a command line, which may be said or logged.
-  DISK INSTALL writes them as the new volume's `KEYS\PASSWD` and `KEYS\SEED.BIN`. In this install the medium's
-  `HOSTKEY`, `HOSTKEY.PUB`, `PASSWD` and `SEED.BIN` are not copied, so GLOS makes the PC's own host key at its
-  first start. `AUTHKEYS` and `PKG\` are copied.
+  DISK INSTALL writes them as the new volume's `KEYS\PASSWD` and `KEYS\SEED.BIN`. The medium's `PASSWD` is then
+  not copied. No new install copies the medium's `HOSTKEY`, `HOSTKEY.PUB` or `SEED.BIN` (SETUP's, a DISK INSTALL
+  typed, install.py's), so GLOS makes the PC's own host key at its first start. Every install gives the new volume
+  a `SEED.BIN` of its own for that key: SETUP's seed, else 32 bytes of the installing GLOS's own random numbers
+  (`GLOS-DISK install keys ... seed=given|made`), and install.py uploads 32 bytes of its computer's. Without one, the
+  key comes from the PC's timing alone (`GLOS-WARN ssh-hostkey-thin`). `AUTHKEYS` and `PKG\` are copied.
 - **At the end:** restart is GLOS's `REBOOT`; Leave goes back to GLOS's prompt.
 
 ## Tests

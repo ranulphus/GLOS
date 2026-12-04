@@ -220,7 +220,12 @@ def glos_files(args):
               ("build/apps/PCIIDS.DAT", "PCIIDS.DAT"),          # (the Control Panel's names for PCI devices: phase F)
               ("build/apps/USBIDS.DAT", "USBIDS.DAT"),          # (... and for USB devices)
               ("build/glos/KEYS/PKG/GLOS.PUB", "KEYS/PKG/GLOS.PUB"),
-              (os.path.join(args.keys, "HOSTKEY"), "KEYS/HOSTKEY"), (os.path.join(args.keys, "AUTHKEYS"), "KEYS/AUTHKEYS")]
+              (os.path.join(args.keys, "AUTHKEYS"), "KEYS/AUTHKEYS")]     # (no HOSTKEY: the PC makes its own at
+                                                                #  its first start, the owner's 2026-12-01/03)
+    seed = os.path.join(tempfile.mkdtemp(), "SEED.BIN")        # (... from this seed: 32 bytes of this computer's,
+    with open(seed, "wb") as f:                                 #  each install its own, as SETUP's and DISK's)
+        f.write(os.urandom(32))
+    files += [(seed, "KEYS/SEED.BIN")]
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
         die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE floppy)" % ", ".join(missing))
@@ -399,7 +404,8 @@ def main():
         autoexec(pc, args.autoexec)
     print("Done. Take the floppy out (or have the BIOS start from the hard disk first), then restart the PC%s."
           % (": doing that now" if args.reboot else " (ssh ... glos reboot, or its reset button)"))
-    print("Then it answers as %s.local, to the same keys." % args.name)
+    print("Then it answers as %s.local, to the same keys, with a host key of its own (made at its first start: "
+          "ssh-keygen -R %s.local if your known_hosts has the floppy's for that name)." % (args.name, args.name))
     if args.reboot:
         pc.ssh("glos reboot --force", timeout=30)
 

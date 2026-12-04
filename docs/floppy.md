@@ -35,8 +35,11 @@ disk.
   (phase G, 2026-11-25): the packed kernel outgrew the 607,232 bytes it had there.
 - **Who may log in:** `FLOPPY_AUTHKEYS`, an ed25519 public key or a file of them (by default `~/.ssh/glos_bench.pub`,
   else `~/.ssh/id_ed25519.pub`). GLOS takes public keys only.
-- **Who the PC is:** a host key made once for the floppy (`build/floppy/keys/HOSTKEY`, kept from one image to the
-  next). `install.py` trusts that key and no other, and gives it to the installed system, so the PC stays the PC.
+- **Who the floppy is:** a host key made once for the floppy (`build/floppy/keys/HOSTKEY`, kept from one image to
+  the next). `install.py` trusts that key while the PC runs from the floppy. The installed system gets no copy of
+  it: GLOS makes the PC's own host key at its first start (the owner, 2026-12-01 and 12-03: "a new host key per
+  install"), from a `KEYS\SEED.BIN` of 32 random bytes install.py puts there. Run `ssh-keygen -R NAME.local`
+  before its first connection if your known_hosts has the floppy's.
 - **Its name:** `FLOPPY_HOST` (`glos-setup`): the PC answers as `glos-setup.local`.
 - **A PC with no network card GLOS drives:** `FLOPPY_CABLE="client COM1"` or `"client LPT1"` makes a floppy that
   brings the PC up over a serial or a parallel (LapLink) cable ([cable.md](cable.md)): to a Linux computer
@@ -134,8 +137,8 @@ The same floppy as a boot CD's El Torito image, the whole system beside it, so t
     make cd-image FLOPPY_AUTHKEYS=~/.ssh/id_ed25519.pub                  build/cd/glos.iso (CD_HOST=glos: the name)
 
 - **On the CD** (`tools/ndos/cdimage.py`): the setup floppy as `BOOT.IMG`, `\GLOS` with the whole system as
-  install.py puts it on a disk (24 MB), a host key of the CD's own (every PC installed from it has it: make a CD
-  per PC where that matters), `GLOSCD.ID` in the root.
+  install.py puts it on a disk (24 MB), a host key of the CD's own (for the CD's own start: no PC installed from
+  it gets it), `GLOSCD.ID` in the root.
 - **Started:** the PC's BIOS set to start from its CD first. GLOS runs from the floppy image as A: (the PC's own
   floppy drive is B: meanwhile); the CD has the letter after the hard disks'.
 - **The install:** `SETUP` at the PC's prompt, as from the floppy; it finds the CD and copies everything from it
