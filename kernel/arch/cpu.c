@@ -9,6 +9,7 @@
 #include "mm.h"
 #include "random.h"
 #include "sched.h"
+#include "pmc.h"
 
 struct tss {
     u32 link, esp0, ss0, esp1, ss1, esp2, ss2, cr3, eip, eflags, eax, ecx, edx, ebx;
@@ -345,7 +346,7 @@ static void dispatch(struct trapframe *tf)
 {
     u32 v = tf->vec;
     if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
-        vm_user_entry(tf);
+        PROF(PS_UENTRY, vm_user_entry(tf));
     if (v >= IRQ_BASE_MASTER && v < IRQ_BASE_MASTER + 16) {
         int irq = (int)(v - IRQ_BASE_MASTER);
         irq_n[irq]++;
@@ -358,15 +359,14 @@ static void dispatch(struct trapframe *tf)
             }
         }
         if (irq_fn[irq])
-            irq_fn[irq](tf);
-        if (irq >= 8) outb(0xA0, 0x20);
-        outb(0x20, 0x20);
+            PROF(PS_IRQ0 + (u32)irq, irq_fn[irq](tf));
+        PROF(PS_EOI, if (irq >= 8) outb(0xA0, 0x20); outb(0x20, 0x20));
     out:
         if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
-            kprintf_pump(LOG_TURN);
-        sched_trap_exit(tf);
+            PROF(PS_PUMP, kprintf_pump(LOG_TURN));
+        PROF(PS_TEXIT, sched_trap_exit(tf));
         if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
-            back_to_user(tf);
+            PROF(PS_BACK, back_to_user(tf));
         return;
     }
     if ((tf->eflags & EFLAGS_VM) && current->user == TU_NDOS) {     /* from a native machine */
@@ -418,7 +418,26 @@ static void dispatch(struct trapframe *tf)
    lower and the frame sits at the same place in either mode (nested real-
    mode calls rely on it, kernel/dpmi/rmcall.c). A return to a 16-bit ring-3
    stack goes through espfix (supervisor.md §6.3). */
+static void trap_dispatch_body(struct trapframe *tf);
+
+/* (glos pmc prof: the cycles each trap takes here, by vector and by where it came from: a thread switch inside counts
+   the threads that ran meanwhile too, which a busy program loses as well) */
 void trap_dispatch(struct trapframe *tf)
+{
+    u64 t0;
+    u32 origin, vec;
+    if (!prof_on) {
+        trap_dispatch_body(tf);
+        return;
+    }
+    origin = (tf->eflags & EFLAGS_VM) ? 1 : (tf->cs & 3) ? 2 : 0;
+    vec = tf->vec;
+    t0 = prof_tsc();
+    trap_dispatch_body(tf);
+    prof_vec_add(origin, vec, prof_tsc() - t0);
+}
+
+static void trap_dispatch_body(struct trapframe *tf)
 {
     u32 top;
     if ((tf->eflags & EFLAGS_VM) && tf->vec == 13 && vm_gp_fast(tf))
@@ -429,6 +448,8 @@ void trap_dispatch(struct trapframe *tf)
     top = (u32)tf + sizeof *tf;
     if (!(tf->eflags & EFLAGS_VM)) {
         top -= 16;
+        if (prof_on && !(cpu_desc_hi(tf->ss) & (1u << 22)))
+            prof_slot_add(PS_ESPFIX, 0);        /* (a count: the returns through espfix) */
         if (!(cpu_desc_hi(tf->ss) & (1u << 22))) {
             u32 l = (u32)&tf->eip, e = (tf->esp & 0xFFFF0000u) | (l & 0xFFFF);
             set_desc(SEL_ESPFIX, l - e, 0xFFFFF, 0x92, 0xC0);

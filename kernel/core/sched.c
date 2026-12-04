@@ -20,6 +20,7 @@
 #include "kprintf.h"
 #include "mm.h"
 #include "sched.h"
+#include "pmc.h"
 #include "timer.h"
 
 #define SLICE       20                  /* ticks per turn: about 20 ms */
@@ -177,6 +178,8 @@ static void wake(struct thread *t)
         need_resched = 1;
 }
 
+static u64 prof_last_sw;
+
 void schedule(void)
 {
     struct thread *prev = current, *next;
@@ -194,6 +197,12 @@ void schedule(void)
     if (*(u32 *)prev->stack != CANARY)
         panic("stack-overflow", NULL);
     n_switches++;
+    if (prof_on) {
+        u64 now = prof_tsc();
+        prev->prof_cyc += now - prof_last_sw;
+        prof_last_sw = now;
+        next->prof_runs++;
+    }
     current = next;
     if (sched_switch)
         sched_switch(next);
@@ -202,6 +211,28 @@ void schedule(void)
 }
 
 void sched_resched(void) { need_resched = 1; }
+
+/* glos pmc prof (branch prof-diag): each thread's switches to it and the TSC's cycles it ran */
+void sched_prof_reset(void)
+{
+    struct thread *t;
+    u32 f = irq_save();
+    for (t = all_threads; t; t = t->all)
+        t->prof_runs = 0, t->prof_cyc = 0;
+    prof_last_sw = prof_tsc();
+    irq_restore(f);
+}
+
+u32 sched_prof_dump(char *buf, u32 max)
+{
+    struct thread *t;
+    u32 n = 0, f = irq_save();
+    for (t = all_threads; t && n < max; t = t->all)
+        n += (u32)ksnprintf(buf + n, max - n, "GLOS-PROF thread=%s runs=%u cyc=%x%08x%s\n", t->name, t->prof_runs,
+                            (u32)(t->prof_cyc >> 32), (u32)t->prof_cyc, t == current ? " (running)" : "");
+    irq_restore(f);
+    return n < max ? n : max;
+}
 
 /* Urgent threads that are ready run now, and then the caller goes on, before
    any other thread: for a caller that must not be overtaken (the log's

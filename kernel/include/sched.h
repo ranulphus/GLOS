@@ -51,7 +51,11 @@ struct thread {
     void *ctx;                          /* ... in this DPMI context (struct dpmi_ctx), or 0; TU_NDOS: its machine */
     u32 space;                          /* TU_NDOS: its machine's address space (a page directory) */
     u8 *fpu;                            /* ... and its FPU state (FNSAVE's 108 bytes) while it isn't in the FPU */
+    u32 prof_runs;                      /* glos pmc prof (branch prof-diag): times switched to, and TSC cycles run */
+    u64 prof_cyc;
 };
+void sched_prof_reset(void);
+u32 sched_prof_dump(char *buf, u32 max);
 
 enum { TU_NONE, TU_VM, TU_APP, TU_NDOS };     /* TU_NDOS: a native machine's V86 code (kernel/vm/ndm.c) */
 

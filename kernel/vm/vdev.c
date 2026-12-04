@@ -16,6 +16,7 @@
 #include "display.h"
 #include "io.h"
 #include "joy.h"
+#include "pmc.h"
 #include "gdbprog.h"
 #include "kprintf.h"
 #include "midi.h"
@@ -397,20 +398,20 @@ static void watchdog(struct trapframe *tf, u32 now)
 void vdev_tick(struct trapframe *tf, u8 c)
 {
     u32 now = timer_ticks();
-    rtc_tick(c);
-    vkbc_tick();
-    vm_int15_tick(now);
-    joy_tick(now);
-    agent_vm_tick(now);
-    midi_tick();
-    mixer_tick();
-    vm_lines_tick();                            /* (a line shared with DOS: its guards, v86.c) */
-    app_tick();
+    PROF(PS_RTC, rtc_tick(c));
+    PROF(PS_VKBC, vkbc_tick());
+    PROF(PS_INT15, vm_int15_tick(now));
+    PROF(PS_JOY, joy_tick(now));
+    PROF(PS_AGENT, agent_vm_tick(now));
+    PROF(PS_MIDI, midi_tick());
+    PROF(PS_MIXER, mixer_tick());
+    PROF(PS_LINES, vm_lines_tick());            /* (a line shared with DOS: its guards, v86.c) */
+    PROF(PS_APP, app_tick());
     if (vm.waiting && ((vm.wait_deadline && (s32)(now - vm.wait_deadline) >= 0) || vm_work_due()))
-        vm_kick();
+        PROF(PS_KICK, vm_kick());
     if (com1_mid && now - com1_since > 100) {   /* a line that never ends: write ours anyway */
         com1_mid = 0;
         kprintf_flush(1);
     }
-    watchdog(tf, now);
+    PROF(PS_WDOG, watchdog(tf, now));
 }

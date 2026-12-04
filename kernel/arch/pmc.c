@@ -18,6 +18,7 @@
 #include "io.h"
 #include "kprintf.h"
 #include "pmc.h"
+#include "sched.h"
 
 #define EVTSEL0 0x186
 #define EVTSEL1 0x187
@@ -115,5 +116,90 @@ const char *pmc_stop(u32 cpuid_edx)
     running = 0;
     irq_restore(f);
     kprintf("GLOS-PMC stop\n");
+    return 0;
+}
+
+/* ---- glos pmc prof (pmc.h) */
+struct prof_bucket { u64 cyc; u32 n; };
+static struct prof_bucket prof_vec[3][256], prof_slot[PS_N];
+static const char *const slot_name[PS_N] = { "cmos-c", "sched_tick", "sched_watch", "tick_hook", "rtc_tick",
+    "vkbc_tick", "int15_tick", "joy_tick", "agent_vm_tick", "midi_tick", "mixer_tick", "vm_lines_tick", "app_tick",
+    "vm_kick", "watchdog", "vm_user_entry", "eoi", "kprintf_pump", "sched_trap_exit", "back_to_user", "espfix",
+    "irq0", "irq1", "irq2", "irq3", "irq4", "irq5", "irq6", "irq7", "irq8", "irq9", "irq10", "irq11", "irq12",
+    "irq13", "irq14", "irq15" };
+volatile u32 prof_on;
+static u64 prof_since, prof_until;
+
+u64 prof_tsc(void)
+{
+    u32 lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((u64)hi << 32) | lo;
+}
+
+void prof_vec_add(u32 origin, u32 vec, u64 cycles)
+{
+    prof_vec[origin][vec & 255].cyc += cycles;
+    prof_vec[origin][vec & 255].n++;
+}
+
+void prof_slot_add(u32 slot, u64 cycles)
+{
+    prof_slot[slot].cyc += cycles;
+    prof_slot[slot].n++;
+}
+
+const char *prof_ctl(u32 cpuid_edx, int on)
+{
+    if (!(cpuid_edx & (1u << 4)))
+        return "no time-stamp counter";
+    prof_on = 0;
+    memset(prof_vec, 0, sizeof prof_vec);
+    memset(prof_slot, 0, sizeof prof_slot);
+    prof_since = prof_tsc();
+    prof_until = 0;
+    sched_prof_reset();
+    prof_on = (u32)on;
+    return 0;
+}
+
+static u32 hex64(char *o, u32 room, u64 v)
+{
+    return (u32)ksnprintf(o, room, "%x%08x", (u32)(v >> 32), (u32)v);
+}
+
+/* Line *at: 0 the header (the TSC's span), then each bucket with traps in it, then the slots. */
+u32 prof_dump(char *out, u32 room, u32 *at)
+{
+    u32 i = *at, n;
+    if (i == 0) {
+        if (!prof_until)
+            prof_until = prof_tsc();
+        n = (u32)ksnprintf(out, room, "GLOS-PROF on=%u span=", prof_on);
+        n += hex64(out + n, room - n, prof_until - prof_since);
+        n += (u32)ksnprintf(out + n, room - n, "\n");
+        *at = 1;
+        return n;
+    }
+    for (i = *at - 1; i < 3 * 256; i++) {
+        struct prof_bucket *b = &prof_vec[i / 256][i % 256];
+        if (!b->n)
+            continue;
+        n = (u32)ksnprintf(out, room, "GLOS-PROF from=%s vec=%02x n=%u cyc=", (const char *[]){ "kernel", "v86", "pm" }[i / 256],
+                           i % 256, b->n);
+        n += hex64(out + n, room - n, b->cyc);
+        n += (u32)ksnprintf(out + n, room - n, "\n");
+        *at = i + 2;
+        return n;
+    }
+    for (i = *at - 1 >= 3 * 256 ? (*at - 1) - 3 * 256 : 0; i < PS_N; i++) {
+        if (!prof_slot[i].n)
+            continue;
+        n = (u32)ksnprintf(out, room, "GLOS-PROF slot=%s n=%u cyc=", slot_name[i], prof_slot[i].n);
+        n += hex64(out + n, room - n, prof_slot[i].cyc);
+        n += (u32)ksnprintf(out + n, room - n, "\n");
+        *at = 3 * 256 + i + 2;
+        return n;
+    }
     return 0;
 }

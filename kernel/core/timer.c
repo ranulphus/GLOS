@@ -17,6 +17,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "uart.h"
+#include "pmc.h"
 
 static volatile u32 ticks, spurious_c;
 static u8 rtc_a, rtc_b;
@@ -97,16 +98,16 @@ static void rtc_irq(struct trapframe *tf)
     if (stalled)                                /* (the test's lost edge: none of them counts till C is read) */
         return;
     rtc_n++;
-    c = cmos(0x0C);
+    PROF(PS_CMOS, c = cmos(0x0C));
     if (c & 0x40) {                             /* PF: a periodic interrupt */
         ticks++;
-        sched_tick();
-        sched_watch(tf);
+        PROF(PS_STICK, sched_tick());
+        PROF(PS_SWATCH, sched_watch(tf));
     } else {
         spurious_c++;
     }
     if (tick_hook)
-        tick_hook(tf, c);
+        PROF(PS_HOOK, tick_hook(tf, c));
 }
 
 void timer_set_hook(void (*fn)(struct trapframe *tf, u8 c)) { tick_hook = fn; }

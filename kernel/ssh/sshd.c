@@ -3626,6 +3626,18 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 why = pmc_read(vm.bi->cpuid_edx, line, sizeof line);
         } else if (!strcmp(q, "read")) {
             why = pmc_read(vm.bi->cpuid_edx, line, sizeof line);
+        } else if (!strcmp(q, "prof on") || !strcmp(q, "prof off")) {
+            why = prof_ctl(vm.bi->cpuid_edx, q[6] == 'n');
+            if (!why)
+                ksnprintf(line, sizeof line, "GLOS-PROF %s\n", q[6] == 'n' ? "on" : "off");
+        } else if (!strcmp(q, "prof")) {
+            u32 at = 0;
+            static char threads[1536];
+            while (prof_dump(line, sizeof line, &at))
+                say(ch, 0, line);
+            sched_prof_dump(threads, sizeof threads);
+            say(ch, 0, threads);
+            line[0] = 0;
         } else if (!strcmp(q, "stop")) {
             why = pmc_stop(vm.bi->cpuid_edx);
             if (!why)
