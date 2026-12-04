@@ -71,6 +71,7 @@
 #include "sshauth.h"
 #include "sock.h"
 #include "timer.h"
+#include "uart.h"
 #include "vm.h"
 #include "vnc.h"
 
@@ -4148,6 +4149,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 2);
         } else {
             timer_rtc_stall();
+            ssh_chan_exit(ch, 0);
+        }
+    } else if (!strcmp(cmd, "glos uartstall")) {   /* (the suites': the cable line's next interrupt left unanswered, a
+                                                   lost edge, for IRQ 0's watch to raise again: drv/uart.c. /SELFTEST
+                                                   alone) */
+        if (!(vm.bi->flags & BI_F_SELFTEST)) {
+            say(ch, 1, "glos uartstall: only under GLOS /SELFTEST\n");
+            ssh_chan_exit(ch, 2);
+        } else {
+            uart_stall();
             ssh_chan_exit(ch, 0);
         }
     } else if (!strcmp(cmd, "glos stuck")) {    /* (the suites': a thread that never lets go, for the scheduler's

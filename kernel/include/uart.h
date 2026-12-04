@@ -16,7 +16,9 @@ struct uart_counts {
    0; -1: no such port answers; -2: one is open already; -3: a speed the chip can't be set to. From then the
    port and its interrupt are the kernel's: the VM's programs read FFh there, and COM1 carries no log. */
 int uart_open(u32 com, u32 baud, u8 wake_on, void (*kick)(void));
-void uart_close(void);                  /* the port as it was found, DOS's again */
+void uart_close(void);
+void uart_watch(void);                  /* IRQ 0's look for a line whose interrupt has stopped (a lost edge) */
+void uart_stall(void);                  /* (glos uartstall, /SELFTEST: the cable line's next interrupt unanswered) */                  /* the port as it was found, DOS's again */
 int uart_is_open(u16 port);             /* 1 if that I/O port is the open line's */
 u32 uart_read(u8 *buf, u32 room);       /* what has come in */
 u32 uart_room(void);                    /* bytes uart_write() takes now */

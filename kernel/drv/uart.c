@@ -40,6 +40,7 @@ struct line {
     u32 rsize, tsize;                           /* the rings' sizes: powers of two */
     u8 *rx, *tx;
     struct uart_counts n;
+    u32 irqs, watched;                          /* its interrupts, and their count at the last watch (uart_watch) */
 };
 
 static struct line lines[2];                    /* 0: the cable link's; 1: an app's */
@@ -127,13 +128,64 @@ static int service(struct line *u)
     return wake || u->rh - u->rt > u->rsize / 2;
 }
 
+/* The chip's interrupt line lowered and raised again: its interrupt enable register off, then back. The PIC's ISA
+   lines are edge-triggered, and a 16550 whose interrupt is still pending when the kernel is done with it (service's
+   turns spent under a stream of bytes, or a condition it never saw) holds the line up: no edge comes again, and
+   the line is dead (the nc6000's COM1 under a 1.7 MB upload by the cable link, 2026-12-04: its IRQ 4 count stood
+   still from then on). Raised again, an interrupt still pending is a new edge. */
+static void edge_again(struct line *u)
+{
+    u8 ier = inb((u16)(u->base + 1));
+    outb((u16)(u->base + 1), 0);
+    outb((u16)(u->base + 1), ier);
+}
+
+static u8 stalled;                              /* (glos uartstall, /SELFTEST: the cable line's interrupts ignored, not
+                                                   counted, until IRQ 0's watch takes it up: a lost edge as the
+                                                   nc6000's was, which 86Box's 16550 doesn't make, raising its line
+                                                   again at the next byte) */
+static u32 rearms;
+
+void uart_stall(void) { stalled = 1; }
+
 static void irq_of(int which)                   /* IRQ 4 (which 0: COM1, COM3) or IRQ 3 (COM2, COM4) */
 {
     int i;
     for (i = 0; i < 2; i++) {
         struct line *u = &lines[i];
-        if (u->on && u->irq == (which ? 3 : 4) && service(u) && u->kick)
+        if (!u->on || u->irq != (which ? 3 : 4))
+            continue;
+        if (stalled && u == &lines[0])          /* (the test's lost edge) */
+            continue;
+        u->irqs++;
+        if (service(u) && u->kick)
             u->kick();
+        if (!(inb((u16)(u->base + 2)) & 1))     /* still pending: a new edge for it */
+            edge_again(u);
+    }
+}
+
+/* From IRQ 0's handler (core/timer.c, ~18 times a second): a line with no interrupt since the last look whose chip
+   says one is pending has lost its edge (edge_again's case, however it came about): served, and raised again. */
+void uart_watch(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        struct line *u = &lines[i];
+        u8 iir;
+        if (!u->on)
+            continue;
+        if (u->irqs == u->watched && !((iir = inb((u16)(u->base + 2))) & 1)) {
+            if (rearms++ < 8)
+                kprintf("GLOS-WARN uart-rearm port=%x iir=%02x n=%u: its interrupt had stopped\n", u->base, iir,
+                        rearms);
+            if (u == &lines[0])
+                stalled = 0;
+            if (service(u) && u->kick)
+                u->kick();
+            edge_again(u);
+        }
+        u->watched = u->irqs;
     }
 }
 

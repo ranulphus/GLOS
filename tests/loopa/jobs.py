@@ -5508,6 +5508,46 @@ def cable_case(profile, card):
         not bad
 
 
+def uartstall_case(profile, card):
+    """The cable's serial line when its interrupt is left up unanswered: a lost edge, which the PIC (edge-triggered)
+    never sees, killed the nc6000's COM1 under a 1.7 MB upload (2026-12-04: its IRQ 4 count stood still, nothing
+    more came in). Under GLOS /SELFTEST with [net] cable = client COM2, `glos uartstall` leaves the cable line's next
+    interrupt unanswered (nothing read, the 16550's line left up); IRQ 0's watch finds it within two of its periods
+    (GLOS-WARN uart-rearm, drv/uart.c) and the line works on: echo requests answered after it, and after a burst of
+    large ones sent back to back (a stream coming in, the nc6000's case)."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    cfg = batfile("uartstall-%s/GLOS.CFG" % tag, ["; jobs.py ssh, a lost edge on the cable's line", "[time]",
+                                                  "sntp = off", "[net]", "cable = client com2"])
+    agent = Agent("uartstall-" + tag, profile, card, ["--com2", "--file", cfg + "=/TEST/GLOS.CFG",
+        "--cmd", "SERSAY HX-START uartstall", "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=600)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        line = Slip(cable_port("uartstall-" + tag), [192, 168, 250, 1], [192, 168, 250, 2])
+        checks["echo"] = line.ping(56)
+        rc, _, _ = agent.ssh("glos uartstall", timeout=60)
+        checks["asked"] = rc == 0
+        line.ping(56, 2)                        # (its bytes meet the unanswered interrupt: this one may be lost)
+        t0 = time.time()
+        while time.time() - t0 < 30 and "GLOS-WARN uart-rearm" not in agent.log():
+            time.sleep(0.5)
+        checks["rearmed"] = re.search(r"GLOS-WARN uart-rearm port=2f8 iir=[0-9a-f]{2} n=1:", agent.log()) is not None
+        checks["echo-after"] = any(line.ping(56) for _ in range(3))
+        burst = sum(1 for _ in range(40) if line.ping(548, 3))
+        info = " burst=%d/40" % burst
+        checks["burst"] = burst >= 36
+        checks["echo-end"] = line.ping(56)
+        checks["exit"] = agent.ssh("glos exit", timeout=60)[0] == 0
+    except (subprocess.TimeoutExpired, OSError):
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and text.count("GLOS-WARN") == text.count("GLOS-WARN uart-rearm")
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("uartstall-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def devices_case(profile, card):
     """The devices GLOS finds and what serves each (kernel/drv/devlist.c; the Control Panel's Devices page; API
     2.12). Over SSH: glos devices (and the shell's DEVICES, the same) has a line for every PCI function glos pci
@@ -19298,6 +19338,7 @@ def main():
                 res += matrix(lfn_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
+            res += matrix(uartstall_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ownshell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)

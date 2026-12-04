@@ -16,6 +16,7 @@
 #include "kprintf.h"
 #include "sched.h"
 #include "timer.h"
+#include "uart.h"
 
 static volatile u32 ticks, spurious_c;
 static u8 rtc_a, rtc_b;
@@ -165,6 +166,7 @@ void timer_pit_irq(int ours)
     u32 want, late;
     s32 behind;
     rtc_watch(ours);
+    uart_watch();                               /* (the cable's and an app's serial lines: a lost edge, drv/uart.c) */
     if (!ours) {                                /* (a session: the check starts again after it) */
         pit_on = pit_off = 0;
         return;
