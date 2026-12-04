@@ -3167,7 +3167,10 @@ static u32 reboot_at;                           /* glos reboot: the tick to rese
    are closed and written; the PC resets once none is left, or after REBOOT_WAIT. Natively a restart went straight
    to the reset and the apps' ends were never logged (N7's apps case, balanced: 42 starts, 40 ends, 2026-11-29). */
 static u32 reboot_asked;
-#define REBOOT_WAIT (6 * 1024)
+/* (15 s: three times the apps' five-second grace, so that a kill and its end line are in before the reset on a
+   loaded PC too; the wait ends as soon as none is left. 6 s missed two apps' ends in the apps case among eight
+   emulators on devserver, ROSS's gate, 2026-12-04) */
+#define REBOOT_WAIT (15 * 1024)
 
 static void reboot_ask(void)
 {
@@ -4791,6 +4794,8 @@ static void ssh_main(void *arg)
         turns++;                                /* (a turn done: what it found to say is queued, "ending" is of now) */
         if (reboot_asked && !reboot_at) {       /* (the apps asked to end, ended after five seconds; then the reset) */
             if (!app_count() || timer_ticks() - reboot_asked > REBOOT_WAIT) {
+                if (app_count())
+                    kprintf("GLOS-WARN reboot-apps-left n=%u: reset all the same\n", app_count());
                 reboot_at = (timer_ticks() + 512) | 1;
                 stream_at(reboot_at);
             } else {
