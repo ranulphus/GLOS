@@ -314,8 +314,26 @@ static void end(const char *why)
         outb(0x40, 0xFF);
         outb(0x40, 0xFF);
     }
-    vm.pic.p[0].imr = ses.imr[0];
-    vm.pic.p[1].imr = ses.imr[1];
+    {                                           /* (D4, 2026-12-05) DOS's PIC mask as the session found it, but for a
+                                                   line whose vector a resident program still hooks (the same rule
+                                                   as the vectors' below): its line as it left it. A resident DOS
+                                                   driver loaded in a session lost the line it had opened */
+        u16 keep = 0, want = (u16)(ses.imr[0] | ses.imr[1] << 8);
+        u16 now = (u16)(vm.pic.p[0].imr | vm.pic.p[1].imr << 8);
+        u32 irq;
+        for (irq = 0; irq < 16; irq++) {
+            u32 v = irq < 8 ? 8u + irq : 0x70u + irq - 8, cur = vm_rd32(v * 4u);
+            if (irq != 2 && cur != ses.ivt[v] && owner(cur) != 0 && cur != ses.dangle[v])
+                keep |= (u16)(1u << irq);
+        }
+        if (keep & 0xFF00)
+            keep |= 1u << 2;                    /* (the slave's cascade with it) */
+        if (keep)
+            kprintf("GLOS-SESSION irq-kept lines=%04x imr=%04x: a resident program's handler\n", keep, now & keep);
+        want = (u16)((want & ~keep) | (now & keep));
+        vm.pic.p[0].imr = (u8)want;
+        vm.pic.p[1].imr = (u8)(want >> 8);
+    }
     vm_sync_mask();
     vm.rtc_a = ses.rtc_a;
     vm.rtc_b = ses.rtc_b;

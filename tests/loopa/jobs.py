@@ -9095,6 +9095,42 @@ def share_dos_case(profile, vcard, card, early=False):
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def share_resident_case(profile, vcard, card):
+    """D4 (2026-12-05): a resident DOS driver on a line GLOS shares keeps its interrupts after the session that
+    loaded it ends. A session's end used to put DOS's PIC mask back as the session found it, closing the line the
+    driver had opened; it keeps a line whose vector a resident program still hooks (kernel/vm/session.c, as the
+    vectors themselves). SHAREDOS RESIDENT (the CMI8738 DOS's on the network card's line, /SHAREIRQ) stays
+    resident with the card playing and its handler serving it, a line on COM1 each second: they go on after the
+    session's end (GLOS-SESSION irq-kept), no line is held or quieted, and the network on the line answers."""
+    tag = "shareres-%s-%s" % (profile, vcard)
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py audio: the CMI8738 DOS's, a resident driver", "[time]", "sntp = off",
+                                      "[devices]", "off = 00:08.0"])
+    agent = Agent(tag, profile, card, ["--card", vcard, "--sound", "cmi8738", "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/ow/dos/SHAREDOS.EXE=/TEST/SHAREDOS.EXE",
+        "--cmd", "SERSAY HX-START shareres", "--cmd", "C:\\TEST\\GLOS.EXE /SHAREIRQ", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=600)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        rc, out, _ = agent.ssh("C:\\TEST\\SHAREDOS.EXE RESIDENT", timeout=90)
+        checks["resident"] = rc == 0 and "HX-SHAREDOS resident irq=" in out
+        time.sleep(8)
+        lg = agent.log()
+        end = lg.rfind("prog=SHAREDOS.EXE why=")
+        after = lg[end:] if end >= 0 else ""
+        n = after.count("HX-SHAREDOS resident tick")
+        info = " ticks-after=%d" % n
+        checks["kept"] = "GLOS-SESSION irq-kept lines=" in lg
+        checks["interrupts-go-on"] = n >= 4
+        checks["net"] = agent.ssh("glos ver", timeout=60)[0] == 0
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["quiet"] = not any(w in text for w in ("irq-storm", "irq-nobody", "irq-held", "GLOS-PANIC"))
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "", info), not bad
+
+
 def share_stuck_case(profile, vcard, card, how="bios"):
     """docs/devices.md, step D4 (2026-12-04): a line GLOS shares with a device of DOS's that asserts it with nobody
     serving it, as the nc6000's IRQ 11 had (about a thousand interrupts a second, each ended at once by the BIOS's
@@ -19577,6 +19613,8 @@ def main():
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "sharestuck" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
             res += matrix(share_stuck_case, [c for c in [("bf6", "g200", "ne2kpci", "bios"), ("bf6", "g200", "ne2kpci", "eoi")]
                                              if not a.profile or c[0] in a.profile], a.jobs)
+            res += matrix(share_resident_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
+                          a.jobs)
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "mpuhide" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
             res += matrix(mpu_hidden_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
                           a.jobs)

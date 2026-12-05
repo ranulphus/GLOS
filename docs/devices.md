@@ -235,6 +235,12 @@ it while a row is being counted (any sample down ends the row), where a line nob
 
 Still to do in D4: `glos irq` (each line's devices, keepers and counts), every GLOS handler saying "mine"
 (`vm_irq_mine`) and the network drivers' own interrupt off and on (`net.c`), the sound drivers' (GLOS's), the
-nc6000 and the T42 on real silicon. And a question: a session's end puts DOS's PIC mask back as the session found
-it (`kernel/vm/session.c`), so a resident DOS driver loaded in a session loses the line it opened.
+nc6000 and the T42 on real silicon.
+
+- **A resident DOS driver keeps its line** (2026-12-05). A session's end put DOS's PIC mask back as the session
+  found it, closing the line a resident driver loaded in it had opened (`kernel/vm/session.c`). Now a line whose
+  vector a resident program still hooks keeps its mask bit as the session left it (the cascade with a slave
+  line), by the vectors' own rule; the rest are put back as before, undoing a game that masked lines and left
+  (`GLOS-SESSION irq-kept`). `share_resident_case`: SHAREDOS RESIDENT's handler goes on serving its card after the
+  session's end (8 lines in 8 seconds; none before, the line held).
 

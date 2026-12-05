@@ -6,6 +6,10 @@
  * the card is DOS's again (a quiet device given back: its line is then passed to DOS as well as to GLOS).
  *     SHAREDOS [seconds]          (5 by default)
  *     HX-SHAREDOS irq=N io=XXXX seconds=N irqs=N others=N
+ *     SHAREDOS RESIDENT           (D4: as the first, but left resident with the card playing, its handler serving
+ *                                  it, a line on COM1 at every 86th interrupt (a second): a resident DOS driver,
+ *                                  whose line must stay open after the session that loaded it ends)
+ *     HX-SHAREDOS resident tick
  *     SHAREDOS EARLY [seconds]    (D4: as the first, its handler's EOI sent before the card is answered, as some
  *                                  packet drivers do: GLOS must not take its line for one nobody serves)
  *     SHAREDOS STUCK [EOI]        (D4, 2026-12-04: the card left playing with its interrupt on and nobody serving
@@ -80,7 +84,7 @@ static void __interrupt __far tick_open(void)
     _chain_intr(old8);
 }
 
-static int early;
+static int early, resident;
 
 static void __interrupt __far isr(void)
 {
@@ -94,6 +98,8 @@ static void __interrupt __far isr(void)
         outpw(io + 0x0E, h & ~1u);
         outpw(io + 0x0E, h | 1u);
         irqs++;
+        if (resident && irqs % 86 == 0)
+            ser("HX-SHAREDOS resident tick\r\n");
     } else {
         others++;
     }
@@ -115,6 +121,7 @@ int main(int argc, char **argv)
     volatile unsigned long far *ticks = (volatile unsigned long far *)MK_FP(0x40, 0x6C);
 
     early = argc > 1 && !stricmp(argv[1], "EARLY");
+    resident = argc > 1 && !stricmp(argv[1], "RESIDENT");
     seconds = early ? (argc > 2 ? atoi(argv[2]) : 5) : argc > 1 && !stuck ? atoi(argv[1]) : 5;
 
     memset(&r, 0, sizeof r);
@@ -190,6 +197,16 @@ int main(int argc, char **argv)
             int86(0x21, &k, &k);
         }
         return 0;
+    }
+    if (resident) {                             /* (kept: the handler, its counters and the card's buffer) */
+        union REGS k;
+        sprintf(out, "HX-SHAREDOS resident irq=%u io=%x\r\n", line, io);
+        ser(out);
+        fputs(out, stdout);
+        memset(&k, 0, sizeof k);
+        k.w.ax = 0x3100;
+        k.w.dx = *(unsigned far *)MK_FP(_psp, 2) - _psp;
+        int86(0x21, &k, &k);
     }
     start = *ticks;
     while (*ticks - start < (unsigned long)seconds * 182UL / 10UL) {
