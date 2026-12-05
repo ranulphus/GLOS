@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""USB sticks in QEMU (docs/v1/usb-plan.md, U5): GLOS's USB-stick image (make usb-stick FLOPPY_AUTHKEYS=KEY.pub
+USB_HOST=qemu) booted natively in QEMU on IDE, with an e1000 for SSH and one USB controller with a usb-storage stick
+on it: a 32 MB FAT16 superfloppy holding HELLO.TXT. 86Box has the controllers but no USB devices: QEMU is U1 to U4's
+Loop A, as it is Intel gigabit's (tools/qemu/nictest.sh).
+
+    tools/qemu/usbtest.py uhci|ohci|ehci PORT [WORKDIR]       (PORT 0: a free one)
+
+Checks: the controller's line and the stick's (GLOS-MSC ready, GLOS-DISK xdisk attach) in the serial log; the
+stick's file read (TYPE); 1 MB put on C: by SFTP, copied to the stick and back, compared byte for byte (and the
+copy's speed); the stick pulled out (QEMU's monitor, device_del): its letter gone; put back (device_add): its
+letter again and the copied file still there. ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
+default, docs/v1/usb-storage.md U4). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
+import hashlib
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+CTRL = {"uhci": "piix3-usb-uhci", "ohci": "pci-ohci", "ehci": "usb-ehci"}
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEV = os.path.join(os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU")), "tools", "dev")
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def part_offset(img):
+    """The first partition's start in bytes (the USB-stick image has a partition table)."""
+    with open(img, "rb") as f:
+        mbr = f.read(512)
+    return struct.unpack_from("<I", mbr, 446 + 8)[0] * 512
+
+
+def mtools(*args):
+    return subprocess.run([DEV, "env", "MTOOLS_SKIP_CHECK=1"] + list(args), capture_output=True, text=True)
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in CTRL:
+        say("usage: %s uhci|ohci|ehci PORT [WORKDIR]" % sys.argv[0])
+        return 2
+    how, port = sys.argv[1], int(sys.argv[2])
+    if not port:                                # (a free port: the gate's lane beside other runs on this host)
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+    work = os.path.abspath(sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "build", "qemu"))
+    os.makedirs(work, exist_ok=True)
+    key = os.path.join(work, "qkey")
+    if not os.path.exists(key):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "qemu-test", "-f", key], check=True)
+    img = os.path.join(work, "img-usb-%s.img" % how)
+    stick = os.path.join(work, "stick-%s.img" % how)
+    serial = os.path.join(work, "serial-usb-%s.log" % how)
+    mon = os.path.join(work, "mon-%s.sock" % how)
+    for p in (serial, mon):
+        if os.path.exists(p):
+            os.remove(p)
+    shutil.copyfile(os.path.join(ROOT, "build", "usb", "glos-usb.img"), img)
+    # the stick: a FAT16 superfloppy of 32 MB, HELLO.TXT on it
+    with open(stick, "wb") as f:
+        f.truncate(32 * 1024 * 1024)
+    hello = os.path.join(work, "HELLO-%s.TXT" % how)
+    open(hello, "w").write("hello from a qemu stick\r\n")
+    r = mtools("mformat", "-i", stick, "-T", "65536", "-h", "64", "-s", "32", "-v", "QSTICK", "::")
+    r2 = mtools("mcopy", "-i", stick, hello, "::HELLO.TXT")
+    if r.returncode or r2.returncode:
+        say("%s: FAIL the stick's image: %s %s" % (how, r.stderr[-200:], r2.stderr[-200:]))
+        return 1
+    if how == "ehci":                           # (GLOS drives EHCI only with [usb] ehci = on, U4)
+        at = "%s@@%d" % (img, part_offset(img))
+        cfg = os.path.join(work, "GLOS-ehci.CFG")
+        got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
+        open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
+                                         + "\r\n[usb]\r\nehci = on\r\n")
+        r = mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG")
+        if r.returncode:
+            say("%s: FAIL GLOS.CFG: %s" % (how, r.stderr[-200:]))
+            return 1
+    q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
+                          "-drive", "file=%s,format=raw,if=ide" % img,
+                          "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % port,
+                          "-device", "%s,id=usbc" % CTRL[how],
+                          "-drive", "if=none,id=stk,file=%s,format=raw,file.locking=off" % stick,
+                          "-device", "usb-storage,bus=usbc.0,drive=stk,id=stick",
+                          "-monitor", "unix:%s,server,nowait" % mon,
+                          "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"],
+                         stdout=open(os.path.join(work, "qemu-usb-%s.out" % how), "w"), stderr=subprocess.STDOUT)
+    checks, info = {}, []
+    opts = ["-i", key, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"]
+
+    def log():
+        try:
+            return open(serial, "rb").read().decode("latin-1").replace("\r", "")
+        except OSError:
+            return ""
+
+    def wait(pattern, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            m = re.search(pattern, log())
+            if m:
+                return m
+            if q.poll() is not None:
+                return None
+            time.sleep(1)
+        return None
+
+    def ssh(cmd, timeout=120):
+        p = subprocess.run(["ssh", "-p", str(port), "-o", "ConnectTimeout=20"] + opts + ["glos@127.0.0.1", cmd],
+                           capture_output=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).decode("latin-1").replace("\r", "")
+
+    def sftp(batch, timeout=300):
+        return subprocess.run(["sftp", "-P", str(port)] + opts + ["-b", "-", "glos@127.0.0.1"], input=batch.encode(),
+                              capture_output=True, timeout=timeout).returncode
+
+    def monitor(cmd):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(mon)
+        s.settimeout(5)
+        s.sendall((cmd + "\n").encode())
+        time.sleep(1)
+        got = b""
+        try:
+            got = s.recv(65536)
+        except socket.timeout:
+            pass
+        s.close()
+        text = got.decode("latin-1")
+        text = text[text.find(cmd) + len(cmd):] if cmd in text else text
+        info.append("[%s]=%r" % (cmd.split()[0], text.replace("(qemu)", "").strip()[:120]))
+
+    try:
+        up = wait(r"GLOS-NET dhcp", 180) and (wait(r"GLOS-SSH hostkey made", 120) or "GLOS-SSH off reason=no-hostkey"
+                                               not in log())
+        checks["up"] = bool(up)
+        m = wait(r"GLOS-DISK xdisk attach slot=\d+ sectors=(\d+) volumes=(\d+) letters=(\d+)", 120)
+        checks["attached"] = m is not None and m.group(3) != "0"
+        lg = log()
+        info.append(" ".join(re.findall(r"GLOS-USB (?:uhci|ohci|ehci)[^\n]*|GLOS-MSC[^\n]*ready[^\n]*", lg))[:300])
+        letter = None
+        if checks["attached"]:
+            mm = wait(r"GLOS-MSC port=\S+ drives ([D-Z]):", 30)    # (QEMU's DVD drive has a letter too: not D:)
+            letter = mm.group(1) if mm else "D"
+            rc, o = ssh("type %s:\\HELLO.TXT" % letter)
+            checks["read"] = rc == 0 and "hello from a qemu stick" in o
+            big = os.path.join(work, "big-%s.bin" % how)
+            back = os.path.join(work, "back-%s.bin" % how)
+            open(big, "wb").write(os.urandom(1024 * 1024))
+            if os.path.exists(back):
+                os.remove(back)
+            checks["put"] = sftp("put %s /C/BIG.BIN\n" % big) == 0
+            t0 = time.time()
+            rc, o = ssh("copy C:\\BIG.BIN %s:\\BIG.BIN" % letter, timeout=600)
+            secs = time.time() - t0
+            rc2, o2 = ssh("copy %s:\\BIG.BIN C:\\BACK.BIN" % letter, timeout=600)
+            checks["copied"] = rc == 0 and rc2 == 0
+            info.append("to-stick=%.0fKB/s" % (1024 / max(secs, 0.01)))
+            sftp("get /C/BACK.BIN %s\n" % back)
+            checks["same"] = os.path.exists(back) and \
+                hashlib.sha256(open(back, "rb").read()).digest() == hashlib.sha256(open(big, "rb").read()).digest()
+            monitor("device_del stick")
+            checks["pulled"] = wait(r"GLOS-DISK xdisk gone", 60) is not None
+            time.sleep(2)
+            rc, o = ssh("dir %s:\\" % letter)
+            rc2, o2 = ssh("dir %s:\\" % letter)
+            checks["letter-gone"] = rc != 0 or rc2 != 0
+            n0 = log().count("GLOS-DISK xdisk attach")
+            monitor("drive_add 0 if=none,id=stk2,file=%s,format=raw,file.locking=off" % stick)   # (device_del took the
+            # first, and may hold its lock on the file a while: the locking off)
+            monitor("device_add usb-storage,bus=usbc.0,drive=stk2,id=stick2")
+            t0 = time.time()
+            while time.time() - t0 < 120 and log().count("GLOS-DISK xdisk attach") <= n0:
+                time.sleep(1)
+            checks["back"] = log().count("GLOS-DISK xdisk attach") > n0
+            rc, o = ssh("dir %s:\\" % letter)
+            checks["kept"] = rc == 0 and "BIG" in o
+        checks["clean"] = "GLOS-PANIC" not in log()
+    except (subprocess.TimeoutExpired, OSError) as e:
+        checks["error"] = False
+        info.append(repr(e)[:200])
+    finally:
+        q.terminate()
+        try:
+            q.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            q.kill()
+    bad = [k for k, v in checks.items() if not v]
+    say("    usb-%s: %s" % (how, " ".join(info)))
+    say("  %-22s %s%s" % ("usb-" + how, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)))
+    return 0 if not bad else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

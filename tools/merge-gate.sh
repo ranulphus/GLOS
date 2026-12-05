@@ -46,8 +46,8 @@ LOOPA_SUITES="loopa-native-a loopa-gui loopa-native-b loopa-nboot loopa-audio lo
     loopa-sess loopa-floppy loopa-games loopa-win loopa-cdrom loopa-gpu loopa-glwin loopa-cache loopa-apps
     loopa-display loopa-vnc loopa-pkg loopa-sdlwin loopa-m5exit loopa-m1 loopa-control loopa-console loopa-dpmi
     loopa-time loopa-thr loopa-netapp loopa-ndos loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https
-    loopa-sshc loopa-hosted"
-HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc"
+    loopa-sshc loopa-hosted loopa-qemu-usb"
+HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb"
 if [ -n "${ONLY:-}" ]; then
     HOST_SUITES=$(for s in $HOST_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
     LOOPA_SUITES=$(for s in $LOOPA_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)

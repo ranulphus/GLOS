@@ -1002,6 +1002,15 @@ loopa-netapp: all build/dj/NETTEST.EXE check-deps
 loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE build/host/mkcerts build/glos/CERTS.DAT check-deps
 	$(Q)python3 tests/loopa/jobs.py https -j $(JOBS)
 # M10 step F: VNC through an SSH tunnel with a stock client (vncdotool: tests/vnc), and glos rec.
+# U5 (docs/v1/usb-plan.md): GLOS's USB storage in QEMU (tools/qemu/usbtest.py): UHCI, OHCI and EHCI, a stick on
+# each, read, written, pulled out and put back. QEMU and KVM are the build host's (devserver has neither): one of
+# merge-gate.sh's HERE_SUITES.
+loopa-qemu-usb: all
+	@mkdir -p build/qemu
+	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)r=0; for c in uhci ohci ehci; do python3 tools/qemu/usbtest.py $$c 0 || r=1; done; exit $$r
+
 loopa-vnc: all apps check-deps
 	$(Q)python3 tests/loopa/jobs.py vnc -j $(JOBS)
 # M10 step E: packages from a signed source on the host (tools/pkg), and FreeDOS's.

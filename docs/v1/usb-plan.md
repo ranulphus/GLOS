@@ -108,6 +108,13 @@ COPY a large file both ways and compare, a program run from the stick, the stick
 file open. Whatever this finds in U1 to U4 is fixed here, before any bench time. The cases join the gate as a
 lane of their own (QEMU, not 86Box).
 
+*Built 2026-12-05:* `tools/qemu/usbtest.py uhci|ohci|ehci PORT` and `make loopa-qemu-usb` (one of `merge-gate.sh`'s
+HERE_SUITES: devserver has no QEMU). A 32 MB FAT16 stick read, 1 MB copied to it and back byte for byte, pulled
+out (`device_del`: its letter gone) and put back (`drive_add`, `device_add`: its letter again, the file there).
+U1 to U4 passed as they were on all three, OHCI and EHCI for the first time on anything but a host test; the stick
+is F: (QEMU's DVD drive is E:). Copies to the stick: UHCI ~540 KB/s, OHCI ~900, EHCI ~700 (polled, one transfer at
+a time: U8 and U10's work).
+
 ### U6: sticks on real PCs
 
 Bench A (PIIX4 UHCI), the Tualatin (ICH2), then the nc6000 and T42 (ICH4, with `[usb] ehci = on`), and the P3's
