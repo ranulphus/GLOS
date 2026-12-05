@@ -122,6 +122,12 @@ static int block_ready(struct ata_dev *d, unsigned long limit, int want_drq)
 
     if (r)
         return r;
+    /* BSY clear: the status register itself read now (the alternate one while it was busy), as an interrupt's
+       handler reads it: that is what tells the drive its interrupt for this block was taken. Never read until the
+       command's end, the P3's Maxtor 6L020J1 (on an ALi M5229) lost the last word of every write of more than one
+       data block and left a write after one busy until the 10 s timeout and a reset: DOS programs' file writes
+       took minutes there (2026-12-05; raw writes read back: 8 of 28 wrong and 6 stalled, then none). */
+    s = in(ch, R_STATUS);
     d->status = s;
     if (s & (S_ERR | S_DF))
         return ATA_EDEVICE;

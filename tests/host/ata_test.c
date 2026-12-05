@@ -49,6 +49,9 @@ struct drive {
     /* faults */
     u64 bad_read, bad_write;            /* (~0: none) */
     int stuck;                          /* BSY for ever; 2: until a soft reset (the P3's Maxtor, 2026-12-02) */
+    int needs_ack, ack_pending;         /* a data block offered with its last interrupt not taken (the status
+                                           register not read once BSY was clear): busy until a reset (the same
+                                           Maxtor, 2026-12-05) */
     /* written sectors */
     u64 wlba[MAXW];
     unsigned char *wdata[MAXW];
@@ -116,6 +119,7 @@ static void raise_irq(void)
 {
     if (!ch.nien)
         ch.intrq = 1;
+    ch.d[ch.sel].ack_pending = 1;       /* (the drive's own: nIEN only keeps it off the line) */
 }
 
 static void abort_cmd(struct drive *d)
@@ -518,6 +522,8 @@ static unsigned char m_in8(void *ctx, unsigned port)
             return 0x00;
         if (port == 0x1F7)
             ch.intrq = 0;
+        if (port == 0x1F7 && !d->busy && !d->stuck)
+            d->ack_pending = 0;
         if (d->stuck)
             return 0x80 | 0x50;
         if (d->busy) {
@@ -671,6 +677,10 @@ static void m_out16s(void *ctx, unsigned port, const unsigned short *buf, unsign
     if (port != 0x1F0 || !d->present || d->dir != 2 || !(d->status & 0x08) || d->busy) {
         printf("FAIL model: data written when none was asked for (dir %d status %02x)\n", d->dir, d->status);
         fails++;
+        return;
+    }
+    if (d->needs_ack && d->ack_pending && d->wpos == 0) {
+        d->stuck = 2;                   /* (the block's words go nowhere: busy until a reset) */
         return;
     }
     for (i = 0; i < count; i++) {
@@ -1070,6 +1080,26 @@ static void t_faults(void)
     r = ata_read(&dev[0], 300, 0, 4, buf, &done);
     CHECK(r == ATA_OK && buf[0] == 0x5A && buf[4 * 512 - 1] == 0x5A, "busy until a reset: read back %d %02x", r, buf[0]);
     left_clean("busy until a reset");
+
+    /* A drive that wants each block's interrupt taken, the status register read once BSY is clear, as a handler
+       does (the P3's Maxtor 6L020J1, 2026-12-05): writes of three DRQ blocks and of one sector, no reset, whole. */
+    setup();
+    ata_disk(&ch.d[0], "WANTSACK", 100000, 1, 0, 16);
+    probe();
+    ch.d[0].needs_ack = 1;
+    memset(buf, 0x3C, 40 * 512);
+    r = ata_write(&dev[0], 700, 0, 40, buf, &done);
+    CHECK(r == ATA_OK && done == 40 && dev[0].resets == 0, "interrupt taken, 3 blocks: %d done %lu resets %u", r,
+          done, dev[0].resets);
+    memset(buf, 0x4D, 512);
+    r = ata_write(&dev[0], 800, 0, 1, buf, &done);
+    CHECK(r == ATA_OK && done == 1 && dev[0].resets == 0, "interrupt taken, then one sector: %d resets %u", r,
+          dev[0].resets);
+    memset(buf, 0, 40 * 512);
+    r = ata_read(&dev[0], 700, 0, 40, buf, &done);
+    CHECK(r == ATA_OK && buf[0] == 0x3C && buf[40 * 512 - 1] == 0x3C, "interrupt taken: read back %02x %02x", buf[0],
+          buf[40 * 512 - 1]);
+    left_clean("wants its interrupt taken");
 
     /* Verify: no data moves; a bad sector's place told. */
     setup();
