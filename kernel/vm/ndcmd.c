@@ -93,10 +93,11 @@ static int io_fn(struct vm_work *w, struct trapframe *tf)
     (void)tf;
     if (x->op == 2)
         x->r = ide_probe(0);
-    else if (x->op == 1)
-        x->r = ata_write(x->d, x->lba, 0, x->n, x->buf, 0);
-    else
-        x->r = ata_read(x->d, x->lba, 0, x->n, x->buf, 0);
+    else {
+        unsigned r0 = x->d->resets;
+        x->r = x->op == 1 ? ata_write(x->d, x->lba, 0, x->n, x->buf, 0) : ata_read(x->d, x->lba, 0, x->n, x->buf, 0);
+        ide_note(x->d, r0, x->op == 1, x->lba, x->n);
+    }
     return 0;
 }
 

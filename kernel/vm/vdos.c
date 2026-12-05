@@ -234,6 +234,16 @@ static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *
                 : 0u, ide_hold_depth() & 0xFFFF, ide_hold_depth() >> 31, cache_busy(), current == vm.thread,
                 n->dev->drq_left, n->dev->drq_status, n->dev->drq_cmd);
     }
+    /* Slow: commands that time out again and again (each ten seconds, then a reset and the sectors a sector a
+       block), though the BIOS's own calls on the same disk are quick: the P3's ALi M5229 and Maxtor 6L020J1,
+       whose writes under GLOS's driver took minutes for a DOS program's few files (2026-12-05). The third reset
+       on a disk hands its volume to the BIOS's calls, as a failure does below, for the rest of this start. */
+    if (!r && n->bd && n->dev->resets >= 3) {
+        kprintf("GLOS-NATIVE ide-slow disk=%02x resets=%u: the BIOS's calls from now on\n", (u32)n->bd->dl,
+                n->dev->resets);
+        n->dev = 0;
+        return 0;
+    }
     /* Still failing after the driver's own reset and retry (ata.c's transfer): the volume is the BIOS's calls from
        now on, as a mount that fails is (mount_c), and this call is made again through them where it may be (the
        VM thread's: the BIOS). The P3's Maxtor, 2026-12-02: every write timed out, the drive busy, and with no way

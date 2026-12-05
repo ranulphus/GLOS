@@ -892,6 +892,8 @@ static int vm_try_kill(struct trapframe *tf, int force)
 {
     u16 psp = vm_current_psp(), parent = 0;
     u32 at_cs = tf->cs, at_ip = tf->eip & 0xFFFF;
+    u32 tf_ss = tf->ss & 0xFFFF, tf_sp = tf->esp & 0xFFFF;     /* (as found: the kill's frame replaces them) */
+    u8 isr0 = vm.pic.p[0].isr, isr1 = vm.pic.p[1].isr;
 
     if (!force && vm.indos && vm_rd8(vm.indos) && timer_ticks() - vm.kill_since < 2048)
         return 0;
@@ -936,8 +938,18 @@ static int vm_try_kill(struct trapframe *tf, int force)
     tf->ss = vm.loader_cs;
     tf->esp = vm.bi->kill_sp;
     tf->v86_ds = tf->v86_es = vm.loader_cs;
-    kprintf("GLOS-KILL psp=%04x at=%04x:%04x ticks=%u reason=%s\n", psp, at_cs, at_ip, timer_ticks(),
-            vm.kill_reason ? vm.kill_reason : "crash");
+    /* Where it was, and how it got there: the stack's top (return addresses: an INT's, a CALL's), the real-mode
+       calls nested in the trap (a DOS call's window, N7) and the lines in service in the virtual PIC. The P3's
+       T01 was killed at C000:8E26, the video BIOS's retrace wait, inside a native file write (2026-12-05): with
+       no stack, nothing said who had called INT 10h. */
+    {
+        u32 st = vm_lin(tf_ss, tf_sp);
+        kprintf("GLOS-KILL psp=%04x at=%04x:%04x ticks=%u reason=%s ss:sp=%04x:%04x stack=%04x %04x %04x %04x %04x %04x"
+                " %04x %04x nest=%d isr=%02x/%02x\n", psp, at_cs, at_ip, timer_ticks(),
+                vm.kill_reason ? vm.kill_reason : "crash", tf_ss, tf_sp, vm_rd16(st), vm_rd16(st + 2), vm_rd16(st + 4),
+                vm_rd16(st + 6), vm_rd16(st + 8), vm_rd16(st + 10), vm_rd16(st + 12), vm_rd16(st + 14), rm_nesting(),
+                isr0, isr1);
+    }
     cmdcom_killed();                            /* (a batch file GLOS's COMMAND.COM runs it from goes no further) */
     vm.kill_reason = 0;
     return 1;

@@ -317,8 +317,12 @@ int cache_kread(u32 dl, struct ata_dev *dev, u32 lba, u32 n, u8 *buf)
     u32 k, gen;
     int r;
 
-    if (!d)
-        return ata_read(dev, lba, 0, n, buf, 0);
+    if (!d) {
+        unsigned r0 = dev->resets;
+        r = ata_read(dev, lba, 0, n, buf, 0);
+        ide_note(dev, r0, 0, lba, n);
+        return r;
+    }
     while (n) {
         for (k = 0; k < n && have(d->idx, lba + k); k++)
             ;
@@ -328,7 +332,12 @@ int cache_kread(u32 dl, struct ata_dev *dev, u32 lba, u32 n, u8 *buf)
             for (k = 1; k < n && !have(d->idx, lba + k); k++)
                 ;
             gen = c.gen;
-            if ((r = ata_read(dev, lba, 0, k, buf, 0)) != 0)
+            {
+                unsigned r0 = dev->resets;
+                r = ata_read(dev, lba, 0, k, buf, 0);
+                ide_note(dev, r0, 0, lba, k);
+            }
+            if (r != 0)
                 return r;
             keep_p(d->idx, lba, k, buf, gen);
             c.misses++, c.miss_sectors += k;
@@ -346,7 +355,12 @@ int cache_kwrite(u32 dl, struct ata_dev *dev, u32 lba, u32 n, const u8 *buf)
 
     if (d)
         forget(d->idx, lba, n);                 /* (a write that fails leaves nothing stale behind) */
-    if ((r = ata_write(dev, lba, 0, n, buf, 0)) != 0)
+    {
+        unsigned r0 = dev->resets;
+        r = ata_write(dev, lba, 0, n, buf, 0);
+        ide_note(dev, r0, 1, lba, n);
+    }
+    if (r != 0)
         return r;
     if (d) {
         keep_p(d->idx, lba, n, buf, gen);
@@ -458,7 +472,10 @@ static void learn_v(struct drive *d, u32 al, u32 n)
 static u32 ide_io(struct drive *d, u32 lba, u32 n, u32 dst, u32 *got, int writing)
 {
     unsigned long done = 0;
+    unsigned r0 = d->ide->resets;
     int r = writing ? ata_write(d->ide, lba, 0, n, vm_ptr(dst), &done) : ata_read(d->ide, lba, 0, n, vm_ptr(dst), &done);
+
+    ide_note(d->ide, r0, writing, lba, n);
 
     *got = (u32)done;
     c.calls++;

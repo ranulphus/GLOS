@@ -129,6 +129,20 @@ static void k_hold(void *ctx, int on)
 
 void ide_hold(int on) { k_hold(0, on); }
 
+/* A command that timed out (ata.c's transfer: a reset, then the sectors again a sector a block) said in the log, the
+   first 16 times: until 2026-12-05 nothing told of them, and the P3's writes took ten seconds each, unseen, for
+   days (its ALi M5229 and Maxtor 6L020J1). */
+void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned long lba, unsigned long n)
+{
+    static unsigned said;
+
+    if (d->resets != resets0 && said < 16) {
+        said++;
+        kprintf("GLOS-WARN ide-timeout %s lba=%lu n=%lu cmd=%02x status=%02x err=%02x resets=%u: reset, then a "
+                "sector a block\n", writing ? "write" : "read", lba, n, d->last_cmd, d->status, d->err, d->resets);
+    }
+}
+
 /* (a failure's log line: how deep the channels' hold is, 0 none, and whether this thread has it) */
 unsigned ide_hold_depth(void) { return held | (holder == current ? 0x80000000u : 0); }
 

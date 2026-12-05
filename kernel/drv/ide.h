@@ -19,6 +19,8 @@ void ide_wait_hook(void (*fn)(void), void (*nap)(void));
    INT 13h on a hard disk (kernel/drv/cache.c), so that no thread's command of GLOS's is in the middle of one on
    the same channel meanwhile (N6a: native machines read their disks from their own threads). Counted. */
 void ide_hold(int on);
+void ide_note(const struct ata_dev *d, unsigned resets0, int writing, unsigned long lba, unsigned long n);
+                                                /* after a call: a timeout it had, in the log */
 unsigned ide_hold_depth(void);           /* (diagnostics) the hold's depth; bit 31: this thread's */
 /* Every channel's drive interrupt given back (device control 0: nIEN off), for a restart: GLOS's driver holds it
    off, and a keyboard controller's reset restarts the CPU alone, so the BIOS's own INT 13h, which waits for the
