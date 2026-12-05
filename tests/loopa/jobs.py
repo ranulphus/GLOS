@@ -2282,6 +2282,9 @@ class Agent:
         import socket
         import tempfile
         self.queued = False                     # (LOOPA-TIME: its emulator's wait for room counted, at listening)
+        agents = getattr(_CT, "agents", None)   # (the case's agents: their shared connections closed at its end)
+        if agents is not None:
+            agents.append(self)
         s = socket.socket()
         s.bind(("0.0.0.0", 0))
         self.port = s.getsockname()[1]
@@ -2307,13 +2310,46 @@ class Agent:
                      "-o", "UserKnownHostsFile=" + known,
                      "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR"]
         self.opts = self.base + ["-i", self.key]
+        # Agent.ssh's own commands share one connection (OpenSSH's ControlMaster; the owner's choice, 2026-12-05: a key
+        # exchange takes a 486 seconds, SSH a fifth of a gate's time). Its master is an ssh of its own in the
+        # background (ControlPersist, GLOS's advice: a command killed at its time limit is then only a client, never the master
+        # the others' sessions hang on), started at the first command and closed when GLOS goes (glos exit, restart,
+        # reboot; listening for a second start) and at the case's end (matrix). Commands that end GLOS go on a
+        # connection of their own (12-04's exit race: a session's last line lost when the connection goes with it).
+        # Not self.opts: a case's own ssh, sftp and scp keep connections of their own (sessions side by side are what
+        # some cases test). LOOPA_SSH_MUX=0: none shared.
+        self.mux = os.environ.get("LOOPA_SSH_MUX", "1") != "0"
+        self.cm = os.path.join(self.tmp, "mux")
+        self.mux_opts = ["-o", "ControlMaster=no", "-o", "ControlPath=" + self.cm]
 
     def log(self):
         return open(self.serial, "rb").read().decode("latin-1").replace("\r", "") \
             if os.path.exists(self.serial) else ""
 
+    def mux_open(self):
+        """The shared connection's master, started if there is none: 1 if it is there."""
+        if os.path.exists(self.cm):
+            return 1
+        try:
+            p = _srun0(self.opts + ["-o", "ControlMaster=yes", "-o", "ControlPath=" + self.cm, "-o", "ControlPersist=yes",
+                                    "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "glos@127.0.0.1", "ver"],
+                       capture_output=True, timeout=90)     # (ControlPersist: the master forked off into the
+                                                            # background at once, its first client a ver; a master of
+                                                            # -N refuses sessions: "Permission denied")
+        except subprocess.TimeoutExpired:
+            return 0
+        return 1 if p.returncode == 0 and os.path.exists(self.cm) else 0
+
+    def mux_close(self):
+        """The shared connection's master, if any, told to go (GLOS restarting, or the case done)."""
+        if self.mux and os.path.exists(self.cm):
+            _srun0(self.base + ["-o", "ControlPath=" + self.cm, "-O", "exit", "glos@127.0.0.1"],
+                   capture_output=True, timeout=10)
+
     def listening(self, limit=240, after=None):
         """GLOS up with its network and listening (after the line `after`, for a second start)."""
+        if after:
+            self.mux_close()                    # (a second start: the first's connection is gone)
         if not self.queued and getattr(self.proc, "out", None):
             self.queued = True                  # (LOOPA-TIME: the first start's wait for an emulator's room)
             emu_up(self.proc.out, self.proc.since, self.proc)
@@ -2341,9 +2377,17 @@ class Agent:
     def ssh(self, cmd, keyfile=None, timeout=180, input=None):
         if self.restarts and cmd.strip() == "glos exit":    # (N7: natively no DOS starts GLOS again after it: the
             cmd, self.restarts = "glos restart", self.restarts - 1      # PC restarts, RUN.BAT's next stage: native_args)
+        ending = re.match(r"(?i)\s*(glos\s+(exit|restart|reboot)|reboot)\b", cmd) is not None
+        own = any(o.startswith("ControlMaster=") for o in self.opts)     # (a case's own shared connection: its own)
         with _clock("ssh"):
-            p = subprocess.run((self.base + ["-i", keyfile] if keyfile else self.opts) + ["glos@127.0.0.1", cmd],
-                               capture_output=True, timeout=timeout, input=input)
+            shared = not keyfile and self.mux and not own and not ending and self.mux_open()
+        opts = self.base + ["-i", keyfile] if keyfile else self.opts + (self.mux_opts if shared else [])
+        with _clock("ssh"):
+            try:
+                p = subprocess.run(opts + ["glos@127.0.0.1", cmd], capture_output=True, timeout=timeout, input=input)
+            finally:
+                if ending:
+                    self.mux_close()            # (GLOS going: the shared connection with it)
         return p.returncode, p.stdout.decode("latin-1"), p.stderr.decode("latin-1")
 
     def wait(self):
@@ -19467,7 +19511,7 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
 
 def matrix(fn, combos, jobs):
     def one(pb):
-        _CT.c, _CT.stack, t0, ok = {}, [], time.time(), "0"
+        _CT.c, _CT.stack, _CT.agents, t0, ok = {}, [], [], time.time(), "0"
         try:
             r = fn(*pb)
             ok = "1" if r[1] else "0"
@@ -19476,6 +19520,12 @@ def matrix(fn, combos, jobs):
             ok = "skip"
             return "  %-22s SKIP hosted only (%s)" % ("%s %s" % (fn.__name__, "-".join(str(x) for x in pb)), why), True
         finally:
+            for ag in _CT.agents:               # (their shared SSH connections closed)
+                try:
+                    ag.mux_close()
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            _CT.agents = None
             c, total = _CT.c, time.time() - t0
             _CT.c = None
             kinds = ("queue", "setup", "boot", "vm", "ssh", "tools", "wait")
