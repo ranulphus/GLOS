@@ -206,6 +206,9 @@ int  vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *b
                       int (*write)(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count), void *ctx,
                       unsigned long sectors, char *msg, unsigned room);
 int  vdos_disk_detach(void *ctx, char *msg, unsigned room);
+void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx));    /* (U7) the device told it may go, at EJECT */
+int  vdos_disk_unmount(int letter, int eject, char *msg, unsigned room);   /* (U7) UNMOUNT X:, EJECT X:: 0, or -1 */
+int  vdos_disk_mount(const char *arg, char *msg, unsigned room);   /* (U7) MOUNT: the list; MOUNT n: mounted again */
 void vdos_disk_gone(void *ctx);
 void vdos_disk_breathe(void);
 int  vdos_testdisk(const char *how, char *msg, unsigned room);    /* glos testdisk */

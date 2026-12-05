@@ -124,6 +124,12 @@ the speed (KB/s each way). EHCI on by default once two PCs have shown it.
 - **Pulled without eject:** removable volumes have nothing held back: GLOS's FAT and folder data written at once
   (or within a second of the last write). FAT's clean-shutdown bits tell, at the next mount, that the stick was
   pulled early; GLOS then offers a disk check.
+- *Built 2026-12-05 (the command line):* the shell's `EJECT X:`, `UNMOUNT X:` and `MOUNT [n]` (`glos eject`,
+  `glos unmount`, `glos mount`; `kernel/vm/vdos.c`): a disk unmounted stays known (MOUNT lists it, `MOUNT n` mounts it
+  again); EJECT of a CD letter is `glos cdrom eject`'s; a device's driver can give EJECT its own step
+  (`vdos_disk_set_eject`: a stick's START STOP UNIT, U6). `xdisk_case` (loopa-ndos) covers it with glos testdisk's
+  disk and HOLDOPEN holding a file open. The shell's words wait for DOS like its other commands; `glos unmount` does
+  not. Still to come: write-through for removable volumes, the FAT clean bit, the desktop's part.
 - **The desktop:** an Eject button in Files (the drive's own menu too), in the Disks app and on the Devices page;
   a notice when a drive comes and goes, and when it is safe to remove.
 - QEMU: eject then `device_del` (nothing lost), `device_del` mid-write (the drive "not ready", the next mount's

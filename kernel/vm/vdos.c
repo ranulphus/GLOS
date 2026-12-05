@@ -1285,6 +1285,10 @@ int vdos_cd_list(char *out, unsigned room)
 
 struct xdisk {
     int used, gone;
+    int unmounted;                              /* (U7: its volumes given up by UNMOUNT or EJECT, the device still here:
+                                                   MOUNT n mounts them again) */
+    unsigned long sectors;
+    void (*eject)(void *ctx);                   /* (U7: the device told it may go: a stick's START STOP UNIT; 0 none) */
     int (*read)(void *ctx, unsigned long lba, unsigned char *buf, unsigned count);
     int (*write)(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count);
     void *ctx;
@@ -1361,6 +1365,8 @@ static struct fsv_vol *xd_media(int drive, unsigned *err)
     return 0;
 }
 
+static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room);
+
 static int xd_scan_read(void *ctx, unsigned long lba, unsigned char *sector)
 {
     struct xdisk *x = ctx;
@@ -1371,9 +1377,8 @@ int vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *bu
                      int (*write)(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count), void *ctx,
                      unsigned long sectors, char *msg, unsigned room)
 {
-    struct let_vol vols[XD_VOLS];
     struct xdisk *x;
-    int i, k, n, got = 0, at = 0;
+    int i, got;
 
     msg[0] = 0;
     if (!ready) {
@@ -1388,10 +1393,26 @@ int vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *bu
     }
     x = &xd[i];
     memset(x, 0, sizeof *x);
-    x->used = 1, x->read = read, x->write = write, x->ctx = ctx;
+    x->used = 1, x->read = read, x->write = write, x->ctx = ctx, x->sectors = sectors;
+    got = xd_mount(x, i, msg, room);
+    if (!got) {
+        x->used = 0;
+        ksnprintf(msg, room, "disk: no FAT volume on it\n");
+        return 0;
+    }
+    return got;
+}
+
+/* (U7) Each FAT volume on x the next free letter: how many, their letters in msg. */
+static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room)
+{
+    struct let_vol vols[XD_VOLS];
+    int k, n, got = 0, at = 0;
+    msg[0] = 0;
+    x->nv = 0;
     for (k = 0; k < XD_VOLS; k++)
-        x->letter[k] = -1;
-    n = let_scan((unsigned)(0x10 + i), sectors, xd_scan_read, x, vols, 0, XD_VOLS);
+        x->letter[k] = -1, x->v[k] = 0;
+    n = let_scan((unsigned)(0x10 + i), x->sectors, xd_scan_read, x, vols, 0, XD_VOLS);
     for (k = 0; k < n; k++) {
         struct nvol *v = kmalloc(sizeof *v);
         int l = free_letter();
@@ -1418,13 +1439,9 @@ int vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *bu
         at += ksnprintf(msg + at, room - (unsigned)at, "%s%c:", got ? " " : "", 'A' + l);
         got++;
     }
-    kprintf("GLOS-DISK xdisk attach slot=%d sectors=%u volumes=%d letters=%d\n", i, (u32)sectors, n, got);
-    if (!got) {
-        x->used = 0;
-        ksnprintf(msg, room, "disk: no FAT volume on it\n");
-        return 0;
-    }
-    ksnprintf(msg + at, room - (unsigned)at, "\n");
+    kprintf("GLOS-DISK xdisk attach slot=%d sectors=%u volumes=%d letters=%d\n", i, (u32)x->sectors, n, got);
+    if (got)
+        ksnprintf(msg + at, room - (unsigned)at, "\n");
     return got;
 }
 
@@ -1445,6 +1462,11 @@ int vdos_disk_detach(void *ctx, char *msg, unsigned room)
     if (!x || x->gone) {
         ksnprintf(msg, room, "disk: not attached\n");
         return -1;
+    }
+    if (x->unmounted) {                         /* (U7: nothing of it mounted: only forgotten) */
+        x->used = 0;
+        ksnprintf(msg, room, "disk: taken away\n");
+        return 0;
     }
     for (k = 0; k < x->nv; k++)
         if (x->v[k] && xd_open_files(x->v[k])) {
@@ -1467,9 +1489,131 @@ void vdos_disk_gone(void *ctx)
 
     if (!x)
         return;
+    kprintf("GLOS-DISK xdisk gone%s\n", x->unmounted ? " unmounted" : "");
+    if (x->unmounted) {                         /* (U7: taken out after EJECT or UNMOUNT: nothing to lose) */
+        x->used = 0;
+        return;
+    }
     x->gone = 1;
-    kprintf("GLOS-DISK xdisk gone\n");
     xd_sweep(x);
+}
+
+/* ---- U7 (2026-12-05; the owner: one eject for every removable drive, the command line's and GLOS's desktop's):
+   UNMOUNT X: and EJECT X: give up every volume of X:'s device (GLOS's FAT and folder data written out first) and
+   free their letters, refused while a program has a file open on one; the device stays known, unmounted, until it
+   goes (MOUNT n mounts it again). EJECT then tells the device it may go (its driver's eject: a stick's START STOP
+   UNIT), and a CD's EJECT opens its tray as glos cdrom eject does. MOUNT lists the devices. */
+void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx))
+{
+    struct xdisk *x = xd_of(ctx);
+    if (x)
+        x->eject = fn;
+}
+
+static struct xdisk *xd_of_letter(int l, int *slot)
+{
+    int i, k;
+    for (i = 0; i < XD_MAX; i++)
+        for (k = 0; xd[i].used && !xd[i].unmounted && k < xd[i].nv; k++)
+            if (xd[i].letter[k] == l && xd[i].v[k]) {
+                *slot = i;
+                return &xd[i];
+            }
+    return 0;
+}
+
+int vdos_disk_unmount(int l, int eject, char *msg, unsigned room)
+{
+    struct xdisk *x;
+    int slot = 0, k, u, at = 0;
+    msg[0] = 0;
+    if (!ready || l < 0 || l > 25) {
+        ksnprintf(msg, room, "%s: a native GLOS's removable drives\n", eject ? "EJECT" : "UNMOUNT");
+        return -1;
+    }
+    for (u = 0; u < 4; u++)
+        if (cd_letter[u] == l) {
+            if (eject)
+                return vdos_cd_eject(l, msg, room);
+            ksnprintf(msg, room, "%c: is a CD drive: EJECT %c: takes its disc out\n", 'A' + l, 'A' + l);
+            return -1;
+        }
+    if (!(x = xd_of_letter(l, &slot))) {
+        ksnprintf(msg, room, vd.vol[l] ? "%c: is not a removable drive\n" : "%c: no such drive\n", 'A' + l);
+        return -1;
+    }
+    if (x->gone) {
+        ksnprintf(msg, room, "%c: its device has gone\n", 'A' + l);
+        return -1;
+    }
+    for (k = 0; k < x->nv; k++)
+        if (x->v[k] && xd_open_files(x->v[k])) {
+            ksnprintf(msg, room, "%c: a program has a file open on %c: (close it first)\n", 'A' + l, 'A' + x->letter[k]);
+            return -1;
+        }
+    for (k = 0; k < x->nv; k++) {
+        if (x->v[k]) {
+            at += ksnprintf(msg + at, room - (unsigned)at, "%c: ", 'A' + x->letter[k]);
+            fsv_flush(&x->v[k]->v);             /* (what GLOS holds of its FAT and folders, to the device first) */
+        }
+        xd_drop(x, k);
+    }
+    x->nv = 0;
+    x->unmounted = 1;
+    if (eject && x->eject)
+        x->eject(x->ctx);
+    kprintf("GLOS-DISK xdisk unmount slot=%d eject=%d\n", slot, eject);
+    ksnprintf(msg + at, room - (unsigned)at, eject ? "can be taken out now\n" : "unmounted: MOUNT %d mounts it again\n",
+              slot + 1);
+    return 0;
+}
+
+int vdos_disk_mount(const char *arg, char *msg, unsigned room)
+{
+    int i, k, at = 0, n;
+    msg[0] = 0;
+    if (!ready) {
+        ksnprintf(msg, room, "MOUNT: a native GLOS's removable drives\n");
+        return -1;
+    }
+    while (*arg == ' ')
+        arg++;
+    if (!*arg) {
+        for (i = 0; i < XD_MAX; i++) {
+            if (!xd[i].used)
+                continue;
+            at += ksnprintf(msg + at, room - (unsigned)at, "%d  %u MB  ", i + 1, (u32)(xd[i].sectors / 2048));
+            if (xd[i].gone)
+                at += ksnprintf(msg + at, room - (unsigned)at, "gone");
+            else if (xd[i].unmounted)
+                at += ksnprintf(msg + at, room - (unsigned)at, "unmounted (MOUNT %d)", i + 1);
+            else
+                for (k = 0; k < xd[i].nv; k++)
+                    if (xd[i].v[k])
+                        at += ksnprintf(msg + at, room - (unsigned)at, "%c: ", 'A' + xd[i].letter[k]);
+            at += ksnprintf(msg + at, room - (unsigned)at, "\n");
+        }
+        if (!at)
+            ksnprintf(msg, room, "No removable disks\n");
+        return 0;
+    }
+    i = arg[0] - '1';
+    if (i < 0 || i >= XD_MAX || arg[1] || !xd[i].used) {
+        ksnprintf(msg, room, "MOUNT n: one of MOUNT's list\n");
+        return -1;
+    }
+    if (!xd[i].unmounted) {
+        ksnprintf(msg, room, "MOUNT %d: mounted already\n", i + 1);
+        return -1;
+    }
+    xd[i].unmounted = 0;
+    n = xd_mount(&xd[i], i, msg, room);
+    if (!n) {
+        xd[i].unmounted = 1;
+        ksnprintf(msg, room, "MOUNT %d: no FAT volume on it\n", i + 1);
+        return -1;
+    }
+    return 0;
 }
 
 void vdos_disk_breathe(void)

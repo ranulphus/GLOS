@@ -1937,13 +1937,15 @@ static const struct {
     { "CDROM", "cdrom" }, { "IPCONFIG", "ipconfig" }, { "IP", "ip" }, { "IFCONFIG", "ifconfig" },
     { "HOSTNAME", "hostname" }, { "PING", "ping" }, { "TRACERT", "tracert" }, { "TRACEROUTE", "traceroute" },
     { "ARP", "arp" }, { "NETSTAT", "netstat" }, { "SS", "ss" }, { "NSLOOKUP", "nslookup" }, { "HOST", "host" },
-    { "DIG", "dig" }, { "ROUTE", "route" }, { "NC", "nc" }, { "DEFRAG", "defrag" } };
+    { "DIG", "dig" }, { "ROUTE", "route" }, { "NC", "nc" }, { "DEFRAG", "defrag" }, { "EJECT", "eject" },
+    { "MOUNT", "mount" }, { "UNMOUNT", "unmount" } };
 
 static const char *const own_names[] = { "GLOS", "PS", "KILL", "LOG", "STAT", "RUN", "CONFIG", "DISPLAY", "DESK", "SHOT",
     "REC", "SECRETS", "USB", "JOY", "CLIP", "AUDIO", "CACHE", "IDLE", "RESTART", "REBOOT", "SENDTEXT", "SENDKEYS",
     "SENDMOUSE", "SHUTDOWN", "CLOCK", "SYSMEM", "NETWORK", "DISK", "DD", "PCI", "MTRR", "SERVICES", "DEVICES",
     "NDOS", "CDROM", "DATE", "TIME", "CHCP", "IPCONFIG", "IP", "IFCONFIG", "HOSTNAME", "PING", "TRACERT",
-    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", "NC", "DEFRAG", 0 };
+    "TRACEROUTE", "ARP", "NETSTAT", "SS", "NSLOOKUP", "HOST", "DIG", "ROUTE", "NC", "DEFRAG", "EJECT", "MOUNT",
+    "UNMOUNT", 0 };
 
 static const char *const own_help[] = {
     "PS, KILL [n], RUN [--exclusive|--app] program   what runs; one ended; a program started GLOS's way",
@@ -1951,6 +1953,7 @@ static const char *const own_help[] = {
     "DEVICES                                         every device, and whether a GLOS driver has it",
     "NDOS RUN HELLO                                  a native machine (GLOS's own DOS): its test program",
     "CDROM, CDROM MOUNT file.ISO, CDROM EJECT X:     the CD drives; an image as one (natively)",
+    "EJECT X:, UNMOUNT X:, MOUNT [n]                 a removable drive (stick, CD) put away, or back",
     "NETWORK SERVER|CLIENT COMn [speed], NETWORK CABLE OFF   the network over a serial cable",
     "IPCONFIG [/ALL|/RENEW|/RELEASE|/SET ...], ip addr, ifconfig, HOSTNAME [name]   the address, live and saved",
     "PING host [-n N] [-l size] [-w ms] [-t], TRACERT host, traceroute host   echoes and the route (Ctrl+C stops)",

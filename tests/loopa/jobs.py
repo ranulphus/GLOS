@@ -12291,7 +12291,11 @@ def xdisk_case(profile, card):
     """Disks that come and go (vdos.c's vdos_disk_attach, detach and gone: what the GLOS session's USB mass storage
     calls), natively, with glos testdisk's disk image on C: as the device: a stick of 16 MB (a partition table, one
     FAT16 volume) attached as D:; DIR, TYPE, a file written to it; detach (D: gone); attached again, the file
-    still there; gone (pulled out): D: not ready, then no drive."""
+    still there; gone (pulled out): D: not ready, then no drive.
+    U7 (2026-12-05, the shell's EJECT, UNMOUNT and MOUNT): UNMOUNT D: refused while HOLDOPEN has a file open there,
+    done once it has closed it (D: gone, MOUNT lists the disk unmounted); MOUNT 1: D: again, its file whole; EJECT
+    D:: "can be taken out now", and the disk pulled out after it is only forgotten. EJECT of C: (not removable) and
+    of Q: (no drive) refused."""
     tag = "xdisk-" + profile
     d = os.path.join(ROOT, "out", tag + "-img")
     subprocess.run(["rm", "-rf", d])
@@ -12312,8 +12316,8 @@ def xdisk_case(profile, card):
     checks, info = {"image": mk.returncode == 0}, ""
     if not checks["image"]:
         return "  %-22s FAIL image=%r" % (tag, mk.stderr.decode("latin-1")[-300:]), False
-    agent = Agent(tag + "-" + card, profile, card, ["--file", stick + "=/TEST/STICK.IMG", "--cmd", "C:\\TEST\\GLOS.EXE"],
-                  timeout=900)
+    agent = Agent(tag + "-" + card, profile, card, ["--file", stick + "=/TEST/STICK.IMG",
+                  "--file", "build/ow/dos/HOLDOPEN.EXE=/TEST/HOLDOPEN.EXE", "--cmd", "C:\\TEST\\GLOS.EXE"], timeout=900)
     try:
         checks["listen"] = agent.listening()
         if checks["listen"]:
@@ -12333,16 +12337,46 @@ def xdisk_case(profile, card):
             rc, o = out("glos testdisk attach C:\\TEST\\STICK.IMG")
             rc2, o2 = out("type D:\\NEW.TXT")
             checks["kept"] = rc == 0 and "hello from a stick" in o2
+            # U7: UNMOUNT refused with a file open, then done; MOUNT's list; MOUNT 1; EJECT; pulled out after it
+            hold = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\HOLDOPEN.EXE D:\\NEW.TXT 12"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            t0 = time.time()
+            while time.time() - t0 < 30 and "HX-HOLDOPEN open" not in agent.log():
+                time.sleep(0.5)
+            rc, o = out("glos unmount D:")      # (glos's own: the shell's UNMOUNT waits for DOS, busy with HOLDOPEN)
+            checks["unmount-refused"] = rc != 0 and "a program has a file open on D:" in o
+            if not checks["unmount-refused"]:
+                info += " refused=%r" % o.strip()[-120:]
+            hold.communicate(timeout=120)
+            rc, o = out("unmount D:")
+            rc2, o2 = out("dir D:\\")
+            rc3, o3 = out("mount")
+            checks["unmounted"] = rc == 0 and "D: unmounted: MOUNT 1" in o and rc2 != 0 and "unmounted (MOUNT 1)" in o3
+            if not checks["unmounted"]:
+                info += " unmount=%r/%r" % (o.strip()[-100:], o3.strip()[-100:])
+            rc, o = out("mount 1")
+            rc2, o2 = out("type D:\\NEW.TXT")
+            checks["mounted-again"] = rc == 0 and "D:" in o and "hello from a stick" in o2
+            rc, o = out("eject D:")
+            rc2, o2 = out("dir D:\\")
+            checks["eject"] = rc == 0 and "D: can be taken out now" in o and rc2 != 0
+            rc, o = out("eject C:")
+            rc2, o2 = out("eject Q:")
+            checks["eject-refusals"] = rc != 0 and "C: is not a removable drive" in o and rc2 != 0 and "Q: no such drive" in o2
+            rc, o = out("glos testdisk gone")
+            checks["gone"] = rc == 0
+            rc, o = out("glos testdisk attach C:\\TEST\\STICK.IMG")
             rc, o = out("glos testdisk gone")
             rc2, o2 = out("dir D:\\")
             rc3, o3 = out("dir D:\\")
-            checks["gone"] = rc == 0 and rc2 != 0 and rc3 != 0
+            checks["gone"] = checks["gone"] and rc == 0 and rc2 != 0 and rc3 != 0
             info += " gone=%r/%r" % (o2.strip()[-60:], o3.strip()[-60:])
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     log = agent.wait()
-    checks["logged"] = "GLOS-DISK xdisk attach slot=0" in log and "GLOS-DISK xdisk gone" in log
+    checks["logged"] = "GLOS-DISK xdisk attach slot=0" in log and "GLOS-DISK xdisk gone" in log \
+        and "GLOS-DISK xdisk unmount slot=0 eject=1" in log and "GLOS-DISK xdisk gone unmounted" in log
     checks["clean"] = "GLOS-PANIC" not in log and "GLOS-WARN" not in log
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " " + info if not bad else " failed: " + " ".join(bad) + info), \

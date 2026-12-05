@@ -3721,6 +3721,28 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 : vdos_testdisk(cmd + 14, t, sizeof t);
         say(ch, e != 0, t);
         ssh_chan_exit(ch, e != 0);
+    } else if ((ci_starts(cmd, "glos eject ") || ci_starts(cmd, "glos unmount ")) && strchr(cmd, ':')) {
+        /* (U7) glos eject X: / glos unmount X:: a removable drive's device put away (vdos.c): its volumes written out
+           and their letters freed, refused while a program has a file open there; eject then tells the device it may
+           go, or opens a CD's tray. The shell's EJECT and UNMOUNT. */
+        char t[160];
+        int eject = ci_starts(cmd, "glos eject "), e;
+        const char *p = cmd + (eject ? 11 : 13);
+        while (*p == ' ')
+            p++;
+        e = (p[1] != ':' || p[2]) ? (ksnprintf(t, sizeof t, "%s X:\n", eject ? "EJECT" : "UNMOUNT"), -1)
+            : !(vm.bi->flags & BI_F_NATIVE) ? (ksnprintf(t, sizeof t, "%s: a native GLOS's\n", eject ? "EJECT" : "UNMOUNT"), -1)
+            : vdos_disk_unmount((p[0] | 32) - 'a', eject, t, sizeof t);
+        say(ch, e != 0, t);
+        ssh_chan_exit(ch, e != 0);
+    } else if (ci_starts(cmd, "glos mount") && (!cmd[10] || cmd[10] == ' ')) {
+        /* (U7) glos mount: the removable disks, mounted or not; glos mount n: one unmounted mounted again. The shell's
+           MOUNT. */
+        char t[400];
+        int e = !(vm.bi->flags & BI_F_NATIVE) ? (ksnprintf(t, sizeof t, "MOUNT: a native GLOS's\n"), -1)
+                : vdos_disk_mount(cmd + 10, t, sizeof t);
+        say(ch, e != 0, t);
+        ssh_chan_exit(ch, e != 0);
     } else if (ci_starts(cmd, "glos cdrom") && (!cmd[10] || cmd[10] == ' ')) {
         /* glos cdrom: the CD drives (N4, native GLOS's own: kernel/drv/cdrom.c); glos cdrom mount PATH: an ISO 9660
            image, or a CUE sheet's data track, as a drive of its own (C7), the next letter; glos cdrom eject X:: an
