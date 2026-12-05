@@ -387,7 +387,7 @@ static void card_want(void)
     static u32 idle_said;
     if (!mx.on)
         return;
-    if (mx.desk || session_streams() || vsbdev_wants_card() || cdaudio_on()) {
+    if (mx.desk || session_streams() || vsbdev_wants_card() || ndm_sb_on() || cdaudio_on()) {
         if (mx.out)
             kprintf("GLOS-AUDIO back card=%s\n", mx.card->name);
         mx.out = 0;
@@ -863,7 +863,8 @@ void mixer_tick(void)
     static u32 seen, since;
     u32 n, now = timer_ticks();
     u8 mirr, misr, sirr, sisr;
-    if (!(now & 1023) && mx.on && !mx.out && mx.card && mx.card->running() && vsbdev_on() && !vsbdev_wants_card())
+    if (!(now & 1023) && mx.on && !mx.out && mx.card && mx.card->running() && vsbdev_on() && !vsbdev_wants_card()
+        && !ndm_sb_on())
         card_want();                            /* (the virtual card idle 2 s: the real one stopped) */
     if (!mx.on || mx.out || !mx.card || !mx.card->kick || !mx.card->running()) {
         since = now;

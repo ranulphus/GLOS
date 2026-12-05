@@ -1576,6 +1576,18 @@ static void sb_start(struct ndm *m)
     vdma_reset(&m->dma, (u8)(1u << SB_DMA8 | 1u << SB_DMA16), 0);
     vsb_init(&m->sb, &m->sbh, SB_IRQ, SB_DMA8, SB_DMA16);
     m->sb_on = 1;
+    mixer_refresh();                            /* (the real card running for it: ndm_sb_on, mixer.c's card_want) */
+}
+
+/* A machine has its virtual Sound Blaster: the mixer keeps the real card running, its periods the machines'
+   virtual cards' pace (ndm_mix). Idle or not: machines are few (P1's idle stop is the system VM's, vsbdev.c). */
+int ndm_sb_on(void)
+{
+    struct ndm *m;
+    for (m = machines; m; m = m->next)
+        if (m->sb_on)
+            return 1;
+    return 0;
 }
 
 static int sb_fm(u32 reg) { return reg <= 3 || reg == 8 || reg == 9; }
@@ -1608,7 +1620,7 @@ static int sb_in(struct ndm *m, u32 port, u8 *v)
 static int sb_out(struct ndm *m, u32 port, u8 v)
 {
     struct vdma_real real;
-    u32 f, began;
+    u32 f, began, was;
 
     if (!m->sb_on)
         return 0;
@@ -1617,9 +1629,13 @@ static int sb_out(struct ndm *m, u32 port, u8 v)
             return 1;
         f = irq_save();
         began = m->sb.fresh;
+        was = m->sb.begun;
         vsb_out(&m->sb, port - SB_BASE, v);
         began = m->sb.fresh != began;
         irq_restore(f);
+        if (m->sb.begun != was)
+            mixer_refresh();                    /* (a block begun: the real card running, if idle had stopped it
+                                                   before this machine was one: the 486's nddev, 2026-12-05) */
         if (began && m->sb_said++ < 4)
             kprintf("GLOS-NDOS sb play prog=%s id=%u rate=%u bits=%u channels=%u block=%u auto=%u\n", m->name, m->id,
                     m->sb.rate, m->sb.wide ? 16 : 8, m->sb.stereo ? 2 : 1, m->sb.block, m->sb.auto_init);

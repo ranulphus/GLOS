@@ -38,6 +38,7 @@ int ndm_mouse(u32 id, int dx, int dy, unsigned buttons);
 int ndm_focus(u32 id);
 /* What the machines' Sound Blasters play, added to acc (GLOS's mixer's period: its card's interrupt). */
 void ndm_mix(s32 *acc, u32 frames, u32 rate);
+int ndm_sb_on(void);                            /* a machine has its virtual Sound Blaster: the real card kept running */
 u32 ndm_read(struct ndm *m, char *buf, u32 room);       /* what the program wrote since the last read */
 u32 ndm_read_err(struct ndm *m, char *buf, u32 room);   /* (NDM_SPLIT) ... to stderr (N6g.1) */
 int ndm_done(const struct ndm *m, int *code);           /* 1 once it has ended: its first program's exit code */
