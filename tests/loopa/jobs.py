@@ -9085,9 +9085,16 @@ def joy_case(profile, vcard, card):
         step = max(j["us"][i] / j["count"][i] for i in axes)
         return all(want[i] * (1 - frac) - 10 <= j["us"][i] <= want[i] * (1 + frac) + 1.5 * step + 20 for i in axes)
 
-    def ordered(j, axes):
+    def ordered(j, axes, ties=False):
+        """The axes' reads in their lengths' order. ties: two axes may end at the same read (an app's reads on the
+        486, one each ~180 us: B's 300 and 576 us axes both at its third, 2 runs in 3, 2026-12-05), the shortest
+        still before the longest."""
         c = [j["count"][i] for i in order if i in axes] if j else [None]
-        return None not in c and all(c[k] < c[k + 1] for k in range(len(c) - 1))
+        if None in c:
+            return False
+        if ties:
+            return all(c[k] <= c[k + 1] for k in range(len(c) - 1)) and c[0] < c[-1]
+        return all(c[k] < c[k + 1] for k in range(len(c) - 1))
 
     try:
         checks["real-first"] = agent.ssh("glos joy")[1].startswith("joy port=real source=none ")
@@ -9100,7 +9107,8 @@ def joy_case(profile, vcard, card):
         for name, cmd in (("v86", "C:\\TEST\\JOYTEST.EXE"), ("dpmi", "C:\\TEST\\JOYDJ.EXE"),
                           ("app", "C:\\TEST\\JOYDJ.EXE 5 app")):
             j = run(cmd)                        # (an app's PIT goes in kernel ticks of 976 µs: no lengths there)
-            checks[name] = (name == "app" or near(j, 0.05)) and ordered(j, range(4)) and j["buttons"] == "1010" \
+            checks[name] = (name == "app" or near(j, 0.05)) and ordered(j, range(4), name == "app") \
+                and j["buttons"] == "1010" \
                 and j["bios"] == bios
             info.append("%s us=%s count=%s" % (name, j and ",".join(map(str, j["us"])),
                                                j and ",".join(map(str, j["count"]))))
