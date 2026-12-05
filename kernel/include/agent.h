@@ -12,6 +12,7 @@ struct krun;
 /* The ssh thread's side. owner is its channel. */
 void agent_init(void (*kick_ssh)(void));       /* kick_ssh: output or an end is waiting */
 int agent_post(void *owner, const char *cmd);   /* 0, or -1 when every job slot is taken */
+void agent_pause(int on);                       /* (glos ssh reset) no queued job begins while on */
 int agent_post_run(void *owner, const char *cmd, int direct, int how, const char *profile);    /* glos run's
                                                    (how: 0, 1 --exclusive, 2 --app) */
 void agent_drop(void *owner);                   /* the channel has gone */

@@ -5549,6 +5549,116 @@ def uartstall_case(profile, card):
                                " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def sshreset_case(profile, card):
+    """glos ssh and glos ssh reset (the owner, 2026-12-04: "We need a way to reset the SSH pool from the console";
+    kernel/ssh/sshd.c ssh_cmd). From SSH: three clients hold slots (a DOS job running, one queued behind it, a
+    log followed); `glos ssh` lists four connections, its own marked; `glos ssh reset` closes the other three at
+    once (their clients end, the job is killed, the queued one never runs) and keeps its own for the answer. From
+    the PC's own keyboard: four clients hold every slot, a fifth is refused (GLOS-SSH refuse reason=busy, the P3's
+    lockout of 12-04), and Ctrl+Alt+Shift+S (the owner's choice, 2026-12-05: a running DOS program has the keyboard,
+    so GLOS's prompt can't be typed at; the emulator's keys, at the first refusal after a marker) closes all four;
+    a new connection runs its command again."""
+    import time
+    tag = "sshreset-%s-%s" % (profile, card)
+    keys = "@HX-SSHR-KEYS,@GLOS-SSH refuse reason=busy," + KILL_KEYS.replace(":0x01", ":0x1f")      # Ctrl+Alt+Shift+S
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshreset", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0", "--keys", keys], timeout=900)
+    checks = {"listen": agent.listening()}
+    info = ""
+    held = []
+
+    def hold(cmd):
+        held.append(subprocess.Popen(agent.opts + ["glos@127.0.0.1", cmd], stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL))
+
+    def log_has(text, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if text in agent.log():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def ssh_retry(cmd, tries=6):
+        # (a connection refused while the last one's slot is still being let go: on the 486, the host's client of
+        # one command has its answer and goes before GLOS has taken in its close, and the next is refused as busy
+        # with three slots held. A client tries again, as any must when every slot is taken)
+        for _ in range(tries):
+            r = agent.ssh(cmd)
+            if r[0] != 255:
+                return r
+            time.sleep(2)
+        return r
+
+    def all_ended(limit):
+        t0 = time.time()
+        while time.time() - t0 < limit and any(p.poll() is None for p in held):
+            time.sleep(0.5)
+        return all(p.poll() is not None for p in held)
+
+    try:
+        rc, out, _ = agent.ssh("glos ver")
+        checks["up"] = rc == 0
+        # From SSH: three held, the fourth asks
+        hold("WAITSEC 300")
+        checks["job-runs"] = log_has('cmd="WAITSEC 300" slot=', 60)
+        hold("WAITSEC 301")
+        hold("glos log --follow")
+        checks["queued"] = log_has('GLOS-AGENT post seq=', 30) and log_has('cmd="WAITSEC 301"', 30)
+        time.sleep(3)
+        rc, out, _ = ssh_retry("glos ssh")
+        checks["list"] = rc == 0 and out.count("ssh slot=") == 4 and out.count("(this one)") == 1 \
+            and "ssh thread in=" in out
+        if not checks["list"]:
+            info += " list=%r" % out[-300:]
+        rc, out, err = ssh_retry("glos ssh reset")
+        m = re.search(r"GLOS-SSH reset closed=(\d+) by=ssh", agent.log())
+        checks["reset-ssh"] = rc == 0 and re.search(r"glos ssh reset: [34] connections closed", out) is not None \
+            and m is not None and int(m.group(1)) >= 3
+        if not checks["reset-ssh"]:
+            info += " reset=rc %d %r err %r" % (rc, out[-200:], err[-200:])
+        checks["clients-end"] = all_ended(20)
+        checks["job-killed"] = log_has("reason=agent", 30)
+        time.sleep(3)
+        log = agent.log()
+        checks["queued-never-ran"] = not re.search(r'GLOS-AGENT run seq=\d+ cmd="WAITSEC 301"', log)
+        rc, out, _ = ssh_retry("glos ssh")
+        checks["one-left"] = rc == 0 and out.count("ssh slot=") == 1
+        # From the PC's keyboard: four held, a fifth refused, Ctrl+Alt+Shift+S
+        held = []
+        ssh_retry("glos echo HX-SSHR-KEYS")     # (the emulator's keys wait for the first refusal after it)
+        hold("WAITSEC 302")
+        checks["job2-runs"] = log_has('cmd="WAITSEC 302" slot=', 60)
+        hold("WAITSEC 303")
+        hold("glos log --follow")
+        hold("glos log --follow")
+        time.sleep(5)
+        p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ver"], capture_output=True, timeout=60)
+        checks["fifth-refused"] = p.returncode != 0 and "GLOS-SSH refuse reason=busy" in agent.log()
+        checks["reset-hotkey"] = log_has("by=hotkey", 60) and \
+            int(re.search(r"GLOS-SSH reset closed=(\d+) by=hotkey", agent.log()).group(1)) >= 4
+        checks["clients-end2"] = all_ended(20)
+        t0, rc = time.time(), -1
+        while time.time() - t0 < 60 and rc != 0:
+            rc, out, _ = agent.ssh("glos ver", timeout=60)
+            if rc != 0:
+                time.sleep(2)
+        checks["after"] = rc == 0 and "GLOS" in out
+        checks["no-stall"] = "ssh-send-stalled" not in agent.log()
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        for p in held:
+            if p.poll() is None:
+                p.kill()
+    text = agent.wait()
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "",
+                               info), not bad
+
+
 def devices_case(profile, card):
     """The devices GLOS finds and what serves each (kernel/drv/devlist.c; the Control Panel's Devices page; API
     2.12). Over SSH: glos devices (and the shell's DEVICES, the same) has a line for every PCI function glos pci
@@ -19404,6 +19514,9 @@ def main():
     if a.suite == "ssh":
         if os.environ.get("SSH_ONLY") == "nc":          # (SSH_ONLY=nc: C3d's nc)
             return 0 if all(r[1] for r in matrix(nc_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
+            return 0 if all(r[1] for r in matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
+                else 1
         if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
             return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "defrag":      # (SSH_ONLY=defrag: the shell's DEFRAG, D2)
@@ -19458,6 +19571,7 @@ def main():
             res += matrix(shell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(uartstall_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ownshell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)

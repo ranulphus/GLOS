@@ -41,6 +41,8 @@ void shsess_size(const struct shsess *s, u32 *cols, u32 *rows);      /* (DEFRAG)
 int shsess_ended(const struct shsess *s, int *code);     /* 1 once it has ended (EXIT, Ctrl+D): its exit code */
 void shsess_free(struct shsess *s);                      /* the terminal has gone, or the end is taken: the session
                                                             ends if it hasn't, and its memory goes once it has */
+void shsess_kill_job(struct shsess *s);                  /* its terminal gone: its program killed (or taken off the
+                                                            queue) now, not at the session's next turn */
 u32 shsess_feed(struct shsess *s, int stream, const u8 *d, u32 n);       /* (the ssh thread) what a command of the
                                                             server's wrote for it: the bytes taken */
 void shsess_fed(struct shsess *s, int code);             /* ... and that command's end */

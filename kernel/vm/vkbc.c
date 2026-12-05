@@ -42,6 +42,7 @@
 #include "timer.h"
 #include "usb.h"
 #include "ndm.h"
+#include "../ssh/sshd.h"
 #include "vm.h"
 
 #define QSIZE 64                                /* a power of two: the indices wrap */
@@ -210,6 +211,15 @@ static int hotkey(u8 b)
                 vm_kick();
             }
             swallow = 0x81;
+            return 1;
+        }
+        return 0;
+    case 0x1F:                                  /* Ctrl+Alt+Shift+S: every SSH connection closed, its jobs killed
+                                                   (the owner, 2026-12-05: the console's `glos ssh reset`, which a
+                                                   wedged program holding the keyboard can't keep from it) */
+        if (!brk && (mods & M_CTRL) && (mods & M_ALT) && (mods & (M_LSHIFT | M_RSHIFT))) {
+            sshd_reset_hotkey();
+            swallow = 0x9F;
             return 1;
         }
         return 0;

@@ -96,6 +96,8 @@ struct sconn {
     u32 since;
     u32 done_at;                                /* the net thread's: when it first saw ssh_done (0: not yet) */
     u32 ip;                                     /* the client's address (sshauth.c: wrong passwords counted by it) */
+    volatile u8 reset;                          /* ssh -> net: dropped by `glos ssh reset`: reset at once, no linger */
+    u8 stalled;                                 /* the ssh thread's: its client took nothing for SEND_STALL */
 };
 
 #define LINGER     (3 * 1024)                   /* ticks a done session's output may take to drain: then dropped */
@@ -216,6 +218,24 @@ static void on_err(void *arg, err_t err)
     wake_ssh();
 }
 
+/* (the net thread's) A slot whose session is over and whose output has all gone to TCP: its pcb closed (TCP still
+   sends what it holds), the slot free. */
+static void slot_free(struct sconn *s)
+{
+    s->tx.head = s->tx.tail = 0;
+    s->rx.head = s->rx.tail = 0;
+    if (s->pcb) {
+        tcp_arg(s->pcb, NULL);
+        tcp_recv(s->pcb, NULL);
+        tcp_sent(s->pcb, NULL);
+        tcp_err(s->pcb, NULL);
+        if (tcp_close(s->pcb) != ERR_OK)
+            tcp_abort(s->pcb);
+        s->pcb = NULL;
+    }
+    s->used = 0;
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     int i;
@@ -229,6 +249,14 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
         return ERR_ABRT;
     }
     for (i = 0; i < NCONN && conns[i].used; i++) ;
+    if (i == NCONN)                             /* (none free: one whose session is over, its output all with TCP,
+                                                   freed now and not at the next poll. A client's next connection
+                                                   straight after its last was refused while four were held:
+                                                   sshreset, 2026-12-05) */
+        for (i = 0; i < NCONN && !(conns[i].ssh_done && !ring_used(&conns[i].tx)); i++)
+            ;
+    if (i < NCONN && conns[i].used)
+        slot_free(&conns[i]);
     if (i == NCONN) {
         kprintf("GLOS-SSH refuse reason=busy\n");
         tcp_abort(pcb);
@@ -240,6 +268,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     conns[i].pcb = pcb;
     conns[i].since = timer_ticks();
     conns[i].done_at = 0;
+    conns[i].reset = conns[i].stalled = 0;
     conns[i].ip = ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip));
     tcp_arg(pcb, &conns[i]);
     tcp_recv(pcb, on_recv);
@@ -359,6 +388,15 @@ void sshd_net_poll(void)
            2026-11-27, ROSS: slots kept after graceful closes with `glos log --follow`'s bytes queued, then busy). */
         if (s->ssh_done && !s->done_at)
             s->done_at = timer_ticks() | 1;
+        if (s->ssh_done && s->reset && s->pcb) {    /* (glos ssh reset: what it had queued goes, the client told at
+                                                       once by a reset, not after LINGER) */
+            tcp_arg(s->pcb, NULL);
+            tcp_recv(s->pcb, NULL);
+            tcp_sent(s->pcb, NULL);
+            tcp_err(s->pcb, NULL);
+            tcp_abort(s->pcb);
+            s->pcb = NULL;
+        }
         if (s->ssh_done && s->pcb && ring_used(&s->tx) && timer_ticks() - s->done_at > LINGER) {
             kprintf("GLOS-SSH freed slot=%u why=stuck-close bytes=%u\n", (u32)i, ring_used(&s->tx));
             tcp_arg(s->pcb, NULL);
@@ -368,20 +406,8 @@ void sshd_net_poll(void)
             tcp_abort(s->pcb);
             s->pcb = NULL;
         }
-        if (s->ssh_done && (!ring_used(&s->tx) || !s->pcb)) {
-            s->tx.head = s->tx.tail = 0;
-            s->rx.head = s->rx.tail = 0;
-            if (s->pcb) {
-                tcp_arg(s->pcb, NULL);
-                tcp_recv(s->pcb, NULL);
-                tcp_sent(s->pcb, NULL);
-                tcp_err(s->pcb, NULL);
-                if (tcp_close(s->pcb) != ERR_OK)
-                    tcp_abort(s->pcb);
-                s->pcb = NULL;
-            }
-            s->used = 0;
-        }
+        if (s->ssh_done && (!ring_used(&s->tx) || !s->pcb))
+            slot_free(s);
     }
 }
 
@@ -401,16 +427,33 @@ static void k_free(void *p)
         kfree(p);
 }
 
+/* The ssh thread is every connection's: a wait here is all of theirs, the console's GLOS commands' too (they
+   are run here: asks_turn), `glos ssh reset` among them. A client that takes nothing (stopped, its machine gone
+   without a reset, a cable pulled) left it here for ever with its ring full: so a connection whose ring has had
+   no room for SEND_STALL is closed, the rest of its output dropped. */
+#define SEND_STALL (20 * 1024)
+
 static void k_send(void *io, const uint8_t *d, uint32_t n)
 {
     struct sconn *s = io;
+    u32 since = timer_ticks();
     while (n && !s->net_closed) {
         u32 k = ring_put(&s->tx, d, n);
         d += k;
         n -= k;
         kick_net();
-        if (n)                                  /* full: wait for the net thread to drain it */
-            thread_wait(&sshq, timer_ticks() + 64);
+        if (k)
+            since = timer_ticks();
+        if (!n)
+            break;
+        if (timer_ticks() - since > SEND_STALL) {
+            kprintf("GLOS-WARN ssh-send-stalled slot=%u left=%u: closed\n", (u32)(s - conns), n);
+            s->stalled = 1;
+            s->net_closed = 1;                  /* (finished by the next turn: its connection freed, its jobs
+                                                   killed, as a client's own close) */
+            break;
+        }
+        thread_wait(&sshq, timer_ticks() + 64); /* full: wait for the net thread to drain it */
     }
 }
 
@@ -3239,6 +3282,8 @@ static int ci_starts(const char *cmd, const char *what)
 }
 static const struct ssh_ops ops;
 
+static void ssh_cmd(struct ssh_chan *ch, const char *cmd);
+
 static int k_exec(struct ssh_chan *ch, const char *cmd)
 {
     static char ver[80];
@@ -4234,6 +4279,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ssh_chan_write(ch, 0, (const uint8_t *)buf, n);
         kfree(buf);
         ssh_chan_exit(ch, 0);
+    } else if (!strcmp(cmd, "glos ssh") || !strncmp(cmd, "glos ssh ", 9)) {
+        ssh_cmd(ch, cmd + 8);
     } else if (!strcmp(cmd, "glos kill")) {
         if (agent_kill() != 0) {
             say(ch, 1, "glos kill: nothing is running\n");
@@ -4257,7 +4304,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
-                   "joy, usb, pci, pnp, devices, mtrr, services, kill, gdb, exit, restart, reboot)\n");
+                   "joy, usb, pci, pnp, devices, mtrr, services, kill, ssh, gdb, exit, restart, reboot)\n");
         ssh_chan_exit(ch, 127);
     }
     return 0;
@@ -4344,6 +4391,7 @@ static void shell_drop(struct ssh_chan *ch)
             ((struct ncat *)streams[i].arg)->win = 0;
     for (i = 0; i < NSHELL; i++)
         if (shells[i].ch == ch) {
+            shsess_kill_job(shells[i].s);
             shsess_free(shells[i].s);
             if (shells[i].command)
                 commands--;
@@ -4789,6 +4837,96 @@ static void finish(struct sconn *s, const char *why)
     kick_net();
 }
 
+/* The connection a command came from: its channel's, or for a shell's ask (asks_turn: a local channel) the
+   shell's own client's if an SSH client holds that shell; NULL for the PC's own console. */
+static struct sconn *conn_of(struct ssh_chan *ch)
+{
+    struct sconn *s = ssh_chan_io(ch);
+    struct shsess *as;
+    u32 i;
+    if (s || !(as = ask_session_of(ch, 0)))
+        return s;
+    for (i = 0; i < NSHELL; i++)
+        if (shells[i].s == as && shells[i].ch)
+            return ssh_chan_io(shells[i].ch);
+    return NULL;
+}
+
+/* glos ssh: the connections, a line each, and where the ssh thread is. glos ssh reset (the owner, 2026-12-04:
+   "We need a way to reset the SSH pool from the console", after a DOS program wedged on the P3 and its clients'
+   commands, queued behind it, held every slot): every connection but the one that asked is closed at once, as
+   if its client had gone (finish: each channel's job killed or taken off the queue, its shell ended, its files
+   closed), and the net thread resets it without waiting for its output (LINGER). From the PC's own console
+   (GLOS SSH RESET at its shell) that is every connection. Run here, on the ssh thread, between connections'
+   input: k_send's wait is bounded (SEND_STALL), so the thread always comes round to it. */
+/* Every connection but keep's closed at once (finish), the net thread to reset it (s->reset). The ssh thread's. */
+static u32 reset_all(struct sconn *keep)
+{
+    u32 i, n = 0;
+    agent_pause(1);                             /* (the connections' queued jobs taken off before any begins) */
+    for (i = 0; i < NCONN; i++) {
+        struct sconn *s = &conns[i];
+        if (!s->used || s->ssh_done || s == keep)
+            continue;
+        s->reset = 1;                           /* (before ssh_done: the net thread reads them in that order) */
+        if (s->conn) {
+            finish(s, "reset");
+        } else {
+            s->ssh_done = 1;
+            kick_net();
+        }
+        n++;
+    }
+    agent_pause(0);
+    return n;
+}
+
+/* The owner, 2026-12-05: the console's way in is a hotkey, Ctrl+Alt+Shift+S (vkbc.c), as the kill's is: a DOS
+   program that runs, or has wedged, has the keyboard, and GLOS's prompt never sees GLOS SSH RESET typed then. */
+static volatile u8 reset_hotkey;
+void sshd_reset_hotkey(void)
+{
+    reset_hotkey = 1;
+    wake_ssh();
+}
+
+static void ssh_cmd(struct ssh_chan *ch, const char *w)
+{
+    struct sconn *me = conn_of(ch);
+    char b[160];
+    u32 i, n = 0;
+    while (*w == ' ')
+        w++;
+    if (!*w) {
+        for (i = 0; i < NCONN; i++) {
+            const struct sconn *s = &conns[i];
+            u32 ip = s->ip;
+            if (!s->used)
+                continue;
+            n = (u32)ksnprintf(b, sizeof b, "ssh slot=%u from=%u.%u.%u.%u for=%us %s%s%s\n", i, ip & 0xFF,
+                               (ip >> 8) & 0xFF, (ip >> 16) & 0xFF, ip >> 24, (timer_ticks() - s->since) / 1024,
+                               s->ssh_done ? "closing" : s->conn && ssh_conn_authenticated(s->conn) ? "open" : "login",
+                               ring_used(&s->tx) ? " sending" : "", s == me ? " (this one)" : "");
+            ssh_chan_write(ch, 0, (const uint8_t *)b, n);
+        }
+        n = (u32)ksnprintf(b, sizeof b, "ssh thread in=%s turns=%u commands=%u\n", ssh_in, turns, commands);
+        ssh_chan_write(ch, 0, (const uint8_t *)b, n);
+        ssh_chan_exit(ch, 0);
+        return;
+    }
+    if ((w[0] | 32) != 'r' || (w[1] | 32) != 'e' || (w[2] | 32) != 's' || (w[3] | 32) != 'e' || (w[4] | 32) != 't'
+        || (w[5] && w[5] != ' ')) {
+        say(ch, 1, "glos ssh [reset]\n");
+        ssh_chan_exit(ch, 1);
+        return;
+    }
+    n = reset_all(me);
+    kprintf("GLOS-SSH reset closed=%u by=%s\n", n, me ? "ssh" : "console");
+    ksnprintf(b, sizeof b, "glos ssh reset: %u connection%s closed\n", n, n == 1 ? "" : "s");
+    say(ch, 0, b);
+    ssh_chan_exit(ch, 0);
+}
+
 static void ssh_main(void *arg)
 {
     static u8 buf[4096];
@@ -4807,6 +4945,10 @@ static void ssh_main(void *arg)
         ssh_kick = 0;
         if (f & 0x200)
             sti();
+        if (reset_hotkey) {
+            reset_hotkey = 0;
+            kprintf("GLOS-SSH reset closed=%u by=hotkey\n", reset_all(NULL));
+        }
         for (i = 0; i < NCONN; i++) {
             struct sconn *s = &conns[i];
             u32 n;
@@ -4827,7 +4969,7 @@ static void ssh_main(void *arg)
             if (!s->conn)
                 continue;
             if (s->net_closed)
-                finish(s, "peer");
+                finish(s, s->stalled ? "stalled" : "peer");
             else if (ssh_conn_input(s->conn, buf, 0) != 0)
                 finish(s, "protocol");
             else if (!ssh_conn_authenticated(s->conn) && timer_ticks() - s->since > GRACE)

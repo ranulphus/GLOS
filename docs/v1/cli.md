@@ -236,6 +236,37 @@ Each step: host tests where the logic is plain C (the commands' parsing and outp
 Loop A case on the bf6 and the 486 (SLiRP answers ping and DNS; a second machine for nc and ARP), MS-DOS 7.1 has
 none of these commands, so Windows' and Linux's usual output is followed.
 
+### SSH's connections, and a reset from the console (2026-12-05)
+
+The owner, 2026-12-04: "We need a way to reset the SSH pool from the console". A DOS program wedged on the P3;
+its client's command and the commands queued behind it held GLOS's four connection slots, and every new
+connection was refused (`GLOS-SSH refuse reason=busy`) until a power cycle.
+
+- **`glos ssh`** (`GLOS SSH` at the shell): a line for each connection (its slot, the client's address, how long,
+  `login`, `open` or `closing`, `sending` while output waits, `(this one)` for the asker's own), then where the
+  ssh thread is (`in=`, as `GLOS-WARN ssh-stuck` names it), its turns and the commands running.
+- **`glos ssh reset`** (`GLOS SSH RESET`): every connection but the asker's is closed at once, as if its client
+  had gone: each channel's DOS job is killed (or taken off the queue), its shell ended, its files closed, and
+  the client gets a TCP reset instead of waiting for queued output. Typed at the PC's own console (or a desktop
+  Terminal), that is every connection; from an SSH shell or command, the asker's own is kept for its answer.
+  The log says `GLOS-SSH reset closed=N by=ssh|console|hotkey`.
+- **Ctrl+Alt+Shift+S** at the PC's keyboard does the same for every connection (the owner's choice, 2026-12-05).
+  The kernel takes it, as it takes the kill hotkey (Ctrl+Alt+Shift+Esc): while a DOS program runs, or has wedged,
+  the keyboard is the program's, and GLOS SSH RESET typed at the prompt never reaches GLOS's shell then.
+- **A reset leaves no queued job to run:** a dropped client's shell has its job killed or taken off the queue at
+  once, and no queued job begins until the reset has closed every connection.
+- **A connection that finds the four slots taken** frees one whose session is over and whose output is all with
+  TCP, rather than being refused as busy (a script's next command, straight after its last).
+- **The ssh thread waits on nothing without a limit.** Console and SSH commands alike run on it, so a wait there
+  is everyone's. Its one wait on a client, a full output ring, now ends after 20 s with no room: that connection
+  is closed (`GLOS-WARN ssh-send-stalled`, close `why=stalled`). Its work for DOS (SFTP's files, jobs, sessions)
+  is posted and looked at again each turn, never waited for, so a wedged VM holds a client's command, never the
+  thread.
+
+Loop A: `sshreset` in the ssh suite (bf6 and the 486DX2): `glos ssh` with four connections; a reset from SSH
+closes the other three (a running job killed, a queued one never run); four held, a fifth refused, and
+Ctrl+Alt+Shift+S pressed by the emulator's keys at that refusal closes all four.
+
 ## Decided by the owner (2026-11-27, question tool)
 
 1. **Linux names: "Real tools, Linux flags"**: small tools with the flags and output people type from habit (ls -la,

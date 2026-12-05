@@ -2897,6 +2897,18 @@ int shsess_ended(const struct shsess *s, int *code)
     return 1;
 }
 
+/* (sshd's shell_drop, the terminal gone: a client's close, or `glos ssh reset`) The session's own end kills its
+   program, but at its thread's next turn: the VM, done with the job before it, had begun a queued one by then, and
+   a program its client had already left ran (sshreset's queued WAITSEC, 2026-12-05). Killed or taken off the queue
+   here, at once; the end's kill after it finds it ended. A machine's job is the session's own to stop. */
+void shsess_kill_job(struct shsess *s)
+{
+    u32 f = irq_save();
+    if (!s->ended && s->job_on && !s->mjob)
+        agent_app_kill(s, s->job);
+    irq_restore(f);
+}
+
 void shsess_free(struct shsess *s)
 {
     u32 f = irq_save();

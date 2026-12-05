@@ -70,6 +70,7 @@ int ssh_conn_ending(const struct ssh_conn *c);  /* channels whose program ended,
 
 /* Channels. user is the platform's own pointer. */
 void *ssh_chan_user(const struct ssh_chan *ch);
+void *ssh_chan_io(const struct ssh_chan *ch);    /* its connection's io (ssh_conn_new's), NULL for a local one */
 void ssh_chan_set_user(struct ssh_chan *ch, void *user);
 /* Output to the client: stream 0 is stdout, 1 stderr. Buffered while the
    client's window is shut; returns how much was buffered so far. */

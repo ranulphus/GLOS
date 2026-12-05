@@ -7,6 +7,8 @@ struct bootinfo;
 void sshd_start(const struct bootinfo *bi);    /* the ssh thread; nothing without a host key */
 int sshd_on(void);                              /* there is a host key: SSH answers */
 int sshd_unsent(void);                          /* something for a client has still to leave the PC */
+void sshd_reset_hotkey(void);                   /* (any context: the keyboard's Ctrl+Alt+Shift+S) every SSH
+                                                   connection closed, as `glos ssh reset` at the console does */
 u32 sshd_turns(void);                           /* the turns the SSH thread has finished */
 u32 sshd_commands(void);                        /* its sessions that run a command and have not ended */
 int sshd_ending(void);                          /* a client has still to answer an ended program's channel close */

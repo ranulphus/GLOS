@@ -653,6 +653,7 @@ void ssh_chan_close(struct ssh_chan *ch) { ssh_chan_exit(ch, 0); }
 
 uint32_t ssh_chan_pending(const struct ssh_chan *ch) { return ch->out_len[0] + ch->out_len[1]; }
 void *ssh_chan_user(const struct ssh_chan *ch) { return ch->user; }
+void *ssh_chan_io(const struct ssh_chan *ch) { return ch && ch->conn ? ch->conn->io : NULL; }
 void ssh_chan_set_user(struct ssh_chan *ch, void *user) { ch->user = user; }
 
 static int chan_open(struct ssh_conn *c, const uint8_t *p, uint32_t n)

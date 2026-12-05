@@ -221,6 +221,19 @@ void agent_init(void (*kick)(void)) { kick_ssh = kick; }
 
 int agent_post(void *owner, const char *cmd) { return agent_post_run(owner, cmd, 0, 0, ""); }
 
+/* (`glos ssh reset`, its hotkey) No queued job begins meanwhile: the reset finishes its connections one at a time,
+   and killing the first's running job let the VM begin the second's queued one before the reset reached it
+   (sshreset on the bf6, 2026-12-05). Off: the VM looks again. */
+static volatile u8 paused;
+void agent_pause(int on)
+{
+    u32 f = irq_save();                         /* (vm_kick wakes a thread: interrupts off) */
+    paused = (u8)(on != 0);
+    if (!on)
+        vm_kick();
+    irq_restore(f);
+}
+
 int agent_post_run(void *owner, const char *cmd, int direct, int exclusive, const char *profile)
 {
     struct agent_job *j = take_slot();
@@ -1198,7 +1211,7 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
         finish(j);
     }
     j = 0;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < NJOBS && !paused; i++)
         if (jobs[i].state == J_QUEUED && (!j || (s32)(jobs[i].seq - j->seq) < 0))
             j = &jobs[i];
     if (j) {
