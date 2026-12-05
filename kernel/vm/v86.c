@@ -57,6 +57,7 @@ static u8 level_read;
 static u32 still_n[16], still_since[16];
 static u16 held_lines, held_tried;              /* (D4: masked while DOS has them masked; held long and quieting tried) */
 static u32 held_since[16];
+static u32 claimed_n[16], passed_n[16];         /* (D4, glos irq: interrupts GLOS's drivers claimed; those given DOS) */
 
 struct vm vm;
 static struct trapframe start_frame;
@@ -429,6 +430,7 @@ static void chained(struct trapframe *tf)
     for (k = 0; k < CHAIN && chain[irq][k]; k++)
         chain[irq][k](tf);
     if (mine_lines & (1u << irq)) {
+        claimed_n[irq]++;
         up_lines &= (u16)~(1u << irq);          /* (D4: GLOS's device it was) */
         still_n[irq] = 0;
     } else if (dos_lines & (1u << irq)) {
@@ -451,6 +453,7 @@ static void chained(struct trapframe *tf)
     if (!(vpic_imr(&vm.pic) >> irq & 1)) {      /* (DOS has it: its handler's turn) */
         if (!(vm.pic.inflight >> irq & 1))
             flight_since[irq] = timer_ticks();
+        passed_n[irq]++;
         vpic_raise_hw(&vm.pic, irq);
         vm_sync_mask();
         vm_kick();
@@ -572,6 +575,39 @@ static void still(int irq)
         still_since[irq] = now;
     if (still_n[irq] >= STILL_N && now - still_since[irq] >= 1024)
         nobody(irq);
+}
+
+/* (D4) glos irq: each line taken since the start, how, whose, what with it. One line of text each:
+     irq=11 level glos+dos n=1234 claimed=1200 dos=34 state=ok|held|storm|masked devices=00:08.0:13f6:0111:dos,...
+   state: held (DOS has it masked, GLOS's drivers polled), storm (masked for DOS: a storm or nobody serving it,
+   GLOS's drivers polled), masked (a line of DOS's alone, nobody serving it: masked for good). */
+u32 vm_irq_report(char *b, u32 max)
+{
+    static const char *const keep[] = { "dos", "glos", "quiet" };
+    u32 n = 0, irq;
+    int i;
+    if (!level_read)
+        elcr_init();
+    for (irq = 0; irq < 16 && n + 160 < max; irq++) {
+        struct pci_dev *d;
+        u16 bit = (u16)(1u << irq);
+        u32 first = 1;
+        if (!cpu_irq_count((int)irq) && !(kernel_lines & bit) && !(dos_lines & bit))
+            continue;
+        n += (u32)ksnprintf(b + n, max - n, "irq=%u %s %s n=%u claimed=%u dos=%u state=%s devices=", irq,
+                            level_lines & bit ? "level" : "edge",
+                            (kernel_lines & bit) ? ((dos_lines & bit) ? "glos+dos" : "glos") : "dos",
+                            cpu_irq_count((int)irq), claimed_n[irq], passed_n[irq],
+                            held_lines & bit ? "held" : storm_lines & bit ? "storm" : deaf_lines & bit ? "masked" : "ok");
+        for (i = 0; (d = pci_at(i)) != NULL && n + 40 < max; i++)
+            if (pci_uses_line(d) && d->irq == irq) {
+                n += (u32)ksnprintf(b + n, max - n, "%s%02x:%02x.%u:%04x:%04x:%s", first ? "" : ",", d->bus, d->dev,
+                                    d->fn, d->vendor, d->device, d->keeper < 3 ? keep[d->keeper] : "?");
+                first = 0;
+            }
+        n += (u32)ksnprintf(b + n, max - n, "%s\n", first ? "-" : "");
+    }
+    return n;
 }
 
 /* A line of GLOS's is a DOS device's too (dev.c: at the line rule, or a quiet device given back to DOS). */
@@ -699,6 +735,7 @@ static void vm_irq_line(struct trapframe *tf)
     }
     if (irq >= 3)
         still(irq);                             /* (D4: a line of DOS's alone, nobody serving its device) */
+    passed_n[irq]++;
     vm.phys_mask |= (u16)(1u << irq);
     pic_set_mask(vm.phys_mask);
     vpic_raise_hw(&vm.pic, irq);

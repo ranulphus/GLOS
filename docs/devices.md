@@ -244,3 +244,23 @@ nc6000 and the T42 on real silicon.
   (`GLOS-SESSION irq-kept`). `share_resident_case`: SHAREDOS RESIDENT's handler goes on serving its card after the
   session's end (8 lines in 8 seconds; none before, the line held).
 
+## Step D4, its second part: GLOS's network drivers on a shared line (2026-12-05)
+
+- **Each says whether it was its card**, and holds no shared line masked. RTL8139, VIA Rhine, DEC tulip, AMD PCnet
+  and Intel e100 gain `irq_off` and `irq_on` (e1000, igb and RTL8169 had them): their interrupts off at the card in
+  the IRQ handler and on again after the net thread's service, where `net.c` used to mask the line at the PIC until
+  then. `irq_off` says whether the card was asking (a source it had enabled, as it was at entry, set: once its
+  interrupts are off its status bits wait for the service, and another device's interrupts on the line must not
+  find them again). Asking: `vm_irq_mine` (not the VM's) and the net thread woken. Not asking: its interrupts on
+  again at once, the thread not woken (a device of DOS's holding the line up woke it a thousand times a second, and
+  it never let go: the scheduler's watch panicked). The NE2000 keeps the PIC mask: every write of its command
+  register carries the remote DMA's bits, so changing its register page in an interrupt could restart or abort a
+  transfer under way.
+- **`glos irq`**: each line taken since the start, edge or level, whose (glos, dos, glos+dos), its interrupts, how
+  many GLOS's drivers claimed and how many went to DOS, its state (ok, held, storm, masked), its PCI functions and
+  their keepers.
+- Tests: `share_stuck_case` and `share_dos_case` with 86Box's RTL8139 and PCnet as well as the NE2000 (the stuck
+  device four times on each: no panic), `glos irq` checked there; `tools/qemu/nictest.sh` for tulip, e100 (82557B,
+  82559ER), RTL8139, PCnet, NE2000 and e1000 in QEMU (it waits for the host key a new image makes at its first start
+  now). The Rhine on the P3, when it is free.
+

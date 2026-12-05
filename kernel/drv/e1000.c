@@ -300,7 +300,7 @@ static void e1_stop(struct nic *c)
 
 /* Its interrupts off in the IRQ handler (the line stays open for others on it) and on after the service. ICR
    clears as it is read: what it said is kept for the service. */
-static void e1_irq_off(struct nic *c)
+static int e1_irq_off(struct nic *c)
 {
     u32 icr;
     (void)c;
@@ -309,7 +309,9 @@ static void e1_irq_off(struct nic *c)
     if (icr && icr != 0xFFFFFFFFu) {
         pending |= icr;
         vm_irq_mine(e1.irq);                    /* (this card asked: not the VM's) */
+        return 1;
     }
+    return 0;
 }
 
 static void e1_irq_on(struct nic *c) { (void)c; wr(IMS, INTS); }

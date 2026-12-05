@@ -154,6 +154,39 @@ static int pcnet_send(struct nic *c, const void *frame, u32 len)
     return 0;
 }
 
+/* (D4, 2026-12-05) Its interrupts off at the card in the IRQ handler, and whether it was asking (then not the VM's:
+   vm_irq_mine), on again after the net thread's service: the line stays open for another device on it, where
+   masking it at the PIC (net.c's way for a card with neither) held a shared line shut until the service. */
+/* CSR0 reached through RAP, which the net thread may have set between its own index and data: kept and put back.
+   CSR0 written 0 is IENA off with nothing started and no status cleared (its status bits clear by writing ones). */
+static int pcnet_irq_off(struct nic *c)
+{
+    u16 rap = inw((u16)(pc.base + RAP)), c0;
+    (void)c;
+    outw((u16)(pc.base + RAP), 0);
+    c0 = inw((u16)(pc.base + RDP));
+    outw((u16)(pc.base + RDP), 0);
+    outw((u16)(pc.base + RAP), rap);
+    /* (asking only if a source it has enabled is set: once its interrupts are off, its status bits wait for the
+       service, and another device's interrupts on the line found them again and again, each taken for its own:
+       the net thread woken without end, a panic, D4) */
+    if ((c0 & C0_IENA) && (c0 & C0_STATUS) && c0 != 0xFFFF) {    /* (IENA as it was; what its service answers,
+                                                   not INTR, which sources it leaves alone can hold on) */
+        vm_irq_mine(pc.irq);
+        return 1;
+    }
+    return 0;
+}
+
+static void pcnet_irq_on(struct nic *c)
+{
+    u16 rap = inw((u16)(pc.base + RAP));
+    (void)c;
+    outw((u16)(pc.base + RAP), 0);
+    outw((u16)(pc.base + RDP), C0_IENA);
+    outw((u16)(pc.base + RAP), rap);
+}
+
 static void pcnet_service(struct nic *c)
 {
     u16 c0 = csr_rd(0);
@@ -224,6 +257,8 @@ int pcnet_probe(void)
     }
     pc.send = pcnet_send;
     pc.service = pcnet_service;
+    pc.irq_off = pcnet_irq_off;
+    pc.irq_on = pcnet_irq_on;
     pc.stop = pcnet_stop;
     vdev_hide(pc.base, 0x20);
     nic_claimed(&pc, d);

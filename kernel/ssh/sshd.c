@@ -3311,6 +3311,17 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
         return 0;
     }
+    if (!strcmp(cmd, "glos irq")) {               /* (D4) each interrupt line: edge or level, whose, its counts, its
+                                                   state, its devices and their keepers (v86.c's vm_irq_report) */
+        char *t = kmalloc(2048);
+        if (t) {
+            vm_irq_report(t, 2048);
+            say(ch, 0, t);
+            kfree(t);
+        }
+        ssh_chan_exit(ch, t ? 0 : 1);
+        return 0;
+    }
     if (!strcmp(cmd, "glos tick")) {              /* the kernel's tick count: the gate's probe (M4e) */
         char t[32];
         ksnprintf(t, sizeof t, "ticks=%u hz=1024\n", timer_ticks());

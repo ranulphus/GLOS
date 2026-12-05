@@ -220,6 +220,29 @@ static int tulip_send(struct nic *c, const void *frame, u32 len)
     return 0;
 }
 
+/* (D4, 2026-12-05) Its interrupts off at the card in the IRQ handler, and whether it was asking (then not the VM's:
+   vm_irq_mine), on again after the net thread's service: the line stays open for another device on it, where
+   masking it at the PIC (net.c's way for a card with neither) held a shared line shut until the service. */
+#define T_INTS (C5_NIS | C5_AIS | C5_RI | C5_RU | C5_TI | C5_TU | C5_FBE)
+
+static int tulip_irq_off(struct nic *c)
+{
+    /* (asking only if a source it has enabled is set: once its interrupts are off, its status bits wait for the
+       service, and another device's interrupts on the line found them again and again, each taken for its own:
+       the net thread woken without end, a panic, D4) */
+    u32 en = rd(7), st;
+    (void)c;
+    wr(7, 0);
+    st = rd(5);
+    if ((st & en & 0x0001FFFFu) && st != 0xFFFFFFFFu) {
+        vm_irq_mine(tu.irq);
+        return 1;
+    }
+    return 0;
+}
+
+static void tulip_irq_on(struct nic *c) { (void)c; wr(7, T_INTS); }
+
 static void tulip_service(struct nic *c)
 {
     u32 st = rd(5), guard;
@@ -293,6 +316,8 @@ int tulip_probe(void)
     }
     tu.send = tulip_send;
     tu.service = tulip_service;
+    tu.irq_off = tulip_irq_off;
+    tu.irq_on = tulip_irq_on;
     tu.stop = tulip_stop;
     vdev_hide(tu.base, 0x80);
     nic_claimed(&tu, d);

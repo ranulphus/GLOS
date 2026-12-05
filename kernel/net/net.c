@@ -307,10 +307,18 @@ int net_address(char ip[16], const char **name)
 void net_irq(struct trapframe *tf)
 {
     (void)tf;
-    if (nic0->irq_off)
-        nic0->irq_off(nic0);                    /* (the card quiet, the line open for another's on it) */
-    else
+    if (nic0->irq_off) {                        /* (the card quiet, the line open for another's on it) */
+        if (!nic0->irq_off(nic0)) {             /* (D4: not its card that asked, another device's on a shared line:
+                                                   its interrupts on again, the thread not woken. A device holding
+                                                   the line up with nobody serving it woke the net thread for every
+                                                   one of a thousand a second, which then never let go: a panic) */
+            if (nic0->irq_on)
+                nic0->irq_on(nic0);
+            return;
+        }
+    } else {
         vm_kmask(nic0->irq, 1);
+    }
     pending = 1;
     thread_wake(&netq);
 }

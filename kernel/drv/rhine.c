@@ -211,6 +211,27 @@ static int rhine_send(struct nic *c, const void *frame, u32 len)
     return 0;
 }
 
+/* (D4, 2026-12-05) Its interrupts off at the card in the IRQ handler, and whether it was asking (then not the VM's:
+   vm_irq_mine), on again after the net thread's service: the line stays open for another device on it, where
+   masking it at the PIC (net.c's way for a card with neither) held a shared line shut until the service. */
+static int rhine_irq_off(struct nic *c)
+{
+    /* (asking only if a source it has enabled is set: once its interrupts are off, its status bits wait for the
+       service, and another device's interrupts on the line found them again and again, each taken for its own:
+       the net thread woken without end, a panic, D4) */
+    u16 imr = rd16(IMR), isr;
+    (void)c;
+    wr16(IMR, 0);
+    isr = rd16(ISR);
+    if ((isr & imr) && isr != 0xFFFF) {
+        vm_irq_mine(rh.irq);
+        return 1;
+    }
+    return 0;
+}
+
+static void rhine_irq_on(struct nic *c) { (void)c; wr16(IMR, INTS); }
+
 static void rhine_service(struct nic *c)
 {
     u16 isr = rd16(ISR);
@@ -296,6 +317,8 @@ int rhine_probe(void)
         rh.mac[i] = rd8(PAR0 + i);
     rh.send = rhine_send;
     rh.service = rhine_service;
+    rh.irq_off = rhine_irq_off;
+    rh.irq_on = rhine_irq_on;
     rh.stop = rhine_stop;
     vdev_hide(rh.base, d->device == 0x3043 ? 0x80 : 0x100);     /* (the first Rhine has 128 bytes of registers) */
     nic_claimed(&rh, d);

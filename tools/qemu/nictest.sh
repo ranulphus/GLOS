@@ -17,7 +17,14 @@ qemu-system-i386 -accel kvm -cpu pentium3 -m 256 -drive "file=img-$M.img,format=
   -nic "user,model=$M,hostfwd=tcp:127.0.0.1:$P-:22" -serial "file:serial-$M.log" -display none -no-reboot \
   > "qemu-$M.out" 2>&1 &
 QP=$!
-for i in $(seq 1 60); do grep -q 'GLOS-NET dhcp' "serial-$M.log" 2>/dev/null && break; sleep 2; done
+# (an address, and the host key: a new image has none and makes it at its first start, 2026-12-04's new-hostkey;
+# till then SSH refuses, no-hostkey-yet)
+for i in $(seq 1 90); do
+  grep -q 'GLOS-NET dhcp' "serial-$M.log" 2>/dev/null \
+    && { ! grep -q 'GLOS-SSH off reason=no-hostkey' "serial-$M.log" || grep -q 'GLOS-SSH hostkey made' "serial-$M.log"; } \
+    && break
+  sleep 2
+done
 O="-i qkey -p $P -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10"
 F="-i qkey -P $P -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
 ver=$(timeout 30 ssh $O glos@127.0.0.1 'glos ver' 2>&1 | head -1)

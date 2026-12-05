@@ -239,6 +239,27 @@ static int e100_send(struct nic *c, const void *frame, u32 len)
     return 0;
 }
 
+/* (D4, 2026-12-05) Its interrupts off at the card in the IRQ handler, and whether it was asking (then not the VM's:
+   vm_irq_mine), on again after the net thread's service: the line stays open for another device on it, where
+   masking it at the PIC (net.c's way for a card with neither) held a shared line shut until the service. */
+static int e100_irq_off(struct nic *c)
+{
+    /* (asking only if a source it has enabled is set: once its interrupts are off, its status bits wait for the
+       service, and another device's interrupts on the line found them again and again, each taken for its own:
+       the net thread woken without end, a panic, D4) */
+    u8 was = inb((u16)(e.base + SCB_MASK)), ack;
+    (void)c;
+    outb((u16)(e.base + SCB_MASK), 1);
+    ack = inb((u16)(e.base + SCB_ACK));
+    if (!(was & 1) && ack && ack != 0xFF) {
+        vm_irq_mine(e.irq);
+        return 1;
+    }
+    return 0;
+}
+
+static void e100_irq_on(struct nic *c) { (void)c; outb((u16)(e.base + SCB_MASK), 0); }
+
 static void e100_service(struct nic *c)
 {
     u8 ack = inb((u16)(e.base + SCB_ACK));
@@ -306,6 +327,8 @@ int e100_probe(void)
     }
     e.send = e100_send;
     e.service = e100_service;
+    e.irq_off = e100_irq_off;
+    e.irq_on = e100_irq_on;
     e.stop = e100_stop;
     vdev_hide(e.base, 0x40);
     nic_claimed(&e, d);

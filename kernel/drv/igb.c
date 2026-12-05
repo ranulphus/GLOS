@@ -241,7 +241,7 @@ static void ig_stop(struct nic *c)
         delay(1);
 }
 
-static void ig_irq_off(struct nic *c)
+static int ig_irq_off(struct nic *c)
 {
     u32 icr;
     (void)c;
@@ -250,7 +250,9 @@ static void ig_irq_off(struct nic *c)
     if (icr && icr != 0xFFFFFFFFu) {
         pending |= icr;
         vm_irq_mine(ig.irq);
+        return 1;
     }
+    return 0;
 }
 
 static void ig_irq_on(struct nic *c) { (void)c; wr(IMS, INTS); }

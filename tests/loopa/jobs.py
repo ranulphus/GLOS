@@ -9170,7 +9170,14 @@ def share_stuck_case(profile, vcard, card, how="bios"):
         checks["handled"] = quiet or held or "GLOS-WARN irq-nobody irq=%s not quieted: masked for DOS" % line in lg
         info = " %s%s%s" % ("held" if held else "", "+nobody" if nob else "", "+quieted" if quiet else "")
         checks["net"] = agent.ssh("glos ver", timeout=60)[0] == 0
-        up, got = os.path.join(ROOT, "out", tag, "up.bin"), os.path.join(ROOT, "out", tag, "got.bin")
+        rep = agent.ssh("glos irq", timeout=60)[1]  # (D4: the line's report: shared, its card DOS's, its state)
+        checks["report"] = re.search(r"irq=%s level glos\+dos n=\d+ claimed=\d+ dos=\d+ state=(held|storm|ok) devices=\S*"
+                                     r"13f6:0111:(dos|quiet)" % line, rep) is not None
+        if not checks["report"]:
+            info += " irq=%r" % rep.strip()[:300]
+        here = os.path.join(ROOT, "out", tag + os.environ.get("LOOPA_SUFFIX", ""))   # (several at once: a folder each)
+        os.makedirs(here, exist_ok=True)
+        up, got = os.path.join(here, "up.bin"), os.path.join(here, "got.bin")
         open(up, "wb").write(os.urandom(2 * 1024 * 1024))
         if os.path.exists(got):
             os.remove(got)

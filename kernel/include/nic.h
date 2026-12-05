@@ -25,7 +25,8 @@ struct nic {
        service): a card that has them keeps its interrupt line open, for a BIOS's or DOS's device on the same line
        (bench H's IRQ 10: the BIOS's SATA, mounting the boot disk before the net thread first runs). NULL: the line
        is masked at the PIC until the service, as before. */
-    void (*irq_off)(struct nic *n);
+    int (*irq_off)(struct nic *n);      /* (D4, 2026-12-05) ... and 1 if the card was asking: 0, another device's
+                                           interrupt on a shared line, its own interrupts at once on again (net.c) */
     void (*irq_on)(struct nic *n);
     u32 rx_frames, tx_frames, rx_errors, overruns;
 };
