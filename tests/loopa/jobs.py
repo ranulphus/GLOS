@@ -7231,10 +7231,11 @@ def dosvbe_case(profile, vcard, card, how):
         checks["ready"] = re.search(ready, agent.log()) is not None
         run = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\VBEGLOS.EXE %d %d %d 12" % (w, h, bits)],
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        t0 = time.time()
-        while time.time() - t0 < 180 and not re.search(r"GLOS-DISPLAY dos mode=", agent.log()):
+        t0 = time.time()                        # (the whole line: its start alone was seen once, gate of 2026-12-05,
+        whole = r"GLOS-DISPLAY dos mode=(\w+) (\d+)x(\d+)x(\d+) pitch=\d+ zoom=(\d+)[^\n]*\n"     # the rest yet to come)
+        while time.time() - t0 < 180 and not re.search(whole, agent.log()):
             time.sleep(0.5)
-        m = re.search(r"GLOS-DISPLAY dos mode=(\w+) (\d+)x(\d+)x(\d+) pitch=\d+ zoom=(\d+)", agent.log())
+        m = re.search(whole, agent.log())
         checks["set"] = m is not None and (int(m.group(2)), int(m.group(3)), int(m.group(4))) == (w, h, bits)
         if m:
             info += " num=%s zoom=%s" % (m.group(1), m.group(5))
