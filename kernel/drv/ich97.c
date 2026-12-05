@@ -205,11 +205,14 @@ static int box_done(u16 box)
 
 static void irq(struct trapframe *tf)
 {
-    if (box_done(BOX_IN) && ich.rec && ich.got) {
+    int in = box_done(BOX_IN), out = box_done(BOX_OUT);
+    if (in || out)
+        vm_irq_mine(ich.irq);                   /* (its own: not given to a DOS driver on the line, D4) */
+    if (in && ich.rec && ich.got) {
         ich.got((const s16 *)(ich.in.buf + ich.in.half * ich.in.frames * 4), ich.in.frames);
         ich.in.half ^= 1;
     }
-    if (box_done(BOX_OUT) && ich.running) {
+    if (out && ich.running) {
         ich.irqs++;
         ich.fill((s16 *)(ich.out.buf + ich.out.half * ich.out.frames * 4), ich.out.frames, tf);
         ich.out.half ^= 1;

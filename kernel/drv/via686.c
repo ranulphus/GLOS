@@ -264,6 +264,8 @@ static u8 chan_done(u16 ch)
 static void irq(struct trapframe *tf)
 {
     u8 r = chan_done(via.ch_rec), p = chan_done(CH_PLAY);
+    if ((r | p) & (ST_FLAG | ST_EOL))
+        vm_irq_mine(via.irq);                   /* (its own: not given to a DOS driver on the line, D4) */
     if (via.rec && via.got) {
         if (r & ST_FLAG)
             via.got((const s16 *)via.record.buf, via.record.frames);

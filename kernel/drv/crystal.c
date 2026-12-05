@@ -358,6 +358,8 @@ static void irq(struct trapframe *tf)
     u8 st = inb((u16)(cs.wss + 2)), alt = cs.rec ? rd(0x18) : 0x10;    /* I24: bit 4 the playback's interrupt, 5 the
                                                                            capture's (MODE 2) */
     outb((u16)(cs.wss + 2), 0);                 /* (INT cleared) */
+    if (st & 1)
+        vm_irq_mine(cs.irq);                    /* (its own: not given to a DOS driver on the line, D4) */
     if (!(st & 1) || !cs.running)
         return;
     if (cs.rec && (alt & 0x20)) {               /* a half recorded: the one the DMA is not writing now */

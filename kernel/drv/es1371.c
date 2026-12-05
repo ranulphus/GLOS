@@ -347,6 +347,8 @@ static void irq(struct trapframe *tf)
     u32 st, rounds;
     calls++;
     for (rounds = 0; rounds < 4 && ((st = rd32(STATUS)) & (ST_ADC | ST_DAC2)); rounds++) {
+    if (!rounds)
+        vm_irq_mine(es.irq);                    /* (its own: not given to a DOS driver on the line, D4) */
     if (st & ST_ADC) {                          /* a half recorded */
         wr32(SERIAL, es.serial & ~S_R1INT);
         wr32(SERIAL, es.serial);

@@ -227,6 +227,7 @@ static void irq(struct trapframe *tf)
     u8 st;
     outb((u16)(sb.base + 4), 0x82);
     st = inb((u16)(sb.base + 5)) & 7;
+    vm_irq_mine(sb.irq);                        /* (an ISA card's edge line: its own, said or not, D4) */
     if (!st)                                    /* (nothing said: the playback's, as a card without the register) */
         st = 2;
     if (st & 4)                                 /* (the MPU-401's: over once its bytes are read) */

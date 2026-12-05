@@ -150,6 +150,8 @@ static void irq(struct trapframe *tf)
 {
     u32 st, rounds;
     for (rounds = 0; rounds < 4 && ((st = rd32(INT_STATUS)) & (ST_UART | ST_CH(0) | ST_CH(1))); rounds++) {
+    if (!rounds)
+        vm_irq_mine(cm.irq);                    /* (its own: not given to a DOS driver on the line, D4) */
     if (st & ST_UART)
         midi_mpu_drain();
     if (st & ST_CH(1)) {                        /* recording: a half filled */

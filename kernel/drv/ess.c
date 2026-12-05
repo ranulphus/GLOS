@@ -168,6 +168,7 @@ static int found(int hi, int lo, int b)
 static void irq(struct trapframe *tf)
 {
     inb((u16)(es.base + 0x0E));                 /* (acknowledged) */
+    vm_irq_mine(es.irq);                        /* (an ISA card's edge line: no other device asks on it, D4) */
     if (!es.running)
         return;
     es.irqs++;
