@@ -12,5 +12,8 @@ int dev_line_heard(int irq);            /* (kernel/vm/v86.c) the VM's interrupt 
 
 /* DOS wrote the configuration space a CF8h address selects (vm/vdev.c): a quiet device it writes to is its again. */
 void dev_dos_wrote(u32 cf8);
+void dev_dos_wrote_done(u32 cf8);      /* (D4) after that write: a device quieted by Interrupt Disable gets it back */
+int dev_quiet_line(int irq, int (*up)(int irq));       /* (D4) the device of DOS's holding a line up nobody serves,
+                                                   found and quieted: 1 if the line came down */
 
 #endif

@@ -285,7 +285,8 @@ class Background(subprocess.Popen):
 # (GLOS.EXE /RUN, /ROUNDTRIP, HIMEM's XMS mode, the DOS's COMMAND.COM under GLOS, a game's own disk, no GLOS at
 # all) is hosted only, and skipped.
 NATIVE = os.environ.get("LOOPA_NATIVE", "") not in ("", "0")   # (merge-gate.sh: 1 unless LOOPA_NATIVE=0, N7)
-NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=")
+NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=",
+                "/SHAREIRQ")                    # (/SHAREIRQ: the native loader parses it as GLOS.EXE does, D4)
 HX_TOOLS = ("UTEXIT.COM", "SERSAY.COM", "WAITSEC.COM", "REBOOT.COM", "VMODE.COM", "KEYWAIT.COM", "VECCHK.COM", "SBCHK.COM")
 _native_lock = threading.Lock()
 WATCOM = os.environ.get("WATCOM", os.path.expanduser("~/.local/opt/watcom-20260901"))    # (as run.py finds them)
@@ -9053,14 +9054,16 @@ def joy_case(profile, vcard, card):
                              "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
-def share_dos_case(profile, vcard, card):
+def share_dos_case(profile, vcard, card, early=False):
     """docs/devices.md, step D2's second half: a line GLOS shares with a device a DOS program drives. The CMI8738 is
     DOS's ([devices] off: made quiet at the start), GLOS.EXE /SHAREIRQ leads its line to the network card's, and
     SHAREDOS (tests/dos/sharedos.c) plays silence on it by bus master with its interrupt at each half, counting
     them in its own handler, five seconds over SSH: its configuration write gives the card back to DOS, and the
     line is then passed to the VM as well as to GLOS's network card. Its interrupts all come (22050 / 256 a second),
-    the network on the same line goes on (the SSH session the program runs in), and no storm is said."""
-    tag = "sharedos-%s-%s" % (profile, vcard)
+    the network on the same line goes on (the SSH session the program runs in), and no storm is said. early (D4):
+    SHAREDOS EARLY, its handler's EOI before it answers the card (as some packet drivers do): the same, and GLOS
+    never takes the line for one nobody serves (no irq-nobody, no irq-held)."""
+    tag = "sharedos-%s-%s%s" % (profile, vcard, "-early" if early else "")
     cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py audio: the CMI8738 DOS's", "[time]", "sntp = off", "[devices]",
                                       "off = 00:08.0"])
     agent = Agent(tag, profile, card, ["--card", vcard, "--sound", "cmi8738", "--file", cfg + "=/TEST/GLOS.CFG",
@@ -9069,7 +9072,7 @@ def share_dos_case(profile, vcard, card):
         "--cmd", "VECCHK check", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
     checks = {"listen": agent.listening()}
     try:
-        rc, out, _ = agent.ssh("C:\\TEST\\SHAREDOS.EXE 5", timeout=90)
+        rc, out, _ = agent.ssh("C:\\TEST\\SHAREDOS.EXE %s5" % ("EARLY " if early else ""), timeout=90)
         m = re.search(r"HX-SHAREDOS irq=(\d+) io=\w+ seconds=5 irqs=(\d+) others=(\d+)", out)
         checks["dos-irqs"] = rc == 0 and m is not None and 380 <= int(m.group(2)) <= 480
         lg = agent.log()
@@ -9085,10 +9088,73 @@ def share_dos_case(profile, vcard, card):
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     text = agent.wait()
-    checks["no-storm"] = "irq-storm" not in text and "GLOS-PANIC" not in text
+    checks["no-storm"] = "irq-storm" not in text and "GLOS-PANIC" not in text and "irq-nobody" not in text \
+        and "irq-held" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text) and hx_vecchk(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
+
+
+def share_stuck_case(profile, vcard, card, how="bios"):
+    """docs/devices.md, step D4 (2026-12-04): a line GLOS shares with a device of DOS's that asserts it with nobody
+    serving it, as the nc6000's IRQ 11 had (about a thousand interrupts a second, each ended at once by the BIOS's
+    handler, GLOS's network card on the line starved). The CMI8738 is DOS's ([devices] off), GLOS.EXE /SHAREIRQ leads
+    its line to the network card's, and SHAREDOS STUCK leaves it playing with its interrupt on, the line open on
+    DOS's PIC. how "bios": its vector the BIOS's, which (86Box's) masks the line at the first interrupt it doesn't
+    expect: the line then fires without end for GLOS, its storm guard tries to quiet the card (PCI 2.3's Interrupt
+    Disable) and else masks the line and polls the network card. how "eoi": a handler left resident that ends each
+    interrupt and nothing more, as the nc6000's BIOS did (a thousand a second): the guard sees the line still up
+    each time DOS ends it (GLOS-WARN irq-nobody), and with DOS's vector hooked leaves the card to DOS but polls
+    GLOS's network card on the line as well. Either way the network on the line goes on: SSH answers, 2 MB go up
+    and come back whole by SFTP (its time said), and no panic."""
+    import hashlib
+    tag = "sharestuck-%s-%s-%s" % (profile, vcard, how)
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py audio: the CMI8738 DOS's, left asserting", "[time]", "sntp = off",
+                                      "[devices]", "off = 00:08.0"])
+    agent = Agent(tag, profile, card, ["--card", vcard, "--sound", "cmi8738", "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/ow/dos/SHAREDOS.EXE=/TEST/SHAREDOS.EXE",
+        "--cmd", "SERSAY HX-START sharestuck", "--cmd", "C:\\TEST\\GLOS.EXE /SHAREIRQ", "--cmd", "SERSAY HX-DONE 0"],
+        timeout=600)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        rc, out, _ = agent.ssh("C:\\TEST\\SHAREDOS.EXE STUCK" + (" EOI" if how == "eoi" else ""), timeout=90)
+        m = re.search(r"HX-SHAREDOS stuck irq=(\d+) io=\w+ eoi=%d" % (how == "eoi"), out)
+        checks["stuck"] = rc == 0 and m is not None
+        line = m.group(1) if m else "?"
+        t0 = time.time()
+        while time.time() - t0 < 60 and not re.search(r"GLOS-WARN irq-(?:held|nobody) irq=%s[ :]" % line, agent.log()):
+            time.sleep(1)
+        time.sleep(3)
+        lg = agent.log()
+        held = "GLOS-WARN irq-held irq=%s: up a second while DOS has it masked" % line in lg
+        nob = re.search(r"GLOS-WARN irq-nobody irq=%s times=\d+ ticks=\d+ vector=\w+:" % line, lg) is not None
+        quiet = "GLOS-DEV line irq=%s down again" % line in lg
+        checks["seen"] = held or nob
+        checks["handled"] = quiet or held or "GLOS-WARN irq-nobody irq=%s not quieted: masked for DOS" % line in lg
+        info = " %s%s%s" % ("held" if held else "", "+nobody" if nob else "", "+quieted" if quiet else "")
+        checks["net"] = agent.ssh("glos ver", timeout=60)[0] == 0
+        up, got = os.path.join(ROOT, "out", tag, "up.bin"), os.path.join(ROOT, "out", tag, "got.bin")
+        open(up, "wb").write(os.urandom(2 * 1024 * 1024))
+        if os.path.exists(got):
+            os.remove(got)
+        t1 = time.time()
+        p = subprocess.run(["sftp", "-P", str(agent.port), "-i", agent.key, "-o", "IdentitiesOnly=yes",
+                            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                            "-o", "LogLevel=ERROR", "-b", "-", "glos@127.0.0.1"],
+                           input=("put %s /C/TEST/UP.BIN\nget /C/TEST/UP.BIN %s\n" % (up, got)).encode(),
+                           capture_output=True, timeout=600)
+        info += " sftp=%.0fs" % (time.time() - t1)
+        checks["sftp"] = p.returncode == 0 and os.path.exists(got) and \
+            hashlib.sha256(open(got, "rb").read()).digest() == hashlib.sha256(open(up, "rb").read()).digest()
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-storm"] = "GLOS-PANIC" not in text and "irq-storm" not in text
+    bad = [k for k, v in checks.items() if not v]
+    if bad:
+        info += " %r" % re.findall(r"GLOS-(?:WARN irq|DEV (?:quiet|keep|nobody|line|elcr)|PCI shareirq)[^\n]*", text)[:10]
+    return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "", info), not bad
 
 
 def mpu_hidden_case(profile, vcard, card):
@@ -19506,8 +19572,11 @@ def main():
                                                    ("bf6", "g200", "ne2kpci", "cs4236b", False)]
                                        if not a.profile or c[0] in a.profile], a.jobs)
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "sharedos" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
-            res += matrix(share_dos_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
-                          a.jobs)
+            res += matrix(share_dos_case, [c for c in [("bf6", "g200", "ne2kpci", False), ("bf6", "g200", "ne2kpci", True)]
+                                           if not a.profile or c[0] in a.profile], a.jobs)
+        if not os.environ.get("LOOPA_AUDIO_SOUND") or "sharestuck" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
+            res += matrix(share_stuck_case, [c for c in [("bf6", "g200", "ne2kpci", "bios"), ("bf6", "g200", "ne2kpci", "eoi")]
+                                             if not a.profile or c[0] in a.profile], a.jobs)
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "mpuhide" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
             res += matrix(mpu_hidden_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
                           a.jobs)

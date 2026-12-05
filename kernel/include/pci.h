@@ -20,6 +20,9 @@ struct pci_dev {
     u16 sub_vendor, sub_device;         /* a device's subsystem (the board's maker and model; 0 none) */
     u32 bar[6];                         /* its base address registers (a bridge has 2, a CardBus bridge 1: the rest 0) */
     u32 bar_size[6];                    /* ... their sizes, found as GLOS started (0: none, or a 64-bit BAR's upper half) */
+    u8 intx_off;                        /* (D4) quieted by PCI 2.3's Interrupt Disable: 1; 2 given back, cleared after
+                                           DOS's write (dev_dos_wrote_done) */
+    u8 dos_touched;                     /* (D4) its configuration written by DOS since GLOS started (a driver set it up) */
 };
 
 u32 pci_read32(u32 bus, u32 dev, u32 fn, u32 reg);

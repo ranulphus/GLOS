@@ -412,6 +412,41 @@ static int smb_quiet(struct pci_dev *d, const char **how)
     return 0;
 }
 
+/* Intel PRO/Wireless 2200BG and 2915ABG (8086:4220, 4223, 4224), which no DOS driver drives: the nc6000's IRQ 11,
+   2026-12-04, shared with GLOS's network card and AC'97, about a thousand interrupts a second with nobody serving
+   them (GLOS's diagnostic of that night, D4). Its interrupts masked at CSR_INTA_MASK (BAR 0 + 0Ch) and what it asked
+   acknowledged at CSR_INTA (+08h), as ipw2200 does; its bus mastering off and PCI 2.3's Interrupt Disable set. */
+static int ipw_match(const struct pci_dev *d)
+{
+    return d->vendor == 0x8086 && (d->device == 0x4220 || d->device == 0x4223 || d->device == 0x4224);
+}
+
+static int ipw_quiet(struct pci_dev *d, const char **how)
+{
+    volatile u32 *r;
+    u32 cmd = pci_read32(d->bus, d->dev, d->fn, 4), inta, mask;
+    if ((d->bar[0] & 1) || !(d->bar[0] & ~15u)) {
+        *how = "no-bar";
+        return -1;
+    }
+    if (!(cmd & 2)) {
+        *how = "off";
+        return 0;
+    }
+    if (!(r = mm_dev_map(d->bar[0] & ~15u, 4096))) {
+        *how = "no-memory";
+        return -1;
+    }
+    inta = r[0x08 / 4], mask = r[0x0C / 4];
+    r[0x0C / 4] = 0;
+    r[0x08 / 4] = inta;
+    pci_write32(d->bus, d->dev, d->fn, 4, (cmd & 0xFFFFu & ~4u) | 0x400u);
+    kprintf("GLOS-DEV ipw2200 inta=%08x mask=%08x cmd=%04x -> %04x\n", inta, mask, cmd & 0xFFFF,
+            pci_read32(d->bus, d->dev, d->fn, 4) & 0xFFFF);
+    *how = "masked";
+    return 0;
+}
+
 static const struct quiet quiets[] = {
     { "uhci", uhci_match, uhci_quiet },
     { "ohci", ohci_match, ohci_quiet },
@@ -423,6 +458,7 @@ static const struct quiet quiets[] = {
     { "es1371", es_match, es_quiet },
     { "ich97", ich_match, ich_quiet },
     { "via-ac97", via_match, via_quiet },
+    { "ipw2200", ipw_match, ipw_quiet },
 };
 
 /* ---- lines */
@@ -480,10 +516,67 @@ void dev_dos_wrote(u32 cf8)
 {
     struct pci_dev *d = pci_by_addr(cf8);
     char a[12];
+    if (d)
+        d->dos_touched = 1;                     /* (D4: a DOS driver set it up, so it may be serving it) */
     if (!d || d->keeper != DEV_QUIET)
         return;
     d->keeper = DEV_DOS;
+    if (d->intx_off)
+        d->intx_off = 2;                        /* (its Interrupt Disable cleared once DOS's write is done) */
     kprintf("GLOS-DEV given-back %s id=%04x:%04x to=dos irq=%u\n", addr(d, a, sizeof a), d->vendor, d->device, d->irq);
     if (pci_uses_line(d))
         vm_line_dos(d->irq);                    /* (a line of GLOS's it shares: DOS's driver is given its interrupts too) */
+}
+
+/* (D4) A device quieted by Interrupt Disable, given back by a write of DOS's: the bit cleared after the write, which
+   may have been the command register as read, the bit in it. */
+void dev_dos_wrote_done(u32 cf8)
+{
+    struct pci_dev *d = pci_by_addr(cf8);
+    u32 cmd;
+    if (!d || d->intx_off != 2)
+        return;
+    d->intx_off = 0;
+    cmd = pci_read32(d->bus, d->dev, d->fn, 4) & 0xFFFFu;
+    pci_write32(d->bus, d->dev, d->fn, 4, cmd & ~0x400u);   /* (the status half written as 0: its bits stay) */
+}
+
+/* D4 (2026-12-04): a line DOS ends while it stays up (kernel/vm/v86.c's guard): a device of DOS's asserting it with
+   nobody serving it. The functions of DOS's on the line that say so (PCI 2.3's Interrupt Status, status bit 3) are
+   tried first, else each in turn: PCI 2.3's Interrupt Disable set (command bit 10, where the bit sticks), and the
+   line looked at. One that wasn't it (the line still up, its status not asserting) is put back as it was, a moment
+   later: so a device a DOS driver serves loses nothing, and the one that holds the line up with nobody serving it
+   (whether a DOS driver set it up or not: the line up after every one of DOS's ends says nobody does) is kept
+   quiet. Config space only: called at an interrupt. 1 if the line came down. */
+int dev_quiet_line(int irq, int (*up)(int irq))
+{
+    struct pci_dev *o, *c[16];
+    u32 n = 0, i, k, said = 0, pass;
+    char a[12];
+    for (pass = 0; pass < 2 && !n; pass++)
+        for (i = 0; (o = pci_at((int)i)) != NULL && n < 16; i++)
+            if (pci_uses_line(o) && o->irq == irq && o->keeper == DEV_DOS
+                && (pass || (pci_read32(o->bus, o->dev, o->fn, 4) >> 16 & 0x08)))
+                c[n++] = o;
+    said = pass == 1;                           /* (the first pass found it by its status) */
+    for (k = 0; k < n; k++) {
+        u32 cmd = pci_read32(c[k]->bus, c[k]->dev, c[k]->fn, 4) & 0xFFFFu;
+        o = c[k];
+        pci_write32(o->bus, o->dev, o->fn, 4, cmd | 0x400u);
+        if (!(pci_read32(o->bus, o->dev, o->fn, 4) & 0x400u)) {
+            kprintf("GLOS-DEV keep %s id=%04x:%04x irq=%d why=no-intx\n", addr(o, a, sizeof a), o->vendor, o->device, irq);
+            continue;
+        }
+        if (up(irq) && !said) {                 /* (not it: as it was) */
+            pci_write32(o->bus, o->dev, o->fn, 4, cmd);
+            continue;
+        }
+        o->keeper = DEV_QUIET;
+        o->intx_off = 1;
+        kprintf("GLOS-DEV quiet %s id=%04x:%04x class=%02x%02x irq=%d how=intx why=nobody%s\n", addr(o, a, sizeof a),
+                o->vendor, o->device, o->class, o->subclass, irq, o->dos_touched ? " dos-set-up" : "");
+        if (!up(irq))
+            return 1;
+    }
+    return !up(irq);
 }

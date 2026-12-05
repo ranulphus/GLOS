@@ -192,3 +192,49 @@ The owner's choice after phase H's tier 2: OPTi first, then this.
   the same line goes on. The storm guard has no test of its own yet: no emulated device can be made to hold a
   line up.
 
+## Step D4, its first part: lines nobody serves (2026-12-05)
+
+The owner, 2026-12-04: "Other operating systems don't crash or lose devices just because something else decides
+to share their IRQ." The nc6000 that night: IRQ 11 shared by GLOS's network card and AC'97 with the modem and the
+Intel 2200BG WiFi card, which DOS keeps and has no driver for. One of those held the line up; D2 passed each
+interrupt to the VM, whose BIOS handler ended it at once, about a thousand a second, under the storm guard's
+20,000; the network card on the line received at 1 KB/s.
+
+What D2 missed, and what is now done (`kernel/vm/v86.c`, `kernel/drv/dev.c`):
+
+- **A line DOS ends while it stays up.** On a level-triggered line (the chipset's ELCR says which, 4D0h-4D1h; a PC
+  with none has edge lines only and nothing changes), GLOS reads the real PIC's request register when DOS's EOI
+  ends a passed interrupt. Still up, and the next interrupt claimed by no driver of GLOS's: one more of a row.
+  (A DOS driver ends its own device's interrupt before its EOI, so its line is down by then; a driver of GLOS's
+  holding the line masked for its thread's work is not counted.) 500 in a row over a second or more is a device
+  nobody serves: `GLOS-WARN irq-nobody`.
+- **The device found and quieted.** Each function of DOS's on the line, those whose PCI 2.3 status says they
+  assert first: PCI 2.3's Interrupt Disable set and the line looked at. The one whose silence brings the line
+  down stays quiet (`GLOS-DEV quiet ... how=intx why=nobody`); the rest are put back at once. A DOS program's
+  configuration write gives it back to DOS, its Interrupt Disable cleared after the write.
+- **None could be quieted** (a chip without Interrupt Disable): the line is masked for DOS, as Linux disables a
+  line nobody cared for, and GLOS's drivers on it are called from the tick (`not quieted: masked for DOS`).
+- **A line DOS keeps masked.** Before, an interrupt on a line DOS had masked was not passed and the line was not
+  masked either: a device holding it up fired without end until the storm guard masked it for good, DOS's
+  devices on it lost. Now such a line is *held*: masked until DOS opens it again, GLOS's drivers on it called
+  from the tick. Held a second with the line up all along, the device is looked for and quieted as above
+  (`GLOS-WARN irq-held`). 86Box's BIOS masks a line at its first unexpected interrupt: this is that case.
+- **A storm** (the old guard) tries to quiet the device first, before masking the line.
+- The Intel 2200BG/2915ABG's quiet driver (GLOS's diagnostic of that night): its interrupts masked at the chip,
+  bus mastering off, Interrupt Disable set, when GLOS takes a line it shares.
+
+Tests (`loopa-audio`): `share_stuck_case` with 86Box's CMI8738 DOS's on the network card's line (`/SHAREIRQ`,
+natively now too), SHAREDOS STUCK leaving it playing with nobody serving it: `bios` (86Box's BIOS masks the line:
+held, the network at full speed) and `eoi` (a resident handler ending each interrupt a tenth of a millisecond
+later, as the nc6000's BIOS did: irq-nobody within a second, masked for DOS, the network at full speed). 2 MB up
+and back by SFTP in 5 seconds in both. Without D4 (main's kernel) both end in the storm guard within 90 ms, the
+line masked for good (DOS's devices on it lost; the network polled). `share_dos_case` (a DOS driver serving its
+own card on the line) unchanged, and with an early EOI (SHAREDOS EARLY: the EOI before the card is answered, as
+some packet drivers do) nothing is counted: a line served goes down between its interrupts, and the tick samples
+it while a row is being counted (any sample down ends the row), where a line nobody serves never goes down.
+
+Still to do in D4: `glos irq` (each line's devices, keepers and counts), every GLOS handler saying "mine"
+(`vm_irq_mine`) and the network drivers' own interrupt off and on (`net.c`), the sound drivers' (GLOS's), the
+nc6000 and the T42 on real silicon. And a question: a session's end puts DOS's PIC mask back as the session found
+it (`kernel/vm/session.c`), so a resident DOS driver loaded in a session loses the line it opened.
+

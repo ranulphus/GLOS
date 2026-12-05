@@ -18,6 +18,7 @@
 #include "bdisk.h"
 #include "cache.h"
 #include "cmdcom.h"
+#include "dev.h"
 #include "display.h"
 #include "dos.h"
 #include "dpmi.h"
@@ -50,6 +51,12 @@
 static u16 kernel_lines = (1u << 1) | (1u << 2) | (1u << 8) | (1u << 12);
 static u16 kernel_masked;
 static u16 dos_lines, storm_lines;             /* (step D2: lines a DOS device shares; lines a storm masked: below) */
+static u16 deaf_lines;                          /* (D4: DOS's own lines masked for good, nobody serving them: below) */
+static u16 level_lines, up_lines;               /* (D4: the ELCR's level lines; those up when DOS last ended them) */
+static u8 level_read;
+static u32 still_n[16], still_since[16];
+static u16 held_lines, held_tried;              /* (D4: masked while DOS has them masked; held long and quieting tried) */
+static u32 held_since[16];
 
 struct vm vm;
 static struct trapframe start_frame;
@@ -358,8 +365,11 @@ u32 vm_timer_state(char *buf, u32 max)
 
 void vm_sync_mask(void)
 {
-    u16 m = (u16)(((vpic_imr(&vm.pic) | vm.pic.inflight) & ~kernel_lines) | (kernel_masked & kernel_lines)
-                  | (dos_lines & kernel_lines & vm.pic.inflight) | (storm_lines & kernel_lines));
+    u16 m;
+    held_lines &= vpic_imr(&vm.pic);            /* (D4: DOS has opened it: no longer held) */
+    held_tried &= held_lines;
+    m = (u16)(((vpic_imr(&vm.pic) | vm.pic.inflight) & ~kernel_lines) | (kernel_masked & kernel_lines)
+              | (dos_lines & kernel_lines & vm.pic.inflight) | (storm_lines & kernel_lines) | deaf_lines | held_lines);
     if (m != vm.phys_mask) {
         vm.phys_mask = m;
         pic_set_mask(m);
@@ -402,15 +412,36 @@ void vm_irq_mine(int irq)
         mine_lines |= (u16)(1u << irq);
 }
 
+static void still(int irq);
+static int line_up(int irq);
+
+/* (D4) The VM's vector for the line, for the log. */
+static void vector_of(int irq, u32 *seg, u32 *off)
+{
+    u32 v = irq < 8 ? 8u + (u32)irq : 0x70u + (u32)irq - 8;
+    *seg = vm_rd16(v * 4 + 2), *off = vm_rd16(v * 4);
+}
+
 static void chained(struct trapframe *tf)
 {
     u32 irq = (tf->vec - IRQ_BASE_MASTER) & 15, k;
     mine_lines &= (u16)~(1u << irq);
     for (k = 0; k < CHAIN && chain[irq][k]; k++)
         chain[irq][k](tf);
+    if (mine_lines & (1u << irq)) {
+        up_lines &= (u16)~(1u << irq);          /* (D4: GLOS's device it was) */
+        still_n[irq] = 0;
+    } else if (dos_lines & (1u << irq)) {
+        still((int)irq);
+    }
     if (!(dos_lines & (1u << irq)) || (storm_lines & (1u << irq)) || (mine_lines & (1u << irq)))
         return;
     if (++line_n[irq] >= STORM) {
+        if (dev_quiet_line((int)irq, line_up)) {
+            line_n[irq] = 0;                    /* (D4: the storm's device of DOS's quieted, the line down again) */
+            kprintf("GLOS-DEV line irq=%u down again: a storm's device quieted\n", irq);
+            return;
+        }
         storm_lines |= (u16)(1u << irq);
         kprintf("GLOS-WARN irq-storm irq=%u in=%u ticks: masked, its GLOS drivers polled\n", irq,
                 timer_ticks() - line_since);
@@ -423,7 +454,124 @@ static void chained(struct trapframe *tf)
         vpic_raise_hw(&vm.pic, irq);
         vm_sync_mask();
         vm_kick();
+    } else {                                    /* (D4: DOS has it masked. Not passed, as before, but held masked
+                                                   until DOS opens it again, GLOS's drivers on it called from the
+                                                   tick: a level line a device of DOS's holds up otherwise fires
+                                                   without end, a storm masking it for good, DOS's devices on it
+                                                   lost; 86Box's BIOS masks a line at its first unexpected
+                                                   interrupt) */
+        if (!(held_lines & (1u << irq)))
+            held_since[irq] = timer_ticks();
+        held_lines |= (u16)(1u << irq);
+        vm_sync_mask();
     }
+}
+
+/* D4 (2026-12-04; the owner: "Other operating systems don't crash or lose devices just because something else
+   decides to share their IRQ"). A level-triggered line (the chipset's ELCR says which: PCI's) that DOS's handler
+   ends while it stays up, and whose next interrupt no driver of GLOS's claims, is a device asserting it with nobody
+   serving it: the nc6000's IRQ 11 that night, about a thousand a second, each passed to the VM and ended there at
+   once by the BIOS's handler, with GLOS's network card on the line. Today's storm guard (STORM a second) never sees
+   that rate. A DOS driver ends its device's interrupt before its EOI, so its line is down by then; a driver of
+   GLOS's holding its line masked for its thread's work (kernel_masked) may have its own device up: not counted
+   then. After STILL_N of them in a row over a second at least: dev.c finds the device by its status, or by trying
+   each of DOS's on the line in turn, and quiets it by PCI 2.3's Interrupt Disable, if the line's vector is still
+   the BIOS's (no DOS driver hooked it). The line come down, all is as before. Else, a line of GLOS's drivers is
+   masked for DOS (the storm's way: its drivers called from the tick), or keeps going to DOS with GLOS's drivers
+   called from the tick too (a DOS driver hooked it); a line of DOS's alone is masked for good if its vector is
+   the BIOS's. Edge-triggered lines (ISA's, the ELCR's 0s, every line of a PC with no ELCR) are left to their
+   own watches (rtc_watch, uart's). */
+#define STILL_N 500
+
+static void elcr_init(void)
+{
+    u8 lo = inb(0x4D0), hi = inb(0x4D1);
+    level_read = 1;
+    if (lo == 0xFF && hi == 0xFF)
+        return;                                 /* (no ELCR: an ISA PC, every line edge-triggered) */
+    level_lines = (u16)((lo | hi << 8) & ~0x2107u);     /* (0, 1, 2, 8 and 13 are edge-triggered on any PC) */
+    kprintf("GLOS-DEV elcr level=%04x\n", level_lines);
+}
+
+/* The line's level now at the real PIC: its request register (a masked line's request shows too). */
+static int line_up(int irq)
+{
+    u16 port = irq < 8 ? 0x20 : 0xA0;
+    u32 f = irq_save();
+    u8 v;
+    outb(port, 0x0A);
+    v = inb(port);
+    irq_restore(f);
+    return v >> (irq & 7) & 1;
+}
+
+/* (from the tick) A line being counted, or held, seen down: served after all (a DOS driver that ends the interrupt
+   before it answers its device, as some packet drivers do: its line is up at the EOI, down a moment later). A line
+   nobody serves is never down. */
+static void lines_sample(u32 now)
+{
+    u32 irq;
+    for (irq = 3; irq < 16; irq++)
+        if ((still_n[irq] || (held_lines >> irq & 1)) && !line_up((int)irq)) {
+            still_n[irq] = 0;
+            up_lines &= (u16)~(1u << irq);
+            held_since[irq] = now;
+        }
+}
+
+/* (vdev.c) DOS's EOIs: the lines no longer in flight. */
+void vm_lines_ended(u16 ended)
+{
+    u32 irq;
+    u16 w;
+    if (!level_read)
+        elcr_init();
+    w = (u16)(ended & level_lines & ~storm_lines & ~deaf_lines);
+    for (irq = 3; w && irq < 16; irq++) {
+        if (!(w >> irq & 1))
+            continue;
+        if ((kernel_masked >> irq & 1) || !line_up((int)irq)) {
+            up_lines &= (u16)~(1u << irq);
+            still_n[irq] = 0;
+        } else {
+            up_lines |= (u16)(1u << irq);
+        }
+    }
+}
+
+static void nobody(int irq)
+{
+    u32 seg, off;
+    int mine = (kernel_lines >> irq & 1) != 0;
+    u16 bit = (u16)(1u << irq);
+    vector_of(irq, &seg, &off);
+    kprintf("GLOS-WARN irq-nobody irq=%d times=%u ticks=%u vector=%04x:%04x: the line stays up after DOS ends it, "
+            "nobody serving the device that asserts it\n", irq, still_n[irq], timer_ticks() - still_since[irq], seg, off);
+    still_n[irq] = 0;
+    up_lines &= (u16)~bit;
+    if (dev_quiet_line(irq, line_up)) {
+        kprintf("GLOS-DEV line irq=%d down again\n", irq);
+        return;
+    }
+    if (mine)                                   /* (Linux's "nobody cared": the line off for DOS, whose handler ends */
+        storm_lines |= bit;                     /* it with the line up every time; GLOS's drivers on it polled) */
+    else
+        deaf_lines |= bit;
+    kprintf("GLOS-WARN irq-nobody irq=%d not quieted: masked for DOS%s\n", irq, mine ? ", GLOS's drivers on it polled" : "");
+    vm_sync_mask();
+}
+
+/* An interrupt of the line nobody of GLOS's claimed: after DOS ended the last with the line up, one more of a row. */
+static void still(int irq)
+{
+    u32 now = timer_ticks();
+    if (!(up_lines >> irq & 1))
+        return;
+    up_lines &= (u16)~(1u << irq);
+    if (still_n[irq]++ == 0)
+        still_since[irq] = now;
+    if (still_n[irq] >= STILL_N && now - still_since[irq] >= 1024)
+        nobody(irq);
 }
 
 /* A line of GLOS's is a DOS device's too (dev.c: at the line rule, or a quiet device given back to DOS). */
@@ -442,6 +590,8 @@ void vm_lines_tick(void)
 {
     u32 now = timer_ticks(), irq, k;
     struct trapframe f;
+    if (level_lines)
+        lines_sample(now);                      /* (D4) */
     if (!dos_lines)
         return;
     memset(&f, 0, sizeof f);
@@ -453,7 +603,17 @@ void vm_lines_tick(void)
     for (irq = 1; irq < 16; irq++) {
         if (!(dos_lines & kernel_lines & (1u << irq)))
             continue;
-        if (!(storm_lines & (1u << irq))
+        if ((held_lines & (1u << irq)) && !(held_tried & (1u << irq)) && now - held_since[irq] >= 1024
+            && line_up((int)irq)) {             /* (D4: held a second, the line up all along: nobody serves it) */
+            held_tried |= (u16)(1u << irq);
+            kprintf("GLOS-WARN irq-held irq=%u: up a second while DOS has it masked; its GLOS drivers polled\n", irq);
+            if (dev_quiet_line((int)irq, line_up)) {
+                kprintf("GLOS-DEV line irq=%u down again\n", irq);
+                held_lines &= (u16)~(1u << irq);
+                vm_sync_mask();
+            }
+        }
+        if (!(storm_lines & (1u << irq)) && !(held_lines & (1u << irq))
             && !((vm.pic.inflight >> irq & 1) && now - flight_since[irq] >= STALL))
             continue;
         f.vec = IRQ_BASE_MASTER + irq;
@@ -537,6 +697,8 @@ static void vm_irq_line(struct trapframe *tf)
                                                    core/timer.c: when no program has the timer's ports) */
         app_irq0();                             /* (apps whose timer is the PC's count it too) */
     }
+    if (irq >= 3)
+        still(irq);                             /* (D4: a line of DOS's alone, nobody serving its device) */
     vm.phys_mask |= (u16)(1u << irq);
     pic_set_mask(vm.phys_mask);
     vpic_raise_hw(&vm.pic, irq);

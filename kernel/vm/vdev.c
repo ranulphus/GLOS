@@ -220,6 +220,8 @@ static void pci_out(u16 port, u32 v, int w)
         outw(port, (u16)v);
     else
         outb(port, (u8)v);
+    if (port >= 0xCFC)
+        dev_dos_wrote_done(vm.pci_addr);        /* (D4: Interrupt Disable given back after DOS's own write) */
 }
 
 /* ---- byte devices */
@@ -254,10 +256,14 @@ static u8 dev_inb(u16 port)
 static void dev_outb(u16 port, u8 v)
 {
     switch (port) {
-    case 0x20: case 0x21: case 0xA0: case 0xA1:
+    case 0x20: case 0x21: case 0xA0: case 0xA1: {
+        u16 was = vm.pic.inflight;
         vpic_write(&vm.pic, port, v);
+        if (was & ~vm.pic.inflight)
+            vm_lines_ended((u16)(was & ~vm.pic.inflight));     /* (D4: a line DOS ends that stays up) */
         vm_sync_mask();
         return;
+    }
     case 0x60: case 0x64:
         vkbc_out(port, v);
         return;

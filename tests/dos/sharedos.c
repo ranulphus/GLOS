@@ -6,6 +6,14 @@
  * the card is DOS's again (a quiet device given back: its line is then passed to DOS as well as to GLOS).
  *     SHAREDOS [seconds]          (5 by default)
  *     HX-SHAREDOS irq=N io=XXXX seconds=N irqs=N others=N
+ *     SHAREDOS EARLY [seconds]    (D4: as the first, its handler's EOI sent before the card is answered, as some
+ *                                  packet drivers do: GLOS must not take its line for one nobody serves)
+ *     SHAREDOS STUCK [EOI]        (D4, 2026-12-04: the card left playing with its interrupt on and nobody serving
+ *                                  it, as the nc6000's IRQ 11 had a device of DOS's: the line open on DOS's PIC,
+ *                                  and the program gone at once. Its vector left the BIOS's (86Box's masks the line
+ *                                  at the first unexpected interrupt), or with EOI a handler of its own left
+ *                                  resident that ends each interrupt and nothing more (as the nc6000's BIOS did))
+ *     HX-SHAREDOS stuck irq=N io=XXXX eoi=0|1
  * The CMI8738's registers (16-bit accesses: its PCI I/O decodes them): FUNCTRL0 00h (channel 0's enable bit 16, its
  * reset bit 18, its direction bit 0), FUNCTRL1 04h (channel 0's rate, bits 12-10; the bus master's request, bit 4;
  * the legacy SB's voice, bit 3), CHFORMAT 08h (channel 0's format, bits 1-0: 3, 16-bit stereo), INT_HLDCLR 0Ch
@@ -37,8 +45,50 @@ static void ser(const char *s)
     }
 }
 
+static unsigned pit_now(void)
+{
+    unsigned lo, hi;
+    outp(0x43, 0x00);
+    lo = inp(0x40);
+    hi = inp(0x40);
+    return lo | hi << 8;
+}
+
+static void __interrupt __far eoi_only(void)
+{
+    unsigned start = pit_now(), n;
+    for (n = 0; n < 20000u && (unsigned)(start - pit_now()) < 300u; n++)
+        ;                                       /* (about a tenth of a millisecond, by the timer's count: slow to come
+                                                   round, as the nc6000's was, a thousand a second there; 86Box's ends
+                                                   one in microseconds otherwise, a storm for GLOS's own guard) */
+    if (line >= 8)
+        outp(0xA0, 0x20);
+    outp(0x20, 0x20);
+}
+
+/* (STUCK EOI) the line kept open on DOS's PIC, as the nc6000's BIOS kept its IRQ 11: a session's end puts the PIC's
+   mask back as the session found it (kernel/vm/session.c), so each tick opens it again. */
+static void (__interrupt __far *old8)(void);
+static void __interrupt __far tick_open(void)
+{
+    if (line >= 8) {
+        outp(0xA1, inp(0xA1) & ~(1 << (line - 8)));
+        outp(0x21, inp(0x21) & ~4);
+    } else {
+        outp(0x21, inp(0x21) & ~(1 << line));
+    }
+    _chain_intr(old8);
+}
+
+static int early;
+
 static void __interrupt __far isr(void)
 {
+    if (early) {                                /* (the EOI first: the line still up, answered after) */
+        if (line >= 8)
+            outp(0xA0, 0x20);
+        outp(0x20, 0x20);
+    }
     if (inpw(io + 0x10) & 1) {                  /* its channel's half: acknowledged */
         unsigned h = inpw(io + 0x0E);
         outpw(io + 0x0E, h & ~1u);
@@ -47,6 +97,8 @@ static void __interrupt __far isr(void)
     } else {
         others++;
     }
+    if (early)
+        return;
     if (line >= 8)
         outp(0xA0, 0x20);
     outp(0x20, 0x20);
@@ -56,10 +108,14 @@ int main(int argc, char **argv)
 {
     union REGS r;
     unsigned char bus, devfn, vec, pic_was;
-    unsigned seconds = argc > 1 ? atoi(argv[1]) : 5, h;
+    int stuck = argc > 1 && !stricmp(argv[1], "STUCK"), eoi = stuck && argc > 2 && !stricmp(argv[2], "EOI");
+    unsigned seconds, h;
     unsigned long phys, bar, start;
     char out[120];
     volatile unsigned long far *ticks = (volatile unsigned long far *)MK_FP(0x40, 0x6C);
+
+    early = argc > 1 && !stricmp(argv[1], "EARLY");
+    seconds = early ? (argc > 2 ? atoi(argv[2]) : 5) : argc > 1 && !stuck ? atoi(argv[1]) : 5;
 
     memset(&r, 0, sizeof r);
     r.w.ax = 0xB102;                            /* the CMI8738 */
@@ -94,7 +150,8 @@ int main(int argc, char **argv)
     vec = (unsigned char)(line < 8 ? 8 + line : 0x70 + line - 8);
     old = _dos_getvect(vec);
     _disable();
-    _dos_setvect(vec, isr);
+    if (!stuck || eoi)
+        _dos_setvect(vec, eoi ? eoi_only : isr);
     if (line >= 8) {
         pic_was = (unsigned char)inp(0xA1);
         outp(0xA1, pic_was & ~(1 << (line - 8)));
@@ -119,6 +176,21 @@ int main(int argc, char **argv)
     outpw(io + 0x0E, inpw(io + 0x0E) & ~1u);
     outpw(io + 0x0E, inpw(io + 0x0E) | 1u);     /* its interrupt */
     outpw(io + 0x02, (inpw(io + 0x02) & ~4u) | 1u);     /* on */
+    if (stuck) {                                /* (left so: the buffer is DOS's memory again, read, never written) */
+        sprintf(out, "HX-SHAREDOS stuck irq=%u io=%x eoi=%d\r\n", line, io, eoi);
+        ser(out);
+        fputs(out, stdout);
+        if (eoi) {                              /* (resident: the handler's code and the buffer the card reads) */
+            union REGS k;
+            old8 = _dos_getvect(8);
+            _dos_setvect(8, tick_open);
+            memset(&k, 0, sizeof k);
+            k.w.ax = 0x3100;                    /* (DOS 31h: the whole program kept, as its PSP says) */
+            k.w.dx = *(unsigned far *)MK_FP(_psp, 2) - _psp;
+            int86(0x21, &k, &k);
+        }
+        return 0;
+    }
     start = *ticks;
     while (*ticks - start < (unsigned long)seconds * 182UL / 10UL) {
     }

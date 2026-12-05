@@ -136,6 +136,7 @@ void vm_idle(u32 until);                        /* block until a deliverable IRQ
 void vm_set_a20(int on);
 u16 vm_rd16_a20(u32 lin);                       /* a word of the VM's memory, the HMA's as with A20 on (any context) */
 void vm_sync_mask(void);                        /* the physical IMR from the virtual one */
+void vm_lines_ended(u16 ended);                 /* (D4) DOS's EOIs: the lines no longer in flight (vdev.c) */
 void vm_direct(int on);                         /* a direct-mode session begins (1) or ends (0) */
 void vm_claim_irq(int irq, void (*fn)(struct trapframe *));    /* the line becomes the kernel's */
 void vm_unclaim_irq(int irq);                   /* ... and the system VM's again (the SB16's, for a session) */
