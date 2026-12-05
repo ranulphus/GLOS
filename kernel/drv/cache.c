@@ -466,7 +466,6 @@ static void learn_v(struct drive *d, u32 al, u32 n)
         d->val_zero = 0, d->val_known = 1;
 }
 
-/* Sectors [lba, lba + n) of q's drive to linear dst, by one BIOS call; *got: how many it did. */
 /* n sectors at lba of drive d to or from linear dst by GLOS's IDE driver: 0, or the BIOS's error (AH) + 100h
    with the sectors done in *got. */
 static u32 ide_io(struct drive *d, u32 lba, u32 n, u32 dst, u32 *got, int writing)

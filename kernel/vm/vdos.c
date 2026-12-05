@@ -173,6 +173,8 @@ struct nvol {
        the drive is used and again when the BIOS says it changed */
     int removable, mounted, line;               /* line: 1 the drive has a change line, 0 not, -1 not asked */
     u32 used_at, failed_at;
+    u32 slow_at;                                /* (rw_here) the first of its disk's resets in this minute, 0 none */
+    unsigned resets_seen, slow_from;            /* ... the resets counted so far, and before that minute's first */
     struct bi_disk geo;
     struct kmutex mx;                           /* its fsv calls, one thread's at a time (N6a: the system VM's,
                                                    the native machines', DISK's) */
@@ -237,8 +239,15 @@ static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *
     /* Slow: commands that time out again and again (each ten seconds, then a reset and the sectors a sector a
        block), though the BIOS's own calls on the same disk are quick: the P3's ALi M5229 and Maxtor 6L020J1,
        whose writes under GLOS's driver took minutes for a DOS program's few files (2026-12-05). The third reset
-       on a disk hands its volume to the BIOS's calls, as a failure does below, for the rest of this start. */
-    if (!r && n->bd && n->dev->resets >= 3) {
+       within a minute on a disk hands its volume to the BIOS's calls, as a failure does below, for the rest of this
+       start: a drive sick now, not three timeouts a day apart on a PC up for days (ROSS's review). */
+    if (!r && n->bd && n->dev->resets != n->resets_seen) {
+        u32 now = timer_ticks();
+        if (!n->slow_at || now - n->slow_at > 60 * 1024)    /* (a new minute: this reset its first) */
+            n->slow_at = now | 1, n->slow_from = n->resets_seen;
+        n->resets_seen = n->dev->resets;
+    }
+    if (!r && n->bd && n->dev->resets - n->slow_from >= 3) {
         kprintf("GLOS-NATIVE ide-slow disk=%02x resets=%u: the BIOS's calls from now on\n", (u32)n->bd->dl,
                 n->dev->resets);
         n->dev = 0;
