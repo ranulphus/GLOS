@@ -680,10 +680,13 @@ int main(int argc, char **argv)
         idle_first();
     }
     if (!strcmp(mode, "dos")) {
-        glos_thread(key_waiter, 0, 0, 0);
-        glos_thread(spinner, &j[0], 0, 0);
+        /* (said before the thread that waits in DOS for good is made: this printf goes through DOS too, and DOS
+           takes one call at a time, so once that thread is in, the line waits behind it for ever. Which got in
+           first was the threads' timing: 2 runs in 3 on bf6 with P1's scheduling, 2026-12-05) */
         printf("THR waiting\n");
         fflush(stdout);
+        glos_thread(key_waiter, 0, 0, 0);
+        glos_thread(spinner, &j[0], 0, 0);
         idle_first();
     }
     if (!strcmp(mode, "quick")) {

@@ -13194,7 +13194,12 @@ def ndos_job_case(profile, card):
             if not (checks["stdout"] and checks["stderr"] and checks["code"]):
                 info += " rc=%d out=%r err=%r" % (rc, out[-120:], err[-120:])
             rc2, _, _ = agent.ssh("SERSAY HX-NDJOB com1 from a machine")
-            log = agent.log()
+            t0 = time.time()                    # (the log's lines go out by a pump after the job's end: not always
+            while time.time() - t0 < 10:        # there when ssh returns, 1 run in 3 on bf6, 2026-12-05)
+                log = agent.log()
+                if "\nHX-NDJOB com1 from a machine\n" in log and "GLOS-NDOS end prog=SERSAY.COM" in log:
+                    break
+                time.sleep(0.3)
             checks["com1"] = rc2 == 0 and "\nHX-NDJOB com1 from a machine\n" in log \
                 and "GLOS-NDOS end prog=SERSAY.COM" in log
             if not checks["com1"]:
