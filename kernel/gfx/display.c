@@ -1348,7 +1348,7 @@ static void savage_settle(void)
     static volatile u32 *mmio;
     static struct pci_dev *pd;
     static int looked;
-    u32 fifo, miu, st, misc, cmd;
+    u32 fifo, miu, st, misc, cmd, cmd0;
     u8 cr66;
     if (!looked) {
         looked = 1;
@@ -1363,8 +1363,9 @@ static void savage_settle(void)
     outb(0x3C5, 0x06);
     mmio[0x48C18 / 4] &= 0x3FF0;                /* BCI_CNTL: the BCI, COB and shadow status updates off */
     mmio[0x48C0C / 4] = 0;                      /* SHADOW_ADDR: no status written anywhere */
-    cmd = pci_read32(pd->bus, pd->dev, pd->fn, 4) & 0x0000FFFBu;    /* (the command register, bus mastering off;
-                                                   the status half written as 0s, none of its bits cleared) */
+    cmd0 = pci_read32(pd->bus, pd->dev, pd->fn, 4) & 0x0000FFFFu;  /* (the command register as found; the status
+                                                   half written as 0s, none of its bits cleared) */
+    cmd = cmd0 & ~0x4u;                         /* bus mastering off while the engine is reset */
     pci_write32(pd->bus, pd->dev, pd->fn, 4, cmd);
     cr66 = savage_cr_get(0x66);
     fifo = mmio[0x8200 / 4], miu = mmio[0x8204 / 4], st = mmio[0x8208 / 4], misc = mmio[0x820C / 4];
@@ -1377,7 +1378,12 @@ static void savage_settle(void)
     mmio[0xA4D4 / 4] = 0, mmio[0xA4D8 / 4] = 0;                 /* SRC_BASE, DEST_BASE */
     mmio[0xA4E8 / 4] = ~0u, mmio[0xA4EC / 4] = ~0u;             /* the mono pattern */
     savage_cr(0x69, (u8)(savage_cr_get(0x69) & ~0x80));
-    kprintf("GLOS-DISPLAY savage4 settled cr66=%02x\n", cr66);
+    /* The command register as it was found, bus mastering with it: the BCI, its overflow buffer and the shadow
+       status are off and the engine reset, so nothing of the killed program's reads or writes memory through it
+       now. Left off, the next program's shadow status (a bus-master write) never came and its BCI never started:
+       bench E, every Savage program after the guard's first run, 2026-12-06. */
+    pci_write32(pd->bus, pd->dev, pd->fn, 4, cmd0);
+    kprintf("GLOS-DISPLAY savage4 settled cr66=%02x cmd=%04x\n", cr66, cmd0);
 }
 
 /* Before a mode set the BIOS makes for GLOS outside this file (a session's end puts its first mode back:
