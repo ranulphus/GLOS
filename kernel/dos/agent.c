@@ -1194,6 +1194,10 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
     }
     if (j) {
         u32 err = result & 0xFFFF;
+        if (j->kill && (result & 0x10000))
+            result = 0xFF;                      /* (being killed, its EXEC failed: a kill's end, code 255, as the kill
+                                                   stub's 4CFFh gives; never tried again elsewhere. A call of GLOS's
+                                                   own DOS given up for the kill says AX 5, "access denied") */
         if (!j->shell && (result & 0x10000) && (err == 2 || err == 3 || err == 5)) {
             if (candidate(j, ++j->cand))        /* not there: the next place */
                 goto exec;

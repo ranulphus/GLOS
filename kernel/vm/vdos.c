@@ -1031,11 +1031,19 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
         u16 ax0 = r.ax;
 
         res = given_up ? DOS21_DONE : n == 0x20 ? dos20(&vd, &r) : dos21(&vd, &r);
-        if (given_up) {                         /* (a kill ended the window: an error, and no wait) */
+        /* (A kill ended the window: an error, and no wait. Not for a call that had already ended its program or
+           started one: r is then the other program's, and its own call (the parent's EXEC, as the program's end
+           returns there) didn't fail. The P3's kill stub's 4CFFh, given up in its files' flush to a slow disk,
+           2026-12-05: the parent's EXEC came back with CF and AX 5, and the agent ran the killed job again
+           through COMMAND.COM.) */
+        if (given_up && res != DOS21_SWITCH && res != DOS21_END) {
             kprintf("GLOS-NATIVE dos call given up for a kill int=%02xh ax=%04x\n", n, ax0);
             r.ax = 0x0005;
             r.flags |= 1;
             res = DOS21_DONE;
+        } else if (given_up) {
+            kprintf("GLOS-NATIVE dos call given up for a kill int=%02xh ax=%04x, its %s kept\n", n, ax0,
+                    res == DOS21_END ? "end" : "switch");
         }
     }
     /* What files' writes left for later (kernel/fs/fsv.c: a written file's entry and the FATs go to the disk at
