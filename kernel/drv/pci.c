@@ -321,9 +321,14 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
                prefetchable) and on S3's ViRGE family, whose one 64 MB BAR has its registers at +16 MB and so isn't
                marked prefetchable: the Trio3D (5333:8904) on bench A wasn't found at all, DOS-GL 2026-12-03. The
                16 MB cap above keeps a range off those registers.) */
-            int fb0 = (d->vendor == 0x102B || d->vendor == 0x5333) && k == 0;
+            /* (The Savage4, 5333:8A22, bench E: BAR 0 its 512 KB of registers, BAR 1 the frame buffer's 128 MB
+               aperture, of which its memory (32 MB there) is linear and the tiled windows follow: BAR 1, whatever
+               its flags, its first 32 MB. DOS-GL, 2026-12-06) */
+            int savage4 = d->vendor == 0x5333 && d->device == 0x8A22;
+            int fb0 = (d->vendor == 0x102B || (d->vendor == 0x5333 && !savage4)) && k == 0;
+            int fb1 = savage4 && k == 1;
             int mem = bar_mem32(d, k, &next);
-            if (!b || !mem || (!(b & 8) && !fb0))               /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
+            if (!b || !mem || (!(b & 8) && !fb0 && !fb1))       /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
                 continue;
             size = bar_size(d, k);
             if (size < (1u << 20) || (size & (size - 1)))
@@ -331,6 +336,8 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
             *base = b & ~15u;
             if (card)
                 *card = d;
+            if (savage4)
+                cap = 32u << 20;
             return size < cap ? size : cap;
         }
     }

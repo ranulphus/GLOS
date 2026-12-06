@@ -1307,7 +1307,10 @@ static volatile u32 *radeon_regs;              /* (the Radeon's registers, once 
 
 static int radeon_settle(int surfaces)
 {
-    static const u16 ids[] = { 0x5144, 0x5145, 0x5146, 0x5147, 0x5157, 0x5158, 0x5159, 0x515A };
+    /* (R100, RV200, RV100; and the R200 family's RV280, DOS-GL's Radeon 9200 in the P3, 2026-12-06: a stuck ring
+       there and a BIOS mode set froze the P3 as the 7500's had, its CP and RBBM where the R100's are) */
+    static const u16 ids[] = { 0x5144, 0x5145, 0x5146, 0x5147, 0x5157, 0x5158, 0x5159, 0x515A,
+                               0x5960, 0x5961, 0x5962, 0x5963, 0x5964, 0x5965, 0x5C61, 0x5C63, 0x4C6E };
     static volatile u32 *regs;
     static int looked;
     int how;
@@ -1331,6 +1334,52 @@ static int radeon_settle(int surfaces)
     return how;
 }
 
+/* The Savage4 (5333:8A22, DOS-GL's on bench E, 2026-12-06), before a BIOS mode set at a session's end: the engine a
+   program left it in stopped and reset, as RetroGPU's Savage layer does it (hal/src/savage: bci.c's stop, chip.c's
+   savage_engine_reset, X's SavageGEReset): the extended registers unlocked; the command interface (BCI) and its
+   shadow status off, and bus mastering (its command DMA); CR66 bit 1 pulsed, the registers that clears put back;
+   CR69 bit 7 off, the CRTC's start its own registers' again. Its status register is never read here: under load
+   that read can hold the bus. pit2_wait's 55 ms for each of the layer's 10 ms waits. */
+static void savage_cr(u8 i, u8 v) { outb(0x3D4, i); outb(0x3D5, v); }
+static u8 savage_cr_get(u8 i) { outb(0x3D4, i); return inb(0x3D5); }
+
+static void savage_settle(void)
+{
+    static volatile u32 *mmio;
+    static struct pci_dev *pd;
+    static int looked;
+    u32 fifo, miu, st, misc, cmd;
+    u8 cr66;
+    if (!looked) {
+        looked = 1;
+        if ((pd = pci_find(0x5333, 0x8A22, 0)) != 0 && pd->class == 0x03 && !(pd->bar[0] & 1) && (pd->bar[0] & ~15u))
+            mmio = mm_dev_map(pd->bar[0] & ~15u, 0x80000);
+    }
+    if (!mmio)
+        return;
+    savage_cr(0x38, 0x48);                      /* (the extended CRs unlocked: CR38, CR39; SR08 for the sequencer's) */
+    savage_cr(0x39, 0xA0);
+    outb(0x3C4, 0x08);
+    outb(0x3C5, 0x06);
+    mmio[0x48C18 / 4] &= 0x3FF0;                /* BCI_CNTL: the BCI, COB and shadow status updates off */
+    mmio[0x48C0C / 4] = 0;                      /* SHADOW_ADDR: no status written anywhere */
+    cmd = pci_read32(pd->bus, pd->dev, pd->fn, 4) & 0x0000FFFBu;    /* (the command register, bus mastering off;
+                                                   the status half written as 0s, none of its bits cleared) */
+    pci_write32(pd->bus, pd->dev, pd->fn, 4, cmd);
+    cr66 = savage_cr_get(0x66);
+    fifo = mmio[0x8200 / 4], miu = mmio[0x8204 / 4], st = mmio[0x8208 / 4], misc = mmio[0x820C / 4];
+    pit2_wait();
+    savage_cr(0x66, (u8)(cr66 | 0x02));         /* the graphics engine's reset */
+    pit2_wait();
+    savage_cr(0x66, (u8)(cr66 & ~0x02));
+    pit2_wait();
+    mmio[0x8200 / 4] = fifo, mmio[0x8204 / 4] = miu, mmio[0x8208 / 4] = st, mmio[0x820C / 4] = misc;
+    mmio[0xA4D4 / 4] = 0, mmio[0xA4D8 / 4] = 0;                 /* SRC_BASE, DEST_BASE */
+    mmio[0xA4E8 / 4] = ~0u, mmio[0xA4EC / 4] = ~0u;             /* the mono pattern */
+    savage_cr(0x69, (u8)(savage_cr_get(0x69) & ~0x80));
+    kprintf("GLOS-DISPLAY savage4 settled cr66=%02x\n", cr66);
+}
+
 /* Before a mode set the BIOS makes for GLOS outside this file (a session's end puts its first mode back:
    vm/session.c), which on a PC with no desktop is the only one: the P3's freeze at a kill was there. 0, or -1:
    the card is stuck past two resets, and no mode set may be made. */
@@ -1340,6 +1389,7 @@ int display_card_settle(void)
         return -1;
     if (radeon_regs)                            /* (the program's CP and write-backs off before its memory is freed) */
         radeon_quiet_regs(radeon_regs);
+    savage_settle();
     return 0;
 }
 
