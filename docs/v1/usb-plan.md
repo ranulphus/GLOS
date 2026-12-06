@@ -37,7 +37,7 @@ What they would plug into:
 
 - **Serial:** `kernel/drv/uart.c` drives real ports for two "lines", the cable link (SLIP) and an app's serial
   session (API 2.10). DOS programs in the system VM get the real COM ports. Machines have virtual 16550As that
-  only send, to the log (N6g.1).
+  only send, to the log (N6g.1); since U9's first part, `vcom.c`'s whole 16550A with back ends.
 - **Network:** `kernel/include/nic.h`: one card, `nic0`, found at start-up (`nic_probe`); `send`, `service`,
   `stop`, `irq_off/on`. The net thread starts once a card is claimed.
 
@@ -166,6 +166,19 @@ thread switches a second, cycles per interrupt, a keyboard's latency, a stick's 
   real byte's time, not an instant one.
 - QEMU: `usb-serial` to a host socket, bytes both ways at each speed. A real PC: the PL2303 between the build
   host and a GLOS PC.
+- **Built (ROSS, 2026-12-06, branch u9-vcom):** `kernel/vm/vcom.c` (`vcom.h`), a virtual 16550A as pure state
+  (host test `vcom_test`): the 16550A's registers, both FIFOs and their trigger levels, IIR's priorities, the
+  receive time-out, loopback, the interrupt as a level gated by OUT2 whose every rise is an edge for the PIC; a
+  paced back end's bytes leave a character's time apart at the divisor's speed (or the speed the back end says
+  it set), and bytes are taken from the back end only while the receive FIFO has room, so a slow reader leaves
+  them with the back end and its flow control rather than losing them. The back end's calls (agreed with GLOS
+  against `uart.c`'s app line): `put` (how many it took), `get`, `set` (the speed it set, or -1), `brk`, `lines`
+  (DTR, RTS), `modem` (CTS, DSR, RI, DCD), `errors` (OE, PE, FE, BI, read and cleared), `tx_empty`, and `paced`,
+  `hw_flow`; all non-blocking and fine with interrupts off; the line's wake makes the owner run `vcom_poll`.
+  Machines' COM1-COM4 are on it (the log's back end keeps N6g.1's lines), with INT 14h and the BDA's ports;
+  `glos com pair on` joins a new machine's COM3 and COM4 by a null-modem cable for the test (SERTEST in Loop A's
+  ndjob case: 1000 bytes polled at 9600 in 19 ticks, the wire's time; 4096 each way by interrupts at 115,200).
+  Next: the system VM's COM3/COM4 on GLOS's adapters' lines, and a `[dos]` setting naming each port's back end.
 
 ### U10: USB Ethernet
 

@@ -1904,7 +1904,11 @@ VM's DOS.
   and START stay the system VM's (N6g.3).
 - **COM1-COM4 in a machine**: 16550As that send at once (the line status says the transmitter is empty) and never
   receive; a line written goes whole to GLOS's log and serial line by `kprintf`, as the system VM's COM1 lines do
-  (`vdev.c`): DOS-GL's HX lines, Loop A's HX-DONE.
+  (`vdev.c`): DOS-GL's HX lines, Loop A's HX-DONE. Since U9 (2026-12-06) each is `kernel/vm/vcom.c`'s virtual 16550A
+  (usb-plan.md U9) with the log as its back end, which takes each byte at once as before; the BDA lists the four
+  ports (40:00h, the equipment word's count) and INT 14h answers on them (set, send, receive, status; time-outs
+  from 40:7Ch, a second each). `glos com pair on` joins COM3 and COM4 of the machines started after it by a
+  null-modem cable (SERTEST, the ndjob case); GLOS's USB adapters' lines come as a back end of their own.
 - **Graphics with no terminal**: a windowable mode set (CGA, 13h) in a machine nobody's terminal shows takes the
   PC's own screen at once, Alt+Enter's way (N6f.3), as a system-VM job's graphics have it; planar, mode X and VESA
   took the card already.

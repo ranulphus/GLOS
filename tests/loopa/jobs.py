@@ -13500,7 +13500,10 @@ def ndos_job_case(profile, card):
     command's; SERSAY's COM1 line (port 3F8h) in a machine reaches GLOS's log and the serial line whole, as the
     system VM's do (DOS-GL's HX lines). N6g.1b: GFXTEST's 13h, with no terminal to show its window, on the PC's own
     screen (glos shot: its picture), and its end said on stdout. N6g.2: PCILIST in a machine (as PCIM.EXE, its
-    profile's) finds the same PCI functions by CF8h/CFCh and the PCI BIOS as in the system VM (PCILIST.EXE)."""
+    profile's) finds the same PCI functions by CF8h/CFCh and the PCI BIOS as in the system VM (PCILIST.EXE). U9:
+    with `glos com pair on`, a machine's COM3 and COM4 are joined by a null-modem cable: SERTEST finds two
+    16550As, its loopback, the modem lines across, 1000 bytes polled at 9600 baud in about a second, and 4096
+    bytes each way at 115,200 by interrupts (tests/dos/sertest.c)."""
     import threading
     tag = "%s-%s" % (profile, card)
     name = "ndjob-" + tag
@@ -13508,11 +13511,13 @@ def ndos_job_case(profile, card):
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     cfg = batfile("ndjob-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.1", "[program ECHOARGS.EXE]", "machine = 1",
                                               "[program SERSAY.COM]", "machine = 1", "[program GFXTEST.EXE]",
-                                              "machine = 1", "[program PCIM.EXE]", "machine = 1"])
+                                              "machine = 1", "[program PCIM.EXE]", "machine = 1",
+                                              "[program SERTEST.EXE]", "machine = 1"])
     agent = Agent(name, profile, card, ["--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
                                         "--file", "build/ow/dos/GFXTEST.EXE=/TEST/GFXTEST.EXE",
                                         "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCILIST.EXE",
                                         "--file", "build/ow/dos/PCILIST.EXE=/TEST/PCIM.EXE",
+                                        "--file", "build/ow/dos/SERTEST.EXE=/TEST/SERTEST.EXE",
                                         "--file", cfg + "=/TEST/GLOS.CFG",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
@@ -13569,6 +13574,15 @@ def ndos_job_case(profile, card):
                 and fns(pm[1]) == fns(pv[1]) and "GLOS-NDOS end prog=PCIM.EXE" in agent.log()
             if not checks["pci"]:
                 info += " pci vm=%r machine=%r" % (pv[1][-160:], pm[1][-160:])
+            checks["com-pair"] = agent.ssh("glos com pair on")[0] == 0
+            before = agent.log().count("GLOS-NDOS end prog=SERTEST.EXE")
+            rc, out, _ = agent.ssh("C:\\TEST\\SERTEST.EXE", timeout=180)
+            agent.ssh("glos com pair off")
+            o = out.replace("\r", "")
+            checks["serial"] = rc == 0 and "SERTEST end bad=0" in o \
+                and agent.log().count("GLOS-NDOS end prog=SERTEST.EXE") == before + 1
+            info += " " + " ".join(l.split(" ", 1)[1] for l in o.split("\n")
+                                   if l.startswith("SERTEST ") and not l.startswith("SERTEST end"))
         agent.ssh("glos exit")
     finally:
         agent.wait()

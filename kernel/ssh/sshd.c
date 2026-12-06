@@ -3356,6 +3356,15 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
         return 0;
     }
+    if (!strcmp(cmd, "glos com pair on") || !strcmp(cmd, "glos com pair off")) {   /* (U9's test: machines
+                                                   started from now have COM3 and COM4 joined by a null-modem cable) */
+        extern int ndm_com_pair;
+        ndm_com_pair = cmd[14] == 'o' && cmd[15] == 'n';
+        say(ch, 0, ndm_com_pair ? "com: COM3 and COM4 joined in machines started from now\n"
+                                : "com: COM3 and COM4 to the log in machines started from now\n");
+        ssh_chan_exit(ch, 0);
+        return 0;
+    }
     if (!strcmp(cmd, "glos irq")) {               /* (D4) each interrupt line: edge or level, whose, its counts, its
                                                    state, its devices and their keepers (v86.c's vm_irq_report) */
         char *t = kmalloc(2048);

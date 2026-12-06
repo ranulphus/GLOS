@@ -35,6 +35,7 @@
 #include "sched.h"
 #include "session.h"
 #include "v86dec.h"
+#include "vcom.h"
 #include "vpic.h"
 #include "vpit.h"
 #include "vtext.h"
@@ -107,12 +108,15 @@ struct ndm {
     char eout[ERR_RING];                /* (NDM_SPLIT, N6g.1) what 40h wrote CON by handle 2: its stderr */
     u32 ehead, etail;
     int split;
-    struct vuart {                      /* its COM1-COM4 (N6g.1): a line written goes to GLOS's log as the
-                                           system VM's COM1 lines do; nothing comes in */
-        u8 lcr, ier, mcr, scr, dll, dlm;
+    struct vcom com[4];                 /* its COM1-COM4: virtual 16550As (U9; N6g.1's lines to the log) */
+    struct comlog {                     /* the log's back end: a line written goes to GLOS's log as the system */
+        struct ndm *m;                  /* VM's COM1 lines do; nothing comes in. Also each port's interrupt: */
+        u8 irq;                         /* (COM1 and COM3 IRQ 4, COM2 and COM4 IRQ 3) */
         u32 n;
         char line[160];
-    } com[4];
+    } comlog[4];
+    struct vcom_pipe_end pipe[2];       /* COM3 and COM4 joined by a null-modem cable (glos com pair) */
+    u8 com_used;                        /* the ports a program has reached: those the clock runs */
     volatile int done;
     int code, gone;
     void (*kick)(void *ctx);
@@ -623,6 +627,8 @@ void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c) { ((struct ndm *)thread_
 u8 *ndm_low(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->mem : 0; }
 u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_ctx)->dos); }
 const struct dpmi_stub *ndm_stub(void) { return &bios_stub; }
+static u32 idle_ticks(struct ndm *m);
+
 const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
 u32 ndm_memory_kb(void *thread_ctx) { return session_profile_memory_kb(((struct ndm *)thread_ctx)->name); }
 
@@ -653,7 +659,7 @@ void ndm_idle(void)
     struct ndm *m = machine();
 
     if (!vpic_pending(&m->pic) && !m->owed)
-        thread_wait(&m->wq, timer_ticks() + vpit_until(&m->pit));
+        thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
     if (m->sw_req)
         screen_req(m);
 }
@@ -961,6 +967,76 @@ static void keyboard(struct ndm *m, struct trapframe *tf)
     unanswered(m, tf, 0x16);
 }
 
+static void com_reg_out(struct ndm *m, int k, unsigned reg, u8 v);
+static u8 com_reg_in(struct ndm *m, int k, unsigned reg);
+static void com_tick(struct ndm *m);
+
+/* INT 14h's waits (U9): until the port's LSR or MSR has all of `want`, or the port's time-out (BDA 40:7Ch on, in
+   seconds as near as the BIOS's loops come; 1 if 0) has gone; its time slice given up meanwhile. */
+static int com_wait(struct ndm *m, int k, unsigned reg, u8 want)
+{
+    u32 until = timer_ticks() + 1024u * (m->mem[0x47C + k] ? m->mem[0x47C + k] : 1u);
+    while ((com_reg_in(m, k, reg) & want) != want) {
+        if ((s32)(timer_ticks() - until) >= 0)
+            return 0;
+        if (m->stop)
+            end(m, 255, "stopped");
+        sti();
+        thread_sleep_until(timer_ticks() + 1);
+        cli();
+        com_tick(m);                            /* (every port's clock: the other end of a cable sends meanwhile,
+                                                   as turn() has them run between the program's instructions) */
+    }
+    return 1;
+}
+
+/* INT 14h, the BIOS's serial calls (U9), on the machine's own ports (DX 0-3: COM1-COM4): 00h sets the speed and
+   frame from AL as the PC BIOS's table has them, 01h sends AL (DTR and RTS raised, DSR and CTS waited for, then
+   the transmitter), 02h receives (DTR raised, DSR waited for, then a byte), 03h the line and modem status; AH the
+   line status, bit 7 a time-out. */
+static void serial_int(struct ndm *m, struct trapframe *tf)
+{
+    static const u16 div[8] = {1047, 768, 384, 192, 96, 48, 24, 12};      /* 110 to 9600 baud */
+    u32 ah = (tf->eax >> 8) & 0xFF, al = tf->eax & 0xFF, k = tf->edx & 0xFFFF;
+    u8 lsr;
+
+    if (k > 3) {
+        tf->eax = (tf->eax & 0xFFFF00FFu) | 0x8000u;
+        return;
+    }
+    switch (ah) {
+    case 0x00:
+        com_reg_out(m, (int)k, 3, 0x80);
+        com_reg_out(m, (int)k, 0, (u8)div[al >> 5]);
+        com_reg_out(m, (int)k, 1, (u8)(div[al >> 5] >> 8));
+        com_reg_out(m, (int)k, 3, (u8)((al & 0x07) | ((al & 0x08) ? ((al & 0x10) ? 0x18 : 0x08) : 0)));
+        LO16(tf->eax, (u32)com_reg_in(m, (int)k, 5) << 8 | com_reg_in(m, (int)k, 6));     /* (then the status) */
+        return;
+    case 0x03:
+        LO16(tf->eax, (u32)com_reg_in(m, (int)k, 5) << 8 | com_reg_in(m, (int)k, 6));
+        return;
+    case 0x01:
+        com_reg_out(m, (int)k, 4, (u8)(com_reg_in(m, (int)k, 4) | 0x03));
+        if (!com_wait(m, (int)k, 6, 0x30) || !com_wait(m, (int)k, 5, 0x20)) {
+            tf->eax = (tf->eax & 0xFFFF00FFu) | (u32)(com_reg_in(m, (int)k, 5) | 0x80) << 8;
+            return;
+        }
+        com_reg_out(m, (int)k, 0, (u8)al);
+        tf->eax = (tf->eax & 0xFFFF00FFu) | (u32)com_reg_in(m, (int)k, 5) << 8;
+        return;
+    case 0x02:
+        com_reg_out(m, (int)k, 4, (u8)(com_reg_in(m, (int)k, 4) | 0x01));
+        if (!com_wait(m, (int)k, 6, 0x20) || !com_wait(m, (int)k, 5, 0x01)) {
+            tf->eax = (tf->eax & 0xFFFF00FFu) | (u32)((com_reg_in(m, (int)k, 5) & 0x1E) | 0x80) << 8;
+            return;
+        }
+        lsr = com_reg_in(m, (int)k, 5);
+        LO16(tf->eax, (u32)(lsr & 0x1E) << 8 | com_reg_in(m, (int)k, 0));
+        return;
+    }
+    unanswered(m, tf, 0x14);
+}
+
 /* INT 08h's end in GLOS's own handler: the BIOS's tick count, then INT 1Ch if the program has one. */
 static void timer_int(struct ndm *m, struct trapframe *tf)
 {
@@ -1055,6 +1131,8 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         video(m, tf);
     else if (n == 0x1A)
         clock_int(m, tf);
+    else if (n == 0x14)
+        serial_int(m, tf);
     else if (n == 0x12)                         /* (the base memory's KB, the BDA's: MS-DOS 7.1's MEM sizes the
                                                    conventional memory by it; unanswered, its AX was left and MEM
                                                    said 25,088K, 2026-12-02) */
@@ -3228,47 +3306,101 @@ static int com_of(u32 port, u32 *reg)
     return -1;
 }
 
-static void com_line(struct ndm *m, struct vuart *u)
+static unsigned log_put(void *ctx, const u8 *b, unsigned n)
 {
-    if (u->n && u->line[u->n - 1] == '\r')
-        u->n--;
-    u->line[u->n] = 0;
-    kprintf("%s\n", u->line);
-    u->n = 0;
-    (void)m;
+    struct comlog *u = ctx;
+    unsigned i;
+    for (i = 0; i < n; i++) {
+        if (b[i] == '\n' || u->n == sizeof u->line - 1) {
+            if (u->n && u->line[u->n - 1] == '\r')
+                u->n--;                         /* (a line's own CR dropped at its end) */
+            u->line[u->n] = 0;
+            kprintf("%s\n", u->line);
+            u->n = 0;
+            if (b[i] == '\n')
+                continue;
+        }
+        if (b[i] != '\r' || u->n)
+            u->line[u->n++] = (char)b[i];
+    }
+    return n;
+}
+
+static u8 log_modem(void *ctx) { (void)ctx; return 0xB0; }      /* (DCD, DSR, CTS: a cable's other end ready) */
+
+static const struct vcom_ops log_ops = {log_put, 0, 0, 0, 0, log_modem, 0, 0, 0, 0};
+
+int ndm_com_pair;                               /* (glos com pair: machines started from now have COM3-COM4 joined) */
+
+static void com_irq(void *owner)
+{
+    struct comlog *u = owner;
+    vpic_raise(&u->m->pic, u->irq);
+    thread_wake(&u->m->wq);
+}
+
+static void com_init(struct ndm *m)
+{
+    int k;
+    if (ndm_com_pair)
+        vcom_pipe_join(&m->pipe[0], &m->pipe[1]);
+    for (k = 0; k < 4; k++) {
+        m->comlog[k].m = m;
+        m->comlog[k].irq = (u8)((k & 1) ? 3 : 4);
+        if (ndm_com_pair && k >= 2)
+            vcom_init(&m->com[k], &vcom_pipe_ops, &m->pipe[k - 2], com_irq, &m->comlog[k], timer_ticks());
+        else
+            vcom_init(&m->com[k], &log_ops, &m->comlog[k], com_irq, &m->comlog[k], timer_ticks());
+    }
+}
+
+/* The ports' clock, each turn: bytes out at their speed, in from the back end, the interrupts. */
+static void com_tick(struct ndm *m)
+{
+    int k;
+    for (k = 0; k < 4; k++)
+        if (m->com_used & (1u << k))
+            vcom_poll(&m->com[k], timer_ticks());
+}
+
+/* A port's clock wants the next tick (bytes going out, a receive time-out running, bytes waiting for it at the
+   other end of its cable). */
+static int com_busy(const struct ndm *m)
+{
+    int k;
+    for (k = 0; k < 4; k++)
+        if ((m->com_used & (1u << k)) && (vcom_due(&m->com[k])
+                                          || (k >= 2 && m->com[k].ops == &vcom_pipe_ops && m->pipe[k - 2].n)))
+            return 1;
+    return 0;
+}
+
+static u32 idle_ticks(struct ndm *m)
+{
+    return com_busy(m) ? 1 : vpit_until(&m->pit);
+}
+
+static void com_reg_out(struct ndm *m, int k, unsigned reg, u8 v)
+{
+    m->com_used |= (u8)(1u << k);
+    vcom_out(&m->com[k], reg, v, timer_ticks());
+}
+
+static u8 com_reg_in(struct ndm *m, int k, unsigned reg)
+{
+    m->com_used |= (u8)(1u << k);
+    return vcom_in(&m->com[k], reg, timer_ticks());
 }
 
 static int com_out(struct ndm *m, u32 port, u8 v)
 {
     u32 reg;
     int k = com_of(port, &reg);
-    struct vuart *u;
 
     if (k < 0)
         return 0;
-    u = &m->com[k];
-    switch (reg) {
-    case 0:
-        if (u->lcr & 0x80)
-            u->dll = v;
-        else if (v == '\n')
-            com_line(m, u);
-        else if (v != '\r' || u->n) {         /* (a line's own CR kept to its end: dropped there) */
-            u->line[u->n++] = (char)v;
-            if (u->n == sizeof u->line - 1)
-                com_line(m, u);
-        }
-        break;
-    case 1:
-        if (u->lcr & 0x80)
-            u->dlm = v;
-        else
-            u->ier = v;
-        break;
-    case 3: u->lcr = v; break;
-    case 4: u->mcr = v; break;
-    case 7: u->scr = v; break;
-    }
+    m->com_used |= (u8)(1u << k);
+    vcom_out(&m->com[k], reg, v, timer_ticks());
     return 1;
 }
 
@@ -3276,21 +3408,11 @@ static int com_in(struct ndm *m, u32 port, u8 *v)
 {
     u32 reg;
     int k = com_of(port, &reg);
-    struct vuart *u;
 
     if (k < 0)
         return 0;
-    u = &m->com[k];
-    switch (reg) {
-    case 0: *v = (u->lcr & 0x80) ? u->dll : 0; break;
-    case 1: *v = (u->lcr & 0x80) ? u->dlm : u->ier; break;
-    case 2: *v = 0x01; break;                   /* (no interrupt waiting) */
-    case 3: *v = u->lcr; break;
-    case 4: *v = u->mcr; break;
-    case 5: *v = 0x60; break;                   /* (the transmitter empty: a byte goes at once) */
-    case 6: *v = 0xB0; break;                   /* (DCD, DSR, CTS: a cable's other end ready) */
-    default: *v = u->scr; break;
-    }
+    m->com_used |= (u8)(1u << k);
+    *v = vcom_in(&m->com[k], reg, timer_ticks());
     return 1;
 }
 
@@ -3586,7 +3708,7 @@ void ndm_exception(struct trapframe *tf)
         case V86_HLT:                           /* (until an interrupt for it, or its timer's next period) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             if (!vpic_pending(&m->pic) && !m->owed)
-                thread_wait(&m->wq, timer_ticks() + vpit_until(&m->pit));
+                thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
             return;
         case V86_IN:
             v = port_in(m, in.port_dx ? tf->edx & 0xFFFF : in.imm, in.width);
@@ -3645,6 +3767,7 @@ static void turn(struct ndm *m)
         vpic_raise(&m->pic, 0);
     }
     kb_feed(m);
+    com_tick(m);
 }
 
 /* Back into its V86 code: an interrupt its PIC has for it, while its IF is on, to its DPMI client's protected-mode
@@ -3895,12 +4018,14 @@ static void bda(struct ndm *m)
     u32 t = clock_local() % 86400u * 18206u / 1000u;
 
 #define W16(o, v) (b[o] = (u8)(v), b[(o) + 1] = (u8)((v) >> 8))
-    W16(0x10, 0x0020);
+    W16(0x00, 0x03F8), W16(0x02, 0x02F8), W16(0x04, 0x03E8), W16(0x06, 0x02E8);  /* (its COM1-COM4: U9) */
+    W16(0x10, 0x0820);                          /* (4 serial ports, 80x25 colour) */
     W16(0x13, 640);
     W16(0x1A, 0x001E), W16(0x1C, 0x001E), W16(0x80, 0x001E), W16(0x82, 0x003E);
     b[0x49] = 3;
     W16(0x4A, 80);
     W16(0x4C, 4096);
+    b[0x7C] = b[0x7D] = b[0x7E] = b[0x7F] = 1;  /* (INT 14h's time-outs: about a second each) */
     W16(0x60, 0x0607);
     W16(0x63, 0x03D4);
     b[0x65] = 0x29;
@@ -3979,6 +4104,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
     vvga_reset(&m->vga);
+    com_init(m);
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
     if (!(m->space = mm_space_new_low(m->frame, LOW_PAGES))) {
