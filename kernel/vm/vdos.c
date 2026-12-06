@@ -687,7 +687,7 @@ static unsigned long vd_now(void *ctx)
 /* A key the BIOS's INT 09h has put in its buffer (the VM's keyboard: the PC's, lcon's and the shell's typing, glos
    type's) into GLOS's DOS's ring when it is empty, one at a time, as DOS takes them through INT 16h: so a program
    that reads a line through DOS and then a key through INT 16h finds that key still in the BIOS's buffer. For a
-   call that isn't input, only Ctrl-C is taken. */
+   call that looks for Ctrl-C without input, only Ctrl-C is taken (DOS_FILL_CTRLC); for the rest, nothing. */
 static void vd_fill1(int input);
 
 static void vd_fill(void *ctx, int input)
@@ -703,12 +703,12 @@ static void vd_fill1(int input)
 {
     u32 head = vm_rd16(0x41A), tail = vm_rd16(0x41C), start = vm_rd16(0x480), end = vm_rd16(0x482), key;
 
-    if (head == tail || dos_key_peek(&vd) >= 0)
+    if (input == DOS_FILL_NONE || head == tail || dos_key_peek(&vd) >= 0)
         return;
     if (start < 0x1E || end > 0x100 || start >= end)
         start = 0x1E, end = 0x3E;
     key = vm_rd16(0x400 + head);
-    if (!input && (key & 0xFF) != 0x03)
+    if (input == DOS_FILL_CTRLC && (key & 0xFF) != 0x03)
         return;
     dos_key_push(&vd, key);
     head += 2;
@@ -719,7 +719,7 @@ static void vd_fill1(int input)
 
 static int vd_wait(void *ctx)
 {
-    vd_fill(ctx, 1);
+    vd_fill(ctx, DOS_FILL_ANY);
     return dos_key_peek(&vd) >= 0 ? 0 : -1;     /* (none yet: the call comes back to its INT, no waiting in a trap) */
 }
 

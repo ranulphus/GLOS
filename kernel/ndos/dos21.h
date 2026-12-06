@@ -97,8 +97,9 @@ struct dos_m {
     int (*wait)(void *ctx);
     void (*idle)(void *ctx);            /* a poll found no key (06h, 0Bh, 44h 06h): its time slice given up */
     void (*fill)(void *ctx, int input); /* before a call, with the ring empty: the next key typed elsewhere put in
-                                           it (the system VM's: from the BIOS's buffer, vdos.c), for an input call;
-                                           for any other, only if it is Ctrl-C (as DOS's check takes it) */
+                                           it (the system VM's: from the BIOS's buffer, vdos.c): DOS_FILL_ANY for an
+                                           input call; DOS_FILL_CTRLC, only if it is Ctrl-C, for a call that looks
+                                           for one (as DOS's check takes it); DOS_FILL_NONE for the rest */
     unsigned char after_cr;             /* (dos_type's: an LF after a CR is the same Enter) */
     unsigned char pend_scan;            /* 01h/07h/08h: an extended key's scan code, the next call's AL */
     /* Long names (71xxh): the searches open (714Eh's handles, 1 on: a folder being listed, the pattern, what its
@@ -134,6 +135,7 @@ int dos_key_push(struct dos_m *m, unsigned key);
 /* What a call came to: done (the registers are the caller's, answered); another program runs (EXEC, or an end
    into the parent: the registers are its); the machine's first program has ended (exit_code its). */
 enum { DOS21_DONE, DOS21_SWITCH, DOS21_END, DOS21_UNANSWERED, DOS21_CTRLC, DOS21_GONE };
+enum { DOS_FILL_NONE, DOS_FILL_ANY, DOS_FILL_CTRLC };    /* (struct dos_m's fill: what a call takes) */
 /* (DOS21_GONE: a call waiting for a key was told the machine is to end) */
 
 /* DOS21_CTRLC: Ctrl-C was typed (or Ctrl-Break) during the call; r is as the call came in. The machine calls the

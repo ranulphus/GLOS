@@ -2760,9 +2760,21 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     struct fat_ent fe;
     int drive, drive2, e, d;
 
-    if (m->fill)
-        m->fill(m->ctx, ah == 0x01 || ah == 0x07 || ah == 0x08 || ah == 0x0A || ah == 0x0B || ah == 0x0C
-                            || (ah == 0x06 && (r->dx & 0xFF) == 0xFF));
+    if (m->fill) {
+        /* (A Ctrl-C waiting is taken only by a call that looks for one: an input call; character output (02h,
+           09h) and a write to the console in cooked mode; any call while BREAK is ON. Any other leaves it in the
+           BIOS's buffer, where a program's own INT 16h finds it: RUNOUT empties that buffer before it runs its
+           child, but a Ctrl-C the last child's ending calls had taken into this ring then ended RUNOUT at its next
+           0Bh, and the next test never ran: djtst natively, after HANG's and SIGNALS's Ctrl-C, 2026-12-06) */
+        int input = ah == 0x01 || ah == 0x07 || ah == 0x08 || ah == 0x0A || ah == 0x0B || ah == 0x0C
+                    || (ah == 0x06 && (r->dx & 0xFF) == 0xFF), looks = m->ctrl_break || ah == 0x02 || ah == 0x09;
+        if (ah == 0x40 && !looks) {
+            int i = dos_entry(&m->files, cur_psp(m), r->bx);
+            looks = i >= 0 && m->files.k[i].dev == DOS_DEV_CON
+                    && !(rd16(m, m->files.table + 6 + (unsigned long)i * DOS_SFT_SIZE + 5) & 0x20);
+        }
+        m->fill(m->ctx, input ? DOS_FILL_ANY : looks ? DOS_FILL_CTRLC : DOS_FILL_NONE);
+    }
     if (m->ctrl_break && ah != 0x06 && ah != 0x07 && ah != 0x33 && ah != 0x4C && break_waiting(m))
         return DOS21_CTRLC;                     /* (BREAK ON: every call looks) */
     switch (ah) {
