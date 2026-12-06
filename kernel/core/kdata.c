@@ -145,6 +145,7 @@ void kd_read(struct kdata *d, const char *buf, u32 len)
 #if !__STDC_HOSTED__                     /* (the kernel is built freestanding; the host's test is not) */
 #include "dos.h"
 #include "io.h"
+#include "kfile.h"
 #include "kprintf.h"
 #include "mm.h"
 #include "sched.h"
@@ -156,8 +157,7 @@ static struct kdata store;
 static char path[80];
 static u32 serial;
 static volatile u8 dirty;
-static u8 can;                          /* there is a file to keep it in (the agent's DOS server) */
-static struct waitq q;
+static u8 can;                          /* there is a file to keep it in (kfile.c) */
 
 void kdata_init(const char *cfg_path)
 {
@@ -231,45 +231,25 @@ int kdata_set(const char *kind, u32 n, const char *text)
 u32 kdata_serial(void) { return serial; }
 int kdata_dirty(void) { return can && dirty; }
 
-static int dos_wait(struct dos_req *r)
-{
-    if (dos_post(r) != 0)
-        return -1;
-    while (r->state != DR_DONE)
-        thread_wait(&q, timer_ticks() + 64);
-    return r->error ? -1 : 0;
-}
-
 void kdata_load(void)
 {
-    struct dos_req r;
-    u32 room = dos_xfer_size(), got, f;
+    u32 got, f;
     char *buf;
-    u16 h;
+    int n;
     if (!path[0])
         return;
     can = 1;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3D00;
-    r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1, r.in_at = 0;
-    if (dos_wait(&r) != 0)
+    if (!(buf = kmalloc(FILE_MAX + 1)))
+        return;
+    n = kfile_read(path, buf, FILE_MAX);        /* (kfile.c: natively the volume's file system, else the DOS server) */
+    if (n == KFILE_NONE) {
+        kfree(buf);
         return;                                 /* (no file yet: written when there is something to keep) */
-    h = r.r[0].ax;
-    if (room > FILE_MAX)
-        room = FILE_MAX;
-    if (!(buf = kmalloc(room + 1)))
-        room = 0;
-    memset(&r, 0, sizeof r);
-    r.n = 2;
-    r.r[0].ax = 0x3F00, r.r[0].bx = h, r.r[0].cx = (u16)room, r.r[0].ds = DOS_XFER;
-    r.r[1].ax = 0x3E00, r.r[1].bx = h;
-    r.out = (u8 *)buf, r.out_len = room, r.out_at = 0;
-    if (dos_wait(&r) != 0 && r.ran < 1) {
-        kprintf("GLOS-DATA error=read dos=%u\n", r.error);
-    } else if (buf) {
-        got = r.r[0].ax;
+    }
+    if (n < 0) {
+        kprintf("GLOS-DATA error=read code=%d\n", kfile_error());
+    } else {
+        got = (u32)n;
         f = irq_save();
         if (!store.n)                           /* (nothing was added before the file was read) */
             kd_read(&store, buf, got);
@@ -277,36 +257,21 @@ void kdata_load(void)
         irq_restore(f);
         kprintf("GLOS-DATA loaded records=%u bytes=%u\n", store.n, got);
     }
-    if (buf)
-        kfree(buf);
+    kfree(buf);
 }
 
 int kdata_save(void)
 {
-    struct dos_req r;
     char *buf = kmalloc(FILE_MAX);
     u32 n, f;
-    u16 h;
-    int ok = -1;
+    int ok;
     if (!buf)
         return -1;
     f = irq_save();
     n = kd_write(&store, buf, FILE_MAX);
     dirty = 0;
     irq_restore(f);
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3C00, r.r[0].cx = 0, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1, r.in_at = 0;
-    if (dos_wait(&r) == 0) {
-        h = r.r[0].ax;
-        memset(&r, 0, sizeof r);
-        r.n = 2;
-        r.r[0].ax = 0x4000, r.r[0].bx = h, r.r[0].cx = (u16)n, r.r[0].ds = DOS_XFER;
-        r.r[1].ax = 0x3E00, r.r[1].bx = h;
-        r.in = (const u8 *)buf, r.in_len = n, r.in_at = 0;
-        ok = dos_wait(&r) == 0 && r.r[0].ax == n ? 0 : -1;
-    }
+    ok = kfile_write(path, buf, n);
     kfree(buf);
     kprintf(ok == 0 ? "GLOS-DATA written records=%u\n" : "GLOS-DATA error=write records=%u\n", store.n);
     return ok;

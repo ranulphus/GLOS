@@ -1,0 +1,220 @@
+/* The kernel's own whole files (hosted mode's end, step 3, 2026-12-06; docs/v1/native-dos.md): GLOS.CFG
+ * (config.c), GLOS.DAT (kdata.c), the secrets (secrets.c) and the SSH keys (sshauth.c), each read and written
+ * whole by the config thread. Each had its own copy of the same calls through the DOS server: a request posted
+ * into the system VM and waited for at its safe point, with GLOS's own DOS answering it natively.
+ *
+ * Natively, a path on one of the system VM's fixed drives goes to that volume's file system (fsv.c) instead:
+ * its lock and its cache are the ones the system VM's DOS uses (vdos.c), so both see the same files. The
+ * volume is mounted at the system VM's first DOS call, which may come after the config thread starts, so the
+ * first call waits for that. Hosted GLOS, and a drive that is not one of those (a start from a floppy, a CD or
+ * a stick), go through the DOS server as before. */
+#include <string.h>
+
+#include "glos/bootinfo.h"
+#include "dos.h"
+#include "../fs/fsv.h"
+#include "kfile.h"
+#include "kprintf.h"
+#include "sched.h"
+#include "timer.h"
+#include "vdos.h"
+#include "vm.h"
+
+static struct waitq kq;
+static int last_error;
+
+int kfile_error(void) { return last_error; }
+
+/* ---- natively: the volume's file system */
+
+/* The volume of path's drive, and the path on it ("\GLOS\GLOS.CFG"); 0 for the DOS server's way. */
+static struct fsv_vol *volume(const char *path, const char **rest)
+{
+    static int waited;
+    struct fsv_vol *v;
+    u32 t0 = timer_ticks();
+    int drive;
+
+    if (!(vm.bi->flags & BI_F_NATIVE))
+        return 0;
+    while (!waited && !vdos_drives_up() && timer_ticks() - t0 < 60u * 1024u)
+        thread_sleep_until(timer_ticks() + 32);     /* (C: mounted at the system VM's first DOS call: waited for
+                                                       once, then never again whatever came of it) */
+    waited = 1;
+    if (!vdos_drives_up() || !(v = vdos_machine_volume(path, &drive)))
+        return 0;
+    *rest = path[0] && path[1] == ':' ? path + 2 : path;
+    return v;
+}
+
+/* Around each call of the file system's: the thread's disk waits nap with interrupts on (ide.c's k_ms), as
+   dosnat.c's thread has them; as they were after. */
+#define PATIENT(stmt) do { u8 was_ = current->patient_io; current->patient_io = 1; stmt; \
+                           current->patient_io = was_; } while (0)
+
+int kfile_native(const char *path)
+{
+    const char *rest;
+    return volume(path, &rest) != 0;
+}
+
+/* ---- hosted: the DOS server */
+
+static int dos_wait(struct dos_req *q)
+{
+    if (dos_post(q) != 0) {
+        last_error = -1;
+        return -1;
+    }
+    while (q->state != DR_DONE)
+        thread_wait(&kq, timer_ticks() + 64);
+    if (q->error)
+        last_error = q->error;
+    return q->error ? -1 : 0;
+}
+
+static int dos_one(u16 ax, const char *path)
+{
+    struct dos_req q;
+    memset(&q, 0, sizeof q);
+    q.n = 1;
+    q.r[0].ax = ax, q.r[0].ds = DOS_XFER;
+    q.in = (const u8 *)path, q.in_len = strlen(path) + 1;
+    if (dos_wait(&q) == 0)
+        return 0;
+    return q.error == 2 ? KFILE_NONE : -1;
+}
+
+/* ---- the calls */
+
+int kfile_read(const char *path, void *out, u32 room)
+{
+    struct fsv_vol *v;
+    struct fsv_file f;
+    struct dos_req q;
+    const char *rest;
+    long got;
+    int e;
+    u16 h;
+
+    if ((v = volume(path, &rest)) != 0) {
+        PATIENT(e = fsv_open(v, rest, FSV_READ, FSV_COMPAT, &f));
+        if (e != 0) {
+            last_error = e;
+            return e == FAT_ENOENT ? KFILE_NONE : -1;
+        }
+        PATIENT(got = fsv_read(&f, out, room); fsv_close(&f));
+        if (got < 0)
+            last_error = (int)got;
+        return got < 0 ? -1 : (int)got;
+    }
+    memset(&q, 0, sizeof q);
+    q.n = 1;
+    q.r[0].ax = 0x3D00, q.r[0].ds = DOS_XFER;   /* open, to read */
+    q.in = (const u8 *)path, q.in_len = strlen(path) + 1;
+    if (dos_wait(&q) != 0)
+        return q.error == 2 ? KFILE_NONE : -1;
+    h = q.r[0].ax;
+    if (room > dos_xfer_size())
+        room = dos_xfer_size();
+    memset(&q, 0, sizeof q);
+    q.n = 2;
+    q.r[0].ax = 0x3F00, q.r[0].bx = h, q.r[0].cx = (u16)room, q.r[0].ds = DOS_XFER;
+    q.r[1].ax = 0x3E00, q.r[1].bx = h;
+    q.out = out, q.out_len = room;
+    if (dos_wait(&q) != 0 && q.ran < 1)
+        return -1;
+    return q.r[0].ax;
+}
+
+int kfile_write(const char *path, const void *data, u32 n)
+{
+    struct fsv_vol *v;
+    struct fsv_file f;
+    struct dos_req q;
+    const char *rest;
+    long put;
+    int e;
+    u16 h;
+
+    if ((v = volume(path, &rest)) != 0) {
+        PATIENT(e = fsv_create(v, rest, 0, 1, FSV_WRITE, FSV_COMPAT, &f));
+        if (e != 0) {
+            last_error = e;
+            return -1;
+        }
+        PATIENT(put = fsv_write(&f, data, n); e = fsv_close(&f));
+        if (put != (long)n || e != 0)
+            last_error = put < 0 ? (int)put : e ? e : -1;
+        return put == (long)n && e == 0 ? 0 : -1;
+    }
+    memset(&q, 0, sizeof q);
+    q.n = 1;
+    q.r[0].ax = 0x3C00, q.r[0].cx = 0, q.r[0].ds = DOS_XFER;    /* made, or emptied */
+    q.in = (const u8 *)path, q.in_len = strlen(path) + 1;
+    if (dos_wait(&q) != 0)
+        return -1;
+    h = q.r[0].ax;
+    memset(&q, 0, sizeof q);
+    q.n = 2;
+    q.r[0].ax = 0x4000, q.r[0].bx = h, q.r[0].cx = (u16)n, q.r[0].ds = DOS_XFER;
+    q.r[1].ax = 0x3E00, q.r[1].bx = h;
+    q.in = data, q.in_len = n;
+    return dos_wait(&q) == 0 && q.r[0].ax == n ? 0 : -1;
+}
+
+int kfile_mkdir(const char *path)
+{
+    struct fsv_vol *v;
+    const char *rest;
+    int e;
+
+    if ((v = volume(path, &rest)) != 0) {
+        PATIENT(e = fsv_mkdir(v, rest));
+        if (e != 0)
+            last_error = e;
+        return e ? -1 : 0;
+    }
+    return dos_one(0x3900, path) == 0 ? 0 : -1;
+}
+
+int kfile_unlink(const char *path)
+{
+    struct fsv_vol *v;
+    const char *rest;
+    int e;
+
+    if ((v = volume(path, &rest)) != 0) {
+        PATIENT(e = fsv_unlink(v, rest));
+        if (e != 0)
+            last_error = e;
+        return e == 0 ? 0 : e == FAT_ENOENT ? KFILE_NONE : -1;
+    }
+    return dos_one(0x4100, path);
+}
+
+int kfile_rename(const char *from, const char *to)
+{
+    struct fsv_vol *v, *w;
+    struct dos_req q;
+    const char *rf, *rt;
+    char both[160];
+    u32 a = strlen(from) + 1, b = strlen(to) + 1;
+    int e;
+
+    if ((v = volume(from, &rf)) != 0 && (w = volume(to, &rt)) == v) {
+        PATIENT(e = fsv_rename(v, rf, rt));
+        if (e != 0)
+            last_error = e;
+        return e ? -1 : 0;
+    }
+    if (v || a + b > sizeof both)               /* (across volumes: never asked of it) */
+        return -1;
+    memcpy(both, from, a);
+    memcpy(both + a, to, b);
+    memset(&q, 0, sizeof q);
+    q.n = 1;
+    q.r[0].ax = 0x5600, q.r[0].ds = DOS_XFER, q.r[0].dx = 0, q.r[0].es = DOS_XFER, q.r[0].di = (u16)a;
+    q.in = (const u8 *)both, q.in_len = a + b;
+    return dos_wait(&q);
+}

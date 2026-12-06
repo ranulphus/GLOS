@@ -1,0 +1,17 @@
+/* The kernel's own whole files: GLOS.CFG, GLOS.DAT, the secrets, the SSH keys (kernel/core/kfile.c). For a kernel
+ * thread (the config thread's); paths as DOS has them ("C:\GLOS\GLOS.CFG"). */
+#ifndef K_KFILE_H
+#define K_KFILE_H
+#include "types.h"
+
+#define KFILE_NONE (-2)                         /* no such file */
+
+int kfile_read(const char *path, void *out, u32 room);         /* its length (room at most), KFILE_NONE or -1 */
+int kfile_write(const char *path, const void *data, u32 n);    /* made or emptied, then written: 0 or -1 */
+int kfile_mkdir(const char *path);                             /* 0, or -1 (there already, or not made) */
+int kfile_unlink(const char *path);                            /* 0, KFILE_NONE or -1 */
+int kfile_rename(const char *from, const char *to);            /* 0 or -1 (none, or the new name taken) */
+int kfile_error(void);                          /* the last failure's code: DOS's (hosted), the file system's (< 0) */
+int kfile_native(const char *path);             /* 1 if path's drive is the file system's own (no DOS server) */
+
+#endif

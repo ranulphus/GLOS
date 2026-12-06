@@ -2011,6 +2011,18 @@ the server's: its folder is the system VM's (a program starts there). GLOS.CFG, 
 the server's until step 2: each holds a handle across two requests (open, then read and close), rare and not
 slow; with hosted mode gone they move together with the server's own end.
 
+**Step 3, second part (2026-12-06): the kernel's own files by the file system** (`kernel/core/kfile.c`).
+GLOS.CFG (`config.c`), GLOS.DAT (`kdata.c`), the secrets (`secrets.c`) and the SSH keys (`sshauth.c`, the
+passwords and the host key) are read and written whole by the config thread, and each had its own copy of the
+same requests to the server. They share `kfile_read`, `kfile_write`, `kfile_mkdir`, `kfile_unlink` and
+`kfile_rename` now: natively, a path on one of the system VM's fixed drives goes straight to that volume's file
+system (`fsv.c`: the lock and cache the system VM's DOS uses, so both see the same files; a handle held across
+calls is no longer a request's), the thread's disk waits napping meanwhile; the volume is mounted at the system
+VM's first DOS call (`vdos_drives_up`), which the first call waits for, once. Hosted GLOS, and a drive that is not
+one of those (a start from a floppy, a CD or a stick), go through the server as before. Left with the server: the
+shell's file calls (its folder and handles are the system VM's), DISK's DD and INSTALL, NDOS COPY's source, the
+clock's 2Bh/2Dh (natively a no-op: GLOS's DOS takes the PC's clock), and SFTP's home.
+
 What stays until N6g (a machine per DOS program, the system VM a BIOS host): sessions in the system VM, `serve()`
 for apps' DOS calls, and two display paths N6g moves into a full-screen machine's INT 10h (GLOS's VBE modes for
 DPMI programs, the console's 132-column text): GLOS's and ROSS's together.

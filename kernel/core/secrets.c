@@ -17,7 +17,7 @@
 
 #include "randombytes.h"
 
-#include "dos.h"
+#include "kfile.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -76,81 +76,6 @@ void secrets_init(const char *cfg_path)
 
 /* ---- the files (the config thread) */
 
-static int dos_wait(struct dos_req *r)
-{
-    if (dos_post(r) != 0)
-        return -1;
-    while (r->state != DR_DONE)
-        thread_wait(&s.q, timer_ticks() + 64);
-    return r->error ? -1 : 0;
-}
-
-/* A whole file read: its length, or -1 (none, or longer than the room). */
-static int file_read(const char *path, u8 *out, u32 room)
-{
-    struct dos_req r;
-    u16 h;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3D00, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-    if (dos_wait(&r) != 0)
-        return -1;
-    h = r.r[0].ax;
-    if (room > dos_xfer_size())
-        room = dos_xfer_size();
-    memset(&r, 0, sizeof r);
-    r.n = 2;
-    r.r[0].ax = 0x3F00, r.r[0].bx = h, r.r[0].cx = (u16)room, r.r[0].ds = DOS_XFER;
-    r.r[1].ax = 0x3E00, r.r[1].bx = h;
-    r.out = out, r.out_len = room;
-    if (dos_wait(&r) != 0 && r.ran < 1)
-        return -1;
-    return r.r[0].ax;
-}
-
-static int file_write(const char *path, const u8 *data, u32 n)
-{
-    struct dos_req r;
-    u16 h;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3C00, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-    if (dos_wait(&r) != 0)
-        return -1;
-    h = r.r[0].ax;
-    memset(&r, 0, sizeof r);
-    r.n = 2;
-    r.r[0].ax = 0x4000, r.r[0].bx = h, r.r[0].cx = (u16)n, r.r[0].ds = DOS_XFER;
-    r.r[1].ax = 0x3E00, r.r[1].bx = h;
-    r.in = data, r.in_len = n;
-    return dos_wait(&r) == 0 && r.r[0].ax == n ? 0 : -1;
-}
-
-static void file_call(u16 ax, const char *path)                 /* (its failure is nothing: no such file, a folder there) */
-{
-    struct dos_req r;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = ax, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-    dos_wait(&r);
-}
-
-static int file_rename(const char *from, const char *to)
-{
-    struct dos_req r;
-    char both[160];
-    u32 a = strlen(from) + 1, b = strlen(to) + 1;
-    memcpy(both, from, a);
-    memcpy(both + a, to, b);
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x5600, r.r[0].ds = DOS_XFER, r.r[0].dx = 0, r.r[0].es = DOS_XFER, r.r[0].di = (u16)a;
-    r.in = (const u8 *)both, r.in_len = a + b;
-    return dos_wait(&r);
-}
 
 void secrets_load(void)
 {
@@ -162,15 +87,15 @@ void secrets_load(void)
     s.state = SEC_OPEN;                         /* (no file: an empty store, written when it has something) */
     {
         u8 k[40];                               /* (a byte more than a key: a longer file isn't one) */
-        if (file_read(s.key_path, k, 33) == 32) {
+        if (kfile_read(s.key_path, k, 33) == 32) {
             memcpy(s.pc_key, k, 32);
             s.have_pc_key = 1;
         }
         memset(k, 0, sizeof k);
     }
-    n = file_read(s.path, s.file, sizeof s.file);
+    n = kfile_read(s.path, s.file, sizeof s.file);
     if (n < 0)
-        n = file_read(s.tmp, s.file, sizeof s.file);    /* (a writing that didn't get as far as the name) */
+        n = kfile_read(s.tmp, s.file, sizeof s.file);    /* (a writing that didn't get as far as the name) */
     if (n >= 0) {
         s.file_len = (u32)n;
         if (ss_head(s.file, s.file_len, &s.head) != 0) {
@@ -206,18 +131,18 @@ int secrets_save(void)
         memcpy(s.key, s.pc_key, 32);
     }
     if (s.pc_key_new) {
-        file_call(0x3900, s.keys);              /* (the folder, if it isn't there) */
-        if (file_write(s.key_path, s.pc_key, 32) == 0)
+        kfile_mkdir(s.keys);                    /* (the folder, if it isn't there) */
+        if (kfile_write(s.key_path, s.pc_key, 32) == 0)
             s.pc_key_new = 0;
     }
     s.head.flags = s.password ? SS_F_PASSWORD : 0;
     randombytes(s.head.nonce, 8);
     n = ss_seal(&s.st, &s.head, s.key, out);
     unlock();
-    ok = !s.pc_key_new && file_write(s.tmp, out, n) == 0 ? 0 : -1;
+    ok = !s.pc_key_new && kfile_write(s.tmp, out, n) == 0 ? 0 : -1;
     if (ok == 0) {
-        file_call(0x4100, s.path);
-        ok = file_rename(s.tmp, s.path);
+        kfile_unlink(s.path);
+        ok = kfile_rename(s.tmp, s.path);
     }
     kfree(out);
     if (ok == 0)

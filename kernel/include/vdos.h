@@ -11,6 +11,7 @@ int vdos_usb_bios(void);                /* ... and may be a USB disk: the USB co
 int vdos_init(struct bootinfo *bi);     /* (vm_start, BI_F_NATIVE): the loader adopted, DOS's tables made; bootinfo's
                                            indos, sda and lol filled; 0, or -1 */
 int vdos_on(void);                      /* 1 once it answers the system VM's INT 20h and 21h */
+int vdos_drives_up(void);               /* 1 once its drives are mounted (its first DOS call): kfile.c */
 /* INT n (20h, 21h): ret the program's return address, at the INT's own (a call made again after a wait),
    via_arpl when it came through the vector (a far call). */
 void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);

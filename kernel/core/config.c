@@ -43,6 +43,7 @@
 #include "pci.h"
 #include "arch.h"
 #include "keymap.h"
+#include "kfile.h"
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
@@ -879,64 +880,38 @@ u32 kcfg_dir(char *out, u32 room)
     return n;
 }
 
-/* ---- the file, through the DOS server, on the writer's own thread */
+/* ---- the file, on the writer's own thread (kfile.c: natively the volume's file system, else the DOS server) */
 
-static int dos_wait(struct dos_req *q)
+static void defaults_late(void)
 {
-    if (dos_post(q) != 0)
-        return -1;
-    while (q->state != DR_DONE)
-        thread_wait(&c.q, timer_ticks() + 64);
-    return q->error ? -1 : 0;
+    mixer_late();                               /* (the defaults: [sound] crystal = auto) */
+    joy_config();
+    usb_late();
+    wc_config();
+    mga_clocks_config();
 }
 
 static void load(void)
 {
-    struct dos_req q;
-    u32 room = dos_xfer_size(), plen = strlen(c.path) + 1, got, i, start;
+    u32 got, i, start;
     char *buf = kmalloc(MAX_TEXT + 1);
-    u16 h;
+    int n;
     if (!buf)
         return;
-    memset(&q, 0, sizeof q);
-    q.n = 1;
-    q.r[0].ax = 0x3D00;                         /* open, to read */
-    q.r[0].ds = DOS_XFER;
-    q.in = (const u8 *)c.path, q.in_len = plen, q.in_at = 0;
-    if (dos_wait(&q) != 0) {
-        if (q.error == 2) {                     /* no file: an empty one, written when something is set */
+    n = kfile_read(c.path, buf, MAX_TEXT);
+    if (n < 0) {
+        if (n == KFILE_NONE) {                  /* no file: an empty one, written when something is set */
             c.loaded = 1;
             kprintf("GLOS-CFG none path=%s\n", c.path);
         } else {
             c.failed = 1;
-            kprintf("GLOS-CFG error=open dos=%u path=%s\n", q.error, c.path);
+            kprintf("GLOS-CFG error=read code=%d path=%s\n", kfile_error(), c.path);
         }
         kfree(buf);
-        mixer_late();                           /* (the defaults: [sound] crystal = auto) */
-        joy_config();
-        usb_late();
-        wc_config();
-        mga_clocks_config();
+        defaults_late();
         return;
     }
-    h = q.r[0].ax;
-    memset(&q, 0, sizeof q);
-    q.n = 2;
-    q.r[0].ax = 0x3F00, q.r[0].bx = h, q.r[0].cx = (u16)(room < MAX_TEXT ? room : MAX_TEXT), q.r[0].ds = DOS_XFER;
-    q.r[1].ax = 0x3E00, q.r[1].bx = h;
-    q.out = (u8 *)buf, q.out_len = room < MAX_TEXT ? room : MAX_TEXT, q.out_at = 0;
-    if (dos_wait(&q) != 0 && q.ran < 1) {
-        c.failed = 1;
-        kprintf("GLOS-CFG error=read dos=%u\n", q.error);
-        kfree(buf);
-        mixer_late();
-        joy_config();
-        usb_late();
-        wc_config();
-        mga_clocks_config();
-        return;
-    }
-    got = q.r[0].ax;
+    got = (u32)n;
     lock();
     for (i = start = 0; i <= got; i++)
         if (i == got || buf[i] == '\n' || buf[i] == 0x1A) {
@@ -958,11 +933,9 @@ static void load(void)
 
 static int save(void)
 {
-    struct dos_req q;
-    u32 i, n = 0, plen = strlen(c.path) + 1;
+    u32 i, n = 0;
     char *buf = kmalloc(MAX_TEXT + 2);
-    u16 h;
-    int r = -1;
+    int r;
     if (!buf)
         return -1;
     lock();
@@ -976,19 +949,7 @@ static int save(void)
     }
     c.dirty = 0;
     unlock();
-    memset(&q, 0, sizeof q);
-    q.n = 1;
-    q.r[0].ax = 0x3C00, q.r[0].cx = 0, q.r[0].ds = DOS_XFER;    /* create (or empty) */
-    q.in = (const u8 *)c.path, q.in_len = plen, q.in_at = 0;
-    if (dos_wait(&q) == 0) {
-        h = q.r[0].ax;
-        memset(&q, 0, sizeof q);
-        q.n = 2;
-        q.r[0].ax = 0x4000, q.r[0].bx = h, q.r[0].cx = (u16)n, q.r[0].ds = DOS_XFER;
-        q.r[1].ax = 0x3E00, q.r[1].bx = h;
-        q.in = (const u8 *)buf, q.in_len = n, q.in_at = 0;
-        r = dos_wait(&q) == 0 && q.r[0].ax == n ? 0 : -1;
-    }
+    r = kfile_write(c.path, buf, n);
     kfree(buf);
     return r;
 }

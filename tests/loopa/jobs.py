@@ -2495,8 +2495,10 @@ def sshkeys_busy_case(profile, card):
     """(ROSS's SETUP case, 2026-12-04) A first start whose AUTOEXEC.BAT runs a program that holds DOS (KEYWAIT 120,
     as SETUP.EXE at its Welcome screen did), the host key made while it runs (the 486 with no seed: its events come
     after the start's lines begin): the key in use at once, so a login by key works while the program still waits
-    (before its "HX-KEY none"), and saved once DOS is free, after it. Natively only (the lines before GLOS.EXE are
-    the start's AUTOEXEC there). Its own ssh, which takes the new key (the Agent's knows the test key only)."""
+    (before its "HX-KEY none"), and saved at once, DOS held or not (kfile.c, hosted mode's end step 3, 2026-12-06:
+    the file system's, not the DOS server's; until then saved once DOS was free, after it). Natively only (the lines
+    before GLOS.EXE are the start's AUTOEXEC there). Its own ssh, which takes the new key (the Agent's knows the
+    test key only)."""
     import time
     if not NATIVE:
         return "  %-22s SKIP native only" % ("sshbusy-%s-%s" % (profile, card)), True
@@ -2523,7 +2525,7 @@ def sshkeys_busy_case(profile, card):
         while time.time() - t0 < 200 and "GLOS-SSH hostkey saved" not in agent.log():
             time.sleep(2)
         log = agent.log()
-        checks["saved-after"] = "GLOS-SSH hostkey saved" in log and 0 <= log.find("HX-KEY none") < log.find("GLOS-SSH hostkey saved")
+        checks["saved"] = "GLOS-SSH hostkey saved" in log and "GLOS-WARN ssh-hostkey-unsaved" not in log
         if not all(checks.values()):
             info = " rc=%d err=%r" % (rc, p.stderr.decode("latin-1")[-200:])
         checks["exit"] = subprocess.run(ssh + ["glos exit"], capture_output=True, timeout=120).returncode == 0

@@ -15,6 +15,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "dos.h"
+#include "kfile.h"
 #include "kcfg.h"
 #include "random.h"
 #include "randombytes.h"
@@ -27,56 +28,8 @@ static struct waitq q;
 static struct ssh_passwd pw;
 static volatile u8 pw_have;
 
-/* ---- files, through the DOS server (the config thread's, as secrets.c's) */
+/* ---- files: kfile.c's (the config thread's) */
 
-static int dos_wait(struct dos_req *r)
-{
-    if (dos_post(r) != 0)
-        return -1;
-    while (r->state != DR_DONE)
-        thread_wait(&q, timer_ticks() + 64);
-    return r->error ? -1 : 0;
-}
-
-static int file_read(const char *path, u8 *out, u32 room)
-{
-    struct dos_req r;
-    u16 h;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3D00, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-    if (dos_wait(&r) != 0)
-        return -1;
-    h = r.r[0].ax;
-    memset(&r, 0, sizeof r);
-    r.n = 2;
-    r.r[0].ax = 0x3F00, r.r[0].bx = h, r.r[0].cx = (u16)room, r.r[0].ds = DOS_XFER;
-    r.r[1].ax = 0x3E00, r.r[1].bx = h;
-    r.out = out, r.out_len = room;
-    if (dos_wait(&r) != 0 && r.ran < 1)
-        return -1;
-    return r.r[0].ax;
-}
-
-static int file_write(const char *path, const void *data, u32 n)
-{
-    struct dos_req r;
-    u16 h;
-    memset(&r, 0, sizeof r);
-    r.n = 1;
-    r.r[0].ax = 0x3C00, r.r[0].ds = DOS_XFER;
-    r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-    if (dos_wait(&r) != 0)
-        return -1;
-    h = r.r[0].ax;
-    memset(&r, 0, sizeof r);
-    r.n = 2;
-    r.r[0].ax = 0x4000, r.r[0].bx = h, r.r[0].cx = (u16)n, r.r[0].ds = DOS_XFER;
-    r.r[1].ax = 0x3E00, r.r[1].bx = h;
-    r.in = data, r.in_len = n;
-    return dos_wait(&r) == 0 && r.r[0].ax == n ? 0 : -1;
-}
 
 static void keys_path(char *out, u32 room, const char *name)
 {
@@ -94,7 +47,7 @@ void sshauth_load(void)
     struct ssh_passwd p;
     int n;
     keys_path(path, sizeof path, "PASSWD");
-    n = file_read(path, text, sizeof text);
+    n = kfile_read(path, text, sizeof text);
     if (n <= 0) {
         pw_have = 0;
         return;                                 /* (none: keys alone, as before) */
@@ -208,18 +161,11 @@ void sshauth_hostkey_first(void)
             timer_ticks() - since);
     dos_hold();
     keys_path(path, sizeof path, "");
-    {
-        struct dos_req r;                       /* (KEYS\ made if it isn't there: its failure is nothing) */
-        memset(&r, 0, sizeof r);
-        r.n = 1;
-        r.r[0].ax = 0x3900, r.r[0].ds = DOS_XFER;
-        r.in = (const u8 *)path, r.in_len = strlen(path) + 1;
-        dos_wait(&r);
-    }
+    kfile_mkdir(path);                          /* (KEYS\ made if it isn't there: its failure is nothing) */
     keys_path(path, sizeof path, "HOSTKEY");
-    e1 = n ? file_write(path, text, n) : -1;
+    e1 = n ? kfile_write(path, text, n) : -1;
     keys_path(path, sizeof path, "HOSTKEY.PUB");
-    e2 = m ? file_write(path, pub, m) : -1;
+    e2 = m ? kfile_write(path, pub, m) : -1;
     dos_release();
     memset(text, 0, sizeof text);
     if (e1 || e2)

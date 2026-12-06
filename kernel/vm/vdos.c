@@ -40,6 +40,7 @@ static struct dos_m vd;
 static struct ata_dev *cdev;
 static unsigned long cbase;
 static int ready, mounted, unanswered;
+static volatile int drives_up;                 /* C: and the rest mounted (mount_c done) */
 
 static void vd_window(void);
 static u8 given_up;                             /* (a kill while the window was open: vd_window, below) */
@@ -923,6 +924,7 @@ int vdos_init(struct bootinfo *bi)
 }
 
 int vdos_on(void) { return ready; }
+int vdos_drives_up(void) { return ready && drives_up; }
 
 #define LO16(x, v) ((x) = ((x) & 0xFFFF0000u) | ((v) & 0xFFFF))
 
@@ -1007,8 +1009,10 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
                                                    interrupt flag, kept from the first time) */
         vif0 = gone_if;
     gone_at = 0;
-    if (!mounted)
+    if (!mounted) {
         mount_c();
+        drives_up = 1;                          /* (vdos_drives_up: the kernel's own files may come now, kfile.c) */
+    }
     to_regs(tf, &r, ret);
     /* DOS turns interrupts on as a call begins, whatever the caller had: a call that came through the vector (a
        DPMI program's, reflected: interrupts off, as an INT leaves them) and takes its time in the kernel here (a

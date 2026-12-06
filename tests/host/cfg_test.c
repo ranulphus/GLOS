@@ -130,6 +130,32 @@ int dos_post(struct dos_req *q)
     return 0;
 }
 
+/* kfile.c's calls (config.c's GLOS.CFG since 2026-12-06), at once, on host files. */
+static int kerr;
+int kfile_read(const char *path, void *out, u32 room)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+    if (!f) {
+        kerr = 2;
+        return KFILE_NONE;
+    }
+    n = fread(out, 1, room, f);
+    fclose(f);
+    return (int)n;
+}
+int kfile_write(const char *path, const void *data, u32 n)
+{
+    FILE *f = fopen(path, "wb");
+    size_t w;
+    if (!f)
+        return -1;
+    w = fwrite(data, 1, n, f);
+    fclose(f);
+    return w == n ? 0 : -1;
+}
+int kfile_error(void) { return kerr; }
+
 /* ---- the tests */
 
 static const struct { const char *sec, *key, *val; int ok; } values[] = {
