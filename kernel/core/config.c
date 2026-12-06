@@ -550,8 +550,14 @@ static void wc_config(void)
                                        || card->device == 0x5159      /* (... and the Radeon 7000 VE, the same way:
                                                    DOS-GL's and Glide's conformance and its own tests, 2026-11-24) */
                                        || card->device == 0x5157      /* (... and the Radeon 7500 LE, the same day) */
-                                       || card->device == 0x5B63))    /* (... and the Radeon X550, RV370, bench F:
+                                       || card->device == 0x5B63      /* (... and the Radeon X550, RV370, bench F:
                                                    65 -> 1,286 MB/s, nothing wrong, 2026-11-25) */
+                                       || card->device == 0x5961))    /* (... and the Radeon 9200, RV280, bench B,
+                                                   DOS-GL 2026-12-06: its transform engine's draws, written into the
+                                                   card's memory, 50 -> 12 us of CPU each; Fifth Wheel FW1 on the engine
+                                                   35.7 -> 96.2 fps, GLQuake the same; video memory read back exact,
+                                                   DOS-GL's conformance 50/50 at 16 and 32 bits, Glide's 26/27 (t22),
+                                                   GTA's and Screamer Rally's replays within tolerance) */
         /* (S3's Trio3D, 5333:8904, bench A: its registers at +16 MB in the one 64 MB BAR, the range BAR 0's first
            16 MB (pci_lfb_range's S3 cap), so they stay outside it. DOS-GL, 2026-12-03, its range f4000000 16 MB:
            Glide's conformance 26/27 and DOS-GL's 48/48 the same as without; GTA's replay's frame the same; VWC's
