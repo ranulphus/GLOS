@@ -42,6 +42,8 @@ struct line {
     struct uart_counts n;
     u32 irqs, watched;                          /* its interrupts, and their count at the last watch (uart_watch) */
     u8 suspect;                                 /* (uart_watch) the last look found it pending with no interrupt */
+    u8 lsr_err;                                 /* the line status's OE 02h, PE 04h, FE 08h, BI 10h seen since the
+                                                   last uart_app_errors() (the interrupt's) */
 };
 
 static struct line lines[2];                    /* 0: the cable link's; 1: an app's */
@@ -98,6 +100,7 @@ static int service(struct line *u)
         lsr = inb((u16)(u->base + 5));
         while (lsr & 0x01) {
             u8 c = inb(u->base);
+            u->lsr_err |= (u8)(lsr & 0x1E);
             if (lsr & 0x02)
                 u->n.overruns++;
             if (lsr & 0x1C)
@@ -116,6 +119,7 @@ static int service(struct line *u)
         }
         if (lsr & 0x02)
             u->n.overruns++;
+        u->lsr_err |= (u8)(lsr & 0x1E);         /* (a break or an overrun with no byte to read) */
         if (u->flow == UART_FLOW_RTS)           /* the modem's lines: CTS says whether the far side takes bytes */
             u->held = !(inb((u16)(u->base + 6)) & 0x10);
         else
@@ -258,7 +262,7 @@ static int open_line(struct line *u, u32 com, u32 baud, u8 lcr, u8 flow, u8 wake
         outb((u16)(base + 2), 0);
     inb((u16)(base + 5)), inb(base), inb((u16)(base + 2)), inb((u16)(base + 6));
     u->base = base, u->irq = (u8)(com & 1 ? 4 : 3), u->baud = baud, u->wake_on = wake_on, u->kick = kick;
-    u->any = (u8)any, u->flow = flow, u->stopped = 0, u->owe = 0;
+    u->any = (u8)any, u->flow = flow, u->stopped = 0, u->owe = 0, u->lsr_err = 0;
     u->rh = u->rt = u->th = u->tt = 0;
     memset(&u->n, 0, sizeof u->n);
     u->on = 1;
@@ -402,6 +406,49 @@ u32 uart_app_read(u8 *buf, u32 room) { return lines[1].on ? read_line(&lines[1],
 u32 uart_app_room(void) { return lines[1].on ? lines[1].tsize - (lines[1].th - lines[1].tt) : 0; }
 void uart_app_write(const u8 *d, u32 n) { write_line(&lines[1], d, n); }
 int uart_app_idle(void) { return !lines[1].on || (lines[1].th == lines[1].tt && (inb((u16)(lines[1].base + 5)) & 0x40)); }
+
+/* The speed and the frame changed while the line is open (a DOS program's virtual port setting its divisor and its
+   line control register, kernel/vm/vcom.c): lcr's bits 0-5 (word length, stop bits, parity; a break held stays
+   held). The divisor nearest baud, and the speed that gives in *got; -1: none within a hundredth, or no line open.
+   A byte the chip is sending meanwhile goes at whichever speed it gets: a program changing speed mid-byte loses
+   it on a real port too. */
+int uart_app_speed(u32 baud, u8 lcr, u32 *got)
+{
+    struct line *u = &lines[1];
+    u32 div, g, f;
+    u8 now;
+    if (!u->on || !baud || baud > 115200)
+        return -1;
+    div = (115200 + baud / 2) / baud;
+    if (!div || div > 0xFFFF)
+        return -1;
+    g = 115200 / div;
+    if ((g > baud ? g - baud : baud - g) * 100 > baud)
+        return -1;
+    f = irq_save();
+    now = (u8)((inb((u16)(u->base + 3)) & 0x40) | (lcr & 0x3F));
+    outb((u16)(u->base + 3), (u8)(now | 0x80));
+    outb(u->base, (u8)div);
+    outb((u16)(u->base + 1), (u8)(div >> 8));
+    outb((u16)(u->base + 3), now);
+    u->baud = g;
+    irq_restore(f);
+    if (got)
+        *got = g;
+    return 0;
+}
+
+/* The line status's errors since the last call: OE 02h, PE 04h, FE 08h, BI 10h (the 16550's LSR bits), then
+   forgotten. 0 with no line open. */
+u8 uart_app_errors(void)
+{
+    struct line *u = &lines[1];
+    u32 f = irq_save();
+    u8 e = u->on ? u->lsr_err : 0;
+    u->lsr_err = 0;
+    irq_restore(f);
+    return e;
+}
 
 /* The modem's lines: the far side's (UART_LINE_CTS and the rest), and this side's two set. */
 u32 uart_app_lines(void)

@@ -52,5 +52,10 @@ int uart_app_idle(void);        /* 1: all that was written has gone out of the c
 u32 uart_app_lines(void);       /* UART_LINE_s */
 void uart_app_set(u32 dtr, u32 rts);
 void uart_app_break(int on);
+/* The speed and frame changed while open (a virtual port's divisor and LCR, kernel/vm/vcom.c): lcr's bits 0-5 (a
+   break held stays held); the divisor nearest baud, the speed it gives in *got. 0; -1: no line open, or no divisor
+   within a hundredth of baud. */
+int uart_app_speed(u32 baud, u8 lcr, u32 *got);
+u8 uart_app_errors(void);       /* OE 02h, PE 04h, FE 08h, BI 10h (LSR's bits) seen since the last call, then cleared */
 
 #endif
