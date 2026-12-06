@@ -43,13 +43,14 @@ rgpu=${RETROGPU:-$HOME/RetroGPU}
 # (75 minutes whole) runs as two halves; since 2026-12-06 (speed-up 2) the native and GUI scripts run in parts of
 # about the same cost, each part a suite (loopa-native-1..3, loopa-gui-1..2: about 25 and 20 minutes against the
 # 62 and 41 of native-b and gui whole), so no lane waits on one long suite. Keep the order as suites grow. The
-# first two are host tests.
+# first two are host tests. Since 2026-12-06 the order is the minutes each took in gate-ross-1206 (devserver, 4 lanes
+# of 2): there ndos, listed late, ran alone for the last 16 minutes.
 HOST_SUITES="host-test gui-goldens"
-LOOPA_SUITES="loopa-native-1 loopa-native-2 loopa-native-3 loopa-gui-1 loopa-gui-2 loopa-nboot loopa-audio loopa-desk loopa-api loopa-ssh
-    loopa-sess loopa-floppy loopa-games loopa-win loopa-cdrom loopa-gpu loopa-glwin loopa-cache loopa-apps
-    loopa-display loopa-vnc loopa-pkg loopa-sdlwin loopa-m5exit loopa-m1 loopa-control loopa-console loopa-dpmi
-    loopa-time loopa-thr loopa-netapp loopa-ndos loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https
-    loopa-sshc loopa-hosted loopa-qemu-usb"
+LOOPA_SUITES="loopa-nboot loopa-audio loopa-desk loopa-ssh loopa-native-3 loopa-native-1 loopa-floppy
+    loopa-native-2 loopa-ndos loopa-gui-1 loopa-gui-2 loopa-sess loopa-games loopa-api loopa-glwin loopa-display
+    loopa-cdrom loopa-gpu loopa-sshc loopa-win loopa-dpmi loopa-cache loopa-apps loopa-vnc loopa-pkg loopa-sdlwin
+    loopa-m5exit loopa-control loopa-console loopa-hosted loopa-qemu-usb loopa-m1 loopa-time loopa-thr loopa-netapp
+    loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https"
 HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb"
 if [ -n "${ONLY:-}" ]; then
     HOST_SUITES=$(for s in $HOST_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
