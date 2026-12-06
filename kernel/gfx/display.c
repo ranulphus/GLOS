@@ -1435,6 +1435,20 @@ static u32 own_base(u8 *m)
     return 0;
 }
 
+/* The whole size's timing when it is GLOS's own (a mode set's log line, its whole or a drawn quarter's). */
+static void say_own(void)
+{
+    const struct hal_timing *t;
+    u32 mhz;
+    if (d.own_i < 0)
+        return;
+    t = &d.own[d.own_i].t;
+    mhz = hal_timing_mhz(t);
+    kprintf("GLOS-DISPLAY own %ux%ux%u total=%ux%u pclk=%u got=%u ref=%u refresh=%u.%03u zoom=%u\n", d.w, d.h,
+            d.bpp, hal_timing_htotal(t), hal_timing_vtotal(t), t->pclk_khz, d.own_pclk, own_ref_khz(), mhz / 1000,
+            mhz % 1000, d.own[d.own_i].zoom);
+}
+
 static int mode_set(void)
 {
     d.power = DISPLAY_POWER_ON;                 /* (a mode set turns the screen on) */
@@ -1582,6 +1596,9 @@ static int mode_set(void)
         vkbc_desk(!d.held);
         kprintf("GLOS-DISPLAY on mode=%x %ux%ux%u drawn of %ux%u pitch=%u lfb=%08x\n", d.mode, d.w, d.h, d.bpp, bw,
                 bh, pitch, d.phys);
+        say_own();                              /* (the whole size's timing, GLOS's own: said for a drawn quarter
+                                                   too, 2026-12-06: GLOS.CFG read before the first mode set, kfile.c,
+                                                   left no other mode set to say it) */
         if (!d.held)
             mixer_desktop(1);
         return 0;
@@ -1611,13 +1628,7 @@ static int mode_set(void)
     vkbc_desk(!d.held);
     kprintf("GLOS-DISPLAY on mode=%x %ux%ux%u pitch=%u lfb=%08x rgb=%u.%u.%u dac=%u\n", d.mode, d.w, d.h, d.bpp, pitch,
             d.phys, f.rsize, f.gsize, f.bsize, f.bpp == 8 ? d.dac : 0);
-    if (d.own_i >= 0) {
-        const struct hal_timing *t = &d.own[d.own_i].t;
-        u32 mhz = hal_timing_mhz(t);
-        kprintf("GLOS-DISPLAY own %ux%ux%u total=%ux%u pclk=%u got=%u ref=%u refresh=%u.%03u zoom=%u\n", d.w, d.h,
-                d.bpp, hal_timing_htotal(t), hal_timing_vtotal(t), t->pclk_khz, d.own_pclk, own_ref_khz(), mhz / 1000,
-                mhz % 1000, d.own[d.own_i].zoom);
-    }
+    say_own();
     if (!d.held)
         mixer_desktop(1);                       /* (the mixer is the desktop's: M8) */
     return 0;
