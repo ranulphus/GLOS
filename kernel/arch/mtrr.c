@@ -193,6 +193,26 @@ static int var_get(u32 i, u32 *base, u32 *bytes, u32 *type)
     return 1;
 }
 
+/* 1 if the CPU's variable ranges make phys write-combining: a WC range covers it and no UC one does (UC wins an
+   overlap); the default type otherwise. (Above the first MB: the fixed ranges aren't looked at.) DRAW CACHE's
+   query (API 2.19). */
+int mtrr_is_wc(u32 phys)
+{
+    u32 i, b, n, t;
+    int wc = 0;
+    if (!var_ok)
+        return 0;
+    for (i = 0; i < var_n; i++) {
+        if (!var_get(i, &b, &n, &t) || !n || phys < b || phys - b >= n)
+            continue;
+        if (t == 0)
+            return 0;                           /* (UC) */
+        if (t == MTRR_WC)
+            wc = 1;
+    }
+    return wc || (rdmsr(MSR_DEFTYPE) & 0xFF) == MTRR_WC;
+}
+
 static void var_write(u32 i, u64 base, u64 mask)
 {
     u64 def;

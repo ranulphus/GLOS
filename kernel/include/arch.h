@@ -71,6 +71,7 @@ int mtrr_wc(u32 base, u32 bytes, int on);       /* a range write-combining by a 
 int mtrr_wc_page(struct dpmi_ctx *c, u32 base, u32 bytes, int on);     /* 4 to 64 KB of a card's own write-combining, for
                                                    the program c (0: the MTRR command), or off: as mtrr_wc; -6 another's */
 u32 mtrr_dev_flags(u32 phys);           /* the cache bits of a program's mapping of device memory there */
+int mtrr_is_wc(u32 phys);               /* the CPU's ranges make it write-combining (DRAW CACHE's query, 2.19) */
 u32 mtrr_text(char *out, u32 room);     /* the variable ranges, a line each */
 int mtrr_vga(int on);                   /* A0000h-AFFFFh write-combining (a fixed range), or as found: 0; -1 the
                                            CPU can't */

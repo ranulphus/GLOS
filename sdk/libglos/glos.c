@@ -1392,6 +1392,15 @@ int glos_cache(unsigned address, unsigned bytes, unsigned type)
     return raw(GLOS_DRAW_CACHE, &q, 0);
 }
 
+int glos_cache_query(unsigned address, unsigned bytes, unsigned *type)
+{
+    struct glos_cache q = { sizeof q, address, bytes, GLOS_CACHE_QUERY };
+    int r = raw(GLOS_DRAW_CACHE, &q, 0);
+    if (r == 0 && type)
+        *type = q.type;
+    return r;
+}
+
 glos_handle glos_debug_attach(glos_handle job)
 {
     struct glos_debug_attach q = { sizeof q, job, 0 };

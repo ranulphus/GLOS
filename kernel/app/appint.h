@@ -132,6 +132,7 @@ struct app {
 
 /* api2.c: the API (include/glos/api.h; docs/v1/phase-b.md). */
 int api2_call(struct trapframe *tf);            /* a 2.0 call (EAX's major 2): glos_api's answer */
+u32 glos_cache_query(u32 lin, u32 bytes, u32 *answer);  /* (api.c, 2.19) DRAW CACHE's query */
 u32 glos_cache_range(u32 lin, u32 bytes, u32 type);    /* (api.c) how the CPU caches a range of the program's DOS
                                                    memory: 0, or a GLOS_E_ number (the same in both APIs) */
 int api2_app_new(struct app *a);                /* a 2.0 app's state, before its thread runs: 0, or -1 */

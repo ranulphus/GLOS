@@ -769,6 +769,13 @@ static int cache_call(struct trapframe *tf)     /* DRAW's CACHE: for any program
     u32 size, r;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q.type == GLOS_CACHE_QUERY) {           /* (2.19: the answer in `type`) */
+        u32 answer;
+        if ((r = glos_cache_query(q.address, q.bytes, &answer)) != 0)
+            return a2_fail(tf, r);
+        q.type = answer;
+        return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+    }
     r = glos_cache_range(q.address, q.bytes, q.type);
     return r ? a2_fail(tf, r) : a2_ok(tf, 0);
 }

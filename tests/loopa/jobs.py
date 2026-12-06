@@ -1759,6 +1759,7 @@ def cachewc(profile, boot):
     c = re.search(r"HX-CACHE-CARD bar=[0-9a-f]{8} page=(\d+) odd=(\d+) ram=(\d+) again=(\d+) next=(\d+) uc=(\d+) "
                   r"left=(\d+) read=(\d)", gl)
     pages = re.findall(r"GLOS-MTRR page (on|off) ", gl)
+    q = re.search(r"HX-CACHE-QUERY one=(-?\d+) four=(-?\d+) uc=(-?\d+) ram=(-?\d+)", gl)   # (2.19's query)
     checks = {"status": st == "PASS", "line": bool(m),
               "calls": bool(m) and (m.groups() == want if mtrr else
                                     m.group(1) in ("1", "3") and m.group(6) == "1"),
@@ -1768,8 +1769,14 @@ def cachewc(profile, boot):
                        and pages == ["on", "off", "on", "off", "on", "off"]) if mtrr
                       else (not pages and ("HX-CACHE-CARD none" in gl
                                            or bool(c) and c.group(1) in ("1", "3") and c.group(8) == "1")),
+              # (2.19) the page left write-combining WC, the four pages MIXED, the uncached one UC, the program's
+              # own memory refused; with no MTRRs (the 486) all UC
+              "query": "HX-CACHE-CARD none" in gl
+                       or (bool(q) and q.groups() == (("1", "257", "0", "-3") if mtrr else ("0", "0", "0", "-3"))),
               "clean": "GLOS-PANIC" not in gl and "GLOS-CRASH" not in gl and "GLOS-WARN" not in gl}
     bad = [k for k, v in checks.items() if not v]
+    if q and "query" in bad:
+        bad[bad.index("query")] = "query(%s)" % q.group(0)[15:]
     return "  %-22s %s %s%s%s" % ("cachewc-" + tag, "PASS" if not bad else "FAIL", m.group(0)[9:] if m else "",
                                   " card " + c.group(0)[27:] if c else "",
                                   "" if not bad else " failed: " + " ".join(bad)), not bad

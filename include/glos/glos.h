@@ -282,6 +282,7 @@ int glos_secrets_store(unsigned what, unsigned *state, unsigned *has_password);
    64 KB of a video card's memory that it has mapped write-combining or uncached again (GLOS_CACHE_UC; 2.11);
    for any program. 0, or GLOS_E_. */
 int glos_cache(unsigned address, unsigned bytes, unsigned type);
+int glos_cache_query(unsigned address, unsigned bytes, unsigned *type);   /* (2.19) GLOS_CACHE_WC, _UC or _MIXED */
 /* DEBUG: a channel to a job of this app's (run with GLOS_RUNF_DEBUG, or running), 0 with glos_error(); gdb's
    remote protocol's bytes to the stub and from it. */
 glos_handle glos_debug_attach(glos_handle job);

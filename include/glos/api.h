@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 18           /* (2.18: a window sized in steps, its size in them shown as it is sized (a terminal's
+#define GLOS_MINOR 19           /* (2.19: DRAW's CACHE answers a query: GLOS_CACHE_QUERY, whether a mapped range of a
+                                   card's memory is write-combining (GLOS_CACHE_WC, _UC or _MIXED);
+                                   2.18: a window sized in steps, its size in them shown as it is sized (a terminal's
                                    characters: GLOS_PROP_WIN_STEP_W and _H, BASE_W and _H);
                                    2.17: DRAW's MONITOR, the monitor's EDID and an override of it (Custom
                                    Resolutions); DRAW's MODES with each mode's refresh and kind (glos_mode_info);
@@ -637,6 +639,13 @@ struct glos_cache {
 #define GLOS_CACHE_UC 0         /* uncached: a card's memory as it is mapped (2.11) */
 #define GLOS_CACHE_WC 1         /* write-combining */
 #define GLOS_CACHE_WB 6         /* write-back */
+/* (2.19) A query, for any whole pages of a video card's memory the program has mapped (no 64 KB cap): `type`
+   GLOS_CACHE_QUERY, answered in `type` as the program's mapping has them: GLOS_CACHE_WC if every page is
+   write-combining (GLOS's automatic range over the framebuffer, the MTRR command's, a DRAW CACHE page),
+   GLOS_CACHE_UC if none is, GLOS_CACHE_MIXED if some are. Nothing changes. GLOS_E_ARGUMENT: not such a range
+   (an older GLOS says so too: check the version). */
+#define GLOS_CACHE_QUERY 0x100
+#define GLOS_CACHE_MIXED 0x101
 
 struct glos_blit {
     unsigned size;

@@ -512,6 +512,15 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   new function. By hand: the `MTRR PAGE base [KB]` command (`MTRR PAGE OFF`; `MTRR OFF` too), for a program
   that maps the page afterwards. Tests: CACHEWC in `make loopa-dpmi` (`HX-CACHE-CARD`), the command in the
   ssh suite's `mtrr` check.
+- **2.19 (2026-12-06): whether a card's mapped memory is write-combining**, asked for by DOS-GL, whose Radeon
+  transform-engine path writes each draw's vertices into video memory and is only fast where those writes are
+  combined (the 9200's Fifth Wheel: 35.7 against 96.2 fps). DRAW's CACHE with `type` GLOS_CACHE_QUERY (100h)
+  answers in `type`, for any whole pages of a video card's memory the program has mapped (no 64 KB cap; nothing
+  changes): GLOS_CACHE_WC if every page is write-combining as the program's mapping sees it (GLOS's automatic
+  range over the framebuffer, the MTRR command's range or page, a DRAW CACHE page), GLOS_CACHE_UC if none is,
+  GLOS_CACHE_MIXED (101h) if some are. GLOS_E_ARGUMENT for a range that isn't mapped, isn't the program's or
+  isn't a card's, which is also what an older GLOS answers: a program checks the version (2.19), or takes a
+  refusal as "not known". No new function. libglos: glos_cache_query(). Tests: CACHEWC (`HX-CACHE-QUERY`).
 
 ### 0Ch SETTINGS
 

@@ -18,6 +18,12 @@
  * write-combining at the end, for GLOS to take back (its log: GLOS-MTRR
  * page off). read: the card's memory read through the page afterwards.
  * "HX-CACHE-CARD none" where PCI shows no video card with memory.
+ *
+ * Since API 2.19, DRAW CACHE's query, before the program ends (the page left write-combining still is):
+ *     HX-CACHE-QUERY one=A four=A uc=A ram=A
+ * A the answer (GLOS_CACHE_WC 1, _UC 0, _MIXED 257) or minus the GLOS_E_ code: one the page left
+ * write-combining, four the mapping's four pages (it and three that aren't), uc the page made uncached
+ * again, ram a page of the program's own memory (refused: not a card's).
  * DJGPP, with sdk/libglos. */
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +47,13 @@ static void ser(const char *s)
 static int try(unsigned lin, unsigned bytes, unsigned type)
 {
     return glos_cache(lin, bytes, type);        /* (0, or GLOS_E_) */
+}
+
+static int ask(unsigned lin, unsigned bytes)    /* (2.19) the answer, or minus GLOS_E_ */
+{
+    unsigned type = 0;
+    int r = glos_cache_query(lin, bytes, &type);
+    return r ? -r : (int)type;
 }
 
 static unsigned pci_read(unsigned bus, unsigned dev, unsigned fn, unsigned reg)
@@ -97,6 +110,9 @@ static void card(void)
     next = try(lin + 0x1000, 0x1000, GLOS_CACHE_WC);
     uc = try(lin + 0x1000, 0x1000, GLOS_CACHE_UC);
     left = try(lin, 0x1000, GLOS_CACHE_WC);
+    snprintf(line, sizeof line, "HX-CACHE-QUERY one=%d four=%d uc=%d ram=%d\r\n", ask(lin, 0x1000), ask(lin, 0x4000),
+             ask(lin + 0x1000, 0x1000), ask(mine, 0x1000));
+    ser(line);
     sel = __dpmi_allocate_ldt_descriptors(1);
     if (sel > 0 && __dpmi_set_segment_base_address(sel, lin) == 0 && __dpmi_set_segment_limit(sel, 0x1FFF) == 0) {
         (void)_farpeekl(sel, 0);                /* (through the write-combining page, and the one made uncached again) */

@@ -51,6 +51,28 @@ static u32 cache_card(u32 lin, u32 bytes, u32 type)
     return 0;
 }
 
+/* (2.19) DRAW CACHE's query: how a range of a video card's memory that the program has mapped is cached as its
+   mapping sees it, any number of whole pages. A page is write-combining when its entry lets the CPU's ranges
+   through (not PCD and PWT both: GLOS's strictly uncached mapping) and a range makes it WC (GLOS's automatic one,
+   the MTRR command's range or page, a program's DRAW CACHE page, the BIOS's). *answer GLOS_CACHE_WC if every
+   page is, GLOS_CACHE_UC if none, GLOS_CACHE_MIXED if some. 0, or GLOS_E_ARGUMENT (not such a range). */
+u32 glos_cache_query(u32 lin, u32 bytes, u32 *answer)
+{
+    u32 i, n, wc = 0;
+    if ((lin & 0xFFF) || !bytes || (bytes & 0xFFF) || lin < USER_BASE || lin + bytes < lin)
+        return GLOS_E_ARGUMENT;
+    n = bytes >> 12;
+    for (i = 0; i < n; i++) {
+        u32 pte = mm_lookup(lin + (i << 12)), phys = pte & ~0xFFFu;
+        if ((pte & (1u | MM_U)) != (1u | MM_U) || !pci_video_mem(phys, 0x1000))
+            return GLOS_E_ARGUMENT;             /* (not mapped, not the program's, or not a card's memory) */
+        if ((pte & 0x18u) != 0x18u && mtrr_is_wc(phys))
+            wc++;
+    }
+    *answer = wc == n ? GLOS_CACHE_WC : wc ? GLOS_CACHE_MIXED : GLOS_CACHE_UC;
+    return 0;
+}
+
 /* How the CPU caches a range within one of the running program's own DOS blocks, or of a video card's memory
    that it has mapped (DRAW's CACHE): 0, GLOS_E_ARGUMENT (not such a range, or not a type), GLOS_E_FUNCTION (this
    CPU can't), GLOS_E_REFUSED (a card's: the CPU's ranges don't allow it, or another program has one). */
