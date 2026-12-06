@@ -16,6 +16,7 @@
  * channel at a time. NDOS refuses while the cache is off. One NDOS command at a time, on a thread of its own. */
 #include <string.h>
 
+#include "kfile.h"
 #include "cache.h"
 #include "clock.h"
 #include "dos.h"
@@ -369,12 +370,29 @@ static int cmd_dir(struct ndcmd *c, const char *arg)
     return r < 0;
 }
 
-/* A DOS drive's file, whole (DOS_MAX of it at most), through the DOS server: its bytes, or -1. */
+/* A DOS drive's file, whole (DOS_MAX of it at most): natively, a path with its drive from the root on one of the
+   system VM's fixed drives by its volume's file system (kfile_volume: hosted mode's end, step 3, 2026-12-06),
+   else through the DOS server: its bytes, or -1. */
 static long hosted_read(const char *path, u8 *buf, u32 max)
 {
     struct dos_req q;
     u32 room = dos_xfer_size(), got = 0, plen = (u32)strlen(path) + 1;
+    struct fsv_vol *v;
+    const char *rest;
     u16 h;
+
+    if ((v = kfile_volume(path, &rest)) != 0) {
+        struct fsv_file f;
+        long n = -1;
+        u8 was = current->patient_io;
+        current->patient_io = 1;                /* (its disk waits nap with interrupts on: ide.c's k_ms) */
+        if (fsv_open(v, rest, FSV_READ, FSV_COMPAT, &f) == 0) {
+            n = fsv_read(&f, buf, max);
+            fsv_close(&f);
+        }
+        current->patient_io = was;
+        return n;
+    }
 
     memset(&q, 0, sizeof q);
     q.n = 1;

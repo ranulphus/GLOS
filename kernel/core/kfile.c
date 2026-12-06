@@ -27,7 +27,9 @@ int kfile_error(void) { return last_error; }
 
 /* ---- natively: the volume's file system */
 
-/* The volume of path's drive, and the path on it ("\GLOS\GLOS.CFG"); 0 for the DOS server's way. */
+/* The volume of path's drive, and the path on it ("\GLOS\GLOS.CFG"); 0 for the DOS server's way. Only a path
+   with its drive and from the root ("C:\..."): one without is the system VM's current drive's or folder's, which
+   only its DOS knows. */
 static struct fsv_vol *volume(const char *path, const char **rest)
 {
     static int waited;
@@ -35,7 +37,7 @@ static struct fsv_vol *volume(const char *path, const char **rest)
     u32 t0 = timer_ticks();
     int drive;
 
-    if (!(vm.bi->flags & BI_F_NATIVE))
+    if (!(vm.bi->flags & BI_F_NATIVE) || !path || !path[0] || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
         return 0;
     while (!waited && !vdos_drives_up() && timer_ticks() - t0 < 60u * 1024u)
         thread_sleep_until(timer_ticks() + 32);     /* (C: mounted at the system VM's first DOS call: waited for
@@ -43,9 +45,11 @@ static struct fsv_vol *volume(const char *path, const char **rest)
     waited = 1;
     if (!vdos_drives_up() || !(v = vdos_machine_volume(path, &drive)))
         return 0;
-    *rest = path[0] && path[1] == ':' ? path + 2 : path;
+    *rest = path + 2;
     return v;
 }
+
+struct fsv_vol *kfile_volume(const char *path, const char **rest) { return volume(path, rest); }
 
 /* Around each call of the file system's: the thread's disk waits nap with interrupts on (ide.c's k_ms), as
    dosnat.c's thread has them; as they were after. */

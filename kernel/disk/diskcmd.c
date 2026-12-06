@@ -64,6 +64,7 @@
 #include "vm.h"
 #include "disk.h"
 #include "../fs/fsv.h"
+#include "kfile.h"
 #include "../ndos/dtime.h"
 
 #define OUT_MAX 6144
@@ -728,10 +729,40 @@ static void dq(struct dos_req *q, u16 ax, u16 bx, u16 cx, u16 dx)
 
 static int dq_made(struct dos_req *q) { return dcall(q) != 0 || q->error || (q->r[0].flags & 1) ? -1 : 0; }
 
+/* Files natively (hosted mode's end, step 3, 2026-12-06): a path with its drive from the root on one of the system
+   VM's fixed drives ("C:\GLOS\BOOTSECT.DOS") is read and written by its volume's file system (kfile_volume: the
+   lock and cache the system VM's DOS uses), not by requests to the DOS server; any other path (relative: the
+   shell's folder; a floppy's, a CD's) through the server as before. A native file's handle is NATIVE_H + its slot
+   here, above any DOS handle, so the calls below take either. */
+#define NATIVE_H 0x8000u
+#define NATIVE_N 4
+static struct fsv_file nf[NATIVE_N];
+static u8 nf_used[NATIVE_N];
+#define PATIENT(stmt) do { u8 was_ = current->patient_io; current->patient_io = 1; stmt; \
+                           current->patient_io = was_; } while (0)
+
 static int f_open(const char *path, int create, u16 *h)
 {
     struct dos_req q;
+    struct fsv_vol *v;
+    const char *rest;
     char p[128];
+    int k, e;
+    if ((v = kfile_volume(path, &rest)) != 0) {
+        for (k = 0; k < NATIVE_N && nf_used[k]; k++)
+            ;
+        if (k < NATIVE_N) {
+            if (create)
+                PATIENT(e = fsv_create(v, rest, 0, 1, FSV_RW, FSV_COMPAT, &nf[k]));
+            else
+                PATIENT(e = fsv_open(v, rest, FSV_READ, FSV_COMPAT, &nf[k]));
+            if (e != 0)
+                return -1;
+            nf_used[k] = 1;
+            *h = (u16)(NATIVE_H + k);
+            return 0;
+        }                                       /* (all four in use: the server's way) */
+    }
     memset(p, 0, sizeof p);
     strcpy(p, path);
     dq(&q, create ? 0x3C00 : 0x3D00, 0, 0, 0);
@@ -742,9 +773,25 @@ static int f_open(const char *path, int create, u16 *h)
     return 0;
 }
 
+static struct fsv_file *native(u16 h)
+{
+    return h >= NATIVE_H && h < NATIVE_H + NATIVE_N && nf_used[h - NATIVE_H] ? &nf[h - NATIVE_H] : 0;
+}
+
 static int f_seek(u16 h, u32 pos, int from_end, u32 *at)
 {
     struct dos_req q;
+    struct fsv_file *f = native(h);
+    if (f) {
+        u32 to = from_end ? (u32)fsv_size(f) + pos : pos;
+        int e;
+        PATIENT(e = fsv_seek(f, to));
+        if (e != 0)
+            return -1;
+        if (at)
+            *at = to;
+        return 0;
+    }
     dq(&q, from_end ? 0x4202 : 0x4200, h, (u16)(pos >> 16), (u16)pos);
     if (dq_made(&q) != 0)
         return -1;
@@ -756,6 +803,15 @@ static int f_seek(u16 h, u32 pos, int from_end, u32 *at)
 static int f_read(u16 h, u8 *buf, u32 n, u32 *got)
 {
     struct dos_req q;
+    struct fsv_file *f = native(h);
+    if (f) {
+        long r;
+        PATIENT(r = fsv_read(f, buf, n));
+        if (r < 0)
+            return -1;
+        *got = (u32)r;
+        return 0;
+    }
     dq(&q, 0x3F00, h, (u16)n, 0);
     q.out = buf, q.out_len = n, q.out_at = 0;
     if (dq_made(&q) != 0)
@@ -767,6 +823,12 @@ static int f_read(u16 h, u8 *buf, u32 n, u32 *got)
 static int f_write(u16 h, const u8 *buf, u32 n)        /* 0; -1; -2: the disk is full */
 {
     struct dos_req q;
+    struct fsv_file *f = native(h);
+    if (f) {
+        long r;
+        PATIENT(r = fsv_write(f, buf, n));
+        return r == (long)n ? 0 : r >= 0 || r == FAT_ENOSPC ? -2 : -1;
+    }
     dq(&q, 0x4000, h, (u16)n, 0);
     q.in = buf, q.in_len = n, q.in_at = 0;
     if (dq_made(&q) != 0)
@@ -777,6 +839,12 @@ static int f_write(u16 h, const u8 *buf, u32 n)        /* 0; -1; -2: the disk is
 static void f_close(u16 h)
 {
     struct dos_req q;
+    struct fsv_file *f = native(h);
+    if (f) {
+        PATIENT(fsv_close(f));
+        nf_used[h - NATIVE_H] = 0;
+        return;
+    }
     dq(&q, 0x3E00, h, 0, 0);
     (void)dcall(&q);
 }
@@ -784,7 +852,13 @@ static void f_close(u16 h)
 static void f_unlink(const char *path)
 {
     struct dos_req q;
+    struct fsv_vol *v;
+    const char *rest;
     char p[128];
+    if ((v = kfile_volume(path, &rest)) != 0) {
+        PATIENT(fsv_unlink(v, rest));
+        return;
+    }
     memset(p, 0, sizeof p);
     strcpy(p, path);
     dq(&q, 0x4100, 0, 0, 0);

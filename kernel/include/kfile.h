@@ -12,6 +12,9 @@ int kfile_mkdir(const char *path);                             /* 0, or -1 (ther
 int kfile_unlink(const char *path);                            /* 0, KFILE_NONE or -1 */
 int kfile_rename(const char *from, const char *to);            /* 0 or -1 (none, or the new name taken) */
 int kfile_error(void);                          /* the last failure's code: DOS's (hosted), the file system's (< 0) */
+struct fsv_vol;
+struct fsv_vol *kfile_volume(const char *path, const char **rest);  /* path's volume natively ("C:\..." on one of
+                                                   the system VM's fixed drives), the path on it in *rest; else 0 */
 int kfile_native(const char *path);             /* 1 if path's drive is the file system's own (no DOS server) */
 
 #endif
