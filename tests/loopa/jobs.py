@@ -272,10 +272,20 @@ def power_off(name):
 
 class Background(subprocess.Popen):
     """A background run: kill() switches its PC off too (86Box outlives the runner, or the container's client,
-    by up to the run's time limit otherwise, and counts among the emulators a suite may have)."""
+    by up to the run's time limit otherwise, and counts among the emulators a suite may have). wait() waits for a
+    native run's watcher as well: its status is the watcher's, written once GLOS has left (read before it, the
+    status was run.py's FAIL for the PC it had switched off: djtst natively, two profiles in three, 2026-12-06)."""
+    watcher = None
+
     def kill(self):
         power_off(self.run_name)
         super().kill()
+
+    def wait(self, timeout=None):
+        r = super().wait(timeout)
+        if self.watcher is not None and self.watcher is not threading.current_thread():
+            self.watcher.join(timeout=90)
+        return r
 
 
 # ---- the native variant (docs/v1/native-dos.md, stage 1 of the route to a GLOS with no DOS: jobs.py SUITE --native,
@@ -650,6 +660,7 @@ def run(name, args, background=False, own_shell=False):
         proc.native_img = args[args.index("--hdd") + 1] if native else None     # (its C:\\OUT, at its end: Agent.wait)
         proc.since, proc.out = since, out       # (LOOPA-TIME: the Agent's queue, by 86Box's log)
         watcher = native_watch(name, proc) if native else None
+        proc.watcher = watcher
         if background:
             return proc
         emu_up(out, since, proc)
