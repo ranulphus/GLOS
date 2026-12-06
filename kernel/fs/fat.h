@@ -64,6 +64,8 @@ struct fat_vol {
     unsigned long fsinfo_free;          /* FSInfo's free count, 0xFFFFFFFF if it doesn't say */
     unsigned long serial;
     unsigned long free_count;           /* free clusters as far as known (0xFFFFFFFF: unknown) */
+    unsigned char free_counted;         /* (U6) free_count is a count of the FAT's own (fat_free's), kept since by every
+                                           allocation and free: FSInfo's alone is only a hint */
     unsigned long changes;              /* (DEFRAG D3) the volume's content written: a FAT or folder sector
                                            changed, sectors written straight (not the clean bit, FSInfo or a
                                            held sector going out): another program's, between two of a run's

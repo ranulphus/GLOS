@@ -178,6 +178,12 @@ def main():
             sftp("get /C/BACK.BIN %s\n" % back)
             checks["same"] = os.path.exists(back) and \
                 hashlib.sha256(open(back, "rb").read()).digest() == hashlib.sha256(open(big, "rb").read()).digest()
+            rc, o = ssh("chkdsk C:", timeout=300)     # (after the copies: both volumes whole, the checker able to run)
+            rc2, o2 = ssh("chkdsk %s:" % letter, timeout=300)
+            checks["chkdsk"] = "NOT checked" not in o and "NOT checked" not in o2 and "lost" not in o2 \
+                and "nvalid" not in o2 and "cross" not in o2.lower()
+            if not checks["chkdsk"]:
+                info.append("chkdsk=%r/%r" % (o.strip()[-160:], o2.strip()[-160:]))
             monitor("device_del stick")
             checks["pulled"] = wait(r"GLOS-DISK xdisk gone", 60) is not None
             time.sleep(2)

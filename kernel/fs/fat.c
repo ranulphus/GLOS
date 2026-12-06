@@ -268,11 +268,18 @@ static int chain_at(struct fat_vol *v, unsigned long first, unsigned long ord, u
     return 0;
 }
 
+/* (U6, 2026-12-06) Counted once a mount, then kept: every allocation and free moves free_count on. Counting the
+   whole FAT at each call made a DIR of the owner's 8 GB FAT32 stick read 22 MB over USB 1.1 (25 s, a minute and
+   more before reads went 64 KB at a time); a DOS COPY onto it counted it again. */
 int fat_free(struct fat_vol *v, unsigned long *clusters)
 {
     unsigned long n, next, free = 0;
     int r;
 
+    if (v->free_counted && v->free_count != 0xFFFFFFFFUL) {
+        *clusters = v->free_count;
+        return FAT_OK;
+    }
     for (n = 2; n < v->clusters + 2; n++) {
         r = fat_get(v, n, &next);
         if (r)
@@ -280,6 +287,8 @@ int fat_free(struct fat_vol *v, unsigned long *clusters)
         free += !next;
     }
     *clusters = free;
+    v->free_count = free;                       /* (and FSInfo's count right again at the next flush) */
+    v->free_counted = 1;
     return FAT_OK;
 }
 
@@ -1862,6 +1871,7 @@ int fat_set(struct fat_vol *v, unsigned long n, unsigned long value)
     if (n < 2 || n > v->clusters + 1)
         return FAT_EINVAL;
     v->free_count = 0xFFFFFFFFUL;               /* (counted again when it's wanted: CHKDSK knows it) */
+    v->free_counted = 0;
     return fat_put(v, n, value);
 }
 
