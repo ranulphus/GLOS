@@ -41,6 +41,7 @@ struct line {
     u8 *rx, *tx;
     struct uart_counts n;
     u32 irqs, watched;                          /* its interrupts, and their count at the last watch (uart_watch) */
+    u8 suspect;                                 /* (uart_watch) the last look found it pending with no interrupt */
 };
 
 static struct line lines[2];                    /* 0: the cable link's; 1: an app's */
@@ -175,7 +176,14 @@ void uart_watch(void)
         u8 iir;
         if (!u->on)
             continue;
-        if (u->irqs == u->watched && !((iir = inb((u16)(u->base + 2))) & 1)) {
+        /* Pending with no interrupt since the last look, at two looks running: at one, it may be a byte come a moment
+           ago whose interrupt waits at the PIC while this tick's handler runs (hoverpair on the bf6, 2026-12-06: a
+           rearm said with nothing lost). */
+        iir = u->irqs == u->watched ? inb((u16)(u->base + 2)) : 1;    /* (bit 0 set: nothing pending) */
+        if (!(iir & 1) && !u->suspect) {
+            u->suspect = 1;
+        } else if (!(iir & 1)) {
+            u->suspect = 0;
             if (rearms++ < 8)
                 kprintf("GLOS-WARN uart-rearm port=%x iir=%02x n=%u: its interrupt had stopped\n", u->base, iir,
                         rearms);
@@ -184,6 +192,8 @@ void uart_watch(void)
             if (service(u) && u->kick)
                 u->kick();
             edge_again(u);
+        } else {
+            u->suspect = 0;
         }
         u->watched = u->irqs;
     }
