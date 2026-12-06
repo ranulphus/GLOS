@@ -19237,9 +19237,29 @@ NATIVE_CASES = [("bf6", "vbe", "ne2kpci", 8), ("bf6", "g200", "ne2kpci", 16), ("
                 ("486dx2", "vbe", "ne2k", 8)]
 
 
+_GUI_TIMES = None
+
+
 def gui_weight(script):
-    """A GUI script's cost, roughly, for gui_parts: its commands, a shot or a program's start or wait three more,
-    its pauses' seconds. (Measured: the LOOPA-SCRIPT lines gui_case prints.)"""
+    """A GUI script's cost for gui_parts, in seconds: tests/loopa/gui-times.txt's measure (LOOPA-SCRIPT lines),
+    else an estimate from its commands (a shot or a program's start or wait three more, its pauses' seconds),
+    scaled to the measured ones."""
+    global _GUI_TIMES
+    if _GUI_TIMES is None:
+        _GUI_TIMES = {}
+        try:
+            for line in open(os.path.join(ROOT, "tests", "loopa", "gui-times.txt")):
+                if line.strip() and not line.startswith("#"):
+                    _GUI_TIMES[line.split()[0]] = float(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            _GUI_TIMES = {}
+    name = os.path.splitext(os.path.basename(script))[0]
+    if name in _GUI_TIMES:
+        return _GUI_TIMES[name]
+    return gui_estimate(script) * 0.29          # (the estimate's units in seconds: 2311 of them took 668 s)
+
+
+def gui_estimate(script):
     w = 0.0
     for line in open(os.path.join(ROOT, "tests", "gui", os.path.basename(script))):
         words = line.split()
@@ -19284,6 +19304,11 @@ def gui_split(cases, env):
     if n <= 1:
         return cases, True
     return [c + ("p%dof%d" % (j, n),) for c in cases for j in range(1, n + 1) if not k or j == k], not k or k == n
+
+
+def gui_part_case(profile, vcard, card, bits, part=None):
+    """A part of gui_case's scripts (its fifth argument is a script list: the part goes by name)."""
+    return gui_case(profile, vcard, card, bits, part=part)
 
 
 def native_case(profile, vcard, card, bits, part=None):
@@ -19892,7 +19917,8 @@ def main():
         if os.environ.get("GUI_ONLY"):          # e.g. GUI_ONLY=g200
             cases = [c for c in cases if c[1] in os.environ["GUI_ONLY"].split(",")]
         cases, _ = gui_split(cases, "GUI_PARTS")
-        return 0 if all(r[1] for r in matrix(gui_case, cases, a.jobs)) else 1
+        return 0 if all(r[1] for r in matrix(gui_part_case if cases and len(cases[0]) > 4 else gui_case, cases,
+                                             a.jobs)) else 1
     if a.suite == "games":
         cases = [c for c in GAMES_CASES if not a.profile or c[0] in a.profile]
         dukes = [c for c in DUKE3D_CASES if not a.profile or c[0] in a.profile]
