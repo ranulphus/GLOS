@@ -1343,7 +1343,11 @@ def cache(profile, boot):
             rc, lbas, _ = agent.ssh("glos cache lbas")
             agent.ssh("glos config set cache enabled off")
             j3 = js()
+            n_cfg = agent.log().count("GLOS-CFG written")
             agent.ssh("glos config set cache enabled on")
+            t0 = time.time()                    # (GLOS.CFG's save first: natively the file system's at once, kfile.c,
+            while time.time() - t0 < 20 and agent.log().count("GLOS-CFG written") <= n_cfg:     # 2026-12-06; its
+                time.sleep(0.5)                 # sectors would be in the cache again after the drop)
             rc4, _, _ = agent.ssh("glos cache drop")
             j4 = js()
             rc5, mem7, _ = agent.ssh("MEM /C")
