@@ -17426,10 +17426,16 @@ def sshpq_case(profile, card):
             rc, o = ossh(["-o", "KexAlgorithms=curve25519-sha256"], "glos echo classic")
             checks["openssh10-classic"] = rc == 0 and "classic" in o and "kex=curve25519-sha256" in agent.log()
             rc, o, err = agent.ssh("C:\\TEST\\SSH.EXE -p %d glos@10.0.2.2 echo out-over-ml-kem" % p1, timeout=300)
-            checks["sshexe-out"] = rc == 0 and "out-over-ml-kem" in o \
-                and "kex: algorithm: mlkem768x25519-sha256" in srv.log()
+            # (that sshd's log, until it names the exchange: read at once, the gate's run found it without the
+            # line twice, 2026-12-06, which no run since has; its kex lines said if it never comes)
+            t0, said = time.time(), ""
+            while time.time() - t0 < 20 and "kex: algorithm: mlkem768x25519-sha256" not in said:
+                said = srv.log()
+                time.sleep(0 if "kex: algorithm: mlkem768x25519-sha256" in said else 1)
+            checks["sshexe-out"] = rc == 0 and "out-over-ml-kem" in o and "kex: algorithm: mlkem768x25519-sha256" in said
             if not checks["sshexe-out"]:
-                info += " sshexe=%d %r %r" % (rc, o[-200:], err[-200:])
+                info += " sshexe=%d %r %r sshd=%d lines %r" % (rc, o[-200:], err[-200:], len(said.splitlines()),
+                                                            [l for l in said.splitlines() if "kex" in l][:4])
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
