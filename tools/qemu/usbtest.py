@@ -161,9 +161,20 @@ def main():
             t0 = time.time()
             rc, o = ssh("copy C:\\BIG.BIN %s:\\BIG.BIN" % letter, timeout=600)
             secs = time.time() - t0
+            u0 = ssh("glos usb")[1]
+            t1 = time.time()
             rc2, o2 = ssh("copy %s:\\BIG.BIN C:\\BACK.BIN" % letter, timeout=600)
+            u1 = ssh("glos usb")[1]
+            t3 = time.time()
+            ssh("copy %s:\\BIG.BIN NUL" % letter, timeout=600)
+            t4 = time.time()
+            ssh("copy C:\\BIG.BIN C:\\BIG2.BIN", timeout=600)
+            t5 = time.time()
+            info.append("stick-to-nul=%.0fKB/s c-to-c=%.0fKB/s" % (1024 / max(t4 - t3, 0.01), 1024 / max(t5 - t4, 0.01)))
+            info.append("usb-before=%r usb-after=%r" % (re.findall(r"reads=\S+ writes=\S+", u0), re.findall(r"reads=\S+ writes=\S+", u1)))
+            secs2 = time.time() - t1
             checks["copied"] = rc == 0 and rc2 == 0
-            info.append("to-stick=%.0fKB/s" % (1024 / max(secs, 0.01)))
+            info.append("to-stick=%.0fKB/s from-stick=%.0fKB/s" % (1024 / max(secs, 0.01), 1024 / max(secs2, 0.01)))
             sftp("get /C/BACK.BIN %s\n" % back)
             checks["same"] = os.path.exists(back) and \
                 hashlib.sha256(open(back, "rb").read()).digest() == hashlib.sha256(open(big, "rb").read()).digest()

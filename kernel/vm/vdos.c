@@ -1283,12 +1283,17 @@ int vdos_cd_list(char *out, unsigned room)
 #define XD_MAX 4
 #define XD_VOLS 8
 
+#define XD_RA 128                               /* (U6) sectors a sequential read takes at once: 64 KB */
+
 struct xdisk {
     int used, gone;
     int unmounted;                              /* (U7: its volumes given up by UNMOUNT or EJECT, the device still here:
                                                    MOUNT n mounts them again) */
     unsigned long sectors;
     void (*eject)(void *ctx);                   /* (U7: the device told it may go: a stick's START STOP UNIT; 0 none) */
+    unsigned char *ra;                          /* (U6) XD_RA sectors read ahead (0: none), from ra_lba, ra_n of them */
+    unsigned long ra_lba, next_lba;             /* (next_lba: where the last read ended: a read there is sequential) */
+    unsigned ra_n;
     int (*read)(void *ctx, unsigned long lba, unsigned char *buf, unsigned count);
     int (*write)(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count);
     void *ctx;
@@ -1298,14 +1303,46 @@ struct xdisk {
 };
 static struct xdisk xd[XD_MAX];
 
+/* (U6, 2026-12-06) A read that goes on from where the last one ended reads XD_RA sectors at once, the rest kept for
+   the reads after it: GLOS's DOS asks a cluster at a time, and each command of a USB stick's costs its round trip
+   (bench A's stick: a 1 MB DOS COPY from it read 4 sectors a command, 36 KB/s, where SFTP's big reads went at 706).
+   A read elsewhere is read as asked (FAT and folder lookups jump about: a whole 64 KB each would cost them more).
+   Writes go to the device at once as ever; one over what is kept drops it. */
 static int xd_read(struct xdisk *x, unsigned long lba, unsigned char *buf, unsigned count)
 {
-    return x->gone || x->read(x->ctx, lba, buf, count) != 0;
+    if (x->gone)
+        return 1;
+    if (x->ra && x->ra_n && lba >= x->ra_lba && lba + count <= x->ra_lba + x->ra_n) {
+        memcpy(buf, x->ra + (lba - x->ra_lba) * 512, (unsigned long)count * 512);
+        x->next_lba = lba + count;
+        return 0;
+    }
+    if (x->ra && count < XD_RA && lba == x->next_lba && lba < x->sectors) {
+        unsigned n = x->sectors - lba < XD_RA ? (unsigned)(x->sectors - lba) : XD_RA;
+        x->ra_n = 0;
+        if (n >= count && x->read(x->ctx, lba, x->ra, n) == 0) {
+            x->ra_lba = lba, x->ra_n = n;
+            memcpy(buf, x->ra, (unsigned long)count * 512);
+            x->next_lba = lba + count;
+            return 0;
+        }
+    }
+    x->next_lba = lba + count;
+    return x->read(x->ctx, lba, buf, count) != 0;
 }
 
 static int xd_write(struct xdisk *x, unsigned long lba, const unsigned char *buf, unsigned count)
 {
+    if (x->ra_n && lba < x->ra_lba + x->ra_n && lba + count > x->ra_lba)
+        x->ra_n = 0;                            /* (what was read ahead there is old now) */
     return x->gone || !x->write || x->write(x->ctx, lba, buf, count) != 0;
+}
+
+static void xd_free_ra(struct xdisk *x)
+{
+    if (x->ra)
+        kfree(x->ra);
+    x->ra = 0, x->ra_n = 0;
 }
 
 static int xd_open_files(const struct nvol *n)
@@ -1344,8 +1381,10 @@ static void xd_sweep(struct xdisk *x)
             xd_drop(x, k);
         left |= x->v[k] != 0;
     }
-    if (x->gone && !left)
+    if (x->gone && !left) {
         x->used = 0;
+        xd_free_ra(x);
+    }
 }
 
 static struct fsv_vol *xd_media(int drive, unsigned *err)
@@ -1394,9 +1433,11 @@ int vdos_disk_attach(int (*read)(void *ctx, unsigned long lba, unsigned char *bu
     x = &xd[i];
     memset(x, 0, sizeof *x);
     x->used = 1, x->read = read, x->write = write, x->ctx = ctx, x->sectors = sectors;
+    x->ra = kmalloc(XD_RA * 512);               /* (U6: none if there's no room: reads as asked) */
     got = xd_mount(x, i, msg, room);
     if (!got) {
         x->used = 0;
+        xd_free_ra(x);
         ksnprintf(msg, room, "disk: no FAT volume on it\n");
         return 0;
     }
@@ -1465,6 +1506,7 @@ int vdos_disk_detach(void *ctx, char *msg, unsigned room)
     }
     if (x->unmounted) {                         /* (U7: nothing of it mounted: only forgotten) */
         x->used = 0;
+        xd_free_ra(x);
         ksnprintf(msg, room, "disk: taken away\n");
         return 0;
     }
@@ -1479,6 +1521,7 @@ int vdos_disk_detach(void *ctx, char *msg, unsigned room)
         xd_drop(x, k);
     }
     x->used = 0;
+    xd_free_ra(x);
     ksnprintf(msg, room, "disk: taken away\n");
     return 0;
 }
@@ -1492,6 +1535,7 @@ void vdos_disk_gone(void *ctx)
     kprintf("GLOS-DISK xdisk gone%s\n", x->unmounted ? " unmounted" : "");
     if (x->unmounted) {                         /* (U7: taken out after EJECT or UNMOUNT: nothing to lose) */
         x->used = 0;
+        xd_free_ra(x);
         return;
     }
     x->gone = 1;
@@ -1560,6 +1604,7 @@ int vdos_disk_unmount(int l, int eject, char *msg, unsigned room)
     }
     x->nv = 0;
     x->unmounted = 1;
+    x->ra_n = 0;                                /* (U6: a card reader's card may change while it is unmounted) */
     if (eject && x->eject)
         x->eject(x->ctx);
     kprintf("GLOS-DISK xdisk unmount slot=%d eject=%d\n", slot, eject);

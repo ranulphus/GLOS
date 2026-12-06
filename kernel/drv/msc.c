@@ -188,6 +188,10 @@ static int rw(struct msc *m, u8 op, u32 lba, void *buf, u32 count)
         }
         if (r != 0 || got != n * 512)
             return -1;
+        if (op == 0x28)
+            m->rd_cmds++, m->rd_blocks += n;
+        else
+            m->wr_cmds++, m->wr_blocks += n;
         lba += n, count -= n;
         buf = (u8 *)buf + n * 512;
     }

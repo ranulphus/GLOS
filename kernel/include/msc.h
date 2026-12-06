@@ -25,6 +25,7 @@ struct msc {
     u8 removable;
     u8 sense_key, asc, ascq;            /* the last REQUEST SENSE's */
     u32 commands, failures, resets;
+    u32 rd_cmds, rd_blocks, wr_cmds, wr_blocks;     /* (U6) READ(10)s and WRITE(10)s and their blocks: glos usb */
 };
 
 /* The device found out: INQUIRY, TEST UNIT READY until it is ready (a unit attention or not ready yet waited out, up

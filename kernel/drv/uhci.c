@@ -1424,10 +1424,16 @@ int usb_stat(char *b, u32 room)
     for (i = 0; i < MAX_DEV && n < room; i++)
         if (dev[i].used) {
             char w[16];
-            n += (u32)ksnprintf(b + n, room - n, "port=%s addr=%u speed=%s id=%04x:%04x is=%s%s reports=%u errors=%u\n",
+            n += (u32)ksnprintf(b + n, room - n, "port=%s addr=%u speed=%s id=%04x:%04x is=%s%s reports=%u errors=%u",
                                 loc(&dev[i], w), dev[i].addr, dev[i].low ? "low" : hc[dev[i].hc_i].ops->high ? "high" : "full", dev[i].vendor,
                                 dev[i].product, dev[i].is, dev[i].pad ? (dev[i].pad == 1 ? " pad=1" : " pad=2") : "",
                                 dev[i].reports, dev[i].errors);
+            if (dev[i].store && stores[dev[i].store - 1].used) {    /* (U6: a stick's commands, by kind) */
+                const struct msc *m = &stores[dev[i].store - 1].m;
+                n += (u32)ksnprintf(b + n, room - n, " reads=%u/%u writes=%u/%u", m->rd_cmds, m->rd_blocks, m->wr_cmds,
+                                    m->wr_blocks);
+            }
+            n += (u32)ksnprintf(b + n, room - n, "\n");
         }
     return (int)n;
 }
