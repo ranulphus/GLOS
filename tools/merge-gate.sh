@@ -40,9 +40,12 @@ rgpu=${RETROGPU:-$HOME/RetroGPU}
 
 # The suites, the long ones first (the lanes fill better: xargs hands them out in this order), by their minutes in
 # the gate of 2026-11-25 here (4 lanes of 2) and since: a lane can't end before its longest suite, so loopa-native
-# (75 minutes whole) runs as two halves. Keep the order as suites grow. The first two are host tests.
+# (75 minutes whole) runs as two halves; since 2026-12-06 (speed-up 2) the native and GUI scripts run in parts of
+# about the same cost, each part a suite (loopa-native-1..3, loopa-gui-1..2: about 25 and 20 minutes against the
+# 62 and 41 of native-b and gui whole), so no lane waits on one long suite. Keep the order as suites grow. The
+# first two are host tests.
 HOST_SUITES="host-test gui-goldens"
-LOOPA_SUITES="loopa-native-a loopa-gui loopa-native-b loopa-nboot loopa-audio loopa-desk loopa-api loopa-ssh
+LOOPA_SUITES="loopa-native-1 loopa-native-2 loopa-native-3 loopa-gui-1 loopa-gui-2 loopa-nboot loopa-audio loopa-desk loopa-api loopa-ssh
     loopa-sess loopa-floppy loopa-games loopa-win loopa-cdrom loopa-gpu loopa-glwin loopa-cache loopa-apps
     loopa-display loopa-vnc loopa-pkg loopa-sdlwin loopa-m5exit loopa-m1 loopa-control loopa-console loopa-dpmi
     loopa-time loopa-thr loopa-netapp loopa-ndos loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https

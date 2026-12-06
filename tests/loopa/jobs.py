@@ -19237,7 +19237,56 @@ NATIVE_CASES = [("bf6", "vbe", "ne2kpci", 8), ("bf6", "g200", "ne2kpci", 16), ("
                 ("486dx2", "vbe", "ne2k", 8)]
 
 
-def native_case(profile, vcard, card, bits):
+def gui_weight(script):
+    """A GUI script's cost, roughly, for gui_parts: its commands, a shot or a program's start or wait three more,
+    its pauses' seconds. (Measured: the LOOPA-SCRIPT lines gui_case prints.)"""
+    w = 0.0
+    for line in open(os.path.join(ROOT, "tests", "gui", os.path.basename(script))):
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        w += 1
+        if words[0] in ("shot", "run", "said", "settle", "launch"):
+            w += 3
+        elif words[0] == "pause" and len(words) > 1 and words[1].isdigit():
+            w += int(words[1]) / 1000.0
+    return w
+
+
+def gui_parts(scripts, n):
+    """The scripts in n parts of about the same cost, each its own emulator's (speed-up 2, 2026-12-06). The
+    scripts of a name (what comes before its first "-": chat, chat-again, chat-net) stay in one part, in their
+    order, since some go on from what the one before left (notepad's EDIT.TXT, term-sess's sessions, start-
+    recent's START.CFG); settings each script sets are unset at its end (GLOS: no other ties)."""
+    groups = {}
+    for sc in sorted(scripts):
+        groups.setdefault(os.path.basename(sc).split("-")[0].split(".")[0], []).append(sc)
+    bins = [[0.0, []] for _ in range(max(1, n))]
+    for g in sorted(groups.values(), key=lambda g: (-sum(gui_weight(x) for x in g), g[0])):
+        b = min(bins, key=lambda b: b[0])
+        b[0] += sum(gui_weight(x) for x in g)
+        b[1] += g
+    return [sorted(b[1]) for b in bins]
+
+
+def gui_part(part):
+    """"p2of3" -> (2, 3); None -> None."""
+    m = re.match(r"^p(\d+)of(\d+)$", part or "")
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def gui_split(cases, env):
+    """Each case in parts (speed-up 2): NATIVE_PARTS / GUI_PARTS=N (1: whole, as before) and GUI_PART=K (only the
+    K-th part of each: a suite of its own, Makefile's loopa-native-1...). The cases, and whether the part asked
+    for is the last (or all of them are run)."""
+    n = int(os.environ.get(env, "1") or 1)
+    k = int(os.environ.get("GUI_PART", "0") or 0)
+    if n <= 1:
+        return cases, True
+    return [c + ("p%dof%d" % (j, n),) for c in cases for j in range(1, n + 1) if not k or j == k], not k or k == n
+
+
+def native_case(profile, vcard, card, bits, part=None):
     scripts = sorted(f for f in os.listdir(os.path.join(ROOT, "tests", "gui"))
                      if f.endswith(".txt") and "GUITEST" not in open(os.path.join(ROOT, "tests", "gui", f)).read()
                      and not open(os.path.join(ROOT, "tests", "gui", f)).read().startswith("#host-only"))
@@ -19254,7 +19303,7 @@ def native_case(profile, vcard, card, bits):
                                                 # Tools' disks-run said "no disk 00" and stalled, 2026-12-01)
     if not scripts:                             # (NATIVE_ONLY's are not this machine's: nothing to run, not all of them)
         return "  %-22s PASS (no script for it)" % ("native-%s-%s-%d" % (profile, vcard, bits)), True
-    return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="native",
+    return gui_case(profile, vcard, card, bits, scripts=scripts, tag_prefix="native", part=part,
                     files=["build/apps/%s.EXE=/TEST/%s.EXE" % (a, a) for a in NATIVE_APPS]
                     + ["build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE",
                        "build/apps/PDFFONTS.DAT=/TEST/PDFFONTS.DAT",        # (the PDF Viewer's stand-in fonts)
@@ -19266,7 +19315,8 @@ def native_case(profile, vcard, card, bits):
                        "tests/gui/drives/C/GLOS/GLOS.CFG=/TEST/GLOS.CFG"])   # (the Control Panel's, beside GLOS.EXE)
 
 
-# Disk Tools' Defragment window (docs/v1/defrag.md, D3): natively, a run of its own (loopa-native-b's machine)
+# Disk Tools' Defragment window (docs/v1/defrag.md, D3): natively, a run of its own (loopa-native-b's machine; with
+# loopa-native-3, the last part, when the parts are suites)
 DEFRAG_GUI_CASES = [("bf6", "g200", "ne2kpci", 16)]
 
 
@@ -19495,12 +19545,12 @@ GUI_CASES = [("bf6", "vbe", "ne2kpci", 8), ("bf6", "g200", "ne2kpci", 16), ("bf6
              ("486dx2", "vbe", "ne2k", 8)]
 
 
-def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="gui", appdir="C:\\TEST\\"):
+def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="gui", appdir="C:\\TEST\\", part=None):
     """The toolkit (M9 step A): GUITEST's gallery, dialogs and clipboard driven by the scripts in tests/gui on a
     640x480 desktop, each shot equal to the host's (make gui-goldens); its output lines as expected; then two
     GUITESTs copying and pasting between them through the clipboard, and glos clip."""
     import time
-    tag = "%s-%s-%d" % (profile, vcard, bits)
+    tag = "%s-%s-%d" % (profile, vcard, bits) + ("-%s" % part if gui_part(part) else "")
     files = (files or ["build/dj/GUITEST.EXE=/TEST/GUITEST.EXE"]) + ["sdk/gui/fonts/SMOOTH.DAT=/TEST/SMOOTH.DAT",
                                                                          "sdk/gui/fonts/FONTS.DAT=/TEST/FONTS.DAT",
                                                                          "sdk/gui/fonts/ICONS.DAT=/TEST/ICONS.DAT"]
@@ -19531,10 +19581,14 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
         checks["mode"] = (" 640x480x%d " % bits) in line
         if os.environ.get("GUI_SCRIPTS"):       # e.g. GUI_SCRIPTS=dialogs,files
             scripts = [x + ".txt" for x in os.environ["GUI_SCRIPTS"].split(",")]
-        for script in scripts or sorted(f for f in os.listdir(os.path.join(ROOT, "tests", "gui"))
-                                        if f.endswith(".txt") and open(os.path.join(ROOT, "tests", "gui", f)).readline()
-                                        and "GUITEST" in open(os.path.join(ROOT, "tests", "gui", f)).read()):
+        scripts = scripts or sorted(f for f in os.listdir(os.path.join(ROOT, "tests", "gui"))
+                                    if f.endswith(".txt") and open(os.path.join(ROOT, "tests", "gui", f)).readline()
+                                    and "GUITEST" in open(os.path.join(ROOT, "tests", "gui", f)).read())
+        if gui_part(part):                      # (one part of them: speed-up 2)
+            scripts = gui_parts(scripts, gui_part(part)[1])[gui_part(part)[0] - 1]
+        for script in scripts:
             name = os.path.splitext(os.path.basename(script))[0]
+            s0 = time.time()
             if agent.proc.poll() is not None:   # (its PC gone, at its time limit or a crash: the scripts left can only
                                                 # wait out every wait; N7's survey, 2026-11-27, waited 4 hours so)
                 st = os.path.join(ROOT, "out", agent.proc.run_name, "status")
@@ -19550,7 +19604,12 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
             if g.bad:
                 notes.append("%s: %s" % (name, " ".join(g.bad)))
             notes += ["%s: %s" % (name, x) for x in g.notes]
-        if tag_prefix == "gui":
+            try:                                # (each script's time: gui_weight's measure)
+                print("LOOPA-SCRIPT case=%s-%s script=%s secs=%.1f ok=%d" % (tag_prefix, tag, name, time.time() - s0,
+                                                                           0 if g.bad else 1), flush=True)
+            except Exception:
+                pass
+        if tag_prefix == "gui" and (not gui_part(part) or gui_part(part)[0] == 1):
             # The clipboard: one GUITEST's Ctrl+C, another's Ctrl+V, and glos clip between.
             g = GuiDriver(agent, out, bits, " dac=6" in line, appdir)
             a = subprocess.Popen(agent.opts + ["glos@127.0.0.1", appdir + "GUITEST.EXE clip one"],
@@ -19821,15 +19880,18 @@ def main():
         cases = [c for c in NATIVE_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GUI_ONLY"):
             cases = [c for c in cases if c[1] in os.environ["GUI_ONLY"].split(",")]
+        cases, last = gui_split(cases, "NATIVE_PARTS")
         res = matrix(native_case, cases, a.jobs)
         dcases = [c for c in DEFRAG_GUI_CASES if (not a.profile or c[0] in a.profile)
                   and (not os.environ.get("GUI_ONLY") or c[1] in os.environ["GUI_ONLY"].split(","))]
-        res += matrix(defrag_gui_case, dcases, a.jobs)  # (DEFRAG's window: natively, its own run)
+        if last:                                # (with the last part, when the parts are suites of their own)
+            res += matrix(defrag_gui_case, dcases, a.jobs)  # (DEFRAG's window: natively, its own run)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "gui":
         cases = [c for c in GUI_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GUI_ONLY"):          # e.g. GUI_ONLY=g200
             cases = [c for c in cases if c[1] in os.environ["GUI_ONLY"].split(",")]
+        cases, _ = gui_split(cases, "GUI_PARTS")
         return 0 if all(r[1] for r in matrix(gui_case, cases, a.jobs)) else 1
     if a.suite == "games":
         cases = [c for c in GAMES_CASES if not a.profile or c[0] in a.profile]

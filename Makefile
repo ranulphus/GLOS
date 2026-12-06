@@ -969,6 +969,8 @@ loopa-m8: loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games
 # The toolkit (M9 step A): GUITEST's scripts (tests/gui) on the desktop against the host's goldens (gui-goldens).
 loopa-gui: all dos-tests build/dj/GUITEST.EXE gui-goldens check-deps
 	$(Q)python3 tests/loopa/jobs.py gui -j $(JOBS)
+loopa-gui-1 loopa-gui-2: all dos-tests build/dj/GUITEST.EXE gui-goldens check-deps
+	$(Q)GUI_PARTS=2 GUI_PART=$(subst loopa-gui-,,$@) python3 tests/loopa/jobs.py gui -j $(JOBS)
 # The native apps (M9 steps D-G): their scripts (tests/gui) on the desktop against the host's goldens.
 loopa-native: all dos-tests apps gui-goldens check-deps
 	$(Q)python3 tests/loopa/jobs.py native -j $(JOBS)
@@ -979,6 +981,10 @@ loopa-native-a: all dos-tests apps gui-goldens check-deps
 	$(Q)GUI_ONLY=vbe python3 tests/loopa/jobs.py native -j $(JOBS)
 loopa-native-b: all dos-tests apps gui-goldens check-deps
 	$(Q)GUI_ONLY=g200,g400 python3 tests/loopa/jobs.py native -j $(JOBS)
+# ... and in parts (speed-up 2, 2026-12-06): every machine's scripts in NATIVE_PARTS parts of about the same cost
+# (jobs.py gui_parts), each part a suite of its own so the gate's lanes share them out (DEFRAG's with the last).
+loopa-native-1 loopa-native-2 loopa-native-3: all dos-tests apps gui-goldens check-deps
+	$(Q)NATIVE_PARTS=3 GUI_PART=$(subst loopa-native-,,$@) python3 tests/loopa/jobs.py native -j $(JOBS)
 # The settings (M9 step B): every setting set over ssh, the file kept and written, a new start reading it.
 loopa-config: all check-deps
 	$(Q)python3 tests/loopa/jobs.py config -j $(JOBS)
