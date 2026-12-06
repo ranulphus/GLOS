@@ -2237,8 +2237,10 @@ def hr_norm(lines):
 
 
 def hr_sel(lines):
-    """hr_norm, and two-digit hex after = or : too (selectors)."""
-    return [re.sub(r"(?<=[=:])[0-9A-Fa-f]{2}\b", "#", l) for l in hr_norm(lines)]
+    """hr_norm, and two-digit hex after =, : or , too (selectors), and before :# (a segment): natively GLOS's real-mode
+    callbacks are in its stub's segment, 008Ch, two digits where HDPMI's (22C4h) and hosted GLOS's have four
+    ("callback: 8c:540", a return address "[SP]=537,8c": RMCB1, RMCB3, RMCB9, 2026-12-06)."""
+    return [re.sub(r"(?<=[=:,])[0-9A-Fa-f]{2}\b", "#", re.sub(r"\b[0-9A-Fa-f]{2}(?=:#)", "#", l)) for l in hr_norm(lines)]
 
 
 
