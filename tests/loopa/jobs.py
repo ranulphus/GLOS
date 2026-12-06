@@ -2330,10 +2330,12 @@ class Agent:
             if os.path.exists(self.serial) else ""
 
     def _own(self):
-        """The case makes connections of its own: no shared one from now on (GLOS's SSH has four slots)."""
+        """The case makes connections of its own: no shared one from now on (GLOS's SSH has four slots). Its
+        master is told to take no more (-O stop), not to go: a command still running over it (another thread's
+        agent.ssh: ndjob's GFXTEST while the case takes shots) goes on to its end, then the master goes."""
         if getattr(self, "mux", False):
             self.mux = False
-            self.mux_close(force=True)
+            self.mux_close(force=True, how="stop")
 
     @property
     def opts(self):
@@ -2369,10 +2371,11 @@ class Agent:
             return 0
         return 1 if p.returncode == 0 and os.path.exists(self.cm) else 0
 
-    def mux_close(self, force=False):
-        """The shared connection's master, if any, told to go (GLOS restarting, or the case done)."""
+    def mux_close(self, force=False, how="exit"):
+        """The shared connection's master, if any, told to go (GLOS restarting, or the case done), or with how
+        "stop" to take no more sessions and go after its last."""
         if (getattr(self, "mux", False) or force) and getattr(self, "cm", "") and os.path.exists(self.cm):
-            _srun0(self._base + ["-o", "ControlPath=" + self.cm, "-O", "exit", "glos@127.0.0.1"],
+            _srun0(self._base + ["-o", "ControlPath=" + self.cm, "-O", how, "glos@127.0.0.1"],
                    capture_output=True, timeout=10)
 
     def listening(self, limit=240, after=None):
