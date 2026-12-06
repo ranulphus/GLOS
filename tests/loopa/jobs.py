@@ -1463,8 +1463,9 @@ def net(profile, card):
         "echo": line in echo,
         "mdns": "GLOS-NET mdns name=%s.local\n" % name in serial
                 and "GLOS-NET mdns answer=ok name=%s.local\n" % name in serial,
-        "clean": "GLOS-WARN" not in serial and "GLOS-PANIC" not in serial and hx_vecchk(serial),
-    }
+        "clean": not [l for l in serial.splitlines() if "GLOS-WARN" in l and "ssh-hostkey-thin" not in l]
+                 and "GLOS-PANIC" not in serial and hx_vecchk(serial),    # (a thin host key, natively: the case
+    }                                           # starts with no keys and no seed on purpose; GLOS, 2026-12-06)
     if card == "ne2k":                          # the Crynwr driver owns the ISA card: GLOS refuses it
         st2, s2 = run("netpd-" + tag, ["--machine", profile, "--net", card, "--net-dos"] + GLOS_FILES + [
             "--cmd", "SERSAY HX-START netpd", "--cmd", "NE2000 0x60 10 0x300",

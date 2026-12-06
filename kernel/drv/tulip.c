@@ -78,6 +78,7 @@ static struct desc *rxd, *txd;
 static u8 *rxb, *txb;
 static u32 ring_phys, rxb_phys, txb_phys;
 static u32 rx_at, tx_head, tx_tail, mode;
+static volatile u32 seen;                       /* CSR5's bits the IRQ handler acknowledged, for the service */
 
 static u32 rd(u32 n) { return inl((u16)(tu.base + CSR(n))); }
 static void wr(u32 n, u32 v) { outl((u16)(tu.base + CSR(n)), v); }
@@ -227,29 +228,38 @@ static int tulip_send(struct nic *c, const void *frame, u32 len)
 
 static int tulip_irq_off(struct nic *c)
 {
-    /* (asking only if a source it has enabled is set: once its interrupts are off, its status bits wait for the
-       service, and another device's interrupts on the line found them again and again, each taken for its own:
-       the net thread woken without end, a panic, D4) */
-    u32 en = rd(7), st;
+    /* Every status bit acknowledged here, at once (written back), kept in `seen` for the service: the line, level-
+       triggered, drops now, whatever raised it. CSR7 is left as it is. Its own only if a source it has enabled was
+       set (D4: another device's interrupts on the line are not taken for its own). Until 2026-12-06 it wrote CSR7 0
+       here and the bits waited for the service: the 21143 holds its line up for sources it never enabled too (its
+       link change, its timer), which nothing cleared, and the PC hung (net-bf6-dec_21143_tulip). */
+    u32 en = rd(7), st = rd(5);
     (void)c;
-    wr(7, 0);
-    st = rd(5);
-    if ((st & en & 0x0001FFFFu) && st != 0xFFFFFFFFu) {
+    if (st == 0xFFFFFFFFu)
+        return 0;                               /* (no card answering) */
+    if (st & 0x0001FFFFu) {
+        wr(5, st & 0x0001FFFFu);
+        seen |= st & 0x0001FFFFu;
+    }
+    if (st & en & 0x0001FFFFu) {
         vm_irq_mine(tu.irq);
         return 1;
     }
     return 0;
 }
 
-static void tulip_irq_on(struct nic *c) { (void)c; wr(7, T_INTS); }
+static void tulip_irq_on(struct nic *c) { (void)c; }
 
 static void tulip_service(struct nic *c)
 {
-    u32 st = rd(5), guard;
+    u32 st, guard, f;
     (void)c;
-    if (!(st & 0x0001FFFFu))
-        return;
-    wr(5, st & 0x0001FFFFu);                    /* (cleared by writing them back) */
+    f = irq_save();
+    st = (rd(5) | seen) & 0x0001FFFFu;          /* (the IRQ handler's acknowledged bits, and any since) */
+    seen = 0;
+    if (st & 0x0001FFFFu)
+        wr(5, st & 0x0001FFFFu);                /* (cleared by writing them back) */
+    irq_restore(f);
     for (guard = 0; guard < RX_N && !(rxd[rx_at].status & OWN); guard++) {
         u32 s = rxd[rx_at].status, len = (s >> 16) & 0x3FFF;
         if (!(s & R_ES) && (s & (R_FS | R_LS)) == (R_FS | R_LS) && len >= 4 + 14 && len <= ETH_MAX + 4) {
