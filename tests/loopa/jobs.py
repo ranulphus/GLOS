@@ -13609,6 +13609,67 @@ def ndos_job_case(profile, card):
                                info), not failed
 
 
+def ndos_comreal_case(profile, card):
+    """U9 (usb-plan.md, 2026-12-06): a machine's COM2 on the PC's own COM2 (`glos com real 2`; uart.c's app line under
+    vcom.c's 16550A), the PC's COM2 86Box's, bridged to a TCP port here (run.py --com2): SERECHO in a machine says
+    "SERECHO ready" on it, the case answers "PING <n>", SERECHO's interrupt-driven receive takes it and it says
+    "PONG <n>" back; it ends with bad=0, and the line is given back (a second machine's open works)."""
+    import socket
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndcomreal-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndcomreal-%s/GLOS.CFG" % tag, ["; jobs.py ndos, U9", "[program SERECHO.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--com2", "--file", "build/ow/dos/SERECHO.EXE=/TEST/SERECHO.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            checks["real"] = agent.ssh("glos com real 2")[0] == 0
+            port = cable_port(name)
+            checks["port"] = port > 0
+            for attempt in (1, 2):
+                res = {}
+
+                def run():
+                    res["r"] = agent.ssh("C:\\TEST\\SERECHO.EXE", timeout=120)
+                t = threading.Thread(target=run)
+                t.start()
+                got, sent = b"", False
+                try:
+                    sk = socket.create_connection(("127.0.0.1", port), timeout=60)
+                    sk.settimeout(1.0)
+                    t0 = time.time()
+                    while time.time() - t0 < 60 and b"PONG 4711" not in got:
+                        try:
+                            d = sk.recv(256)
+                            got += d
+                        except socket.timeout:
+                            d = b""
+                        if not sent and b"SERECHO ready" in got:
+                            sk.sendall(b"PING 4711\r\n")
+                            sent = True
+                    sk.close()
+                except OSError as e:
+                    info += " socket=%s" % e
+                t.join(150)
+                r = res.get("r") or (255, "", "")
+                o = r[1].replace("\r", "")
+                ok = r[0] == 0 and "SERECHO end bad=0" in o and b"PONG 4711" in got
+                checks["echo-%d" % attempt] = ok
+                if not ok or attempt == 1:
+                    info += " try%d=%r/%r" % (attempt, got[-60:], o[-120:])
+            agent.ssh("glos com real off")
+        agent.ssh("glos exit")
+    finally:
+        agent.wait()
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def ndos_case(profile, card):
     """A native machine (docs/v1/native-dos.md, native-DOS sessions, NS1: kernel/vm/ndm.c): GLOS's second V86 machine,
     no DOS under it, its INT 21h GLOS's own. Through the agent, twice (the first machine's memory and thread
@@ -20275,6 +20336,7 @@ def main():
             res += matrix(ndos_text_case, cases, a.jobs)    # (N6c: a machine's text screen through xterm)
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
             res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
+            res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)

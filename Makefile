@@ -655,6 +655,7 @@ build/ow/SETUP.EXE: $(SETUP_OBJS)
 $(eval $(call dos_test,SHAREDOS,sharedos))
 $(eval $(call dos_test,HOLDOPEN,holdopen))
 $(eval $(call dos_test,SERTEST,sertest))
+$(eval $(call dos_test,SERECHO,serecho))
 $(eval $(call dos_test,SCRTEXT,scrtext))
 $(eval $(call dos_test,CLOCKCHK,clockchk))
 $(eval $(call dos_test,SBTEST,sbtest))
@@ -711,7 +712,7 @@ build/ow/dos/DPMI16.EXE: tests/dos/dpmi16/dpmi16.c tests/dos/dpmi16/dpmi16a.asm
 	$(Q)$(OWENV) $(OWBIN)/wasm -q -fpi87 -fo=build/ow/dos/obj/dpmi16a.obj tests/dos/dpmi16/dpmi16a.asm
 	$(Q)$(WLINK) system dos option quiet option stack=4k name $@ \
 	  file build/ow/dos/obj/dpmi16.obj,build/ow/dos/obj/dpmi16a.obj
-DOS_TESTS := build/ow/dos/PCILIST.EXE build/ow/dos/SERTEST.EXE build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSBIG.EXE build/ow/dos/ECHOARGS.EXE build/ow/dos/DPMIMINI.COM \
+DOS_TESTS := build/ow/dos/PCILIST.EXE build/ow/dos/SERTEST.EXE build/ow/dos/SERECHO.EXE build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSBIG.EXE build/ow/dos/ECHOARGS.EXE build/ow/dos/DPMIMINI.COM \
              build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE \
              build/ow/dos/SHOTTEST.EXE build/ow/dos/TYPEIN.EXE build/ow/dos/CONIN.EXE build/ow/dos/MOUSEHND.EXE build/ow/dos/CDTEST.EXE build/ow/dos/EMSTEST.EXE build/ow/dos/HOLDOPEN.EXE build/ow/dos/SHAREDOS.EXE build/ow/dos/CLOCKCHK.EXE build/ow/dos/SBTEST.EXE \
              build/ow/dos/I2FTSR.EXE build/ow/dos/STUBTSR.EXE build/ow/dos/UMBRD.EXE build/ow/dos/FMTEST.EXE \

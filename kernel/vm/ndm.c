@@ -35,6 +35,7 @@
 #include "sched.h"
 #include "session.h"
 #include "v86dec.h"
+#include "uart.h"
 #include "vcom.h"
 #include "vpic.h"
 #include "vpit.h"
@@ -117,6 +118,7 @@ struct ndm {
     } comlog[4];
     struct vcom_pipe_end pipe[2];       /* COM3 and COM4 joined by a null-modem cable (glos com pair) */
     u8 com_used;                        /* the ports a program has reached: those the clock runs */
+    signed char com_real;               /* (U9) its port (0-3) on the PC's own of that number, -1 none */
     volatile int done;
     int code, gone;
     void (*kick)(void *ctx);
@@ -628,6 +630,7 @@ u8 *ndm_low(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->
 u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_ctx)->dos); }
 const struct dpmi_stub *ndm_stub(void) { return &bios_stub; }
 static u32 idle_ticks(struct ndm *m);
+static void real_close(struct ndm *m);
 
 const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
 u32 ndm_memory_kb(void *thread_ctx) { return session_profile_memory_kb(((struct ndm *)thread_ctx)->name); }
@@ -789,6 +792,7 @@ static void end(struct ndm *m, int code, const char *why)
     vga_saved_free(&m->vs);                     /* (switched away from: the card's state it kept, N6f.2) */
     vesa_free(m);
     dos_m_close(&m->dos);
+    real_close(m);                              /* (U9: the PC's port given back) */
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -3331,6 +3335,77 @@ static u8 log_modem(void *ctx) { (void)ctx; return 0xB0; }      /* (DCD, DSR, CT
 static const struct vcom_ops log_ops = {log_put, 0, 0, 0, 0, log_modem, 0, 0, 0, 0};
 
 int ndm_com_pair;                               /* (glos com pair: machines started from now have COM3-COM4 joined) */
+int ndm_com_real;                               /* (glos com real N: the next machines' COMN on the PC's COMN, 1-4) */
+
+/* ---- (U9, 2026-12-06) a machine's port on the PC's own: uart.c's app line (one at a time; the Terminal's serial
+   sessions use it too), its calls as vcom.c asks for them. Its bytes go at the speed the program set (paced): the
+   line's ring takes them at once, the program's "transmitter empty" a character's time apart as on the chip. */
+
+static struct ndm *real_owner;
+
+static void real_kick(void)                     /* (the interrupt's: bytes have come, or room to send) */
+{
+    if (real_owner)
+        thread_wake(&real_owner->wq);
+}
+
+static unsigned real_put(void *ctx, const u8 *b, unsigned n)
+{
+    u32 room = uart_app_room();
+    (void)ctx;
+    if (n > room)
+        n = room;
+    if (n)
+        uart_app_write(b, n);
+    return n;
+}
+
+static unsigned real_get(void *ctx, u8 *b, unsigned n) { (void)ctx; return uart_app_read(b, n); }
+static int real_set(void *ctx, u32 baud, u8 lcr, u32 *got) { (void)ctx; return uart_app_speed(baud, lcr, got); }
+static void real_brk(void *ctx, int on) { (void)ctx; uart_app_break(on); }
+static void real_lines(void *ctx, u8 mcr) { (void)ctx; uart_app_set(mcr & 1, (mcr >> 1) & 1); }
+static u8 real_errors(void *ctx) { (void)ctx; return uart_app_errors(); }
+static int real_tx_empty(void *ctx) { (void)ctx; return uart_app_idle(); }
+
+static u8 real_modem(void *ctx)                 /* (uart.c's UART_LINE_s, the MSR's bits) */
+{
+    u32 l = uart_app_lines();
+    (void)ctx;
+    return (u8)(((l & UART_LINE_CTS) ? 0x10 : 0) | ((l & UART_LINE_DSR) ? 0x20 : 0) | ((l & UART_LINE_RI) ? 0x40 : 0)
+                | ((l & UART_LINE_DCD) ? 0x80 : 0));
+}
+
+static const struct vcom_ops real_ops = {real_put, real_get, real_set, real_brk, real_lines, real_modem, real_errors,
+                                         real_tx_empty, 1, 0};
+
+/* The line opened for port k at 9600 8N1 (the program sets its own speed through the divisor): 0, or uart.c's
+   refusal (-1 no such port, -2 the line or the port in use, as the cable link's). */
+static int real_open(struct ndm *m, int k)
+{
+    struct uart_setup su;
+    int r;
+    if (real_owner)
+        return -2;
+    memset(&su, 0, sizeof su);
+    su.com = (u32)k + 1, su.baud = 9600, su.bits = 8, su.parity = UART_PARITY_NONE, su.stop = 1;
+    su.flow = UART_FLOW_NONE;
+    real_owner = m;
+    if ((r = uart_app_open(&su, real_kick)) != 0) {
+        real_owner = 0;
+        return r;
+    }
+    m->com_real = (signed char)k;
+    return 0;
+}
+
+static void real_close(struct ndm *m)
+{
+    if (m->com_real < 0 || real_owner != m)
+        return;
+    uart_app_close();
+    real_owner = 0;
+    m->com_real = -1;
+}
 
 static void com_irq(void *owner)
 {
@@ -3341,13 +3416,18 @@ static void com_irq(void *owner)
 
 static void com_init(struct ndm *m)
 {
-    int k;
+    int k, r = 0, want = ndm_com_real >= 1 && ndm_com_real <= 4 ? ndm_com_real - 1 : -1;
+    m->com_real = -1;
+    if (want >= 0 && (r = real_open(m, want)) != 0)
+        kprintf("GLOS-NDOS com%d real refused=%d prog=%s: the log's\n", want + 1, r, m->name);
     if (ndm_com_pair)
         vcom_pipe_join(&m->pipe[0], &m->pipe[1]);
     for (k = 0; k < 4; k++) {
         m->comlog[k].m = m;
         m->comlog[k].irq = (u8)((k & 1) ? 3 : 4);
-        if (ndm_com_pair && k >= 2)
+        if (k == m->com_real)
+            vcom_init(&m->com[k], &real_ops, 0, com_irq, &m->comlog[k], timer_ticks());
+        else if (ndm_com_pair && k >= 2)
             vcom_init(&m->com[k], &vcom_pipe_ops, &m->pipe[k - 2], com_irq, &m->comlog[k], timer_ticks());
         else
             vcom_init(&m->com[k], &log_ops, &m->comlog[k], com_irq, &m->comlog[k], timer_ticks());
@@ -3370,7 +3450,8 @@ static int com_busy(const struct ndm *m)
     int k;
     for (k = 0; k < 4; k++)
         if ((m->com_used & (1u << k)) && (vcom_due(&m->com[k])
-                                          || (k >= 2 && m->com[k].ops == &vcom_pipe_ops && m->pipe[k - 2].n)))
+                                          || (k >= 2 && m->com[k].ops == &vcom_pipe_ops && m->pipe[k - 2].n)
+                                          || (k == m->com_real && (m->com[k].ier & 1))))
             return 1;
     return 0;
 }

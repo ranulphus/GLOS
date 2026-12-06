@@ -178,7 +178,13 @@ thread switches a second, cycles per interrupt, a keyboard's latency, a stick's 
   Machines' COM1-COM4 are on it (the log's back end keeps N6g.1's lines), with INT 14h and the BDA's ports;
   `glos com pair on` joins a new machine's COM3 and COM4 by a null-modem cable for the test (SERTEST in Loop A's
   ndjob case: 1000 bytes polled at 9600 in 19 ticks, the wire's time; 4096 each way by interrupts at 115,200).
-  Next: the system VM's COM3/COM4 on GLOS's adapters' lines, and a `[dos]` setting naming each port's back end.
+  **The PC's own port as a back end (2026-12-06):** a machine's COMn on the PC's COMn through `uart.c`'s app line
+  (`uart_app_open/read/write/speed/break/set/lines/errors/idle`, the modem lines mapped to the MSR's bits), paced
+  at the program's speed, opened when the machine starts and given back at its end; the line is one at a time
+  (the Terminal's serial sessions use it too: a second asker is refused and gets the log). `glos com real N|off`
+  picks it for the machines started after it (Loop A's ndcomreal: SERECHO in a machine answers a PING over
+  86Box's COM2 by its receive interrupt, twice, bf6 and 486dx2). Next: a setting in place of the test's switch,
+  the system VM's COM3/COM4 on GLOS's adapters' lines.
 
 ### U10: USB Ethernet
 

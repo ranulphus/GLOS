@@ -3356,6 +3356,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
         return 0;
     }
+    if (!strncmp(cmd, "glos com real ", 14)) {    /* (U9's test: the next machines' COMN on the PC's COMN; off) */
+        extern int ndm_com_real;
+        char b[96];
+        ndm_com_real = cmd[14] >= '1' && cmd[14] <= '4' && !cmd[15] ? cmd[14] - '0' : 0;
+        ksnprintf(b, sizeof b, ndm_com_real ? "com: COM%d of machines started from now on the PC's COM%d\n"
+                                            : "com: no machine's port on the PC's from now\n", ndm_com_real, ndm_com_real);
+        say(ch, 0, b);
+        ssh_chan_exit(ch, 0);
+        return 0;
+    }
     if (!strcmp(cmd, "glos com pair on") || !strcmp(cmd, "glos com pair off")) {   /* (U9's test: machines
                                                    started from now have COM3 and COM4 joined by a null-modem cable) */
         extern int ndm_com_pair;
