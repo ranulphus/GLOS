@@ -557,7 +557,13 @@ static void wc_config(void)
            Glide's conformance 26/27 and DOS-GL's 48/48 the same as without; GTA's replay's frame the same; VWC's
            stores 48 -> 174 MB/s (dwords), 24 -> 171 (16-bit), a 640x480x16 frame 13.0 -> 3.4 ms, the read-back
            and the engine's view of the CPU's writes exact both ways) */
-        || (card->vendor == 0x5333 && card->device == 0x8904);
+        || (card->vendor == 0x5333 && card->device == 0x8904)
+        /* (S3's Savage4, 5333:8A22, bench E: BAR 1's first 32 MB (pci_lfb_range's cap), its registers in BAR 0.
+           DOS-GL, 2026-12-06, native GLOS b233b719, MTRR LFB ON against OFF in one boot: the CPU's writes to the
+           card's memory 65.5 -> 190.5 MB/s, reads 6.7 the same, 4 MB written and read back exact; GLQuake demo1
+           640x480x16 61.4 -> 67.9 fps by command DMA, Fifth Wheel FW1 88.6 the same; DOS-GL's conformance 49/49
+           at 16 and at 32 bits, Glide's 26/27 (t22), GTA's and Screamer Rally's replays' frames the same) */
+        || (card->vendor == 0x5333 && card->device == 0x8A22);
     if (!same(v, "on") && !known) {
         kprintf("GLOS-MTRR wc skip card=%04x:%04x reason=unchecked-card (MTRR LFB ON tries it)\n", card->vendor, card->device);
         return;
