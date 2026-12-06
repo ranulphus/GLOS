@@ -7683,7 +7683,8 @@ def text_case(profile, vcard, card, size):
         got = lines()
         # (its 80x25 began blank, a mode set's: what it wrote is kept when the console's size comes back)
         checks["kept"] = wait_for(lambda: any("echoargs: 1 arguments" in l for l in lines()), 30)
-        checks["after"] = len(lines()) >= rows - 1
+        # (the screen read when it has caught up: read at once, three cases failed so under JOBS=4, ROSS 2026-12-06)
+        checks["after"] = wait_for(lambda: len(lines()) >= rows - 1, 30)
         with open(os.path.join(ROOT, "out", "text-" + tag, "screen.txt"), "w") as f:
             f.write("\n".join(lines()) + "\n")  # (the screen at the end, for a failure's reading)
         if not checks["kept"]:
