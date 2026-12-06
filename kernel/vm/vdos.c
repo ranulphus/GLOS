@@ -717,6 +717,17 @@ static void vd_fill1(int input)
     vm_wr16(0x41A, head);
 }
 
+/* The segment behind a parent's PSP:2Ch for an EXEC that inherits it (dos21.c): the DPMI client's own while its
+   selector is there (host.c puts it there at the client's start and back at its end). A native machine's too
+   (ndm.c): its thread's context is the loaded one when its DOS runs. */
+unsigned vd_env_seg_of(void *ctx, unsigned psp, unsigned at_2ch)
+{
+    (void)ctx;
+    if (dctx && dctx->psp == psp && at_2ch == dctx->env_sel && dctx->env_seg)
+        return dctx->env_seg;
+    return at_2ch;
+}
+
 static int vd_wait(void *ctx)
 {
     vd_fill(ctx, DOS_FILL_ANY);
@@ -892,7 +903,7 @@ int vdos_init(struct bootinfo *bi)
         }
         xdata = lin, xrun = (end - lin) / 512;
     }
-    vd.out = vd_out, vd.now = vd_now, vd.wait = vd_wait, vd.fill = vd_fill;
+    vd.out = vd_out, vd.now = vd_now, vd.wait = vd_wait, vd.fill = vd_fill, vd.env_seg_of = vd_env_seg_of;
     vd.boot_drive = bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? bi->boot_drive : 3;
     bi->indos = vd.lay.sda + 1;
     bi->sda = vd.lay.sda;

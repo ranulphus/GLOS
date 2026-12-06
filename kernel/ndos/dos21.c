@@ -693,8 +693,13 @@ static int exec_src(struct dos_m *m, unsigned parent, struct src *s, const struc
     const char *full = s->full;
     int drive = s->drive, e;
 
-    /* Its environment: the parent's strings (or those given) and the program's whole name. */
+    /* Its environment: the parent's strings (or those given) and the program's whole name. (The parent's PSP:2Ch is a
+       selector while it is a DPMI client: its segment is the machine's to say. Read as a segment, a 16-bit client's
+       32-bit child had a few bytes of DOS's tables for an environment and its DJGPP stub couldn't find its own
+       name: "Load error: can't open", code 102, dpmi16 natively, 2026-12-06.) */
     src = env ? env : rd16(m, lin(parent, 0x2C));
+    if (!env && m->env_seg_of)
+        src = m->env_seg_of(m->ctx, parent, src);
     sp = src && lin(src, 0) < m->size ? m->mem + lin(src, 0) : 0;
     while (sp && lin(src, 0) + envlen + 1 < m->size && envlen < 32767
            && !(sp[envlen] == 0 && (envlen == 0 || sp[envlen - 1] == 0)))

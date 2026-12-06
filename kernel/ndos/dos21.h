@@ -100,6 +100,9 @@ struct dos_m {
                                            it (the system VM's: from the BIOS's buffer, vdos.c): DOS_FILL_ANY for an
                                            input call; DOS_FILL_CTRLC, only if it is Ctrl-C, for a call that looks
                                            for one (as DOS's check takes it); DOS_FILL_NONE for the rest */
+    /* An EXEC's inherited environment: the segment behind the parent's PSP:2Ch, which a DPMI host has made its
+       client's selector there (vdos.c: the client's own segment then); 0 or NULL: PSP:2Ch as it is */
+    unsigned (*env_seg_of)(void *ctx, unsigned psp, unsigned at_2ch);
     unsigned char after_cr;             /* (dos_type's: an LF after a CR is the same Enter) */
     unsigned char pend_scan;            /* 01h/07h/08h: an extended key's scan code, the next call's AL */
     /* Long names (71xxh): the searches open (714Eh's handles, 1 on: a folder being listed, the pattern, what its

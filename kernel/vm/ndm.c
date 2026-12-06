@@ -266,6 +266,8 @@ static void vesa_video(struct ndm *m, struct trapframe *tf);
 static int vesa_keep(struct ndm *m);
 static void vesa_back(struct ndm *m);
 static void vesa_free(struct ndm *m);
+unsigned vd_env_seg_of(void *ctx, unsigned psp, unsigned at_2ch);    /* (vdos.c) */
+
 static void kb_put(struct ndm *m, u8 b);
 static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons);
 
@@ -4229,7 +4231,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
             in_its_folder(m, path, drive);
     }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
-    m->dos.wait = key_wait, m->dos.idle = key_idle;
+    m->dos.wait = key_wait, m->dos.idle = key_idle, m->dos.env_seg_of = vd_env_seg_of;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
     bios_fill(m);
