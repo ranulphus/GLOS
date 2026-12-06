@@ -394,6 +394,39 @@ static int switches(struct sh *s, int argc, char **argv, const char *known)
     return n;
 }
 
+/* count times unit (an allocation unit: 64 KB at most), grouped as size_text: past 4 GB too, with no 64-bit
+   division (a 10 GB FAT32's total said 1,402,191,872: its 9,992,126,464 taken modulo 2^32, 2026-12-05). */
+static void size_text_mul(unsigned long count, unsigned long unit, char *b, size_t room)
+{
+    unsigned char d[24];                        /* decimal digits, least first */
+    char t[32];
+    int n = 0, i, o = 0, k;
+    unsigned long carry = 0;
+    do {
+        d[n++] = (unsigned char)(count % 10);
+        count /= 10;
+    } while (count && n < 24);
+    for (i = 0; i < n; i++) {                   /* each digit times unit, plus the carry: < 10 * 65536 + carry */
+        unsigned long x = d[i] * unit + carry;
+        d[i] = (unsigned char)(x % 10);
+        carry = x / 10;
+    }
+    while (carry && n < 24) {
+        d[n++] = (unsigned char)(carry % 10);
+        carry /= 10;
+    }
+    while (n > 1 && !d[n - 1])
+        n--;
+    for (i = 0; i < n; i++)
+        t[i] = (char)('0' + d[n - 1 - i]);
+    for (k = 0; k < n && o < (int)room - 1; k++) {
+        if (k && (n - k) % 3 == 0)
+            b[o++] = ',';
+        b[o++] = t[k];
+    }
+    b[o] = 0;
+}
+
 static void size_text(unsigned long v, char *b, size_t room)
 {
     char t[32];
@@ -3688,7 +3721,7 @@ static void ck_summary(struct sh *s, const struct sh_fsinfo *f, const struct sh_
     struct sh_mem m;
     char line[160], a[24], b[24];
     int i;
-    size_text(f->unit * f->units, a, sizeof a);
+    size_text_mul(f->units, f->unit, a, sizeof a);
     sh_fmt(line, sizeof line, "\r\n%13s bytes total disk space\r\n", a);
     say(s, line);
     if (checked) {
@@ -3701,7 +3734,7 @@ static void ck_summary(struct sh *s, const struct sh_fsinfo *f, const struct sh_
         for (i = 0; i < 4; i++) {
             if (!count[i] && !units[i])
                 continue;
-            size_text(units[i] * f->unit, a, sizeof a);
+            size_text_mul(units[i], f->unit, a, sizeof a);
             size_text(count[i], b, sizeof b);
             if (i == 3)
                 sh_fmt(line, sizeof line, "%13s bytes in bad sectors\r\n", a);
@@ -3710,7 +3743,7 @@ static void ck_summary(struct sh *s, const struct sh_fsinfo *f, const struct sh_
             say(s, line);
         }
     }
-    size_text(f->unit * f->free_units, b, sizeof b);
+    size_text_mul(f->free_units, f->unit, b, sizeof b);
     sh_fmt(line, sizeof line, "%13s bytes available on disk\r\n\r\n", b);
     say(s, line);
     size_text(f->unit, a, sizeof a);
@@ -3788,7 +3821,7 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv, const char *source)
     struct sh_check ck;
     struct ck_run *r = 0;
     char line[160];
-    int i, d = s->drive, drives = 0, fix = 0, can, canfix = 0;
+    int i, d = s->drive, drives = 0, fix = 0, can, canfix = 0, e;
     for (i = 1; i < argc; i++) {
         const char *w = argv[i];
         if (w[0] == '/') {
@@ -3854,8 +3887,9 @@ static int cmd_chkdsk(struct sh *s, int argc, char **argv, const char *source)
         ck_summary(s, &f, &ck, 0);
         return 0;
     }
-    if (s->h->check(s->h->ctx, d, SH_CK_CHECK, ck_say, &r->cs, &r->ck) != 0) {
-        say(s, "CHKDSK has NOT checked this drive for errors: its sectors couldn't be read.\r\n");
+    if ((e = s->h->check(s->h->ctx, d, SH_CK_CHECK, ck_say, &r->cs, &r->ck)) != 0) {
+        say(s, e == -2 ? "CHKDSK has NOT checked this drive for errors: not enough memory for its clusters.\r\n"
+                       : "CHKDSK has NOT checked this drive for errors: its sectors couldn't be read.\r\n");
         ck_summary(s, &f, &ck, 0);
         s->h->free(s->h->ctx, r);
         return 1;

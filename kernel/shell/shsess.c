@@ -848,6 +848,26 @@ static int ck_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned co
     return 0;
 }
 
+/* The checker's table, a word a cluster: the heap's, or whole pages of their own when it is past what the heap
+   gives (HEAP_MAX, 4 MB: a volume of more than about a million clusters, the P3's 10 GB FAT32 with 1.2 million,
+   2026-12-05, which CHKDSK then said "couldn't be read"). *big: which, for ck_table_free. */
+static unsigned long *ck_table(unsigned long room, int *big)
+{
+    unsigned long *t = kmalloc(room);
+    *big = 0;
+    if (!t && (t = mm_win_alloc((u32)room)) != 0)
+        *big = 1;
+    return t;
+}
+
+static void ck_table_free(unsigned long *t, unsigned long room, int big)
+{
+    if (t && big)
+        mm_win_free(t, (u32)room);
+    else if (t)
+        kfree(t);
+}
+
 /* (CK3) CHKDSK /F's mending, natively: on GLOS's own DOS's mount of a fixed disk's volume (vdos_machine_volume),
    under the volume's lock with no file open on it (fsv_locked_idle: any machine's files count), so there is one
    FAT cache, the volume's own, and nobody writes meanwhile. Under a DOS (hosted), or a floppy, a CD: not here. */
@@ -867,6 +887,7 @@ static int ck_fix_fn(struct fsv_vol *v, void *arg)
 
 static int h_mend(int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)
 {
+    int big = 0;
     char path[4] = { (char)('A' + drive), ':', '\\', 0 };
     struct fsv_vol *fv;
     struct ck_fix j;
@@ -876,11 +897,11 @@ static int h_mend(int drive, int mode, sh_check_say say, void *sctx, struct sh_c
     if (!say)
         return 0;
     memset(&j, 0, sizeof j);
-    if (!(j.own = kmalloc(fck_room(&fv->fat))))
-        return -1;
+    if (!(j.own = ck_table(fck_room(&fv->fat), &big)))
+        return -2;                              /* (not enough memory for its clusters) */
     j.files = mode == SH_CK_FILES, j.say = say, j.sctx = sctx;
     e = fsv_locked_idle(fv, ck_fix_fn, &j);
-    kfree(j.own);
+    ck_table_free(j.own, fck_room(&fv->fat), big);
     if (e != 0) {
         kprintf("GLOS-CHKDSK fix drive=%c refused=%d\n", 'A' + drive, e);
         return -1;
@@ -903,7 +924,7 @@ static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx,
     struct fat_vol *v = kmalloc(sizeof *v);
     unsigned long *own = 0;
     struct fck_result fr;
-    int e = -1;
+    int e = -1, big = 0;
     if (mode != SH_CK_CHECK) {
         kfree(c);
         kfree(v);
@@ -919,8 +940,10 @@ static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx,
         e = 0;
         goto out;
     }
-    if (!(own = kmalloc(fck_room(v))))
+    if (!(own = ck_table(fck_room(v), &big))) {
+        e = -2;                                 /* (not enough memory for its clusters) */
         goto out;
+    }
     if (fck_check(v, own, say, sctx, &fr) == 0) {
         r->files = fr.files, r->hidden = fr.hidden, r->dirs = fr.dirs;
         r->file_units = fr.file_clusters, r->hidden_units = fr.hidden_clusters, r->dir_units = fr.dir_clusters;
@@ -931,7 +954,7 @@ static int h_check(void *ctx, int drive, int mode, sh_check_say say, void *sctx,
     }
 out:
     if (own)
-        kfree(own);
+        ck_table_free(own, fck_room(v), big);
     if (v)
         kfree(v);
     if (c)

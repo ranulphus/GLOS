@@ -163,7 +163,8 @@ struct sh_host {
     /* (CK2) CHKDSK's checker: the drive's FAT volume read through and checked (mode SH_CK_CHECK: nothing
        written), what it finds said as it goes; (CK3) or mended as /F mends it (SH_CK_FREE, SH_CK_FILES: what
        becomes of the lost chains). 0; -1: it can't be done here (not a FAT volume, one this DOS won't read
-       sector by sector, or, mending, one it can't write), or it couldn't be done. say 0: only whether it can
+       sector by sector, or, mending, one it can't write), or it couldn't be done; -2: not enough memory for the
+       checker's table (a word a cluster). say 0: only whether it can
        be (asked first: 0 or -1). May be 0: CHKDSK then checks nothing, and says so. */
     int (*check)(void *ctx, int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r);
     /* (N6g.1) A host that takes lines as typed (as_typed) but runs some programs itself: 1 if the program is one,
