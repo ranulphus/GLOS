@@ -80,7 +80,9 @@ void thread_block(struct waitq *q);     /* until thread_wake(q) */
 int thread_wake(struct waitq *q);       /* every waiter; 1 if any */
 void sched_resched(void);               /* switch at the next safe point */
 void sched_front(struct thread *t);     /* a ready thread goes first in its class, and gets the CPU soon */
-int sched_urgent_turn(void);            /* urgent threads run now, then the caller goes on before anyone else */
+int sched_urgent_turn(void);            /* urgent threads run now, then the caller goes on before anyone else
+                                           (none inside an IRQ handler before its EOI: in_irq) */
+int in_irq(void);                       /* (kernel/arch/cpu.c) an IRQ's handler is under way, its EOI not sent */
 void sched_nudge(struct thread *t);     /* something came for it: the CPU now, if it has run less than the running one */
 
 /* With interrupts on or off; they come back as they were. */

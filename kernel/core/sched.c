@@ -254,7 +254,7 @@ u32 sched_prof_dump(char *buf, u32 max)
    receive waiting. Interrupts off. 1 if any ran. */
 int sched_urgent_turn(void)
 {
-    if (!rq_head[PRIO_URGENT] || held_for)
+    if (!rq_head[PRIO_URGENT] || held_for || in_irq())
         return 0;
     held_for = current;
     schedule();

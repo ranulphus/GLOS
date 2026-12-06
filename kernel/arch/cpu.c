@@ -339,6 +339,14 @@ static void back_to_user(struct trapframe *tf)
 
 static u32 stray_db;                                    /* single steps dropped in ring 0 (86Box) */
 static u32 irq_n[16];                                   /* interrupts taken on each line (glos stat) */
+/* IRQ handlers under way, their EOIs not yet sent: no thread switch then (sched_urgent_turn), which would leave
+   the line and every one below it in service at the PIC while other threads ran: a handler that writes to the
+   log (the RTC's tick's, a watchdog's) pumps it, and the pump gives urgent threads their turn per character. A
+   net thread waiting for IRQ 10 behind the RTC's IRQ 8 in service waited for the handler's thread (2026-12-04,
+   the 486's freeze's first theory: not that freeze, but the same hazard). */
+static volatile u32 irq_depth;
+
+int in_irq(void) { return irq_depth != 0; }
 
 u32 cpu_irq_count(int irq) { return irq_n[irq & 15]; }
 
@@ -358,9 +366,11 @@ static void dispatch(struct trapframe *tf)
                 goto out;
             }
         }
+        irq_depth++;
         if (irq_fn[irq])
             PROF(PS_IRQ0 + (u32)irq, irq_fn[irq](tf));
         PROF(PS_EOI, if (irq >= 8) outb(0xA0, 0x20); outb(0x20, 0x20));
+        irq_depth--;
     out:
         if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
             PROF(PS_PUMP, kprintf_pump(LOG_TURN));
