@@ -14,6 +14,7 @@
 #include "crypto_sign_ed25519.h"
 #include "crypto_stream_chacha20.h"
 #include "crypto_verify_16.h"
+#include "mlkem768.h"
 #include "randombytes.h"
 #include "sshbuf.h"
 #include <glos/sshc.h>
@@ -42,7 +43,13 @@ enum { DISC_PROTOCOL_ERROR = 2, DISC_KEX_FAILED = 3, DISC_HOST_KEY_NOT_VERIFIABL
 #define NCHAN     8
 #define VERSION   "SSH-2.0-GLOS_1.0"
 
-static const char *const our_kex[] = { "curve25519-sha256", "curve25519-sha256@libssh.org", NULL };
+/* (mlkem768x25519-sha256: ML-KEM-768 and X25519 together, as kernel/ssh/ssh.c; curve25519-sha256 for servers
+   before OpenSSH 9.9) */
+static const char *const our_kex[] = { "mlkem768x25519-sha256", "curve25519-sha256", "curve25519-sha256@libssh.org",
+                                       NULL };
+#define KEX_PQ    "mlkem768x25519-sha256"
+#define PQ_CINIT  (MLKEM768_PUBLICKEYBYTES + 32)        /* our ML-KEM public key, then our X25519 one */
+#define PQ_SREPLY (MLKEM768_CIPHERTEXTBYTES + 32)       /* the ciphertext to it, then the server's X25519 key */
 static const char *const our_hostkey[] = { "ssh-ed25519", NULL };
 static const char *const our_cipher[] = { "chacha20-poly1305@openssh.com", NULL };
 static const char *const our_comp[] = { "none", NULL };
@@ -78,7 +85,10 @@ struct sshc {
     uint32_t ic_len, is_len;
     char vs[256];
     uint32_t vs_len;
-    uint8_t e[32], qc[32];                      /* our ECDH secret and public value */
+    uint8_t e[32], qc[PQ_CINIT];                /* our X25519 secret; Q_C (an ML-KEM key and an X25519 one, or the */
+    uint32_t qc_len;                            /* X25519 key alone) */
+    int kex_pq;                                 /* the exchange under way is mlkem768x25519-sha256 */
+    uint8_t mlkem_sk[MLKEM768_SECRETKEYBYTES];  /* ... and its ML-KEM secret key */
     uint8_t session_id[32], host_pk[32];
     char why[160], methods[128];
     /* the login */
@@ -179,8 +189,8 @@ static void send_kexinit(struct sshc *c)
     sb_u8(&b, MSG_KEXINIT);
     randombytes(cookie, 16);
     sb_bytes(&b, cookie, 16);
-    sb_cstr(&b, c->first_kex_done ? "curve25519-sha256,curve25519-sha256@libssh.org"
-                                  : "curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-c-v00@openssh.com");
+    sb_cstr(&b, c->first_kex_done ? KEX_PQ ",curve25519-sha256,curve25519-sha256@libssh.org"
+                                  : KEX_PQ ",curve25519-sha256,curve25519-sha256@libssh.org,kex-strict-c-v00@openssh.com");
     sb_cstr(&b, "ssh-ed25519");
     sb_cstr(&b, "chacha20-poly1305@openssh.com");
     sb_cstr(&b, "chacha20-poly1305@openssh.com");
@@ -203,15 +213,20 @@ static void send_kexinit(struct sshc *c)
     c->kex = 1;
 }
 
+/* KEX_ECDH_INIT (curve25519-sha256) or KEX_HYBRID_INIT, the same number (mlkem768x25519-sha256: a new ML-KEM-768
+   key pair's public key, then the X25519 key) */
 static void send_ecdh_init(struct sshc *c)
 {
-    uint8_t m[64];
+    uint8_t m[1 + 4 + PQ_CINIT];
     struct sbuf b;
+    c->qc_len = c->kex_pq ? PQ_CINIT : 32;
+    if (c->kex_pq)
+        mlkem768_keypair(c->qc, c->mlkem_sk);
     randombytes(c->e, 32);
-    crypto_scalarmult_curve25519_base(c->qc, c->e);
+    crypto_scalarmult_curve25519_base(c->qc + c->qc_len - 32, c->e);
     sb_init(&b, m, sizeof m);
     sb_u8(&b, MSG_KEX_ECDH_INIT);
-    sb_string(&b, c->qc, 32);
+    sb_string(&b, c->qc, c->qc_len);
     send_sb(c, &b);
     c->kex = 2;
 }
@@ -222,6 +237,7 @@ static int kexinit(struct sshc *c, const uint8_t *p, uint32_t n)
     const uint8_t *l[10];
     uint32_t ln[10];
     int i, follows;
+    const char *kex = NULL;
     if (c->kex >= 2)
         return die(c, DISC_PROTOCOL_ERROR, "kexinit during a key exchange");
     sr_init(&r, p + 1, n - 1);
@@ -237,21 +253,24 @@ static int kexinit(struct sshc *c, const uint8_t *p, uint32_t n)
         if (c->strict && c->rx_seq != 1)
             return die(c, DISC_PROTOCOL_ERROR, "strict kex: kexinit not first");
     }
-    /* (the server's lists are the ones looked through, ours picked from: with one algorithm each, the result is
-       the same as RFC 4253's rule) */
-    if (!namelist_pick(l[0], ln[0], our_kex))
+    /* (the key exchange: our first that the server has, RFC 4253's rule. The others: the server's lists looked
+       through, ours picked from, which with one algorithm each of ours comes to the same) */
+    for (i = 0; our_kex[i] && !kex; i++)
+        if (namelist_has(l[0], ln[0], our_kex[i]))
+            kex = our_kex[i];
+    if (!kex)
         return die(c, DISC_KEX_FAILED, "the server has no curve25519-sha256 (it needs OpenSSH 6.5 or later)");
+    c->kex_pq = !strcmp(kex, KEX_PQ);
     if (!namelist_pick(l[1], ln[1], our_hostkey))
         return die(c, DISC_KEX_FAILED, "the server has no ssh-ed25519 host key");
     if (!namelist_pick(l[2], ln[2], our_cipher) || !namelist_pick(l[3], ln[3], our_cipher))
         return die(c, DISC_KEX_FAILED, "the server has no chacha20-poly1305@openssh.com");
     if (!namelist_pick(l[6], ln[6], our_comp) || !namelist_pick(l[7], ln[7], our_comp))
         return die(c, DISC_KEX_FAILED, "the server wants compression");
-    if (follows) {                              /* a guessed packet: ignored unless its guess was ours */
+    if (follows) {                              /* a guessed packet: ignored unless its guess is the exchange chosen */
         uint32_t k = 0;
         while (k < ln[0] && l[0][k] != ',') k++;
-        c->ignore_next = !((k == 17 && !memcmp(l[0], "curve25519-sha256", 17))
-                           || (k == 28 && !memcmp(l[0], "curve25519-sha256@libssh.org", 28)));
+        c->ignore_next = !(k == strlen(kex) && !memcmp(l[0], kex, k));
     }
     free(c->is);
     if (!(c->is = malloc(n)))
@@ -297,7 +316,7 @@ static int ecdh_reply(struct sshc *c, const uint8_t *p, uint32_t n)
     struct sbuf hb, kmb;
     const uint8_t *ks, *qs, *sig, *t, *pk;
     uint32_t kslen, qslen, siglen, tlen, pklen, kmp_len;
-    uint8_t k[32], h[32], kmp[40], *hbuf, sm[96 + 32], key[64], m[1];
+    uint8_t k[64], h[32], kmp[48], *hbuf, sm[96 + 32], key[64], m[1];
     unsigned long long mlen;
     char fp[52];
     int i, zero = 0;
@@ -307,31 +326,40 @@ static int ecdh_reply(struct sshc *c, const uint8_t *p, uint32_t n)
     ks = sr_string(&r, &kslen);
     qs = sr_string(&r, &qslen);
     sig = sr_string(&r, &siglen);
-    if (r.err || qslen != 32)
+    if (r.err || qslen != (c->kex_pq ? PQ_SREPLY : 32))
         return die(c, DISC_KEX_FAILED, "a bad ecdh reply");
     sr_init(&kb, ks, kslen);
     t = sr_string(&kb, &tlen);
     pk = sr_string(&kb, &pklen);
     if (kb.err || pklen != 32 || !sr_streq(t, tlen, "ssh-ed25519"))
         return die(c, DISC_KEX_FAILED, "the host key isn't ssh-ed25519");
-    crypto_scalarmult_curve25519(k, c->e, qs);
-    for (i = 0; i < 32; i++)
+    /* K: X25519's as an mpint (RFC 8731), or SHA-256(ML-KEM's || X25519's) as a string (mlkem768x25519-sha256) */
+    if (c->kex_pq)
+        mlkem768_dec(k, qs, c->mlkem_sk);
+    crypto_scalarmult_curve25519(k + 32, c->e, qs + qslen - 32);
+    memset(c->mlkem_sk, 0, sizeof c->mlkem_sk);
+    for (i = 32; i < 64; i++)
         zero |= k[i];
     if (!zero)
         return die(c, DISC_KEX_FAILED, "a bad shared secret");
     sb_init(&kmb, kmp, sizeof kmp);
-    sb_mpint(&kmb, k, 32);
+    if (c->kex_pq) {
+        crypto_hash_sha256(h, k, 64);
+        sb_string(&kmb, h, 32);
+    } else {
+        sb_mpint(&kmb, k + 32, 32);
+    }
     kmp_len = kmb.len;
-    if (!(hbuf = malloc(1024 + c->ic_len + c->is_len)))
+    if (!(hbuf = malloc(1024 + c->ic_len + c->is_len + PQ_CINIT + PQ_SREPLY)))
         return die(c, DISC_BY_APPLICATION, "out of memory");
-    sb_init(&hb, hbuf, 1024 + c->ic_len + c->is_len);
+    sb_init(&hb, hbuf, 1024 + c->ic_len + c->is_len + PQ_CINIT + PQ_SREPLY);
     sb_cstr(&hb, c->version);
     sb_string(&hb, c->vs, c->vs_len);
     sb_string(&hb, c->ic, c->ic_len);
     sb_string(&hb, c->is, c->is_len);
     sb_string(&hb, ks, kslen);
-    sb_string(&hb, c->qc, 32);
-    sb_string(&hb, qs, 32);
+    sb_string(&hb, c->qc, c->qc_len);
+    sb_string(&hb, qs, qslen);
     sb_bytes(&hb, kmp, kmp_len);
     crypto_hash_sha256(h, hbuf, hb.len);
     free(hbuf);
@@ -389,7 +417,11 @@ static int newkeys(struct sshc *c)
     if (first) {
         uint8_t m[32];
         struct sbuf b;
-        say(c, c->strict ? "kex done strict=1" : "kex done strict=0");
+        {
+            char t[80];
+            snprintf(t, sizeof t, "kex done strict=%d kex=%s", c->strict, c->kex_pq ? KEX_PQ : "curve25519-sha256");
+            say(c, t);
+        }
         sb_init(&b, m, sizeof m);
         sb_u8(&b, MSG_SERVICE_REQUEST);
         sb_cstr(&b, "ssh-userauth");

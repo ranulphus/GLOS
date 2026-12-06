@@ -2,13 +2,19 @@
  * (-march=i486, no FPU or SSE registers), and how long each operation
  * takes (logged, not judged: 86Box speed is not a measure, PRD D28). The
  * vectors are the host test's (tests/host/crypto_kat.c), copied by script:
- * RFC 7748 section 6.1, RFC 8032 section 7.1 test 1, RFC 8439 section 2.5.2. */
+ * RFC 7748 section 6.1, RFC 8032 section 7.1 test 1, RFC 8439 section 2.5.2. And ML-KEM-768 (third_party/mlkem):
+ * a key pair, an encapsulation and a decapsulation from fixed randomness, the SHA-256 of the key, ciphertext and
+ * secret as the host build of the same code makes it (the host test's 10,000 vectors prove that build), and the
+ * encapsulation's time (the server's part of mlkem768x25519-sha256). */
 #include "crypto_dh_x25519.h"
+#include "crypto_hash_sha256.h"
 #include "crypto_onetimeauth_poly1305.h"
 #include "crypto_scalarmult_curve25519.h"
 #include "crypto_sign_ed25519.h"
 
 #include "kprintf.h"
+#include "mlkem768.h"
+#include "mm.h"
 #include "timer.h"
 
 static const u8 dh_a[32] = { 0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45, 0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a };
@@ -22,13 +28,45 @@ static const u8 poly_key[32] = { 0x85, 0xd6, 0xbe, 0x78, 0x57, 0x55, 0x6d, 0x33,
 static const u8 poly_msg[34] = { 0x43, 0x72, 0x79, 0x70, 0x74, 0x6f, 0x67, 0x72, 0x61, 0x70, 0x68, 0x69, 0x63, 0x20, 0x46, 0x6f, 0x72, 0x75, 0x6d, 0x20, 0x52, 0x65, 0x73, 0x65, 0x61, 0x72, 0x63, 0x68, 0x20, 0x47, 0x72, 0x6f, 0x75, 0x70 };
 static const u8 poly_tag[16] = { 0xa8, 0x06, 0x1d, 0xc1, 0x30, 0x51, 0x36, 0xc6, 0xc2, 0x2b, 0x8b, 0xaf, 0x0c, 0x01, 0x27, 0xa9 };
 
+static const u8 mlkem_h[32] = { 0x71, 0x32, 0xbc, 0xba, 0xe2, 0xb4, 0x8c, 0x3a, 0xa9, 0x7b, 0x94, 0x7c, 0xd7, 0xd0, 0x5d, 0x8f, 0x59, 0x76, 0xb0, 0x70, 0x95, 0x12, 0x28, 0xad, 0xaf, 0x9b, 0xfe, 0x94, 0xbd, 0x27, 0xba, 0xde };
+
 static u32 ms_since(u32 t0) { return (timer_ticks() - t0) * 1000 / 1024; }
+
+/* ML-KEM-768 from coins 0..63 and m 80h..9Fh: 0, or 1 if anything differs (-1: no memory). The encapsulation's
+   time in *enc_ms. */
+static int mlkem_kat(u32 *enc_ms)
+{
+    enum { PK = MLKEM768_PUBLICKEYBYTES, CT = MLKEM768_CIPHERTEXTBYTES };
+    u8 *buf = kmalloc(PK + CT + 32), *sk = kmalloc(MLKEM768_SECRETKEYBYTES), coins[64], m[32], ss[32], h[32];
+    int i, bad;
+    u32 t0;
+    if (!buf || !sk) {
+        kfree(buf);
+        kfree(sk);
+        return -1;
+    }
+    for (i = 0; i < 64; i++)
+        coins[i] = (u8)i;
+    for (i = 0; i < 32; i++)
+        m[i] = (u8)(0x80 + i);
+    mlkem768_keypair_derand(buf, sk, coins);
+    t0 = timer_ticks();
+    bad = mlkem768_enc_derand(buf + PK, buf + PK + CT, buf, m) != 0;
+    *enc_ms = ms_since(t0);
+    mlkem768_dec(ss, buf + PK, sk);
+    bad |= memcmp(ss, buf + PK + CT, 32) != 0;
+    crypto_hash_sha256(h, buf, PK + CT + 32);
+    bad |= memcmp(h, mlkem_h, 32) != 0;
+    kfree(buf);
+    kfree(sk);
+    return bad;
+}
 
 void crypto_selftest(void)
 {
     u8 pa[32], pb[32], k1[32], k2[32], sm[64], out[64], tag[16];
     unsigned long long outlen;
-    u32 t0, x25519_ms, verify_ms, fails = 0;
+    u32 t0, x25519_ms, verify_ms, mlkem_ms = 0, fails = 0;
 
     t0 = timer_ticks();
     crypto_scalarmult_curve25519_base(pa, dh_a);
@@ -51,6 +89,8 @@ void crypto_selftest(void)
     crypto_onetimeauth_poly1305(tag, poly_msg, sizeof poly_msg, poly_key);
     fails += memcmp(tag, poly_tag, 16) != 0;
 
-    kprintf("GLOS-CRYPTO kat=%s fails=%u x25519_ms=%u ed25519_verify_ms=%u\n", fails ? "FAIL" : "ok", fails,
-            x25519_ms, verify_ms);
+    fails += mlkem_kat(&mlkem_ms) != 0;
+
+    kprintf("GLOS-CRYPTO kat=%s fails=%u x25519_ms=%u ed25519_verify_ms=%u mlkem768_enc_ms=%u\n", fails ? "FAIL" : "ok",
+            fails, x25519_ms, verify_ms, mlkem_ms);
 }

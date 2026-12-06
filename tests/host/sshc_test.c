@@ -3,7 +3,11 @@
  * tunnel's channel (direct-tcpip) and one refused, a key refused, a host key refused; and a key written that
  * OpenSSH reads (the script checks ssh-keygen -y).
  *
- *   sshc_test PORT USER KEY FINGERPRINT WORKDIR      (prints "sshc_test: N failures") */
+ *   sshc_test PORT USER KEY FINGERPRINT WORKDIR      (prints "sshc_test: N failures")
+ *
+ * With a sixth argument "glos", against GLOS's own sshd instead (tests/host/sshd.c, tests/host/sshd_test.sh): the
+ * key exchange each side's first choice, mlkem768x25519-sha256, a login by key and a command of that server's,
+ * and the same again with a re-key under way. */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -100,7 +104,16 @@ static void on_closed(struct sshc_chan *ch)
         o->closed = 1;
 }
 
-static const struct sshc_ops ops = { io_send, NULL, io_hostkey, NULL, on_data, on_eof, on_chan_exit, on_closed };
+static char kex_said[128];                      /* the client's last "kex done ..." */
+
+static void io_log(void *io, const char *what)
+{
+    (void)io;
+    if (!strncmp(what, "kex done", 8))
+        snprintf(kex_said, sizeof kex_said, "%s", what);
+}
+
+static const struct sshc_ops ops = { io_send, io_log, io_hostkey, NULL, on_data, on_eof, on_chan_exit, on_closed };
 
 static int connect_to(unsigned port)
 {
@@ -210,6 +223,27 @@ int main(int argc, char **argv)
         return 2;
     }
     port = (unsigned)atoi(argv[1]);
+    if (argc > 6 && !strcmp(argv[6], "glos")) {       /* GLOS's own sshd: the hybrid key exchange */
+        CHECK(sshc_key_read(argv[3], sk, pk) == 0, "the key %s read", argv[3]);
+        memset(&s, 0, sizeof s);
+        c = open_conn(&s, port);
+        CHECK(sshc_state(c) == SSHC_AUTH, "glos: ready for a login: state %d (%s)", sshc_state(c), sshc_why(c));
+        CHECK(!strcmp(s.fp, argv[4]), "glos: fingerprint %s, not %s", s.fp, argv[4]);
+        CHECK(!strcmp(kex_said, "kex done strict=1 kex=mlkem768x25519-sha256"), "glos: %s", kex_said);
+        sshc_login(c, argv[2], sk, pk, NULL);
+        pump(c, &s, st_logged, c, 10000);
+        CHECK(sshc_state(c) == SSHC_READY, "glos: login by key: state %d (%s)", sshc_state(c), sshc_why(c));
+        ch = run(c, &o, NULL, "echo hello over ML-KEM");
+        pump(c, &s, closed, &o, 10000);
+        CHECK(o.closed && !strcmp(o.buf[0], "hello over ML-KEM\n") && o.status == 0, "glos: exec: %d %s %d",
+              o.closed, o.buf[0], o.status);
+        ch = run(c, &o, NULL, "big 300000");    /* (300 KB down, past the server's re-key, if it re-keys) */
+        pump(c, &s, closed, &o, 30000);
+        CHECK(o.closed && o.total[0] == 300000, "glos: 300 KB down: %lu", o.total[0]);
+        close_conn(c, &s);
+        printf("sshc_test: %d failures (glos's sshd, %s)\n", fails, kex_said);
+        return fails != 0;
+    }
 
     /* a key made, written, read back (the script checks that OpenSSH reads it too) */
     CHECK(sshc_keygen(sk2, pk2) == 0, "keygen");
@@ -370,6 +404,6 @@ int main(int argc, char **argv)
     CHECK(sshc_known(path, "example.org", 2222, pk) == 1, "known on another port");
     CHECK(sshc_known(path, "example.net", 22, pk) == 0, "unknown");
 
-    printf("sshc_test: %d failures\n", fails);
+    printf("sshc_test: %d failures (%s)\n", fails, kex_said);
     return fails != 0;
 }

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # GLOS's SSH layer against OpenSSH's client (milestones-m0-m4.md M3 item 6):
-# tests/host/sshd.c on a free port, then ssh with the test client key.
-#   tests/host/sshd_test.sh build/host/sshd
+# tests/host/sshd.c on a free port, then ssh with the test client key. With GLOS's client (build/host/sshc_test)
+# as the second argument, that too: the key exchange mlkem768x25519-sha256 between GLOS's two sides.
+#   tests/host/sshd_test.sh build/host/sshd [build/host/sshc_test]
 set -u
 sshd=$1
+sshc=${2:-}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 tmp=$(mktemp -d)
 trap 'kill $pid 2>/dev/null; rm -rf "$tmp"' EXIT
@@ -108,6 +110,15 @@ err=$(SSH_ASKPASS="$tmp/askpass-right" SSH_ASKPASS_REQUIRE=force ssh "${popts[@]
 check "passwords off: not offered" [ $rc -eq 255 ] && case "$err" in *"(publickey)"*) true;; *) false;; esac
 check "passwords off: the failure lists publickey alone" [ -n "$(echo "$err" | grep -F '(publickey)')" ]
 kill $ppid 2>/dev/null
+
+# the key exchange: OpenSSH's (this host's, 9.6: no ML-KEM) curve25519-sha256; GLOS's own client the hybrid
+check "OpenSSH's exchange: curve25519-sha256 ($(ssh -V 2>&1 | cut -d, -f1))" grep -q "kex=curve25519-sha256" "$tmp/log"
+if [ -n "$sshc" ]; then
+    fp=$(ssh-keygen -l -f "$root/tests/keys/hostkey.pub" | awk '{print $2}')
+    out=$("$sshc" "$port" glos "$tmp/client" "$fp" "$tmp" glos)
+    check "GLOS's client: mlkem768x25519-sha256 ($out)" grep -q "kex=mlkem768x25519-sha256" "$tmp/log"
+    check "GLOS's client: its checks" [ "${out#sshc_test: 0 failures}" != "$out" ]
+fi
 
 echo "sshd_test: $fails failures"
 [ $fails -eq 0 ] || { echo "--- server log"; tail -20 "$tmp/log"; exit 1; }

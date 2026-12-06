@@ -1707,8 +1707,10 @@ place where nothing else is in DOS by construction.
   seed file is mixed in at start; writing a fresh one back waits for the DOS server (item 9).
 - **Crypto:** TinySSH's (CC0) X25519, Ed25519, SHA-2, ChaCha20 and Poly1305 in `third_party/tinyssh/`.
   Ed25519 signatures are hedged (randomised), so known-answer tests check RFC 8032's signatures by
-  verification. `/SELFTEST` runs RFC 7748, 8032 and 8439 vectors in a bulk thread (`GLOS-CRYPTO`).
-- **Protocol** (`kernel/ssh/ssh.c`, also built natively for `tests/host/sshd`): curve25519-sha256 with strict
+  verification. `/SELFTEST` runs RFC 7748, 8032 and 8439 vectors in a bulk thread (`GLOS-CRYPTO`), and an
+  ML-KEM-768 key pair, encapsulation and decapsulation from fixed randomness (its time: `mlkem768_enc_ms`).
+- **Protocol** (`kernel/ssh/ssh.c`, also built natively for `tests/host/sshd`): mlkem768x25519-sha256 (PRD D76;
+  `third_party/mlkem`) first, curve25519-sha256 for clients before OpenSSH 9.9, with strict
   KEX, ssh-ed25519, chacha20-poly1305@openssh.com, re-keying, public-key and password authentication for user `glos`,
   `session` channels with `exec` and window flow control. Commands are built-in `glos …` ones until the agent
   shell (§17.3) runs DOS commands.

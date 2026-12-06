@@ -1,0 +1,16 @@
+ML-KEM-768 (FIPS 203) for GLOS's SSH key exchange mlkem768x25519-sha256: the CRYSTALS-Kyber reference
+implementation, "standard" branch (FIPS 203 ML-KEM), from github.com/pq-crystals/kyber, licensed CC0 or
+Apache 2.0 at the licensee's choice (LICENSE). Fetched 2026-12-06 as the branch's tarball, sha256
+331dd2456099cb2ecd565548e4a11be7d0ac270b21f111309b2bd35dac8d4245; its ref/ test_vectors768 output checked
+against the tarball's SHA256SUMS (tvecs768 b59ac4d2b429b1f8c3b8a5542fb638179da2fd8b1212891d2f976e70e219fed1)
+before use, and again by tests/host/mlkem_tvecs.c through GLOS's glue (make host-test).
+
+Files: ref/'s kem.c indcpa.c polyvec.c poly.c ntt.c cbd.c reduce.c verify.c fips202.c symmetric-shake.c and their
+headers, KYBER_K 3 (params.h's default), unchanged except:
+  - randombytes.h includes TinySSH's (../tinyssh/randombytes.h: randombytes(void *, long long), which GLOS's
+    kernel and SSH client provide) in place of the reference's own declaration;
+  - indcpa.c's indcpa_enc makes its polynomial vectors static when MLKEM_STATIC_ENC is defined (the kernel: its
+    frame is 12.4 KB at -O2 for the i486, and the SSH thread that encapsulates has 16 KB of stack, 5.4 KB of it
+    used at its peak; only that thread encapsulates, one exchange at a time).
+GLOS's own: mlkem768.h, mlkem768.c (the API GLOS uses, and FIPS 203 7.2's encapsulation key check, which the
+reference leaves to its caller).

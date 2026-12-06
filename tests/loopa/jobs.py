@@ -1465,7 +1465,14 @@ def net(profile, card):
                 and "GLOS-NET mdns answer=ok name=%s.local\n" % name in serial,
         "clean": not [l for l in serial.splitlines() if "GLOS-WARN" in l and "ssh-hostkey-thin" not in l]
                  and "GLOS-PANIC" not in serial and hx_vecchk(serial),    # (a thin host key, natively: the case
-    }                                           # starts with no keys and no seed on purpose; GLOS, 2026-12-06)
+                                                # starts with no keys and no seed on purpose; GLOS, 2026-12-06)
+        # /SELFTEST's known answers for the kernel's crypto (kernel/core/kat.c), ML-KEM-768's among them. (The
+        # 486DX2's twelve seconds are too few for that thread at bulk priority, X25519, Ed25519 and ML-KEM in turn:
+        # there no wrong answer is the check.)
+        "crypto": "GLOS-CRYPTO kat=ok " in serial
+                  or (profile == "486dx2" and "GLOS-CRYPTO kat=FAIL" not in serial),
+    }
+    kat = re.search(r"GLOS-CRYPTO kat=\S+ .*", serial)  # (its times said, not judged: 86Box's speed is no measure)
     if card == "ne2k":                          # the Crynwr driver owns the ISA card: GLOS refuses it
         st2, s2 = run("netpd-" + tag, ["--machine", profile, "--net", card, "--net-dos"] + GLOS_FILES + [
             "--cmd", "SERSAY HX-START netpd", "--cmd", "NE2000 0x60 10 0x300",
@@ -1473,8 +1480,8 @@ def net(profile, card):
         checks["pktdrv"] = st2 == "PASS" and "GLOS-NET refuse reason=packet-driver int=60" in s2 \
             and "GLOS-EXIT code=0" in s2 and "GLOS-NET card=" not in s2
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("net-" + tag, "PASS" if not bad else "FAIL",
-                             "" if not bad else " failed: " + " ".join(bad)), not bad
+    return "  %-22s %s%s%s" % ("net-" + tag, "PASS" if not bad else "FAIL", " (%s)" % kat.group(0) if kat else "",
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
 # SSH_ONE=1 runs one case (SSH_PROFILE, SSH_CARD); SSH_TAG suffixes its name; SSH_EXTRA adds run.py options.
@@ -17325,7 +17332,9 @@ class SshdContainer:
 
     PASSWORD = "glos-test-pw"
 
-    def __init__(self, name, out):
+    def __init__(self, name, out, image="m10"):
+        """image "m10": Debian 12's OpenSSH 9.2 (tests/sshd); "pq": Debian 13's OpenSSH 10, mlkem768x25519-sha256
+        its default (tests/sshd-pq), its log at DEBUG1 (which says each key exchange's algorithm)."""
         import socket
         self.name = "glos-sshd-" + name
         self.keys = os.path.join(out, "sshd")
@@ -17340,18 +17349,20 @@ class SshdContainer:
         open(os.path.join(self.keys, "sshd_config"), "w").write(
             "HostKey /keys/hostkey\nAuthorizedKeysFile /keys/authorized_keys\nStrictModes no\n"
             "PasswordAuthentication yes\nKbdInteractiveAuthentication no\nUsePAM yes\nPermitRootLogin no\n"
-            "Subsystem sftp /usr/lib/openssh/sftp-server\nLogLevel INFO\n")
+            "Subsystem sftp /usr/lib/openssh/sftp-server\nLogLevel %s\n" % ("DEBUG1" if image == "pq" else "INFO"))
         self.ports = []
         for _ in range(2):
             t = socket.socket()
             t.bind(("127.0.0.1", 0))
             self.ports.append(t.getsockname()[1])
             t.close()
-        subprocess.run(["docker", "build", "-q", "-t", "glos-sshd:m10", os.path.join(ROOT, "tests", "sshd")],
+        self.image = "glos-sshd:" + image
+        subprocess.run(["docker", "build", "-q", "-t", self.image,
+                        os.path.join(ROOT, "tests", "sshd" if image == "m10" else "sshd-pq")],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["docker", "rm", "-f", self.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(["docker", "run", "-d", "--rm", "--name", self.name, "-p", "127.0.0.1:%d:22" % self.ports[0],
-                        "-p", "127.0.0.1:%d:22" % self.ports[1], "-v", "%s:/keys:ro" % self.keys, "glos-sshd:m10"],
+                        "-p", "127.0.0.1:%d:22" % self.ports[1], "-v", "%s:/keys:ro" % self.keys, self.image],
                        check=True, stdout=subprocess.DEVNULL)
         t0 = time.time()
         while time.time() - t0 < 30:
@@ -17369,8 +17380,66 @@ class SshdContainer:
         return subprocess.run(["docker", "exec", "-u", "glos", "-w", "/home/glos", self.name, "sh", "-c", cmd],
                               capture_output=True, text=True).stdout       # (in the user's home, as the session was)
 
+    def log(self):
+        return subprocess.run(["docker", "logs", self.name], capture_output=True, text=True).stderr
+
     def close(self):
         subprocess.run(["docker", "rm", "-f", self.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def sshpq_case(profile, card):
+    """The post-quantum key exchange, mlkem768x25519-sha256 (ML-KEM-768 with X25519; third_party/mlkem), in Loop A
+    against OpenSSH 10 (Debian 13's, in a container: tests/sshd-pq), the code as GLOS builds it: OpenSSH 10's ssh
+    logs in to GLOS's sshd (the kernel's, -march=i486) by its default exchange, the hybrid, and by
+    curve25519-sha256 when told to; SSH.EXE (DJGPP's build of sdk/sshc) runs a command on OpenSSH 10's sshd, by
+    the hybrid too (that sshd's log names each exchange). The host's own OpenSSH (9.6) has no ML-KEM: every other
+    case is curve25519-sha256's."""
+    import shutil
+    tag = "pq-%s-%s" % (profile, card)
+    out = os.path.join(ROOT, "out", "sshc-%s-files" % tag)
+    os.makedirs(out, exist_ok=True)
+    srv = SshdContainer(tag, out, image="pq")
+    p1 = srv.ports[0]
+    open(os.path.join(out, "KNOWNHST.TXT"), "w").write("[10.0.2.2]:%d ssh-ed25519 %s\n" % (p1, srv.pub("hostkey")))
+    rel = lambda f: os.path.relpath(os.path.join(out, f), ROOT)
+    agent = Agent("sshc-" + tag, profile, card, [
+        "--file", "build/apps/SSH.EXE=/TEST/SSH.EXE", "--file", "%s=/TEST/SSH/ID_ED25" % rel("sshd/client"),
+        "--file", "%s=/TEST/SSH/KNOWNHST.TXT" % rel("KNOWNHST.TXT"),
+        "--cmd", "SERSAY HX-START sshpq", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    key = os.path.join(out, "agentkey")
+    shutil.copyfile(agent.key, key)
+    os.chmod(key, 0o600)
+
+    def ossh(extra, cmd):                       # OpenSSH 10's ssh, from the container, to the guest's sshd
+        p = subprocess.run(["docker", "run", "--rm", "--network", "host", "-v", "%s:/k:ro" % out, "--entrypoint", "ssh",
+                            srv.image, "-p", str(agent.port), "-i", "/k/agentkey", "-o", "IdentitiesOnly=yes",
+                            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                            "-o", "LogLevel=ERROR"] + extra + ["glos@127.0.0.1", cmd],
+                           capture_output=True, text=True, timeout=300)
+        return p.returncode, p.stdout
+    try:
+        if checks["listen"]:
+            rc, o = ossh([], "glos echo over-ml-kem")
+            checks["openssh10-in"] = rc == 0 and "over-ml-kem" in o \
+                and "GLOS-SSH kex done strict=1 kex=mlkem768x25519-sha256" in agent.log()
+            rc, o = ossh(["-o", "KexAlgorithms=curve25519-sha256"], "glos echo classic")
+            checks["openssh10-classic"] = rc == 0 and "classic" in o and "kex=curve25519-sha256" in agent.log()
+            rc, o, err = agent.ssh("C:\\TEST\\SSH.EXE -p %d glos@10.0.2.2 echo out-over-ml-kem" % p1, timeout=300)
+            checks["sshexe-out"] = rc == 0 and "out-over-ml-kem" in o \
+                and "kex: algorithm: mlkem768x25519-sha256" in srv.log()
+            if not checks["sshexe-out"]:
+                info += " sshexe=%d %r %r" % (rc, o[-200:], err[-200:])
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        srv.close()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("sshc-" + tag, "PASS" if not bad else "FAIL",
+                             "" if not bad else " failed: " + " ".join(bad) + info), not bad
 
 
 def filesnet_case(profile, vcard, card, bits):
@@ -19874,12 +19943,14 @@ def main():
     if a.suite == "sshc":
         cases = [c for c in SSHC_CASES if not a.profile or c[0] in a.profile]
         progs = [c for c in (("bf6", "ne2kpci"), ("486dx2", "ne2k")) if not a.profile or c[0] in a.profile]
-        only = os.environ.get("SSHC_ONLY", "")  # (SSHC_ONLY=term, prog, filesnet, backup, telnet or serial: that part alone)
+        only = os.environ.get("SSHC_ONLY", "")  # (SSHC_ONLY=term, prog, pq, filesnet, backup, telnet or serial: that part alone)
         res = []
         if only in ("", "term"):
             res += matrix(sshc_case, cases, a.jobs)
         if only in ("", "prog"):
             res += matrix(sshprog_case, progs, a.jobs)
+        if only in ("", "pq"):                  # the post-quantum key exchange against OpenSSH 10
+            res += matrix(sshpq_case, progs, a.jobs)
         if only in ("", "filesnet"):            # Files' remote folders (phase F)
             res += matrix(filesnet_case, cases, a.jobs)
         if only in ("", "backup"):              # Disk Tools' backups on another computer (phase F)

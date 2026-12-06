@@ -103,9 +103,14 @@ check-deps:
 # TinySSH's crypto (third_party/tinyssh; THIRD_PARTY.md): the SSH algorithms only.
 TINYSSH_SRCS := $(filter-out %_lib25519.c %_lib1305.c,$(wildcard third_party/tinyssh/*.c)) \
                 $(foreach t,int8 int16 int32 int64 uint8 uint16 uint32 uint64,third_party/tinyssh/cryptoint/$(t)_optblocker.c)
+# ML-KEM-768 (third_party/mlkem, README.GLOS; THIRD_PARTY.md): the CRYSTALS reference and GLOS's glue, for the
+# SSH key exchange mlkem768x25519-sha256.
+MLKEM_SRCS := $(addprefix third_party/mlkem/,kem.c indcpa.c polyvec.c poly.c ntt.c cbd.c reduce.c verify.c fips202.c \
+                symmetric-shake.c mlkem768.c)
+MLKEM_TVECS := b59ac4d2b429b1f8c3b8a5542fb638179da2fd8b1212891d2f976e70e219fed1
 # The SSH and SFTP client's sources (sdk/sshc; M10 step D; built below for DJGPP and the host).
 SSHC_SRCS := sdk/sshc/sshc.c sdk/sshc/keys.c sdk/sshc/sftpc.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c
-SSHC_FLAGS := -Iinclude -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint
+SSHC_FLAGS := -Iinclude -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem
 HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:kernel/vm/v86dec.c \
               cache_test:kernel/drv/cstore.c umapage_test:kernel/mm/umapage.c \
               vpic_test:kernel/vm/vpic.c vpit_test:kernel/vm/vpit.c vcom_test:kernel/vm/vcom.c png_test:kernel/lib/png.c uhci_test:kernel/drv/uhcitd.c \
@@ -174,6 +179,10 @@ host-test-run: build/host/libpdfbr32.a
 	  $(CP_SRCS) && build/host/fcb_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -o build/host/crypto_kat \
 	  tests/host/crypto_kat.c $(TINYSSH_SRCS) && build/host/crypto_kat
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ithird_party/mlkem -o build/host/mlkem_tvecs tests/host/mlkem_tvecs.c \
+	  $(MLKEM_SRCS) && got=$$( (build/host/mlkem_tvecs || echo FAIL) | sha256sum | cut -c1-64) \
+	  && [ "$$got" = "$(MLKEM_TVECS)" ] && echo "mlkem_tvecs: PASS (10000 vectors, the reference's)" \
+	  || { echo "mlkem_tvecs: FAIL ($$got)"; exit 1; }
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint \
 	  -o build/host/secstore_test tests/host/secstore_test.c kernel/core/secstore.c $(TINYSSH_SRCS) && build/host/secstore_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint \
@@ -451,12 +460,15 @@ build/apps/USBIDS.DAT: apps/control/usbids/USBIDS.DAT
 build/apps/PDFFONTS.DAT: $(wildcard apps/pdf/fonts/*.TTF) tools/mkpdffonts.py
 	@mkdir -p build/apps
 	$(Q)python3 tools/mkpdffonts.py --pack apps/pdf/fonts $@
-build/host/libsshc32.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) include/glos/sshc.h include/glos/sftpc.h
+build/host/libsshc32.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) $(MLKEM_SRCS) include/glos/sshc.h include/glos/sftpc.h
 	@mkdir -p build/host/sshc32
 	$(Q)echo "  CC      $@"
 	$(Q)rm -f $@ build/host/sshc32/*.o
 	$(Q)for f in $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS); do \
 	    $(HOST_CC) -m32 -O1 -g $(SSHC_FLAGS) -c -o build/host/sshc32/$$(basename $$f .c).o $$f || exit 1; \
+	  done
+	$(Q)for f in $(MLKEM_SRCS); do \
+	    $(HOST_CC) -m32 -O1 -g $(SSHC_FLAGS) -c -o build/host/sshc32/mk_$$(basename $$f .c).o $$f || exit 1; \
 	  done
 	$(Q)ar rcs $@ build/host/sshc32/*.o
 $(foreach a,$(APPS),$(eval $(call app_host,$(a))))
@@ -526,13 +538,16 @@ icons:
 # The SSH layer (kernel/ssh) on host sockets against OpenSSH's client
 # (tests/host/sshd_test.sh): native, on the host, which has ssh.
 SSH_SRCS := kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c kernel/ssh/sshpw.c
-build/host/sshd: tests/host/sshd.c $(SSH_SRCS) $(wildcard kernel/ssh/*.h) $(TINYSSH_SRCS)
+build/host/sshd: tests/host/sshd.c $(SSH_SRCS) $(wildcard kernel/ssh/*.h) $(TINYSSH_SRCS) $(MLKEM_SRCS)
 	@mkdir -p build/host
 	$(Q)echo "  CC      $@"
-	$(Q)gcc -O2 -g -Wall -Wextra -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -o $@ \
-	  tests/host/sshd.c $(SSH_SRCS) $(TINYSSH_SRCS)
-ssh-test: build/host/sshd
-	$(Q)tests/host/sshd_test.sh build/host/sshd
+	$(Q)gcc -O2 -g -Wall -Wextra -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem \
+	  -o $@ tests/host/sshd.c $(SSH_SRCS) $(TINYSSH_SRCS) $(MLKEM_SRCS)
+ssh-test: build/host/sshd build/host/sshc_test
+	$(Q)tests/host/sshd_test.sh build/host/sshd build/host/sshc_test
+# ... and the post-quantum key exchange both ways against OpenSSH 10 in a container (tests/sshd-pq): make ssh-pq-test
+ssh-pq-test: build/host/sshd build/host/sshc_test
+	$(Q)tests/host/sshpq_test.sh build/host/sshd build/host/sshc_test
 
 # ---- GLOS.EXE: the 16-bit loader (Open Watcom, small model) ----------------
 LOADER_C   := loader/main.c
@@ -716,7 +731,7 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -fno-asynchronous-unwind-tables -fno-delete-null-pointer-checks -mgeneral-regs-only \
            -O2 -g -Wall -Wextra -Werror -nostdinc -Iinclude -Ikernel/include \
            -isystem $(shell $(HOST_CC) -m32 -print-file-name=include) -Ikernel/include/libc -Ikernel/net/port \
-           -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ikernel/ssh \
+           -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c \
          kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c \
@@ -809,10 +824,17 @@ build/tinyssh/%.o: third_party/tinyssh/%.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  TINYSSH $<"
 	$(Q)$(HOST_CC) $(filter-out -Werror -Wextra,$(KCFLAGS)) -c -o $@ $<
-build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(HAL_OBJS) kernel/kernel.ld
+# (ML-KEM-768 for the SSH key exchange: indcpa_enc's 12 KB of locals static, README.GLOS)
+MLKEM_OBJS := $(patsubst third_party/mlkem/%.c,build/mlkem/%.o,$(MLKEM_SRCS))
+$(MLKEM_OBJS): $(wildcard third_party/mlkem/*.h) third_party/tinyssh/randombytes.h
+build/mlkem/%.o: third_party/mlkem/%.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  MLKEM   $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DMLKEM_STATIC_ENC -Ithird_party/mlkem -c -o $@ $<
+build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS) kernel/kernel.ld
 	$(Q)echo "  KLD     $@"
 	$(Q)$(HOST_CC) $(KCFLAGS) -nostdlib -no-pie -Wl,-T,kernel/kernel.ld -Wl,--build-id=none \
-	  -Wl,--no-warn-rwx-segments -o $@ $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(HAL_OBJS)
+	  -Wl,--no-warn-rwx-segments -o $@ $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS)
 build/kernel/GLOSK.BIN: build/kernel/glosk.elf
 	$(Q)objcopy -O binary $< $@
 kernel: build/kernel/GLOSK.BIN
@@ -1265,7 +1287,7 @@ build/sdk/libhttp.a: sdk/http/http.c include/glos/http.h include/glos/tls.h incl
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ build/sdk/http/http.o
 # The SSH and SFTP client (sdk/sshc, glos/sshc.h, glos/sftpc.h; M10 step D): its own code, the kernel's wire
 # encoding and key parser (kernel/ssh/sshbuf.c, sshkeys.c), TinySSH's crypto, randombytes() from GLOS_FN_RANDOM.
-build/sdk/libsshc.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) include/glos/sshc.h include/glos/sftpc.h \
+build/sdk/libsshc.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) $(MLKEM_SRCS) include/glos/sshc.h include/glos/sftpc.h \
                      kernel/ssh/sshbuf.h include/glos/api.h include/glos/glos.h
 	@mkdir -p build/sdk/sshc
 	$(Q)echo "  DJCC    sdk/sshc"
@@ -1276,13 +1298,16 @@ build/sdk/libsshc.a: $(SSHC_SRCS) sdk/sshc/random.c $(TINYSSH_SRCS) include/glos
 	$(Q)for f in $(TINYSSH_SRCS); do \
 	    $(DJCC) -O2 $(SSHC_FLAGS) -c -o build/sdk/sshc/ts_$$(basename $$f .c).o $$f || exit 1; \
 	  done
+	$(Q)for f in $(MLKEM_SRCS); do \
+	    $(DJCC) -O2 $(SSHC_FLAGS) -c -o build/sdk/sshc/mk_$$(basename $$f .c).o $$f || exit 1; \
+	  done
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ build/sdk/sshc/*.o
 # ... on the host, against OpenSSH's sshd (one of the user's own, on a free port): make sshc-test.
-build/host/sshc_test: tests/host/sshc_test.c $(SSHC_SRCS) $(TINYSSH_SRCS) include/glos/sshc.h include/glos/sftpc.h
+build/host/sshc_test: tests/host/sshc_test.c $(SSHC_SRCS) $(TINYSSH_SRCS) $(MLKEM_SRCS) include/glos/sshc.h include/glos/sftpc.h
 	@mkdir -p build/host
 	$(Q)echo "  CC      $@"
 	$(Q)gcc -O2 -g -Wall -Wextra -Wno-format-truncation $(SSHC_FLAGS) -o $@ tests/host/sshc_test.c $(SSHC_SRCS) \
-	  $(TINYSSH_SRCS)
+	  $(TINYSSH_SRCS) $(MLKEM_SRCS)
 sshc-test: build/host/sshc_test
 	$(Q)tests/host/sshc_test.sh build/host/sshc_test
 NET_LIBS := build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libglos.a

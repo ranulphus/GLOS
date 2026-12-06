@@ -3,10 +3,10 @@
  * so that the same code runs in the terminal (DJGPP) and on the host against
  * OpenSSH (tests/host/sshc_test.c).
  *
- * The algorithms are OpenSSH's defaults since 6.5, as the server's:
- * curve25519-sha256 with strict key exchange, ssh-ed25519 host keys,
- * chacha20-poly1305@openssh.com. A server without them is refused with the
- * reason. Re-keying when the server asks. Logins by an Ed25519 key, a
+ * The algorithms are OpenSSH's defaults, as the server's: the key exchange
+ * mlkem768x25519-sha256 (OpenSSH 9.9's; PRD D76) or else curve25519-sha256
+ * (6.5's), strict, ssh-ed25519 host keys, chacha20-poly1305@openssh.com. A
+ * server without them is refused with the reason. Re-keying when the server asks. Logins by an Ed25519 key, a
  * password, or keyboard-interactive answered with the password. "session"
  * channels with a pty, a shell, a command or a subsystem (sftp), several on a
  * connection, with window flow control; "direct-tcpip" channels (a local
