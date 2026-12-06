@@ -14,6 +14,7 @@ typedef unsigned int   bi_u32;
 #define BOOTINFO_VERSION 18
 
 #define KERNEL_MAGIC     0x4B4F4C47UL           /* "GLOK", first word of GLOSK.BIN */
+#define KERNEL_SUM       0x4D555341UL           /* "ASUM", its fifth: the sixth is the Adler-32 of bytes 24.. */
 #define KERNEL_LINK      0xC0100000UL           /* where the kernel is linked */
 #define KERNEL_PDE       0x300                  /* page-directory slot of 0xC0000000 */
 

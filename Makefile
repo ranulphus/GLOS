@@ -836,8 +836,8 @@ build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HA
 	$(Q)echo "  KLD     $@"
 	$(Q)$(HOST_CC) $(KCFLAGS) -nostdlib -no-pie -Wl,-T,kernel/kernel.ld -Wl,--build-id=none \
 	  -Wl,--no-warn-rwx-segments -o $@ $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS)
-build/kernel/GLOSK.BIN: build/kernel/glosk.elf
-	$(Q)objcopy -O binary $< $@
+build/kernel/GLOSK.BIN: build/kernel/glosk.elf tools/kernelsum.py
+	$(Q)objcopy -O binary $< $@ && python3 tools/kernelsum.py $@
 kernel: build/kernel/GLOSK.BIN
 # ... and packed (tools/packkernel.py): half the size, for a small disk. GLOS.EXE takes either as GLOSK.BIN.
 build/kernel/GLOSK.PAK: build/kernel/GLOSK.BIN tools/packkernel.py

@@ -864,14 +864,31 @@ static int glos_main(int argc, char **argv)
             return refuse("bad-kernel");        /* (the file is damaged: a floppy's read errors, a copy cut short) */
         a = hdr.file_size;
     } else {
+    /* (the image's Adler-32 as it goes by, of its bytes from 24, against its header's (KERNEL_SUM): a damaged
+       file refused, not jumped into. A kernel from before the sum has no "ASUM" there, and isn't checked) */
+    unsigned long sa = 1, sb = 0, want = 0;
+    int summed = 0;
     fseek(f, 0, SEEK_SET);
     for (a = 0; a < hdr.file_size; ) {
         static unsigned char chunk[2048];
         unsigned long piece = hdr.file_size - a > KCHUNK ? KCHUNK : hdr.file_size - a, b;
         for (b = 0; b < piece; ) {
-            unsigned n = (unsigned)(piece - b > sizeof chunk ? sizeof chunk : piece - b);
+            unsigned n = (unsigned)(piece - b > sizeof chunk ? sizeof chunk : piece - b), i = 0;
             if (fread(chunk, 1, n, f) != n) break;
             _fmemcpy(phys(buf_phys + b), chunk, n);
+            if (a + b == 0 && n >= 24 && *(unsigned long *)(chunk + 16) == KERNEL_SUM && hdr.entry >= 24) {
+                summed = 1;
+                want = *(unsigned long *)(chunk + 20);
+                i = 24;
+            }
+            if (summed) {                       /* (2,048 bytes at most: b stays below 2^32 before the modulo) */
+                for (; i < n; i++) {
+                    sa += chunk[i];
+                    sb += sa;
+                }
+                sa %= 65521UL;
+                sb %= 65521UL;
+            }
             b += n;
         }
         if (b != piece) break;
@@ -882,6 +899,10 @@ static int glos_main(int argc, char **argv)
         a += piece;
     }
     fclose(f);
+    if (a == hdr.file_size && summed && ((sb << 16) | sa) != want) {
+        say("GLOS-BOOT step=kernel sum=%08lx want=%08lx", (sb << 16) | sa, want);
+        return refuse("bad-kernel");            /* (the file is damaged: a disk's write lost, a copy cut short) */
+    }
     }
     if (a != hdr.file_size) return refuse("short-kernel");
     if (bi.mode == BI_MODE_RAW) {               /* (INT 15h 87h leaves A20 off on many BIOSes: on again) */

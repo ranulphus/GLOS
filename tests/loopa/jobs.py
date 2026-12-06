@@ -1414,6 +1414,20 @@ def shell(profile, boot):
     checks["fallback"] = st2 == "PASS" and "GLOS-REFUSE reason=no-kernel" in fb \
         and "GLOS-SHELL fallback=A:\\FREEDOS\\BIN\\COMMAND.COM /P=A:\\AUTOEXEC.BAT /E:2048" in fb \
         and "HX-FB " + comspec in fb
+    # ... and a damaged one: a byte of the image changed, so its Adler-32 is not its header's (KERNEL_SUM,
+    # tools/kernelsum.py): refused before the jump into it, and the same fallback (the P3's damaged kernel looped
+    # through triple faults, 2026-12-04)
+    bad_k = os.path.join(ROOT, "out", "shellbad-%s-GLOSK.BIN" % tag)
+    img = bytearray(open(os.path.join(ROOT, "build", "kernel", "GLOSK.BIN"), "rb").read())
+    img[len(img) // 2] ^= 0x10
+    open(bad_k, "wb").write(img)
+    st3, bk = run("shellbad-" + tag, ["--machine", profile, "--boot-cfg", cfg_boot,
+                                      "--file", "build/ow/GLOS.EXE=/TEST/GLOS.EXE",
+                                      "--file", os.path.relpath(bad_k, ROOT) + "=/TEST/GLOSK.BIN",
+                                      "--cmd", "SERSAY HX-START shellbad", "--cmd", "SERSAY HX-FB comspec=%COMSPEC%",
+                                      "--cmd", "SERSAY HX-DONE 0"])
+    checks["damaged-kernel"] = st3 == "PASS" and "GLOS-REFUSE reason=bad-kernel" in bk \
+        and "GLOS-BOOT step=enter" not in bk and "HX-FB " + comspec in bk
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s glos=%s largest=%s%s" % ("shell-" + tag, "PASS" if not bad else "FAIL",
                                                own.group(1) if own else "?", largest.group(1) if largest else "?",

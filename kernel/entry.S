@@ -9,6 +9,9 @@ _start:
         .long   entry - _start
         .long   __file_end - _start
         .long   __kernel_end - _start
+        .long   0x4D555341              /* "ASUM" (KERNEL_SUM): the word after it is the image's Adler-32 ... */
+        .long   0                       /* ... of its bytes from 24 to its end, written after the link
+                                           (tools/kernelsum.py); the loader checks it before jumping in */
 entry:
         movl    $boot_stack_top, %esp
         pushl   $2                      /* EFLAGS clean: as DOS left them they may have NT and IOPL 3 set (MS-DOS */
