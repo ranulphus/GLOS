@@ -443,16 +443,25 @@ static void keys_left(struct agent_job *j)
     if (start < 0x1E || end > 0x100 || start >= end)
         start = 0x1E, end = 0x3E;
     j->nleft = 0;
+    /* (A Ctrl+C among them was the program's, typed while it had the keyboard: not the shell's, which took it for
+       a batch file's Ctrl+C and asked "Terminate batch job (Y/N)?" of nobody. DJGPP's programs take Ctrl+C as
+       SIGINT by their own keyboard handler and the BIOS's buffer keeps the key: djtst natively, after CTRLC,
+       2026-12-06.) */
     while (head != tail && j->nleft < 64) {
-        j->left[j->nleft++] = vm_rd16(0x400u + head);
+        u16 k = vm_rd16(0x400u + head);
+        if ((k & 0xFF) != 0x03)
+            j->left[j->nleft++] = k;
         head = (u16)(head + 2);
         if (head >= end)
             head = start;
     }
     vm_wr8(0x41A, (u8)tail);
     vm_wr8(0x41B, (u8)(tail >> 8));
-    while (j->kh != j->kt && j->nleft < 64)
-        j->left[j->nleft++] = j->keys[j->kh++ % 64];
+    while (j->kh != j->kt && j->nleft < 64) {
+        u16 k = j->keys[j->kh++ % 64];
+        if ((k & 0xFF) != 0x03)
+            j->left[j->nleft++] = k;
+    }
     j->kh = j->kt;
     irq_restore(f);
 }
