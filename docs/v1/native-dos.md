@@ -1878,7 +1878,8 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
    machine's AUTOEXEC.
 5. **N6g.5, every program in a machine by default** (`machine = 0` in a profile keeps it in the system VM while
    this settles): the gate's suites, the census and the benches (DOS-GL's runner on bench A, the P3, the 486)
-   unchanged in their results. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
+   unchanged in their results. Needs VDS in machines first (built 2026-12-07, "VDS" below): a card's DMA
+   addresses of DOS memory are wrong in a machine without it. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
 6. **N6g.6, apps as processes of their own** (GLOS's and ROSS's together: the app API is GLOS's): an app's DOS
    context its own, `serve()` gone. Design first, with GLOS.
 7. **N6g.7, the system VM a BIOS host:** the stub's EXEC loop and sessions go; GLOS's VBE modes for DPMI programs
@@ -1922,6 +1923,56 @@ VM's DOS.
 - **Loop A** (`ndos` suite, natively): `ndjob` runs ECHOARGS (stdout, stderr, code 7), SERSAY (its COM1 line in
   the log), GFXTEST 13 (on the PC's screen) and PCILIST as PCIM.EXE (the same functions as PCILIST.EXE finds in
   the system VM) with `ssh pc PROG` and their profiles' `machine = 1`.
+
+### VDS: a bus master's addresses of a machine's memory (2026-12-07)
+
+**Why:** DOS-GL and Glide give a card addresses of DOS memory as segment << 4: the Radeons' ring and its GART
+table, the Savage4's status page, the G400's DMA lists. That is the physical address in the system VM, whose first
+megabyte is the PC's own (identity-mapped). It is wrong in a native machine, whose 640 KB is frames of its own: a
+card told segment << 4 reads and writes someone else's memory. Found with DOS-GL on 2026-12-07. It must be fixed
+**before N6g.5**, when every program runs in a machine by default.
+
+**What a machine has** (`kernel/vm/vds.c`, `vds.h`; the machine's side in `ndm.c`): VDS 1.0, as EMM386 gives it on
+plain DOS.
+- The BDA's VDS bit (40:7Bh bit 5) is set, and INT 4Bh AH=81h is answered:
+  - 8102h gives version 1.0, product "GL" (474Ch) and buffers of 64 KB at most;
+  - 8103h and 8104h lock and unlock a region;
+  - 8105h and 8106h are scatter/gather, as runs or as page entries (bit 7: a page not its own gets 0);
+  - 8107h-810Ah ask for, give back and copy a buffer;
+  - 810Bh and 810Ch count a channel's translation off and on;
+  - any other 81xxh fails with 0Fh.
+- A region it may lock is a writable frame of its own below 1 MB: its 640 KB, its video frames once taken, its
+  text screen. Its read-only BIOS page, A0000h in text mode and anything above 1 MB get 07h. So do the pages
+  marked MM_MAPPED (the DPMI host's trampoline, its EMS frames, its HMA, a card's).
+- A region contiguous in physical memory, and not across the 64 KB or 128 KB boundary DX asks about, gets its own
+  address. Otherwise a buffer of GLOS's stands in for it (DX bit 1: copied in at the lock, out at the unlock),
+  unless DX bit 2 refuses one. In that case the answer is 01h or 02h, with the DDS's size set to the bytes that
+  would have done.
+- **One run:** a machine's 640 KB is taken as one run of frames where there is one (`mm_space_new_low`: the lowest
+  run free, below 16 MB on any PC with memory to spare). So a lock of its DOS memory is one piece, and ISA DMA's
+  24 bits reach it. It falls back to frame by frame when memory is fragmented.
+- **Its DMA controller** (`vdma.c`, the Sound Blaster's channels) takes an address below 1 MB as its memory, as a
+  program without VDS gives it. An address above 1 MB is taken as a physical address VDS gave out, a frame of its
+  640 KB or a buffer's (`ndm.c`'s `dma_bytes`). A sound driver that locks through VDS and gives the 8237 that
+  address plays as one that doesn't. 810Bh and 810Ch therefore need no switch, and are only counted.
+- **Locks are remembered.** At a machine's end, regions still locked and buffers still held are named in the log
+  (`GLOS-NDOS vds-held prog= locks= buffers= kept_kb=`). Their frames are kept from the free pool for good, since a
+  card may still be writing there. A program should stop its card's DMA and unlock before it ends. An unlock that
+  matches no lock is answered as done. VDS's tables change with interrupts off, since the DMA controller reads them
+  at the card's interrupt time.
+- **The system VM has no VDS:** there, segment << 4 is physical. A program's rule ("VDS there: ask it; else
+  segment << 4") is therefore right in both places, and on plain DOS with or without EMM386.
+- **No "in a machine" flag in GLOS's API:** a machine's DPMI client can't reach the GLOS API (0A00h and 168Ah refuse
+  "GLOS" there, N6d), so VDS itself is the signal.
+
+**Tests:**
+- Host: `vds_test` runs each function and its errors over a machine whose frames break at 50000h.
+- Loop A (`ndos` suite natively, `NDOS_ONLY=vds` alone): the `ndvds` case.
+  - VDSTEST (DJGPP, by DPMI 0300h as DOS-GL calls it) finds no VDS in the system VM.
+  - In a machine, it locks 12 KB of its DOS memory and gets one address above 1 MB.
+  - VDSTEST peek, in the system VM, maps that address with 0800h, finds the machine's bytes there and writes them
+    inverted. The machine then finds the inverted bytes: what a card reads and writes.
+  - Then the refusals, a buffer's calls, and a region left locked at the end (the log line).
 
 ## N7: Loop A and the gate on native boots
 

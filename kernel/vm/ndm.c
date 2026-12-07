@@ -52,6 +52,7 @@
 #include "timer.h"
 #include "../ndos/dos21.h"
 #include "ems.h"
+#include "vds.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
@@ -129,6 +130,8 @@ struct ndm {
     u32 id;                             /* its number (glos ndos list, kill) */
     struct ndm *next;                   /* among the machines running */
     u32 unanswered, ports;
+    struct vds vds;                     /* its VDS (INT 4Bh): a bus master's addresses of its memory */
+    u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     struct dos_regs86 c23;              /* the call Ctrl-C stopped, made again after the program's INT 23h */
@@ -246,6 +249,9 @@ static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
 static void kb_feed(struct ndm *m);
 static void mouse_event(struct ndm *m, struct trapframe *tf);
 static void extended_end(struct ndm *m);
+static void vds_int(struct ndm *m, struct trapframe *tf);
+static void vds_start(struct ndm *m);
+static void vds_stop(struct ndm *m);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
@@ -795,6 +801,7 @@ static void end(struct ndm *m, int code, const char *why)
     vesa_free(m);
     dos_m_close(&m->dos);
     real_close(m);                              /* (U9: the PC's port given back) */
+    vds_stop(m);                                /* (regions a card may still reach kept from the free pool: VDS) */
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -1152,6 +1159,8 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         LO16(tf->ebx, BIOS_XMS);
     } else if (n == 0x67 && m->ems)
         ems_int(m, tf);                         /* (its EMS: N6d) */
+    else if (n == 0x4B && ((tf->eax >> 8) & 0xFF) == 0x81)
+        vds_int(m, tf);                         /* (VDS: its memory's physical addresses, for a card's DMA) */
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
         tf->eax &= 0xFFFFFF00u;                 /* (idle: its time slice given up) */
         sti();
@@ -1358,6 +1367,128 @@ static void ems_int(struct ndm *m, struct trapframe *tf)
     LO16(tf->eax, er.ax), LO16(tf->ebx, er.bx), LO16(tf->ecx, er.cx), LO16(tf->edx, er.dx);
     LO16(tf->esi, er.si), LO16(tf->edi, er.di);
     tf->v86_es = er.es & 0xFFFF;
+}
+
+/* ---- its VDS (kernel/vm/vds.c; docs/v1/native-dos.md, "VDS")
+   A program that gives a bus master an address of its memory (DOS-GL's rings, a card's status page) asks INT 4Bh,
+   as under EMM386: segment << 4 is not physical here. What VDS may name is a writable frame of its own below 1 MB
+   (its 640 KB, its video frames once taken, its text screen): never its read-only BIOS page, nor a page MM_MAPPED
+   (the DPMI host's trampoline, its EMS frames, its HMA, a card's). */
+
+static unsigned long vd_phys(void *ctx, unsigned long lin)
+{
+    struct ndm *m = ctx;
+    u32 pte;
+
+    if (lin >= 0x100000 || !m->space)
+        return VDS_NONE;
+    pte = mm_space_get(m->space, (u32)lin & ~0xFFFu);
+    if (!(pte & 1) || !(pte & MM_W) || (pte & MM_MAPPED))
+        return VDS_NONE;
+    return (pte & ~0xFFFu) | (lin & 0xFFF);
+}
+
+/* (a DDS, a copy's bytes: through its window, where it has a frame: its 640 KB, video frames, text screen, BIOS
+   page) */
+static unsigned char *vd_at(void *ctx, unsigned long lin)
+{
+    struct ndm *m = ctx;
+
+    if (!m->mem || lin >= 0x100000)
+        return 0;
+    return its((u32)lin) || vmem(m, (u32)lin) || (lin >> 12) == (BIOS_LIN >> 12) ? m->mem + lin : 0;
+}
+
+/* (a buffer: a run of `pages` frames, not across a multiple of align, cut from a run long enough to hold one) */
+static unsigned long vd_buf_alloc(void *ctx, unsigned pages, unsigned long align)
+{
+    u32 extra = align ? (u32)(align >> 12) - 1 : 0, base, at, end, k;
+
+    (void)ctx;
+    if (!pages || !(base = pmm_alloc_run(pages + extra)))
+        return 0;
+    at = base, end = base + ((pages + extra) << 12);
+    if (align && at / align != (at + (pages << 12) - 1) / align)
+        at = (u32)((at / align + 1) * align);
+    if (at > base)
+        pmm_free_run(base, (at - base) >> 12);
+    if (end > at + (pages << 12))
+        pmm_free_run(at + (pages << 12), (end - at - (pages << 12)) >> 12);
+    for (k = 0; k < pages; k++) {
+        u8 *p = kmap(at + (k << 12));
+
+        memset(p, 0, 4096);                     /* (another program's bytes not seen) */
+        kunmap(p);
+    }
+    return at;
+}
+
+static void vd_buf_free(void *ctx, unsigned long phys, unsigned pages)
+{
+    (void)ctx;
+    pmm_free_run((u32)phys, pages);
+}
+
+static unsigned char *vd_buf_at(void *ctx, unsigned long phys)
+{
+    (void)ctx;
+    return kmap((u32)phys);                     /* (kmap's ring: as em_page_at's) */
+}
+
+static void vds_start(struct ndm *m)
+{
+    static const struct vds_ops ops0 = { 0, vd_phys, vd_at, vd_buf_alloc, vd_buf_free, vd_buf_at };
+    struct vds_ops ops = ops0;
+
+    ops.ctx = m;
+    vds_init(&m->vds, &ops);
+    m->mem[0x47B] |= 0x20;                      /* (the BDA's VDS bit: 0040:007B bit 5) */
+}
+
+/* (a region still locked at its end: its own frames there taken out of its space, so that mm_space_free_low keeps
+   them from the free pool for good: a card may still be writing there) */
+static void vd_held(void *ctx, unsigned long lin, unsigned long size)
+{
+    struct ndm *m = ctx;
+    u32 at = (u32)lin & ~0xFFFu, end = (u32)(lin + (size ? size : 1));
+
+    for (; at < end && at < 0x100000; at += 4096)
+        if (vd_phys(m, at) != VDS_NONE) {
+            mm_space_set(m->space, at, 0);
+            m->vds_kept++;
+        }
+}
+
+/* Its end (its program stopped, the desktop's frames given back, interrupts on): anything still locked or held
+   named in the log, its frames kept. (Its space may be the loaded one: the entries cleared matter only to
+   mm_space_free_low, after dpmi_native_leave has loaded the kernel's.) */
+static void vds_stop(struct ndm *m)
+{
+    unsigned bufs, locks;
+    unsigned long kept;
+    u32 f = irq_save();
+
+    m->vds_kept = 0;
+    locks = vds_end(&m->vds, vd_held, &bufs, &kept);
+    irq_restore(f);
+    if (locks || bufs)
+        kprintf("GLOS-NDOS vds-held prog=%s locks=%u buffers=%u kept_kb=%u\n", m->name, locks, bufs,
+                (m->vds_kept * 4096u + (u32)kept) / 1024u);
+}
+
+static void vds_int(struct ndm *m, struct trapframe *tf)
+{
+    struct vds_regs r;
+    u32 f;
+
+    r.ax = tf->eax & 0xFFFF, r.bx = tf->ebx & 0xFFFF, r.cx = tf->ecx & 0xFFFF, r.dx = tf->edx & 0xFFFF;
+    r.si = tf->esi & 0xFFFF, r.di = tf->edi & 0xFFFF, r.es = tf->v86_es & 0xFFFF;
+    f = irq_save();                             /* (its tables as sb_dma's reads at interrupt time see them) */
+    vds_call(&m->vds, &r);
+    irq_restore(f);
+    LO16(tf->eax, r.ax), LO16(tf->ebx, r.bx), LO16(tf->ecx, r.cx), LO16(tf->edx, r.dx);
+    LO16(tf->esi, r.si), LO16(tf->edi, r.di);
+    tf->eflags = (tf->eflags & ~(EFL_CF | EFL_ZF)) | (r.cf ? EFL_CF : 0) | (r.zf ? EFL_ZF : 0);
 }
 
 /* ---- its keyboard (N6b) */
@@ -1626,18 +1757,43 @@ static void mouse_back(struct ndm *m, struct trapframe *tf)
 #define SB_DMA8  1
 #define SB_DMA16 5
 
-/* The program's bytes under a DMA channel (the card's interrupt time, any thread): through its window; past its
-   640 KB, silence. */
+/* An address the program gave its DMA controller: below 1 MB its own memory's (as a program without VDS gives it);
+   above, a physical address VDS gave it (a frame of its 640 KB, or a VDS buffer's). The bytes there (n at most) into
+   buf; silence where it has none. (The card's interrupt time: VDS's tables change with interrupts off, vds_int.) */
+static void dma_bytes(struct ndm *m, u32 a, u8 *buf, u32 n)
+{
+    while (n) {
+        u32 k = 4096 - (a & 0xFFF), i;
+        const u8 *p = 0;
+
+        if (k > n)
+            k = n;
+        if (a < LOW_END && m->mem)
+            p = m->mem + a;
+        else if (a >= 0x100000) {
+            for (i = 0; i < LOW_PAGES && m->frame[i] != (a & ~0xFFFu); i++)
+                ;
+            if (i < LOW_PAGES && m->mem)
+                p = m->mem + (i << 12) + (a & 0xFFF);
+            else if (vds_buf_has(&m->vds, a))
+                p = kmap(a);                    /* (kmap's ring: a page at a time, used at once) */
+        }
+        if (p)
+            memcpy(buf, p, k);
+        else
+            memset(buf, 0, k);
+        a += k, buf += k, n -= k;
+    }
+}
+
+/* The program's bytes under a DMA channel (the card's interrupt time, any thread): dma_bytes's. */
 static u32 sb_dma(void *ctx, int ch, u8 *buf, u32 bytes)
 {
     struct ndm *m = ctx;
     u32 got = 0, phys = 0, n;
 
     while (got < bytes && (n = vdma_take(&m->dma, ch, bytes - got, &phys)) != 0) {
-        if (phys + n <= LOW_END && m->mem)
-            memcpy(buf + got, m->mem + phys, n);
-        else
-            memset(buf + got, 0, n);
+        dma_bytes(m, phys, buf + got, n);
         got += n;
     }
     return got;
@@ -4240,6 +4396,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
     bios_fill(m);
+    vds_start(m);                               /* (after bda(): its BDA bit) */
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
     m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */

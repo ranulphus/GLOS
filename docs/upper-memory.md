@@ -63,7 +63,8 @@ because a page that looks free may belong to an adapter that isn't awake yet.
 - **XMS 10h–12h answer "not implemented"** (AX=0, BL=80h: `kernel/vm/xms.c:329-336`). GLOS refuses to start under
   a memory manager by what it does, not by name: V86 mode (EMM386, QEMM, JemmEx) or a VCPI answer
   (`loader/main.c:514-527`).
-- **No VDS.** INT 4Bh isn't trapped (v86.c:1111) and nobody sets the BDA's flag at 40:7Bh bit 5. GTA and Screamer
+- **No VDS** in the system VM (native machines have it since 2026-12-07: native-dos.md, "VDS"). INT 4Bh isn't
+  trapped (v86.c:1111) and nobody sets the BDA's flag at 40:7Bh bit 5. GTA and Screamer
   Rally call INT 4Bh through 0300h (PRD Appendix A) and get whatever the IVT holds, as on plain DOS.
 - **No record of which UMA pages are free** on any test machine. GLOS reads no ROM signatures and no PCI
   expansion-ROM BARs (`kernel/drv/pci.c:64` reads the BARs from 10h only).

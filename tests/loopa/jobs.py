@@ -14015,6 +14015,73 @@ def ndos_dpmi_case(profile, card):
         not bad
 
 
+def ndos_vds_case(profile, card):
+    """VDS (INT 4Bh, kernel/vm/vds.c; docs/v1/native-dos.md, "VDS") on a native boot: VDSTEST none in the system VM
+    finds none (segment << 4 is physical there); VDSTEST machine in a machine finds it (the BDA's bit, 8102h), locks
+    12 KB of its DOS memory and is given one physical address, above 1 MB, as one run and as its pages; VDSTEST peek in
+    the system VM maps that address (DPMI 0800h) and finds the machine's bytes there (what a card would read), then
+    writes them inverted, which the machine then finds in its memory (what a card would write); the refusals (its
+    BIOS page, A0000h, above 1 MB), a buffer's calls, the translation counts, an unknown function. VDSTEST held ends
+    with a region locked: GLOS's log names it (GLOS-NDOS vds-held ... locks=1). Nothing faults or panics."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "ndvds-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--file", "build/dj/VDSTEST.EXE=/TEST/VDSTEST.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def judged(key, r, want=None):
+        fails = re.findall(r"VDS-TEST (\S+) FAIL ?([^\r\n]*)", r[1])
+        ok = r[0] == 0 and "VDS-TEST end fails=0" in r[1] and not fails \
+            and all(re.search(r"VDS-TEST %s PASS" % w, r[1]) for w in (want or []))
+        checks[key] = ok
+        if not ok:
+            nonlocal info
+            info += " %s(rc=%d %s %r)" % (key, r[0], "; ".join("%s %s" % f for f in fails[:8]),
+                                          r[1][-200:] if not fails else "")
+    try:
+        if checks["listen"]:
+            judged("system-vm", agent.ssh("C:\\TEST\\VDSTEST.EXE none"), ["absent"])
+            out = {}
+
+            def run_machine():
+                out["m"] = agent.ssh("glos ndos run C:\\TEST\\VDSTEST.EXE machine C:\\TEST\\VDS.TXT "
+                                     "C:\\TEST\\VDSGO.TXT", timeout=600)
+            t = threading.Thread(target=run_machine)
+            t.start()
+            told = None
+            for _ in range(120):
+                m = re.search(r"phys=([0-9a-fA-F]+) size=([0-9a-fA-F]+) seed=(\d+)",
+                              agent.ssh("type C:\\TEST\\VDS.TXT")[1])
+                if m or not t.is_alive():
+                    told = m
+                    break
+                time.sleep(2)
+            checks["told"] = told is not None
+            if told:
+                info += " phys=%s" % told.group(1)
+                judged("peek", agent.ssh("C:\\TEST\\VDSTEST.EXE peek %s %s %s" % told.groups()), ["peek-read"])
+            agent.ssh("echo go > C:\\TEST\\VDSGO.TXT")
+            t.join(timeout=660)
+            judged("machine", out.get("m") or (255, "", ""),
+                   ["bda", "version", "lock", "sg-runs", "sg-pages", "card-wrote", "unlock", "bios-page", "a0000",
+                    "buf-request", "buf-copy-out", "buf-copy-in", "buf-release-again", "translation", "unknown"])
+            judged("held", agent.ssh("glos ndos run C:\\TEST\\VDSTEST.EXE held", timeout=300), ["held"])
+            checks["held-logged"] = re.search(r"GLOS-NDOS vds-held prog=VDSTEST\.EXE locks=1 buffers=0 kept_kb=[48]\b",
+                                              agent.log()) is not None
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text \
+        and "GLOS-CRASH" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def ndos_ext_case(profile, card):
     """N6d (docs/v1/native-dos.md, N6): XMS and EMS in native machines, on a native boot. XMSTEST (its lines on
     stdout) in a machine: its lines the system VM's XMSTEST's (GLOS's own XMS there; free= and largest= aside, and
@@ -20380,6 +20447,8 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ndos":                       # (native machines: the bf6 with VME, the 486 without)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("NDOS_ONLY") == "vds":        # (NDOS_ONLY=vds: VDS's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_vds_case, cases, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20389,6 +20458,7 @@ def main():
             res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
+            res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
             res += matrix(lambda pr, c, d: ndos_full_case(pr, c, d),     # (N6f: full-screen on the card)
