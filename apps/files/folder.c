@@ -1893,6 +1893,19 @@ static void job_work(struct gui_task *t, void *arg)
 
 /* ---- ... and on the window's thread: its progress, and its end */
 
+/* A view inside a ZIP or a disk's image that a job is changing. Such a job writes a copy and then renames the copy
+   into the file's place, and between the two renames there is no such file: a listing then found none, took the
+   archive for gone and left for the folder it was in, where the keys after the job went (files-img natively, the
+   view in C:\IMG after the Delete in C:\IMG\WORK.IMG, 2026-12-07). It is listed at the job's end (job_done). */
+static int arc_busy(const struct view *v)
+{
+    const struct job *j;
+    for (j = jobs; v->arc && j; j = j->next)
+        if ((j->zip || j->img) && !strcasecmp(j->zfile, v->arc_file))
+            return 1;
+    return 0;
+}
+
 static void job_tick(void *arg)                 /* four times a second while there are jobs */
 {
     struct job *j;
@@ -1901,7 +1914,7 @@ static void job_tick(void *arg)                 /* four times a second while the
     if (!(++ticks & 3)) {                       /* once a second: the folders that changed meanwhile */
         struct view *v;
         for (v = views; v; v = v->next)
-            if (v->stale) {
+            if (v->stale && !arc_busy(v)) {
                 v->stale = 0;
                 fill(v);
                 say("refreshed", v->dir);

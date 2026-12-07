@@ -6,6 +6,8 @@
 # (The new folder's and the pasted file's times are the clock's: left out of the pictures.)
 # (After the Rename and Delete dialogs, a wait for the folder window before its picture and the keys after:
 # under load it comes back after them, and they went elsewhere: loopa-native on the 486, 2026-11-26.)
+# (Each job's end is waited for by what Files says of it (said), and then its window's going, as files-zip.txt
+# has it: Files says it before that window closes, and keys typed while it is there are nobody's.)
 run FILES.EXE -browse C:\IMG
 wait "C:\IMG - Files"
 key home
@@ -23,6 +25,7 @@ type c:\\img\\work.img\n
 wait "C:\IMG\WORK.IMG - Files"
 key ctrl+v
 said FILES pasted 1 copied
+gone "Copying"
 key ctrl+shift+n
 wait "New Folder"
 key ctrl+a
@@ -42,6 +45,7 @@ key del
 wait "Delete"
 key enter
 said FILES deleted C:\IMG\WORK.IMG\README.TXT
+gone "Deleting"
 wait "C:\IMG\WORK.IMG - Files"
 shot after "C:\IMG\WORK.IMG - Files" 370 106 170 34
 key end
@@ -51,6 +55,7 @@ type c:\\img\n
 wait "C:\IMG - Files"
 key ctrl+v
 said FILES pasted 1 copied
+gone "Copying"
 key ctrl+l
 type c:\\img\\work.img\n
 wait "C:\IMG\WORK.IMG - Files"
@@ -62,6 +67,7 @@ type c:\\img\n
 wait "C:\IMG - Files"
 key ctrl+v
 said FILES pasted 1 copied
+gone "Copying"
 file C:\IMG\NEW.TXT to be renamed\r\n
 file C:\IMG\A.TXT first line\r\nthe needle is here\r\nlast\r\n
 key alt+f4
