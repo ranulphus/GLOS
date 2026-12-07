@@ -1345,9 +1345,17 @@ def cache(profile, boot):
             j3 = js()
             n_cfg = agent.log().count("GLOS-CFG written")
             agent.ssh("glos config set cache enabled on")
-            t0 = time.time()                    # (GLOS.CFG's save first: natively the file system's at once, kfile.c,
-            while time.time() - t0 < 20 and agent.log().count("GLOS-CFG written") <= n_cfg:     # 2026-12-06; its
-                time.sleep(0.5)                 # sectors would be in the cache again after the drop)
+            # GLOS.CFG's saves first (natively the file system's at once, kfile.c, 2026-12-06; their sectors would be
+            # in the cache again after the drop): one more than before, then none for 3 seconds. One alone was not
+            # enough: the writer saves a change at a time, and the one seen could be "off"'s, "on"'s coming after
+            # the drop (GLOS's dpmi-native gate, 2026-12-07).
+            t0 = last_t = time.time()
+            last = agent.log().count("GLOS-CFG written")
+            while time.time() - t0 < 30 and (last <= n_cfg or time.time() - last_t < 3):
+                time.sleep(0.5)
+                k = agent.log().count("GLOS-CFG written")
+                if k != last:
+                    last, last_t = k, time.time()
             rc4, _, _ = agent.ssh("glos cache drop")
             j4 = js()
             rc5, mem7, _ = agent.ssh("MEM /C")
