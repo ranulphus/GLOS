@@ -35,6 +35,24 @@ static int f_read(void *ctx, unsigned long lba, unsigned count, unsigned char *b
     return fseek(img, (long)(lba * ISO_SECTOR), SEEK_SET) != 0 || fread(buf, ISO_SECTOR, count, img) != count;
 }
 
+/* (N6g.2) dev.lock: taken around each call, given back as often, and every read made while it is held */
+static int held, takes, unheld_reads;
+
+static void count_lock(void *ctx, int on)
+{
+    (void)ctx;
+    if (on)
+        held++, takes++;
+    else
+        held--;
+}
+
+static int locked_read(void *ctx, unsigned long lba, unsigned count, unsigned char *buf)
+{
+    unheld_reads += held <= 0;
+    return f_read(ctx, lba, count, buf);
+}
+
 static int zero_read(void *ctx, unsigned long lba, unsigned count, unsigned char *buf)
 {
     (void)ctx, (void)lba;
@@ -110,7 +128,7 @@ static void walk(struct iso_vol *v, const struct iso_entry *dir, const char *at)
 int main(int argc, char **argv)
 {
     struct iso_vol v;
-    struct iso_dev dev = { f_read, 0 };
+    struct iso_dev dev = { f_read, 0, 0 };
     struct iso_entry e, d;
     unsigned char data[5000], b[6000];
     unsigned long pos = 0, i;
@@ -187,6 +205,16 @@ int main(int argc, char **argv)
     reads = 0;
     CHECK(iso_read(&v, &e, 0, b, 2048) == 2048 && !memcmp(b, data, 2048) && reads == 1, "a whole sector: one read (%lu)",
           reads);
+    {                                           /* (N6g.2) the same calls with dev.lock */
+        struct iso_vol lv;
+        struct iso_dev ld = { locked_read, 0, count_lock };
+        CHECK(iso_mount(&lv, &ld) == ISO_OK && iso_lookup(&lv, "\\SUB\\DATA.BIN", &e) == ISO_OK
+              && iso_read(&lv, &e, 1000, b, 3000) == 3000 && !memcmp(b, data + 1000, 3000)
+              && iso_lookup(&lv, "\\SUB", &d) == ISO_OK && (pos = 0, iso_next(&lv, &d, &pos, &e) == ISO_OK)
+              && iso_dir_at(&lv, d.lba, &e) == ISO_OK, "the calls with a lock");
+        CHECK(held == 0 && takes >= 6 && unheld_reads == 0, "the lock: held %d after, taken %d times (inner calls again), %d reads "
+              "without it", held, takes, unheld_reads);
+    }
     fclose(img);
     dev.read = zero_read;
     CHECK(iso_mount(&v, &dev) == ISO_ENOTISO, "an image that isn't ISO 9660");

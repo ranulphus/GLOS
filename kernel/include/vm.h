@@ -194,8 +194,6 @@ int  vkbc_peek(u8 *b);                          /* the output buffer's byte (0: 
 int  vkeyb_int09(void);                         /* vkeyb.c: INT 09h's ARPL, 1 if GLOS answered the key */
 struct dos_regs86;
 struct trapframe;
-void mscdex_setup(unsigned seg, int n, const signed char *letters);     /* mscdex.c: GLOS's MSCDEX (N4) */
-void mscdex_units(const signed char *letters);
 int  vdos_cd_mount(const char *path, char *msg, unsigned room);     /* vdos.c: an image as a CD drive (C7): its
                                                    letter (0 A:), or -1 with msg */
 int  vdos_cd_eject(int letter, char *msg, unsigned room);       /* 0, or -1 with msg */
@@ -218,10 +216,6 @@ int  ems_vm_init(void);                         /* emsvm.c: EMS for the system V
 int  ems_vm_on(void);
 void ems_vm_figures(u32 *total, u32 *free);     /* (MEM) its 16 KB pages, in all and free */
 void ems_vm_call(struct ems_regs *r);
-int  mscdex_int2f(struct dos_regs86 *r);
-void mscdex_request(u32 r, int unit);
-void mscdex_strategy(unsigned es, unsigned bx);
-void mscdex_interrupt(void);
 int  vdos_mscdex(struct trapframe *tf);         /* vdos.c: INT 2Fh 15xxh, 1 if answered */                       /* GLOS's INT 33h takes the mouse (native boots) */
 
 /* vmouse.c: INT 33h of GLOS's own for DOS programs (native boots, vdos.c's vector) */

@@ -14,6 +14,10 @@
 struct iso_dev {
     int (*read)(void *ctx, unsigned long lba, unsigned count, unsigned char *buf);     /* 0, or not 0: an error */
     void *ctx;
+    /* (N6g.2) 0, or taken (1) and given back (0) around each call below: the volume's sector kept in buf is one
+       thread's at a time (a CD read by the system VM and native machines at once). The same thread may take it
+       again inside a call (cdrom.c's mount holds it). */
+    void (*lock)(void *ctx, int on);
 };
 
 enum { ISO_OK = 0, ISO_EIO = -1, ISO_ENOTISO = -2, ISO_ENOENT = -3, ISO_ENOPATH = -4, ISO_ENOTDIR = -5 };

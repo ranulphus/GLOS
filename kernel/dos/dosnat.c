@@ -9,8 +9,8 @@
  * the same ones), from a kernel thread whose disk waits nap (patient_io). The requests are the DOS server's own
  * (struct dos_req: up to four INT 21h calls, DS or ES DOS_XFER for the transfer buffer, bytes copied in before
  * and out after), so the user posts the same requests to either. A handle or a search is the context's: the user
- * keeps to one side for what it opened there. Floppies, CDs and images stay the system VM's (machines don't have
- * them either): the user's requests for those go to the DOS server as before.
+ * keeps to one side for what it opened there. Floppies, USB disks, CDs and images go to the DOS server as before
+ * (machines have them since N6g.2: vdos_machine_all; this worker keeps to the fixed drives).
  *
  * Hosted, there is no context (dosnat_open: 0) and everything goes to the DOS server. */
 #include <string.h>

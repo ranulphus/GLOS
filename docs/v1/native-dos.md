@@ -1850,7 +1850,8 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
 - **No terminal.** A machine's console output is one stream with no handle (`con_out`); the agent's jobs keep
   stdout and stderr apart, give an exit code, and are listed, waited for and killed by number (`glos ps`, `glos
   kill`). A machine has no COM ports: DOS-GL's HX lines (port 3F8h) are the log's in the system VM.
-- **The PC's other drives.** Floppies, CD drives (MSCDEX, CD audio), mounted images: the system VM's alone.
+- **The PC's other drives.** Floppies, CD drives (MSCDEX, CD audio), mounted images: the system VM's alone
+  (until N6g.2's drives, 2026-12-07).
 - **Hardware for DOS-GL and the games.** No PCI BIOS (INT 1Ah B1xxh); the card's ports and memory are a
   full-screen machine's (N6f) but not its MMIO control registers by DPMI 0800h, bus-master memory (physical
   addresses), or GLOS's own INT 2Fh API (MTRR, idle).
@@ -1917,12 +1918,49 @@ VM's DOS.
   as the system VM sees them (a function GLOS keeps reads as nothing); written only where it is the card the
   machine has full-screen. **DPMI 0800h** in a full-screen machine maps any memory BAR of that card (its control
   registers, as DOS-GL's HAL maps them), no other device's.
-- **Owed in N6g.2:** the system VM's floppies, CDs and images; DPMI 0506h's physical addresses; GLOS's DPMI vendor
-  API's MTRR call from a machine (the fixed MTRRs are physical below 1 MB, a machine's first megabyte other
-  frames: to be refused or translated, with GLOS).
+- **Owed in N6g.2:** DPMI 0506h's physical addresses; GLOS's DPMI vendor API's MTRR call from a machine (the fixed
+  MTRRs are physical below 1 MB, a machine's first megabyte other frames: to be refused or translated, with GLOS).
+  The drives came on 2026-12-07 (below).
 - **Loop A** (`ndos` suite, natively): `ndjob` runs ECHOARGS (stdout, stderr, code 7), SERSAY (its COM1 line in
   the log), GFXTEST 13 (on the PC's screen) and PCILIST as PCIM.EXE (the same functions as PCILIST.EXE finds in
   the system VM) with `ssh pc PROG` and their profiles' `machine = 1`.
+
+### N6g.2's drives: floppies, CD drives, images and USB disks in machines (2026-12-07, branch n6g2)
+
+**What a machine has now:** every drive of the system VM's, not only its fixed disks (`vdos_machine_all`, brought
+up to date before each of its DOS calls as the fixed ones are): A: and B:, a USB disk's volumes (removable: its DOS
+asks `media` at each use), and the CD drives and the images `glos cdrom mount` makes (`cdrives`, `cdmedia`). The
+volumes are the system VM's own, with their locks and caches, as N6a's fixed disks are.
+- **A floppy's sectors** go through the system VM's thread (the BIOS's INT 13h), as a BIOS disk's do (`rw_off_vm`).
+  A write first asks the change line, so what was meant for a disk taken out never goes onto another. The disk in
+  the drive is looked at (`vd_media`: the change line, the boot sector, the mount) on that thread too, posted to run
+  only where the system VM's own code runs, never inside one of its calls: that call may be in the middle of the
+  same look at the same drive.
+- **A USB disk's volume** is taken at once while the disk is there (its letters change with interrupts off), and
+  through the system VM's thread once it has gone (the sweep frees its volumes). Its reads and writes are one
+  thread's at a time (`struct xdisk`'s lock): two volumes of one disk share its read-ahead.
+- **CD drives and images:** `cdrom.c` takes one lock (`cd_mx`) around each of its calls, and each disc's ISO 9660
+  volume takes it around its own (`iso_dev.lock`: the volume keeps one sector, so the system VM's and the machines'
+  reads are one at a time). A drive's packet from a machine's thread goes through the system VM's thread while
+  the BIOS's own INT 13h calls don't hold the IDE channels (the disk cache off, or a direct-mode session); else
+  the channels' hold keeps the packets apart, as the CD audio's reader always relied on.
+- **MSCDEX in a machine:** its own over the same units (`mscdex.c` now works over a `struct mscdex_vm`: a VM's memory,
+  its driver's header, its strategy routine's request). The header is in the machine's BIOS page at FF14:0000
+  (GLOSCD01; the strategy and interrupt routines are ARPLs at 16h and 18h, after the EMM's header at FF10:0000).
+  It is made at the machine's start whether or not a CD drive is there (an image may be mounted later), and its
+  letters are brought up to date before each call. INT 2Fh 15xxh is answered while the PC has a CD drive or image,
+  and is otherwise unanswered, as on a DOS without MSCDEX. CD audio plays through GLOS's mixer, as the system
+  VM's does.
+- **An image's eject** is refused while a machine has a file open on it, as for the system VM's own files
+  (`ndm_cd_open`).
+- **Not changed:** the DOS server's native worker (`dosnat.c`, SFTP's) keeps to the fixed drives.
+- **Loop A** (`ndos` suite, natively; `NDOS_ONLY=drives` alone): `nddrives` boots with a data floppy in A: (its
+  boot code hands the start on to the disk), mounts an ISO image (D:) and attaches a 16 MB stick's image by
+  `glos testdisk` (E:). Each program below runs in a machine of its own (its profile says `machine = 1`):
+  - CDTEST: every MSCDEX check, its header's included, and a file through its DOS;
+  - FCOPY (tests/dos/fcopy.c): floppy to floppy, CD to stick, stick to C:, the bytes and sum each time;
+  - HOLDOPEN, with a file of D: open: `glos cdrom eject` is refused until it closes, then done.
+  The case passes `--floppy-native` (jobs.py's): run.py's `--floppy` beside the native disk.
 
 ### VDS: a bus master's addresses of a machine's memory (2026-12-07)
 

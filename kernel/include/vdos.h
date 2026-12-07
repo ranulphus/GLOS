@@ -28,6 +28,9 @@ int vdos_arpl(struct trapframe *tf);    /* a #UD at INT 21h's or 20h's ARPL: 1 i
 struct dos_m;
 struct fsv_vol;
 int vdos_machine_drives(struct dos_m *m);
+int vdos_machine_all(struct dos_m *m);          /* (N6g.2) ... and the floppies, USB disks and CD drives: a machine's */
+int vdos_on_vm(int (*fn)(void *arg), void *arg);        /* (N6g.2) fn on the system VM's thread (posted if this
+                                                   isn't it; it may run inside a call of that thread's): its answer */
 /* The volume of a full DOS path's drive ("C:\..."), one of those, and the drive (0 A:): 0 if none. */
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
 

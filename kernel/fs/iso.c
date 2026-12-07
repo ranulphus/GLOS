@@ -1,4 +1,4 @@
-/* ISO 9660, read-only (iso.h). */
+/* ISO 9660, read-only (iso.h). Each call below is its own (dev.lock, N6g.2): the wrappers at the end. */
 #include "iso.h"
 
 static unsigned long le32(const unsigned char *p)
@@ -74,7 +74,7 @@ static void entry_of(const unsigned char *r, struct iso_entry *e)
     dos_date(r + 18, &e->date, &e->time);
 }
 
-int iso_mount(struct iso_vol *v, const struct iso_dev *dev)
+static int iso_mount_(struct iso_vol *v, const struct iso_dev *dev)
 {
     unsigned long lba;
     int i;
@@ -108,7 +108,7 @@ int iso_mount(struct iso_vol *v, const struct iso_dev *dev)
     return ISO_ENOTISO;
 }
 
-int iso_next(struct iso_vol *v, const struct iso_entry *dir, unsigned long *pos, struct iso_entry *e)
+static int iso_next_(struct iso_vol *v, const struct iso_entry *dir, unsigned long *pos, struct iso_entry *e)
 {
     while (*pos < dir->size) {
         unsigned long lba = dir->lba + *pos / ISO_SECTOR;
@@ -137,7 +137,7 @@ int iso_next(struct iso_vol *v, const struct iso_entry *dir, unsigned long *pos,
     return 1;
 }
 
-int iso_lookup(struct iso_vol *v, const char *path, struct iso_entry *e)
+static int iso_lookup_(struct iso_vol *v, const char *path, struct iso_entry *e)
 {
     struct iso_entry cur = v->root, up[16];
     int depth = 0;
@@ -193,7 +193,7 @@ int iso_lookup(struct iso_vol *v, const char *path, struct iso_entry *e)
     }
 }
 
-int iso_dir_at(struct iso_vol *v, unsigned long lba, struct iso_entry *d)
+static int iso_dir_at_(struct iso_vol *v, unsigned long lba, struct iso_entry *d)
 {
     const unsigned char *r;
     if (lba == v->root.lba) {
@@ -210,7 +210,7 @@ int iso_dir_at(struct iso_vol *v, unsigned long lba, struct iso_entry *d)
     return ISO_OK;
 }
 
-long iso_read(struct iso_vol *v, const struct iso_entry *f, unsigned long off, void *buf, unsigned long n)
+static long iso_read_(struct iso_vol *v, const struct iso_entry *f, unsigned long off, void *buf, unsigned long n)
 {
     unsigned char *out = buf;
     unsigned long done = 0;
@@ -240,4 +240,64 @@ long iso_read(struct iso_vol *v, const struct iso_entry *f, unsigned long off, v
         done += take;
     }
     return (long)done;
+}
+
+int iso_mount(struct iso_vol *v, const struct iso_dev *dev)
+{
+    int r;
+
+    if (dev->lock)
+        dev->lock(dev->ctx, 1);
+    r = iso_mount_(v, dev);
+    if (dev->lock)
+        dev->lock(dev->ctx, 0);
+    return r;
+}
+
+int iso_next(struct iso_vol *v, const struct iso_entry *dir, unsigned long *pos, struct iso_entry *e)
+{
+    int r;
+
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 1);
+    r = iso_next_(v, dir, pos, e);
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 0);
+    return r;
+}
+
+int iso_lookup(struct iso_vol *v, const char *path, struct iso_entry *e)
+{
+    int r;
+
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 1);
+    r = iso_lookup_(v, path, e);
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 0);
+    return r;
+}
+
+int iso_dir_at(struct iso_vol *v, unsigned long lba, struct iso_entry *d)
+{
+    int r;
+
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 1);
+    r = iso_dir_at_(v, lba, d);
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 0);
+    return r;
+}
+
+long iso_read(struct iso_vol *v, const struct iso_entry *f, unsigned long off, void *buf, unsigned long n)
+{
+    long r;
+
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 1);
+    r = iso_read_(v, f, off, buf, n);
+    if (v->dev.lock)
+        v->dev.lock(v->dev.ctx, 0);
+    return r;
 }

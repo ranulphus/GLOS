@@ -32,6 +32,8 @@
 #include "cache.h"
 #include "vdos.h"
 #include "cdrom.h"
+#include "mscdex.h"
+#include "ndm.h"
 #include "ems.h"
 #include "../drv/pcicard.h"
 #include "../disk/letters.h"
@@ -288,11 +290,58 @@ static int offvm_fn(struct vm_work *w, struct trapframe *tf)
     struct offvm *o = (struct offvm *)w;
 
     (void)tf;
+    if (o->write && o->n->removable && flop_changed(o->n)) {   /* (a machine's write meant for the disk taken out:
+                                                   not onto another, as c_write's: N6g.2) */
+        o->n->mounted = 0;
+        o->r = 1;
+        return 0;
+    }
     o->r = rw_here(o->n, o->write, o->lba, o->buf, o->count);
     return 0;
 }
 
 static void offvm_done(void) { thread_wake(&offvm_q); }
+
+/* (N6g.2) fn(arg) on the system VM's thread, and its answer: at once if this is that thread; else posted and waited
+   for, as rw_off_vm's sectors are. inline_ok: it may run inside a call that thread is in, while the call waits for
+   a lock (a native machine's ATAPI packet: the call may be waiting for cdrom.c's lock, which the poster holds); 0:
+   only where the VM's own code runs (a floppy's media: never inside the system VM's own look at the same drive). */
+struct onvm {
+    struct vm_work w;
+    int (*fn)(void *arg);
+    void *arg;
+    int r;
+};
+
+static int onvm_fn(struct vm_work *w, struct trapframe *tf)
+{
+    struct onvm *o = (struct onvm *)w;
+
+    (void)tf;
+    o->r = o->fn(o->arg);
+    return 0;
+}
+
+static int on_vm(int (*fn)(void *arg), void *arg, int inline_ok)
+{
+    struct onvm o;
+
+    if (!vm.thread || current == vm.thread)
+        return fn(arg);
+    memset(&o, 0, sizeof o);
+    o.fn = fn, o.arg = arg;
+    o.w.fn = onvm_fn;
+    o.w.done = offvm_done;
+    o.w.patience = 64;
+    o.w.inline_ok = (u8)inline_ok;
+    while (vm_post(&o.w) != 0)                  /* (another's work first) */
+        thread_sleep_until(timer_ticks() + 2);
+    while (o.w.state != VW_DONE)
+        thread_wait(&offvm_q, timer_ticks() + 256);
+    return o.r;
+}
+
+int vdos_on_vm(int (*fn)(void *arg), void *arg) { return on_vm(fn, arg, 1); }
 
 static int rw_off_vm(struct nvol *n, int write, unsigned long lba, unsigned char *buf, unsigned count)
 {
@@ -377,6 +426,15 @@ static void set_vec(u32 n, u32 v);
 /* GLOS's own DOS asks which disc is in CD drive `drive` (dos21.h: cdmedia; N4's CD-ROM): cdrom.c's volume. */
 static signed char cd_letter[4] = { -1, -1, -1, -1 };
 
+/* (N6g.2) The system VM's MSCDEX: its memory (the first MB and the HMA's wrap, as the VM addresses it). */
+static u8 *vd_cd_at(void *ctx, u32 lin, u32 n)
+{
+    (void)ctx;
+    return lin + n <= 0x110000u && lin + n >= lin ? vm_ptr(lin) : 0;
+}
+
+static struct mscdex_vm vd_cd = { vd_cd_at, 0, 0, 0 };
+
 static struct iso_vol *vd_cdmedia(void *ctx, int drive, unsigned *err)
 {
     int k;
@@ -394,6 +452,7 @@ static struct iso_vol *vd_cdmedia(void *ctx, int drive, unsigned *err)
    the disk there now, mounted afresh, its geometry its boot sector's. 15h: no disk, or none that is a FAT
    volume. */
 static struct fsv_vol *xd_media(int drive, unsigned *err);
+static struct fsv_vol *xd_here(int drive);
 
 static struct fsv_vol *vd_media(void *ctx, int drive, unsigned *err)
 {
@@ -438,6 +497,43 @@ static struct fsv_vol *vd_media(void *ctx, int drive, unsigned *err)
     kprintf("GLOS-NATIVE step=floppy %c: mounted spt=%u heads=%u line=%d\n", 'A' + drive, n->geo.spt, n->geo.heads, n->line);
     n->mounted = 1, n->failed_at = 0, n->used_at = timer_ticks();
     return &n->v;
+}
+
+/* (N6g.2) A native machine's media: a floppy's through the system VM's thread (the BIOS's calls), never inside one
+   of its own calls (vd_media's look at the same drive under way there); a USB disk's volume at once while the
+   disk is there (its letters change with interrupts off), else through that thread too (xd_sweep frees them). */
+struct mmedia {
+    int drive;
+    unsigned err;
+    struct fsv_vol *v;
+};
+
+static int mmedia_fn(void *arg)
+{
+    struct mmedia *q = arg;
+
+    q->v = vd_media(0, q->drive, &q->err);
+    return 0;
+}
+
+static struct fsv_vol *m_media(void *ctx, int drive, unsigned *err)
+{
+    struct mmedia q;
+
+    (void)ctx;
+    if (drive >= 2) {
+        struct fsv_vol *v;
+        u32 f = irq_save();
+
+        v = xd_here(drive);
+        irq_restore(f);
+        if (v)
+            return v;
+    }
+    q.drive = drive, q.err = 0x0F, q.v = 0;
+    on_vm(mmedia_fn, &q, 0);
+    *err = q.err;
+    return q.v;
 }
 
 static int is_fat(unsigned t)
@@ -642,7 +738,14 @@ static void mount_c(void)
             unsigned seg, largest;
             vd.cdmedia = vd_cdmedia;
             if (dos_mem_alloc(&vd.mcb, 2, 8, &seg, &largest) == 0) {
-                mscdex_setup(seg, nc, cd_letter);
+                int k2, first = -1, units = 0;
+
+                for (k2 = 0; k2 < 4; k2++)
+                    if (cd_letter[k2] >= 0 && (units++, first < 0 || cd_letter[k2] < first))
+                        first = cd_letter[k2];
+                mscdex_units(cd_letter);
+                mscdex_setup(&vd_cd, seg);
+                kprintf("GLOS-MSCDEX units=%d first=%c header=%04x:0000\n", units, first >= 0 ? 'A' + first : '-', seg);
                 cd_entry_points(seg);
             }
         }
@@ -1186,6 +1289,25 @@ int vdos_machine_drives(struct dos_m *m)
     return n;
 }
 
+/* (N6g.2) ... and the rest of the system VM's drives: the floppies and USB disks (removable: m_media asks at each
+   use), the CD drives and images (vd_cdmedia; MSCDEX's calls are the machine's own, ndm.c). */
+int vdos_machine_all(struct dos_m *m)
+{
+    u32 f;
+    int n = vdos_machine_drives(m);
+
+    if (!ready || !mounted)
+        return n;
+    f = irq_save();
+    m->removable = vd.removable;
+    m->media = m_media;
+    m->cdrives = vd.cdrives;
+    m->cdmedia = vd_cdmedia;
+    m->cds.valid |= vd.removable | vd.cdrives;
+    irq_restore(f);
+    return n;
+}
+
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
 {
     u32 k = 2;
@@ -1237,6 +1359,7 @@ int vdos_cd_mount(const char *path, char *msg, unsigned room)
     vd.cdrives |= 1u << l;
     vd.cds.valid |= 1u << l;
     mscdex_units(cd_letter);
+    mscdex_header(&vd_cd);
     irq_restore(f);
     kprintf("GLOS-CD image=%d letter=%c\n", u, 'A' + l);
     ksnprintf(msg, room, "%c: is %s\n", 'A' + l, path);
@@ -1259,6 +1382,10 @@ int vdos_cd_eject(int letter, char *msg, unsigned room)
             ksnprintf(msg, room, "glos cdrom: a program has a file open on %c:\n", 'A' + letter);
             return -1;
         }
+    if (ndm_cd_open(cdrom_vol(u))) {            /* (N6g.2: a native machine's file there) */
+        ksnprintf(msg, room, "glos cdrom: a program has a file open on %c:\n", 'A' + letter);
+        return -1;
+    }
     if (!cdrom_is_image(u)) {                   /* (a drive: its tray opened) */
         cdrom_tray(u, 1);
         ksnprintf(msg, room, "%c:'s tray is open\n", 'A' + letter);
@@ -1269,6 +1396,7 @@ int vdos_cd_eject(int letter, char *msg, unsigned room)
     vd.cdrives &= ~(1u << letter);
     vd.cds.valid &= ~(1u << letter);
     mscdex_units(cd_letter);
+    mscdex_header(&vd_cd);
     irq_restore(f);
     cdrom_unmount_image(u);
     ksnprintf(msg, room, "%c: is gone\n", 'A' + letter);
@@ -1315,6 +1443,9 @@ struct xdisk {
     int nv;
     struct nvol *v[XD_VOLS];
     signed char letter[XD_VOLS];
+    struct kmutex mx;                           /* (N6g.2) its reads and writes, one thread's at a time: each volume
+                                                   has its own lock, and two of one disk's (the system VM's D:, a
+                                                   machine's E:) share its read-ahead */
 };
 static struct xdisk xd[XD_MAX];
 
@@ -1323,7 +1454,7 @@ static struct xdisk xd[XD_MAX];
    (bench A's stick: a 1 MB DOS COPY from it read 4 sectors a command, 36 KB/s, where SFTP's big reads went at 706).
    A read elsewhere is read as asked (FAT and folder lookups jump about: a whole 64 KB each would cost them more).
    Writes go to the device at once as ever; one over what is kept drops it. */
-static int xd_read(struct xdisk *x, unsigned long lba, unsigned char *buf, unsigned count)
+static int xd_read1(struct xdisk *x, unsigned long lba, unsigned char *buf, unsigned count)
 {
     if (x->gone)
         return 1;
@@ -1346,11 +1477,26 @@ static int xd_read(struct xdisk *x, unsigned long lba, unsigned char *buf, unsig
     return x->read(x->ctx, lba, buf, count) != 0;
 }
 
+static int xd_read(struct xdisk *x, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    int r;
+
+    kmutex_lock(&x->mx);
+    r = xd_read1(x, lba, buf, count);
+    kmutex_unlock(&x->mx);
+    return r;
+}
+
 static int xd_write(struct xdisk *x, unsigned long lba, const unsigned char *buf, unsigned count)
 {
+    int r;
+
+    kmutex_lock(&x->mx);
     if (x->ra_n && lba < x->ra_lba + x->ra_n && lba + count > x->ra_lba)
         x->ra_n = 0;                            /* (what was read ahead there is old now) */
-    return x->gone || !x->write || x->write(x->ctx, lba, buf, count) != 0;
+    r = x->gone || !x->write || x->write(x->ctx, lba, buf, count) != 0;
+    kmutex_unlock(&x->mx);
+    return r;
 }
 
 static void xd_free_ra(struct xdisk *x)
@@ -1416,6 +1562,18 @@ static struct fsv_vol *xd_media(int drive, unsigned *err)
                 xd_sweep(&xd[i]);
                 return 0;
             }
+    return 0;
+}
+
+/* (N6g.2) drive's USB volume while its disk is there, else 0: interrupts off. */
+static struct fsv_vol *xd_here(int drive)
+{
+    int i, k;
+
+    for (i = 0; i < XD_MAX; i++)
+        for (k = 0; xd[i].used && k < xd[i].nv; k++)
+            if (xd[i].letter[k] == drive && xd[i].v[k] && !xd[i].gone)
+                return &xd[i].v[k]->v;
     return 0;
 }
 
@@ -1753,7 +1911,7 @@ int vdos_mscdex(struct trapframe *tf)
     if (!ready)
         return 0;
     to_regs(tf, &r, tf->eip);
-    if (!mscdex_int2f(&r))
+    if (!mscdex_int2f(&vd_cd, &r))
         return 0;
     from_regs(tf, &r);
     return 1;
@@ -1779,9 +1937,9 @@ int vdos_arpl(struct trapframe *tf)
         tf->eip = vm_rd16(lin), tf->cs = vm_rd16(lin + 2);
         LO16(tf->esp, (tf->esp + 4) & 0xFFFF);
         if (i == VCDS)
-            mscdex_strategy(tf->v86_es & 0xFFFF, tf->ebx & 0xFFFF);
+            mscdex_strategy(&vd_cd, tf->v86_es & 0xFFFF, tf->ebx & 0xFFFF);
         else
-            mscdex_interrupt();
+            mscdex_interrupt(&vd_cd);
         return 1;
     }
     if (i == V09 && !vkeyb_int09()) {           /* a key the BIOS's handler is to have: there, its frame as it is */

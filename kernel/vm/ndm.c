@@ -53,6 +53,7 @@
 #include "../ndos/dos21.h"
 #include "ems.h"
 #include "vds.h"
+#include "mscdex.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
@@ -91,6 +92,8 @@
                                            drivers start, for those that hook them), the ARPL, a RETF */
 #define EMM_SEG   0xFF10u               /* its EMM's device header at FF10:0000 (EMMXXXX0 at 0Ah), INT 67h at the
                                            ARPL at 14h */
+#define CD_SEG    0xFF14u               /* (N6g.2) its MSCDEX's driver header at FF14:0000 (GLOSCD01 at 0Ah), its
+                                           strategy and interrupt routines the ARPLs at 16h and 18h */
 #define EMS_LIN   0xD0000u              /* its EMS page frame: 64 KB at D000h, nothing of its own there */
 #define EMS_AUTO  512u                  /* its EMS pages at most: 8 MB (and half the PC's free memory) */
 
@@ -131,6 +134,7 @@ struct ndm {
     struct ndm *next;                   /* among the machines running */
     u32 unanswered, ports;
     struct vds vds;                     /* its VDS (INT 4Bh): a bus master's addresses of its memory */
+    struct mscdex_vm cd;                /* its MSCDEX (N6g.2): INT 2Fh 15xxh over the PC's CD drives and images */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
@@ -252,6 +256,8 @@ static void extended_end(struct ndm *m);
 static void vds_int(struct ndm *m, struct trapframe *tf);
 static void vds_start(struct ndm *m);
 static void vds_stop(struct ndm *m);
+static void cd_start(struct ndm *m);
+static int cd_int(struct ndm *m, struct trapframe *tf);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
@@ -871,7 +877,7 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
     sti();                                      /* (its disk's I/O: from this thread, or the VM thread's work it
                                                    waits for: vdos.c, ndcmd.c) */
     if (m->vdos)
-        vdos_machine_drives(&m->dos);           /* (the system VM's drives as they are now: N6a) */
+        vdos_machine_all(&m->dos);              /* (the system VM's drives as they are now: N6a, N6g.2) */
     res = n == 0x20 ? dos20(&m->dos, &r) : dos21(&m->dos, &r);
     cli();
     if (res == DOS21_GONE)
@@ -1161,6 +1167,8 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         ems_int(m, tf);                         /* (its EMS: N6d) */
     else if (n == 0x4B && ((tf->eax >> 8) & 0xFF) == 0x81)
         vds_int(m, tf);                         /* (VDS: its memory's physical addresses, for a card's DMA) */
+    else if (n == 0x2F && ((tf->eax >> 8) & 0xFF) == 0x15 && cd_int(m, tf))
+        ;                                       /* (MSCDEX, while the PC has a CD drive or image: N6g.2) */
     else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
         tf->eax &= 0xFFFFFF00u;                 /* (idle: its time slice given up) */
         sti();
@@ -1397,6 +1405,66 @@ static unsigned char *vd_at(void *ctx, unsigned long lin)
     if (!m->mem || lin >= 0x100000)
         return 0;
     return its((u32)lin) || vmem(m, (u32)lin) || (lin >> 12) == (BIOS_LIN >> 12) ? m->mem + lin : 0;
+}
+
+/* ---- its MSCDEX (N6g.2): the system VM's CD drives and images, through mscdex.c over its memory
+
+   Its driver header is in its BIOS page (CD_SEG), made at its start whether or not the PC has a CD drive now (an
+   image may be mounted later: the header's letters are brought up to date before each call); INT 2Fh 15xxh is
+   answered while there is one (else unanswered, as on a DOS without MSCDEX). Its DOS reads the drives' files
+   itself (vdos_machine_all: cdrives, cdmedia). */
+
+/* n bytes of its memory at lin, every page of them its own (vd_at's), in one piece through its window */
+static u8 *cd_at(void *ctx, u32 lin, u32 n)
+{
+    struct ndm *m = ctx;
+    u32 a;
+
+    if (!m->mem || lin >= 0x100000 || n > 0x100000 - lin)
+        return 0;
+    for (a = lin & ~0xFFFu; a < lin + n; a += 4096)
+        if (!vd_at(m, a))
+            return 0;
+    return m->mem + lin;
+}
+
+static void cd_start(struct ndm *m)
+{
+    m->cd.at = cd_at, m->cd.ctx = m;
+    if (m->vdos)
+        mscdex_setup(&m->cd, CD_SEG);
+}
+
+static int cd_int(struct ndm *m, struct trapframe *tf)
+{
+    struct dos_regs86 r;
+    int k;
+
+    if (!m->cd.hdr_seg)
+        return 0;
+    to_regs(tf, &r);
+    sti();                                      /* (the drive's packets, cdrom.c's lock: waits with interrupts on) */
+    mscdex_header(&m->cd);
+    k = mscdex_int2f(&m->cd, &r);
+    cli();
+    if (k)
+        from_regs(tf, &r);
+    return k;
+}
+
+/* Whether a machine has a file open on CD volume v (vdos.c's eject of an image refuses then, as for the system
+   VM's own files). */
+int ndm_cd_open(const struct iso_vol *v)
+{
+    struct ndm *m;
+    u32 f = irq_save(), k;
+    int open = 0;
+
+    for (m = machines; m && !open; m = m->next)
+        for (k = 0; k < m->dos.files.n && k < DOS_SFT_MAX && !open; k++)
+            open = m->dos.files.k[k].cd == v;
+    irq_restore(f);
+    return open;
 }
 
 /* (a buffer: a run of `pages` frames, not across a multiple of align, cut from a run long enough to hold one) */
@@ -3905,6 +3973,20 @@ void ndm_exception(struct trapframe *tf)
         ems_int(m, tf);
         return;
     }
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == CD_SEG && (ip == 0x16 || ip == 0x18) && m->cd.hdr_seg) {
+        u32 es = tf->v86_es & 0xFFFF, bx = tf->ebx & 0xFFFF;
+
+        tf->eip = pop16(tf);                    /* (its CD driver called itself: the far call's RETF) */
+        tf->cs = pop16(tf);
+        if (ip == 0x16)
+            mscdex_strategy(&m->cd, es, bx);
+        else {
+            sti();
+            mscdex_interrupt(&m->cd);
+            cli();
+        }
+        return;
+    }
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
         end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
@@ -4384,7 +4466,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     dos_m_init_env(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437, bn ? block : 0);
     kmutex_unlock(&block_mx);
     if (vdos) {
-        vdos_machine_drives(&m->dos);           /* (the system VM's fixed drives, its boot drive's number) */
+        vdos_machine_all(&m->dos);              /* (the system VM's drives, its boot drive's number) */
         m->dos.boot_drive = (unsigned)drive + 1;
         if (cwd && cwd[0] && cwd[1] == ':' && cwd[2] == '\\')  /* (the shell's folder: N6c) */
             in_folder(m, cwd);
@@ -4397,6 +4479,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;
     bios_fill(m);
     vds_start(m);                               /* (after bda(): its BDA bit) */
+    cd_start(m);                                /* (its MSCDEX's header in its BIOS page: N6g.2) */
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
     m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */

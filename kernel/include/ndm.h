@@ -30,6 +30,8 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
 u32 ndm_list(char *buf, u32 room);
 int ndm_kill(u32 id);
 u32 ndm_id(const struct ndm *m);
+struct iso_vol;
+int ndm_cd_open(const struct iso_vol *v);      /* a machine has a file open on that CD volume (N6g.2) */
 /* Moves (mickeys) and buttons (bit 0 left, 1 right, 2 middle, as they are now) for machine id's mouse (NDOS MOUSE,
    N6b; a window's focus later): 0, or -1 (no such machine). */
 int ndm_mouse(u32 id, int dx, int dy, unsigned buttons);

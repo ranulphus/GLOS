@@ -420,6 +420,9 @@ def native_args(name, args, own_shell=False, cwd=None):
         elif a == "--ovl" and own_shell:        # (onto the game's D:, run.py's)
             rest += [a, path(args[i + 1])]
             i += 2
+        elif a == "--floppy-native":            # (N6g.2: a data floppy in A: beside the native disk, its boot code
+            rest += ["--floppy", path(args[i + 1])]     # handing the start on to the disk: chain_to_hdd's)
+            i += 2
         elif a in ("--ovl", "--net-dos", "--floppy", "--hdd"):
             raise HostedOnly(a[2:])
         else:
@@ -12149,7 +12152,9 @@ def cdrom_case(profile, card):
     --cdrom), GLOS started natively. Its driver finds the drive and mounts the disc; the drive is D:, after C:, as
     MSCDEX letters it; DIR of its root and of a folder of more than a sector of records, TYPE, VOL's label; a
     file copied from it to C: the same byte for byte (fetched by SFTP); a folder made on it refused. Skipped
-    until RetroGPU's run.py has --cdrom (LOOPA_RUNPY names a branch's)."""
+    until RetroGPU's run.py has --cdrom (LOOPA_RUNPY names a branch's). N6g.2: CDTEST again as CDTM.EXE and FCOPY,
+    whose profiles say machine = 1, in machines: the drive's packets from a machine's thread with the disk cache
+    on (the channels' hold), then with it off (through the system VM's thread)."""
     tag = "cdrom-" + profile
     if not cdrom_runpy():
         return "  %-22s SKIP RetroGPU's run.py has no --cdrom (LOOPA_RUNPY)" % tag, True
@@ -12169,7 +12174,13 @@ def cdrom_case(profile, card):
     checks, info = {"image": mk.returncode == 0}, ""
     if not checks["image"]:
         return "  %-22s FAIL image=%r" % (tag, mk.stderr.decode("latin-1")[-300:]), False
+    want = "FCOPY bytes=%d sum=%08X" % (len(data), sum(b * (k + 1) for k, b in enumerate(data)) & 0xFFFFFFFF)
+    cfg = batfile(tag + "/GLOS.CFG", ["; jobs.py cdrom, N6g.2", "[program CDTM.EXE]", "machine = 1",
+                                      "[program FCOPY.EXE]", "machine = 1"])
     agent = Agent(tag + "-" + card, profile, card, ["--cdrom", iso, "--file", "build/ow/dos/CDTEST.EXE=/TEST/CDTEST.EXE",
+                                                    "--file", "build/ow/dos/CDTEST.EXE=/TEST/CDTM.EXE",
+                                                    "--file", "build/ow/dos/FCOPY.EXE=/TEST/FCOPY.EXE",
+                                                    "--file", cfg + "=/TEST/GLOS.CFG",
                                                     "--file", "build/dj/DISKRD.EXE=/TEST/DISKRD.EXE",
                                                     "--cmd", "C:\\TEST\\GLOS.EXE"], timeout=900)
     try:
@@ -12209,10 +12220,23 @@ def cdrom_case(profile, card):
             checks["sftp-get"] = os.path.exists(got2) and open(got2, "rb").read() == b"hello from GLOS's CD\r\n"
             if not checks["mscdex"]:
                 info += " cdtest=%r" % [l for l in o.split("\n") if "FAIL" in l or "done" in l][:8]
+            # N6g.2: the same in machines, the disk cache on and then off
+            for way in ("on", "off"):
+                if way == "off":
+                    agent.ssh("glos config set cache enabled off")
+                rc, o = out("C:\\TEST\\CDTM.EXE")
+                rc2, o2 = out("C:\\TEST\\FCOPY.EXE D:\\SUB\\DATA.BIN C:\\MDATA.BIN")
+                checks["machine-" + way] = rc == 0 and "CDTEST done failures=0" in o and rc2 == 0 and want in o2
+                if not checks["machine-" + way]:
+                    info += " machine-%s=%r/%r" % (way, [l for l in o.split("\n") if "FAIL" in l or "done" in l][:6],
+                                                   o2[-120:])
+            agent.ssh("glos config set cache enabled on")
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     log = agent.wait()
+    checks["machines"] = len(re.findall(r"GLOS-NDOS end prog=CDTM\.EXE code=0 ", log)) == 2 \
+        and len(re.findall(r"GLOS-NDOS end prog=FCOPY\.EXE code=0 ", log)) == 2
     checks["found"] = re.search(r'GLOS-CD drive=0 dev=\d+ model="', log) is not None \
         and "GLOS-NATIVE step=drive D: cdrom 0" in log and 'GLOS-CD drive=0 mount=0 label="GLOSTEST"' in log
     checks["clean"] = "GLOS-PANIC" not in log and "GLOS-WARN" not in log
@@ -13715,6 +13739,120 @@ def ndos_comreal_case(profile, card):
     failed = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
                                info), not failed
+
+
+def ndos_drives_case(profile, card):
+    """N6g.2 (docs/v1/native-dos.md): the system VM's other drives in native machines. A data floppy in A: (its boot
+    code hands the start on to the disk: chain_to_hdd), an ISO 9660 image of mkiso.py's mounted by glos cdrom mount
+    and a 16 MB stick's image attached by glos testdisk (USB storage's way in), each its next letter. Programs
+    whose profiles say machine = 1, each in a machine of its own: CDTEST (MSCDEX's calls answered by the
+    machine's own MSCDEX: its driver's header in its BIOS page, IOCTL input, READ LONG, the driver's own routines,
+    a file through its DOS); FCOPY from the floppy to the floppy, from the CD to the stick and from the stick to C:
+    (the bytes and their sum each time; the floppy's copy read back by the shell); HOLDOPEN with the CD's file open
+    in a machine: glos cdrom eject refused until it has closed it, then done."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "nddrives-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    d = os.path.join(ROOT, "out", name + "-img")
+    src = os.path.join(d, "src")
+    subprocess.run(["rm", "-rf", d])
+    os.makedirs(os.path.join(src, "SUB"))
+    open(os.path.join(src, "README.TXT"), "wb").write(b"hello from an image\r\n")
+    data = bytes((i * 37 + (i >> 5)) & 0xFF for i in range(50000))
+    open(os.path.join(src, "SUB", "DATA.BIN"), "wb").write(data)
+    want = "FCOPY bytes=%d sum=%08X" % (len(data), sum(b * (k + 1) for k, b in enumerate(data)) & 0xFFFFFFFF)
+    iso, stick, fimg = os.path.join(d, "GAME.ISO"), os.path.join(d, "STICK.IMG"), os.path.join(d, "a.img")
+    mk = subprocess.run([sys.executable, os.path.join(ROOT, "tools/ndos/mkiso.py"), iso, src, "--label", "MACHCD"],
+                        capture_output=True)
+    cyls = 32                                   # (a stick of 32 x 16 x 63 sectors, 16 MB, as xdisk_case's)
+    script = "\n".join([
+        "set -e", "t=$(mktemp -d)", "trap 'rm -rf $t' EXIT", "export MTOOLS_SKIP_CHECK=1",
+        "gcc -m32 -O1 -Ikernel/include -Iinclude -o $t/mkvol tools/ndos/mkvol.c kernel/disk/fatfmt.c kernel/disk/mbr.c "
+        "kernel/disk/mbrboot.S kernel/disk/fdboot.S sdk/config/cp.c sdk/config/cp_tables.c",
+        "gcc -m32 -O1 -o $t/mkmbr tools/ndos/mkmbr.c kernel/disk/mbr.c kernel/disk/mbrboot.S",
+        "$t/mkmbr %d 0 16 > $t/mbr 2> $t/part" % (cyls * 16 * 63), "read start sectors < $t/part",
+        "truncate -s %d %s" % (cyls * 16 * 63 * 512, stick), "dd if=$t/mbr of=%s conv=notrunc status=none" % stick,
+        "$t/mkvol %s $start $sectors STICK 16" % stick,
+        "mkfs.fat -C -n DATAFLOPPY %s 1440 > /dev/null" % fimg,
+        "printf 'on the floppy in A:' > $t/on.flp", "mcopy -i %s $t/on.flp ::ON.FLP" % fimg])
+    mf = subprocess.run(["sh", "-c", script], cwd=ROOT, capture_output=True)
+    checks, info = {"image": mk.returncode == 0 and mf.returncode == 0}, ""
+    if not checks["image"]:
+        return "  %-22s FAIL image=%r" % (name, (mk.stderr + mf.stderr).decode("latin-1")[-300:]), False
+    chain_to_hdd(fimg)
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py ndos, N6g.2", "[program CDTEST.EXE]", "machine = 1",
+                                       "[program FCOPY.EXE]", "machine = 1", "[program HOLDOPEN.EXE]", "machine = 1"])
+    agent = Agent(name, profile, card, ["--floppy-native", fimg, "--file", iso + "=/TEST/GAME.ISO",
+                                        "--file", stick + "=/TEST/STICK.IMG",
+                                        "--file", "build/ow/dos/CDTEST.EXE=/TEST/CDTEST.EXE",
+                                        "--file", "build/ow/dos/FCOPY.EXE=/TEST/FCOPY.EXE",
+                                        "--file", "build/ow/dos/HOLDOPEN.EXE=/TEST/HOLDOPEN.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    try:
+        checks["listen"] = agent.listening()
+        if checks["listen"]:
+            out = lambda c, t=180: (lambda r: (r[0], (r[1] + r[2]).replace("\r", "")))(agent.ssh(c, timeout=t))
+            rc, o = out("glos cdrom mount C:\\TEST\\GAME.ISO")
+            m = re.search(r"([D-Z]): is C:\\TEST\\GAME.ISO", o)
+            checks["cd-mount"] = rc == 0 and m is not None
+            cd = m.group(1) if m else "D"
+            rc, o = out("glos testdisk attach C:\\TEST\\STICK.IMG")
+            m = re.search(r"\b([D-Z]):", o)
+            checks["stick"] = rc == 0 and m is not None and m.group(1) != cd
+            st = m.group(1) if m else "E"
+            info += " letters=A,%s,%s" % (cd, st)
+            rc, o = out("C:\\TEST\\CDTEST.EXE")
+            checks["cdtest"] = rc == 0 and "CDTEST done failures=0" in o
+            if not checks["cdtest"]:
+                info += " cdtest=%r" % ([l for l in o.split("\n") if "FAIL" in l][:6] or o[-200:])
+            rc, o = out("C:\\TEST\\FCOPY.EXE A:\\ON.FLP A:\\M.TXT")
+            rc2, o2 = out("type A:\\M.TXT")
+            checks["floppy"] = rc == 0 and "FCOPY bytes=19 " in o and rc2 == 0 and "on the floppy in A:" in o2
+            if not checks["floppy"]:
+                info += " floppy=%r/%r" % (o[-120:], o2[-80:])
+            rc, o = out("C:\\TEST\\FCOPY.EXE %s:\\SUB\\DATA.BIN %s:\\DATA.BIN" % (cd, st))
+            rc2, o2 = out("C:\\TEST\\FCOPY.EXE %s:\\DATA.BIN C:\\TEST\\DATA2.BIN" % st)
+            checks["cd-to-stick"] = rc == 0 and want in o
+            checks["stick-to-c"] = rc2 == 0 and want in o2
+            if not (checks["cd-to-stick"] and checks["stick-to-c"]):
+                info += " want=%r got=%r/%r" % (want, o[-100:], o2[-100:])
+            log = agent.log()
+            checks["machines"] = all(("GLOS-NDOS start prog=%s" % p) in log for p in ("CDTEST", "FCOPY")) \
+                and "GLOS-MSCDEX first ax=1500" in log
+            res = {}
+            since = len(agent.log())
+
+            def hold():
+                res["r"] = agent.ssh("C:\\TEST\\HOLDOPEN.EXE %s:\\README.TXT 12" % cd, timeout=120)
+            t = threading.Thread(target=hold)
+            t.start()
+            t0 = time.time()
+            while time.time() - t0 < 60 and "HX-HOLDOPEN open" not in agent.log()[since:]:
+                time.sleep(0.5)
+            rc, o = out("glos cdrom eject %s:" % cd)
+            checks["eject-refused"] = rc != 0 and "a program has a file open" in o
+            t.join(120)
+            r = res.get("r") or (255, "", "")
+            checks["holdopen"] = r[0] == 0 and "HX-HOLDOPEN closed" in r[1]
+            rc, o = out("glos cdrom eject %s:" % cd)
+            checks["eject"] = rc == 0 and "%s: is gone" % cd in o
+            if not checks["eject-refused"] or not checks["eject"]:
+                info += " eject=%r" % o[-120:]
+            agent.ssh("glos testdisk detach")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        log = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in log and "GLOS-WARN" not in log
+    if not checks["clean"]:
+        info += " log=%r" % [l for l in log.split("\n") if "PANIC" in l or "WARN" in l][:4]
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info if failed else ""), not failed
 
 
 def ndos_case(profile, card):
@@ -20456,6 +20594,8 @@ def main():
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         if os.environ.get("NDOS_ONLY") == "vds":        # (NDOS_ONLY=vds: VDS's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_vds_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "drives":     # (NDOS_ONLY=drives: N6g.2's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_drives_case, cases, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20464,6 +20604,7 @@ def main():
             res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
             res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
+            res += matrix(ndos_drives_case, cases, a.jobs)  # (N6g.2: floppies, CDs, images, sticks in machines)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)

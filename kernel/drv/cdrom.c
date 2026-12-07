@@ -27,6 +27,10 @@
 #include "cdda.h"
 #include "cue.h"
 #include "kcfg.h"
+#include "kmutex.h"
+#include "vm.h"
+#include "cache.h"
+#include "vdos.h"
 
 #define CD_MAX 4
 
@@ -47,10 +51,65 @@ static struct cd {
 } cds[CD_MAX];
 static int ncd;                         /* the drives (first) and the images: slots 0 to ncd - 1 in use or free */
 
+/* (N6g.2) The drives' and images' state, and each disc's ISO volume (its sector kept), are one thread's at a time:
+   the system VM's DOS calls and MSCDEX's, native machines' (their own DOS and MSCDEX), the shell's mount and eject.
+   Taken by every call in cdrom.h that touches them (the wrappers at the end) and by the ISO volumes' calls. The
+   digital audio's reader (its own thread) keeps to cda_busy and the play's state, as before. */
+static struct kmutex cd_mx;
+
+static void cd_lock(void *ctx, int on)
+{
+    (void)ctx;
+    if (on)
+        kmutex_lock(&cd_mx);
+    else
+        kmutex_unlock(&cd_mx);
+}
+
+static struct iso_vol *cdrom_media_(int i, unsigned *err);
+static int cdrom_read_(int i, unsigned long lba, unsigned count, void *buf);
+static int cdrom_changed_(int i);
+static int cdrom_capacity_(int i, unsigned long *sectors);
+static int cdrom_toc_(int i, unsigned char *buf, unsigned len, int msf);
+static int cdrom_play_(int i, unsigned long lba, unsigned long count);
+static int cdrom_stop_(int i);
+static int cdrom_pause_(int i, int resume);
+static int cdrom_subq_(int i, unsigned char *buf16);
+static void cdrom_volume_(int i, unsigned left, unsigned right);
+static int cdrom_tray_(int i, int open);
+static int cdrom_mount_image_(struct fsv_vol *v, const char *path, const char *shown);
+static void cdrom_unmount_image_(int i);
+
+static struct thread *cda_thread;      /* (the digital audio's reader: below) */
+
+struct pk {
+    struct ata_dev *d;
+    const unsigned char *cdb;
+    void *buf;
+    unsigned long len, *got;
+};
+
+static int pk_fn(void *arg)
+{
+    struct pk *p = arg;
+    return ata_packet(p->d, p->cdb, p->buf, p->len, p->got);
+}
+
 /* A packet with its sense key (0: none; -1: the command failed otherwise). */
 static int packet(struct cd *c, const unsigned char cdb[12], void *buf, unsigned long len, unsigned long *got)
 {
-    int r = ata_packet(c->d, cdb, buf, len, got);
+    struct pk p;
+    int r;
+
+    /* (N6g.2) Another thread's packet (a native machine's) while the BIOS's own INT 13h calls don't hold the
+       channels (the disk cache off, or a direct-mode session: cache_trapping) is made on the system VM's thread,
+       where no BIOS call is under way, as a BIOS disk's sectors are (vdos.c's rw_off_vm). The digital audio's
+       reader is as it was. */
+    p.d = c->d, p.cdb = cdb, p.buf = buf, p.len = len, p.got = got;
+    if (vm.thread && current != vm.thread && current != cda_thread && !cache_trapping())
+        r = vdos_on_vm(pk_fn, &p);
+    else
+        r = pk_fn(&p);
     if (r == ATA_OK)
         return 0;
     return r == ATA_EDEVICE ? (c->d->err >> 4) & 15 : -1;
@@ -116,7 +175,7 @@ int cdrom_find(void)
 
 int cdrom_count(void) { return ncd; }
 
-struct iso_vol *cdrom_media(int i, unsigned *err)
+static struct iso_vol *cdrom_media_(int i, unsigned *err)
 {
     static const unsigned char tur[12] = { 0x00 };
     struct cd *c = i >= 0 && i < ncd ? &cds[i] : 0;
@@ -129,7 +188,7 @@ struct iso_vol *cdrom_media(int i, unsigned *err)
     *err = 0x15;
     if (c->img) {                               /* (an image: mounted once, there till it is taken away) */
         if (!c->mounted) {
-            dev.read = dev_read, dev.ctx = c;
+            dev.read = dev_read, dev.ctx = c, dev.lock = cd_lock;
             r = iso_mount(&c->v, &dev);
             kprintf("GLOS-CD image=%d mount=%d label=\"%s\"\n", i, r, r == ISO_OK ? c->v.label : "");
             if (r != ISO_OK)
@@ -155,7 +214,7 @@ struct iso_vol *cdrom_media(int i, unsigned *err)
     c->checked_at = timer_ticks();
     if (c->mounted)
         return &c->v;
-    dev.read = dev_read, dev.ctx = c;
+    dev.read = dev_read, dev.ctx = c, dev.lock = cd_lock;
     r = iso_mount(&c->v, &dev);
     kprintf("GLOS-CD drive=%d mount=%d label=\"%s\" sectors=%u\n", i, r, r == ISO_OK ? c->v.label : "",
             r == ISO_OK ? (u32)c->v.sectors : 0);
@@ -166,7 +225,7 @@ struct iso_vol *cdrom_media(int i, unsigned *err)
     return &c->v;
 }
 
-int cdrom_read(int i, unsigned long lba, unsigned count, void *buf)
+static int cdrom_read_(int i, unsigned long lba, unsigned count, void *buf)
 {
     unsigned err;
     if (i < 0 || i >= ncd)
@@ -176,7 +235,7 @@ int cdrom_read(int i, unsigned long lba, unsigned count, void *buf)
     return dev_read(&cds[i], lba, count, buf);
 }
 
-int cdrom_changed(int i)
+static int cdrom_changed_(int i)
 {
     int r;
     if (i < 0 || i >= ncd)
@@ -186,7 +245,7 @@ int cdrom_changed(int i)
     return r;
 }
 
-int cdrom_capacity(int i, unsigned long *sectors)
+static int cdrom_capacity_(int i, unsigned long *sectors)
 {
     static const unsigned char cap[12] = { 0x25 };
     unsigned char b[8];
@@ -203,7 +262,7 @@ int cdrom_capacity(int i, unsigned long *sectors)
 
 /* ---- audio and the disc's layout (MSCDEX's device requests: N4's C5, C6) */
 
-int cdrom_toc(int i, unsigned char *buf, unsigned len, int msf)
+static int cdrom_toc_(int i, unsigned char *buf, unsigned len, int msf)
 {
     unsigned char cdb[12] = { 0x43 };
     unsigned long got;
@@ -423,7 +482,7 @@ static void msf(unsigned long f, unsigned char *p)
     p[0] = (unsigned char)(f / 4500), p[1] = (unsigned char)(f / 75 % 60), p[2] = (unsigned char)(f % 75);
 }
 
-int cdrom_play(int i, unsigned long lba, unsigned long count)
+static int cdrom_play_(int i, unsigned long lba, unsigned long count)
 {
     unsigned char cdb[12] = { 0xA5 };           /* PLAY AUDIO(12) */
     if (i < 0 || i >= ncd || (!cds[i].d && !cds[i].img))
@@ -450,7 +509,7 @@ int cdrom_play(int i, unsigned long lba, unsigned long count)
     return packet(&cds[i], cdb, 0, 0, 0);
 }
 
-int cdrom_stop(int i)
+static int cdrom_stop_(int i)
 {
     static const unsigned char cdb[12] = { 0x4E };     /* STOP PLAY/SCAN */
     if (i >= 0 && i == cda_unit) {
@@ -463,7 +522,7 @@ int cdrom_stop(int i)
     return i >= 0 && i < ncd && cds[i].d ? packet(&cds[i], cdb, 0, 0, 0) : -1;
 }
 
-int cdrom_pause(int i, int resume)
+static int cdrom_pause_(int i, int resume)
 {
     unsigned char cdb[12] = { 0x4B };           /* PAUSE/RESUME */
     if (i < 0 || i >= ncd || (!cds[i].d && !cds[i].img))
@@ -481,7 +540,7 @@ int cdrom_pause(int i, int resume)
     return packet(&cds[i], cdb, 0, 0, 0);
 }
 
-int cdrom_subq(int i, unsigned char *buf16)
+static int cdrom_subq_(int i, unsigned char *buf16)
 {
     unsigned char cdb[12] = { 0x42, 0x02, 0x40, 0x01, 0, 0, 0, 0, 16 };   /* READ SUB-CHANNEL: MSF, Q, position */
     unsigned long got;
@@ -517,7 +576,7 @@ int cdrom_subq(int i, unsigned char *buf16)
 
 /* MSCDEX's audio channel control (IOCTL output 3): each output's volume, 0 to 255. A digital play's gain; the
    drive's own output keeps its own (as before). */
-void cdrom_volume(int i, unsigned left, unsigned right)
+static void cdrom_volume_(int i, unsigned left, unsigned right)
 {
     u32 f;
     if (i < 0 || i >= ncd || (!cds[i].d && !cds[i].img) || !cda_ring)
@@ -527,7 +586,7 @@ void cdrom_volume(int i, unsigned left, unsigned right)
     irq_restore(f);
 }
 
-int cdrom_tray(int i, int open)
+static int cdrom_tray_(int i, int open)
 {
     unsigned char cdb[12] = { 0x1B };           /* START STOP UNIT: 2 eject, 3 load */
     if (i < 0 || i >= ncd || !cds[i].d)
@@ -566,7 +625,7 @@ static long cue_size(void *ctx, const char *name)
     return n;
 }
 
-int cdrom_mount_image(struct fsv_vol *v, const char *path, const char *shown)
+static int cdrom_mount_image_(struct fsv_vol *v, const char *path, const char *shown)
 {
     struct fsv_file *f, *af = 0;
     struct cue *cu = 0;
@@ -638,7 +697,7 @@ int cdrom_mount_image(struct fsv_vol *v, const char *path, const char *shown)
     return i;
 }
 
-void cdrom_unmount_image(int i)
+static void cdrom_unmount_image_(int i)
 {
     if (!cdrom_is_image(i))
         return;
@@ -666,3 +725,129 @@ void cdrom_unmount_image(int i)
 }
 
 struct iso_vol *cdrom_vol(int i) { return i >= 0 && i < ncd ? &cds[i].v : 0; }
+
+/* ---- (N6g.2) each call one thread's at a time: cd_mx, the same lock the discs' ISO volumes take (dev.lock) */
+
+struct iso_vol *cdrom_media(int i, unsigned *err)
+{
+    struct iso_vol *r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_media_(i, err);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_read(int i, unsigned long lba, unsigned count, void *buf)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_read_(i, lba, count, buf);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_changed(int i)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_changed_(i);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_capacity(int i, unsigned long *sectors)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_capacity_(i, sectors);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_toc(int i, unsigned char *buf, unsigned len, int msf)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_toc_(i, buf, len, msf);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_play(int i, unsigned long lba, unsigned long count)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_play_(i, lba, count);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_stop(int i)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_stop_(i);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_pause(int i, int resume)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_pause_(i, resume);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_subq(int i, unsigned char *buf16)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_subq_(i, buf16);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+void cdrom_volume(int i, unsigned left, unsigned right)
+{
+    kmutex_lock(&cd_mx);
+    cdrom_volume_(i, left, right);
+    kmutex_unlock(&cd_mx);
+}
+
+int cdrom_tray(int i, int open)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_tray_(i, open);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+int cdrom_mount_image(struct fsv_vol *v, const char *path, const char *shown)
+{
+    int r;
+
+    kmutex_lock(&cd_mx);
+    r = cdrom_mount_image_(v, path, shown);
+    kmutex_unlock(&cd_mx);
+    return r;
+}
+
+void cdrom_unmount_image(int i)
+{
+    kmutex_lock(&cd_mx);
+    cdrom_unmount_image_(i);
+    kmutex_unlock(&cd_mx);
+}

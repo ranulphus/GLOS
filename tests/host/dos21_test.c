@@ -1353,7 +1353,7 @@ int main(void)
 
     /* ---- a CD's drive (N4: E: here, as MSCDEX's: redirected, read only) */
     {
-        static const struct iso_dev cdd = { cd_rd, 0 };
+        static const struct iso_dev cdd = { cd_rd, 0, 0 };
         unsigned tp = dos_cur_psp(&m), th, k, found;
         unsigned char data[5000];
         FILE *f;
