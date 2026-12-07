@@ -1588,9 +1588,10 @@ build/dj/WINTEST.EXE: tests/dos/wintest.c build/sdk/libglos.a tools/glosmark.py
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $< build/sdk/libglos.a
 	$(Q)python3 tools/glosmark.py $@
-# GPUTEST (tests/dos/gputest.c): an app that draws with the Matrox engine from its own copy of the HAL (M8).
+# GPUTEST (tests/dos/gputest.c): an app that draws with the Matrox engine from its own copy of the HAL (M8). (Its
+# list as RetroGPU's HAL_DJGPP: since RetroGPU 37ef59a pci.c maps a frame buffer through sys_wc_fb, mtrr_fb.c's.)
 GPUTEST_HAL := $(addprefix $(MGAHAL)/,src/pci.c src/chip.c src/fifo.c src/engine.c src/blit.c src/debug/serial.c \
-               port/djgpp.c)
+               port/djgpp.c src/mtrr.c src/mtrr_fb.c)
 build/dj/GPUTEST.EXE: tests/dos/gputest.c build/sdk/libglos.a $(GPUTEST_HAL) tools/glosmark.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
