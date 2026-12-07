@@ -15,8 +15,9 @@
  * mouse drivers stand in. At glos exit (usb_leave) each is stopped and reset, and the register put back as found
  * (whether a BIOS's emulation then picks up again is to be seen on a PC that has it on).
  *
- * The schedule: every frame of the 1024 points at the same chain of queue heads, interrupt pipes' first (J4) and
- * the control QH last. A control transfer's TDs hang from the control QH; its last TD asks for an interrupt (IOC),
+ * The schedule: each frame of the 1024 points into a skeleton of queue heads, one for each period of 1 to 32 frames,
+ * the interrupt pipes' QHs behind their periods' (J4; their intervals since 2026-12-07: pipe_link) and the control
+ * QH last. A control transfer's TDs hang from the control QH; its last TD asks for an interrupt (IOC),
  * and the transfer's thread waits for it (a few ticks at most; a tick at a time when polled).
  *
  * Root ports: the thread looks every 100 ms (UHCI has no interrupt for a port's change).
@@ -93,6 +94,8 @@ static u32 rep_code, rep_next, rep_delay = 512, rep_every = 102;      /* a USB k
 static volatile u8 leds_want, leds_due;  /* the LEDs (HID's bits: 1 Num, 2 Caps, 4 Scroll), to be sent */
 
 static void usb_poke(void);
+static void detach(struct hc *h, int p);
+static const struct hcd_ops uhci_ops;
 static void doze(struct hc *h, u32 gen, int plain);
 
 /* A program set the keyboard's LEDs (the byte after EDh: 1 Scroll, 2 Num, 4 Caps Lock): USB keyboards' follow. */
@@ -325,9 +328,54 @@ static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
 static void fail(const struct usb_dev *d, const char *step, u32 status);
 static char *loc(const struct usb_dev *d, char *b);
 
-/* ---- interrupt IN pipes: one TD a pipe, hung from its QH, which every frame passes (the controller retries a
-   NAKed TD each frame, so a device is asked every millisecond however long its interval); re-armed with the data
-   toggle flipped each time it has brought a report */
+/* ---- interrupt IN pipes: one TD a pipe, hung from its QH, which the frames of its period pass (the controller
+   retries a NAKed TD at each, so a device is asked once in its interval: pipe_link); re-armed with the data toggle
+   flipped each time it has brought a report */
+
+/* (The pipes' periods.) A pipe's QH is linked behind the skeleton QH of its period, the largest power of 2 frames
+   (32 at most) not above its endpoint's interval, and so asked once in that many frames, as other systems' drivers
+   ask it, not in every frame. Frame f's entry is the skeleton at the largest period dividing f; each skeleton QH's
+   next is the next shorter period's, the 1-frame one's the control QH, and a pipe's next is what its skeleton's
+   was: links only ever point to a shorter period, so a QH linked or unlinked while the controller walks the
+   schedule never makes a loop. Before this every pipe was asked every frame: the owner's wired Xbox 360 pad
+   (interval 4) went quiet after its start-up reports on one start in two, on bench A (2026-12-07). */
+#define SKEL 6
+
+static u32 pipe_level(const struct usb_dev *d)
+{
+    u32 ival = d->ep_in_ival ? d->ep_in_ival : 1, lvl = 0;
+    while (lvl + 1 < SKEL && (2u << lvl) <= ival)
+        lvl++;
+    return lvl;
+}
+
+static void pipe_unlink(struct hc *h, u32 k)
+{
+    u32 lvl = h->pipe_lvl[k], me = PHYS(h, &h->qh_int[k]) | UHCI_LP_Q, first = PHYS(h, h->qh_int);
+    volatile u32 *at;
+    if (lvl == 0xFF)
+        return;
+    at = &h->qh_skel[lvl].head;
+    while (*at != me) {                         /* (its level's pipes, until the next skeleton QH) */
+        u32 next = *at & ~0xFu, i = (next - first) / (u32)sizeof(struct uhci_qh);
+        if (next < first || i >= NPIPE)
+            break;
+        at = &h->qh_int[i].head;
+    }
+    if (*at == me)
+        *at = h->qh_int[k].head;
+    h->pipe_lvl[k] = 0xFF;
+}
+
+static void pipe_link(struct hc *h, u32 k, u32 lvl)
+{
+    if (h->pipe_lvl[k] == lvl)
+        return;
+    pipe_unlink(h, k);
+    h->qh_int[k].head = h->qh_skel[lvl].head;   /* (its next first: then the skeleton's next is it) */
+    h->qh_skel[lvl].head = PHYS(h, &h->qh_int[k]) | UHCI_LP_Q;
+    h->pipe_lvl[k] = (u8)lvl;
+}
 
 static void uhci_intr_arm(struct hc *h, struct usb_dev *d)
 {
@@ -339,6 +387,7 @@ static void uhci_intr_arm(struct hc *h, struct usb_dev *d)
                | ((u32)(d->ep_in_maxp ? d->ep_in_maxp - 1 : 0x7FF) & 0x7FF) << 21;
     t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC | (d->low ? UHCI_TD_LS : 0);   /* (IOC: U8) */
     h->qh_int[k].elem = PHYS(h, t);
+    pipe_link(h, k, pipe_level(d));
 }
 
 static int uhci_intr_done(struct hc *h, struct usb_dev *d, const u8 **r, u32 *len, u32 *status)
@@ -356,7 +405,11 @@ static int uhci_intr_done(struct hc *h, struct usb_dev *d, const u8 **r, u32 *le
     return 1;
 }
 
-static void uhci_intr_off(struct hc *h, struct usb_dev *d) { h->qh_int[d->pipe - 1].elem = UHCI_LP_T; }
+static void uhci_intr_off(struct hc *h, struct usb_dev *d)
+{
+    h->qh_int[d->pipe - 1].elem = UHCI_LP_T;
+    pipe_unlink(h, d->pipe - 1u);
+}
 
 /* One report out (the pipe's slot's TD and buffer, while its IN is not armed: the Xbox One pad's power-on), 100 ms
    at most: 0, or -1 (status: the TD's). */
@@ -373,6 +426,7 @@ static int uhci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
                | (len - 1) << 21;
     t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC;
     h->qh_int[d->pipe - 1].elem = PHYS(h, t);
+    pipe_link(h, d->pipe - 1u, pipe_level(d));  /* (its QH in the schedule before its pipe is armed: the pad's LEDs) */
     for (;;) {
         u32 gen = usb_gen();
         if (!(t->ctrl & UHCI_TD_ACTIVE) || timer_ticks() - t0 >= 100)
@@ -443,21 +497,30 @@ static void pipes_poll(struct hc *h)
         if (!(k = h->ops->intr_done(h, d, &r, &len, &c)))
             continue;
         if (k < 0) {                            /* (unplugged, or a stall: the port's change will tell) */
-            /* (A device that stops answering for a while: the Xbox 360 pad after its start-up reports, on one start
-               in two, polled or not: CRC/timeout at its every poll for a moment (bench A, 2026-12-07). The pipe was
-               stopped after 20 errors running, 60 to 100 ms, and the pad was dead until unplugged. Now the first few
-               are tried again at once, then once every 100 ms (resting: usb_thread re-arms it); stopped after five
-               seconds of nothing but errors. An unplugged device's port change ends it first.) */
+            /* (A device that stops answering: the Xbox 360 pad after its start-up reports, on one start in two,
+               polled or not: CRC/timeout at its every poll, for good (bench A, 2026-12-07). The pipe was stopped
+               after 20 errors running, 60 to 100 ms, and the pad was dead until unplugged. Now the first few are
+               tried again at once, then once every 100 ms (resting: usb_thread re-arms it); after two seconds of
+               nothing but errors a root port's device is dropped, and the scan resets its port and finds it again
+               (three times a connection at most: tries), as a new start does; one behind a hub has its pipe stopped.
+               An unplugged device's port change ends it first.) */
             char b[16];
             u32 now = timer_ticks();
             d->errors++;
             if (!d->err_run++) {                /* (err_run says a run is on: err_since is its start, as it is) */
                 d->err_since = now;
-                if (d->errors == 1)
-                    kprintf("GLOS-USB port=%s pipe-error status=%08x\n", loc(d, b), c);
+                if (d->errors == 1)             /* (its root port's status too, UHCI's: a port the controller
+                                                   disabled (PE 04h clear, PEC 08h set) times out every packet) */
+                    kprintf("GLOS-USB port=%s pipe-error status=%08x portsc=%04x\n", loc(d, b), c,
+                            h->ops == &uhci_ops && d->port ? port_read(h, d->port - 1) : 0);
             }
-            if ((s32)(now - d->err_since) > 5 * 1024) {
-                kprintf("GLOS-USB port=%s pipe-stopped errors=%u status=%08x\n", loc(d, b), d->err_run, c);
+            if ((s32)(now - d->err_since) > 2 * 1024) {
+                kprintf("GLOS-USB port=%s pipe-stopped errors=%u status=%08x portsc=%04x%s\n", loc(d, b), d->err_run,
+                        c, h->ops == &uhci_ops && d->port ? port_read(h, d->port - 1) : 0, d->parent ? "" : " again=reset");
+                if (!d->parent) {
+                    detach(h, d->port - 1);
+                    continue;
+                }
                 pipe_stop(h, d);
                 continue;
             }
@@ -650,6 +713,17 @@ static void xbox_start(struct hc *h, struct usb_dev *d)
             pipe_stop(h, d);
             return;
         }
+    }
+    if (d->kind == XPAD_360 && d->ep_out) {
+        /* (Its ring of lights told which player it is: 01h, 03h, then 06h-09h, players 1 to 4 lit steady, as other
+           systems' drivers send when they open the pad. Without it the ring flashes "searching", and the owner's
+           wired pad on bench A, after its five start-up reports, stopped answering its IN endpoint on one start in
+           two for five seconds and more (2026-12-07). A refusal is logged; the pad goes on without it.) */
+        u8 led[3] = { 0x01, 0x03, 0x06 };
+        u32 st = 0;
+        led[2] = (u8)(0x06 + ((d->pad - 1) & 3));
+        if (h->ops->intr_out(h, d, led, sizeof led, &st) != 0)
+            fail(d, "led", st);
     }
     d->is = d->kind == XPAD_GIP ? "xbox-gip-pad" : "xbox360-pad";
     pipe_arm(h, d);
@@ -1492,7 +1566,8 @@ static int take(struct pci_dev *pd)
     h->legsup = pci_read32(pd->bus, pd->dev, pd->fn, UHCI_LEGSUP) & 0xFFFF;
     if (!(h->frames = dma_alloc(1, &h->frames_phys)) || !(h->pool = dma_alloc(1, &h->pool_phys)))
         return -2;
-    h->qh_ctrl = (struct uhci_qh *)h->pool;     /* the page: the control QH at 0, the pipes' QHs at 16-143, the */
+    h->qh_ctrl = (struct uhci_qh *)h->pool;     /* the page: the control QH at 0, the pipes' QHs at 16-143, the
+                                                   skeleton's at 144-239, the */
     h->qh_int = (struct uhci_qh *)(h->pool + 16);      /* control TDs at 256, the setup packet at 1536, the */
     h->td = (struct uhci_td *)(h->pool + 256);         /* pipes' TDs at 1600, their buffers at 2048, a control */
     h->setup = h->pool + 1536;                         /* transfer's data at 3072 */
@@ -1501,12 +1576,22 @@ static int take(struct pci_dev *pd)
     h->data = h->pool + 3072;
     h->qh_ctrl->head = UHCI_LP_T;
     h->qh_ctrl->elem = UHCI_LP_T;
-    for (p = 0; p < NPIPE; p++) {               /* each frame: the pipes' QHs in turn, then the control QH */
-        h->qh_int[p].head = (p + 1 < NPIPE ? PHYS(h, &h->qh_int[p + 1]) : PHYS(h, h->qh_ctrl)) | UHCI_LP_Q;
-        h->qh_int[p].elem = UHCI_LP_T;
+    h->qh_skel = (struct uhci_qh *)(h->pool + 144);
+    for (p = 0; p < SKEL; p++) {                /* the skeleton: each period's QH to the next shorter's, then control */
+        h->qh_skel[p].head = (p ? PHYS(h, &h->qh_skel[p - 1]) : PHYS(h, h->qh_ctrl)) | UHCI_LP_Q;
+        h->qh_skel[p].elem = UHCI_LP_T;
     }
-    for (p = 0; p < 1024; p++)
-        h->frames[p] = PHYS(h, &h->qh_int[0]) | UHCI_LP_Q;
+    for (p = 0; p < NPIPE; p++) {               /* the pipes' QHs: linked when armed (pipe_link) */
+        h->qh_int[p].head = UHCI_LP_T;
+        h->qh_int[p].elem = UHCI_LP_T;
+        h->pipe_lvl[p] = 0xFF;
+    }
+    for (p = 0; p < 1024; p++) {                /* frame p: the skeleton at the largest period that divides p */
+        u32 j = 0;
+        while (j + 1 < SKEL && !(p & (1 << j)))
+            j++;
+        h->frames[p] = PHYS(h, &h->qh_skel[j]) | UHCI_LP_Q;
+    }
     if (h->legsup != 0xFFFF)                    /* no SMI, no PCI interrupt, its status cleared */
         pci_write32(pd->bus, pd->dev, pd->fn, UHCI_LEGSUP, LEGSUP_CLEAR);
     cmd = pci_read32(pd->bus, pd->dev, pd->fn, 0x04);

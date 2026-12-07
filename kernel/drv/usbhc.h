@@ -58,7 +58,9 @@ struct hc {
     u32 frames_phys;
     u8 *pool;                           /* a page: the control QH, the TDs, the setup packet and a data buffer */
     u32 pool_phys;
-    struct uhci_qh *qh_ctrl, *qh_int;   /* the control QH; the pipes' QHs (NPIPE), in the frames' chain first */
+    struct uhci_qh *qh_ctrl, *qh_int;   /* the control QH; the pipes' QHs (NPIPE), each behind its period's skeleton */
+    struct uhci_qh *qh_skel;            /* (UHCI) the skeleton: a QH for each period of 1, 2, 4 ... 32 frames */
+    u8 pipe_lvl[NPIPE];                 /* ... the period a pipe's QH is linked at (2^lvl frames), 0xFF: not linked */
     struct uhci_td *td, *td_int;        /* a control transfer's TDs; a TD a pipe */
     u8 *setup, *data, *int_buf;         /* the setup packet, a control transfer's data, 64 bytes a pipe */
     u8 ports, slow_reset;
