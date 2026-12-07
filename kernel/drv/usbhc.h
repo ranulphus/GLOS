@@ -44,7 +44,21 @@ struct hcd_ops {
        HcInterruptStatus), cleared if ack: 0, not its interrupt. And its completion interrupts on or off. */
     u32 (*intr)(struct hc *h, int ack);
     void (*intr_on)(struct hc *h, int on);
+    /* (U9, a serial adapter's bulk OUT: UHCI's and OHCI's; 0 for EHCI, which keeps no full-speed device) One packet
+       of len bytes (64 at most) out on d->ep_out from pipe slot k (the device's second, d->pipe2 - 1), started and
+       not waited for: out_done says 0 not yet, 1 sent (the toggle flipped), -1 an error (status); out_off: the
+       slot's endpoint off the schedule (the device gone). */
+    void (*out_start)(struct hc *h, struct usb_dev *d, u32 k, const u8 *data, u32 len);
+    int (*out_done)(struct hc *h, struct usb_dev *d, u32 k, u32 *status);
+    void (*out_off)(struct hc *h, u32 k);
 };
+/* (U9) uhci.c's, for kernel/drv/usbline.c: a device by its index in dev[], each from the USB thread but the poke. */
+int usb_dev_control(int i, const u8 setup[8]);          /* a request with no data stage: 0, or -1 */
+int usb_dev_out_start(int i, const u8 *data, u32 len);  /* a packet out from its second pipe slot: the bytes
+                                                           taken (its OUT's packet size at most), or -1 */
+int usb_dev_out_done(int i, u32 *status);               /* 0 not yet, 1 sent, -1 an error (none started: -1) */
+void usb_dev_rearm(int i);                              /* its IN pipe, held for want of room, asked again */
+void usb_poke_thread(void);                             /* the USB thread looks again (any thread, interrupts off too) */
 int ehci_drive(struct hc *h, int i);    /* (ehci.c) the i-th EHCI handed over, driven: 0, -1 not ([usb] ehci off,
                                            none, no memory) */
 

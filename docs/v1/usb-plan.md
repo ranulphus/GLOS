@@ -195,6 +195,32 @@ shared with the e100), and a USB keyboard's or pad's latency.
   serial = none|COM1|COM2|COM3|COM4` (the Control Panel's Programs page, "Wired COM port", Alt+W): a program in its own
   machine has that port of its own on the PC's port of the same number; none (the default) leaves the others
   to the log (and the test's switch). Next: the system VM's COM3/COM4 on GLOS's adapters' lines.
+- **GLOS's half, the design (2026-12-07):**
+  1. **The adapters** (`kernel/drv/usbser.c`, plain C, host-tested: the chips' requests, FTDI's divisors, each
+     packet's bytes and status). An adapter's bulk IN is a pipe like a pad's, asked every frame. Its bulk OUT uses
+     a second pipe slot, started and looked at again without waiting (new `hcd_ops` `out_start` and `out_done`, UHCI
+     and OHCI), so that receiving never stops for sending. Full-speed adapters go to EHCI's companions as now.
+     A ring each way: the IN pipe is left unarmed while the receive ring has no room for a packet, which leaves
+     the bytes with the adapter and its flow control. FTDI first (QEMU's `usb-serial` is an FT232: QEMU NAKs an
+     IN when it has nothing, where a real FTDI sends its two status bytes every latency period; both are taken),
+     then PL2303 (the owner's), CH340, CP210x and CDC-ACM.
+  2. **The line layer** (`kernel/drv/line.c`): a line by name, `COM1`-`COM4` (`uart.c`'s app line) or
+     `USB1`, `USB2` (adapters, numbered as they come and kept by their place on the bus), with the calls the
+     app line has now (open with the frame and flow, read, room, write, idle, lines, set, break, speed, errors).
+     NET's SERIAL, a machine's real port (`ndm.c`'s `real_*`) and the Terminal take a line by name; then the cable
+     link (`slip.c`: `cable = client USB1`).
+  3. **Tests:** host (`usbser_test`); QEMU (`tools/qemu/sertest.py uhci|ohci`, `make loopa-qemu-serial`):
+     `usb-serial` on a socket, bytes both ways at 9600 and 115,200, pulled out and put back; then the PL2303 on a
+     bench, between the build host and a GLOS PC.
+- **Step 1 built (GLOS, 2026-12-07, branch u9-line):** `kernel/drv/usbser.c` (FTDI: AN232B-05's divisors, the SIO
+  requests, each packet's two status bytes; host test `usbser_test`, which decodes the divisors as the chip does),
+  `kernel/drv/usbline.c` (lines USB1-USB4: the app line's calls, `include/usbline.h`; a ring each way, kmalloc'd,
+  the IN pipe held while the receive ring has no room; settings asked from any thread, sent by the USB thread,
+  open waiting for them), `hcd_ops` `out_start`, `out_done` and `out_off` (UHCI, OHCI), and `glos usb line N BAUD
+  MS [TEXT]`, a test over SSH. QEMU: ser-uhci and ser-ohci PASS, with interrupts and polled: 187-189 bytes out
+  and 162-164 in at each speed, the far side's CTS, DSR and DCD read, the adapter pulled and back as USB1.
+  Next: the line layer's users (NET SERIAL, a machine's real port, the Terminal, the cable link), then the other
+  chips.
 
 ### U10: USB Ethernet
 

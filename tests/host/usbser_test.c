@@ -1,0 +1,95 @@
+/* usbser_test: kernel/drv/usbser.c (U9's adapters). FTDI's divisors decoded as the chip decodes them (an FT232B or
+ * R: 3 MHz over n + k/8, AN232B-05's table of eighths, 0 and 1 for 3 and 2 MBaud): every usual speed within 3% and
+ * the speed said the speed decoded; the requests that set a line going; packets in, their status bytes taken off and
+ * read. "usbser_test: 0 failures" when all held. */
+#include <stdio.h>
+#include <string.h>
+
+#include "../../kernel/drv/usbser.h"
+#include "uart.h"
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); fails++; } } while (0)
+
+/* (the chip's side: the eighths for each code, as AN232B-05 has them) */
+static unsigned decode(unsigned value, unsigned index)
+{
+    static const unsigned eighths_of[8] = { 0, 4, 2, 1, 3, 5, 6, 7 };
+    unsigned n = value & 0x3FFF, k = eighths_of[(value >> 14) | (index & 1) << 2];
+
+    if (value == 0 && index == 0)
+        return 3000000;
+    if (value == 1 && index == 0)
+        return 2000000;
+    return (unsigned)(24000000.0 / (8 * n + k) + 0.5);
+}
+
+int main(void)
+{
+    static const unsigned speeds[] = { 300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 38400, 57600, 115200, 230400,
+                                       460800, 921600, 1000000, 1500000, 2000000, 3000000, 184, 50000, 31250 };
+    struct usbser_req r[8];
+    struct usbser_cfg c;
+    unsigned i, n, got;
+    u16 value, index;
+    u8 pk[200], out[200], errs;
+    u32 lines;
+
+    for (i = 0; i < sizeof speeds / sizeof speeds[0]; i++) {
+        unsigned s = ftdi_divisor(speeds[i], &value, &index), d = decode(value, index);
+        double off = (double)d / speeds[i] - 1;
+
+        CHECK(s && s == d && off < 0.03 && off > -0.03, "%u: said %u decoded %u (value %04x index %x)", speeds[i], s, d,
+              value, index);
+    }
+    CHECK(ftdi_divisor(115200, &value, &index) && value == 26 && index == 0, "115200: %04x %x", value, index);
+    CHECK(ftdi_divisor(9600, &value, &index) && value == 0x4138 && index == 0, "9600: %04x %x", value, index);
+    CHECK(!ftdi_divisor(183, &value, &index) && !ftdi_divisor(3000001, &value, &index), "out of reach");
+    CHECK(ftdi_divisor(1700000, &value, &index) == 1500000 && ftdi_divisor(2600000, &value, &index) == 3000000,
+          "between 1.5 and 3 MBaud");
+
+    /* the requests: open (reset, latency, speed, frame, flow, lines); then a change (speed .. lines) */
+    memset(&c, 0, sizeof c);
+    c.baud = 9600, c.bits = 8, c.parity = UART_PARITY_EVEN, c.stop = 2, c.flow = UART_FLOW_RTS, c.dtr = 1, c.rts = 1;
+    n = usbser_reqs(USBSER_FTDI, &c, 1, r, 8, &got);
+    CHECK(n == 6 && got == 9600, "open: %u requests, %u baud", n, got);
+    CHECK(r[0].setup[0] == 0x40 && r[0].setup[1] == 0 && r[1].setup[1] == 9 && r[1].setup[2] == 2, "reset, latency");
+    CHECK(r[2].setup[1] == 3 && r[2].setup[2] == 0x38 && r[2].setup[3] == 0x41, "speed %02x%02x", r[2].setup[3],
+          r[2].setup[2]);
+    CHECK(r[3].setup[1] == 4 && (r[3].setup[2] | r[3].setup[3] << 8) == (8 | 2 << 8 | 2 << 11), "frame %02x%02x",
+          r[3].setup[3], r[3].setup[2]);
+    CHECK(r[4].setup[1] == 2 && r[4].setup[5] == 0x01 && r[4].setup[2] == 0, "flow");
+    CHECK(r[5].setup[1] == 1 && r[5].setup[2] == 3 && r[5].setup[3] == 3, "lines %02x%02x", r[5].setup[3], r[5].setup[2]);
+    c.flow = UART_FLOW_XON, c.dtr = 0, c.brk = 1, c.parity = UART_PARITY_NONE, c.stop = 1;
+    n = usbser_reqs(USBSER_FTDI, &c, 0, r, 8, &got);
+    CHECK(n == 4 && r[0].setup[1] == 3, "change: %u", n);
+    CHECK((r[1].setup[2] | r[1].setup[3] << 8) == (8 | 1 << 14), "break %02x%02x", r[1].setup[3], r[1].setup[2]);
+    CHECK(r[2].setup[5] == 0x04 && r[2].setup[2] == 0x11 && r[2].setup[3] == 0x13, "xon/xoff");
+    CHECK(r[3].setup[2] == 2 && r[3].setup[3] == 3, "lines: RTS alone");
+    c.bits = 5;
+    CHECK(!usbser_reqs(USBSER_FTDI, &c, 0, r, 8, &got), "5 bits: none");
+    c.bits = 8, c.baud = 100;
+    CHECK(!usbser_reqs(USBSER_FTDI, &c, 0, r, 8, &got), "100 baud: none");
+    CHECK(!usbser_reqs(USBSER_PL2303, &c, 0, r, 8, &got), "a kind not yet");
+
+    /* packets in: status alone; one with data; three back to back (64, 64, then 10), the lines and errors read */
+    lines = 0, errs = 0;
+    pk[0] = 0x01, pk[1] = 0x60;
+    CHECK(usbser_in(USBSER_FTDI, pk, 2, 64, out, &lines, &errs) == 0 && lines == 0 && errs == 0, "status alone");
+    pk[0] = 0x31, pk[1] = 0x00;
+    memcpy(pk + 2, "hello", 5);
+    n = usbser_in(USBSER_FTDI, pk, 7, 64, out, &lines, &errs);
+    CHECK(n == 5 && !memcmp(out, "hello", 5) && lines == (UART_LINE_CTS | UART_LINE_DSR), "data: %u lines %x", n, lines);
+    for (i = 0; i < 138; i++)
+        pk[i] = (u8)('A' + i % 26);
+    pk[0] = 0xF1, pk[1] = 0x00, pk[64] = 0x01, pk[65] = 0x02, pk[128] = 0x81, pk[129] = 0x08;
+    n = usbser_in(USBSER_FTDI, pk, 138, 64, out, &lines, &errs);
+    CHECK(n == 62 + 62 + 8 && out[0] == pk[2] && out[61] == pk[63] && out[62] == pk[66] && out[124] == pk[130]
+          && out[131] == pk[137], "three packets: %u", n);
+    CHECK(lines == UART_LINE_DCD && errs == (0x02 | 0x08), "the last's lines %x, errors %x", lines, errs);
+    CHECK(usbser_kind(0x0403, 0x6001) == USBSER_FTDI && usbser_kind(0x1234, 0x5678) == USBSER_NONE, "kinds");
+    CHECK(!strcmp(usbser_is(USBSER_FTDI), "serial-ftdi"), "is");
+
+    printf("usbser_test: %d failures\n", fails);
+    return fails != 0;
+}

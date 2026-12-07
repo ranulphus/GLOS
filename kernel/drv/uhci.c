@@ -47,6 +47,8 @@
 #include "usb.h"
 #include "usbhc.h"
 #include "usbkbd.h"
+#include "usbline.h"
+#include "usbser.h"
 #include "vdos.h"
 #include "vm.h"
 #include "xpad.h"
@@ -442,6 +444,41 @@ static int uhci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
     return 0;
 }
 
+/* (U9) A serial adapter's packet out from its second slot (k): the slot's TD and buffer, its QH asked every frame
+   while the TD is active (a NAK leaves it active: the adapter's buffer full, asked again next frame). */
+static void uhci_out_start(struct hc *h, struct usb_dev *d, u32 k, const u8 *data, u32 len)
+{
+    struct uhci_td *t = &h->td_int[k];
+    memcpy(h->int_buf + k * 64, data, len);
+    t->link = UHCI_LP_T;
+    t->buf = PHYS(h, h->int_buf + k * 64);
+    t->token = USB_PID_OUT | (u32)d->addr << 8 | (u32)(d->ep_out & 0xF) << 15 | (u32)(d->toggle_out & 1) << 19
+               | ((len ? len - 1 : 0x7FF) & 0x7FF) << 21;
+    t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC | (d->low ? UHCI_TD_LS : 0);
+    h->qh_int[k].elem = PHYS(h, t);
+    pipe_link(h, k, 0);
+}
+
+static int uhci_out_done(struct hc *h, struct usb_dev *d, u32 k, u32 *status)
+{
+    u32 c = h->td_int[k].ctrl;
+    if (c & UHCI_TD_ACTIVE)
+        return 0;
+    h->qh_int[k].elem = UHCI_LP_T;
+    if (c & UHCI_TD_ERRORS) {
+        *status = c;
+        return -1;
+    }
+    d->toggle_out ^= 1;
+    return 1;
+}
+
+static void uhci_out_off(struct hc *h, u32 k)
+{
+    h->qh_int[k].elem = UHCI_LP_T;
+    pipe_unlink(h, k);
+}
+
 static void pipe_arm(struct hc *h, struct usb_dev *d) { h->ops->intr_arm(h, d); }
 
 static void pipe_stop(struct hc *h, struct usb_dev *d)
@@ -492,7 +529,7 @@ static void pipes_poll(struct hc *h)
         const u8 *r = 0;
         u32 c = 0, len = 0;
         int k;
-        if (!d->used || !d->pipe || d->resting || &hc[d->hc_i] != h)
+        if (!d->used || !d->pipe || d->resting || d->held || &hc[d->hc_i] != h)
             continue;
         if (!(k = h->ops->intr_done(h, d, &r, &len, &c)))
             continue;
@@ -538,6 +575,10 @@ static void pipes_poll(struct hc *h)
                 d->err_since = 0;
             }
             d->reports++;
+            if (d->line && usbline_rx(d->line, r, len)) {  /* a serial adapter's bytes (U9) */
+                d->held = 1;                    /* (no room for its next packet: asked again once read) */
+                continue;
+            }
             if (d->nports && len)               /* a hub's status pipe: a bit for each port that changed */
                 d->hub_dirty = 1;
             if (d->kind == USB_KIND_MOUSE && len) {             /* (every report counts: no comparing) */
@@ -579,7 +620,8 @@ static int pipe_slot(struct usb_dev *d)
     int n, i, taken;
     for (n = 0; n < NPIPE; n++) {
         for (taken = 0, i = 0; i < MAX_DEV; i++)
-            if (dev[i].used && dev[i].hc_i == d->hc_i && dev[i].pipe == n + 1 && &dev[i] != d)
+            if (dev[i].used && dev[i].hc_i == d->hc_i
+                && ((dev[i].pipe == n + 1 && &dev[i] != d) || dev[i].pipe2 == n + 1))
                 taken = 1;
         if (!taken)
             break;
@@ -729,6 +771,95 @@ static void xbox_start(struct hc *h, struct usb_dev *d)
     pipe_arm(h, d);
 }
 
+/* (U9) A second pipe slot, a serial adapter's OUT (its IN's slot taken first): 0, or -1 if none is free. */
+static int pipe2_slot(struct usb_dev *d)
+{
+    int n, i, taken;
+    for (n = 0; n < NPIPE; n++) {
+        for (taken = d->pipe == n + 1, i = 0; i < MAX_DEV; i++)
+            if (dev[i].used && dev[i].hc_i == d->hc_i && (dev[i].pipe == n + 1 || dev[i].pipe2 == n + 1))
+                taken = 1;
+        if (!taken)
+            break;
+    }
+    if (n == NPIPE)
+        return -1;
+    d->pipe2 = (u8)(n + 1);
+    d->toggle_out = 0;
+    return 0;
+}
+
+/* (U9) A serial adapter (usbser.c's kinds): its bulk IN a pipe asked every frame, its bulk OUT a second slot, and a
+   line of its own (usbline.c), USB1 to USB4. Not on a controller without the OUT ops (EHCI keeps no full-speed
+   device). */
+static void serial_start(struct hc *h, struct usb_dev *d, int i)
+{
+    char b[16];
+    const char *why = 0;
+    int kind = usbser_kind(d->vendor, d->product), line = 0;
+    d->is = usbser_is(kind);
+    if (!h->ops->out_start)
+        why = "controller";
+    else if (!d->ep_bin || !d->ep_bout)
+        why = "endpoints";
+    else {
+        d->ep_in = d->ep_bin;
+        d->ep_in_maxp = (u8)(d->ep_bin_maxp < 64 ? d->ep_bin_maxp : 64);
+        d->ep_in_ival = 1;
+        d->ep_out = d->ep_bout;
+        d->ep_out_maxp = (u8)(d->ep_bout_maxp && d->ep_bout_maxp < 64 ? d->ep_bout_maxp : 64);
+        if (pipe_slot(d) != 0 || pipe2_slot(d) != 0)
+            why = "pipes";
+        else if (!(line = usbline_attach(i, kind, d->ep_in_maxp,
+                                         (u32)d->hc_i << 16 | (u32)d->parent << 8 | (d->parent ? d->hport : d->port))))
+            why = "lines";
+    }
+    if (why) {
+        d->pipe = d->pipe2 = 0;
+        kprintf("GLOS-USB port=%s is=%s refused=%s\n", loc(d, b), d->is, why);
+        return;
+    }
+    d->line = (u8)line;
+    pipe_arm(h, d);
+    kprintf("GLOS-USB port=%s is=%s line=USB%d\n", loc(d, b), d->is, line);
+}
+
+/* (U9) For usbline.c (usbhc.h): a device by its index, from the USB thread. */
+static struct usb_dev *dev_at(int i) { return i >= 0 && i < MAX_DEV && dev[i].used ? &dev[i] : 0; }
+
+int usb_dev_control(int i, const u8 setup[8])
+{
+    struct usb_dev *d = dev_at(i);
+    u32 st;
+    return d ? control(&hc[d->hc_i], d->addr, d->maxp0, d->low, setup, 0, 0, &st) : -1;
+}
+
+int usb_dev_out_start(int i, const u8 *data, u32 len)
+{
+    struct usb_dev *d = dev_at(i);
+    if (!d || !d->pipe2 || !len)
+        return -1;
+    if (len > d->ep_out_maxp)
+        len = d->ep_out_maxp;
+    hc[d->hc_i].ops->out_start(&hc[d->hc_i], d, d->pipe2 - 1u, data, len);
+    return (int)len;
+}
+
+int usb_dev_out_done(int i, u32 *status)
+{
+    struct usb_dev *d = dev_at(i);
+    return d && d->pipe2 ? hc[d->hc_i].ops->out_done(&hc[d->hc_i], d, d->pipe2 - 1u, status) : -1;
+}
+
+void usb_dev_rearm(int i)
+{
+    struct usb_dev *d = dev_at(i);
+    if (d && d->pipe && d->held) {
+        d->held = 0;
+        pipe_arm(&hc[d->hc_i], d);
+    }
+}
+
 static void fail(const struct usb_dev *d, const char *step, u32 status)
 {
     char b[16];
@@ -868,6 +999,8 @@ static void usb_poke(void)              /* the thread looks again now: something
     thread_wake(&usb_q);
     irq_restore(f);
 }
+
+void usb_poke_thread(void) { usb_poke(); }
 
 static void usb_irq(struct trapframe *tf)
 {
@@ -1211,6 +1344,8 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         hid_start(h, d);
     else if (d->iclass == 0xFF && ((d->isub == 0x47 && d->iproto == 0xD0) || (d->isub == 0x5D && d->iproto == 0x01)))
         xbox_start(h, d);
+    else if (usbser_kind(d->vendor, d->product))
+        serial_start(h, d, i);
     if (d->nports)
         kprintf("GLOS-USB port=%s speed=%s id=%04x:%04x is=hub ports=%u\n", loc(d, b), low ? "low" : h->ops->high ? "high" : "full",
                 d->vendor, d->product, d->nports);
@@ -1241,6 +1376,15 @@ static void detach_dev(struct hc *h, int i)
         if (dev[k].used && (dev[k].parent == i + 1 || dev[k].owner == i + 1))
             detach_dev(h, k);
     pipe_stop(h, d);
+    if (d->pipe2) {                             /* (a serial adapter's OUT slot, and its line: U9) */
+        h->ops->out_off(h, d->pipe2 - 1u);
+        d->pipe2 = 0;
+    }
+    if (d->line) {
+        kprintf("GLOS-USB port=%s line=USB%u gone\n", loc(d, b), d->line);
+        usbline_detach(d->line);
+        d->line = 0;
+    }
     if (d->kind == USB_KIND_KBD) {              /* (its keys let go, so nothing stays held) */
         static const u8 none[8];
         struct usbkbd_event ev[16];
@@ -1433,6 +1577,7 @@ static void usb_thread(void *arg)
                                                    wait below at once) */
         for (i = 0; i < nhc; i++)
             pipes_poll(&hc[i]);
+        usbline_service();                      /* (serial adapters: their settings, packets out, held pipes: U9) */
         for (i = 0; i < MAX_DEV; i++)           /* (a resting pipe's time to be asked again: pipes_poll) */
             if (dev[i].used && dev[i].pipe && dev[i].resting && (s32)(timer_ticks() - dev[i].rearm_at) >= 0) {
                 dev[i].resting = 0;
@@ -1547,7 +1692,7 @@ static void uhci_intr_on(struct hc *h, int on)
 static const struct hcd_ops uhci_ops = {
     "uhci", uhci_control, uhci_intr_arm, uhci_intr_done, uhci_intr_off, uhci_intr_out, uhci_bulk_ready, uhci_bulk,
     uhci_port_changed, uhci_port_connected, uhci_port_reset, uhci_leave, uhci_stat, uhci_detail, 0, 0, 0,
-    uhci_intr, uhci_intr_on,
+    uhci_intr, uhci_intr_on, uhci_out_start, uhci_out_done, uhci_out_off,
 };
 
 static int take(struct pci_dev *pd)
@@ -1745,5 +1890,7 @@ int usb_stat(char *b, u32 room)
             }
             n += (u32)ksnprintf(b + n, room - n, "\n");
         }
+    if (n < room)
+        n += usb_line_stat(b + n, room - n);    /* (serial adapters' lines: U9) */
     return (int)n;
 }

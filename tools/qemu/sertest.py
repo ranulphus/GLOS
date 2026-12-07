@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""USB RS232 adapters in QEMU (docs/v1/usb-plan.md, U9): GLOS's USB-stick image (make usb-stick
+FLOPPY_AUTHKEYS=KEY.pub USB_HOST=qemu, as tools/qemu/usbtest.py has it) booted natively in QEMU on IDE, with an e1000
+for SSH and one USB controller with QEMU's usb-serial on it (an FTDI FT232), its other end a TCP socket this script
+holds: the far end of the wire.
+
+    tools/qemu/sertest.py uhci|ohci PORT [WORKDIR]       (PORT 0: a free one)
+
+Checks: the adapter found as a line (GLOS-USB ... is=serial-ftdi line=USB1); `glos usb line 1 BAUD MS TEXT` at 9600
+and 115200: TEXT (several packets' worth) comes out at the socket whole, and what the socket sends while the line is
+open comes in whole (the command's text=); glos usb lists the line; the adapter pulled out (QEMU's monitor,
+device_del): GLOS-USB ... line=USB1 gone; put back: USB1 again, and a third exchange works. USBTEST_IRQ=off: [usb]
+irq = off (the controllers polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
+import os
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+CTRL = {"uhci": "piix3-usb-uhci", "ohci": "pci-ohci"}
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEV = os.path.join(os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU")), "tools", "dev")
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def part_offset(img):
+    with open(img, "rb") as f:
+        mbr = f.read(512)
+    return struct.unpack_from("<I", mbr, 446 + 8)[0] * 512
+
+
+def mtools(*args):
+    return subprocess.run([DEV, "env", "MTOOLS_SKIP_CHECK=1"] + list(args), capture_output=True, text=True)
+
+
+class Wire:
+    """The socket end of QEMU's usb-serial: what GLOS sends, kept; what we send, when asked."""
+
+    def __init__(self, port):
+        self.port, self.got, self.sock, self.lock = port, b"", None, threading.Lock()
+        self.stop = False
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def run(self):
+        while not self.stop:
+            try:
+                if self.sock is None:
+                    self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=2)
+                    self.sock.settimeout(0.2)
+                b = self.sock.recv(4096)
+                if not b:
+                    self.sock = None            # (QEMU closed it: the device unplugged)
+                    time.sleep(0.5)
+                    continue
+                with self.lock:
+                    self.got += b
+            except socket.timeout:
+                continue
+            except OSError:
+                self.sock = None
+                time.sleep(0.5)
+
+    def take(self):
+        with self.lock:
+            g, self.got = self.got, b""
+        return g
+
+    def send(self, data):
+        if self.sock is not None:
+            self.sock.sendall(data)
+
+
+def main():
+    if len(sys.argv) < 3 or sys.argv[1] not in CTRL:
+        say("usage: %s uhci|ohci PORT [WORKDIR]" % sys.argv[0])
+        return 2
+    how, port = sys.argv[1], int(sys.argv[2]) or free_port()
+    wport = free_port()
+    work = os.path.abspath(sys.argv[3] if len(sys.argv) > 3 else os.path.join(ROOT, "build", "qemu"))
+    os.makedirs(work, exist_ok=True)
+    key = os.path.join(work, "qkey")
+    img = os.path.join(work, "img-ser-%s.img" % how)
+    serial = os.path.join(work, "serial-ser-%s.log" % how)
+    mon = os.path.join(work, "mon-ser-%s.sock" % how)
+    for p in (serial, mon):
+        if os.path.exists(p):
+            os.remove(p)
+    shutil.copyfile(os.path.join(ROOT, "build", "usb", "glos-usb.img"), img)
+    if os.environ.get("USBTEST_IRQ") == "off":
+        at = "%s@@%d" % (img, part_offset(img))
+        cfg = os.path.join(work, "GLOS-ser-%s.CFG" % how)
+        got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
+        open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
+                                         + "\r\n[usb]\r\nirq = off\r\n")
+        if mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG").returncode:
+            say("ser-%s: FAIL GLOS.CFG" % how)
+            return 1
+    q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
+                          "-drive", "file=%s,format=raw,if=ide" % img,
+                          "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % port,
+                          "-device", "%s,id=usbc" % CTRL[how],
+                          "-chardev", "socket,id=wire,host=127.0.0.1,port=%d,server=on,wait=off" % wport,
+                          "-device", "usb-serial,bus=usbc.0,chardev=wire,id=adapter",
+                          "-monitor", "unix:%s,server,nowait" % mon,
+                          "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"],
+                         stdout=open(os.path.join(work, "qemu-ser-%s.out" % how), "w"), stderr=subprocess.STDOUT)
+    checks, info = {}, []
+    opts = ["-i", key, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"]
+
+    def log():
+        try:
+            return open(serial, "rb").read().decode("latin-1").replace("\r", "")
+        except OSError:
+            return ""
+
+    def wait(pattern, limit, after=0):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            m = list(re.finditer(pattern, log()))
+            if len(m) > after:
+                return m[after]
+            if q.poll() is not None:
+                return None
+            time.sleep(1)
+        return None
+
+    def ssh(cmd, timeout=120):
+        p = subprocess.run(["ssh", "-p", str(port), "-o", "ConnectTimeout=20"] + opts + ["glos@127.0.0.1", cmd],
+                           capture_output=True, timeout=timeout)
+        return p.returncode, (p.stdout + p.stderr).decode("latin-1").replace("\r", "")
+
+    def monitor(cmd):
+        s = socket.socket(socket.AF_UNIX)
+        s.connect(mon)
+        s.settimeout(5)
+        s.sendall((cmd + "\n").encode())
+        time.sleep(1)
+        try:
+            s.recv(65536)
+        except socket.timeout:
+            pass
+        s.close()
+
+    def exchange(tag, baud, line=1):
+        """GLOS sends out (several packets), the wire sends back in while the line is open: both whole."""
+        out = ("%s-%d:" % (tag, baud) + "".join("%03d" % i for i in range(60)))    # (about 190 bytes: 3+ packets)
+        back = ("WIRE-%s-%d:" % (tag, baud) + "".join(chr(65 + i % 26) for i in range(150))).encode()
+        wire.take()
+        res = {}
+
+        def run():
+            res["r"] = ssh("glos usb line %d %d 3000 %s" % (line, baud, out), timeout=60)
+        t = threading.Thread(target=run)
+        t.start()
+        t0, seen = time.time(), b""
+        while time.time() - t0 < 10 and out.encode() not in seen:
+            seen += wire.take()
+            time.sleep(0.1)
+        wire.send(back)
+        time.sleep(0.5)
+        wire.send(b"")
+        t.join(timeout=70)
+        rc, o = res.get("r", (255, ""))
+        m = re.search(r"text=(.*)", o)
+        ok_out = out.encode() in seen
+        ok_in = bool(m) and back.decode() in m.group(1)
+        checks["%s-out" % tag] = ok_out
+        checks["%s-in" % tag] = rc == 0 and ok_in
+        info.append("%s %s" % (tag, re.sub(r"text=.*", "", o).strip()[:120]))
+        if not ok_out:
+            info.append("%s wire got %r" % (tag, seen[:120]))
+        if not ok_in:
+            info.append("%s glos got %r" % (tag, o[-200:]))
+
+    wire = Wire(wport)
+    try:
+        up = wait(r"GLOS-NET dhcp", 180) and (wait(r"GLOS-SSH hostkey made", 120) or "GLOS-SSH off reason=no-hostkey"
+                                               not in log())
+        checks["up"] = bool(up)
+        m = wait(r"GLOS-USB port=\S+ is=serial-ftdi line=USB(\d)", 60)
+        checks["found"] = m is not None and m.group(1) == "1"
+        info.append(" ".join(re.findall(r"GLOS-USB (?:uhci|ohci)[^\n]*|GLOS-USB [^\n]*serial[^\n]*", log()))[:300])
+        if checks["found"] and checks["up"]:
+            exchange("a", 9600)
+            exchange("b", 115200)
+            st = ssh("glos usb")[1]
+            checks["listed"] = re.search(r"line USB1 is=serial-ftdi baud=115385", st) is not None
+            info.append(" ".join(re.findall(r"line USB\d[^\n]*|port=\S+ addr[^\n]*serial[^\n]*", st)))
+            monitor("device_del adapter")
+            checks["gone"] = wait(r"GLOS-USB port=\S+ line=USB1 gone", 60) is not None
+            monitor("device_add usb-serial,bus=usbc.0,chardev=wire,id=adapter2")
+            checks["back"] = wait(r"GLOS-USB port=\S+ is=serial-ftdi line=USB1", 60, after=1) is not None
+            if checks["back"]:
+                time.sleep(1)
+                exchange("c", 115200)
+        checks["clean"] = "GLOS-PANIC" not in log()
+    except (subprocess.TimeoutExpired, OSError) as e:
+        checks["error"] = False
+        info.append(repr(e)[:200])
+    finally:
+        wire.stop = True
+        q.terminate()
+        try:
+            q.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            q.kill()
+    bad = [k for k, v in checks.items() if not v]
+    say("    ser-%s: %s" % (how, " | ".join(info)))
+    say("  %-22s %s%s" % ("ser-" + how, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)))
+    return 0 if not bad else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

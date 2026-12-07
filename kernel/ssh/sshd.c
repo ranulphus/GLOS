@@ -44,6 +44,7 @@
 #include "joy.h"
 #include "pnpbus.h"
 #include "usb.h"
+#include "usbline.h"
 #include "kprintf.h"
 #include "mixer.h"
 #include "mm.h"
@@ -4095,6 +4096,27 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         static char b[4096];
         ssh_chan_write(ch, 0, (const uint8_t *)b, pnpbus_stat(b, sizeof b));
         ssh_chan_exit(ch, 0);
+    } else if (!strncmp(cmd, "glos usb line ", 14)) {
+        /* glos usb line N BAUD MS [TEXT]: a test of a USB serial adapter's line USBn (U9, kernel/drv/usbline.c):
+           opened at BAUD (8N1, no flow), TEXT sent, what comes in for MS read, closed; the result's line */
+        char b[700];
+        const char *p = cmd + 14;
+        u32 v[3] = { 0, 0, 0 }, k;
+        for (k = 0; k < 3; k++) {
+            while (*p == ' ')
+                p++;
+            for (; *p >= '0' && *p <= '9'; p++)
+                v[k] = v[k] * 10u + (u32)(*p - '0');
+        }
+        while (*p == ' ')
+            p++;
+        if (usb_line_test(v[0], v[1], p, v[2] > 30000 ? 30000 : v[2], b, sizeof b) != 0) {
+            say(ch, 1, b);
+            ssh_chan_exit(ch, 1);
+        } else {
+            ssh_chan_write(ch, 0, (const uint8_t *)b, (u32)strlen(b));
+            ssh_chan_exit(ch, 0);
+        }
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];

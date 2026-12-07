@@ -472,7 +472,7 @@ static void ehci_intr_on(struct hc *h, int on)
 static const struct hcd_ops ehci_ops = {
     "ehci", ehci_control, ehci_intr_arm, ehci_intr_done, ehci_intr_off, ehci_intr_out, ehci_bulk_ready, ehci_bulk,
     ehci_port_changed, ehci_port_connected, ehci_port_reset, ehci_drive_leave, ehci_stat, ehci_detail,
-    ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on,
+    ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on, 0, 0, 0,     /* (no serial adapters: full speed) */
 };
 
 int ehci_drive(struct hc *h, int i)

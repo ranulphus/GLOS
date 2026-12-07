@@ -266,6 +266,43 @@ static int ohci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
     return 0;
 }
 
+/* (U9) A serial adapter's packet out from its second pipe slot k: the slot's ED (on the periodic list, every frame:
+   a USB 1.1 controller doesn't care that the endpoint is a bulk one) and TD, its buffer; the toggle the device's,
+   carried in the ED. Not waited for: out_done looks. */
+static void ohci_out_start(struct hc *h, struct usb_dev *d, u32 k, const u8 *data, u32 len)
+{
+    struct ohci *o = h->priv;
+    struct ohci_ed *ed = &o->ed_int[k];
+    struct ohci_td *t = &o->td_int[2 * k];
+    memcpy(o->int_buf + k * 64, data, len);
+    ohci_bulk_tds(t, 1, P(o, t), 0, P(o, o->int_buf + k * 64), len, P(o, &t[1]));
+    td_now(t);
+    queue(ed, ohci_ed_info(d->addr, d->ep_out & 0xF, 1, d->low, d->ep_out_maxp ? d->ep_out_maxp : 64), P(o, t),
+          P(o, &t[1]), d->toggle_out & 1);
+}
+
+static int ohci_out_done(struct hc *h, struct usb_dev *d, u32 k, u32 *status)
+{
+    struct ohci *o = h->priv;
+    int r = retired(&o->ed_int[k], &o->td_int[2 * k], 1);
+    if (r < 0)
+        return 0;
+    unqueue(&o->ed_int[k], 0);
+    if (r != 0) {
+        *status = (u32)r;
+        return -1;
+    }
+    d->toggle_out ^= 1;
+    return 1;
+}
+
+static void ohci_out_off(struct hc *h, u32 k)
+{
+    struct ohci *o = h->priv;
+    struct ohci_ed *ed = &o->ed_int[k];
+    unqueue(ed, (ed->headp & ~15u) != ed->tailp);
+}
+
 /* ---- bulk: one TD at a time (see above) */
 
 static int ohci_bulk_ready(struct hc *h) { return h->bulk_buf ? 0 : -1; }
@@ -389,7 +426,7 @@ static void ohci_intr_on(struct hc *h, int on)
 static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
-    ohci_intr, ohci_intr_on,
+    ohci_intr, ohci_intr_on, ohci_out_start, ohci_out_done, ohci_out_off,
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

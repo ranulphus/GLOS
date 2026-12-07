@@ -168,6 +168,9 @@ struct usb_dev {
     u8 ep_bin, ep_bout, tog_bin, tog_bout;
     u16 ep_bin_maxp, ep_bout_maxp;
     u8 store;                           /* its disk: the storage slot + 1 (0 none) */
+    /* a serial adapter's (U9: kernel/drv/usbline.c): its line + 1 (0 none), its OUT's pipe slot + 1, its IN pipe
+       left unarmed while the line's receive ring has no room for a packet */
+    u8 line, pipe2, held;
 };
 
 #define USB_KIND_KBD    3               /* a boot keyboard: its keys as PS/2 ones (usbkbd.c) */
