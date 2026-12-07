@@ -13754,6 +13754,13 @@ def ndos_case(profile, card):
         return v
     try:
         if checks["listen"]:
+            # Hosted, the console's session starts a little after SSH answers, its buffers from the heap (about
+            # 160 KB): begun between two samples, that growth looked like a leak (the bf6, 2 runs in 4, on main
+            # as on the branch, 2026-12-07). Its start waited for first (natively there is none).
+            for _ in range(0 if NATIVE else 30):
+                if "GLOS-CONSOLE begin" in agent.log():
+                    break
+                time.sleep(1)
             runs = [agent.ssh("glos ndos run hello")]       # (a first run: the heap grows to its size once)
             vals = [mem()]
             for _ in range(5):                  # (a leak grows with every run; the heap settling doesn't)
