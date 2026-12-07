@@ -781,7 +781,9 @@ static void link_phy(void)
 static void link_check(int event)
 {
     if (autopoll) {
-        if ((int)(rd(MI_STS) & MISTS_LINK) != link_up)
+        /* (and the PHY read once a second while the link is down: the nc6000's 5705M, 2026-12-04, never set MI_STS's
+           link bit with autopolling on, though its PHY had the link: BMSR 796d, the partner's 100 full) */
+        if ((int)(rd(MI_STS) & MISTS_LINK) != link_up || (!event && link_up != 1))
             link_phy();
     } else if (event || link_up != 1) {
         link_phy();
