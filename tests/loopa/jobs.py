@@ -17544,6 +17544,10 @@ def sshpq_case(profile, card):
             if not checks["sshexe-out"]:
                 info += " sshexe=%d %r %r sshd=%d lines %r" % (rc, o[-200:], err[-200:], len(said.splitlines()),
                                                             [l for l in said.splitlines() if "kex" in l][:4])
+            # (glos crypto: the known answers, ML-KEM-768's among them, and their times, on request: kat.c)
+            rc, o, _ = agent.ssh("glos crypto", timeout=300)
+            checks["crypto"] = rc == 0 and "GLOS-CRYPTO kat=ok fails=0 " in o and "mlkem768_enc_ms=" in o
+            info += " (%s)" % o.strip()[12:] if checks["crypto"] else " crypto=%d %r" % (rc, o[-120:])
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -17553,7 +17557,7 @@ def sshpq_case(profile, card):
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("sshc-" + tag, "PASS" if not bad else "FAIL",
-                             "" if not bad else " failed: " + " ".join(bad) + info), not bad
+                             info if not bad else " failed: " + " ".join(bad) + info), not bad
 
 
 def filesnet_case(profile, vcard, card, bits):

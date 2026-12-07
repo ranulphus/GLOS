@@ -62,7 +62,10 @@ static int mlkem_kat(u32 *enc_ms)
     return bad;
 }
 
-void crypto_selftest(void)
+/* The known answers and their times: /SELFTEST's kat thread at start (main.c), and glos crypto on request (sshd.c:
+   a real PC's times without a boot of its own, the 486's ML-KEM among them). The GLOS-CRYPTO line logged, and
+   into line (room bytes) if given; 0, or how many answers were wrong. */
+u32 crypto_selftest(char *line, u32 room)
 {
     u8 pa[32], pb[32], k1[32], k2[32], sm[64], out[64], tag[16];
     unsigned long long outlen;
@@ -93,4 +96,8 @@ void crypto_selftest(void)
 
     kprintf("GLOS-CRYPTO kat=%s fails=%u x25519_ms=%u ed25519_verify_ms=%u mlkem768_enc_ms=%u\n", fails ? "FAIL" : "ok",
             fails, x25519_ms, verify_ms, mlkem_ms);
+    if (line && room)
+        ksnprintf(line, room, "GLOS-CRYPTO kat=%s fails=%u x25519_ms=%u ed25519_verify_ms=%u mlkem768_enc_ms=%u\n",
+                  fails ? "FAIL" : "ok", fails, x25519_ms, verify_ms, mlkem_ms);
+    return fails;
 }

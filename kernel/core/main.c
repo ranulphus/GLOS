@@ -61,12 +61,12 @@ void selftest_report(void)
     kprintf("GLOS-SCHEDTEST wakes=%u late_max=%u burn=%u\n", sleeper_wakes, sleeper_late_max, burn_count);
 }
 
-void crypto_selftest(void);
+u32 crypto_selftest(char *line, u32 room);     /* (kat.c) */
 
 static void kat_thread(void *arg)
 {
     (void)arg;
-    crypto_selftest();
+    crypto_selftest(0, 0);
 }
 
 static void selftest_start(void)

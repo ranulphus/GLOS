@@ -3386,6 +3386,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ssh_chan_exit(ch, t ? 0 : 1);
         return 0;
     }
+    if (!strcmp(cmd, "glos crypto")) {            /* the crypto's known answers and times (kat.c), now: /SELFTEST's
+                                                   line without its boot (the real 486's ML-KEM). Seconds on a 486,
+                                                   this thread's: the other sessions wait meanwhile */
+        char t[160];
+        u32 crypto_selftest(char *line, u32 room);
+        u32 bad = crypto_selftest(t, sizeof t);
+        say(ch, 0, t);
+        ssh_chan_exit(ch, bad ? 1 : 0);
+        return 0;
+    }
     if (!strcmp(cmd, "glos tick")) {              /* the kernel's tick count: the gate's probe (M4e) */
         char t[32];
         ksnprintf(t, sizeof t, "ticks=%u hz=1024\n", timer_ticks());
@@ -4345,7 +4355,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
-                   "joy, usb, pci, pnp, devices, mtrr, services, kill, ssh, gdb, exit, restart, reboot)\n");
+                   "joy, usb, pci, pnp, devices, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
         ssh_chan_exit(ch, 127);
     }
     return 0;
