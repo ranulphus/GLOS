@@ -267,7 +267,7 @@ void mm_space_enter(u32 pd_phys) { write_cr3(pd_phys ? pd_phys : mm_cr3()); }
    memory. */
 u32 mm_space_new_low(u32 *frames, u32 n)
 {
-    u32 pd = mm_space_new(), pt = pd ? pmm_alloc() : 0, i;
+    u32 pd = mm_space_new(), pt = pd ? pmm_alloc() : 0, i, run;
     u32 *p;
 
     if (!pd || !pt || n > 1024) {
@@ -277,8 +277,12 @@ u32 mm_space_new_low(u32 *frames, u32 n)
             mm_space_free(pd);
         return 0;
     }
+    /* One run of frames where there is one: a native machine's memory physically contiguous, so that a region of it
+       a program locks through VDS for a card's DMA is one piece (kernel/vm/vds.c); frame by frame otherwise. Each
+       is given back alone (mm_space_free_low). */
+    run = pmm_alloc_run(n);
     for (i = 0; i < n; i++) {
-        if (!(frames[i] = pmm_alloc())) {
+        if (!(frames[i] = run ? run + (i << 12) : pmm_alloc())) {
             while (i--)
                 pmm_free(frames[i]);
             pmm_free(pt);
