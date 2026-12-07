@@ -7,9 +7,9 @@
  *
  * The take-over: the BIOS's ownership asked for (HcControl's IR: OCR set, then IR seen clear) or a running
  * controller stopped; then reset (HCR), its frame interval as found, the HCCA, the control and bulk lists' heads
- * and every list enabled, operational. No interrupt is ever enabled: as uhci.c, GLOS polls what it queued (a TD
- * whose condition code is no longer "not accessed"), so the done queue is never read and no TD asks to be
- * written there (DI 7). The ports powered (each, or all), their power's settle time waited.
+ * and every list enabled, operational. No interrupt is ever enabled: as uhci.c, GLOS polls what it queued (its TDs
+ * retired: the ED's head moved on to its tail, or the ED halted; then their condition codes: retired()), so the
+ * done queue is never read and no TD asks to be written there (DI 7). The ports powered (each, or all), their power's settle time waited.
  *
  * The memory (one block, five pages): the HCCA at 0 (its 32 interrupt-table entries all the first interrupt ED:
  * every frame passes the pipes, as uhci.c's schedule does), the EDs at 256 (control, bulk, NPIPE pipes' in a
@@ -125,6 +125,21 @@ static int done(const struct ohci_td *t, u32 n)
     return 0;
 }
 
+/* TDs t[0..n-1] queued on ed: -1 while the controller has them; once retired (the ED's head moved on to its tail,
+   or the ED halted on an error), as done() has them. Not by their condition codes alone: a TD of several packets
+   out has NoError written in its condition code after each packet, before it is retired (QEMU's OHCI does, and
+   OpenHCI's "status of the last attempted transaction" lets a chip do the same). A stick's write then took its
+   data TD for done part way, wrote the status stage's TD in its place while the controller was still sending, and
+   QEMU's controller died on the mixture (its buffer pointer past its end: tools/qemu/usbtest.py's copy to the
+   stick, about one run in three once U8's interrupts changed when GLOS looked, 2026-12-07). */
+static int retired(const struct ohci_ed *ed, const struct ohci_td *t, u32 n)
+{
+    u32 head = ed->headp;
+    if (!(head & OHCI_ED_HALTED) && (head & ~15u) != (ed->tailp & ~15u))
+        return -1;
+    return done(t, n);
+}
+
 static int ohci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setup[8], void *data, u32 *got,
                         u32 *status)
 {
@@ -141,7 +156,7 @@ static int ohci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
         return -1;
     queue(o->ed_ctrl, ohci_ed_info(addr, 0, 0, low, maxp ? maxp : 8), P(o, o->td_ctrl), P(o, &o->td_ctrl[3]), 0);
     R(o, HcCommandStatus) = CS_CLF;
-    while ((r = done(o->td_ctrl, n)) < 0) {
+    while ((r = retired(o->ed_ctrl, o->td_ctrl, n)) < 0) {
         if (o->ed_ctrl->headp & OHCI_ED_HALTED)
             break;
         if (timer_ticks() - t0 > 512) {
@@ -222,7 +237,7 @@ static int ohci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
     queue(o->ed_out, ohci_ed_info(d->addr, d->ep_out & 0xF, 0, d->low, d->ep_out_maxp ? d->ep_out_maxp : 8), P(o, t),
           P(o, &t[1]), d->toggle_out & 1);
     R(o, HcCommandStatus) = CS_BLF;
-    while ((r = done(t, 1)) < 0 && timer_ticks() - t0 < 100)
+    while ((r = retired(o->ed_out, t, 1)) < 0 && timer_ticks() - t0 < 100)
         nap();
     unqueue(o->ed_out, r < 0);
     if (r != 0) {
@@ -249,7 +264,7 @@ static int ohci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
         ohci_bulk_tds(t, 1, P(o, t), in, P(o, h->bulk_buf + moved), now, P(o, &t[1]));
         queue(o->ed_bulk, ohci_ed_info(d->addr, ep, 0, d->low, maxp), P(o, t), P(o, &t[1]), *tog & 1);
         R(o, HcCommandStatus) = CS_BLF;
-        while ((r = done(t, 1)) < 0) {
+        while ((r = retired(o->ed_bulk, t, 1)) < 0) {
             if (timer_ticks() - t0 > 5 * 1024)
                 break;
             nap();
