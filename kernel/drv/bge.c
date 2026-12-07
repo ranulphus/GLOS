@@ -776,6 +776,20 @@ static void link_phy(void)
     }
 }
 
+/* The 5705's autopolling given up, the PHY read as the other chips' is: its MI status had no link though its PHY
+   had one (the nc6000's 5705M, 2026-12-04 and -07). Each service then found the two apart and read the PHY again,
+   the autopolling turned off and on around each access (mii_rd), and each turn raised the MAC's attention once
+   more: IRQ 11 at ~840/s, every one bge's (glos irq), the net thread on 90% of the CPU and receiving at 0.5 KB/s. */
+static void autopoll_off(void)
+{
+    autopoll = 0;
+    mi_mode &= ~MIMODE_AUTOPOLL;
+    wr(MI_MODE, mi_mode);
+    delay(80);
+    wr(MAC_STS, MACSTAT_ACK);
+    kprintf("GLOS-NET bge autopoll=off why=mi-status-stale\n");
+}
+
 /* The link looked at (bge_link_upd, bge_tick): the 5705 by its autopolled MI status, the PHY read when that
    changes; the others' PHY read on a link event, and once a second while the link is down (left alone while up). */
 static void link_check(int event)
@@ -785,6 +799,8 @@ static void link_check(int event)
            link bit with autopolling on, though its PHY had the link: BMSR 796d, the partner's 100 full) */
         if ((int)(rd(MI_STS) & MISTS_LINK) != link_up || (!event && link_up != 1))
             link_phy();
+        if (autopoll && link_up == 1 && !(rd(MI_STS) & MISTS_LINK))
+            autopoll_off();
     } else if (event || link_up != 1) {
         link_phy();
     }
