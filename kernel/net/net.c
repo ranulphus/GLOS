@@ -744,10 +744,16 @@ void net_stuck_test(void)
     net_kick();
 }
 
+unsigned char *glos_lwip_heap;                  /* (lwipopts.h: lwIP's heap, kmalloc's) */
+
 static void net_thread(void *arg)
 {
     u32 ms, deadline, rested = timer_ticks();
     (void)arg;
+    if (!(glos_lwip_heap = kmalloc(GLOS_LWIP_HEAP_BYTES))) {
+        kprintf("GLOS-NET off reason=no-memory heap=%u\n", (u32)GLOS_LWIP_HEAP_BYTES);
+        thread_exit();
+    }
     lwip_init();
     if (nic0)                                   /* (a PC with no card GLOS drives has the cable link alone) */
         eth_up();

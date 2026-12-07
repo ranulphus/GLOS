@@ -71,6 +71,12 @@ void clock_get_us(unsigned int *sec, unsigned int *us);
 #define LWIP_HAVE_LOOPIF            1
 #define LWIP_LOOPBACK_MAX_PBUFS     32
 #define MEM_SIZE                    (128 * 1024)
+/* The heap's memory: kmalloc's, taken by net.c before lwip_init, not 128 KB of the kernel's image, whose one page
+   table (768 pages from C0100000h) the image had all but filled (2026-12-07: 761 pages). MEM_SIZE aligned, lwIP's two
+   struct mem (12 bytes each here) and its alignment: 64 bytes more is room enough. */
+extern unsigned char *glos_lwip_heap;
+#define LWIP_RAM_HEAP_POINTER       glos_lwip_heap
+#define GLOS_LWIP_HEAP_BYTES        (MEM_SIZE + 64)
 #define MEMP_NUM_PBUF               32
 #define MEMP_NUM_TCP_PCB            40      /* (apps' connections, 32 in all, and GLOS's own) */
 #define MEMP_NUM_TCP_PCB_LISTEN     8       /* (GLOS's own, and the ports apps listen on) */
