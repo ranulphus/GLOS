@@ -35,6 +35,8 @@ static void qtd_set(struct ehci_qtd *q, u32 pid, u32 toggle, u32 phys, u32 len, 
     q->buf[0] = phys;
     for (i = 1; i < 5; i++)
         q->buf[i] = len ? page + i * 4096u : 0;
+    for (i = 0; i < 5; i++)
+        q->buf_hi[i] = 0;                       /* (64-bit addressing's high halves: below 4 GB) */
     q->token = (toggle ? TOK_DT : 0) | (len & 0x7FFF) << 16 | (ioc ? TOK_IOC : 0) | TOK_CERR3 | pid | EHCI_TOK_ACTIVE;
 }
 

@@ -34,10 +34,10 @@ int main(void)
     CHECK(PID(q[1].token) == 1 && DT(q[1].token) == 1 && LEN(q[1].token) == 18 && q[1].buf[0] == 0x201000);
     CHECK(PID(q[2].token) == 0 && DT(q[2].token) == 1 && LEN(q[2].token) == 0);
     CHECK(!IOC(q[0].token) && !IOC(q[1].token) && IOC(q[2].token));
-    CHECK(q[0].next == base + 32 && q[1].next == base + 64 && q[2].next == EHCI_T);
+    CHECK(q[0].next == base + 64 && q[1].next == base + 128 && q[2].next == EHCI_T);
     for (i = 0; i < 3; i++)
         CHECK((q[i].token & EHCI_TOK_ACTIVE) && CERR(q[i].token) == 3);
-    CHECK(q[0].alt == EHCI_T && q[1].alt == base + 64 && q[2].alt == EHCI_T);  /* (a short data stage: to status) */
+    CHECK(q[0].alt == EHCI_T && q[1].alt == base + 128 && q[2].alt == EHCI_T);  /* (a short data stage: to status) */
 
     n = ehci_control_qtds(q, 8, base, set_addr, 0x200000, 0x201000);    /* no data: status IN */
     CHECK(n == 2 && PID(q[1].token) == 1 && DT(q[1].token) == 1 && IOC(q[1].token) && q[1].next == EHCI_T);
@@ -55,7 +55,7 @@ int main(void)
     /* 32 packets a full qTD: an even number, so each starts from DATA1 again */
     CHECK(DT(q[0].token) == 1 && DT(q[1].token) == 1 && DT(q[2].token) == 1);
     CHECK(PID(q[0].token) == 1 && !IOC(q[0].token) && !IOC(q[1].token) && IOC(q[2].token));
-    CHECK(q[0].next == base + 32 && q[1].next == base + 64 && q[2].next == EHCI_T);
+    CHECK(q[0].next == base + 64 && q[1].next == base + 128 && q[2].next == EHCI_T);
 
     /* bulk OUT of 31 bytes (a CBW), 64-byte packets (as if full speed's), DATA0 */
     n = ehci_bulk_qtds(q, 8, base, 0, 0x300000, 31, 64, 0);

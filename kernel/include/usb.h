@@ -90,11 +90,17 @@ u32 ohci_td_moved(const struct ohci_td *td);
 /* EHCI's queue head and queue element transfer descriptor (the EHCI specification 1.0, §3.6 and §3.5): a qTD is 32
    bytes, 32-byte aligned, five buffer pages (20 KB at most, less the first page's offset); a QH is 48 bytes for the
    controller (its overlay the qTD under way), 64 here so that an array keeps them 32-byte aligned. */
+/* (2026-12-07) The 64-bit forms (EHCI 1.0 Appendix B) always: a controller whose HCCPARAMS says 64-bit addressing
+   (Intel's ICH4 on the nc6000; QEMU's says not) reads five more words, each buffer page's high half, after buf[]: in
+   the 32-bit form they were the next qTD's link, token and buffers, its DMA went above 4 GB and nothing came back.
+   Linux lays them out so whatever the controller says. Zeros here (our memory is below 4 GB). */
 struct ehci_qtd {
     volatile u32 next;                  /* the next qTD, | T (1: none) */
     volatile u32 alt;                   /* where a short packet goes on to (T: the queue stops) */
     volatile u32 token;                 /* status, PID, errors, the page under way, bytes left, the toggle */
     volatile u32 buf[5];
+    volatile u32 buf_hi[5];             /* (64-bit addressing: each page's high half) */
+    u32 pad[3];                         /* (64 bytes: each qTD 32-byte aligned in an array) */
 };
 struct ehci_qh {
     volatile u32 link;                  /* the next QH, | type QH (2) | T */
@@ -103,7 +109,9 @@ struct ehci_qh {
     volatile u32 cur;                   /* the controller's: the qTD under way */
     volatile u32 next, alt, token;      /* the overlay: the qTD under way, as the controller has it */
     volatile u32 buf[5];
+    volatile u32 buf_hi[5];             /* (the overlay's high halves: 64-bit addressing) */
     u32 sw[4];
+    u32 pad[3];                         /* (96 bytes: each QH 32-byte aligned in an array) */
 };
 
 #define EHCI_T          0x1u

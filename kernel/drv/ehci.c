@@ -280,6 +280,8 @@ static int run(struct ehd *x, struct ehci_qh *q, struct ehci_qtd *t, u32 n, u32 
         if (all)
             return 0;
         if (timer_ticks() - t0 > limit) {
+            kprintf("GLOS-USB ehci timeout usbsts=%08x qh=%08x/%08x qtd0=%08x\n", x->e->op[OP_USBSTS / 4], q->cur,
+                    q->token, t[0].token);      /* (HSE 10h: a DMA the bus refused; HCHalted 1000h) */
             async_on(x, 0);
             q->next = q->alt = EHCI_T;
             q->token = 0;
@@ -470,10 +472,10 @@ int ehci_drive(struct hc *h, int i)
         kprintf("GLOS-USB ehci %s not driven: no memory\n", pci_where(e->pci, w));
         return -1;
     }
-    x->qh = (struct ehci_qh *)x->pool;
+    x->qh = (struct ehci_qh *)x->pool;          /* (16 QHs of 96 bytes, 8 qTDs of 64: the 64-bit forms) */
     x->qtd = (struct ehci_qtd *)(x->pool + NQH * sizeof(struct ehci_qh));
-    x->setup = x->pool + 1536;
-    x->data = x->pool + 2048;
+    x->setup = x->pool + NQH * sizeof(struct ehci_qh) + NQTD * sizeof(struct ehci_qtd);
+    x->data = x->setup + 64;                    /* (1 KB at most: within the first page)*/
     op = e->op;
     op[OP_USBCMD / 4] &= ~CMD_RUN;              /* (stopped already by the hand-over: reset now) */
     for (k = 0; k < 20 && !(op[OP_USBSTS / 4] & STS_HALTED); k++)
@@ -510,8 +512,8 @@ int ehci_drive(struct hc *h, int i)
     h->pci = e->pci;
     h->ports = (u8)ports;
     h->bulk_buf = x->pool + 4096;
-    kprintf("GLOS-USB ehci %s driven ports=%u (high-speed disks; the rest to the companions)\n", pci_where(e->pci, w),
-            ports);
+    kprintf("GLOS-USB ehci %s driven ports=%u hcc=%08x (high-speed disks; the rest to the companions)\n",
+            pci_where(e->pci, w), ports, *(volatile u32 *)(e->cap + CAP_HCCPARAMS));
     dev_note(pci_where(e->pci, w), "ehci", DEVS_ON, "driven", 0);
     return 0;
 }
