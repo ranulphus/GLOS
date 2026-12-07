@@ -263,12 +263,16 @@ static void enqueue(u8 b, int aux)
 }
 
 /* Everything the chip holds, into the queue. */
+static u32 drained;                             /* the chip's bytes taken (v86.c's chain on a shared IRQ 12) */
+u32 vkbc_drained(void) { return drained; }
+
 static void drain(void)
 {
     u32 n = 0;
     u8 s, b;
     while (((s = inb(0x64)) & 1) && ++n < 32) {
         b = inb(0x60);
+        drained++;
         trace('k', b, s);
         if ((s & 0x20) && desk_acks && (b == 0xFA || b == 0xFE)) {
             desk_acks--;                        /* (the mouse's answer to the desktop's own command, an ACK or a

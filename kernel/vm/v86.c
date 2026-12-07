@@ -658,9 +658,32 @@ void vm_lines_tick(void)
     }
 }
 
+/* (D4, 2026-12-07: GLOS's U8 found it) The lines whose handlers are GLOS's own, installed straight (not through
+   the chain): the keyboard controller's 1 and 12 (vkbc_irq), the timer's 0, the cascade's 2, the RTC's 8 (timer.c).
+   A driver's claim of 1 or 12 (86Box's bf6 has its UHCI on 12, bench G its VIA sound and a UHCI) puts vkbc_irq in
+   the chain first, so the keyboard and the PS/2 mouse go on beside it; a claim of 0, 2 or 8 is refused (the
+   kernel's clock lost otherwise): its driver polls. */
+static int kbc_line(int irq) { return irq == 1 || irq == 12; }
+
+/* vkbc_irq in a line's chain: its interrupt GLOS's when it took the chip's bytes (not passed on to DOS's handler as
+   well, on a line a DOS device shares: vkbc gives the VM its keys and mouse bytes itself). */
+static void kbc_chained(struct trapframe *tf)
+{
+    u32 n = vkbc_drained();
+    vkbc_irq(tf);
+    if (vkbc_drained() != n)
+        vm_irq_mine((int)((tf->vec - IRQ_BASE_MASTER) & 15));
+}
+
 void vm_claim_irq(int irq, void (*fn)(struct trapframe *))
 {
     u32 k;
+    if (irq == 0 || irq == 2 || irq == 8) {
+        kprintf("GLOS-WARN irq=%d is the kernel's own (timer, cascade, RTC): a driver's claim refused, it polls\n", irq);
+        return;
+    }
+    if (kbc_line(irq) && !chain[irq][0] && fn != vkbc_irq)
+        chain[irq][0] = kbc_chained;            /* (the keyboard controller's, first: it stays on its line) */
     for (k = 0; k < CHAIN && chain[irq][k]; k++)
         if (chain[irq][k] == fn)
             return;                             /* (its own already) */
@@ -700,7 +723,7 @@ void vm_unclaim_irq(int irq)                    /* (every driver's claim of it: 
         chain[irq][k] = 0;
     kernel_lines &= (u16)~(1u << irq);
     kernel_masked &= (u16)~(1u << irq);
-    set_irq_handler(irq, vm_irq_line);
+    set_irq_handler(irq, kbc_line(irq) ? vkbc_irq : vm_irq_line);     /* (1 and 12: the keyboard controller's again) */
     vm_sync_mask();
 }
 

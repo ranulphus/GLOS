@@ -243,6 +243,13 @@ nc6000 and the T42 on real silicon.
   line), by the vectors' own rule; the rest are put back as before, undoing a game that masked lines and left
   (`GLOS-SESSION irq-kept`). `share_resident_case`: SHAREDOS RESIDENT's handler goes on serving its card after the
   session's end (8 lines in 8 seconds; none before, the line held).
+- **The keyboard controller's lines and the kernel's own** (2026-12-07, found by GLOS's U8: 86Box's bf6 has its UHCI
+  on IRQ 12, bench G its VIA sound and a UHCI). `vkbc_irq` sits on IRQ 1 and 12 straight, not through the chain,
+  and a driver's `vm_claim_irq` of either replaced it: the keyboard or the PS/2 mouse lost. Now such a claim puts
+  the keyboard controller's handler in the chain first (`kbc_chained`: the interrupt GLOS's when it took the chip's
+  bytes, not passed to DOS's handler on a line a DOS device shares as well), and giving the line back gives it
+  back to `vkbc_irq`. A claim of 0, 2 or 8 (the timer, the cascade, the RTC's `rtc_irq`) is refused with
+  `GLOS-WARN irq=N is the kernel's own`: the driver polls.
 
 ## Step D4, its second part: GLOS's network drivers on a shared line (2026-12-05)
 

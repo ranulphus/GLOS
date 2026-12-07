@@ -183,6 +183,7 @@ void vkbc_init(void);
 u8 vkbc_in(u16 port);
 void vkbc_out(u16 port, u8 val);
 void vkbc_irq(struct trapframe *tf);
+u32 vkbc_drained(void);                 /* the keyboard controller's bytes taken so far */
 void vkbc_tick(void);
 u8 vkbc_cmd(void);
 void vkbc_restore(u8 cmd);
