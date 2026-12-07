@@ -896,16 +896,32 @@ static void bge_stop(struct nic *c)
 
 /* Its interrupts off in the IRQ handler: any write to the interrupt mailbox lowers INTA#, a non-zero one keeps it
    from asking again until 0 is written (irq_on). It asked if its status block was updated or its INTA# is low. */
-static void bge_irq_off(struct nic *c)
+static u8 irq_masked;                   /* (its interrupt mailbox written 1: off until bge_irq_on) */
+
+/* (D4, nic.h: 1 if it was asking) Asking only if its interrupt was on at entry and its status block was updated or
+   its INTA# is low: once masked, an update waits for the service, and another device's interrupts on the shared
+   line would have found it again and again, each taken for bge's (rtl8139.c's and e100.c's lesson). The mailbox's
+   1 also lets INTA# go: nothing else of its to clear. */
+static int bge_irq_off(struct nic *c)
 {
     u32 st = sb->status, ps = rd(PCI_STATE);
+    int was_on = !irq_masked;
     (void)c;
     wr(MBX_IRQ0, 1);
-    if (ps != 0xFFFFFFFFu && ((st & SB_UPDATED) || !(ps & PCISTATE_NOT_INTA)))
+    irq_masked = 1;
+    if (was_on && ps != 0xFFFFFFFFu && ((st & SB_UPDATED) || !(ps & PCISTATE_NOT_INTA))) {
         vm_irq_mine(bge.irq);
+        return 1;
+    }
+    return 0;
 }
 
-static void bge_irq_on(struct nic *c) { (void)c; wr(MBX_IRQ0, 0); }
+static void bge_irq_on(struct nic *c)
+{
+    (void)c;
+    irq_masked = 0;
+    wr(MBX_IRQ0, 0);
+}
 
 /* The send ring's entries the chip has finished with, up to its consumer index. */
 static void tx_eof(u32 cons)
@@ -979,6 +995,7 @@ static void bge_service(struct nic *c)
     u32 mac, st, rx_prod, tx_cons, now;
     int tick;
     (void)c;
+    irq_masked = 0;
     wr(MBX_IRQ0, 0);
     mac = rd(MAC_STS);
     if (mac == 0xFFFFFFFFu)
