@@ -161,6 +161,9 @@ struct usb_dev {
     u8 nports, hub_dirty;               /* its ports (8 at most); a change came on its status pipe */
     u8 child[8], ctries[8];             /* the device on each of its ports (index + 1), attempts at it */
     u32 reports, errors;
+    u32 err_since, rearm_at;            /* (its pipe's errors) when the run of them now (err_run) began; its re-arm */
+    u16 err_run;                        /* ... how many in that run */
+    u8 resting;                         /* its pipe left unarmed until rearm_at (a device that has gone quiet) */
     /* a mass-storage interface's (U1: docs/v1/usb-storage.md): its bulk endpoints, their toggles, its disk */
     u8 ep_bin, ep_bout, tog_bin, tog_bout;
     u16 ep_bin_maxp, ep_bout_maxp;

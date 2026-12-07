@@ -438,19 +438,42 @@ static void pipes_poll(struct hc *h)
         const u8 *r = 0;
         u32 c = 0, len = 0;
         int k;
-        if (!d->used || !d->pipe || &hc[d->hc_i] != h)
+        if (!d->used || !d->pipe || d->resting || &hc[d->hc_i] != h)
             continue;
         if (!(k = h->ops->intr_done(h, d, &r, &len, &c)))
             continue;
         if (k < 0) {                            /* (unplugged, or a stall: the port's change will tell) */
+            /* (A device that stops answering for a while: the Xbox 360 pad after its start-up reports, on one start
+               in two, polled or not: CRC/timeout at its every poll for a moment (bench A, 2026-12-07). The pipe was
+               stopped after 20 errors running, 60 to 100 ms, and the pad was dead until unplugged. Now the first few
+               are tried again at once, then once every 100 ms (resting: usb_thread re-arms it); stopped after five
+               seconds of nothing but errors. An unplugged device's port change ends it first.) */
             char b[16];
-            if (++d->errors == 1)
-                kprintf("GLOS-USB port=%s pipe-error status=%08x\n", loc(d, b), c);
-            if (d->errors > 20) {
+            u32 now = timer_ticks();
+            d->errors++;
+            if (!d->err_run++) {                /* (err_run says a run is on: err_since is its start, as it is) */
+                d->err_since = now;
+                if (d->errors == 1)
+                    kprintf("GLOS-USB port=%s pipe-error status=%08x\n", loc(d, b), c);
+            }
+            if ((s32)(now - d->err_since) > 5 * 1024) {
+                kprintf("GLOS-USB port=%s pipe-stopped errors=%u status=%08x\n", loc(d, b), d->err_run, c);
                 pipe_stop(h, d);
                 continue;
             }
+            if (d->err_run >= 8) {
+                d->resting = 1;
+                d->rearm_at = now + 102;
+                continue;
+            }
         } else {
+            if (d->err_run) {                   /* (it answers again: said once, the run forgotten) */
+                char b[16];
+                kprintf("GLOS-USB port=%s pipe-recovered errors=%u ms=%u\n", loc(d, b), d->err_run,
+                        (timer_ticks() - d->err_since) * 1000u / 1024u);
+                d->err_run = 0;
+                d->err_since = 0;
+            }
             d->reports++;
             if (d->nports && len)               /* a hub's status pipe: a bit for each port that changed */
                 d->hub_dirty = 1;
@@ -1336,6 +1359,11 @@ static void usb_thread(void *arg)
                                                    wait below at once) */
         for (i = 0; i < nhc; i++)
             pipes_poll(&hc[i]);
+        for (i = 0; i < MAX_DEV; i++)           /* (a resting pipe's time to be asked again: pipes_poll) */
+            if (dev[i].used && dev[i].pipe && dev[i].resting && (s32)(timer_ticks() - dev[i].rearm_at) >= 0) {
+                dev[i].resting = 0;
+                pipe_arm(&hc[dev[i].hc_i], &dev[i]);
+            }
         if (leds_due) {                         /* the LEDs a program set, to every USB keyboard */
             leds_due = 0;
             for (i = 0; i < MAX_DEV; i++)
@@ -1361,11 +1389,14 @@ static void usb_thread(void *arg)
         if (timer_ticks() - last_scan < 102) {
             int polled = 0, hubs = 0;
             u32 until = last_scan + 102, f;
-            for (i = 0; i < MAX_DEV; i++)
+            for (i = 0; i < MAX_DEV; i++) {
                 if (dev[i].used && dev[i].pipe && !hc[dev[i].hc_i].irq_on)
                     polled = 1;
                 else if (dev[i].used && dev[i].nports)
                     hubs = 1;
+                if (dev[i].used && dev[i].pipe && dev[i].resting && (s32)(dev[i].rearm_at - until) < 0)
+                    until = dev[i].rearm_at;    /* (a resting pipe's re-arm, whichever way the controller tells) */
+            }
             if (polled)
                 until = timer_ticks() + 2;
             if (hubs && (s32)(last_hubs + 1025 - until) < 0)
