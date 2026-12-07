@@ -10,7 +10,9 @@ Checks: the controller's line and the stick's (GLOS-MSC ready, GLOS-DISK xdisk a
 stick's file read (TYPE); 1 MB put on C: by SFTP, copied to the stick and back, compared byte for byte (and the
 copy's speed); the stick pulled out (QEMU's monitor, device_del): its letter gone; put back (device_add): its
 letter again and the copied file still there. ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
-default, docs/v1/usb-storage.md U4). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
+default, docs/v1/usb-storage.md U4). USBTEST_IRQ=off: [usb] irq = off too (the controllers polled, as before U8's
+interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. WORKDIR
+(default ./build/qemu) holds the copies, the logs, the test key."""
 import hashlib
 import os
 import re
@@ -74,12 +76,13 @@ def main():
     if r.returncode or r2.returncode:
         say("%s: FAIL the stick's image: %s %s" % (how, r.stderr[-200:], r2.stderr[-200:]))
         return 1
-    if how == "ehci":                           # (GLOS drives EHCI only with [usb] ehci = on, U4)
-        at = "%s@@%d" % (img, part_offset(img))
-        cfg = os.path.join(work, "GLOS-ehci.CFG")
+    usb_cfg = (["ehci = on"] if how == "ehci" else []) + (["irq = off"] if os.environ.get("USBTEST_IRQ") == "off" else [])
+    if usb_cfg:                                 # (GLOS drives EHCI only with [usb] ehci = on, U4; USBTEST_IRQ=off: the
+        at = "%s@@%d" % (img, part_offset(img))     # controllers polled, as before U8's interrupts)
+        cfg = os.path.join(work, "GLOS-%s.CFG" % how)
         got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
         open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
-                                         + "\r\n[usb]\r\nehci = on\r\n")
+                                         + "\r\n[usb]\r\n" + "".join(l + "\r\n" for l in usb_cfg))
         r = mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG")
         if r.returncode:
             say("%s: FAIL GLOS.CFG: %s" % (how, r.stderr[-200:]))
@@ -91,7 +94,8 @@ def main():
                           "-drive", "if=none,id=stk,file=%s,format=raw,file.locking=off" % stick,
                           "-device", "usb-storage,bus=usbc.0,drive=stk,id=stick",
                           "-monitor", "unix:%s,server,nowait" % mon,
-                          "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"],
+                          "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"]
+                         + [a for t in os.environ.get("USBTEST_TRACE", "").split(",") if t for a in ("-trace", t)],
                          stdout=open(os.path.join(work, "qemu-usb-%s.out" % how), "w"), stderr=subprocess.STDOUT)
     checks, info = {}, []
     opts = ["-i", key, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"]

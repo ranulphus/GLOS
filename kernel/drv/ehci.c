@@ -197,6 +197,7 @@ void ehci_leave(void)
 
 struct ehd {
     struct ehci *e;
+    struct hc *h;                       /* (U8) its hc: its interrupt's wait (usb_doze) */
     u8 *pool;
     u32 pool_phys;
     struct ehci_qh *qh;                 /* [0] the head */
@@ -265,6 +266,7 @@ static int run(struct ehd *x, struct ehci_qh *q, struct ehci_qtd *t, u32 n, u32 
     wmb();
     q->next = EP(x, t);                 /* (the controller takes the first qTD at its next visit) */
     for (;;) {
+        u32 gen = usb_gen();
         int all = 1;
         for (i = 0; i < n; i++) {
             u32 tok = t[i].token;
@@ -290,7 +292,7 @@ static int run(struct ehd *x, struct ehci_qh *q, struct ehci_qtd *t, u32 n, u32 
             async_on(x, 1);
             return -1;
         }
-        usb_nap();
+        usb_doze(x->h, gen);
     }
 }
 
@@ -447,10 +449,30 @@ static u32 ehci_detail(struct hc *h, char *b, u32 room)
                           h->ports);
 }
 
+/* (U8) USBSTS's causes that are enabled (USBINT: a qTD with IOC done, or a short packet; USBERRINT; host system
+   error), cleared by 1s. ehci_leave gives the BIOS its own enables back (e->intr). */
+static u32 ehci_intr(struct hc *h, int ack)
+{
+    struct ehd *x = h->priv;
+    volatile u32 *op = x->e->op;
+    u32 st = op[OP_USBSTS / 4] & op[OP_USBINTR / 4] & 0x3Fu;
+    if (st & 0x10)                              /* (host system error: it halts) */
+        h->died = 1;
+    if (st && ack)
+        op[OP_USBSTS / 4] = st;
+    return st;
+}
+
+static void ehci_intr_on(struct hc *h, int on)
+{
+    struct ehd *x = h->priv;
+    x->e->op[OP_USBINTR / 4] = on ? 0x13u : 0;  /* (USBINT, USBERRINT, host system error) */
+}
+
 static const struct hcd_ops ehci_ops = {
     "ehci", ehci_control, ehci_intr_arm, ehci_intr_done, ehci_intr_off, ehci_intr_out, ehci_bulk_ready, ehci_bulk,
     ehci_port_changed, ehci_port_connected, ehci_port_reset, ehci_drive_leave, ehci_stat, ehci_detail,
-    ehci_keeps, ehci_give_away, 1,
+    ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on,
 };
 
 int ehci_drive(struct hc *h, int i)
@@ -509,6 +531,7 @@ int ehci_drive(struct hc *h, int i)
     memset(h, 0, sizeof *h);
     h->ops = &ehci_ops;
     h->priv = x;
+    x->h = h;
     h->pci = e->pci;
     h->ports = (u8)ports;
     h->bulk_buf = x->pool + 4096;

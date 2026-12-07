@@ -68,6 +68,9 @@ const struct cfg_key cfg_schema[] = {
     { "usb", "ehci", CFG_CHOICE, CFG_RESTART, 0, 0, "off|on", "off", "USB &2.0 speed for disks",
       "A USB 2.0 disk at high speed (EHCI); everything else stays at USB 1.1's speed. Off: every device at USB 1.1's "
       "speed (not yet tried on a real PC)" },
+    { "usb", "irq", CFG_CHOICE, CFG_RESTART, 0, 0, "on|off", "on", "USB &interrupts",
+      "The controllers say by their interrupt when a transfer or a report is done; off: GLOS looks every millisecond "
+      "instead (for a PC whose USB interrupt goes astray)" },
     /* [sound] (M8) */
     { "sound", "mixer", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "&Mixer",
       "GLOS plays the Sound Blaster 16 and mixes the apps' sound (off: programs have the card)" },

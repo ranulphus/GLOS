@@ -104,7 +104,8 @@ has no driver for. Loop A's 86Box machines don't share these lines, so there the
 
 Once GLOS.CFG is read (`[usb] enabled`, on by default), `kernel/drv/uhci.c` takes each UHCI: its legacy support
 register cleared (no SMI, no PCI line), the controller stopped, reset, and run with GLOS's own schedule, which GLOS
-polls, so the shared line stays the other device's; `pci_claim` and `vdev_hide` then hide it from DOS. bench-g400:
+polled until U8 (below: since 2026-12-07 its interrupt is on, its handler chained on the line); `pci_claim` and
+`vdev_hide` then hide it from DOS. bench-g400:
 
     GLOS-DEV quiet 00:02.2 id=8086:7112 class=uhci irq=11 how=pirq
     GLOS-PCI claim=00:02.2 id=8086:7112 irq=11
@@ -114,6 +115,35 @@ A UHCI whose BIOS is emulating a USB keyboard on it (the legacy register's SMI e
 keyboard and mouse drivers (J4) stand in for the emulation while GLOS runs. At `glos exit` the register is put back
 as found; whether a BIOS's emulation then picks up again is still to be seen on a PC that has it on (bench-g400's
 BIOS doesn't use USB).
+
+## USB's interrupts (U8, 2026-12-07)
+
+GLOS's USB controllers polled what they had queued until U8: the "usb" thread looked at its pipes every 2 ms
+while a keyboard, a mouse, a pad or a hub was plugged in (500 thread switches a second), and a transfer's thread
+looked at its TDs every tick. Now each controller's completion interrupt is on: UHCI's IOC and short packet (and
+its legacy register's routing to the line), OHCI's done queue (WDH; the TD waited for has DI 0) and unrecoverable
+error, EHCI's USBINT, USBERRINT and host system error. Once every controller is taken (`irq_start`), the line is
+taken by `dev.c`'s rule as a network card's is (a DOS device on it made quiet, or given the line's interrupts too)
+and `usb_irq` joins v86.c's chain there (step D2): it clears each controller's causes, says which interrupts were
+USB's (`vm_irq_mine`) and wakes the waiters. A pipe's report wakes the thread; a transfer's waiter wakes at its
+last TD. Every wait still ends after 4 ticks at most, for what doesn't interrupt (an EHCI transfer that comes in
+short before its last qTD), and the root ports are still looked at every 100 ms (UHCI has no interrupt for them).
+
+Polled as before: a controller with no line (0, or above 15); one on a line whose handler is the kernel's own
+rather than the chain (2 the cascade, 8 the clock's: `vm_claim_irq` refuses them); every controller with `[usb]
+irq = off` (the Control Panel's "USB interrupts"). Lines 1 and 12 are shared with the keyboard controller: a claim
+there puts its handler first in the chain (main 8f38a8bc). 86Box's bf6 has its UHCI on IRQ 12, the PS/2 mouse's. And one whose interrupt never comes: its causes still set at three looks of the 100 ms scan
+(`irq_check`: the line masked by a storm's guard, or routed nowhere) is polled from then on, its interrupts off so
+that it doesn't hold a line others share.
+
+    GLOS-USB irq=11 hc=uhci
+    GLOS-USB irq=polled hc=uhci line=12 why=kernel-line
+    GLOS-USB irq=off hc=ohci line=11 why=not-heard irqs=0
+
+`glos usb` gives each controller's line and its interrupts so far (`irq=11 irqs=183`), or `irq=polled`. Loop A's
+proof is QEMU's (`make loopa-qemu-usb`, U5: UHCI, OHCI and EHCI each with a stick, read, copied to and from, pulled
+out and put back; `USBTEST_IRQ=off` runs it polled); 86Box has no USB devices, so its bf6's UHCI, on IRQ 12 beside
+the PS/2 mouse, shows only that the mouse is still heard (the input and ndos suites).
 
 ## PCI sound cards and the line rule (phase H, 2026-11-24)
 

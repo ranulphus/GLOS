@@ -40,6 +40,10 @@ struct hcd_ops {
     int (*keeps)(struct hc *h, const struct usb_dev *d);
     void (*give_away)(struct hc *h, int p);
     int high;
+    /* (U8, interrupt-driven USB) Its interrupt's causes that are enabled and set (UHCI's and EHCI's USBSTS, OHCI's
+       HcInterruptStatus), cleared if ack: 0, not its interrupt. And its completion interrupts on or off. */
+    u32 (*intr)(struct hc *h, int ack);
+    void (*intr_on)(struct hc *h, int on);
 };
 int ehci_drive(struct hc *h, int i);    /* (ehci.c) the i-th EHCI handed over, driven: 0, -1 not ([usb] ehci off,
                                            none, no memory) */
@@ -70,6 +74,12 @@ struct hc {
     struct uhci_qh *qh_bulk;
     struct uhci_td *td_bulk;
     u8 *bulk_buf;
+    /* (U8) its completion interrupt on its PCI line (usb_irq), or polled (irq_on 0: no line, [usb] irq off, or
+       its interrupt never came: irq_check); interrupts taken; looks at its causes left set (irq_check) */
+    u8 irq_on, irq_stale;
+    u32 irqs;
+    u8 died, died_said;                 /* a cause that stops it (OHCI's unrecoverable error, UHCI's and EHCI's host
+                                           system or process error), seen by intr: said once (irq_check) */
 };
 #define BULK_TDS 256
 #define BULK_BUF 16384                  /* (256 packets of 64) */
@@ -77,6 +87,9 @@ struct hc {
 
 void usb_wait_ms(u32 ms);               /* (uhci.c's wait: a sleep, or at glos exit a busy wait) */
 void usb_nap(void);                     /* a tick's wait in a transfer (on the VM's thread: vdos_disk_breathe) */
+u32 usb_gen(void);                      /* (U8) the controllers' interrupts so far: taken before looking at a transfer */
+void usb_doze(struct hc *h, u32 gen);   /* ... and its wait: until h's interrupt (none since gen), a few ticks at
+                                           most (the causes that don't interrupt); polled: usb_nap */
 int ohci_take(struct hc *h, struct pci_dev *pd);        /* (ohci.c) 0, -1 no registers, -2 no memory */
 
 #endif

@@ -151,6 +151,14 @@ controller with no line, or a line masked for a storm) and for the root ports wh
 port-change interrupt (UHCI). Measured before and after with `glos pmc prof` (GLOS's P1):
 thread switches a second, cycles per interrupt, a keyboard's latency, a stick's KB/s.
 
+**Built (GLOS, 2026-12-07, branch usb-irq; docs/devices.md, "USB's interrupts"):** the three controllers' completion
+interrupts (`hcd_ops`' `intr` and `intr_on`), `usb_irq` in the chain after `dev.c`'s line rule, the usb thread and
+the transfers waiting on it (4 ticks at most), lines 0, 2 and 8 left polled, `irq_check` falling back to
+polling when an interrupt never comes, and `[usb] irq` (on by default; off: polled). QEMU (`loopa-qemu-usb`): UHCI,
+OHCI and EHCI pass with their interrupts on line 11 beside the e1000, and polled (`USBTEST_IRQ=off`); copy speeds
+there are the same either way. Owed: the measurements above on a real PC (bench A: PIIX4 UHCI, a stick, IRQ 11
+shared with the e100), and a USB keyboard's or pad's latency.
+
 ### U9: USB RS232 adapters
 
 - **Chips:** FTDI FT232 (QEMU's `usb-serial` is one), Prolific PL2303 (the owner's adapter), WCH CH340/CH341,

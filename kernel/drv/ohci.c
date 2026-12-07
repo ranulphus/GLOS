@@ -7,9 +7,11 @@
  *
  * The take-over: the BIOS's ownership asked for (HcControl's IR: OCR set, then IR seen clear) or a running
  * controller stopped; then reset (HCR), its frame interval as found, the HCCA, the control and bulk lists' heads
- * and every list enabled, operational. No interrupt is ever enabled: as uhci.c, GLOS polls what it queued (its TDs
- * retired: the ED's head moved on to its tail, or the ED halted; then their condition codes: retired()), so the
- * done queue is never read and no TD asks to be written there (DI 7). The ports powered (each, or all), their power's settle time waited.
+ * and every list enabled, operational. GLOS looks at what it queued (its TDs retired: the ED's head moved on to its
+ * tail, or the ED halted; then their condition codes: retired()), so the done queue is never read. Since U8 the TD a transfer or a pipe waits for has DI 0, and the
+ * done queue's writing (WDH) is the interrupt that wakes the waiter (uhci.c's usb_irq); with the interrupt off
+ * (no line, [usb] irq off) it is polled, as before. The ports powered (each, or all), their power's settle time
+ * waited.
  *
  * The memory (one block, five pages): the HCCA at 0 (its 32 interrupt-table entries all the first interrupt ED:
  * every frame passes the pipes, as uhci.c's schedule does), the EDs at 256 (control, bulk, NPIPE pipes' in a
@@ -48,6 +50,10 @@
 #define   CS_BLF            (1u << 2)
 #define   CS_OCR            (1u << 3)
 #define HcInterruptStatus   0x0C
+#define HcInterruptEnable   0x10
+#define   IE_WDH            (1u << 1)       /* (U8) the done queue written: a TD we wait for is done */
+#define   IE_UE             (1u << 4)       /* ... an unrecoverable error */
+#define   IE_MIE            (1u << 31)      /* ... and the master enable */
 #define HcInterruptDisable  0x14
 #define HcHCCA              0x18
 #define HcControlHeadED     0x20
@@ -89,7 +95,9 @@ static struct ohci ohcis[MAX_HC];
 #define R(o, off) ((o)->r[(off) / 4])
 #define P(o, p) ((o)->pool_phys + (u32)((const u8 *)(p) - (o)->pool))
 
-static void nap(void) { usb_nap(); }
+/* (U8) A TD waited for: its delay interrupt 0, so the frame it is done in ends with the done queue written and its
+   interrupt (WDH, once a frame at most); the others' 7 (ohcitd.c: none). An error's is at once whatever its DI. */
+static void td_now(struct ohci_td *t) { t->info &= ~(7u << 21); }
 
 /* A queue's TDs given to its ED (skipped meanwhile), from DATA1 if carry: the ED's queue runs to tail. */
 static void queue(struct ohci_ed *ed, u32 info, u32 first, u32 tail, int carry)
@@ -154,9 +162,13 @@ static int ohci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
     n = ohci_control_tds(o->td_ctrl, 3, P(o, o->td_ctrl), o->setup, P(o, o->setup), P(o, o->data), P(o, &o->td_ctrl[3]));
     if (!n)
         return -1;
+    td_now(&o->td_ctrl[n - 1]);
     queue(o->ed_ctrl, ohci_ed_info(addr, 0, 0, low, maxp ? maxp : 8), P(o, o->td_ctrl), P(o, &o->td_ctrl[3]), 0);
     R(o, HcCommandStatus) = CS_CLF;
-    while ((r = retired(o->ed_ctrl, o->td_ctrl, n)) < 0) {
+    for (;;) {
+        u32 gen = usb_gen();
+        if ((r = retired(o->ed_ctrl, o->td_ctrl, n)) >= 0)
+            break;
         if (o->ed_ctrl->headp & OHCI_ED_HALTED)
             break;
         if (timer_ticks() - t0 > 512) {
@@ -164,7 +176,7 @@ static int ohci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
             *status = 0x80000000u | o->td_ctrl[n - 1].info >> 28;   /* (a timeout: bit 31) */
             return -1;
         }
-        nap();
+        usb_doze(h, gen);
     }
     unqueue(o->ed_ctrl, 0);
     if (r != 0) {
@@ -192,6 +204,7 @@ static void ohci_intr_arm(struct hc *h, struct usb_dev *d)
     if (maxp > 64)
         maxp = 64;
     ohci_bulk_tds(t, 1, P(o, t), 1, P(o, o->int_buf + k * 64), maxp, P(o, &t[1]));
+    td_now(t);
     queue(ed, ohci_ed_info(d->addr, d->ep_in & 0xF, 2, d->low, d->ep_in_maxp ? d->ep_in_maxp : 8), P(o, t), P(o, &t[1]),
           carry);
 }
@@ -234,11 +247,16 @@ static int ohci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
         return -1;
     memcpy(o->out_buf, data, len);
     ohci_bulk_tds(t, 1, P(o, t), 0, P(o, o->out_buf), len, P(o, &t[1]));
+    td_now(t);
     queue(o->ed_out, ohci_ed_info(d->addr, d->ep_out & 0xF, 0, d->low, d->ep_out_maxp ? d->ep_out_maxp : 8), P(o, t),
           P(o, &t[1]), d->toggle_out & 1);
     R(o, HcCommandStatus) = CS_BLF;
-    while ((r = retired(o->ed_out, t, 1)) < 0 && timer_ticks() - t0 < 100)
-        nap();
+    for (;;) {
+        u32 gen = usb_gen();
+        if ((r = retired(o->ed_out, t, 1)) >= 0 || timer_ticks() - t0 >= 100)
+            break;
+        usb_doze(h, gen);
+    }
     unqueue(o->ed_out, r < 0);
     if (r != 0) {
         *status = (u32)(r < 0 ? 0xF : r);
@@ -262,12 +280,14 @@ static int ohci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
     while (moved < n) {
         u32 now = n - moved < 4096 ? n - moved : 4096, t0 = timer_ticks(), m;
         ohci_bulk_tds(t, 1, P(o, t), in, P(o, h->bulk_buf + moved), now, P(o, &t[1]));
+        td_now(t);
         queue(o->ed_bulk, ohci_ed_info(d->addr, ep, 0, d->low, maxp), P(o, t), P(o, &t[1]), *tog & 1);
         R(o, HcCommandStatus) = CS_BLF;
-        while ((r = retired(o->ed_bulk, t, 1)) < 0) {
-            if (timer_ticks() - t0 > 5 * 1024)
+        for (;;) {
+            u32 gen = usb_gen();
+            if ((r = retired(o->ed_bulk, t, 1)) >= 0 || timer_ticks() - t0 > 5 * 1024)
                 break;
-            nap();
+            usb_doze(h, gen);
         }
         unqueue(o->ed_bulk, r < 0);
         *tog = (o->ed_bulk->headp & OHCI_ED_CARRY) ? 1 : 0;     /* (where the controller left the toggle) */
@@ -344,9 +364,32 @@ static u32 ohci_detail(struct hc *h, char *b, u32 room)
     return (u32)ksnprintf(b, room, "%u ports, its registers at %x\n", h->ports, o->base);
 }
 
+/* (U8) HcInterruptStatus's causes that are enabled, cleared by 1s (WDH's clearing lets the controller write the
+   done queue again: GLOS reads its TDs' condition codes, not that queue). */
+static u32 ohci_intr(struct hc *h, int ack)
+{
+    struct ohci *o = h->priv;
+    u32 st = R(o, HcInterruptStatus) & R(o, HcInterruptEnable) & 0x7Fu;
+    if (st & IE_UE)
+        h->died = 1;                            /* (it stops: irq_check says so) */
+    if (st && ack)
+        R(o, HcInterruptStatus) = st;
+    return st;
+}
+
+static void ohci_intr_on(struct hc *h, int on)
+{
+    struct ohci *o = h->priv;
+    if (on)
+        R(o, HcInterruptEnable) = IE_MIE | IE_WDH | IE_UE;
+    else
+        R(o, HcInterruptDisable) = 0xC000007Fu;
+}
+
 static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
+    ohci_intr, ohci_intr_on,
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

@@ -482,8 +482,8 @@ int dev_take_line(struct pci_dev *d, char *with, u32 room)
         if (o == d || !pci_uses_line(o) || o->irq != d->irq || o->keeper == DEV_QUIET)
             continue;
         if (o->keeper == DEV_GLOS)              /* (step D2: another of GLOS's own on the line is not in the way: their
-                                                   handlers are chained, vm_claim_irq; a USB controller of GLOS's
-                                                   uses no line at all) */
+                                                   handlers are chained, vm_claim_irq; GLOS's USB controllers' too,
+                                                   since U8) */
             continue;
         if (o->keeper == DEV_DOS)
             for (k = 0; k < sizeof quiets / sizeof quiets[0]; k++)

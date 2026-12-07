@@ -6,18 +6,23 @@
  * specification (port reset, enumeration's requests, the descriptors).
  *
  * The take-over: the legacy support register cleared (no SMI, no PCI interrupt line, its status bits cleared), the
- * controller stopped, globally reset (the bus too) and reset, then run with GLOS's frame list. No interrupt is ever
- * enabled: GLOS polls what it queued, so the line the controller shares (bench-g400: IRQ 11, the e100's) stays the
- * other device's. Its PCI function and ports then read as absent to DOS (pci_claim, vdev_hide). A controller the
+ * controller stopped, globally reset (the bus too) and reset, then run with GLOS's frame list. Its interrupt (U8,
+ * 2026-12-07: IOC, short packet, errors; the legacy register's routing to the line) is turned on once every
+ * controller is taken (irq_start), its handler chained on the line beside the other drivers' there (bench-g400:
+ * IRQ 11, the e100's); polled as before with no usable line or [usb] irq = off (see "interrupts" below). Its PCI
+ * function and ports then read as absent to DOS (pci_claim, vdev_hide). A controller the
  * BIOS was using for its USB keyboard emulation (the register's SMI enable) is taken too: GLOS's own keyboard and
  * mouse drivers stand in. At glos exit (usb_leave) each is stopped and reset, and the register put back as found
  * (whether a BIOS's emulation then picks up again is to be seen on a PC that has it on).
  *
  * The schedule: every frame of the 1024 points at the same chain of queue heads, interrupt pipes' first (J4) and
- * the control QH last. A control transfer's TDs hang from the control QH; the "usb" thread waits for them a tick
- * at a time.
+ * the control QH last. A control transfer's TDs hang from the control QH; its last TD asks for an interrupt (IOC),
+ * and the transfer's thread waits for it (a few ticks at most; a tick at a time when polled).
  *
- * Root ports: the thread looks every 100 ms. A device that connects: the port reset (50 ms) and enabled, its speed
+ * Root ports: the thread looks every 100 ms (UHCI has no interrupt for a port's change).
+ *     GLOS-USB irq=11 hc=uhci                              (its interrupt on: its line)
+ *     GLOS-USB irq=polled hc=uhci line=0 why=no-line       (... or not: config, no-line, kernel-line, none)
+ *     GLOS-USB irq=off hc=ohci line=11 why=not-heard irqs=N (its interrupt never came: polled from then on) A device that connects: the port reset (50 ms) and enabled, its speed
  * read; then at address 0 the first 8 bytes of its device descriptor (the control endpoint's packet size), its
  * address, its whole device descriptor, its configuration with interfaces and endpoints, and SET_CONFIGURATION.
  *     GLOS-USB uhci 00:02.2 io=ff00 ports=2 legsup=0000 [reset=slow]
@@ -25,6 +30,7 @@
  *     GLOS-USB port=1 gone
  *     GLOS-USB port=2 error=STEP status=XXXXXXXX           (a transfer that failed: the step, the TD's status) */
 #include <string.h>
+#include "dev.h"
 #include "devlist.h"
 #include "glos/bootinfo.h"
 #include "hid.h"
@@ -70,6 +76,9 @@
 #define UHCI_LEGSUP     0xC0
 #define LEGSUP_SMIEN    0x0010
 #define LEGSUP_CLEAR    0x8F00          /* its status bits: a 1 clears them */
+#define LEGSUP_PIRQ     0x2000          /* (U8) its interrupt to its PCI line (USBPIRQDEN) */
+#define INTR_ON         0x000D          /* (U8) timeout/CRC, IOC, short packet */
+#define STS_INTR        0x001B          /* (U8) USBINT, error, host system error, process error (a 1 clears them) */
 
 
 static struct hc hc[MAX_HC];
@@ -83,11 +92,15 @@ static u8 next_addr = 1;
 static u32 rep_code, rep_next, rep_delay = 512, rep_every = 102;      /* a USB keyboard's repeat (GLOS's: in ticks) */
 static volatile u8 leds_want, leds_due;  /* the LEDs (HID's bits: 1 Num, 2 Caps, 4 Scroll), to be sent */
 
+static void usb_poke(void);
+static void doze(struct hc *h, u32 gen, int plain);
+
 /* A program set the keyboard's LEDs (the byte after EDh: 1 Scroll, 2 Num, 4 Caps Lock): USB keyboards' follow. */
 void usb_kbd_leds(u8 ps2)
 {
     leds_want = (u8)((ps2 >> 1 & 1) | (ps2 >> 2 & 1) << 1 | (ps2 & 1) << 2);
     leds_due = 1;
+    usb_poke();                                 /* (U8: the thread may be waiting for an interrupt) */
 }
 
 static int control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setup[8], void *data, u32 *got, u32 *status);
@@ -198,7 +211,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
         return -1;
     h->qh_ctrl->elem = PHYS(h, h->td);          /* (the controller takes it from the next frame on) */
     for (;;) {
-        u32 last = h->td[n - 1].ctrl;
+        u32 gen = usb_gen(), last = h->td[n - 1].ctrl;
         if (!(last & UHCI_TD_ACTIVE))
             break;
         for (i = 0; i + 1 < n; i++) {           /* the TDs done so far: an error ends it; a short IN packet */
@@ -220,7 +233,7 @@ static int uhci_control(struct hc *h, u32 addr, u32 maxp, int low, const u8 setu
             *status = last | 0x80000000u;       /* (a timeout: bit 31) */
             return -1;
         }
-        thread_sleep_until(timer_ticks() + 1);
+        doze(h, gen, 1);
     }
     h->qh_ctrl->elem = UHCI_LP_T;
     if (h->td[n - 1].ctrl & UHCI_TD_ERRORS) {
@@ -324,7 +337,7 @@ static void uhci_intr_arm(struct hc *h, struct usb_dev *d)
     t->buf = PHYS(h, h->int_buf + k * 64);
     t->token = USB_PID_IN | (u32)d->addr << 8 | (u32)(d->ep_in & 0xF) << 15 | (u32)(d->toggle & 1) << 19
                | ((u32)(d->ep_in_maxp ? d->ep_in_maxp - 1 : 0x7FF) & 0x7FF) << 21;
-    t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | (d->low ? UHCI_TD_LS : 0);
+    t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC | (d->low ? UHCI_TD_LS : 0);   /* (IOC: U8) */
     h->qh_int[k].elem = PHYS(h, t);
 }
 
@@ -358,10 +371,14 @@ static int uhci_intr_out(struct hc *h, struct usb_dev *d, const u8 *data, u32 le
     t->buf = PHYS(h, h->int_buf + (d->pipe - 1) * 64);
     t->token = USB_PID_OUT | (u32)d->addr << 8 | (u32)(d->ep_out & 0xF) << 15 | (u32)(d->toggle_out & 1) << 19
                | (len - 1) << 21;
-    t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3;
+    t->ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC;
     h->qh_int[d->pipe - 1].elem = PHYS(h, t);
-    while ((t->ctrl & UHCI_TD_ACTIVE) && timer_ticks() - t0 < 100)
-        thread_sleep_until(timer_ticks() + 1);
+    for (;;) {
+        u32 gen = usb_gen();
+        if (!(t->ctrl & UHCI_TD_ACTIVE) || timer_ticks() - t0 >= 100)
+            break;
+        doze(h, gen, 1);
+    }
     h->qh_int[d->pipe - 1].elem = UHCI_LP_T;
     if (t->ctrl & (UHCI_TD_ACTIVE | UHCI_TD_ERRORS)) {
         *status = t->ctrl;
@@ -731,6 +748,133 @@ void usb_nap(void)
         thread_sleep_until(timer_ticks() + 1);
 }
 
+/* ---- (U8) interrupts
+
+   Each controller's completion interrupt (UHCI's IOC and short packet, OHCI's done queue, EHCI's USBINT) on its
+   PCI line, through v86.c's chain of GLOS's handlers (step D2: the line may be shared with GLOS's other drivers
+   and with DOS's devices; vm_irq_mine says which of its interrupts were USB's). The handler clears the causes and
+   wakes whoever waits: the usb thread (a keyboard's, a mouse's or a pad's report in a pipe) and a transfer's
+   waiter. Before this the thread looked at its pipes every 2 ms, and a transfer at its TDs every tick. A wait
+   still ends after USB_DOZE ticks at most: a cause that doesn't interrupt (an EHCI transfer that came in short
+   before its last qTD) is found then. A controller whose interrupt never comes is polled again (irq_check). */
+#define USB_DOZE 4                      /* ticks */
+static struct waitq usb_q;
+static volatile u32 usb_gen_n;          /* the controllers' interrupts taken, and pokes */
+static volatile u8 vm_naps;             /* the VM's thread in a transfer's wait: its own wait queue woken too */
+
+u32 usb_gen(void) { return usb_gen_n; }
+
+static void usb_poke(void)              /* the thread looks again now: something for it that is no interrupt */
+{
+    u32 f = irq_save();
+    usb_gen_n++;
+    thread_wake(&usb_q);
+    irq_restore(f);
+}
+
+static void usb_irq(struct trapframe *tf)
+{
+    int i, mine = 0;
+    (void)tf;
+    for (i = 0; i < nhc; i++)
+        if (hc[i].irq_on && hc[i].ops->intr(&hc[i], 1)) {
+            hc[i].irqs++;
+            vm_irq_mine(hc[i].pci->irq);
+            mine = 1;
+        }
+    if (mine) {
+        usb_gen_n++;
+        thread_wake(&usb_q);
+        if (vm_naps)
+            thread_wake(&vm.waitq);
+    }
+}
+
+/* A wait in a transfer for its controller (as usb_nap: on the VM's thread, its own interrupts first), or with
+   plain set (UHCI's control transfers and reports out, which slept a tick on any thread), a sleep alone. */
+static void doze(struct hc *h, u32 gen, int plain)
+{
+    u32 f, until;
+    if (!h->irq_on || leaving) {
+        if (plain)
+            thread_sleep_until(timer_ticks() + 1);
+        else
+            usb_nap();
+        return;
+    }
+    if (current == vm.thread && !plain) {       /* (GLOS's DOS reading a stick for a program: vdos_disk_breathe,
+                                                   which the controller's interrupt now ends too) */
+        vm_naps++;
+        if (usb_gen_n == gen)
+            vdos_disk_breathe();
+        vm_naps--;
+        return;
+    }
+    f = irq_save();
+    until = timer_ticks() + USB_DOZE;
+    if (usb_gen_n == gen)
+        thread_wait(&usb_q, until ? until : 1);
+    irq_restore(f);
+}
+
+void usb_doze(struct hc *h, u32 gen) { doze(h, gen, 0); }
+
+/* A controller whose interrupt doesn't come: its causes still set at three looks running, 100 ms apart (its
+   handler clears them at once): its line masked (a storm's guard), routed elsewhere or nowhere. Polled from then
+   on, its interrupts off (not left asserting a line others share). */
+static void irq_check(struct hc *h)
+{
+    if (h->died && !h->died_said) {             /* (its interrupt's handler noted it; the log is the thread's) */
+        h->died_said = 1;
+        kprintf("GLOS-USB hc=%s error=stopped (its own fatal error: its devices wait in vain)\n", h->ops->name);
+    }
+    if (!h->irq_on)
+        return;
+    if (!h->ops->intr(h, 0)) {
+        h->irq_stale = 0;
+        return;
+    }
+    if (++h->irq_stale < 3)
+        return;
+    h->irq_on = 0;
+    h->ops->intr_on(h, 0);
+    h->ops->intr(h, 1);
+    kprintf("GLOS-USB irq=off hc=%s line=%u why=not-heard irqs=%u\n", h->ops->name, h->pci->irq, h->irqs);
+}
+
+/* Lines whose handlers are the kernel's own, not v86.c's chain: 0 the timer's, 2 the cascade, 8 the clock's
+   (timer.c); vm_claim_irq refuses them. A controller there is polled. (1 and 12, the keyboard controller's, are
+   shared: since main 8f38a8bc a claim there puts vkbc's handler first in the chain. 86Box's bf6 has its UHCI on
+   12, the PS/2 mouse's.) */
+#define LINES_NOT 0x0105u
+
+/* Each controller's interrupt on, its line taken into the chain first (dev.c's rule before it, as a network
+   card's: a DOS device on the line made quiet, or given the line's interrupts too): not with no line (0 or above
+   15) or a line of LINES_NOT, nor with [usb] irq = off (polled, as before U8). */
+static void irq_start(void)
+{
+    char v[8], with[12];
+    int i, off;
+    v[0] = 0;
+    kcfg_get("usb", "irq", v, sizeof v);
+    off = !strcmp(v, "off");
+    for (i = 0; i < nhc; i++) {
+        struct hc *h = &hc[i];
+        u32 irq = h->pci->irq;
+        if (!h->ops->intr || off || irq == 0 || irq >= 16 || (LINES_NOT >> irq & 1)) {
+            kprintf("GLOS-USB irq=polled hc=%s line=%u why=%s\n", h->ops->name, irq,
+                    off ? "config" : !h->ops->intr ? "none" : irq == 0 || irq >= 16 ? "no-line" : "kernel-line");
+            continue;
+        }
+        dev_take_line(h->pci, with, sizeof with);
+        h->ops->intr(h, 1);                     /* (causes left from before: cleared) */
+        vm_claim_irq((int)irq, usb_irq);
+        h->irq_on = 1;
+        h->ops->intr_on(h, 1);
+        kprintf("GLOS-USB irq=%u hc=%s\n", irq, h->ops->name);
+    }
+}
+
 /* One piece, n bytes (at most BULK_BUF) from or into the block's buffer: 0 (got: the bytes moved; a short IN
    packet ends it early), MSC_STALL, or -1 (another error, or nothing for five seconds). The endpoint's toggle
    moves on by the packets done. */
@@ -746,6 +890,7 @@ static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
         return -1;
     h->qh_bulk->elem = BPHYS(h, h->td_bulk);    /* (the controller takes it from the next frame on) */
     while (!end) {
+        u32 gen = usb_gen();
         for (i = done; i < cnt; i++) {
             u32 c = h->td_bulk[i].ctrl;
             if (c & UHCI_TD_ACTIVE)
@@ -768,7 +913,7 @@ static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
             r = -1;
             break;
         }
-        usb_nap();
+        doze(h, gen, 0);
     }
     h->qh_bulk->elem = UHCI_LP_T;
     *tog = (u8)((*tog + done) & 1);
@@ -1187,6 +1332,8 @@ static void usb_thread(void *arg)
     u32 last_scan = timer_ticks() - 1024, last_hubs = timer_ticks();
     (void)arg;
     for (;;) {
+        u32 gen = usb_gen();                    /* (before the pipes are looked at: an interrupt after it ends the
+                                                   wait below at once) */
         for (i = 0; i < nhc; i++)
             pipes_poll(&hc[i]);
         if (leds_due) {                         /* the LEDs a program set, to every USB keyboard */
@@ -1208,15 +1355,32 @@ static void usb_thread(void *arg)
             last_hubs = timer_ticks();
         /* (the pipes every 2 ms; the root ports every 100. With no pipe open, no device to hear from, the next scan
            at once: the 2 ms round was 500 thread switches a second for nothing on a PC whose keyboard and mouse
-           aren't USB's, 1.5% of a busy DOS program's time on bench A's Pentium II, P1, 2026-12-04) */
+           aren't USB's, 1.5% of a busy DOS program's time on bench A's Pentium II, P1, 2026-12-04. U8: a pipe on a
+           controller whose interrupt is on wakes the thread when it has a report; only a polled one's pipes keep
+           the 2 ms round. The hubs' second and a held key's repeat end the wait too.) */
         if (timer_ticks() - last_scan < 102) {
-            int open = 0;
-            for (i = 0; i < MAX_DEV && !open; i++)
-                open = dev[i].used && dev[i].pipe;
-            thread_sleep_until(open ? timer_ticks() + 2 : last_scan + 102);
+            int polled = 0, hubs = 0;
+            u32 until = last_scan + 102, f;
+            for (i = 0; i < MAX_DEV; i++)
+                if (dev[i].used && dev[i].pipe && !hc[dev[i].hc_i].irq_on)
+                    polled = 1;
+                else if (dev[i].used && dev[i].nports)
+                    hubs = 1;
+            if (polled)
+                until = timer_ticks() + 2;
+            if (hubs && (s32)(last_hubs + 1025 - until) < 0)
+                until = last_hubs + 1025;
+            if (rep_code && (s32)(rep_next - until) < 0)
+                until = rep_next;
+            f = irq_save();
+            if (usb_gen() == gen)
+                thread_wait(&usb_q, until ? until : 1);
+            irq_restore(f);
             continue;
         }
         last_scan = timer_ticks();
+        for (i = 0; i < nhc; i++)
+            irq_check(&hc[i]);
         for (i = 0; i < nhc; i++)
             for (p = 0; p < hc[i].ports && p < MAX_PORTS; p++) {
                 if (hc[i].ops->port_changed(&hc[i], p)) {   /* a change: whatever was there is gone, attempts
@@ -1255,9 +1419,30 @@ static u32 uhci_detail(struct hc *h, char *b, u32 room)
     return (u32)ksnprintf(b, room, "%u ports, its registers at %x\n", h->ports, h->io);
 }
 
+/* (U8) USBSTS's causes (set whether or not they interrupt: only an interrupt's are asked for), cleared by 1s. */
+static u32 uhci_intr(struct hc *h, int ack)
+{
+    u16 st = inw((u16)(h->io + USBSTS)) & STS_INTR;
+    if (st & 0x18)                              /* (host system error, process error: it halts) */
+        h->died = 1;
+    if (st && ack)
+        outw((u16)(h->io + USBSTS), st);
+    return st;
+}
+
+/* (U8) IOC, short packet and timeout/CRC (errors interrupt as they are), and the legacy register's routing of the
+   interrupt to the PCI line, which take() left off (the BIOS's SMI off with it). */
+static void uhci_intr_on(struct hc *h, int on)
+{
+    outw((u16)(h->io + USBINTR), on ? INTR_ON : 0);
+    if (h->legsup != 0xFFFF)
+        pci_write32(h->pci->bus, h->pci->dev, h->pci->fn, UHCI_LEGSUP, LEGSUP_CLEAR | (on ? LEGSUP_PIRQ : 0));
+}
+
 static const struct hcd_ops uhci_ops = {
     "uhci", uhci_control, uhci_intr_arm, uhci_intr_done, uhci_intr_off, uhci_intr_out, uhci_bulk_ready, uhci_bulk,
     uhci_port_changed, uhci_port_connected, uhci_port_reset, uhci_leave, uhci_stat, uhci_detail, 0, 0, 0,
+    uhci_intr, uhci_intr_on,
 };
 
 static int take(struct pci_dev *pd)
@@ -1359,6 +1544,7 @@ void usb_late(void)
     for (i = 0; i < MAX_HC && nhc < MAX_HC; i++)              /* (U4) EHCI's, after their companions: [usb] ehci on */
         if (ehci_drive(&hc[nhc], i) == 0)
             nhc++;
+    irq_start();
     if (nhc)
         thread_create("usb", PRIO_NORMAL, usb_thread, 0);
 }
@@ -1367,8 +1553,12 @@ void usb_leave(void)
 {
     int i;
     leaving = 1;                                /* (86Box's HCRESET never clears: reset() waits its 10 ms) */
-    for (i = 0; i < nhc; i++)
+    for (i = 0; i < nhc; i++) {
+        if (hc[i].irq_on)                       /* (U8: as the BIOS had them, no interrupt of ours) */
+            hc[i].ops->intr_on(&hc[i], 0);
+        hc[i].irq_on = 0;
         hc[i].ops->leave(&hc[i]);
+    }
     ehci_leave();                               /* (the ports back to EHCI, as the BIOS had them) */
 }
 
@@ -1419,8 +1609,12 @@ int usb_stat(char *b, u32 room)
     int i;
     if (!started || !nhc)
         return ksnprintf(b, room, "usb %s\n", !started ? "not-started" : "none");
-    for (i = 0; i < nhc && n < room; i++)
+    for (i = 0; i < nhc && n < room; i++) {
         n += hc[i].ops->stat(&hc[i], b + n, room - n);
+        if (n && n < room && b[n - 1] == '\n')    /* (U8) its interrupt: its line and how many, or polled */
+            n += (u32)(hc[i].irq_on ? ksnprintf(b + n - 1, room - n + 1, " irq=%u irqs=%u\n", hc[i].pci->irq, hc[i].irqs)
+                                    : ksnprintf(b + n - 1, room - n + 1, " irq=polled\n")) - 1;
+    }
     for (i = 0; i < MAX_DEV && n < room; i++)
         if (dev[i].used) {
             char w[16];
