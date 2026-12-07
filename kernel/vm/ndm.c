@@ -3419,7 +3419,11 @@ static void com_irq(void *owner)
 static void com_init(struct ndm *m)
 {
     int k, r = 0, want = ndm_com_real >= 1 && ndm_com_real <= 4 ? ndm_com_real - 1 : -1;
+    char v[8];
     m->com_real = -1;
+    if (m->name[0] && kcfg_profile_key(m->name, "serial", v, sizeof v) > 0     /* ([program X] serial = COM2; */
+        && (v[0] == 'C' || v[0] == 'c') && v[3] >= '1' && v[3] <= '4' && !v[4])   /* none: no port of the PC's by */
+        want = v[3] - '1';                                                         /* its profile) */
     if (want >= 0 && (r = real_open(m, want)) != 0)
         kprintf("GLOS-NDOS com%d real refused=%d prog=%s: the log's\n", want + 1, r, m->name);
     if (ndm_com_pair)
@@ -4187,7 +4191,6 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     m->line = m->screen == 2;
     vtext_reset(&m->vt);
     vvga_reset(&m->vga);
-    com_init(m);
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
     if (!(m->space = mm_space_new_low(m->frame, LOW_PAGES))) {
@@ -4199,6 +4202,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         kfree(m);
         return 0;
     }
+    com_init(m);                                /* (its ports: after the name, for its profile's serial; after every
+                                                   way out above, so that a PC's port it opens is given back) */
     /* The vector table, every vector at its ARPL (ARPL AX, AX: #UD in V86 mode); then DOS. */
     for (i = 0; i < 256; i++) {
         m->mem[i * 4] = (u8)(2 * i), m->mem[i * 4 + 1] = (u8)((2 * i) >> 8);

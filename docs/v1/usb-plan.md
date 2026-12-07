@@ -183,8 +183,10 @@ thread switches a second, cycles per interrupt, a keyboard's latency, a stick's 
   at the program's speed, opened when the machine starts and given back at its end; the line is one at a time
   (the Terminal's serial sessions use it too: a second asker is refused and gets the log). `glos com real N|off`
   picks it for the machines started after it (Loop A's ndcomreal: SERECHO in a machine answers a PING over
-  86Box's COM2 by its receive interrupt, twice, bf6 and 486dx2). Next: a setting in place of the test's switch,
-  the system VM's COM3/COM4 on GLOS's adapters' lines.
+  86Box's COM2 by its receive interrupt, twice, bf6 and 486dx2). **The setting (2026-12-07):** `[program X]
+  serial = none|COM1|COM2|COM3|COM4` (the Control Panel's Programs page, "Wired COM port", Alt+W): a program in its own
+  machine has that port of its own on the PC's port of the same number; none (the default) leaves the others
+  to the log (and the test's switch). Next: the system VM's COM3/COM4 on GLOS's adapters' lines.
 
 ### U10: USB Ethernet
 

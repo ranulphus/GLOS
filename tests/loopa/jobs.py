@@ -13655,25 +13655,30 @@ def ndos_comreal_case(profile, card):
     """U9 (usb-plan.md, 2026-12-06): a machine's COM2 on the PC's own COM2 (`glos com real 2`; uart.c's app line under
     vcom.c's 16550A), the PC's COM2 86Box's, bridged to a TCP port here (run.py --com2): SERECHO in a machine says
     "SERECHO ready" on it, the case answers "PING <n>", SERECHO's interrupt-driven receive takes it and it says
-    "PONG <n>" back; it ends with bad=0, and the line is given back (a second machine's open works)."""
+    "PONG <n>" back; it ends with bad=0, and the line is given back (a second machine's open works). The first
+    by its profile's setting ([program SERECHO.EXE] serial = COM2), the second by `glos com real 2` with the
+    setting none."""
     import socket
     import threading
     tag = "%s-%s" % (profile, card)
     name = "ndcomreal-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
-    cfg = batfile("ndcomreal-%s/GLOS.CFG" % tag, ["; jobs.py ndos, U9", "[program SERECHO.EXE]", "machine = 1"])
+    cfg = batfile("ndcomreal-%s/GLOS.CFG" % tag, ["; jobs.py ndos, U9", "[program SERECHO.EXE]", "machine = 1",
+                                                  "serial = COM2"])
     agent = Agent(name, profile, card, ["--com2", "--file", "build/ow/dos/SERECHO.EXE=/TEST/SERECHO.EXE",
                                         "--file", cfg + "=/TEST/GLOS.CFG",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks, info = {"listen": agent.listening()}, ""
     try:
         if checks["listen"]:
-            checks["real"] = agent.ssh("glos com real 2")[0] == 0
             port = cable_port(name)
             checks["port"] = port > 0
             for attempt in (1, 2):
                 res = {}
+                if attempt == 2:                # (the setting none, the test's switch instead)
+                    checks["setting-none"] = agent.ssh("glos config set program:SERECHO.EXE serial none")[0] == 0
+                    checks["real"] = agent.ssh("glos com real 2")[0] == 0
 
                 def run():
                     res["r"] = agent.ssh("C:\\TEST\\SERECHO.EXE", timeout=120)

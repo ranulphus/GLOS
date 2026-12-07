@@ -278,6 +278,8 @@ const struct cfg_key cfg_schema[] = {
       "program that asks the BIOS for its screen's size)" },
     { "program", "memory", CFG_NUMBER, CFG_PROGRAM, 0, 1048576, 0, "0", "&Memory (KB)",
       "The most DPMI memory it is given (0: no limit)" },
+    { "program", "serial", CFG_CHOICE, CFG_PROGRAM, 0, 0, "none|COM1|COM2|COM3|COM4", "none", "&Wired COM port",
+      "In its own machine: its COM port of that number wired to the PC's own (the others: GLOS's log)" },
     { "program", "group", CFG_TEXT, CFG_NOW, 0, 31, "line", "", "Gro&up",
       "Its group in the Start menu" },
     { "program", "path", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Pat&h",
