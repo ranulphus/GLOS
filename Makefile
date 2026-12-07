@@ -1056,7 +1056,7 @@ loopa-pkg: all build/apps/PKG.EXE build/host/mkcerts build/glos/CERTS.DAT build/
            check-deps
 	$(Q)python3 tests/loopa/jobs.py pkg -j $(JOBS)
 # M10 step D: the terminal's ssh, sftp and ssh-keygen against OpenSSH in a container (tests/sshd).
-loopa-sshc: all build/apps/TERM.EXE build/apps/FILES.EXE build/apps/DISKS.EXE $(SSH_EXES) check-deps
+loopa-sshc: all build/apps/TERM.EXE build/apps/FILES.EXE build/apps/DISKS.EXE check-deps     # (and SSH_EXES: below)
 	$(Q)python3 tests/loopa/jobs.py sshc -j $(JOBS)
 # M9's exit: the toolkit, the settings, console jobs, the apps, the Control Panel.
 loopa-m9: loopa-gui loopa-config loopa-console loopa-native loopa-control
@@ -1343,6 +1343,8 @@ build/apps/EDIT.EXE: apps/edit/edit.c apps/edit/ed.c apps/edit/ed.h build/sdk/li
 # SSH.EXE, SFTP.EXE and SSHKEY.EXE (apps/ssh; docs/v1/shell.md, S2c): the SSH client as programs run at a
 # terminal (API 2.1's GLOS_INIT_TERMINAL), one source built three ways.
 SSH_EXES := build/apps/SSH.EXE build/apps/SFTP.EXE build/apps/SSHKEY.EXE build/apps/TELNET.EXE build/apps/SERIAL.EXE
+loopa-sshc: $(SSH_EXES)                # (here, after SSH_EXES is set: a rule's prerequisites are expanded as make
+                                        # reads them, so above it was empty and a fresh tree's suite had no SSH.EXE)
 # TELNET.EXE and SERIAL.EXE (phase F): the same terminal (cli.c) with Telnet's client in the SSH client's place,
 # built twice: a computer's port, or a COM port.
 define telnet_exe
