@@ -832,19 +832,23 @@ void mm_init(struct bootinfo *bi)
         kpt_low[i] = (i << 12) | PTE_P | PTE_W;
     for (i = 0; i < pages; i++)
         kpt_kernel[0x100 + i] = (image_phys + (i << 12)) | PTE_P | PTE_W;
-    /* The frame bitmap's pages: in the kernel's page table just past the image, wherever in RAM they are. */
+    /* The frame bitmap's pages: in the kernel's page table just below the image (its first megabyte, which nothing
+       else uses: 32 pages for 4 GB at most), wherever in RAM they are. They followed the image until 2026-12-07,
+       sharing its 3 MB: with the image at 759 pages, a PC of more than about 1.1 GB (16 pages of bitmap for 2 GB)
+       stopped at GLOS-PANIC frame-bitmap before anything was on its screen (QEMU with 2 GB; the athlon64 bench's
+       freeze after GLOS-BOOT that morning). The image alone now has the 3 MB, whatever the memory. */
     frames = frames_present(bi);
     bits_bytes = (frames + 31) / 32 * 4;
     bits_pages = (bits_bytes + PAGE_SIZE - 1) / PAGE_SIZE;
     bits_phys = bitmap_home(bi, bits_pages * PAGE_SIZE, image_phys + pages * PAGE_SIZE);
-    if (!frames || !bits_phys || 0x100 + pages + bits_pages > 1024) {
-        kprintf("GLOS-PANIC frame-bitmap frames=%u pages=%u home=%x\n", frames, bits_pages, bits_phys);
+    if (!frames || !bits_phys || bits_pages > 0x100 || 0x100 + pages > 1024) {
+        kprintf("GLOS-PANIC frame-bitmap frames=%u pages=%u home=%x image=%u\n", frames, bits_pages, bits_phys, pages);
         for (;;)
             hlt();
     }
     for (i = 0; i < bits_pages; i++)
-        kpt_kernel[0x100 + pages + i] = (bits_phys + (i << 12)) | PTE_P | PTE_W;
-    frame_bits = (u32 *)((u32)__kernel_start + pages * PAGE_SIZE);
+        kpt_kernel[0x100 - bits_pages + i] = (bits_phys + (i << 12)) | PTE_P | PTE_W;
+    frame_bits = (u32 *)((u32)__kernel_start - bits_pages * PAGE_SIZE);
     kpd[0] = kernel_phys(kpt_low) | PTE_P | PTE_W;
     kpd[VMLOW_BASE >> 22] = kernel_phys(kpt_low) | PTE_P | PTE_W;     /* (the same table, the kernel's alone) */
     for (i = 0; i < NDM_SLOTS / 4; i++)

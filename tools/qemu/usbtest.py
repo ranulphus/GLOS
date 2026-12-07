@@ -11,7 +11,8 @@ stick's file read (TYPE); 1 MB put on C: by SFTP, copied to the stick and back, 
 copy's speed); the stick pulled out (QEMU's monitor, device_del): its letter gone; put back (device_add): its
 letter again and the copied file still there. ehci: the image's GLOS.CFG gets [usb] ehci = on first (off by
 default, docs/v1/usb-storage.md U4). USBTEST_IRQ=off: [usb] irq = off too (the controllers polled, as before U8's
-interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. WORKDIR
+interrupts). USBTEST_TRACE=usb_ohci_die,usb_ohci_td_*: QEMU's trace events, into qemu-usb-HOW.out. USBTEST_MEM=MB:
+the PC's memory (256 unless set). WORKDIR
 (default ./build/qemu) holds the copies, the logs, the test key."""
 import hashlib
 import os
@@ -87,7 +88,8 @@ def main():
         if r.returncode:
             say("%s: FAIL GLOS.CFG: %s" % (how, r.stderr[-200:]))
             return 1
-    q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
+    q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m",
+                          os.environ.get("USBTEST_MEM", "256"),
                           "-drive", "file=%s,format=raw,if=ide" % img,
                           "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % port,
                           "-device", "%s,id=usbc" % CTRL[how],
