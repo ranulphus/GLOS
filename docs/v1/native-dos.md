@@ -1990,6 +1990,38 @@ LINE started as a machine's program, part one's machinery doing the rest:
   - ECHOARGS piped into CONIN (two machines, a stage each);
   - CONIN with its output redirected, in a machine where it was the system VM's.
 
+### N6g.5: every DOS program in a machine by default (2026-12-08, branch n6g5)
+
+**The owner's choices (2026-12-08, the question tool):** "Default on, checked first": a setting, on by default, with
+the gate and the game census run with it on and what breaks fixed, then bench checks on A, the P3 and the 486
+(each with the owner's OK: GLOS main there, DOS-GL's runner) before it is pushed. Windowed DOS-GL: "Window on
+desktop, else machine". Asked alongside: whether a full-screen DOS program still gets the video hardware
+directly. Yes (N6f): its VRAM, LFB and the card's MMIO BARs are mapped in, mode sets go to the card's own BIOS,
+and DMA works through VDS. The VGA ports are trapped and passed to the card, and are to be opened directly if the
+486's mode X measures too slow.
+
+**Part one, the shell's programs** (`shsess.c`'s `machine_wanted`, the one place the shell decides; N6g.1's, N6g.3's
+and the no-terminal path's checks all ask it):
+- **The profile's own `machine`** (1 or 0), where it is set: 0 is the way back for a program that needs the system
+  VM.
+- **Else `[dos] machines`** (the DOS page, "Machine for every program"; on by default): a machine. The exceptions
+  stay in the system VM:
+  - a profile's `direct = 1` (the system VM's direct mode);
+  - a GLOS app, by its mark (GLOS's libglos puts "GLOS-APP" in every app's .data). GLOS's API is the system VM's
+    until N6g.6;
+  - a program that may open a desktop window (DOS-GL's "GLOS-GLW" mark) while the desktop is up
+    (`display_desktop_bpp()`), to keep its GLWIN window.
+
+  `exe.c`'s `dos_exe_glos_kind` reads the mark from the EXE's COFF headers and its .data alone, natively (a .COM,
+  or a file not on a fixed drive, has none).
+- **`glos kill` with no number** now ends the one machine running when the system VM runs no job. With several it
+  says so: `glos ndos kill N`.
+- **Not yet:** the programs the desktop starts (the Start menu, the file manager's open) and the PC's own console's
+  (lcon: a full-screen machine with its keyboard) are part two.
+- **Survey so far** (natively, the default on): the sess suite 28/28. `sess-agent` tests the system VM's sessions
+  (their GLOS-SESSION lines, the system VM's kill), so its GLOS.CFG keeps `[dos] machines = off`. `ndcmd` adds the
+  machine kill (CONIN wait 60, `glos kill`, its client 255).
+
 ### N6g.4: a machine's AUTOEXECs, its resident programs its own (2026-12-08, branch n6g4)
 
 As the owner chose (2026-12-02): a `[dos] autoexec` every machine runs first, and a profile's own.

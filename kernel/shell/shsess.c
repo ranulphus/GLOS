@@ -33,6 +33,10 @@
 #include "agent.h"
 #include "clock.h"
 #include "cmdcom.h"
+#include "display.h"
+#include "kfile.h"
+#include "../fs/fsv.h"
+#include "../ndos/exe.h"
 #include "dos.h"
 #include "io.h"
 #include "kapi.h"
@@ -1542,12 +1546,55 @@ u32 shsess_machine_id(struct shsess *s)
     return id;
 }
 
-/* (N6g.3 part two) Whether a profile says machine = 1: a program's (its name), or COMMAND.COM's (lines run whole). */
+/* (N6g.5) What an EXE is by the mark in its .data (exe.c's dos_exe_glos_kind): 1 a GLOS app, 2 a program that may
+   have a desktop window (DOS-GL's GLWIN), 0 neither (or not read: a .COM, a file not on a fixed drive). Read
+   natively, its headers and .data alone. */
+static long kind_rd(void *ctx, unsigned long off, void *buf, unsigned long n)
+{
+    struct fsv_file *f = ctx;
+    return fsv_seek(f, off) != 0 ? -1 : fsv_read(f, buf, n);
+}
+
+static int exe_kind(const char *prog)
+{
+    const char *rest;
+    struct fsv_vol *v = kfile_volume(prog, &rest);
+    struct fsv_file *f;
+    int k = 0;
+
+    if (!v || !(f = kmalloc(sizeof *f)))
+        return 0;
+    if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
+        k = dos_exe_glos_kind(kind_rd, f);
+        fsv_close(f);
+    }
+    kfree(f);
+    return k < 0 ? 0 : k;
+}
+
+/* (N6g.5, the owner's choice of 2026-12-08: "Default on, checked first"; windowed DOS-GL: "Window on desktop, else
+   machine") Whether a program runs in a machine of its own, natively. Its profile's `machine` says, 1 or 0 (the
+   way back), where it is set. Else [dos] machines (on by default: every DOS program in a machine), but for what
+   a machine can't be for yet: a profile's direct = 1 (the system VM's direct mode), a GLOS app (its mark: GLOS's
+   API is the system VM's until N6g.6), and a program that may have a desktop window while the desktop is up
+   (DOS-GL's GLWIN window, the system VM's). A name with no folder (as typed, not found yet) is answered by its
+   profile and the setting alone. */
 static int machine_wanted(const char *prog)
 {
-    const char *b = strrchr(prog, '\\');
+    const char *b = strrchr(prog, '\\'), *name = b ? b + 1 : prog;
     char v[8];
-    return kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1';
+    int k;
+
+    if (kcfg_profile_key(name, "machine", v, sizeof v) == 1)
+        return v[0] == '1';
+    if (kcfg_profile_key(name, "direct", v, sizeof v) == 1 && v[0] == '1')
+        return 0;
+    if (kcfg_get("dos", "machines", v, sizeof v) >= 0 && !strcmp(v, "off"))
+        return 0;
+    if (!b)
+        return 1;
+    k = exe_kind(prog);
+    return !(k == 1 || (k == 2 && display_desktop_bpp() != 0));
 }
 
 /* ... and GLOS's COMMAND.COM run /C line in a machine of its own (part one's: the line's programs its children
@@ -1625,7 +1672,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
         struct ndm *m;
         int e, want = 0;
 
-        if (kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1') {     /* (1: found) */
+        if (machine_wanted(prog)) {             /* (N6g.5: its profile, else [dos] machines and what it is) */
             want = 1;
             if (cwd[0] && cwd[1] == ':')        /* (the shell's folders have their drive: "C:\\GUI") */
                 sh_fmt(dir, sizeof dir, "%s", cwd);
@@ -2235,15 +2282,15 @@ static int h_own_machine(void *ctx, const char *prog)
 
     if (s->tty || s->local || s->via || !vdos_on() || !n || n > 12 || (n > 4 && !strcmp(name + n - 4, ".BAT")))
         return 0;
-    if (strchr(name, '.'))
-        return kcfg_profile_key(name, "machine", v, sizeof v) == 1 && v[0] == '1';
+    if (strchr(name, '.'))                      /* (N6g.5: found, with its folder, its kind too: machine_wanted) */
+        return machine_wanted(b ? prog : name);
     for (i = 0; i < 2; i++) {                   /* (a name typed with no extension: a .COM's profile, or an .EXE's) */
         memcpy(with, name, n);
         memcpy(with + n, i ? ".EXE" : ".COM", 5);
-        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1 && v[0] == '1')
-            return 1;
+        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1)
+            return v[0] == '1';
     }
-    return 0;
+    return machine_wanted(name);                /* (no profile: [dos] machines; the file's kind once found) */
 }
 
 static void *h_alloc(void *ctx, unsigned n) { (void)ctx; return kmalloc(n); }

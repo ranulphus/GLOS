@@ -6574,8 +6574,8 @@ def sess_agent(profile, card):
     --direct runs ENABLE at IOPL 3, --profile gives NOPROF.EXE PROFCHK's profile, --exclusive and --app
     run it as plain does, and an unknown profile and no command are refused with status 2."""
     tag = "agent-%s-%s" % (profile, card)
-    cfg = batfile("sess-%s/GLOS.CFG" % tag, PROF_CFG)
-    agent = Agent("sess-" + tag, profile, card, SESS_FILES + [
+    cfg = batfile("sess-%s/GLOS.CFG" % tag, PROF_CFG + ["[dos]", "machines = off"])  # (N6g.5: the system VM's
+    agent = Agent("sess-" + tag, profile, card, SESS_FILES + [                       # sessions are this case's)
         "--file", cfg + "=/TEST/GLOS.CFG", "--file", "build/dj/djtst/ENABLE.EXE=/TEST/ENABLE.EXE",
         "--file", "build/dj/PROFCHK.EXE=/TEST/NOPROF.EXE",
         "--cmd", "SERSAY HX-START sess", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
@@ -14001,6 +14001,25 @@ def ndos_cmd_case(profile, card):
             log = agent.log()
             checks["ended-2"] = log.count("GLOS-COMMAND begin") == log.count("GLOS-COMMAND end") \
                 and "GLOS-COMMAND gone" not in log
+            # N6g.5: `glos kill` with no number ends the one machine running (the system VM runs no job)
+            import threading
+            res, n0 = {}, agent.log().count("GLOS-NDOS start prog=CONIN.EXE")
+
+            def waiter():
+                res["r"] = agent.ssh("C:\\TEST\\CONIN.EXE wait 60", timeout=120)
+            t = threading.Thread(target=waiter)
+            t.start()
+            t0 = time.time()
+            while time.time() - t0 < 60 and agent.log().count("GLOS-NDOS start prog=CONIN.EXE") == n0:
+                time.sleep(0.5)
+            time.sleep(1)
+            krc = agent.ssh("glos kill")[0]
+            t.join(120)
+            r = res.get("r") or (0, "", "")
+            checks["kill-machine"] = krc == 0 and r[0] == 255 \
+                and re.search(r"GLOS-NDOS end prog=CONIN.EXE code=255 why=stopped", agent.log()) is not None
+            if not checks["kill-machine"]:
+                info += " kill=%r/%r" % (krc, r[0])
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

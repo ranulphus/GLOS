@@ -29,6 +29,7 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
    it (glos ndos kill id): 0, or -1 (no such machine). */
 u32 ndm_list(char *buf, u32 room);
 int ndm_kill(u32 id);
+int ndm_kill_one(void);                         /* (N6g.5) the one machine running: 0, -1 none, -2 several */
 u32 ndm_id(const struct ndm *m);
 struct iso_vol;
 int ndm_cd_open(const struct iso_vol *v);      /* a machine has a file open on that CD volume (N6g.2) */

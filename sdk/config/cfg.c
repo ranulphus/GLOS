@@ -278,6 +278,10 @@ const struct cfg_key cfg_schema[] = {
       "The most memory a plain DOS program is given of each kind (DPMI, XMS, EMS), in a machine or the system VM: "
       "some fail with more. GLOS apps and DOS-GL's programs have no limit; a program's profile may say otherwise; "
       "none: no limit" },
+    { "dos", "machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "Machine for &every program",
+      "Natively, every DOS program in a machine of its own (a profile's machine = 0 keeps one in the system VM, as do "
+      "GLOS's apps, a profile's direct mode, and DOS-GL's windowed programs while the desktop is up); off: only those "
+      "whose profile says machine = 1" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },

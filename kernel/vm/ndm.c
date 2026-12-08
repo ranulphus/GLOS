@@ -876,6 +876,22 @@ int ndm_kill(u32 id)
     return m ? 0 : -1;
 }
 
+/* (N6g.5) `glos kill` with no number while the system VM runs no job (every program in a machine by default): the
+   one machine running, killed. 0; -1 none runs; -2 several do (glos kill can't say which: glos ndos kill N). */
+int ndm_kill_one(void)
+{
+    u32 f = irq_save(), n = 0, id = 0;
+    struct ndm *m;
+
+    for (m = machines; m; m = m->next)
+        if (!m->stop && !m->done)
+            n++, id = m->id;
+    irq_restore(f);
+    if (n != 1)
+        return n ? -2 : -1;
+    return ndm_kill(id);
+}
+
 /* ---- its end: every file it left open closed (that may write, so with interrupts on), its memory freed */
 
 static void end(struct ndm *m, int code, const char *why)
