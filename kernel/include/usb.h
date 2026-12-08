@@ -86,6 +86,7 @@ u32 ohci_control_tds(struct ohci_td *td, u32 max, u32 td_phys, const u8 setup[8]
 u32 ohci_bulk_tds(struct ohci_td *td, u32 max, u32 td_phys, int in, u32 data_phys, u32 len, u32 tail_phys);
 /* The bytes a retired TD moved. */
 u32 ohci_td_moved(const struct ohci_td *td);
+u32 ohci_zlp_td(struct ohci_td *td, u32 tail_phys);    /* (U10) a zero-length packet out: one TD */
 
 /* EHCI's queue head and queue element transfer descriptor (the EHCI specification 1.0, §3.6 and §3.5): a qTD is 32
    bytes, 32-byte aligned, five buffer pages (20 KB at most, less the first page's offset); a QH is 48 bytes for the

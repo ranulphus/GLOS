@@ -116,7 +116,7 @@ def main():
         return None
 
     try:
-        m = wait(r"GLOS-USB net=1 is=net-ecm mac=([0-9a-f:]+)", 120)
+        m = wait(r"GLOS-USB net=1 is=net-ecm mac=([0-9a-f:]+) ", 120)  # (to its space: a line read half written)
         checks["found"] = m is not None and m.group(1) == "40:54:00:12:34:56"
         checks["dhcp"] = wait(r"GLOS-NET dhcp ip=10\.0\.2\.15", 120) is not None
         info.append(" ".join(re.findall(r"GLOS-USB [^\n]*net[^\n]*|GLOS-NET dhcp[^\n]*", log()))[:300])

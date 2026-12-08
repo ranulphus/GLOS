@@ -58,6 +58,13 @@ u32 ohci_bulk_tds(struct ohci_td *td, u32 max, u32 td_phys, int in, u32 data_phy
     return n;
 }
 
+/* (U10) A zero-length packet out, ending a send of whole packets: one TD */
+u32 ohci_zlp_td(struct ohci_td *td, u32 tail_phys)
+{
+    td_set(td, TD_OUT | TD_T_ED, 0, 0, tail_phys);
+    return 1;
+}
+
 u32 ohci_td_moved(const struct ohci_td *td)
 {
     if (!td->len || !td->cbp)

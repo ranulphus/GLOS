@@ -378,6 +378,13 @@ shared with the e100), and a USB keyboard's or pad's latency.
       23 s, so GLOS's SFTP writes are the limit there, not USB. Down took 1.7 s (620 KB/s): one frame a transfer.
     - Pulled out: `GLOS-NET card gone`. Put back: `arrived`, DHCP again, SSH again.
   - **Next:** several queued frames in one send transfer (the bus's 1.2 MB/s), then U10.2 OHCI and U10.3 EHCI.
+- **U10.2 as built (2026-12-08, branch u10-ohci): OHCI's streams.** An ED each on the bulk list, after the
+  storage's ED and the OUT slot's, in a block of their own.
+  - A frame is one TD: up to 4 KB a TD, the controller cutting it into packets. A receive's buffer rounding lets a
+    short packet end it.
+  - A send of whole packets gets a zero-length TD (`ohci_zlp_td`). The toggles are the EDs' carry.
+  - QEMU (`make loopa-qemu-net`, now uhci and ohci): both PASS. On OHCI, 1 MB down took 0.9 s (1.1 MB/s: about
+    the bus's own) and up 8.2 s (GLOS's SFTP writes, as on UHCI).
 
 ### Later, not in this plan
 

@@ -336,6 +336,99 @@ static void ohci_out_off(struct hc *h, u32 k)
 
 static int ohci_bulk_ready(struct hc *h) { return h->bulk_buf ? 0 : -1; }
 
+/* ---- (U10) a network adapter's streams: an ED each on the bulk list after the storage's and the OUT slot's, a TD a
+   frame (4 KB a TD: the controller cuts it into packets; a receive's rounding lets a short packet end it), a
+   zero-length TD after a send of whole packets, and a dummy; a STREAM_BUF buffer each. A block of their own, made
+   at the first. */
+
+#define S_ED(h, w) ((struct ohci_ed *)((h)->stream + 16 * (w)))
+#define S_TD(h, w) ((struct ohci_td *)((h)->stream + 64 + 64 * (w)))      /* (four each: 16 bytes a TD) */
+#define S_BUF(h, w) ((h)->stream + 256 + (w) * STREAM_BUF)
+#define SP(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
+
+static int stream_ready(struct hc *h)
+{
+    struct ohci *o = h->priv;
+    int w;
+
+    if (h->stream)
+        return 0;
+    if (!(h->stream = dma_alloc((256 + 2 * STREAM_BUF + 4095) / 4096, &h->stream_phys)))
+        return -1;
+    for (w = 0; w < 2; w++) {
+        S_ED(h, w)->info = OHCI_ED_SKIP;
+        S_ED(h, w)->headp = S_ED(h, w)->tailp = SP(h, &S_TD(h, w)[3]);
+    }
+    S_ED(h, 0)->next = SP(h, S_ED(h, 1));
+    S_ED(h, 1)->next = 0;
+    o->ed_out->next = SP(h, S_ED(h, 0));        /* (the bulk list's last: after the storage's ED and the OUT slot's) */
+    return 0;
+}
+
+static int ohci_stream_start(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len)
+{
+    struct ohci *o = h->priv;
+    struct ohci_td *t;
+    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF, n;
+
+    if (!maxp || len > STREAM_BUF || stream_ready(h) != 0)
+        return -1;
+    t = S_TD(h, which);
+    if (!in && len)
+        memcpy(S_BUF(h, 1), data, len);
+    n = len ? ohci_bulk_tds(t, 1, SP(h, t), (int)in, SP(h, S_BUF(h, which)), len, SP(h, &t[1])) : 0;
+    if (len && !n)
+        return -1;
+    if (!in && (!len || len % maxp == 0)) {     /* (a send of whole packets: a zero-length one ends it) */
+        if (n)
+            t[0].next = SP(h, &t[1]);
+        n += ohci_zlp_td(&t[n], SP(h, &t[n + 1]));
+    }
+    td_now(&t[n - 1]);
+    h->stream_n[which] = n;
+    queue(S_ED(h, which), ohci_ed_info(d->addr, ep, 0, d->low, maxp), SP(h, t), SP(h, &t[n]),
+          (in ? d->tog_bin : d->tog_bout) & 1);
+    R(o, HcCommandStatus) = CS_BLF;
+    return 0;
+}
+
+static int ohci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
+{
+    struct ohci_ed *ed;
+    struct ohci_td *t;
+    u32 n = h->stream_n[which], moved = 0, i;
+    int r;
+
+    if (!h->stream || !n)
+        return -1;
+    ed = S_ED(h, which), t = S_TD(h, which);
+    if ((r = retired(ed, t, n)) < 0)
+        return 0;                               /* (still going: a receive waits for the device's next frame) */
+    unqueue(ed, 0);
+    h->stream_n[which] = 0;
+    if (which == 0)
+        d->tog_bin = (ed->headp & OHCI_ED_CARRY) ? 1 : 0;
+    else
+        d->tog_bout = (ed->headp & OHCI_ED_CARRY) ? 1 : 0;
+    if (r != 0)
+        return -1;
+    for (i = 0; i < n; i++)
+        moved += ohci_td_moved(&t[i]);
+    if (which == 0 && out)
+        memcpy(out, S_BUF(h, 0), moved < room ? moved : room);
+    *got = moved;
+    return 1;
+}
+
+static void ohci_stream_off(struct hc *h)
+{
+    if (!h->stream)
+        return;
+    unqueue(S_ED(h, 0), 1);
+    unqueue(S_ED(h, 1), 1);
+    h->stream_n[0] = h->stream_n[1] = 0;
+}
+
 static int ohci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
 {
     struct ohci *o = h->priv;
@@ -456,7 +549,7 @@ static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
     ohci_intr, ohci_intr_on, ohci_out_start, ohci_out_done, ohci_out_off, ohci_in_start, ohci_in_done,
-    0, 0, 0,                                    /* (U10's streams: OHCI's next, U10.2) */
+    ohci_stream_start, ohci_stream_done, ohci_stream_off,
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

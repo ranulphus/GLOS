@@ -1044,13 +1044,13 @@ loopa-qemu-usb: all
 # U9 (docs/v1/usb-plan.md): a USB RS232 adapter in QEMU (tools/qemu/sertest.py): QEMU's usb-serial (an FTDI FT232)
 # on UHCI and on OHCI, bytes both ways at 9600 and 115,200, pulled out and put back. The build host's, as above.
 # U10 (docs/v1/usb-plan.md): a USB network adapter in QEMU (tools/qemu/nettest.py): QEMU's usb-net (CDC-ECM in its
-# second configuration) as the PC's only card on UHCI: DHCP, SSH and 1 MB by SFTP each way through it, pulled out
+# second configuration) as the PC's only card on UHCI and OHCI: DHCP, SSH and 1 MB by SFTP each way through it, pulled out
 # and put back. The build host's, as above.
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
-	$(Q)python3 tools/qemu/nettest.py uhci 0
+	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/nettest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
