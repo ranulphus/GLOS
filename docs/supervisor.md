@@ -865,7 +865,9 @@ A program's profile is a section of GLOS.CFG (beside GLOS.EXE), like a Windows P
 ; added to (or replacing in) the environment GAME.EXE starts with; repeatable
 env    = BLASTER=A220 I5 D1 T4
 env    = PATH=C:\GAME;C:\DOS
-; the most memory its DPMI context may hold, in KB (0500h reports no more; 0501h fails past it)
+; the most memory it is given of each kind (DPMI, XMS, EMS), in KB (0500h and XMS's 08h/88h report no more;
+; 0501h fails past it); auto: [dos] memory (64 MB) for a plain DOS program, none for an app or a DOS-GL program;
+; none: no limit (docs/v1/native-dos.md, "Memory for DOS programs")
 memory = 8192
 ; the session runs at IOPL 3 (E3, §9.7)
 direct = 1
@@ -882,7 +884,9 @@ direct = 1
   21h 48h) and points the EXEC block at it; DOS copies it for the program as usual. At the session's end GLOS
   frees the block and puts the EXEC block's word back.
 - **memory:** the DPMI context made during the session holds at most that many frames: `commit()` stops there
-  and 0500h's figures are capped.
+  and 0500h's figures are capped. The system VM's XMS is capped the same while the session runs. Since 2026-12-08
+  a profile without it (`auto`) takes its program's kind's: `[dos] memory` (64 MB) for a plain DOS program, no cap
+  for a GLOS app or a DOS-GL program (docs/v1/native-dos.md, "Memory for DOS programs").
 - **Tests.** `jobs.py sess` (`sess-prof-*`): PROFCHK (DJGPP) under a profile, and the same program as
   NOPROF.EXE without one.
 

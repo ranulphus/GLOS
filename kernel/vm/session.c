@@ -46,10 +46,12 @@
 #include "joy.h"
 #include "kprintf.h"
 #include "mixer.h"
+#include "mm.h"
 #include "vsbdev.h"
 #include "session.h"
 #include "shot.h"
 #include "timer.h"
+#include "vdos.h"
 #include "vm.h"
 
 static struct session {
@@ -78,6 +80,7 @@ static struct session {
     u32 env_pb;                                 /* the EXEC block (linear) */
     u32 t0;
     u32 n;
+    u32 cap_kb;                                 /* its memory's cap (session_cap_kb): KB, 0 none */
 } ses;
 
 static int is_session_parent(u16 psp)
@@ -504,13 +507,28 @@ static int marked(const struct trapframe *tf)
     return ok;
 }
 
+/* A session's program's kind, for its memory's cap: an app's by its mark or glos run --app (hint); natively the
+   rest by its file, read by GLOS's DOS (vdos_exe_kind); hosted, where DOS's files are DOS's to read, a plain
+   program's (0). */
+struct sys_kind {
+    int hint, kind;
+    char path[128];
+};
+
+static int sys_kind_of(void *ctx)
+{
+    struct sys_kind *q = ctx;
+    int k = q->hint ? 1 : vdos_exe_kind(q->path);
+    return q->kind = k < 0 ? 0 : k;
+}
+
 /* INT 21h 4B00h from V86 code (DS:DX the program). */
 void session_exec(const struct trapframe *tf)
 {
     struct rmregs r;
     u16 psp = vm_current_psp();
-    u32 path = vm_lin(tf->v86_ds, tf->edx), i, b = 0;
-    int hint, mark;
+    u32 path = vm_lin(tf->v86_ds, tf->edx), i, b = 0, cap;
+    int hint, mark, kind;
     if (ses.active && psp == ses.parent)
         end("next-exec");                       /* the last one's EXEC failed */
     if (ses.active || !is_session_parent(psp) || (tf->eax & 0xFF) != 0)
@@ -536,6 +554,19 @@ void session_exec(const struct trapframe *tf)
        400 on the 486 one time in five when another app started beside it. */
     mark = marked(tf);
     hint = (psp == vm.loader_psp && job.app) || mark;
+    {                                           /* (its memory's cap: its profile's, else its kind's, read from its
+                                                   file natively: now, as its mark is, for the same reason) */
+        struct sys_kind q;
+        struct bi_profile tmp;
+        const struct bi_profile *p = profile_for(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog,
+                                                 &tmp);
+        q.hint = hint, q.kind = -1;
+        for (i = 0; i < sizeof q.path - 1 && vm_rd8(path + i); i++)
+            q.path[i] = (char)vm_rd8(path + i);
+        q.path[i] = 0;
+        cap = session_cap_kb(p ? p->memory_kb : 0, sys_kind_of, &q);
+        kind = q.kind;
+    }
     ses.t0 = timer_ticks() | 1;
     ses.hint = (u8)hint;
     ses.console = (u8)(psp == vm.loader_psp && job.console && !hint);   /* (with no desktop too: a login's program
@@ -565,6 +596,9 @@ void session_exec(const struct trapframe *tf)
     ses.grab = 0;
     ses.n++;
     ses.prof = profile_for(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog, &ses.prof_copy);
+    ses.cap_kb = cap;
+    if (cap)
+        kprintf("GLOS-SESSION memory prog=%s cap_kb=%u kind=%d\n", ses.prog, cap, kind);
     /* (display modes M10: 80x25 for it, unless its profile keeps the console's wide text: [program NAME]
        text_mode = keep) */
     if (!ses.console && !ses.hint) {
@@ -752,7 +786,42 @@ int session_pauses(void)
     return ses.active && (!ses.hint || ses.exclusive || vm.direct || ses.grab || timer_ticks() - ses.t0 >= 2048);
 }
 
-u32 session_memory_kb(void) { return ses.active && ses.prof ? ses.prof->memory_kb : 0; }
+u32 session_memory_kb(void) { return ses.active ? ses.cap_kb : 0; }
+
+/* Memory for DOS programs (the owner's of 2026-12-08: "certain DOS applications don't play well with large amounts
+   of RAM and some of the hosts may have 2 or 3 gigabytes"): a plain DOS program, one with neither mark (kind 0),
+   is given at most [dos] memory of each kind, 64 MB unless set: a DOS extender's or a game's count of free memory
+   in a signed 16 or 32 bits, a buffer sized by it, a table of its pages. GLOS's apps and DOS-GL's programs are
+   GLOS's own and take what they need (kind 1, 2). A profile's memory says otherwise for its program: a number,
+   or none. Wherever the program runs: a machine's DPMI, XMS and EMS (ndm.c), the system VM's DPMI and XMS while
+   its session runs (xms.c). Nothing top-level (no session) keeps no cap, as before. */
+#define DOS_MEMORY_KB 65536u
+
+u32 session_cap_kb(u32 prof_kb, int (*kind_of)(void *ctx), void *ctx)
+{
+    char v[16];
+    u32 n = 0;
+    const char *q = v;
+
+    if (prof_kb == BI_MEM_NONE)
+        return 0;
+    if (prof_kb)
+        return prof_kb;
+    if (kcfg_get("dos", "memory", v, sizeof v) <= 0)
+        n = DOS_MEMORY_KB;                      /* (not set, or GLOS.CFG not read yet) */
+    else if ((v[0] | 32) == 'n')
+        return 0;                               /* (none) */
+    else {
+        while (*q >= '0' && *q <= '9')
+            n = n * 10 + (u32)(*q++ - '0');
+        if (!n)
+            n = DOS_MEMORY_KB;
+    }
+    if (pmm_total_frames() <= n / 4)
+        return n;                               /* (a PC with no more than that: no file read for a cap that can't
+                                                   hold anything back, a 486's, Loop A's 64 MB) */
+    return kind_of && kind_of(ctx) > 0 ? 0 : n;
+}
 
 int session_direct(void)
 {

@@ -195,6 +195,11 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "memory", "stub_page", "C800", 1 }, { "memory", "stub_page", "EF00", 1 }, { "memory", "stub_page", "C000", 0 },
     { "memory", "stub_page", "F000", 0 }, { "memory", "stub_page", "D880", 0 }, { "memory", "stub_page", "D8000", 0 },
     { "memory", "stub_page", "on", 0 },
+    { "program FWHEEL.EXE", "memory", "auto", 1 }, { "program FWHEEL.EXE", "memory", "none", 1 },
+    { "program FWHEEL.EXE", "memory", "0", 1 }, { "program FWHEEL.EXE", "memory", "4194304", 1 },
+    { "program FWHEEL.EXE", "memory", "4194305", 0 }, { "program FWHEEL.EXE", "memory", "off", 0 },
+    { "dos", "memory", "65536", 1 }, { "dos", "memory", "none", 1 }, { "dos", "memory", "1024", 1 },
+    { "dos", "memory", "1023", 0 }, { "dos", "memory", "auto", 0 }, { "dos", "memory", "0", 0 },
 };
 
 static const char *const before[] = {
@@ -305,6 +310,16 @@ int main(void)
           && !strcmp(p.env + 4, "D=4") && !(p.flags & BI_PROF_DIRECT), "FWHEEL.EXE's profile");
     CHECK(kcfg_profile("DOOM", &p) == 0 && p.memory_kb == 8192, "DOOM's profile by its name alone");
     CHECK(kcfg_profile("OTHER.EXE", &p) == -1, "no profile");
+    {                                           /* memory: auto (0) and none (BI_MEM_NONE), 2026-12-08 */
+        CHECK(kcfg_profile("FWHEEL.EXE", &p) == 0 && p.memory_kb == 0, "no memory: auto (0)");
+        CHECK(kcfg_set("program DOOM.EXE", "memory", "none", why, sizeof why) == CFG_PROGRAM
+              && kcfg_profile("DOOM.EXE", &p) == 0 && p.memory_kb == BI_MEM_NONE, "memory = none");
+        CHECK(kcfg_set("program DOOM.EXE", "memory", "auto", why, sizeof why) == CFG_PROGRAM
+              && kcfg_profile("DOOM.EXE", &p) == 0 && p.memory_kb == 0, "memory = auto");
+        CHECK(kcfg_set("program DOOM.EXE", "memory", "lots", why, sizeof why) < 0
+              && strstr(why, "0-4194304 (or auto|none)"), "memory's words in its refusal: %s", why);
+        CHECK(kcfg_set("program DOOM.EXE", "memory", "8192", why, sizeof why) == CFG_PROGRAM, "memory back");
+    }
     {                                           /* cfg_text_set: GLOS.CFG's text with a key set (DISK INSTALL /SET) */
         static const struct { const char *in, *sec, *key, *val, *want; } T[] = {
             { "[net]\r\nname = old\r\n\r\n[region]\r\nlayout = us\r\n", "net", "name", "mypc",

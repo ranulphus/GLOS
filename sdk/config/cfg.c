@@ -274,6 +274,10 @@ const struct cfg_key cfg_schema[] = {
     { "dos", "autoexec", CFG_PATH, CFG_NOW, 0, 79, 0, "", "&AUTOEXEC for machines",
       "A batch file every native machine runs first, before its program (GLOS's COMMAND.COM CALLs it): the resident "
       "programs it loads (a mouse driver, DOSLFN) are that machine's, its variables its program's; empty: none" },
+    { "dos", "memory", CFG_NUMBER, CFG_NOW, 1024, 4194304, "none", "65536", "&Memory for DOS programs (KB)",
+      "The most memory a plain DOS program is given of each kind (DPMI, XMS, EMS), in a machine or the system VM: "
+      "some fail with more. GLOS apps and DOS-GL's programs have no limit; a program's profile may say otherwise; "
+      "none: no limit" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },
@@ -297,8 +301,9 @@ const struct cfg_key cfg_schema[] = {
     { "program", "text_mode", CFG_CHOICE, CFG_PROGRAM, 0, 0, "80x25|keep", "80x25", "Te&xt mode",
       "At the PC's own prompt with a wider text mode ([shell] text_mode): 80x25 for it, or keep the wide one (a "
       "program that asks the BIOS for its screen's size)" },
-    { "program", "memory", CFG_NUMBER, CFG_PROGRAM, 0, 1048576, 0, "0", "&Memory (KB)",
-      "The most DPMI memory it is given (0: no limit)" },
+    { "program", "memory", CFG_NUMBER, CFG_PROGRAM, 0, 4194304, "auto|none", "auto", "&Memory (KB)",
+      "The most memory it is given of each kind (DPMI, XMS, EMS). auto: [dos] memory for a plain DOS program, no "
+      "limit for a GLOS app or a DOS-GL program; none: no limit (0 is auto)" },
     { "program", "serial", CFG_CHOICE, CFG_PROGRAM, 0, 0, "none|COM1|COM2|COM3|COM4", "none", "&Wired COM port",
       "In its own machine: its COM port of that number wired to the PC's own (the others: GLOS's log)" },
     { "program", "autoexec", CFG_PATH, CFG_PROGRAM, 0, 79, 0, "", "&Batch file first",
@@ -778,7 +783,16 @@ int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
             while (j)
                 range[i++] = t[--j];
             range[i] = 0;
-            return say(why, room, "a number from ", range, k->choices ? " (or off)" : "");
+            if (k->choices) {                   /* (and its words: "1-240 (or off)", "0-4194304 (or auto|none)") */
+                const char *w = " (or ";
+                while (*w)
+                    range[i++] = *w++;
+                for (w = k->choices; *w && i < (int)sizeof range - 2;)
+                    range[i++] = *w++;
+                range[i++] = ')';
+                range[i] = 0;
+            }
+            return say(why, room, "a number from ", range, "");
         }
         return 0;
     case CFG_TEXT:

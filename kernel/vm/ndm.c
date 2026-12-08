@@ -52,6 +52,8 @@
 #include "clock.h"
 #include "timer.h"
 #include "../ndos/dos21.h"
+#include "../ndos/exe.h"
+#include "../ndos/path.h"
 #include "ems.h"
 #include "vds.h"
 #include "line.h"
@@ -210,6 +212,7 @@ struct ndm {
        HMA's frames (taken when its A20 is first on; 100000h-10FFFFh shows its first 64 KB while A20 is off, as
        the 1 MB wrap); its EMS's frames, four a 16 KB page */
     struct xms *xms;
+    u32 cap_kb;                         /* its program's memory cap, KB of each kind (session_cap_kb): 0 none */
     u32 hma[16];
     u8 a20;
     struct ems *ems;
@@ -655,7 +658,81 @@ static void real_close(struct ndm *m);
 static void usb_close(struct ndm *m);
 
 const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
-u32 ndm_memory_kb(void *thread_ctx) { return session_profile_memory_kb(((struct ndm *)thread_ctx)->name); }
+u32 ndm_memory_kb(void *thread_ctx) { return ((struct ndm *)thread_ctx)->cap_kb; }
+
+/* (memory for DOS programs, the owner's of 2026-12-08: session.c's session_cap_kb) A machine's program's memory cap:
+   its profile's memory, else by its kind, read from its file where its DOS finds it (or from its image, a
+   program given whole). Found as the machine starts, then again at each EXEC while no DPMI client runs: a
+   COMMAND.COM's machine (a plain program's: 64 MB) gives the program it starts that program's own; a DPMI
+   client's children share its context, and its cap. */
+struct m_kind {
+    struct ndm *m;
+    const char *path;
+    const u8 *image;
+    u32 len;
+    int kind;
+};
+
+static long img_rd(void *ctx, unsigned long off, void *buf, unsigned long n)
+{
+    struct m_kind *q = ctx;
+
+    if (off >= q->len)
+        return 0;
+    if (n > q->len - off)
+        n = q->len - off;
+    memcpy(buf, q->image + off, n);
+    return (long)n;
+}
+
+static int m_kind_of(void *ctx)
+{
+    struct m_kind *q = ctx;
+    char full[128];
+    int d, k = -1;
+
+    if (q->image)
+        k = dos_exe_glos_kind(img_rd, q);
+    else if (dos_resolve(&q->m->dos.cds, q->m->dos.cp, q->path, &d, full, sizeof full) == 0)
+        k = vdos_file_kind(q->m->dos.vol[d], full);
+    return q->kind = k < 0 ? 0 : k;
+}
+
+static u32 cap_of(struct ndm *m, const char *path, const u8 *image, u32 len, int *kind)
+{
+    const char *b = path;
+    struct m_kind q;
+    u32 i, cap;
+
+    for (i = 0; path[i]; i++)
+        if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
+            b = path + i + 1;
+    q.m = m, q.path = path, q.image = image, q.len = len, q.kind = -1;
+    cap = session_cap_kb(session_profile_memory_kb(b), m_kind_of, &q);
+    *kind = q.kind;
+    return cap;
+}
+
+/* INT 21h 4B00h from its program (DS:DX the file), with no DPMI client in it: the cap the program it starts is
+   given (its XMS's from now; its EMS stays as the machine began). */
+static void exec_cap(struct ndm *m, const struct dos_regs86 *r)
+{
+    char path[128];
+    u32 lin = ((r->ds & 0xFFFFu) << 4) + (r->dx & 0xFFFFu), i, cap;
+    int kind;
+
+    for (i = 0; i < sizeof path - 1 && lin + i < LOW_END && m->mem[lin + i]; i++)
+        path[i] = (char)m->mem[lin + i];
+    path[i] = 0;
+    if (!path[0])
+        return;
+    cap = cap_of(m, path, 0, 0, &kind);
+    if (cap != m->cap_kb) {
+        m->cap_kb = cap;
+        xms_cap(m->xms, cap);
+        kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d id=%u\n", path, cap, kind, m->id);
+    }
+}
 
 void ndm_int(struct trapframe *tf, u8 n, u32 next)
 {
@@ -894,6 +971,8 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
                                                    waits for: vdos.c, ndcmd.c) */
     if (m->vdos)
         vdos_machine_all(&m->dos);              /* (the system VM's drives as they are now: N6a, N6g.2) */
+    if (n == 0x21 && ah == 0x4B && (tf->eax & 0xFF) == 0x00 && !m->dpmi)
+        exec_cap(m, &r);                        /* (the program it starts: its memory's cap) */
     res = n == 0x20 ? dos20(&m->dos, &r) : dos21(&m->dos, &r);
     cli();
     if (res == DOS21_GONE)
@@ -1342,7 +1421,7 @@ static void extended(struct ndm *m)
     static const struct ems_ops ops0 = { 0, em_map, em_alloc, em_free, em_page_at };
     struct xms_host h = { 0, x_low, x_a20_set, x_a20_get };
     struct ems_ops ops = ops0;
-    u32 cap = session_profile_memory_kb(m->name), total = pmm_free_frames() / 8;
+    u32 cap = m->cap_kb, total = pmm_free_frames() / 8;
 
     a20_map(m, 0);                              /* (the wrap, as a PC's with A20 off) */
     h.ctx = m;
@@ -4654,6 +4733,12 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         mm_space_free_low(m->space);
         kfree(m);
         return 0;
+    }
+    {                                           /* (its memory's cap, before its XMS and EMS: extended()) */
+        int kind;
+
+        m->cap_kb = cap_of(m, image ? name : path, image, len, &kind);
+        kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d\n", m->name, m->cap_kb, kind);
     }
     memset(&m->start, 0, sizeof m->start);
     m->start.eax = r.ax, m->start.ebx = r.bx, m->start.ecx = r.cx, m->start.edx = r.dx;

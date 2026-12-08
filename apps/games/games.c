@@ -497,6 +497,14 @@ static struct { char title[80], picture[128], notes[200]; int fav, screen, direc
 
 struct profile { int screen, direct; char memory[12], blaster[48], env[200], joymap[48]; };
 
+/* A profile's memory left to GLOS (2026-12-08): auto (or 0, as files had it before), shown as an empty field. GLOS
+   gives a plain DOS game [dos] memory (64 MB unless set) and a GLOS app or a DOS-GL game all there is; none is all
+   there is for any game. */
+static int mem_auto(const char *v)
+{
+    return !v[0] || !strcmp(v, "0") || !strcmp(v, "auto") || !strcmp(v, "AUTO") || !strcmp(v, "Auto");
+}
+
 /* A pad mapping as kernel/vm/vjoy.c takes one: eight words, four axes (lx ly rx ry, "-" before one, or none) then
    four buttons (1 to 16, or none); or nothing. 1 if so. */
 static int joymap_ok(const char *m)
@@ -543,7 +551,7 @@ static void profile_read(const char *run, struct profile *pr)
         pr->screen = !strcmp(v, "full");
     if (glos_setting_get(sec, "direct", v, sizeof v, &set) == 0)
         pr->direct = !strcmp(v, "1");
-    if (glos_setting_get(sec, "memory", v, sizeof v, &set) == 0 && strcmp(v, "0"))
+    if (glos_setting_get(sec, "memory", v, sizeof v, &set) == 0 && !mem_auto(v))
         snprintf(pr->memory, sizeof pr->memory, "%s", v);
     if (glos_setting_get(sec, "env", pr->env, sizeof pr->env, &set) != 0)
         pr->env[0] = 0;
@@ -660,7 +668,8 @@ static void properties(void)
     gui_choice_add(p_screen, GUI_T("The whole screen"));
     gui_set_value(p_screen, was.screen);
     p_memory = gui_field(gui_row(form, GUI_T("&Memory (KB):"), NULL), 8);
-    gui_tip(p_memory, GUI_T("Empty: all there is"));
+    gui_tip(p_memory, GUI_T("Empty: GLOS's choice (64 MB for a DOS game, unless the Control Panel says otherwise); "
+                            "none: all there is"));
     gui_set_text(p_memory, was.memory);
     p_blaster = gui_field(gui_row(form, GUI_T("Sound &Blaster:"), NULL), 24);
     gui_tip(p_blaster, GUI_T("As BLASTER has it: A220 I5 D1 H5 T6. Empty: as GLOS tells every program"));
@@ -682,7 +691,7 @@ static void properties(void)
     }
     now = was;
     now.screen = p_got.screen, now.direct = p_got.direct;
-    snprintf(now.memory, sizeof now.memory, "%s", strcmp(p_got.memory, "0") ? p_got.memory : "");
+    snprintf(now.memory, sizeof now.memory, "%s", mem_auto(p_got.memory) ? "" : p_got.memory);
     snprintf(now.blaster, sizeof now.blaster, "%s", p_got.blaster);
     snprintf(now.joymap, sizeof now.joymap, "%s", p_got.joymap);
     if (now.screen != was.screen || now.direct != was.direct || strcmp(now.memory, was.memory) || strcmp(now.blaster, was.blaster)
@@ -695,7 +704,7 @@ static void properties(void)
             say("profile refused %s %s", run, why);
         } else {
             say("profile %s screen=%s direct=%d memory=%s blaster=%s joymap=%s", run, now.screen ? "full" : "window", now.direct,
-                now.memory[0] ? now.memory : "all", now.blaster[0] ? now.blaster : "none", now.joymap[0] ? now.joymap : "none");
+                now.memory[0] ? now.memory : "auto", now.blaster[0] ? now.blaster : "none", now.joymap[0] ? now.joymap : "none");
         }
     }
     if (!(g = gamelib_find(&lib, id)))

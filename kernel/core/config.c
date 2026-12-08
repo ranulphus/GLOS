@@ -321,7 +321,9 @@ int kcfg_profile(const char *name, struct bi_profile *p)
     if (v[0] == '1')
         p->flags |= BI_PROF_DIRECT;
     kcfg_get(sec, "memory", v, sizeof v);
-    {
+    if ((v[0] | 32) == 'n' && (v[1] | 32) == 'o' && (v[2] | 32) == 'n' && (v[3] | 32) == 'e' && !v[4])
+        p->memory_kb = BI_MEM_NONE;             /* (none: no limit; auto, or 0: its kind's, session_cap_kb) */
+    else {
         const char *q = v;
         while (*q >= '0' && *q <= '9')
             p->memory_kb = p->memory_kb * 10 + (u32)(*q++ - '0');

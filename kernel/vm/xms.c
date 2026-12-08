@@ -11,6 +11,7 @@
 #include "glos/bootinfo.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "session.h"
 #include "vm.h"
 #include <string.h>
 
@@ -27,7 +28,8 @@ struct xms {
     u8 hma_taken;                               /* 1 before GLOS (DOS=HIGH), 2 through GLOS */
     u8 a20_global;
     u32 a20_local;
-    u32 cap_kb;                                 /* (a machine's: what its handles may hold; 0 no cap) */
+    u32 cap_kb;                                 /* (a machine's: what its handles may hold, its program's
+                                                   cap: xms_cap; 0 no cap. The system VM's: its session's) */
     struct xms_host h;                          /* (a machine's; h.low 0: the system VM's) */
     u8 bounce[PAGE_SIZE];                       /* (a machine's moves': its own, never another thread's; GLOS's
                                                    review) */
@@ -60,6 +62,12 @@ struct xms *xms_new(const struct xms_host *h, u32 cap_kb)
     x->h = *h;
     x->cap_kb = cap_kb;
     return x;
+}
+
+void xms_cap(struct xms *x, u32 cap_kb)
+{
+    if (x)
+        x->cap_kb = cap_kb;
 }
 
 void xms_free(struct xms *x)
@@ -147,12 +155,15 @@ static u32 held_kb(const struct xms *x)
     return kb;
 }
 
+/* (memory for DOS programs, 2026-12-08) A machine's: its program's cap (ndm.c, xms_cap); the system VM's: its
+   session's while one runs (session.c), what DOS's resident programs hold counted in it. */
 static u32 free_frames(const struct xms *x)
 {
-    u32 f = mm_avail_frames();                  /* (the disk cache's frames too: it gives them back) */
+    u32 f = mm_avail_frames(), cap = x == &sys ? session_memory_kb() : x->cap_kb;   /* (the disk cache's frames
+                                                   too: it gives them back) */
     f = f > RESERVE ? f - RESERVE : 0;
-    if (x->cap_kb) {                            /* (a machine's: no more than its cap) */
-        u32 held = held_kb(x), left = held < x->cap_kb ? (x->cap_kb - held) / 4 : 0;
+    if (cap) {                                  /* (no more than its cap) */
+        u32 held = held_kb(x), left = held < cap ? (cap - held) / 4 : 0;
         if (left < f)
             f = left;
     }

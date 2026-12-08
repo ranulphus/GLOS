@@ -1263,7 +1263,8 @@ static void read_cfg(const char *argv0, int shell_keys)
         if (prof) {
             if (!stricmp(k, "direct")) prof->flags = atoi(v) ? prof->flags | BI_PROF_DIRECT
                                                              : prof->flags & ~BI_PROF_DIRECT;
-            else if (!stricmp(k, "memory")) prof->memory_kb = strtoul(v, NULL, 10);
+            else if (!stricmp(k, "memory"))     /* (none: no limit; auto, or 0: the kind's, kernel/vm/session.c) */
+                prof->memory_kb = !stricmp(v, "none") ? BI_MEM_NONE : strtoul(v, NULL, 10);
             else if (!stricmp(k, "env")) profile_env(prof, v);
             /* (the rest are the kernel's and the desktop's: M9, checked against the schema above) */
             continue;

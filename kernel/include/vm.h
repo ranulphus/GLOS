@@ -264,6 +264,7 @@ struct xms_host {
 };
 struct xms *xms_new(const struct xms_host *h, u32 cap_kb);     /* 0 without memory */
 void xms_free(struct xms *x);                   /* its blocks given back */
+void xms_cap(struct xms *x, u32 cap_kb);        /* what its handles may hold from now (0 no cap; x may be 0) */
 void xms_call_in(struct xms *x, struct trapframe *tf);  /* its entry: AH the function */
 int phys_copy(u32 dst, u32 src, u32 len);       /* physical addresses, any overlap */
 int phys_owned(u32 base, u32 len);              /* 1 if GLOS owns any of it */

@@ -881,7 +881,8 @@ loopa-xfer: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
-loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE check-deps
+loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
+            build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
 loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)
@@ -1139,6 +1140,12 @@ build/dj/PROFCHK.EXE: tests/dos/profchk.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+# ... and GLWCHK, the same with DOS-GL's mark in its .data ("GLOS-GLW"): a DOS-GL program to GLOS (exe.c's
+# dos_exe_glos_kind), with no memory cap but its profile's (2026-12-08: ndos's memcap case)
+build/dj/GLWCHK.EXE: tests/dos/profchk.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $< (GLWCHK)"
+	$(Q)$(DJCC) -O1 -Wall -Werror -DGLW_MARK -o $@ $<
 # MODELOOP (tests/dos/modeloop.c): a VBE mode set and text mode again, over and over: for a bench that stood dead
 # at a mode set (docs/v1-route.md). Built by name: make build/dj/MODELOOP.EXE
 build/dj/MODELOOP.EXE: tests/dos/modeloop.c

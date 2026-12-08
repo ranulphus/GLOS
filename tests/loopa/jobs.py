@@ -14476,6 +14476,75 @@ def ndos_ext_case(profile, card):
         not bad
 
 
+def ndos_memcap_case(profile, card):
+    """Memory for DOS programs (the owner's of 2026-12-08: a plain DOS program, kind 0, is given at most [dos] memory
+    of each kind, 64 MB unless set, wherever it runs; GLOS's apps and DOS-GL's programs no cap; a profile's memory
+    says otherwise), on a native boot of a 192 MB PC. PROFCHK (plain) in the system VM and in a machine: 0501h's
+    blocks stop at 64 MB, XMS's free memory (88h) at most 64 MB; GLWCHK (the same with DOS-GL's mark) and BIGPROF
+    (PROFCHK, its profile's memory none) get more in both. With [dos] memory = 16384, PROFCHK at most 16 MB in a
+    machine; with none, more in the system VM. GLOS-SESSION memory and GLOS-NDOS memory say each cap and kind. No
+    machine faults, nothing panics, GLOS ends cleanly."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndcap-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, ["--mem", "192", "--file", "build/dj/PROFCHK.EXE=/TEST/PROFCHK.EXE",
+                                        "--file", "build/dj/PROFCHK.EXE=/TEST/BIGPROF.EXE",
+                                        "--file", "build/dj/GLWCHK.EXE=/TEST/GLWCHK.EXE",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def prof(key, cmd):
+        r = agent.ssh(cmd, timeout=300)
+        m = re.search(r"HX-PROF var=\S+ path=\S* largest=(\d+) got=(\d+) xms=(-?\d+)", r[1])
+        if not m:
+            nonlocal info
+            info += " %s(rc=%d %r)" % (key, r[0], (r[1] + r[2])[-160:])
+            return None
+        largest, got, xms = (int(g) for g in m.groups())
+        return largest, got, xms
+
+    def capped(key, v, cap):                    # (DJGPP's start takes its own blocks first: within 8 MB of the cap)
+        nonlocal info
+        checks[key] = v is not None and cap - 8192 <= v[1] <= cap and v[0] <= cap and 0 <= v[2] <= cap
+        info += " %s=%s" % (key, "%d/%d/%d" % v if v else "-")
+
+    def free(key, v):                           # (192 MB: well past 64 MB of each)
+        nonlocal info
+        checks[key] = v is not None and v[1] > 96 * 1024 and v[2] > 96 * 1024
+        info += " %s=%s" % (key, "%d/%d/%d" % v if v else "-")
+    try:
+        if checks["listen"]:
+            for prog in ("PROFCHK.EXE", "BIGPROF.EXE", "GLWCHK.EXE"):   # (the system VM's, whatever [dos] machines
+                agent.ssh("glos config set program:%s machine 0" % prog)    # says)
+            agent.ssh("glos config set program:BIGPROF.EXE memory none")
+            capped("vm-plain", prof("vm-plain", "C:\\TEST\\PROFCHK.EXE stdout"), 65536)
+            free("vm-none", prof("vm-none", "C:\\TEST\\BIGPROF.EXE stdout"))
+            free("vm-glw", prof("vm-glw", "C:\\TEST\\GLWCHK.EXE stdout"))
+            capped("m-plain", prof("m-plain", "glos ndos run C:\\TEST\\PROFCHK.EXE stdout"), 65536)
+            free("m-none", prof("m-none", "glos ndos run C:\\TEST\\BIGPROF.EXE stdout"))
+            free("m-glw", prof("m-glw", "glos ndos run C:\\TEST\\GLWCHK.EXE stdout"))
+            r = agent.ssh("glos config set dos memory 16384")
+            checks["set-16m"] = r[0] == 0
+            capped("m-16m", prof("m-16m", "glos ndos run C:\\TEST\\PROFCHK.EXE stdout"), 16384)
+            r = agent.ssh("glos config set dos memory none")
+            checks["set-none"] = r[0] == 0
+            free("vm-dos-none", prof("vm-dos-none", "C:\\TEST\\PROFCHK.EXE stdout"))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["vm-line"] = "GLOS-SESSION memory prog=PROFCHK.EXE cap_kb=65536 kind=0" in text
+    checks["m-line"] = bool(re.search(r"GLOS-NDOS memory prog=PROFCHK.EXE cap_kb=65536 kind=0", text)) \
+        and bool(re.search(r"GLOS-NDOS memory prog=PROFCHK.EXE cap_kb=16384 kind=0", text)) \
+        and bool(re.search(r"GLOS-NDOS memory prog=GLWCHK.EXE cap_kb=0 kind=2", text))
+    checks["no-glw-cap"] = not re.search(r"GLOS-SESSION memory prog=(GLWCHK|BIGPROF)", text)
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def vga_default_dac():
     """The VGA BIOS's 256 colours, 6 bits each, as kernel/vm/vvga.c makes them (EGA's 16, 16 greys, nine rings of
     24 hues, 8 black): 768 bytes."""
@@ -20773,6 +20842,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_cmd_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "auto":       # (NDOS_ONLY=auto: N6g.4's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_auto_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "memcap":     # (NDOS_ONLY=memcap: DOS programs' memory caps alone)
+            return 0 if all(r[1] for r in matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20787,6 +20858,8 @@ def main():
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
+            res += matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)   # (DOS programs' memory
+                                                # caps, 2026-12-08: a 192 MB PC, the bf6's)
             res += matrix(ndos_gfx_case, cases, a.jobs)     # (N6e: a machine's graphics, its side)
             res += matrix(lambda pr, c, d: ndos_full_case(pr, c, d),     # (N6f: full-screen on the card)
                           [c for c in [("bf6", "ne2kpci", False), ("bf6", "ne2kpci", True), ("486dx2", "ne2k", False)]

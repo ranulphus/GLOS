@@ -19,11 +19,15 @@ void session_console_full(void);                /* ... and wants the screen */
 void session_video(void);                       /* the program in front set a video mode */
 int session_pauses(void);                       /* GLOS apps wait for it (not for a program marked as an app, while
                                                    it starts; its end's work) */
-u32 session_memory_kb(void);                    /* the session's profile's memory cap, 0 none */
+u32 session_memory_kb(void);                    /* the session's memory cap (session_cap_kb's), KB: 0 none */
 int session_direct(void);                       /* direct mode: its profile, glos run --direct or /DIRECT */
 void session_job(int direct, int how, const char *profile, const char *env, int env_base);     /* glos run's options for the stub's next EXEC
                                                    (how: 0, 1 --exclusive, 2 --app) */
 int session_profile_known(const char *name);    /* GLOS.CFG has [program NAME] */
-u32 session_profile_memory_kb(const char *name);   /* its profile's memory, KB (0: none): a machine's client's cap */
+u32 session_profile_memory_kb(const char *name);   /* its profile's memory: KB, 0 auto, BI_MEM_NONE none */
+/* (the owner's of 2026-12-08) A program's memory cap, KB of each kind (DPMI, XMS, EMS), 0 for none: its profile's
+   memory (prof_kb, session_profile_memory_kb's); for auto, its kind (exe.c's dos_exe_glos_kind: kind_of(ctx),
+   called only then) says: [dos] memory for a plain DOS program (0), none for an app (1) or a DOS-GL program (2). */
+u32 session_cap_kb(u32 prof_kb, int (*kind_of)(void *ctx), void *ctx);
 u32 session_stat(char *buf, u32 max);           /* glos stat: the session as a JSON object, or null */
 #endif

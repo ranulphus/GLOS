@@ -29,6 +29,8 @@
 #include "../drv/ide.h"
 #include "../ndos/dos21.h"
 #include "../ndos/dtime.h"
+#include "../ndos/exe.h"
+#include "../ndos/path.h"
 #include "cache.h"
 #include "vdos.h"
 #include "cdrom.h"
@@ -1322,6 +1324,50 @@ struct fsv_vol *vdos_machine_volume(const char *path, int *drive)
         return 0;
     *drive = (int)k;
     return vd.vol[k];
+}
+
+/* (the owner's memory cap for DOS programs, 2026-12-08: session.c's session_cap_kb) What a program's file is, by
+   exe.c's dos_exe_glos_kind: 1 a GLOS app, 2 a DOS-GL program, 0 neither (a .COM, or no mark), -1 not read. Its
+   headers and its .data alone are read. */
+static long kind_rd(void *ctx, unsigned long off, void *buf, unsigned long n)
+{
+    struct fsv_file *f = ctx;
+
+    return fsv_seek(f, off) != 0 ? -1 : fsv_read(f, buf, n);
+}
+
+int vdos_file_kind(struct fsv_vol *v, const char *path)
+{
+    struct fsv_file f;
+    int k;
+
+    if (!v || fsv_open(v, path, FSV_READ, FSV_DENY_NONE, &f) != 0)
+        return -1;
+    k = dos_exe_glos_kind(kind_rd, &f);
+    fsv_close(&f);
+    return k;
+}
+
+/* ... a name as the system VM's program gave it to EXEC (its folder's, its drive's), from the system VM's thread:
+   with interrupts on, its disk waits patient, as a DOS call's (vdos_int). -1 hosted, or not found. */
+int vdos_exe_kind(const char *name)
+{
+    char full[128];
+    int drive, k = -1;
+    u32 f;
+
+    if (!ready || !mounted || current != vm.thread
+        || dos_resolve(&vd.cds, vd.cp, name, &drive, full, sizeof full) != 0 || (vd.cdrives >> drive & 1)
+        || !vd.vol[drive])
+        return -1;
+    f = irq_save();
+    ide_patient(1);
+    sti();
+    k = vdos_file_kind(vd.vol[drive], full);
+    cli();
+    ide_patient(0);
+    irq_restore(f);
+    return k;
 }
 
 static int free_letter(void)

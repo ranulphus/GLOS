@@ -2102,6 +2102,61 @@ plain DOS.
     inverted. The machine then finds the inverted bytes: what a card reads and writes.
   - Then the refusals, a buffer's calls, and a region left locked at the end (the log line).
 
+### Memory for DOS programs: a cap (2026-12-08)
+
+**Why:** the owner, 2026-12-08: "certain DOS applications don't play well with large amounts of RAM and some of the
+hosts may have 2 or 3 gigabytes". DOS extenders and games of the period count free memory in signed 16 or 32 bits,
+size buffers or page tables by it, or refuse what they can't count. The owner chose a 64 MB default, editable for
+each program, and "Wherever they run": in machines and in the system VM alike.
+
+**What a program is given** (`session.c`'s `session_cap_kb`):
+- **Its kind** (`exe.c`'s `dos_exe_glos_kind`, the marks in its `.data`):
+  - a plain DOS program (kind 0) gets at most `[dos] memory` KB of each kind of memory (DPMI, XMS, EMS):
+    `65536` unless set, or `none`;
+  - a GLOS app (1, libglos's "GLOS-APP") and a program that may have a desktop window (2, DOS-GL's "GLOS-GLW") are
+    GLOS's own and get no cap.
+- **Its profile:** `[program NAME] memory` says otherwise for its program:
+  - `auto` (the default; `0` in files from before) leaves it to the program's kind;
+  - `none` means no limit;
+  - a number of KB is the cap whatever the kind.
+
+  The loader and `kcfg_profile` keep `auto` as 0 and `none` as `BI_MEM_NONE` in `bi_profile.memory_kb`.
+- **Each kind of memory is capped by itself:** a program gets its DPMI blocks up to the cap and its XMS up to the
+  cap. DPMI's 0500h and XMS's 08h and 88h report no more than what is left under the cap.
+
+**Where it applies:**
+- **In a machine** (`ndm.c`):
+  - The cap is found as the machine starts, from its program's profile and kind, read from its file where its
+    DOS finds it (or from its image).
+  - It is found again at each INT 21h 4B00h while no DPMI client runs in the machine. A COMMAND.COM's machine (a
+    plain program's: 64 MB) thus gives the program it starts that program's own cap. A DPMI client's children
+    share its context, and its cap.
+  - It caps the machine's DPMI context (`frame_cap`) and its XMS (`xms_cap`, counting what its handles hold).
+  - Its EMS is sized once, as the machine starts (at most 8 MB, `EMS_AUTO`).
+  - Each change is logged: `GLOS-NDOS memory prog= cap_kb= kind=`.
+- **In the system VM** (`session.c`):
+  - A session (a top-level program, supervisor.md §11) takes its cap at its EXEC. Its kind is read from its file
+    natively, by GLOS's DOS (`vdos_exe_kind`: the name resolved as DOS resolves it, the file read through
+    `fsv`). An app's mark (`GLOSAPP1` at 1Ch) or `glos run --app` makes it kind 1. Hosted, where DOS's files are
+    DOS's to read, every other program counts as plain.
+  - The cap holds the session's DPMI context and the system VM's XMS while the session runs. XMS held by DOS's
+    resident programs counts in it.
+  - A cap is logged: `GLOS-SESSION memory prog= cap_kb= kind=`. Outside a session nothing is capped, as before.
+  - The system VM's EMS is sized at GLOS's start (`[memory] ems`, at most 32 MB), below any cap.
+- **No read where it can't matter:** on a PC whose pool holds no more than `[dos] memory` (a 486, Loop A's 64 MB
+  machines), no file is read for the kind. The cap is set as for a plain program and can't hold anything back; its
+  log line says `kind=-1`.
+- **Its own:** `vdos_file_kind(v, path)` reads a file's kind on a volume. The shell's `exe_kind` (N6g.5's
+  `machine_wanted`) can share it.
+
+**Tests:**
+- Host: `cfg_test` checks the words `auto` and `none`, the ranges, and the refusal's words.
+- Loop A (`ndos` suite natively, `NDOS_ONLY=memcap` alone): the `ndcap` case on a 192 MB bf6.
+  - PROFCHK (plain) gets at most 64 MB of DPMI blocks and sees at most 64 MB of XMS, both in the system VM and in
+    a machine.
+  - GLWCHK (PROFCHK built with DOS-GL's mark) and BIGPROF (its profile's `memory = none`) get more.
+  - `glos config set dos memory 16384` holds PROFCHK in a machine to 16 MB; `none` lets it have more.
+
 ## N7: Loop A and the gate on native boots
 
 Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, every suite boots native GLOS.
