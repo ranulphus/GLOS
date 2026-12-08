@@ -14,10 +14,12 @@
 #include "usb.h"
 #include "usbhc.h"
 #include "usbnet.h"
+#include "timer.h"
 
 #define RXQ   8
 #define TXQ   8
 #define FRAME 1536                              /* (24 packets of 64: a frame of 1514 bytes, a VLAN's 1518) */
+#define AX_RX 24576                             /* (an AX88179's aggregated transfer: EHCI's ERX_BUF) */
 
 struct unet {
     struct nic nic;                             /* (first: the net thread's card is this) */
@@ -29,6 +31,11 @@ struct unet {
     u16 rxlen[RXQ], txlen[TXQ];
     u8 rx[RXQ][FRAME], tx[TXQ][FRAME];
     u32 rx_short, tx_errors, rx_full;
+    int kind;                                   /* usbnet_kind's: 1 CDC-ECM, 2 an ASIX AX88179 */
+    u8 link;                                    /* (the AX88179's) its PHY's link, as last looked at */
+    u32 link_at;                                /* ... looked at again at this tick */
+    u8 *big;                                    /* ... its aggregated transfer (AX_RX, kmalloc's) */
+    u32 rx_bad, rx_long, rx_drop;
 };
 
 static struct unet *un;                         /* (kmalloc's, 24 KB: not the kernel's image, whose 3 MB are near full) */
@@ -45,8 +52,17 @@ static int un_send(struct nic *n, const void *frame, u32 len)
     if (u->gone || len > FRAME || u->th - u->tt >= TXQ)
         return -1;                              /* (busy: lwIP sends again) */
     k = u->th % TXQ;
-    memcpy(u->tx[k], frame, len);
-    u->txlen[k] = (u16)len;
+    if (u->kind == 2) {                         /* (the AX88179's: an 8-byte header, its length first) */
+        if (len + 8 > FRAME)
+            return -1;
+        memset(u->tx[k], 0, 8);
+        u->tx[k][0] = (u8)len, u->tx[k][1] = (u8)(len >> 8);
+        memcpy(u->tx[k] + 8, frame, len);
+        u->txlen[k] = (u16)(len + 8);
+    } else {
+        memcpy(u->tx[k], frame, len);
+        u->txlen[k] = (u16)len;
+    }
     barrier();
     u->th++;
     usb_poke_thread();
@@ -71,7 +87,14 @@ static void un_service(struct nic *n)
 
 static void un_stop(struct nic *n) { (void)n; }  /* (the controllers are given back by usb_leave) */
 
-static void un_free(struct nic *n) { kfree(n); }
+static void un_free(struct nic *n)
+{
+    struct unet *u = (struct unet *)n;
+
+    if (u->big)
+        kfree(u->big);
+    kfree(n);
+}
 
 /* ---- the USB thread's side */
 
@@ -79,10 +102,171 @@ int usbnet_kind(const struct usb_dev *d)
 {
     if (d->iclass == 0x02 && d->isub == 0x06 && d->ecm_mac && d->ep_bin && d->ep_bout)
         return 1;
-    return 0;                                   /* (ASIX's AX88179, 0B95:1790: its driver next, U10.4) */
+    if (d->vendor == 0x0B95 && (d->product == 0x1790 || d->product == 0x178A))
+        return 2;                               /* (ASIX's AX88179, its AX88178A) */
+    return 0;
 }
 
 static int hex(u8 c) { return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1; }
+
+/* ---- the ASIX AX88179 (0B95:1790, and the AX88178A's 178A): its vendor requests (01h a MAC register: wValue the
+   register, wIndex and wLength its bytes; 02h a PHY register: wValue the PHY, 3, wIndex the register, 2 bytes), its
+   start, its link by its PHY (looked at, not its interrupt IN's word), its aggregated receive (frames, then a header
+   each, then the transfer's own 4 bytes: how many, where their headers are), an 8-byte header on each frame sent.
+   From what Fuchsia's and NetBSD's drivers (BSD) show of the chip. */
+
+#define AX_PLSR   0x02                          /* (1) USB FS 01h HS 02h SS 04h; its PHY at 10 10h, 100 20h, 1000 40h */
+#define AX_RCR    0x0B                          /* (2) receive: AMALL 02h AB 08h AM 10h SO 80h, 0100h, IPE 0200h */
+#define AX_NIDR   0x10                          /* (6) its MAC address */
+#define AX_MFA    0x16                          /* (8) the multicast hash */
+#define AX_MSR    0x22                          /* (2) medium: the speed, duplex, flow control, receive on */
+#define AX_EPPRCR 0x26                          /* (2) the PHY's power and reset: IPRL 0020h */
+#define AX_RQCR   0x2E                          /* (5) the receive queue's aggregation */
+#define AX_CLKSR  0x33                          /* (1) clocks: ACS 02h BCS 01h */
+#define AX_CRCR   0x34                          /* (1) receive checksum offload */
+#define AX_CTCR   0x35                          /* (1) send checksum offload */
+#define AX_PWLHR  0x54
+#define AX_PWLLR  0x55
+
+static int ax_wr(int dev, u8 reg, const u8 *v, u32 len)
+{
+    u8 setup[8] = { 0x40, 0x01, 0, 0, 0, 0, 0, 0 }, b[8];
+
+    setup[2] = reg, setup[4] = setup[6] = (u8)len;
+    memcpy(b, v, len);
+    return usb_dev_control(dev, setup, b);
+}
+
+static int ax_rd(int dev, u8 reg, u8 *v, u32 len)
+{
+    u8 setup[8] = { 0xC0, 0x01, 0, 0, 0, 0, 0, 0 };
+
+    setup[2] = reg, setup[4] = setup[6] = (u8)len;
+    return usb_dev_control(dev, setup, v);
+}
+
+static int ax_wr8(int dev, u8 reg, u8 v) { return ax_wr(dev, reg, &v, 1); }
+static int ax_wr16(int dev, u8 reg, u16 v) { u8 b[2] = { (u8)v, (u8)(v >> 8) }; return ax_wr(dev, reg, b, 2); }
+
+static int phy_rd(int dev, u8 reg, u16 *v)
+{
+    u8 setup[8] = { 0xC0, 0x02, 0x03, 0, 0, 0, 2, 0 }, b[2] = { 0, 0 };
+    int r;
+
+    setup[4] = reg;
+    r = usb_dev_control(dev, setup, b);
+    *v = (u16)(b[0] | b[1] << 8);
+    return r;
+}
+
+static int phy_wr(int dev, u8 reg, u16 v)
+{
+    u8 setup[8] = { 0x40, 0x02, 0x03, 0, 0, 0, 2, 0 }, b[2] = { (u8)v, (u8)(v >> 8) };
+
+    setup[4] = reg;
+    return usb_dev_control(dev, setup, b);
+}
+
+/* Its start (as Fuchsia's driver does it), its MAC address into mac: 0, or -1 (a request refused) */
+static int ax_start(int dev, u8 mac[6])
+{
+    static const u8 rq0[5] = { 0x07, 0x4F, 0x00, 0x12, 0xFF }, zero[8] = { 0 };
+    u16 bmcr;
+
+    if (ax_wr16(dev, AX_EPPRCR, 0x0000) != 0)   /* (its PHY powered, then out of reset: 200 ms) */
+        return -1;
+    usb_wait_ms(1);
+    ax_wr16(dev, AX_EPPRCR, 0x0020);
+    usb_wait_ms(200);
+    ax_wr8(dev, AX_CLKSR, 0x03);                /* (its clocks at their speed) */
+    usb_wait_ms(1);
+    if (ax_rd(dev, AX_NIDR, mac, 6) != 0)
+        return -1;
+    ax_wr16(dev, AX_RCR, 0x0000);
+    ax_wr(dev, AX_RQCR, rq0, 5);
+    ax_wr8(dev, AX_PWLLR, 0x3C);
+    ax_wr8(dev, AX_PWLHR, 0x5C);
+    ax_wr8(dev, AX_CRCR, 0x00);                 /* (no checksum offload: lwIP's own checksums, both ways) */
+    ax_wr8(dev, AX_CTCR, 0x00);
+    if (phy_rd(dev, 0x00, &bmcr) == 0)          /* (BMCR: autonegotiation on and begun again) */
+        phy_wr(dev, 0x00, (u16)(bmcr | 0x1200));
+    ax_wr16(dev, AX_MSR, 0x013B);
+    ax_wr16(dev, AX_RCR, 0x039A);               /* (all multicast, broadcast, multicast, started, IP alignment) */
+    ax_wr(dev, AX_MFA, zero, 8);
+    return 0;
+}
+
+/* Its link looked at (BMSR's link bit, read twice: it latches a loss): when it is up, its medium set from the PHY's
+   speed and duplex (PHYSR 11h), and its receive's aggregation from the USB's and the link's speeds. 1 up, 0 not. */
+static int ax_link(struct unet *u)
+{
+    static const u16 msr[6] = { 0x0130, 0x0132, 0x0330, 0x0332, 0, 0x0133 };    /* 10/100 half/full, -, 1000 full */
+    static const u8 rq[3][3][5] = {
+        { { 7, 0xCC, 0x4C, 0x18, 8 }, { 7, 0xCC, 0x4C, 0x18, 8 }, { 7, 0xCC, 0x4C, 0x18, 8 } },      /* FS */
+        { { 7, 0xCC, 0x4C, 0x18, 8 }, { 7, 0xAE, 0x07, 0x18, 0xFF }, { 7, 0x20, 0x03, 0x16, 0xFF } },  /* HS */
+        { { 7, 0xCC, 0x4C, 0x18, 8 }, { 7, 0xAE, 0x07, 0x18, 0xFF }, { 7, 0x4F, 0x00, 0x12, 0xFF } },  /* SS */
+    };
+    u16 bmsr = 0, physr = 0;
+    u8 plsr = 0;
+    u32 mode, us, sp;
+
+    phy_rd(u->dev, 0x01, &bmsr);
+    if (phy_rd(u->dev, 0x01, &bmsr) != 0 || !(bmsr & 0x0004))
+        return 0;
+    if (phy_rd(u->dev, 0x11, &physr) != 0)
+        return 0;
+    mode = (physr & 0xE000u) >> 13;
+    if (mode == 4 || mode > 5)
+        return 0;
+    ax_wr16(u->dev, AX_MSR, msr[mode]);
+    ax_rd(u->dev, AX_PLSR, &plsr, 1);
+    us = plsr & 0x04 ? 2 : plsr & 0x02 ? 1 : 0;
+    sp = plsr & 0x40 ? 2 : plsr & 0x20 ? 1 : 0;
+    ax_wr(u->dev, AX_RQCR, rq[us][sp], 5);
+    kprintf("GLOS-USB net=1 ax88179 link=%s duplex=%s usb=%s plsr=%02x physr=%04x\n",
+            mode >= 5 ? "1000" : mode >= 2 ? "100" : "10", mode & 1 ? "full" : "half", us == 2 ? "super" : us ? "high" : "full",
+            plsr, physr);
+    return 1;
+}
+
+/* An aggregated transfer (n bytes) taken apart: its frames into the receive ring */
+static void ax_rx(struct unet *u, const u8 *b, u32 n)
+{
+    u32 cnt, off, i, at = 0, put = 0;
+
+    if (n < 4)
+        goto bad;
+    cnt = b[n - 4] | (u32)b[n - 3] << 8, off = b[n - 2] | (u32)b[n - 1] << 8;
+    if (!cnt || off >= n - 4 || off + 4 * cnt > n - 4)
+        goto bad;
+    for (i = 0; i < cnt; i++) {
+        const u8 *h = b + off + 4 * i;
+        u32 w = h[0] | (u32)h[1] << 8 | (u32)h[2] << 16 | (u32)h[3] << 24, len = (w >> 16) & 0x1FFF;
+
+        if (at + len > off)
+            break;
+        if ((w & 0xE0000000u) || !(w & 0x0800) || len < 2 + 14 || len - 2 > FRAME)
+            u->rx_drop++;                       /* (an error said, or a header with no frame) */
+        else if (u->rh - u->rt >= RXQ)
+            u->rx_full++;
+        else {
+            u32 k = u->rh % RXQ;
+
+            memcpy(u->rx[k], b + at + 2, len - 2);      /* (after its 2 bytes of IP alignment) */
+            u->rxlen[k] = (u16)(len - 2);
+            u->nic.rx_frames++;
+            barrier();
+            u->rh++;
+            put++;
+        }
+        at = (at + len + 7) & ~7u;              /* (each frame 8-byte aligned) */
+    }
+    if (put)
+        net_kick();
+    return;
+bad:
+    u->rx_bad++;
+}
 
 int usbnet_attach(int i, const struct usb_dev *d)
 {
@@ -94,6 +278,12 @@ int usbnet_attach(int i, const struct usb_dev *d)
 
     if (un)
         return 0;                               /* (one at a time) */
+    if (usbnet_kind(d) == 2) {
+        if (ax_start(i, mac) != 0)
+            return 0;
+        ok = 1;
+        goto made;
+    }
     alt[2] = d->ecm_data_alt, alt[4] = d->ecm_data_if;     /* SET_INTERFACE: the data interface's setting with its
                                                            bulk pair (toggles DATA0 again) */
     if (usb_dev_control(i, alt, 0) != 0)
@@ -117,19 +307,28 @@ int usbnet_attach(int i, const struct usb_dev *d)
     filt[4] = d->ifnum;                         /* SET_ETHERNET_PACKET_FILTER: its own, broadcast, all multicast (mDNS);
                                                    a device that hasn't the request filters as it likes */
     usb_dev_control(i, filt, 0);
+made:
     if (!(u = kmalloc(sizeof *u)))
         return 0;
     memset(u, 0, sizeof *u);
     u->dev = i;
-    u->nic.name = "usb-ecm";
+    u->kind = usbnet_kind(d);
+    if (u->kind == 2 && !(u->big = kmalloc(AX_RX))) {
+        kfree(u);
+        return 0;
+    }
+    u->nic.name = u->kind == 2 ? "usb-ax88179" : "usb-ecm";
     memcpy(u->nic.mac, mac, 6);
     u->nic.send = un_send, u->nic.service = un_service, u->nic.stop = un_stop;
     un = u;
-    kprintf("GLOS-USB net=1 is=net-ecm mac=%02x:%02x:%02x:%02x:%02x:%02x%s maxseg=%u data=%u/%u\n", mac[0], mac[1],
-            mac[2], mac[3], mac[4], mac[5], ok ? "" : " (made)", d->ecm_maxseg, d->ecm_data_if, d->ecm_data_alt);
+    kprintf("GLOS-USB net=1 is=%s mac=%02x:%02x:%02x:%02x:%02x:%02x%s maxseg=%u data=%u/%u\n",
+            u->kind == 2 ? "net-ax88179" : "net-ecm", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], ok ? "" : " (made)",
+            d->ecm_maxseg, d->ecm_data_if, d->ecm_data_alt);
     if (net_card_arrive(&u->nic) != 0) {
         kprintf("GLOS-USB net=1 not-used (another card is the network's)\n");
         un = 0;
+        if (u->big)
+            kfree(u->big);
         kfree(u);
         return 0;
     }
@@ -157,7 +356,42 @@ void usbnet_service(void)
 
     if (!u || u->gone)
         return;
-    for (;;) {                                  /* receiving: each frame come, and the next asked for */
+    if (u->kind == 2 && (s32)(timer_ticks() - u->link_at) >= 0) {    /* (the AX88179's link: twice a second down,
+                                                   every two up) */
+        int up = u->link ? 1 : ax_link(u);
+        if (u->link) {
+            u16 bmsr = 0;
+            phy_rd(u->dev, 0x01, &bmsr);
+            if (phy_rd(u->dev, 0x01, &bmsr) == 0 && !(bmsr & 0x0004)) {
+                kprintf("GLOS-USB net=1 ax88179 link=down\n");
+                up = 0;
+            }
+        }
+        u->link = (u8)up;
+        u->link_at = timer_ticks() + (up ? 2048 : 512);
+    }
+    for (; u->kind == 2;) {                     /* (the AX88179's: an aggregated transfer at a time, while its link
+                                                   is up) */
+        if (!u->rx_on) {
+            if (!u->link || usb_dev_stream_start(u->dev, 0, 0, AX_RX) != 0)
+                break;
+            u->rx_on = 1;
+        }
+        if (!(r = usb_dev_stream_done(u->dev, 0, u->big, AX_RX, &got)))
+            break;
+        u->rx_on = 0;
+        if (r < 0) {
+            u->nic.rx_errors++;
+            break;
+        }
+        if (got >= AX_RX)
+            u->rx_long++;                       /* (a transfer longer than its buffer: dropped whole) */
+        else if (got)
+            ax_rx(u, u->big, got);
+        if (u->rh - u->rt >= RXQ)
+            break;                              /* (asked again when the net thread has taken some) */
+    }
+    for (; u->kind != 2;) {                     /* receiving: each frame come, and the next asked for */
         if (!u->rx_on) {
             if (u->rh - u->rt >= RXQ) {
                 u->rx_full++;                   /* (the net thread behind: asked for again when it has taken some) */
@@ -208,7 +442,8 @@ u32 usbnet_stat(char *b, u32 room)
 
     if (!u || !room)
         return 0;
-    return (u32)ksnprintf(b, room, "net USB1 is=%s rx=%u tx=%u rx_errors=%u tx_errors=%u rx_short=%u rx_full=%u\n",
-                          u->nic.name, u->nic.rx_frames, u->nic.tx_frames, u->nic.rx_errors, u->tx_errors, u->rx_short,
-                          u->rx_full);
+    return (u32)ksnprintf(b, room, "net USB1 is=%s rx=%u tx=%u rx_errors=%u tx_errors=%u rx_short=%u rx_full=%u%s"
+                          " rx_bad=%u rx_long=%u rx_drop=%u\n", u->nic.name, u->nic.rx_frames, u->nic.tx_frames,
+                          u->nic.rx_errors, u->tx_errors, u->rx_short, u->rx_full,
+                          u->kind == 2 ? (u->link ? " link=up" : " link=down") : "", u->rx_bad, u->rx_long, u->rx_drop);
 }

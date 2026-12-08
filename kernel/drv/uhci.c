@@ -907,9 +907,10 @@ static void net_start_dev(struct hc *h, struct usb_dev *d, int i)
     char b[16];
     int n;
 
-    d->is = "net-ecm";
-    if (!h->ops->stream_start) {
-        kprintf("GLOS-USB port=%s is=net-ecm refused=controller\n", loc(d, b));
+    d->is = usbnet_kind(d) == 2 ? "net-ax88179" : "net-ecm";
+    if (!h->ops->stream_start || (usbnet_kind(d) == 2 && !h->ops->high)) {
+        kprintf("GLOS-USB port=%s is=%s refused=%s\n", loc(d, b), d->is,
+                h->ops->stream_start ? "high-speed-only ([usb] ehci = on)" : "controller");
         return;
     }
     if (!(n = usbnet_attach(i, d))) {
@@ -1599,7 +1600,7 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         xbox_start(h, d);
     else if (usbser_kind(d->vendor, d->product) || usbser_kind_class(d->iclass, d->isub, d->iproto))
         serial_start(h, d, i);
-    else if (is_ecm(d))
+    else if (usbnet_kind(d))
         net_start_dev(h, d, i);
     if (d->nports)
         kprintf("GLOS-USB port=%s speed=%s id=%04x:%04x is=hub ports=%u\n", loc(d, b), low ? "low" : h->ops->high ? "high" : "full",
@@ -1744,6 +1745,7 @@ static void detach(struct hc *h, int p)
 #define HUB_PORT_CONNECTION     0x0001
 #define HUB_PORT_ENABLE         0x0002
 #define HUB_PORT_LOW_SPEED      0x0200
+#define HUB_PORT_HIGH_SPEED     0x0400
 #define HUB_C_CONNECTION        0x0001
 #define HUB_C_ENABLE            0x0002
 #define HUB_C_OVER_CURRENT      0x0008
@@ -1826,6 +1828,19 @@ static void hub_poll(struct hc *h, int hi)
             char b[16];
             kprintf("GLOS-USB port=%s.%u error=hub-reset status=%04x%04x\n", loc(hub, b), p, ch, st);
             continue;
+        }
+        if (h->ops->high && !(st & HUB_PORT_HIGH_SPEED)) {     /* (U10: a high-speed hub EHCI kept, with a full- or
+                                                   low-speed device on it: that needs split transactions, which GLOS
+                                                   hasn't; the hub's root port to its companion, where the hub and
+                                                   all on it come again at full speed, as before EHCI kept hubs) */
+            char b[16];
+            int root = hub->port - 1;
+            kprintf("GLOS-USB port=%s.%u speed=%s behind a high-speed hub: the hub to its companion\n", loc(hub, b), p,
+                    st & HUB_PORT_LOW_SPEED ? "low" : "full");
+            detach(h, root);
+            if (h->ops->give_away)
+                h->ops->give_away(h, root);
+            return;
         }
         wait_ms(10);
         if ((c = enumerate(h, hub->port - 1, hi + 1, (int)p, (st & HUB_PORT_LOW_SPEED) != 0)) >= 0)
