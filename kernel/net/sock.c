@@ -48,6 +48,8 @@
 #include "sock.h"
 #include "timer.h"
 #include "uart.h"
+#include "line.h"
+#include "usbline.h"
 #include "vm.h"
 
 #define NSOCK 32
@@ -92,6 +94,7 @@ static struct sock {
     u32 dropped;                                /* those that came in and found no room */
     /* a serial line (API 2.10) */
     u8 serial;                                  /* its bytes are a COM port's (drv/uart.c's app line), not a pcb's */
+    int line;                                   /* ... which (line.h: LINE_PC the PC's own, n USB adapter n; U9) */
 } socks[NSOCK];
 static u32 accept_seq;
 
@@ -565,9 +568,15 @@ static void serial_poll(struct sock *s)
     f = irq_save();
     s->unacked = 0;                             /* (TCP's count: nothing here) */
     irq_restore(f);
+    if (s->line > 0 && s->state == GLOS_NETS_OPEN && !usb_line_present((u32)s->line)) {
+        s->why = GLOS_E_NET_RESET;              /* (its USB adapter pulled out: the line is no more, as a reset
+                                                   connection is; its close gives the line back) */
+        s->state = GLOS_NETS_FAILED;
+        notify(s, 1);
+    }
     for (;;) {
         u32 room = RING - (s->rx_in - s->rx_out);
-        if (!room || !(n = uart_app_read(buf, room < sizeof buf ? room : sizeof buf)))
+        if (!room || !(n = line_read(s->line, buf, room < sizeof buf ? room : sizeof buf)))
             break;
         was_empty = s->rx_in == s->rx_out;
         ring_put(s->rx, s->rx_in, buf, n);
@@ -575,13 +584,13 @@ static void serial_poll(struct sock *s)
         s->rx_in += n;
         notify(s, was_empty);
     }
-    while (s->tx_in != s->tx_out && !s->reset && (n = uart_app_room()) != 0) {
+    while (s->tx_in != s->tx_out && !s->reset && (n = line_room(s->line)) != 0) {
         u32 have = s->tx_in - s->tx_out, at = s->tx_out % RING;
         if (n > have)
             n = have;
         if (n > RING - at)
             n = RING - at;
-        uart_app_write(s->tx + at, n);
+        line_write(s->line, s->tx + at, n);
         barrier();
         s->tx_out += n;
         took = 1;
@@ -592,8 +601,8 @@ static void serial_poll(struct sock *s)
             s->tx_ev = 0;
         notify(s, ev);
     }
-    if (s->closing && (s->reset || (s->tx_in == s->tx_out && uart_app_idle()))) {
-        uart_app_close();
+    if (s->closing && (s->reset || (s->tx_in == s->tx_out && line_idle(s->line)))) {
+        line_close(s->line);
         kfree(s->rx);
         kfree(s->tx);
         s->rx = s->tx = 0;
@@ -860,7 +869,7 @@ int sock_serial(struct app *a, u32 com, u32 baud, u32 bits, u32 parity, u32 stop
     struct uart_setup su;
     struct sock *s;
     u8 *rx, *tx;
-    int r;
+    int r, h = 0;
     if (com < 1 || com > 4)
         return GLOS_E_ARGUMENT;
     if (!(s = slot(a)))
@@ -868,7 +877,8 @@ int sock_serial(struct app *a, u32 com, u32 baud, u32 bits, u32 parity, u32 stop
     rx = kmalloc(RING);
     tx = kmalloc(RING);
     su.com = com, su.baud = baud, su.bits = bits, su.parity = parity, su.stop = stop, su.flow = flow;
-    r = rx && tx ? uart_app_open(&su, net_kick) : -4;
+    r = rx && tx ? line_open(com, &su, net_kick, &h) : -4;   /* (COMn as the PC has it now: its own port, or
+                                                   a USB adapter's: line.c, U9) */
     if (r != 0) {
         kfree(rx);
         kfree(tx);
@@ -888,6 +898,7 @@ int sock_serial(struct app *a, u32 com, u32 baud, u32 bits, u32 parity, u32 stop
     s->app = a;
     s->tx = tx;
     s->serial = 1;
+    s->line = h;
     s->state = GLOS_NETS_OPEN;
     barrier();
     s->rx = rx;
@@ -903,10 +914,10 @@ int sock_serial_lines(struct app *a, u32 id, int set, u32 v)
     if (!s || !s->serial)
         return -1;
     if (set == 1)
-        uart_app_set(v & 1, v & 2);
+        line_set(s->line, v & 1, v & 2);
     else if (set == 2)
-        uart_app_break(v != 0);
-    return (int)uart_app_lines();
+        line_break(s->line, v != 0);
+    return (int)line_lines(s->line);
 }
 
 int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)

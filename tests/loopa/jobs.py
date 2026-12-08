@@ -20313,6 +20313,12 @@ def main():
         if os.environ.get("SSH_ONLY") == "defrag":      # (SSH_ONLY=defrag: the shell's DEFRAG, D2)
             return 0 if all(r[1] for r in matrix(defrag_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
                                                                if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "cable":       # (SSH_ONLY=cable: the cable link's cases alone, U9's line layer)
+            res = matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
+            res += matrix(uartstall_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(plip_case, [("bf6", "plip"), ("486dx2", "plip")], a.jobs)
+            return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)

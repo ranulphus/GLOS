@@ -1043,7 +1043,7 @@ loopa-qemu-usb: all
 	$(Q)r=0; for c in uhci ohci ehci; do python3 tools/qemu/usbtest.py $$c 0 || r=1; done; exit $$r
 # U9 (docs/v1/usb-plan.md): a USB RS232 adapter in QEMU (tools/qemu/sertest.py): QEMU's usb-serial (an FTDI FT232)
 # on UHCI and on OHCI, bytes both ways at 9600 and 115,200, pulled out and put back. The build host's, as above.
-loopa-qemu-serial: all build/ow/dos/SERECHO.EXE
+loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu

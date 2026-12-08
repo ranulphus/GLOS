@@ -32,6 +32,8 @@
 #include "plip.h"
 #include "slip.h"
 #include "uart.h"
+#include "line.h"
+#include "usbline.h"
 
 #define END     0xC0
 #define ESC     0xDB
@@ -43,6 +45,8 @@ static struct netif sl;
 static u8 on, added;
 static u8 par;                          /* the cable is a parallel one (PLIP): com is then the LPT's number */
 static u32 role, com;
+static int lh = LINE_CABLE;             /* the serial line's (line.h): the PC's own UART, or USB adapter n (U9) */
+static u32 baud_set;                    /* (a USB line's speed, for glos net) */
 static u8 frame[1600];
 static u32 flen;
 static u8 esc, bad;
@@ -62,7 +66,7 @@ static err_t slip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
             u8 c = ((const u8 *)q->payload)[i];
             need += c == END || c == ESC ? 2 : 1;
         }
-    if (!on || uart_room() < need) {            /* (the line is behind: TCP sends it again later) */
+    if (!on || line_room(lh) < need) {            /* (the line is behind: TCP sends it again later) */
         tx_dropped++;
         return ERR_MEM;
     }
@@ -71,7 +75,7 @@ static err_t slip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
         for (i = 0; i < q->len; i++) {
             u8 c = ((const u8 *)q->payload)[i];
             if (k > sizeof b - 3) {
-                uart_write(b, k);
+                line_write(lh, b, k);
                 k = 0;
             }
             if (c == END)
@@ -82,7 +86,7 @@ static err_t slip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
                 b[k++] = c;
         }
     b[k++] = END;
-    uart_write(b, k);
+    line_write(lh, b, k);
     tx_packets++;
     return ERR_OK;
 }
@@ -156,7 +160,7 @@ void slip_turn(void)
         }
         return;
     }
-    while ((n = uart_read(b, sizeof b)) != 0)
+    while ((n = line_read(lh, b, sizeof b)) != 0)
         for (i = 0; i < n; i++) {
             u8 c = b[i];
             if (c == END) {
@@ -254,7 +258,8 @@ int slip_start(u32 r, u32 c, u32 baud, int alone)
     if (p)
         e = plip_open(c & 15, net_kick);
     else
-        e = uart_open(c, baud ? baud : 115200, END, net_kick);
+        e = line_open_cable(c, baud ? baud : 115200, END, net_kick, &lh);  /* (COMn as the PC has it now: its own
+                                                   port, or a USB adapter's: line.c, U9) */
     if (e != 0) {
         kprintf("GLOS-NET cable error=%s %s=%u\n", e == -1 ? "no-port" : e == -2 ? "in-use" : "speed", p ? "lpt" : "com",
                 c & 15);
@@ -294,6 +299,11 @@ int slip_start(u32 r, u32 c, u32 baud, int alone)
         kprintf("GLOS-NET cable role=%s lpt=%u io=%03x irq=%u ip=192.168.250.%u peer=192.168.250.%u\n",
                 r == BI_CABLE_SERVER ? "server" : "client", lpt, base, irq, r == BI_CABLE_SERVER ? 1 : 2,
                 r == BI_CABLE_SERVER ? 2 : 1);
+    } else if (lh > 0) {
+        baud_set = baud ? baud : 115200;
+        kprintf("GLOS-NET cable role=%s com=%u usb=%d baud=%u ip=192.168.250.%u peer=192.168.250.%u\n",
+                r == BI_CABLE_SERVER ? "server" : "client", c, lh, baud_set, r == BI_CABLE_SERVER ? 1 : 2,
+                r == BI_CABLE_SERVER ? 2 : 1);
     } else {
         struct uart_counts counts;
         u16 base;
@@ -323,12 +333,14 @@ void slip_stop(void)
     if (par)
         plip_close();
     else
-        uart_close();
+        line_close(lh);
     kprintf("GLOS-NET cable off\n");
 }
 
 void slip_leave(void)
 {
+    if (on && !par && lh > 0)
+        line_close(lh);
     uart_close();
     plip_close();
 }
@@ -363,6 +375,11 @@ u32 slip_stat(char *buf, u32 max)
                               role == BI_CABLE_SERVER ? "server" : "client", lpt, base, irq, ip, gw,
                               member ? " member=yes" : "", c.rx, c.tx, rx_bad + c.rx_dropped,
                               tx_dropped + c.tx_dropped, c.rx_errors, c.tx_errors, c.collisions, c.irqs);
+    } else if (lh > 0) {
+        return (u32)ksnprintf(buf, max, "cable=%s com=%u usb=%d baud=%u ip=%s peer=%s%s\n"
+                              "cable rx=%u tx=%u rx_bad=%u tx_dropped=%u\n",
+                              role == BI_CABLE_SERVER ? "server" : "client", com, lh, baud_set, ip, gw,
+                              member ? " member=yes" : "", rx_packets, tx_packets, rx_bad, tx_dropped);
     } else {
         struct uart_counts c;
         u16 base;
@@ -413,9 +430,12 @@ int slip_if_info(struct net_if *o, u32 *kind)
         u32 irq, baud;
         int fifo;
         o->rx = rx_packets, o->tx = tx_packets, o->rx_errors = rx_bad;
-        if (uart_info(&base, &irq, &baud, &fifo, &c) == 0)
+        if (lh == LINE_CABLE && uart_info(&base, &irq, &baud, &fifo, &c) == 0)
             o->overruns = c.overruns;
     }
     *kind = par ? 2 : 1;
     return 0;
 }
+
+/* (U9) The cable's line is a USB adapter's that has been pulled out: 1 (its link then stopped by the caller). */
+int slip_line_gone(void) { return on && !par && lh > 0 && !usb_line_present((u32)lh); }

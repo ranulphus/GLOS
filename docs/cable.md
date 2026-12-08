@@ -19,6 +19,8 @@ how a PC whose network card GLOS has no driver for is installed and worked on (t
       cable = client COM1
 
   `server` or `client`, `COM1` to `COM4`, and a speed after it if not 115200 (`cable = client COM1 57600`).
+  The COM number may be a USB serial adapter's (U9: the USB page gives each adapter one, docs/v1/usb-plan.md): the
+  link starts when GLOS has found the adapter, stops if it is pulled out, and starts again when it is back.
   While GLOS runs: `NETWORK CLIENT COM1`, `NETWORK SERVER COM2 38400`, `NETWORK CABLE OFF` (`glos net client com1`
   over SSH). `NETWORK` shows the link and its counts. A PC with no network card GLOS drives needs the setting
   in `GLOS.CFG`: the network is started for the cable alone.

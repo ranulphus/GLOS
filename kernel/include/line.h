@@ -25,6 +25,27 @@ int line_com(u32 com);
 u32 line_com_of(u32 n);
 /* glos usb's lines for the PC's COM ports (what each number is) */
 u32 line_stat(char *b, u32 room);
+
+/* (U9: the Terminal's serial sessions and NET's SERIAL, API 2.10; the cable link) A line opened by its COM number,
+   whatever that is now: the PC's own UART (uart.c's app line, or the cable's own: LINE_PC, LINE_CABLE) or a USB
+   adapter's (its number, 1-4). What it is in *h, for the calls after. 0; -1: no such port; -2: in use; -3: a speed
+   or a frame it can't have; -4: no memory. kick() is called (with interrupts off) when bytes have come in, and when
+   there is room to send again. */
+#define LINE_PC    (-1)
+#define LINE_CABLE (-2)
+struct uart_setup;
+int line_open(u32 com, const struct uart_setup *su, void (*kick)(void), int *h);
+/* ... the cable link's (slip.c): the PC's own UART by uart_open, its interrupt woken at byte wake_on (SLIP's END),
+   or a USB adapter's at 8N1 with no flow control */
+int line_open_cable(u32 com, u32 baud, u8 wake_on, void (*kick)(void), int *h);
+void line_close(int h);
+u32 line_read(int h, u8 *buf, u32 room);
+u32 line_room(int h);
+void line_write(int h, const u8 *d, u32 n);    /* no more than line_room() */
+int line_idle(int h);                           /* 1: all written has gone out */
+u32 line_lines(int h);                          /* UART_LINE_s */
+void line_set(int h, u32 dtr, u32 rts);
+void line_break(int h, int on);
 #endif
 
 #endif

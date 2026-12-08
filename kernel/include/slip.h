@@ -10,6 +10,7 @@ int slip_start(u32 role, u32 com, u32 baud, int alone);
 void slip_stop(void);
 void slip_turn(void);                   /* what has come in, to lwIP */
 int slip_up(void);
+int slip_line_gone(void);                /* (U9) its line a USB adapter's that was pulled out */
 struct netif;
 struct netif *slip_netif(int server);  /* the link's interface while it is up (server: only if this PC is its server) */
 void net_cable_gone(struct netif *n);   /* (net.c) the cable's interface is about to be made again as another kind */

@@ -39,6 +39,7 @@
 #include "lcon.h"
 #include "kprintf.h"
 #include "slip.h"
+#include "line.h"
 #include "nic.h"
 #include "sched.h"
 #include "sock.h"
@@ -746,6 +747,34 @@ void net_stuck_test(void)
 
 unsigned char *glos_lwip_heap;                  /* (lwipopts.h: lwIP's heap, kmalloc's) */
 
+/* (U9) The cable link as it is wanted ([net] cable, glos net ...): its port may be a USB adapter's COM number
+   (line.c), which comes after the network starts (USB finds it later), or goes and comes back. Looked at every two
+   seconds: a link whose adapter was pulled out stopped; a wanted one that isn't up started once its COM number is
+   an adapter's again (after a failed try, not again for half a minute: a machine may hold the line). */
+static u32 want_role, want_com, want_baud;
+static u32 watch_quiet;
+
+static void cable_watch(void *arg)
+{
+    (void)arg;
+    if (slip_line_gone()) {
+        kprintf("GLOS-NET cable lost com=%u why=usb-gone\n", want_com);
+        slip_stop();
+        member_links(nic0 ? &nif : 0, slip_netif(1));
+        api2_net_changed();
+    } else if (watch_quiet) {
+        watch_quiet--;
+    } else if (want_role && !slip_up() && want_com >= 1 && want_com <= 4 && line_com(want_com) > 0) {
+        if (slip_start(want_role, want_com, want_baud, !nic0) == 0) {
+            member_links(nic0 ? &nif : 0, slip_netif(1));
+            api2_net_changed();
+        } else {
+            watch_quiet = 15;
+        }
+    }
+    sys_timeout(2000, cable_watch, 0);
+}
+
 static void net_thread(void *arg)
 {
     u32 ms, deadline, rested = timer_ticks();
@@ -771,9 +800,12 @@ static void net_thread(void *arg)
     if (selftest)
         echo_start();
     sshd_net_start(net_kick);
-    if (vm.bi->cable_role)                      /* [net] cable (docs/cable.md) */
+    if (vm.bi->cable_role) {                    /* [net] cable (docs/cable.md) */
+        want_role = vm.bi->cable_role, want_com = vm.bi->cable_com, want_baud = vm.bi->cable_baud;
         slip_start(vm.bi->cable_role, vm.bi->cable_com, vm.bi->cable_baud, !nic0);
+    }
     member_links(nic0 ? &nif : 0, slip_netif(1));
+    sys_timeout(2000, cable_watch, 0);
     for (;;) {
         ms = sys_timeouts_sleeptime();
         if (ms > 60000)
@@ -953,6 +985,7 @@ static int cable_result;
 static void cable_set(void *arg)
 {
     u32 a = (u32)arg;
+    want_role = a >> 28, want_com = (a >> 20) & 0xFF, want_baud = a & 0xFFFFF;
     slip_stop();
     cable_result = a >> 28 ? slip_start(a >> 28, (a >> 20) & 0xFF, a & 0xFFFFF, !nic0) : 0;
     member_links(nic0 ? &nif : 0, slip_netif(1));

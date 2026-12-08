@@ -249,6 +249,28 @@ shared with the e100), and a USB keyboard's or pad's latency.
   it (ndm.c's pc_com_line; `glos com usb` stays a test's override), and next the cable link and the Terminal's
   serial sessions. `glos usb` lists what each number is ("COM2 is USB1"); the Devices page's entry for an adapter
   says its line and COM number.
+- **The line layer's users (2026-12-08, branch u9-lines):** `line.c` opens a line by its COM number, whatever
+  that is now (`line_open`, `line_open_cable`; `line_read`, `line_room`, `line_write`, `line_idle`, `line_lines`,
+  `line_set`, `line_break`, `line_close`): the PC's own UART (`uart.c`'s app line, or the cable's own) or a USB
+  adapter's (`usbline.c`).
+  - **The Terminal's serial sessions and NET's SERIAL** (API 2.10, `sock.c`'s serial connections): `SERIAL.EXE COM3`
+    is the adapter that is COM3. An adapter pulled out while open ends the connection as a reset one does
+    (`GLOS_E_NET_RESET`); the program's close gives the line back.
+  - **The cable link** (`slip.c`): `cable = client COM3`, `NETWORK CLIENT COM3`, on an adapter at 8N1 with no flow
+    control (`GLOS-NET cable role=client com=3 usb=1 baud=115200`). USB finds its adapters after the network
+    starts, and an adapter may go and come back. So the network thread looks every two seconds
+    (`net.c`'s `cable_watch`):
+    - a link whose adapter was pulled out stops (`GLOS-NET cable lost com=N why=usb-gone`);
+    - a wanted link (GLOS.CFG's, or the last `NETWORK` command's) that isn't up starts once its COM number is an
+      adapter's;
+    - after a failed try (a machine may hold the line) it waits half a minute.
+  - **A machine's port** was already on `line_com()` (ROSS's `pc_com_line`).
+  - **QEMU** (`make loopa-qemu-serial`, uhci and ohci): after the machine's step, SERIAL.EXE at an SSH login on COM2
+    (the adapter): the far side's line on its terminal, its keys on the wire, Ctrl+] ends it. Then the cable link
+    on COM2 at 115,200, the wire answered by a SLIP responder in `sertest.py` that replies to pings: `PING
+    192.168.250.1` gets its replies, the adapter pulled out stops the link, put back it starts again by itself and
+    pings again.
+  - **Next:** the PL2303's modem lines (its interrupt pipe), then CH340, CP210x and CDC-ACM.
 
 ### U10: USB Ethernet
 

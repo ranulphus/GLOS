@@ -12,8 +12,12 @@ open comes in whole (the command's text=); glos usb lists the line; the adapter 
 device_del): GLOS-USB ... line=USB1 gone; put back: USB1 again, and a third exchange works. Then a DOS program's COM
 port on it (U9 part 2, ROSS): USB1 the PC's COM2 by the line layer's auto (QEMU has no COM2 of its own), SERECHO in
 a machine (its profile: machine = 1, serial = COM2) says "SERECHO ready" at the socket, takes the socket's
-"PING 4711" by its receive interrupt and answers "PONG 4711". USBTEST_IRQ=off: [usb] irq = off (the controllers
-polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
+"PING 4711" by its receive interrupt and answers "PONG 4711". Then GLOS's own users of a COM number (U9 part 3, the
+line layer): SERIAL.EXE (the Terminal's serial sessions, API 2.10) on COM2 at an SSH login, the far side's bytes on
+its terminal and its keys on the wire; and the cable link (`glos net client COM2 115200`) over the adapter, the
+wire answered by a SLIP responder here that replies to pings: PING 192.168.250.1 gets its replies; the adapter
+pulled out, the link stops (GLOS-NET cable lost), put back, it starts again by itself. USBTEST_IRQ=off: [usb] irq =
+off (the controllers polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
 import os
 import re
 import shutil
@@ -114,8 +118,10 @@ def main():
     open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n") + extra)
     if got.returncode or mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG").returncode \
             or mtools("mcopy", "-o", "-i", at, os.path.join(ROOT, "build", "ow", "dos", "SERECHO.EXE"),
-                      "::SERECHO.EXE").returncode:
-        say("ser-%s: FAIL GLOS.CFG or SERECHO.EXE onto the image" % how)
+                      "::SERECHO.EXE").returncode \
+            or mtools("mcopy", "-o", "-i", at, os.path.join(ROOT, "build", "apps", "SERIAL.EXE"),
+                      "::SERIAL.EXE").returncode:
+        say("ser-%s: FAIL GLOS.CFG, SERECHO.EXE or SERIAL.EXE onto the image" % how)
         return 1
     q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
                           "-drive", "file=%s,format=raw,if=ide" % img,
@@ -221,6 +227,131 @@ def main():
         checks["machine-line"] = "GLOS-NDOS com2 on usb1 prog=SERECHO.EXE" in log()
         info.append("machine %r / %r" % (seen[-60:], o.strip()[-120:]))
 
+    def serial_app():
+        """U9 part 3: SERIAL.EXE COM2 at an SSH login (a terminal: ssh -tt), COM2 the adapter's by the line layer:
+        the far side's line on its terminal, its keys on the wire, Ctrl+] ends it."""
+        p = subprocess.Popen(["ssh", "-tt", "-p", str(port), "-o", "ConnectTimeout=20"] + opts + ["glos@127.0.0.1"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out = {"t": b""}
+
+        def reader():
+            while True:
+                b = p.stdout.read1(4096)
+                if not b:
+                    break
+                out["t"] += b
+
+        def expect(text, limit=30):
+            t0 = time.time()
+            while time.time() - t0 < limit:
+                if text.encode() in out["t"]:
+                    return True
+                time.sleep(0.2)
+            return False
+
+        def send(text):
+            p.stdin.write(text.encode())
+            p.stdin.flush()
+        threading.Thread(target=reader, daemon=True).start()
+        ok = expect(">", 60)
+        wire.take()
+        send("C:\\SERIAL.EXE COM2 9600\r")
+        checks["app-open"] = ok and expect("Connected to COM2 at 9600 8N1", 60)
+        wire.send(b"far side 4711\r\n")
+        checks["app-in"] = expect("far side 4711", 30)
+        send("keys 0815")
+        t0, seen = time.time(), b""
+        while time.time() - t0 < 20 and b"keys 0815" not in seen:
+            seen += wire.take()
+            time.sleep(0.1)
+        checks["app-out"] = b"keys 0815" in seen
+        send("\x1d")
+        checks["app-end"] = expect("Connection to COM2 closed.", 30)
+        send("exit\r")
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        info.append("serial %r" % out["t"].decode("latin-1")[-160:])
+
+    def slip_responder(stop):
+        """The far PC of the cable: SLIP frames off the wire; an ICMP echo request to 192.168.250.1 answered."""
+        END, ESC, ESC_END, ESC_ESC = 0xC0, 0xDB, 0xDC, 0xDD
+        frame, esc, n = bytearray(), False, 0
+
+        def csum(b):
+            if len(b) % 2:
+                b = b + b"\0"
+            t = sum(struct.unpack("!%dH" % (len(b) // 2), b))
+            while t >> 16:
+                t = (t & 0xFFFF) + (t >> 16)
+            return ~t & 0xFFFF
+
+        def answer(f):
+            nonlocal n
+            if len(f) < 28 or f[0] >> 4 != 4 or f[9] != 1:
+                return
+            hl = (f[0] & 15) * 4
+            if f[hl] != 8 or f[16:20] != bytes([192, 168, 250, 1]):
+                return
+            ip = bytearray(f[:hl])
+            ip[12:16], ip[16:20] = f[16:20], f[12:16]
+            ip[10:12] = b"\0\0"
+            ip[10:12] = struct.pack("!H", csum(bytes(ip)))
+            icmp = bytearray(f[hl:])
+            icmp[0] = 0
+            icmp[2:4] = b"\0\0"
+            icmp[2:4] = struct.pack("!H", csum(bytes(icmp)))
+            body = bytes(ip) + bytes(icmp)
+            enc = bytearray([END])
+            for c in body:
+                enc += bytes([ESC, ESC_END]) if c == END else bytes([ESC, ESC_ESC]) if c == ESC else bytes([c])
+            enc.append(END)
+            wire.send(bytes(enc))
+            n += 1
+        while not stop["now"]:
+            for c in wire.take():
+                if c == END:
+                    if frame:
+                        answer(bytes(frame))
+                    frame, esc = bytearray(), False
+                elif esc:
+                    frame.append(END if c == ESC_END else ESC if c == ESC_ESC else c)
+                    esc = False
+                elif c == ESC:
+                    esc = True
+                else:
+                    frame.append(c)
+            time.sleep(0.05)
+        stop["answered"] = n
+
+    def cable():
+        """U9 part 3: the cable link on COM2, the adapter's: pings over it answered; pulled out, the link stops; put
+        back, it starts again by itself (the network thread's watch, every two seconds)."""
+        stop = {"now": False}
+        wire.take()
+        t = threading.Thread(target=slip_responder, args=(stop,), daemon=True)
+        t.start()
+        rc, o = ssh("glos net client COM2 115200")
+        checks["cable-on"] = rc == 0 and wait(r"GLOS-NET cable role=client com=2 usb=1 baud=115200", 20) is not None
+        if not checks["cable-on"]:
+            info.append("cable on %r" % o.strip()[-160:])
+        rc, o = ssh("PING 192.168.250.1 -n 3", timeout=60)
+        checks["cable-ping"] = rc == 0 and len(re.findall(r"(?i)reply from 192\.168\.250\.1", o)) >= 2
+        info.append("cable ping %r" % o.strip()[-160:])
+        monitor("device_del adapter2")
+        checks["cable-lost"] = wait(r"GLOS-NET cable lost com=2 why=usb-gone", 30) is not None
+        monitor("device_add usb-serial,bus=usbc.0,chardev=wire,id=adapter3")
+        checks["cable-back"] = wait(r"GLOS-NET cable role=client com=2 usb=1 baud=115200", 60, after=1) is not None
+        if checks["cable-back"]:
+            time.sleep(2)
+            rc, o = ssh("PING 192.168.250.1 -n 3", timeout=60)
+            checks["cable-ping-again"] = rc == 0 and len(re.findall(r"(?i)reply from 192\.168\.250\.1", o)) >= 2
+        ssh("glos net cable off")
+        stop["now"] = True
+        t.join(timeout=5)
+        info.append("cable answered=%s" % stop.get("answered"))
+
     wire = Wire(wport)
     try:
         up = wait(r"GLOS-NET dhcp", 180) and (wait(r"GLOS-SSH hostkey made", 120) or "GLOS-SSH off reason=no-hostkey"
@@ -243,6 +374,8 @@ def main():
                 time.sleep(1)
                 exchange("c", 115200)
                 machine()
+                serial_app()
+                cable()
         checks["clean"] = "GLOS-PANIC" not in log()
     except (subprocess.TimeoutExpired, OSError) as e:
         checks["error"] = False

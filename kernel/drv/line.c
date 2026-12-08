@@ -7,6 +7,7 @@
 #include "kprintf.h"
 #include "types.h"
 #include "line.h"
+#include "uart.h"
 #include "usbline.h"
 #include "vm.h"
 
@@ -93,4 +94,94 @@ u32 line_stat(char *b, u32 room)
             n += (u32)ksnprintf(b + n, room - n, "COM%u is %s%s\n", k, r < 0 ? "the PC's own" : "USB",
                                 r < 0 ? "" : (char[]){ (char)('0' + r), 0 });
     return n < room ? n : room;
+}
+
+/* ---- a line by its COM number (U9's users: sock.c's serial connections, slip.c's cable link) */
+
+int line_open(u32 com, const struct uart_setup *su, void (*kick)(void), int *h)
+{
+    int r = line_com(com);
+
+    if (r < 0) {
+        *h = LINE_PC;
+        return uart_app_open(su, kick);
+    }
+    if (!r)
+        return -1;
+    *h = r;
+    return usb_line_open((u32)r, su, kick);
+}
+
+int line_open_cable(u32 com, u32 baud, u8 wake_on, void (*kick)(void), int *h)
+{
+    struct uart_setup su;
+    int r = line_com(com);
+
+    if (r < 0) {
+        *h = LINE_CABLE;
+        return uart_open(com, baud, wake_on, kick);
+    }
+    if (!r)
+        return -1;
+    memset(&su, 0, sizeof su);
+    su.com = com, su.baud = baud, su.bits = 8, su.parity = UART_PARITY_NONE, su.stop = 1, su.flow = UART_FLOW_NONE;
+    *h = r;
+    return usb_line_open((u32)r, &su, kick);
+}
+
+void line_close(int h)
+{
+    if (h == LINE_PC)
+        uart_app_close();
+    else if (h == LINE_CABLE)
+        uart_close();
+    else if (h > 0)
+        usb_line_close((u32)h);
+}
+
+u32 line_read(int h, u8 *buf, u32 room)
+{
+    return h == LINE_PC ? uart_app_read(buf, room) : h == LINE_CABLE ? uart_read(buf, room)
+         : h > 0 ? usb_line_read((u32)h, buf, room) : 0;
+}
+
+u32 line_room(int h)
+{
+    return h == LINE_PC ? uart_app_room() : h == LINE_CABLE ? uart_room() : h > 0 ? usb_line_room((u32)h) : 0;
+}
+
+void line_write(int h, const u8 *d, u32 n)
+{
+    if (h == LINE_PC)
+        uart_app_write(d, n);
+    else if (h == LINE_CABLE)
+        uart_write(d, n);
+    else if (h > 0)
+        usb_line_write((u32)h, d, n);
+}
+
+int line_idle(int h)
+{
+    return h == LINE_PC ? uart_app_idle() : h > 0 ? usb_line_idle((u32)h) : 1;
+}
+
+u32 line_lines(int h)
+{
+    return h == LINE_PC ? uart_app_lines() : h > 0 ? usb_line_lines((u32)h) : 0;
+}
+
+void line_set(int h, u32 dtr, u32 rts)
+{
+    if (h == LINE_PC)
+        uart_app_set(dtr, rts);
+    else if (h > 0)
+        usb_line_set((u32)h, dtr, rts);
+}
+
+void line_break(int h, int on)
+{
+    if (h == LINE_PC)
+        uart_app_break(on);
+    else if (h > 0)
+        usb_line_break((u32)h, on);
 }
