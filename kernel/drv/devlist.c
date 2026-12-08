@@ -31,6 +31,7 @@
 #include "pnpbus.h"
 #include "timer.h"
 #include "uart.h"
+#include "line.h"
 #include "usb.h"
 #include "vm.h"
 #include "glos/bootinfo.h"
@@ -418,11 +419,17 @@ static void legacy_lines(struct out *o, char *tmp, u32 tmp_room)
     char *v;
     for (k = 0; k < 4; k++)
         if ((port = vm_rd16(0x400 + 2 * k)) != 0) {
-            int ours = uart_is_open(port);
-            put(o, "com%u kind=port state=%s%s name=COM%u io=%04x-%04x irq=%u\n", k + 1, ours ? "on" : "dos",
-                ours ? " driver=uart" : "", k + 1, port, port + 7, (k & 1) ? 3 : 4);
+            int ours = uart_is_open(port), off = line_com(k + 1) != -1;
+            char id[5] = { 'c', 'o', 'm', (char)('1' + k), 0 };
+            /* (U9: turned off in the Devices page, from GLOS's next start: its COM number free for a USB adapter;
+               can=1 for every one, the Turn off button the owner's model asks for) */
+            put(o, "com%u kind=port state=%s%s%s%s can=1 name=COM%u io=%04x-%04x irq=%u\n", k + 1,
+                ours ? "on" : off ? "off" : "dos", ours ? " driver=uart" : "", off ? " why=setting" : "",
+                listed(id) ? " listed=1" : "", k + 1, port, port + 7, (k & 1) ? 3 : 4);
             if (ours)
                 put(o, "  GLOS's: the cable link, or a serial session\n");
+            else if (off)
+                put(o, "  its number left to a USB serial adapter (%s)\n", line_com(k + 1) > 0 ? "one has it" : "none has it");
         }
     plip_info(&lpt, &lbase, &irq, 0);
     for (k = 0; k < 3; k++)

@@ -10,7 +10,7 @@ Checks: the adapter found as a line (GLOS-USB ... is=serial-ftdi line=USB1); `gl
 and 115200: TEXT (several packets' worth) comes out at the socket whole, and what the socket sends while the line is
 open comes in whole (the command's text=); glos usb lists the line; the adapter pulled out (QEMU's monitor,
 device_del): GLOS-USB ... line=USB1 gone; put back: USB1 again, and a third exchange works. Then a DOS program's COM
-port on it (U9 part 2, ROSS): `glos com usb 1 COM2` (USB1 the PC's COM2: QEMU has no COM2 of its own), SERECHO in
+port on it (U9 part 2, ROSS): USB1 the PC's COM2 by the line layer's auto (QEMU has no COM2 of its own), SERECHO in
 a machine (its profile: machine = 1, serial = COM2) says "SERECHO ready" at the socket, takes the socket's
 "PING 4711" by its receive interrupt and answers "PONG 4711". USBTEST_IRQ=off: [usb] irq = off (the controllers
 polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
@@ -195,9 +195,12 @@ def main():
             info.append("%s glos got %r" % (tag, o[-200:]))
 
     def machine():
-        """U9 part 2: SERECHO in a machine, its COM2 on USB1 (glos com usb 1 COM2): ready, PING, PONG."""
-        rc, o = ssh("glos com usb 1 COM2")
-        checks["com-usb"] = rc == 0 and "USB1 is the PC's COM2" in o
+        """U9 part 2: SERECHO in a machine, its COM2 on USB1: ready, PING, PONG. COM2 by the line layer's auto (QEMU's
+        BIOS lists COM1 alone, so the adapter has the lowest number free: [usb] serial1's default, line.h)."""
+        rc, o = ssh("glos usb")
+        checks["com-auto"] = rc == 0 and "COM2 is USB1" in o and "COM1 is the PC's own" in o
+        if not checks["com-auto"]:
+            info.append("glos usb %r" % o[-200:])
         wire.take()
         res = {}
 
@@ -217,7 +220,6 @@ def main():
         checks["machine-echo"] = rc == 0 and "SERECHO end bad=0" in o and b"PONG 4711" in seen
         checks["machine-line"] = "GLOS-NDOS com2 on usb1 prog=SERECHO.EXE" in log()
         info.append("machine %r / %r" % (seen[-60:], o.strip()[-120:]))
-        ssh("glos com usb 1 off")
 
     wire = Wire(wport)
     try:

@@ -238,6 +238,18 @@ shared with the e100), and a USB keyboard's or pad's latency.
   yet. On bench A, wired by a null-modem cable to the build host's own 16550A: 160 bytes out and 150 in at 9600,
   38,400 and 115,200, whole (~/bench-g400/pltest.py). The PL2303's 23A3 (HXN/G) has other requests: not yet.
 
+- **COM numbers (2026-12-08, the owner's model, as Windows' Device Manager gives a USB serial port a COM number):**
+  `kernel/drv/line.c` and `lineassign.c` (`line.h`; host test `line_test`). The PC's COMn is its own UART where
+  the BIOS lists one and the Devices page hasn't turned it off (`[devices] off` names `comN`: from GLOS's next
+  start; the Devices page now offers Turn off for every COM port); otherwise a USB adapter's, by its line's
+  setting, `[usb] serial1`-`serial4` = auto, none or COM1-COM4 (the USB page: "First USB serial port" ...; auto
+  the lowest number nobody has; a fixed choice a real port or an earlier line has falls back to auto). Lines are
+  numbered as GLOS finds the adapters, in their ports' order, so the same adapters in the same sockets keep their
+  numbers. `line_com(n)` says what COMn is (the PC's own, a USB line, nothing): a machine's `serial = COMn` asks
+  it (ndm.c's pc_com_line; `glos com usb` stays a test's override), and next the cable link and the Terminal's
+  serial sessions. `glos usb` lists what each number is ("COM2 is USB1"); the Devices page's entry for an adapter
+  says its line and COM number.
+
 ### U10: USB Ethernet
 
 - **EHCI keeps network devices** too (today it keeps only disks), and bulk transfers queue several at once for

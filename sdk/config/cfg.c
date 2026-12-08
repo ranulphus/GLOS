@@ -71,6 +71,20 @@ const struct cfg_key cfg_schema[] = {
     { "usb", "irq", CFG_CHOICE, CFG_RESTART, 0, 0, "on|off", "on", "USB &interrupts",
       "The controllers say by their interrupt when a transfer or a report is done; off: GLOS looks every millisecond "
       "instead (for a PC whose USB interrupt goes astray)" },
+    /* (U9, the owner's model, 2026-12-08: as Windows' Device Manager gives a USB serial port a COM number) a USB RS232
+       adapter's COM number, by its line (USB1-USB4, numbered as GLOS finds them: kernel/include/line.h) */
+    { "usb", "serial1", CFG_CHOICE, CFG_NOW, 0, 0, "auto|none|COM1|COM2|COM3|COM4", "auto", "&First USB serial port",
+      "The COM number of the first USB serial adapter (USB1): auto, the lowest one no port of the PC's (on, in the "
+      "Devices page) nor another adapter has; none, no COM number. A program set to that COM port reaches the adapter" },
+    { "usb", "serial2", CFG_CHOICE, CFG_NOW, 0, 0, "auto|none|COM1|COM2|COM3|COM4", "auto", "&Second USB serial port",
+      "The COM number of the second USB serial adapter (USB2): auto, the lowest one no port of the PC's (on, in the "
+      "Devices page) nor another adapter has; none, no COM number. A program set to that COM port reaches the adapter" },
+    { "usb", "serial3", CFG_CHOICE, CFG_NOW, 0, 0, "auto|none|COM1|COM2|COM3|COM4", "auto", "&Third USB serial port",
+      "The COM number of the third USB serial adapter (USB3): auto, the lowest one no port of the PC's (on, in the "
+      "Devices page) nor another adapter has; none, no COM number. A program set to that COM port reaches the adapter" },
+    { "usb", "serial4", CFG_CHOICE, CFG_NOW, 0, 0, "auto|none|COM1|COM2|COM3|COM4", "auto", "F&ourth USB serial port",
+      "The COM number of the fourth USB serial adapter (USB4): auto, the lowest one no port of the PC's (on, in the "
+      "Devices page) nor another adapter has; none, no COM number. A program set to that COM port reaches the adapter" },
     /* [sound] (M8) */
     { "sound", "mixer", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "&Mixer",
       "GLOS plays the Sound Blaster 16 and mixes the apps' sound (off: programs have the card)" },

@@ -47,6 +47,7 @@
 #include "usb.h"
 #include "usbhc.h"
 #include "usbkbd.h"
+#include "line.h"
 #include "usbline.h"
 #include "usbser.h"
 #include "vdos.h"
@@ -1861,6 +1862,11 @@ u32 usb_dev_lines(char *b, u32 room)
                                     m->resets, stores[dev[i].store - 1].letters ? ", drives " : "",
                                     stores[dev[i].store - 1].letters ? stores[dev[i].store - 1].where : "");
             }
+            if (dev[i].line && n + 80 < room) {        /* (a serial adapter: its line and COM number, U9) */
+                u32 com = line_com_of(dev[i].line);
+                n += (u32)(com ? ksnprintf(b + n, room - n, "  serial line USB%u, the PC's COM%u\n", dev[i].line, com)
+                               : ksnprintf(b + n, room - n, "  serial line USB%u, no COM number\n", dev[i].line));
+            }
         }
     return n;
 }
@@ -1893,5 +1899,7 @@ int usb_stat(char *b, u32 room)
         }
     if (n < room)
         n += usb_line_stat(b + n, room - n);    /* (serial adapters' lines: U9) */
+    if (n < room)
+        n += line_stat(b + n, room - n);        /* (what each COM number is: line.h) */
     return (int)n;
 }

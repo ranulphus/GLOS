@@ -54,6 +54,7 @@
 #include "../ndos/dos21.h"
 #include "ems.h"
 #include "vds.h"
+#include "line.h"
 #include "mscdex.h"
 #include "cmdcom.h"
 
@@ -3760,10 +3761,12 @@ int ndm_com_usb[USB_LINES];                     /* (glos com usb N COMk: USBn is
 static int pc_com_line(u32 com)
 {
     u32 k;
-    for (k = 0; k < USB_LINES; k++)
+    int r;
+    for (k = 0; k < USB_LINES; k++)             /* (glos com usb's, a test's, first) */
         if (ndm_com_usb[k] == (int)com && usb_line_present(k + 1))
             return (int)k + 1;
-    return -1;
+    r = line_com(com);                          /* (line.h: the PC's COMn, its own UART or an adapter's) */
+    return r > 0 ? r : -1;                      /* (nothing there: the UART's way, which refuses as before) */
 }
 
 static void com_init(struct ndm *m)
