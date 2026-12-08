@@ -402,6 +402,33 @@ shared with the e100), and a USB keyboard's or pad's latency.
     `NETTEST_MODE=fallback` (no adapter: the e1000 after a minute). QEMU has no high-speed network device, so
     EHCI's streams wait for p4cuda's adapters.
   - **Next:** the AX88179 (U10.4: its own protocol), and several frames a send.
+- **U10.4 as built (2026-12-08, branch u10-ehci): the ASIX AX88179, proven on p4cuda.** From what Fuchsia's and
+  NetBSD's drivers (BSD) show of the chip; ASIX's datasheet is behind a registration wall.
+  - **Its requests:** a MAC register (01h: wValue the register, wIndex and wLength its bytes), and a PHY register
+    (02h: wValue the PHY, 3; wIndex the register).
+  - **Its start:** the PHY powered and out of reset (EPPRCR), its clocks (CLKSR), its MAC address (NIDR), the
+    receive aggregation (RQCR), the pause levels, no checksum offload, autonegotiation (BMCR), the medium (MSR), the
+    receive control (RCR 039Ah).
+  - **Its link:** looked at by its PHY (BMSR's link bit, twice a second down, every two seconds up). When it comes
+    up, the medium is set from PHYSR's speed and duplex, and the aggregation from the USB's and link's speeds.
+  - **Receiving:** a transfer of up to 24 KB (EHCI's ERX_BUF; a short packet ends it, each qTD's alternate pointing
+    at an inactive dummy so the queue stops there). Its frames come first, then a header each (the length, the
+    error bits), then the transfer's own 4 bytes (how many, where their headers are). Each frame starts 8-byte
+    aligned, after 2 bytes of IP alignment.
+  - **Sending:** an 8-byte header (the length) on each frame.
+  - **High speed only:** on a full-speed controller it is refused (`refused=high-speed-only ([usb] ehci = on)`).
+  - **EHCI keeps hubs** now: a high-speed device may be behind one (the owner's AX88179 is a dongle with a VIA
+    2109:2811 hub). A hub with a full- or low-speed device on it goes to its companion after all (`hub_poll`:
+    GLOS has no split transactions). EHCI's interrupt pipes do nothing yet, so its hubs are polled each second.
+  - **p4cuda** (hosted GLOS; `[usb] ehci = on`, `[net] card = usb`; DOS-GL's OK):
+    - The hub and the AX88179 came up at high speed (`is=net-ax88179`). It read its own MAC 00:0a:cd:34:cc:94 and
+      found its link at 100 Mbit full duplex.
+    - DHCP gave it 192.168.1.53, and SSH ran through it.
+    - 4 MB by SFTP each way came back identical: up 1.7 s (2.4 MB/s) and down 5.6 s (730 KB/s: a frame a send).
+      There were no errors and no drops.
+    - The bench was then restored as it was.
+    - Seen there: `glos restart` over SSH dropped to the FreeDOS prompt instead of looping (AUTOEXEC.BAT's
+      ERRORLEVEL 200), from both the old kernel and the new, with the adapter plugged in. Owed.
 
 ### Later, not in this plan
 
