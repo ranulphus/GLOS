@@ -840,7 +840,7 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
     const char *why = 0;
     int kind = usbser_kind(d->vendor, d->product), line = 0;
     if (!kind)
-        kind = usbser_kind_class(d->iclass, d->isub);  /* (CDC-ACM, any maker's) */
+        kind = usbser_kind_class(d->iclass, d->isub, d->iproto);  /* (CDC-ACM, any maker's) */
     d->is = usbser_is(kind);
     if (!h->ops->out_start)
         why = "controller";
@@ -1415,7 +1415,7 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         hid_start(h, d);
     else if (d->iclass == 0xFF && ((d->isub == 0x47 && d->iproto == 0xD0) || (d->isub == 0x5D && d->iproto == 0x01)))
         xbox_start(h, d);
-    else if (usbser_kind(d->vendor, d->product) || usbser_kind_class(d->iclass, d->isub))
+    else if (usbser_kind(d->vendor, d->product) || usbser_kind_class(d->iclass, d->isub, d->iproto))
         serial_start(h, d, i);
     if (d->nports)
         kprintf("GLOS-USB port=%s speed=%s id=%04x:%04x is=hub ports=%u\n", loc(d, b), low ? "low" : h->ops->high ? "high" : "full",

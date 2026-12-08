@@ -11,8 +11,9 @@ enum { USBSER_NONE, USBSER_FTDI, USBSER_PL2303, USBSER_CH340, USBSER_CP210X, USB
 
 /* The kind of adapter a device is, by its IDs (0: none this driver knows) */
 int usbser_kind(u16 vendor, u16 product);
-/* ... or by its first interface's class: CDC's Abstract Control Model (02h/02h), any maker's (0: not one) */
-int usbser_kind_class(u8 iclass, u8 isub);
+/* ... or by its first interface's class: CDC's Abstract Control Model (02h/02h), any maker's, but for protocol FFh
+   (RNDIS: a network adapter) (0: not one) */
+int usbser_kind_class(u8 iclass, u8 isub, u8 iproto);
 const char *usbser_is(int kind);                /* "serial-ftdi" ... (glos usb's is=) */
 
 /* A control request to the adapter: its setup packet, and its data stage's bytes (as many as setup's wLength, 8 at

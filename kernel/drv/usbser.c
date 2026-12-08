@@ -32,7 +32,12 @@ int usbser_kind(u16 vendor, u16 product)
     return USBSER_NONE;
 }
 
-int usbser_kind_class(u8 iclass, u8 isub) { return iclass == 0x02 && isub == 0x02 ? USBSER_ACM : USBSER_NONE; }
+/* (CDC's ACM: its protocol none, AT commands, or another of CDC's; FFh, the maker's own, is RNDIS's: a network
+   adapter's, QEMU's usb-net's and a phone's tethering, no serial line) */
+int usbser_kind_class(u8 iclass, u8 isub, u8 iproto)
+{
+    return iclass == 0x02 && isub == 0x02 && iproto != 0xFF ? USBSER_ACM : USBSER_NONE;
+}
 
 const char *usbser_is(int kind)
 {

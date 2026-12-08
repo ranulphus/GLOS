@@ -216,7 +216,9 @@ int main(void)
         CHECK(r[1].setup[1] == 0x22 && r[1].setup[2] == 1 && r[2].setup[1] == 0x23, "line state, break");
         c.flow = UART_FLOW_XON;
         CHECK(!usbser_reqs(USBSER_ACM, &c, 0, r, 16, &got), "ACM: no flow control");
-        CHECK(usbser_kind_class(0x02, 0x02) == USBSER_ACM && !usbser_kind_class(0x02, 0x06), "ACM by its class");
+        CHECK(usbser_kind_class(0x02, 0x02, 0x01) == USBSER_ACM && usbser_kind_class(0x02, 0x02, 0x00) == USBSER_ACM
+              && !usbser_kind_class(0x02, 0x06, 0x00), "ACM by its class");
+        CHECK(!usbser_kind_class(0x02, 0x02, 0xFF), "RNDIS (02h/02h/FFh) is no serial line");
         CHECK(usbser_notify_len(USBSER_ACM, head, 8) == 10 && usbser_notify_len(USBSER_ACM, head, 4) == 8,
               "a notification's length by its header");
         CHECK(usbser_notify(USBSER_ACM, state, 10, &lines, &e) == 0
