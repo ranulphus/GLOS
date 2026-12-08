@@ -54,5 +54,17 @@ int dos_vm_next(int ran, u32 regs_lin);         /* ran: NEXT 3 came back; 1: mak
 u32 dos_answered_at(void);                      /* the tick the last request ended at, or 0 (none yet) */
 int dos_vm_pending_for(void *via);              /* ... for a COMMAND.COM of GLOS's: a request of its session's */
 int dos_vm_next_for(void *via, int ran, u32 regs_lin, u16 seg, u32 paras);    /* (seg, paras: via's own buffer) */
+/* (N6g.3) A COMMAND.COM of GLOS's in a native machine makes its session's calls on that machine's thread, from a
+   drain of its own (the system VM's above has one request under way at a time). r: the registers the call came
+   back with (ran) and goes out with; DS or ES DOS_XFER its buffer's segment seg, whose bytes are buf (bytes long,
+   the kernel's mapping of the machine's memory). 1 with the next call in *r; 0: none waits. */
+struct dos_drain {
+    struct dos_req *cur;
+    u32 step;
+};
+int dos_next_own(struct dos_drain *d, void *via, int ran, struct dos_regs *r, u16 seg, u8 *buf, u32 bytes);
+int dos_own_pending(const struct dos_drain *d, void *via);
+void dos_own_gone(struct dos_drain *d, void *via);     /* its COMMAND.COM has gone: what it owed ends in an error */
+void dos_set_via_kick(void (*k)(void *via));    /* a request posted for a COMMAND.COM: its own wake (a machine's) */
 
 #endif

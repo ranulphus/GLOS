@@ -8,6 +8,16 @@ struct shsess;
 
 int cmdcom_call(struct trapframe *tf);  /* (vm/v86.c) an invalid opcode in V86 code: 1 if it was a COMMAND.COM's
                                            call, answered */
+/* (N6g.3) Where a COMMAND.COM runs: the system VM's (cmdcom.c's own) or a native machine's (ndm.c: one each). */
+struct cmdhost {
+    u8 *(*at)(void *ctx, u32 lin, u32 n);       /* n bytes of its memory at lin, in one piece, or 0 */
+    u16 (*psp)(void *ctx);                      /* its DOS's current program */
+    void (*wake)(void *ctx);                    /* (interrupts off) something for its COMMAND.COM to do */
+    void *ctx;
+};
+int cmdcom_call_in(const struct cmdhost *h, struct trapframe *tf);     /* (a machine's #UD) as cmdcom_call */
+int cmdcom_host_pending(const struct cmdhost *h);       /* its COMMAND.COM on top has something to do: no HLT wait */
+void cmdcom_host_gone(const struct cmdhost *h);         /* the machine has ended: its COMMAND.COMs go with it */
 int cmdcom_waits(u16 cs);               /* a HLT at this segment is the COMMAND.COM on top's */
 int cmdcom_pending(void);               /* ... which has something to do: its wait ends */
 void cmdcom_stub_asks(void);            /* the resident stub asks what next: no COMMAND.COM runs any more */

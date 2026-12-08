@@ -39,6 +39,7 @@ static u8 state, alloc_failed;
 static u16 strategy;                            /* DOS's allocation strategy, put back after the buffer's allocation */
 static u8 strategy_saved;
 static void (*kick)(void);
+static void (*via_kick)(void *via);             /* (N6g.3: a machine's COMMAND.COM woken for a request of its own) */
 static u32 answered_at;                         /* the tick of the last request's end (0: none yet) */
 
 /* ---- the ssh thread's side */
@@ -90,10 +91,14 @@ int dos_post(struct dos_req *q)
     else
         head = q;
     tail = q;
+    if (q->via && via_kick)
+        via_kick(q->via);
     vm_kick();
     irq_restore(f);
     return 0;
 }
+
+void dos_set_via_kick(void (*k)(void *via)) { via_kick = k; }
 
 int dos_call(struct dos_req *q)
 {
@@ -323,3 +328,86 @@ alloc:
     state = ST_ALLOC;
     return 1;
 }
+
+/* ---- (N6g.3) a COMMAND.COM of GLOS's in a native machine: its session's calls, on the machine's thread */
+
+static void own_finish(struct dos_req *q)       /* (interrupts off) */
+{
+    q->state = DR_DONE;
+    answered_at = timer_ticks() | 1;
+    if (q->waiter)
+        thread_wake(q->waiter);
+}
+
+int dos_next_own(struct dos_drain *d, void *via, int ran, struct dos_regs *r, u16 seg, u8 *buf, u32 bytes)
+{
+    struct dos_req *q;
+    u32 f;
+
+    if (ran && (q = d->cur) != 0) {             /* the call made last time came back */
+        q->r[d->step] = *r;                     /* (DS and ES as DOS left them too) */
+        q->ran = d->step + 1;
+        if ((r->flags & 1) || ++d->step == q->n) {
+            q->error = (r->flags & 1) ? r->ax : 0;
+            if (q->out && q->out_len && buf && q->out_at + q->out_len <= bytes)
+                memcpy(q->out, buf + q->out_at, q->out_len);
+            d->cur = 0;
+            f = irq_save();
+            own_finish(q);
+            irq_restore(f);
+        }
+    }
+    while (!d->cur) {                           /* the next request */
+        f = irq_save();
+        q = take(via);
+        if (q && !buf) {                        /* (no buffer: it fails, as the system VM's does) */
+            q->error = 8;
+            own_finish(q);
+            q = 0;
+            irq_restore(f);
+            continue;
+        }
+        if (q)
+            q->state = DR_RUNNING;
+        irq_restore(f);
+        if (!q)
+            return 0;
+        d->cur = q, d->step = 0;
+        if (q->in && q->in_len && q->in_at + q->in_len <= bytes)
+            memcpy(buf + q->in_at, q->in, q->in_len);
+    }
+    *r = d->cur->r[d->step];
+    if (r->ds == DOS_XFER)
+        r->ds = seg;
+    if (r->es == DOS_XFER)
+        r->es = seg;
+    return 1;
+}
+
+int dos_own_pending(const struct dos_drain *d, void *via)
+{
+    u32 f = irq_save();
+    int yes = d->cur || waits_for(via);
+    irq_restore(f);
+    return yes;
+}
+
+void dos_own_gone(struct dos_drain *d, void *via)
+{
+    struct dos_req *q;
+    u32 f = irq_save();
+
+    if ((q = d->cur) != 0) {
+        d->cur = 0;
+        q->error = 0xFFFF;
+        q->out = 0;
+        own_finish(q);
+    }
+    while ((q = take(via)) != 0) {
+        q->error = 0xFFFF;
+        q->out = 0;
+        own_finish(q);
+    }
+    irq_restore(f);
+}
+

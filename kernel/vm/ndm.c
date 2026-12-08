@@ -55,6 +55,7 @@
 #include "ems.h"
 #include "vds.h"
 #include "mscdex.h"
+#include "cmdcom.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
@@ -137,6 +138,7 @@ struct ndm {
     u32 unanswered, ports;
     struct vds vds;                     /* its VDS (INT 4Bh): a bus master's addresses of its memory */
     struct mscdex_vm cd;                /* its MSCDEX (N6g.2): INT 2Fh 15xxh over the PC's CD drives and images */
+    struct cmdhost ch;                  /* (N6g.3) where its GLOS COMMAND.COMs run: its memory, its DOS, its wake */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
@@ -260,6 +262,7 @@ static void vds_start(struct ndm *m);
 static void vds_stop(struct ndm *m);
 static void cd_start(struct ndm *m);
 static int cd_int(struct ndm *m, struct trapframe *tf);
+static void cmd_start(struct ndm *m);
 static void seq_due(struct ndm *m);
 static void ems_int(struct ndm *m, struct trapframe *tf);
 static void video(struct ndm *m, struct trapframe *tf);  /* (its text screen: below) */
@@ -678,7 +681,7 @@ void ndm_idle(void)
 {
     struct ndm *m = machine();
 
-    if (!vpic_pending(&m->pic) && !m->owed)
+    if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
         thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
     if (m->sw_req)
         screen_req(m);
@@ -812,6 +815,8 @@ static void end(struct ndm *m, int code, const char *why)
     real_close(m);                              /* (U9: the PC's port given back) */
     usb_close(m);                               /* (... or its USB adapter's line) */
     vds_stop(m);                                /* (regions a card may still reach kept from the free pool: VDS) */
+    if (m->ch.at)
+        cmdcom_host_gone(&m->ch);               /* (its COMMAND.COMs' sessions, and what they owed: N6g.3) */
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -1469,6 +1474,25 @@ int ndm_cd_open(const struct iso_vol *v)
             open = m->dos.files.k[k].cd == v;
     irq_restore(f);
     return open;
+}
+
+/* ---- (N6g.3) GLOS's COMMAND.COM in a machine: the machine as cmdcom.c's host. A program in it that shells out
+   (COMSPEC: GLOS's COMMAND.COM, set at its start) gets a shell session whose programs are COMMAND.COM's children
+   and whose DOS calls COMMAND.COM makes, both in this machine's own DOS: batch files, redirection, pipes, FOR,
+   CALL and START /WAIT as the system VM's have them, with this machine's files and handles. */
+
+static u16 cmd_psp(void *ctx) { return (u16)dos_cur_psp(&((struct ndm *)ctx)->dos); }
+
+static void cmd_wake(void *ctx)                 /* (interrupts off: its HLT's wait ends) */
+{
+    thread_wake(&((struct ndm *)ctx)->wq);
+}
+
+static void cmd_start(struct ndm *m)
+{
+    if (!m->vdos)
+        return;
+    m->ch.at = cd_at, m->ch.psp = cmd_psp, m->ch.wake = cmd_wake, m->ch.ctx = m;
 }
 
 /* (a buffer: a run of `pages` frames, not across a multiple of align, cut from a run long enough to hold one) */
@@ -4093,6 +4117,8 @@ void ndm_exception(struct trapframe *tf)
         }
         return;
     }
+    if (tf->vec == 6 && m->ch.at && cmdcom_call_in(&m->ch, tf))
+        return;                                 /* (GLOS's COMMAND.COM asks what next: N6g.3) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
         end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
@@ -4136,9 +4162,10 @@ void ndm_exception(struct trapframe *tf)
             tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u) | EFL_IF;
             vif_set(m, tf, (f & EFL_IF) != 0);
             return;
-        case V86_HLT:                           /* (until an interrupt for it, or its timer's next period) */
+        case V86_HLT:                           /* (until an interrupt for it, or its timer's next period; GLOS's
+                                                   COMMAND.COM's wait ends at once when it has something to do) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
-            if (!vpic_pending(&m->pic) && !m->owed)
+            if (!vpic_pending(&m->pic) && !m->owed && !cmdcom_host_pending(&m->ch))
                 thread_wait(&m->wq, timer_ticks() + idle_ticks(m));
             return;
         case V86_IN:
@@ -4560,6 +4587,10 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         memcpy(block, "BLASTER=A220 I5 D1 H5 T6", 25);
         bn = 25;
     }
+    if (vdos && cmdcom_path() && bn + 8 + strlen(cmdcom_path()) + 2 < sizeof block) {   /* (N6g.3: GLOS's COMMAND.COM,
+                                                   as the system VM's programs have it; the shell's own after it) */
+        bn += (u32)ksnprintf((char *)block + bn, sizeof block - bn, "COMSPEC=%s", cmdcom_path()) + 1;
+    }
     for (; env && *env; env += strlen(env) + 1) {   /* (the shell's variables: N6c) */
         u32 k = (u32)strlen(env) + 1;
 
@@ -4586,6 +4617,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     bios_fill(m);
     vds_start(m);                               /* (after bda(): its BDA bit) */
     cd_start(m);                                /* (its MSCDEX's header in its BIOS page: N6g.2) */
+    cmd_start(m);                               /* (GLOS's COMMAND.COM in it: N6g.3) */
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
     m->attr_mode = 0x08;                        /* (a VGA's text: bit 7 of an attribute is blink) */

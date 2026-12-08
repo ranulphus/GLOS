@@ -1868,8 +1868,9 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
    it). Loop A: the dos and dpmi suites' jobs run with `machine = 1` give the same output, codes and HX lines.
 2. **N6g.2, the rest of the PC in machines:** the system VM's floppies, CD drives and images (MSCDEX's calls and
    CD audio through `cdrom.c`, as the system VM's MSCDEX has them; a floppy's sectors through the VM thread, as
-   `rw_off_vm` does); INT 1Ah's PCI BIOS; DPMI 0800h for the full-screen card's MMIO; DPMI 0506h's physical
-   addresses (bus mastering); GLOS's INT 2Fh API. Loop A: GLQuake with CD audio, DOS-GL's conformance, Quake 2
+   `rw_off_vm` does); INT 1Ah's PCI BIOS; DPMI 0800h for the full-screen card's MMIO; bus mastering (VDS, which
+   took the place of DPMI 0506h); GLOS's INT 2Fh API (the vendor API's MTRR call refused: GLOS's own WC). **Done
+   2026-12-08.** Loop A: GLQuake with CD audio, DOS-GL's conformance, Quake 2
    from a CD image, all in machines.
 3. **N6g.3, COMMAND.COM in a machine:** GLOS's COMMAND.COM runs in the machine as a program does (batch files,
    redirection, pipes, FOR, CALL, START /WAIT); `ssh pc COMMAND` and the shell's batch files run there. Loop A:
@@ -1918,12 +1919,55 @@ VM's DOS.
   as the system VM sees them (a function GLOS keeps reads as nothing); written only where it is the card the
   machine has full-screen. **DPMI 0800h** in a full-screen machine maps any memory BAR of that card (its control
   registers, as DOS-GL's HAL maps them), no other device's.
-- **Owed in N6g.2:** DPMI 0506h's physical addresses; GLOS's DPMI vendor API's MTRR call from a machine (the fixed
-  MTRRs are physical below 1 MB, a machine's first megabyte other frames: to be refused or translated, with GLOS).
-  The drives came on 2026-12-07 (below).
+- **N6g.2's last two items, closed (2026-12-08, with GLOS):** DPMI 0506h is DPMI 1.0's page attributes (int31.c has
+  them); what the item meant, a bus master's addresses of a machine's memory, is VDS's ("VDS" below). The vendor
+  API's MTRR call from a machine is refused by design: a machine's client can't reach the vendor API (0A00h and
+  168Ah refuse "GLOS", N6d), and the write-combining that matters is GLOS's own variable MTRR over the card's frame
+  buffer (`[display] write_combining`), physical and so a machine's too. A machine's program gets WC only where
+  that setting puts it: today the cards on its checked list, so another card's LFB writes are uncached in a
+  machine where in the system VM DOS-GL could ask through API 2.19. D6-G (auto = every card but a known-bad
+  list) closes that gap; until then it is a speed difference, never a wrong picture. Nothing else wants WC
+  (rings and GART pages are write-back system memory; registers stay uncached). The drives came on 2026-12-07
+  (below).
 - **Loop A** (`ndos` suite, natively): `ndjob` runs ECHOARGS (stdout, stderr, code 7), SERSAY (its COM1 line in
   the log), GFXTEST 13 (on the PC's screen) and PCILIST as PCIM.EXE (the same functions as PCILIST.EXE finds in
   the system VM) with `ssh pc PROG` and their profiles' `machine = 1`.
+
+### N6g.3: GLOS's COMMAND.COM in a machine (2026-12-08, branch n6g3)
+
+**Part one, a machine's program that shells out.** A machine's environment names GLOS's own COMMAND.COM as COMSPEC
+(`cmdcom_path()`, as the system VM's programs have it; the shell's own variables after it), so `system()`, a
+program's "DOS shell" and a make tool's commands get GLOS's COMMAND.COM, which runs in that machine as the
+program's child. Its calls (ARPL + "GCMD": BEGIN, NEXT) are the machine's to answer (`ndm_exception`), and
+`kernel/shell/cmdcom.c` serves them as it does the system VM's, over a host (`struct cmdhost`: the machine's
+memory, its DOS's current program, its wake). Each host has its own stack of COMMAND.COMs, so one shelling out from
+a program a COMMAND.COM started nests within its machine.
+- **Its session** is the ordinary kind (`shsess.c`): GLOS's shell runs the line, the batch file or the prompt. Its
+  programs are COMMAND.COM's children (EXEC in the machine's own DOS). Its DOS calls (files, folders, its output by
+  handle, redirection's 45h/46h) are made by COMMAND.COM in the machine. So batch files, redirection, pipes (the
+  shell's temporary files), FOR, CALL and START /WAIT run with the machine's files, handles and memory, as under
+  DOS.
+- **Its calls' queue:** `dos.c` keeps one queue of requests. The system VM drains its own with one request under
+  way at a time (`dos_vm_next_for`). A machine's COMMAND.COM drains the requests that are its own, on its thread,
+  from a drain of its own (`dos_next_own`: kernel pointers to the machine's block and buffer, not the system VM's
+  addresses). A request posted for it wakes its machine (`dos_set_via_kick`). Its HLT, while it waits for the
+  next thing to do, ends at once when something is there (`cmdcom_host_pending`).
+- **At the machine's end** its COMMAND.COMs go too, with their sessions and what they owed (`cmdcom_host_gone`,
+  after `vds_stop()`).
+- **Loop A** (`ndos` suite, natively; `NDOS_ONLY=cmd` alone): `ndcmd` runs CONIN, whose profile says
+  `machine = 1`, and shells out from it. Each line's output is as the system VM's would be, each COMMAND.COM begins
+  and ends in the machine, and no machine starts beyond CONIN's own. The lines:
+  - COMSPEC as GLOS's COMMAND.COM;
+  - `echo`;
+  - a program's exit code;
+  - ECHOARGS's output redirected into a file;
+  - a pipe between two programs;
+  - a batch file that SETs a variable for a program, goes round a FOR, CALLs a second batch file and shells out
+    again from a program it started (two COMMAND.COMs deep).
+
+**Part two (next):** `ssh pc COMMAND` lines with redirection, pipes or a batch file, and the shell's batch files,
+run in a machine (GLOS's COMMAND.COM /C there) when COMMAND.COM's profile says `machine = 1`. Making that the
+default is N6g.5's.
 
 ### N6g.2's drives: floppies, CD drives, images and USB disks in machines (2026-12-07, branch n6g2)
 

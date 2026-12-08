@@ -13855,6 +13855,78 @@ def ndos_drives_case(profile, card):
                                info if failed else ""), not failed
 
 
+def ndos_cmd_case(profile, card):
+    """N6g.3 (docs/v1/native-dos.md): GLOS's COMMAND.COM in a machine. CONIN, whose profile says machine = 1, runs in
+    a machine of its own and shells out (the C library's system(): COMSPEC, which a machine's environment names as
+    GLOS's COMMAND.COM); the line is run by GLOS's shell with COMMAND.COM's DOS calls and children in that same
+    machine: a built-in (echo), a program and its exit code, a program's output redirected into a file, a pipe
+    between two programs, and a batch file that sets a variable for the program it starts, goes round a FOR, CALLs
+    a second batch file and shells out again from a program it started (two COMMAND.COMs deep in the machine).
+    Each line's output as the system VM's would be; no machine more than CONIN's own; every COMMAND.COM that began
+    in a machine ended there."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndcmd-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py ndos, N6g.3", "[program CONIN.EXE]", "machine = 1"])
+    mb = batfile(name + "/MB.BAT", ["@echo off", "set V=set in the batch", "c:\\test\\conin env V",
+                                    "for %%x in (a b) do echo item %%x", "call c:\\test\\mb2.bat",
+                                    'c:\\test\\conin system "echo deep"'])
+    mb2 = batfile(name + "/MB2.BAT", ["@echo off", "echo called"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE",
+                                        "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+                                        "--file", mb + "=/TEST/MB.BAT", "--file", mb2 + "=/TEST/MB2.BAT",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            out = lambda c, t=120: (lambda r: (r[0], r[1].replace("\r", ""), r[2]))(agent.ssh(c, timeout=t))
+            runs = 0
+            rc, o, e = out("C:\\TEST\\CONIN.EXE env COMSPEC")
+            runs += 1
+            checks["comspec"] = rc == 0 and o.strip().upper() == "ENV COMSPEC=C:\\TEST\\COMMAND.COM"
+            rc, o, e = out('C:\\TEST\\CONIN.EXE system "echo from a child"')
+            runs += 1
+            checks["system-echo"] = o == "from a child\nSYSTEM rc=0\n"
+            rc, o, e = out('C:\\TEST\\CONIN.EXE system "c:\\test\\conin code 7"')
+            runs += 1
+            checks["system-code"] = o == "SYSTEM rc=7\n"
+            rc, o, e = out('C:\\TEST\\CONIN.EXE system "c:\\test\\echoargs one two > c:\\test\\m1.txt"')
+            runs += 1
+            rc2, o2, e2 = out("TYPE C:\\TEST\\M1.TXT")
+            checks["redir"] = o.endswith("SYSTEM rc=7\n") and rc2 == 0 and "one two" in o2     # (ECHOARGS: code 7)
+            if not checks["redir"]:
+                info += " redir=%r/%r" % (o[-160:], o2[-160:])
+            rc, o, e = out('C:\\TEST\\CONIN.EXE system "c:\\test\\echoargs piped words | c:\\test\\conin line"')
+            runs += 1
+            checks["pipe"] = "LINE " in o and "piped" in o and "words" in o and o.endswith("SYSTEM rc=0\n")
+            rc, o, e = out("C:\\TEST\\CONIN.EXE system c:\\test\\mb.bat")
+            runs += 1
+            checks["batch"] = o == ("ENV V=set in the batch\nitem a\nitem b\ncalled\ndeep\nSYSTEM rc=0\n"
+                                    "SYSTEM rc=0\n")
+            bad = [k for k in ("comspec", "system-echo", "system-code", "redir", "pipe", "batch") if not checks[k]]
+            if bad:
+                info += " last=%r" % ((rc, o[-300:], e[-120:]),)
+            log = agent.log()
+            begins = re.findall(r"GLOS-COMMAND begin psp=\w+ depth=(\d+) mode=\S+ machine", log)
+            checks["in-machines"] = len(begins) >= 6 and "2" in begins
+            checks["ended"] = log.count("GLOS-COMMAND begin") == log.count("GLOS-COMMAND end") \
+                and "GLOS-COMMAND gone" not in log
+            checks["one-machine-each"] = len(re.findall(r"GLOS-NDOS start prog=", log)) == runs
+            if not (checks["in-machines"] and checks["ended"] and checks["one-machine-each"]):
+                info += " log=%r" % [l for l in log.split("\n") if "GLOS-COMMAND" in l or "GLOS-NDOS start" in l][:16]
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        log = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in log and "GLOS-NDOS fault" not in log
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info if failed else ""), not failed
+
+
 def ndos_case(profile, card):
     """A native machine (docs/v1/native-dos.md, native-DOS sessions, NS1: kernel/vm/ndm.c): GLOS's second V86 machine,
     no DOS under it, its INT 21h GLOS's own. Through the agent, twice (the first machine's memory and thread
@@ -20596,6 +20668,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_vds_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "drives":     # (NDOS_ONLY=drives: N6g.2's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_drives_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "cmd":        # (NDOS_ONLY=cmd: N6g.3's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_cmd_case, cases, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20605,6 +20679,7 @@ def main():
             res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
             res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
             res += matrix(ndos_drives_case, cases, a.jobs)  # (N6g.2: floppies, CDs, images, sticks in machines)
+            res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)
