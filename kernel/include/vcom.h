@@ -45,6 +45,8 @@ struct vcom {
     u8 txh, txn;
     u32 at;                     /* the tick the clock last ran to */
     u32 baud;                   /* the speed the back end set (0: the divisor's) */
+    u32 told_baud;              /* the speed and frame last told the back end (0: none yet), and one owed while the */
+    u8 told_lcr, speed_owed;    /* divisor latch is open (a program setting its speed: told once, when it closes) */
     u32 tcredit, rcredit;       /* each way: a 65536th of a byte's time, owed */
     u32 rx_at;                  /* the tick a byte last came or was read: the receive FIFO's time-out */
     const struct vcom_ops *ops;

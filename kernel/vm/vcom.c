@@ -171,12 +171,28 @@ static void clock(struct vcom *c, u32 now)
 }
 
 /* The divisor or the frame changed: the back end told (the speed it really set paces the line from now; one it
-   can't do leaves the divisor's). */
+   can't do leaves the divisor's). Not while the divisor latch is open (DLAB): a program setting its speed writes
+   LCR 80h, the divisor's two bytes, then its frame, and each step would be a setting of a USB adapter's own (5N1,
+   then the new speed, then 8N1): the owner's PL2303 spoiled the next byte sent after such a change (bench A,
+   2026-12-08). The back end is told once, when the latch closes, and not again for the same speed and frame. */
 static void tell_speed(struct vcom *c)
 {
-    u32 got = 0;
-    c->baud = 0;
-    if (c->ops && c->ops->set && c->ops->set(c->ctx, vcom_baud(c), (u8)(c->lcr & 0x3F), &got) == 0 && got)
+    u32 got = 0, baud, kept = c->baud;
+    u8 lcr = (u8)(c->lcr & 0x3F);
+
+    if (c->lcr & 0x80) {
+        c->speed_owed = 1;
+        return;
+    }
+    c->speed_owed = 0;
+    c->baud = 0;                                /* (the divisor's speed, not the back end's last) */
+    baud = vcom_baud(c);
+    if (c->told_baud == baud && c->told_lcr == lcr) {
+        c->baud = kept;
+        return;
+    }
+    c->told_baud = baud, c->told_lcr = lcr;
+    if (c->ops && c->ops->set && c->ops->set(c->ctx, baud, lcr, &got) == 0 && got)
         c->baud = got;
 }
 
@@ -186,6 +202,7 @@ void vcom_init(struct vcom *c, const struct vcom_ops *ops, void *ctx, void (*irq
     c->ops = ops, c->ctx = ctx, c->irq = irq, c->owner = owner;
     c->at = c->rx_at = now;
     c->dll = 12, c->lcr = 0x03;                 /* (9600 baud, 8N1: a BIOS's own after INT 14h AH=0 E3h) */
+    c->told_baud = 9600, c->told_lcr = 0x03;    /* (as the back ends open their lines: ndm.c's real_open, usb_open) */
     c->trigger = 1;
     update_modem(c);
     c->msr &= 0xF0;
@@ -252,8 +269,8 @@ void vcom_out(struct vcom *c, unsigned reg, u8 v, u32 now)
     case 3:
         old = c->lcr;
         c->lcr = v;
-        if ((old & 0x3F) != (v & 0x3F))
-            tell_speed(c);
+        if ((old & 0x3F) != (v & 0x3F) || ((old & 0x80) && !(v & 0x80) && c->speed_owed))
+            tell_speed(c);                      /* (a changed frame; or the latch closed with a speed owed) */
         if (((old ^ v) & 0x40) && !loopback(c) && c->ops && c->ops->brk)
             c->ops->brk(c->ctx, (v & 0x40) != 0);
         break;

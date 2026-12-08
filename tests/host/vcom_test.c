@@ -17,6 +17,8 @@ struct wire {
     unsigned inh, inn;
     u8 msr, err, mcr;
     u32 asked, got;             /* set(): the speed asked; the speed it says it set (0: as asked) */
+    u8 asked_lcr;
+    unsigned sets;              /* set()'s calls */
     int brk, empty;
 };
 
@@ -44,8 +46,8 @@ static unsigned w_get(void *ctx, u8 *b, unsigned n)
 static int w_set(void *ctx, u32 baud, u8 lcr, u32 *got)
 {
     struct wire *w = ctx;
-    (void)lcr;
-    w->asked = baud;
+    w->asked = baud, w->asked_lcr = lcr;
+    w->sets++;
     *got = w->got ? w->got : baud;
     return 0;
 }
@@ -125,7 +127,7 @@ int main(void)
     t = 5000;
     vcom_init(&c, &paced_ops, &w, on_irq, 0, t);
     divisor(&c, 12, 0x03, t);
-    CHECK(w.asked == 9600);
+    CHECK(w.sets == 0 && vcom_baud(&c) == 9600);       /* (as the line was opened: nothing to tell) */
     vcom_out(&c, 0, 'X', t);
     CHECK((vcom_in(&c, 5, t) & 0x60) == 0x20);
     CHECK((vcom_in(&c, 5, t + 1) & 0x60) == 0x20 && w.nout == 0);
@@ -263,15 +265,15 @@ int main(void)
     vcom_poll(&c, t + 14);
     CHECK((vcom_in(&c, 6, t + 14) & 0x0F) == 0x04);
 
-    /* A back end's own speed (an adapter whose nearest is 9615): asked 9600, paced at its own. */
+    /* A back end's own speed (an adapter whose nearest isn't the one asked): asked 19200, paced at its own. */
     fresh(&w);
     w.got = 57600;
     vcom_init(&c, &paced_ops, &w, on_irq, 0, t);
-    divisor(&c, 12, 0x03, t);
-    CHECK(w.asked == 9600 && vcom_baud(&c) == 57600);
+    divisor(&c, 6, 0x03, t);
+    CHECK(w.asked == 19200 && vcom_baud(&c) == 57600);
     CHECK(vcom_in(&c, 0, t) == 0 && (vcom_in(&c, 3, t) & 0x80) == 0);
     vcom_out(&c, 3, 0x83, t);
-    CHECK(vcom_in(&c, 0, t) == 12);             /* (the divisor reads back as written) */
+    CHECK(vcom_in(&c, 0, t) == 6);              /* (the divisor reads back as written) */
     vcom_out(&c, 3, 0x03, t);
 
     /* An overrun: loopback with the FIFOs off, two bytes and no reading. */
@@ -314,6 +316,21 @@ int main(void)
         CHECK(!strcmp(got, "HELLO"));
     }
     CHECK(c.txc == 5 && d.rxc == 5);
+
+    /* A program setting its speed (LCR 80h, the divisor, its frame) tells the back end once, when the latch closes,
+       not at each step (a USB adapter's PL2303 spoiled the next byte after such changes: bench A, 2026-12-08); the
+       speed and frame the line was opened with (9600 8N1), nothing; a new divisor, once; the same again, nothing;
+       a new frame alone, once. */
+    fresh(&w);
+    vcom_init(&c, &paced_ops, &w, on_irq, 0, t);
+    divisor(&c, 12, 0x03, t);                   /* (9600 8N1: as the back end opened the line, nothing to tell) */
+    CHECK(w.sets == 0);
+    divisor(&c, 1, 0x03, t);
+    CHECK(w.sets == 1 && w.asked == 115200 && w.asked_lcr == 0x03);
+    divisor(&c, 1, 0x03, t);
+    CHECK(w.sets == 1);
+    vcom_out(&c, 3, 0x07, t);
+    CHECK(w.sets == 2 && w.asked_lcr == 0x07);
 
     printf("vcom_test: %s\n", fails ? "FAILED" : "ok");
     return fails != 0;
