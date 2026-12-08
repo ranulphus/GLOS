@@ -13863,12 +13863,15 @@ def ndos_cmd_case(profile, card):
     between two programs, and a batch file that sets a variable for the program it starts, goes round a FOR, CALLs
     a second batch file and shells out again from a program it started (two COMMAND.COMs deep in the machine).
     Each line's output as the system VM's would be; no machine more than CONIN's own; every COMMAND.COM that began
-    in a machine ended there."""
+    in a machine ended there. Part two ([program COMMAND.COM] machine = 1): with no terminal, a batch file named
+    as the command, a redirection and a pipe, each a line run whole, run as GLOS's COMMAND.COM /C in a machine of
+    their own; so does CONIN with its output redirected (its own profile's machine, the system VM's until now)."""
     tag = "%s-%s" % (profile, card)
     name = "ndcmd-" + tag
     if not NATIVE:
         return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
-    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py ndos, N6g.3", "[program CONIN.EXE]", "machine = 1"])
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py ndos, N6g.3", "[program CONIN.EXE]", "machine = 1",
+                                       "[program COMMAND.COM]", "machine = 1"])
     mb = batfile(name + "/MB.BAT", ["@echo off", "set V=set in the batch", "c:\\test\\conin env V",
                                     "for %%x in (a b) do echo item %%x", "call c:\\test\\mb2.bat",
                                     'c:\\test\\conin system "echo deep"'])
@@ -13916,6 +13919,30 @@ def ndos_cmd_case(profile, card):
             checks["one-machine-each"] = len(re.findall(r"GLOS-NDOS start prog=", log)) == runs
             if not (checks["in-machines"] and checks["ended"] and checks["one-machine-each"]):
                 info += " log=%r" % [l for l in log.split("\n") if "GLOS-COMMAND" in l or "GLOS-NDOS start" in l][:16]
+            # Part two: lines run whole as GLOS's COMMAND.COM /C in a machine (COMMAND.COM's profile), and a
+            # machine's program with its output redirected (its own)
+            def whole(key, line, want, extra=None, machines=1):
+                n0 = agent.log().count("GLOS-NDOS start prog=COMMAND.COM")
+                rc, o, e = out(line)
+                ok = want(rc, o) and agent.log().count("GLOS-NDOS start prog=COMMAND.COM") == n0 + machines
+                if ok and extra:
+                    ok = extra()
+                checks[key] = ok
+                if not ok:
+                    nonlocal_info.append(" %s=%r" % (key, (rc, o[-200:], e[-100:])))
+            nonlocal_info = []
+            whole("whole-batch", "C:\\TEST\\MB.BAT",
+                  lambda rc, o: o == "ENV V=set in the batch\nitem a\nitem b\ncalled\ndeep\nSYSTEM rc=0\n")
+            whole("whole-redir", "C:\\TEST\\ECHOARGS.EXE x y > C:\\TEST\\M2.TXT", lambda rc, o: rc == 7,
+                  lambda: "x y" in out("TYPE C:\\TEST\\M2.TXT")[1])
+            whole("whole-pipe", "C:\\TEST\\ECHOARGS.EXE p q | C:\\TEST\\CONIN.EXE line",
+                  lambda rc, o: rc == 0 and "LINE p q" in o, machines=2)    # (the shell's stages: a machine each)
+            whole("prog-redir", "C:\\TEST\\CONIN.EXE env COMSPEC > C:\\TEST\\M3.TXT", lambda rc, o: rc == 0,
+                  lambda: "ENV COMSPEC=C:\\TEST\\COMMAND.COM" in out("TYPE C:\\TEST\\M3.TXT")[1].upper())
+            info += "".join(nonlocal_info)
+            log = agent.log()
+            checks["ended-2"] = log.count("GLOS-COMMAND begin") == log.count("GLOS-COMMAND end") \
+                and "GLOS-COMMAND gone" not in log
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

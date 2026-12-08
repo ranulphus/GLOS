@@ -1541,6 +1541,47 @@ u32 shsess_machine_id(struct shsess *s)
     return id;
 }
 
+/* (N6g.3 part two) Whether a profile says machine = 1: a program's (its name), or COMMAND.COM's (lines run whole). */
+static int machine_wanted(const char *prog)
+{
+    const char *b = strrchr(prog, '\\');
+    char v[8];
+    return kcfg_profile_key(b ? b + 1 : prog, "machine", v, sizeof v) == 1 && v[0] == '1';
+}
+
+/* ... and GLOS's COMMAND.COM run /C line in a machine of its own (part one's: the line's programs its children
+   there, its redirection and pipes that machine's DOS's), with no terminal a stream, at one seamless; the line's
+   exit code its. 1 started; 0 not (the tail doesn't fit DOS's 127 bytes, or the folder a machine's CDS): the
+   system VM's then, as before. */
+static int cmd_machine(struct shsess *s, const char *line, const char *cwd, const char *env)
+{
+    char tail[128], dir[SH_PATH], sd[SH_PATH];
+    struct ndm *m;
+    int e;
+
+    if (strlen(line) + 4 >= sizeof tail)
+        return 0;
+    sh_fmt(tail, sizeof tail, " /C %s", line);
+    if (cwd[0] && cwd[1] == ':')
+        sh_fmt(dir, sizeof dir, "%s", cwd);
+    else
+        sh_fmt(dir, sizeof dir, "%c:%s%s", 'A' + s->sh.drive, cwd[0] == '\\' ? "" : "\\", cwd);
+    if (s->sh.lfn && short_path(s, dir, sd, sizeof sd) == 0)
+        sh_fmt(dir, sizeof dir, "%s", sd);
+    if (strlen(dir) >= 64)
+        return 0;
+    m = ndm_start_dos(cmdcom_path(), "COMMAND.COM", tail, mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, env,
+                      &e);
+    if (!m) {
+        kprintf("GLOS-SHELL machine refused prog=COMMAND.COM dos-error=%02x (the system VM's instead)\n", e);
+        return 0;
+    }
+    s->mjob = m;
+    s->job_on = 1;
+    s->job_esc = s->job_full = 0;
+    return 1;
+}
+
 static int h_run(void *ctx, const char *command, const char *prog, const char *name, const char *cwd, const char *env,
                  int detach)
 {
@@ -1555,6 +1596,21 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     if (s->via)                                 /* (a COMMAND.COM's session: that program starts it, as its child;
                                                    START /WAIT there waits as its EXEC does) */
         return detach ? -1 : cmd_run(s, command, prog, cwd);
+    if (!detach && !s->local && vdos_on() && cmdcom_path()
+        && ((!prog && machine_wanted("COMMAND.COM"))
+            || (prog && (s->io_in[0] || s->io_out[0]) && machine_wanted(prog)))) {
+        /* (N6g.3 part two) A line run whole (with no terminal: a pipe, a redirection, a batch file), as
+           COMMAND.COM's profile asks; or a program of its own machine's whose standard input or output is
+           redirected, as its own asks (the system VM's until now): GLOS's COMMAND.COM /C in a machine */
+        char line[160];                         /* (the shell's redirection with it, a pipe's stages' too: a
+                                                   line run whole has it apart from its words, in io_in/io_out) */
+        sh_fmt(line, sizeof line, "%s%s%s%s%s", command, s->io_in[0] ? " <" : "", s->io_in,
+               s->io_out[0] ? (s->io_append ? " >>" : " >") : "", s->io_out);
+        if (strlen(line) < sizeof line - 1 && cmd_machine(s, line, cwd, env) == 1) {
+            s->io_in[0] = s->io_out[0] = 0;
+            return 1;
+        }
+    }
     if (!detach && !s->local && prog && !s->io_in[0] && !s->io_out[0] && vdos_on()) {
         /* N6c: a program of its own machine's, as its profile asks (machine = 1: DPMI, EMS and graphics modes
            are the system VM's yet, N6d-N6f), at a terminal: seamless, its output there as text until it takes

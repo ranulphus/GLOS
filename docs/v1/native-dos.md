@@ -1965,9 +1965,25 @@ a program a COMMAND.COM started nests within its machine.
   - a batch file that SETs a variable for a program, goes round a FOR, CALLs a second batch file and shells out
     again from a program it started (two COMMAND.COMs deep).
 
-**Part two (next):** `ssh pc COMMAND` lines with redirection, pipes or a batch file, and the shell's batch files,
-run in a machine (GLOS's COMMAND.COM /C there) when COMMAND.COM's profile says `machine = 1`. Making that the
-default is N6g.5's.
+**Part two, lines run in a machine of their own** (`shsess.c`'s `h_run`, `cmd_machine`): GLOS's COMMAND.COM /C
+LINE started as a machine's program, part one's machinery doing the rest:
+- **A line the shell runs whole** (with no terminal, `ssh pc LINE`: a batch file named as the command, a program
+  that isn't its own machine's, DOS's own commands), as COMMAND.COM's own profile asks
+  (`[program COMMAND.COM] machine = 1`). With no terminal that was the agent's, COMSPEC /C in the system VM.
+- **A program of its own machine's whose input or output is redirected** (its own profile, as N6g.1's programs),
+  which went to the system VM until now. The shell's `<`, `>` and `>>` go with the line: the shell takes them from
+  its words (`io_in`, `io_out`), and they are put back for COMMAND.COM.
+- **A pipe** is the shell's own: its stages one after another through a temporary file, each a line of its own, so
+  with no terminal each stage is a machine of its own (as DOS ran a pipe: one program, then the next).
+- **A line too long for DOS's command tail** (`/C` and the line in 127 bytes), or a folder too long for a machine's
+  CDS, is the system VM's, as before. At a terminal the shell's own batch files stay the session's (their lines
+  read by the kernel's shell), each program in its machine as its profile asks.
+- Making `machine = 1` COMMAND.COM's default is N6g.5's.
+- **Loop A** (ndcmd, with `[program COMMAND.COM] machine = 1`), each line a COMMAND.COM machine of its own:
+  - MB.BAT named as the command;
+  - ECHOARGS redirected into a file (its exit code, 7, the line's);
+  - ECHOARGS piped into CONIN (two machines, a stage each);
+  - CONIN with its output redirected, in a machine where it was the system VM's.
 
 ### N6g.2's drives: floppies, CD drives, images and USB disks in machines (2026-12-07, branch n6g2)
 
