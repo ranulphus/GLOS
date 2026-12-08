@@ -44,6 +44,19 @@ static struct uline ul[USB_LINES];
 
 static struct uline *line_of(u32 n) { return n >= 1 && n <= USB_LINES && ul[n - 1].used ? &ul[n - 1] : 0; }
 
+/* (its user told: with interrupts off, as uart.c's app line calls its kick from its interrupt, so that one kick
+   serves either; a kick that wakes a thread needs them off: thread_wake) */
+static void kick_of(void (*kick)(void))
+{
+    u32 f;
+
+    if (!kick)
+        return;
+    f = irq_save();
+    kick();
+    irq_restore(f);
+}
+
 /* (its number free: its rings given back) */
 static void unuse(struct uline *l)
 {
@@ -305,8 +318,7 @@ void usbline_detach(int line)
         return;
     }
     l->gone = 1;                                /* (its number kept while it is open) */
-    if (kick)
-        kick();                                 /* (its user looks: nothing more comes, nothing goes) */
+    kick_of(kick);                              /* (its user looks: nothing more comes, nothing goes) */
 }
 
 int usbline_rx(int line, const u8 *p, u32 len)
@@ -332,8 +344,8 @@ int usbline_rx(int line, const u8 *p, u32 len)
         l->rh++;
     }
     l->in_bytes += n;
-    if (n && l->kick)
-        l->kick();
+    if (n)
+        kick_of(l->kick);
     return RX - (l->rh - l->rt) < l->maxp + 2;
 }
 
@@ -378,8 +390,8 @@ void usbline_service(void)
                 l->out_bytes += l->out_len;
             l->tt += l->out_len;
             l->out_busy = 0;
-            if (l->open && l->kick)
-                l->kick();                      /* (room to send again) */
+            if (l->open)
+                kick_of(l->kick);               /* (room to send again) */
         }
         if (!l->out_busy && l->open && l->th != l->tt) {
             for (n = 0; n < sizeof l->out && l->tt + n != l->th; n++)

@@ -12,7 +12,8 @@
 
 int usb_line_present(u32 n);                    /* 1: USBn is an adapter there now */
 /* 0; -1: no such adapter, or it refused its settings; -2: open already; -3: a speed or frame it can't have.
-   kick() is called (from the USB thread) when bytes have come, and when there is room to send again. */
+   kick() is called (from the USB thread, with interrupts off: as uart.c's app line calls it from its interrupt)
+   when bytes have come, and when there is room to send again. */
 int usb_line_open(u32 n, const struct uart_setup *su, void (*kick)(void));
 void usb_line_close(u32 n);
 u32 usb_line_read(u32 n, u8 *buf, u32 room);
