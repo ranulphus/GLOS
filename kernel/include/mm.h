@@ -79,6 +79,7 @@ void *kmap(u32 phys);
 void kunmap(void *p);
 
 void *dma_alloc(u32 frames, u32 *phys); /* contiguous, zeroed, mapped for good: a device's own memory; 0 if none */
+u32 mm_dma_used(void);                  /* the DMA window's pages handed out (of 1024) */
 void *mm_win_alloc(u32 bytes);          /* a window's pixels: whole pages at WIN_BASE, zeroed; NULL if none */
 void mm_win_free(void *mem, u32 bytes);
 void *mm_win_sparse(u32 bytes);         /* whole pages at WIN_BASE, all on one zeroed read-only frame; NULL if none */

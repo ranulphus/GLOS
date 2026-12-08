@@ -750,9 +750,20 @@ static void net_thread(void *arg)
 {
     u32 ms, deadline, rested = timer_ticks();
     (void)arg;
-    if (!(glos_lwip_heap = kmalloc(GLOS_LWIP_HEAP_BYTES))) {
-        kprintf("GLOS-NET off reason=no-memory heap=%u\n", (u32)GLOS_LWIP_HEAP_BYTES);
-        thread_exit();
+    /* (lwIP's heap: pages of the DMA window, mapped for good, so neither the kernel's image (d6034cab) nor its heap:
+       128 KB more in the kernel's 4 MB heap left no room for a VNC viewer's whole-screen update at 16 bits, one
+       kmalloc of about 1.3 MB, and the viewer got nothing (loopa-vnc's bf6-g200-16, 2026-12-08). The heap only if
+       the window is full.) */
+    {
+        u32 phys;
+        int dma = (glos_lwip_heap = dma_alloc((GLOS_LWIP_HEAP_BYTES + 4095) / 4096, &phys)) != 0;
+
+        if (!dma && !(glos_lwip_heap = kmalloc(GLOS_LWIP_HEAP_BYTES))) {
+            kprintf("GLOS-NET off reason=no-memory heap=%u\n", (u32)GLOS_LWIP_HEAP_BYTES);
+            thread_exit();
+        }
+        kprintf("GLOS-NET heap=%s kb=%u dma_window_kb=%u\n", dma ? "dma" : "kernel", (u32)GLOS_LWIP_HEAP_BYTES / 1024,
+                mm_dma_used() * 4);
     }
     lwip_init();
     if (nic0)                                   /* (a PC with no card GLOS drives has the cable link alone) */

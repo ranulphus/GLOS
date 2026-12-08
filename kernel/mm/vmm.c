@@ -743,6 +743,8 @@ void mm_dev_unmap(void *p, u32 bytes)
     irq_restore(f);
 }
 
+u32 mm_dma_used(void) { return dma_next; }
+
 void *dma_alloc(u32 n, u32 *phys)
 {
     u32 f = irq_save(), base = 0, i;
