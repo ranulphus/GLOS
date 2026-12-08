@@ -982,7 +982,7 @@ int main(int argc, char **argv)
     unsigned h, h2, seg, cur;
     unsigned char dta[64];
 
-    printf("DOSDIFF 5\n");
+    printf("DOSDIFF 6\n");
     /* the version */
     r.x.ax = 0x3000;
     r.x.bx = 0x1234, r.x.cx = 0x5678;
@@ -1022,6 +1022,27 @@ int main(int argc, char **argv)
     line("41h no file");
     call_dx(0x4300, "\\NODIR\\X.TXT", 0);
     line("43h no folder");
+    /* (6) an empty name, and ".": the original Duke Nukem 3D v1.5 asks access("", 0) for an RTS file its setup
+       didn't name, and DOS says there is none (GLOS said yes, the folder's attributes: the game then stopped at
+       opening "", 2026-12-08) */
+    call_dx(0x4300, "", 0);
+    printf("43h empty              cf=%u ax=%04X cx=%04X\n", r.x.cflag ? 1 : 0, r.x.cflag ? r.x.ax : 0,
+           r.x.cflag ? 0 : r.x.cx);
+    call_dx(0x4300, ".", 0);
+    printf("43h dot                cf=%u ax=%04X cx=%04X\n", r.x.cflag ? 1 : 0, r.x.cflag ? r.x.ax : 0,
+           r.x.cflag ? 0 : r.x.cx);
+    call_dx(0x3D00, "", 0);
+    line("3Dh empty");
+    if (!r.x.cflag)
+        close_(r.x.ax);
+    call_dx(0x4100, "", 0);
+    line("41h empty");
+    call_dx(0x3900, "", 0);
+    line("39h empty");
+    call_dx(0x3A00, "", 0);
+    line("3Ah empty");
+    call_dx(0x3B00, "", 0);
+    line("3Bh empty");
     /* searches */
     ds_es();
     r.x.ax = 0x1A00;
@@ -1030,6 +1051,8 @@ int main(int argc, char **argv)
     call_dx(0x4E00, "*.ZZZ", 0);
     line("4Eh none match");
     err59("59h after it");
+    call_dx(0x4E00, "", 0);
+    line("4Eh empty");
     call_dx(0x4E00, "\\NODIR\\*.*", 0);
     line("4Eh no folder");
     call_dx(0x4E00, "*.*", 0x10);

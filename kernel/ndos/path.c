@@ -60,7 +60,10 @@ int dos_resolve(const struct dos_cds *c, int cp, const char *path, int *drive, c
     unsigned len = 0;
     int d = c->current, r;
 
-    if (room < 2)
+    /* An empty name is no path: 03h, as MS-DOS 7.1 answers 43h, 41h, 39h-3Bh and 4Eh (DOSDIFF 6; 3Dh's 02h is
+       dos21.c's). It was the current folder: the original Duke Nukem 3D v1.5's access("", 0) found an RTS file
+       its setup hadn't named, then stopped at opening it (2026-12-08). */
+    if (room < 2 || !path[0])
         return 0x03;
     if (p[0] && p[1] == ':') {
         unsigned char l = (unsigned char)p[0];
@@ -152,7 +155,7 @@ int dos_resolve_long(const struct dos_cds *c, const char *path, int *drive, char
     unsigned len = 0;
     int d = c->current, r;
 
-    if (room < 2)
+    if (room < 2 || !path[0])                   /* (an empty name: no path, as dos_resolve's) */
         return 0x03;
     if (p[0] && p[1] == ':') {
         unsigned char l = (unsigned char)p[0];

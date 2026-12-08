@@ -1243,8 +1243,8 @@ static int find(struct dos_m *m, struct dos_regs86 *r, unsigned ah)
             return err(m, r, 0x12);
         return done(m, r, dos_findnext(v, dta));
     }
-    if (str_in(m, r->ds, r->dx, spec, sizeof spec) != 0)
-        return err(m, r, 0x03);
+    if (str_in(m, r->ds, r->dx, spec, sizeof spec) != 0 || !spec[0])
+        return err(m, r, 0x03);                 /* (an empty name: no path, MS-DOS 7.1's 03h; DOSDIFF 6) */
     /* the folder (what comes before the last part), resolved; the last part the template */
     for (last = spec, k = 0; spec[k]; k++)
         if (spec[k] == '\\' || spec[k] == '/' || (spec[k] == ':' && k == 1))
@@ -3103,6 +3103,8 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x3D:
         if (str_in(m, r->ds, r->dx, path2, sizeof path2) != 0)
             return err(m, r, 0x03);
+        if (!path2[0] && ah == 0x3D)
+            return err(m, r, 0x02);             /* (an empty name: "file not found" to open, as MS-DOS 7.1's) */
         if ((d = dev_name(m, path2)) != 0) {
             if ((e = dev_folder(m, path2)) == 0)        /* (C:\NODIR\NUL: 03h) */
                 e = dos_open(&m->files, cur_psp(m), 0, 0, "", d, ah == 0x3D ? al : 2, &h);
