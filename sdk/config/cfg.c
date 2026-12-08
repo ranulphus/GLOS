@@ -10,7 +10,7 @@
 
 const char *const cfg_sections[] = { "display", "input", "joystick", "usb", "sound", "net", "devices", "time", "region", "cache",
                                      "memory", "vnc", "desktop", "saver", "services", "shell", "open", "program",
-                                     "boot", "edit", "ssh", 0 };
+                                     "boot", "edit", "ssh", "dos", 0 };
 
 const struct cfg_key cfg_schema[] = {
     /* [display] (M6, M7, M8) */
@@ -256,6 +256,10 @@ const struct cfg_key cfg_schema[] = {
       "Logins over SSH as glos with the password set at install (KEYS\\PASSWD), as well as with authorized keys: "
       "off, keys alone. A wrong password is answered a second late, three end the connection, and an address that "
       "keeps trying waits half a minute" },
+    /* [dos] (N6g.4, the owner's choice of 2026-12-02: a [dos] autoexec every machine runs first, and a profile's own) */
+    { "dos", "autoexec", CFG_PATH, CFG_NOW, 0, 79, 0, "", "&AUTOEXEC for machines",
+      "A batch file every native machine runs first, before its program (GLOS's COMMAND.COM CALLs it): the resident "
+      "programs it loads (a mouse driver, DOSLFN) are that machine's, its variables its program's; empty: none" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },
@@ -283,6 +287,9 @@ const struct cfg_key cfg_schema[] = {
       "The most DPMI memory it is given (0: no limit)" },
     { "program", "serial", CFG_CHOICE, CFG_PROGRAM, 0, 0, "none|COM1|COM2|COM3|COM4", "none", "&Wired COM port",
       "In its own machine: its COM port of that number wired to the PC's own (the others: GLOS's log)" },
+    { "program", "autoexec", CFG_PATH, CFG_PROGRAM, 0, 79, 0, "", "&Batch file first",
+      "In its own machine: a batch file run before it, after [dos] autoexec (its resident programs that machine's, "
+      "its variables the program's)" },
     { "program", "group", CFG_TEXT, CFG_NOW, 0, 31, "line", "", "Gro&up",
       "Its group in the Start menu" },
     { "program", "path", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Pat&h",

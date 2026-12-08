@@ -14,6 +14,8 @@ struct cmdhost {
     u16 (*psp)(void *ctx);                      /* its DOS's current program */
     void (*wake)(void *ctx);                    /* (interrupts off) something for its COMMAND.COM to do */
     void *ctx;
+    const char *pre;                            /* (N6g.4) its first COMMAND.COM's lines run first ('\n' between):
+                                                   CALLs of the machine's AUTOEXECs; 0 none */
 };
 int cmdcom_call_in(const struct cmdhost *h, struct trapframe *tf);     /* (a machine's #UD) as cmdcom_call */
 int cmdcom_host_pending(const struct cmdhost *h);       /* its COMMAND.COM on top has something to do: no HLT wait */

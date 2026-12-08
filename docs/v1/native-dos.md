@@ -1877,7 +1877,7 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
    the shell's batch and redirection cases with `machine = 1`.
 4. **N6g.4, resident programs:** a machine's own AUTOEXEC (`[program NAME] autoexec = FILE.BAT`, and a
    `[dos] autoexec` every machine runs first): its TSRs are that machine's. Loop A: CuteMouse and DOSLFN from a
-   machine's AUTOEXEC.
+   machine's AUTOEXEC. **Built 2026-12-08** ("N6g.4" below; its Loop A a TSR of GLOS's tests, I2FTSR).
 5. **N6g.5, every program in a machine by default** (`machine = 0` in a profile keeps it in the system VM while
    this settles): the gate's suites, the census and the benches (DOS-GL's runner on bench A, the P3, the 486)
    unchanged in their results. Needs VDS in machines first (built 2026-12-07, "VDS" below): a card's DMA
@@ -1989,6 +1989,31 @@ LINE started as a machine's program, part one's machinery doing the rest:
   - ECHOARGS redirected into a file (its exit code, 7, the line's);
   - ECHOARGS piped into CONIN (two machines, a stage each);
   - CONIN with its output redirected, in a machine where it was the system VM's.
+
+### N6g.4: a machine's AUTOEXECs, its resident programs its own (2026-12-08, branch n6g4)
+
+As the owner chose (2026-12-02): a `[dos] autoexec` every machine runs first, and a profile's own.
+- **The settings:** `[dos] autoexec = FILE.BAT` (the Control Panel's new DOS page, "AUTOEXEC for machines") and
+  `[program NAME] autoexec = FILE.BAT` (the Programs page, "Batch file first", Alt+B).
+- **How:** with either, `ndm_start_dos` starts GLOS's COMMAND.COM /C PATH TAIL as the machine's program, keeping
+  the program's name (so its profile's screen, serial, joymap and the rest) and folder. That COMMAND.COM's session
+  (N6g.3) first runs `CALL [dos]'s` and then `CALL the profile's`, each to its end (`struct cmdhost`'s `pre`, given
+  only to the machine's first COMMAND.COM; `shsess.c`'s `line_to_end`), and then the line.
+  - The resident programs those batch files load stay in the machine's memory below the program, its own and no
+    other machine's.
+  - Their SETs are the program's environment, and the program's exit code is the machine's.
+  - A tail past DOS's 127 bytes, or no COMMAND.COM of GLOS's, runs the program alone, as before. The log says
+    which ran: `GLOS-NDOS autoexec prog= dos= own=`.
+- **A resident program's hooks without VME** (found by it, on the 486): a machine's INT instruction traps there,
+  and was answered by GLOS at once even where a TSR had hooked the vector. It now goes through the machine's vector
+  table, as the CPU does with VME (the bf6), wherever the vector is no longer GLOS's own stub. A vector still the
+  stub's is answered at once, so DOS calls cost no second trap.
+- **Loop A** (`ndos`, natively; `NDOS_ONLY=auto`): `ndauto` sets `[dos] autoexec = DA.BAT` (SET FROMDOS, then I2FTSR,
+  which stays resident hooking INT 2Fh) and gives CONIN's profile `autoexec = PA.BAT` (SET FROMPROG). It checks:
+  - CONIN in its machine sees both variables, and its exit code is the line's;
+  - `I2FTSR CHECK` in a machine finds the TSR, on the bf6 and the 486;
+  - the same program under another name, with no profile, in the system VM finds none;
+  - each machine keeps its program's name.
 
 ### N6g.2's drives: floppies, CD drives, images and USB disks in machines (2026-12-07, branch n6g2)
 

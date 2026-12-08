@@ -13954,6 +13954,69 @@ def ndos_cmd_case(profile, card):
                                info if failed else ""), not failed
 
 
+def ndos_auto_case(profile, card):
+    """N6g.4 (docs/v1/native-dos.md): a machine's AUTOEXECs. [dos] autoexec = DA.BAT (every machine's: SET FROMDOS,
+    then I2FTSR, a resident program hooking INT 2Fh) and CONIN's profile's autoexec = PA.BAT (SET FROMPROG): CONIN
+    in a machine sees both variables and its exit code is the line's; I2FTSR CHECK in a machine finds the TSR its
+    AUTOEXEC loaded (HX-I2F tsr=1), while the same program under another name, with no profile, in the system VM
+    finds none (tsr=0): resident programs are each machine's own. The machine keeps its program's name."""
+    tag = "%s-%s" % (profile, card)
+    name = "ndauto-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py ndos, N6g.4", "[dos]", "autoexec = C:\\TEST\\DA.BAT",
+                                       "[program CONIN.EXE]", "machine = 1", "autoexec = C:\\TEST\\PA.BAT",
+                                       "[program I2FTSR.EXE]", "machine = 1"])
+    da = batfile(name + "/DA.BAT", ["@echo off", "set FROMDOS=yes", "C:\\TEST\\I2FTSR.EXE"])
+    pa = batfile(name + "/PA.BAT", ["@echo off", "set FROMPROG=yes"])
+    agent = Agent(name, profile, card, ["--file", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE",
+                                        "--file", "build/ow/dos/I2FTSR.EXE=/TEST/I2FTSR.EXE",
+                                        "--file", "build/ow/dos/I2FTSR.EXE=/TEST/I2FCHK.EXE",
+                                        "--file", da + "=/TEST/DA.BAT", "--file", pa + "=/TEST/PA.BAT",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            out = lambda c, t=120: (lambda r: (r[0], r[1].replace("\r", ""), r[2]))(agent.ssh(c, timeout=t))
+            rc, o, e = out("C:\\TEST\\CONIN.EXE env FROMDOS")
+            checks["dos-autoexec"] = rc == 0 and "ENV FROMDOS=yes\n" in o     # (I2FTSR's line before it: DA.BAT's)
+            rc, o2, e = out("C:\\TEST\\CONIN.EXE env FROMPROG")
+            checks["own-autoexec"] = rc == 0 and "ENV FROMPROG=yes\n" in o2
+            rc, o3, e = out("C:\\TEST\\CONIN.EXE code 5")
+            checks["exit-code"] = rc == 5
+            if not (checks["dos-autoexec"] and checks["own-autoexec"] and checks["exit-code"]):
+                info += " conin=%r/%r/%r" % (o[-80:], o2[-80:], (rc, o3[-80:]))
+            since = len(agent.log())
+            out("C:\\TEST\\I2FTSR.EXE CHECK")
+            got = re.findall(r"HX-I2F tsr=(\d)", agent.log()[since:])
+            checks["tsr-machine"] = got[-1:] == ["1"]
+            since = len(agent.log())
+            out("C:\\TEST\\I2FCHK.EXE CHECK")
+            got2 = re.findall(r"HX-I2F tsr=(\d)", agent.log()[since:])
+            checks["tsr-system-vm"] = got2[-1:] == ["0"]
+            if not (checks["tsr-machine"] and checks["tsr-system-vm"]):
+                info += " tsr=%r/%r" % (got, got2)
+            log = agent.log()
+            checks["autoexec-line"] = "GLOS-NDOS autoexec prog=CONIN.EXE dos=C:\\TEST\\DA.BAT own=C:\\TEST\\PA.BAT" in log \
+                and "GLOS-NDOS autoexec prog=I2FTSR.EXE dos=C:\\TEST\\DA.BAT own=-" in log
+            checks["names"] = log.count("GLOS-NDOS start prog=CONIN.EXE") == 3 and "GLOS-NDOS start prog=I2FTSR.EXE" in log \
+                and "GLOS-NDOS start prog=I2FCHK" not in log
+            checks["ended"] = log.count("GLOS-COMMAND begin") == log.count("GLOS-COMMAND end") \
+                and "GLOS-COMMAND gone" not in log
+            if not (checks["autoexec-line"] and checks["names"] and checks["ended"]):
+                info += " log=%r" % [l for l in log.split("\n") if "GLOS-NDOS" in l or "GLOS-COMMAND" in l][:20]
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        log = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in log and "GLOS-NDOS fault" not in log
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info if failed else ""), not failed
+
+
 def ndos_case(profile, card):
     """A native machine (docs/v1/native-dos.md, native-DOS sessions, NS1: kernel/vm/ndm.c): GLOS's second V86 machine,
     no DOS under it, its INT 21h GLOS's own. Through the agent, twice (the first machine's memory and thread
@@ -20697,6 +20760,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_drives_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "cmd":        # (NDOS_ONLY=cmd: N6g.3's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_cmd_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "auto":       # (NDOS_ONLY=auto: N6g.4's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_auto_case, cases, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20707,6 +20772,7 @@ def main():
             res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
             res += matrix(ndos_drives_case, cases, a.jobs)  # (N6g.2: floppies, CDs, images, sticks in machines)
             res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
+            res += matrix(ndos_auto_case, cases, a.jobs)    # (N6g.4: a machine's AUTOEXECs, its TSRs its own)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)

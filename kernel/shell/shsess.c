@@ -109,6 +109,7 @@ struct shsess {
     u8 cmd_dry;                         /* ... its standard input is a file at its end: no more keys */
     u8 boot;                            /* the session that runs AUTOEXEC.BAT (S4d): at the file's end its variables
                                            become the system's environment */
+    char *pre;                          /* (N6g.4) lines run first, each to its end: a machine's AUTOEXECs' CALLs */
     u8 cmd_shell;                       /* ... it was started with no /C: lines are read (by DOS, through it) and
                                            run until EXIT */
     u16 cmd_std[2];                     /* a program's standard input and output put aside while files are in
@@ -2446,6 +2447,52 @@ static void folder(struct shsess *s)
     s->folder = 1;
 }
 
+/* The line given to the shell, to its end: its programs, its keys (PAUSE through a COMMAND.COM: DOS's), its
+   job's and extension's turns. */
+static void line_to_end(struct shsess *s)
+{
+    while (s->sh.under_way && !s->quit) {
+        if (s->via && s->want_key && !s->job_on) {     /* PAUSE, a batch file's question: a key by DOS
+                                                           (INT 21h 08h), through its COMMAND.COM; where
+                                                           its standard input is a file, a byte of that
+                                                           (at its end: Enter, and no more keys) */
+            u8 one = 13;
+            u16 info;
+            s->want_key = 0;
+            req(s);
+            call(s, 0, 0x4400, 0, 0, 0);
+            if (made(s) != 0)
+                break;
+            /* (read before the next request clears it: tested after, the device bit was always 0, and
+               the key was read by 3Fh, which on the console waits for a line, Enter and all: N7's
+               sess-kill, "Terminate batch job (Y/N)?" answered N, waited for ever, 2026-11-29) */
+            info = s->q.r[0].dx;
+            req(s);
+            if (info & 0x80) {
+                call(s, 0, 0x0800, 0, 0, 0);
+                if (made(s) != 0)
+                    break;
+                one = (u8)s->q.r[0].ax;
+            } else {
+                s->q.out = &one, s->q.out_len = 1, s->q.out_at = DATA_AT;
+                call(s, 0, 0x3F00, 0, 1, DATA_AT);
+                if (made(s) != 0)
+                    break;
+                if (!s->q.r[0].ax)
+                    one = 13, s->cmd_dry = 1;
+            }
+            sh_key(&s->sh, one);
+            continue;
+        }
+        if (key(s) == EV_GONE)
+            break;
+        if (s->job_on)
+            job_turn(s);
+        else if (s->ext_on)
+            ext_turn(s);
+    }
+}
+
 static void session(void *arg)
 {
     struct shsess *s = arg;
@@ -2520,48 +2567,26 @@ static void session(void *arg)
         folder(s);
     if (!s->tty) {                              /* the one line, to its end */
         int idle = 0;
+        {                                       /* (N6g.4) a machine's AUTOEXECs first, each CALLed to its end:
+                                                   their resident programs that machine's, their SETs the line's */
+            const char *p = s->pre;
+            while (p && *p && !s->quit && !s->closing) {
+                char one[SH_LINE];
+                u32 k = 0;
+                while (*p && *p != '\n' && k < sizeof one - 1)
+                    one[k++] = *p++;
+                one[k] = 0;
+                if (*p == '\n')
+                    p++;
+                if (one[0]) {
+                    sh_line(&s->sh, one);
+                    line_to_end(s);
+                }
+            }
+        }
         sh_line(&s->sh, s->cmd_shell && !s->line[0] ? "VER" : s->line);    /* (COMMAND alone says what it is) */
         for (;;) {
-            while (s->sh.under_way && !s->quit) {
-                if (s->via && s->want_key && !s->job_on) {     /* PAUSE, a batch file's question: a key by DOS
-                                                                   (INT 21h 08h), through its COMMAND.COM; where
-                                                                   its standard input is a file, a byte of that
-                                                                   (at its end: Enter, and no more keys) */
-                    u8 one = 13;
-                    u16 info;
-                    s->want_key = 0;
-                    req(s);
-                    call(s, 0, 0x4400, 0, 0, 0);
-                    if (made(s) != 0)
-                        break;
-                    /* (read before the next request clears it: tested after, the device bit was always 0, and
-                       the key was read by 3Fh, which on the console waits for a line, Enter and all: N7's
-                       sess-kill, "Terminate batch job (Y/N)?" answered N, waited for ever, 2026-11-29) */
-                    info = s->q.r[0].dx;
-                    req(s);
-                    if (info & 0x80) {
-                        call(s, 0, 0x0800, 0, 0, 0);
-                        if (made(s) != 0)
-                            break;
-                        one = (u8)s->q.r[0].ax;
-                    } else {
-                        s->q.out = &one, s->q.out_len = 1, s->q.out_at = DATA_AT;
-                        call(s, 0, 0x3F00, 0, 1, DATA_AT);
-                        if (made(s) != 0)
-                            break;
-                        if (!s->q.r[0].ax)
-                            one = 13, s->cmd_dry = 1;
-                    }
-                    sh_key(&s->sh, one);
-                    continue;
-                }
-                if (key(s) == EV_GONE)
-                    break;
-                if (s->job_on)
-                    job_turn(s);
-                else if (s->ext_on)
-                    ext_turn(s);
-            }
+            line_to_end(s);
             if (!s->cmd_shell || s->quit || s->closing || idle > 20)
                 break;
             {                                   /* a COMMAND.COM started with no /C: the next line, through that
@@ -2709,6 +2734,8 @@ static void release(struct shsess *s)
         kfree(s->line);
     if (s->cmd_env)
         kfree(s->cmd_env);
+    if (s->pre)
+        kfree(s->pre);
     kfree(s);
 }
 
@@ -2718,14 +2745,15 @@ static void *make_via;                  /* (the next session made is a COMMAND.C
 static const char *make_env;
 static u8 make_shell;
 static u32 make_xfer;
+static const char *make_pre;
 
-struct shsess *shsess_cmd(void *via, const char *line, int shell, const char *env, u32 xfer, void (*kick)(void *),
-                          void *arg)
+struct shsess *shsess_cmd(void *via, const char *line, int shell, const char *env, u32 xfer, const char *pre,
+                          void (*kick)(void *), void *arg)
 {
     struct shsess *s;
-    make_via = via, make_env = env, make_shell = (u8)(shell != 0), make_xfer = xfer;
+    make_via = via, make_env = env, make_shell = (u8)(shell != 0), make_xfer = xfer, make_pre = pre;
     s = make(0, 0, line ? line : "", 0, kick, arg);
-    make_via = 0, make_env = 0, make_shell = 0;
+    make_via = 0, make_env = 0, make_shell = 0, make_pre = 0;
     return s;
 }
 
@@ -2805,6 +2833,8 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
     s->host = host;
     s->host.ctx = s;
     s->via = make_via;
+    if (make_pre && make_pre[0] && (s->pre = kmalloc((u32)strlen(make_pre) + 1)) != 0)
+        strcpy(s->pre, make_pre);               /* (N6g.4: a machine's AUTOEXECs' CALLs, run first) */
     s->cmd_shell = make_shell;
     s->cmd_xfer = make_xfer;
     if (make_env) {                             /* (its COMMAND.COM's environment: strings to a second NUL) */

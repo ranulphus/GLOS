@@ -77,7 +77,7 @@ static u8 *sys_at(void *ctx, u32 lin, u32 n)
 
 static u16 sys_psp(void *ctx) { (void)ctx; return vm_current_psp(); }
 static void sys_wake(void *ctx) { (void)ctx; vm_kick(); }
-static const struct cmdhost sys_host = { sys_at, sys_psp, sys_wake, 0 };
+static const struct cmdhost sys_host = { sys_at, sys_psp, sys_wake, 0, 0 };
 
 static u32 rd8(const struct cmdhost *h, u32 lin)
 {
@@ -233,7 +233,8 @@ static int begin(const struct cmdhost *h, struct trapframe *tf)
     c->env_paras = (u16)tf->ecx;
     c->xfer_seg = (u16)tf->esi;
     c->xfer_paras = (u16)tf->edi;
-    c->sess = shsess_cmd(c, mode ? line : 0, mode != 1, block, (u32)c->xfer_paras * 16, ended, c);
+    c->sess = shsess_cmd(c, mode ? line : 0, mode != 1, block, (u32)c->xfer_paras * 16,
+                         depth(h) == 1 ? h->pre : 0, ended, c);    /* (N6g.4: a machine's first: its AUTOEXECs) */
     kfree(block);
     if (!c->sess) {
         memset(c, 0, sizeof *c);

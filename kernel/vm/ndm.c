@@ -139,6 +139,7 @@ struct ndm {
     struct vds vds;                     /* its VDS (INT 4Bh): a bus master's addresses of its memory */
     struct mscdex_vm cd;                /* its MSCDEX (N6g.2): INT 2Fh 15xxh over the PC's CD drives and images */
     struct cmdhost ch;                  /* (N6g.3) where its GLOS COMMAND.COMs run: its memory, its DOS, its wake */
+    char *pre;                          /* (N6g.4) its AUTOEXECs' CALLs, for its first COMMAND.COM (ch.pre); 0 none */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
@@ -817,6 +818,11 @@ static void end(struct ndm *m, int code, const char *why)
     vds_stop(m);                                /* (regions a card may still reach kept from the free pool: VDS) */
     if (m->ch.at)
         cmdcom_host_gone(&m->ch);               /* (its COMMAND.COMs' sessions, and what they owed: N6g.3) */
+    if (m->pre) {
+        m->ch.pre = 0;
+        kfree(m->pre);                          /* (N6g.4: its AUTOEXECs' lines) */
+        m->pre = 0;
+    }
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -1493,6 +1499,7 @@ static void cmd_start(struct ndm *m)
     if (!m->vdos)
         return;
     m->ch.at = cd_at, m->ch.psp = cmd_psp, m->ch.wake = cmd_wake, m->ch.ctx = m;
+    m->ch.pre = m->pre;
 }
 
 /* (a buffer: a run of `pages` frames, not across a multiple of align, cut from a run long enough to hold one) */
@@ -4136,9 +4143,15 @@ void ndm_exception(struct trapframe *tf)
         for (i = 0; i < V86_MAX_LEN; i++)
             code[i] = rd8(lin_of(tf->cs, ip + i));
         switch (v86_decode(code, V86_MAX_LEN, &in)) {
-        case V86_INT:
+        case V86_INT:                           /* (without VME every INT traps: through its vector as the CPU
+                                                   would where a resident program hooked it, the 486's TSRs seeing
+                                                   their INT 2Fh as the bf6's do through VME; its own stub's
+                                                   answered here at once, no second trap: N6g.4) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
-            answer(m, tf, in.imm);
+            if (!is_stub(in.imm))
+                reflect(m, tf, in.imm);
+            else
+                answer(m, tf, in.imm);
             return;
         case V86_CLI:
         case V86_STI:
@@ -4539,7 +4552,7 @@ static void in_folder(struct ndm *m, const char *cwd)
 
 static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
                          const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int flags,
-                         const char *cwd, const char *env, int *dos_err)
+                         const char *cwd, const char *env, int *dos_err, const char *pre)
 {
     static char block[640];                     /* (its environment's own strings: BLASTER, then the caller's) */
     static struct kmutex block_mx;
@@ -4617,6 +4630,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     bios_fill(m);
     vds_start(m);                               /* (after bda(): its BDA bit) */
     cd_start(m);                                /* (its MSCDEX's header in its BIOS page: N6g.2) */
+    if (pre && (m->pre = kmalloc((u32)strlen(pre) + 1)) != 0)
+        strcpy(m->pre, pre);                    /* (N6g.4: its AUTOEXECs' CALLs, its first COMMAND.COM's) */
     cmd_start(m);                               /* (GLOS's COMMAND.COM in it: N6g.3) */
     ms_reset(m);                                /* (its mouse driver there from the start, as MOUSE.COM's) */
     sb_start(m);
@@ -4672,20 +4687,52 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
                       const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
-    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, 0, 0, dos_err);
+    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, 0, 0, dos_err, 0);
 }
 
 struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
                           void *kick_ctx, int flags, const char *cwd, const char *env, int *dos_err)
 {
     int drive;
-    struct fsv_vol *v = vdos_machine_volume(path, &drive);
+    struct fsv_vol *v;
+    char da[80], pa[80], pre[176], ctail[128], dir[80];
+    const char *b;
+    u32 n = 0;
 
-    if (!v) {
+    /* (N6g.4) Its AUTOEXECs: [dos] autoexec, every machine's, then [program NAME] autoexec, its own. With either,
+       the machine's program is GLOS's COMMAND.COM /C PATH TAIL (its name, so its profile, still the program's;
+       its folder the program's), whose session CALLs them first: their resident programs this machine's, their
+       variables the program's. A tail past DOS's 127 bytes, or no COMMAND.COM of GLOS's: the program alone. */
+    da[0] = pa[0] = 0;
+    if (kcfg_get("dos", "autoexec", da, sizeof da) < 0)
+        da[0] = 0;
+    if (name && name[0] && kcfg_profile_key(name, "autoexec", pa, sizeof pa) != 1)
+        pa[0] = 0;
+    if ((da[0] || pa[0]) && cmdcom_path() && strlen(path) + strlen(tail ? tail : "") + 4 < sizeof ctail) {
+        if (da[0])
+            n += (u32)ksnprintf(pre + n, sizeof pre - n, "CALL %s\n", da);
+        if (pa[0] && n < sizeof pre)
+            n += (u32)ksnprintf(pre + n, sizeof pre - n, "CALL %s\n", pa);
+        ksnprintf(ctail, sizeof ctail, " /C %s%s", path, tail ? tail : "");
+        if (!cwd || !cwd[0]) {                  /* (its folder: the program's, as a machine started without one has) */
+            b = strrchr(path, '\\');
+            if (b && (u32)(b - path) < sizeof dir) {
+                memcpy(dir, path, (u32)(b - path));
+                dir[b - path] = 0;
+                if (dir[1] == ':' && !dir[2])
+                    dir[2] = '\\', dir[3] = 0;
+                cwd = dir;
+            }
+        }
+        kprintf("GLOS-NDOS autoexec prog=%s dos=%s own=%s\n", name ? name : path, da[0] ? da : "-", pa[0] ? pa : "-");
+        path = cmdcom_path(), tail = ctail;
+    } else
+        pre[0] = 0;
+    if (!(v = vdos_machine_volume(path, &drive))) {
         *dos_err = 0x0F;                        /* (no such drive: DOS's 0Fh, invalid drive) */
         return 0;
     }
-    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err);
+    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err, pre[0] ? pre : 0);
 }
 
 u32 ndm_read_err(struct ndm *m, char *buf, u32 room)

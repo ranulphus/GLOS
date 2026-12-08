@@ -55,7 +55,8 @@ u32 shsess_term_read(struct shsess *s, u8 *buf, u32 room);      /* what was type
 u32 shsess_term_write(struct shsess *s, const u8 *d, u32 n);    /* bytes for the terminal: those taken */
 /* A COMMAND.COM of GLOS's (kernel/shell/cmdcom.c): its session, with no terminal: the line run (or none), with
    that program's environment (strings, a second NUL after the last); its DOS calls are via's to make. */
-struct shsess *shsess_cmd(void *via, const char *line, int shell, const char *env, u32 xfer, void (*kick)(void *arg),
+struct shsess *shsess_cmd(void *via, const char *line, int shell, const char *env, u32 xfer, const char *pre,
+                          void (*kick)(void *arg),
                           void *arg);                    /* xfer: the bytes of its own buffer for DOS calls */
                                                          /* shell: after the line, lines are read (by DOS) and run
                                                             until EXIT */
