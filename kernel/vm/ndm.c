@@ -137,6 +137,9 @@ struct ndm {
     int vdos;                           /* on the system VM's drives (ndm_start_dos, N6a): its table brought up to
                                            date before each call (vdos_machine_drives) */
     u32 id;                             /* its number (glos ndos list, kill) */
+    u32 job;                            /* (N6g.5) the job number of the shell's line it runs (glos ps, glos kill
+                                           N); 0 none (the agent's numbers: agent_new_seq, never 0 here) */
+    char job_line[48];                  /* ... that line, as glos ps shows it */
     struct ndm *next;                   /* among the machines running */
     u32 unanswered, ports;
     struct vds vds;                     /* its VDS (INT 4Bh): a bus master's addresses of its memory */
@@ -874,6 +877,58 @@ int ndm_kill(u32 id)
     }
     irq_restore(f);
     return m ? 0 : -1;
+}
+
+/* (N6g.5) The shell started it for a line: the job number glos ps shows it by and glos kill N ends it by (the
+   system VM's jobs' own count), and the line. */
+void ndm_job(struct ndm *m, u32 seq, const char *line)
+{
+    u32 f = irq_save(), i;
+
+    m->job = seq + 1;                           /* (stored one up: 0 none) */
+    for (i = 0; line[i] && i < sizeof m->job_line - 1; i++)
+        m->job_line[i] = line[i] < ' ' ? ' ' : line[i];
+    m->job_line[i] = 0;
+    irq_restore(f);
+}
+
+/* glos kill N where N is a machine's: 0, -1 no such running */
+int ndm_kill_job(u32 seq)
+{
+    u32 f = irq_save(), id = 0;
+    struct ndm *m;
+
+    for (m = machines; m; m = m->next)
+        if (m->job == seq + 1 && !m->done)
+            id = m->id;
+    irq_restore(f);
+    return id ? ndm_kill(id) : -1;
+}
+
+/* glos ps: "job N running machine[ killing] LINE" for each machine with a job number, as agent_ps's lines */
+u32 ndm_jobs(char *buf, u32 room)
+{
+    u32 n = 0, f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && n + sizeof m->job_line + 48 < room; m = m->next)
+        if (m->job && !m->done)
+            n += (u32)ksnprintf(buf + n, room - n, "job %u running machine%s %s\n", m->job - 1,
+                                m->stop ? " killing" : "", m->job_line);
+    irq_restore(f);
+    return n;
+}
+
+/* A machine with a job number runs (glos reboot is refused, as for the system VM's jobs: agent_busy) */
+int ndm_busy(void)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && !(m->job && !m->done); m = m->next)
+        ;
+    irq_restore(f);
+    return m != 0;
 }
 
 /* (N6g.5) `glos kill` with no number while the system VM runs no job (every program in a machine by default): the

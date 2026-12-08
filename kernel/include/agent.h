@@ -28,6 +28,7 @@ void agent_exit_cancel(void);                   /* that leave refused: GLOS stay
 int agent_kill(void);                           /* glos kill: end the running job; -1 if none */
 int agent_kill_seq(u32 seq);                    /* glos kill SEQ: that job, running or waiting; -1 if none */
 int agent_busy(void);                           /* a job runs or waits */
+u32 agent_new_seq(void);                        /* (N6g.5) a job number for a machine's line */
 u32 agent_ps(char *buf, u32 max);               /* "job SEQ STATE COMMAND" lines */
 
 /* Apps' jobs (GLOS_FN_RUN, GLOS_FN_JOB; M9 step C), on the app's thread. app: its struct app. */

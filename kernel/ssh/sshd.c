@@ -4338,7 +4338,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         say(ch, 0, t);
         ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos reboot") || !strcmp(cmd, "glos reboot --force")) {
-        if (!cmd[11] && agent_busy()) {
+        if (!cmd[11] && (agent_busy() || ndm_busy())) {     /* (N6g.5: a machine's job too) */
             say(ch, 1, "glos reboot: a job is running or waiting (glos kill it, or glos reboot --force)\n");
             ssh_chan_exit(ch, 1);
         } else {
@@ -4357,12 +4357,13 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         if (cmd[5] == 'l') {
             n = klog_read(buf, 0x4000);
         } else {
-            n = agent_ps(buf, 0x1000);
+            n = agent_ps(buf, 0x0C00);
+            n += ndm_jobs(buf + n, 0x1400 - n);         /* (N6g.5: the machines the shell's lines run in) */
             n += app_ps(buf + n, 0x1000);
             psp = vm_current_psp();
             if (psp) {
                 u32 mcb = ((u32)psp - 1) << 4, k;
-                n += (u32)ksnprintf(buf + n, 0x2000 - n, "dos psp=%04x name=", psp);
+                n += (u32)ksnprintf(buf + n, 0x3000 - n, "dos psp=%04x name=", psp);
                 for (k = 0; k < 8 && vm_rd8(mcb + 8 + k) > ' '; k++)
                     buf[n++] = (char)vm_rd8(mcb + 8 + k);
                 buf[n++] = '\n';

@@ -2747,8 +2747,9 @@ def reboot_case(profile, card):
         slow = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "WAITSEC 100"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         t0 = time.time()
-        while time.time() - t0 < 120 and 'cmd="WAITSEC 100"' not in agent.log():
-            time.sleep(0.5)
+        while time.time() - t0 < 120 and not re.search(r'cmd="WAITSEC 100"|GLOS-NDOS start prog=WAITSEC',
+                                                         agent.log()):
+            time.sleep(0.5)                     # (N6g.5: a machine's job, or the system VM's)
         rc, _, err = agent.ssh("glos reboot")
         checks["refused"] = rc == 1 and "a job is running" in err
         checks["kill"] = agent.ssh("glos kill")[0] == 0 and slow.wait(timeout=120) == 255
@@ -4729,7 +4730,8 @@ def idle_case(profile, card):
         # again below it, and the line goes on
         typed("echoargs lo")
         until(lambda o: rows(o)[-1:] == ["C:\\TEST>echoargs lo"])
-        rc, afar, _ = agent.ssh("C:\\TEST\\ECHOARGS.EXE from afar")
+        rc, afar, _ = agent.ssh("glos run C:\\TEST\\ECHOARGS.EXE from afar")    # (N6g.5: the system VM's; a
+                                                # machine's never writes on the PC's screen)
         out = until(lambda o: rows(o)[-1:] == ["C:\\TEST>echoargs lo"] and "from afar" in o)
         checks["afar"] = "from afar" in afar \
             and rows(out)[-5:] == ["C:\\TEST>echoargs lo", "from afar", "nine two six int29", "echoargs: 2 arguments",
@@ -4862,8 +4864,12 @@ def shell_case(profile, card):
     with no terminal, the line is its to its end. A second login while the first is open; and a login dropped
     with a program running, which is ended."""
     tag = "shell-%s-%s" % (profile, card)
+    # (N6g.5: the shell's programs in machines of their own; CONSYS, CONIN by another name, the system VM's by its
+    # profile, for what the system VM does with the PC's screen: the teletype from its text memory, a mode set)
+    cfg = batfile("shell-%s/GLOS.CFG" % tag, ["; jobs.py shell_case", "[program CONSYS.EXE]", "machine = 0"])
     agent = Agent("ssh-" + tag, profile, card, [
         "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE", "--file", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE",
+        "--file", "build/ow/dos/CONIN.EXE=/TEST/CONSYS.EXE", "--file", cfg + "=/TEST/GLOS.CFG",
         "--file", "build/dj/APPTEST.EXE=/TEST/APPTEST.EXE", "--file", "build/ow/dos/SCRTEXT.EXE=/TEST/SCRTEXT.EXE",
         "--cmd", "SERSAY HX-START shell", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     checks = {"listen": agent.listening()}
@@ -4961,17 +4967,24 @@ def shell_case(profile, card):
         checks["teletype"] = t.expect("\nteletyped\n") and t.expect("C:\\TEST>")
         t.send("conin far farcalled\r")
         checks["teletype-far"] = t.expect("\nfarcalled\n") and t.expect("C:\\TEST>")
-        t.send("conin drv asmsdoswrites\r")       # (MS-DOS's driver writes into the text screen in a text mode: the
+        t.send("consys drv asmsdoswrites\r")      # (MS-DOS's driver writes into the text screen in a text mode: the
         checks["teletype-drv"] = t.expect("\nasmsdoswrites\n") and t.expect("C:\\TEST>")     # mode byte says another)
-        rc, out, _ = agent.ssh("C:\\TEST\\SCRTEXT.EXE")
+        # (N6g.5: in a machine of its own, a write to its text screen takes the screen, N6c: the terminal's
+        # alternate screen with its screen there, and the shell's lines back at its end)
+        t.send("conin drv inamachine\r")
+        checks["drv-machine"] = t.expect("\x1b[?1049h") and t.expect("inamachine") and t.expect("\x1b[?1049l") \
+            and t.expect("C:\\TEST>")
+        rc, out, _ = agent.ssh("glos run C:\\TEST\\SCRTEXT.EXE")      # (the PC's screen: the system VM's)
         checks["not-on-screen"] = rc == 0 and "SCR-END" in out and "teletyped" not in out and "farcalled" not in out \
             and "asmsdoswrites" not in out
-        t.send("conin mode\r")
+        t.send("consys mode\r")
         checks["full"] = t.expect("has the PC's own screen") and t.expect("C:\\TEST>")
+        t.send("conin mode\r")                   # (a machine's: its screen on the terminal's alternate one)
+        checks["full-machine"] = t.expect("\x1b[?1049h") and t.expect("\x1b[?1049l") and t.expect("C:\\TEST>")
         # A line the program is part way along when it takes the screen is not cut in two by that notice (CONIN
         # midmode: a piece of a line, the mode set, a wait, the line's end): the piece is taken off the terminal
         # and written again under the notice ("MODE do", the notice, "ne" in a Terminal, one gate, 2026-11-18).
-        t.send("conin midmode\r")
+        t.send("consys midmode\r")
         checks["full-mid"] = t.expect("now.)\nMID done\n") and t.expect("C:\\TEST>")
         # GLOS's own commands, the shell's too: by their names here, and by GLOS's old ones; one that fails says so
         # in the exit code; and what is typed while one runs waits for it.
@@ -5027,12 +5040,16 @@ def shell_case(profile, card):
         drop.expect("C:\\TEST>")
         drop.send("c:\\test\\conin line\r")
         drop.expect("conin line\n")
-        n = agent.log().count("GLOS-AGENT done")
+
+        def ended():                            # (N6g.5: a machine's end, or the system VM's job's)
+            log = agent.log()
+            return log.count("GLOS-AGENT done") + len(re.findall(r"GLOS-NDOS end prog=CONIN\.EXE ", log))
+        n = ended()
         drop.p.kill()
         t0 = time.time()
-        while time.time() - t0 < 60 and agent.log().count("GLOS-AGENT done") == n:
+        while time.time() - t0 < 60 and ended() == n:
             time.sleep(0.5)
-        checks["dropped"] = agent.log().count("GLOS-AGENT done") == n + 1
+        checks["dropped"] = ended() == n + 1
         checks["after"] = agent.ssh("glos ver")[0] == 0
         checks["glos-exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
@@ -5788,9 +5805,9 @@ def sshreset_case(profile, card):
         rc, out, _ = agent.ssh("glos ver")
         checks["up"] = rc == 0
         # From SSH: three held, the fourth asks
-        hold("WAITSEC 300")
-        checks["job-runs"] = log_has('cmd="WAITSEC 300" slot=', 60)
-        hold("WAITSEC 301")
+        hold("glos run WAITSEC 300")           # (N6g.5: the system VM's queue, glos run's; the second set below
+        checks["job-runs"] = log_has('cmd="WAITSEC 300" slot=', 60)     # machines)
+        hold("glos run WAITSEC 301")
         hold("glos log --follow")
         checks["queued"] = log_has('GLOS-AGENT post seq=', 30) and log_has('cmd="WAITSEC 301"', 30)
         time.sleep(3)
@@ -5815,8 +5832,8 @@ def sshreset_case(profile, card):
         # From the PC's keyboard: four held, a fifth refused, Ctrl+Alt+Shift+S
         held = []
         ssh_retry("glos echo HX-SSHR-KEYS")     # (the emulator's keys wait for the first refusal after it)
-        hold("WAITSEC 302")
-        checks["job2-runs"] = log_has('cmd="WAITSEC 302" slot=', 60)
+        hold("WAITSEC 302")                     # (N6g.5: machines of their own, side by side)
+        checks["job2-runs"] = log_has("GLOS-NDOS start prog=WAITSEC", 60)
         hold("WAITSEC 303")
         hold("glos log --follow")
         hold("glos log --follow")
@@ -5826,6 +5843,10 @@ def sshreset_case(profile, card):
         checks["reset-hotkey"] = log_has("by=hotkey", 60) and \
             int(re.search(r"GLOS-SSH reset closed=(\d+) by=hotkey", agent.log()).group(1)) >= 4
         checks["clients-end2"] = all_ended(20)
+        t0 = time.time()                        # (N6g.5: their machines end with their connections)
+        while time.time() - t0 < 30 and len(re.findall(r"GLOS-NDOS end prog=WAITSEC\.COM ", agent.log())) < 2:
+            time.sleep(0.5)
+        checks["machines-end"] = len(re.findall(r"GLOS-NDOS end prog=WAITSEC\.COM ", agent.log())) == 2
         t0, rc = time.time(), -1
         while time.time() - t0 < 60 and rc != 0:
             rc, out, _ = agent.ssh("glos ver", timeout=60)
@@ -6040,11 +6061,15 @@ def ssh_case(profile, card):
                 time.sleep(0.5)
             return False
 
-        ssh("cls")                              # (the DOS's CLS, as a job: the prompt again on the cleared screen)
+        # (N6g.5: the shell's programs run in machines of their own, whose output never reaches the PC's screen;
+        # glos run's are the system VM's still, on the PC's screen as before)
+        ssh("glos run cls")                     # (the DOS's CLS, as a job: the prompt again on the cleared screen)
         checks["shot-cls"] = text_rows([home_prompt()])
-        ssh("echoargs GOLDEN")
-        checks["shot-rows"] = text_rows([home_prompt(), "GOLDEN", "nine two six int29", "echoargs: 1 arguments",
-                                         home_prompt()])
+        ssh("glos run C:\\TEST\\ECHOARGS.EXE GOLDEN")
+        golden_rows = [home_prompt(), "GOLDEN", "nine two six int29", "echoargs: 1 arguments", home_prompt()]
+        checks["shot-rows"] = text_rows(golden_rows)
+        rc, out, _ = ssh("echoargs MACHINE")    # (a machine's: its client has it, the PC's screen is as it was)
+        checks["shot-machine"] = rc == 7 and out.startswith("MACHINE\r\n") and text_rows(golden_rows, limit=3)
         p = subprocess.run(opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
         open(os.path.join(ROOT, "out", agent.proc.run_name, "shot.png"), "wb").write(p.stdout)    # (LOOPA_SUFFIX's)
         px = png_pixels(p.stdout)
@@ -6065,8 +6090,9 @@ def ssh_case(profile, card):
         slow = subprocess.Popen(opts + ["glos@127.0.0.1", "WAITSEC 120"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         t2 = time.time()
-        while time.time() - t2 < 120 and 'cmd="WAITSEC 120"' not in open(serial, "rb").read().decode("latin-1"):
-            time.sleep(0.5)
+        while time.time() - t2 < 120 and not re.search(r'cmd="WAITSEC 120"|GLOS-NDOS start prog=WAITSEC',
+                                                         open(serial, "rb").read().decode("latin-1")):
+            time.sleep(0.5)                     # (N6g.5: in a machine of its own, or the system VM's)
         time.sleep(2)
         rc, _, _ = ssh("glos kill")
         checks["kill"] = rc == 0 and slow.wait(timeout=120) == 255
@@ -6173,14 +6199,15 @@ def ssh_case(profile, card):
             info += " mtrr=%r on=%r listed=%r pci=%r" % (out[:200], locals().get("on"), locals().get("listed"),
                                                         [l for l in ssh("glos pci")[1].split("\n") if "class=03" in l])
         # glos kill SEQ: a job that waits its turn is taken out, then the one that runs is killed; and the
-        # session shows in glos stat while it does.
-        slow = subprocess.Popen(opts + ["glos@127.0.0.1", "WAITSEC 100"], stdout=subprocess.DEVNULL,
+        # session shows in glos stat while it does. (N6g.5: the system VM's queue, glos run's; the shell's own
+        # programs run in machines side by side, below)
+        slow = subprocess.Popen(opts + ["glos@127.0.0.1", "glos run WAITSEC 100"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         t2 = time.time()
         while time.time() - t2 < 120 and 'cmd="WAITSEC 100"' not in agent.log():
             time.sleep(0.5)
-        waiting = subprocess.Popen(opts + ["glos@127.0.0.1", "echoargs waiting"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
+        waiting = subprocess.Popen(opts + ["glos@127.0.0.1", "glos run C:\\TEST\\ECHOARGS.EXE waiting"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         t2, seqs = time.time(), {}
         while time.time() - t2 < 120 and len(seqs) < 2:
             seqs = {m[1]: int(m[0]) for m in re.findall(r"^job (\d+) (queued|running) ", ssh("glos ps")[1], re.M)}
@@ -6190,6 +6217,19 @@ def ssh_case(profile, card):
             and waiting.wait(timeout=120) == 255
         checks["kill-seq"] = len(seqs) == 2 and ssh("glos kill %d" % seqs["running"])[0] == 0 \
             and slow.wait(timeout=120) == 255
+        # (N6g.5) A machine the shell starts for a line has a job number too: glos ps lists it, glos kill N ends
+        # it (its client 255). (glos reboot refused while it runs: reboot_case)
+        mach = subprocess.Popen(opts + ["glos@127.0.0.1", "WAITSEC 100"], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        t2, mseq = time.time(), None
+        while time.time() - t2 < 120 and mseq is None:
+            m = re.search(r"^job (\d+) running machine \S*WAITSEC(\.COM)? 100$", ssh("glos ps")[1], re.M | re.I)
+            mseq = int(m[1]) if m else None
+            time.sleep(0.5)
+        checks["machine-kill-seq"] = mseq is not None and ssh("glos kill %d" % mseq)[0] == 0 \
+            and mach.wait(timeout=120) == 255
+        if not checks["machine-kill-seq"]:
+            info += " mseq=%r ps=%r" % (mseq, ssh("glos ps")[1][:300])
         rc, _, err = ssh("glos kill 9999")
         checks["kill-none"] = rc == 1 and "no such job" in err
         stranger = os.path.join(tmp, "stranger")

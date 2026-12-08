@@ -252,6 +252,8 @@ void sh_folder(struct sh *s, const char *path);         /* after sh_start(): the
                                                            said) */
 int sh_builtin(const struct sh *s, const char *line);   /* the line's first command is the shell's own (or the
                                                            host's): it will want files, not only a program run */
+int sh_line_program(const struct sh *s, const char *first, char *found, unsigned room);    /* (N6g.5) a line's
+                                                           program, found: 0; -1 DOS's own command or none */
 void sh_prompt(struct sh *s);
 void sh_line(struct sh *s, const char *line);           /* a line typed and Enter */
 void sh_ended(struct sh *s, int code);                  /* what was under way has ended with this exit code */

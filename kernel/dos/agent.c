@@ -49,6 +49,7 @@
 #include "session.h"
 #include "io.h"
 #include "kcfg.h"
+#include "ndm.h"
 #include "gdbprog.h"
 #include "sshd.h"
 #include "lcon.h"
@@ -792,7 +793,18 @@ int agent_kill_seq(u32 seq)
         r = 0;
     }
     irq_restore(f);
+    if (r != 0)                                 /* (N6g.5) a machine the shell started for a line, by its number */
+        r = ndm_kill_job(seq);
     return r;
+}
+
+/* (N6g.5) A number from the jobs' own count, for a machine the shell starts for a line: glos ps lists it, glos
+   kill N ends it (ndm_job), as the system VM's jobs. */
+u32 agent_new_seq(void)
+{
+    u32 f = irq_save(), seq = next_seq++;
+    irq_restore(f);
+    return seq;
 }
 
 /* A job runs or waits. */

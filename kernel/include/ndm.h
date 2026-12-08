@@ -30,6 +30,12 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
 u32 ndm_list(char *buf, u32 room);
 int ndm_kill(u32 id);
 int ndm_kill_one(void);                         /* (N6g.5) the one machine running: 0, -1 none, -2 several */
+/* (N6g.5) The shell's line's job number for it (agent_new_seq); that job killed (0, -1 none); glos ps's lines for
+   them; and one of them runs (glos reboot refused). */
+void ndm_job(struct ndm *m, u32 seq, const char *line);
+int ndm_kill_job(u32 seq);
+u32 ndm_jobs(char *buf, u32 room);
+int ndm_busy(void);
 u32 ndm_id(const struct ndm *m);
 struct iso_vol;
 int ndm_cd_open(const struct iso_vol *v);      /* a machine has a file open on that CD volume (N6g.2) */

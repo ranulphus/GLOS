@@ -2016,6 +2016,16 @@ and the no-terminal path's checks all ask it):
   or a file not on a fixed drive, has none).
 - **`glos kill` with no number** now ends the one machine running when the system VM runs no job. With several it
   says so: `glos ndos kill N`.
+- **Job numbers:** a machine the shell starts for a line takes a number from the agent's own count
+  (`agent_new_seq`; `ndm_job`). `glos ps` lists it as `job N running machine LINE`. `glos kill N` (and the API's
+  GLOS_KILL_JOB) ends it, since `agent_kill_seq` falls back to `ndm_kill_job`. `glos reboot` is refused while one
+  runs (`ndm_busy`), as for the system VM's jobs. Machines run side by side, so none is ever "queued".
+- **`glos run`** stays the system VM's: it posts an agent job, as before. The suites use it where they test the
+  system VM itself: the PC's screen (`shot-cls`/`shot-rows`, the idle console's program "from afar"), its job
+  queue (`kill-queued`, `sshreset`'s first set), and its session in `glos stat`. ssh-shell's CONSYS is CONIN
+  pinned by `machine = 0`, for the teletype read from text memory and the mode-set notice. Their machine
+  counterparts are checked beside them: a machine's output stays off the PC's screen; its text-screen write or
+  mode set takes the terminal's alternate screen (N6c); machines end with their connections.
 - **Not yet:** the programs the desktop starts (the Start menu, the file manager's open) and the PC's own console's
   (lcon: a full-screen machine with its keyboard) are part two.
 - **Survey so far** (natively, the default on): the sess suite 28/28. `sess-agent` tests the system VM's sessions

@@ -4516,6 +4516,13 @@ static int dos_own(const struct sh *s, const char *w)
     return 0;
 }
 
+/* (N6g.5) For a host that takes lines as typed: the program a line's first word names, found as a terminal's line
+   has it (0, its path in found); -1 for DOS's own command or nothing found (COMMAND.COM's line then). */
+int sh_line_program(const struct sh *s, const char *first, char *found, unsigned room)
+{
+    return dos_own(s, first) || find_program(s, first, found, room) != 0 ? -1 : 0;
+}
+
 int sh_builtin(const struct sh *s, const char *line)
 {
     char first[32];
