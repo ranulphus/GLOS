@@ -5998,7 +5998,9 @@ def ssh_case(profile, card):
         checks["shot"] = p.returncode == 0 and px is not None and px[:2] == (640, 400) \
             and (NATIVE or golden("shot-" + profile, px[2]))   # (the golden picture has the hosted prompt, A:\\>)
         rc, out, _ = ssh("glos log")
-        checks["log"] = rc == 0 and "GLOS-SSH exec=\"glos shot\"" in out and vm_line() in out
+        # (glos log is the log's last 16 KB too, as --follow's start: its own exec line and the shot's just before it
+        # are in that, the boot's GLOS-VM line need not be: ROSS, 2026-12-08, with the shot checks' polls before it)
+        checks["log"] = rc == 0 and "GLOS-SSH exec=\"glos shot\"" in out and "GLOS-SSH exec=\"glos log\"" in out
         # glos log sync (2026-11-25, for runs that may freeze the PC): on, a line or two written at once, off again
         on, off = ssh("glos log sync on"), None
         ssh("glos ver")
