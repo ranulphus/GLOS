@@ -70,7 +70,7 @@ int main(void)
     CHECK(!usbser_reqs(USBSER_FTDI, &c, 0, r, 8, &got), "5 bits: none");
     c.bits = 8, c.baud = 100;
     CHECK(!usbser_reqs(USBSER_FTDI, &c, 0, r, 8, &got), "100 baud: none");
-    CHECK(!usbser_reqs(USBSER_PL2303, &c, 0, r, 8, &got), "a kind not yet");
+    CHECK(!usbser_reqs(USBSER_CH340, &c, 0, r, 8, &got), "a kind not yet");
 
     /* packets in: status alone; one with data; three back to back (64, 64, then 10), the lines and errors read */
     lines = 0, errs = 0;
@@ -88,6 +88,38 @@ int main(void)
           && out[131] == pk[137], "three packets: %u", n);
     CHECK(lines == UART_LINE_DCD && errs == (0x02 | 0x08), "the last's lines %x, errors %x", lines, errs);
     CHECK(usbser_kind(0x0403, 0x6001) == USBSER_FTDI && usbser_kind(0x1234, 0x5678) == USBSER_NONE, "kinds");
+    CHECK(usbser_kind(0x067B, 0x2303) == USBSER_PL2303 && usbser_kind(0x067B, 0x23A3) == USBSER_NONE, "PL2303 kinds");
+
+    /* the PL2303: its start (vendor reads and writes), then the line coding (7 bytes), its flow, DTR and RTS, break */
+    {
+        struct usbser_req p[16];
+
+        memset(&c, 0, sizeof c);
+        c.baud = 9600, c.bits = 8, c.parity = UART_PARITY_NONE, c.stop = 1, c.dtr = 1, c.rts = 1, c.variant = 1;
+        n = usbser_reqs(USBSER_PL2303, &c, 1, p, 16, &got);
+        CHECK(n == 15 && got == 9600, "PL2303 open: %u requests, %u baud", n, got);
+        CHECK(p[0].setup[0] == 0xC0 && p[0].setup[1] == 1 && p[0].setup[2] == 0x84 && p[0].setup[3] == 0x84
+              && p[0].setup[6] == 1, "its first: a vendor read of 8484h");
+        CHECK(p[1].setup[0] == 0x40 && p[1].setup[2] == 0x04 && p[1].setup[3] == 0x04 && p[1].setup[4] == 0, "0404h = 0");
+        CHECK(p[10].setup[0] == 0x40 && p[10].setup[2] == 2 && p[10].setup[4] == 0x44, "register 2 = 44h (HX)");
+        CHECK(p[11].setup[0] == 0x21 && p[11].setup[1] == 0x20 && p[11].setup[6] == 7
+              && p[11].data[0] == 0x80 && p[11].data[1] == 0x25 && p[11].data[2] == 0 && p[11].data[4] == 0
+              && p[11].data[5] == 0 && p[11].data[6] == 8, "line coding 9600 8N1");
+        CHECK(p[12].setup[0] == 0x40 && p[12].setup[2] == 0 && p[12].setup[4] == 0, "no flow");
+        CHECK(p[13].setup[0] == 0x21 && p[13].setup[1] == 0x22 && p[13].setup[2] == 3, "DTR and RTS");
+        CHECK(p[14].setup[1] == 0x23 && p[14].setup[2] == 0 && p[14].setup[3] == 0, "no break");
+        c.baud = 115200, c.bits = 7, c.parity = UART_PARITY_EVEN, c.stop = 2, c.brk = 1, c.dtr = 0, c.variant = 0;
+        n = usbser_reqs(USBSER_PL2303, &c, 0, p, 16, &got);
+        CHECK(n == 4 && got == 115200, "PL2303 change: %u", n);
+        CHECK(p[0].data[0] == 0x00 && p[0].data[1] == 0xC2 && p[0].data[2] == 0x01 && p[0].data[4] == 2
+              && p[0].data[5] == 2 && p[0].data[6] == 7, "line coding 115200 7E2");
+        CHECK(p[2].setup[2] == 2 && p[3].setup[2] == 0xFF && p[3].setup[3] == 0xFF, "RTS alone, a break");
+        n = usbser_reqs(USBSER_PL2303, &c, 1, p, 16, &got);
+        CHECK(n == 15 && p[10].setup[4] == 0x24, "an older PL2303: register 2 = 24h");
+        CHECK(!usbser_reqs(USBSER_PL2303, &c, 1, p, 15, &got), "too little room: none");
+        c.baud = 50;
+        CHECK(!usbser_reqs(USBSER_PL2303, &c, 0, p, 16, &got), "50 baud: none");
+    }
     CHECK(!strcmp(usbser_is(USBSER_FTDI), "serial-ftdi"), "is");
 
     printf("usbser_test: %d failures\n", fails);

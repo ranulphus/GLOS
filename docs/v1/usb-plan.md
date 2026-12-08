@@ -232,6 +232,11 @@ shared with the e100), and a USB keyboard's or pad's latency.
   and 162-164 in at each speed, the far side's CTS, DSR and DCD read, the adapter pulled and back as USB1.
   Next: the line layer's users (NET SERIAL, a machine's real port, the Terminal, the cable link), then the other
   chips.
+- **The PL2303 (2026-12-08, the owner's adapter, 067b:2303):** its start (Prolific's vendor register sequence),
+  CDC's SET_LINE_CODING (7 bytes: control requests now carry a data stage), SET_CONTROL_LINE_STATE and SEND_BREAK,
+  its RTS/CTS by its register 0; data plain on its bulk IN (83h). Its modem lines come on an interrupt pipe not read
+  yet. On bench A, wired by a null-modem cable to the build host's own 16550A: 160 bytes out and 150 in at 9600,
+  38,400 and 115,200, whole (~/bench-g400/pltest.py). The PL2303's 23A3 (HXN/G) has other requests: not yet.
 
 ### U10: USB Ethernet
 

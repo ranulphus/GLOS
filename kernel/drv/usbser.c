@@ -22,7 +22,8 @@ int usbser_kind(u16 vendor, u16 product)
 
     for (i = 0; i < sizeof ids / sizeof ids[0]; i++)
         if (ids[i].vendor == vendor && ids[i].product == product)
-            return ids[i].kind == USBSER_FTDI ? USBSER_FTDI : USBSER_NONE;     /* (the others: next) */
+            return ids[i].kind == USBSER_FTDI || (ids[i].kind == USBSER_PL2303 && product == 0x2303) ? ids[i].kind
+                   : USBSER_NONE;               /* (the others next; the PL2303's 23A3, HXN, has requests of its own) */
     return USBSER_NONE;
 }
 
@@ -74,13 +75,22 @@ u32 ftdi_divisor(u32 baud, u16 *value, u16 *index)
     return (24000000u + n8 / 2) / n8;
 }
 
-static void req(struct usbser_req *r, u8 request, u16 value, u16 index)
+static void req_t(struct usbser_req *r, u8 type, u8 request, u16 value, u16 index, u16 len)
 {
-    r->setup[0] = 0x40;                         /* (out, vendor, the device) */
+    u32 k;
+
+    r->setup[0] = type;
     r->setup[1] = request;
     r->setup[2] = (u8)value, r->setup[3] = (u8)(value >> 8);
     r->setup[4] = (u8)index, r->setup[5] = (u8)(index >> 8);
-    r->setup[6] = r->setup[7] = 0;
+    r->setup[6] = (u8)len, r->setup[7] = (u8)(len >> 8);
+    for (k = 0; k < sizeof r->data; k++)
+        r->data[k] = 0;
+}
+
+static void req(struct usbser_req *r, u8 request, u16 value, u16 index)
+{
+    req_t(r, 0x40, request, value, index, 0);  /* (out, vendor, the device; no data) */
 }
 
 static u32 ftdi_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r, u32 max, u32 *got)
@@ -105,11 +115,53 @@ static u32 ftdi_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r,
     return n;
 }
 
+/* ---- Prolific PL2303 (H, HX): CDC's line coding and line state requests on its interface, and its vendor
+   registers (01h: read with 0C0h, written with 40h, the value in wValue, the data in wIndex). Its data are plain
+   bytes; its modem lines come on an interrupt pipe of their own (not read yet: the far side's lines say nothing). */
+
+#define PL_VREAD(r, v) req_t(r, 0xC0, 0x01, v, 0, 1)
+#define PL_VWRITE(r, v, d) req_t(r, 0x40, 0x01, v, d, 0)
+
+static u32 pl2303_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r, u32 max, u32 *got)
+{
+    u32 n = 0, b = c->baud;
+
+    if (max < 16 || c->bits < 5 || c->bits > 8 || (c->stop != 1 && c->stop != 2) || c->parity > 4 || b < 75
+        || b > 1228800)
+        return 0;
+    if (open) {                                 /* (the chip's start, as Prolific's own drivers go through it) */
+        PL_VREAD(&r[n++], 0x8484);
+        PL_VWRITE(&r[n++], 0x0404, 0);
+        PL_VREAD(&r[n++], 0x8484);
+        PL_VREAD(&r[n++], 0x8383);
+        PL_VREAD(&r[n++], 0x8484);
+        PL_VWRITE(&r[n++], 0x0404, 1);
+        PL_VREAD(&r[n++], 0x8484);
+        PL_VREAD(&r[n++], 0x8383);
+        PL_VWRITE(&r[n++], 0, 1);
+        PL_VWRITE(&r[n++], 1, 0);
+        PL_VWRITE(&r[n++], 2, c->variant ? 0x44 : 0x24);
+    }
+    req_t(&r[n], 0x21, 0x20, 0, 0, 7);          /* SET_LINE_CODING: the speed, the stop bits, the parity, the bits */
+    r[n].data[0] = (u8)b, r[n].data[1] = (u8)(b >> 8), r[n].data[2] = (u8)(b >> 16), r[n].data[3] = (u8)(b >> 24);
+    r[n].data[4] = c->stop == 2 ? 2 : 0;
+    r[n].data[5] = (u8)(c->parity == UART_PARITY_ODD ? 1 : c->parity == UART_PARITY_EVEN ? 2 : c->parity);
+    r[n].data[6] = (u8)c->bits;
+    n++;
+    PL_VWRITE(&r[n++], 0, c->flow == UART_FLOW_RTS ? (c->variant ? 0x61 : 0x41) : 0);  /* (its flow control) */
+    req_t(&r[n++], 0x21, 0x22, (u16)((c->dtr ? 1 : 0) | (c->rts ? 2 : 0)), 0, 0);      /* SET_CONTROL_LINE_STATE */
+    req_t(&r[n++], 0x21, 0x23, c->brk ? 0xFFFF : 0, 0, 0);                             /* SEND_BREAK: on, off */
+    *got = b;                                   /* (its divisor reaches any speed in reach closely enough) */
+    return n;
+}
+
 u32 usbser_reqs(int kind, const struct usbser_cfg *cfg, int open, struct usbser_req *r, u32 max, u32 *got)
 {
     *got = 0;
     if (kind == USBSER_FTDI)
         return ftdi_reqs(cfg, open, r, max, got);
+    if (kind == USBSER_PL2303)
+        return pl2303_reqs(cfg, open, r, max, got);
     return 0;
 }
 

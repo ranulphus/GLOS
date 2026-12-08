@@ -810,7 +810,7 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
         d->ep_out_maxp = (u8)(d->ep_bout_maxp && d->ep_bout_maxp < 64 ? d->ep_bout_maxp : 64);
         if (pipe_slot(d) != 0 || pipe2_slot(d) != 0)
             why = "pipes";
-        else if (!(line = usbline_attach(i, kind, d->ep_in_maxp,
+        else if (!(line = usbline_attach(i, kind, d->maxp0 == 64, d->ep_in_maxp,
                                          (u32)d->hc_i << 16 | (u32)d->parent << 8 | (d->parent ? d->hport : d->port))))
             why = "lines";
     }
@@ -827,11 +827,12 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
 /* (U9) For usbline.c (usbhc.h): a device by its index, from the USB thread. */
 static struct usb_dev *dev_at(int i) { return i >= 0 && i < MAX_DEV && dev[i].used ? &dev[i] : 0; }
 
-int usb_dev_control(int i, const u8 setup[8])
+int usb_dev_control(int i, const u8 setup[8], u8 *data)
 {
     struct usb_dev *d = dev_at(i);
-    u32 st;
-    return d ? control(&hc[d->hc_i], d->addr, d->maxp0, d->low, setup, 0, 0, &st) : -1;
+    u32 st, got;
+    return d ? control(&hc[d->hc_i], d->addr, d->maxp0, d->low, setup, (setup[6] | setup[7]) ? data : 0, &got, &st)
+             : -1;
 }
 
 int usb_dev_out_start(int i, const u8 *data, u32 len)

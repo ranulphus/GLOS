@@ -12,9 +12,11 @@ enum { USBSER_NONE, USBSER_FTDI, USBSER_PL2303, USBSER_CH340, USBSER_CP210X, USB
 int usbser_kind(u16 vendor, u16 product);
 const char *usbser_is(int kind);                /* "serial-ftdi" ... (glos usb's is=) */
 
-/* A control request to the adapter: its setup packet (no data stage). */
+/* A control request to the adapter: its setup packet, and its data stage's bytes (as many as setup's wLength, 8 at
+   most): sent for a request out, room for the answer (not looked at) for one in. */
 struct usbser_req {
     u8 setup[8];
+    u8 data[8];
 };
 
 /* The line as asked: speed, the frame (bits 5-8; parity UART_PARITY_ and mark 3, space 4; stop 1 or 2), flow
@@ -22,6 +24,7 @@ struct usbser_req {
 struct usbser_cfg {
     u32 baud, bits, parity, stop, flow;
     int dtr, rts, brk;
+    int variant;                        /* (the chip's own: a PL2303 HX 1, an older one 0, by its control packet size) */
 };
 
 /* FTDI's divisor for baud (an FT232B or R: 3 MHz over n + k/8, FTDI's AN232B-05): SET_BAUD's value and index; the
@@ -29,8 +32,8 @@ struct usbser_cfg {
 u32 ftdi_divisor(u32 baud, u16 *value, u16 *index);
 
 /* The requests that set the line as cfg asks, into r (max of them): its speed, frame, flow and lines (and, with
-   open, a reset and a short latency first). How many; 0 if the chip can't (a speed out of reach, a frame it
-   hasn't). *got: the speed it gives. */
+   open, its start: FTDI's reset and short latency, the PL2303's vendor sequence). How many; 0 if the chip can't (a
+   speed out of reach, a frame it hasn't, too little room: 16 are always enough). *got: the speed it gives. */
 u32 usbser_reqs(int kind, const struct usbser_cfg *cfg, int open, struct usbser_req *r, u32 max, u32 *got);
 
 /* A packet in (len bytes, the endpoint's packets maxp each): its data bytes into out (as many as len at most), how

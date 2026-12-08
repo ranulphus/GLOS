@@ -53,7 +53,8 @@ struct hcd_ops {
     void (*out_off)(struct hc *h, u32 k);
 };
 /* (U9) uhci.c's, for kernel/drv/usbline.c: a device by its index in dev[], each from the USB thread but the poke. */
-int usb_dev_control(int i, const u8 setup[8]);          /* a request with no data stage: 0, or -1 */
+int usb_dev_control(int i, const u8 setup[8], u8 *data);   /* a request, its data stage's bytes (setup's wLength)
+                                                           in data, out or in: 0, or -1 */
 int usb_dev_out_start(int i, const u8 *data, u32 len);  /* a packet out from its second pipe slot: the bytes
                                                            taken (its OUT's packet size at most), or -1 */
 int usb_dev_out_done(int i, u32 *status);               /* 0 not yet, 1 sent, -1 an error (none started: -1) */

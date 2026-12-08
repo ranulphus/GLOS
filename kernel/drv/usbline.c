@@ -84,7 +84,7 @@ static void cfg_of(struct usbser_cfg *c, const struct uart_setup *su)
 int usb_line_open(u32 n, const struct uart_setup *su, void (*kick)(void))
 {
     struct uline *l = line_of(n);
-    struct usbser_req r[8];
+    struct usbser_req r[16];
     struct usbser_cfg c;
     u32 got, t0, f, w;
 
@@ -93,7 +93,8 @@ int usb_line_open(u32 n, const struct uart_setup *su, void (*kick)(void))
     if (l->open)
         return -2;
     cfg_of(&c, su);
-    if (!usbser_reqs(l->kind, &c, 1, r, 8, &got))
+    c.variant = l->cfg.variant;
+    if (!usbser_reqs(l->kind, &c, 1, r, 16, &got))
         return -3;
     f = irq_save();
     l->cfg = c;
@@ -226,7 +227,7 @@ int usb_line_speed(u32 n, u32 baud, u8 lcr, u32 *got)
 {
     struct uline *l = line_of(n);
     struct usbser_cfg c;
-    struct usbser_req r[8];
+    struct usbser_req r[16];
     u32 f, g;
 
     if (!l || !l->open)
@@ -237,7 +238,7 @@ int usb_line_speed(u32 n, u32 baud, u8 lcr, u32 *got)
     c.stop = lcr & 4 ? 2 : 1;
     c.parity = !(lcr & 8) ? UART_PARITY_NONE : lcr & 0x20 ? (lcr & 0x10 ? 4u : 3u)       /* (stick: space, mark) */
                : lcr & 0x10 ? UART_PARITY_EVEN : UART_PARITY_ODD;
-    if (!usbser_reqs(l->kind, &c, 0, r, 8, &g))
+    if (!usbser_reqs(l->kind, &c, 0, r, 16, &g))
         return -1;
     f = irq_save();
     l->cfg.baud = c.baud, l->cfg.bits = c.bits, l->cfg.stop = c.stop, l->cfg.parity = c.parity;
@@ -281,13 +282,13 @@ u32 usb_line_stat(char *b, u32 room)
 
 /* ---- the USB thread's side */
 
-int usbline_attach(int dev, int kind, u32 maxp, u32 where)
+int usbline_attach(int dev, int kind, int variant, u32 maxp, u32 where)
 {
     u32 i;
 
     for (i = 0; i < USB_LINES; i++)             /* (open, pulled out and back in the same place: its own number) */
         if (ul[i].used && ul[i].gone && ul[i].where == where && ul[i].kind == kind) {
-            ul[i].dev = dev, ul[i].maxp = maxp ? maxp : 64;
+            ul[i].dev = dev, ul[i].maxp = maxp ? maxp : 64, ul[i].cfg.variant = variant;
             ul[i].out_busy = 0;
             ul[i].gone = 0;
             ul[i].opening = 1;                  /* (its settings again: a new device's are its own) */
@@ -303,6 +304,7 @@ int usbline_attach(int dev, int kind, u32 maxp, u32 where)
         return 0;
     ul[i].tx = ul[i].rx + RX;
     ul[i].used = 1, ul[i].dev = dev, ul[i].kind = kind, ul[i].maxp = maxp ? maxp : 64, ul[i].where = where;
+    ul[i].cfg.variant = variant;
     return (int)i + 1;
 }
 
@@ -360,7 +362,7 @@ void usbline_service(void)
         if (!l->used || l->gone || l->dev < 0)
             continue;
         if (l->sent != l->want) {               /* its settings: the requests usbser.c makes, sent in turn */
-            struct usbser_req r[8];
+            struct usbser_req r[16];
             struct usbser_cfg c;
             int open;
             u32 got, w;
@@ -372,11 +374,11 @@ void usbline_service(void)
             l->opening = 0;
             w = l->want;                        /* (asked after this: sent next round) */
             irq_restore(f);
-            n = usbser_reqs(l->kind, &c, open, r, 8, &got);
+            n = usbser_reqs(l->kind, &c, open, r, 16, &got);
             if (!n)
                 res = -1;
             for (k = 0; k < n; k++)
-                if (usb_dev_control(l->dev, r[k].setup) != 0) {
+                if (usb_dev_control(l->dev, r[k].setup, r[k].data) != 0) {
                     res = -1;
                     break;
                 }
