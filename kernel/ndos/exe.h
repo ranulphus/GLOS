@@ -44,4 +44,10 @@ struct dos_regs0 {
 void dos_exe_regs(const struct dos_exe *x, unsigned psp, unsigned long paras, int fcb1_ok, int fcb2_ok,
                   struct dos_regs0 *r);
 
+/* (N6g.5) Whether a DJGPP program is a GLOS app: the COFF after its MZ stub has a .data section holding libglos's
+   mark ("GLOS-APP", NUL: sdk/libglos/glos.c). rd(ctx, off, buf, n) reads n of the file's bytes from off: how many,
+   or -1. Only the headers and .data are read (.data up to 4 MB), so a "GLOS-APP" in a program's code or strings
+   doesn't count. 1: an app; 0: not (no MZ stub with a COFF after it, no .data, no mark); -1: a read failed. */
+int dos_exe_glos_app(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx);
+
 #endif

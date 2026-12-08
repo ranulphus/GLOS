@@ -1881,7 +1881,11 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
 5. **N6g.5, every program in a machine by default** (`machine = 0` in a profile keeps it in the system VM while
    this settles): the gate's suites, the census and the benches (DOS-GL's runner on bench A, the P3, the 486)
    unchanged in their results. Needs VDS in machines first (built 2026-12-07, "VDS" below): a card's DMA
-   addresses of DOS memory are wrong in a machine without it. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
+   addresses of DOS memory are wrong in a machine without it. Which programs are GLOS apps (they need the API, the system VM's) is known before
+   a program starts: libglos puts a mark in every app's .data ("GLOS-APP", sdk/libglos/glos.c) and
+   kernel/ndos/exe.c's `dos_exe_glos_app` finds it from the COFF's section headers (2026-12-08: all 26 of GLOS's
+   apps have it; DJGPP and Open Watcom test programs and DOS-GL's DUKEDGL.EXE don't). `[program X] machine = 0`
+   stays the way back for an app built before the mark. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
 6. **N6g.6, apps as processes of their own** (GLOS's and ROSS's together: the app API is GLOS's): an app's DOS
    context its own, `serve()` gone. Design first, with GLOS.
 7. **N6g.7, the system VM a BIOS host:** the stub's EXEC loop and sessions go; GLOS's VBE modes for DPMI programs

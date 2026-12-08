@@ -1,4 +1,6 @@
 /* Programs loaded by GLOS's own DOS (exe.h). */
+#include <string.h>
+
 #include "exe.h"
 
 static unsigned rd16(const unsigned char *p)
@@ -110,4 +112,61 @@ void dos_exe_regs(const struct dos_exe *x, unsigned psp, unsigned long paras, in
     r->ss = (seg + x->ss) & 0xFFFF;
     r->sp = x->sp;
     r->push0 = 0;
+}
+
+static unsigned long rd32(const unsigned char *p)
+{
+    return rd16(p) | (unsigned long)rd16(p + 2) << 16;
+}
+
+/* (a read of exactly n bytes: 1, 0 short, -1 failed) */
+static int rd_all(long (*rd)(void *, unsigned long, void *, unsigned long), void *ctx, unsigned long off, void *buf,
+                  unsigned long n)
+{
+    long got = rd(ctx, off, buf, n);
+
+    return got < 0 ? -1 : (unsigned long)got == n;
+}
+
+int dos_exe_glos_app(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx)
+{
+    static const unsigned char mark[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
+    unsigned char h[40], buf[4096 + sizeof mark];
+    unsigned long coff, pages, last, off, size, at, keep = 0, k;
+    unsigned nscn, opt, i;
+    int r;
+
+    if ((r = rd_all(rd, ctx, 0, h, 32)) <= 0 || h[0] != 'M' || h[1] != 'Z')
+        return r < 0 ? -1 : 0;
+    pages = rd16(h + 4), last = rd16(h + 2);
+    if (!pages)
+        return 0;
+    coff = pages * 512 - (last ? 512 - last : 0);       /* (the stub's own size: the COFF follows it) */
+    if ((r = rd_all(rd, ctx, coff, h, 20)) <= 0 || rd16(h) != 0x014C)
+        return r < 0 ? -1 : 0;                  /* (an i386 COFF: DJGPP's) */
+    nscn = rd16(h + 2), opt = rd16(h + 16);
+    for (i = 0; i < nscn && i < 32; i++) {
+        if ((r = rd_all(rd, ctx, coff + 20 + opt + 40ul * i, h, 40)) <= 0)
+            return r < 0 ? -1 : 0;
+        if (memcmp(h, ".data\0\0\0", 8))
+            continue;
+        off = coff + rd32(h + 20), size = rd32(h + 16);
+        if (size > 4ul << 20)
+            size = 4ul << 20;
+        for (at = 0; at < size; at += k) {      /* (a chunk at a time, the last bytes kept: a mark across two) */
+            k = size - at < 4096 ? size - at : 4096;
+            if ((r = rd_all(rd, ctx, off + at, buf + keep, k)) <= 0)
+                return r < 0 ? -1 : 0;
+            for (r = 0; (unsigned long)r + sizeof mark <= keep + k; r++)
+                if (!memcmp(buf + r, mark, sizeof mark))
+                    return 1;
+            if (keep + k >= sizeof mark - 1) {
+                memmove(buf, buf + keep + k - (sizeof mark - 1), sizeof mark - 1);
+                keep = sizeof mark - 1;
+            } else
+                keep += k;
+        }
+        return 0;
+    }
+    return 0;
 }

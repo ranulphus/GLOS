@@ -135,11 +135,67 @@ static void t_relocate(void)
     CHECK(mem[62] == 0x45 && mem[63] == 0x23, "the last word");
 }
 
+/* (N6g.5) libglos's mark in a DJGPP program's .data: a made-up program, a 2 KB stub, then a COFF with .text, .data
+   and .bss; the mark where a read's 4 KB chunks meet; in .text only it doesn't count. */
+static unsigned char img[0x4000];
+static int fail_reads;
+
+static long rd(void *ctx, unsigned long off, void *buf, unsigned long n)
+{
+    (void)ctx;
+    if (fail_reads)
+        return -1;
+    if (off >= sizeof img)
+        return 0;
+    if (n > sizeof img - off)
+        n = sizeof img - off;
+    memcpy(buf, img + off, n);
+    return (long)n;
+}
+
+static void put16(unsigned char *p, unsigned v) { p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8); }
+static void put32(unsigned char *p, unsigned long v) { put16(p, v & 0xFFFF), put16(p + 2, v >> 16); }
+
+static void section(int i, const char *name, unsigned long size, unsigned long ptr)
+{
+    unsigned char *h = img + 2048 + 20 + 28 + 40 * i;
+
+    memcpy(h, name, strlen(name));
+    put32(h + 16, size), put32(h + 20, ptr);
+}
+
+static void t_glos_app(void)
+{
+    static const char mark[9] = "GLOS-APP";
+
+    memset(img, 0, sizeof img);
+    img[0] = 'M', img[1] = 'Z';
+    put16(img + 2, 0), put16(img + 4, 4);       /* (4 pages: the stub is 2048 bytes) */
+    put16(img + 2048, 0x014C), put16(img + 2048 + 2, 3), put16(img + 2048 + 16, 28);
+    section(0, ".text", 0x400, 0x100);
+    section(1, ".data", 0x2000, 0x500);
+    section(2, ".bss", 0x1000, 0);
+    CHECK(dos_exe_glos_app(rd, 0) == 0, "no mark: not an app");
+    memcpy(img + 2048 + 0x100 + 0x10, mark, sizeof mark);
+    CHECK(dos_exe_glos_app(rd, 0) == 0, "the mark in .text: not an app");
+    memcpy(img + 2048 + 0x500 + 4096 - 4, mark, sizeof mark);     /* (across the first chunk's end) */
+    CHECK(dos_exe_glos_app(rd, 0) == 1, "the mark in .data across two chunks: an app");
+    fail_reads = 1;
+    CHECK(dos_exe_glos_app(rd, 0) == -1, "a read that fails: -1");
+    fail_reads = 0;
+    put16(img + 2048, 0x010B);
+    CHECK(dos_exe_glos_app(rd, 0) == 0, "no COFF after the stub: not an app");
+    put16(img + 2048, 0x014C);
+    img[0] = 'Z';
+    CHECK(dos_exe_glos_app(rd, 0) == 0, "no MZ: not an app");
+}
+
 int main(void)
 {
     t_com();
     t_exe();
     t_relocate();
+    t_glos_app();
     printf("exe_test: %d failures\n", fails);
     return fails != 0;
 }
