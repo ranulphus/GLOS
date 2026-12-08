@@ -164,7 +164,7 @@ static void section(int i, const char *name, unsigned long size, unsigned long p
     put32(h + 16, size), put32(h + 20, ptr);
 }
 
-static void t_glos_app(void)
+static void t_glos_kind(void)
 {
     static const char mark[9] = "GLOS-APP";
 
@@ -175,19 +175,23 @@ static void t_glos_app(void)
     section(0, ".text", 0x400, 0x100);
     section(1, ".data", 0x2000, 0x500);
     section(2, ".bss", 0x1000, 0);
-    CHECK(dos_exe_glos_app(rd, 0) == 0, "no mark: not an app");
+    CHECK(dos_exe_glos_kind(rd, 0) == 0, "no mark: not an app");
     memcpy(img + 2048 + 0x100 + 0x10, mark, sizeof mark);
-    CHECK(dos_exe_glos_app(rd, 0) == 0, "the mark in .text: not an app");
+    CHECK(dos_exe_glos_kind(rd, 0) == 0, "the mark in .text: not an app");
     memcpy(img + 2048 + 0x500 + 4096 - 4, mark, sizeof mark);     /* (across the first chunk's end) */
-    CHECK(dos_exe_glos_app(rd, 0) == 1, "the mark in .data across two chunks: an app");
+    CHECK(dos_exe_glos_kind(rd, 0) == 1, "the mark in .data across two chunks: an app");
+    memcpy(img + 2048 + 0x500 + 4096 - 4, "GLOS-GLW", 9);         /* (DOS-GL's alone: 2) */
+    CHECK(dos_exe_glos_kind(rd, 0) == 2, "DOS-GL's mark alone: 2");
+    memcpy(img + 2048 + 0x500 + 0x40, mark, sizeof mark);           /* (both: the app's wins) */
+    CHECK(dos_exe_glos_kind(rd, 0) == 1, "both marks: an app");
     fail_reads = 1;
-    CHECK(dos_exe_glos_app(rd, 0) == -1, "a read that fails: -1");
+    CHECK(dos_exe_glos_kind(rd, 0) == -1, "a read that fails: -1");
     fail_reads = 0;
     put16(img + 2048, 0x010B);
-    CHECK(dos_exe_glos_app(rd, 0) == 0, "no COFF after the stub: not an app");
+    CHECK(dos_exe_glos_kind(rd, 0) == 0, "no COFF after the stub: not an app");
     put16(img + 2048, 0x014C);
     img[0] = 'Z';
-    CHECK(dos_exe_glos_app(rd, 0) == 0, "no MZ: not an app");
+    CHECK(dos_exe_glos_kind(rd, 0) == 0, "no MZ: not an app");
 }
 
 int main(void)
@@ -195,7 +199,7 @@ int main(void)
     t_com();
     t_exe();
     t_relocate();
-    t_glos_app();
+    t_glos_kind();
     printf("exe_test: %d failures\n", fails);
     return fails != 0;
 }

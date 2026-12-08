@@ -44,10 +44,13 @@ struct dos_regs0 {
 void dos_exe_regs(const struct dos_exe *x, unsigned psp, unsigned long paras, int fcb1_ok, int fcb2_ok,
                   struct dos_regs0 *r);
 
-/* (N6g.5) Whether a DJGPP program is a GLOS app: the COFF after its MZ stub has a .data section holding libglos's
-   mark ("GLOS-APP", NUL: sdk/libglos/glos.c). rd(ctx, off, buf, n) reads n of the file's bytes from off: how many,
-   or -1. Only the headers and .data are read (.data up to 4 MB), so a "GLOS-APP" in a program's code or strings
-   doesn't count. 1: an app; 0: not (no MZ stub with a COFF after it, no .data, no mark); -1: a read failed. */
-int dos_exe_glos_app(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx);
+/* (N6g.5) What a DJGPP program is to GLOS's shell, by the marks in the .data of the COFF after its MZ stub (16 bytes
+   each: 8 letters, NUL, a version byte): 1 a GLOS app, libglos's "GLOS-APP" (sdk/libglos/glos.c: it needs the API,
+   the system VM's); 2 a program that may have a window on the desktop, DOS-GL's "GLOS-GLW" (the system VM while a
+   desktop is up, else a machine of its own); 0 neither (no MZ stub with a COFF after it, no .data, no mark); -1 a
+   read failed. An app's mark wins over the other. rd(ctx, off, buf, n) reads n of the file's bytes from off: how
+   many, or -1. Only the headers and .data are read (.data up to 4 MB), so a mark's letters in a program's code or
+   strings don't count. */
+int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx);
 
 #endif

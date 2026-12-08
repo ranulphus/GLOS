@@ -53,7 +53,7 @@ static int raw(unsigned fn, void *s, unsigned *eax)
 }
 
 /* The mark of a GLOS app, in its .data: every program that calls GLOS's API links this file. GLOS's shell looks for
-   it before it starts a program (kernel/ndos/exe.c, dos_exe_glos_app): an app has the system VM, where the API is,
+   it before it starts a program (kernel/ndos/exe.c, dos_exe_glos_kind): an app has the system VM, where the API is,
    and (N6g.5) every other program a native machine of its own. "GLOS-APP", NUL, the mark's version (1), room. */
 __attribute__((used)) char __glos_app_mark[16] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0, 1 };
 

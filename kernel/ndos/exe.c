@@ -128,13 +128,15 @@ static int rd_all(long (*rd)(void *, unsigned long, void *, unsigned long), void
     return got < 0 ? -1 : (unsigned long)got == n;
 }
 
-int dos_exe_glos_app(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx)
+int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx)
 {
-    static const unsigned char mark[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
-    unsigned char h[40], buf[4096 + sizeof mark];
+    /* (the marks' first 8 bytes and their NUL: "GLOS-APP" libglos's, "GLOS-GLW" DOS-GL's) */
+    static const unsigned char app[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
+    static const unsigned char glw[9] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0 };
+    unsigned char h[40], buf[4096 + sizeof app];
     unsigned long coff, pages, last, off, size, at, keep = 0, k;
     unsigned nscn, opt, i;
-    int r;
+    int r, kind = 0;
 
     if ((r = rd_all(rd, ctx, 0, h, 32)) <= 0 || h[0] != 'M' || h[1] != 'Z')
         return r < 0 ? -1 : 0;
@@ -156,17 +158,20 @@ int dos_exe_glos_app(long (*rd)(void *ctx, unsigned long off, void *buf, unsigne
         for (at = 0; at < size; at += k) {      /* (a chunk at a time, the last bytes kept: a mark across two) */
             k = size - at < 4096 ? size - at : 4096;
             if ((r = rd_all(rd, ctx, off + at, buf + keep, k)) <= 0)
-                return r < 0 ? -1 : 0;
-            for (r = 0; (unsigned long)r + sizeof mark <= keep + k; r++)
-                if (!memcmp(buf + r, mark, sizeof mark))
-                    return 1;
-            if (keep + k >= sizeof mark - 1) {
-                memmove(buf, buf + keep + k - (sizeof mark - 1), sizeof mark - 1);
-                keep = sizeof mark - 1;
+                return r < 0 ? -1 : kind;
+            for (r = 0; (unsigned long)r + sizeof app <= keep + k; r++) {
+                if (!memcmp(buf + r, app, sizeof app))
+                    return 1;                   /* (an app's mark wins: always the system VM) */
+                if (!memcmp(buf + r, glw, sizeof glw))
+                    kind = 2;
+            }
+            if (keep + k >= sizeof app - 1) {
+                memmove(buf, buf + keep + k - (sizeof app - 1), sizeof app - 1);
+                keep = sizeof app - 1;
             } else
                 keep += k;
         }
-        return 0;
+        return kind;
     }
     return 0;
 }

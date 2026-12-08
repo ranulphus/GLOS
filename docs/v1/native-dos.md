@@ -1883,7 +1883,8 @@ children, and apps (DPMI clients of GLOS's API, one DOS swapped around each call
    unchanged in their results. Needs VDS in machines first (built 2026-12-07, "VDS" below): a card's DMA
    addresses of DOS memory are wrong in a machine without it. Which programs are GLOS apps (they need the API, the system VM's) is known before
    a program starts: libglos puts a mark in every app's .data ("GLOS-APP", sdk/libglos/glos.c) and
-   kernel/ndos/exe.c's `dos_exe_glos_app` finds it from the COFF's section headers (2026-12-08: all 26 of GLOS's
+   kernel/ndos/exe.c's `dos_exe_glos_kind` finds it from the COFF's section headers (and DOS-GL's "GLOS-GLW", a
+   program that may have a window on the desktop: the system VM while a desktop is up, the owner's choice) (2026-12-08: all 26 of GLOS's
    apps have it; DJGPP and Open Watcom test programs and DOS-GL's DUKEDGL.EXE don't). `[program X] machine = 0`
    stays the way back for an app built before the mark. The PC's console's programs in a full-screen machine (N6f) with its keyboard.
 6. **N6g.6, apps as processes of their own** (GLOS's and ROSS's together: the app API is GLOS's): an app's DOS
