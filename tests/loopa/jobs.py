@@ -6053,7 +6053,10 @@ def ssh_case(profile, card):
         # A second apart, or more: the ssh thread is a bulk one, and on a 486 a key exchange beside it (the
         # commands below) has held a line back by half a second.
         checks["stat-follow"] = len(ticks) >= 2 and all(900 <= b - a <= 3000 for a, b in zip(ticks, ticks[1:]))
-        checks["log-follow"] = (vm_line() in followed          # the log so far, then as it grows
+        # The log so far, then as it grows. --follow starts at the log's last 16 KB (sshd.c): the follow's own exec
+        # line is in that, the start's lines may not be. They were 17,004 bytes back on devserver's gate (2026-12-08:
+        # every ssh case's log-follow failed there, ROSS's gate's too, at 17,03x bytes followed), not here.
+        checks["log-follow"] = ('GLOS-SSH exec="glos log --follow"' in followed
                                 and 'GLOS-SSH exec="glos echo marker2-%s"' % tag in followed)
         if not (checks["stat-follow"] and checks["log-follow"]):
             info += " follow=%r/%d" % (ticks, len(followed))
