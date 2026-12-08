@@ -1,5 +1,8 @@
 /* USB RS232 adapters' requests and packets (usbser.h). FTDI from its application notes: AN232B-05 (baud rates)
- * and the FT232 data sheets (the SIO requests, each IN packet's two status bytes). */
+ * and the FT232 data sheets (the SIO requests, each IN packet's two status bytes). The CP210x from Silicon Labs'
+ * AN571 (its interface's requests). CDC-ACM from USB's CDC 1.2 and its PSTN subclass (line coding, line state, the
+ * SERIAL_STATE notification). The PL2303 and the CH340 by their behaviour as other systems' drivers show it (a
+ * reference only: nothing taken from them but what the chips do). */
 #include "usbser.h"
 #include "uart.h"
 
@@ -11,9 +14,11 @@ static const struct {
     { 0x0403, 0x6015, USBSER_FTDI },            /* FT230X, FT231X */
     { 0x067B, 0x2303, USBSER_PL2303 },
     { 0x067B, 0x23A3, USBSER_PL2303 },
-    { 0x1A86, 0x7523, USBSER_CH340 },
-    { 0x1A86, 0x5523, USBSER_CH340 },
-    { 0x10C4, 0xEA60, USBSER_CP210X },
+    { 0x1A86, 0x7523, USBSER_CH340 },           /* CH340 */
+    { 0x1A86, 0x5523, USBSER_CH340 },           /* CH341 in its serial mode */
+    { 0x1A86, 0x7522, USBSER_CH340 },
+    { 0x10C4, 0xEA60, USBSER_CP210X },          /* CP2102, CP2104 ... */
+    { 0x10C4, 0xEA70, USBSER_CP210X },          /* CP2105: its first port */
 };
 
 int usbser_kind(u16 vendor, u16 product)
@@ -22,10 +27,12 @@ int usbser_kind(u16 vendor, u16 product)
 
     for (i = 0; i < sizeof ids / sizeof ids[0]; i++)
         if (ids[i].vendor == vendor && ids[i].product == product)
-            return ids[i].kind == USBSER_FTDI || (ids[i].kind == USBSER_PL2303 && product == 0x2303) ? ids[i].kind
-                   : USBSER_NONE;               /* (the others next; the PL2303's 23A3, HXN, has requests of its own) */
+            return ids[i].kind == USBSER_PL2303 && product != 0x2303 ? USBSER_NONE : ids[i].kind;
+                                                /* (the PL2303's 23A3, HXN, has requests of its own: not yet) */
     return USBSER_NONE;
 }
+
+int usbser_kind_class(u8 iclass, u8 isub) { return iclass == 0x02 && isub == 0x02 ? USBSER_ACM : USBSER_NONE; }
 
 const char *usbser_is(int kind)
 {
@@ -117,7 +124,7 @@ static u32 ftdi_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r,
 
 /* ---- Prolific PL2303 (H, HX): CDC's line coding and line state requests on its interface, and its vendor
    registers (01h: read with 0C0h, written with 40h, the value in wValue, the data in wIndex). Its data are plain
-   bytes; its modem lines come on an interrupt pipe of their own (not read yet: the far side's lines say nothing). */
+   bytes; its modem lines come on an interrupt pipe of their own (usbser_notify). */
 
 #define PL_VREAD(r, v) req_t(r, 0xC0, 0x01, v, 0, 1)
 #define PL_VWRITE(r, v, d) req_t(r, 0x40, 0x01, v, d, 0)
@@ -155,6 +162,133 @@ static u32 pl2303_reqs(const struct usbser_cfg *c, int open, struct usbser_req *
     return n;
 }
 
+/* ---- WCH CH340 (and the CH341's serial mode): vendor requests to the device; its registers in pairs (WRITE_REG
+   9Ah: wValue two registers' numbers, wIndex their two values). 12h the prescaler, 13h the divisor; 18h the frame
+   (80h receive on, 40h send on, 08h parity on, 10h/20h its kind: odd 0, even 1, mark 2, space 3; 04h two stop bits;
+   the bits less 5); MODEM_CTRL A4h the lines out, active low (DTR 20h, RTS 40h). Its lines in come on an interrupt
+   IN (byte 2, active low: CTS 01h, DSR 02h, RI 04h, DCD 08h). No flow control of its own is asked of it here, and
+   no break (a register read and written back: not yet). */
+
+#define CH_VERSION  0x5F
+#define CH_INIT     0xA1
+#define CH_WRITE    0x9A
+#define CH_MODEM    0xA4
+
+u32 ch340_divisor(u32 baud, u16 *index)
+{
+    u32 ps, fact, div, best = 0, best_err = ~0u, clk, rate, err;
+
+    if (baud < 46 || baud > 3000000)
+        return 0;
+    for (ps = 0; ps < 4; ps++)                  /* (48 MHz over 2^(12 - 3 ps - fact) and the divisor) */
+        for (fact = 0; fact < 2; fact++) {
+            clk = 48000000u >> (12 - 3 * ps - fact);
+            div = (clk + baud / 2) / baud;
+            if (div < 2 || div > 255 || (fact && div < 9))
+                continue;
+            rate = clk / div;
+            err = rate > baud ? rate - baud : baud - rate;
+            if (err < best_err) {
+                best_err = err, best = rate;
+                *index = (u16)((256 - div) << 8 | 0x80 | fact << 2 | ps);
+            }
+        }
+    return best_err * 50 <= baud ? best : 0;    /* (within 2%: else none) */
+}
+
+static u32 ch340_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r, u32 max, u32 *got)
+{
+    u32 n = 0;
+    u16 index;
+    u8 lcr;
+
+    if (max < 5 || c->bits < 5 || c->bits > 8 || (c->stop != 1 && c->stop != 2) || c->parity > 4
+        || c->flow != UART_FLOW_NONE || !(*got = ch340_divisor(c->baud, &index)))
+        return 0;
+    if (open) {
+        req_t(&r[n++], 0xC0, CH_VERSION, 0, 0, 2);
+        req(&r[n++], CH_INIT, 0, 0);
+    }
+    req(&r[n++], CH_WRITE, 0x1312, index);
+    lcr = (u8)(0xC0 | (c->bits - 5) | (c->stop == 2 ? 0x04 : 0));
+    if (c->parity != UART_PARITY_NONE)
+        lcr |= (u8)(0x08 | (c->parity == UART_PARITY_ODD ? 0 : c->parity == UART_PARITY_EVEN ? 1 : c->parity == 3 ? 2 : 3)
+                           << 4);
+    req(&r[n++], CH_WRITE, 0x2518, lcr);
+    req(&r[n++], CH_MODEM, (u16)(~((c->dtr ? 0x20 : 0) | (c->rts ? 0x40 : 0)) & 0xFF), 0);
+    return n;
+}
+
+/* ---- Silicon Labs CP210x (AN571): vendor requests to its interface (41h out, C1h in; wIndex the interface). */
+
+#define CP_IFC_ENABLE   0x00
+#define CP_SET_LINE_CTL 0x03
+#define CP_SET_BREAK    0x05
+#define CP_SET_MHS      0x07
+#define CP_GET_MDMSTS   0x08
+#define CP_SET_FLOW     0x13
+#define CP_SET_CHARS    0x19
+#define CP_SET_BAUDRATE 0x1E
+
+static void le32(u8 *p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); }
+
+static u32 cp210x_reqs(const struct usbser_cfg *c, int open, struct usbser_req *r, u32 max, u32 *got)
+{
+    u32 n = 0, hs, fr;
+    u16 i = (u16)c->iface;
+
+    if (max < 8 || c->bits < 5 || c->bits > 8 || (c->stop != 1 && c->stop != 2) || c->parity > 4 || c->baud < 300
+        || c->baud > 921600)
+        return 0;
+    if (open) {
+        req_t(&r[n++], 0x41, CP_IFC_ENABLE, 1, i, 0);
+        req_t(&r[n], 0x41, CP_SET_CHARS, 0, i, 6);      /* (EOF, error, break, event: none; XON 11h, XOFF 13h) */
+        r[n].data[4] = 0x11, r[n].data[5] = 0x13;
+        n++;
+    }
+    req_t(&r[n], 0x41, CP_SET_BAUDRATE, 0, i, 4);
+    le32(r[n].data, c->baud);
+    n++;
+    req_t(&r[n++], 0x41, CP_SET_LINE_CTL, (u16)((c->stop == 2 ? 2 : 0) | (c->parity == UART_PARITY_ODD ? 1
+                                                 : c->parity == UART_PARITY_EVEN ? 2 : c->parity) << 4 | c->bits << 8),
+          i, 0);
+    /* SET_FLOW's ulControlHandshake (DTR held as asked: 01h on; CTS handshake 08h) and ulFlowReplace (RTS held as
+       asked, 40h, or its flow control, 80h; XON and XOFF both ways, 01h and 02h), and the limits for XOFF and XON */
+    hs = (c->dtr ? 0x01u : 0) | (c->flow == UART_FLOW_RTS ? 0x08u : 0);
+    fr = c->flow == UART_FLOW_RTS ? 0x80u : (c->rts ? 0x40u : 0);
+    if (c->flow == UART_FLOW_XON)
+        fr |= 0x03;
+    req_t(&r[n], 0x41, CP_SET_FLOW, 0, i, 16);
+    le32(r[n].data, hs), le32(r[n].data + 4, fr), le32(r[n].data + 8, 128), le32(r[n].data + 12, 128);
+    n++;
+    req_t(&r[n++], 0x41, CP_SET_BREAK, c->brk ? 1 : 0, i, 0);
+    *got = c->baud;                             /* (the chip takes the nearest it has) */
+    return n;
+}
+
+/* ---- CDC's Abstract Control Model (CDC 1.2, PSTN): class requests to its communication interface. No flow
+   control in it: none but none is asked. */
+
+static u32 acm_reqs(const struct usbser_cfg *c, struct usbser_req *r, u32 max, u32 *got)
+{
+    u32 n = 0, b = c->baud;
+    u16 i = (u16)c->iface;
+
+    if (max < 3 || c->bits < 5 || c->bits > 8 || (c->stop != 1 && c->stop != 2) || c->parity > 4 || !b
+        || c->flow != UART_FLOW_NONE)
+        return 0;
+    req_t(&r[n], 0x21, 0x20, 0, i, 7);          /* SET_LINE_CODING */
+    le32(r[n].data, b);
+    r[n].data[4] = c->stop == 2 ? 2 : 0;
+    r[n].data[5] = (u8)(c->parity == UART_PARITY_ODD ? 1 : c->parity == UART_PARITY_EVEN ? 2 : c->parity);
+    r[n].data[6] = (u8)c->bits;
+    n++;
+    req_t(&r[n++], 0x21, 0x22, (u16)((c->dtr ? 1 : 0) | (c->rts ? 2 : 0)), i, 0);    /* SET_CONTROL_LINE_STATE */
+    req_t(&r[n++], 0x21, 0x23, c->brk ? 0xFFFF : 0, i, 0);                           /* SEND_BREAK */
+    *got = b;
+    return n;
+}
+
 u32 usbser_reqs(int kind, const struct usbser_cfg *cfg, int open, struct usbser_req *r, u32 max, u32 *got)
 {
     *got = 0;
@@ -162,8 +296,33 @@ u32 usbser_reqs(int kind, const struct usbser_cfg *cfg, int open, struct usbser_
         return ftdi_reqs(cfg, open, r, max, got);
     if (kind == USBSER_PL2303)
         return pl2303_reqs(cfg, open, r, max, got);
+    if (kind == USBSER_CH340)
+        return ch340_reqs(cfg, open, r, max, got);
+    if (kind == USBSER_CP210X)
+        return cp210x_reqs(cfg, open, r, max, got);
+    if (kind == USBSER_ACM)
+        return acm_reqs(cfg, r, max, got);
     return 0;
 }
+
+int usbser_polls(int kind, const struct usbser_cfg *cfg, struct usbser_req *r)
+{
+    if (kind != USBSER_CP210X)
+        return 0;
+    req_t(r, 0xC1, CP_GET_MDMSTS, 0, (u16)cfg->iface, 1);
+    return 1;
+}
+
+/* GET_MDMSTS's byte: DTR 01h, RTS 02h (this side's), CTS 10h, DSR 20h, RI 40h, DCD 80h */
+void usbser_polled(int kind, const u8 *data, u32 len, u32 *lines)
+{
+    if (kind != USBSER_CP210X || len < 1)
+        return;
+    *lines = (data[0] & 0x10 ? UART_LINE_CTS : 0) | (data[0] & 0x20 ? UART_LINE_DSR : 0)
+             | (data[0] & 0x40 ? UART_LINE_RI : 0) | (data[0] & 0x80 ? UART_LINE_DCD : 0);
+}
+
+u32 usbser_lines0(int kind) { return kind == USBSER_ACM ? UART_LINE_CTS : 0; }
 
 /* Each FTDI packet (maxp bytes, the last perhaps short) starts with two bytes: the modem's status (CTS 10h, DSR 20h,
    RI 40h, DCD 80h) and the line's (OE 02h, PE 04h, FE 08h, BI 10h); a packet of those alone is the chip's word that
@@ -188,19 +347,38 @@ static u32 ftdi_in(const u8 *p, u32 len, u32 maxp, u8 *out, u32 *lines, u8 *errs
     return n;
 }
 
-int usbser_notifies(int kind) { return kind == USBSER_PL2303; }
+int usbser_notifies(int kind) { return kind == USBSER_PL2303 || kind == USBSER_CH340 || kind == USBSER_ACM; }
 
-/* The PL2303's interrupt IN (Prolific's, as Linux's pl2303.c reads it: a CDC SERIAL_STATE of 10 bytes, its state
-   at byte 8): 01h DCD, 02h DSR, 04h a break, 08h RI, 10h a framing error, 20h parity, 40h an overrun, 80h CTS. */
+u32 usbser_notify_len(int kind, const u8 *p, u32 len)
+{
+    u32 w;
+
+    if (kind == USBSER_CH340 || len < 8)
+        return kind == USBSER_CH340 ? len : 8;
+    w = p[6] | (u32)p[7] << 8;
+    return 8 + (w < 8 ? w : 8);
+}
+
+/* A CDC SERIAL_STATE (header A1h 20h, then its 2 bytes at 8): 01h DCD, 02h DSR, 04h a break, 08h RI, 10h a framing
+   error, 20h parity, 40h an overrun. The PL2303 sends the same on its interrupt IN, and 80h its CTS too; CDC has no
+   CTS (left on). The CH340's: its byte 2, active low (CTS 01h, DSR 02h, RI 04h, DCD 08h). */
 int usbser_notify(int kind, const u8 *p, u32 len, u32 *lines, u8 *errs)
 {
     u8 st;
 
-    if (kind != USBSER_PL2303 || len < 9)
+    if (kind == USBSER_CH340) {
+        if (len < 4)
+            return -1;
+        st = (u8)~p[2];
+        *lines = (st & 0x01 ? UART_LINE_CTS : 0) | (st & 0x02 ? UART_LINE_DSR : 0) | (st & 0x04 ? UART_LINE_RI : 0)
+                 | (st & 0x08 ? UART_LINE_DCD : 0);
+        return 0;
+    }
+    if ((kind != USBSER_PL2303 && kind != USBSER_ACM) || len < 9 || (kind == USBSER_ACM && (p[0] != 0xA1 || p[1] != 0x20)))
         return -1;
     st = p[8];
-    *lines = (st & 0x80 ? UART_LINE_CTS : 0) | (st & 0x02 ? UART_LINE_DSR : 0) | (st & 0x01 ? UART_LINE_DCD : 0)
-             | (st & 0x08 ? UART_LINE_RI : 0);
+    *lines = (kind == USBSER_ACM || (st & 0x80) ? UART_LINE_CTS : 0) | (st & 0x02 ? UART_LINE_DSR : 0)
+             | (st & 0x01 ? UART_LINE_DCD : 0) | (st & 0x08 ? UART_LINE_RI : 0);
     *errs |= (u8)((st & 0x40 ? 0x02 : 0) | (st & 0x20 ? 0x04 : 0) | (st & 0x10 ? 0x08 : 0) | (st & 0x04 ? 0x10 : 0));
     return 0;
 }

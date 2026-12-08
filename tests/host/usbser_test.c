@@ -134,6 +134,104 @@ int main(void)
               "its errors as LSR's bits: %02x", e);
         CHECK(usbser_notify(USBSER_PL2303, all, 8, &lines, &e) == -1 && !lines, "too short: no state");
         CHECK(usbser_notify(USBSER_FTDI, all, 10, &lines, &e) == -1, "FTDI's are in its data");
+        CHECK(usbser_notify_len(USBSER_PL2303, all, 10) == 10 && usbser_notify_len(USBSER_PL2303, all, 8) == 10,
+              "the PL2303's: 10 bytes, by its header");
+    }
+    {                                           /* the CH340 (2026-12-08: built, not proven on a PC) */
+        static const unsigned speeds[] = { 300, 1200, 2400, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600,
+                                           2000000 };
+        struct usbser_cfg c;
+        struct usbser_req r[16];
+        u32 n, got, i;
+        u16 index;
+        for (i = 0; i < sizeof speeds / sizeof *speeds; i++) {      /* (the chip's own sum: 48 MHz over its clock's
+                                                                       divisions and the divisor) */
+            unsigned b = speeds[i], g = ch340_divisor(b, &index), ps = index & 3, fact = (index >> 2) & 1;
+            unsigned div = 256 - (index >> 8), rate = (48000000u >> (12 - 3 * ps - fact)) / div;
+            CHECK(g && rate == g && (g > b ? g - b : b - g) * 100 <= b * 2 && (index & 0x80), "CH340 %u: %u (%04x)", b,
+                  g, index);
+        }
+        CHECK(!ch340_divisor(45, &index) && !ch340_divisor(3000001, &index), "CH340 out of reach");
+        memset(&c, 0, sizeof c);
+        c.baud = 9600, c.bits = 8, c.stop = 1, c.dtr = 1, c.rts = 1;
+        n = usbser_reqs(USBSER_CH340, &c, 1, r, 16, &got);
+        CHECK(n == 5 && got >= 9580 && got <= 9620, "CH340 open: %u %u (9615: its nearest)", n, got);
+        CHECK(r[0].setup[0] == 0xC0 && r[0].setup[1] == 0x5F && r[1].setup[1] == 0xA1, "version, init");
+        CHECK(r[2].setup[1] == 0x9A && r[2].setup[2] == 0x12 && r[2].setup[3] == 0x13, "divisor's registers");
+        CHECK(r[3].setup[2] == 0x18 && r[3].setup[3] == 0x25 && r[3].setup[4] == 0xC3 && !r[3].setup[5], "8N1: C3h");
+        CHECK(r[4].setup[1] == 0xA4 && r[4].setup[2] == 0x9F, "DTR and RTS on (active low): %02x", r[4].setup[2]);
+        c.bits = 7, c.parity = UART_PARITY_EVEN, c.stop = 2, c.dtr = 0, c.rts = 0;
+        n = usbser_reqs(USBSER_CH340, &c, 0, r, 16, &got);
+        CHECK(n == 3 && r[1].setup[4] == (0xC0 | 2 | 4 | 0x08 | 0x10) && r[2].setup[2] == 0xFF, "7E2, lines off: %02x",
+              r[1].setup[4]);
+        c.flow = UART_FLOW_RTS;
+        CHECK(!usbser_reqs(USBSER_CH340, &c, 0, r, 16, &got), "CH340: no flow control asked of it");
+    }
+    {                                           /* the CP210x (AN571) */
+        struct usbser_cfg c;
+        struct usbser_req r[16];
+        u32 n, got;
+        memset(&c, 0, sizeof c);
+        c.baud = 115200, c.bits = 8, c.stop = 1, c.dtr = 1, c.rts = 1, c.iface = 1;
+        n = usbser_reqs(USBSER_CP210X, &c, 1, r, 16, &got);
+        CHECK(n == 6 && got == 115200, "CP210x open: %u", n);
+        CHECK(r[0].setup[0] == 0x41 && r[0].setup[1] == 0x00 && r[0].setup[2] == 1 && r[0].setup[4] == 1, "IFC_ENABLE");
+        CHECK(r[1].setup[1] == 0x19 && r[1].setup[6] == 6 && r[1].data[4] == 0x11 && r[1].data[5] == 0x13, "SET_CHARS");
+        CHECK(r[2].setup[1] == 0x1E && r[2].setup[6] == 4 && r[2].data[0] == 0x00 && r[2].data[1] == 0xC2
+              && r[2].data[2] == 0x01, "SET_BAUDRATE 115200");
+        CHECK(r[3].setup[1] == 0x03 && r[3].setup[2] == 0 && r[3].setup[3] == 8, "SET_LINE_CTL 8N1");
+        CHECK(r[4].setup[1] == 0x13 && r[4].setup[6] == 16 && r[4].data[0] == 0x01 && r[4].data[4] == 0x40
+              && r[4].data[8] == 128, "SET_FLOW: DTR and RTS held on");
+        CHECK(r[5].setup[1] == 0x05 && r[5].setup[2] == 0, "SET_BREAK off");
+        c.flow = UART_FLOW_RTS, c.parity = UART_PARITY_ODD, c.stop = 2, c.bits = 7;
+        n = usbser_reqs(USBSER_CP210X, &c, 0, r, 16, &got);
+        CHECK(n == 4 && r[1].setup[2] == (2 | 1 << 4) && r[1].setup[3] == 7, "7O2");
+        CHECK(r[2].data[0] == (0x01 | 0x08) && r[2].data[4] == 0x80, "RTS/CTS: %02x %02x", r[2].data[0], r[2].data[4]);
+        c.flow = UART_FLOW_XON;
+        n = usbser_reqs(USBSER_CP210X, &c, 0, r, 16, &got);
+        CHECK(r[2].data[4] == (0x40 | 0x03), "XON/XOFF both ways: %02x", r[2].data[4]);
+        CHECK(usbser_polls(USBSER_CP210X, &c, &r[0]) && r[0].setup[0] == 0xC1 && r[0].setup[1] == 0x08
+              && r[0].setup[4] == 1 && r[0].setup[6] == 1, "GET_MDMSTS");
+        {
+            u8 st = 0x10 | 0x80 | 0x03;
+            u32 lines = 0;
+            usbser_polled(USBSER_CP210X, &st, 1, &lines);
+            CHECK(lines == (UART_LINE_CTS | UART_LINE_DCD), "its far lines: %02x", lines);
+        }
+        CHECK(!usbser_polls(USBSER_PL2303, &c, &r[0]), "only the CP210x is asked");
+    }
+    {                                           /* CDC-ACM (CDC 1.2, PSTN) */
+        struct usbser_cfg c;
+        struct usbser_req r[16];
+        const u8 head[8] = { 0xA1, 0x20, 0, 0, 0, 0, 2, 0 }, state[10] = { 0xA1, 0x20, 0, 0, 0, 0, 2, 0, 0x0B, 0 };
+        const u8 other[8] = { 0xA1, 0x00, 1, 0, 0, 0, 0, 0 };   /* (NETWORK_CONNECTION: not a line's state) */
+        u32 n, got, lines = 0;
+        u8 e = 0;
+        memset(&c, 0, sizeof c);
+        c.baud = 57600, c.bits = 8, c.stop = 1, c.dtr = 1, c.iface = 2;
+        n = usbser_reqs(USBSER_ACM, &c, 1, r, 16, &got);
+        CHECK(n == 3 && got == 57600, "ACM: %u", n);
+        CHECK(r[0].setup[0] == 0x21 && r[0].setup[1] == 0x20 && r[0].setup[4] == 2 && r[0].setup[6] == 7
+              && r[0].data[0] == 0x00 && r[0].data[1] == 0xE1 && r[0].data[6] == 8, "SET_LINE_CODING to interface 2");
+        CHECK(r[1].setup[1] == 0x22 && r[1].setup[2] == 1 && r[2].setup[1] == 0x23, "line state, break");
+        c.flow = UART_FLOW_XON;
+        CHECK(!usbser_reqs(USBSER_ACM, &c, 0, r, 16, &got), "ACM: no flow control");
+        CHECK(usbser_kind_class(0x02, 0x02) == USBSER_ACM && !usbser_kind_class(0x02, 0x06), "ACM by its class");
+        CHECK(usbser_notify_len(USBSER_ACM, head, 8) == 10 && usbser_notify_len(USBSER_ACM, head, 4) == 8,
+              "a notification's length by its header");
+        CHECK(usbser_notify(USBSER_ACM, state, 10, &lines, &e) == 0
+              && lines == (UART_LINE_CTS | UART_LINE_DCD | UART_LINE_DSR | UART_LINE_RI), "SERIAL_STATE: %02x", lines);
+        CHECK(usbser_notify(USBSER_ACM, other, 8, &lines, &e) == -1, "not a SERIAL_STATE");
+        CHECK(usbser_lines0(USBSER_ACM) == UART_LINE_CTS && !usbser_lines0(USBSER_FTDI), "ACM: CTS on to start");
+    }
+    {                                           /* the CH340's interrupt IN: byte 2, active low */
+        const u8 p[4] = { 0, 0, (u8)~(0x01 | 0x08), 0 };
+        u32 lines = 0;
+        u8 e = 0;
+        CHECK(usbser_notifies(USBSER_CH340) && usbser_notify(USBSER_CH340, p, 4, &lines, &e) == 0
+              && lines == (UART_LINE_CTS | UART_LINE_DCD), "CH340 lines: %02x", lines);
+        CHECK(usbser_notify(USBSER_CH340, p, 3, &lines, &e) == -1, "CH340: too short");
+        CHECK(usbser_kind(0x1A86, 0x7523) == USBSER_CH340 && usbser_kind(0x10C4, 0xEA60) == USBSER_CP210X, "kinds");
     }
     CHECK(!strcmp(usbser_is(USBSER_FTDI), "serial-ftdi"), "is");
 

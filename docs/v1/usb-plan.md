@@ -286,6 +286,28 @@ shared with the e100), and a USB keyboard's or pad's latency.
     as CTS and its DTR as DSR, in each of the four ways. That cable carries no DCD. 17 notifications came, with no
     errors. Data at 9600, 38,400 and 115,200 stayed whole both ways (pltest.py).
   - **Next:** CH340, CP210x and CDC-ACM.
+- **CH340, CP210x and CDC-ACM (2026-12-08, branch u9-chips; built, NOT yet proven on a PC):** the owner's choice of
+  2026-12-08: "Build them, test later". QEMU emulates only an FTDI, so each waits for an adapter on a bench.
+  - **CH340 / CH341** (1A86:7523, 5523, 7522): vendor requests, and its registers in pairs (WRITE_REG 9Ah).
+    - The speed: 12h/13h hold the prescaler and divisor. GLOS picks the nearest of 48 MHz over 2^(12 - 3ps - fact)
+      and a divisor of 2-255 (`ch340_divisor`, within 2%: 9600 is 9615).
+    - The frame (18h), and the lines out by MODEM_CTRL A4h, active low.
+    - Its lines in come on its interrupt IN: byte 2, active low.
+    - No flow control is asked of it (an open asking for one is refused), and no break yet.
+  - **CP210x** (10C4:EA60, EA70; Silicon Labs' AN571): interface requests.
+    - IFC_ENABLE, SET_CHARS (XON 11h, XOFF 13h), SET_BAUDRATE, SET_LINE_CTL.
+    - SET_FLOW: DTR and RTS held as asked, or RTS/CTS flow, or XON/XOFF both ways. Then SET_BREAK.
+    - It has no interrupt IN: its lines are asked for (GET_MDMSTS) ten times a second while it is open.
+  - **CDC-ACM** (any maker's, by its interface's class 02h/02h; CDC 1.2 PSTN): the communication interface's
+    requests (SET_LINE_CODING, SET_CONTROL_LINE_STATE, SEND_BREAK) to its interface number. Its data interface's
+    bulk endpoints are the line's (`parse_config` takes the CDC data interface after it).
+    - SERIAL_STATE on its interrupt IN. A notification may come in two packets where the endpoint's are 8 bytes:
+      usbline.c joins them by the header's length (`usbser_notify_len`).
+    - CDC has no CTS: it is reported on, from the start, so that a program waiting for it sends.
+    - It has no flow control: only none is accepted.
+  - **Tests:** host only (`usbser_test`): each chip's requests and values, the CH340's divisors against its own
+    sum, the CP210x's flow words and GET_MDMSTS, CDC's line coding and SERIAL_STATE, the CH340's active-low lines.
+    QEMU's FTDI and storage cases still pass (the endpoint parser changed).
 
 ### U10: USB Ethernet
 

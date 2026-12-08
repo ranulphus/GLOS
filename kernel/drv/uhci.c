@@ -292,11 +292,14 @@ static const char *what(const struct usb_dev *d)
 static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
 {
     u32 at = 0, ifaces = 0;
-    int mine = 0;
+    int mine = 0, data = 0;                     /* (data: a CDC data interface after the wanted communication one,
+                                                   whose bulk endpoints are the line's: U9's CDC-ACM) */
     while (at + 2 <= len && c[at] >= 2 && at + c[at] <= len) {
         if (c[at + 1] == 2 && c[at] >= 9) {                         /* configuration */
             d->config = c[at + 5];
         } else if (c[at + 1] == 4 && c[at] >= 9) {                  /* interface */
+            data = !d->ep_bin && c[at + 3] == 0 && c[at + 5] == 0x0A && ifaces > want && d->iclass == 0x02
+                   && d->isub == 0x02;
             mine = 0;
             if (c[at + 3] == 0) {                                   /* (alternate setting 0) */
                 if (ifaces == want) {
@@ -308,7 +311,7 @@ static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
             }
         } else if (c[at + 1] == 0x21 && c[at] >= 9 && mine && c[at + 6] == 0x22) {   /* HID: its report */
             d->hid_rlen = (u16)(c[at + 7] | c[at + 8] << 8);
-        } else if (c[at + 1] == 5 && c[at] >= 7 && mine && (c[at + 3] & 3) == 2) {     /* endpoint: bulk */
+        } else if (c[at + 1] == 5 && c[at] >= 7 && (mine || data) && (c[at + 3] & 3) == 2) {  /* endpoint: bulk */
             if (c[at + 2] & 0x80) {
                 if (!d->ep_bin)
                     d->ep_bin = c[at + 2], d->ep_bin_maxp = (u16)((c[at + 4] | c[at + 5] << 8) & 0x7FF);
@@ -836,6 +839,8 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
     char b[16];
     const char *why = 0;
     int kind = usbser_kind(d->vendor, d->product), line = 0;
+    if (!kind)
+        kind = usbser_kind_class(d->iclass, d->isub);  /* (CDC-ACM, any maker's) */
     d->is = usbser_is(kind);
     if (!h->ops->out_start)
         why = "controller";
@@ -858,7 +863,7 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
             if (n >= 0)                         /* (a third slot for it if one is free: the line works without, its
                                                    far side's lines then unknown) */
                 d->ep_iin = iin, d->ep_iin_maxp = iin_maxp, d->toggle3 = 0, d->pipe3 = (u8)(n + 1);
-            if (!(line = usbline_attach(i, kind, d->maxp0 == 64, d->ep_in_maxp,
+            if (!(line = usbline_attach(i, kind, d->maxp0 == 64, d->ifnum, d->ep_in_maxp,
                                         (u32)d->hc_i << 16 | (u32)d->parent << 8 | (d->parent ? d->hport : d->port))))
                 why = "lines";
         }
@@ -1410,7 +1415,7 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         hid_start(h, d);
     else if (d->iclass == 0xFF && ((d->isub == 0x47 && d->iproto == 0xD0) || (d->isub == 0x5D && d->iproto == 0x01)))
         xbox_start(h, d);
-    else if (usbser_kind(d->vendor, d->product))
+    else if (usbser_kind(d->vendor, d->product) || usbser_kind_class(d->iclass, d->isub))
         serial_start(h, d, i);
     if (d->nports)
         kprintf("GLOS-USB port=%s speed=%s id=%04x:%04x is=hub ports=%u\n", loc(d, b), low ? "low" : h->ops->high ? "high" : "full",

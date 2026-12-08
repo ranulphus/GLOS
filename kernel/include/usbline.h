@@ -32,7 +32,7 @@ u32 usb_line_stat(char *b, u32 room);           /* glos usb's lines for them */
 int usb_line_test(u32 n, u32 baud, const char *text, u32 ms, char *b, u32 room);
 
 /* (kernel/drv/uhci.c's side, its USB thread's) */
-int usbline_attach(int dev, int kind, int variant, u32 maxp, u32 where);   /* an adapter come: its line (1..), 0 none */
+int usbline_attach(int dev, int kind, int variant, int iface, u32 maxp, u32 where);   /* an adapter come: its line (1..), 0 none */
 void usbline_detach(int line);
 int usbline_rx(int line, const u8 *p, u32 len); /* a packet in; 1: its pipe held (no room for another yet) */
 void usbline_service(void);                     /* the thread's round: requests, packets out, held pipes */

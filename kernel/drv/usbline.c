@@ -40,6 +40,9 @@ struct uline {
        has no slot for it (its lines unknown); after an error, asked again at st_at */
     u8 st_busy, st_none;
     u32 st_at, states, st_errors;
+    u8 st_buf[16];                              /* (a CDC notification in two packets, the endpoint's 8 bytes each) */
+    u32 st_len;
+    u32 poll_at;                                /* (the CP210x's: its lines asked for at this time, while open) */
     void (*kick)(void);
     u32 in_bytes, out_bytes, lost, out_errors, got;
 };
@@ -97,7 +100,7 @@ int usb_line_open(u32 n, const struct uart_setup *su, void (*kick)(void))
     if (l->open)
         return -2;
     cfg_of(&c, su);
-    c.variant = l->cfg.variant;
+    c.variant = l->cfg.variant, c.iface = l->cfg.iface;
     if (!usbser_reqs(l->kind, &c, 1, r, 16, &got))
         return -3;
     f = irq_save();
@@ -290,15 +293,15 @@ u32 usb_line_stat(char *b, u32 room)
 
 /* ---- the USB thread's side */
 
-int usbline_attach(int dev, int kind, int variant, u32 maxp, u32 where)
+int usbline_attach(int dev, int kind, int variant, int iface, u32 maxp, u32 where)
 {
     u32 i;
 
     for (i = 0; i < USB_LINES; i++)             /* (open, pulled out and back in the same place: its own number) */
         if (ul[i].used && ul[i].gone && ul[i].where == where && ul[i].kind == kind) {
-            ul[i].dev = dev, ul[i].maxp = maxp ? maxp : 64, ul[i].cfg.variant = variant;
+            ul[i].dev = dev, ul[i].maxp = maxp ? maxp : 64, ul[i].cfg.variant = variant, ul[i].cfg.iface = iface;
             ul[i].out_busy = 0;
-            ul[i].st_busy = ul[i].st_none = 0;
+            ul[i].st_busy = ul[i].st_none = 0, ul[i].st_len = 0;
             ul[i].gone = 0;
             ul[i].opening = 1;                  /* (its settings again: a new device's are its own) */
             ul[i].want++;
@@ -313,7 +316,8 @@ int usbline_attach(int dev, int kind, int variant, u32 maxp, u32 where)
         return 0;
     ul[i].tx = ul[i].rx + RX;
     ul[i].used = 1, ul[i].dev = dev, ul[i].kind = kind, ul[i].maxp = maxp ? maxp : 64, ul[i].where = where;
-    ul[i].cfg.variant = variant;
+    ul[i].cfg.variant = variant, ul[i].cfg.iface = iface;
+    ul[i].lines = usbser_lines0(kind);
     return (int)i + 1;
 }
 
@@ -428,15 +432,22 @@ void usbline_service(void)
             } else if ((d = usb_dev_in_done(l->dev, &r, &len)) != 0) {
                 l->st_busy = 0;
                 if (d > 0) {
-                    u32 lines = l->lines;
+                    u32 lines = l->lines, need;
                     u8 e = 0;
 
-                    if (usbser_notify(l->kind, r, len, &lines, &e) == 0) {
-                        l->lines = lines;
-                        l->errs |= e;
-                        l->states++;
-                        if (l->open)
-                            kick_of(l->kick);   /* (its user looks: a virtual port's MSR changes, its interrupt) */
+                    for (k = 0; k < len && l->st_len < sizeof l->st_buf; k++)
+                        l->st_buf[l->st_len++] = r[k];
+                    need = usbser_notify_len(l->kind, l->st_buf, l->st_len);
+                    if (l->st_len >= need || l->st_len == sizeof l->st_buf) {
+                        if (usbser_notify(l->kind, l->st_buf, l->st_len, &lines, &e) == 0) {
+                            l->lines = lines;
+                            l->errs |= e;
+                            l->states++;
+                            if (l->open)
+                                kick_of(l->kick);   /* (its user looks: a virtual port's MSR changes, its
+                                                       interrupt) */
+                        }
+                        l->st_len = 0;          /* (whole, or a packet short of it: begun again) */
                     }
                     l->st_at = timer_ticks();
                     if (usb_dev_in_start(l->dev) == 0)  /* (asked again at once: the next change) */
@@ -444,6 +455,21 @@ void usbline_service(void)
                 } else {
                     l->st_errors++;             /* (a stall, the adapter going: asked again in 100 ms, not at once) */
                     l->st_at = timer_ticks() + 102;
+                    l->st_len = 0;
+                }
+            }
+        }
+        if (l->open && (s32)(timer_ticks() - l->poll_at) >= 0) {     /* (the CP210x's lines: asked ten times a second) */
+            struct usbser_req q;
+            u32 lines = l->lines;
+
+            l->poll_at = timer_ticks() + 102;
+            if (usbser_polls(l->kind, &l->cfg, &q) && usb_dev_control(l->dev, q.setup, q.data) == 0) {
+                usbser_polled(l->kind, q.data, 1, &lines);
+                if (lines != l->lines) {
+                    l->lines = lines;
+                    l->states++;
+                    kick_of(l->kick);
                 }
             }
         }
