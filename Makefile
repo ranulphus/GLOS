@@ -882,7 +882,7 @@ loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE dosl
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
-            build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE check-deps
+            build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE build/dj/RUNTEST.EXE build/apps/TERM.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ndos -j $(JOBS)
 loopa-nboot: all native-loader dos-tests build/dj/DOSCALLS.EXE build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/ow/SETUP.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py nboot -j $(JOBS)

@@ -2026,8 +2026,39 @@ and the no-terminal path's checks all ask it):
   pinned by `machine = 0`, for the teletype read from text memory and the mode-set notice. Their machine
   counterparts are checked beside them: a machine's output stays off the PC's screen; its text-screen write or
   mode set takes the terminal's alternate screen (N6c); machines end with their connections.
-- **Not yet:** the programs the desktop starts (the Start menu, the file manager's open) and the PC's own console's
-  (lcon: a full-screen machine with its keyboard) are part two.
+- **A line with no terminal** (`ssh pc PROG`) is run whole the agent's way. It goes into a machine only where its
+  program says so: a line that is one program (no pipe, redirection, DOS's own command or batch file) asks that
+  program's profile and kind (`sh_line_program` finds it, `line_machine`). Before this, every such line went into
+  a COMMAND.COM machine, and a GLOS app there had no API ("NETTEST no GLOS").
+- **`[program X] machine`** is `auto|1|0`, `auto` by default: auto follows `[dos] machines` and the kind. Before,
+  the Control Panel showed `0` for every program, which would now pin it to the system VM.
+
+**Part two, the desktop's programs** (the owner's choice of 2026-12-08: "Terminal window for desktop-launched DOS
+programs by default, but can be a launcher/shortcut configurable option to start it fullscreen. If launched from a
+fullscreen terminal/app then the DOS program should also start fullscreen."):
+- **Where:** `api2job.c`'s `run()`. A `GLOS_RUN_HIDDEN` job (the launchers' way: Files, Games, the launcher, Help,
+  Images, Chat) with no files, environment, profile or direct mode, whose command is a DOS program by its whole
+  path that runs in a machine (`shsess_desktop_line`: `machine_wanted`, a batch file as COMMAND.COM's), is started
+  as `TERM.EXE [-in DIR] [-full] -close COMMAND` from GLOS's folder instead. The job is TERM's: its handle, its end
+  and its exit code are the program's. Without a TERM.EXE there, it stays the system VM's as before.
+  `GLOS_RUN_WINDOW` and `GLOS_RUN_FULL` are an app's own console, which it reads, and stay as they were.
+- **TERM -close:** its first tab runs that one line and then ends, tab and window named after the program. A
+  terminal session given a line (`GLOS_RUN_SHELL` with both, as api.h always said) runs it and ends with its exit
+  code (`shsess.c`'s `one`). The machine is seamless in the tab (N6c, N6e); planar and VESA modes take the card
+  (N6f).
+- **Full-screen from the start (`-full`):** when the program's profile says `screen = full` (the Programs page's
+  "Screen": the launcher's and the desktop icon's own setting, since those come from profiles), or the app
+  starting it is full-screen itself (`desk_app_full`: its window has the focus and is `WF_FULL`). TERM's session is
+  started with `GLOS_RUNF_FULL_START`, and its machines are put on the card at once (`ndm_full`). Alt+Enter brings
+  one to the Terminal's tab (N6f.3).
+- **The PC's own console (lcon):** its programs stay the system VM's, which already gives them the PC's whole screen
+  and keyboard. Moving them to a full-screen machine needs the screen given back without a mode reset (R_GIVE sets
+  mode 3, which would clear a plain program's output before the prompt comes back): a later step.
+- **Ctrl+Alt+Del** on the idle console restarts the PC only when no machine's job runs either (`ndm_busy`), as
+  `glos reboot` is refused.
+- **Checked by** `ndos_desk_case` (NDOS_ONLY=desk): RUNTEST run --detach as the launchers start programs. A plain
+  program gets TERM -close, its window "CONIN - Terminal", and ends with TERM. FULLC (`screen = full`) gets
+  `-full` and GLOS-NDOS full, with the desktop back after. SYSC (`machine = 0`) and a GLOS app stay the system VM's.
 - **Survey so far** (natively, the default on): the sess suite 28/28. `sess-agent` tests the system VM's sessions
   (their GLOS-SESSION lines, the system VM's kill), so its GLOS.CFG keeps `[dos] machines = off`. `ndcmd` adds the
   machine kill (CONIN wait 60, `glos kill`, its client 255).

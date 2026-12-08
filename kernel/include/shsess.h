@@ -11,7 +11,11 @@ struct shsess;
    terminal. kick(arg) is called, from the session's thread, when there is something to read or it has ended. */
 struct shsess *shsess_new(u32 cols, u32 rows, void (*kick)(void *arg), void *arg);  /* NULL: no memory, or no DOS
                                                             server */
-struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, void (*kick)(void *arg), void *arg);
+struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, int full, void (*kick)(void *arg),
+                          void *arg);          /* (full, N6g.5 part two: its machines full-screen from their start) */
+/* (N6g.5 part two) A DOS program the desktop starts, its line for a Terminal window of its own (TERM -close; -full):
+   1, or 0 (the system VM's, as before) */
+int shsess_desktop_line(const char *command, const char *dir, int full, char *out, u32 room);
                                                          /* an app's (GLOS_RUN_SHELL): a login (line 0) or a line run,
                                                             with a terminal or none, in a folder (0: DOS's own) */
 struct shsess *shsess_local(u32 cols, u32 rows, void (*kick)(void *arg), void *arg);    /* the PC's own screen's

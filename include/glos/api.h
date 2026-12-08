@@ -872,7 +872,13 @@ struct glos_job_run {
     unsigned cols, rows;        /* 2.1, GLOS_RUN_SHELL: the terminal's size (0 by 0: no terminal) */
 };
 #define GLOS_RUN_HIDDEN    0    /* beside the desktop: its output kept for READ. If it wants the screen (a mode set,
-                                   the text or graphics screen touched) it has it, full-screen, to its end */
+                                   the text or graphics screen touched) it has it, full-screen, to its end.
+                                   (N6g.5, natively) A DOS program by its whole path that runs in a machine of its
+                                   own (not a GLOS app; [dos] machines, its profile's machine) is started in a
+                                   Terminal window of its own instead (TERM -close: the job TERM's, its end and exit
+                                   code the program's, nothing READ), full-screen from its start where its profile
+                                   says screen = full or the app is full-screen (TERM -full). For a program's output,
+                                   GLOS_RUN_SHELL with no terminal */
 #define GLOS_RUN_WINDOW    1    /* its console is the app's to show (a text window): what it writes to the screen
                                    is READ as bytes, WRITE types its keys; full-screen if it wants the screen */
 #define GLOS_RUN_FULL      2    /* as WINDOW, full-screen from the start */
@@ -895,6 +901,8 @@ struct glos_job_run {
                                    program's) and waits for the caller's debugger (DEBUG's ATTACH). Without one, it
                                    runs on when the job's handle is closed. If the debugger has another program,
                                    it just runs */
+#define GLOS_RUNF_FULL_START 64 /* (N6g.5) GLOS_RUN_SHELL: a DOS program its line starts in a machine of its own is
+                                   full-screen from its start (TERM -full; Alt+Enter brings it to the terminal) */
 
 struct glos_job_io {
     unsigned size;

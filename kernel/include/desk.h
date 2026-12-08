@@ -9,6 +9,8 @@ void desk_init(void);                   /* the manager, its thread, and the disp
 struct wm *desk_lock(void);             /* the manager, for the caller alone until desk_unlock() (it may wait) */
 void desk_unlock(void);                 /* ... and the composer told to look */
 void desk_kick(void);                   /* something changed (from anywhere, interrupts on or off) */
+struct app;
+int desk_app_full(const struct app *a);  /* (N6g.5) its window the focus and full-screen */
 void desk_note(const char *note);       /* the task bar's note: a remote session's (PRD D35), or "" */
 u32 desk_frames(void);                  /* how many composes have drawn something (glos rec: M10) */
 /* Input, from the 8042's code (vm/vkbc.c; interrupts off): a keyboard byte

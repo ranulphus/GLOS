@@ -1959,7 +1959,7 @@ static void vm_gp(struct trapframe *tf)
         }
         if (vm.reboot_req) {
             vm.reboot_req = 0;
-            if (vm_idle_headless()) {           /* (still nothing running) */
+            if (vm_idle_headless() && !ndm_busy()) {    /* (still nothing running; N6g.5: no machine's job) */
                 kprintf("GLOS-REBOOT source=cad\n");
                 kprintf_flush(1);
                 vm_quiet_for_reset();

@@ -114,6 +114,11 @@ struct shsess {
     u8 boot;                            /* the session that runs AUTOEXEC.BAT (S4d): at the file's end its variables
                                            become the system's environment */
     char *pre;                          /* (N6g.4) lines run first, each to its end: a machine's AUTOEXECs' CALLs */
+    u8 full_start;                      /* (N6g.5 part two) the machines its lines start full-screen from their start
+                                           (TERM -full: a profile's screen = full, or started from a full-screen app) */
+    u8 one;                             /* (N6g.5) a terminal's session given a line (GLOS_RUN_SHELL with both, as
+                                           api.h has it: TERM -close, the desktop's DOS programs): that line, then
+                                           its end, its exit code the session's */
     u8 cmd_shell;                       /* ... it was started with no /C: lines are read (by DOS, through it) and
                                            run until EXIT */
     u16 cmd_std[2];                     /* a program's standard input and output put aside while files are in
@@ -1585,8 +1590,8 @@ static int machine_wanted(const char *prog)
     char v[8];
     int k;
 
-    if (kcfg_profile_key(name, "machine", v, sizeof v) == 1)
-        return v[0] == '1';
+    if (kcfg_profile_key(name, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
+        return v[0] == '1';                     /* (auto: as below) */
     if (kcfg_profile_key(name, "direct", v, sizeof v) == 1 && v[0] == '1')
         return 0;
     if (kcfg_get("dos", "machines", v, sizeof v) >= 0 && !strcmp(v, "off"))
@@ -1653,6 +1658,8 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
         return 0;
     }
     ndm_job(m, agent_new_seq(), line);          /* (N6g.5: a job number, glos ps and glos kill N) */
+    if (s->full_start)
+        ndm_full(ndm_id(m), 1);                 /* (N6g.5 part two: on the PC's card from its start) */
     s->mjob = m;
     s->job_on = 1;
     s->job_esc = s->job_full = 0;
@@ -1747,8 +1754,10 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                 s->mjob = m;
                 s->job_on = 1;
                 s->job_esc = s->job_full = 0;
-                if (kcfg_profile_key(b ? b + 1 : prog, "screen", v, sizeof v) == 1 && !strcmp(v, "full"))
-                    ndm_full(ndm_id(m), 1);     /* (screen = full: on the PC's card from its start, N6f.5) */
+                if (s->full_start || (kcfg_profile_key(b ? b + 1 : prog, "screen", v, sizeof v) == 1
+                                      && !strcmp(v, "full")))
+                    ndm_full(ndm_id(m), 1);     /* (screen = full: on the PC's card from its start, N6f.5; or the
+                                                   session's own word, N6g.5 part two) */
                 return 1;
             }
             kprintf("GLOS-SHELL machine refused prog=%s dos-error=%02x (the system VM's instead)\n", prog, e);
@@ -2339,7 +2348,7 @@ static int h_own_machine(void *ctx, const char *prog)
     for (i = 0; i < 2; i++) {                   /* (a name typed with no extension: a .COM's profile, or an .EXE's) */
         memcpy(with, name, n);
         memcpy(with + n, i ? ".EXE" : ".COM", 5);
-        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1)
+        if (kcfg_profile_key(with, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
             return v[0] == '1';
     }
     return machine_wanted(name);                /* (no profile: [dos] machines; the file's kind once found) */
@@ -2762,12 +2771,20 @@ static void session(void *arg)
     } else if (s->boot) {                       /* AUTOEXEC.BAT first, then the prompt (S4d) */
         s->editing = 0;
         sh_line(&s->sh, s->line);
+    } else if (s->line && s->line[0]) {         /* (N6g.5) the line at the terminal, then the end */
+        s->one = 1;
+        s->editing = 0;
+        sh_line(&s->sh, s->line);
     } else {
         sh_prompt(&s->sh);
     }
     for (;;) {
         if (s->boot && !s->sh.under_way && !s->job_on && !s->ext_on)
             boot_done(s);
+        if (s->one && !s->sh.under_way && !s->job_on && !s->ext_on && !s->quit) {
+            s->code = s->sh.errorlevel;         /* (N6g.5: its one line has ended) */
+            s->quit = 1;
+        }
         if (s->quit || (c = key(s)) == EV_GONE)
             break;
         if (c == EV_JOB && s->nbeside)
@@ -2867,6 +2884,7 @@ struct shsess *shsess_new(u32 cols, u32 rows, void (*kick)(void *), void *arg) {
 
 static u8 make_local;                   /* (the next session made is the PC's own: lcon's thread alone asks) */
 static u8 make_boot;
+static u8 make_full;                            /* (N6g.5 part two) shsess_app's full */
 
 /* The session that runs AUTOEXEC.BAT as DOS's shell (S4d): the PC's own (cols, rows), or with no terminal
    (cols 0: the screen is not a text screen of ours); the line is the file's path. */
@@ -2911,9 +2929,76 @@ void shsess_redraw(struct shsess *s)
     irq_restore(f);
 }
 
-struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, void (*kick)(void *), void *arg)
+struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, int full, void (*kick)(void *),
+                          void *arg)
 {
-    return make(cols, rows, line, dir, kick, arg);
+    struct shsess *s;
+    u32 f = irq_save();                         /* (make_full is make()'s alone while it runs) */
+    make_full = (u8)(full != 0);
+    s = make(cols, rows, line, dir, kick, arg);
+    make_full = 0;
+    irq_restore(f);
+    return s;
+}
+
+/* (N6g.5 part two, the owner's choice of 2026-12-08: "Terminal window for desktop-launched DOS programs by default,
+   but can be a launcher/shortcut configurable option to start it fullscreen. If launched from a fullscreen
+   terminal/app then the DOS program should also start fullscreen.") A program the desktop starts (api2job's), by
+   its whole path, that runs in a machine of its own (machine_wanted; a batch file as COMMAND.COM's): the line
+   that runs it in a Terminal window of its own instead, TERM -close (its machine seamless there, N6c and N6e;
+   planar and VESA modes take the card, N6f), with -full a full-screen machine from its start (full, or its
+   profile's screen = full; Alt+Enter brings it to the window). 1 and the line in out; 0: the system VM's, as
+   before (a GLOS app, DOS-GL's while the desktop is up, machine = 0, [dos] machines = off, a name with no
+   folder, not native). */
+int shsess_desktop_line(const char *command, const char *dir, int full, char *out, u32 room)
+{
+    char path[SH_PATH], home[SH_PATH], own[SH_PATH], v[8];
+    const char *e, *b;
+    u32 n;
+    int bat;
+
+    while (*command == ' ')
+        command++;
+    for (n = 0; command[n] && command[n] != ' ' && n < sizeof path - 1; n++)
+        path[n] = command[n];
+    path[n] = 0;
+    if (!vdos_on() || !cmdcom_path() || !(vm.bi->flags & BI_F_AGENT) || path[0] == 0 || path[1] != ':'
+        || path[2] != '\\' || !(b = strrchr(path, '\\')) || !(e = strrchr(b, '.')))
+        return 0;
+    b++;
+    n = (u32)(b - path) > 3 ? (u32)(b - path) - 1 : (u32)(b - path);   /* (its own folder: "C:\\GAMES", "C:\\") */
+    memcpy(own, path, n);
+    own[n] = 0;
+    if (!dir || !dir[0])                        /* (no folder asked: its own, as a profile's empty dir says) */
+        dir = own;
+    bat = same_word(e, ".BAT");
+    if (!(bat ? machine_wanted("COMMAND.COM")
+              : (same_word(e, ".EXE") || same_word(e, ".COM")) && machine_wanted(path)))
+        return 0;
+    if (!bat && kcfg_profile_key(b, "screen", v, sizeof v) == 1 && !strcmp(v, "full"))
+        full = 1;
+    vm_glos_home(home, sizeof home);
+    n = (u32)strlen(home);
+    sh_fmt(path, sizeof path, "%s%sTERM.EXE", home, n && home[n - 1] != '\\' ? "\\" : "");
+    {                                           /* (no Terminal where GLOS is: the system VM's, as before) */
+        const char *rest;
+        struct fsv_vol *v = kfile_volume(path, &rest);
+        struct fsv_file *f;
+        int there = 0;
+
+        if (v && (f = kmalloc(sizeof *f)) != 0) {
+            if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
+                there = 1;
+                fsv_close(f);
+            }
+            kfree(f);
+        }
+        if (!there)
+            return 0;
+    }
+    sh_fmt(out, room, "%s%s%s%s -close %s", path, dir && dir[0] ? " -in " : "", dir && dir[0] ? dir : "",
+           full ? " -full" : "", command);
+    return strlen(out) < room - 1;
 }
 
 struct shsess *shsess_exec(const char *line, void (*kick)(void *), void *arg) { return make(0, 0, line, 0, kick, arg); }
@@ -2957,6 +3042,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
     s->tty = cols != 0;
     s->local = make_local;
     s->boot = make_boot;
+    s->full_start = make_full;
     s->cols = cols ? cols : 80, s->rows = rows ? rows : 24;
     s->page = kcfg_region()->codepage ? kcfg_region()->codepage : 437;
     if (!thread_create("shell", PRIO_NORMAL, session, s)) {

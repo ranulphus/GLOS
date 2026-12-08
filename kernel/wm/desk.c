@@ -210,6 +210,17 @@ int desk_drawing(void)
     return display_fb() && ((owner && owner != current) || desk.dirty.n != 0);
 }
 
+/* (N6g.5 part two, the owner's choice of 2026-12-08: a DOS program started from a full-screen app is full-screen
+   too) The app's window is the focus, and full-screen. A look, with no lock taken (as desk_drawing's). */
+int desk_app_full(const struct app *a)
+{
+    u32 f = irq_save();
+    const struct wm_window *w = desk.focus;
+    int r = a && display_fb() && w && w->owner == (const void *)a && (w->flags & WF_FULL);
+    irq_restore(f);
+    return r;
+}
+
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();

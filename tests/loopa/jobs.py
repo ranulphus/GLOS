@@ -4759,8 +4759,8 @@ def idle_case(profile, card):
         checks["set-off"] = agent.ssh("glos config set shell prompt off")[0] == 0     # (for the next start)
         slow = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "WAITSEC 100"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        t0 = time.time()
-        while time.time() - t0 < 120 and 'cmd="WAITSEC 100"' not in agent.log():
+        t0 = time.time()                        # (N6g.5: in a machine of its own, a job all the same)
+        while time.time() - t0 < 120 and not re.search(r'cmd="WAITSEC 100"|GLOS-NDOS start prog=WAITSEC', agent.log()):
             time.sleep(0.5)
         agent.ssh("glos key " + cad)
         t0 = time.time()
@@ -5809,7 +5809,11 @@ def sshreset_case(profile, card):
         checks["job-runs"] = log_has('cmd="WAITSEC 300" slot=', 60)     # machines)
         hold("glos run WAITSEC 301")
         hold("glos log --follow")
-        checks["queued"] = log_has('GLOS-AGENT post seq=', 30) and log_has('cmd="WAITSEC 301"', 30)
+        t0, ps = time.time(), ""                # (glos run's jobs: queued as glos ps lists them)
+        while time.time() - t0 < 30 and not re.search(r"^job \d+ queued WAITSEC 301$", ps, re.M):
+            ps = ssh_retry("glos ps")[1]
+            time.sleep(0.5)
+        checks["queued"] = bool(re.search(r"^job \d+ queued WAITSEC 301$", ps, re.M))
         time.sleep(3)
         rc, out, _ = ssh_retry("glos ssh")
         checks["list"] = rc == 0 and out.count("ssh slot=") == 4 and out.count("(this one)") == 1 \
@@ -5843,10 +5847,13 @@ def sshreset_case(profile, card):
         checks["reset-hotkey"] = log_has("by=hotkey", 60) and \
             int(re.search(r"GLOS-SSH reset closed=(\d+) by=hotkey", agent.log()).group(1)) >= 4
         checks["clients-end2"] = all_ended(20)
-        t0 = time.time()                        # (N6g.5: their machines end with their connections)
-        while time.time() - t0 < 30 and len(re.findall(r"GLOS-NDOS end prog=WAITSEC\.COM ", agent.log())) < 2:
+        t0 = time.time()                        # (N6g.5: their machines end with their connections: each one
+                                                # started, one or two as the reset found them, on the 486 one)
+        while time.time() - t0 < 30 and agent.log().count("GLOS-NDOS end prog=WAITSEC.COM ") \
+                < agent.log().count("GLOS-NDOS start prog=WAITSEC.COM "):
             time.sleep(0.5)
-        checks["machines-end"] = len(re.findall(r"GLOS-NDOS end prog=WAITSEC\.COM ", agent.log())) == 2
+        checks["machines-end"] = 1 <= agent.log().count("GLOS-NDOS end prog=WAITSEC.COM ") \
+            == agent.log().count("GLOS-NDOS start prog=WAITSEC.COM ")
         t0, rc = time.time(), -1
         while time.time() - t0 < 60 and rc != 0:
             rc, out, _ = agent.ssh("glos ver", timeout=60)
@@ -14926,6 +14933,91 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
                                   "; ".join(notes)), not bad
 
 
+def ndos_desk_case(profile, card):
+    """N6g.5 part two (docs/v1/native-dos.md; the owner's choice of 2026-12-08: "Terminal window for desktop-launched
+    DOS programs by default, but can be a launcher/shortcut configurable option to start it fullscreen"): with the
+    desktop up, a DOS program an app starts as the desktop's launchers do (GLOS_RUN_HIDDEN, detached: RUNTEST run
+    --detach) runs in a Terminal window of its own: TERM -close, its tab named after the program ("CONIN -
+    Terminal"), its machine there, and the Terminal's end with the program's. One whose profile says screen = full
+    (FULLC, CONIN by another name): TERM -full, its machine on the card from its start (GLOS-NDOS full), the desktop
+    back after. One whose profile says machine = 0 (SYSC), and a GLOS app (RUNTEST itself): the system VM's, as
+    before (no Terminal)."""
+    tag = "%s-%s" % (profile, card)
+    name = "nddesk-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("nddesk-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.5 part two", "[program FULLC.EXE]", "screen = full",
+                                               "[program SYSC.EXE]", "machine = 0"])
+    agent = Agent(name, profile, card, ["--card", "vbe" if profile.startswith("486") else "g200",
+                                        "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/dj/RUNTEST.EXE=/TEST/RUNTEST.EXE",
+                                        "--file", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE",
+                                        "--file", "build/ow/dos/CONIN.EXE=/TEST/FULLC.EXE",
+                                        "--file", "build/ow/dos/CONIN.EXE=/TEST/SYSC.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def until(pred, limit=60):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if pred():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def launch(cmd):
+        mark = len(agent.log())
+        rc, o, _ = agent.ssh("C:\\TEST\\RUNTEST.EXE run --detach " + cmd, timeout=120)
+        return mark, rc, o
+    try:
+        if checks["listen"]:
+            agent.ssh("glos display on")
+            checks["desktop"] = until(lambda: agent.ssh("glos display")[1].startswith("display on mode="))
+            # A plain DOS program: its own Terminal window, which ends with it.
+            mark, rc, o = launch("C:\\TEST\\CONIN.EXE wait 6")
+            checks["run"] = rc == 0 and "RUN id=" in o
+            checks["term-line"] = until(lambda: re.search(r'GLOS-JOB desktop machine line="\S*TERM\.EXE -in C:\\TEST -close '
+                                                          r'C:\\TEST\\CONIN\.EXE wait 6"', agent.log()[mark:]) is not None, 30)
+            checks["term-app"] = until(lambda: re.search(r"GLOS-APP start id=\d+ prog=TERM\.EXE", agent.log()[mark:])
+                                       is not None, 60)
+            checks["machine"] = until(lambda: re.search(r"GLOS-NDOS start prog=CONIN\.EXE .* dir=C:\\TEST$",
+                                                        agent.log()[mark:], re.M) is not None, 60)   # (its own folder)
+            checks["window"] = until(lambda: '"CONIN - Terminal"' in agent.ssh("glos desk")[1], 30)
+            checks["ends"] = until(lambda: re.search(r"GLOS-NDOS end prog=CONIN\.EXE code=0 ", agent.log()[mark:])
+                                   is not None and re.search(r"GLOS-APP end id=\d+ prog=TERM\.EXE code=0 ",
+                                                             agent.log()[mark:]) is not None, 90)
+            if not all(checks.values()):
+                info += " log=%r" % [l for l in agent.log()[mark:].split("\n")
+                                     if re.search(r"GLOS-(JOB|APP|NDOS)|TERM ", l)][:12]
+            # Its profile's screen = full: full-screen from its start, the desktop back at its end.
+            mark, rc, o = launch("C:\\TEST\\FULLC.EXE wait 4")
+            checks["full-line"] = until(lambda: re.search(r'GLOS-JOB desktop machine line="\S*TERM\.EXE -in C:\\TEST -full -close '
+                                                          r'C:\\TEST\\FULLC\.EXE wait 4"', agent.log()[mark:]) is not None, 30)
+            checks["full"] = until(lambda: "GLOS-NDOS full prog=FULLC.EXE" in agent.log()[mark:], 60)
+            checks["full-ends"] = until(lambda: re.search(r"GLOS-NDOS end prog=FULLC\.EXE code=0 ", agent.log()[mark:])
+                                        is not None and re.search(r"GLOS-APP end id=\d+ prog=TERM\.EXE ",
+                                                                  agent.log()[mark:]) is not None, 90) \
+                and until(lambda: agent.ssh("glos display")[1].startswith("display on mode="), 60)
+            # machine = 0, and a GLOS app: the system VM's, no Terminal.
+            mark, rc, o = launch("C:\\TEST\\SYSC.EXE code 3")
+            checks["sys"] = until(lambda: re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSC\.EXE code 3"',
+                                                    agent.log()[mark:]) is not None, 60) \
+                and "GLOS-JOB desktop" not in agent.log()[mark:]
+            mark, rc, o = launch("C:\\TEST\\RUNTEST.EXE beside 2")
+            checks["app"] = until(lambda: re.search(r"GLOS-APP start id=\d+ prog=RUNTEST\.EXE", agent.log()[mark:])
+                                  is not None, 60) and "GLOS-JOB desktop" not in agent.log()[mark:]
+            time.sleep(4)
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad),
+                               info if bad else ""), not bad
+
+
 def ndos_alt_case(profile, card, mode="13", desk=False):
     """N6f.3 (docs/v1/native-dos.md, N6f): GFXTEST 13 or 4 in a machine, windowed (its picture its own: NDOS FRAME's
     CRCs as ndgfx's), put full-screen on the PC's card by glos ndos full (Alt+Enter's request, as the Terminal's
@@ -20958,6 +21050,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_auto_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "memcap":     # (NDOS_ONLY=memcap: DOS programs' memory caps alone)
             return 0 if all(r[1] for r in matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "desk":       # (NDOS_ONLY=desk: N6g.5 part two's case alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_desk_case, cases, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -20969,6 +21063,7 @@ def main():
             res += matrix(ndos_drives_case, cases, a.jobs)  # (N6g.2: floppies, CDs, images, sticks in machines)
             res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
             res += matrix(ndos_auto_case, cases, a.jobs)    # (N6g.4: a machine's AUTOEXECs, its TSRs its own)
+            res += matrix(ndos_desk_case, cases, a.jobs)    # (N6g.5 part two: the desktop's DOS programs, a Terminal)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)

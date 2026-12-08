@@ -32,9 +32,13 @@
  * fitted while it has the screen, and the tab's own font and size come back when it leaves. A saved session's
  * text size, or -theme, or a BIOS with no fonts: the theme's font.
  *
- *   TERM [-log] [-theme] [-session NAME] [COMMAND]
+ *   TERM [-log] [-theme] [-session NAME] [-in FOLDER] [-full] [-close] [COMMAND]
  *                      a terminal; COMMAND typed into it first. -session: its first tab is that saved
- *                      session's. -log: on stdout, the screen whenever it has been still for a moment
+ *                      session's. -close (N6g.5, the owner's choice of 2026-12-08: a DOS program the desktop
+ *                      starts has a Terminal window of its own): COMMAND is its first tab's one line, in FOLDER,
+ *                      the tab named after its program, and the Terminal ends with it, its exit code the line's.
+ *                      -full: a DOS program the line starts in a machine is full-screen from its start (Alt+Enter
+ *                      brings it to the tab; GLOS_RUNF_FULL_START). -log: on stdout, the screen whenever it has been still for a moment
  *                      ("VT| ...") and, at the end, every line kept and the screen ("TERM| ...": the suite's).
  *                      -theme: the theme's font, the card's ROM fonts left alone (the GUI suites' scripts) */
 #include <stdio.h>
@@ -80,6 +84,10 @@ static struct gui_widget *strip;        /* the tabs */
 static struct tab tab[TABS];
 static int ntabs, made;                 /* made: how many there have been (a new one's number) */
 static int exit_code, log_on, in_poll;
+static const char *first_line, *first_dir;     /* (-close, -in) the first tab's line and folder (0: a login, at the
+                                                   boot drive's root) */
+static char close_name[16];                     /* (-close) its program's name, the tab's and the window's */
+static int first_full;                          /* (-full) the first tab's machines full-screen from their start */
 
 static struct tab *tab_of(struct gui_widget *grid)
 {
@@ -161,7 +169,7 @@ static void title_now(void)                     /* the window's title: the shown
     struct tab *t = tab_shown();
     char full[160];
     const char *name = t ? gui_get_text(t->page) : "";
-    if (ntabs > 1 || (t && gui_term_title(t->grid)[0]))
+    if (ntabs > 1 || (t && gui_term_title(t->grid)[0]) || close_name[0])
         snprintf(full, sizeof full, GUI_T("%s - Terminal"), name);
     else
         snprintf(full, sizeof full, "%s", GUI_T("Terminal"));
@@ -544,7 +552,10 @@ static struct tab *tab_new(int lines)
     t = &tab[ntabs];
     memset(t, 0, sizeof *t);
     t->number = ++made;
-    snprintf(name, sizeof name, GUI_T("Shell %d"), t->number);
+    if (close_name[0] && t->number == 1)        /* (-close: its program's name) */
+        snprintf(name, sizeof name, "%s", close_name);
+    else
+        snprintf(name, sizeof name, GUI_T("Shell %d"), t->number);
     t->page = gui_tab(strip, name);
     t->grid = gui_terminal(t->page, lines > 0 ? lines : LINES);
     if (rom_default)                            /* (the owner, 2026-11-30: the Terminal in the card's ROM font
@@ -563,7 +574,16 @@ static struct tab *tab_new(int lines)
 
 static int tab_start(struct tab *t, int cols, int rows)
 {
-    if (!(t->job = glos_job_shell_in(NULL, "\\", (unsigned)cols, (unsigned)rows))) {   /* (at the boot drive's root) */
+    struct glos_job_run q;
+    memset(&q, 0, sizeof q);
+    q.command = (unsigned)first_line;
+    q.dir = (unsigned)(first_dir ? first_dir : "\\");        /* (at the boot drive's root) */
+    q.how = GLOS_RUN_SHELL;
+    q.flags = first_full ? GLOS_RUNF_FULL_START : 0;
+    q.cols = (unsigned)cols, q.rows = (unsigned)rows;
+    first_line = first_dir = NULL;              /* (-close, -in and -full: the first tab's alone) */
+    first_full = 0;
+    if (!(t->job = glos_job_start(&q))) {
         static const char none[] = "The Terminal could not open GLOS's shell.\r\n";
         gui_term_feed(t->grid, none, (int)sizeof none - 1);
         t->ended = 1;
@@ -1356,6 +1376,35 @@ int main(int argc, char **argv)
             printf("TERM no session %s\n", argv[2]);
         argv += 2, argc -= 2;
     }
+    if (argc > 2 && !strcmp(argv[1], "-in")) {  /* (N6g.5) the first tab's folder */
+        first_dir = argv[2];
+        argv += 2, argc -= 2;
+    }
+    if (argc > 1 && !strcmp(argv[1], "-full")) {        /* (N6g.5) its machines full-screen from their start */
+        first_full = 1;
+        argv++, argc--;
+    }
+    if (argc > 2 && !strcmp(argv[1], "-close")) {       /* (N6g.5) COMMAND the first tab's one line, the end its */
+        static char line[256];
+        const char *b = argv[2], *q;
+        size_t n;
+        line[0] = 0;
+        for (i = 2; i < argc; i++) {
+            strncat(line, argv[i], sizeof line - strlen(line) - 2);
+            if (i + 1 < argc)
+                strcat(line, " ");
+        }
+        first_line = line;
+        for (q = argv[2]; *q; q++)              /* (its program's name: after its folder, before its extension) */
+            if (*q == '\\' || *q == '/' || *q == ':')
+                b = q + 1;
+        for (n = 0; b[n] && b[n] != '.' && n < sizeof close_name - 1; n++)
+            close_name[n] = b[n];
+        close_name[n] = 0;
+        printf("TERM close line=%s\n", line);
+        fflush(stdout);
+        argc = 1;                               /* (nothing typed into it) */
+    }
     win = gui_window(GUI_T("Terminal"), 8 + 80 * 7 + GUI_SB + 4 + 2 * PAGE_PAD + 2, 25 * 14 + 4 + STRIP_H, 0);
     gui_window_icon(win, "app-terminal");
     win->on_command = command;
@@ -1401,6 +1450,8 @@ int main(int argc, char **argv)
     gui_show(win, 1);
     gui_term_size(t->grid, &cols, &rows);
     tab_start(t, cols, rows);
+    if (close_name[0])
+        title_now();                            /* (-close: "PROGRAM - Terminal") */
     if (log_on) {
         printf("TERM size %dx%d\n", cols, rows);
         fflush(stdout);

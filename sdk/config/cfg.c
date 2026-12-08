@@ -297,11 +297,13 @@ const struct cfg_key cfg_schema[] = {
     { "program", "menu", CFG_CHOICE, CFG_NOW, 0, 0, "0|1", "0", "In the &launcher", "It is in the launcher's menu" },
     { "program", "desktop", CFG_CHOICE, CFG_NOW, 0, 0, "0|1", "0", "On the des&ktop", "It has an icon on the desktop" },
     { "program", "screen", CFG_CHOICE, CFG_PROGRAM, 0, 0, "window|full", "window", "&Screen",
-      "From the terminal: in the window until it wants the screen, or always full-screen" },
+      "A DOS program in its own machine: in the terminal's window (the desktop's starts: a Terminal window of its own) "
+      "until it wants the screen, or full-screen from its start (started from a full-screen app: always)" },
     { "program", "direct", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Direct mode",
       "It runs at IOPL 3 with the PC's ports (PRD D20)" },
-    { "program", "machine", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Own machine",
-      "From the terminal, a DOS machine of its own beside others (text programs: N6c)" },
+    { "program", "machine", CFG_CHOICE, CFG_PROGRAM, 0, 0, "auto|1|0", "auto", "&Own machine",
+      "Natively, a DOS machine of its own beside others (1), or the system VM's (0); auto: as [dos] machines says, "
+      "GLOS's apps the system VM's" },
     { "program", "text_mode", CFG_CHOICE, CFG_PROGRAM, 0, 0, "80x25|keep", "80x25", "Te&xt mode",
       "At the PC's own prompt with a wider text mode ([shell] text_mode): 80x25 for it, or keep the wide one (a "
       "program that asks the BIOS for its screen's size)" },

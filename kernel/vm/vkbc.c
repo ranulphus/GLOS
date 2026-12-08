@@ -238,7 +238,7 @@ static int hotkey(u8 b)
         return 0;
     case 0x53:
         if (!brk && (mods & M_CTRL) && (mods & M_ALT)) {
-            if (!desk_on && vm_idle_headless()) {
+            if (!desk_on && vm_idle_headless() && !ndm_busy()) {       /* (N6g.5: a machine's job runs: not idle) */
                 vm.reboot_req = 1;              /* the idle screen: the PC restarts (v86.c) */
                 vm_kick();
             } else {

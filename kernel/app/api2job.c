@@ -8,11 +8,13 @@
 
 #include "agent.h"
 #include "api2int.h"
+#include "desk.h"
 #include "dpmi.h"
 #include "glos/bootinfo.h"
 #include "glos/vgapix.h"
 #include "io.h"
 #include "kmutex.h"
+#include "kprintf.h"
 #include "mm.h"
 #include "ndm.h"
 #include "shsess.h"
@@ -82,7 +84,8 @@ static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q
     struct shjob *j;
     u32 i, f;
     int has;
-    if (q->flags || q->env || q->profile || q->in || q->out || q->err || q->cols > 500 || q->rows > 200
+    if ((q->flags & ~(u32)GLOS_RUNF_FULL_START) || q->env || q->profile || q->in || q->out || q->err || q->cols > 500
+        || q->rows > 200
         || !q->cols != !q->rows)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     has = q->command ? a2_text_in(tf, q->command, line, sizeof line) : 0;
@@ -103,7 +106,8 @@ static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q
     j = &shjobs[i];
     j->told = j->was_done = 0;
     j->t0 = timer_ticks();
-    j->s = shsess_app(q->cols, q->rows, has ? line : 0, dir[0] ? dir : 0, shjob_kick, j);
+    j->s = shsess_app(q->cols, q->rows, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0,
+                      shjob_kick, j);
     f = irq_save();                             /* (the desktop's thread looks handles up for its events) */
     q->handle = j->s ? handle_new(&a->v2->h, GLOS_HK_JOB, (void *)(SH_OBJ | i)) : 0;
     irq_restore(f);
@@ -207,6 +211,19 @@ static int run(struct app *a, struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(vm.bi->flags & BI_F_AGENT))           /* (GLOS /RUN: there is nobody to run it) */
         return a2_fail(tf, GLOS_E_REFUSED);
+    if (q.how == GLOS_RUN_HIDDEN && !q.env && !q.profile && !q.in && !q.out && !q.err
+        && !(q.flags & (GLOS_RUNF_STDIN | GLOS_RUNF_DIRECT | GLOS_RUNF_DEBUG))) {
+        /* (N6g.5 part two, the owner's choice of 2026-12-08) A DOS program the desktop starts (Files, Games, the
+           launcher) that runs in a machine of its own: in a Terminal window of its own (TERM -close, the job
+           TERM's: its end the program's), full-screen from its start where its profile says screen = full or the
+           app starting it is full-screen itself. (WINDOW and FULL are an app's own console, which it reads: as
+           before) */
+        static char term[1024];                 /* (no wait while it is used, as cmd) */
+        if (shsess_desktop_line(cmd, r.dir, desk_app_full(a), term, sizeof term)) {
+            kprintf("GLOS-JOB desktop machine line=\"%s\"\n", term);
+            strcpy(cmd, term);                  /* (TERM is an app: its window its own) */
+        }
+    }
     r.flags = (detach ? KRUN_DETACH : 0u) | (q.how <= GLOS_RUN_FULL ? KRUN_CONSOLE : 0u)
             | (q.how == GLOS_RUN_FULL ? KRUN_FULL : 0u);
     o.hidden = q.how == GLOS_RUN_HIDDEN;        /* (a console job without a window: the desktop stays as it is) */
