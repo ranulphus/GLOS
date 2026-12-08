@@ -2147,7 +2147,8 @@ each program, and "Wherever they run": in machines and in the system VM alike.
   machines) there is no cap, as before, and no file is read for the kind. What DPMI and XMS report there can't be
   more than the cap anyway. A cap there would only stop what lazily backed DPMI memory always could do: a client
   asking for more than there is, and its pages backed as it touches them (GLQuake's heap, LAZYCHK's). The first gate
-  (2026-12-08) had it so, and its dpmi lazy cases, cache's XMSBIG and sdlwin's SDLGL failed on 64 MB machines.
+  (2026-12-08) had it so, and its dpmi lazy cases and cache's XMSBIG failed on 64 MB machines. (sdlwin's SDLGL
+  failed there too, but it fails on main without the cap as well: not this.)
 - **Its own:** `vdos_file_kind(v, path)` reads a file's kind on a volume. The shell's `exe_kind` (N6g.5's
   `machine_wanted`) can share it.
 

@@ -821,8 +821,8 @@ u32 session_cap_kb(u32 prof_kb, int (*kind_of)(void *ctx), void *ctx)
         return 0;                               /* (a PC with no more than that: no cap, as before, and no file read:
                                                    what it reports can't be more, and lazily backed DPMI memory may
                                                    still go past it as it always could, GLQuake's heap, LAZYCHK's;
-                                                   the gate's 64 MB machines, 2026-12-08: dpmi's lazy cases, cache's
-                                                   XMSBIG and sdlwin's SDLGL failed with it held to 64 MB) */
+                                                   the gate's 64 MB machines, 2026-12-08: dpmi's lazy cases and cache's
+                                                   XMSBIG failed with it held to 64 MB) */
     return kind_of && kind_of(ctx) > 0 ? 0 : n;
 }
 
