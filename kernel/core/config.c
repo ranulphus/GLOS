@@ -272,26 +272,48 @@ int kcfg_get_file(const char *section, const char *key, char *out, u32 room)
     return found;
 }
 
+/* (N6g.5) A section's name with DOS's wildcards, * any run of characters and ? one, against a program's file
+   name (both upper case): [program T??.EXE], [program D*.EXE] (DOS-GL's runner's programs, kept in the system VM by
+   one line each while machines are new to its benches). */
+static int wild(const char *pat, const char *name)
+{
+    for (; *pat; pat++, name++) {
+        if (*pat == '*') {
+            for (pat++; *name; name++)
+                if (wild(pat, name))
+                    return 1;
+            return wild(pat, name);
+        }
+        if (!*name || (*pat != '?' && lower((u8)*pat) != lower((u8)*name)))
+            return 0;
+    }
+    return !*name;
+}
+
 /* The [program NAME.EXT] section for program file name prog (upper case): the same NAME.EXT, or the same
-   NAME when either has no extension (session.c's rule), into sec. 0, or -1. */
+   NAME when either has no extension (session.c's rule), into sec; else (N6g.5) the first whose name has * or ? and
+   matches it. 0, or -1. */
 static int profile_section(const char *prog, char *sec, u32 room)
 {
     char s[48];
     u32 i, n, m;
+    int pass;
     for (n = 0; prog[n] && prog[n] != '.'; n++) ;
     lock();
-    for (i = 0; i < c.n; i++) {
-        const char *name;
-        if (!header(c.line[i], s, sizeof s) || strncmp(s, "program ", 8))
-            continue;
-        name = s + 8;
-        for (m = 0; name[m] && name[m] != '.'; m++) ;
-        if (same(name, prog) || (m == n && !strncmp(name, prog, n) && (!name[m] || !prog[n]))) {
-            ksnprintf(sec, room, "%s", s);
-            unlock();
-            return 0;
+    for (pass = 0; pass < 2; pass++)
+        for (i = 0; i < c.n; i++) {
+            const char *name;
+            if (!header(c.line[i], s, sizeof s) || strncmp(s, "program ", 8))
+                continue;
+            name = s + 8;
+            for (m = 0; name[m] && name[m] != '.'; m++) ;
+            if (pass == 0 ? same(name, prog) || (m == n && !strncmp(name, prog, n) && (!name[m] || !prog[n]))
+                          : (chr(name, '*') || chr(name, '?')) && wild(name, prog)) {
+                ksnprintf(sec, room, "%s", s);
+                unlock();
+                return 0;
+            }
         }
-    }
     unlock();
     return -1;
 }

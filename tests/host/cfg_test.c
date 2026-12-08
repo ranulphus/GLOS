@@ -320,6 +320,15 @@ int main(void)
               && strstr(why, "0-4194304 (or auto|none)"), "memory's words in its refusal: %s", why);
         CHECK(kcfg_set("program DOOM.EXE", "memory", "8192", why, sizeof why) == CFG_PROGRAM, "memory back");
     }
+    {                                           /* (N6g.5) sections by DOS's wildcards, after the programs' own */
+        char v[16];
+        CHECK(kcfg_set("program T??.EXE", "machine", "0", why, sizeof why) == CFG_PROGRAM, "a pattern's section");
+        CHECK(kcfg_set("program d*.exe", "memory", "4096", why, sizeof why) == CFG_PROGRAM, "another, in lower case");
+        CHECK(kcfg_profile_key("T01.EXE", "machine", v, sizeof v) == 1 && !strcmp(v, "0"), "T01.EXE by T??.EXE: %s", v);
+        CHECK(kcfg_profile_key("T100.EXE", "machine", v, sizeof v) < 0, "T100.EXE: no ? for a third character");
+        CHECK(kcfg_profile("DTCL2.EXE", &p) == 0 && p.memory_kb == 4096, "DTCL2.EXE by d*.exe");
+        CHECK(kcfg_profile("DOOM.EXE", &p) == 0 && p.memory_kb == 8192, "DOOM.EXE's own section before d*.exe's");
+    }
     {                                           /* cfg_text_set: GLOS.CFG's text with a key set (DISK INSTALL /SET) */
         static const struct { const char *in, *sec, *key, *val, *want; } T[] = {
             { "[net]\r\nname = old\r\n\r\n[region]\r\nlayout = us\r\n", "net", "name", "mypc",

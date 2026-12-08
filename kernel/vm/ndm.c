@@ -2749,9 +2749,9 @@ int ndm_lfb_ok(u32 phys, u32 size)
     const struct pci_dev *card = 0;
     u32 base, k;
 
-    if (!m || !m->full || phys + size <= phys)
+    if (!m || phys + size <= phys)
         return 0;
-    if (m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram)
+    if (m->full && m->lfb_base && m->vram && phys >= m->lfb_base && phys + size <= m->lfb_base + m->vram)
         return 1;
     /* (N6g.2: any memory BAR of that card, its control registers too, as DOS-GL's HAL maps them; no other
        device's) */
@@ -2761,9 +2761,16 @@ int ndm_lfb_ok(u32 phys, u32 size)
         u32 b = card->bar[k] & ~0xFu;
 
         if (!(card->bar[k] & 1) && b && card->bar_size[k] && phys >= b && phys + size <= b + card->bar_size[k])
-            return 1;
+            break;
     }
-    return 0;
+    if (k == 6)
+        return 0;
+    /* (N6g.5) Reached for before any mode set (DOS-GL maps the card's apertures first: "cannot map the card's
+       apertures (DPMI 0800h)" in a machine, the games suite's Fifth Wheel and PrBoom): the program wants the card,
+       so the machine takes the screen here, full-screen, as a mode set would have it. Refused if another has it. */
+    if (!m->full && full_take(m) != 0)
+        return 0;
+    return 1;
 }
 
 /* A mode a window shows (N6e) that the card has too: text, CGA's 4, 5, 6, chained 13h. */

@@ -2030,6 +2030,10 @@ and the no-terminal path's checks all ask it):
   program says so: a line that is one program (no pipe, redirection, DOS's own command or batch file) asks that
   program's profile and kind (`sh_line_program` finds it, `line_machine`). Before this, every such line went into
   a COMMAND.COM machine, and a GLOS app there had no API ("NETTEST no GLOS").
+- **Profile sections by pattern** (`config.c`'s `profile_section`): a program's own `[program NAME.EXT]` first, then
+  the first section whose name has DOS's `*` or `?` and matches (`[program T??.EXE]`, `[program D*.EXE]`). The bench
+  checks use this to keep DOS-GL's runner's programs in the system VM (`machine = 0`) until DOS-GL proves its card
+  paths in machines (bus mastering is unproven there; DOS-GL, 2026-12-08). Host test: cfg_test.
 - **`[program X] machine`** is `auto|1|0`, `auto` by default: auto follows `[dos] machines` and the kind. Before,
   the Control Panel showed `0` for every program, which would now pin it to the system VM.
 

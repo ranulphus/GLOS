@@ -572,14 +572,14 @@ int cfg_section_ok(const char *section)
 {
     char kind[16];
     int i;
-    if (same_n(section, "program ", 8)) {       /* a program's: NAME.EXT */
+    if (same_n(section, "program ", 8)) {       /* a program's: NAME.EXT (N6g.5: or a pattern, * and ?) */
         const char *n = section + 8;
         int dot = 0, k = 0;
         for (; *n; n++, k++) {
             if (*n == '.')
                 dot++;
             else if (!((*n >= 'A' && *n <= 'Z') || (*n >= 'a' && *n <= 'z') || (*n >= '0' && *n <= '9') || *n == '_'
-                       || *n == '-' || *n == '~' || *n == '!' || *n == '$'))
+                       || *n == '-' || *n == '~' || *n == '!' || *n == '$' || *n == '*' || *n == '?'))
                 return 0;
         }
         return k > 0 && k <= 12 && dot <= 1;

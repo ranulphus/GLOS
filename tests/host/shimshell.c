@@ -228,6 +228,11 @@ glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, 
     return SHELL_JOB;
 }
 
+glos_handle glos_job_shell_full(const char *line, const char *dir, unsigned cols, unsigned rows)
+{
+    return glos_job_shell_in(line, dir, cols, rows);    /* (2.20's TERM -full: no machines here) */
+}
+
 int glos_job_write(glos_handle job, const void *data, unsigned length)
 {
     const unsigned char *d = data;

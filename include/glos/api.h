@@ -56,7 +56,11 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 19           /* (2.19: DRAW's CACHE answers a query: GLOS_CACHE_QUERY, whether a mapped range of a
+#define GLOS_MINOR 20           /* (2.20: JOB's RUN: GLOS_RUNF_FULL_START (a shell session's machines start
+                                   full-screen: TERM -full); GLOS_RUN_HIDDEN's DOS programs in a machine go to the
+                                   Terminal (TERM -close); GLOS_RUN_SHELL with a line and a terminal runs it, then
+                                   ends (N6g.5 part two);
+                                   2.19: DRAW's CACHE answers a query: GLOS_CACHE_QUERY, whether a mapped range of a
                                    card's memory is write-combining (GLOS_CACHE_WC, _UC or _MIXED);
                                    2.18: a window sized in steps, its size in them shown as it is sized (a terminal's
                                    characters: GLOS_PROP_WIN_STEP_W and _H, BASE_W and _H);

@@ -209,6 +209,8 @@ int glos_job_status(glos_handle job, struct glos_job_status *out);
    glos_job_write()'s. 0 if refused (glos_error()). */
 glos_handle glos_job_shell(const char *line, unsigned cols, unsigned rows);
 glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, unsigned rows);  /* ... in a folder */
+glos_handle glos_job_shell_full(const char *line, const char *dir, unsigned cols, unsigned rows);    /* (2.20) ...
+                                                   its machines full-screen from their start (TERM -full) */
 int glos_job_size(glos_handle job, unsigned cols, unsigned rows);                  /* its terminal's size now */
 /* (2.15, N6e) The picture of the native machine a shell job's session runs (the stream's ESC ] 7801 ; gfx ; id=N):
    its video memory into pixels (room: VGA_MEM_MAX) and its state (glos/vgapix.h: vga_pixels makes it RGB), when the

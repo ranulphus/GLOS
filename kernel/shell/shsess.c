@@ -1667,16 +1667,16 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
 }
 
 /* (N6g.5) A line run whole (with no terminal, the agent's way: as typed) in a machine, GLOS's COMMAND.COM /C there?
-   A line that is one program (no pipe, no redirection, not DOS's own command nor a batch file) as that program's
-   profile and kind say: a GLOS app's stays the system VM's, as typed to the agent. Else COMMAND.COM's profile and
-   [dos] machines. */
+   As its first program's profile and kind say, its redirection and pipe or not (not DOS's own command nor a batch
+   file): a GLOS app's line stays the system VM's, as typed to the agent (RUNTEST run ... > FILE: the console
+   suite's watch). Else COMMAND.COM's profile and [dos] machines. */
 static int line_machine(struct shsess *s, const char *command, const char *name)
 {
     char found[SH_PATH];
     size_t n;
 
-    if (!strpbrk(command, "<>|") && !s->io_in[0] && !s->io_out[0]
-        && sh_line_program(&s->sh, name, found, sizeof found) == 0
+    (void)command;
+    if (sh_line_program(&s->sh, name, found, sizeof found) == 0
         && !((n = strlen(found)) > 4 && found[n - 4] == '.' && (found[n - 3] | 0x20) == 'b'
              && (found[n - 2] | 0x20) == 'a' && (found[n - 1] | 0x20) == 't'))
         return machine_wanted(found);

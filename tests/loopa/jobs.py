@@ -8018,8 +8018,8 @@ def desk_case(profile, vcard, card):
                 checks["desk-%d" % bits] = same("desk-%d" % bits, golden(bits, line), "the desktop at %d bits" % bits)
         st = agent.ssh("glos desk")[1]
         checks["stat"] = st.startswith("desk 640x480x32 windows=4 ") and len(re.findall(r"^window \d+ shown", st, re.M)) == 4
-        rc, o, _ = agent.ssh("C:\\TEST\\ECHOARGS.EXE over the desktop")
-        checks["session"] = rc == 7 and "over the desktop" in o
+        rc, o, _ = agent.ssh("glos run C:\\TEST\\ECHOARGS.EXE over the desktop")     # (N6g.5: the system VM's session,
+        checks["session"] = rc == 7 and "over the desktop" in o              # glos run's; a machine's never takes it)
         line = state("display on mode=")
         checks["back"] = bool(line) and same("after-session", golden(32, line), "the desktop after a session")
         # The pointer at 200,150: drawn by the composer, or the card's cursor (M7 step F, a Matrox card), which

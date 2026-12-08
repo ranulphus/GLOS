@@ -521,6 +521,17 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   GLOS_CACHE_MIXED (101h) if some are. GLOS_E_ARGUMENT for a range that isn't mapped, isn't the program's or
   isn't a card's, which is also what an older GLOS answers: a program checks the version (2.19), or takes a
   refusal as "not known". No new function. libglos: glos_cache_query(). Tests: CACHEWC (`HX-CACHE-QUERY`).
+- **2.20 (2026-12-08): the desktop's DOS programs in a Terminal of their own** (N6g.5 part two, the owner's choice:
+  "Terminal window for desktop-launched DOS programs by default, but can be a launcher/shortcut configurable option
+  to start it fullscreen. If launched from a fullscreen terminal/app then the DOS program should also start
+  fullscreen"; docs/v1/native-dos.md). Natively, JOB's RUN with GLOS_RUN_HIDDEN for a DOS program by its whole
+  path that runs in a machine of its own (not a GLOS app; `[dos] machines`, its profile's `machine`) starts
+  `TERM.EXE [-in DIR] [-full] -close COMMAND` from GLOS's folder instead. The job is TERM's: its handle, its end
+  and its exit code are the program's, and nothing is READ. `-full` applies where the program's profile says
+  `screen = full` or the app's focused window is full-screen. GLOS_RUN_WINDOW and GLOS_RUN_FULL are as before.
+  New flag GLOS_RUNF_FULL_START (64), with GLOS_RUN_SHELL alone: that session's machines start on the card
+  (an older GLOS refuses any flag there: check the version). GLOS_RUN_SHELL with a command and a terminal now
+  runs that line and ends with it, as this API always said. Tests: ndos's nddesk case (NDOS_ONLY=desk).
 
 ### 0Ch SETTINGS
 

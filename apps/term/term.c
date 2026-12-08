@@ -88,6 +88,7 @@ static const char *first_line, *first_dir;     /* (-close, -in) the first tab's 
                                                    boot drive's root) */
 static char close_name[16];                     /* (-close) its program's name, the tab's and the window's */
 static int first_full;                          /* (-full) the first tab's machines full-screen from their start */
+static unsigned api_minor;                      /* the GLOS API's minor version (GLOS_RUNF_FULL_START: 2.20) */
 
 static struct tab *tab_of(struct gui_widget *grid)
 {
@@ -574,16 +575,12 @@ static struct tab *tab_new(int lines)
 
 static int tab_start(struct tab *t, int cols, int rows)
 {
-    struct glos_job_run q;
-    memset(&q, 0, sizeof q);
-    q.command = (unsigned)first_line;
-    q.dir = (unsigned)(first_dir ? first_dir : "\\");        /* (at the boot drive's root) */
-    q.how = GLOS_RUN_SHELL;
-    q.flags = first_full ? GLOS_RUNF_FULL_START : 0;
-    q.cols = (unsigned)cols, q.rows = (unsigned)rows;
+    const char *line = first_line, *dir = first_dir ? first_dir : "\\";    /* (at the boot drive's root) */
+    int full = first_full && api_minor >= 20;   /* (2.20's GLOS_RUNF_FULL_START: an older GLOS refuses it) */
     first_line = first_dir = NULL;              /* (-close, -in and -full: the first tab's alone) */
     first_full = 0;
-    if (!(t->job = glos_job_start(&q))) {
+    if (!(t->job = full ? glos_job_shell_full(line, dir, (unsigned)cols, (unsigned)rows)
+                        : glos_job_shell_in(line, dir, (unsigned)cols, (unsigned)rows))) {
         static const char none[] = "The Terminal could not open GLOS's shell.\r\n";
         gui_term_feed(t->grid, none, (int)sizeof none - 1);
         t->ended = 1;
@@ -1381,6 +1378,11 @@ int main(int argc, char **argv)
         argv += 2, argc -= 2;
     }
     if (argc > 1 && !strcmp(argv[1], "-full")) {        /* (N6g.5) its machines full-screen from their start */
+        struct glos_version v;
+        memset(&v, 0, sizeof v);
+        v.size = sizeof v;
+        if (glos_version(&v) == 0 && v.major == 2)
+            api_minor = v.minor;
         first_full = 1;
         argv++, argc--;
     }

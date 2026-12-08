@@ -1013,6 +1013,18 @@ glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, 
     return glos_job_start(&q);
 }
 
+glos_handle glos_job_shell_full(const char *line, const char *dir, unsigned cols, unsigned rows)
+{
+    struct glos_job_run q;
+    memset(&q, 0, sizeof q);
+    q.command = (unsigned)line;
+    q.dir = (unsigned)dir;
+    q.how = GLOS_RUN_SHELL;
+    q.flags = GLOS_RUNF_FULL_START;             /* (2.20's: an older GLOS refuses it) */
+    q.cols = cols, q.rows = rows;
+    return glos_job_start(&q);
+}
+
 int glos_job_size(glos_handle job, unsigned cols, unsigned rows)
 {
     struct glos_job_size q = { sizeof q, job, cols, rows };
