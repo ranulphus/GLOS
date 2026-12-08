@@ -9,8 +9,11 @@ holds: the far end of the wire.
 Checks: the adapter found as a line (GLOS-USB ... is=serial-ftdi line=USB1); `glos usb line 1 BAUD MS TEXT` at 9600
 and 115200: TEXT (several packets' worth) comes out at the socket whole, and what the socket sends while the line is
 open comes in whole (the command's text=); glos usb lists the line; the adapter pulled out (QEMU's monitor,
-device_del): GLOS-USB ... line=USB1 gone; put back: USB1 again, and a third exchange works. USBTEST_IRQ=off: [usb]
-irq = off (the controllers polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
+device_del): GLOS-USB ... line=USB1 gone; put back: USB1 again, and a third exchange works. Then a DOS program's COM
+port on it (U9 part 2, ROSS): `glos com usb 1 COM2` (USB1 the PC's COM2: QEMU has no COM2 of its own), SERECHO in
+a machine (its profile: machine = 1, serial = COM2) says "SERECHO ready" at the socket, takes the socket's
+"PING 4711" by its receive interrupt and answers "PONG 4711". USBTEST_IRQ=off: [usb] irq = off (the controllers
+polled). WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
 import os
 import re
 import shutil
@@ -102,15 +105,18 @@ def main():
         if os.path.exists(p):
             os.remove(p)
     shutil.copyfile(os.path.join(ROOT, "build", "usb", "glos-usb.img"), img)
+    at = "%s@@%d" % (img, part_offset(img))
+    cfg = os.path.join(work, "GLOS-ser-%s.CFG" % how)
+    got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
+    extra = "\r\n[program SERECHO.EXE]\r\nmachine = 1\r\nserial = COM2\r\n"     # (the machine's step: below)
     if os.environ.get("USBTEST_IRQ") == "off":
-        at = "%s@@%d" % (img, part_offset(img))
-        cfg = os.path.join(work, "GLOS-ser-%s.CFG" % how)
-        got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
-        open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
-                                         + "\r\n[usb]\r\nirq = off\r\n")
-        if mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG").returncode:
-            say("ser-%s: FAIL GLOS.CFG" % how)
-            return 1
+        extra += "\r\n[usb]\r\nirq = off\r\n"
+    open(cfg, "w", newline="").write(got.stdout.replace("\n", "\r\n").replace("\r\r\n", "\r\n") + extra)
+    if got.returncode or mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG").returncode \
+            or mtools("mcopy", "-o", "-i", at, os.path.join(ROOT, "build", "ow", "dos", "SERECHO.EXE"),
+                      "::SERECHO.EXE").returncode:
+        say("ser-%s: FAIL GLOS.CFG or SERECHO.EXE onto the image" % how)
+        return 1
     q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
                           "-drive", "file=%s,format=raw,if=ide" % img,
                           "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % port,
@@ -188,6 +194,31 @@ def main():
         if not ok_in:
             info.append("%s glos got %r" % (tag, o[-200:]))
 
+    def machine():
+        """U9 part 2: SERECHO in a machine, its COM2 on USB1 (glos com usb 1 COM2): ready, PING, PONG."""
+        rc, o = ssh("glos com usb 1 COM2")
+        checks["com-usb"] = rc == 0 and "USB1 is the PC's COM2" in o
+        wire.take()
+        res = {}
+
+        def run():
+            res["r"] = ssh("C:\\SERECHO.EXE", timeout=90)
+        t = threading.Thread(target=run)
+        t.start()
+        t0, seen, sent = time.time(), b"", False
+        while time.time() - t0 < 40 and b"PONG 4711" not in seen:
+            seen += wire.take()
+            if not sent and b"SERECHO ready" in seen:
+                wire.send(b"PING 4711\r\n")
+                sent = True
+            time.sleep(0.1)
+        t.join(timeout=100)
+        rc, o = res.get("r", (255, ""))
+        checks["machine-echo"] = rc == 0 and "SERECHO end bad=0" in o and b"PONG 4711" in seen
+        checks["machine-line"] = "GLOS-NDOS com2 on usb1 prog=SERECHO.EXE" in log()
+        info.append("machine %r / %r" % (seen[-60:], o.strip()[-120:]))
+        ssh("glos com usb 1 off")
+
     wire = Wire(wport)
     try:
         up = wait(r"GLOS-NET dhcp", 180) and (wait(r"GLOS-SSH hostkey made", 120) or "GLOS-SSH off reason=no-hostkey"
@@ -209,6 +240,7 @@ def main():
             if checks["back"]:
                 time.sleep(1)
                 exchange("c", 115200)
+                machine()
         checks["clean"] = "GLOS-PANIC" not in log()
     except (subprocess.TimeoutExpired, OSError) as e:
         checks["error"] = False

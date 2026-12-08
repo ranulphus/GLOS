@@ -194,7 +194,18 @@ shared with the e100), and a USB keyboard's or pad's latency.
   86Box's COM2 by its receive interrupt, twice, bf6 and 486dx2). **The setting (2026-12-07):** `[program X]
   serial = none|COM1|COM2|COM3|COM4` (the Control Panel's Programs page, "Wired COM port", Alt+W): a program in its own
   machine has that port of its own on the PC's port of the same number; none (the default) leaves the others
-  to the log (and the test's switch). Next: the system VM's COM3/COM4 on GLOS's adapters' lines.
+  to the log (and the test's switch).
+  **A USB adapter as a COM port (the owner's choice, 2026-12-07):** as Windows' Device Manager has it, a USB serial
+  adapter is given a COM number (COM1 and COM2 are the PC's own while those ports are there and turned on; one turned
+  off frees its number), and everything that names a port by number gets what the PC's COMn is: a machine's
+  `serial = COM3`, the cable link, the Terminal. Machines only: the system VM gets no virtual ports (every program
+  runs in a machine after N6g.5). The mapping, its setting and the Devices page's choice are GLOS's (the line layer,
+  `line_com()`); a machine's side is ROSS's and built (branch u9-usbcom): `ndm.c`'s back end on `usb_line_*` (opened
+  at the machine's start, its line given back at its end, the far side's CTS, DSR, RI and DCD as the MSR's bits;
+  the kick from the USB thread wakes the owners with interrupts off). Until the line layer lands, `glos com usb N
+  COMk|off` makes USBn the PC's COMk for the machines started after it. QEMU (`tools/qemu/sertest.py`, uhci and
+  ohci, interrupts and polled): SERECHO in a machine, `serial = COM2` with USB1 as COM2, says "SERECHO ready" at the
+  socket, takes its PING by the receive interrupt and answers PONG.
 - **GLOS's half, the design (2026-12-07):**
   1. **The adapters** (`kernel/drv/usbser.c`, plain C, host-tested: the chips' requests, FTDI's divisors, each
      packet's bytes and status). An adapter's bulk IN is a pipe like a pad's, asked every frame. Its bulk OUT uses

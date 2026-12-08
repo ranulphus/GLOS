@@ -36,6 +36,7 @@
 #include "session.h"
 #include "v86dec.h"
 #include "uart.h"
+#include "usbline.h"
 #include "vcom.h"
 #include "vpic.h"
 #include "vpit.h"
@@ -123,6 +124,7 @@ struct ndm {
     struct vcom_pipe_end pipe[2];       /* COM3 and COM4 joined by a null-modem cable (glos com pair) */
     u8 com_used;                        /* the ports a program has reached: those the clock runs */
     signed char com_real;               /* (U9) its port (0-3) on the PC's own of that number, -1 none */
+    signed char com_usb;                /* (U9 part 2) ... that port a USB adapter's: its line (1-4), 0 the PC's UART */
     volatile int done;
     int code, gone;
     void (*kick)(void *ctx);
@@ -645,6 +647,7 @@ u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_c
 const struct dpmi_stub *ndm_stub(void) { return &bios_stub; }
 static u32 idle_ticks(struct ndm *m);
 static void real_close(struct ndm *m);
+static void usb_close(struct ndm *m);
 
 const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
 u32 ndm_memory_kb(void *thread_ctx) { return session_profile_memory_kb(((struct ndm *)thread_ctx)->name); }
@@ -807,6 +810,7 @@ static void end(struct ndm *m, int code, const char *why)
     vesa_free(m);
     dos_m_close(&m->dos);
     real_close(m);                              /* (U9: the PC's port given back) */
+    usb_close(m);                               /* (... or its USB adapter's line) */
     vds_stop(m);                                /* (regions a card may still reach kept from the free pool: VDS) */
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
@@ -3626,11 +3630,89 @@ static int real_open(struct ndm *m, int k)
 
 static void real_close(struct ndm *m)
 {
-    if (m->com_real < 0 || real_owner != m)
+    if (m->com_real < 0 || m->com_usb || real_owner != m)
         return;
     uart_app_close();
     real_owner = 0;
     m->com_real = -1;
+}
+
+/* ---- (U9 part 2) ... or on one of GLOS's USB RS232 adapters (usbline.h: USB1-USB4, the app line's calls), the PC's
+   COM port of that number when the adapter is given it (the owner's choice, 2026-12-07: as Windows' Device Manager
+   maps a USB serial port to a COM number). Opened at the machine's start (its thread: open waits for the adapter's
+   first settings), given back at its end; the rest from vcom's poll, non-blocking and fine with interrupts off. Each
+   machine's own line; the kick (no context) wakes every owner. */
+
+static struct ndm *usb_owner[USB_LINES];
+
+static void usb_kick(void)                      /* (the USB thread's, interrupts on: bytes have come, or room to
+                                                   send; thread_wake wants them off) */
+{
+    u32 k, f = irq_save();
+    for (k = 0; k < USB_LINES; k++)
+        if (usb_owner[k])
+            thread_wake(&usb_owner[k]->wq);
+    irq_restore(f);
+}
+
+static u32 usb_n(void *ctx) { return (u32)(unsigned long)ctx; }
+
+static unsigned usb_put(void *ctx, const u8 *b, unsigned n)
+{
+    u32 room = usb_line_room(usb_n(ctx));
+    if (n > room)
+        n = room;
+    if (n)
+        usb_line_write(usb_n(ctx), b, n);
+    return n;
+}
+
+static unsigned usb_get(void *ctx, u8 *b, unsigned n) { return usb_line_read(usb_n(ctx), b, n); }
+static int usb_set(void *ctx, u32 baud, u8 lcr, u32 *got) { return usb_line_speed(usb_n(ctx), baud, lcr, got); }
+static void usb_brk(void *ctx, int on) { usb_line_break(usb_n(ctx), on); }
+static void usb_lines(void *ctx, u8 mcr) { usb_line_set(usb_n(ctx), mcr & 1, (mcr >> 1) & 1); }
+static u8 usb_errors(void *ctx) { return usb_line_errors(usb_n(ctx)); }
+static int usb_tx_empty(void *ctx) { return usb_line_idle(usb_n(ctx)); }
+
+static u8 usb_modem(void *ctx)                  /* (the far side's lines as the adapter last said, the MSR's bits) */
+{
+    u32 l = usb_line_lines(usb_n(ctx));
+    return (u8)(((l & UART_LINE_CTS) ? 0x10 : 0) | ((l & UART_LINE_DSR) ? 0x20 : 0) | ((l & UART_LINE_RI) ? 0x40 : 0)
+                | ((l & UART_LINE_DCD) ? 0x80 : 0));
+}
+
+static const struct vcom_ops usb_ops = {usb_put, usb_get, usb_set, usb_brk, usb_lines, usb_modem, usb_errors,
+                                        usb_tx_empty, 1, 0};
+
+/* USB line n (1-4) opened for port k at 9600 8N1: 0, or usb_line_open's refusal (-1 no such adapter, -2 in use). */
+static int usb_open(struct ndm *m, int k, u32 n)
+{
+    struct uart_setup su;
+    int r;
+    if (n < 1 || n > USB_LINES)
+        return -1;
+    if (usb_owner[n - 1])
+        return -2;
+    memset(&su, 0, sizeof su);
+    su.com = (u32)k + 1, su.baud = 9600, su.bits = 8, su.parity = UART_PARITY_NONE, su.stop = 1;
+    su.flow = UART_FLOW_NONE;
+    usb_owner[n - 1] = m;
+    if ((r = usb_line_open(n, &su, usb_kick)) != 0) {
+        usb_owner[n - 1] = 0;
+        return r;
+    }
+    m->com_usb = (signed char)n, m->com_real = (signed char)k;
+    return 0;
+}
+
+static void usb_close(struct ndm *m)
+{
+    u32 n = m->com_usb > 0 ? (u32)m->com_usb : 0;
+    if (!n || usb_owner[n - 1] != m)
+        return;
+    usb_line_close(n);
+    usb_owner[n - 1] = 0;
+    m->com_usb = 0, m->com_real = -1;
 }
 
 static void com_irq(void *owner)
@@ -3638,6 +3720,19 @@ static void com_irq(void *owner)
     struct comlog *u = owner;
     vpic_raise(&u->m->pic, u->irq);
     thread_wake(&u->m->wq);
+}
+
+/* Which line the PC's COM port com (1-4) is: n, USB line n (an adapter given that number); -1 its own UART.
+   (Until the line layer's mapping: USB lines given COM numbers by `glos com usb`, the test's switch.) */
+int ndm_com_usb[USB_LINES];                     /* (glos com usb N COMk: USBn is the PC's COMk for machines, 0 none) */
+
+static int pc_com_line(u32 com)
+{
+    u32 k;
+    for (k = 0; k < USB_LINES; k++)
+        if (ndm_com_usb[k] == (int)com && usb_line_present(k + 1))
+            return (int)k + 1;
+    return -1;
 }
 
 static void com_init(struct ndm *m)
@@ -3648,14 +3743,25 @@ static void com_init(struct ndm *m)
     if (m->name[0] && kcfg_profile_key(m->name, "serial", v, sizeof v) > 0     /* ([program X] serial = COM2; */
         && (v[0] == 'C' || v[0] == 'c') && v[3] >= '1' && v[3] <= '4' && !v[4])   /* none: no port of the PC's by */
         want = v[3] - '1';                                                         /* its profile) */
-    if (want >= 0 && (r = real_open(m, want)) != 0)
-        kprintf("GLOS-NDOS com%d real refused=%d prog=%s: the log's\n", want + 1, r, m->name);
+    m->com_usb = 0;
+    if (want >= 0) {                            /* (the PC's COMn: its own UART, or the USB adapter given that number) */
+        int line = pc_com_line((u32)want + 1);
+
+        r = line > 0 ? usb_open(m, want, (u32)line) : real_open(m, want);
+        if (r != 0)
+            kprintf("GLOS-NDOS com%d %s refused=%d prog=%s: the log's\n", want + 1, line > 0 ? "usb" : "real", r,
+                    m->name);
+        else if (line > 0)
+            kprintf("GLOS-NDOS com%d on usb%d prog=%s\n", want + 1, line, m->name);
+    }
     if (ndm_com_pair)
         vcom_pipe_join(&m->pipe[0], &m->pipe[1]);
     for (k = 0; k < 4; k++) {
         m->comlog[k].m = m;
         m->comlog[k].irq = (u8)((k & 1) ? 3 : 4);
-        if (k == m->com_real)
+        if (k == m->com_real && m->com_usb)
+            vcom_init(&m->com[k], &usb_ops, (void *)(unsigned long)m->com_usb, com_irq, &m->comlog[k], timer_ticks());
+        else if (k == m->com_real)
             vcom_init(&m->com[k], &real_ops, 0, com_irq, &m->comlog[k], timer_ticks());
         else if (ndm_com_pair && k >= 2)
             vcom_init(&m->com[k], &vcom_pipe_ops, &m->pipe[k - 2], com_irq, &m->comlog[k], timer_ticks());

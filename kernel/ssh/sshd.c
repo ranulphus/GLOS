@@ -3367,6 +3367,25 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         ssh_chan_exit(ch, 0);
         return 0;
     }
+    if (!strncmp(cmd, "glos com usb ", 13)) {     /* (U9 part 2's test, until the line layer's mapping: glos com usb
+                                                   N COMk, USBn the PC's COMk for machines started from now; N off) */
+        extern int ndm_com_usb[];
+        char b[96];
+        int n = cmd[13] >= '1' && cmd[13] <= '4' && cmd[14] == ' ' ? cmd[13] - '0' : 0;
+        const char *a = cmd + 15;
+
+        if (!n || !(!strcmp(a, "off") || ((a[0] == 'C' || a[0] == 'c') && a[3] >= '1' && a[3] <= '4' && !a[4]))) {
+            say(ch, 1, "glos com usb N COM1-COM4|off\n");
+            ssh_chan_exit(ch, 2);
+            return 0;
+        }
+        ndm_com_usb[n - 1] = a[0] == 'o' ? 0 : a[3] - '0';
+        ksnprintf(b, sizeof b, ndm_com_usb[n - 1] ? "com: USB%d is the PC's COM%d for machines started from now\n"
+                                                 : "com: USB%d no COM port's\n", n, ndm_com_usb[n - 1]);
+        say(ch, 0, b);
+        ssh_chan_exit(ch, 0);
+        return 0;
+    }
     if (!strcmp(cmd, "glos com pair on") || !strcmp(cmd, "glos com pair off")) {   /* (U9's test: machines
                                                    started from now have COM3 and COM4 joined by a null-modem cable) */
         extern int ndm_com_pair;
