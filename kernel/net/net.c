@@ -758,6 +758,8 @@ unsigned char *glos_lwip_heap;                  /* (lwipopts.h: lwIP's heap, kma
    an adapter's again (after a failed try, not again for half a minute: a machine may hold the line). */
 static u32 want_role, want_com, want_baud;
 static u32 watch_quiet;
+static u32 usb_watch_t0;                        /* ([net] card = usb, U10: usb_card_watch, below) */
+static void usb_card_watch(void *arg);
 
 static void cable_watch(void *arg)
 {
@@ -811,6 +813,10 @@ static void net_thread(void *arg)
     }
     member_links(nic0 ? &nif : 0, slip_netif(1));
     sys_timeout(2000, cable_watch, 0);
+    if (vm.bi->flags & BI_F_USBCARD) {          /* ([net] card = usb: the PC's own card if no adapter does, U10) */
+        usb_watch_t0 = timer_ticks();
+        sys_timeout(1000, usb_card_watch, 0);
+    }
     for (;;) {
         ms = sys_timeouts_sleeptime();
         if (ms > 60000)
@@ -1009,12 +1015,11 @@ int net_cable(u32 role, u32 com, u32 baud)
 static struct nic *volatile arriving;
 static void (*gone_release)(struct nic *n);
 
-static void card_arrive(void *arg)
-{
-    struct nic *n = arg;
+static u32 usb_card_at;                         /* ([net] card = usb) when a USB adapter became the card */
 
-    nic0 = n;
-    arriving = 0;
+/* (the net thread's) nic0's interface up: made the first time, else up again with DHCP asked again */
+static void card_up(struct nic *n)
+{
     if (!eth_added)
         eth_up();                               /* (its interface made: DHCP, mDNS, as a PCI card's at start) */
     else {                                      /* (the interface a card before had: up again, DHCP asked again) */
@@ -1026,8 +1031,50 @@ static void card_arrive(void *arg)
     }
     member_links(&nif, slip_netif(1));
     api2_net_changed();
+}
+
+static void card_arrive(void *arg)
+{
+    struct nic *n = arg;
+
+    nic0 = n;
+    arriving = 0;
+    usb_card_at = timer_ticks() | 1;
+    card_up(n);
     kprintf("GLOS-NET card=%s arrived mac=%02x:%02x:%02x:%02x:%02x:%02x\n", n->name, n->mac[0], n->mac[1], n->mac[2],
             n->mac[3], n->mac[4], n->mac[5]);
+}
+
+/* ([net] card = usb, U10) The USB adapter is the card; the PC's own instead if none has come a minute after the
+   start, or if the one that came has no address two minutes after it came: a bench reached by its network alone
+   stays reachable through a test of an adapter. Looked at every second until one of them has an address. */
+static void usb_card_watch(void *arg)
+{
+    const char *why = 0;
+
+    (void)arg;
+    if (nic0 && nic0->irq)
+        return;                                 /* (the PC's own card already: the watch is over) */
+    if (nic0 && (bound_at || fixed))
+        return;                                 /* (the adapter has its address) */
+    if (!nic0 && timer_ticks() - usb_watch_t0 >= 60u * 1024u)
+        why = "no-usb-card";
+    else if (nic0 && timer_ticks() - usb_card_at >= 120u * 1024u)
+        why = "usb-no-address";
+    if (!why) {
+        sys_timeout(1000, usb_card_watch, 0);
+        return;
+    }
+    kprintf("GLOS-NET fallback why=%s (the PC's own card instead)\n", why);
+    if (nic0) {                                 /* (the adapter let go, not freed: its driver still has it) */
+        if (netif_dhcp_data(&nif))
+            dhcp_release_and_stop(&nif);
+        netif_set_link_down(&nif);
+        netif_set_down(&nif);
+        nic0 = 0;
+    }
+    if (nic_probe_own() == 0 && nic0)
+        card_up(nic0);
 }
 
 static void card_gone(void *arg)
@@ -1051,8 +1098,11 @@ static void card_gone(void *arg)
 
 int net_card_arrive(struct nic *n)
 {
-    u32 f = irq_save();
+    u32 f;
 
+    if (vm.bi->flags & BI_F_NOCARD)
+        return -1;                              /* ([net] card = off: none, a USB adapter's neither) */
+    f = irq_save();
     if (nic0 || arriving) {
         irq_restore(f);
         return -1;

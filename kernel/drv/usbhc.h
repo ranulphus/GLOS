@@ -120,6 +120,7 @@ struct hc {
     u8 *stream;
     u32 stream_phys;
     u32 stream_n[2];                    /* each stream's TDs in its transfer now (0: none) */
+    u32 stream_len[2];                  /* ... and its bytes (EHCI's send: its toggle after) */
 };
 #define BULK_TDS 256
 #define BULK_BUF 16384                  /* (256 packets of 64) */

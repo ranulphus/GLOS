@@ -137,7 +137,8 @@ void kmain(struct bootinfo *loader_bi)
         sshd_start(bi);                         /* (with no network too: GLOS's own commands are run on its
                                                    thread for every shell session; before the net thread, which
                                                    listens for it) */
-        if (nic_probe() == 0 || bi->cable_role)        /* (a cable link needs no card: docs/cable.md) */
+        if (nic_probe() == 0 || bi->cable_role || (bi->flags & BI_F_USBCARD))  /* (a cable link needs no card:
+                                                   docs/cable.md; a USB adapter's comes later, U10) */
             net_start(bi->flags & BI_F_SELFTEST);
         if (bi->flags & BI_F_SELFTEST)
             selftest_start();

@@ -75,6 +75,13 @@ static void un_free(struct nic *n) { kfree(n); }
 
 /* ---- the USB thread's side */
 
+int usbnet_kind(const struct usb_dev *d)
+{
+    if (d->iclass == 0x02 && d->isub == 0x06 && d->ecm_mac && d->ep_bin && d->ep_bout)
+        return 1;
+    return 0;                                   /* (ASIX's AX88179, 0B95:1790: its driver next, U10.4) */
+}
+
 static int hex(u8 c) { return c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'f' ? (c | 0x20) - 'a' + 10 : -1; }
 
 int usbnet_attach(int i, const struct usb_dev *d)

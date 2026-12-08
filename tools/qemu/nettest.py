@@ -4,7 +4,11 @@ FLOPPY_AUTHKEYS=KEY.pub USB_HOST=qemu, as tools/qemu/usbtest.py has it) booted n
 network card but one USB controller with QEMU's usb-net on it (RNDIS in its first configuration, CDC-ECM in its
 second), on QEMU's user network with SSH forwarded: the adapter is the PC's only card.
 
-    tools/qemu/nettest.py uhci PORT [WORKDIR]       (PORT 0: a free one)
+    tools/qemu/nettest.py uhci|ohci PORT [WORKDIR]       (PORT 0: a free one)
+    NETTEST_MODE=usbcard: an e1000 beside it and [net] card = usb: the adapter is the card all the same (SSH by
+                  its port, not the e1000's), and no fallback comes;
+    NETTEST_MODE=fallback: [net] card = usb and no adapter plugged in: a minute on, the e1000 is the card instead
+                  (GLOS-NET fallback why=no-usb-card; SSH by the e1000's port).
 
 Checks: the adapter found as ECM (its second configuration chosen, its MAC address read: GLOS-USB net=1 is=net-ecm
 mac=40:54:00:12:34:56) and the network started for it (GLOS-NET dhcp ip=10.0.2.15); SSH through it (glos usb lists
@@ -13,15 +17,27 @@ monitor, device_del): GLOS-NET card gone; put back (device_add): GLOS-NET card .
 WORKDIR (default ./build/qemu) holds the copies, the logs, the test key."""
 import hashlib
 import os
+import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
-import re
 
 CTRL = {"uhci": "piix3-usb-uhci", "ohci": "pci-ohci"}
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DEV = os.path.join(os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU")), "tools", "dev")
+
+
+def part_offset(img):
+    with open(img, "rb") as f:
+        mbr = f.read(512)
+    return struct.unpack_from("<I", mbr, 446 + 8)[0] * 512
+
+
+def mtools(*args):
+    return subprocess.run([DEV, "env", "MTOOLS_SKIP_CHECK=1"] + list(args), capture_output=True, text=True)
 
 
 def say(*a):
@@ -51,12 +67,26 @@ def main():
         if os.path.exists(p):
             os.remove(p)
     shutil.copyfile(os.path.join(ROOT, "build", "usb", "glos-usb.img"), img)
+    mode = os.environ.get("NETTEST_MODE", "")
+    eport = free_port()                         # (the e1000's SSH, beside the adapter: usbcard, fallback)
+    if mode:
+        at = "%s@@%d" % (img, part_offset(img))
+        cfg = os.path.join(work, "GLOS-net-%s.CFG" % how)
+        got = mtools("mtype", "-i", at, "::GLOS/GLOS.CFG")
+        text = got.stdout.replace("\r\n", "\n")
+        text = re.sub(r"(?m)^card *=.*\n", "", text)
+        text = text.replace("[net]\n", "[net]\ncard = usb\n", 1) if "[net]\n" in text else text + "\n[net]\ncard = usb\n"
+        open(cfg, "w", newline="").write(text.replace("\n", "\r\n"))
+        if got.returncode or mtools("mcopy", "-o", "-i", at, cfg, "::GLOS/GLOS.CFG").returncode:
+            say("net-%s: FAIL GLOS.CFG onto the image" % how)
+            return 1
     net = "user,id=un,hostfwd=tcp:127.0.0.1:%d-:22" % port
+    nics = ["-nic", "none"] if not mode else ["-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % eport]
+    usbdev = [] if mode == "fallback" else ["-device", "usb-net,bus=usbc.0,netdev=un,id=adapter"]
     q = subprocess.Popen(["qemu-system-i386", "-accel", "kvm", "-cpu", "pentium3", "-m", "256",
-                          "-drive", "file=%s,format=raw,if=ide" % img, "-nic", "none",
-                          "-device", "%s,id=usbc" % CTRL[how], "-netdev", net,
-                          "-device", "usb-net,bus=usbc.0,netdev=un,id=adapter",
-                          "-monitor", "unix:%s,server,nowait" % mon,
+                          "-drive", "file=%s,format=raw,if=ide" % img] + nics +
+                         ["-device", "%s,id=usbc" % CTRL[how], "-netdev", net] + usbdev +
+                         ["-monitor", "unix:%s,server,nowait" % mon,
                           "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"],
                          stdout=open(os.path.join(work, "qemu-net-%s.out" % how), "w"), stderr=subprocess.STDOUT)
     checks, info = {}, []
@@ -115,13 +145,48 @@ def main():
         info.append("%s ssh %r" % (tag, o[-160:]))
         return None
 
+    def ssh_port(p, cmd, timeout=60):
+        r = subprocess.run(["ssh", "-p", str(p)] + opts + ["glos@127.0.0.1", cmd], capture_output=True, timeout=timeout)
+        return r.returncode, (r.stdout + r.stderr).decode("latin-1").replace("\r", "")
+
+    if mode == "fallback":
+        try:
+            checks["refused"] = wait(r"GLOS-NET refuse reason=config-usb", 120) is not None
+            checks["fallback"] = wait(r"GLOS-NET fallback why=no-usb-card", 120) is not None
+            checks["dhcp"] = wait(r"GLOS-NET dhcp ip=10\.0\.2\.15", 60) is not None
+            ok = False
+            for _ in range(6):
+                try:
+                    rc, o = ssh_port(eport, "glos net")
+                except subprocess.TimeoutExpired:
+                    rc, o = 255, ""
+                if rc == 0:
+                    ok = True
+                    break
+                time.sleep(5)
+            checks["ssh-own-card"] = ok
+            info.append(" ".join(re.findall(r"GLOS-NET (?:refuse|fallback|card)[^\n]*", log()))[:300])
+            checks["clean"] = "GLOS-PANIC" not in log()
+        finally:
+            q.terminate()
+            q.wait(timeout=20)
+        bad = [k for k, v in checks.items() if not v]
+        say("    net-%s-fallback: %s" % (how, " | ".join(info)))
+        say("  %-22s %s%s" % ("net-%s-fallback" % how, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)))
+        return 0 if not bad else 1
+
     try:
         m = wait(r"GLOS-USB net=1 is=net-ecm mac=([0-9a-f:]+) ", 120)  # (to its space: a line read half written)
-        checks["found"] = m is not None and m.group(1) == "40:54:00:12:34:56"
+        checks["found"] = m is not None and (m.group(1) == "40:54:00:12:34:56" or (mode and m.group(1).startswith("40:54:")))
+                                                # (beside an e1000, QEMU numbers the adapter's address after it)
         checks["dhcp"] = wait(r"GLOS-NET dhcp ip=10\.0\.2\.15", 120) is not None
         info.append(" ".join(re.findall(r"GLOS-USB [^\n]*net[^\n]*|GLOS-NET dhcp[^\n]*", log()))[:300])
         st = ssh_ok("first") if checks["dhcp"] else None
         checks["ssh"] = st is not None
+        if mode == "usbcard":                   # (the e1000 beside it refused; no fallback once the adapter works)
+            checks["own-refused"] = "GLOS-NET refuse reason=config-usb" in log()
+            time.sleep(5)
+            checks["no-fallback"] = "GLOS-NET fallback" not in log()
         if st:
             info.append(" ".join(l.strip() for l in st.splitlines() if l.startswith("net ")))
             big, back = os.path.join(work, "net-big.bin"), os.path.join(work, "net-back.bin")
@@ -153,8 +218,9 @@ def main():
         except subprocess.TimeoutExpired:
             q.kill()
     bad = [k for k, v in checks.items() if not v]
-    say("    net-%s: %s" % (how, " | ".join(info)))
-    say("  %-22s %s%s" % ("net-" + how, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)))
+    tag = "net-" + how + ("-" + mode if mode else "")
+    say("    %s: %s" % (tag, " | ".join(info)))
+    say("  %-22s %s%s" % (tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)))
     return 0 if not bad else 1
 
 

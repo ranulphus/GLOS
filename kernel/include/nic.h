@@ -34,6 +34,7 @@ struct nic {
 extern struct nic *nic0;
 
 int nic_probe(void);                    /* finds, refuses or claims a card (kernel/drv/nic.c); sets nic0 */
+int nic_probe_own(void);                /* (U10) ... the PC's own, whatever [net] card = usb says */
 int nic_pci(struct pci_dev *d, const char *name);       /* a PCI card may be taken: 0, or -1 with the refusal said */
 void nic_claimed(struct nic *n, struct pci_dev *d);     /* its IRQ and PCI function are the kernel's; the card line */
 void nic_pci_on(struct pci_dev *d);     /* I/O and bus mastering on: as found again at nic_leave */

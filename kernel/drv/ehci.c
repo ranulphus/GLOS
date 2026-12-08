@@ -36,6 +36,7 @@
 #include "msc.h"
 #include "timer.h"
 #include "usb.h"
+#include "usbnet.h"
 #include "usbhc.h"
 
 #define MAX_EHCI 4
@@ -226,9 +227,9 @@ static void async_on(struct ehd *x, int on)
 
 /* An endpoint's QH: found, or made and linked in after the head (the list stays whole for a controller on it). All
    fifteen taken (devices come and go): the schedule stopped, every endpoint's let go, and begun again. */
-static struct ehci_qh *qh_for(struct ehd *x, u32 addr, u32 ep, u32 maxp)
+static struct ehci_qh *qh_tagged(struct ehd *x, u32 addr, u32 ep, u32 maxp, u32 tag)
 {
-    u32 key = (addr | ep << 8 | maxp << 12) + 1, i, at = 0;
+    u32 key = (addr | ep << 8 | maxp << 12 | tag << 24) + 1, i, at = 0;
     struct ehci_qh *q;
     for (i = 1; i < NQH; i++) {
         if (x->key[i] == key)
@@ -254,6 +255,8 @@ static struct ehci_qh *qh_for(struct ehd *x, u32 addr, u32 ep, u32 maxp)
     x->key[at] = key;
     return q;
 }
+
+static struct ehci_qh *qh_for(struct ehd *x, u32 addr, u32 ep, u32 maxp) { return qh_tagged(x, addr, ep, maxp, 0); }
 
 /* qTDs t[0..n-1] given to q and waited for: 0 done (stop_short: an IN one that came in short ended it), MSC_STALL
    (halted, no other error: the endpoint's stall), -1 an error or no end in time (the schedule stopped meanwhile and
@@ -362,6 +365,98 @@ static int ehci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
     return r;
 }
 
+/* ---- (U10) a high-speed network adapter's streams: a QH each of their own (tagged by direction: an adapter may
+   number its IN and OUT endpoints alike, and a receive waits for ever while a send goes), their qTDs and a
+   STREAM_BUF buffer each in a block of their own, made at the first; started and looked at, never waited for. */
+
+#define S_QTD(h, w) ((struct ehci_qtd *)((h)->stream + (w) * 4 * sizeof(struct ehci_qtd)))
+#define S_BUF(h, w) ((h)->stream + 8 * sizeof(struct ehci_qtd) + (w) * STREAM_BUF)
+#define SP(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
+
+static int ehci_stream_start(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len)
+{
+    struct ehd *x = h->priv;
+    struct ehci_qtd *t;
+    struct ehci_qh *q;
+    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
+    u32 tog = in ? d->tog_bin : d->tog_bout, n;
+
+    if (!maxp || len > STREAM_BUF)
+        return -1;
+    if (!h->stream && !(h->stream = dma_alloc((8 * sizeof(struct ehci_qtd) + 2 * STREAM_BUF + 4095) / 4096,
+                                              &h->stream_phys)))
+        return -1;
+    t = S_QTD(h, which);
+    if (!in && len)
+        memcpy(S_BUF(h, 1), data, len);
+    if (!(n = ehci_bulk_qtds(t, 3, SP(h, t), (int)in, SP(h, S_BUF(h, which)), in ? STREAM_BUF : len, maxp, tog)))
+        return -1;
+    if (!in && len && len % maxp == 0) {        /* (a send of whole packets: a zero-length one ends it) */
+        u32 k = ehci_bulk_qtds(&t[n], 1, SP(h, &t[n]), 0, SP(h, S_BUF(h, 1)), 0, maxp, tog ^ ((len / maxp) & 1));
+        if (!k)
+            return -1;
+        t[n - 1].next = SP(h, &t[n]);
+        t[n - 1].token &= ~(1u << 15);          /* (its IOC: the zero-length one's ends it) */
+        n += k;
+    }
+    q = qh_tagged(x, d->addr, ep, maxp, in ? 1 : 2);
+    h->stream_n[which] = n;
+    h->stream_len[which] = len;
+    q->alt = EHCI_T;
+    q->token = 0;                               /* (a halt of the last transfer's cleared) */
+    wmb();
+    q->next = SP(h, t);                         /* (the controller takes it at its next visit) */
+    return 0;
+}
+
+static int ehci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
+{
+    struct ehci_qtd *t;
+    u32 n = h->stream_n[which], i, moved, maxp = which == 0 ? d->ep_bin_maxp : d->ep_bout_maxp;
+
+    if (!h->stream || !n)
+        return -1;
+    t = S_QTD(h, which);
+    for (i = 0; i < n; i++) {
+        if (t[i].token & EHCI_TOK_HALTED) {
+            h->stream_n[which] = 0;
+            return -1;
+        }
+        if (t[i].token & EHCI_TOK_ACTIVE)
+            return 0;                           /* (still going: a receive waits for the device's next frame) */
+    }
+    h->stream_n[which] = 0;
+    if (which == 0) {                           /* (one qTD: a short packet, or a whole buffer, ended it) */
+        moved = ehci_qtd_moved(&t[0], STREAM_BUF);
+        d->tog_bin = (u8)ehci_toggle_after(d->tog_bin, moved, STREAM_BUF, maxp);
+        if (out)
+            memcpy(out, S_BUF(h, 0), moved < room ? moved : room);
+    } else {                                    /* (its packets, the last short or zero-length: one more than whole
+                                                   ones) */
+        moved = h->stream_len[1];
+        d->tog_bout = (u8)((d->tog_bout + moved / maxp + 1) & 1);
+    }
+    *got = moved;
+    return 1;
+}
+
+static void ehci_stream_off(struct hc *h)
+{
+    struct ehd *x = h->priv;
+    u32 i;
+
+    if (!h->stream)
+        return;
+    async_on(x, 0);                             /* (the adapter gone: its QHs emptied with the schedule stopped) */
+    for (i = 1; i < NQH; i++)
+        if (x->key[i] && (x->key[i] - 1) >> 24) {
+            x->qh[i].next = x->qh[i].alt = EHCI_T;
+            x->qh[i].token = 0;
+        }
+    async_on(x, 1);
+    h->stream_n[0] = h->stream_n[1] = 0;
+}
+
 static u32 portsc(struct ehd *x, int p) { return x->e->op[OP_PORTSC(p) / 4]; }
 
 /* A port's register written with bits set and cleared, its write-1-to-clear changes left alone. */
@@ -424,7 +519,7 @@ static int ehci_port_reset(struct hc *h, int p, int *low)
 static int ehci_keeps(struct hc *h, const struct usb_dev *d)
 {
     (void)h;
-    return d->iclass == 0x08 && d->dclass != 0x09;
+    return (d->iclass == 0x08 && d->dclass != 0x09) || usbnet_kind(d) != 0;   /* (a disk; U10: a network adapter) */
 }
 
 static void ehci_drive_leave(struct hc *h)
@@ -472,7 +567,8 @@ static void ehci_intr_on(struct hc *h, int on)
 static const struct hcd_ops ehci_ops = {
     "ehci", ehci_control, ehci_intr_arm, ehci_intr_done, ehci_intr_off, ehci_intr_out, ehci_bulk_ready, ehci_bulk,
     ehci_port_changed, ehci_port_connected, ehci_port_reset, ehci_drive_leave, ehci_stat, ehci_detail,
-    ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on, 0, 0, 0, 0, 0, 0, 0, 0,  /* (no serial or network yet) */
+    ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on, 0, 0, 0, 0, 0,  /* (no serial adapters: full speed) */
+    ehci_stream_start, ehci_stream_done, ehci_stream_off,
 };
 
 int ehci_drive(struct hc *h, int i)

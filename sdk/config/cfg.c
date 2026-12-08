@@ -124,8 +124,10 @@ const struct cfg_key cfg_schema[] = {
     { "net", "routes", CFG_TEXT, CFG_NOW, 0, 190, "routes", "", "&Routes",
       "Networks beyond the gateway, through another router on this network: 192.168.5.0/24 10.0.2.9, more after "
       "commas (metric 2 after one: GLOS weighs none, the longest match wins); empty: none" },
-    { "net", "card", CFG_CHOICE, CFG_RESTART, 0, 0, "auto|off", "auto", "Network c&ard",
-      "off: GLOS looks for no network card, and the PC is on the network by its cable link alone" },
+    { "net", "card", CFG_CHOICE, CFG_RESTART, 0, 0, "auto|off|usb", "auto", "Network c&ard",
+      "off: GLOS looks for no network card, and the PC is on the network by its cable link alone; usb: a USB "
+      "network adapter's, when one is plugged in, and no card of the PC's own (auto: the PC's own card, else a USB "
+      "adapter)" },
     { "net", "cable", CFG_TEXT, CFG_RESTART, 1, 31, "line", "off", "&Cable link",
       "The network over a cable to another computer (docs/cable.md): off; server COM1 or client COM1 (a serial "
       "cable, COM1 to COM4, with a speed after it if not 115200); server LPT1 or client LPT1 (a parallel LapLink "

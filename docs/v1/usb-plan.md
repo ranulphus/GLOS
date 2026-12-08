@@ -385,6 +385,23 @@ shared with the e100), and a USB keyboard's or pad's latency.
   - A send of whole packets gets a zero-length TD (`ohci_zlp_td`). The toggles are the EDs' carry.
   - QEMU (`make loopa-qemu-net`, now uhci and ohci): both PASS. On OHCI, 1 MB down took 0.9 s (1.1 MB/s: about
     the bus's own) and up 8.2 s (GLOS's SFTP writes, as on UHCI).
+- **U10.3 as built (2026-12-08, branch u10-ehci): EHCI's streams, `[net] card = usb`, and its fallback.** The
+  owner's adapters (2026-12-08): Realtek RTL8152/8153 and ASIX AX88179; the bench is p4cuda (bench F).
+  - **EHCI keeps a CDC-ECM adapter** at high speed (`ehci_keeps`: `usbnet_kind`); the RTL815x's ECM configuration
+    is found by U10.1's choice of configuration. The streams have QHs of their own (`qh_tagged`, by direction: an
+    adapter may number its IN and OUT endpoints alike, and a receive waits for ever while a send goes), their
+    qTDs and buffers in a block of their own. A receive is one qTD; a send of whole 512-byte packets is ended by
+    a zero-length qTD.
+  - **`[net] card = usb`** (`BI_F_USBCARD`, the loader's): no card of the PC's own is claimed at the start; a USB
+    adapter is the card when it comes. The network thread starts all the same.
+  - **The fallback** (`net.c`'s `usb_card_watch`, every second): if no adapter has come a minute after the start, or
+    the one that came has no address two minutes after it came, the PC's own card is claimed instead (`GLOS-NET
+    fallback why=no-usb-card|usb-no-address`). A bench reached by its network alone stays reachable through a test.
+    `card = off` refuses a USB adapter too.
+  - **QEMU:** `nettest.py` with `NETTEST_MODE=usbcard` (an e1000 beside the adapter: the adapter is the card) and
+    `NETTEST_MODE=fallback` (no adapter: the e1000 after a minute). QEMU has no high-speed network device, so
+    EHCI's streams wait for p4cuda's adapters.
+  - **Next:** the AX88179 (U10.4: its own protocol), and several frames a send.
 
 ### Later, not in this plan
 

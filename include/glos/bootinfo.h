@@ -53,6 +53,8 @@ typedef unsigned int   bi_u32;
 #define BI_F_SAFE        0x20000                /* the start-up menu's F8, safe start: GLOS's own drivers set aside
                                                    for this start (cfg_aside; docs/v1/native-dos.md, the boot manager) */
 #define BI_F_NODESK      0x40000                /* ... text console only: no desktop this start */
+#define BI_F_USBCARD     0x80000                /* [net] card = usb: no PCI or ISA card claimed; a USB network adapter
+                                                   is the card when it comes (U10, kernel/drv/usbnet.c) */
 
 /* glos_call() functions (the ARPL at bp_call_off, AX = fn, EBX = arg). */
 #define GLOS_CALL_LEAVE  1                      /* stop the VM, back to real mode; arg = exit code */

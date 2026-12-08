@@ -95,6 +95,17 @@ void nic_leave(void)
 
 int nic_probe(void)
 {
+    if (vm.bi->flags & BI_F_USBCARD) {          /* [net] card = usb (U10): the USB adapter's when it comes */
+        kprintf("GLOS-NET refuse reason=config-usb (a USB adapter is the card)\n");
+        refused = "net-usb";
+        return -1;
+    }
+    return nic_probe_own();
+}
+
+/* (U10) The PC's own card, [net] card = usb or not: net.c's fallback when no USB adapter does. */
+int nic_probe_own(void)
+{
     int pd;
     if (vm.bi->flags & BI_F_NOCARD) {           /* [net] card = off */
         kprintf("GLOS-NET refuse reason=config\n");
