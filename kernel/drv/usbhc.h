@@ -51,6 +51,11 @@ struct hcd_ops {
     void (*out_start)(struct hc *h, struct usb_dev *d, u32 k, const u8 *data, u32 len);
     int (*out_done)(struct hc *h, struct usb_dev *d, u32 k, u32 *status);
     void (*out_off)(struct hc *h, u32 k);
+    /* (U9, a serial adapter's interrupt IN beside its bulk pipes: the PL2303's line state) One packet in on d->ep_iin
+       from pipe slot k (its third, d->pipe3 - 1), started and not waited for (asked every frame until it comes):
+       in_done says 0 not yet, 1 come (r, len; the toggle flipped), -1 an error (status). Off: out_off(k). */
+    void (*in_start)(struct hc *h, struct usb_dev *d, u32 k);
+    int (*in_done)(struct hc *h, struct usb_dev *d, u32 k, const u8 **r, u32 *len, u32 *status);
 };
 /* (U9) uhci.c's, for kernel/drv/usbline.c: a device by its index in dev[], each from the USB thread but the poke. */
 int usb_dev_control(int i, const u8 setup[8], u8 *data);   /* a request, its data stage's bytes (setup's wLength)
@@ -59,6 +64,8 @@ int usb_dev_out_start(int i, const u8 *data, u32 len);  /* a packet out from its
                                                            taken (its OUT's packet size at most), or -1 */
 int usb_dev_out_done(int i, u32 *status);               /* 0 not yet, 1 sent, -1 an error (none started: -1) */
 void usb_dev_rearm(int i);                              /* its IN pipe, held for want of room, asked again */
+int usb_dev_in_start(int i);                            /* its third slot's interrupt IN asked: 0, -1 none */
+int usb_dev_in_done(int i, const u8 **r, u32 *len);     /* 0 not yet, 1 come (r, len), -1 an error (none: -1) */
 void usb_poke_thread(void);                             /* the USB thread looks again (any thread, interrupts off too) */
 int ehci_drive(struct hc *h, int i);    /* (ehci.c) the i-th EHCI handed over, driven: 0, -1 not ([usb] ehci off,
                                            none, no memory) */

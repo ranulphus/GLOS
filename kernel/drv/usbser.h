@@ -41,4 +41,10 @@ u32 usbser_reqs(int kind, const struct usbser_cfg *cfg, int open, struct usbser_
    line's errors seen into *errs (OE 02h, PE 04h, FE 08h, BI 10h, or'ed in: LSR's bits). */
 u32 usbser_in(int kind, const u8 *p, u32 len, u32 maxp, u8 *out, u32 *lines, u8 *errs);
 
+/* (the PL2303's) Whether the chip tells its line's state on an interrupt IN of its own (1), not in its data. And
+   such a packet (len bytes): the far side's lines into *lines (CTS, DSR, DCD, RI, as usbser_in's),
+   its errors into *errs (as usbser_in's). 0, or -1 a packet that isn't one. */
+int usbser_notifies(int kind);
+int usbser_notify(int kind, const u8 *p, u32 len, u32 *lines, u8 *errs);
+
 #endif

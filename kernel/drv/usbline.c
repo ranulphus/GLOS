@@ -36,6 +36,10 @@ struct uline {
     u8 out_busy;
     volatile u32 lines;                         /* the far side's, as its last packet said */
     volatile u8 errs;
+    /* (the PL2303's) its line state's interrupt IN (usbser_notifies): asked while none is out; st_none: the device
+       has no slot for it (its lines unknown); after an error, asked again at st_at */
+    u8 st_busy, st_none;
+    u32 st_at, states, st_errors;
     void (*kick)(void);
     u32 in_bytes, out_bytes, lost, out_errors, got;
 };
@@ -273,9 +277,13 @@ u32 usb_line_stat(char *b, u32 room)
         struct uline *l = &ul[i];
 
         if (l->used && n < room)
-            n += (u32)ksnprintf(b + n, room - n, "line USB%u is=%s%s%s baud=%u in=%u out=%u lost=%u out_errors=%u\n",
+            n += (u32)ksnprintf(b + n, room - n, "line USB%u is=%s%s%s baud=%u in=%u out=%u lost=%u out_errors=%u%s",
                                 i + 1, usbser_is(l->kind), l->open ? " open" : "", l->gone ? " gone" : "", l->got,
-                                l->in_bytes, l->out_bytes, l->lost, l->out_errors);
+                                l->in_bytes, l->out_bytes, l->lost, l->out_errors,
+                                usbser_notifies(l->kind) && !l->st_none ? "" : "\n");
+        if (l->used && n < room && usbser_notifies(l->kind) && !l->st_none)
+            n += (u32)ksnprintf(b + n, room - n, " states=%u state_errors=%u far=%02x\n", l->states, l->st_errors,
+                                l->lines);
     }
     return n < room ? n : room;
 }
@@ -290,6 +298,7 @@ int usbline_attach(int dev, int kind, int variant, u32 maxp, u32 where)
         if (ul[i].used && ul[i].gone && ul[i].where == where && ul[i].kind == kind) {
             ul[i].dev = dev, ul[i].maxp = maxp ? maxp : 64, ul[i].cfg.variant = variant;
             ul[i].out_busy = 0;
+            ul[i].st_busy = ul[i].st_none = 0;
             ul[i].gone = 0;
             ul[i].opening = 1;                  /* (its settings again: a new device's are its own) */
             ul[i].want++;
@@ -314,6 +323,7 @@ void usbline_detach(int line)
     void (*kick)(void) = l->kick;
 
     l->out_busy = 0;
+    l->st_busy = 0;
     l->dev = -1;
     if (!l->open) {
         unuse(l);
@@ -403,6 +413,40 @@ void usbline_service(void)
         }
         if (RX - (l->rh - l->rt) >= l->maxp + 2 || !l->open)
             usb_dev_rearm(l->dev);              /* (its pipe, if held, asked again: room now) */
+        if (usbser_notifies(l->kind) && !l->st_none) {  /* (the PL2303's line state: its far side's CTS, DSR, DCD, RI) */
+            const u8 *r = 0;
+            u32 len = 0;
+            int d;
+
+            if (!l->st_busy) {
+                if ((s32)(timer_ticks() - l->st_at) >= 0) {
+                    if (usb_dev_in_start(l->dev) != 0)
+                        l->st_none = 1;         /* (no slot was free for it: its lines unknown) */
+                    else
+                        l->st_busy = 1;
+                }
+            } else if ((d = usb_dev_in_done(l->dev, &r, &len)) != 0) {
+                l->st_busy = 0;
+                if (d > 0) {
+                    u32 lines = l->lines;
+                    u8 e = 0;
+
+                    if (usbser_notify(l->kind, r, len, &lines, &e) == 0) {
+                        l->lines = lines;
+                        l->errs |= e;
+                        l->states++;
+                        if (l->open)
+                            kick_of(l->kick);   /* (its user looks: a virtual port's MSR changes, its interrupt) */
+                    }
+                    l->st_at = timer_ticks();
+                    if (usb_dev_in_start(l->dev) == 0)  /* (asked again at once: the next change) */
+                        l->st_busy = 1;
+                } else {
+                    l->st_errors++;             /* (a stall, the adapter going: asked again in 100 ms, not at once) */
+                    l->st_at = timer_ticks() + 102;
+                }
+            }
+        }
     }
 }
 

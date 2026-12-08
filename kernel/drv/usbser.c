@@ -188,6 +188,23 @@ static u32 ftdi_in(const u8 *p, u32 len, u32 maxp, u8 *out, u32 *lines, u8 *errs
     return n;
 }
 
+int usbser_notifies(int kind) { return kind == USBSER_PL2303; }
+
+/* The PL2303's interrupt IN (Prolific's, as Linux's pl2303.c reads it: a CDC SERIAL_STATE of 10 bytes, its state
+   at byte 8): 01h DCD, 02h DSR, 04h a break, 08h RI, 10h a framing error, 20h parity, 40h an overrun, 80h CTS. */
+int usbser_notify(int kind, const u8 *p, u32 len, u32 *lines, u8 *errs)
+{
+    u8 st;
+
+    if (kind != USBSER_PL2303 || len < 9)
+        return -1;
+    st = p[8];
+    *lines = (st & 0x80 ? UART_LINE_CTS : 0) | (st & 0x02 ? UART_LINE_DSR : 0) | (st & 0x01 ? UART_LINE_DCD : 0)
+             | (st & 0x08 ? UART_LINE_RI : 0);
+    *errs |= (u8)((st & 0x40 ? 0x02 : 0) | (st & 0x20 ? 0x04 : 0) | (st & 0x10 ? 0x08 : 0) | (st & 0x04 ? 0x10 : 0));
+    return 0;
+}
+
 u32 usbser_in(int kind, const u8 *p, u32 len, u32 maxp, u8 *out, u32 *lines, u8 *errs)
 {
     u32 k;

@@ -271,6 +271,21 @@ shared with the e100), and a USB keyboard's or pad's latency.
     192.168.250.1` gets its replies, the adapter pulled out stops the link, put back it starts again by itself and
     pings again.
   - **Next:** the PL2303's modem lines (its interrupt pipe), then CH340, CP210x and CDC-ACM.
+- **The PL2303's modem lines (2026-12-08, branch u9-plmodem; proven on bench A):**
+  - **The pipe:** the PL2303 tells its far side's lines on an interrupt IN of its own (81h). It sends a CDC
+    SERIAL_STATE of 10 bytes, the state in byte 8: 01h DCD, 02h DSR, 04h break, 08h RI, 10h framing, 20h parity,
+    40h overrun, 80h CTS. These become `usbser_notifies` and `usbser_notify`, as UART_LINE_ bits and LSR error bits.
+  - **A third pipe slot:** a serial adapter that notifies gets one (`usb_dev.pipe3`, its own toggle) when one is
+    free. The line works without it; its far side's lines are then unknown. New `hcd_ops` `in_start` and `in_done`
+    serve it (UHCI, OHCI): an IN asked every frame until it comes. The slot comes off the schedule with `out_off`.
+    `glos usb`'s log line says `state=int`.
+  - **usbline.c:** each notification sets the line's far-side lines and errors, and kicks the line's user (a
+    machine's virtual 16550's MSR and its interrupt). The pipe is asked again at once. After an error it waits
+    100 ms. `glos usb`'s line says `states= state_errors= far=`.
+  - **Bench A** (~/bench-g400/pllines.py, the build host's ttyS0 by a null-modem cable): the host's RTS came through
+    as CTS and its DTR as DSR, in each of the four ways. That cable carries no DCD. 17 notifications came, with no
+    errors. Data at 9600, 38,400 and 115,200 stayed whole both ways (pltest.py).
+  - **Next:** CH340, CP210x and CDC-ACM.
 
 ### U10: USB Ethernet
 

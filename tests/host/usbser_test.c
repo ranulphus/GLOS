@@ -120,6 +120,21 @@ int main(void)
         c.baud = 50;
         CHECK(!usbser_reqs(USBSER_PL2303, &c, 0, p, 16, &got), "50 baud: none");
     }
+    {                                           /* the PL2303's line state (its interrupt IN, byte 8) */
+        const u8 none[10] = { 0xA1, 0x20, 0, 0, 0, 0, 2, 0, 0x00, 0 };
+        const u8 all[10] = { 0xA1, 0x20, 0, 0, 0, 0, 2, 0, 0x8B, 0 };     /* CTS, RI, DSR, DCD */
+        const u8 errs[10] = { 0xA1, 0x20, 0, 0, 0, 0, 2, 0, 0x74, 0 };    /* overrun, parity, framing, break */
+        u32 lines = UART_LINE_CTS;
+        u8 e = 0;
+        CHECK(usbser_notifies(USBSER_PL2303) && !usbser_notifies(USBSER_FTDI), "who tells its state so");
+        CHECK(usbser_notify(USBSER_PL2303, all, 10, &lines, &e) == 0 && e == 0
+              && lines == (UART_LINE_CTS | UART_LINE_RI | UART_LINE_DSR | UART_LINE_DCD), "all four: %02x", lines);
+        CHECK(usbser_notify(USBSER_PL2303, none, 10, &lines, &e) == 0 && lines == 0, "none: %02x", lines);
+        CHECK(usbser_notify(USBSER_PL2303, errs, 10, &lines, &e) == 0 && e == (0x02 | 0x04 | 0x08 | 0x10) && !lines,
+              "its errors as LSR's bits: %02x", e);
+        CHECK(usbser_notify(USBSER_PL2303, all, 8, &lines, &e) == -1 && !lines, "too short: no state");
+        CHECK(usbser_notify(USBSER_FTDI, all, 10, &lines, &e) == -1, "FTDI's are in its data");
+    }
     CHECK(!strcmp(usbser_is(USBSER_FTDI), "serial-ftdi"), "is");
 
     printf("usbser_test: %d failures\n", fails);

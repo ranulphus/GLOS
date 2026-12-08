@@ -171,6 +171,9 @@ struct usb_dev {
     /* a serial adapter's (U9: kernel/drv/usbline.c): its line + 1 (0 none), its OUT's pipe slot + 1, its IN pipe
        left unarmed while the line's receive ring has no room for a packet */
     u8 line, pipe2, held;
+    /* ... and its interrupt IN beside them (the PL2303's line state: its far side's CTS, DSR, DCD and RI), on a third
+       pipe slot + 1 (0 none), with its own toggle */
+    u8 ep_iin, ep_iin_maxp, pipe3, toggle3;
 };
 
 #define USB_KIND_KBD    3               /* a boot keyboard: its keys as PS/2 ones (usbkbd.c) */
