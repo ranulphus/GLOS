@@ -2143,9 +2143,11 @@ each program, and "Wherever they run": in machines and in the system VM alike.
     resident programs counts in it.
   - A cap is logged: `GLOS-SESSION memory prog= cap_kb= kind=`. Outside a session nothing is capped, as before.
   - The system VM's EMS is sized at GLOS's start (`[memory] ems`, at most 32 MB), below any cap.
-- **No read where it can't matter:** on a PC whose pool holds no more than `[dos] memory` (a 486, Loop A's 64 MB
-  machines), no file is read for the kind. The cap is set as for a plain program and can't hold anything back; its
-  log line says `kind=-1`.
+- **No cap where it can't matter:** on a PC whose pool holds no more than `[dos] memory` (a 486, Loop A's 64 MB
+  machines) there is no cap, as before, and no file is read for the kind. What DPMI and XMS report there can't be
+  more than the cap anyway. A cap there would only stop what lazily backed DPMI memory always could do: a client
+  asking for more than there is, and its pages backed as it touches them (GLQuake's heap, LAZYCHK's). The first gate
+  (2026-12-08) had it so, and its dpmi lazy cases, cache's XMSBIG and sdlwin's SDLGL failed on 64 MB machines.
 - **Its own:** `vdos_file_kind(v, path)` reads a file's kind on a volume. The shell's `exe_kind` (N6g.5's
   `machine_wanted`) can share it.
 
