@@ -4112,9 +4112,32 @@ static void out8(struct ndm *m, u32 port, u8 v)
     }
 }
 
+/* Full-screen: the card's own I/O BARs, as its memory BARs are (ndm_lfb_ok, N6g.2): a Radeon's registers by port, as
+   DOS-GL's HAL reaches them while it starts the command processor (DOS-GL's first VDS run in a machine on the P3,
+   2026-12-08: the reads came back as all ones there, and its CP never started); no other device's. 1 if
+   [port, port + width) is inside one of them. */
+static int card_port(struct ndm *m, u32 port, u32 width)
+{
+    const struct pci_dev *card = 0;
+    u32 base, k;
+
+    if (!m->full || !pci_lfb_range(&base, &card) || !card)
+        return 0;
+    for (k = 0; k < 6; k++) {
+        u32 b = card->bar[k] & ~3u;
+
+        if ((card->bar[k] & 1) && b && card->bar_size[k] && port >= b && port + width <= b + card->bar_size[k])
+            return 1;
+    }
+    return 0;
+}
+
 static u32 port_in(struct ndm *m, u32 port, u32 width)
 {
     u32 v = 0, i;
+
+    if (card_port(m, port, width))              /* (its own width: a dword register read as one) */
+        return width == 4 ? inl((u16)port) : width == 2 ? inw((u16)port) : inb((u16)port);
 
     if (port == 0xCF8 && width == 4)            /* (PCI's configuration, N6g.2: whole, not a byte at a time) */
         return m->pci_addr;
@@ -4130,6 +4153,16 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
 static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
 {
     u32 i;
+
+    if (card_port(m, port, width)) {
+        if (width == 4)
+            outl((u16)port, v);
+        else if (width == 2)
+            outw((u16)port, (u16)v);
+        else
+            outb((u16)port, (u8)v);
+        return;
+    }
 
     if (port == 0xCF8 && width == 4) {
         m->pci_addr = v;
@@ -4652,7 +4685,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
                          const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int flags,
                          const char *cwd, const char *env, int *dos_err, const char *pre)
 {
-    static char block[640];                     /* (its environment's own strings: BLASTER, then the caller's) */
+    static char block[1280];                    /* (its environment's own strings: BLASTER, then the caller's: a
+                                                   shell's whole environment since N6g.5) */
     static struct kmutex block_mx;
     u32 bn = 0;
     struct dos_regs86 r;
@@ -4776,8 +4810,9 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     extended(m);
     fpu_fork(m->t);
     listed(m, 1);
-    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s\n", m->name, dos_cur_psp(&m->dos), r.cs,
-            r.ip, m->id, vdos ? "system" : "own");
+    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s dir=%c:%s\n", m->name,
+            dos_cur_psp(&m->dos), r.cs, r.ip, m->id, vdos ? "system" : "own", 'A' + (int)m->dos.cds.current,
+            m->dos.cds.cwd[m->dos.cds.current]);  /* (its folder at its start: N6g.5's diagnostics) */
     {
         u32 fl = irq_save();
 

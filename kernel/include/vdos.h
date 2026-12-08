@@ -10,7 +10,8 @@ int vdos_c_bios(void);                  /* C: is read and written by the BIOS's 
 int vdos_usb_bios(void);                /* ... and may be a USB disk: the USB controllers are left to the BIOS */
 int vdos_init(struct bootinfo *bi);     /* (vm_start, BI_F_NATIVE): the loader adopted, DOS's tables made; bootinfo's
                                            indos, sda and lol filled; 0, or -1 */
-int vdos_on(void);                      /* 1 once it answers the system VM's INT 20h and 21h */
+int vdos_on(void);
+int vdos_current_folder(char *out, u32 room);   /* (N6g.5) the system VM's drive and folder, "C:\\TEST": 0, or -1 */                      /* 1 once it answers the system VM's INT 20h and 21h */
 int vdos_drives_up(void);               /* 1 once its drives are mounted (its first DOS call): kfile.c */
 /* INT n (20h, 21h): ret the program's return address, at the INT's own (a call made again after a wait),
    via_arpl when it came through the vector (a far call). */

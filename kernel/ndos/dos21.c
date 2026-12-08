@@ -876,7 +876,7 @@ void dos_m_init_env(struct dos_m *m, unsigned char *mem, unsigned long size, con
                     struct fsv_vol *v, int drive, int cp, const char *extra)
 {
     static const char env0[] = "PATH=C:\\\0COMSPEC=C:\\COMMAND.COM\0";
-    char env[sizeof env0 + 512];
+    char env[sizeof env0 + 1200];               /* (N6g.5: a shell's whole environment, [shell] envsize's 1 KB) */
     unsigned envlen = sizeof env0 - 1;      /* (the strings and their 0s: then the 0 that ends them) */
     struct dos_psp_init pin;
     unsigned envseg, largest, i;

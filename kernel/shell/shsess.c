@@ -1597,6 +1597,29 @@ static int machine_wanted(const char *prog)
     return !(k == 1 || (k == 2 && display_desktop_bpp() != 0));
 }
 
+/* (N6g.5) The environment a machine the shell starts is given: the session's whole one (the system VM's program had
+   it from its parent: PATH, PROMPT, COMSPEC, AUTOEXEC.BAT's variables), not only what this shell has changed. A
+   block of NAME=VALUE strings, a NUL after the last; kmalloc'd (kfree it), 0 without memory (then the changed
+   ones alone, as before). */
+static char *whole_env(struct shsess *s)
+{
+    u32 n = 1, e = 0;
+    int i;
+    char *b;
+
+    for (i = 0; i < s->sh.nvars; i++)
+        n += (u32)strlen(s->sh.vars[i]) + 1;
+    if (n > 1200 || !(b = kmalloc(n)))
+        return 0;
+    for (i = 0; i < s->sh.nvars; i++) {
+        u32 k = (u32)strlen(s->sh.vars[i]) + 1;
+        memcpy(b + e, s->sh.vars[i], k);
+        e += k;
+    }
+    b[e] = 0;
+    return b;
+}
+
 /* ... and GLOS's COMMAND.COM run /C line in a machine of its own (part one's: the line's programs its children
    there, its redirection and pipes that machine's DOS's), with no terminal a stream, at one seamless; the line's
    exit code its. 1 started; 0 not (the tail doesn't fit DOS's 127 bytes, or the folder a machine's CDS): the
@@ -1618,8 +1641,13 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
         sh_fmt(dir, sizeof dir, "%s", sd);
     if (strlen(dir) >= 64)
         return 0;
-    m = ndm_start_dos(cmdcom_path(), "COMMAND.COM", tail, mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, env,
-                      &e);
+    {
+        char *all = whole_env(s);
+        m = ndm_start_dos(cmdcom_path(), "COMMAND.COM", tail, mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir,
+                          all ? all : env, &e);
+        if (all)
+            kfree(all);
+    }
     if (!m) {
         kprintf("GLOS-SHELL machine refused prog=COMMAND.COM dos-error=%02x (the system VM's instead)\n", e);
         return 0;
@@ -1689,8 +1717,13 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
         if (want && strlen(mp) < 127 && strlen(dir) < 64) {
             /* (N6g.1: with no terminal, as `ssh pc PROG` has it, a stream: what it writes to stderr apart, as an
                agent job's) */
-            m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
-                              mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, env, &e);
+            {
+                char *all = whole_env(s);     /* (N6g.5: the session's whole environment) */
+                m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
+                                  mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, all ? all : env, &e);
+                if (all)
+                    kfree(all);
+            }
             if (m) {
                 s->mjob = m;
                 s->job_on = 1;
@@ -2612,6 +2645,13 @@ static void session(void *arg)
                                                    nothing: it is queued behind the program that runs, not held up
                                                    by it; a COMMAND.COM's session is where that program was) */
         folder(s);
+    else {                                      /* (N6g.5: ... but natively the system VM's folder is the kernel's to
+                                                   read, with no DOS call: a machine started for that line starts
+                                                   there, where the system VM's program did) */
+        char at[SH_PATH];
+        if (vdos_current_folder(at, sizeof at) == 0)
+            sh_folder(&s->sh, at);
+    }
     if (!s->tty) {                              /* the one line, to its end */
         int idle = 0;
         {                                       /* (N6g.4) a machine's AUTOEXECs first, each CALLed to its end:

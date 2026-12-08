@@ -1040,6 +1040,27 @@ int vdos_init(struct bootinfo *bi)
 }
 
 int vdos_on(void) { return ready; }
+
+/* (N6g.5) The system VM's current drive and folder ("C:\\TEST"), read from its DOS's own tables (GLOS's DOS,
+   natively): no DOS call, so a session that asks DOS nothing (`ssh pc PROG`) can still start a machine where the
+   system VM's program would have run. 0, or -1 (not native, or no room). */
+int vdos_current_folder(char *out, u32 room)
+{
+    u32 f, d;
+    int r = -1;
+
+    if (!ready || room < 4)
+        return -1;
+    f = irq_save();
+    d = vd.cds.current;
+    if (d < DOS_DRIVES && strlen(vd.cds.cwd[d]) + 3 <= room) {
+        out[0] = (char)('A' + d), out[1] = ':';
+        strcpy(out + 2, vd.cds.cwd[d][0] ? vd.cds.cwd[d] : "\\");
+        r = 0;
+    }
+    irq_restore(f);
+    return r;
+}
 int vdos_drives_up(void) { return ready && drives_up; }
 
 #define LO16(x, v) ((x) = ((x) & 0xFFFF0000u) | ((v) & 0xFFFF))
