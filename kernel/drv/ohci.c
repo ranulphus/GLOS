@@ -456,6 +456,7 @@ static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
     ohci_intr, ohci_intr_on, ohci_out_start, ohci_out_done, ohci_out_off, ohci_in_start, ohci_in_done,
+    0, 0, 0,                                    /* (U10's streams: OHCI's next, U10.2) */
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

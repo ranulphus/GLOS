@@ -321,6 +321,63 @@ shared with the e100), and a USB keyboard's or pad's latency.
   members (the cable link's); a USB adapter beside a PCI card fits that design, though the first version may use
   one card at a time: the USB adapter when there is no PCI card, or the one chosen in the settings.
 - QEMU: `usb-net` with user networking, `nictest.sh`'s checks. A real PC: an adapter the owner has or buys.
+- **The design (2026-12-08, before building; GLOS):**
+  1. **Finding one.** CDC-ECM is a communication interface of class 02h/06h with an Ethernet functional
+     descriptor (24h/0Fh: its MAC address's string, its largest segment). Its data interface (0Ah) has no
+     endpoints in alternate setting 0 and its bulk IN and OUT in setting 1.
+     - Many adapters offer ECM only as a later configuration: QEMU's `usb-net` has RNDIS first (02h/02h/FFh: since
+       b099880b no serial line) and ECM second; Realtek's RTL8152/8153 have their own mode first.
+     - So `enumerate` reads each configuration (bNumConfigurations) until one has an ECM function, and sets that
+       one.
+     - `usbnet.c` then does SET_INTERFACE (data, 1), reads the MAC address's string (12 hex digits in UTF-16) and
+       sets its packet filter (SET_ETHERNET_PACKET_FILTER: directed, broadcast, all multicast: mDNS).
+  2. **Frames on the bus.** A frame is a bulk transfer of up to 1514 bytes. It goes as 64-byte packets at full speed
+     and ends with a short packet (a zero-length one after a whole number of packets). The pipe slots' single TD a
+     frame (U9's serial lines) would give 64 KB a second. So each controller gets **streams**: a QH (UHCI), an ED
+     (OHCI) or later a qTD (EHCI), a chain of TDs and a 1536-byte buffer, one for receiving and one for sending.
+     - They are on the schedule's bulk part: the controller takes as many packets a frame as the bus has room for.
+     - New `hcd_ops` `stream_start(h, d, which, len)` and `stream_done(h, d, which, &got)`: started, then looked at
+       by the USB thread without waiting, a short IN ending the receiving one. The TD chains come from the
+       storage's `uhci_bulk_tds` and `ohci_bulk_tds`.
+     - One network adapter a controller at a time (its streams). USB storage keeps its own synchronous bulk queue
+       beside them.
+  3. **The card for the network** (`kernel/drv/usbnet.c`, a `struct nic`). Between the USB thread and the net thread
+     there is a ring each way, as `usbline.c` has.
+     - The USB thread takes a frame in, puts it in the receive ring (8 frames) and calls `net_kick()`. The net
+       thread's `service` gives each frame to `net_rx()`.
+     - `send` copies the frame into the send ring (busy when it is full) and pokes the USB thread, which starts
+       the send stream.
+     - It has no IRQ of its own (`irq` 0: the net thread's PIC calls are skipped for it).
+  4. **A card that comes and goes** (net.c).
+     - A USB adapter found with no card claimed starts the net thread if there is none (no PCI card and no cable),
+       as `nic0`, and brings its interface up: DHCP and mDNS, as a PCI card's at start.
+     - Pulled out: its interface goes down (`GLOS-NET card gone`), `nic0` goes back to none, and the cable link (if
+       any) stays.
+     - Plugged back in: the same interface comes up again, and DHCP asks again.
+     - A PCI card claimed at start stays the card. A USB adapter beside it is listed, not used (the first version:
+       one card at a time, as the plan says).
+  5. **Steps:**
+     - U10.1: UHCI and CDC-ECM, QEMU's `usb-net` (DHCP from QEMU's user network, SSH and SFTP through it, pulled
+       out and back).
+     - U10.2: OHCI.
+     - U10.3: EHCI keeping a high-speed network adapter (qTDs, the async schedule).
+     - U10.4: ASIX AX88772 (its own protocol, frames with a 4-byte header), on a real adapter.
+     - Tests: QEMU (`tools/qemu/nettest.py`, uhci and ohci: `usb-net` as the PC's only card) and the existing
+       `nictest` checks.
+- **U10.1 as built (2026-12-08, branch u10-ecm):** UHCI and CDC-ECM, as designed above.
+  - `uhci.c`:
+    - `enumerate` takes a later configuration with an ECM function when the first is RNDIS or the maker's own.
+    - `parse_config` reads ECM's Ethernet descriptor and its data interface's bulk pair (in alternate setting 1).
+    - The streams (`stream_ready`, `uhci_stream_start` and `_done`: a send of whole packets ends with a
+      zero-length one) sit after the storage's queue.
+  - `usbnet.c` is the card, `usbnet.h` its interface; `net.c` has `net_card_arrive` and `net_card_gone`.
+  - **QEMU** (`make loopa-qemu-net`):
+    - `usb-net`'s second configuration was chosen, and its MAC 40:54:00:12:34:56 read from its string.
+    - The network started for it: DHCP 10.0.2.15 in 1.4 s; SSH and `glos usb` through it.
+    - 1 MB by SFTP each way came back byte for byte. Up took 7.9 s: the same upload over QEMU's e1000 took
+      23 s, so GLOS's SFTP writes are the limit there, not USB. Down took 1.7 s (620 KB/s): one frame a transfer.
+    - Pulled out: `GLOS-NET card gone`. Put back: `arrived`, DHCP again, SSH again.
+  - **Next:** several queued frames in one send transfer (the bus's 1.2 MB/s), then U10.2 OHCI and U10.3 EHCI.
 
 ### Later, not in this plan
 

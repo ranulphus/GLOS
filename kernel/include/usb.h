@@ -174,6 +174,10 @@ struct usb_dev {
     /* ... and its interrupt IN beside them (the PL2303's line state: its far side's CTS, DSR, DCD and RI), on a third
        pipe slot + 1 (0 none), with its own toggle */
     u8 ep_iin, ep_iin_maxp, pipe3, toggle3;
+    /* a CDC-ECM network adapter's (U10: kernel/drv/usbnet.c): its MAC address's string, its data interface and the
+       alternate setting with its bulk endpoints, its largest segment; its card + 1 (0 none) */
+    u8 ecm_mac, ecm_data_if, ecm_data_alt, net;
+    u16 ecm_maxseg;
 };
 
 #define USB_KIND_KBD    3               /* a boot keyboard: its keys as PS/2 ones (usbkbd.c) */

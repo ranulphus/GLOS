@@ -383,6 +383,8 @@ static err_t link_out(struct netif *n, struct pbuf *p)
     (void)n;
     if (mdns_asked && !mdns_answered)
         mdns_watch(txbuf, len);
+    if (!nic0)
+        return ERR_IF;                          /* (a USB adapter pulled out: U10) */
     return nic0->send(nic0, txbuf, len) == 0 ? ERR_OK : ERR_IF;
 }
 
@@ -719,8 +721,11 @@ static void echo_start(void)
 }
 
 /* The card's interface: its address asked of DHCP, its name said by mDNS. */
+static u8 eth_added;
+
 static void eth_up(void)
 {
+    eth_added = 1;
     netif_add(&nif, NULL, NULL, NULL, NULL, nif_init, ethernet_input);
     netif_set_default(&nif);
     netif_set_status_callback(&nif, status_cb);
@@ -833,7 +838,7 @@ static void net_thread(void *arg)
             cli();
             if (nic0->irq_on)
                 nic0->irq_on(nic0);
-            else
+            else if (nic0->irq)                 /* (a USB adapter has none: U10) */
                 vm_kmask(nic0->irq, 0);
             sti();
         }
@@ -997,6 +1002,82 @@ int net_cable(u32 role, u32 com, u32 baud)
     if (net_run(cable_set, (void *)(role << 28 | (com & 0xFF) << 20 | (baud & 0xFFFFF)), 1) != 0)
         return -4;                              /* (no network thread: GLOS.CFG's [net] cable starts one) */
     return cable_result;
+}
+
+/* ---- (U10) a card that comes after start-up (a USB network adapter, kernel/drv/usbnet.c) and goes */
+
+static struct nic *volatile arriving;
+static void (*gone_release)(struct nic *n);
+
+static void card_arrive(void *arg)
+{
+    struct nic *n = arg;
+
+    nic0 = n;
+    arriving = 0;
+    if (!eth_added)
+        eth_up();                               /* (its interface made: DHCP, mDNS, as a PCI card's at start) */
+    else {                                      /* (the interface a card before had: up again, DHCP asked again) */
+        memcpy(nif.hwaddr, n->mac, 6);
+        netif_set_up(&nif);
+        netif_set_link_up(&nif);
+        released = 1;
+        addr_apply(0);
+    }
+    member_links(&nif, slip_netif(1));
+    api2_net_changed();
+    kprintf("GLOS-NET card=%s arrived mac=%02x:%02x:%02x:%02x:%02x:%02x\n", n->name, n->mac[0], n->mac[1], n->mac[2],
+            n->mac[3], n->mac[4], n->mac[5]);
+}
+
+static void card_gone(void *arg)
+{
+    struct nic *n = arg;
+
+    if (nic0 == n) {
+        if (netif_dhcp_data(&nif))
+            dhcp_release_and_stop(&nif);        /* (its release can't go: the card's send refuses) */
+        netif_set_link_down(&nif);
+        netif_set_down(&nif);
+        nic0 = 0;
+        bound_at = 0;
+        member_links(0, slip_netif(1));
+        api2_net_changed();
+        kprintf("GLOS-NET card gone=%s rx=%u tx=%u\n", n->name, n->rx_frames, n->tx_frames);
+    }
+    if (gone_release)
+        gone_release(n);
+}
+
+int net_card_arrive(struct nic *n)
+{
+    u32 f = irq_save();
+
+    if (nic0 || arriving) {
+        irq_restore(f);
+        return -1;
+    }
+    arriving = n;
+    irq_restore(f);
+    if (!started) {                             /* (no PCI card, no cable: the thread started for it, which brings up
+                                                   nic0's interface as it starts) */
+        nic0 = n;
+        arriving = 0;
+        net_start((vm.bi->flags & BI_F_SELFTEST) != 0);
+        return 0;
+    }
+    if (net_run(card_arrive, n, 0) != 0) {
+        arriving = 0;
+        return -1;
+    }
+    return 0;
+}
+
+void net_card_gone(struct nic *n, void (*release)(struct nic *n))
+{
+    gone_release = release;
+    if (!started || net_run(card_gone, n, 0) != 0)
+        release(n);
 }
 
 void net_start(int st)

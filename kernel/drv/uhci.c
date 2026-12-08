@@ -49,6 +49,7 @@
 #include "usbkbd.h"
 #include "line.h"
 #include "usbline.h"
+#include "usbnet.h"
 #include "usbser.h"
 #include "vdos.h"
 #include "vm.h"
@@ -287,6 +288,23 @@ static const char *what(const struct usb_dev *d)
     return "other";
 }
 
+/* (U10) What parse_config fills, emptied for another configuration's */
+static void parse_clear(struct usb_dev *d)
+{
+    d->config = d->nif = d->iclass = d->isub = d->iproto = d->ifnum = 0;
+    d->hid_rlen = 0;
+    d->ep_in = d->ep_in_maxp = d->ep_in_ival = d->ep_out = d->ep_out_maxp = d->ep_bin = d->ep_bout = 0;
+    d->ep_bin_maxp = d->ep_bout_maxp = 0;
+    d->ecm_mac = d->ecm_data_if = d->ecm_data_alt = 0;
+    d->ecm_maxseg = 0;
+}
+
+/* (U10) A CDC-ECM network function in the configuration parse_config read: its Ethernet descriptor and bulk pair */
+static int is_ecm(const struct usb_dev *d)
+{
+    return d->iclass == 0x02 && d->isub == 0x06 && d->ecm_mac && d->ep_bin && d->ep_bout;
+}
+
 /* The configuration's interface number `want` (counting each interface's alternate setting 0 only, from 0): its
    class, a HID one's report length, its first interrupt IN and OUT endpoints; and how many interfaces there are. */
 static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
@@ -298,8 +316,10 @@ static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
         if (c[at + 1] == 2 && c[at] >= 9) {                         /* configuration */
             d->config = c[at + 5];
         } else if (c[at + 1] == 4 && c[at] >= 9) {                  /* interface */
-            data = !d->ep_bin && c[at + 3] == 0 && c[at + 5] == 0x0A && ifaces > want && d->iclass == 0x02
-                   && d->isub == 0x02;
+            data = !d->ep_bin && c[at + 5] == 0x0A && ifaces > want && d->iclass == 0x02
+                   && ((d->isub == 0x02 && c[at + 3] == 0) || d->isub == 0x06);
+            if (data && d->isub == 0x06)        /* (ECM's data interface: its bulk endpoints in a later setting) */
+                d->ecm_data_if = c[at + 2], d->ecm_data_alt = c[at + 3];
             mine = 0;
             if (c[at + 3] == 0) {                                   /* (alternate setting 0) */
                 if (ifaces == want) {
@@ -309,6 +329,8 @@ static void parse_config(struct usb_dev *d, const u8 *c, u32 len, u32 want)
                 }
                 ifaces++;
             }
+        } else if (c[at + 1] == 0x24 && c[at] >= 13 && mine && c[at + 2] == 0x0F) {    /* ECM: Ethernet's */
+            d->ecm_mac = c[at + 3], d->ecm_maxseg = (u16)(c[at + 8] | c[at + 9] << 8);
         } else if (c[at + 1] == 0x21 && c[at] >= 9 && mine && c[at + 6] == 0x22) {   /* HID: its report */
             d->hid_rlen = (u16)(c[at + 7] | c[at + 8] << 8);
         } else if (c[at + 1] == 5 && c[at] >= 7 && (mine || data) && (c[at + 3] & 3) == 2) {  /* endpoint: bulk */
@@ -878,6 +900,25 @@ static void serial_start(struct hc *h, struct usb_dev *d, int i)
     kprintf("GLOS-USB port=%s is=%s line=USB%d%s\n", loc(d, b), d->is, line, d->pipe3 ? " state=int" : "");
 }
 
+/* (U10) A CDC-ECM network adapter: its streams on the controller (UHCI's: OHCI's and EHCI's next) and a card of its
+   own for the network (usbnet.c). */
+static void net_start_dev(struct hc *h, struct usb_dev *d, int i)
+{
+    char b[16];
+    int n;
+
+    d->is = "net-ecm";
+    if (!h->ops->stream_start) {
+        kprintf("GLOS-USB port=%s is=net-ecm refused=controller\n", loc(d, b));
+        return;
+    }
+    if (!(n = usbnet_attach(i, d))) {
+        kprintf("GLOS-USB port=%s is=net-ecm refused=card\n", loc(d, b));
+        return;
+    }
+    d->net = (u8)n;
+}
+
 /* (U9) For usbline.c (usbhc.h): a device by its index, from the USB thread. */
 static struct usb_dev *dev_at(int i) { return i >= 0 && i < MAX_DEV && dev[i].used ? &dev[i] : 0; }
 
@@ -898,6 +939,20 @@ int usb_dev_out_start(int i, const u8 *data, u32 len)
         len = d->ep_out_maxp;
     hc[d->hc_i].ops->out_start(&hc[d->hc_i], d, d->pipe2 - 1u, data, len);
     return (int)len;
+}
+
+int usb_dev_stream_start(int i, int which, const u8 *data, u32 len)
+{
+    struct usb_dev *d = dev_at(i);
+    return d && d->net && hc[d->hc_i].ops->stream_start ? hc[d->hc_i].ops->stream_start(&hc[d->hc_i], d, which, data, len)
+                                                        : -1;
+}
+
+int usb_dev_stream_done(int i, int which, u8 *out, u32 room, u32 *got)
+{
+    struct usb_dev *d = dev_at(i);
+    return d && d->net && hc[d->hc_i].ops->stream_done
+               ? hc[d->hc_i].ops->stream_done(&hc[d->hc_i], d, which, out, room, got) : -1;
 }
 
 int usb_dev_in_start(int i)
@@ -1021,6 +1076,13 @@ struct dhandle {
 static struct dhandle handles[64];
 static u32 nhandles;
 
+/* (U10) a network adapter's streams' block: two QHs, STREAM_TDS TDs each, a STREAM_BUF buffer each */
+#define STREAM_TDS 40
+#define SPHYS(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
+#define S_QH(h, w) ((struct uhci_qh *)((h)->stream + 32 * (w)))
+#define S_TD(h, w) ((struct uhci_td *)((h)->stream + 64 + (w) * STREAM_TDS * 32))
+#define S_BUF(h, w) ((h)->stream + 64 + 2 * STREAM_TDS * 32 + (w) * STREAM_BUF)
+
 /* The controller's bulk block made, its QH after the control one: 0, or -1 (no memory). */
 static int uhci_bulk_ready(struct hc *h)
 {
@@ -1031,10 +1093,103 @@ static int uhci_bulk_ready(struct hc *h)
     h->qh_bulk = (struct uhci_qh *)h->bulk;     /* the QH at 0, the TDs at 32, the buffer after them */
     h->td_bulk = (struct uhci_td *)(h->bulk + 32);
     h->bulk_buf = h->bulk + 32 + BULK_TDS * 32;
-    h->qh_bulk->head = UHCI_LP_T;
+    h->qh_bulk->head = h->stream ? SPHYS(h, h->stream) | UHCI_LP_Q : UHCI_LP_T;    /* (the streams after it: U10) */
     h->qh_bulk->elem = UHCI_LP_T;
     h->qh_ctrl->head = BPHYS(h, h->qh_bulk) | UHCI_LP_Q;
     return 0;
+}
+
+/* ---- (U10) a network adapter's streams: a QH each after the storage's (or the control one), STREAM_TDS TDs each
+   and a STREAM_BUF buffer each, in a block of their own made at the first. Depth first: the controller takes as many
+   of a stream's packets a frame as the bus has room for (a frame of 1514 bytes is 24 packets at full speed). */
+
+
+static int stream_ready(struct hc *h)
+{
+    if (h->stream)
+        return 0;
+    if (!(h->stream = dma_alloc((64 + 2 * STREAM_TDS * 32 + 2 * STREAM_BUF + 4095) / 4096, &h->stream_phys)))
+        return -1;
+    S_QH(h, 0)->elem = S_QH(h, 1)->elem = UHCI_LP_T;
+    S_QH(h, 1)->head = UHCI_LP_T;
+    S_QH(h, 0)->head = SPHYS(h, S_QH(h, 1)) | UHCI_LP_Q;
+    if (h->qh_bulk)                             /* (after the storage's queue, else after the control one) */
+        h->qh_bulk->head = SPHYS(h, S_QH(h, 0)) | UHCI_LP_Q;
+    else
+        h->qh_ctrl->head = SPHYS(h, S_QH(h, 0)) | UHCI_LP_Q;
+    return 0;
+}
+
+static int uhci_stream_start(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len)
+{
+    struct uhci_td *t;
+    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
+    u32 tog = in ? d->tog_bin : d->tog_bout, n;
+
+    if (!maxp || len > STREAM_BUF || stream_ready(h) != 0)
+        return -1;
+    t = S_TD(h, which);
+    if (!in && len)
+        memcpy(S_BUF(h, 1), data, len);
+    n = len ? uhci_bulk_tds(t, STREAM_TDS - 1, SPHYS(h, t), (int)in, SPHYS(h, S_BUF(h, which)), len, d->addr, ep, maxp,
+                            &tog) : 0;
+    if (len && !n)
+        return -1;
+    if (!in && (!len || len % maxp == 0)) {     /* (a send of whole packets: a zero-length one ends it) */
+        t[n].ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC;
+        t[n].token = USB_PID_OUT | (u32)d->addr << 8 | ep << 15 | (tog & 1) << 19 | 0x7FFu << 21;
+        t[n].buf = SPHYS(h, S_BUF(h, 1));
+        t[n].link = UHCI_LP_T;
+        if (n)
+            t[n - 1].link = SPHYS(h, &t[n]) | UHCI_LP_VF, t[n - 1].ctrl &= ~UHCI_TD_IOC;
+        n++;
+    }
+    h->stream_n[which] = n;
+    S_QH(h, which)->elem = SPHYS(h, t);
+    return 0;
+}
+
+static int uhci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
+{
+    struct uhci_td *t;
+    u32 n = h->stream_n[which], i, moved = 0, done = 0;
+    int r = 0;
+
+    if (!h->stream || !n)
+        return -1;
+    t = S_TD(h, which);
+    for (i = 0; i < n; i++) {
+        u32 c = t[i].ctrl;
+
+        if (c & UHCI_TD_ACTIVE)
+            return 0;                           /* (still going: a receive waits for the device's next frame) */
+        if (c & UHCI_TD_ERRORS) {
+            r = -1;
+            break;
+        }
+        moved += UHCI_TD_ACTLEN(c);
+        done = i + 1;
+        if (which == 0 && UHCI_TD_ACTLEN(c) < (((t[i].token >> 21) + 1) & 0x7FFu))
+            break;                              /* (a short packet: the frame's end) */
+    }
+    S_QH(h, which)->elem = UHCI_LP_T;
+    h->stream_n[which] = 0;
+    if (which == 0)
+        d->tog_bin = (u8)((d->tog_bin + done) & 1);
+    else
+        d->tog_bout = (u8)((d->tog_bout + done) & 1);
+    if (r == 0 && which == 0 && out)
+        memcpy(out, S_BUF(h, 0), moved < room ? moved : room);
+    *got = moved;
+    return r == 0 ? 1 : -1;
+}
+
+static void uhci_stream_off(struct hc *h)
+{
+    if (!h->stream)
+        return;
+    S_QH(h, 0)->elem = S_QH(h, 1)->elem = UHCI_LP_T;
+    h->stream_n[0] = h->stream_n[1] = 0;
 }
 
 /* A tick's wait in a transfer: on the VM's thread (GLOS's DOS reading the stick for a program) through
@@ -1346,7 +1501,7 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
 {
     struct usb_dev *d;
     u8 buf[256];
-    u32 got = 0, status = 0, total;
+    u32 got = 0, status = 0, total, nconf;
     int i;
     char b[16];
     u8 s_addr[8] = { 0x00, 5, 0, 0, 0, 0, 0, 0 }, s_conf[8] = { 0x00, 9, 0, 0, 0, 0, 0, 0 };
@@ -1384,6 +1539,7 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
     d->product = (u16)(buf[10] | buf[11] << 8);
     d->release = (u16)(buf[12] | buf[13] << 8);
     d->dclass = buf[4], d->dsub = buf[5], d->dproto = buf[6];
+    nconf = buf[17];
     if (get_desc(h, d->addr, d->maxp0, low, 2, 0, 9, buf, &got, &status) != 0 || got < 9) {
         fail(d, "config9", status);
         return -1;
@@ -1396,6 +1552,32 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         return -1;
     }
     parse_config(d, buf, got, 0);
+    /* (U10) A network adapter that offers CDC-ECM only as a later configuration (its first RNDIS, 02h/02h/FFh, or its
+       maker's own, FFh: QEMU's usb-net, Realtek's RTL8152/8153): that one, if one is; else the first as it was. */
+    if (nconf > 1 && !is_ecm(d) && (d->iclass == 0xFF || (d->iclass == 0x02 && d->isub == 0x02 && d->iproto == 0xFF))) {
+        u8 c2[256];
+        u32 k, got2 = 0, total2;
+
+        for (k = 1; k < nconf && k < 4; k++) {
+            struct usb_dev t = *d;
+
+            if (get_desc(h, d->addr, d->maxp0, low, 2, (u8)k, 9, c2, &got2, &status) != 0 || got2 < 9)
+                break;
+            total2 = c2[2] | (u32)c2[3] << 8;
+            if (total2 > sizeof c2)
+                total2 = sizeof c2;
+            if (get_desc(h, d->addr, d->maxp0, low, 2, (u8)k, (u16)total2, c2, &got2, &status) != 0)
+                break;
+            parse_clear(&t);
+            parse_config(&t, c2, got2, 0);
+            if (is_ecm(&t)) {
+                *d = t;
+                memcpy(buf, c2, got2);
+                got = got2;
+                break;
+            }
+        }
+    }
     if (h->ops->keeps && !h->ops->keeps(h, d)) {        /* (EHCI: anything but a high-speed disk to its companion) */
         kprintf("GLOS-USB port=%d speed=high id=%04x:%04x class=%02x/%02x/%02x if=%02x/%02x/%02x: to its companion\n",
                 root + 1, d->vendor, d->product, d->dclass, d->dsub, d->dproto, d->iclass, d->isub, d->iproto);
@@ -1417,6 +1599,8 @@ static int enumerate(struct hc *h, int root, int parent, int hport, int low)
         xbox_start(h, d);
     else if (usbser_kind(d->vendor, d->product) || usbser_kind_class(d->iclass, d->isub, d->iproto))
         serial_start(h, d, i);
+    else if (is_ecm(d))
+        net_start_dev(h, d, i);
     if (d->nports)
         kprintf("GLOS-USB port=%s speed=%s id=%04x:%04x is=hub ports=%u\n", loc(d, b), low ? "low" : h->ops->high ? "high" : "full",
                 d->vendor, d->product, d->nports);
@@ -1454,6 +1638,13 @@ static void detach_dev(struct hc *h, int i)
     if (d->pipe3) {                             /* (... its interrupt IN's) */
         h->ops->out_off(h, d->pipe3 - 1u);
         d->pipe3 = 0;
+    }
+    if (d->net) {                               /* (a network adapter's streams, and its card: U10) */
+        if (h->ops->stream_off)
+            h->ops->stream_off(h);
+        kprintf("GLOS-USB port=%s net=%u gone\n", loc(d, b), d->net);
+        usbnet_detach(d->net);
+        d->net = 0;
     }
     if (d->line) {
         kprintf("GLOS-USB port=%s line=USB%u gone\n", loc(d, b), d->line);
@@ -1653,6 +1844,7 @@ static void usb_thread(void *arg)
         for (i = 0; i < nhc; i++)
             pipes_poll(&hc[i]);
         usbline_service();                      /* (serial adapters: their settings, packets out, held pipes: U9) */
+        usbnet_service();                       /* (network adapters: frames in and out, U10) */
         for (i = 0; i < MAX_DEV; i++)           /* (a resting pipe's time to be asked again: pipes_poll) */
             if (dev[i].used && dev[i].pipe && dev[i].resting && (s32)(timer_ticks() - dev[i].rearm_at) >= 0) {
                 dev[i].resting = 0;
@@ -1768,6 +1960,7 @@ static const struct hcd_ops uhci_ops = {
     "uhci", uhci_control, uhci_intr_arm, uhci_intr_done, uhci_intr_off, uhci_intr_out, uhci_bulk_ready, uhci_bulk,
     uhci_port_changed, uhci_port_connected, uhci_port_reset, uhci_leave, uhci_stat, uhci_detail, 0, 0, 0,
     uhci_intr, uhci_intr_on, uhci_out_start, uhci_out_done, uhci_out_off, uhci_in_start, uhci_in_done,
+    uhci_stream_start, uhci_stream_done, uhci_stream_off,
 };
 
 static int take(struct pci_dev *pd)
@@ -1972,6 +2165,8 @@ int usb_stat(char *b, u32 room)
         }
     if (n < room)
         n += usb_line_stat(b + n, room - n);    /* (serial adapters' lines: U9) */
+    if (n < room)
+        n += usbnet_stat(b + n, room - n);      /* (a network adapter's card: U10) */
     if (n < room)
         n += line_stat(b + n, room - n);        /* (what each COM number is: line.h) */
     return (int)n;

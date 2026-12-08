@@ -56,7 +56,17 @@ struct hcd_ops {
        in_done says 0 not yet, 1 come (r, len; the toggle flipped), -1 an error (status). Off: out_off(k). */
     void (*in_start)(struct hc *h, struct usb_dev *d, u32 k);
     int (*in_done)(struct hc *h, struct usb_dev *d, u32 k, const u8 **r, u32 *len, u32 *status);
+    /* (U10, a network adapter's frames: UHCI's; OHCI's and EHCI's next) Two streams a controller, on the schedule's
+       bulk part after the storage's queue: 0 receives (on d->ep_bin), 1 sends (d->ep_bout). A transfer of len bytes
+       (STREAM_BUF at most) started and not waited for: a send's data copied in, a send of a whole number of packets
+       ended by a zero-length one; a receive ends at a short packet. stream_done: 0 not yet, 1 done (a receive's
+       bytes copied to out, room at most; *got), -1 an error. The toggles are the device's (tog_bin, tog_bout).
+       stream_off: both off the schedule (the device gone). */
+    int (*stream_start)(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len);
+    int (*stream_done)(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got);
+    void (*stream_off)(struct hc *h);
 };
+#define STREAM_BUF 2048                 /* (a frame of 1514 bytes, and room) */
 /* (U9) uhci.c's, for kernel/drv/usbline.c: a device by its index in dev[], each from the USB thread but the poke. */
 int usb_dev_control(int i, const u8 setup[8], u8 *data);   /* a request, its data stage's bytes (setup's wLength)
                                                            in data, out or in: 0, or -1 */
@@ -64,6 +74,8 @@ int usb_dev_out_start(int i, const u8 *data, u32 len);  /* a packet out from its
                                                            taken (its OUT's packet size at most), or -1 */
 int usb_dev_out_done(int i, u32 *status);               /* 0 not yet, 1 sent, -1 an error (none started: -1) */
 void usb_dev_rearm(int i);                              /* its IN pipe, held for want of room, asked again */
+int usb_dev_stream_start(int i, int which, const u8 *data, u32 len);    /* (U10) as hcd_ops' stream_start: 0, -1 */
+int usb_dev_stream_done(int i, int which, u8 *out, u32 room, u32 *got); /* ... stream_done's; -1 too with none */
 int usb_dev_in_start(int i);                            /* its third slot's interrupt IN asked: 0, -1 none */
 int usb_dev_in_done(int i, const u8 **r, u32 *len);     /* 0 not yet, 1 come (r, len), -1 an error (none: -1) */
 void usb_poke_thread(void);                             /* the USB thread looks again (any thread, interrupts off too) */
@@ -104,6 +116,10 @@ struct hc {
     u32 irqs;
     u8 died, died_said;                 /* a cause that stops it (OHCI's unrecoverable error, UHCI's and EHCI's host
                                            system or process error), seen by intr: said once (irq_check) */
+    /* (U10) its streams' block (UHCI's: two QHs, their TDs, their buffers), made at the first stream_start */
+    u8 *stream;
+    u32 stream_phys;
+    u32 stream_n[2];                    /* each stream's TDs in its transfer now (0: none) */
 };
 #define BULK_TDS 256
 #define BULK_BUF 16384                  /* (256 packets of 64) */
