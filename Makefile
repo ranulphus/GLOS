@@ -596,10 +596,17 @@ build/ow/native/letters.obj: kernel/disk/letters.c kernel/disk/letters.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
 	$(Q)$(NWCC) -fo=$@ $<
-build/ow/native/cfg.obj build/ow/native/tz.obj build/ow/native/cp.obj build/ow/native/cp_tables.obj: build/ow/native/%.obj: sdk/config/%.c include/glos/config.h include/glos/cp.h
+build/ow/native/tz.obj build/ow/native/cp.obj build/ow/native/cp_tables.obj: build/ow/native/%.obj: sdk/config/%.c include/glos/config.h include/glos/cp.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
 	$(Q)$(NWCC) -fo=$@ $<
+# (the loader's cfg.c without the settings' labels and descriptions: its 64 KB DGROUP, tools/cfgstrip.py)
+build/ow/native/cfg_native.c: sdk/config/cfg.c tools/cfgstrip.py
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/cfgstrip.py $< $@ > /dev/null
+build/ow/native/cfg.obj: build/ow/native/cfg_native.c include/glos/config.h include/glos/tz.h
+	$(Q)echo "  WCC16   sdk/config/cfg.c (native, no labels)"
+	$(Q)$(NWCC) -isdk/config -fo=$@ $<
 build/ow/native/%.obj: loader/%.asm
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WASM    $< (native)"
