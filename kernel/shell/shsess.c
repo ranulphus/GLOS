@@ -2863,6 +2863,7 @@ static void session(void *arg)
 
 static void release(struct shsess *s)
 {
+    sh_free(&s->sh);                            /* (its shell's variables and history: they were never given back) */
     if (s->line)
         kfree(s->line);
     if (s->cmd_env)

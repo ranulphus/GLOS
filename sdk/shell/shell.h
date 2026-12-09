@@ -257,6 +257,7 @@ int sh_line_program(const struct sh *s, const char *first, char *found, unsigned
 void sh_prompt(struct sh *s);
 void sh_line(struct sh *s, const char *line);           /* a line typed and Enter */
 void sh_ended(struct sh *s, int code);                  /* what was under way has ended with this exit code */
+void sh_free(struct sh *s);                             /* its variables, history and batch files' state given back */
 int sh_ext_out(struct sh *s, const void *b, int n);     /* (C3d) a command of the host's output: 1 into its line's
                                                            file (or > NUL), 0 the host's to show */
 void sh_key(struct sh *s, int ch);                      /* the key the host's key() was asked for */

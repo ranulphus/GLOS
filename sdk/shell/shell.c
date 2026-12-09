@@ -5839,6 +5839,27 @@ void sh_folder(struct sh *s, const char *path)
     s->drive = d;
 }
 
+/* Everything the shell holds on its host's heap given back: its batch files' state, its variables, its history
+   (each SSH session's shell kept its nine environment strings and its line for good: ~200 bytes a command, found by
+   the kernel heap's callers, 2026-12-09). The shell can't be used after it, but sh_start again. */
+void sh_free(struct sh *s)
+{
+    int i;
+
+    if (!s->h)
+        return;
+    while (s->nbat)
+        batch_pop(s);
+    for (i = 0; i < s->nvars; i++)
+        if (s->vars[i])
+            s->h->free(s->h->ctx, s->vars[i]);
+    s->nvars = 0;
+    for (i = 0; i < s->nhist; i++)
+        if (s->hist[i])
+            s->h->free(s->h->ctx, s->hist[i]);
+    s->nhist = 0;
+}
+
 void sh_start(struct sh *s, const struct sh_host *h, const char *const *env)
 {
     memset(s, 0, sizeof *s);
