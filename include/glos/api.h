@@ -1303,7 +1303,8 @@ struct glos_audio_device {
 /* MIDI. A port out is the card's FM chip (GLOS_MIDI_PORT_FM: an OPL3 or an OPL2, which GLOS's own driver plays
    with General MIDI's instruments and percussion on channel 10) or an MPU-401 (GLOS_MIDI_PORT_MPU: whatever is
    plugged into it). One app has a port at a time (GLOS_E_REFUSED for another); where there is no such port,
-   GLOS_E_NOT_FOUND; where the desktop hasn't the screen, GLOS_E_NO_AUDIO.
+   GLOS_E_NOT_FOUND; where the desktop hasn't the screen, or (2.20) a DOS program in a machine of its own has the
+   chip (the FM synthesiser or the MPU-401 lent to it, natively), GLOS_E_NO_AUDIO.
 
    SEND takes channel messages (status 80h to EFh) with their times, in milliseconds on GLOS's clock (CORE
    TICKS). GLOS plays each when its time comes, on its own tick, to the millisecond, whatever the app is doing

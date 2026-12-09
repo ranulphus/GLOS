@@ -1043,6 +1043,7 @@ void dpmi_return(struct trapframe *tf)
             ndm_return(tf);
             return;
         }
+        gdbp_return(tf);                        /* (N6g.5) glos gdb: a stop it was asked for, in its 32-bit code */
     } else {
         if (vm.kill_req && !vm_work_running()) {
             dpmi_end(tf, 0xFF, 1);

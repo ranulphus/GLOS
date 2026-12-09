@@ -193,6 +193,18 @@ struct ndm {
         s32 ex, ey;                     /* the motion counters the event routine is given */
         struct trapframe saved;         /* the machine's registers while its event routine runs */
         u8 saved_vif;
+        /* (N6g.5) its cursor, drawn on its own screen as a mouse driver draws it (vmouse.c's way): the text cursor's
+           masks (0Ah) and the cell under it; the graphics cursor's masks (09h), hot spot and the box under it; 10h's
+           area; drawn from its own thread (ms_cursor) once something has changed (dirty) */
+        u16 smask, cmask, tc_save, tc_word;
+        u32 tc_off;
+        u8 tc_drawn, gc_drawn, gc_mode, cmode;
+        u16 gs[16], gc[16];
+        s32 hot_x, hot_y, gc_ox, gc_oy;
+        u8 gc_bg[16][16], gc_fg[16][16];
+        u8 area_on;
+        s32 ax1, ay1, ax2, ay2;
+        volatile u8 dirty;
     } ms;
     /* its Sound Blaster 16 (N6b): A220 I5 D1 H5, vsb.c's DSP and mixer chip, vdma.c's channels 1 and 5; GLOS's
        mixer takes what it plays from its memory (ndm_mix, in the card's interrupt), a block's end raising IRQ 5
@@ -250,6 +262,7 @@ struct ndm {
     /* the screen machine (N6f): it has the PC's own card, full-screen (ndscreen.c), its A0000h-BFFFFh the card's
        memory and its VGA's ports the card's; the PS/2 mouse's packet as it comes */
     u8 full, aux[3], aux_n, kext, seq_idx, kseen, mouse_on;
+    u8 kaltgr;                          /* (N6g.5) the right Alt held where the layout has AltGr (keymap_altgr) */
     /* switched away from (N6f.2): asked by Ctrl+Alt+Tab (sw_req), paused while away (its thread asleep on pq), the
        card's state kept for its return */
     u16 vesa_mode;                              /* (a VESA mode it has set on the card, 0 none: N6f.4; its linear
@@ -603,6 +616,7 @@ static struct ndm *machines;
 static u32 next_id = 1;
 static struct ndm *focus;                       /* the machine with the game port (NDOS FOCUS: a window's focus, N6c) */
 static struct ndm *fm_owner, *mpu_owner;        /* (N6g.5) the machine with the PC's FM chip, its MPU-401 (chip_mine) */
+static struct ndm *joymap_m;                    /* (N6g.5) the machine whose profile's joymap is the port's */
 static struct ndm *fg_m;                        /* (N6g.5) the last machine started with no terminal (`ssh pc PROG`):
                                                    the PC's keyboard and mouse its while no machine has the screen and
                                                    no desktop is up, as the system VM's job had them (glos key, glos
@@ -625,6 +639,10 @@ static void listed(struct ndm *m, int in)
             focus = 0;
         if (fg_m == m)
             fg_m = 0;
+        if (joymap_m == m) {                    /* ([joystick] map's again) */
+            joymap_m = 0;
+            joy_program_map(NULL);
+        }
     }
     irq_restore(f);
 }
@@ -1009,7 +1027,8 @@ static void end(struct ndm *m, int code, const char *why)
 {
     kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
             m->unanswered, m->lost, m->id, m->sb_irqs);
-    gdbp_thread_end(current, (u32)code);       /* (N6g.5: glos gdb's program in this machine has ended) */
+    gdbp_thread_end(current, 0);                /* (N6g.5: glos gdb's program in this machine has gone; 0, as the
+                                                   system VM's says it: session.c) */
     listed(m, 0);
     if (fm_owner == m) {                        /* (N6g.5: the FM chip and the MPU-401 GLOS's MIDI's again) */
         fm_owner = 0;
@@ -1024,6 +1043,10 @@ static void end(struct ndm *m, int code, const char *why)
     if (m->full)
         full_give(m);                           /* (the desktop back; its own frames in its space again, before
                                                    the space goes: the card's pages are no frames of its) */
+    if (m->mouse_on) {                          /* (N6g.5: a foreground machine's, its reset's) */
+        vkbc_vmouse(0);
+        m->mouse_on = 0;
+    }
     vga_saved_free(&m->vs);                     /* (switched away from: the card's state it kept, N6f.2) */
     vesa_free(m);
     dos_m_close(&m->dos);
@@ -1913,9 +1936,211 @@ static void kb_write(struct ndm *m, u8 v)       /* port 60h */
 
 static s32 clampv(s32 v, s32 lo, s32 hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+/* ---- (N6g.5) its mouse cursor: vmouse.c's text and graphics cursors, on the machine's own screen (its memory, or
+   the card's where it is full-screen: m->mem maps it there), from its own thread. The Microsoft arrow first. */
+static const u16 ms_arrow_s[16] = { 0x3FFF, 0x1FFF, 0x0FFF, 0x07FF, 0x03FF, 0x01FF, 0x00FF, 0x007F,
+                                    0x003F, 0x001F, 0x01FF, 0x10FF, 0x30FF, 0xF87F, 0xF87F, 0xFC3F };
+static const u16 ms_arrow_c[16] = { 0x0000, 0x4000, 0x6000, 0x7000, 0x7800, 0x7C00, 0x7E00, 0x7F00,
+                                    0x7F80, 0x7C00, 0x6C00, 0x4600, 0x0600, 0x0300, 0x0300, 0x0000 };
+enum { MG_256, MG_CGA4, MG_CGA2, MG_PLANAR };
+struct ms_gmode {
+    u8 mode, kind, xhalf, white;
+    int w, h, bpl;
+};
+static const struct ms_gmode ms_gmodes[] = {
+    { 0x04, MG_CGA4, 1, 3, 320, 200, 80 }, { 0x05, MG_CGA4, 1, 3, 320, 200, 80 }, { 0x06, MG_CGA2, 0, 1, 640, 200, 80 },
+    { 0x0D, MG_PLANAR, 1, 15, 320, 200, 40 }, { 0x0E, MG_PLANAR, 0, 15, 640, 200, 80 },
+    { 0x10, MG_PLANAR, 0, 15, 640, 350, 80 }, { 0x11, MG_PLANAR, 0, 15, 640, 480, 80 },
+    { 0x12, MG_PLANAR, 0, 15, 640, 480, 80 }, { 0x13, MG_256, 1, 15, 320, 200, 320 },
+};
+
+static const struct ms_gmode *ms_gmode_of(const struct ndm *m, u8 mode)
+{
+    u32 i;
+    for (i = 0; i < sizeof ms_gmodes / sizeof ms_gmodes[0]; i++)
+        if (ms_gmodes[i].mode == mode)
+            return ms_gmodes[i].kind == MG_PLANAR && !m->full ? 0 : &ms_gmodes[i];   /* (planar: on the card) */
+    return 0;
+}
+
+/* Its screen's byte at lin: the card's (the PC's own low window, vm_ptr) where it is full-screen (screen_map), else
+   its own memory's. */
+static u8 *ms_scr(struct ndm *m, u32 lin)
+{
+    return m->full && lin >= 0xA0000u && lin < 0xC0000u ? vm_ptr(lin) : m->mem + lin;
+}
+
+static u8 ms_rdx(u16 port, u8 i) { outb(port, i); return inb((u16)(port + 1)); }
+static void ms_wrx(u16 port, u8 i, u8 v) { outb(port, i); outb((u16)(port + 1), v); }
+
+static u32 ms_gaddr(const struct ndm *m, const struct ms_gmode *g, int x, int y)
+{
+    u32 page = m->mem[0x44E] | (u32)m->mem[0x44F] << 8;
+    if (g->kind == MG_256)
+        return 0xA0000u + page + (u32)y * 320u + (u32)x;
+    if (g->kind == MG_PLANAR)
+        return 0xA0000u + page + (u32)y * (u32)g->bpl + (u32)(x >> 3);
+    return 0xB8000u + (u32)(y & 1) * 0x2000u + (u32)(y >> 1) * 80u + (u32)(x >> (g->kind == MG_CGA4 ? 2 : 3));
+}
+
+static void ms_box(struct ndm *m, const struct ms_gmode *g, int ox, int oy, int x0, int y0, int x1, int y1,
+                   u8 px[16][16], int write, const u16 *which)
+{
+    int x, y, p;
+    if (g->kind == MG_PLANAR) {                 /* (the card's own registers: full-screen only, ms_gmode_of) */
+        u8 si = inb(0x3C4), gi = inb(0x3CE), sq2 = ms_rdx(0x3C4, 2), gc1 = ms_rdx(0x3CE, 1), gc3 = ms_rdx(0x3CE, 3);
+        u8 gc4 = ms_rdx(0x3CE, 4), gc5 = ms_rdx(0x3CE, 5), gc8 = ms_rdx(0x3CE, 8);
+        ms_wrx(0x3C4, 2, 0x0F);                 /* (the latches kept by write mode 1 into the planes' last byte) */
+        ms_wrx(0x3CE, 5, (u8)((gc5 & 0x70) | 0x01));
+        *ms_scr(m, 0xAFFFF) = 0;
+        ms_wrx(0x3CE, 5, (u8)(gc5 & 0x70));
+        ms_wrx(0x3CE, 1, 0), ms_wrx(0x3CE, 3, 0), ms_wrx(0x3CE, 8, 0xFF);
+        if (!write)
+            for (y = y0; y <= y1; y++)
+                for (x = x0; x <= x1; x++)
+                    px[y - oy][x - ox] = 0;
+        for (p = 0; p < 4; p++) {
+            ms_wrx(0x3CE, 4, (u8)p);
+            ms_wrx(0x3C4, 2, (u8)(1u << p));
+            for (y = y0; y <= y1; y++)
+                for (x = x0; x <= x1;) {
+                    u32 a = ms_gaddr(m, g, x, y);
+                    u8 b = *ms_scr(m, a), nb = b;
+                    for (; x <= x1 && ms_gaddr(m, g, x, y) == a; x++) {
+                        u8 bit = (u8)(0x80u >> (x & 7));
+                        if (!write)
+                            px[y - oy][x - ox] |= (u8)(((b & bit) ? 1u : 0u) << p);
+                        else if (which[y - oy] & (0x8000u >> (x - ox)))
+                            nb = (u8)((px[y - oy][x - ox] >> p) & 1 ? nb | bit : nb & ~bit);
+                    }
+                    if (write && nb != b)
+                        *ms_scr(m, a) = nb;
+                }
+        }
+        (void)*(volatile u8 *)ms_scr(m, 0xAFFFF);
+        ms_wrx(0x3C4, 2, sq2);
+        ms_wrx(0x3CE, 1, gc1), ms_wrx(0x3CE, 3, gc3), ms_wrx(0x3CE, 4, gc4), ms_wrx(0x3CE, 5, gc5), ms_wrx(0x3CE, 8, gc8);
+        outb(0x3C4, si), outb(0x3CE, gi);
+        return;
+    }
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++) {
+            u32 a = ms_gaddr(m, g, x, y);
+            int bits = g->kind == MG_256 ? 8 : g->kind == MG_CGA4 ? 2 : 1;
+            int sh = g->kind == MG_256 ? 0 : g->kind == MG_CGA4 ? (3 - (x & 3)) * 2 : 7 - (x & 7);
+            u8 fm = (u8)(((1u << bits) - 1) << sh), b = *ms_scr(m, a);
+            if (!write)
+                px[y - oy][x - ox] = (u8)((b & fm) >> sh);
+            else if (which[y - oy] & (0x8000u >> (x - ox)))
+                *ms_scr(m, a) = (u8)((b & ~fm) | ((px[y - oy][x - ox] << sh) & fm));
+        }
+}
+
+static void ms_clip(const struct ms_gmode *g, int ox, int oy, int *x0, int *y0, int *x1, int *y1)
+{
+    *x0 = ox < 0 ? 0 : ox, *y0 = oy < 0 ? 0 : oy;
+    *x1 = ox + 15 >= g->w ? g->w - 1 : ox + 15, *y1 = oy + 15 >= g->h ? g->h - 1 : oy + 15;
+}
+
+/* Where it should be now: taken off its old place (put back where that still shows it), drawn at the new one;
+   nothing while hidden. vmouse.c's cursor(), on m's screen. */
+static void ms_cursor(struct ndm *m)
+{
+    u8 mode = m->mem ? (u8)(m->mem[0x449] & 0x7F) : 0;
+    const struct ms_gmode *g = m->mem ? ms_gmode_of(m, mode) : 0;
+    int text = mode <= 3 || mode == 7, want, cellx, celly = 8;
+    u32 off = 0;
+
+    m->ms.dirty = 0;
+    if (!m->mem)
+        return;
+    {
+        u32 cols = m->mem[0x44A] | (u32)m->mem[0x44B] << 8;
+        cellx = text ? 640 / (int)(cols >= 40 && cols <= 132 ? cols : 80) : 1;
+        if (!text)
+            celly = 1;
+    }
+    want = m->ms.installed && m->ms.shown >= 0 && (text || g) && mode == m->ms.cmode;
+    if (want && m->ms.area_on && m->ms.x >= m->ms.ax1 && m->ms.x <= m->ms.ax2 && m->ms.y >= m->ms.ay1
+        && m->ms.y <= m->ms.ay2) {
+        m->ms.shown--;                          /* (10h: hidden in its area until the next 01h) */
+        m->ms.area_on = 0;
+        want = 0;
+    }
+    if (m->ms.gc_drawn) {
+        int ox = 0, oy = 0;
+        if (want && g)
+            ox = (m->ms.x >> g->xhalf) - m->ms.hot_x, oy = m->ms.y - m->ms.hot_y;
+        if (!want || !g || ox != m->ms.gc_ox || oy != m->ms.gc_oy) {
+            if (g && m->ms.gc_mode == mode) {
+                u8 now[16][16];
+                u16 which[16];
+                int x0, y0, x1, y1, x, y;
+                ms_clip(g, m->ms.gc_ox, m->ms.gc_oy, &x0, &y0, &x1, &y1);
+                if (x0 <= x1 && y0 <= y1) {
+                    ms_box(m, g, m->ms.gc_ox, m->ms.gc_oy, x0, y0, x1, y1, now, 0, 0);
+                    for (y = 0; y < 16; y++) {
+                        which[y] = 0;
+                        for (x = 0; x < 16; x++)
+                            if (now[y][x] == m->ms.gc_fg[y][x])
+                                which[y] |= (u16)(0x8000u >> x);
+                    }
+                    ms_box(m, g, m->ms.gc_ox, m->ms.gc_oy, x0, y0, x1, y1, m->ms.gc_bg, 1, which);
+                }
+            }
+            m->ms.gc_drawn = 0;
+        }
+    }
+    if (want && g && !m->ms.gc_drawn) {
+        static const u16 all[16] = { 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,
+                                     0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF };
+        int ox = (m->ms.x >> g->xhalf) - m->ms.hot_x, oy = m->ms.y - m->ms.hot_y, x0, y0, x1, y1, x, y;
+        m->ms.gc_ox = ox, m->ms.gc_oy = oy, m->ms.gc_mode = mode;
+        ms_clip(g, ox, oy, &x0, &y0, &x1, &y1);
+        if (x0 <= x1 && y0 <= y1) {
+            ms_box(m, g, ox, oy, x0, y0, x1, y1, m->ms.gc_bg, 0, 0);
+            for (y = 0; y < 16; y++)
+                for (x = 0; x < 16; x++) {
+                    u16 bit = (u16)(0x8000u >> x);
+                    m->ms.gc_fg[y][x] = (u8)((m->ms.gc_bg[y][x] & ((m->ms.gs[y] & bit) ? 0xFF : 0))
+                                             ^ ((m->ms.gc[y] & bit) ? g->white : 0));
+                }
+            ms_box(m, g, ox, oy, x0, y0, x1, y1, m->ms.gc_fg, 1, all);
+        }
+        m->ms.gc_drawn = 1;
+    }
+    want = want && text;
+    if (want) {
+        u32 cols = m->mem[0x44A] | (u32)m->mem[0x44B] << 8, page = m->mem[0x44E] | (u32)m->mem[0x44F] << 8;
+        int col = m->ms.x / cellx, row = m->ms.y / celly;
+        off = (mode == 7 ? 0xB0000u : 0xB8000u) + page + (u32)(row * (int)(cols ? cols : 80) + col) * 2;
+    }
+    if (m->ms.tc_drawn && (!want || off != m->ms.tc_off)) {
+        u8 *c = ms_scr(m, m->ms.tc_off);
+        if (m->ms.cmode == mode && (c[0] | (u32)c[1] << 8) == m->ms.tc_word)
+            c[0] = (u8)m->ms.tc_save, c[1] = (u8)(m->ms.tc_save >> 8);
+        m->ms.tc_drawn = 0;
+    }
+    if (want && !m->ms.tc_drawn) {
+        u8 *c = ms_scr(m, off);
+        m->ms.tc_save = (u16)(c[0] | c[1] << 8);
+        m->ms.tc_word = (u16)((m->ms.tc_save & m->ms.smask) ^ m->ms.cmask);
+        c[0] = (u8)m->ms.tc_word, c[1] = (u8)(m->ms.tc_word >> 8);
+        m->ms.tc_off = off;
+        m->ms.tc_drawn = 1;
+    }
+}
+
 static void ms_reset(struct ndm *m)
 {
+    if (m->ms.installed) {                      /* (N6g.5: its cursor off the screen first, the old geometry's) */
+        m->ms.shown = -1;
+        ms_cursor(m);
+    }
     memset(&m->ms, 0, sizeof m->ms);
+    m->ms.smask = 0x77FF, m->ms.cmask = 0x7700;
+    memcpy(m->ms.gs, ms_arrow_s, sizeof m->ms.gs), memcpy(m->ms.gc, ms_arrow_c, sizeof m->ms.gc);
+    m->ms.cmode = m->mem ? (u8)(m->mem[0x449] & 0x7F) : 3;
     m->ms.installed = 1;
     m->ms.shown = -1;
     m->ms.maxx = 639, m->ms.maxy = 199;         /* (the mode's height, as Microsoft's driver takes it from the
@@ -1939,15 +2164,54 @@ static void mouse(struct ndm *m, struct trapframe *tf)
     case 0x0000:                                /* reset: installed, two buttons */
     case 0x0021:
         ms_reset(m);
+        if (fg_m == m && !m->full && !vkbc_vmouse_on()) {
+            vkbc_vmouse(1);                     /* (N6g.5: the foreground machine's, no window: the PS/2 mouse's
+                                                   reports on, as vmouse.c's reset turns them on for the system
+                                                   VM's program; off again at its end) */
+            m->mouse_on = 1;
+        }
         LO16(tf->eax, 0xFFFF);
         LO16(tf->ebx, 2);
         return;
     case 0x0001:
+        m->ms.area_on = 0;                      /* (and 10h's area forgotten) */
         if (m->ms.shown < 0)
             m->ms.shown++;
+        ms_cursor(m);                           /* (N6g.5: drawn on its screen) */
         return;
     case 0x0002:
         m->ms.shown--;
+        ms_cursor(m);
+        return;
+    case 0x0009: {                              /* (N6g.5) the graphics cursor: BX, CX its hot spot, ES:DX its masks */
+        u32 a = lin_of(tf->v86_es, tf->edx), i;
+        int keep = m->ms.shown;
+        m->ms.shown = -1;
+        ms_cursor(m);
+        for (i = 0; i < 16; i++)
+            m->ms.gs[i] = (u16)rd16(a + 2 * i), m->ms.gc[i] = (u16)rd16(a + 32 + 2 * i);
+        m->ms.hot_x = (s16)(tf->ebx & 0xFFFF), m->ms.hot_y = (s16)(tf->ecx & 0xFFFF);
+        m->ms.shown = keep;
+        ms_cursor(m);
+        return;
+    }
+    case 0x000A:                                /* (N6g.5) the text cursor: BX 0 a software one, CX and DX its masks */
+        if (!(tf->ebx & 0xFFFF)) {
+            u8 was = m->ms.tc_drawn;
+            int keep = m->ms.shown;
+            m->ms.shown = -1;
+            ms_cursor(m);
+            m->ms.smask = (u16)tf->ecx, m->ms.cmask = (u16)tf->edx;
+            m->ms.shown = keep;
+            if (was)
+                ms_cursor(m);
+        }
+        return;
+    case 0x0010:                                /* (N6g.5) an area the cursor is hidden in: CX, DX to SI, DI */
+        m->ms.ax1 = (s16)(tf->ecx & 0xFFFF), m->ms.ay1 = (s16)(tf->edx & 0xFFFF);
+        m->ms.ax2 = (s16)(tf->esi & 0xFFFF), m->ms.ay2 = (s16)(tf->edi & 0xFFFF);
+        m->ms.area_on = 1;
+        ms_cursor(m);
         return;
     case 0x0003:
         LO16(tf->ebx, m->ms.buttons), LO16(tf->ecx, (u32)m->ms.x), LO16(tf->edx, (u32)m->ms.y);
@@ -1955,6 +2219,7 @@ static void mouse(struct ndm *m, struct trapframe *tf)
     case 0x0004:
         m->ms.x = clampv((s16)(tf->ecx & 0xFFFF), m->ms.minx, m->ms.maxx);
         m->ms.y = clampv((s16)(tf->edx & 0xFFFF), m->ms.miny, m->ms.maxy);
+        ms_cursor(m);                           /* (N6g.5) */
         return;
     case 0x0005:                                /* a button's presses since last asked, where the last was */
     case 0x0006:
@@ -2036,6 +2301,7 @@ static void ms_input(struct ndm *m, s32 dx, s32 dy, u32 buttons)
         m->ms.x = clampv(m->ms.x + m->ms.fx / (s32)m->ms.hratio, m->ms.minx, m->ms.maxx);
         m->ms.y = clampv(m->ms.y + m->ms.fy / (s32)m->ms.vratio, m->ms.miny, m->ms.maxy);
         m->ms.fx %= (s32)m->ms.hratio, m->ms.fy %= (s32)m->ms.vratio;
+        m->ms.dirty = 1;                        /* (N6g.5: its cursor drawn again by its own thread) */
         ev |= 1;
     }
     for (k = 0; k < 3; k++) {
@@ -3324,6 +3590,11 @@ static void raw_key(struct ndm *m, u8 b)
         *f = (u8)(brk ? *f & ~4 : *f | 4);
         return;
     case 0x38:
+        if (ext && keymap_altgr(layout)) {      /* (N6g.5: the right Alt is AltGr there, a key of its own, no Alt:
+                                                   glos type's "cafe" with its acute on the UK layout, the input suite) */
+            m->kaltgr = (u8)!brk;
+            return;
+        }
         *f = (u8)(brk ? *f & ~8 : *f | 8);
         return;
     case 0x3A: case 0x45: case 0x46:            /* (Caps, Num and Scroll Lock: a press toggles) */
@@ -3346,8 +3617,8 @@ static void raw_key(struct ndm *m, u8 b)
         dos_key_push(&m->dos, code << 8);
         return;
     }
-    ch = keymap_char_in(layout, ext ? 0x100 | code : code, (int)shift, (int)ctrl, (int)alt, 0, (*f & 0x40) != 0,
-                        (*f & 0x20) != 0);
+    ch = keymap_char_in(layout, ext ? 0x100 | code : code, (int)shift, (int)ctrl, (int)alt, m->kaltgr,
+                        (*f & 0x40) != 0, (*f & 0x20) != 0);
     if (alt || !ch) {                           /* (Alt with a key, or a key with no character: its code alone) */
         if (code)
             dos_key_push(&m->dos, code << 8);
@@ -3394,7 +3665,20 @@ int ndm_screen_aux(u8 b)
     m->aux_n = 0;
     dx = (s32)m->aux[1] - ((m->aux[0] & 0x10) ? 256 : 0);
     dy = (s32)m->aux[2] - ((m->aux[0] & 0x20) ? 256 : 0);
-    ms_at(m, m->ms.x + dx, m->ms.y - dy, m->aux[0] & 7);      /* (left, right, middle: INT 33h's order too) */
+    ms_input(m, dx, -dy, m->aux[0] & 7);       /* (N6g.5: mickeys, as a mouse's moves are, the position by the
+                                                   ratios; left, right, middle: INT 33h's order too) */
+    thread_wake(&m->wq);
+    return 1;
+}
+
+/* (N6g.5) glos mouse's move for the machine the PC's mouse is (fg_or_screen): 1 if one took it */
+int ndm_fg_mouse(int dx, int dy, int buttons)
+{
+    struct ndm *m = fg_or_screen();
+
+    if (!m)
+        return 0;
+    ms_input(m, dx, dy, buttons >= 0 ? (u32)buttons : m->ms.buttons);   /* (mickeys, as a mouse's packet) */
     thread_wake(&m->wq);
     return 1;
 }
@@ -3404,7 +3688,10 @@ int ndm_screen_kill(void)
 {
     struct ndm *m = fg_or_screen();             /* (N6g.5: the foreground machine's too) */
 
-    return m ? ndm_kill(m->id) == 0 : 0;
+    if (!m)
+        return 0;
+    kprintf("GLOS-NDOS kill id=%u prog=%s reason=hotkey\n", m->id, m->name);
+    return ndm_kill(m->id) == 0;
 }
 
 /* INT 10h 00h for a mode that isn't text: the registers and DAC (vvga.c), the memory it draws in (taken the first
@@ -4714,8 +5001,16 @@ static void turn(struct ndm *m)
     if (m->stop)
         end(m, 255, "stopped");
     seq_due(m);
-    m->owed += vpit_tick(&m->pit, timer_ticks());
-    pit_base(m);
+    {
+        u32 was = m->pit.at;
+
+        m->owed += vpit_tick(&m->pit, timer_ticks());
+        if (m->pit.at != was || !m->pit_how)
+            pit_base(m);                        /* (N6g.5: a tick counted: the fine measure from here; within a
+                                                   tick it runs on from that tick's base) */
+    }
+    if (m->ms.dirty)
+        ms_cursor(m);                           /* (N6g.5: its mouse cursor where it has moved to) */
     if (m->screen && !m->line && m->kick && timer_ticks() - m->kick_at >= 32) {
         m->kick_at = timer_ticks();             /* (its screen's changes go when its reader reads: ndm_read) */
         m->kick(m->kick_ctx);
@@ -4841,6 +5136,7 @@ static void ms_at(struct ndm *m, s32 x, s32 y, u32 buttons)
 
         m->ms.mx += mdx, m->ms.my += mdy, m->ms.ex += mdx, m->ms.ey += mdy;
         m->ms.x += dx, m->ms.y += dy;
+        m->ms.dirty = 1;                        /* (N6g.5: its cursor drawn again by its own thread) */
         ev |= 1;
     }
     for (k = 0; k < 3; k++) {
@@ -5198,6 +5494,14 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     listed(m, 1);
     if (m->split)
         fg_m = m;                               /* (N6g.5: listed first: its end takes it off again) */
+    {                                           /* (N6g.5) its profile's own pad mapping, the virtual game port's while
+                                                   it runs, as session.c gives the system VM's program its own */
+        char jm[48];
+        if (m->name[0] && kcfg_profile_key(m->name, "joymap", jm, sizeof jm) > 0) {
+            joy_program_map(jm);
+            joymap_m = m;
+        }
+    }
     kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s dir=%c:%s\n", m->name,
             dos_cur_psp(&m->dos), r.cs, r.ip, m->id, vdos ? "system" : "own", 'A' + (int)m->dos.cds.current,
             m->dos.cds.cwd[m->dos.cds.current]);  /* (its folder at its start: N6g.5's diagnostics) */

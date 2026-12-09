@@ -3,7 +3,8 @@
 
 void vpit_reset(struct vpit *p, u32 now)
 {
-    p->mode = 3;
+    p->mode = 2;                                /* (N6g.5: as GLOS keeps the PC's own, mode 2 counting by ones, the
+                                                   system VM's programs' timing by it the machines' too: JOYTEST) */
     p->access = 3;
     p->wr_hi = p->rd_hi = p->latched = 0;
     p->wr_lo = 0;

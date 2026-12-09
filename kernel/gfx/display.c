@@ -45,6 +45,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "own.h"
+#include "shot.h"
 #include "mixer.h"
 #include "mm.h"
 #include "pci.h"
@@ -2587,6 +2588,11 @@ void display_leave(void)
 int display_quiet(u32 *eax, u32 *ebx, u32 *ecx, u32 *edx, int app)
 {
     u32 ax = *eax & 0xFFFF, ah = ax >> 8;
+    if (current && current->user == TU_NDOS)
+        return 0;                               /* (N6g.5: a machine's DPMI program, through the DPMI host's shared
+                                                   paths: its own INT 10h is its machine's, which takes the screen by
+                                                   ndscreen.c; a mode set here took the desktop down as a session's,
+                                                   and its R_TAKE then found the screen held: dosvbe-desk) */
     if (card_dead && (!ah || ax == 0x4F02)) {   /* a dead Radeon: refused, the mode as it is (VBE: failed) */
         static u32 said;
         if (!said++ || !(said & 63))
@@ -2851,6 +2857,8 @@ int display_dos_own(u32 num)
     }
     d.dos_cur = (u32)(m - d.dosm) + 1;
     d.dos_x = d.dos_y = 0;
+    shot_int10_begin();                         /* (glos shot: GLOS's number, its picture described as GLOS's) */
+    shot_int10(0x4F02, m->num | 0x4000u, 0x004F);
     kprintf("GLOS-DISPLAY dos mode=%x %ux%ux%u pitch=%u zoom=%u pclk=%u machine=1\n", m->num, m->w, m->h, m->bpp,
             m->pitch, d.own[m->own].zoom, pclk);
     return 0;

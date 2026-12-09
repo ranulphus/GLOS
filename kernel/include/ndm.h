@@ -36,6 +36,7 @@ void ndm_job(struct ndm *m, u32 seq, const char *line);
 int ndm_kill_job(u32 seq);
 u32 ndm_jobs(char *buf, u32 room);
 int ndm_busy(void);
+int ndm_fg_mouse(int dx, int dy, int buttons);  /* (N6g.5) glos mouse for the machine with the PC's mouse: 1 */
 struct thread;
 struct dpmi_ctx;
 int ndm_thread_dpmi(const struct thread *t, struct dpmi_ctx **ctx);    /* (N6g.5, glos gdb) a machine's thread: 1 */

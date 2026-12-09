@@ -6991,7 +6991,8 @@ def input_case(profile, card, mouse_too):
         checks["type-altgr"] = "HX-TYPE got=caf\x82\n" in log
     if not checks["type-uk"]:
         info += " uk=%r" % re.findall(r"HX-TYPE got=(.*)", log)[1:]
-    checks["hotkey-reason"] = bool(re.search(r"GLOS-KILL psp=\w+ at=\S+ ticks=\d+ reason=hotkey", log))
+    checks["hotkey-reason"] = bool(re.search(r"GLOS-KILL psp=\w+ at=\S+ ticks=\d+ reason=hotkey"   # (N6g.5: or a
+                                             r"|GLOS-NDOS kill id=\d+ prog=\S+ reason=hotkey", log))  # machine's)
     checks["direct"] = "HX-DIRECT keys=1c9c" in log
     checks["clean"] = not re.search(r"GLOS-PANIC|GLOS-CRASH|GLOS-WARN|DPMI-UNIMPL", log)
     checks["done"] = "GLOS-EXIT code=0" in log and hx_done(log) and hx_vecchk(log)
@@ -7282,8 +7283,10 @@ def refresh_case(profile, vcard, card):
         return until("GLOS-DISPLAY on mode=", n)
 
     try:
-        # (The first mode set comes before GLOS.CFG is read: the second, at the rate asked for, after it.)
-        checks["on"] = until("GLOS-DISPLAY refresh=") and sets(2)
+        # (The first mode set comes before GLOS.CFG is read: the second, at the rate asked for, after it. N6g.5:
+        # natively GLOS.CFG is read first, the first at its rate; the second was the boot's SERSAY's, a system-VM
+        # session's end, and in a machine it sets no mode)
+        checks["on"] = until("GLOS-DISPLAY refresh=") and sets(1 if NATIVE else 2)
         log = agent.log()
         n0 = log.count("GLOS-DISPLAY on mode=")
         vbe3 = "GLOS-DISPLAY refresh=75." in log
@@ -9385,8 +9388,10 @@ def joy_case(profile, vcard, card):
         how = re.search(r" time=(\w+) .* read_us=([\d.]+) ", st)
         info.append("pit us=%s count=%s read_us=%s" % (j and ",".join(map(str, j["us"])),
                                                        j and ",".join(map(str, j["count"])), how and how.group(2)))
-        if profile.startswith("486"):           # (no TSC: the reads, counted)
-            checks["counted"] = bool(how) and how.group(1) == "reads" and near(j, 0.5) and ordered(j, range(4))
+        if profile.startswith("486"):           # (no TSC: the reads, counted; N6g.5: in a machine the program sets
+            # its own PIT alone, so the PC's stays GLOS's and times it, "pit")
+            checks["counted"] = bool(how) and how.group(1) in (("reads", "pit") if NATIVE else ("reads",)) \
+                and near(j, 0.5) and ordered(j, range(4))
         else:
             checks["counted"] = bool(how) and how.group(1) == "tsc" and near(j, 0.05)
         checks["off"] = agent.ssh("glos joy off")[0] == 0 and agent.ssh("glos joy")[1].startswith("joy port=real ")
@@ -9415,8 +9420,12 @@ def joy_case(profile, vcard, card):
         u = j["us"] if j else [None]
         # (the axes in the map's order by their timings; the loop's counts may tie on the 486 under load, 20 and
         # 30 read 3 each: gate 56, 2026-11-24, counts 3,21,2,3, times 205,1019,121,166 us)
+        # (N6g.5: in a machine each read of 201h is a trap of its own, about 225 us on the 486 under load: the three
+        # short axes may then tie in time too, 450,1271,450,450 us, 2026-12-09)
+        tie = NATIVE and profile.startswith("486")
         checks["program-map"] = (j is not None and j["buttons"] == "0101" and None not in c and None not in u
-                                 and u[2] < u[3] < u[0] < u[1] and c[2] <= c[3] <= c[0] <= c[1])
+                                 and (u[2] <= u[3] <= u[0] < u[1] if tie else u[2] < u[3] < u[0] < u[1])
+                                 and c[2] <= c[3] <= c[0] <= c[1])
         checks["program-map-ends"] = " source=usb a=10,20 b=30,40 buttons=1010 " in agent.ssh("glos joy")[1]
         if not checks["program-map"]:
             info.append("program-map %r" % (j,))
@@ -14516,7 +14525,8 @@ def ndos_vds_case(profile, card):
             checks["told"] = told is not None
             if told:
                 info += " phys=%s" % told.group(1)
-                judged("peek", agent.ssh("C:\\TEST\\VDSTEST.EXE peek %s %s %s" % told.groups()), ["peek-read"])
+                judged("peek", agent.ssh("glos run C:\\TEST\\VDSTEST.EXE peek %s %s %s" % told.groups()),
+                       ["peek-read"])           # (N6g.5: the system VM's, glos run's: it maps memory by its address)
             agent.ssh("echo go > C:\\TEST\\VDSGO.TXT")
             t.join(timeout=660)
             judged("machine", out.get("m") or (255, "", ""),

@@ -579,6 +579,9 @@ static int inject(u8 b, int aux)
         desk_in(aux ? DESK_AUX : DESK_KEY, b, aux_wheel, 0);
         return 0;
     }
+    if (aux ? ndm_screen_aux(b) : ndm_screen_key(b))   /* (N6g.5: a machine's, as the keyboard's own path has
+                                                   them: the one with the screen, else the foreground one) */
+        return 0;
     if (!aux && lcon_key(b))
         return 0;
     if (vm.direct) {
@@ -661,6 +664,8 @@ int vkbc_mouse_wheel(int dx, int dy, int wheel, int buttons)
             desk_in(DESK_MOUSE, dx, dy, aux_buttons);
         if (wheel)
             desk_in(DESK_WHEEL, wheel, 0, 0);
+    } else if (ndm_fg_mouse(dx, dy, buttons >= 0 ? buttons & 7 : -1)) {
+        ;                                       /* (N6g.5: the machine with the screen's, else the foreground one's) */
     } else if (vm_mouse) {
         vmouse_move(dx, dy, buttons >= 0 ? buttons & 7 : -1);
     } else if (!aux_on || (cmd & 0x20)) {

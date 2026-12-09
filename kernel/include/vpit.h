@@ -21,7 +21,7 @@ struct vpit {
                                            them for a read (vpit_fine): the count read between ticks moves */
 };
 
-void vpit_reset(struct vpit *p, u32 now);       /* the BIOS's: 65536 (18.2 Hz), mode 3 */
+void vpit_reset(struct vpit *p, u32 now);       /* 65536 (18.2 Hz), mode 2: as GLOS keeps the PC's own */
 /* Brought up to the kernel tick now: the periods that ended (the caller gives an interrupt for each, as many as it
    keeps owed). A pause of more than two seconds (2048 ticks) counts as two. */
 u32 vpit_tick(struct vpit *p, u32 now);

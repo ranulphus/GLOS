@@ -287,9 +287,15 @@ int midi_open(struct app *a, u32 port, int in)
         irq_restore(f);
         return MIDI_E_AWAY;
     }
-    if ((in ? md.in_app != 0 : md.out[port].a != 0) || (md.lent & (1u << (in ? MIDI_MPU : port)))) {
+    if (md.lent & (1u << (in ? MIDI_MPU : port))) {     /* (N6g.5: a DOS program in a machine has the chip, as
+                                                   a session's would: GLOS_E_NO_AUDIO, the app's to say) */
         irq_restore(f);
-        return MIDI_E_BUSY;                     /* (N6g.5: lent to a machine's program too) */
+        kprintf("GLOS-MIDI refused app=%u port=%s why=machine\n", app_id(a), port_name(port));
+        return MIDI_E_AWAY;
+    }
+    if (in ? md.in_app != 0 : md.out[port].a != 0) {
+        irq_restore(f);
+        return MIDI_E_BUSY;
     }
     if (port == MIDI_MPU && mpu_mode(1) != 0) {
         irq_restore(f);
