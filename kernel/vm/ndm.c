@@ -45,6 +45,10 @@
 #include "vsb.h"
 #include "vdma.h"
 #include "mixer.h"
+#include "midi.h"
+#include "display.h"
+#include "agent.h"
+#include "gdbprog.h"
 #include "joy.h"
 #include "vm.h"
 #include "glos/bootinfo.h"
@@ -75,6 +79,8 @@
 #define EFL_TF    0x00000100u
 #define EFL_VIF   0x00080000u
 #define EFL_VIP   0x00100000u
+#define EFL_AC    0x00040000u
+#define EFL_ID    0x00200000u
 #define C23_SEG   0x005Eu               /* INT 23h's way back to GLOS: an ARPL at 005E:0004 (the layout's misc + 4:
                                            dos21.h) */
 #define C23_OFF   0x0004u
@@ -137,6 +143,12 @@ struct ndm {
     int vdos;                           /* on the system VM's drives (ndm_start_dos, N6a): its table brought up to
                                            date before each call (vdos_machine_drives) */
     u32 id;                             /* its number (glos ndos list, kill) */
+    u32 pit_tsc;                        /* (N6g.5) the TSC's low half, and the PC's PIT count, at its PIT's last tick
+                                           (pit_base): its count read between ticks moves by their measure */
+    u16 pit_real;
+    u8 pit_how;                         /* ... 1 by the TSC, 2 by the PC's PIT, 0 neither (a tick's steps) */
+    u16 vnt;                            /* (N6g.5) its NT flag, kept apart (FLAGS bit 14), as the system VM's
+                                           (v86.c's flags_image): PUSHF shows IOPL 3 and it, POPF keeps it */
     u32 job;                            /* (N6g.5) the job number of the shell's line it runs (glos ps, glos kill
                                            N); 0 none (the agent's numbers: agent_new_seq, never 0 here) */
     char job_line[48];                  /* ... that line, as glos ps shows it */
@@ -201,6 +213,8 @@ struct ndm {
        CRTC, a write to B8000h (its pages read-only until then: the fault says so). Then the terminal's alternate
        screen (CSI ?1049h) and its screen there, until it ends (CSI ?1049l: the shell's history back.) */
     int line, alt, alt_done;
+    int hist_row, hist_end;             /* (N6g.5) its last text screen's rows given to the shell's history after the
+                                           alternate screen, so far; the last that isn't blank (-2: not found yet) */
     u8 crtc_index, crtc[0x19], attr_index, attr_flip, attr_mode;
     struct vtext vt;                    /* (screen: what its reader's terminal has, vtext.c) */
     u32 vt_at;                          /* the tick it was last sent */
@@ -241,6 +255,7 @@ struct ndm {
     u16 vesa_mode;                              /* (a VESA mode it has set on the card, 0 none: N6f.4; its linear
                                                    frame buffer and the card's memory, from 4F01h and 4F00h) */
     u8 vesa_lfb;
+    u8 vesa_glos;                               /* (N6g.5) vesa_mode is one of GLOS's own (display_dos_mode) */
     u32 lfb_base, vram;
     /* (N6f.4b) a VESA mode's picture kept while it is switched away from: its layout, display start, window, DAC
        and DAC width, and its frame buffer's first pages in frames of the kernel's (vk_frames, vk_n of them) */
@@ -260,6 +275,8 @@ static struct ndm *machine(void) { return current->ctx; }
 static u8 kb_data(struct ndm *m);             /* (its keyboard: below) */
 static void end(struct ndm *m, int code, const char *why) __attribute__((noreturn));
 static void take_screen(struct ndm *m);
+static u32 hist_lines(struct ndm *m, char *buf, u32 room);
+static int joy_mine(const struct ndm *m);
 static u32 port_in(struct ndm *m, u32 port, u32 width);
 static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
 static void kb_feed(struct ndm *m);
@@ -284,6 +301,8 @@ static void v_out(struct ndm *m, const char *s, u32 n);
 static void mouse(struct ndm *m, struct trapframe *tf);  /* (its mouse: below) */
 static int full_video(struct ndm *m, struct trapframe *tf);
 static void full_give(struct ndm *m);
+static void vesa_glos_off(struct ndm *m);
+static int vesa_glos_call(struct ndm *m, struct rmregs *r, u8 *buf, u32 len);
 static void full_switch(struct ndm *m);
 static void screen_req(struct ndm *m);
 static int full_from_13h(struct ndm *m);
@@ -344,6 +363,10 @@ static u32 pop16(struct trapframe *tf)
     tf->esp = (tf->esp & 0xFFFF0000u) | ((tf->esp + 2) & 0xFFFF);
     return v;
 }
+
+/* (N6g.5) PUSHFD's and POPFD's high word, as the system VM's (v86.c's flags_wide): AC (a 486's detection toggles
+   it) and ID where the CPU has CPUID; VM, VIF, VIP and RF never shown */
+static u32 flags_high(void) { return EFL_AC | (vm.bi->cpuid_edx ? EFL_ID : 0); }
 
 /* ---- its BIOS page (N6d) */
 
@@ -579,6 +602,11 @@ static void reflect(struct ndm *m, struct trapframe *tf, u32 n)
 static struct ndm *machines;
 static u32 next_id = 1;
 static struct ndm *focus;                       /* the machine with the game port (NDOS FOCUS: a window's focus, N6c) */
+static struct ndm *fm_owner, *mpu_owner;        /* (N6g.5) the machine with the PC's FM chip, its MPU-401 (chip_mine) */
+static struct ndm *fg_m;                        /* (N6g.5) the last machine started with no terminal (`ssh pc PROG`):
+                                                   the PC's keyboard and mouse its while no machine has the screen and
+                                                   no desktop is up, as the system VM's job had them (glos key, glos
+                                                   type, glos mouse: the input suite; the kill hotkey too) */
 
 static void listed(struct ndm *m, int in)
 {
@@ -595,6 +623,8 @@ static void listed(struct ndm *m, int in)
             *p = m->next;
         if (focus == m)
             focus = 0;
+        if (fg_m == m)
+            fg_m = 0;
     }
     irq_restore(f);
 }
@@ -931,6 +961,32 @@ int ndm_busy(void)
     return m != 0;
 }
 
+/* (N6g.5, glos gdb) A thread is a machine's: 1, and its DPMI client's context (0: none yet) in *ctx; 0 if not. */
+int ndm_thread_dpmi(const struct thread *t, struct dpmi_ctx **ctx)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->t != t; m = m->next)
+        ;
+    if (ctx)
+        *ctx = m ? m->dpmi : 0;
+    irq_restore(f);
+    return m != 0;
+}
+
+/* ... that machine is ending (or gone): its stopped program let go */
+int ndm_thread_ending(const struct thread *t)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->t != t; m = m->next)
+        ;
+    irq_restore(f);
+    return !m || m->stop || m->done;
+}
+
 /* (N6g.5) `glos kill` with no number while the system VM runs no job (every program in a machine by default): the
    one machine running, killed. 0; -1 none runs; -2 several do (glos kill can't say which: glos ndos kill N). */
 int ndm_kill_one(void)
@@ -953,7 +1009,16 @@ static void end(struct ndm *m, int code, const char *why)
 {
     kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
             m->unanswered, m->lost, m->id, m->sb_irqs);
+    gdbp_thread_end(current, (u32)code);       /* (N6g.5: glos gdb's program in this machine has ended) */
     listed(m, 0);
+    if (fm_owner == m) {                        /* (N6g.5: the FM chip and the MPU-401 GLOS's MIDI's again) */
+        fm_owner = 0;
+        midi_unlend(MIDI_FM);
+    }
+    if (mpu_owner == m) {
+        mpu_owner = 0;
+        midi_unlend(MIDI_MPU);
+    }
     dpmi_machine_end();                         /* (its DPMI client's context, if it has one: N6d) */
     sti();
     if (m->full)
@@ -1335,7 +1400,21 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         vds_int(m, tf);                         /* (VDS: its memory's physical addresses, for a card's DMA) */
     else if (n == 0x2F && ((tf->eax >> 8) & 0xFF) == 0x15 && cd_int(m, tf))
         ;                                       /* (MSCDEX, while the PC has a CD drive or image: N6g.2) */
-    else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
+    else if (n == 0x15 && ((tf->eax >> 8) & 0xFF) == 0x84) {   /* (N6g.5) the BIOS's joystick: the game port's
+                                                   machine's, from GLOS's (vjoy.c) while the port is GLOS's; else none
+                                                   here (CF), as a BIOS without game-port support says */
+        if (!joy_mine(m) || !joy_int15(tf, tf->eip))
+            tf->eflags |= EFL_CF;
+    } else if (n == 0x15 && ((tf->eax >> 8) & 0xFF) == 0x86) {  /* (N6g.5) the BIOS's wait, CX:DX microseconds:
+                                                   slept (unanswered it returned at once: a program's pace too fast) */
+        u32 us = (tf->ecx & 0xFFFF) << 16 | (tf->edx & 0xFFFF), t = us / 977 + 1, until = timer_ticks() + t;
+
+        sti();
+        while ((s32)(until - timer_ticks()) > 0 && !m->stop)
+            thread_wait(&m->wq, until);
+        cli();
+        tf->eflags &= ~EFL_CF;
+    } else if (n == 0x2F && (tf->eax & 0xFFFF) == 0x1680) {
         tf->eax &= 0xFFFFFF00u;                 /* (idle: its time slice given up) */
         sti();
         thread_yield();
@@ -1501,6 +1580,11 @@ static void extended(struct ndm *m)
         total = EMS_AUTO;
     if (cap && total > cap / 16)
         total = cap / 16;
+    if (vm.bi->ems_kb == BI_EMS_OFF)            /* (N6g.5: [memory] ems = off, every machine's as the system VM's:
+                                                   no EMM; a size, each machine's most) */
+        total = 0;
+    else if (vm.bi->ems_kb >= 64 && total > vm.bi->ems_kb / 16)
+        total = vm.bi->ems_kb / 16;
     ops.ctx = m;
     if (total >= 4 && (m->emsf = kmalloc(sizeof *m->emsf * total)) && (m->ems = kmalloc(sizeof *m->ems))) {
         memset(m->emsf, 0, sizeof *m->emsf * total);
@@ -2086,6 +2170,48 @@ int ndm_sb_on(void)
 
 static int sb_fm(u32 reg) { return reg <= 3 || reg == 8 || reg == 9; }
 
+/* (N6g.5) The PC's FM chip and MPU-401, as a session's program in the system VM has them (its ports the real chip's):
+   the first machine whose program reaches one borrows it from GLOS's MIDI (midi_lend: no app has it open) and keeps
+   it to its end; another meanwhile finds none there (FFh), as on a PC without one. Before, a machine had no FM and
+   no MPU at all: a game's music silent (FMTEST in the audio suite: found=0). */
+static int chip_mine(struct ndm *m, struct ndm **owner, u32 port)
+{
+    u32 f;
+    int got = 0;
+
+    if (*owner == m)
+        return 1;
+    if (*owner || midi_lend(port) != 0)
+        return 0;
+    f = irq_save();
+    if (!*owner)
+        *owner = m, got = 1;
+    irq_restore(f);
+    if (!got) {
+        midi_unlend(port);                      /* (another machine was first after all) */
+        return 0;
+    }
+    kprintf("GLOS-NDOS %s prog=%s id=%u lent\n", port == MIDI_FM ? "fm" : "mpu", m->name, m->id);
+    return 1;
+}
+
+/* The real chip's port for one of the machine's: the AdLib's 388h-38Bh, its Sound Blaster's FM registers (base+0-3,
+   +8 and +9, as vsbdev.c's), the MPU-401's 330h and 331h; -1 for none. *which: MIDI_FM or MIDI_MPU. */
+static int chip_port(struct ndm *m, u32 port, u32 *which)
+{
+    u32 fm = midi_fm_port(), mpu = midi_mpu_port(), r;
+
+    *which = MIDI_FM;
+    if (fm && port >= 0x388 && port <= 0x38B)
+        return (int)(fm + port - 0x388);
+    if (fm && m->sb_on && port >= SB_BASE && port < SB_BASE + 16 && sb_fm(r = port - SB_BASE))
+        return (int)(fm + (r <= 3 ? r : r - 8));
+    *which = MIDI_MPU;
+    if (mpu && (port == 0x330 || port == 0x331))
+        return (int)(mpu + port - 0x330);
+    return -1;
+}
+
 /* Its ports, interrupts off (the mixer's interrupt reads the same state). 1 if the port was the card's. */
 static int sb_in(struct ndm *m, u32 port, u8 *v)
 {
@@ -2319,6 +2445,60 @@ static int gfx(const struct ndm *m) { return m->vga.st.kind != VGA_TEXT; }
 
 static struct ndm *screen_m;                    /* (the machine with the screen: for the keyboard's interrupt) */
 
+/* (N6g.5) Its PIT between the kernel's ticks: at a tick, where the measure starts; at a read or a latch of its
+   count, the counts since (the TSC's microseconds, or the PC's own channel 0 as vjoy.c reads it), at most a tick's.
+   Before, the count stood still for a tick, a millisecond: JOYTEST timed the joystick's one-shots as 0 or 976 us
+   in a machine (the joy suite's v86 case). */
+static void pit_base(struct ndm *m)
+{
+    if (joy_tsc_mhz()) {
+        m->pit_tsc = (u32)rdtsc();
+        m->pit_how = 1;
+    } else if (joy_pit_free()) {
+        m->pit_real = joy_pit_count();
+        m->pit_how = 2;
+    } else
+        m->pit_how = 0;
+}
+
+static void pit_fine(struct ndm *m)
+{
+    u32 c = 0, mhz = joy_tsc_mhz();
+
+    if (m->pit_how == 1 && mhz)
+        c = ((u32)rdtsc() - m->pit_tsc) / mhz * 1193u / 1000u;
+    else if (m->pit_how == 2 && joy_pit_free())
+        c = (u16)(m->pit_real - joy_pit_count());           /* (mode 2 counts down) */
+    if (c > VPIT_HZ / 1024)
+        c = VPIT_HZ / 1024;
+    vpit_fine(&m->pit, c);
+}
+
+/* (N6g.5) The machine the PC's keyboard and mouse are (and the kill hotkey's): the one with the screen; else, while
+   the system VM runs no job of its own (glos run's: as before), the foreground machine (fg_m) */
+static struct ndm *fg_or_screen(void)
+{
+    return screen_m ? screen_m : fg_m && !agent_busy() ? fg_m : 0;
+}
+
+/* (N6g.5) Whose the game port is: the machine a window's focus says (NDOS FOCUS); with none said, the one with the
+   PC's screen, or the only machine running (a game started over SSH, or full-screen from the desktop: no window
+   focus to say it; the joy suite's v86 case read nothing) */
+static int joy_mine(const struct ndm *m)
+{
+    const struct ndm *k;
+    int n = 0;
+
+    if (focus)
+        return focus == m;
+    if (screen_m)
+        return screen_m == m;
+    for (k = machines; k; k = k->next)
+        if (!k->done && !k->stop)
+            n++;
+    return n == 1;
+}
+
 /* A0000h-BFFFFh in its space: the card's memory (on), or its own frames again (A0000h's and B0000h's if it took
    them, its text screen's), the rest unmapped. */
 static void screen_map(struct ndm *m, int on)
@@ -2372,7 +2552,10 @@ static int full_take(struct ndm *m)
 
 static void full_give(struct ndm *m)
 {
-    u32 f = irq_save();
+    u32 f;
+
+    vesa_glos_off(m);                           /* (N6g.5: GLOS's own mode, and its zoom, off with the screen) */
+    f = irq_save();
 
     if (screen_m == m)
         screen_m = 0;
@@ -2510,6 +2693,34 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             break;
         room = len == 512 ? 0x100 : 0x22;       /* (the spare: VBE 2's OEM data, or 1.2's reserved bytes) */
         vesa_ptr(buf, 0x0E, 512, &room, len, tf->v86_es & 0xFFFF, tf->edi & 0xFFFF, 1);
+        if (m->dpmi) {                          /* (N6g.5: GLOS's own numbers after the BIOS's, display modes M7's, for
+                                                   a DPMI program; the list made again in the spare room) */
+            u16 nums[192], own[64];
+            u32 n = 0, no, i, j, off = (u32)(buf[0x0E] | buf[0x0F] << 8) - (tf->edi & 0xFFFF);
+
+            for (i = off; i + 1 < len && n < 127; i += 2) {
+                u32 v = buf[i] | (u32)buf[i + 1] << 8;
+                if (v == 0xFFFF)
+                    break;
+                nums[n++] = (u16)v;
+            }
+            no = display_dos_modes(own, 64);
+            for (i = 0; i < no && n < 191; i++) {
+                for (j = 0; j < n && nums[j] != own[i]; j++)
+                    ;
+                if (j == n)
+                    nums[n++] = own[i];
+            }
+            if (no && room + 2 * (n + 1) <= len) {
+                for (i = 0; i < n; i++)
+                    buf[room + 2 * i] = (u8)nums[i], buf[room + 2 * i + 1] = (u8)(nums[i] >> 8);
+                buf[room + 2 * n] = 0xFF, buf[room + 2 * n + 1] = 0xFF;
+                k = (tf->edi & 0xFFFF) + room;
+                buf[0x0E] = (u8)k, buf[0x0F] = (u8)(k >> 8);
+                buf[0x10] = (u8)tf->v86_es, buf[0x11] = (u8)(tf->v86_es >> 8);
+                room += 2 * (n + 1);
+            }
+        }
         vesa_ptr(buf, 0x06, 512, &room, len, tf->v86_es & 0xFFFF, tf->edi & 0xFFFF, 0);
         if (len == 512 && buf[5] >= 2)
             for (k = 0x16; k <= 0x1E; k += 4)
@@ -2521,7 +2732,7 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
     case 0x01:                                  /* a mode's block at ES:DI: its window function made GLOS's */
         at = lin_of(tf->v86_es, tf->edi);
         memset(buf, 0, 256);
-        if (nds_int(0x10, &r, NDS_ESDI, buf, 256) != 0 || (r.eax & 0xFFFF) != 0x004F)
+        if (vesa_glos_call(m, &r, buf, 256) != 0)  /* (N6g.5: GLOS's own modes too) */
             break;
         if (buf[0x0C] | buf[0x0D] | buf[0x0E] | buf[0x0F])
             buf[0x0C] = (u8)BIOS_WINFN, buf[0x0D] = (u8)(BIOS_WINFN >> 8), buf[0x0E] = 0x00, buf[0x0F] = 0xF0;
@@ -2544,6 +2755,7 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
     case 0x02:                                  /* a mode set: BX's mode (bit 14 its linear frame buffer, bit 15
                                                    its memory kept) */
         mode = tf->ebx & 0x1FF;
+        vesa_glos_off(m);                       /* (N6g.5: another mode now; GLOS's set again below if it is one) */
         if (mode < 0x100) {                     /* (a VGA mode: INT 10h 00h's way) */
             tf->eax = (tf->eax & 0xFFFF0000u) | (mode & 0x7F) | ((tf->ebx & 0x8000) ? 0x80 : 0);
             video(m, tf);
@@ -2554,14 +2766,13 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             LO16(tf->eax, 0x014F);
             return;
         }
-        if (nds_int(0x10, &r, NDS_NONE, 0, 0) != 0)
-            break;
+        vesa_glos_call(m, &r, 0, 0);            /* (N6g.5: one of GLOS's own by its base and its timing) */
         if ((r.eax & 0xFFFF) == 0x004F) {
             m->vesa_mode = (u16)mode;
             m->vesa_lfb = (tf->ebx & 0x4000) != 0;
             vvga_mode(&m->vga, 0x7F);           /* (no window shows it) */
-            kprintf("GLOS-NDOS full prog=%s id=%u vesa=%03x%s\n", m->name, m->id, mode,
-                    (tf->ebx & 0x4000) ? " lfb" : "");
+            kprintf("GLOS-NDOS full prog=%s id=%u vesa=%03x%s%s\n", m->name, m->id, mode,
+                    (tf->ebx & 0x4000) ? " lfb" : "", m->vesa_glos ? " glos" : "");
         }
         full_bda(m);
         break;
@@ -2571,7 +2782,7 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             return;
         }
         if (m->vesa_mode) {
-            LO16(tf->eax, 0x004F), LO16(tf->ebx, m->vesa_mode);
+            LO16(tf->eax, 0x004F), LO16(tf->ebx, m->vesa_mode | (m->vesa_lfb ? 0x4000 : 0));
             return;
         }
         nds_int(0x10, &r, NDS_NONE, 0, 0);
@@ -2581,7 +2792,7 @@ static void vesa_video(struct ndm *m, struct trapframe *tf)
             LO16(tf->eax, 0x014F);
             return;
         }
-        nds_int(0x10, &r, NDS_NONE, 0, 0);
+        vesa_glos_call(m, &r, 0, 0);            /* (N6g.5: GLOS's while its own mode is on) */
         break;
     case 0x09: {                                /* the palette's entries at ES:DI, 4 bytes each, 64 at a time */
         u32 first = tf->edx & 0xFFFF, count = tf->ecx & 0xFFFF, n, get = (tf->ebx & 0xFF) == 1;
@@ -2638,6 +2849,45 @@ static int vesa_call(struct rmregs *r, u8 *buf, u32 len)
     return nds_int(0x10, r, buf ? NDS_ESDI : NDS_NONE, buf, len) == 0 && (r->eax & 0xFFFF) == 0x004F ? 0 : -1;
 }
 
+/* (N6g.5) The card's VBE for a machine, GLOS's own modes too (display modes M7's for a machine's DPMI program:
+   display_dos_*): 4F01h and 4F02h of one of GLOS's numbers by its base's and GLOS's own timing; 4F03h and 4F05h to
+   4F07h while one is on, GLOS's. As vesa_call: 0, or -1. */
+static int vesa_glos_call(struct ndm *m, struct rmregs *r, u8 *buf, u32 len)
+{
+    u32 ax = r->eax & 0xFFFF, num, bx;
+
+    if (ax == 0x4F01 && m->dpmi && display_dos_mode(num = r->ecx & 0xFFFF, 0, 0)) {
+        r->ecx = (u32)display_dos_mode(num, 0, 0);
+        if (vesa_call(r, buf, len) != 0)
+            return -1;
+        display_dos_info(num, buf);
+        return 0;
+    }
+    if (ax == 0x4F02 && m->dpmi && display_dos_mode(num = r->ebx & 0x1FF, &bx, r->ebx)) {
+        r->ebx = bx;
+        if (vesa_call(r, 0, 0) != 0)
+            return -1;
+        if (display_dos_own(num) != 0) {
+            r->eax = (r->eax & 0xFFFF0000u) | 0x014F;
+            return -1;
+        }
+        m->vesa_glos = 1;
+        return 0;
+    }
+    if (m->vesa_glos && display_dos_regs(r))
+        return (r->eax & 0xFFFF) == 0x004F ? 0 : -1;
+    return vesa_call(r, buf, len);
+}
+
+/* (N6g.5) Its mode set by the BIOS, or the screen given back: GLOS's own mode off (the zoom a BIOS leaves taken off) */
+static void vesa_glos_off(struct ndm *m)
+{
+    if (m->vesa_glos) {
+        m->vesa_glos = 0;
+        display_dos_off();
+    }
+}
+
 /* Its frame buffer copied out of the card (out) or back in: through the LFB's pages, or window A by banks. */
 static void vesa_copy(struct ndm *m, int out)
 {
@@ -2675,14 +2925,14 @@ static int vesa_keep(struct ndm *m)
     memset(&r, 0, sizeof r);
     r.eax = 0x4F01, r.ecx = m->vesa_mode;
     memset(mi, 0, sizeof mi);
-    if (vesa_call(&r, mi, 256) != 0)
+    if (vesa_glos_call(m, &r, mi, 256) != 0)    /* (N6g.5: GLOS's own mode's described too) */
         return -1;
     m->vk_gran = (u16)(mi[4] | mi[5] << 8), m->vk_seg = (u16)(mi[8] | mi[9] << 8);
     m->vk_pitch = (u16)(mi[0x10] | mi[0x11] << 8), m->vk_xres = (u16)(mi[0x12] | mi[0x13] << 8);
     m->vk_yres = (u16)(mi[0x14] | mi[0x15] << 8);
     memset(&r, 0, sizeof r);
     r.eax = 0x4F07, r.ebx = 0x0001;             /* (the display's start) */
-    vesa_call(&r, 0, 0);
+    vesa_glos_call(m, &r, 0, 0);
     m->vk_cx = (u16)r.ecx, m->vk_cy = (u16)r.edx;
     memset(&r, 0, sizeof r);
     r.eax = 0x4F05, r.ebx = 0x0100;             /* (window A's place) */
@@ -2721,7 +2971,8 @@ static void vesa_back(struct ndm *m)
 
     memset(&r, 0, sizeof r);
     r.eax = 0x4F02, r.ebx = m->vesa_mode | 0x8000 | (m->vesa_lfb ? 0x4000 : 0);   /* (its memory: written next) */
-    vesa_call(&r, 0, 0);
+    m->vesa_glos = 0;
+    vesa_glos_call(m, &r, 0, 0);                /* (N6g.5: GLOS's own mode by its base and timing again) */
     if (m->vk_dac8) {
         memset(&r, 0, sizeof r);
         r.eax = 0x4F08, r.ebx = 0x0800;
@@ -2733,7 +2984,7 @@ static void vesa_back(struct ndm *m)
         outb(0x3C9, m->vk_dac[k][0]), outb(0x3C9, m->vk_dac[k][1]), outb(0x3C9, m->vk_dac[k][2]);
     memset(&r, 0, sizeof r);
     r.eax = 0x4F07, r.ebx = 0x0000, r.ecx = m->vk_cx, r.edx = m->vk_cy;
-    vesa_call(&r, 0, 0);
+    vesa_glos_call(m, &r, 0, 0);
     memset(&r, 0, sizeof r);
     r.eax = 0x4F05, r.ebx = 0x0000, r.edx = m->vk_win;
     vesa_call(&r, 0, 0);
@@ -2969,6 +3220,8 @@ static int full_video(struct ndm *m, struct trapframe *tf)
     int where = NDS_NONE;
     u32 len = 0;
 
+    if (ah == 0x00)
+        vesa_glos_off(m);                       /* (N6g.5: a BIOS mode now: GLOS's own off, its zoom with it) */
     if (ah == 0x00 && ((al & 0x7F) <= 3 || (al & 0x7F) == 7) && !m->full_alt) {
         full_give(m);                           /* (text: in its window again; not one put full-screen by
                                                    Alt+Enter, N6f.3) */
@@ -3109,7 +3362,7 @@ static void raw_key(struct ndm *m, u8 b)
    8042 has it as it came (programs that read port 60h), and INT 16h its key. */
 int ndm_screen_key(u8 b)
 {
-    struct ndm *m = screen_m;
+    struct ndm *m = fg_or_screen();             /* (N6g.5: else the foreground machine's, no desktop being up) */
 
     if (!m)
         return 0;
@@ -3128,7 +3381,7 @@ int ndm_screen_key(u8 b)
    took it, as its mouse's moves and buttons (its driver's pixels a count each). */
 int ndm_screen_aux(u8 b)
 {
-    struct ndm *m = screen_m;
+    struct ndm *m = fg_or_screen();
     s32 dx, dy;
 
     if (!m)
@@ -3149,7 +3402,7 @@ int ndm_screen_aux(u8 b)
 /* The kill hotkey while a machine has the screen (vkbc.c): 1 if one had it (it ends). */
 int ndm_screen_kill(void)
 {
-    struct ndm *m = screen_m;
+    struct ndm *m = fg_or_screen();             /* (N6g.5: the foreground machine's too) */
 
     return m ? ndm_kill(m->id) == 0 : 0;
 }
@@ -4031,6 +4284,13 @@ static u8 in8(struct ndm *m, u32 port)
 
     if (m->full && port >= 0x3B0 && port < 0x3E0)
         return inb(port);                       /* (full-screen: the card's own VGA, N6f) */
+    {                                           /* (N6g.5: the PC's FM chip and MPU-401, borrowed) */
+        u32 which;
+        int real = chip_port(m, port, &which);
+
+        if (real >= 0)
+            return chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which) ? inb((u16)real) : 0xFF;
+    }
     if (sb_in(m, port, &v))
         return v;
     if (com_in(m, port, &v))
@@ -4041,6 +4301,7 @@ static u8 in8(struct ndm *m, u32 port)
     case 0x20: case 0x21: case 0xA0: case 0xA1:
         return vpic_read(&m->pic, (u16)port);
     case 0x40:
+        pit_fine(m);                            /* (N6g.5: its count between ticks moves) */
         return vpit_read(&m->pit);
     case 0x60:
         return kb_data(m);
@@ -4056,7 +4317,7 @@ static u8 in8(struct ndm *m, u32 port)
         default: return rtc_read(m->rtc_index);
         }
     case 0x201:                                 /* the game port: the focused machine's (others: no joystick) */
-        if (focus != m)
+        if (!joy_mine(m))
             return 0xFF;
         return joy_virtual() ? joy_in() : inb(0x201);
     case 0x3D4: case 0x3B4:                     /* its CRTC (N6c): the index, the registers it has set */
@@ -4099,6 +4360,16 @@ static void out8(struct ndm *m, u32 port, u8 v)
         outb(port, v);                          /* (full-screen: the card's own VGA, N6f) */
         return;
     }
+    {                                           /* (N6g.5: the PC's FM chip and MPU-401, borrowed: chip_mine) */
+        u32 which;
+        int real = chip_port(m, port, &which);
+
+        if (real >= 0) {
+            if (chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which))
+                outb((u16)real, v);
+            return;
+        }
+    }
     if (sb_out(m, port, v))
         return;
     if (com_out(m, port, v))
@@ -4118,6 +4389,7 @@ static void out8(struct ndm *m, u32 port, u8 v)
         vpit_write(&m->pit, v, timer_ticks());
         return;
     case 0x43:
+        pit_fine(m);
         vpit_control(&m->pit, v);
         return;
     case 0x60:
@@ -4132,7 +4404,7 @@ static void out8(struct ndm *m, u32 port, u8 v)
     case 0x71:                                  /* (its CMOS is the PC's: not written) */
         return;
     case 0x201:
-        if (focus == m) {
+        if (joy_mine(m)) {
             if (joy_virtual())
                 joy_out();
             else
@@ -4351,21 +4623,44 @@ void ndm_exception(struct trapframe *tf)
             vif_set(m, tf, in.kind == V86_STI); /* (with VME a STI traps only while an interrupt waits: VIP) */
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
-        case V86_PUSHF:
-            push16(tf, (tf->eflags & 0xFFFF & ~EFL_IF) | (vif_of(m, tf) ? EFL_IF : 0));
+        case V86_PUSHF:                         /* (without VME: IOPL 3 and its own NT in the image, as the system
+                                                   VM's and a VME CPU's show it: CPU detection finds a 386, bits
+                                                   12-14 neither all clear nor all set. Before, IOPL 0 and NT clear
+                                                   read as a 286's: "DOSLFN ... Requires at least a 386" on the 486;
+                                                   and PUSHFD/POPFD/IRETD (66h) moved the stack by 2, not 4) */
+            f = (tf->eflags & 0x0FD5u & ~EFL_IF) | 0x3002u | m->vnt | (vif_of(m, tf) ? EFL_IF : 0);
+            if (in.opsize == 4) {
+                push16(tf, (tf->eflags & flags_high()) >> 16);
+                push16(tf, f);
+            } else
+                push16(tf, f);
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_POPF:
             f = pop16(tf);
+            if (in.opsize == 4)
+                tf->eflags = (tf->eflags & ~flags_high()) | ((pop16(tf) << 16) & flags_high());
             tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u) | EFL_IF;
+            m->vnt = (u16)(f & 0x4000u);
             vif_set(m, tf, (f & EFL_IF) != 0);
             tf->eip = (tf->eip + in.len) & 0xFFFF;
             return;
         case V86_IRET:
-            tf->eip = pop16(tf);
-            tf->cs = pop16(tf);
-            f = pop16(tf);
+            if (in.opsize == 4) {               /* (IRETD: EIP, CS and EFLAGS a dword each, IP and CS's low words
+                                                   kept: V86 mode) */
+                tf->eip = pop16(tf);
+                pop16(tf);
+                tf->cs = pop16(tf);
+                pop16(tf);
+                f = pop16(tf);
+                tf->eflags = (tf->eflags & ~flags_high()) | ((pop16(tf) << 16) & flags_high());
+            } else {
+                tf->eip = pop16(tf);
+                tf->cs = pop16(tf);
+                f = pop16(tf);
+            }
             tf->eflags = (tf->eflags & ~0x0FD5u) | (f & 0x0FD5u) | EFL_IF;
+            m->vnt = (u16)(f & 0x4000u);
             vif_set(m, tf, (f & EFL_IF) != 0);
             return;
         case V86_HLT:                           /* (until an interrupt for it, or its timer's next period; GLOS's
@@ -4420,6 +4715,7 @@ static void turn(struct ndm *m)
         end(m, 255, "stopped");
     seq_due(m);
     m->owed += vpit_tick(&m->pit, timer_ticks());
+    pit_base(m);
     if (m->screen && !m->line && m->kick && timer_ticks() - m->kick_at >= 32) {
         m->kick_at = timer_ticks();             /* (its screen's changes go when its reader reads: ndm_read) */
         m->kick(m->kick_ctx);
@@ -4806,6 +5102,34 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         memcpy(block + bn, env, k);
         bn += k;
     }
+    {                                           /* (N6g.5) its profile's variables last, each in place of one of
+                                                   the same name, as session.c gives the system VM's programs theirs
+                                                   (PATH replaced, GLOSPROF=yes: the config suite's env cases) */
+        static struct bi_profile prof;          /* (block_mx held) */
+        const char *e;
+
+        if (name[0] && kcfg_profile(name, &prof) == 0)
+            for (e = prof.env; *e; e += strlen(e) + 1) {
+                const char *eq = strchr(e, '=');
+                u32 nl = eq ? (u32)(eq - e) + 1 : 0, k = (u32)strlen(e) + 1, at = 0;
+
+                if (!nl)
+                    continue;
+                while (at < bn) {               /* (the one of that name taken out) */
+                    u32 len = (u32)strlen((char *)block + at) + 1;
+
+                    if (len > nl && !memcmp(block + at, e, nl)) {
+                        memmove(block + at, block + at + len, bn - at - len);
+                        bn -= len;
+                    } else
+                        at += len;
+                }
+                if (bn + k + 1 > sizeof block)
+                    break;
+                memcpy(block + bn, e, k);
+                bn += k;
+            }
+    }
     block[bn] = 0;
     dos_m_init_env(&m->dos, m->mem, LOW_END, &dos_layout_machine, v, drive, 437, bn ? block : 0);
     kmutex_unlock(&block_mx);
@@ -4872,6 +5196,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     extended(m);
     fpu_fork(m->t);
     listed(m, 1);
+    if (m->split)
+        fg_m = m;                               /* (N6g.5: listed first: its end takes it off again) */
     kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s dir=%c:%s\n", m->name,
             dos_cur_psp(&m->dos), r.cs, r.ip, m->id, vdos ? "system" : "own", 'A' + (int)m->dos.cds.current,
             m->dos.cds.cwd[m->dos.cds.current]);  /* (its folder at its start: N6g.5's diagnostics) */
@@ -4909,7 +5235,19 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         da[0] = 0;
     if (name && name[0] && kcfg_profile_key(name, "autoexec", pa, sizeof pa) != 1)
         pa[0] = 0;
-    if ((da[0] || pa[0]) && cmdcom_path() && strlen(path) + strlen(tail ? tail : "") + 4 < sizeof ctail) {
+    b = strrchr(path, '\\');
+    b = b ? b + 1 : path;
+    {
+        u32 k;
+
+        for (k = 0; b[k] && k < sizeof dir - 1; k++)  /* (its name in capitals, dir as room for it) */
+            dir[k] = b[k] >= 'a' && b[k] <= 'z' ? (char)(b[k] - 32) : b[k];
+        dir[k] = 0;
+    }
+    if ((da[0] || pa[0] || !strcmp(dir, "DOSLFN.COM") || !strcmp(dir, "DOSLFN.EXE")) && cmdcom_path()
+        && strlen(path) + strlen(tail ? tail : "") + 4 < sizeof ctail) {
+        /* (N6g.5: DOSLFN through GLOS's COMMAND.COM too, whose EXEC runs dos21.c's note in its place, "long names are
+           built into GLOS", as the system VM's does: alone it loaded above this DOS's own long names in a machine) */
         if (da[0])
             n += (u32)ksnprintf(pre + n, sizeof pre - n, "CALL %s\n", da);
         if (pa[0] && n < sizeof pre)
@@ -4925,7 +5263,9 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
                 cwd = dir;
             }
         }
-        kprintf("GLOS-NDOS autoexec prog=%s dos=%s own=%s\n", name ? name : path, da[0] ? da : "-", pa[0] ? pa : "-");
+        if (da[0] || pa[0])
+            kprintf("GLOS-NDOS autoexec prog=%s dos=%s own=%s\n", name ? name : path, da[0] ? da : "-",
+                    pa[0] ? pa : "-");
         path = cmdcom_path(), tail = ctail;
     } else
         pre[0] = 0;
@@ -5012,8 +5352,11 @@ u32 ndm_read(struct ndm *m, char *buf, u32 room)
             if (!n && m->alt && !m->alt_done && room >= 16) {
                 memcpy(buf, "\x1b[?1049l", 8);
                 m->alt_done = 1;
+                m->hist_row = 0, m->hist_end = -2;
                 n = 8;
             }
+            if (!n && m->alt && m->alt_done && m->last_cols)
+                n = hist_lines(m, buf, room);
             return n;
         }
         return vtext_render(&m->vt, m->mem + TEXT_BASE, v_cols(m), v_rows(m), m->mem[0x485] ? m->mem[0x485] : 16,
@@ -5024,6 +5367,42 @@ u32 ndm_read(struct ndm *m, char *buf, u32 room)
     while (n < room && m->tail != m->head)
         buf[n++] = m->out[m->tail++ % OUT_RING];
     irq_restore(f);
+    return n;
+}
+
+/* (N6g.5) A seamless machine that took the screen has ended in a text mode: the screen it left, its rows to the last
+   that isn't blank, given to the shell's own screen after the alternate one closes, as DOS leaves a program's last
+   screen where it was (a game's exit text, an error after its mode is put back, CONIN's "MODE done": the Terminal's
+   term-run). Plain lines, the code page's characters in UTF-8, as many whole rows as room has. */
+static u32 hist_lines(struct ndm *m, char *buf, u32 room)
+{
+    char row[VTEXT_COLS + 1], u[VTEXT_COLS * 3 + 3];
+    u32 n = 0, c, w;
+
+    if (m->hist_end == -2) {
+        for (m->hist_end = (int)m->last_rows - 1; m->hist_end >= 0; m->hist_end--) {
+            for (c = 0; c < m->last_cols && m->last[(m->hist_end * m->last_cols + c) * 2] <= ' '; c++)
+                ;
+            if (c < m->last_cols)
+                break;
+        }
+    }
+    while (m->hist_row <= m->hist_end) {
+        for (c = 0; c < m->last_cols && c < VTEXT_COLS; c++) {
+            u8 ch = m->last[(m->hist_row * m->last_cols + c) * 2];
+            row[c] = (char)(ch < ' ' || ch == 0x7F ? ' ' : ch);     /* (no control characters to the terminal) */
+        }
+        while (c && row[c - 1] == ' ')
+            c--;
+        row[c] = 0;
+        w = (u32)cp_to_utf8(m->dos.cp ? m->dos.cp : 437, row, u, (int)sizeof u - 2);
+        if (n + w + 2 > room)
+            break;
+        memcpy(buf + n, u, w);
+        buf[n + w] = '\r', buf[n + w + 1] = '\n';
+        n += w + 2;
+        m->hist_row++;
+    }
     return n;
 }
 

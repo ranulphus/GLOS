@@ -38,6 +38,9 @@ u8 joy_in(void);                        /* a read of 201h */
 void joy_out(void);                     /* a write: the one-shots fire */
 int joy_int15(struct trapframe *tf, u32 ret_ip);         /* INT 15h AH=84h; 0: the BIOS's */
 void joy_tick(u32 now);                 /* every kernel tick: the TSC's rate, IRQ 0's */
+u32 joy_tsc_mhz(void);                  /* (N6g.5) the TSC's MHz, 0 none or not measured yet */
+int joy_pit_free(void);                 /* ... the PC's PIT channel 0 free-running (mode 2) */
+u16 joy_pit_count(void);                /* ... its count now */
 int joy_stat(char *b, u32 room);        /* glos joy */
 int joy_command(const char *args, char *why, u32 room);  /* glos joy a=X,Y b=X,Y buttons=NNNN | off */
 

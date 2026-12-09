@@ -2687,7 +2687,6 @@ static int vbe_bios(struct trapframe *from, const struct rmregs *r, struct rmreg
 }
 
 static void wr16(u32 lin, u32 v) { vm_wr8(lin, (u8)v), vm_wr8(lin + 1, (u8)(v >> 8)); }
-static void wr32(u32 lin, u32 v) { wr16(lin, v), wr16(lin + 2, v >> 16); }
 
 static void vbe_back(struct rmregs *r, const struct rmregs *k)  /* (what the BIOS left, the caller's stack kept) */
 {
@@ -2719,6 +2718,31 @@ static int dos_info(struct trapframe *from, struct rmregs *r)  /* 4F00h */
     return 1;
 }
 
+static void p16(u8 *b, u32 at, u32 v) { b[at] = (u8)v, b[at + 1] = (u8)(v >> 8); }
+
+/* A 4F01h block (the base's, as the BIOS answered it) made m's: GLOS's size, row, pages and clock; a linear
+   framebuffer only. (N6g.5: on a kernel buffer, for a machine's program as for the system VM's) */
+static void dos_info_patch(const struct dos_mode *m, u8 *b)
+{
+    u32 pages;
+    own_lfb_fix(b, d.vbe_mem);                  /* (M8: a VBE 1.2 ViRGE's base, the chip's window as its LFB) */
+    pages = d.vbe_mem / (m->pitch * m->h);
+    pages = pages ? pages - 1 : 0;
+    if (pages > 255)
+        pages = 255;
+    p16(b, 0x00, (u32)((b[0] | b[1] << 8) | 0x00C0u) & ~0x0300u);  /* (a linear framebuffer, no window; not doubled,
+                                                               not interlaced) */
+    b[0x02] = 0, b[0x03] = 0;                   /* (no windows: their attributes, granularity, size, */
+    p16(b, 0x04, 0), p16(b, 0x06, 0);           /* segments, function) */
+    p16(b, 0x08, 0), p16(b, 0x0A, 0), p16(b, 0x0C, 0), p16(b, 0x0E, 0);
+    p16(b, 0x10, m->pitch);
+    p16(b, 0x12, m->w), p16(b, 0x14, m->h);
+    b[0x1D] = (u8)pages;
+    p16(b, 0x32, m->pitch);                     /* (VBE 3.0's: the linear framebuffer's row, pages, clock) */
+    b[0x34] = (u8)pages, b[0x35] = (u8)pages;
+    p16(b, 0x3E, d.own[m->own].t.pclk_khz * 1000u), p16(b, 0x40, (d.own[m->own].t.pclk_khz * 1000u) >> 16);
+}
+
 static int dos_mode_info(struct trapframe *from, struct rmregs *r)     /* 4F01h */
 {
     struct dos_mode *m = dos_find(r->ecx);
@@ -2733,30 +2757,16 @@ static int dos_mode_info(struct trapframe *from, struct rmregs *r)     /* 4F01h 
         return 1;
     }
     vbe_back(r, &k);
-    {                                           /* (M8: a VBE 1.2 ViRGE's base, the chip's window as its LFB) */
-        u8 head[64];
+    {
+        u8 b[256];
         u32 i;
-        for (i = 0; i < 64; i++)
-            head[i] = vm_rd8(blk + i);
-        own_lfb_fix(head, d.vbe_mem);
-        for (i = 0; i < 64; i++)
-            vm_wr8(blk + i, head[i]);
+        for (i = 0; i < 256; i++)
+            b[i] = vm_rd8(blk + i);
+        dos_info_patch(m, b);
+        for (i = 0; i < 256; i++)
+            vm_wr8(blk + i, b[i]);
     }
-    pages = d.vbe_mem / (m->pitch * m->h);
-    pages = pages ? pages - 1 : 0;
-    if (pages > 255)
-        pages = 255;
-    wr16(blk + 0x00, (vm_rd16(blk) | 0x00C0u) & ~0x0300u);  /* (a linear framebuffer, no window; not doubled, not
-                                                               interlaced) */
-    vm_wr8(blk + 0x02, 0), vm_wr8(blk + 0x03, 0);           /* (no windows: their attributes, granularity, size, */
-    wr16(blk + 0x04, 0), wr16(blk + 0x06, 0);                /* segments, function) */
-    wr16(blk + 0x08, 0), wr16(blk + 0x0A, 0), wr32(blk + 0x0C, 0);
-    wr16(blk + 0x10, m->pitch);
-    wr16(blk + 0x12, m->w), wr16(blk + 0x14, m->h);
-    vm_wr8(blk + 0x1D, (u8)pages);
-    wr16(blk + 0x32, m->pitch);                 /* (VBE 3.0's: the linear framebuffer's row, pages, clock) */
-    vm_wr8(blk + 0x34, (u8)pages), vm_wr8(blk + 0x35, (u8)pages);
-    wr32(blk + 0x3E, d.own[m->own].t.pclk_khz * 1000u);
+    (void)pages;
     SET16(r->eax, 0x004F);
     return 1;
 }
@@ -2797,6 +2807,68 @@ static void retrace_wait(void)                  /* (4F07h's 80h: the next vertic
         ;
     for (n = 0; n < 400000u && !(inb(0x3DA) & 8); n++)
         ;
+}
+
+/* (N6g.5) GLOS's modes for a machine's DPMI program (ndm.c's vesa_video, the BIOS's calls its own, through the
+   screen machine): GLOS's numbers; whether a number is one, and its base's 4F02h BX; a 4F01h block made its; its
+   timing set after its base; the register calls while one is on; and GLOS's off at another mode set (the zoom a
+   BIOS leaves taken off). As display_vbe's for the system VM's, on the machine's own buffers. */
+u32 display_dos_modes(u16 *nums, u32 max)
+{
+    u32 i, n = 0;
+    for (i = 0; i < d.ndos && n < max; i++)
+        nums[n++] = d.dosm[i].num;
+    return n;
+}
+
+int display_dos_mode(u32 num, u32 *base_bx, u32 bx)
+{
+    struct dos_mode *m = dos_find(num);
+    if (!m)
+        return 0;
+    if (base_bx)
+        *base_bx = own_bios_bx(m->base | 0x4000u | (bx & 0x8000u));
+    return (int)m->base;
+}
+
+void display_dos_info(u32 num, u8 *blk)
+{
+    struct dos_mode *m = dos_find(num);
+    if (m)
+        dos_info_patch(m, blk);
+}
+
+int display_dos_own(u32 num)
+{
+    struct dos_mode *m = dos_find(num);
+    u32 pclk = 0;
+    if (!m)
+        return -1;
+    own_bios_mode_done(0x4F02, m->base);        /* (the ViRGE's window, M8) */
+    if (own_set(&d.own[m->own].t, m->bpp, m->pitch / (m->bpp / 8u), d.own[m->own].zoom, &pclk) != 0) {
+        kprintf("GLOS-DISPLAY dos error=mode-set num=%x %ux%ux%u machine=1\n", m->num, m->w, m->h, m->bpp);
+        return -1;
+    }
+    d.dos_cur = (u32)(m - d.dosm) + 1;
+    d.dos_x = d.dos_y = 0;
+    kprintf("GLOS-DISPLAY dos mode=%x %ux%ux%u pitch=%u zoom=%u pclk=%u machine=1\n", m->num, m->w, m->h, m->bpp,
+            m->pitch, d.own[m->own].zoom, pclk);
+    return 0;
+}
+
+int display_dos_regs(struct rmregs *r)
+{
+    u32 ax = r->eax & 0xFFFF;
+    if (!d.dos_cur || (ax != 0x4F03 && ax != 0x4F05 && ax != 0x4F06 && ax != 0x4F07))
+        return 0;
+    return display_vbe(0, r);                   /* (these touch no memory of the caller's) */
+}
+
+void display_dos_off(void)
+{
+    d.dos_cur = 0;
+    if (own_zoomed())
+        own_zoom_reset();
 }
 
 /* A DPMI program's INT 10h (from: its frame; r its registers, as rm_call has them): 1 if answered here, r as the

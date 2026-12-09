@@ -411,6 +411,12 @@ void joy_tick(u32 now)
     }
 }
 
+/* (N6g.5) For a machine's PIT read between ticks (ndm.c): the TSC's MHz once measured (0: none, or not yet); the
+   PC's channel 0 free-running as vjoy reads it (mode 2, at its rate), and its count */
+u32 joy_tsc_mhz(void) { return j.tsc && j.tsc_mult ? j.tsc_mhz : 0; }
+int joy_pit_free(void) { return pit_ours(); }
+u16 joy_pit_count(void) { return pit_latch(); }
+
 /* ---- glos joy */
 
 int joy_stat(char *b, u32 room)

@@ -56,6 +56,8 @@ static struct {
     u8 tx[TX];
     u32 tx_h, tx_n;
     u8 tx_status;                               /* the running status as sent */
+    u8 lent;                                    /* (N6g.5) 1 << MIDI_FM, 1 << MIDI_MPU: lent to a machine's program
+                                                   (midi_lend), the chip its own as a session's program's */
 } md;
 
 static u32 now_ms(void) { return (u32)(((unsigned long long)timer_ticks() * 125) >> 7); }
@@ -221,8 +223,8 @@ void midi_mpu_drain(void)
 {
     struct midi_msg m;
     u32 n, now;
-    if (!md.mpu || (!md.uart && md.mpu_sb))
-        return;
+    if (!md.mpu || (!md.uart && md.mpu_sb) || (md.lent & (1u << MIDI_MPU)))
+        return;                                 /* (N6g.5: lent, its bytes the machine's program's) */
     now = now_ms();
     for (n = 0; n < 64 && !(inb((u16)(md.mpu + 1)) & 0x80); n++) {
         u8 b = inb(md.mpu);
@@ -285,9 +287,9 @@ int midi_open(struct app *a, u32 port, int in)
         irq_restore(f);
         return MIDI_E_AWAY;
     }
-    if (in ? md.in_app != 0 : md.out[port].a != 0) {
+    if ((in ? md.in_app != 0 : md.out[port].a != 0) || (md.lent & (1u << (in ? MIDI_MPU : port)))) {
         irq_restore(f);
-        return MIDI_E_BUSY;
+        return MIDI_E_BUSY;                     /* (N6g.5: lent to a machine's program too) */
     }
     if (port == MIDI_MPU && mpu_mode(1) != 0) {
         irq_restore(f);
@@ -445,6 +447,48 @@ void midi_tick(void)
     if (!o->a && !md.in_app && !md.tx_n)        /* (closed, its last bytes sent) */
         mpu_mode(0);
 }
+
+/* (N6g.5) A machine's program reached the FM chip or the MPU-401 (port: MIDI_FM, MIDI_MPU): 0 if it may have the
+   chip itself, as a session's program has it (nobody else's: no app has it open, no other machine borrowed it),
+   GLOS's driver leaving it silent as a program expects to find it; -1 if not (there is none, or it is busy). Given
+   back by midi_unlend at the machine's end: every FM voice silenced (an app's next open sets the chip up again). */
+int midi_lend(u32 port)
+{
+    u32 f = irq_save();
+    int r = -1;
+
+    if ((port == MIDI_FM ? md.fm != 0 : port == MIDI_MPU && md.mpu != 0) && !(md.lent & (1u << port))
+        && !md.out[port].a && !(port == MIDI_MPU && md.in_app)) {
+        md.lent |= (u8)(1u << port);
+        if (port == MIDI_FM)
+            fm_leave();                         /* (if GLOS's driver had it: silent, an OPL2's) */
+        else if (md.uart)
+            mpu_mode(0);
+        r = 0;
+    }
+    irq_restore(f);
+    if (r == 0)
+        kprintf("GLOS-MIDI lent port=%s\n", port_name(port));
+    return r;
+}
+
+void midi_unlend(u32 port)
+{
+    u32 f = irq_save(), k;
+
+    if (port < MIDI_PORTS && (md.lent & (1u << port))) {
+        md.lent &= (u8)~(1u << port);
+        if (port == MIDI_FM)                    /* (every voice off, as the machine's program may have left them) */
+            for (k = 0; k < 9; k++) {
+                fm_out((u16)(0xB0 + k), 0);
+                if (md.fm == 3)
+                    fm_out((u16)(0x1B0 + k), 0);
+            }
+    }
+    irq_restore(f);
+}
+
+u16 midi_fm_port(void) { return md.fm ? md.fm_port : 0; }
 
 void midi_desktop(int on)
 {

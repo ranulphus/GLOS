@@ -382,6 +382,14 @@ def freedos_bin():
     return d
 
 
+# (N6g.5) The cases whose DOS programs are the system VM's own subject (every DOS program runs in a machine of its
+# own by default since then, [dos] machines = on): their native GLOS.CFG keeps [dos] machines = off. The shared
+# interrupt lines' DOS drivers (D4), the virtual Sound Blaster of the system VM (vsbdev.c: a machine has its own,
+# the ndos suite's), the MPU-401 hidden from a session, and the real card handed to a session ([sound] virtual =
+# off: a machine always has its virtual card).
+SYSVM_CASES = r"(sharedos|shareres|sharestuck|mpuhide|vsb)-|audio-.*-real\b"
+
+
 def native_args(name, args, own_shell=False, cwd=None):
     """run.py's arguments for the case's native run: its files, RUN.BAT's lines and GLOS.EXE's flags made a disk
     GLOS starts from (tools/ndos/native-image.sh), given as --hdd. AUTOEXEC.BAT, which GLOS's shell runs at the
@@ -504,6 +512,18 @@ def native_args(name, args, own_shell=False, cwd=None):
             files = [f for f in files if f not in own]
         if not re.search(r"(?im)^\s*blaster\s*=", text):
             text = text + ("" if not text or text.endswith("\n") else "\r\n") + "[sound]\r\nblaster = %s\r\n" % blaster[-1]
+        with open(os.path.join(work, "GLOS.CFG"), "w", newline="") as f:
+            f.write(text)
+        files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
+    if re.match(SYSVM_CASES, name):             # (N6g.5: a case of the system VM's own devices: its DOS programs there)
+        own = [f for f in files if "=" in f and f.split("=", 1)[1].upper() == "/TEST/GLOS.CFG"]
+        text = ""
+        if own:
+            src = own[0].split("=", 1)[0]
+            text = open(src if os.path.isabs(src) else os.path.join(ROOT, src), newline="").read()
+            files = [f for f in files if f not in own]
+        if not re.search(r"(?im)^\s*machines\s*=", text):
+            text = text + ("" if not text or text.endswith("\n") else "\r\n") + "[dos]\r\nmachines = off\r\n"
         with open(os.path.join(work, "GLOS.CFG"), "w", newline="") as f:
             f.write(text)
         files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
@@ -1387,18 +1407,18 @@ def cache(profile, boot):
     try:
         if agent.listening():
             j0 = js()
-            agent.ssh("C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
-            agent.ssh("C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
             j1 = js()
             rc, st_out, _ = agent.ssh("glos stat")
             rc2, mem_out, _ = agent.ssh("glos mem")
             checks["agent-on"] = j0.get("mode") == "on" and j0.get("buffer") == 4096 and j1.get("hits", 0) > 0 \
                 and json.loads(st_out)["mem"]["cache_kb"] > 0 and re.search(r"\ncache kb=[1-9]", mem_out) is not None
             agent.ssh("glos config set cache enabled verify")
-            agent.ssh("C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
             j2 = js()
             agent.ssh("glos config set cache enabled count")
-            agent.ssh("C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")
+            agent.ssh("glos run C:\\TEST\\DISKRD.EXE C:\\TEST\\GLOSK.BIN 0")    # (N6g.5: INT 13h, the system VM's)
             rc, lbas, _ = agent.ssh("glos cache lbas")
             agent.ssh("glos config set cache enabled off")
             j3 = js()
@@ -6226,15 +6246,15 @@ def ssh_case(profile, card):
             and slow.wait(timeout=120) == 255
         # (N6g.5) A machine the shell starts for a line has a job number too: glos ps lists it, glos kill N ends
         # it (its client 255). (glos reboot refused while it runs: reboot_case)
-        mach = subprocess.Popen(opts + ["glos@127.0.0.1", "WAITSEC 100"], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        mach = subprocess.Popen(opts + ["glos@127.0.0.1", "WAITSEC 100" if NATIVE else "glos ver"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)    # (hosted: no machines)
         t2, mseq = time.time(), None
-        while time.time() - t2 < 120 and mseq is None:
+        while NATIVE and time.time() - t2 < 120 and mseq is None:
             m = re.search(r"^job (\d+) running machine \S*WAITSEC(\.COM)? 100$", ssh("glos ps")[1], re.M | re.I)
             mseq = int(m[1]) if m else None
             time.sleep(0.5)
-        checks["machine-kill-seq"] = mseq is not None and ssh("glos kill %d" % mseq)[0] == 0 \
-            and mach.wait(timeout=120) == 255
+        checks["machine-kill-seq"] = not NATIVE or (mseq is not None and ssh("glos kill %d" % mseq)[0] == 0
+                                                    and mach.wait(timeout=120) == 255)
         if not checks["machine-kill-seq"]:
             info += " mseq=%r ps=%r" % (mseq, ssh("glos ps")[1][:300])
         rc, _, err = ssh("glos kill 9999")
@@ -8695,7 +8715,7 @@ def gpu_case(profile, vcard, card):
         # A session between frames: their VRAM out and back, the frames still right.
         a = start(app + "draw A 40 40 40 200 120")
         checks["a-again"] = until("A")
-        rc, o, _ = agent.ssh("C:\\TEST\\ECHOARGS.EXE beside a GL window")
+        rc, o, _ = agent.ssh("glos run C:\\TEST\\ECHOARGS.EXE beside a GL window")    # (N6g.5: the system VM's session)
         checks["session"] = rc == 7 and bool(state("display on mode="))
         checks["after-session"] = picture("A")
         checks["vram-out-in"] = "GLOS-MGA vram-out app=" in agent.log() and "GLOS-MGA vram-in app=" in agent.log()
@@ -8762,7 +8782,7 @@ def gpu_case(profile, vcard, card):
         checks["full-picture-2"] = whole(shot("full-2"), WIN_COLOUR["C"], 2 * 120 * 120 + 2000)
         # A session meanwhile: the card is its program's, and the desktop's again after, the window shown as it is
         # once more (its buffers went out to memory and came back).
-        checks["full-session"] = agent.ssh("C:\\TEST\\ECHOARGS.EXE over the full-screen window")[0] == 7
+        checks["full-session"] = agent.ssh("glos run C:\\TEST\\ECHOARGS.EXE over the full-screen window")[0] == 7
         checks["full-on-after-session"] = scan("on", base + 3)
         time.sleep(1)
         checks["full-picture-3"] = whole(shot("full-3"), WIN_COLOUR["C"], 2 * 120 * 120 + 2000)
@@ -11369,8 +11389,9 @@ def api_midi_case(profile, vcard, card, sound="sb16"):
         time.sleep(3)                           # (some Cs first)
         st = agent.ssh("glos audio")[1]
         checks["playing"] = re.search(r"midi out port=fm app=\d+ queued=\d+ played=\d+ late=\d+ voices=\d+", st) is not None
-        rc, o, _ = agent.ssh("C:\\TEST\\FMTEST.EXE 388 330 1500")      # a session: the chip is its program's
-        checks["session"] = rc == 0 and "found=1 notes=1" in o
+        rc, o, _ = agent.ssh("glos run C:\\TEST\\FMTEST.EXE 388 330 1500")     # a session: the chip is its program's
+        checks["session"] = rc == 0 and "found=1 notes=1" in o     # (N6g.5: the system VM's, glos run's: a machine's
+                                                # program borrows the chip only while no app has it, midi_lend)
         checks["run"] = p.wait(timeout=600) == 0
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
@@ -11580,7 +11601,9 @@ def nboot_dos_case(profile, card, bios=False):
     tag = "nboot2b" if bios else "nboot2"
     img = os.path.join(ROOT, "out", tag + "-img-" + profile, "c.img")
     os.makedirs(os.path.dirname(img), exist_ok=True)
-    cfg = batfile("%s-%s/GLOS.CFG" % (tag, profile), ["; jobs.py nboot: NB2 (SNTP on: the clock, as every run's)"])
+    cfg = batfile("%s-%s/GLOS.CFG" % (tag, profile), ["; jobs.py nboot: NB2 (SNTP on: the clock, as every run's)",
+                                                      "[dos]", "machines = off"])     # (N6g.5: the system VM's own
+                                                      # DOS is this case's: its console by glos type, DOSDIFF's answers)
     # C:\AUTOEXEC.BAT as a DOS start and a native one share it: install.py's lines that start GLOS from DOS, which
     # natively (DOS's OS_NAME=GLOS) are skipped (the 486's, 2026-12-03: "cannot start: v86" at every native start)
     sys.path.insert(0, os.path.join(ROOT, "tools", "floppy"))
@@ -14116,7 +14139,7 @@ def ndos_auto_case(profile, card):
             got = re.findall(r"HX-I2F tsr=(\d)", agent.log()[since:])
             checks["tsr-machine"] = got[-1:] == ["1"]
             since = len(agent.log())
-            out("C:\\TEST\\I2FCHK.EXE CHECK")
+            out("glos run C:\\TEST\\I2FCHK.EXE CHECK")     # (N6g.5: the system VM's, glos run's)
             got2 = re.findall(r"HX-I2F tsr=(\d)", agent.log()[since:])
             checks["tsr-system-vm"] = got2[-1:] == ["0"]
             if not (checks["tsr-machine"] and checks["tsr-system-vm"]):
@@ -14474,7 +14497,7 @@ def ndos_vds_case(profile, card):
                                           r[1][-200:] if not fails else "")
     try:
         if checks["listen"]:
-            judged("system-vm", agent.ssh("C:\\TEST\\VDSTEST.EXE none"), ["absent"])
+            judged("system-vm", agent.ssh("glos run C:\\TEST\\VDSTEST.EXE none"), ["absent"])   # (N6g.5: glos run's)
             out = {}
 
             def run_machine():
@@ -15468,14 +15491,17 @@ def ndos_text_case(profile, card):
             # Seamless (/S, the shell's way): a stream until the screen is taken, then the alternate screen.
             sm = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE"],
                                 capture_output=True, timeout=300).stdout
-            g2, c2, _, _ = xterm_screen(sm)
-            checks["seamless-mode"] = sm.startswith(b"\x1b[?1049h") and sm.rstrip().endswith(b"\x1b[?1049l") \
-                and bytes(g2[2][x][0] for x in range(5, 18)) == b"Hello, screen" and c2 == (20, 30)
+            e = sm.rfind(b"\x1b[?1049l")         # (N6g.5: after it, its last text screen's lines, kept in the history)
+            g2, c2, _, _ = xterm_screen(sm[:e] if e >= 0 else sm)
+            checks["seamless-mode"] = sm.startswith(b"\x1b[?1049h") and e > 0 \
+                and bytes(g2[2][x][0] for x in range(5, 18)) == b"Hello, screen" and c2 == (20, 30) \
+                and b"Hello, screen" in sm[e:]
             lt = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos ndos run /S C:\\TEST\\SCRDRAW.EXE late"],
                                 capture_output=True, timeout=300).stdout
             k = lt.find(b"\x1b[?1049h")
-            g3, _, _, _ = xterm_screen(lt[k:] if k >= 0 else b"")
-            checks["seamless-late"] = lt.startswith(b"plain line\r\n") and k > 0 and lt.rstrip().endswith(b"\x1b[?1049l") \
+            e = lt.rfind(b"\x1b[?1049l")
+            g3, _, _, _ = xterm_screen(lt[k:e] if 0 <= k < e else b"")
+            checks["seamless-late"] = lt.startswith(b"plain line\r\n") and 0 < k < e \
                 and bytes(g3[4][x][0] for x in range(4)) == bytes([0xC9, 0xCD, 0xCD, 0xBB]) and g3[5][10] == (0x01, 0x8C)
             tt = agent.ssh("glos ndos run /S C:\\TEST\\TIMERTST.EXE 100")
             checks["seamless-plain"] = tt[0] == 0 and "TIMERTST hz=100" in tt[1] and "\x1b[" not in tt[1]
@@ -15729,7 +15755,8 @@ def apps_case(profile, card):
         rc, out, _ = agent.ssh(app + "twice")
         checks["twice"] = rc == 0 and "APP-TWICE r=5 reason=1" in out
         checks["exit-code"] = agent.ssh(app + "exit 23")[0] == 23
-        agent.ssh("C:\\TEST\\COMMAND.COM /C " + app + "exit 9")   # (through COMMAND.COM: not GLOS's own child;
+        agent.ssh("glos run C:\\TEST\\COMMAND.COM /C " + app + "exit 9")   # (through COMMAND.COM: not GLOS's own child;
+                                                # N6g.5: the system VM's, glos run's: in a machine there is no API
                                                 # refused, in the log. A line with > NUL was COMMAND.COM's whole
                                                 # until S4b; now the shell does that itself)
         n0 = agent.log().count("GLOS-APP start ")

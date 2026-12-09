@@ -8,6 +8,9 @@ said GAMES scanned folders=1 games=5 added=5
 key enter
 said GAMES playing Blip
 said GAMES ended Blip code=7 times=1
+# (N6g.5: a DOS game the library starts has a Terminal window of its own, which goes with it: the next key is the
+# library's once it has)
+gone "BLIP - Terminal"
 key enter
 said GAMES playing Blip
 said GAMES ended Blip code=7 times=2

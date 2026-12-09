@@ -14,6 +14,8 @@ void gdbp_return(struct trapframe *tf); /* on the way back to a client: stops it
 void gdbp_became_app(struct thread *t, void *app, u32 job);     /* the VM thread's program is an app now */
 void gdbp_app_end(void *app, u32 code); /* an app has ended */
 void gdbp_job_end(u32 job, u32 code);   /* a job has ended (the agent's word, with its exit code) */
+struct thread;
+void gdbp_thread_end(struct thread *t, u32 code);   /* (N6g.5) a machine's program has ended (its thread) */
 /* API 2.0's DEBUG (kernel/app/api2dbg.c). */
 int gdbp_arm_job(u32 job);              /* the job stops at its program's first 32-bit code, for its debugger */
 int gdbp_attach_job(u32 job, struct thread *t, void *app, void (*send)(const u8 *d, u32 n), void (*wake)(void));

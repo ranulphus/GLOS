@@ -42,5 +42,8 @@ u16 cmi8738_fm_legacy(void);                    /* an older chip's FM, at the le
 u16 cmi8738_mpu_legacy(void);                   /* ... and its MPU-401 (330h) */
 
 u16 midi_mpu_port(void);                /* the MPU-401 GLOS uses (0: none) */
+u16 midi_fm_port(void);                 /* (N6g.5) the FM chip's (0: none) */
+int midi_lend(u32 port);                /* (N6g.5) MIDI_FM or MIDI_MPU lent to a machine's program: 0, or -1 */
+void midi_unlend(u32 port);             /* ... given back (the FM chip silenced) */
 
 #endif

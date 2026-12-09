@@ -36,6 +36,10 @@ void ndm_job(struct ndm *m, u32 seq, const char *line);
 int ndm_kill_job(u32 seq);
 u32 ndm_jobs(char *buf, u32 room);
 int ndm_busy(void);
+struct thread;
+struct dpmi_ctx;
+int ndm_thread_dpmi(const struct thread *t, struct dpmi_ctx **ctx);    /* (N6g.5, glos gdb) a machine's thread: 1 */
+int ndm_thread_ending(const struct thread *t);                          /* ... ending or gone */
 u32 ndm_id(const struct ndm *m);
 struct iso_vol;
 int ndm_cd_open(const struct iso_vol *v);      /* a machine has a file open on that CD volume (N6g.2) */

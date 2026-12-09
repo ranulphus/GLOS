@@ -2037,6 +2037,46 @@ and the no-terminal path's checks all ask it):
 - **`[program X] machine`** is `auto|1|0`, `auto` by default: auto follows `[dos] machines` and the kind. Before,
   the Control Panel showed `0` for every program, which would now pin it to the system VM.
 
+**What the gate found with the flip on (2026-12-08), fixed:**
+- **FM and MIDI in machines:** a machine had no FM chip and no MPU-401, so a game's music was silent (FMTEST:
+  found=0). Now the first machine whose program reaches the AdLib's 388h-38Bh (or its Sound Blaster's FM
+  registers) or the MPU-401's 330h/331h borrows the PC's own chip, as a session's program has it in the system VM
+  (`chip_mine`, `midi_lend`: only while no app has it open; GLOS's MIDI leaves the FM chip silent and refuses apps
+  meanwhile). It keeps the chip to its end, when every FM voice is silenced (`midi_unlend`). Another machine finds
+  none there meanwhile, as on a PC without one.
+- **CPU detection on a CPU without VME (the 486):** a machine's emulated PUSHF showed IOPL 0 and NT clear, which
+  reads as a 286 ("DOSLFN ... Requires at least a 386"). It now shows IOPL 3 and the machine's own NT, as the
+  system VM does. PUSHFD, POPFD and IRETD (66h) used to move the stack by 2; they move it by 4, with AC (a 486's
+  test) and ID (where the CPU has CPUID) in the high word.
+- **DOSLFN** started as a machine's program goes through GLOS's COMMAND.COM, whose EXEC runs the "long names are
+  built into GLOS" note in its place, as the system VM's does.
+- **A program's last text screen stays:** a seamless machine that took the screen and ends in a text mode leaves
+  its screen's rows in the terminal's history after the alternate screen closes (`hist_lines`), as DOS leaves a
+  program's last screen: a game's exit text, an error printed after the mode is put back.
+- **DPMI 0800h on the card** takes the screen first (DOS-GL maps its apertures before its mode set).
+- **A profile's variables** (`[program X] env`) reach a machine's program too, each in place of the shell's of the
+  same name, as session.c gives the system VM's (the config suite's env cases).
+- **`[memory] ems`** applies to machines: off, no EMM in any; a size, each machine's most.
+- **The game port and the BIOS's joystick** (INT 15h 84h, vjoy.c's) are the machine's a window's focus says; with
+  none said, the one with the PC's screen, or the only machine running. INT 15h 86h, the BIOS's wait, sleeps (it
+  returned at once: a program's pace too fast).
+- **The PC's keyboard and mouse** (and `glos key`, `glos type`, `glos mouse`, and the kill hotkey): with no desktop
+  they go to the machine with the screen; else, while the system VM runs no job of its own, to the foreground
+  machine (`fg_m`: the last started with no terminal, as `ssh pc PROG` starts it), as the system VM's job had them.
+- **`glos gdb`** stops the next DPMI program in a machine as in the system VM: its thread becomes the debugger's
+  target, its memory read through its machine's DPMI context, its stop let go when its machine ends.
+- **GLOS's own VESA modes** (display modes M7: 960x540, 1920x1080 and the rest) for a machine's DPMI program: 4F00h's
+  list gains GLOS's numbers, 4F01h describes them (the base's block made theirs, `display_dos_info`), 4F02h sets
+  the base by the card's BIOS and GLOS's timing after it (`display_dos_own`); 4F03h and 4F05h-4F07h are GLOS's
+  while one is on; another mode set, or the screen given back, turns it off with its zoom (`display_dos_off`).
+  Switched away from and back (N6f.2), it is set again the same way.
+- **Ctrl+Alt+Del and `glos reboot`** wait for machines' jobs too.
+- **Tests of the system VM's own devices** keep `[dos] machines = off` (jobs.py's `SYSVM_CASES`: the shared
+  interrupt lines' DOS drivers, the system VM's virtual Sound Blaster, the MPU-401 hidden from a session, and the
+  real card handed to a session; nboot's image, the system VM's own DOS). Steps of the system VM go by `glos run`.
+  With `[sound] virtual = off` the real card is handed to a session's program in the system VM; a machine always
+  has its virtual card.
+
 **Part two, the desktop's programs** (the owner's choice of 2026-12-08: "Terminal window for desktop-launched DOS
 programs by default, but can be a launcher/shortcut configurable option to start it fullscreen. If launched from a
 fullscreen terminal/app then the DOS program should also start fullscreen."):

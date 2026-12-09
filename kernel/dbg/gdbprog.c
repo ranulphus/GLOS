@@ -42,6 +42,9 @@
 #include "gdbprog.h"
 #include "io.h"
 #include "kprintf.h"
+#include "ndm.h"
+#include "sched.h"
+#include "timer.h"
 #include "vm.h"
 
 #define PKT 1024
@@ -62,6 +65,7 @@ static struct {
     struct trapframe *tf;               /* the stopped program's registers: `frame`, or 0 */
     struct trapframe frame;
     struct thread *thread;              /* whose stops these are; 0: the VM thread's (the program in front) */
+    u8 machine;                         /* (N6g.5) ... a machine's thread: its DPMI context its machine's (m->dpmi) */
     void *app;                          /* ... the app whose first thread that is, or 0 */
     u32 job;                            /* only this job's program (its number); 0: whatever runs (glos gdb) */
     struct waitq wq;                    /* where an app's thread waits, stopped */
@@ -102,6 +106,11 @@ static struct thread *target(void) { return g.thread ? g.thread : vm.thread; }
    the app's first thread. */
 static int mine(void)
 {
+    if (g.armed && !g.thread && !g.job && current != vm.thread && ndm_thread_dpmi(current, 0)) {
+        g.thread = current;                     /* (N6g.5: glos gdb's next program is in a machine of its own: its
+                                                   thread the debugger's from here) */
+        g.machine = 1;
+    }
     if (current != target())
         return 0;
     return current != vm.thread || !g.job || agent_job_seq(agent_vm_job()) == g.job;
@@ -137,6 +146,10 @@ static void stop(struct trapframe *tf, int sig)
                 thread_block(&vm.waitq);
         }
         killed = vm.kill_req != 0;
+    } else if (g.machine) {                     /* (N6g.5: a machine's thread; its kill seen within a quarter second) */
+        while (g.stopped && !ndm_thread_ending(current))
+            thread_wait(&g.wq, timer_ticks() + 256);
+        killed = ndm_thread_ending(current);
     } else {
         while (g.stopped && !app_ending(g.app))
             thread_block(&g.wq);
@@ -183,7 +196,15 @@ static void ended(u32 code)
     g.armed = g.want_stop = g.step = g.based = 0;
     g.stopped = 0;
     g.thread = 0;
+    g.machine = 0;
     g.app = 0;
+}
+
+/* (N6g.5) A machine's thread's program has ended (ndm.c's end): glos gdb's, if it was */
+void gdbp_thread_end(struct thread *t, u32 code)
+{
+    if (g.machine && g.thread == t)
+        ended(code);
 }
 
 void gdbp_program_end(u32 code)
@@ -280,8 +301,12 @@ static u8 *at(u32 a, u32 n)
 static u32 prog_copy(void *dst, const void *src, u32 n)
 {
     u32 f = irq_save(), r;
-    struct dpmi_ctx *was = dctx;
-    dpmi_ctx_load(target()->ctx);
+    struct dpmi_ctx *was = dctx, *c = target()->ctx;
+    if (g.machine && (!ndm_thread_dpmi(target(), &c) || !c)) {   /* (N6g.5: a machine's thread's ctx is the machine) */
+        irq_restore(f);
+        return 1;
+    }
+    dpmi_ctx_load(c);
     r = ucopy(dst, src, n);
     dpmi_ctx_load(was);
     irq_restore(f);

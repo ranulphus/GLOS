@@ -73,6 +73,15 @@ struct trapframe;
 struct rmregs;
 int display_vbe(struct trapframe *from, struct rmregs *r);      /* (display modes M7) a DPMI program's INT 10h:
                                                                    GLOS's own modes in its VBE; 1 if answered */
+/* (N6g.5) GLOS's modes for a machine's DPMI program (ndm.c): their numbers; a number's base (0: not GLOS's) and the
+   base's 4F02h BX; a 4F01h block made a mode's; its timing after its base's set (0, or -1); the register calls
+   (4F03h, 4F05h-4F07h) while one is on (1 answered); GLOS's off at another mode set */
+u32 display_dos_modes(u16 *nums, u32 max);
+int display_dos_mode(u32 num, u32 *base_bx, u32 bx);
+void display_dos_info(u32 num, u8 *blk);
+int display_dos_own(u32 num);
+int display_dos_regs(struct rmregs *r);
+void display_dos_off(void);
 void display_cfg_settled(void);
 int display_text(u32 cols, u32 rows);           /* (M10) the PC's text screen at that size (a thread that may wait) */
 int display_text_wide(void);                    /* (M10) a text mode GLOS set other than 80x25 is on */

@@ -17,6 +17,8 @@ struct vpit {
     u32 reload;                         /* 1 to 65536 */
     u32 acc, frac;                      /* counts into the period (and 1024ths of one) ... */
     u32 at;                             /* ... at this kernel tick */
+    u32 fine;                           /* (N6g.5) counts since that tick, at most a tick's, as its caller measured
+                                           them for a read (vpit_fine): the count read between ticks moves */
 };
 
 void vpit_reset(struct vpit *p, u32 now);       /* the BIOS's: 65536 (18.2 Hz), mode 3 */
@@ -27,5 +29,6 @@ u32 vpit_until(const struct vpit *p);           /* kernel ticks to the period's 
 u8 vpit_read(struct vpit *p);                   /* port 40h */
 void vpit_write(struct vpit *p, u8 v, u32 now); /* port 40h */
 void vpit_control(struct vpit *p, u8 v);        /* port 43h: channel 0's (the others' ignored) */
+void vpit_fine(struct vpit *p, u32 counts);     /* (N6g.5) counts since its last tick, for the next read or latch */
 
 #endif

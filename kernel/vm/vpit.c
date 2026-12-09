@@ -11,13 +11,17 @@ void vpit_reset(struct vpit *p, u32 now)
     p->reload = 0x10000;
     p->acc = p->frac = 0;
     p->at = now;
+    p->fine = 0;
 }
+
+void vpit_fine(struct vpit *p, u32 counts) { p->fine = counts; }
 
 u32 vpit_tick(struct vpit *p, u32 now)
 {
     u32 n = now - p->at, k;
 
     p->at = now;
+    p->fine = 0;
     if (n > 2048)
         n = 2048;
     p->acc += n * (VPIT_HZ / 1024);
@@ -39,7 +43,7 @@ u32 vpit_until(const struct vpit *p)
 /* The counter now. */
 static u16 count(const struct vpit *p)
 {
-    u32 c = p->acc;
+    u32 c = (p->acc + p->fine) % p->reload;     /* (N6g.5: its caller's measure since the tick too) */
 
     if (p->mode == 3) {                         /* a square wave counts down twice a period, by twos */
         c *= 2;
@@ -74,6 +78,7 @@ static void load(struct vpit *p, u32 c, u32 now)
     p->reload = c ? c : 0x10000;
     p->acc = p->frac = 0;
     p->at = now;
+    p->fine = 0;
 }
 
 void vpit_write(struct vpit *p, u8 v, u32 now)

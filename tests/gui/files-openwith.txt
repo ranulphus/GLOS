@@ -4,7 +4,8 @@
 # With on the file again has the program in its list, chosen.
 # (The program here is a batch file that says a word and ends: one of GLOS's own would leave its window on Loop
 # A's desktop, where the scripts after this one are played. No other script opens a .DAT file. While it runs it
-# is a DOS program with the keyboard: the script waits for its end, settle, before it types on.)
+# is a DOS program with the keyboard: the script waits for its end, settle, before it types on. N6g.5: natively a
+# DOS program the browser starts has a Terminal window of its own, which goes with it: waited for too.)
 run FILES.EXE -browse C:\FM
 wait "C:\FM - Files"
 key home
@@ -22,6 +23,7 @@ shot other "Open With"
 key enter
 gone "Open With"
 settle
+gone "HELLO - Terminal"
 key alt+f w
 wait "Open With"
 shot kept "Open With"
