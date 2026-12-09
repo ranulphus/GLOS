@@ -540,6 +540,7 @@ static int flag_arg(const char *a)
 static void opt_str(char *dst, unsigned n, const char *v);
 
 static char cfg_blaster[48];                    /* [sound] blaster = ..., in place of the environment's BLASTER */
+static unsigned char profiles_full;            /* (the profiles' table full: said once) */
 
 /* The BIOS's hard disks (INT 13h 08h, 41h, 48h; the count at 0040:0075) and
    whether SMARTDRV is there (INT 2Fh 4A10h): the disk cache's (bootinfo v5).
@@ -1143,8 +1144,10 @@ static void read_cfg(const char *argv0, int shell_keys)
             if (!strnicmp(k, "[program", 8) && (e = strchr(k, ']')) != NULL) {
                 *e = 0;
                 for (v = k + 8; *v == ' ' || *v == '\t'; v++) ;
-                if (*v && !(prof = profile_slot(v)))
-                    say("GLOS-WARN cfg-profiles max=%d", BI_PROFILES);
+                if (*v && !(prof = profile_slot(v)) && !profiles_full++)
+                    say("GLOS-WARN cfg-profiles max=%d", BI_PROFILES);      /* (once: the kernel reads every
+                                                   section itself once it starts, these are for before; bench A's 36
+                                                   [program] pins said it 20 times on the screen, 2026-12-09) */
             }
             continue;
         }
