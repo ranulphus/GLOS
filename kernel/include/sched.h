@@ -53,6 +53,7 @@ struct thread {
     u8 *fpu;                            /* ... and its FPU state (FNSAVE's 108 bytes) while it isn't in the FPU */
     u32 prof_runs;                      /* glos pmc prof (branch prof-diag): times switched to, and TSC cycles run */
     u64 prof_cyc;
+    u8 stack_warned;                    /* (2026-12-09) its stack ran low once: said (cpu.c's trap path) */
 };
 void sched_prof_reset(void);
 u32 sched_prof_dump(char *buf, u32 max);
@@ -68,6 +69,11 @@ extern struct thread *current;
 void sched_init(void);                  /* the caller becomes the idle thread */
 void sched_idle(void) __attribute__((noreturn));
 struct thread *thread_create(const char *name, int prio, void (*fn)(void *), void *arg);
+/* ... with a stack of its own size (SHELL_STACK: a shell session's, whose lines start machines on it) */
+struct thread *thread_create_sized(const char *name, int prio, void (*fn)(void *), void *arg, u32 stack);
+#define SHELL_STACK 32768u                  /* (bench A, 2026-12-09: a shell thread's line starting a machine reached
+                                               15.7 KB of 16 with the RTC's tick nested on it; past it, the heap's
+                                               block below was overwritten, and the heap grew until it was full) */
 struct thread *thread_new(const char *name, int prio, void (*fn)(void *), void *arg, int user);
                                         /* the same, 0 without memory; user: TU_ (a suspended start: thread_go) */
 void thread_go(struct thread *t);       /* a thread_new() thread becomes ready (interrupts off) */

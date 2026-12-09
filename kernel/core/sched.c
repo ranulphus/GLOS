@@ -294,21 +294,21 @@ static void thread_start(void)
     thread_exit();
 }
 
-struct thread *thread_new(const char *name, int prio, void (*fn)(void *), void *arg, int user)
+static struct thread *thread_new_sized(const char *name, int prio, void (*fn)(void *), void *arg, int user, u32 size)
 {
     struct thread *t = kmalloc(sizeof *t);
     u32 *sp, f;
     if (!t)
         return NULL;
     memset(t, 0, sizeof *t);
-    if (!(t->stack = kmalloc(THREAD_STACK)) || (user && !(t->fpu = kmalloc(108)))) {
+    if (!(t->stack = kmalloc(size)) || (user && !(t->fpu = kmalloc(108)))) {
         if (t->stack)
             kfree(t->stack);
         kfree(t);
         return NULL;
     }
     *(u32 *)t->stack = CANARY;
-    t->stack_top = (u32)t->stack + THREAD_STACK;
+    t->stack_top = (u32)t->stack + size;
     t->esp0 = t->stack_top;
     t->prio = (u8)prio;
     t->name = name;
@@ -332,7 +332,24 @@ struct thread *thread_new(const char *name, int prio, void (*fn)(void *), void *
     return t;
 }
 
+struct thread *thread_new(const char *name, int prio, void (*fn)(void *), void *arg, int user)
+{
+    return thread_new_sized(name, prio, fn, arg, user, THREAD_STACK);
+}
+
 void thread_go(struct thread *t) { wake(t); }
+
+struct thread *thread_create_sized(const char *name, int prio, void (*fn)(void *), void *arg, u32 stack)
+{
+    struct thread *t = thread_new_sized(name, prio, fn, arg, TU_NONE, stack);
+    u32 f;
+    if (!t)
+        return NULL;
+    f = irq_save();
+    wake(t);
+    irq_restore(f);
+    return t;
+}
 
 struct thread *thread_create(const char *name, int prio, void (*fn)(void *), void *arg)
 {

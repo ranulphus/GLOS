@@ -1360,12 +1360,18 @@ static long kind_rd(void *ctx, unsigned long off, void *buf, unsigned long n)
 int vdos_file_kind(struct fsv_vol *v, const char *path)
 {
     struct fsv_file f;
+    unsigned char *buf;
     int k;
 
-    if (!v || fsv_open(v, path, FSV_READ, FSV_DENY_NONE, &f) != 0)
+    if (!v || !(buf = kmalloc(DOS_EXE_KIND_BUF)))
         return -1;
-    k = dos_exe_glos_kind(kind_rd, &f);
+    if (fsv_open(v, path, FSV_READ, FSV_DENY_NONE, &f) != 0) {
+        kfree(buf);
+        return -1;
+    }
+    k = dos_exe_glos_kind(kind_rd, &f, buf, DOS_EXE_KIND_BUF);
     fsv_close(&f);
+    kfree(buf);
     return k;
 }
 

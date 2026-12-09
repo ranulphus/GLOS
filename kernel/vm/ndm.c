@@ -763,8 +763,13 @@ static int m_kind_of(void *ctx)
     char full[128];
     int d, k = -1;
 
-    if (q->image)
-        k = dos_exe_glos_kind(img_rd, q);
+    if (q->image) {
+        unsigned char *buf = kmalloc(DOS_EXE_KIND_BUF);
+
+        if (buf)
+            k = dos_exe_glos_kind(img_rd, q, buf, DOS_EXE_KIND_BUF);
+        kfree(buf);
+    }
     else if (dos_resolve(&q->m->dos.cds, q->m->dos.cp, q->path, &d, full, sizeof full) == 0)
         k = vdos_file_kind(q->m->dos.vol[d], full);
     return q->kind = k < 0 ? 0 : k;

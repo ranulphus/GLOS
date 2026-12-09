@@ -432,8 +432,32 @@ static void trap_dispatch_body(struct trapframe *tf);
 
 /* (glos pmc prof: the cycles each trap takes here, by vector and by where it came from: a thread switch inside counts
    the threads that ran meanwhile too, which a busy program loses as well) */
+/* A thread's stack running low, seen at each trap and interrupt that lands on it: said once for the thread (GLOS-WARN
+   stack-low) under 2 KB left, and a panic that says why under 128 bytes, not the heap's block below it overwritten
+   in silence, its allocator then growing it until it was full (bench A's "freezes", 2026-12-09: a shell thread at
+   16,368 of 16,384 bytes). A frame on another stack (the trap stack, the boot stack) is left alone. */
+static void stack_guard(struct trapframe *tf)
+{
+    struct thread *t = current;
+    u32 left;
+
+    if (!t || !t->stack || (u32)tf < (u32)t->stack || (u32)tf >= t->stack_top)
+        return;
+    left = (u32)tf - (u32)t->stack;
+    if (left >= 2048)
+        return;
+    if (left < 128)
+        panic("kernel-stack", tf);
+    if (!t->stack_warned) {
+        t->stack_warned = 1;
+        kprintf("GLOS-WARN stack-low thread=%s left=%u of %u eip=%p vec=%x\n", t->name ? t->name : "?", left,
+                t->stack_top - (u32)t->stack, tf->eip, tf->vec);
+    }
+}
+
 void trap_dispatch(struct trapframe *tf)
 {
+    stack_guard(tf);
     u64 t0;
     u32 origin, vec;
     if (!prof_on) {

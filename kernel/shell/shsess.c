@@ -1565,14 +1565,20 @@ static int exe_kind(const char *prog)
     const char *rest;
     struct fsv_vol *v = kfile_volume(prog, &rest);
     struct fsv_file *f;
+    unsigned char *buf;
     int k = 0;
 
     if (!v || !(f = kmalloc(sizeof *f)))
         return 0;
+    if (!(buf = kmalloc(DOS_EXE_KIND_BUF))) {
+        kfree(f);
+        return 0;
+    }
     if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
-        k = dos_exe_glos_kind(kind_rd, f);
+        k = dos_exe_glos_kind(kind_rd, f, buf, DOS_EXE_KIND_BUF);
         fsv_close(f);
     }
+    kfree(buf);
     kfree(f);
     return k < 0 ? 0 : k;
 }
@@ -3059,7 +3065,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
     s->full_start = make_full;
     s->cols = cols ? cols : 80, s->rows = rows ? rows : 24;
     s->page = kcfg_region()->codepage ? kcfg_region()->codepage : 437;
-    if (!thread_create("shell", PRIO_NORMAL, session, s)) {
+    if (!thread_create_sized("shell", PRIO_NORMAL, session, s, SHELL_STACK)) {
         release(s);
         return 0;
     }

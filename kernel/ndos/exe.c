@@ -128,16 +128,22 @@ static int rd_all(long (*rd)(void *, unsigned long, void *, unsigned long), void
     return got < 0 ? -1 : (unsigned long)got == n;
 }
 
-int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx)
+int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx,
+                      unsigned char *buf, unsigned long room)
 {
-    /* (the marks' first 8 bytes and their NUL: "GLOS-APP" libglos's, "GLOS-GLW" DOS-GL's) */
+    /* (the marks' first 8 bytes and their NUL: "GLOS-APP" libglos's, "GLOS-GLW" DOS-GL's) The .data's buffer is the
+       caller's (N6g.5): 4 KB on the stack, below a shell thread's line and a file system's read with interrupts on
+       top, went past its 16 KB and over the heap's block below it on bench A (2026-12-09) */
     static const unsigned char app[9] = { 'G', 'L', 'O', 'S', '-', 'A', 'P', 'P', 0 };
     static const unsigned char glw[9] = { 'G', 'L', 'O', 'S', '-', 'G', 'L', 'W', 0 };
-    unsigned char h[40], buf[4096 + sizeof app];
-    unsigned long coff, pages, last, off, size, at, keep = 0, k;
+    unsigned char h[40];
+    unsigned long coff, pages, last, off, size, at, keep = 0, k, chunk;
     unsigned nscn, opt, i;
     int r, kind = 0;
 
+    if (!buf || room < 64)
+        return -1;
+    chunk = room - sizeof app;
     if ((r = rd_all(rd, ctx, 0, h, 32)) <= 0 || h[0] != 'M' || h[1] != 'Z')
         return r < 0 ? -1 : 0;
     pages = rd16(h + 4), last = rd16(h + 2);
@@ -156,7 +162,7 @@ int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsign
         if (size > 4ul << 20)
             size = 4ul << 20;
         for (at = 0; at < size; at += k) {      /* (a chunk at a time, the last bytes kept: a mark across two) */
-            k = size - at < 4096 ? size - at : 4096;
+            k = size - at < chunk ? size - at : chunk;
             if ((r = rd_all(rd, ctx, off + at, buf + keep, k)) <= 0)
                 return r < 0 ? -1 : kind;
             for (r = 0; (unsigned long)r + sizeof app <= keep + k; r++) {

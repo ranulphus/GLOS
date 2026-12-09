@@ -51,6 +51,8 @@ void dos_exe_regs(const struct dos_exe *x, unsigned psp, unsigned long paras, in
    read failed. An app's mark wins over the other. rd(ctx, off, buf, n) reads n of the file's bytes from off: how
    many, or -1. Only the headers and .data are read (.data up to 4 MB), so a mark's letters in a program's code or
    strings don't count. */
-int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx);
+int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsigned long n), void *ctx,
+                      unsigned char *buf, unsigned long room);    /* buf: the caller's, room bytes (64 at least) */
+#define DOS_EXE_KIND_BUF (4096 + 9)             /* (a good room: a .data read 4 KB at a time) */
 
 #endif
