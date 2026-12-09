@@ -2201,6 +2201,8 @@ static int step(void)
             return 1;
         } else if (!strcmp(cmd, "within")) {    /* (Loop A's: how long the next `said` waits; here work is done
                                                    before the clock moves) */
+        } else if (!strcmp(cmd, "logged")) {    /* (Loop A's: until GLOS's log has a line; there is no log here) */
+            return 1;
         } else if (!strcmp(cmd, "settle")) {    /* (Loop A's: until no DOS program runs; there are none here) */
             return 1;
         } else if (!strcmp(cmd, "theme") || !strcmp(cmd, "text")) {     /* theme NAME, text SIZE: the desktop's

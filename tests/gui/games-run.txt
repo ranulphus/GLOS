@@ -10,10 +10,13 @@ said GAMES playing Blip
 said GAMES ended Blip code=7 times=1
 # (N6g.5: a DOS game the library starts has a Terminal window of its own, which goes with it: the next key is the
 # library's once it has)
+logged prog=TERM.EXE code=
 gone "BLIP - Terminal"
 key enter
 said GAMES playing Blip
 said GAMES ended Blip code=7 times=2
+logged prog=TERM.EXE code=
+gone "BLIP - Terminal"
 key ctrl+b
 said GAMES favourites 1 shown=0
 key alt+f4

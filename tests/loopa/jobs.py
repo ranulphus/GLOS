@@ -6095,8 +6095,9 @@ def ssh_case(profile, card):
         ssh("glos run C:\\TEST\\ECHOARGS.EXE GOLDEN")
         golden_rows = [home_prompt(), "GOLDEN", "nine two six int29", "echoargs: 1 arguments", home_prompt()]
         checks["shot-rows"] = text_rows(golden_rows)
-        rc, out, _ = ssh("echoargs MACHINE")    # (a machine's: its client has it, the PC's screen is as it was)
-        checks["shot-machine"] = rc == 7 and out.startswith("MACHINE\r\n") and text_rows(golden_rows, limit=3)
+        if NATIVE:                              # (hosted: no machines, the shell's program on the PC's screen too)
+            rc, out, _ = ssh("echoargs MACHINE")    # (a machine's: its client has it, the PC's screen is as it was)
+            checks["shot-machine"] = rc == 7 and out.startswith("MACHINE\r\n") and text_rows(golden_rows, limit=3)
         p = subprocess.run(opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=180)
         open(os.path.join(ROOT, "out", agent.proc.run_name, "shot.png"), "wb").write(p.stdout)    # (LOOPA_SUFFIX's)
         px = png_pixels(p.stdout)
@@ -16652,6 +16653,7 @@ class GuiDriver:
 
     def play(self, script):
         self.script = os.path.splitext(os.path.basename(script))[0]     # (its goldens: build/host/gui/SCRIPT/)
+        self.log0, self.logged = len(self.agent.log()), {}     # (logged: GLOS's log from this script's start on)
         for n, line in enumerate(open(os.path.join(ROOT, script)), 1):
             if line.lstrip().startswith("#"):   # (a comment: not split into words, whatever quotes it has)
                 continue
@@ -16688,6 +16690,17 @@ class GuiDriver:
                 if not ok:
                     self.bad.append("said-%d" % n)
                     self.notes.append("never said %r" % want)
+            elif cmd == "logged":               # logged TEXT: until GLOS's log has one more line with TEXT since this
+                want = line.split(None, 1)[1].rstrip("\n")     # script began than earlier `logged TEXT` took (N6g.5: a
+                t0, ok = time.time(), False                    # DOS program's Terminal window, gone however fast or
+                while not ok and time.time() - t0 < 120:       # slow it came: TERM's end, "prog=TERM.EXE code=")
+                    ok = self.agent.log()[self.log0:].count(want) > self.logged.get(want, 0)
+                    if not ok:
+                        time.sleep(0.3)
+                self.logged[want] = self.logged.get(want, 0) + 1
+                if not ok:
+                    self.bad.append("logged-%d" % n)
+                    self.notes.append("never logged %r" % want)
             elif cmd == "wait":                 # wait "TITLE": a window of that title shown. wait "TITLE" N: just
                 # N of them (an app's message box has the app's own title: `wait "Fall Line" 2` is the window and
                 # its box, `wait "Fall Line" 1` the box gone again; the host's player, whose boxes come and go at

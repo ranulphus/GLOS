@@ -5,7 +5,8 @@
 # (The program here is a batch file that says a word and ends: one of GLOS's own would leave its window on Loop
 # A's desktop, where the scripts after this one are played. No other script opens a .DAT file. While it runs it
 # is a DOS program with the keyboard: the script waits for its end, settle, before it types on. N6g.5: natively a
-# DOS program the browser starts has a Terminal window of its own, which goes with it: waited for too.)
+# DOS program the browser starts has a Terminal window of its own, which goes with it: waited for too, by TERM's
+# end in GLOS's log, then its window, as a slow PC shows it late: the 486, gate 2026-12-09.)
 run FILES.EXE -browse C:\FM
 wait "C:\FM - Files"
 key home
@@ -23,6 +24,7 @@ shot other "Open With"
 key enter
 gone "Open With"
 settle
+logged prog=TERM.EXE code=
 gone "HELLO - Terminal"
 key alt+f w
 wait "Open With"
