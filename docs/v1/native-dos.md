@@ -2312,15 +2312,26 @@ step 3, not with this step. What goes is a thinner layer:
 **Who does what, in this order:**
 
 1. **A native rescue first** (GLOS). Hosted GLOS (`ECHO dos > C:\GLOS\BOOTNEXT`) is today the only way back in over
-   the network when a native start fails; the P3 needed it. Two things replace it:
+   the network when a native start fails; the P3 needed it. The owner's choice (2026-12-09): the way back in is the
+   PC's own serial and parallel ports and an emergency console, not a network card whose driver may be what broke;
+   in the loader and in the kernel both. The parts:
    - **A kernel once:** BOOTNEXT names a kernel to start once (`glos [option] KERNEL`). A new kernel is tried that
      way and made the usual one only once it has come up; if it hangs, the start after a power cycle is the usual
      one again.
-   - **A fallback by itself:** the loader counts starts in a file of its own, and the kernel clears the count once
-     it has run for two minutes. After two starts that never got there, the loader starts the kept previous
-     kernel (GLOSK.PRV) and says so.
+   - **A fallback by itself:** the loader counts starts in `C:\GLOS\STARTS`, one sector the kernel makes
+     beforehand; the loader only overwrites that sector in place (no cluster allocated, nothing grown: ROSS's rule,
+     for a start that dies mid-write and the P3's disk history). The kernel clears the count once it has run for
+     two minutes. After two starts that never got there, the loader starts the kept previous kernel (GLOSK.PRV)
+     and says so.
+   - **The loader's emergency console on COM1:** the loader answers on the serial port by itself (the UART
+     polled, no BIOS or driver): its start menu (the usual or previous kernel, safe, text, DOS), the last start's
+     log, and a kernel received over the line (XMODEM) into a file made beforehand, sector by sector in place. It
+     works when no kernel starts at all. GLOSN.EXE's DGROUP is near full, so the console may be a small program of
+     its own that the loader runs.
+   - **The kernel's safe mode:** GLOS's shell as a plain terminal on COM1, and the cable link on (SLIP on a serial
+     port, PLIP on the parallel one), so that SSH and SFTP reach the PC with no PCI card's driver.
 
-   Loop A gets cases for both; `loopa-hosted` goes only after them. This needs room in the native loader first:
+   Loop A gets cases for each; `loopa-hosted` goes only after them. This needs room in the native loader first:
    GLOSN.EXE's DGROUP is 32 bytes short of 64 KB with N6g.5. ROSS takes cfg.c's labels and help out of the NATIVE
    build after N6g.5 lands.
 2. **The DOS server's users onto fsv.c** (step 3's rest, ROSS): SFTP first, then the shell's file calls, DISK's DD,
