@@ -2194,7 +2194,7 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
     (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
-## Hosted mode's end: the plan (approved 2026-12-02: steps 1, 3 and 4 now, step 2 later)
+## Hosted mode's end: the plan (approved 2026-12-02: steps 1, 3 and 4 now, step 2 later; step 2 2026-12-09)
 
 Where the owner's condition stands (2026-12-01): the acceptance set and the conformance program run on native
 boots (N2, N7's census gate); the gate boots natively by default (n7-default: `LOOPA_NATIVE=0` for the hosted
@@ -2263,6 +2263,90 @@ clock's 2Bh/2Dh (natively a no-op: GLOS's DOS takes the PC's clock), and SFTP's 
 What stays until N6g (a machine per DOS program, the system VM a BIOS host): sessions in the system VM, `serve()`
 for apps' DOS calls, and two display paths N6g moves into a full-screen machine's INT 10h (GLOS's VBE modes for
 DPMI programs, the console's 132-column text): GLOS's and ROSS's together.
+
+### Step 2: hosted mode retired (the owner's decision of 2026-12-09: "Retire hosted mode now")
+
+Asked a week after step 1, as the owner wished. Every bench but p4cuda had run native GLOS. The plan below comes
+from a survey of the tree at main ea1f659a and from ROSS's notes.
+
+**What hosted-only means here.** The DOS server (`kernel/dos/dos.c`), the resident stub (`loader/stub.asm`), the
+way out (`vm_leave`) and the agent are shared: native GLOS uses them too. GLOSLDR.SYS runs the same `glos_main`,
+its stub goes resident, and GLOS's own DOS answers the stub's calls. They stay; the DOS server ends with N6g and
+step 3, not with this step. What goes is a thinner layer:
+
+- **The loader's DOS start** (`loader/main.c`'s non-NATIVE build, GLOS.EXE: about 430 lines):
+  - its XMS mode (HIMEM's memory: `xms_call`, `xms_block`, the restore), the SMARTDRV probe, and its refusals of
+    DPMI, Windows and VCPI;
+  - DOS's pointers (InDOS, SDA, LoL, 3305h), and `/RUN` (`find_program`);
+  - `/SHELL` (`own_cmd`, `find_comspec`, `shell_setup`, `stage_env`, `shell_fallback`);
+  - the stub's way back to DOS (`keep_psp`, 31h/4Ch: about 90 lines of `stub.asm`).
+- **The kernel's hosted branches** (about 300 lines, 560 with the doubtful ones):
+  - `stub_end_watch`, `vm_resident`, `vm_shell_next` and `vm_env_back`, the `/RUN` branch of `vm_next`,
+    `int2f_unhook`, `pcicard_leave`'s state and `vm_dos_shell()`;
+  - the `agent_mode` guards (GLOS /RUN) and `AGENT_RESTART`'s ERRORLEVEL 200;
+  - `BI_MODE_XMS` in `xms.c` and its bootinfo fields, and the cache's SMARTDRV refusal;
+  - `[shell] comspec`, `command = dos`, `console` and `envsize`, and the `vdos_on()` guards that become always
+    true.
+- **The FreeDOS setup floppy** (`make floppy`, `tools/floppy/mkfloppy.sh`, `tools/floppy/dos/`,
+  `FREEDOS_FLOPPY_URL`) and `install.py`'s hosted install (`new_disk`, `autoexec`, the ERRORLEVEL 200 loop).
+- **Tests:**
+  - `loopa-hosted`;
+  - `m1` and `make loopa` (`/ROUNDTRIP` through GLOS.EXE);
+  - the himemx boots (`BOOTS`: 49 cases skipped as hosted only in a native gate, though step 1's note said none
+    were);
+  - `restart_case`, `floppy_case`, `fdboot_case` and `nboot_upgrade_case`;
+  - the smoke tier's four hosted profiles;
+  - the suites outside the gate built on a DOS beneath GLOS (refuse, int2f, umb, shell, mem, mem-page, xfer).
+  - jobs.py's hosted vocabulary (`GLOS.EXE /RUN`, translated to native disks by `native_args`) stays as the cases'
+    language.
+- **The docs:** README, PRD's boot and start sections, supervisor.md §2, help/COMMAND.MD's SHUTDOWN and RESTART,
+  help/INDEX.MD, floppy.md, shell.md's SHELL= lines.
+
+**What stays.**
+- FreeDOS as the other DOS in the start-up menu's dual-boot cases (nboot: a feature, not hosted mode), and
+  `fdboot.S`, the boot code both use.
+- The package manager's FreeDOS sources (a feature).
+- MS-DOS 7.1 as the conformance program's reference (Loop A's private disk).
+- RetroGPU's own Loop A FreeDOS, which MGA-Glide's and DOS-GL's suites boot.
+
+**Who does what, in this order:**
+
+1. **A native rescue first** (GLOS). Hosted GLOS (`ECHO dos > C:\GLOS\BOOTNEXT`) is today the only way back in over
+   the network when a native start fails; the P3 needed it. Two things replace it:
+   - **A kernel once:** BOOTNEXT names a kernel to start once (`glos [option] KERNEL`). A new kernel is tried that
+     way and made the usual one only once it has come up; if it hangs, the start after a power cycle is the usual
+     one again.
+   - **A fallback by itself:** the loader counts starts in a file of its own, and the kernel clears the count once
+     it has run for two minutes. After two starts that never got there, the loader starts the kept previous
+     kernel (GLOSK.PRV) and says so.
+
+   Loop A gets cases for both; `loopa-hosted` goes only after them. This needs room in the native loader first:
+   GLOSN.EXE's DGROUP is 32 bytes short of 64 KB with N6g.5. ROSS takes cfg.c's labels and help out of the NATIVE
+   build after N6g.5 lands.
+2. **The DOS server's users onto fsv.c** (step 3's rest, ROSS): SFTP first, then the shell's file calls, DISK's DD,
+   NDOS COPY's source.
+3. **The install media native** (ROSS):
+   - the setup floppy booting GLOSLDR (`make native-floppy` is that floppy already);
+   - the stick and the CD without GLOS.EXE;
+   - SETUP.EXE's `has_glos()` no longer asking for GLOS.EXE;
+   - `install.py`'s hosted path and `make floppy` retired.
+4. **p4cuda native** (GLOS, with DOS-GL's window): GLOS's boot sector and loader on its GLOS partition, GRUB's
+   `glos` entry chain-loading it, Ubuntu still the default, C:\BENCH kept. It is the last bench that starts GLOS
+   from FreeDOS; its `glos restart` dropping to the FreeDOS prompt (2026-12-08) ends with it.
+5. **RetroGPU's uses of GLOS.EXE** (DOS-GL's, with the owner's word for RetroGPU's push):
+   - Loop A's glosshell, glosshell-himemx and glosshell-umbpci boots, and `run.py --wrap`;
+   - `vpc.py --glos`, and docs/bench.md's AUTOEXEC lines;
+   - `make glos-cache`'s GLOS.EXE.
+   They move to native disks (`--native-glos`, as GLOS's own suites have) or go.
+6. **The tests** (GLOS, after N6g.5, whose edits sit beside them):
+   - the hosted cases and suites above retired, or made native where they test something native GLOS has;
+   - the smoke tier's profiles all native;
+   - the gate's suite lists without loopa-hosted and m1.
+7. **The removal itself** (GLOS, last): the loader's non-NATIVE build and `make`'s GLOS.EXE, and the kernel's
+   hosted branches above, with the full gate. The doubtful parts are decided there: `/ROUNDTRIP` (the native loader
+   takes it), `[memory] stub_page` and DOWN (a page above 640 KB for a DOS's stub), NDOS's native-volume commands,
+   `[cache] driver` (a trial) and DISK INSTALL's hosted-to-native upgrade (kept until no hosted install is left).
+8. **The docs** with each step, and the user guide's install pages after UAT (none before it).
 
 ## The order, and how each step shows it works
 
