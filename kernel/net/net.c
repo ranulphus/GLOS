@@ -874,6 +874,16 @@ static void net_thread(void *arg)
 void net_report(void)
 {
     char ip[16];
+    if (slip_up()) {                            /* (the cable link's counts too: its overruns tell a busy kernel) */
+        static char b[256];
+        u32 n = slip_stat(b, sizeof b), i, at = 0;
+        for (i = 0; i < n; i++)
+            if (b[i] == '\n') {
+                b[i] = 0;
+                kprintf("GLOS-NET %s\n", b + at);
+                at = i + 1;
+            }
+    }
     if (!nic0)
         return;
     ip4addr_ntoa_r(netif_ip4_addr(&nif), ip, sizeof ip);

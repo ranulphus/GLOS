@@ -45,7 +45,8 @@ static struct netif sl;
 static u8 on, added;
 static u8 par;                          /* the cable is a parallel one (PLIP): com is then the LPT's number */
 static u32 role, com;
-static int lh = LINE_CABLE;             /* the serial line's (line.h): the PC's own UART, or USB adapter n (U9) */
+static int lh = LINE_CABLE;
+static void lost(const char *why, u32 len);             /* the serial line's (line.h): the PC's own UART, or USB adapter n (U9) */
 static u32 baud_set;                    /* (a USB line's speed, for glos net) */
 static u8 frame[1600];
 static u32 flen;
@@ -68,6 +69,7 @@ static err_t slip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
         }
     if (!on || line_room(lh) < need) {            /* (the line is behind: TCP sends it again later) */
         tx_dropped++;
+        lost("tx-room", need);
         return ERR_MEM;
     }
     b[k++] = END;                               /* (what the line picked up since the last packet ends there) */
@@ -116,6 +118,26 @@ static err_t par_ip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
     return etharp_output(n, p, to);
 }
 
+/* (a cable's lost frame said, the first ten: its counts and the UART's, for a flake's cause; 2026-12-09) */
+static u32 lost_said;
+
+static void lost(const char *why, u32 len)
+{
+    struct uart_counts c;
+    u16 base;
+    u32 irq, baud;
+    int fifo;
+
+    if (lost_said >= 10)
+        return;
+    lost_said++;
+    memset(&c, 0, sizeof c);
+    if (lh == LINE_CABLE)
+        uart_info(&base, &irq, &baud, &fifo, &c);
+    kprintf("GLOS-NET cable lost why=%s len=%u rx_bad=%u tx_dropped=%u room=%u overruns=%u errors=%u dropped=%u\n",
+            why, len, rx_bad, tx_dropped, line_room(lh), c.overruns, c.errors, c.dropped);
+}
+
 static void deliver(void)
 {
     struct pbuf *p;
@@ -123,7 +145,17 @@ static void deliver(void)
                                                    in front for an Ethernet header: a member's packet is
                                                    forwarded out of the card as it is, member.c) */
         rx_bad++;                               /* (noise, a log's line from the other end, or no memory) */
+        lost(flen < 20 ? "rx-short" : (frame[0] >> 4) != 4 ? "rx-not-ip" : "rx-no-pbuf", flen);
         return;
+    }
+    {                                           /* (its IP header's checksum: a frame short of bytes passes SLIP) */
+        u32 sum = 0, i, hl = (frame[0] & 15u) * 4;
+        for (i = 0; i + 1 < hl && i + 1 < flen; i += 2)
+            sum += (u32)frame[i] << 8 | frame[i + 1];
+        while (sum >> 16)
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        if (sum != 0xFFFF)
+            lost("rx-ipsum", flen);
     }
     pbuf_take(p, frame, (u16_t)flen);
     rx_packets++;
@@ -160,14 +192,27 @@ void slip_turn(void)
         }
         return;
     }
+    if (lh == LINE_CABLE) {                     /* (the UART's own losses, as they happen) */
+        static u32 seen;
+        struct uart_counts c;
+        u16 base;
+        u32 irq, baud;
+        int fifo;
+        if (uart_info(&base, &irq, &baud, &fifo, &c) == 0 && c.overruns + c.errors + c.dropped != seen) {
+            seen = c.overruns + c.errors + c.dropped;
+            lost("uart", 0);
+        }
+    }
     while ((n = line_read(lh, b, sizeof b)) != 0)
         for (i = 0; i < n; i++) {
             u8 c = b[i];
             if (c == END) {
                 if (flen && !bad && !esc)
                     deliver();
-                else if (flen)
+                else if (flen) {
                     rx_bad++;
+                    lost(bad ? "rx-bad" : "rx-esc", flen);
+                }
                 flen = 0, esc = bad = 0;
                 continue;
             }
