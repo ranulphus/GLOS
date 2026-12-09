@@ -281,36 +281,51 @@ u8 session_bios_mode(void) { return ses.graphic ? ses.mode : vm_rd8(0x449); }
    runs in direct mode (IOPL 3: its CLI, STI and POPF the real flag's), in the system VM (GLOS's shell sends a
    direct profile's program there). A profile that says direct itself is left as it is. Direct mode is for a
    line's first program: one stuck inside another's session (a batch file's) is named, so the line's can be
-   given it too. */
+   given it too. A machine's program (N6g.5: ndm.c's watchdog, its DPMI client's code) learns it the same way at
+   its machine's end, unless its profile keeps it in a machine (machine = 1): there is no direct mode there. */
+void session_learn_direct(const char *prog, const char *top_prog)
+{
+    struct { char sec[24], why[80], v[8], note[220]; } *b = kmalloc(sizeof *b);     /* (the heap's: a VM thread's
+                                                   or a machine's, and their stacks are spent at an end; the
+                                                   shell threads' 16 KB overflowed, 2026-12-09) */
+    int top = !strcmp(prog, top_prog);
+
+    if (!b) {
+        kprintf("GLOS-WARN direct-learn prog=%s why=no-memory\n", prog);
+        return;
+    }
+    if (kcfg_profile_key(prog, "direct", b->v, sizeof b->v) > 0) {
+        if (b->v[0] == '1' && !top)             /* (direct = 1 already, but it ran inside another's session) */
+            kprintf("GLOS-SESSION vif-stuck prog=%s direct=1 inside=%s: direct mode is a line's first program's: "
+                    "that one needs it\n", prog, top_prog);
+        else
+            kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n", prog,
+                    b->v);
+    } else if (kcfg_profile_key(prog, "machine", b->v, sizeof b->v) > 0 && b->v[0] == '1') {
+        kprintf("GLOS-SESSION vif-stuck prog=%s machine=1: its profile keeps it in a machine, which has no direct "
+                "mode: left as it is\n", prog);
+    } else {
+        ksnprintf(b->sec, sizeof b->sec, "program %s", prog);
+        if (kcfg_set(b->sec, "direct", "1", b->why, sizeof b->why) < 0) {
+            kprintf("GLOS-WARN direct-learn prog=%s why=%s\n", prog, b->why);
+        } else {
+            kprintf("GLOS-SESSION direct-learned prog=%s%s%s: its interrupts stayed off past 50 ms (a POPF at IOPL "
+                    "0 turns none on): direct = 1 in its profile from its next start\n", prog,
+                    top ? "" : " inside=", top ? "" : top_prog);
+            ksnprintf(b->note, sizeof b->note, "%s kept its interrupts off too long. GLOS runs it in direct mode "
+                      "from its next start (its profile's Direct mode)%s.", prog,
+                      top ? "" : "; it was started by another program, which needs Direct mode too");
+            desk_notify_own("Direct mode", b->note);
+            lcon_note(b->note);
+        }
+    }
+    kfree(b);
+}
+
 static void learn_direct(void)
 {
-    static char sec[24], why[80], v[8], note[220];      /* (static: the VM thread's alone, and its stack is spent at
-                                                   a session's end; the shell threads' 16 KB overflowed, 2026-12-09) */
-    int top = !strcmp(ses.learn_prog, ses.prog);
-
     ses.learn = 0;
-    if (kcfg_profile_key(ses.learn_prog, "direct", v, sizeof v) > 0) {
-        if (v[0] == '1' && !top)                /* (direct = 1 already, but it ran inside another's session) */
-            kprintf("GLOS-SESSION vif-stuck prog=%s direct=1 inside=%s: direct mode is a line's first program's: "
-                    "that one needs it\n", ses.learn_prog, ses.prog);
-        else
-            kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n",
-                    ses.learn_prog, v);
-        return;
-    }
-    ksnprintf(sec, sizeof sec, "program %s", ses.learn_prog);
-    if (kcfg_set(sec, "direct", "1", why, sizeof why) < 0) {
-        kprintf("GLOS-WARN direct-learn prog=%s why=%s\n", ses.learn_prog, why);
-        return;
-    }
-    kprintf("GLOS-SESSION direct-learned prog=%s%s%s: its interrupts stayed off past 50 ms (a POPF at IOPL 0 turns "
-            "none on): direct = 1 in its profile from its next start\n", ses.learn_prog, top ? "" : " inside=",
-            top ? "" : ses.prog);
-    ksnprintf(note, sizeof note, "%s kept its interrupts off too long. GLOS runs it in direct mode from its next "
-              "start (its profile's Direct mode)%s.", ses.learn_prog,
-              top ? "" : "; it was started by another program, which needs Direct mode too");
-    desk_notify_own("Direct mode", note);
-    lcon_note(note);
+    session_learn_direct(ses.learn_prog, ses.prog);
 }
 
 /* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: its program noted, by its

@@ -281,6 +281,13 @@ struct ndm {
     u32 away_at;
     struct vga_saved vs;
     struct waitq pq;
+    /* (2026-12-09) its DPMI client's protected-mode code with its virtual IF clear while an interrupt waits: the
+       last tick seen so and how many, its warning said, the program then running (direct mode learned for it at
+       its end: stuck_watch) */
+    u32 stuck_tick;
+    u16 stuck_n;
+    u8 stuck_warned;
+    char learn_prog[13];
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -1086,6 +1093,8 @@ static void end(struct ndm *m, int code, const char *why)
         kfree(m->pre);                          /* (N6g.4: its AUTOEXECs' lines) */
         m->pre = 0;
     }
+    if (m->learn_prog[0])                       /* (its code kept its interrupts off: stuck_watch) */
+        session_learn_direct(m->learn_prog, m->name);
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -5105,6 +5114,50 @@ void ndm_return(struct trapframe *tf)
     }
 }
 
+/* (2026-12-09, the owner's "Learn, then direct mode", in a machine too) Its DPMI client's protected-mode code with
+   its virtual IF clear while an interrupt waits on its PIC, past 50 of the timer's ticks seen so: as a rule a POPF
+   meant to turn its interrupts back on, which at IOPL 0 changes nothing (vdev.c's watchdog finds the same in the
+   system VM: Duke Nukem 3D v1.5's sound and timer library). Said once; its program noted (its PSP's memory block's
+   name; the machine's own, with its extension, when it is that one), and at the machine's end direct = 1 goes into
+   its profile (session_learn_direct): its next start is the system VM's direct mode (GLOS's shell sends a direct
+   profile's program there), where its POPF restores the real flag. Ticks are counted one by one as seen, not by
+   the counter's difference (the counter jumps when the clock catches up: vdev.c). */
+static void stuck_watch(struct ndm *m, const struct trapframe *tf)
+{
+    u32 now, psp, mcb, i;
+    char n[9];
+
+    if (current->vif || !vpic_pending(&m->pic)) {
+        m->stuck_n = 0;
+        return;
+    }
+    now = timer_ticks();
+    if (now == m->stuck_tick)
+        return;
+    m->stuck_tick = now;
+    if (++m->stuck_n <= 51 || m->stuck_warned)
+        return;
+    m->stuck_warned = 1;
+    kprintf("GLOS-WARN vif-stuck at=%04x:%08x pm=1 machine=%u prog=%s\n", tf->cs & 0xFFFF, tf->eip, m->id, m->name);
+    psp = dos_cur_psp(&m->dos);
+    if (psp < 0x41 || psp >= 0xA000)
+        return;
+    mcb = (psp - 1u) << 4;
+    for (i = 0; i < 8; i++) {
+        char c = (char)m->mem[mcb + 8 + i];
+        if (!c || c == ' ')
+            break;
+        n[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    n[i] = 0;
+    if (!i)
+        return;
+    if (!strncmp(m->name, n, i) && (m->name[i] == '.' || !m->name[i]) && strlen(m->name) < sizeof m->learn_prog)
+        memcpy(m->learn_prog, m->name, strlen(m->name) + 1);
+    else
+        memcpy(m->learn_prog, n, i + 1);
+}
+
 /* Back into its DPMI client's protected-mode code (dpmi_return, N6d): as ndm_return, its interrupts to the client's
    handlers or, through the host's, its real-mode ones nested; its mouse's event routine nested too (a real-mode
    one, or the client's callback). */
@@ -5114,6 +5167,8 @@ void ndm_dpmi_return(struct trapframe *tf)
     int vec;
 
     turn(m);
+    if (m->dpmi && !(tf->eflags & EFL_VM))
+        stuck_watch(m, tf);
     while (m->dpmi && current->vif && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0) {
         if (dpmi_irq(tf, (u8)vec))
             return;                             /* (its handler first, its virtual IF off) */

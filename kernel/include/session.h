@@ -23,6 +23,8 @@ u32 session_memory_kb(void);                    /* the session's memory cap (ses
 int session_direct(void);                       /* direct mode: its profile, glos run --direct or /DIRECT */
 void session_vif_stuck(void);                   /* (vdev.c, any context) its protected-mode code stuck with its virtual IF
                                                    clear: direct mode learned at its end (2026-12-09) */
+void session_learn_direct(const char *prog, const char *top_prog);     /* ... the learning: direct = 1 in prog's
+                                                   profile (top_prog: the session's or machine's first program) */
 void session_job(int direct, int how, const char *profile, const char *env, int env_base);     /* glos run's options for the stub's next EXEC
                                                    (how: 0, 1 --exclusive, 2 --app) */
 int session_profile_known(const char *name);    /* GLOS.CFG has [program NAME] */
