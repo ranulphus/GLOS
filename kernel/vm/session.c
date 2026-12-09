@@ -289,8 +289,12 @@ static void learn_direct(void)
 
     ses.learn = 0;
     if (kcfg_profile_key(ses.learn_prog, "direct", v, sizeof v) > 0) {
-        kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n", ses.learn_prog,
-                v);
+        if (v[0] == '1' && !top)                /* (direct = 1 already, but it ran inside another's session) */
+            kprintf("GLOS-SESSION vif-stuck prog=%s direct=1 inside=%s: direct mode is a line's first program's: "
+                    "that one needs it\n", ses.learn_prog, ses.prog);
+        else
+            kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n",
+                    ses.learn_prog, v);
         return;
     }
     ksnprintf(sec, sizeof sec, "program %s", ses.learn_prog);
