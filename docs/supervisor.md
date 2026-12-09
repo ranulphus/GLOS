@@ -519,7 +519,18 @@ ARPL (#UD in V86) is the breakpoint instruction for host stubs in the resident s
   VIF clear on PVI CPUs, and IF unchanged without PVI. This is the POPF hazard of IOPL 0 that the M0 survey
   measures. 86Box loaded VIF from the image until local patch 0109; V86TEST case H checks it.
 - **Watchdog:** if the virtual IF stays off for more than 50 ms with an IRQ pending, GLOS writes
-  `GLOS-WARN vif-stuck cs:ip`. It doesn't force the flag in v1.
+  `GLOS-WARN vif-stuck cs:ip` (a protected-mode program's whole EIP, `pm=1`, and its next eight bytes). It
+  doesn't force the flag.
+- **Direct mode learned (2026-12-09, the owner's choice):** when the stuck code is a protected-mode program's,
+  its session's end writes `direct = 1` into that program's profile and says so (`GLOS-SESSION direct-learned`,
+  a desktop notification, a line above the prompt). From its next start it runs at IOPL 3, where its POPF
+  restores the real flag, in the system VM (a direct profile's program goes there, not to a machine). A profile
+  that already says `direct` is left as it is. The case that showed it: Duke Nukem 3D v1.5, whose Apogee sound and
+  timer library restores interrupts with `push eax; popfd`, lost 20 s of its demo's clock. Known games of that
+  library (Duke Nukem 3D, Shadow Warrior, Rise of the Triad) get the profile from the Games Library as it finds
+  them (`apps/shared/gamedb.c`'s `direct`). Direct mode is a line's first program's: one stuck inside another
+  program's session (a batch file's) is named, and the line's program needs the profile too. Loop A: the dpmi
+  suite's `vifdirect` (IFTEST twice: 0, 0, 9 ticks, then 0, 9, 9 as under CWSDPMI).
 
 ### 9.4 The system VM as built (M2, M3)
 

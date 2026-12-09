@@ -1098,6 +1098,51 @@ def mempage(profile, boot):
         own(f("ON.TXT")), own(ag), "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def vifdirect_case(profile, card):
+    """(2026-12-09, the owner's "Learn, then direct mode") A DPMI program whose code keeps its virtual interrupt flag
+    clear past the watchdog's 50 ms (IFTEST: a CLI's half second, then PUSHF/CLI/POPF, which at IOPL 0 turns
+    nothing back on) gets direct = 1 in its profile at its end, said in the log (GLOS-SESSION direct-learned) and
+    written into GLOS.CFG; its next start is direct mode (its session begin line's direct=1), where the POPF
+    restores the real flag: the timer's ticks come in the POPF's half second (as under CWSDPMI, survey-iopl0.md),
+    and the CLI's still stops them. The watchdog's line names a protected-mode program's whole EIP (pm=1). Run as
+    SSH jobs, each its line's first program (direct mode is a line's first program's)."""
+    tag = "%s-%s" % (profile, card)
+    name = "vifdirect-" + tag
+    ift = os.path.join(ROOT, "build/dj/IFTEST.EXE")
+    agent = Agent(name, profile, card, ["--file", ift + "=/TEST/IFTEST.EXE",
+                                        "--cmd", "SERSAY HX-START vifdirect", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    cfg = ""
+    try:
+        if agent.listening():
+            agent.ssh("C:\\TEST\\IFTEST.EXE")
+            agent.ssh("C:\\TEST\\IFTEST.EXE")
+            path = re.search(r"cfg=(\S+\.CFG)", agent.log())
+            if path:
+                _, cfg, _ = agent.ssh("TYPE " + path.group(1))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    rows = re.findall(r"HX-TEST if-(\S+) INFO ticks=(\d+) vif=(\d)", text)
+    runs = [dict((k, int(t)) for k, t, v in rows[i:i + 3]) for i in (0, 3)] if len(rows) >= 6 else [{}, {}]
+    begins = re.findall(r"GLOS-SESSION begin n=\d+ prog=IFTEST\.EXE[^\n]*", text)
+    checks = {
+        "inputs": os.path.exists(ift),
+        "runs": len(rows) == 6,
+        "learned": len(re.findall(r"GLOS-SESSION direct-learned prog=IFTEST\.EXE:", text)) == 1,
+        "pm-eip": bool(re.search(r"GLOS-WARN vif-stuck at=[0-9a-f]{4}:[0-9a-f]{8} pm=1", text)),
+        "cfg": bool(re.search(r"\[program IFTEST\.EXE\][^\[]*direct\s*=\s*1", cfg, re.I)),
+        "direct": len(begins) == 2 and "direct=1" not in begins[0] and "direct=1" in begins[1],
+        "popf": runs[0].get("after-pushf-cli-popf", -1) == 0 and runs[1].get("after-pushf-cli-popf", 0) >= 5,
+        "cli": runs[1].get("after-cli", 9) <= 1,
+        "clean": "GLOS-PANIC" not in text and "GLOS-WARN direct-learn" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s %s%s" % (name, "PASS" if not bad else "FAIL", " ".join("%s=%s" % r[:2] for r in rows),
+                                "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 UMB_FILES = ["--file", os.path.join(MGA, "build/ow/dos/UMBINFO.COM") + "=/HX/UMBINFO.COM"]
 
 
@@ -20708,6 +20753,8 @@ def main():
         res += matrix(lazy_oom, combos, a.jobs)
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
+        res += matrix(vifdirect_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                       if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "tpx":
         return 0 if all(r[1] for r in matrix(tpx, combos, max(1, a.jobs // 2))) else 1

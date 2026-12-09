@@ -25,6 +25,7 @@
 #include <glos/glos.h>
 #include <glos/gui.h>
 
+#include "../shared/gamedb.h"
 #include "../shared/gamelib.h"
 #include "../shared/thumbs.h"
 
@@ -350,6 +351,29 @@ static void scan_work(struct gui_task *t, void *arg)
 
 static void scan(void);
 
+/* (2026-12-09, the owner's choice) Known games that need direct mode (gamedb's direct): direct = 1 written into
+   their profile when GLOS.CFG has no word of it, so that their first start is right (and GLOS's shell sends them
+   to the system VM, where direct mode is); a choice of the user's, either way, is left as it is. */
+static void direct_defaults(void)
+{
+    unsigned i, k;
+    for (i = 0; i < lib.n; i++) {
+        const struct game *g = &lib.g[i];
+        for (k = 0; k < gamedb_count(); k++) {
+            const struct game_known *d = gamedb_at(k);
+            char sec[40], v[8], why[80];
+            int set = 0;
+            if (!d->direct || strcmp(d->run, g->run) || strcmp(d->title, g->title))
+                continue;
+            snprintf(sec, sizeof sec, "program %s", g->run);
+            if (glos_setting_get(sec, "direct", v, sizeof v, &set) == 0 && !set
+                && glos_setting_set(sec, "direct", "1", NULL, why, sizeof why) == 0)
+                say("direct mode for %s (%s): its sound library's POPF", g->title, g->run);
+            break;
+        }
+    }
+}
+
 static void scan_done(struct gui_window *owner, void *arg, int cancelled)
 {
     struct scan_job *j = arg;
@@ -368,6 +392,8 @@ static void scan_done(struct gui_window *owner, void *arg, int cancelled)
     free(j->ls);
     free(j);
     say("scanned folders=%u games=%u added=%d", lib.nfolders, lib.n, added);
+    if (added > 0)
+        direct_defaults();
     keep();
     reorder();
     if (norder && !current())

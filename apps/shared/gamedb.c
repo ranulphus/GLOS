@@ -22,10 +22,13 @@ static const struct game_known known[] = {
     { "Commander Keen 4: Secret of the Oracle", 1991, "id Software", "Platform", "KEEN4E.EXE", NULL, NULL },
     { "Commander Keen 1: Marooned on Mars", 1990, "id Software", "Platform", "KEEN1.EXE", NULL, NULL },
     /* Apogee and 3D Realms */
-    { "Duke Nukem 3D", 1996, "3D Realms", "Action", "DUKE3D.EXE", "DUKE3D.GRP", "SETUP.EXE" },
-    { "Shadow Warrior", 1997, "3D Realms", "Action", "SW.EXE", "SW.GRP", "SETUP.EXE" },
+    /* (direct: the Apogee Sound System's DisableInterrupts/RestoreInterrupts, pushfd; cli ... popfd: Duke Nukem 3D
+       v1.5 measured 2026-12-09, its demo's clock 20 s behind at IOPL 0; Shadow Warrior and Rise of the Triad have
+       the same library) */
+    { "Duke Nukem 3D", 1996, "3D Realms", "Action", "DUKE3D.EXE", "DUKE3D.GRP", "SETUP.EXE", 1 },
+    { "Shadow Warrior", 1997, "3D Realms", "Action", "SW.EXE", "SW.GRP", "SETUP.EXE", 1 },
     { "Blood", 1997, "Monolith Productions", "Action", "BLOOD.EXE", "BLOOD.RFF", "SETUP.EXE" },
-    { "Rise of the Triad", 1995, "Apogee Software", "Action", "ROTT.EXE", "DARKWAR.WAD|HUNTBGIN.WAD", NULL },
+    { "Rise of the Triad", 1995, "Apogee Software", "Action", "ROTT.EXE", "DARKWAR.WAD|HUNTBGIN.WAD", NULL, 1 },
     { "Duke Nukem II", 1993, "Apogee Software", "Platform", "NUKEM2.EXE", NULL, NULL },
     { "Cosmo's Cosmic Adventure", 1992, "Apogee Software", "Platform", "COSMO1.EXE", NULL, NULL },
     { "Bio Menace", 1993, "Apogee Software", "Platform", "BMENACE1.EXE", NULL, NULL },

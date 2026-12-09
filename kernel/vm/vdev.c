@@ -14,6 +14,7 @@
 #include "cache.h"
 #include "dev.h"
 #include "display.h"
+#include "dpmi.h"
 #include "io.h"
 #include "joy.h"
 #include "pmc.h"
@@ -22,6 +23,7 @@
 #include "midi.h"
 #include "mixer.h"
 #include "pci.h"
+#include "session.h"
 #include "timer.h"
 #include "uart.h"
 #include "vm.h"
@@ -394,10 +396,26 @@ static void watchdog(struct trapframe *tf, u32 now)
         struct trapframe *f = vm_frame();       /* the same frame as tf when the tick hit V86 code */
         (void)tf;
         vm.stuck_warned = 1;
-        kprintf("GLOS-WARN vif-stuck at=%04x:%04x%s state=%u lockw=%u work=%u\n", f->cs, f->eip & 0xFFFF,
-                vm.waiting ? " hlt" : "", vm.thread->state, vm.lock_wait, vm_work_running());
-        if ((f->cs & 0xFFFF) >= 0xF000)         /* in the BIOS: as a rule it waits for the keyboard */
-            vkbc_trace();
+        if (f->eflags & FL_VM) {
+            kprintf("GLOS-WARN vif-stuck at=%04x:%04x%s state=%u lockw=%u work=%u\n", f->cs, f->eip & 0xFFFF,
+                    vm.waiting ? " hlt" : "", vm.thread->state, vm.lock_wait, vm_work_running());
+            if ((f->cs & 0xFFFF) >= 0xF000)     /* in the BIOS: as a rule it waits for the keyboard */
+                vkbc_trace();
+        } else {                                /* (2026-12-09) a protected-mode program's: its whole EIP (the
+                                                   low 16 bits alone named nothing in DOS/4GW's flat code, Duke
+                                                   v1.5's 0237:ddc6), and its next bytes when its space is the
+                                                   one loaded (the VM thread's turn), for what it loops on */
+            u8 b[8];
+            u32 lin;
+            int have = current == vm.thread && sel_lin((u16)f->cs, f->eip, sizeof b, &lin) == 0
+                       && ucopy(b, (const void *)lin, sizeof b) == 0;
+            if (current == vm.thread)
+                session_vif_stuck();            /* (direct mode learned for it: session.c, the owner's choice) */
+            kprintf("GLOS-WARN vif-stuck at=%04x:%08x pm=1 state=%u lockw=%u work=%u bytes=%s%02x %02x %02x %02x"
+                    " %02x %02x %02x %02x\n", f->cs & 0xFFFF, f->eip, vm.thread->state, vm.lock_wait,
+                    vm_work_running(), have ? "" : "?", have ? b[0] : 0, have ? b[1] : 0, have ? b[2] : 0,
+                    have ? b[3] : 0, have ? b[4] : 0, have ? b[5] : 0, have ? b[6] : 0, have ? b[7] : 0);
+        }
     }
 }
 

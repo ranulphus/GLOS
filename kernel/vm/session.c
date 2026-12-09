@@ -40,11 +40,13 @@
 #include "app.h"
 #include "cmdcom.h"
 #include "display.h"
+#include "desk.h"
 #include "dpmi.h"
 #include "gdbprog.h"
 #include "io.h"
 #include "joy.h"
 #include "kprintf.h"
+#include "lcon.h"
 #include "mixer.h"
 #include "mm.h"
 #include "vsbdev.h"
@@ -65,6 +67,8 @@ static struct session {
     const struct bi_profile *prof;              /* its profile, or 0 */
     struct bi_profile prof_copy;                /* ... read from GLOS.CFG as the kernel has it (M9) */
     u8 direct;                                  /* glos run --direct */
+    u8 learn;                                   /* (2026-12-09) the vif-stuck watchdog's: direct mode learned at the end */
+    char learn_prog[13];                        /* ... for this program (the one whose code was stuck) */
     u8 exclusive;                               /* glos run --exclusive: not to become an app */
     u8 app;                                     /* glos run --app: an app without asking */
     u8 hint;                                    /* its file is marked as a GLOS app's, or glos run --app */
@@ -270,6 +274,66 @@ static void console_graphic(int on)
 
 u8 session_bios_mode(void) { return ses.graphic ? ses.mode : vm_rd8(0x449); }
 
+/* (2026-12-09, the owner's choice: "Learn, then direct mode") A protected-mode program's code ran with its
+   virtual interrupt flag clear past 50 ms while an interrupt waited (vdev.c's watchdog): as a rule a POPF meant to
+   turn interrupts back on, which at IOPL 0 changes nothing (supervisor.md 9.3; Duke Nukem 3D v1.5's sound and timer
+   library, its demo's clock 20 s behind). direct = 1 written into its profile, and said: from its next start it
+   runs in direct mode (IOPL 3: its CLI, STI and POPF the real flag's), in the system VM (GLOS's shell sends a
+   direct profile's program there). A profile that says direct itself is left as it is. Direct mode is for a
+   line's first program: one stuck inside another's session (a batch file's) is named, so the line's can be
+   given it too. */
+static void learn_direct(void)
+{
+    char sec[24], why[80], v[8], note[220];
+    int top = !strcmp(ses.learn_prog, ses.prog);
+
+    ses.learn = 0;
+    if (kcfg_profile_key(ses.learn_prog, "direct", v, sizeof v) > 0) {
+        kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n", ses.learn_prog,
+                v);
+        return;
+    }
+    ksnprintf(sec, sizeof sec, "program %s", ses.learn_prog);
+    if (kcfg_set(sec, "direct", "1", why, sizeof why) < 0) {
+        kprintf("GLOS-WARN direct-learn prog=%s why=%s\n", ses.learn_prog, why);
+        return;
+    }
+    kprintf("GLOS-SESSION direct-learned prog=%s%s%s: its interrupts stayed off past 50 ms (a POPF at IOPL 0 turns "
+            "none on): direct = 1 in its profile from its next start\n", ses.learn_prog, top ? "" : " inside=",
+            top ? "" : ses.prog);
+    ksnprintf(note, sizeof note, "%s kept its interrupts off too long. GLOS runs it in direct mode from its next "
+              "start (its profile's Direct mode)%s.", ses.learn_prog,
+              top ? "" : "; it was started by another program, which needs Direct mode too");
+    desk_notify_own("Direct mode", note);
+    lcon_note(note);
+}
+
+/* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: its program noted, by its
+   memory block's name (DOS 4's), the session's own name with its extension when it is that program. */
+void session_vif_stuck(void)
+{
+    u32 m, i;
+    char n[9];
+
+    if (!ses.active || ses.learn || session_direct())
+        return;
+    m = ((u32)vm_current_psp() - 1u) << 4;
+    for (i = 0; i < 8; i++) {
+        char c = (char)vm_rd8(m + 8 + i);
+        if (!c || c == ' ')
+            break;
+        n[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    n[i] = 0;
+    if (!i)
+        return;
+    if (!strncmp(ses.prog, n, i) && (ses.prog[i] == '.' || !ses.prog[i]))
+        memcpy(ses.learn_prog, ses.prog, sizeof ses.learn_prog);
+    else
+        memcpy(ses.learn_prog, n, i + 1);
+    ses.learn = 1;
+}
+
 static void end(const char *why)
 {
     struct rmregs r;
@@ -356,6 +420,8 @@ static void end(const char *why)
     ticks = clock_right();
     kprintf("GLOS-SESSION end n=%u prog=%s why=%s mode=%02x%s vectors=%u ticks=%u t=%u irq=%s\n", ses.n, ses.prog, why,
             mode, remode ? " remode=1" : "", fixed, ticks, timer_ticks() - ses.t0, irq_left());
+    if (ses.learn)
+        learn_direct();
     ses.ending = 0;
     ses.t0 = 0;
     app_session_end();                          /* (paused apps run on) */
