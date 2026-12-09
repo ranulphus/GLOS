@@ -366,54 +366,82 @@ static int ehci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
 }
 
 /* ---- (U10) a high-speed network adapter's streams: a QH each of their own (tagged by direction: an adapter may
-   number its IN and OUT endpoints alike, and a receive waits for ever while a send goes), their qTDs and a
-   buffer each (a receive's ERX_BUF, page-aligned: an ASIX's aggregated transfers; a send's STREAM_BUF) in a block of
-   their own, made at the first; started and looked at, never waited for. */
+   number its IN and OUT endpoints alike, and a receive waits for ever while a send goes), their qTDs (the
+   receive's 3 and its dummy, the send's SEND_QTDS) and a buffer each (a receive's ERX_BUF, page-aligned: an ASIX's
+   aggregated transfers; a send's STREAM_SENDS frames, U10.5) in a block of their own, made at the first; started and
+   looked at, never waited for. */
 
 #define ERX_BUF 24576                   /* (EHCI's receive: an ASIX AX88179's aggregated transfer, 24 KB at most) */
-#define S_QTD(h, w) ((struct ehci_qtd *)((h)->stream + (w) * 4 * sizeof(struct ehci_qtd)))
+#define SEND_QTDS (2 * STREAM_SENDS)    /* (a frame and a zero-length qTD each) */
+#define S_QTD(h, w) ((struct ehci_qtd *)((h)->stream + (w) * 4 * sizeof(struct ehci_qtd)))   /* (in the first 4 KB) */
 #define S_BUF(h, w) ((h)->stream + 4096 + (w) * ERX_BUF)       /* (the receive's page-aligned, then the send's) */
+#define S_BYTES (4096 + ERX_BUF + STREAM_SENDS * STREAM_FRAME)
 #define SP(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
+
+static int stream_ready(struct hc *h)
+{
+    return h->stream || (h->stream = dma_alloc((S_BYTES + 4095) / 4096, &h->stream_phys)) ? 0 : -1;
+}
 
 static int ehci_stream_start(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len)
 {
     struct ehd *x = h->priv;
     struct ehci_qtd *t, *dummy;
     struct ehci_qh *q;
-    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
-    u32 tog = in ? d->tog_bin : d->tog_bout, n, i;
+    u32 maxp = d->ep_bin_maxp, ep = (u32)d->ep_bin & 0xF, n, i;
 
-    if (!maxp || !len || len > (in ? ERX_BUF : STREAM_BUF))
+    (void)data;
+    if (which != 0 || !maxp || !len || len > ERX_BUF || stream_ready(h) != 0)
         return -1;
-    if (!h->stream && !(h->stream = dma_alloc((4096 + ERX_BUF + STREAM_BUF + 4095) / 4096, &h->stream_phys)))
-        return -1;
-    t = S_QTD(h, which);
-    dummy = &S_QTD(h, 0)[7];                    /* (never active: where a receive's short packet leaves the queue) */
+    t = S_QTD(h, 0);
+    dummy = &t[3];                              /* (never active: where a receive's short packet leaves the queue) */
     dummy->next = dummy->alt = EHCI_T;
     dummy->token = 0;
-    if (!in)
-        memcpy(S_BUF(h, 1), data, len);
-    if (!(n = ehci_bulk_qtds(t, 3, SP(h, t), (int)in, SP(h, S_BUF(h, which)), len, maxp, tog)))
+    if (!(n = ehci_bulk_qtds(t, 3, SP(h, t), 1, SP(h, S_BUF(h, 0)), len, maxp, d->tog_bin)))
         return -1;
-    for (i = 0; in && i < n; i++)               /* (a short packet ends a receive: not on into its next qTD, which
+    for (i = 0; i < n; i++)                     /* (a short packet ends a receive: not on into its next qTD, which
                                                    would take the device's next transfer) */
         t[i].alt = SP(h, dummy);
-    if (!in && len % maxp == 0) {               /* (a send of whole packets: a zero-length one ends it) */
-        u32 k = ehci_bulk_qtds(&t[n], 1, SP(h, &t[n]), 0, SP(h, S_BUF(h, 1)), 0, maxp, tog ^ ((len / maxp) & 1));
-        if (!k)
-            return -1;
-        t[n - 1].next = SP(h, &t[n]);
-        t[n - 1].token &= ~(1u << 15);          /* (its IOC: the zero-length one's ends it) */
-        n += k;
-    }
-    q = qh_tagged(x, d->addr, ep, maxp, in ? 1 : 2);
-    h->stream_n[which] = n;
-    h->stream_len[which] = len;
+    q = qh_tagged(x, d->addr, ep, maxp, 1);
+    h->stream_n[0] = n;
+    h->stream_len[0] = len;
     q->alt = EHCI_T;
     q->token = 0;                               /* (a halt of the last transfer's cleared) */
     wmb();
     q->next = SP(h, t);                         /* (the controller takes it at its next visit) */
     return 0;
+}
+
+/* (U10.5) frames out, each its own transfer, one after another on the send's QH: the controller goes from one to the
+   next by itself. The toggle after the last packet kept for stream_done. */
+static int ehci_stream_send(struct hc *h, struct usb_dev *d, const u8 *const *frame, const u16 *len, u32 n)
+{
+    struct ehd *x = h->priv;
+    struct ehci_qtd *t;
+    struct ehci_qh *q;
+    u32 maxp = d->ep_bout_maxp, ep = (u32)d->ep_bout & 0xF, tog = d->tog_bout, at[STREAM_SENDS], k, qtds = 0, sum = 0;
+
+    if (!maxp || !n || stream_ready(h) != 0)
+        return -1;
+    for (k = 0; k < n && k < STREAM_SENDS && len[k] <= STREAM_FRAME; k++) {
+        u8 *b = S_BUF(h, 1) + k * STREAM_FRAME;
+        memcpy(b, frame[k], len[k]);
+        at[k] = SP(h, b);
+    }
+    t = S_QTD(h, 1);
+    if (!(k = ehci_send_qtds(t, SEND_QTDS, SP(h, t), at, len, k, maxp, &tog, &qtds)))
+        return -1;
+    for (n = 0; n < k; n++)
+        sum += len[n];
+    q = qh_tagged(x, d->addr, ep, maxp, 2);
+    h->stream_n[1] = qtds;
+    h->stream_len[1] = sum;
+    h->stream_tog = (u8)tog;
+    q->alt = EHCI_T;
+    q->token = 0;
+    wmb();
+    q->next = SP(h, t);
+    return (int)k;
 }
 
 static int ehci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
@@ -430,6 +458,9 @@ static int ehci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out,
 
         if (tok & EHCI_TOK_HALTED) {
             h->stream_n[which] = 0;
+            if (which == 1)                     /* (a send's: its packets up to there went; the qTD written back
+                                                   holds the toggle the failed one had) */
+                d->tog_bout = (u8)(tok >> 31);
             return -1;
         }
         if (tok & EHCI_TOK_ACTIVE)
@@ -445,10 +476,9 @@ static int ehci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out,
         d->tog_bin = (u8)ehci_toggle_after(d->tog_bin, moved, len, maxp);
         if (out)
             memcpy(out, S_BUF(h, 0), moved < room ? moved : room);
-    } else {                                    /* (its packets, the last short or zero-length: one more than whole
-                                                   ones) */
+    } else {                                    /* (all its frames: the toggle after them, as built) */
         moved = len;
-        d->tog_bout = (u8)((d->tog_bout + moved / maxp + 1) & 1);
+        d->tog_bout = h->stream_tog;
     }
     *got = moved;
     return 1;
@@ -584,7 +614,7 @@ static const struct hcd_ops ehci_ops = {
     "ehci", ehci_control, ehci_intr_arm, ehci_intr_done, ehci_intr_off, ehci_intr_out, ehci_bulk_ready, ehci_bulk,
     ehci_port_changed, ehci_port_connected, ehci_port_reset, ehci_drive_leave, ehci_stat, ehci_detail,
     ehci_keeps, ehci_give_away, 1, ehci_intr, ehci_intr_on, 0, 0, 0, 0, 0,  /* (no serial adapters: full speed) */
-    ehci_stream_start, ehci_stream_done, ehci_stream_off,
+    ehci_stream_start, ehci_stream_done, ehci_stream_off, ehci_stream_send,
 };
 
 int ehci_drive(struct hc *h, int i)

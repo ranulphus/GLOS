@@ -68,6 +68,31 @@ int main(void)
         tg = 0;
         CHECK(uhci_bulk_tds(td, 2, 0x4000, 1, 0x5000, 200, 9, 2, 64, &tg) == 0 && tg == 0);    /* (too many) */
     }
+    {   /* (U10.5) a send of three frames, packets of 64 from DATA1: 100 (64, 36), 128 (64, 64, and a zero-length
+           one), 30; depth first, IOC on the last alone */
+        struct uhci_td s[8];
+        const u32 at[3] = { 0x10000, 0x10600, 0x10C00 };
+        const u16 len[3] = { 100, 128, 30 };
+        u32 tg = 1, tds = 0;
+        memset(s, 0, sizeof s);
+        CHECK(uhci_send_tds(s, 8, 0x4000, at, len, 3, 9, 2, 64, &tg, &tds) == 3 && tds == 6 && tg == 1);
+        CHECK(toggle(&s[0]) == 1 && maxlen(&s[0]) == 64 && s[0].buf == 0x10000);
+        CHECK(toggle(&s[1]) == 0 && maxlen(&s[1]) == 36 && s[1].buf == 0x10040);
+        CHECK(toggle(&s[2]) == 1 && maxlen(&s[2]) == 64 && s[2].buf == 0x10600);
+        CHECK(toggle(&s[3]) == 0 && maxlen(&s[3]) == 64 && s[3].buf == 0x10640);
+        CHECK(toggle(&s[4]) == 1 && maxlen(&s[4]) == 0);                       /* (the zero-length one) */
+        CHECK(toggle(&s[5]) == 0 && maxlen(&s[5]) == 30 && s[5].buf == 0x10C00);
+        for (i = 0; i < 6; i++) {
+            CHECK(pid(&s[i]) == USB_PID_OUT && addr(&s[i]) == 9 && (s[i].ctrl & UHCI_TD_ACTIVE));
+            CHECK(!(s[i].ctrl & UHCI_TD_IOC) == (i < 5));
+            CHECK(s[i].link == (i < 5 ? (0x4000 + (i + 1) * 32) | UHCI_LP_VF : UHCI_LP_T));
+        }
+        tg = 0, tds = 0;                        /* (room for the first frame's two TDs alone: the second not taken) */
+        CHECK(uhci_send_tds(s, 4, 0x4000, at, len, 3, 9, 2, 64, &tg, &tds) == 1 && tds == 2 && tg == 0);
+        CHECK((s[1].ctrl & UHCI_TD_IOC) && s[1].link == UHCI_LP_T);
+        tg = 0, tds = 0;
+        CHECK(uhci_send_tds(s, 1, 0x4000, at, len, 3, 9, 2, 64, &tg, &tds) == 0 && tds == 0 && tg == 0);
+    }
     printf("uhci_test: %d failures\n", fails);
     return fails != 0;
 }

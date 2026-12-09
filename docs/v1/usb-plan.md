@@ -428,7 +428,28 @@ shared with the e100), and a USB keyboard's or pad's latency.
       There were no errors and no drops.
     - The bench was then restored as it was.
     - Seen there: `glos restart` over SSH dropped to the FreeDOS prompt instead of looping (AUTOEXEC.BAT's
-      ERRORLEVEL 200), from both the old kernel and the new, with the adapter plugged in. Owed.
+      ERRORLEVEL 200), from both the old kernel and the new, with the adapter plugged in. It ends with p4cuda's
+      move to native GLOS (native-dos.md, hosted mode's end, step 2's item 4).
+- **U10.5 as built (2026-12-09, branch u10-txbatch): several frames a send.** Until now a send was one frame, and the
+  next waited for the USB thread's next turn after it (an interrupt, a wake, a thread switch: about 2 ms on
+  p4cuda, where the AX88179 sent 730 KB/s).
+  - **`stream_send`** (`usbhc.h`, each controller): every frame queued, `STREAM_SENDS` (8) at most, copied into
+    the send's buffer at a stride of `STREAM_FRAME` (1536). Each is still its own transfer, as ECM wants (a frame of
+    a whole number of packets is ended by a zero-length one), but they are chained on the send's queue, so the
+    controller goes from one to the next by itself. It returns how many it took. `stream_start` now only receives.
+  - **The chains** are built by pure functions with host tests (`uhci_send_tds`, `ohci_send_tds`, `ehci_send_qtds`:
+    the toggles through the zero-length packets, the links, IOC on the last alone, what fits):
+    - UHCI: a TD a packet, depth first (`SEND_TDS`: 8 frames of 24 packets of 64, and a zero-length one each).
+    - OHCI: a TD a frame and the ED's toggle carry. Its TDs are 32 bytes in GLOS, not the 16 the old layout's
+      comment said: the receive's dummy had sat in the send's TDs (harmless, the ED skipped).
+    - EHCI: a qTD a frame. The receive's dummy qTD moved out of the send's qTDs (it had been the send's fourth).
+      A halted send takes the toggle from the qTD written back.
+  - **`usbnet.c`**: TXQ 16 (a send of 8 in flight, 8 more queued: lwIP's TCP_SND_BUF is 8 segments); its
+    statistics line counts the sends (`tx_sends`).
+  - **QEMU** (`make loopa-qemu-net`): both PASS, 1 MB by SFTP each way the same. UHCI's down 1.7 s -> 1.2 s
+    (620 -> 868 KB/s); OHCI's 0.9 s as before (the bus's own 1.1 MB/s).
+  - **EHCI's chains are proven by host test only**: QEMU has no high-speed network device. p4cuda's AX88179 proves
+    them when p4cuda moves to native GLOS (hosted mode's end, step 4).
 
 ### Later, not in this plan
 

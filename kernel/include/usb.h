@@ -49,6 +49,8 @@ u32 uhci_control_tds(struct uhci_td *td, u32 max, u32 td_phys, const u8 setup[8]
    0. (No I/O: host tested.) */
 u32 uhci_bulk_tds(struct uhci_td *td, u32 max, u32 td_phys, int in, u32 data_phys, u32 len, u32 addr, u32 ep,
                   u32 maxp, u32 *toggle);
+u32 uhci_send_tds(struct uhci_td *td, u32 max, u32 td_phys, const u32 *data_phys, const u16 *len, u32 n, u32 addr,
+                  u32 ep, u32 maxp, u32 *toggle, u32 *tds);     /* (U10.5) several frames out: how many taken */
 
 /* OHCI's endpoint and transfer descriptors (the OHCI specification rev 1.0a, §4.2 and §4.3.1): 16 bytes each for the
    controller, 16-byte aligned; a TD here is 32 bytes on (its last 16 software's). */
@@ -87,6 +89,8 @@ u32 ohci_bulk_tds(struct ohci_td *td, u32 max, u32 td_phys, int in, u32 data_phy
 /* The bytes a retired TD moved. */
 u32 ohci_td_moved(const struct ohci_td *td);
 u32 ohci_zlp_td(struct ohci_td *td, u32 tail_phys);    /* (U10) a zero-length packet out: one TD */
+u32 ohci_send_tds(struct ohci_td *td, u32 max, u32 td_phys, const u32 *data_phys, const u16 *len, u32 n, u32 maxp,
+                  u32 tail_phys, u32 *tds);    /* (U10.5) several frames out: how many taken */
 
 /* EHCI's queue head and queue element transfer descriptor (the EHCI specification 1.0, §3.6 and §3.5): a qTD is 32
    bytes, 32-byte aligned, five buffer pages (20 KB at most, less the first page's offset); a QH is 48 bytes for the
@@ -134,6 +138,8 @@ u32 ehci_control_qtds(struct ehci_qtd *q, u32 max, u32 q_phys, const u8 setup[8]
    last can end short), each from the toggle its packets before it leave, *toggle the endpoint's; an IN one that
    ends short stops the queue (alt T). How many, or 0. */
 u32 ehci_bulk_qtds(struct ehci_qtd *q, u32 max, u32 q_phys, int in, u32 data_phys, u32 len, u32 maxp, u32 toggle);
+u32 ehci_send_qtds(struct ehci_qtd *q, u32 max, u32 q_phys, const u32 *data_phys, const u16 *len, u32 n, u32 maxp,
+                   u32 *toggle, u32 *qtds);   /* (U10.5) several frames out: how many taken */
 /* The bytes a qTD moved (asked: what it was given), and an endpoint's toggle after a transfer that moved `moved`
    bytes of `asked` from `toggle` (each packet flips it; a zero-length one too). */
 u32 ehci_qtd_moved(const struct ehci_qtd *q, u32 asked);

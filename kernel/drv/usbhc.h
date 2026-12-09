@@ -56,17 +56,23 @@ struct hcd_ops {
        in_done says 0 not yet, 1 come (r, len; the toggle flipped), -1 an error (status). Off: out_off(k). */
     void (*in_start)(struct hc *h, struct usb_dev *d, u32 k);
     int (*in_done)(struct hc *h, struct usb_dev *d, u32 k, const u8 **r, u32 *len, u32 *status);
-    /* (U10, a network adapter's frames: UHCI's; OHCI's and EHCI's next) Two streams a controller, on the schedule's
-       bulk part after the storage's queue: 0 receives (on d->ep_bin), 1 sends (d->ep_bout). A transfer of len bytes
-       (STREAM_BUF at most) started and not waited for: a send's data copied in, a send of a whole number of packets
-       ended by a zero-length one; a receive ends at a short packet. stream_done: 0 not yet, 1 done (a receive's
-       bytes copied to out, room at most; *got), -1 an error. The toggles are the device's (tog_bin, tog_bout).
-       stream_off: both off the schedule (the device gone). */
+    /* (U10, a network adapter's frames) Two streams a controller, on the schedule's bulk part after the storage's
+       queue: 0 receives (on d->ep_bin), 1 sends (d->ep_bout). stream_start: a receive of len bytes at most
+       (STREAM_BUF; EHCI's ERX_BUF) started and not waited for, ended by a short packet (which must be 0; data
+       unused). stream_send (U10.5): n frames (STREAM_SENDS at most, STREAM_FRAME bytes each at most) copied in, each
+       its own transfer (one of a whole number of packets ended by a zero-length one), chained on the send's queue so
+       that the controller goes from one to the next by itself: how many it took (from the first: as many as its TDs
+       hold), or -1. stream_done: 0 not yet, 1 done (a receive's bytes copied to out, room at most; *got: a send's,
+       all its frames' bytes), -1 an error (a send's frames lost from the first that failed). The toggles are the
+       device's (tog_bin, tog_bout). stream_off: both off the schedule (the device gone). */
     int (*stream_start)(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len);
     int (*stream_done)(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got);
     void (*stream_off)(struct hc *h);
+    int (*stream_send)(struct hc *h, struct usb_dev *d, const u8 *const *frame, const u16 *len, u32 n);
 };
 #define STREAM_BUF 2048                 /* (a frame of 1514 bytes, and room) */
+#define STREAM_SENDS 8                  /* (U10.5) frames a send at most: lwIP's TCP_SND_BUF is 8 segments */
+#define STREAM_FRAME 1536               /* ... each this at most (usbnet.c's FRAME), at this stride in the buffer */
 /* (U9) uhci.c's, for kernel/drv/usbline.c: a device by its index in dev[], each from the USB thread but the poke. */
 int usb_dev_control(int i, const u8 setup[8], u8 *data);   /* a request, its data stage's bytes (setup's wLength)
                                                            in data, out or in: 0, or -1 */
@@ -76,6 +82,7 @@ int usb_dev_out_done(int i, u32 *status);               /* 0 not yet, 1 sent, -1
 void usb_dev_rearm(int i);                              /* its IN pipe, held for want of room, asked again */
 int usb_dev_stream_start(int i, int which, const u8 *data, u32 len);    /* (U10) as hcd_ops' stream_start: 0, -1 */
 int usb_dev_stream_done(int i, int which, u8 *out, u32 room, u32 *got); /* ... stream_done's; -1 too with none */
+int usb_dev_stream_send(int i, const u8 *const *frame, const u16 *len, u32 n);   /* (U10.5) ... stream_send's */
 int usb_dev_in_start(int i);                            /* its third slot's interrupt IN asked: 0, -1 none */
 int usb_dev_in_done(int i, const u8 **r, u32 *len);     /* 0 not yet, 1 come (r, len), -1 an error (none: -1) */
 void usb_poke_thread(void);                             /* the USB thread looks again (any thread, interrupts off too) */
@@ -120,7 +127,8 @@ struct hc {
     u8 *stream;
     u32 stream_phys;
     u32 stream_n[2];                    /* each stream's TDs in its transfer now (0: none) */
-    u32 stream_len[2];                  /* ... and its bytes (EHCI's send: its toggle after) */
+    u32 stream_len[2];                  /* ... and its bytes (a send's: all its frames') */
+    u8 stream_tog;                      /* (EHCI's send) the OUT toggle after its last packet */
 };
 #define BULK_TDS 256
 #define BULK_BUF 16384                  /* (256 packets of 64) */

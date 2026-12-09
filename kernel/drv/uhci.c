@@ -956,6 +956,13 @@ int usb_dev_stream_done(int i, int which, u8 *out, u32 room, u32 *got)
                ? hc[d->hc_i].ops->stream_done(&hc[d->hc_i], d, which, out, room, got) : -1;
 }
 
+int usb_dev_stream_send(int i, const u8 *const *frame, const u16 *len, u32 n)
+{
+    struct usb_dev *d = dev_at(i);
+    return d && d->net && hc[d->hc_i].ops->stream_send ? hc[d->hc_i].ops->stream_send(&hc[d->hc_i], d, frame, len, n)
+                                                       : -1;
+}
+
 int usb_dev_in_start(int i)
 {
     struct usb_dev *d = dev_at(i);
@@ -1077,12 +1084,16 @@ struct dhandle {
 static struct dhandle handles[64];
 static u32 nhandles;
 
-/* (U10) a network adapter's streams' block: two QHs, STREAM_TDS TDs each, a STREAM_BUF buffer each */
+/* (U10) a network adapter's streams' block: two QHs; the receive's STREAM_TDS TDs, the send's SEND_TDS (U10.5:
+   STREAM_SENDS frames of STREAM_FRAME bytes in packets of 64, and a zero-length packet each); the receive's
+   STREAM_BUF buffer, the send's STREAM_SENDS frames */
 #define STREAM_TDS 40
+#define SEND_TDS (STREAM_SENDS * (STREAM_FRAME / 64 + 1))
 #define SPHYS(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
 #define S_QH(h, w) ((struct uhci_qh *)((h)->stream + 32 * (w)))
 #define S_TD(h, w) ((struct uhci_td *)((h)->stream + 64 + (w) * STREAM_TDS * 32))
-#define S_BUF(h, w) ((h)->stream + 64 + 2 * STREAM_TDS * 32 + (w) * STREAM_BUF)
+#define S_BUF(h, w) ((h)->stream + 64 + (STREAM_TDS + SEND_TDS) * 32 + (w) * STREAM_BUF)
+#define S_BYTES (64 + (STREAM_TDS + SEND_TDS) * 32 + STREAM_BUF + STREAM_SENDS * STREAM_FRAME)
 
 /* The controller's bulk block made, its QH after the control one: 0, or -1 (no memory). */
 static int uhci_bulk_ready(struct hc *h)
@@ -1109,7 +1120,7 @@ static int stream_ready(struct hc *h)
 {
     if (h->stream)
         return 0;
-    if (!(h->stream = dma_alloc((64 + 2 * STREAM_TDS * 32 + 2 * STREAM_BUF + 4095) / 4096, &h->stream_phys)))
+    if (!(h->stream = dma_alloc((S_BYTES + 4095) / 4096, &h->stream_phys)))
         return -1;
     S_QH(h, 0)->elem = S_QH(h, 1)->elem = UHCI_LP_T;
     S_QH(h, 1)->head = UHCI_LP_T;
@@ -1124,30 +1135,42 @@ static int stream_ready(struct hc *h)
 static int uhci_stream_start(struct hc *h, struct usb_dev *d, int which, const u8 *data, u32 len)
 {
     struct uhci_td *t;
-    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
-    u32 tog = in ? d->tog_bin : d->tog_bout, n;
+    u32 maxp = d->ep_bin_maxp, ep = (u32)d->ep_bin & 0xF, tog = d->tog_bin, n;
 
-    if (!maxp || len > STREAM_BUF || stream_ready(h) != 0)
+    (void)data;
+    if (which != 0 || !maxp || !len || len > STREAM_BUF || stream_ready(h) != 0)
         return -1;
-    t = S_TD(h, which);
-    if (!in && len)
-        memcpy(S_BUF(h, 1), data, len);
-    n = len ? uhci_bulk_tds(t, STREAM_TDS - 1, SPHYS(h, t), (int)in, SPHYS(h, S_BUF(h, which)), len, d->addr, ep, maxp,
-                            &tog) : 0;
-    if (len && !n)
+    t = S_TD(h, 0);
+    if (!(n = uhci_bulk_tds(t, STREAM_TDS, SPHYS(h, t), 1, SPHYS(h, S_BUF(h, 0)), len, d->addr, ep, maxp, &tog)))
         return -1;
-    if (!in && (!len || len % maxp == 0)) {     /* (a send of whole packets: a zero-length one ends it) */
-        t[n].ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3 | UHCI_TD_IOC;
-        t[n].token = USB_PID_OUT | (u32)d->addr << 8 | ep << 15 | (tog & 1) << 19 | 0x7FFu << 21;
-        t[n].buf = SPHYS(h, S_BUF(h, 1));
-        t[n].link = UHCI_LP_T;
-        if (n)
-            t[n - 1].link = SPHYS(h, &t[n]) | UHCI_LP_VF, t[n - 1].ctrl &= ~UHCI_TD_IOC;
-        n++;
-    }
-    h->stream_n[which] = n;
-    S_QH(h, which)->elem = SPHYS(h, t);
+    h->stream_n[0] = n;
+    S_QH(h, 0)->elem = SPHYS(h, t);
     return 0;
+}
+
+/* (U10.5) frames out, each its own transfer, depth first one after another: the controller takes as many of their
+   packets a frame as the bus has room for, and goes on to the next frame by itself. */
+static int uhci_stream_send(struct hc *h, struct usb_dev *d, const u8 *const *frame, const u16 *len, u32 n)
+{
+    struct uhci_td *t;
+    u32 maxp = d->ep_bout_maxp, ep = (u32)d->ep_bout & 0xF, tog = d->tog_bout, at[STREAM_SENDS], k, tds = 0, sum = 0;
+
+    if (!maxp || !n || stream_ready(h) != 0)
+        return -1;
+    for (k = 0; k < n && k < STREAM_SENDS && len[k] <= STREAM_FRAME; k++) {
+        u8 *b = S_BUF(h, 1) + k * STREAM_FRAME;
+        memcpy(b, frame[k], len[k]);
+        at[k] = SPHYS(h, b);
+    }
+    t = S_TD(h, 1);
+    if (!(k = uhci_send_tds(t, SEND_TDS, SPHYS(h, t), at, len, k, d->addr, ep, maxp, &tog, &tds)))
+        return -1;
+    for (n = 0; n < k; n++)
+        sum += len[n];
+    h->stream_n[1] = tds;
+    h->stream_len[1] = sum;
+    S_QH(h, 1)->elem = SPHYS(h, t);
+    return (int)k;
 }
 
 static int uhci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
@@ -1975,7 +1998,7 @@ static const struct hcd_ops uhci_ops = {
     "uhci", uhci_control, uhci_intr_arm, uhci_intr_done, uhci_intr_off, uhci_intr_out, uhci_bulk_ready, uhci_bulk,
     uhci_port_changed, uhci_port_connected, uhci_port_reset, uhci_leave, uhci_stat, uhci_detail, 0, 0, 0,
     uhci_intr, uhci_intr_on, uhci_out_start, uhci_out_done, uhci_out_off, uhci_in_start, uhci_in_done,
-    uhci_stream_start, uhci_stream_done, uhci_stream_off,
+    uhci_stream_start, uhci_stream_done, uhci_stream_off, uhci_stream_send,
 };
 
 static int take(struct pci_dev *pd)

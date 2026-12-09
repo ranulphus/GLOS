@@ -65,6 +65,31 @@ u32 ohci_zlp_td(struct ohci_td *td, u32 tail_phys)
     return 1;
 }
 
+/* (U10.5) A send of several frames on one ED: a TD each (4 KB at most: never more than one page crossed), a
+   zero-length TD after a frame of whole packets (the device's transfer ends there), all linked, the last on to
+   tail_phys; the toggles the ED's carry. As many frames from the first as max TDs hold: how many (*tds their TDs),
+   or 0. */
+u32 ohci_send_tds(struct ohci_td *td, u32 max, u32 td_phys, const u32 *data_phys, const u16 *len, u32 n, u32 maxp,
+                  u32 tail_phys, u32 *tds)
+{
+    u32 used = 0, k, i;
+    if (!maxp)
+        return 0;
+    for (k = 0; k < n; k++) {
+        u32 l = len[k], z = l % maxp == 0;
+        if (l > 4096 || used + (l != 0) + z > max)
+            break;
+        if (l)
+            td_set(&td[used++], TD_OUT | TD_T_ED, data_phys[k], l, 0);
+        if (z)
+            td_set(&td[used++], TD_OUT | TD_T_ED, 0, 0, 0);
+    }
+    for (i = 0; i < used; i++)
+        td[i].next = i + 1 < used ? td_phys + (i + 1) * (u32)sizeof *td : tail_phys;
+    *tds = used;
+    return k;
+}
+
 u32 ohci_td_moved(const struct ohci_td *td)
 {
     if (!td->len || !td->cbp)

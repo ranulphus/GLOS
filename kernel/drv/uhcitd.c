@@ -66,3 +66,40 @@ u32 uhci_bulk_tds(struct uhci_td *td, u32 max, u32 td_phys, int in, u32 data_phy
     return n;
 }
 
+/* (U10.5) A send of several frames on one queue: each frame's packets (as uhci_bulk_tds), a zero-length packet after
+   a frame of whole ones (the device's transfer ends there), all linked depth first, the last alone with IOC. As many
+   frames from the first as max TDs hold: how many (*tds their TDs, *toggle left after the last packet), or 0. */
+u32 uhci_send_tds(struct uhci_td *td, u32 max, u32 td_phys, const u32 *data_phys, const u16 *len, u32 n, u32 addr,
+                  u32 ep, u32 maxp, u32 *toggle, u32 *tds)
+{
+    u32 used = 0, k, i, t = *toggle & 1;
+    if (!maxp)
+        return 0;
+    for (k = 0; k < n; k++) {
+        u32 l = len[k], z = l % maxp == 0, m = 0;
+        if (used + (l + maxp - 1) / maxp + z > max)
+            break;
+        if (l)
+            m = uhci_bulk_tds(&td[used], max - used, td_phys + used * (u32)sizeof *td, 0, data_phys[k], l, addr, ep,
+                              maxp, &t);
+        if (z) {
+            td[used + m].ctrl = UHCI_TD_ACTIVE | UHCI_TD_CERR3;
+            td[used + m].token = token(USB_PID_OUT, addr, ep, t, 0);
+            td[used + m].buf = data_phys[k];
+            t ^= 1;
+            m++;
+        }
+        used += m;
+    }
+    if (!k)
+        return 0;
+    for (i = 0; i < used; i++) {
+        td[i].ctrl &= ~UHCI_TD_IOC;
+        td[i].link = i + 1 < used ? (td_phys + (i + 1) * (u32)sizeof *td) | UHCI_LP_VF : UHCI_LP_T;
+    }
+    td[used - 1].ctrl |= UHCI_TD_IOC;
+    *toggle = t;
+    *tds = used;
+    return k;
+}
+

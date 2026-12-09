@@ -82,6 +82,28 @@ int main(void)
     CHECK(ehci_toggle_after(0, 600, 4096, 512) == 0);   /* 512 then 88: 2 */
     CHECK(ehci_toggle_after(1, 0, 0, 512) == 0);        /* a zero-length transfer: 1 */
 
+    {   /* (U10.5) a send of three frames, packets of 512 from DATA0: 1000 (two), 1024 (two, and a zero-length qTD),
+           60; IOC on the last alone */
+        struct ehci_qtd s[8];
+        const u32 at[3] = { 0x10000, 0x10600, 0x10C00 };
+        const u16 len[3] = { 1000, 1024, 60 };
+        u32 tg = 0, qtds = 0;
+        memset(s, 0, sizeof s);
+        CHECK(ehci_send_qtds(s, 8, base, at, len, 3, 512, &tg, &qtds) == 3 && qtds == 4 && tg == 0);
+        CHECK(DT(s[0].token) == 0 && LEN(s[0].token) == 1000 && s[0].buf[0] == 0x10000);
+        CHECK(DT(s[1].token) == 0 && LEN(s[1].token) == 1024 && s[1].buf[0] == 0x10600);
+        CHECK(DT(s[2].token) == 0 && LEN(s[2].token) == 0);
+        CHECK(DT(s[3].token) == 1 && LEN(s[3].token) == 60 && s[3].buf[0] == 0x10C00);
+        for (i = 0; i < 4; i++) {
+            CHECK(PID(s[i].token) == 0 && (s[i].token & EHCI_TOK_ACTIVE) && s[i].alt == EHCI_T);
+            CHECK(IOC(s[i].token) == (i == 3));
+            CHECK(s[i].next == (i < 3 ? base + (i + 1) * (u32)sizeof *s : EHCI_T));
+        }
+        tg = 1, qtds = 0;                       /* (room for two qTDs: the second frame's two not taken) */
+        CHECK(ehci_send_qtds(s, 2, base, at, len, 3, 512, &tg, &qtds) == 1 && qtds == 1 && tg == 1);
+        CHECK(DT(s[0].token) == 1 && IOC(s[0].token) && s[0].next == EHCI_T);
+    }
+
     printf("ehci_test: %d failures\n", fails);
     return fails != 0;
 }

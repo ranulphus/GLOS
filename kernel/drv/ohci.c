@@ -338,12 +338,14 @@ static int ohci_bulk_ready(struct hc *h) { return h->bulk_buf ? 0 : -1; }
 
 /* ---- (U10) a network adapter's streams: an ED each on the bulk list after the storage's and the OUT slot's, a TD a
    frame (4 KB a TD: the controller cuts it into packets; a receive's rounding lets a short packet end it), a
-   zero-length TD after a send of whole packets, and a dummy; a STREAM_BUF buffer each. A block of their own, made
-   at the first. */
+   zero-length TD after a frame of whole packets sent, and a dummy; the receive's STREAM_BUF buffer, the send's
+   STREAM_SENDS frames (U10.5). A block of their own, made at the first. */
 
+#define SEND_TDS (2 * STREAM_SENDS + 1)         /* (a frame and a zero-length TD each, and the dummy) */
 #define S_ED(h, w) ((struct ohci_ed *)((h)->stream + 16 * (w)))
-#define S_TD(h, w) ((struct ohci_td *)((h)->stream + 64 + 64 * (w)))      /* (four each: 16 bytes a TD) */
-#define S_BUF(h, w) ((h)->stream + 256 + (w) * STREAM_BUF)
+#define S_TD(h, w) ((struct ohci_td *)((h)->stream + 64 + (w) * 4 * sizeof(struct ohci_td)))   /* (the receive's 4) */
+#define S_BUF(h, w) ((h)->stream + 64 + (4 + SEND_TDS) * sizeof(struct ohci_td) + (w) * STREAM_BUF)
+#define S_BYTES (64 + (4 + SEND_TDS) * sizeof(struct ohci_td) + STREAM_BUF + STREAM_SENDS * STREAM_FRAME)
 #define SP(h, p) ((h)->stream_phys + (u32)((const u8 *)(p) - (h)->stream))
 
 static int stream_ready(struct hc *h)
@@ -353,7 +355,7 @@ static int stream_ready(struct hc *h)
 
     if (h->stream)
         return 0;
-    if (!(h->stream = dma_alloc((256 + 2 * STREAM_BUF + 4095) / 4096, &h->stream_phys)))
+    if (!(h->stream = dma_alloc((S_BYTES + 4095) / 4096, &h->stream_phys)))
         return -1;
     for (w = 0; w < 2; w++) {
         S_ED(h, w)->info = OHCI_ED_SKIP;
@@ -369,27 +371,48 @@ static int ohci_stream_start(struct hc *h, struct usb_dev *d, int which, const u
 {
     struct ohci *o = h->priv;
     struct ohci_td *t;
-    u32 in = which == 0, maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF, n;
+    u32 maxp = d->ep_bin_maxp, ep = (u32)d->ep_bin & 0xF;
 
-    if (!maxp || len > STREAM_BUF || stream_ready(h) != 0)
+    (void)data;
+    if (which != 0 || !maxp || !len || len > STREAM_BUF || stream_ready(h) != 0)
         return -1;
-    t = S_TD(h, which);
-    if (!in && len)
-        memcpy(S_BUF(h, 1), data, len);
-    n = len ? ohci_bulk_tds(t, 1, SP(h, t), (int)in, SP(h, S_BUF(h, which)), len, SP(h, &t[1])) : 0;
-    if (len && !n)
+    t = S_TD(h, 0);
+    if (!ohci_bulk_tds(t, 1, SP(h, t), 1, SP(h, S_BUF(h, 0)), len, SP(h, &t[1])))
         return -1;
-    if (!in && (!len || len % maxp == 0)) {     /* (a send of whole packets: a zero-length one ends it) */
-        if (n)
-            t[0].next = SP(h, &t[1]);
-        n += ohci_zlp_td(&t[n], SP(h, &t[n + 1]));
-    }
-    td_now(&t[n - 1]);
-    h->stream_n[which] = n;
-    queue(S_ED(h, which), ohci_ed_info(d->addr, ep, 0, d->low, maxp), SP(h, t), SP(h, &t[n]),
-          (in ? d->tog_bin : d->tog_bout) & 1);
+    td_now(&t[0]);
+    h->stream_n[0] = 1;
+    queue(S_ED(h, 0), ohci_ed_info(d->addr, ep, 0, d->low, maxp), SP(h, t), SP(h, &t[1]), d->tog_bin & 1);
     R(o, HcCommandStatus) = CS_BLF;
     return 0;
+}
+
+/* (U10.5) frames out, a TD each (and a zero-length one after a frame of whole packets) on the send's ED, the toggles
+   its carry: the controller goes from one to the next by itself. */
+static int ohci_stream_send(struct hc *h, struct usb_dev *d, const u8 *const *frame, const u16 *len, u32 n)
+{
+    struct ohci *o = h->priv;
+    struct ohci_td *t;
+    u32 maxp = d->ep_bout_maxp, ep = (u32)d->ep_bout & 0xF, at[STREAM_SENDS], k, tds = 0, sum = 0;
+
+    if (!maxp || !n || stream_ready(h) != 0)
+        return -1;
+    for (k = 0; k < n && k < STREAM_SENDS && len[k] <= STREAM_FRAME; k++) {
+        u8 *b = S_BUF(h, 1) + k * STREAM_FRAME;
+        memcpy(b, frame[k], len[k]);
+        at[k] = SP(h, b);
+    }
+    t = S_TD(h, 1);
+    if (!(k = ohci_send_tds(t, SEND_TDS - 1, SP(h, t), at, len, k, maxp, 0, &tds)))
+        return -1;
+    t[tds - 1].next = SP(h, &t[tds]);           /* (the dummy after the last: the ED's tail) */
+    td_now(&t[tds - 1]);
+    for (n = 0; n < k; n++)
+        sum += len[n];
+    h->stream_n[1] = tds;
+    h->stream_len[1] = sum;
+    queue(S_ED(h, 1), ohci_ed_info(d->addr, ep, 0, d->low, maxp), SP(h, t), SP(h, &t[tds]), d->tog_bout & 1);
+    R(o, HcCommandStatus) = CS_BLF;
+    return (int)k;
 }
 
 static int ohci_stream_done(struct hc *h, struct usb_dev *d, int which, u8 *out, u32 room, u32 *got)
@@ -549,7 +572,7 @@ static const struct hcd_ops ohci_ops = {
     "ohci", ohci_control, ohci_intr_arm, ohci_intr_done, ohci_intr_off, ohci_intr_out, ohci_bulk_ready, ohci_bulk,
     ohci_port_changed, ohci_port_connected, ohci_port_reset, ohci_leave, ohci_stat, ohci_detail, 0, 0, 0,
     ohci_intr, ohci_intr_on, ohci_out_start, ohci_out_done, ohci_out_off, ohci_in_start, ohci_in_done,
-    ohci_stream_start, ohci_stream_done, ohci_stream_off,
+    ohci_stream_start, ohci_stream_done, ohci_stream_off, ohci_stream_send,
 };
 
 int ohci_take(struct hc *h, struct pci_dev *pd)

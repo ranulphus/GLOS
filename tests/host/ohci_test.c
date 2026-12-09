@@ -45,6 +45,24 @@ int main(void)
     CHECK(ohci_td_moved(&td[0]) == 0);
     td[0].cbp = 0x4000D;
     CHECK(ohci_td_moved(&td[0]) == 13);
+    {   /* (U10.5) a send of three frames, packets of 64: 100, 128 (and a zero-length TD), 30; the toggles the ED's */
+        struct ohci_td s[8];
+        const u32 at[3] = { 0x10000, 0x10600, 0x10C00 };
+        const u16 len[3] = { 100, 128, 30 };
+        u32 tds = 0;
+        memset(s, 0, sizeof s);
+        CHECK(ohci_send_tds(s, 8, 0x1000, at, len, 3, 64, 0x9000, &tds) == 3 && tds == 4);
+        CHECK(s[0].cbp == 0x10000 && s[0].be == 0x10063);
+        CHECK(s[1].cbp == 0x10600 && s[1].be == 0x1067F);
+        CHECK(s[2].cbp == 0 && s[2].be == 0);
+        CHECK(s[3].cbp == 0x10C00 && s[3].be == 0x10C1D);
+        for (i = 0; i < 4; i++)
+            CHECK(dp(&s[i]) == 1 && tg(&s[i]) == 0 && s[i].next == (i < 3 ? 0x1000 + (i + 1) * (u32)sizeof *s : 0x9000));
+        tds = 0;                                /* (room for two TDs: the second frame's two not taken) */
+        CHECK(ohci_send_tds(s, 2, 0x1000, at, len, 3, 64, 0x9000, &tds) == 1 && tds == 1 && s[0].next == 0x9000);
+        tds = 5;
+        CHECK(ohci_send_tds(s, 0, 0x1000, at, len, 3, 64, 0x9000, &tds) == 0 && tds == 0);
+    }
     printf("ohci_test: %d failures\n", fails);
     return fails != 0;
 }

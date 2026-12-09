@@ -17,7 +17,7 @@
 #include "timer.h"
 
 #define RXQ   8
-#define TXQ   8
+#define TXQ   16                                /* (U10.5: STREAM_SENDS in a send, and as many queued behind them) */
 #define FRAME 1536                              /* (24 packets of 64: a frame of 1514 bytes, a VLAN's 1518) */
 #define AX_RX 24576                             /* (an AX88179's aggregated transfer: EHCI's ERX_BUF) */
 
@@ -25,12 +25,13 @@ struct unet {
     struct nic nic;                             /* (first: the net thread's card is this) */
     int dev;                                    /* uhci.c's device */
     volatile u8 gone;
-    u8 rx_on, tx_on;
+    u8 rx_on, tx_on;                            /* (tx_on: the frames in the send now, from tt) */
     volatile u32 rh, rt;                        /* (rh the USB thread's, rt the net thread's) */
     volatile u32 th, tt;                        /* (th the net thread's, tt the USB thread's) */
     u16 rxlen[RXQ], txlen[TXQ];
     u8 rx[RXQ][FRAME], tx[TXQ][FRAME];
     u32 rx_short, tx_errors, rx_full;
+    u32 tx_sends;                               /* (U10.5) sends done: tx_frames / tx_sends their frames each */
     int kind;                                   /* usbnet_kind's: 1 CDC-ECM, 2 an ASIX AX88179 */
     u8 link;                                    /* (the AX88179's) its PHY's link, as last looked at */
     u32 link_at;                                /* ... looked at again at this tick */
@@ -38,7 +39,7 @@ struct unet {
     u32 rx_bad, rx_long, rx_drop;
 };
 
-static struct unet *un;                         /* (kmalloc's, 24 KB: not the kernel's image, whose 3 MB are near full) */
+static struct unet *un;                         /* (kmalloc's, 36 KB: not the kernel's image, whose 3 MB are near full) */
 
 static void barrier(void) { __asm__ volatile("" ::: "memory"); }
 
@@ -420,17 +421,27 @@ void usbnet_service(void)
         net_kick();
     }
     if (u->tx_on && (r = usb_dev_stream_done(u->dev, 1, 0, 0, &got)) != 0) {
-        u->tx_on = 0;
         if (r < 0)
-            u->tx_errors++;
+            u->tx_errors += u->tx_on;           /* (all the send's: TCP sends them again) */
         else
-            u->nic.tx_frames++;
-        u->tt++;
+            u->nic.tx_frames += u->tx_on, u->tx_sends++;
+        u->tt += u->tx_on;
+        u->tx_on = 0;
     }
-    if (!u->tx_on && u->tt != u->th) {
-        k = u->tt % TXQ;
-        if (usb_dev_stream_start(u->dev, 1, u->tx[k], u->txlen[k]) == 0)
-            u->tx_on = 1;
+    if (!u->tx_on && u->tt != u->th) {          /* (U10.5) every frame queued, STREAM_SENDS at most, in one send: the
+                                                   controller goes from one to the next by itself, where a frame a
+                                                   send waited for this thread's turn between them */
+        const u8 *f[STREAM_SENDS];
+        u16 l[STREAM_SENDS];
+        u32 n = 0;
+        int took;
+
+        for (; n < STREAM_SENDS && u->tt + n != u->th; n++) {
+            k = (u->tt + n) % TXQ;
+            f[n] = u->tx[k], l[n] = u->txlen[k];
+        }
+        if ((took = usb_dev_stream_send(u->dev, f, l, n)) > 0)
+            u->tx_on = (u8)took;
         else
             u->tx_errors++, u->tt++;            /* (dropped: TCP sends it again) */
     }
@@ -443,7 +454,8 @@ u32 usbnet_stat(char *b, u32 room)
     if (!u || !room)
         return 0;
     return (u32)ksnprintf(b, room, "net USB1 is=%s rx=%u tx=%u rx_errors=%u tx_errors=%u rx_short=%u rx_full=%u%s"
-                          " rx_bad=%u rx_long=%u rx_drop=%u\n", u->nic.name, u->nic.rx_frames, u->nic.tx_frames,
-                          u->nic.rx_errors, u->tx_errors, u->rx_short, u->rx_full,
-                          u->kind == 2 ? (u->link ? " link=up" : " link=down") : "", u->rx_bad, u->rx_long, u->rx_drop);
+                          " rx_bad=%u rx_long=%u rx_drop=%u tx_sends=%u\n", u->nic.name, u->nic.rx_frames,
+                          u->nic.tx_frames, u->nic.rx_errors, u->tx_errors, u->rx_short, u->rx_full,
+                          u->kind == 2 ? (u->link ? " link=up" : " link=down") : "", u->rx_bad, u->rx_long, u->rx_drop,
+                          u->tx_sends);
 }

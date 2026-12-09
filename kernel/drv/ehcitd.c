@@ -77,6 +77,42 @@ u32 ehci_bulk_qtds(struct ehci_qtd *q, u32 max, u32 q_phys, int in, u32 data_phy
     return n;
 }
 
+/* (U10.5) A send of several frames on one queue: each frame's qTDs (as ehci_bulk_qtds), a zero-length qTD after a
+   frame of whole packets (the device's transfer ends there), all linked, the last alone with IOC. As many frames from
+   the first as max qTDs hold: how many (*qtds their qTDs, *toggle left after the last packet), or 0. */
+u32 ehci_send_qtds(struct ehci_qtd *q, u32 max, u32 q_phys, const u32 *data_phys, const u16 *len, u32 n, u32 maxp,
+                   u32 *toggle, u32 *qtds)
+{
+    u32 used = 0, k, i, t = *toggle & 1;
+    if (!maxp)
+        return 0;
+    for (k = 0; k < n; k++) {
+        u32 l = len[k], z = l % maxp == 0, m = 0;
+        if (used + (l + CHUNK - 1) / CHUNK + z > max)
+            break;
+        if (l) {
+            m = ehci_bulk_qtds(&q[used], max - used, q_phys + used * (u32)sizeof *q, 0, data_phys[k], l, maxp, t);
+            t ^= ((l + maxp - 1) / maxp) & 1;
+        }
+        if (z) {
+            qtd_set(&q[used + m], TOK_OUT, t & 1, data_phys[k], 0, 0, EHCI_T);
+            t ^= 1;
+            m++;
+        }
+        used += m;
+    }
+    if (!k)
+        return 0;
+    for (i = 0; i < used; i++) {
+        q[i].token &= ~TOK_IOC;
+        q[i].next = i + 1 < used ? q_phys + (i + 1) * (u32)sizeof *q : EHCI_T;
+    }
+    q[used - 1].token |= TOK_IOC;
+    *toggle = t;
+    *qtds = used;
+    return k;
+}
+
 u32 ehci_qtd_moved(const struct ehci_qtd *q, u32 asked)
 {
     u32 left = EHCI_TOK_LEFT(q->token);
