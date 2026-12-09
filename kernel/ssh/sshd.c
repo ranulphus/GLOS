@@ -16,6 +16,7 @@
 #include "glos/bootinfo.h"
 #include "glos/tz.h"
 #include "bdisk.h"
+#include "scon.h"
 #include "shsess.h"
 #include "../fs/defragrun.h"
 #include "agent.h"
@@ -4137,6 +4138,31 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_write(ch, 0, (const uint8_t *)b, (u32)strlen(b));
             ssh_chan_exit(ch, 0);
         }
+    } else if (!strcmp(cmd, "glos console") || !strncmp(cmd, "glos console ", 13)) {
+        /* glos console [COMn|off]: GLOS's shell as a plain terminal on a COM port, 115,200 8N1 (kernel/shell/scon.c:
+           the native rescue's serial console, which a safe start puts on COM1), or no more; alone, where it is */
+        const char *a = cmd + 12;
+        char b[120];
+        int r = 0;
+        while (*a == ' ')
+            a++;
+        if ((a[0] | 32) == 'c' && (a[1] | 32) == 'o' && (a[2] | 32) == 'm' && a[3] >= '1' && a[3] <= '4' && !a[4])
+            r = scon_start((u32)(a[3] - '0'));
+        else if ((a[0] | 32) == 'o' && (a[1] | 32) == 'f' && (a[2] | 32) == 'f' && !a[3])
+            scon_stop();
+        else if (*a)
+            r = -9;
+        if (r == -9)
+            ksnprintf(b, sizeof b, "glos console: usage: glos console [COM1-COM4|off]\n");
+        else if (r != 0)
+            ksnprintf(b, sizeof b, "glos console: COM%c %s\n", a[3],
+                      r == -1 ? "isn't there" : r == -2 ? "is in use (or a console is on already)" : "couldn't be had");
+        else if (scon_com())
+            ksnprintf(b, sizeof b, "console COM%u 115200 8N1\n", scon_com());
+        else
+            ksnprintf(b, sizeof b, "console none\n");
+        say(ch, r != 0, b);
+        ssh_chan_exit(ch, r == -9 ? 2 : r != 0);
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];

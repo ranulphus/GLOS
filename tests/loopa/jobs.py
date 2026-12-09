@@ -5178,6 +5178,69 @@ def cable_port(name, limit=120):
     return 0
 
 
+def scon_case(profile, card):
+    """The serial console (kernel/shell/scon.c; the native rescue, native-dos.md step 2's item 1): `glos console COM2`
+    over SSH puts GLOS's shell on COM2 as a plain terminal at 115,200 8N1 (Loop A's COM2 a TCP port here): its
+    greeting, VER answered (GLOS's name), ECHO's words back, EXIT followed by a new session's prompt; `glos console`
+    names the port, `glos console off` gives it back (its closing words, then "console none"); GLOS still answers
+    SSH throughout, and the log says GLOS-CONSOLE serial on and off."""
+    import socket, time
+    tag = "%s-%s" % (profile, card)
+    name = "scon-" + tag
+    agent = Agent(name, profile, card, ["--com2", "--cmd", "SERSAY HX-START scon", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    got, on, where, off, after = b"", "", "", "", ""
+
+    def read_for(sk, secs, want=None):
+        data, t0 = b"", time.time()
+        while time.time() - t0 < secs and not (want and want in data):
+            try:
+                d = sk.recv(4096)
+                if not d:
+                    break
+                data += d
+            except socket.timeout:
+                pass
+        return data
+    try:
+        if agent.listening():
+            port = cable_port(name)             # (COM2's end opened before the console starts: its greeting heard)
+            sk = socket.create_connection(("127.0.0.1", port), timeout=10) if port else None
+            _, on, _ = agent.ssh("glos console COM2")
+            if sk:
+                sk.settimeout(0.5)
+                got += read_for(sk, 15, b"EXIT starts")
+                got += read_for(sk, 10, b">")
+                for line, want in (("VER", b"GLOS"), ("ECHO hello-scon", b"hello-scon\r\n"), ("EXIT", b"\r\n")):
+                    sk.sendall(line.encode() + b"\r")
+                    got += read_for(sk, 20, want)
+                got += read_for(sk, 10, b">")
+                _, where, _ = agent.ssh("glos console")
+                _, off, _ = agent.ssh("glos console off")
+                got += read_for(sk, 10, b"console: off")
+                sk.close()
+            _, after, _ = agent.ssh("glos console")
+            agent.ssh("glos exit")
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    text = agent.wait()
+    out = got.decode("latin-1")
+    checks = {
+        "on": on.strip() == "console COM2 115200 8N1" and "GLOS-CONSOLE serial on com=2" in text,
+        "hello": "GLOS's serial console on COM2" in out,
+        "ver": "GLOS shell" in out.split("VER", 1)[-1],
+        "echo": "hello-scon\r\n" in out.replace("ECHO hello-scon", ""),
+        "exit": out.count(">") >= 3,
+        "where": where.strip() == "console COM2 115200 8N1",
+        "off": "GLOS's serial console: off." in out and after.strip() == "console none"
+               and "GLOS-CONSOLE serial off com=2" in text,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " got=" + repr(out[-300:])), not bad
+
+
 def plip_case(profile, card):
     """The parallel link (kernel/drv/plip.c, kernel/net/slip.c; docs/v1/cable-network.md, N2): a PC with no
     network card, 86Box's PLIP device on LPT1 (card "plip": Ethernet frames over the parallel port, joined to
@@ -20739,6 +20802,7 @@ def main():
             res += matrix(uartstall_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(plip_case, [("bf6", "plip"), ("486dx2", "plip")], a.jobs)
+            res += matrix(scon_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
