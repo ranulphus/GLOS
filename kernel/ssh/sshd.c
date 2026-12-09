@@ -5191,5 +5191,7 @@ void sshd_start(const struct bootinfo *bi)
     if (ssh_is_on && rings() != 0)
         panic("sshd-rings", NULL);
     (void)i;
-    ssh_thread = thread_create("ssh", PRIO_BULK, ssh_main, NULL);
+    ssh_thread = thread_create_sized("ssh", PRIO_BULK, ssh_main, NULL, SSH_STACK);
+    if (!ssh_thread)
+        panic("thread-create", NULL);
 }

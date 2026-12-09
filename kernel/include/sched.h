@@ -74,6 +74,8 @@ struct thread *thread_create_sized(const char *name, int prio, void (*fn)(void *
 #define SHELL_STACK 32768u                  /* (bench A, 2026-12-09: a shell thread's line starting a machine reached
                                                15.7 KB of 16 with the RTC's tick nested on it; past it, the heap's
                                                block below was overwritten, and the heap grew until it was full) */
+#define SSH_STACK 32768u                    /* sshd's one thread: ML-KEM's Keccak left it 1.6 KB of 16 in Loop A
+                                               (sshc-pq, 2026-12-09: stack_guard's first catch) */
 struct thread *thread_new(const char *name, int prio, void (*fn)(void *), void *arg, int user);
                                         /* the same, 0 without memory; user: TU_ (a suspended start: thread_go) */
 void thread_go(struct thread *t);       /* a thread_new() thread becomes ready (interrupts off) */
