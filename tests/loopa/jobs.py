@@ -5241,6 +5241,47 @@ def scon_case(profile, card):
                              + " got=" + repr(out[-300:])), not bad
 
 
+def rescue_case(profile):
+    """The native rescue's safe start (kernel/shell/scon.c's scon_rescue; native-dos.md step 2's item 1): BOOTNEXT
+    asks a safe start once ("glos safe"), on a PC with a network card and COM2, no cable link set. GLOS's own
+    drivers are set aside (no card), and the way back in is the PC's own ports: the serial console's greeting on
+    COM1 (Loop A's serial log; the kernel's log stays in memory from then on), and the cable link started as a
+    server on COM2, answering echo requests and the SSH port over SLIP."""
+    import time
+    name = "rescue-" + profile
+    nxt = batfile(name + "/BOOTNEXT", ["glos safe"])
+    proc = run(name, ["--machine", profile, "--com2", "--net", "ne2kpci" if profile == "bf6" else "ne2k",
+                      "--timeout", "300", "--idle", "200", "--file", nxt + "=/TEST/BOOTNEXT"] + GLOS_FILES + KEYS
+               + ["--cmd", "SERSAY HX-START rescue", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+               background=True)
+    serial = os.path.join(ROOT, "out", name, "serial.log")
+    log = lambda: open(serial, "rb").read().decode("latin-1").replace("\r", "") if os.path.exists(serial) else ""
+    t0 = time.time()
+    while time.time() - t0 < 240 and "GLOS's serial console on COM1" not in log():
+        time.sleep(1)
+    checks = {"next": "GLOS-BOOT next=glos safe used=yes" in log(),
+              "console": "GLOS's serial console on COM1. EXIT starts a new session." in log()}
+    try:
+        line = Slip(cable_port(name), [192, 168, 250, 2], [192, 168, 250, 1])
+        ok = False
+        for i in range(20):                     # (the network thread's start after the console's: a few seconds)
+            if line.ping(56):
+                ok = True
+                break
+            time.sleep(1)
+        checks["echo"] = ok
+        checks["ssh-port"] = line.syn(22)
+    except OSError:
+        checks["bridge"] = False
+    proc.kill()
+    proc.wait()
+    text = log()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def plip_case(profile, card):
     """The parallel link (kernel/drv/plip.c, kernel/net/slip.c; docs/v1/cable-network.md, N2): a PC with no
     network card, 86Box's PLIP device on LPT1 (card "plip": Ethernet frames over the parallel port, joined to
@@ -20803,6 +20844,7 @@ def main():
             res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(plip_case, [("bf6", "plip"), ("486dx2", "plip")], a.jobs)
             res += matrix(scon_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(rescue_case, [("bf6",), ("486dx2",)], a.jobs)
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1

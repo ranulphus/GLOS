@@ -2461,6 +2461,17 @@ step 3, not with this step. What goes is a thinner layer:
      its own that the loader runs.
    - **The kernel's safe mode:** GLOS's shell as a plain terminal on COM1, and the cable link on (SLIP on a serial
      port, PLIP on the parallel one), so that SSH and SFTP reach the PC with no PCI card's driver.
+     - **As built (2026-12-09, branch rescue):** `kernel/shell/scon.c`. `glos console COMn` puts GLOS's shell on
+       COMn at 115,200 8N1 with no flow control (`glos console off` gives it back; alone, it says where it is):
+       a greeting, the prompt, every command, a new session after EXIT; the kernel's log stays in memory while
+       COM1 is the console. No login: the cable is the PC's own, as its keyboard is.
+     - A safe start (F8, or BOOTNEXT's `glos safe`) runs `scon_rescue`: the console on COM1 (COM2 where the cable
+       link has COM1); and with no `[net] cable` set, the cable link as a server on COM2 (SLIP), else on LPT1
+       (PLIP), as the BIOS lists them. The safe start's own rule still sets the network card aside.
+     - Loop A: the cable suite's `scon` (the console on COM2: greeting, VER, ECHO, EXIT, off) and `rescue`
+       (BOOTNEXT `glos safe`: the console's greeting on COM1, the cable on COM2 answering echo and the SSH
+       port), both PASS on bf6 and 486dx2. No settings of its own yet: GLOSN.EXE's DGROUP has no room for a row
+       until ROSS's cfg.c strip.
 
    Loop A gets cases for each; `loopa-hosted` goes only after them. This needs room in the native loader first:
    GLOSN.EXE's DGROUP is 32 bytes short of 64 KB with N6g.5. ROSS takes cfg.c's labels and help out of the NATIVE

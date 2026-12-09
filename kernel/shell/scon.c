@@ -7,6 +7,7 @@
  * PC's own, as its keyboard is. EXIT ends the session; a new one starts, as at the PC's own screen. */
 #include <string.h>
 
+#include "glos/bootinfo.h"
 #include "io.h"
 #include "kprintf.h"
 #include "line.h"
@@ -15,6 +16,7 @@
 #include "shsess.h"
 #include "timer.h"
 #include "uart.h"
+#include "vm.h"
 
 static struct {
     int h;                                      /* the line (line.h) */
@@ -118,3 +120,31 @@ void scon_stop(void)
 }
 
 u32 scon_com(void) { return sc.stop ? 0 : sc.com; }
+
+/* A safe start's way back in (the native rescue; the owner's choice, 2026-12-09: the PC's own ports, not a network
+   card whose driver may be what broke): the serial console on COM1, or on COM2 where the cable link has COM1; and,
+   with no cable link set ([net] cable), one started as its server on COM2 (SLIP), else on LPT1 (PLIP), whichever
+   the BIOS lists (40:00h, 40:08h) and the console hasn't taken: SSH and SFTP then reach the PC with no network
+   card's driver. Before net_start (main.c). The console's COM number, 0 for none. */
+u32 scon_rescue(struct bootinfo *bi)
+{
+    u32 com = 1, i;
+    int has[4], lpt1 = vm_rd16(0x408) != 0;
+
+    for (i = 0; i < 4; i++)
+        has[i] = vm_rd16(0x400 + 2 * i) != 0;
+    if (bi->cable_role && bi->cable_com == 1)
+        com = has[1] ? 2 : 0;
+    else if (!has[0])
+        com = has[1] ? 2 : 0;
+    if (!bi->cable_role) {
+        if (has[1] && com != 2)
+            bi->cable_role = BI_CABLE_SERVER, bi->cable_com = 2, bi->cable_baud = 0;
+        else if (lpt1)
+            bi->cable_role = BI_CABLE_SERVER, bi->cable_com = 17, bi->cable_baud = 0;
+    }
+    kprintf("GLOS-RESCUE safe start: console=%s%u cable=%s%u\n", com ? "COM" : "none", com,
+            !bi->cable_role ? "none" : bi->cable_com >= 17 ? "LPT" : "COM",
+            !bi->cable_role ? 0 : bi->cable_com >= 17 ? bi->cable_com - 16 : bi->cable_com);
+    return com;
+}

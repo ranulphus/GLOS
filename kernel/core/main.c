@@ -21,6 +21,7 @@
 #include "pci.h"
 #include "random.h"
 #include "sched.h"
+#include "scon.h"
 #include "sshd.h"
 #include "timer.h"
 #include "vm.h"
@@ -83,7 +84,7 @@ static struct bootinfo kbi;
 void kmain(struct bootinfo *loader_bi)
 {
     struct bootinfo *bi = &kbi;
-    u32 t0, t1, expect, mhz = 0;
+    u32 t0, t1, expect, mhz = 0, rescue;
     u64 c0 = 0, c1 = 0;
     void *probe;
     int i, tsc;
@@ -137,9 +138,13 @@ void kmain(struct bootinfo *loader_bi)
         sshd_start(bi);                         /* (with no network too: GLOS's own commands are run on its
                                                    thread for every shell session; before the net thread, which
                                                    listens for it) */
+        rescue = (bi->flags & BI_F_SAFE) ? scon_rescue(bi) : 0;    /* (a safe start's way back in: the serial
+                                                   console, and the cable link if none is set: scon.c) */
         if (nic_probe() == 0 || bi->cable_role || (bi->flags & BI_F_USBCARD))  /* (a cable link needs no card:
                                                    docs/cable.md; a USB adapter's comes later, U10) */
             net_start(bi->flags & BI_F_SELFTEST);
+        if (rescue)
+            scon_start(rescue);
         if (bi->flags & BI_F_SELFTEST)
             selftest_start();
         kprintf_defer();                        /* (log lines are written where interrupts may come: kprintf.c) */
