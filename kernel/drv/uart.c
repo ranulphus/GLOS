@@ -47,7 +47,8 @@ struct line {
 };
 
 static struct line lines[2];                    /* 0: the cable link's; 1: an app's */
-static u8 rx0[RX], tx0[TX];
+static u8 *rx0, *tx0;                           /* (the cable link's rings: kmalloc'd at its first open, then kept;
+                                                   not the kernel's image, 40 KB, near its ceiling: 2026-12-09) */
 static u8 claimed[2];                           /* IRQ 4's and IRQ 3's users */
 
 /* The chip's transmitter fed (interrupts off): its FIFO's 16 bytes, or one; it interrupts again when it is
@@ -337,6 +338,10 @@ int uart_open(u32 com, u32 baud, u8 wake_on, void (*kick)(void))
     struct line *u = &lines[0];
     if (baud && 115200 % baud)
         return -3;                              /* (a link's speed is one both ends can have exactly) */
+    if (!rx0 && !(rx0 = kmalloc(RX)))
+        return -4;
+    if (!tx0 && !(tx0 = kmalloc(TX)))
+        return -4;
     u->rx = rx0, u->tx = tx0, u->rsize = RX, u->tsize = TX;
     return open_line(u, com, baud, 0x03, UART_FLOW_NONE, wake_on, 0, kick);    /* 8 bits, no parity, one stop bit */
 }

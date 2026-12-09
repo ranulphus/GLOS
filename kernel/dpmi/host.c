@@ -102,15 +102,22 @@ const struct dpmi_stub *dpmi_stub(void)
 /* (the running thread's machine's memory: its window; 0 for the system VM's, as vm_ptr has it) */
 static u8 *mach_low(void) { return current && current->user == TU_NDOS ? ndm_low(current->ctx) : 0; }
 
+/* (a machine's address past its memory: nothing of anyone's, 64 KB: kmalloc'd at dpmi_init, not the kernel's image,
+   near its ceiling, 2026-12-09; the small one if that failed) */
+static u8 *sink;
+static u32 sink_n;
+
 u8 *dl_ptr(u32 lin)
 {
-    static u8 sink[65536];                      /* (a machine's address past its memory: nothing of anyone's) */
+    static u8 small[4096];
     u8 *m = mach_low();
 
     if (m) {
         if (ndm_low_ok(lin))
             return m + lin;
-        memset(sink, 0, sizeof sink);           /* (read through: zeros, as dl_rd* give; GLOS's review) */
+        if (!sink)
+            sink = small, sink_n = sizeof small;
+        memset(sink, 0, sink_n);                /* (read through: zeros, as dl_rd* give; GLOS's review) */
         return sink;
     }
     return vm_ptr(lin);
@@ -287,6 +294,8 @@ void dpmi_user_init(struct thread *t)
 void dpmi_init(void)
 {
     u8 *t = mm_tramp_page(TRAMP_LIN);
+    if ((sink = kmalloc(65536)) != 0)
+        sink_n = 65536;
     if (t)
         memset(t, 0xF4, 4096);                  /* HLT: every entry faults at ring 3 */
 }

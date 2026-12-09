@@ -13,7 +13,7 @@ struct uart_counts {
 
 /* com: 1 to 4 (the BIOS's port for it, else the usual one; IRQ 4 for COM1 and COM3, 3 for COM2 and COM4).
    wake_on: kick() is called, from the interrupt, when this byte has come in (and when the ring is half full).
-   0; -1: no such port answers; -2: one is open already; -3: a speed the chip can't be set to. From then the
+   0; -1: no such port answers; -2: one is open already; -3: a speed the chip can't be set to; -4: no memory. From then the
    port and its interrupt are the kernel's: the VM's programs read FFh there, and COM1 carries no log. */
 int uart_open(u32 com, u32 baud, u8 wake_on, void (*kick)(void));
 void uart_close(void);

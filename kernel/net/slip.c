@@ -306,7 +306,7 @@ int slip_start(u32 r, u32 c, u32 baud, int alone)
         e = line_open_cable(c, baud ? baud : 115200, END, net_kick, &lh);  /* (COMn as the PC has it now: its own
                                                    port, or a USB adapter's: line.c, U9) */
     if (e != 0) {
-        kprintf("GLOS-NET cable error=%s %s=%u\n", e == -1 ? "no-port" : e == -2 ? "in-use" : "speed", p ? "lpt" : "com",
+        kprintf("GLOS-NET cable error=%s %s=%u\n", e == -1 ? "no-port" : e == -2 ? "in-use" : e == -4 ? "memory" : "speed", p ? "lpt" : "com",
                 c & 15);
         return e;
     }
