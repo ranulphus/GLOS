@@ -284,7 +284,8 @@ u8 session_bios_mode(void) { return ses.graphic ? ses.mode : vm_rd8(0x449); }
    given it too. */
 static void learn_direct(void)
 {
-    char sec[24], why[80], v[8], note[220];
+    static char sec[24], why[80], v[8], note[220];      /* (static: the VM thread's alone, and its stack is spent at
+                                                   a session's end; the shell threads' 16 KB overflowed, 2026-12-09) */
     int top = !strcmp(ses.learn_prog, ses.prog);
 
     ses.learn = 0;
