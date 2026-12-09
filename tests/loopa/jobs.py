@@ -15004,8 +15004,8 @@ def ndos_dgl_case(profile, vcard, card):
     try:
         if checks["listen"]:
             bad = []
-            for t in tests:
-                rc, _, _ = agent.ssh("C:\\TEST\\%s.EXE --noexit" % t, timeout=600)
+            for t in tests:                     # (in machines by glos ndos run: a plain line's DOS-GL program is the
+                rc, _, _ = agent.ssh("glos ndos run C:\\TEST\\%s.EXE --noexit" % t, timeout=600)    # system VM's)
                 if rc != 0:
                     bad.append("%s=%s" % (t, rc))
             checks["ran"] = not bad
@@ -15018,11 +15018,16 @@ def ndos_dgl_case(profile, vcard, card):
             checks["pin-set"] = agent.ssh("glos config set program:SYSVM.BAT machine 0")[0] == 0
             rc, out, _ = agent.ssh("C:\\TEST\\SYSVM.BAT", timeout=600)
             checks["pinned-bat"] = rc == 0 and "HX-SYS-BACK" in out
+            # (the owner's of 2026-12-09: a DOS-GL program's line is the system VM's, desktop or not)
+            rc, _, _ = agent.ssh("C:\\TEST\\T04.EXE --noexit", timeout=600)
+            checks["glw-line-sysvm"] = rc == 0
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
     log = agent.wait()
     checks["in-machines"] = all("GLOS-NDOS start prog=%s.EXE" % t in log for t in tests)
+    checks["glw-line-sysvm"] = checks.get("glw-line-sysvm", False) and \
+        re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\T04\.EXE --noexit"', log) is not None
     checks["pinned-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSVM\.BAT"', log) is not None   # (the
     # system VM's job: its COMMAND.COM runs T01 as its child, no machine)
     checks["clean"] = not re.search(r"GLOS-NDOS fault|DGL-FAULT|GLOS-PANIC", log)

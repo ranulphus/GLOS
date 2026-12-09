@@ -2009,8 +2009,11 @@ and the no-terminal path's checks all ask it):
   - a profile's `direct = 1` (the system VM's direct mode);
   - a GLOS app, by its mark (GLOS's libglos puts "GLOS-APP" in every app's .data). GLOS's API is the system VM's
     until N6g.6;
-  - a program that may open a desktop window (DOS-GL's "GLOS-GLW" mark) while the desktop is up
-    (`display_desktop_bpp()`), to keep its GLWIN window.
+  - a DOS-GL program (its "GLOS-GLW" mark), desktop or not: on the desktop for its GLWIN window, and without one
+    because its write-combining and AGP requests are the GLOS API's, the system VM's until N6g.6. In a machine its
+    rings ran cached and AGP off: GLQuake -3.4%, FW1 -18.7%, FW1H -15.2% on bench A's G400 (the owner's choice of
+    2026-12-09, "DOS-GL in system VM"; it replaced 12-08's "window on desktop, else machine"). A plain game's frame
+    buffer is write-combining in a machine as in the system VM (GLOS's own MTRR: 224 against 223.5 MB/s).
 
   `exe.c`'s `dos_exe_glos_kind` reads the mark from the EXE's COFF headers and its .data alone, natively (a .COM,
   or a file not on a fixed drive, has none).

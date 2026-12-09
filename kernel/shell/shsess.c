@@ -1599,7 +1599,10 @@ static int machine_wanted(const char *prog)
     if (!b)
         return 1;
     k = exe_kind(prog);
-    return !(k == 1 || (k == 2 && display_desktop_bpp() != 0));
+    return !(k == 1 || k == 2);                 /* (a GLOS app; a DOS-GL program, desktop or not: the owner's of
+                                                   2026-12-09, as DOS-GL's cache and AGP requests are the GLOS API's,
+                                                   the system VM's until N6g.6: in a machine its rings ran cached and
+                                                   AGP off, FW1 -18.7%, GLQuake -3.4% on bench A's G400) */
 }
 
 /* (N6g.5) The environment a machine the shell starts is given: the session's whole one (the system VM's program had
