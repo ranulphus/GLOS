@@ -14967,6 +14967,57 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
                                   "; ".join(notes)), not bad
 
 
+NDGL_CASES = [("bf6", "g400", "ne2kpci"), ("bf6", "g450", "ne2kpci"), ("bf6", "g200", "ne2kpci")]
+NDGL_TESTS = ("T01", "T04", "T10", "T33", "T45", "T63")
+
+
+def ndos_dgl_case(profile, vcard, card):
+    """N6g.5: DOS-GL's conformance programs in machines (with no desktop, a line's DOS-GL program runs in one: the
+    owner's rule of 2026-12-08) on the Matrox cards, full-screen on the card: each straight from the shell, then
+    one from a batch file as DOS-GL's bench runner starts them (RUN.BAT), which must go on after it. Bench A
+    (2026-12-09): DOS-GL's first card access, the video BIOS's PInS pointer at C000:7FFC, page-faulted in a machine
+    (C0000h unmapped: rom_map), and its end back to COMMAND.COM faulted at f000:f006 (BIOS_TERM, the client gone);
+    some 47 such ends later the PC stopped answering. The G400's WARP runs here: its rings by VDS, in machine memory."""
+    tag = "%s-%s" % (profile, vcard)
+    name = "ndgl-" + tag
+    if not NATIVE:
+        return "  %-22s SKIP (native only)" % name, True
+    src = os.path.join(ROOT, "build/dosgl/conform")
+    tests = [t for t in NDGL_TESTS if os.path.exists(os.path.join(src, t + ".EXE"))]
+    files = []
+    for t in tests:
+        files += ["--file", "%s=/TEST/%s.EXE" % (os.path.join(src, t + ".EXE"), t)]
+    bat = os.path.join(ROOT, "out", name + "-RUN.BAT")
+    os.makedirs(os.path.dirname(bat), exist_ok=True)
+    open(bat, "wb").write(b"@ECHO OFF\r\nC:\\TEST\\T01.EXE --noexit\r\nECHO HX-BAT-BACK\r\n")
+    agent = Agent(name, profile, card, ["--card", vcard] + files + ["--file", bat + "=/TEST/RUN.BAT",
+                  "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
+    checks, info = {"tests": len(tests) == len(NDGL_TESTS), "listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            bad = []
+            for t in tests:
+                rc, _, _ = agent.ssh("C:\\TEST\\%s.EXE --noexit" % t, timeout=600)
+                if rc != 0:
+                    bad.append("%s=%s" % (t, rc))
+            checks["ran"] = not bad
+            if bad:
+                info += " bad=" + ",".join(bad)
+            rc, out, _ = agent.ssh("C:\\TEST\\RUN.BAT", timeout=600)
+            checks["bat-went-on"] = rc == 0 and "HX-BAT-BACK" in out
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    log = agent.wait()
+    checks["in-machines"] = all("GLOS-NDOS start prog=%s.EXE" % t in log for t in tests)
+    checks["clean"] = not re.search(r"GLOS-NDOS fault|DGL-FAULT|GLOS-PANIC", log)
+    if not checks["clean"]:
+        info += " " + "; ".join(sorted(set(re.findall(r"(GLOS-NDOS fault[^\n]{0,60}|DGL-FAULT[^\n]{0,40})", log))))[:200]
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "", info), \
+        not bad
+
+
 def ndos_desk_case(profile, card):
     """N6g.5 part two (docs/v1/native-dos.md; the owner's choice of 2026-12-08: "Terminal window for desktop-launched
     DOS programs by default, but can be a launcher/shortcut configurable option to start it fullscreen"): with the
@@ -21102,6 +21153,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "desk":       # (NDOS_ONLY=desk: N6g.5 part two's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_desk_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "dgl":        # (NDOS_ONLY=dgl: DOS-GL in machines on the Matrox cards)
+            return 0 if all(r[1] for r in matrix(ndos_dgl_case, NDGL_CASES, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
         if NATIVE:                              # (N6a: machines side by side on GLOS's own drives, a native boot's;
             res += matrix(ndos_side_case, cases, a.jobs)    # N6b: each machine's own devices)
@@ -21114,6 +21167,7 @@ def main():
             res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
             res += matrix(ndos_auto_case, cases, a.jobs)    # (N6g.4: a machine's AUTOEXECs, its TSRs its own)
             res += matrix(ndos_desk_case, cases, a.jobs)    # (N6g.5 part two: the desktop's DOS programs, a Terminal)
+            res += matrix(ndos_dgl_case, NDGL_CASES, a.jobs)    # (N6g.5: DOS-GL in machines, the Matrox cards)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)
             res += matrix(ndos_ext_case, cases, a.jobs)     # (N6d: XMS and EMS in machines)

@@ -406,6 +406,27 @@ static int bios_take(struct ndm *m)
     return 0;
 }
 
+/* (N6g.5) The PC's video BIOS (C0000h on, as its header's size says: 32 KB at least, 64 KB at most, below the EMS
+   frame) in its space, read-only, as plain DOS and the system VM have it: what a program reads there (DOS-GL's
+   Matrox HAL its PInS pointer at C000:7FFC; a font a 1130h pointer gives) is the card's own. Not its frames
+   (MM_MAPPED: its end leaves them). Without it, DOS-GL in a machine page-faulted at its first card access on the
+   G400 (bench A, 2026-12-09). */
+static void rom_map(struct ndm *m)
+{
+    const u8 *r = vm_ptr(0xC0000);
+    u32 size, lin;
+
+    if (r[0] != 0x55 || r[1] != 0xAA)
+        return;
+    size = (u32)r[2] * 512u;
+    if (size < 0x8000u)
+        size = 0x8000u;
+    if (size > 0x10000u)
+        size = 0x10000u;
+    for (lin = 0xC0000u; lin < 0xC0000u + size; lin += 0x1000u)
+        mm_space_set(m->space, lin, lin | 1u | MM_U | MM_MAPPED);
+}
+
 static void bios_fill(struct ndm *m)
 {
     u8 *b = m->mem + BIOS_LIN;
@@ -4900,9 +4921,14 @@ void ndm_exception(struct trapframe *tf)
         return;                                 /* (GLOS's COMMAND.COM asks what next: N6g.3) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && ip == BIOS_RESET)
         end(m, 0, "reboot");                    /* (FFFF:0000: a program that restarts the PC ends its machine) */
-    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI) && dpmi_v86_bp(tf))
+    if (tf->vec == 6 && (tf->cs & 0xFFFF) == NDM_BIOS_SEG && (m->dpmi || ip == BIOS_DPMI || ip == BIOS_TERM)
+        && dpmi_v86_bp(tf))
         return;                                 /* (the DPMI host's: its mode switch, a nested call's end, the raw
-                                                   switch, a client's end, a callback; N6d) */
+                                                   switch, a client's end, a callback; N6d. BIOS_TERM with no
+                                                   client: its context is gone by the time DOS ends the program and
+                                                   comes back through PSP:0Ah, to its parent's terminate address
+                                                   (the host's term[]): a DPMI program run by COMMAND.COM in a
+                                                   machine faulted there, f000:f006, N6g.5's bench A, 2026-12-09) */
     if (tf->vec == 6 && (tf->cs & 0xFFFF) == C23_SEG && ip == MEV_OFF && m->ms.in_handler) {
         mouse_back(m, tf);                      /* (its event routine's RETF) */
         return;
@@ -5392,6 +5418,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         kfree(m);
         return 0;
     }
+    rom_map(m);                                 /* (N6g.5: the video BIOS, read-only) */
     com_init(m);                                /* (its ports: after the name, for its profile's serial; after every
                                                    way out above, so that a PC's port it opens is given back) */
     /* The vector table, every vector at its ARPL (ARPL AX, AX: #UD in V86 mode); then DOS. */
