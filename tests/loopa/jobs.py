@@ -19789,13 +19789,20 @@ def vnc_case(profile, vcard, card, bits):
 
     def same(name):
         from PIL import Image
-        for _ in range(3):                      # (a shot either side of the capture: the clock may turn between)
+        data, tries = None, 0
+        while tries < 3:                        # (a shot either side of the capture: the clock may turn between)
             before = shot()
             if not vncdo("capture", "/out/%s.png" % name):
-                return False
+                tries += 1                      # (a capture that got no update: the first one beside rec's viewer,
+                notes.append("%s: capture %d got none" % (name, tries))    # now and then, 2026-12-09: again)
+                time.sleep(2)
+                continue
             data = shot()
             if data == before:
                 break
+            tries += 1
+        if data is None:
+            return False
         open(os.path.join(out, "%s-shot.png" % name), "wb").write(data)
         a = png_rgb(data)
         try:
@@ -19884,7 +19891,9 @@ def vnc_case(profile, vcard, card, bits):
             for f in sorted(os.listdir(recout)) if os.path.isdir(recout) else []:
                 if f.endswith(".png"):
                     frames[open(os.path.join(recout, f), "rb").read()] = f
-            shots = [open(os.path.join(out, n + "-shot.png"), "rb").read() for n in ("desk", "notepad", "typed", "after")]
+            shots = [open(os.path.join(out, n + "-shot.png"), "rb").read()      # (one that failed has none: its
+                     for n in ("desk", "notepad", "typed", "after")                 # check has failed already)
+                     if os.path.exists(os.path.join(out, n + "-shot.png"))]
             found = [frames.get(x) for x in shots]
             checks["rec-frames"] = len(frames) >= 3 and all(found)
             checks["rec-index"] = os.path.exists(os.path.join(recout, "index.txt"))
