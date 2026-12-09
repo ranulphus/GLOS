@@ -14937,13 +14937,13 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
                 if st == "other" and desk and desk_away is None:
                     desk_away = " 800x600x16 " in agent.ssh("glos display")[1]
                 if not states or states[-1][0] != st:
-                    states.append((st, k, f[1]))
+                    states.append((st, k, f[1], time.time() - t0))
                 time.sleep(1.5)
             t.join()
             seq = [x[0] for x in states if x[0] != "part"]
             while seq and seq[0] == "other":           # (shots before the program drew)
                 seq.pop(0)
-            notes.append("states " + " ".join("%s@%d" % (x[0], x[1]) for x in states))
+            notes.append("states " + " ".join("%s@%d/%.0fs" % (x[0], x[1], x[3]) for x in states))
             checks["pic-away-pic"] = seq[:3] == ["pic", "other", "pic"]
             back = [x for x in states if x[0] == "pic"][1:2]    # (the first picture after the time away)
             checks["back-exact"] = bool(back) and back[0][2] == 0

@@ -3258,13 +3258,34 @@ static void vesa_back(struct ndm *m)
     vesa_free(m);
 }
 
+/* (N6g.5) The PC's display card, as pci_lfb_range finds it: found once, as its BARs never move while GLOS runs.
+   pci_lfb_range sizes the BARs by writing them (six PCI configuration accesses each, the card's frame buffer off its
+   address meanwhile): asked on every port a full-screen machine touched (card_port), mode X's plane writes made
+   each shot over SSH take 18 s and not 1.4 (ndswitch x-desk, 2026-12-09). */
+static const struct pci_dev *ndm_card(void)
+{
+    static const struct pci_dev *card;
+    static u8 known;
+    u32 base;
+
+    if (!known) {
+        const struct pci_dev *c = 0;
+
+        if (!pci_lfb_range(&base, &c))
+            c = 0;
+        card = c;
+        known = 1;
+    }
+    return card;
+}
+
 /* DPMI 0800h for a machine's client (dpmi/mem.c): 1 if [phys, phys + size) is its card's linear frame buffer while
    it has the screen (N6f.4). */
 int ndm_lfb_ok(u32 phys, u32 size)
 {
     struct ndm *m = machine();
     const struct pci_dev *card = 0;
-    u32 base, k;
+    u32 k;
 
     if (!m || phys + size <= phys)
         return 0;
@@ -3272,7 +3293,7 @@ int ndm_lfb_ok(u32 phys, u32 size)
         return 1;
     /* (N6g.2: any memory BAR of that card, its control registers too, as DOS-GL's HAL maps them; no other
        device's) */
-    if (!pci_lfb_range(&base, &card) || !card)
+    if (!(card = ndm_card()))
         return 0;
     for (k = 0; k < 6; k++) {
         u32 b = card->bar[k] & ~0xFu;
@@ -4156,10 +4177,9 @@ static void port_note(struct ndm *m, const char *dir, u32 port)
 
 static int pci_mine(struct ndm *m, u32 addr)
 {
-    u32 base;
     const struct pci_dev *card = 0, *d = pci_by_addr(addr);
 
-    return m->full && d && pci_lfb_range(&base, &card) && card == d;
+    return m->full && d && (card = ndm_card()) != 0 && card == d;
 }
 
 static u32 pci_cfg_in(struct ndm *m, u32 addr, u32 reg, int w)
@@ -4740,9 +4760,9 @@ static void out8(struct ndm *m, u32 port, u8 v)
 static int card_port(struct ndm *m, u32 port, u32 width)
 {
     const struct pci_dev *card = 0;
-    u32 base, k;
+    u32 k;
 
-    if (!m->full || !pci_lfb_range(&base, &card) || !card)
+    if (!m->full || !(card = ndm_card()))
         return 0;
     for (k = 0; k < 6; k++) {
         u32 b = card->bar[k] & ~3u;
