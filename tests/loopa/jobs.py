@@ -14578,9 +14578,14 @@ def ndos_ext_case(profile, card):
         return int(m.group(1)) + int(h.group(1)) if m and h else -1
     try:
         if checks["listen"]:
-            vm = agent.ssh("C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
+            # (N6g.5: the system VM's by glos run, as a plain line is a machine's now; and a machine's query-after
+            # left out, as in the rounds below: with no cap, on a PC of 64 MB or less, its 08h's free memory is the
+            # PC's and moves between two queries, 61007 then 61005 KB on the 486, gate 2026-12-09)
+            vm = agent.ssh("glos run C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
             mx = agent.ssh("glos ndos run C:\\TEST\\XMSTEST.EXE stdout", timeout=300)
-            a, b = xlines(vm[1]), xlines(mx[1])
+            a = [l for l in xlines(vm[1]) if not l.startswith("HX-XMSTEST query-after ")]
+            b = [l for l in xlines(mx[1]) if not l.startswith("HX-XMSTEST query-after ")]
+            checks["xms-sysvm-query"] = "HX-XMSTEST query-after same=1" in vm[1]
             checks["xms-lines"] = bool(a) and a == b and "HX-XMSTEST none" not in mx[1]
             if not checks["xms-lines"]:
                 info += " xms-diff=%s" % " | ".join(["-" + l for l in a if l not in b] + ["+" + l for l in b if l not in a])[:400]
