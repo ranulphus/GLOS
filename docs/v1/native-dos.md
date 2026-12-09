@@ -2014,6 +2014,17 @@ and the no-terminal path's checks all ask it):
 
   `exe.c`'s `dos_exe_glos_kind` reads the mark from the EXE's COFF headers and its .data alone, natively (a .COM,
   or a file not on a fixed drive, has none).
+- **A whole line by its first program** (`line_machine`): redirections and pipes stay in one place, and what a
+  batch file starts runs in the batch file's machine (a machine can't hand a child to the system VM). So a profile
+  applies to a line's first program, batch files included: DOS-GL's bench runner, whose jobs are `RUN.BAT`, is
+  kept in the system VM by `[program RUN.BAT] machine = 0`, not by its programs' own sections (bench A,
+  2026-12-09: its DOS-GL programs ran in machines despite them).
+- **DOS-GL in a machine** (no desktop up, or from a batch file) works on the card full-screen: the video BIOS is
+  mapped read-only into every machine (`rom_map`: the Matrox HAL reads its PInS pointer at C000:7FFC), the G400's
+  WARP rings go through VDS, and a DPMI program's end back to its batch file's COMMAND.COM goes through the BIOS
+  page's BIOS_TERM to the DPMI host however its context ended (both faulted on bench A's G400, 2026-12-09; ndos's
+  `ndgl` case on the G400, G450 and G200). On the P3's RV280 DOS-GL ran there before either fix, GLQuake 2.3%
+  slower than in the system VM (84.96 against 86.94 fps, DOS-GL's A/B).
 - **`glos kill` with no number** now ends the one machine running when the system VM runs no job. With several it
   says so: `glos ndos kill N`.
 - **Job numbers:** a machine the shell starts for a line takes a number from the agent's own count
