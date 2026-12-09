@@ -707,11 +707,24 @@ short Loop A smoke, and the Pentium 4 bench as the silicon tier.
 
 ## Open faults (noted, not yet chased)
 
-- **mempage's agent case on the bf6: 32 KB more of GLOS's in agent mode** (found 2026-11-26; the mem suite is in
-  no gate, so since when is not known). `mempage-ag-bf6-default` and `-himemx`: MEM /C as an SSH job finds GLOS
-  with 37424 bytes (one block of 2048 paragraphs more than the 4640 expected); the 486's agent cases, and every
-  case outside agent mode, pass. The same with the old 256-byte spare stack, so not 3cceae1's. Next: which block
-  it is (MEM /D in the job), and whether the mem suite belongs in a tier.
+- **mempage's agent case on the bf6: 32 KB more of GLOS's in agent mode: hosted mode's alone, closed
+  2026-12-09.** The block is 2048 paragraphs, the DOS server's transfer buffer's size (`GLOS-DOS xfer ...
+  bytes=32768`), held by hosted GLOS.EXE while an SSH job ran. Natively nothing of the kind: MEM /C from
+  AUTOEXEC.BAT and as two SSH jobs on the bf6 gave the same (GLOS 9,136 bytes, free 622,656). The mem-page suite
+  is hosted mode's (GLOS.EXE /STUBPAGE, the copy-down) and goes with it (native-dos.md, hosted mode's end).
+
+- **The 486's cable link loses bytes at its first echoes, about one run in two** (`ssh-cable-486dx2-none`,
+  2026-12-09): the COM2 16550 overruns as the test's first two echo requests arrive. The test retries once and
+  passes only when GLOS logged the overrun. Measured in Loop A, about thirty runs, PIT-timed:
+  - **Not GLOS's interrupt latency.** Every interrupts-off stretch is under 1 ms: traps with no switch or STI
+    in them at most 0.29 ms (the stub's NEXT), the kernel's threads' at most 0.95 ms (the scheduler's idle).
+    At each overrun, the last stretch before the UART's interrupt came in was 26 PIT counts.
+  - **Not the line:** IRQ 3 is GLOS's alone (no DOS handler on it), and nothing masks it meanwhile.
+  - **Not a burst from the emulator's serial feed:** 86Box paces what it receives at one character a character's
+    time.
+  - **86Box without its dynarec:** 1 run in 6 overran, against 3 in 6 with it.
+  - Left: the emulator's own timing of the interrupt. A run on a real 486 with a cable would settle it.
+  - The instruments are on a local branch, `dbg-cable-overrun`.
 
 - **The Games Library's output overwritten by a folder's pattern: FOUND 2026-11-26.** `say()` ends with
   `printf("\n")`, which GCC compiles as `putchar('\n')`; putchar was not in wrap.list, and on the line-buffered
