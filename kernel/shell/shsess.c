@@ -1676,10 +1676,20 @@ static int line_machine(struct shsess *s, const char *command, const char *name)
     size_t n;
 
     (void)command;
-    if (sh_line_program(&s->sh, name, found, sizeof found) == 0
-        && !((n = strlen(found)) > 4 && found[n - 4] == '.' && (found[n - 3] | 0x20) == 'b'
-             && (found[n - 2] | 0x20) == 'a' && (found[n - 1] | 0x20) == 't'))
+    if (sh_line_program(&s->sh, name, found, sizeof found) != 0)
+        return machine_wanted("COMMAND.COM");
+    if (!((n = strlen(found)) > 4 && found[n - 4] == '.' && (found[n - 3] | 0x20) == 'b'
+          && (found[n - 2] | 0x20) == 'a' && (found[n - 1] | 0x20) == 't'))
         return machine_wanted(found);
+    {                                           /* (a batch file: its own profile's machine first, then COMMAND.COM's
+                                                   way; [program RUN.BAT] machine = 0 was never asked, and DOS-GL's
+                                                   bench runner's jobs went into machines, bench A 2026-12-09) */
+        const char *b = strrchr(found, '\\');
+        char v[8];
+
+        if (kcfg_profile_key(b ? b + 1 : found, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
+            return v[0] == '1';
+    }
     return machine_wanted("COMMAND.COM");
 }
 
