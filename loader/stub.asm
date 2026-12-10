@@ -76,6 +76,8 @@ sd_dregs        dw      9 dup (0)       ; NEXT 3: AX BX CX DX SI DI DS ES in, th
 sd_keep_psp     dw      0               ; leaving with INT 2Fh hooked over: the PSP stays, its 5Ch a JMP FAR
 sd_vbe_list     dw      128 dup (0)     ; display modes M7: the VBE mode list a DPMI program is shown (the BIOS's
                                         ; numbers and GLOS's own), 0FFFFh at its end
+sd_boot_dl      db      0               ; a native start's disk (the BIOS's number) and its volume's first sector:
+sd_boot_lba     dd      0               ; a soft restart (code 200) reads GLOS's boot sector from there
 
 ; ---- the stub's own data
 _vm_state label word                    ; the kernel reads these three to resume
@@ -635,11 +637,113 @@ keep_now:
         mov     al, exit_code
         mov     ah, 31h
         int     21h
-; A native boot's end (GLOSLDR.SYS started GLOS: docs/v1/native-dos.md): with code 200 (glos restart) the PC
-; restarts, by the keyboard controller's reset line; otherwise it says so on the screen and stops.
+; A native boot's end (GLOSLDR.SYS started GLOS: docs/v1/native-dos.md): with code 200 (glos restart) GLOS
+; starts again without the BIOS (the owner's choice, 2026-12-10: p4cuda's GRUB starts Ubuntu by default, so a reset
+; never came back to GLOS): the kernel has put the vectors and the BIOS's data (0000h-04FFh) back as it found them
+; and given the drives' interrupts back; here the timer at 18.2 Hz again, text mode, GLOS's boot sector read from
+; the volume's first sector by INT 13h to 0000:7C00h, 0040:00F0h marked "GLSR" for the loader (GLOS-BOOT
+; restart=soft), and the sector started as the BIOS starts one (DL the disk). A read that fails, or no boot sector:
+; the keyboard controller's reset, as before. Otherwise (glos exit) it says so on the screen and stops.
 native_end:
         cmp     exit_code, 200
         jne     native_stop
+        cli
+        mov     al, 36h                 ; the timer: channel 0, mode 3, count 0 (18.2 Hz), as the BIOS sets it
+        out     43h, al
+        xor     al, al
+        out     40h, al
+        out     40h, al
+        sti
+        mov     ax, 0003h               ; text mode, by the BIOS (its vectors are its own again)
+        int     10h
+        mov     dl, sd_boot_dl
+        cmp     dl, 80h
+        jb      soft_chs                ; (a floppy, or a stick the BIOS starts as one: its first sector by CHS)
+        mov     si, offset soft_dap
+        mov     word ptr [si], 0010h
+        mov     word ptr [si+2], 1
+        mov     word ptr [si+4], 7C00h
+        mov     word ptr [si+6], 0
+        mov     eax, sd_boot_lba
+        mov     [si+8], eax
+        xor     eax, eax
+        mov     [si+12], eax
+        mov     ah, 42h
+        int     13h
+        jnc     soft_read
+        mov     ah, 08h                 ; no extended read (a 486's BIOS): CHS by the BIOS's own geometry
+        mov     dl, sd_boot_dl
+        push    es
+        int     13h
+        pop     es
+        jc      soft_hard
+        movzx   ebx, cl
+        and     bl, 3Fh                 ; EBX: sectors a track
+        jz      soft_hard
+        movzx   ecx, dh
+        inc     ecx                     ; ECX: heads
+        mov     eax, sd_boot_lba
+        xor     edx, edx
+        div     ebx                     ; EAX: LBA / sectors, EDX: the sector's place in its track
+        inc     dx
+        mov     si, dx                  ; SI: its sector number (from 1)
+        xor     edx, edx
+        div     ecx                     ; EAX: the cylinder, EDX: the head
+        cmp     eax, 1023
+        ja      soft_hard
+        mov     dh, dl
+        mov     ch, al                  ; the cylinder's low 8 bits ...
+        mov     cl, ah
+        shl     cl, 6                   ; ... its top 2 in CL's top bits, the sector below them
+        mov     ax, si
+        or      cl, al
+        mov     dl, sd_boot_dl
+        push    es
+        xor     ax, ax
+        mov     es, ax
+        mov     bx, 7C00h
+        mov     ax, 0201h
+        int     13h
+        pop     es
+        jc      soft_hard
+        jmp     soft_read
+soft_chs:
+        or      dword ptr sd_boot_lba, 0
+        jnz     soft_hard               ; (a floppy's volume begins at its first sector)
+        push    es
+        xor     ax, ax
+        mov     es, ax
+        mov     bx, 7C00h
+        mov     ax, 0201h
+        mov     cx, 0001h
+        xor     dh, dh
+        int     13h
+        pop     es
+        jc      soft_hard
+soft_read:
+        push    ds
+        xor     ax, ax
+        mov     ds, ax
+        cmp     word ptr ds:[7DFEh], 0AA55h
+        pop     ds
+        jne     soft_hard
+        push    es
+        mov     ax, 40h
+        mov     es, ax
+        mov     dword ptr es:[0F0h], 52534C47h  ; "GLSR"
+        pop     es
+        mov     dl, sd_boot_dl
+        cli
+        xor     ax, ax
+        mov     ds, ax
+        mov     es, ax
+        mov     ss, ax
+        mov     sp, 7C00h
+        sti
+        db      0EAh                    ; JMP FAR 0000:7C00h
+        dw      7C00h, 0000h
+soft_dap        db      16 dup (0)      ; (INT 13h 42h's packet)
+soft_hard:
         cli
         call    kbc_wait
         mov     al, 0FEh

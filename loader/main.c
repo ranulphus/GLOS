@@ -2584,6 +2584,10 @@ void __cdecl native_main(void)
         tail[i] = (char)t[1 + i];
     tail[n] = 0;
     say("GLOS-BOOT step=start build=" GLOS_BUILD " native=1 disk=%02x psp=%04x tail=%s", native_disk, native_psp, tail);
+    if (*(unsigned long __far *)MK_FP(0x40, 0xF0) == 0x52534C47UL) {   /* "GLSR": the stub's soft restart */
+        *(unsigned long __far *)MK_FP(0x40, 0xF0) = 0;
+        say("GLOS-BOOT restart=soft");
+    }
     if (native_mount() != 0) {
         refuse("no-volume");
         return;
@@ -2602,6 +2606,8 @@ void __cdecl native_main(void)
     bi.cache_mode = BI_CACHE_ON;
     bi.boot_dl = native_disk;
     bi.boot_lba = native_vol_lba();
+    stub_data.boot_dl = (unsigned char)native_disk;     /* (a soft restart's: the stub reads GLOS's boot sector) */
+    *(unsigned long *)stub_data.boot_lba = bi.boot_lba;
     native_boot_disk();
     bi.boot_if = native_if();
     say("GLOS-BOOT step=disk dl=%02x if=%lu chs=%lu/%lu/%lu sectors=%lu flags=%lx volume=%lu", native_disk, bi.boot_if,

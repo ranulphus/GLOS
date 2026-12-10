@@ -42,6 +42,7 @@
 #include "ndm.h"
 #include "ndscreen.h"
 #include "vm.h"
+#include "../drv/ide.h"
 #include "vdos.h"
 #include "vsbdev.h"
 #include "../drv/pcicard.h"
@@ -1054,6 +1055,12 @@ static void kill_stack_say(void)
             KILL_STACK - untouched, KILL_STACK);
 }
 
+/* A native start's real-mode vectors and BIOS data (0000h-04FFh) as GLOS found them, before its own DOS set any:
+   put back as GLOS leaves for a soft restart (glos restart natively: the stub then starts GLOS's own boot sector
+   again, without the BIOS, so that a PC whose boot manager starts another system by default, p4cuda's GRUB, comes
+   back to GLOS; the owner's choice, 2026-12-10). */
+static u8 bios_low[0x500];
+
 static void int2f_hook(void);
 static void int2f_unhook(void);
 static void vm_leave(u32 code) __attribute__((noreturn));
@@ -1092,9 +1099,14 @@ static void vm_leave(u32 code)
     if (vm.bi->flags & BI_F_SELFTEST)
         selftest_report();
     kill_stack_say();
-    kprintf("GLOS-VM leave code=%u ticks=%u gp=%u int=%u irq=%u spurious=%u\n", code, timer_ticks(), vm.n_gp,
-            vm.n_int, vm.n_irq, timer_spurious());
+    kprintf("GLOS-VM leave code=%u ticks=%u gp=%u int=%u irq=%u spurious=%u%s\n", code, timer_ticks(), vm.n_gp,
+            vm.n_int, vm.n_irq, timer_spurious(), (vm.bi->flags & BI_F_NATIVE) && code == 200 ? " soft=1" : "");
     vm.bi->result = code;
+    if ((vm.bi->flags & BI_F_NATIVE) && code == 200) {   /* (a soft restart: the BIOS's own again for the stub,
+                                                   which reads GLOS's boot sector by INT 13h and starts it) */
+        ide_release();                          /* (the drives' interrupts the BIOS's, as cpu_reboot gives them) */
+        memcpy(vm_ptr(0), bios_low, sizeof bios_low);
+    }
     leave_to_loader(code, mm_cr3());
 }
 
@@ -2100,6 +2112,8 @@ void vm_start(struct bootinfo *bi)
     u8 *st = vm_ptr(bi->cs_base + bi->vm_state_off);
     u32 i, f;
 
+    if (bi->flags & BI_F_NATIVE)
+        memcpy(bios_low, vm_ptr(0), sizeof bios_low);
     vm.bi = bi;
     if (bi->flags & BI_F_NATIVE)                /* (no DOS under GLOS: its own answers INT 20h and 21h; vdos.c) */
         vdos_init(bi);

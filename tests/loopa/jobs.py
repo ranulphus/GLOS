@@ -3245,6 +3245,43 @@ def reboot_case(profile, card):
         not bad
 
 
+def softrestart_case(profile, card):
+    """glos restart natively (loader/stub.asm native_end; the owner's choice, 2026-12-10): GLOS leaves with 200, the
+    kernel puts the vectors and BIOS data it found back, the stub reads GLOS's own boot sector by INT 13h (extended,
+    else CHS) and starts it, without the BIOS's reset: the loader says GLOS-BOOT restart=soft, GLOS comes up again,
+    answers, and leaves. A PC whose boot manager starts another system by default (p4cuda's GRUB) so comes back to
+    GLOS."""
+    import time
+    tag = "softrestart-%s-%s" % (profile, card)
+    agent = Agent("ssh-" + tag, profile, card, ["--cmd", "SERSAY HX-START softrestart", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks = {"listen": agent.listening()}
+    out = ""
+    try:
+        rc, out, _ = agent.ssh("glos restart")
+        checks["said"] = "GLOS restarts (its own start, without the BIOS's)" in out
+        t0 = time.time()
+        while time.time() - t0 < 400 and agent.log().count("GLOS-SSH listen") < 2:
+            time.sleep(1)
+        while time.time() - t0 < 400 and agent.log().count("GLOS-NET dhcp") < 2:
+            time.sleep(1)
+        rc, ver, _ = agent.ssh("glos ver")
+        checks["again"] = rc == 0 and ver.startswith("GLOS ")
+        while time.time() - t0 < 400 and said_lines(agent.log(), "HX-START softrestart") < 2:
+            time.sleep(1)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["soft"] = "GLOS-BOOT restart=soft" in text and re.search(r"GLOS-VM leave code=200 .* soft=1", text) is not None
+    checks["two-starts"] = text.count("GLOS-BOOT step=start") == 2 and "GLOS-REBOOT" not in text
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("ssh-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " %r" % out[-200:]), not bad
+
+
 def sftpconc_case(profile, card, bios):
     r"""Two SFTP sessions at once, natively: an upload and a download, each session's DOS calls on its own thread
     (dosnat.c), C: by GLOS's IDE driver or (bios) by the BIOS's calls. Both files whole afterwards, the upload read
@@ -21339,6 +21376,9 @@ def main():
         if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
             return 0 if all(r[1] for r in matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1
+        if os.environ.get("SSH_ONLY") == "softrestart":     # (SSH_ONLY=softrestart: a native glos restart)
+            return 0 if all(r[1] for r in matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")],
+                                                 a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "sshfull":     # (SSH_ONLY=sshfull: every slot held by idle masters)
             return 0 if all(r[1] for r in matrix(sshfull_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1
@@ -21392,6 +21432,7 @@ def main():
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             if NATIVE:
+                res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
                 res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                 res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
                 res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)

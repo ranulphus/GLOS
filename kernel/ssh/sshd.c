@@ -4533,6 +4533,13 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         if (!agent_mode) {
             say(ch, 1, "glos: exit and restart need GLOS started without /RUN or /SHELL\n");
             ssh_chan_exit(ch, 1);
+        } else if ((vm.bi->flags & BI_F_NATIVE) && !strcmp(cmd, "glos restart")) {
+            /* natively: GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
+               (loader/stub.asm native_end; glos reboot is the reset): a PC whose boot manager starts another
+               system by default comes back to GLOS */
+            say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
+            ssh_chan_exit(ch, 0);
+            agent_exit(512, AGENT_RESTART);
         } else if (vm_own_shell() && !strcmp(cmd, "glos restart")) {
             /* GLOS is DOS's shell (S4d): there is no AUTOEXEC.BAT's loop under it to start it again, and what
                AUTOEXEC.BAT loaded would be loaded twice: the PC restarts. */

@@ -1077,6 +1077,23 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
   `COMMAND.COM`, `CONFIG.SYS` and `AUTOEXEC.BAT` to and from `.DOS` names at each start: nothing of GLOS's may be
   among them.
 
+### A soft restart (2026-12-10)
+
+`glos restart` on a native start restarts GLOS without the BIOS's reset (the owner's choice, 2026-12-10: p4cuda's
+GRUB starts Ubuntu by default, so a reset never came back to GLOS); `glos reboot` stays the reset.
+- GLOS leaves with code 200 through `vm_leave`, which stops every bus master it drove (the network card, USB's
+  controllers, the sound chips' DMA), puts the display, the cable link's port and the interrupt controllers back,
+  and ends the cache; then the drives' interrupts are given back (`ide_release`) and the real-mode vectors and the
+  BIOS's data (0000h-04FFh), saved as `vm_start` found them before GLOS's own DOS set any, are put back.
+- The stub (`loader/stub.asm` native_end) sets the timer at 18.2 Hz, text mode by INT 10h, reads the volume's
+  first sector (the start's disk and volume, which the loader leaves in the stub's data) to 0000:7C00h by INT 13h
+  42h, or by CHS on a BIOS with no extended read (the 486's), marks 0040:00F0h "GLSR" and jumps to it with DL the
+  disk, as the BIOS would. GLOS's boot sector then loads `GLOSLDR.SYS` and the start goes as any other: its menu,
+  the start count, BOOTNEXT. A read that fails, or no boot sector there: the reset, as before.
+- The loader says `GLOS-BOOT restart=soft` for it; `GLOS-VM leave code=200 ... soft=1` before it.
+- Loop A: the ssh suite's `softrestart` (bf6 and the 486DX2): restarted, up again, answering, both lines said,
+  no reset. Every multi-stage native case (N7's `glos restart` between stages) goes this way now too.
+
 ### Names: nothing DOS or Windows owns
 
 The owner's rule (2026-11-20): no crossover with a DOS on the same volume.

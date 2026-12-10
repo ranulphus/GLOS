@@ -266,6 +266,9 @@ struct stub_data {
     unsigned short vbe_list[128];               /* display modes M7: the VBE mode list (4F00h's VideoModePtr) a
                                                    DPMI program is shown, the BIOS's numbers and GLOS's own, 0FFFFh
                                                    at its end (kernel/gfx/display.c display_vbe) */
+    unsigned char boot_dl;                      /* (native) the start's disk and its volume's first sector, for a
+                                                   soft restart: the stub's alone (bytes: no padding either side) */
+    unsigned char boot_lba[4];
 };
 
 #endif
