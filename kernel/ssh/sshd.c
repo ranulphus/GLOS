@@ -17,6 +17,7 @@
 #include "glos/tz.h"
 #include "bdisk.h"
 #include "scon.h"
+#include "starts.h"
 #include "shsess.h"
 #include "../fs/defragrun.h"
 #include "agent.h"
@@ -4224,6 +4225,17 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ksnprintf(b, sizeof b, "console none\n");
         say(ch, r != 0, b);
         ssh_chan_exit(ch, r == -9 ? 2 : r != 0);
+    } else if (!strcmp(cmd, "glos boot") || !strcmp(cmd, "glos boot usual")) {
+        /* glos boot: this start's kernel (the usual GLOSK.BIN, or another: BOOTNEXT's once, or GLOSK.PRV after two
+           starts that never came up), the start count, the previous kernel; glos boot usual: the count set to 0, the
+           next start the usual kernel's (kernel/core/starts.c, the native rescue) */
+        char b[160];
+        int r = cmd[9] ? starts_usual() : 0;
+        if (r != 0)
+            say(ch, 1, "glos boot: no start count to set (not a native start, or its first two minutes)\n");
+        else
+            say(ch, 0, (starts_stat(b, sizeof b), b));
+        ssh_chan_exit(ch, r != 0);
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];

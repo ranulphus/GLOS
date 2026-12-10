@@ -495,13 +495,14 @@ static unsigned long read_key_file(const char *argv0, const char *name, void *bu
     return got;
 }
 
-/* GLOSK.BIN next to GLOS.EXE */
+/* GLOSK.BIN next to GLOS.EXE (natively another for this start: BOOTNEXT's once, or GLOSK.PRV, the start count's) */
+static char kname[13] = "GLOSK.BIN";
 static void kernel_path(char *out, const char *argv0)
 {
     const char *slash = strrchr(argv0, '\\');
     size_t n = slash ? (size_t)(slash - argv0 + 1) : 0;
     memcpy(out, argv0, n);
-    strcpy(out + n, "GLOSK.BIN");
+    strcpy(out + n, kname);
 }
 
 /* [cache] enabled's words, and /CACHE='s: BI_CACHE_*, or -1. */
@@ -739,6 +740,8 @@ static int glos_main(int argc, char **argv)
     if (cpu_v86()) return refuse("v86");
 #ifdef NATIVE
     bi.flags |= BI_F_NATIVE;
+    if (strcmp(kname, "GLOSK.BIN"))             /* (BOOTNEXT's kernel, or GLOSK.PRV: the start count left be) */
+        bi.flags |= BI_F_OTHERKERNEL;
 #else
     r.x.ax = 0x1687; int86(0x2F, &r, &r);
     if (r.x.ax == 0) return refuse("dpmi");
@@ -1702,10 +1705,26 @@ int native_sector_out(unsigned long lba, void *buf);
    start's choice, once, as GRUB's grub-reboot is. Read, then marked used in place ('-' over its first byte: the one
    sector written, no FAT or folder), so that a start that goes wrong is followed by the usual one. The menu's count
    is 0 for it: what it names starts at once. */
+/* A kernel's file name in GLOS's folder, there: 1. */
+static int kernel_there(const char *name)
+{
+    char path[160];
+    FILE *f;
+    if (strlen(name) > 12 || !strchr(name, '.') || strchr(name, '\\') || strchr(name, ':'))
+        return 0;
+    sprintf(path, "%s%s", boot_dir, name);
+    if (!(f = fopen(path, "rb")))
+        return 0;
+    fclose(f);
+    return 1;
+}
+
+static int kernel_once;                         /* (BOOTNEXT named this start's kernel: the start count left be) */
+
 static void read_next(void)
 {
     static unsigned char s[513], raw[512];
-    char path[140], w[16], o[16];
+    char path[140], w[16], o[16], k[16];
     unsigned long lba;
     int n, part = 0, i;
     FILE *f;
@@ -1720,8 +1739,10 @@ static void read_next(void)
     if (n < 1 || s[0] == '-' || native_file_sector(path, &lba) != 0 || native_sector(lba, raw) != 0)
         return;
     s[n] = 0;
-    w[0] = o[0] = 0;
-    sscanf((char *)s, "%15s %15s", w, o);
+    w[0] = o[0] = k[0] = 0;
+    sscanf((char *)s, "%15s %15s %15s", w, o, k);
+    if (o[0] && strchr(o, '.') && !k[0])        /* ("glos GLOSK.NEW": a kernel with no option) */
+        strcpy(k, o), o[0] = 0;
     if (!stricmp(w, "glos"))
         boot_kind = 'g';
     else if (!stricmp(w, "dos"))
@@ -1735,9 +1756,52 @@ static void read_next(void)
     for (i = 0; o[0] && i < OPT_N; i++)
         if (!stricmp(o, opt_word[i]))
             boot_opt = i;
+    /* (the native rescue, 2026-12-09: "glos [OPTION] KERNEL", a kernel in GLOS's folder tried once; if it never
+       comes up, the start after a power cycle is the usual kernel's again) */
+    if (k[0] && boot_kind == 'g') {
+        strupr(k);
+        if (kernel_there(k))
+            strcpy(kname, k), kernel_once = 1;
+        else
+            log_line("GLOS-BOOT next kernel=%s: not in %s, the usual one instead", k, boot_dir);
+    }
     boot_timeout = 0;
     raw[0] = '-';                               /* (used: the next start is the usual one) */
-    log_line("GLOS-BOOT next=%s%s%s used=%s", w, o[0] ? " " : "", o, native_sector_out(lba, raw) == 0 ? "yes" : "no");
+    log_line("GLOS-BOOT next=%s%s%s%s%s used=%s", w, o[0] ? " " : "", o, kernel_once ? " kernel=" : "",
+             kernel_once ? kname : "", native_sector_out(lba, raw) == 0 ? "yes" : "no");
+}
+
+/* The start count (the native rescue, 2026-12-09; ROSS's rule: the loader writes no FAT, folder or new cluster): STARTS
+   in GLOS's folder, one sector the kernel makes beforehand ("GLOS-STARTS count=N"), counts the usual kernel's starts
+   since one last ran two minutes (the kernel sets it back to 0 then). Before this start: two that never got there,
+   and GLOSK.PRV is in the folder: this start is GLOSK.PRV's, said, and it stays so (the kernel leaves the count be)
+   until `glos boot usual`. The count overwritten in place, its one sector. With no STARTS: no count, no fallback. */
+static void read_starts(void)
+{
+    static unsigned char raw[512];
+    char path[140], *p;
+    unsigned long lba;
+    unsigned count;
+
+    if (!boot_dir[0] || kernel_once || boot_kind != 'g')
+        return;
+    sprintf(path, "%sSTARTS", boot_dir);
+    if (native_file_sector(path, &lba) != 0 || native_sector(lba, raw) != 0)
+        return;
+    raw[511] = 0;
+    if (strncmp((char *)raw, "GLOS-STARTS ", 12) || !(p = strstr((char *)raw, "count=")))
+        return;
+    count = (unsigned)atoi(p + 6);
+    if (count >= 2 && kernel_there("GLOSK.PRV")) {
+        strcpy(kname, "GLOSK.PRV");
+        log_line("GLOS-BOOT fallback kernel=GLOSK.PRV starts=%u: the usual kernel's last two never came up", count);
+    }
+    memset(raw, ' ', 510);
+    raw[510] = '\r', raw[511] = '\n';
+    sprintf((char *)raw, "GLOS-STARTS count=%u", count < 99 ? count + 1 : 99);
+    raw[strlen((char *)raw)] = ' ';
+    if (native_sector_out(lba, raw) != 0)
+        log_line("GLOS-BOOT starts: not written");
 }
 #endif
 
@@ -2278,6 +2342,8 @@ void __cdecl native_main(void)
     read_boot(self);
     read_next();                                /* (glos boot next's once: before the menu, which it decides) */
     native_menu();                              /* (another system chosen there never comes back) */
+    read_starts();                              /* (the start count: GLOSK.PRV after two starts that never came up;
+                                                   after the menu, so that a DOS start chosen there isn't one) */
     bi.cache_mode = BI_CACHE_ON;
     bi.boot_dl = native_disk;
     bi.boot_lba = native_vol_lba();

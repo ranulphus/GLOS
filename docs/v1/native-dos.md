@@ -2454,6 +2454,17 @@ step 3, not with this step. What goes is a thinner layer:
      for a start that dies mid-write and the P3's disk history). The kernel clears the count once it has run for
      two minutes. After two starts that never got there, the loader starts the kept previous kernel (GLOSK.PRV)
      and says so.
+     - **As built (2026-12-10, branch loaderescue):** `read_next` takes `glos [OPTION] KERNEL` (or `glos KERNEL`),
+       a kernel in GLOS's folder, for this start (`GLOS-BOOT next=... kernel=GLOSK.NEW used=yes`). `read_starts`,
+       after the menu (a DOS start chosen there isn't counted), reads STARTS's one sector, falls back to GLOSK.PRV
+       when the count is 2 or more and GLOSK.PRV is there (`GLOS-BOOT fallback kernel=GLOSK.PRV starts=N`), and
+       writes the count on, in place. Another kernel than GLOSK.BIN sets `BI_F_OTHERKERNEL`.
+       `kernel/core/starts.c` makes STARTS at a native start where it is missing, sets it to 0 after two
+       minutes up with the usual kernel, and leaves it be with another (so a fallback stays until `glos boot
+       usual`). `glos boot` says this start's kernel, the count and whether GLOSK.PRV is there. Loop A: the ssh
+       suite's `bootrescue` (BOOTNEXT's kernel once; the fallback; `glos boot usual`; the count cleared after two
+       minutes): PASS on bf6. Still to come: keeping GLOSK.PRV when a kernel is replaced (install.py, DISK
+       INSTALL), and the loader's COM1 console.
    - **The loader's emergency console on COM1:** the loader answers on the serial port by itself (the UART
      polled, no BIOS or driver): its start menu (the usual or previous kernel, safe, text, DOS), the last start's
      log, and a kernel received over the line (XMODEM) into a file made beforehand, sector by sector in place. It

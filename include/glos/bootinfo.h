@@ -50,6 +50,8 @@ typedef unsigned int   bi_u32;
                                                    first network card's (pci.c: Loop A's boards share none) */
 #define BI_F_RTLCPLUS    0x8000                 /* /RTLCPLUS (a test's): an RTL8139C+ driven in its C+ mode by
                                                    drv/rtl8169.c (86Box models that mode, and has no 8169) */
+#define BI_F_OTHERKERNEL 0x10000                /* (native) this start's kernel isn't GLOSK.BIN: BOOTNEXT's once, or the
+                                                   start count's fallback to GLOSK.PRV; the kernel leaves the count be */
 #define BI_F_SAFE        0x20000                /* the start-up menu's F8, safe start: GLOS's own drivers set aside
                                                    for this start (cfg_aside; docs/v1/native-dos.md, the boot manager) */
 #define BI_F_NODESK      0x40000                /* ... text console only: no desktop this start */
