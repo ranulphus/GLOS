@@ -783,6 +783,14 @@ static int rm_call_app(struct app *a, struct trapframe *from, struct rmregs *r, 
 int app_batch(struct app *a, void (*fn)(struct app *a, void *arg), void *arg, int bios)
 {
     int first = current == a->thread;
+    if (a->machine) {                           /* (N6g.6b) a machine's app: its machine's DOS, on its own thread
+                                                   (app_batch_int); BIOS batches (FS's sectors, format) are the
+                                                   system VM's. No engine to hand back, one thread, no lock */
+        if (!first || bios || a->kill)
+            return -1;
+        fn(a, arg);
+        return 0;
+    }
     if (first)
         gpu_safe_begin(a);                      /* (as a DOS call: its turn with the engine may end) */
     if (dos_lock(a) != 0) {
@@ -1247,6 +1255,13 @@ static void serve(struct app *a)
 /* In a batch (the VM thread, the app adopted): one real-mode interrupt, on the stub's spare stack. */
 int app_batch_int(u8 vec, struct rmregs *r)
 {
+    if (current->user == TU_NDOS && dctx && dctx->machine) {    /* (N6g.6b) a machine's app's batch, on its own
+                                                   thread: into its machine's V86, on its client's real-mode stack
+                                                   (as the host's 0300h for it) */
+        r->ss = r->sp = 0;
+        r->flags = 2;
+        return rm_call(0, r, RM_INT, vec, 0, 0);
+    }
     if (!adopted || adopted->dead || current != vm.thread)
         return -1;
     r->ss = vm.loader_cs;

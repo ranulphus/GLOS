@@ -1217,14 +1217,16 @@ def api_machine_case(profile, card):
     its GLOS-APP mark would send a plain line to the system VM): the API's calls that need no app answered, and
     DRAW_CACHE and a non-app's own calls (POST, NET) refused with GLOS_E_REFUSED, not the system VM's one session;
     then (N6g.6b) INIT makes it an app on its machine's thread: CORE's POST/EVENT, a SLEEP during which its timer
-    keeps ticking, WIN refused for now; its app gone with its machine. Then once more, held asleep as an app
+    keeps ticking, WIN refused for now; FS (list, info, drives: its machine's DOS, in batches on its own thread; the
+    disk tools refused) and JOB (JOBTOOL run, its output and events); its app gone with its machine. Then once more, held asleep as an app
     (APITEST machine hold): glos exit kills the app, which ends its machine, and the exit's wait for the last app
     ends (GLOS's review of N6g.6b step 1: a machine's app ignored its kill)."""
     name = "apimach-" + profile
     if not NATIVE:
         return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % name, True
     exe = os.path.join(ROOT, "build/dj/APITEST.EXE")
-    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/APITEST.EXE", "--cmd", "SERSAY HX-START apimach",
+    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/APITEST.EXE", "--file",
+                                        "build/dj/JOBTOOL.EXE=/TEST/JOBTOOL.EXE", "--cmd", "SERSAY HX-START apimach",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
     rc, held = None, False
     try:
@@ -1250,7 +1252,7 @@ def api_machine_case(profile, card):
     checks = {
         "exe": os.path.exists(exe),
         "in-a-machine": "GLOS-NDOS start prog=APITEST.EXE" in text,
-        "cases": len(cases) == 32 and len(dones) == 2 and all(d[1] == "0" for d in dones),
+        "cases": len(cases) == 44 and len(dones) == 2 and all(d[1] == "0" for d in dones),
         "app": len(re.findall(r"GLOS-APP start id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2     # (N6g.6b: an
                and len(re.findall(r"GLOS-APP end id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2,  # app on
                                                                                   # its machine's thread, gone with it)

@@ -120,3 +120,16 @@ GLOS's answers (2026-12-10):
 - `app_tick` and the key/mouse feed skip `appdev_*` for a machine's app: its devices are its machine's
   (`appdev_tick` divided by a zero reload on the first try).
 - APITEST's machine mode: 16 cases (INIT, POST, EVENT, a 500 ms SLEEP with 7-12 BIOS ticks, WIN refused).
+
+### N6g.6b step 2, JOB and FS (ROSS 2026-12-10, reviewed by GLOS)
+
+- `app_batch` for a machine's app runs the batch on the machine's own thread (no posting, no DOS lock: one
+  thread; no GPU safe-point: a machine holds no engine); `app_batch_int` there is `rm_call(RM_INT)` into the
+  machine's V86 on its client's real-mode slice, as the host's 0300h. FS's accessors are `dl_*` (the system VM's
+  on the VM thread, the machine's memory on its own), and its low block (48h) and DTA are its machine's DOS's.
+- FS_SECTORS, FS_FORMAT and FS_DEFRAG are refused in a machine (BIOS batches; the disk tools are the system VM's).
+- JOB needed nothing: the agent keeps the app only to tell it of its jobs.
+- FS_WATCH in a machine: watch.c sees the system VM's DOS calls and GLOS's own (fsv), so a machine's app is told
+  of changes those make, not of changes another machine's DOS makes. Open: watch each machine's DOS too.
+- Paths: a machine's app's current drive and folder are its machine's DOS's, so a relative path is its machine's,
+  as it should be; the shell's current folder is not.

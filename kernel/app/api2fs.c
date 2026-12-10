@@ -97,7 +97,7 @@ static void low_str(u32 seg, u32 off, const char *s)
 {
     u32 lin = (seg << 4) + off;
     do
-        vm_wr8(lin++, (u8)*s);
+        dl_wr8(lin++, (u8)*s);
     while (*s++);
 }
 
@@ -185,9 +185,9 @@ static void find_close(u32 handle)
 static void found(u32 seg, int lfn, int shortn, struct fs_found *e)
 {
     if (lfn)
-        fs_from_lfn(vm_ptr(seg << 4), e);
+        fs_from_lfn(dl_ptr(seg << 4), e);
     else
-        fs_from_dta(vm_ptr(seg << 4), e);
+        fs_from_dta(dl_ptr(seg << 4), e);
     if (shortn && e->short_name[0]) {
         memcpy(e->name, e->short_name, sizeof e->short_name);
         e->short_name[0] = 0;
@@ -237,7 +237,7 @@ static void list_batch(struct app *a, void *arg)
             j->error = GLOS_E_ARGUMENT; /* (no such folder; an empty one is DOS's "no more files") */
         }
     } else if (!l->lfn) {
-        memcpy(vm_ptr(seg << 4), l->dta, FS_DTA);       /* DOS's place, as the last batch left it */
+        memcpy(dl_ptr(seg << 4), l->dta, FS_DTA);       /* DOS's place, as the last batch left it */
     }
     while (e == 0 && j->count < LIST_MAX) {
         if (!l->held) {
@@ -259,7 +259,7 @@ static void list_batch(struct app *a, void *arg)
         if (l->lfn && l->find)
             find_close(l->find);
     } else if (e == 0 && !l->lfn) {
-        memcpy(l->dta, vm_ptr(seg << 4), FS_DTA);
+        memcpy(l->dta, dl_ptr(seg << 4), FS_DTA);
     }
     if (e >= 0) {
         dta_set(old);
@@ -536,7 +536,7 @@ static void details(u32 seg, struct glos_fs_drive *d)
     static const char *const ram[] = { "MS-RAMDRIVE", "RAMDISK", "RDV", "XMSDSK", "VDISK", "SRDISK", 0 };
     struct rmregs r;
     char root[4] = "A:\\";
-    const u8 *p = vm_ptr(seg << 4);
+    const u8 *p = dl_ptr(seg << 4);
     unsigned long long kb;
     u32 i;
     root[0] = (char)d->letter;
@@ -567,12 +567,12 @@ static void details(u32 seg, struct glos_fs_drive *d)
     r.edi = 0x40;
     r.ecx = 0x30;
     r.flags = FL_CF;
-    memset(vm_ptr((seg << 4) + 0x40), 0, 0x30);
-    if (dos(&r) == 0 && (r.eax & 0xFFFF) != 0x7300 && vm_rd32((seg << 4) + 0x44)) {
-        u32 spc = vm_rd32((seg << 4) + 0x44), bps = vm_rd32((seg << 4) + 0x48);
-        kb = (unsigned long long)vm_rd32((seg << 4) + 0x50) * spc * bps >> 10;
+    memset(dl_ptr((seg << 4) + 0x40), 0, 0x30);
+    if (dos(&r) == 0 && (r.eax & 0xFFFF) != 0x7300 && dl_rd32((seg << 4) + 0x44)) {
+        u32 spc = dl_rd32((seg << 4) + 0x44), bps = dl_rd32((seg << 4) + 0x48);
+        kb = (unsigned long long)dl_rd32((seg << 4) + 0x50) * spc * bps >> 10;
         d->total_kb = kb > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)kb;
-        kb = (unsigned long long)vm_rd32((seg << 4) + 0x4C) * spc * bps >> 10;
+        kb = (unsigned long long)dl_rd32((seg << 4) + 0x4C) * spc * bps >> 10;
         d->free_kb = kb > 0xFFFFFFFFull ? 0xFFFFFFFFu : (u32)kb;
     } else {
         memset(&r, 0, sizeof r);
@@ -596,7 +596,7 @@ static void details(u32 seg, struct glos_fs_drive *d)
 static void drives_batch(struct app *a, void *arg)
 {
     struct drives_job *j = arg;
-    u32 seg, equip = vm_rd16(0x410), floppies = equip & 1 ? ((equip >> 6) & 3) + 1 : 0, l;
+    u32 seg, equip = dl_rd16(0x410), floppies = equip & 1 ? ((equip >> 6) & 3) + 1 : 0, l;
     (void)a;
     if (!(seg = low_get(LOW_PARAS))) {
         j->error = GLOS_E_MEMORY;
@@ -716,8 +716,8 @@ static void watch_batch(struct app *a, void *arg)
         r.flags = FL_CF;
         if ((e = dos(&r)) == 0) {
             u32 i;
-            for (i = 0; i < PATH_MAX_ - 1 && vm_rd8((seg << 4) + i); i++)
-                j->path[i] = (char)vm_rd8((seg << 4) + i);
+            for (i = 0; i < PATH_MAX_ - 1 && dl_rd8((seg << 4) + i); i++)
+                j->path[i] = (char)dl_rd8((seg << 4) + i);
             j->path[i] = 0;
         } else if (e > 0) {
             e = 0;                      /* (a file yet to be made: as it was given) */
@@ -822,18 +822,18 @@ static void sect_batch(struct app *a, void *arg)
         ext = bios13(&r) == 0 && (r.ebx & 0xFFFF) == 0xAA55 && (r.ecx & 1);
     }
     if (ext) {
-        memset(vm_ptr(lin), 0, 0x20);
-        vm_wr8(lin, 0x1A);
+        memset(dl_ptr(lin), 0, 0x20);
+        dl_wr8(lin, 0x1A);
         memset(&r, 0, sizeof r);
         r.eax = 0x4800;
         r.edx = j->disk;
         r.ds = (u16)seg;
         r.esi = 0;
         if ((e = bios13(&r)) == 0) {
-            j->total_lo = vm_rd32(lin + 0x10);
-            j->total_hi = vm_rd32(lin + 0x14);
-            if (vm_rd16(lin + 0x18))
-                j->bytes = vm_rd16(lin + 0x18);
+            j->total_lo = dl_rd32(lin + 0x10);
+            j->total_hi = dl_rd32(lin + 0x14);
+            if (dl_rd16(lin + 0x18))
+                j->bytes = dl_rd16(lin + 0x18);
         }
     }
     if (j->disk < 0x80 && j->spt) {     /* (2.14) a floppy laid out as the app says (not its drive's largest) */
@@ -874,18 +874,18 @@ static void sect_batch(struct app *a, void *arg)
                 n = spt - (s - 1);
         }
         if (j->write)
-            memcpy(vm_ptr(buf), j->data + i * 512, n * 512);
+            memcpy(dl_ptr(buf), j->data + i * 512, n * 512);
         for (tries = 0; tries < 3; tries++) {
             memset(&r, 0, sizeof r);
             r.edx = j->disk;
             if (ext) {
-                memset(vm_ptr(lin), 0, 0x10);
-                vm_wr8(lin, 0x10);
-                vm_wr8(lin + 2, (u8)n);
-                vm_wr8(lin + 4, (u8)(buf & 0xF));       /* (the sectors' bytes, as offset and segment) */
-                vm_wr8(lin + 6, (u8)(buf >> 4)), vm_wr8(lin + 7, (u8)(buf >> 12));
-                memcpy(vm_ptr(lin + 8), &lba, 4);
-                memcpy(vm_ptr(lin + 12), &j->lba_hi, 4);
+                memset(dl_ptr(lin), 0, 0x10);
+                dl_wr8(lin, 0x10);
+                dl_wr8(lin + 2, (u8)n);
+                dl_wr8(lin + 4, (u8)(buf & 0xF));       /* (the sectors' bytes, as offset and segment) */
+                dl_wr8(lin + 6, (u8)(buf >> 4)), dl_wr8(lin + 7, (u8)(buf >> 12));
+                memcpy(dl_ptr(lin + 8), &lba, 4);
+                memcpy(dl_ptr(lin + 12), &j->lba_hi, 4);
                 r.eax = j->write ? 0x4300 : 0x4200;
                 r.ds = (u16)seg;
                 r.esi = 0;
@@ -909,7 +909,7 @@ static void sect_batch(struct app *a, void *arg)
         if (e == 0 && tries < 3) {      /* (it went through, perhaps at a second try) */
             j->bios = 0;
             if (!j->write)
-                memcpy(j->data + i * 512, vm_ptr(buf), n * 512);
+                memcpy(j->data + i * 512, dl_ptr(buf), n * 512);
         }
     }
     if (e >= 0)
@@ -1019,7 +1019,7 @@ static void format_batch(struct app *a, void *arg)
     buf = lin + 0x100;
     if ((buf & 0xFFFF) + room * 512 > 0x10000)
         buf = (buf + 0xFFFF) & ~0xFFFFu;
-    old1e = vm_rd32(0x1E * 4);
+    old1e = dl_rd32(0x1E * 4);
     memset(&r, 0, sizeof r);            /* the media type */
     r.eax = 0x1800;
     r.ecx = (((j->cyls - 1) & 0xFF) << 8) | (((j->cyls - 1) >> 2) & 0xC0) | j->spt;
@@ -1027,7 +1027,7 @@ static void format_batch(struct app *a, void *arg)
     e = floppy_try(&r, &o, &j->bios);
     if (e == 0) {                       /* its timings, where the BIOS looks for them while it formats */
         u32 t = ((u32)(u16)o.es << 16) | (o.edi & 0xFFFF);
-        memcpy(vm_ptr(0x1E * 4), &t, 4);
+        memcpy(dl_ptr(0x1E * 4), &t, 4);
         set1e = 1;
     } else if (e > 0 && (j->bios == 0x01 || j->bios == 0x86)) {        /* (no 18h: 17h's type, by the drive's) */
         u32 type = 0, kind;
@@ -1052,21 +1052,21 @@ static void format_batch(struct app *a, void *arg)
             static const u8 dflt[11] = { 0xDF, 0x02, 0x25, 0x02, 0x12, 0x1B, 0xFF, 0x6C, 0xF6, 0x0F, 0x08 };
             u32 from = ((old1e >> 16) << 4) + (old1e & 0xFFFF), t = (seg << 16) | 0x80, b;
             for (b = 0; b < 11; b++)
-                vm_wr8(lin + 0x80 + b, old1e && from < 0x100000 - 11 ? vm_rd8(from + b) : dflt[b]);
-            vm_wr8(lin + 0x80 + 3, 2);                          /* 512 bytes a sector */
-            vm_wr8(lin + 0x80 + 4, (u8)j->spt);                 /* the track's last sector */
-            vm_wr8(lin + 0x80 + 7, j->spt <= 9 ? 0x50 : j->spt <= 15 ? 0x54 : j->spt <= 18 ? 0x6C : 0x53);  /* the gap */
-            vm_wr8(lin + 0x80 + 8, 0xF6);
-            memcpy(vm_ptr(0x1E * 4), &t, 4);
+                dl_wr8(lin + 0x80 + b, old1e && from < 0x100000 - 11 ? dl_rd8(from + b) : dflt[b]);
+            dl_wr8(lin + 0x80 + 3, 2);                          /* 512 bytes a sector */
+            dl_wr8(lin + 0x80 + 4, (u8)j->spt);                 /* the track's last sector */
+            dl_wr8(lin + 0x80 + 7, j->spt <= 9 ? 0x50 : j->spt <= 15 ? 0x54 : j->spt <= 18 ? 0x6C : 0x53);  /* the gap */
+            dl_wr8(lin + 0x80 + 8, 0xF6);
+            memcpy(dl_ptr(0x1E * 4), &t, 4);
             set1e = 1;
         }
     }
     if (e == 0) {                       /* the track: its address fields (in the sectors' room), then 05h */
         for (s = 0; s < j->spt; s++) {
-            vm_wr8(buf + s * 4, (u8)j->cyl);
-            vm_wr8(buf + s * 4 + 1, (u8)j->head);
-            vm_wr8(buf + s * 4 + 2, (u8)(s + 1));
-            vm_wr8(buf + s * 4 + 3, 2);
+            dl_wr8(buf + s * 4, (u8)j->cyl);
+            dl_wr8(buf + s * 4 + 1, (u8)j->head);
+            dl_wr8(buf + s * 4 + 2, (u8)(s + 1));
+            dl_wr8(buf + s * 4 + 3, 2);
         }
         memset(&r, 0, sizeof r);
         r.eax = 0x0500 | j->spt;
@@ -1077,7 +1077,7 @@ static void format_batch(struct app *a, void *arg)
         e = floppy_try(&r, &o, &j->bios);
     }
     if (set1e)                          /* (DOS's own timings back) */
-        memcpy(vm_ptr(0x1E * 4), &old1e, 4);
+        memcpy(dl_ptr(0x1E * 4), &old1e, 4);
     /* Read back: the track in runs (sect_batch's room), a run that fails sector by sector. */
     for (s = 0; e == 0 && j->verify && s < j->spt; s += n) {
         n = j->spt - s < room ? j->spt - s : room;
@@ -1217,6 +1217,8 @@ void api2_fs_close(struct app *a, int kind, void *obj, int ending)
 
 int api2_fs(struct app *a, struct trapframe *tf, u32 n)
 {
+    if (a->machine && (n == (GLOS_FS_SECTORS & 0xFF) || n == (GLOS_FS_FORMAT & 0xFF) || n == (GLOS_FS_DEFRAG & 0xFF)))
+        return a2_fail(tf, GLOS_E_REFUSED);     /* (N6g.6b: the disk tools are the system VM's: BIOS batches) */
     switch (n) {
     case GLOS_FS_LIST & 0xFF: return list(a, tf);
     case GLOS_FS_INFO & 0xFF: return info(a, tf);

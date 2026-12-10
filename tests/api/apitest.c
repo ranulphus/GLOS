@@ -3725,6 +3725,54 @@ static int machine_mode(int hold)
         r = glos_call(GLOS_WIN_CREATE, ev);
         check("m-win-refused", r == GLOS_E_REFUSED, "r=%d", r);   /* (WIN: a later step of N6g.6b) */
     }
+    {                                           /* (N6g.6b) FS: its machine's DOS, in batches on its own thread */
+        static unsigned char buf[16384];
+        static struct glos_fs_drive dr[26];
+        static char paths[200];
+        struct glos_fs_entry *e;
+        struct glos_fs_sectors q;
+        glos_handle l = 0;
+        unsigned count = 0, i, c = 0;
+        int k = 0, ok;
+        r = glos_fs_list(&l, home, buf, sizeof buf, &count, 0);
+        e = entry_named(buf, count, "APITEST.EXE");
+        check("m-fs-list", r == 0 && l == 0 && count >= 2 && e && e->bytes_lo > 100000 && !(e->attr & GLOS_FA_FOLDER)
+              && entry_named(buf, count, "JOBTOOL.EXE") && !entry_named(buf, count, "."), "r=%d count=%u", r, count);
+        k += snprintf(paths + k, sizeof paths - k, "%s\\APITEST.EXE", home) + 1;
+        k += snprintf(paths + k, sizeof paths - k, "%s\\NOPE.XXX", home) + 1;
+        paths[k] = 0;
+        r = glos_fs_info(paths, 2, buf, sizeof buf, 0);
+        e = (struct glos_fs_entry *)buf;
+        ok = r == 0 && !strcmp(e->name, "APITEST.EXE") && e->bytes_lo > 100000;
+        e = GLOS_FS_NEXT(e);
+        check("m-fs-info", ok && e->attr == GLOS_FA_NONE, "r=%d none=%x", r, e->attr);
+        r = glos_fs_drives(0, dr, 26, &count);
+        for (i = 0; i < count; i++)
+            if (dr[i].letter == 'C')
+                c = i + 1;
+        check("m-fs-drives", r == 0 && c && dr[c - 1].kind == GLOS_DRIVE_HARD && dr[c - 1].total_kb > 1000,
+              "r=%d count=%u C=%u", r, count, c);
+        memset(&q, 0, sizeof q);
+        q.size = sizeof q;
+        r = glos_call(GLOS_FS_SECTORS, &q);
+        check("m-fs-disk-refused", r == GLOS_E_REFUSED, "r=%d", r);     /* (the disk tools: the system VM's) */
+    }
+    {                                           /* (N6g.6b) JOB: a program run for it, its output, its end */
+        static char out[2048];
+        unsigned char ev[GLOS_EV_MAX];
+        struct glos_job_status st;
+        glos_handle j;
+        int n = 0;
+        out[0] = 0;
+        j = glos_job_run(hp("%s\\JOBTOOL.EXE args one two"), 0, 0, GLOS_RUN_HIDDEN, 0, 0);
+        r = job_take(j, out, sizeof out, 0, 0, 0, 60000, &st);
+        no_cr(out);
+        check("m-job-run", j && r && !strcmp(out, "3 [args] [one] [two]\n") && st.code == 0 && st.state == GLOS_JS_DONE,
+              "j=%x err=%d r=%d out=%s code=%u", j, glos_error(), r, out, st.code);
+        while (glos_event(ev, sizeof ev, 300, 1u << GLOS_AREA_JOB) > 0)
+            n++;
+        check("m-job-events", n + (int)job_events >= 2 && glos_close(j) == 0, "events=%d+%u", n, job_events);
+    }
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
     if (hold) {                                 /* (machine hold) asleep as an app until GLOS ends it: glos exit's
