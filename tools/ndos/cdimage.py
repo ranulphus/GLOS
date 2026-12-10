@@ -38,7 +38,7 @@ def main():
     ap.add_argument("--name", default="glos", help="the installed PC's name on the network (SETUP asks)")
     ap.add_argument("--quiet", action="store_true", help="no /VERBOSE: the kernel's log lines not on the screen")
     a = ap.parse_args()
-    files = install.glos_files(a, bench_all=True)
+    files = install.glos_files(a)
     out = os.path.abspath(a.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:

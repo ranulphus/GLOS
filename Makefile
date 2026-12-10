@@ -1628,8 +1628,8 @@ apps: $(APP_EXES) $(SSH_EXES) $(SAVER_SCRS) build/apps/EDIT.EXE
 # GLOS Bench (apps/bench; the owner's plan of 2026-12-09, step G6): BENCH.EXE is an app of the list above; the program
 # that runs its tests, GLBENCH.EXE, and the scenes' packs are DOSBench's (GLOSBENCH_DIR, config.mk), as they are built
 # there (`make -o deps glbench`: nothing is built there from here): GLBENCH.EXE to build/glos beside GLOS's other
-# programs from elsewhere, the packs to build/glos/BENCH (GLOS's BENCH folder; install.py takes GCANY and GTOWN, all
-# four with --bench-all; the stick and the CD carry all four). Without them, a line says so and nothing is copied:
+# programs from elsewhere, the packs to build/glos/BENCH (GLOS's BENCH folder: install.py, the stick and the CD carry
+# all four, the native floppy none). Without them, a line says so and nothing is copied:
 # BENCH then says that GLBENCH.EXE isn't there, and a scene whose pack isn't, that it isn't installed.
 GLOSBENCH_PACKS := GCANY GTOWN GHARB GFORS
 glosbench:

@@ -39,7 +39,7 @@ def main():
     ap.add_argument("--quiet", action="store_true", help="no /VERBOSE: the kernel's log lines not on the screen")
     ap.add_argument("--flags", default="", help="the loader's command line (GLOS.EXE's flags)")
     a = ap.parse_args()
-    files = install.glos_files(a, bench_all=True)               # (GLOS.EXE too: the folder copied to a DOS's disk runs there, by
+    files = install.glos_files(a)               # (GLOS.EXE too: the folder copied to a DOS's disk runs there, by
                                                 # GLOS.EXE from plain DOS; the stick itself starts by GLOSLDR.SYS)
     with tempfile.TemporaryDirectory() as tmp:
         cfg = os.path.join(tmp, "GLOS.CFG")

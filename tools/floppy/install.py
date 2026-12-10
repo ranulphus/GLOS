@@ -21,9 +21,9 @@ What goes to C:\\GLOS: GLOS.EXE and GLOSK.BIN, GLOSLDR.SYS (the loader with no D
 to a GLOS that starts the PC by itself), the programs (build/apps), CERTS.DAT, the package key, the
 fonts' smoothing data, a GLOS.CFG with the PC's name (--name; one that is there already is kept), and KEYS\\ (the
 floppy's host key and AUTHKEYS, so the PC stays who it was and lets the same people in). GLOS Bench's GLBENCH.EXE and
-in BENCH\\ its scenes' packs, Canyon's and Toy Town's (all four with --bench-all: Harbour's and Forest's are 13 and
-28 MB), where make apps found them (DOSBench's build: GLOSBENCH_DIR); without them, a line says so and GLOS goes
-without (BENCH.EXE then says what is missing). The USB stick and the CD (tools/ndos) carry all four.
+in BENCH\\ all four of its scenes' packs (the owner's, 2026-12-10: Canyon's, Toy Town's, Harbour's and Forest's,
+52 MB), where make apps found them (DOSBench's build: GLOSBENCH_DIR); without them, a line says so and GLOS goes
+without (BENCH.EXE then says what is missing). The USB stick and the CD (tools/ndos) carry the same.
 
 With no DOS (--native): the PC was started from tools/ndos/nfloppy.py's floppy (make native-floppy), GLOS alone
 with its network. GLOS's DISK command puts GLOS on the first hard disk: its loader, kernel, COMMAND.COM, keys and
@@ -204,19 +204,18 @@ def new_disk(pc, erase):
 
 
 WALLS = ["SUNSET.PNG", "NIGHTCTY.PNG", "NEONROAD.PNG", "STARGRID.PNG"]       # (the Makefile's WALL_NAMES)
-# GLOS Bench's scenes' packs (DOSBench's, copied by make apps into build/glos/BENCH): the two every install has, then
-# the two --bench-all, the stick and the CD add (the native floppy has none: its 1.2 MB are full).
-BENCH_PACKS = ["GCANY", "GTOWN"]
-BENCH_PACKS_ALL = BENCH_PACKS + ["GHARB", "GFORS"]
+# GLOS Bench's scenes' packs (DOSBench's, copied by make apps into build/glos/BENCH): all four in every install, the
+# stick and the CD (the owner's, 2026-12-10); the native floppy has none (its 1.2 MB are full).
+BENCH_PACKS = ["GCANY", "GTOWN", "GHARB", "GFORS"]
 
 
-def bench_files(bench_all=False):
+def bench_files():
     """GLOS Bench's GLBENCH.EXE and the scenes' packs, as make apps copied them from DOSBench's build: (local path,
     name there) for each that is there; what isn't is said, and GLOS goes without it (BENCH.EXE says what is
     missing: GLBENCH.EXE, or a scene "not installed")."""
     files, missing = [], []
     for src, dst in [("build/glos/GLBENCH.EXE", "GLBENCH.EXE")] + [
-            ("build/glos/BENCH/%s.PAK" % p, "BENCH/%s.PAK" % p) for p in (BENCH_PACKS_ALL if bench_all else BENCH_PACKS)]:
+            ("build/glos/BENCH/%s.PAK" % p, "BENCH/%s.PAK" % p) for p in BENCH_PACKS]:
         (files if os.path.exists(os.path.join(ROOT, src)) else missing).append((src, dst))
     if missing:
         print("install: GLOS Bench's %s not built, so not copied (DOSBench's build in GLOSBENCH_DIR, then make apps)"
@@ -224,9 +223,9 @@ def bench_files(bench_all=False):
     return files
 
 
-def glos_files(args, bench_all=None):
+def glos_files(args):
     """(local path, name there under /C/GLOS) for the whole system; what is missing ends the run (GLOS Bench's
-    program and packs apart: bench_files). bench_all: every scene's pack (default: --bench-all's)."""
+    program and packs apart: bench_files)."""
     files = [("build/ow/GLOS.EXE", "GLOS.EXE"), ("build/kernel/GLOSK.BIN", "GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "COMMAND.COM"),         # (GLOS's own, for programs that shell out: S4c)
              ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (the loader with no DOS: DISK n INSTALL p's upgrade
@@ -254,7 +253,7 @@ def glos_files(args, bench_all=None):
     if missing:
         die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE floppy)"
             % ", ".join(missing))
-    return files + bench_files(getattr(args, "bench_all", False) if bench_all is None else bench_all)
+    return files + bench_files()
 
 
 def put_glos(pc, args, files, drive="C", new_cfg=False):
@@ -396,8 +395,8 @@ def main():
                                                           "GLOS's DISK puts GLOS on the disk (see above)")
     ap.add_argument("--free", action="store_true", help="with --native: in the disk's free space, beside the "
                                                         "systems there")
-    ap.add_argument("--bench-all", action="store_true", help="GLOS Bench's four scenes' packs, not Canyon's and Toy "
-                                                             "Town's alone (41 MB more: Harbour's and Forest's)")
+    ap.add_argument("--bench-all", action="store_true", help="(as without it: every install has GLOS Bench's four "
+                                                             "scenes' packs since 2026-12-10)")
     args = ap.parse_args()
     os.chdir(ROOT)
     key = args.key or next((k for k in (os.path.expanduser("~/.ssh/glos_bench"), os.path.expanduser("~/.ssh/id_ed25519"))
