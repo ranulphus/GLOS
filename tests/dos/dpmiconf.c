@@ -664,7 +664,8 @@ static void t_nest(const char *self)
     ok = !is_glos || (now.selector == mine.selector && now.offset32 == mine.offset32 && hits61 == 1);
     say("nest-child-fault", code == 255 && ok, "code=%d hits=%d", code, hits61);
 
-    if (is_glos) {                              /* a 16-bit child of this 32-bit client (M4d) */
+    if (is_glos && !machine) {                  /* a 16-bit child of this 32-bit client (M4d): the system VM's (a
+                                                   machine's client has GLOS's vendor entry since N6g.6a) */
         code = spawnl(P_WAIT, "C:\\TEST\\DPMI16.EXE", "C:\\TEST\\DPMI16.EXE", "child", "leave", NULL);
         __dpmi_get_protected_mode_interrupt_vector(0x61, &now);
         hits61 = 0;
@@ -886,7 +887,7 @@ int main(int argc, char **argv)
     t_irq();
     t_rmcb();
     t_extras();
-    if (is_glos)
+    if (is_glos && !machine)                    /* (GLOS's INT 15h is the system VM's: a machine has its own) */
         t_int15();
     t_nest(argv[0]);
     if (dos_seg > 0)
