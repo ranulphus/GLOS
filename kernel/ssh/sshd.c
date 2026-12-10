@@ -18,6 +18,7 @@
 #include "bdisk.h"
 #include "scon.h"
 #include "starts.h"
+#include "cpurate.h"
 #include "shsess.h"
 #include "../fs/defragrun.h"
 #include "agent.h"
@@ -4266,6 +4267,21 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         else
             say(ch, 0, (starts_stat(b, sizeof b), b));
         ssh_chan_exit(ch, r != 0);
+    } else if (!strcmp(cmd, "glos cpu") || !strcmp(cmd, "glos cpu rerate")) {
+        /* glos cpu: the CPU and its rating (kernel/core/cpurate.c: DOS-GL's CPURATE, 100 the owner's Ryzen 9);
+           glos cpu rerate: measured again now (a job in the system VM, a second or so) */
+        struct cpu_rating c;
+        char b[200];
+        if (cmd[8]) {
+            cpurate_rerate();
+            say(ch, 0, "cpu: measuring again; `glos cpu` has it in a few seconds\n");
+        } else {
+            cpurate_get(&c);
+            ksnprintf(b, sizeof b, "cpu \"%s\" signature=%08x mhz=%u rating=%u ref=%s measured=%u\n", c.name,
+                      c.signature, c.mhz, c.rating, c.ref[0] ? c.ref : "-", c.time);
+            say(ch, 0, b);
+        }
+        ssh_chan_exit(ch, 0);
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];

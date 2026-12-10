@@ -6,6 +6,7 @@
 #include "arch.h"
 #include "cache.h"
 #include "clock.h"
+#include "cpurate.h"
 #include "desk.h"
 #include "display.h"
 #include "gdb.h"
@@ -137,6 +138,7 @@ void kmain(struct bootinfo *loader_bi)
         cache_init(bi);                         /* the disk cache: its drives, the IDE ports it watches */
         lcon_init();                            /* the prompt on the PC's own screen (kernel/shell/lcon.c) */
         starts_start();                         /* (the native rescue's start count: starts.c) */
+        cpurate_start();                        /* (the CPU's rating: DOS-GL's CPURATE at the first start; cpurate.c) */
         sshd_start(bi);                         /* (with no network too: GLOS's own commands are run on its
                                                    thread for every shell session; before the net thread, which
                                                    listens for it) */

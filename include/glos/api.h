@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 20           /* (2.20: JOB's RUN: GLOS_RUNF_FULL_START (a shell session's machines start
+#define GLOS_MINOR 21           /* (2.21: SYS's STAT SYSTEM: the CPU's signature, name and clock, and its rating
+                                   (cpu_rating: DOS-GL's CPURATE, kept in GLOS.DAT; libglos's glos_cpu_rating()).
+                                   2.20: JOB's RUN: GLOS_RUNF_FULL_START (a shell session's machines start
                                    full-screen: TERM -full); GLOS_RUN_HIDDEN's DOS programs in a machine go to the
                                    Terminal (TERM -close); GLOS_RUN_SHELL with a line and a terminal runs it, then
                                    ends (N6g.5 part two);
@@ -2394,6 +2396,13 @@ struct glos_sys_system {
     char session[16];           /* the program that has the machine (a full-screen session), or "" */
     char home[80];              /* 2.1: the folder GLOS runs from ("C:\\GLOS"), where its own files are */
     char boot[4];               /* 2.1: the root of the drive DOS started from ("C:\\"): no drive is C: by name */
+    /* 2.21: the CPU (the owner's GPU and CPU rating plan, 2026-12-09) */
+    unsigned cpu_signature;     /* CPUID 1's EAX (family, model, stepping), 0 without CPUID */
+    unsigned cpu_mhz;           /* its clock as GLOS measured it (the TSC's), 0 without a TSC */
+    unsigned cpu_rating;        /* DOS-GL's CPURATE figure (100: the owner's Ryzen 9), 0 while not measured */
+    unsigned cpu_rating_time;   /* when it was measured, seconds since 1970 (UTC); 0 not yet */
+    char cpu_rating_ref[16];    /* CPURATE's reference word ("provisional", "ryzen9"), "" not yet */
+    char cpu_name[48];          /* the CPU's brand string where it has one, else its maker and family */
 };
 
 struct glos_sys_memory {

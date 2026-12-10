@@ -298,6 +298,10 @@ int glos_embed(glos_handle w, unsigned window, int x, int y, int cw, int ch);
 /* Figures of one kind (GLOS_STAT_) into buf: structures, each with its size first, or text. *length the bytes
    there are, *count the structures given (either may be 0). GLOS_E_ROOM: cut. */
 int glos_sys_stat(unsigned kind, void *buf, unsigned room, unsigned *length, unsigned *count);
+/* (2.21) The CPU's rating (DOS-GL's CPURATE: 100 the owner's Ryzen 9), as GLOS measured it at its first start (or
+   when the CPU or CPURATE.EXE changed): the figure, 0 while not measured (or an older GLOS); *when (if not NULL)
+   seconds since 1970 (UTC). */
+unsigned glos_cpu_rating(unsigned *when);
 int glos_programs(struct glos_program *out, unsigned room, unsigned *count);   /* (room in bytes) */
 int glos_sys_kill(unsigned what, unsigned id);          /* GLOS_KILL_ */
 /* GLOS's log from pos on (0: the oldest kept): the bytes read, or -1; *next where to go on. follow 1:

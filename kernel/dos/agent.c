@@ -157,7 +157,13 @@ static volatile u32 exit_at;
 static volatile u8 exit_req, exit_code;
 static volatile u32 ssh_told_at;                /* SSH's turns when it last took a job's end to tell its client ... */
 static volatile u8 ssh_told;                    /* ... if it ever did */
-static void (*done_hook)(u32 seq, u32 code);    /* agent_on_done()'s */
+static void (*done_hooks[4])(u32 seq, u32 code);       /* agent_on_done()'s: the scheduler's, the CPU rating's */
+static void done_hook(u32 seq, u32 code)
+{
+    u32 i;
+    for (i = 0; i < 4 && done_hooks[i]; i++)
+        done_hooks[i](seq, code);
+}
 static u32 done_at;                             /* when a job last ended */
 static void (*kick_ssh)(void);
 
@@ -850,7 +856,14 @@ int agent_exiting(void) { return exit_req; }
 
 /* Every job's end, told as it happens (the VM thread, or the app's own): its number and its exit code (126: it
    couldn't be run). The schedule's runner listens for its own (kernel/core/schedule.c). */
-void agent_on_done(void (*fn)(u32 seq, u32 code)) { done_hook = fn; }
+void agent_on_done(void (*fn)(u32 seq, u32 code))
+{
+    u32 i;
+    for (i = 0; i < 4 && done_hooks[i] && done_hooks[i] != fn; i++)
+        ;
+    if (i < 4)
+        done_hooks[i] = fn;
+}
 
 /* ---- the VM thread's side (trap context) */
 
@@ -1134,8 +1147,7 @@ static void finish(struct agent_job *j)
                                                    wrote was kept for its terminal. A line of it went missing in a
                                                    gate, 2026-11-21; kernel/shell/shsess.c says how much it showed) */
         kprintf("GLOS-AGENT full-out seq=%u kept=%u\n", j->seq, j->nput);
-    if (done_hook)
-        done_hook(j->seq, (result & 0x10000) || j->missing ? 126 : result & 0xFF);
+    done_hook(j->seq, (result & 0x10000) || j->missing ? 126 : result & 0xFF);
     if (running == j)
         running = NULL;
     if (j->debug) {
@@ -1412,8 +1424,7 @@ void agent_app_done(void *job, u32 result)
     done_at = timer_ticks();
     j->state = J_DONE;
     kprintf("GLOS-AGENT done seq=%u code=%u via=app\n", j->seq, result & 0xFF);
-    if (done_hook)
-        done_hook(j->seq, result & 0xFF);
+    done_hook(j->seq, result & 0xFF);
     tell(j);
     if (j->detach)
         j->state = J_FREE;

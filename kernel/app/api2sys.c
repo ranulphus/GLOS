@@ -4,6 +4,7 @@
  * it has more), KILL. */
 #include <string.h>
 
+#include "cpurate.h"
 #include "services.h"
 #include "agent.h"
 #include "agent.h"
@@ -87,6 +88,14 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         put_str(s->card, sizeof s->card, s->accel ? "Matrox" : s->screen_w ? "VESA" : "");
         if (session_active())
             put_str(s->session, sizeof s->session, session_prog());
+        {                                       /* (2.21: the CPU, and its rating: kernel/core/cpurate.c) */
+            struct cpu_rating c;
+            cpurate_get(&c);
+            s->cpu_signature = c.signature, s->cpu_mhz = c.mhz;
+            s->cpu_rating = c.rating, s->cpu_rating_time = c.time;
+            put_str(s->cpu_rating_ref, sizeof s->cpu_rating_ref, c.ref);
+            put_str(s->cpu_name, sizeof s->cpu_name, c.name);
+        }
         r = give(tf, &q, size, b, sizeof *s, sizeof *s);
         break;
     }

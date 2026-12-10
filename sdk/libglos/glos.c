@@ -1095,6 +1095,21 @@ int glos_terminal_size(unsigned *cols, unsigned *rows) { return terminal(GLOS_TE
 int glos_terminal_read(void *buf, unsigned room) { return terminal(GLOS_TERMINAL_READ, buf, room, 0, 0); }
 int glos_terminal_write(const void *data, unsigned length) { return terminal(GLOS_TERMINAL_WRITE, data, length, 0, 0); }
 
+unsigned glos_cpu_rating(unsigned *when)
+{
+    struct glos_sys_system y;
+    unsigned n = 0, c = 0;
+    memset(&y, 0, sizeof y);
+    if (when)
+        *when = 0;
+    if (glos_sys_stat(GLOS_STAT_SYSTEM, &y, sizeof y, &n, &c) != 0
+        || n < (unsigned)((char *)&y.cpu_rating_ref - (char *)&y))   /* (an older GLOS: no rating in it) */
+        return 0;
+    if (when)
+        *when = y.cpu_rating_time;
+    return y.cpu_rating;
+}
+
 int glos_sys_stat(unsigned kind, void *buf, unsigned room, unsigned *length, unsigned *count)
 {
     struct glos_sys_stat q = { sizeof q, kind, (unsigned)buf, room, 0, 0 };

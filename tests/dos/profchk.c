@@ -6,7 +6,7 @@
  * With an argument "stdout" (in a native machine, which has no serial port)
  * the line goes to its standard output, and xms=<KB> follows: XMS 88h's free
  * memory before the blocks (-1: no XMS), for GLOS's caps on DOS programs'
- * memory (2026-12-08). */
+ * memory (2026-12-08). PROFCHK env NAME prints one variable on standard output (2026-12-10). */
 #include <dpmi.h>
 #include <pc.h>
 #include <stdio.h>
@@ -60,6 +60,12 @@ int main(int argc, char **argv)
     long x = out ? xms_free() : 0;
     char line[160];
 
+    if (argc > 2 && !strcmp(argv[1], "env")) {   /* (2026-12-10) PROFCHK env NAME: the variable on stdout, alone:
+                                                   "HX-ENV NAME=value" or "HX-ENV NAME -" (GLOS_CPURATE, cpurate's case) */
+        const char *e = getenv(argv[2]);
+        printf("HX-ENV %s%s%s\n", argv[2], e ? "=" : " ", e ? e : "-");
+        return 0;
+    }
     __dpmi_get_free_memory_information(&fi);
     while (got < 256ul * 1024) {
         m.size = 256 * 1024;

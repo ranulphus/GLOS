@@ -41,6 +41,7 @@
 #include "cmdcom.h"
 #include "display.h"
 #include "desk.h"
+#include "cpurate.h"
 #include "dpmi.h"
 #include "gdbprog.h"
 #include "io.h"
@@ -801,6 +802,24 @@ void session_exec(const struct trapframe *tf)
                 l = (u32)strlen(e) + 1;
                 if (n + l < sizeof add - 1) {
                     memcpy(add + n, e, l);
+                    n += l;
+                }
+            }
+        }
+        {                                       /* (2.21) GLOS_CPURATE=N: the CPU's rating (cpurate.c), for any DOS
+                                                   program; a profile's or the job's own word for it kept */
+            struct cpu_rating c;
+            char v[24];
+            int have = 0;
+            cpurate_get(&c);
+            add[n] = 0;                         /* (the strings so far ended: the buffer is static) */
+            for (e = add; *e; e += strlen(e) + 1)
+                have |= same_var(e, "GLOS_CPURATE=");
+            if (c.rating && !have) {
+                ksnprintf(v, sizeof v, "GLOS_CPURATE=%u", c.rating);
+                l = (u32)strlen(v) + 1;
+                if (n + l < sizeof add - 1) {
+                    memcpy(add + n, v, l);
                     n += l;
                 }
             }

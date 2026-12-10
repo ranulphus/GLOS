@@ -2848,6 +2848,59 @@ def sshkeys_case(profile, card):
         not bad
 
 
+def cpurate_case(profile, card):
+    """The CPU's rating (kernel/core/cpurate.c; DOS-GL's CPURATE.EXE, the owner's rating plan, 2026-12-09): measured
+    at the first start (a job in the system VM: GLOS-CPURATE measured), shown by `glos cpu` (the figure, its ref=),
+    given to DOS programs (PROFCHK env GLOS_CPURATE has it); kept, not measured, at the next start (glos
+    reboot: GLOS-CPURATE kept, from GLOS.DAT); measured again by `glos cpu rerate`. CPURATE.EXE is RetroGPU's
+    (gl/build/exe), or $CPURATE_EXE; with neither the case is skipped, saying so."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "cpurate-" + tag
+    exe = os.environ.get("CPURATE_EXE") or os.path.join(MGA, "gl/build/exe/CPURATE.EXE")
+    if not os.path.exists(exe):
+        return "  %-22s PASS skipped: no CPURATE.EXE (RetroGPU's gl/build/exe, or $CPURATE_EXE)" % name, True
+    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/CPURATE.EXE", "--file",
+                                        os.path.join(ROOT, "build/dj/PROFCHK.EXE") + "=/TEST/PROFCHK.EXE",
+                                        "--cmd", "SERSAY HX-START cpurate",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    cpu, env, cpu2 = "", "", ""
+
+    def wait_for(what, count, limit):
+        t0 = time.time()
+        while time.time() - t0 < limit and agent.log().count(what) < count:
+            time.sleep(1)
+        return agent.log().count(what) >= count
+    try:
+        if agent.listening() and wait_for("GLOS-CPURATE measured", 1, 180):
+            _, cpu, _ = agent.ssh("glos cpu")
+            agent.ssh("glos config set program:PROFCHK.EXE machine 0")     # (the system VM's sessions: machines
+            _, env, _ = agent.ssh("C:\\TEST\\PROFCHK.EXE env GLOS_CPURATE")     # give it by ndm.c's own way)
+            agent.ssh("glos reboot")
+            if wait_for("GLOS-SSH listen", 2, 400) and wait_for("GLOS-CPURATE kept", 1, 120):
+                agent.ssh("glos cpu rerate")
+                wait_for("GLOS-CPURATE measured", 2, 180)
+                _, cpu2, _ = agent.ssh("glos cpu")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    m = re.search(r'cpu "[^"]*" signature=[0-9a-f]{8} mhz=\d+ rating=(\d+) ref=(\S+) measured=(\d+)', cpu)
+    rating = int(m.group(1)) if m else 0
+    checks = {
+        "measured": text.count("GLOS-CPURATE measured") == 2,
+        "cpu": rating > 0 and m.group(2) != "-" and int(m.group(3)) > 0,
+        "env": rating > 0 and ("HX-ENV GLOS_CPURATE=%d" % rating) in env,
+        "kept": ("GLOS-CPURATE kept rating=%d " % rating) in text,
+        "rerate": bool(re.search(r"rating=\d+ ref=\S+ measured=\d+", cpu2)),
+        "clean": "GLOS-PANIC" not in text and "GLOS-CPURATE error" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s rating=%d%s" % (name, "PASS" if not bad else "FAIL", rating,
+                                      "" if not bad else " failed: " + " ".join(bad)
+                                      + (" set=%r" % env[-300:] if "env" in bad else "")), not bad
+
+
 def bootrescue_case(profile, card):
     """The native rescue's loader half (loader/main.c's read_next and read_starts, kernel/core/starts.c): on a PC whose
     GLOS folder has GLOSK.NEW, GLOSK.PRV (copies of the kernel) and a STARTS sector at count=2:
