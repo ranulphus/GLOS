@@ -257,6 +257,16 @@ connection was refused (`GLOS-SSH refuse reason=busy`) until a power cycle.
   once, and no queued job begins until the reset has closed every connection.
 - **A connection that finds the four slots taken** frees one whose session is over and whose output is all with
   TCP, rather than being refused as busy (a script's next command, straight after its last).
+- **A refused connection is told why (2026-12-10).** Every slot held and none over, or the host key still being
+  made at the first start: a line before SSH's version string (RFC 4253 4.2 allows it; `ssh -v` shows it as a
+  "banner line"), then GLOS's half of the connection closed and what the client sends taken until it closes, so
+  that the client reads the line instead of a reset. A reset with ping answering had looked exactly like a dead
+  sshd: the P3 and bench A, 2026-12-09/10, whose four slots were idle ssh masters (`ControlPersist 3600` with no
+  session), and whose "freeze" needed no power cycle.
+- **An idle master gives way to a refused connection.** A refusal for busy closes the connection logged in with no
+  channel open for longest, if that is 30 s or more (`GLOS-SSH idle-close slot=N idle=Ns`, close
+  `why=idle-gave-way`), so that the client's next try gets in; its own client makes a new master when next used.
+  Only then: an `ssh -N -L` tunnel with nothing flowing has no channel either, and stays while no one is turned away.
 - **The ssh thread waits on nothing without a limit.** Console and SSH commands alike run on it, so a wait there
   is everyone's. Its one wait on a client, a full output ring, now ends after 20 s with no room: that connection
   is closed (`GLOS-WARN ssh-send-stalled`, close `why=stalled`). Its work for DOS (SFTP's files, jobs, sessions)
@@ -265,7 +275,9 @@ connection was refused (`GLOS-SSH refuse reason=busy`) until a power cycle.
 
 Loop A: `sshreset` in the ssh suite (bf6 and the 486DX2): `glos ssh` with four connections; a reset from SSH
 closes the other three (a running job killed, a queued one never run); four held, a fifth refused, and
-Ctrl+Alt+Shift+S pressed by the emulator's keys at that refusal closes all four.
+Ctrl+Alt+Shift+S pressed by the emulator's keys at that refusal closes all four. `sshfull` (bf6 and the 486DX2): four idle
+masters (`ssh -M -N`), a fifth told "busy" with no reset, the master idle longest closed for it after 30 s, a try
+again answered.
 
 ## Decided by the owner (2026-11-27, question tool)
 

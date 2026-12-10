@@ -1216,3 +1216,11 @@ void ssh_conn_free(struct ssh_conn *c)
 int ssh_conn_authenticated(const struct ssh_conn *c) { return c->authed; }
 
 int ssh_conn_ending(const struct ssh_conn *c) { return c && !c->dead ? c->ending : 0; }
+
+int ssh_conn_channels(const struct ssh_conn *c)
+{
+    int i, n = 0;
+    for (i = 0; c && !c->dead && i < SSH_MAX_CHANNELS; i++)
+        n += c->chans[i] != NULL;
+    return n;
+}

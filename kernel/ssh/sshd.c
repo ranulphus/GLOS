@@ -101,6 +101,8 @@ struct sconn {
     u32 ip;                                     /* the client's address (sshauth.c: wrong passwords counted by it) */
     volatile u8 reset;                          /* ssh -> net: dropped by `glos ssh reset`: reset at once, no linger */
     u8 stalled;                                 /* the ssh thread's: its client took nothing for SEND_STALL */
+    u32 nochan_since;                           /* the ssh thread's: logged in and no channel open since (|1; 0 while
+                                                   one is): an idle ssh master's (ControlPersist) */
 };
 
 #define LINGER     (3 * 1024)                   /* ticks a done session's output may take to drain: then dropped */
@@ -239,6 +241,60 @@ static void slot_free(struct sconn *s)
     s->used = 0;
 }
 
+/* ---- a connection turned away with a line it can show: RFC 4253 4.2 lets a server send lines before its version
+   string (`ssh -v` prints them), so "busy" is tellable from outside, not a reset that looks like a dead sshd (the P3
+   and bench A, 2026-12-09/10: idle ssh masters, ControlPersist 3600, held all four slots, and every new connection
+   was reset with ping answering; taken for a crash). The line sent, the sending half closed, what the client sends
+   taken and dropped until it closes (a reset before it read the line would lose it), given up after about 10 s. */
+#define IDLE_GIVE_WAY (30 * 1024)               /* ticks with no channel before a connection gives way to a refused one */
+static volatile u32 busy_at;                    /* (net -> ssh: a connection refused for busy then, |1; 0: none) */
+
+static err_t refused_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+    (void)arg, (void)err;
+    if (p) {
+        tcp_recved(pcb, p->tot_len);
+        pbuf_free(p);
+        return ERR_OK;
+    }
+    tcp_recv(pcb, NULL);
+    tcp_poll(pcb, NULL, 0);
+    if (tcp_close(pcb) != ERR_OK) {
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
+    return ERR_OK;
+}
+
+static err_t refused_poll(void *arg, struct tcp_pcb *pcb)  /* (every 2 s: 5 of them, then dropped) */
+{
+    u32 n = (u32)arg + 1;
+    if (n < 5) {
+        tcp_arg(pcb, (void *)n);
+        return ERR_OK;
+    }
+    tcp_recv(pcb, NULL);
+    tcp_poll(pcb, NULL, 0);
+    tcp_abort(pcb);
+    return ERR_ABRT;
+}
+
+static err_t refuse_with(struct tcp_pcb *pcb, const char *line)
+{
+    tcp_arg(pcb, (void *)0);
+    tcp_err(pcb, NULL);
+    tcp_recv(pcb, refused_recv);
+    tcp_poll(pcb, refused_poll, 4);
+    if (tcp_write(pcb, line, (u16)strlen(line), TCP_WRITE_FLAG_COPY) != ERR_OK || tcp_shutdown(pcb, 0, 1) != ERR_OK) {
+        tcp_recv(pcb, NULL);
+        tcp_poll(pcb, NULL, 0);
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
+    tcp_output(pcb);
+    return ERR_OK;
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     int i;
@@ -248,7 +304,9 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     if (!ssh_is_on || sshauth_held(ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip)))) {
         /* (no host key yet: it is being made, at first start; or an address that kept guessing, its 30 s) */
         kprintf("GLOS-SSH refuse reason=%s\n", ssh_is_on ? "held" : "no-hostkey-yet");
-        tcp_abort(pcb);
+        if (!ssh_is_on)
+            return refuse_with(pcb, "GLOS: SSH starts in a moment: its host key is being made. Try again soon.\r\n");
+        tcp_abort(pcb);                         /* (an address that kept guessing: nothing said) */
         return ERR_ABRT;
     }
     for (i = 0; i < NCONN && conns[i].used; i++) ;
@@ -262,8 +320,10 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
         slot_free(&conns[i]);
     if (i == NCONN) {
         kprintf("GLOS-SSH refuse reason=busy\n");
-        tcp_abort(pcb);
-        return ERR_ABRT;
+        busy_at = timer_ticks() | 1;
+        wake_ssh();                             /* (give_way_turn: the connection idle longest gives way) */
+        return refuse_with(pcb, "GLOS: busy: all 4 SSH connections are in use. One with nothing open for 30 s gives "
+                                "way: try again shortly. (An idle ssh master holds one: ssh -O exit.)\r\n");
     }
     conns[i].used = 1;
     conns[i].net_closed = conns[i].ssh_done = 0;
@@ -272,6 +332,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     conns[i].since = timer_ticks();
     conns[i].done_at = 0;
     conns[i].reset = conns[i].stalled = 0;
+    conns[i].nochan_since = 0;
     conns[i].ip = ip4_addr_get_u32(ip_2_ip4(&pcb->remote_ip));
     tcp_arg(pcb, &conns[i]);
     tcp_recv(pcb, on_recv);
@@ -4959,6 +5020,36 @@ static void finish(struct sconn *s, const char *why)
     kick_net();
 }
 
+/* A connection refused because every slot was taken (busy_at): the one logged in with no channel open longest, for
+   IDLE_GIVE_WAY at least, closed for it (an idle ssh master: its client makes a new one when next used), so that a
+   try again gets in. Only then: an `ssh -N -L` tunnel with nothing flowing has no channel either, and stays while
+   no one is turned away. One a refusal; a refusal forgotten after a minute. */
+static void give_way_turn(void)
+{
+    u32 now = timer_ticks(), best = 0, i, pick = NCONN, busy;
+    for (i = 0; i < NCONN; i++) {
+        struct sconn *s = &conns[i];
+        if (!s->used || !s->conn || s->ssh_done || !ssh_conn_authenticated(s->conn) || ssh_conn_channels(s->conn)) {
+            conns[i].nochan_since = 0;
+            continue;
+        }
+        if (!s->nochan_since)
+            s->nochan_since = now | 1;
+        else if (now - s->nochan_since >= IDLE_GIVE_WAY && now - s->nochan_since >= best)
+            best = now - s->nochan_since, pick = i;
+    }
+    busy = busy_at;
+    if (!busy)
+        return;
+    if (pick < NCONN) {
+        kprintf("GLOS-SSH idle-close slot=%u idle=%us: a connection was refused, every slot taken\n", pick,
+                best / 1024);
+        finish(&conns[pick], "idle-gave-way");
+        busy_at = 0;
+    } else if ((s32)(now - busy) > 60 * 1024)  /* (signed: the net thread may have set it after now was read) */
+        busy_at = 0;
+}
+
 /* The connection a command came from: its channel's, or for a shell's ask (asks_turn: a local channel) the
    shell's own client's if an SSH client holds that shell; NULL for the PC's own console. */
 static struct sconn *conn_of(struct ssh_chan *ch)
@@ -5097,6 +5188,8 @@ static void ssh_main(void *arg)
             else if (!ssh_conn_authenticated(s->conn) && timer_ticks() - s->since > GRACE)
                 finish(s, "login-grace");
         }
+        ssh_in = "idle";
+        give_way_turn();
         ssh_in = "agent";
         agent_service(agent_write, agent_done);
         ssh_in = "asks";

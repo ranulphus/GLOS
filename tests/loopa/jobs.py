@@ -5918,6 +5918,54 @@ def uartstall_case(profile, card):
                                " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def sshfull_case(profile, card):
+    """Every SSH slot held by idle ssh masters (ControlPersist, no session: DOS Ports' helpers on the P3 and bench A,
+    2026-12-09/10, taken for a dead sshd): a fifth connection is told why, in a line before the version string that
+    `ssh -v` shows, and closed gracefully, not reset; the master with no channel open longest (30 s at least) then
+    gives way (GLOS-SSH idle-close), so that a try again gets in. kernel/ssh/sshd.c refuse_with, give_way_turn."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("sshfull-" + tag, profile, card, ["--cmd", "SERSAY HX-START sshfull", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                    "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks = {"listen": agent.listening()}
+    masters, first, again = [], "", (255, "", "")
+    try:
+        base = agent.opts                       # (the case's own connections: no shared one)
+        for k in range(4):
+            cp = os.path.join(agent.tmp, "m%d" % k)
+            masters.append(cp)
+            subprocess.run(base + ["-o", "ControlMaster=yes", "-o", "ControlPath=" + cp, "-o", "ControlPersist=600",
+                                   "-N", "-f", "glos@127.0.0.1"], capture_output=True, timeout=120)
+        time.sleep(2)
+        p = subprocess.run(base + ["-v", "glos@127.0.0.1", "glos ver"], capture_output=True, timeout=120)
+        first = (p.stdout + p.stderr).decode("latin-1")
+        checks["held"] = len([cp for cp in masters if os.path.exists(cp)]) == 4
+        checks["told"] = p.returncode == 255 and "GLOS: busy: all 4 SSH connections are in use" in first
+        checks["no-reset"] = "reset by peer" not in first
+        t0 = time.time()
+        while time.time() - t0 < 120 and "GLOS-SSH idle-close" not in agent.log():
+            time.sleep(1)
+        again = agent.ssh("glos ver")
+        log = agent.log()
+        checks["gave-way"] = re.search(r"GLOS-SSH idle-close slot=\d idle=(3\d|[4-9]\d)s", log) is not None \
+            and "why=idle-gave-way" in log
+        checks["again"] = again[0] == 0 and again[1].startswith("GLOS ")
+        checks["masters-left"] = len([cp for cp in masters if os.path.exists(cp)]) == 3
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    finally:
+        for cp in masters:
+            if os.path.exists(cp):
+                subprocess.run(["ssh", "-o", "ControlPath=" + cp, "-O", "exit", "glos@127.0.0.1"], capture_output=True,
+                               timeout=30)
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("sshfull-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " +
+                             " ".join(bad) + " %r" % [first[-500:], again[1][-200:]]), not bad
+
+
 def sshreset_case(profile, card):
     """glos ssh and glos ssh reset (the owner, 2026-12-04: "We need a way to reset the SSH pool from the console";
     kernel/ssh/sshd.c ssh_cmd). From SSH: three clients hold slots (a DOS job running, one queued behind it, a
@@ -20860,6 +20908,9 @@ def main():
         if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
             return 0 if all(r[1] for r in matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1
+        if os.environ.get("SSH_ONLY") == "sshfull":     # (SSH_ONLY=sshfull: every slot held by idle masters)
+            return 0 if all(r[1] for r in matrix(sshfull_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
+                else 1
         if os.environ.get("SSH_ONLY") == "chk":         # (SSH_ONLY=chk: CHKDSK's checker and /F, CK1-CK3)
             return 0 if all(r[1] for r in matrix(chk_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "defrag":      # (SSH_ONLY=defrag: the shell's DEFRAG, D2)
@@ -20923,6 +20974,7 @@ def main():
             res += matrix(cable_case, [("bf6", "ne2kpci"), ("486dx2", "none"), ("bf6", "off")], a.jobs)
             res += matrix(uartstall_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(sshfull_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(batch_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(ownshell_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(member_case, [("bf6", "ne2kpci")], a.jobs)

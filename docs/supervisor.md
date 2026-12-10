@@ -1731,7 +1731,8 @@ place where nothing else is in DOS by construction.
   shell (§17.3) runs DOS commands.
 - **Threads:** lwIP's TCP runs in the net thread (urgent); the protocol runs in the ssh thread (bulk: a key
   exchange takes hundreds of milliseconds on a 486). Each connection has two single-writer rings between them,
-  so neither waits on a lock. Four connections at once; a fifth is refused (`GLOS-SSH refuse reason=busy`).
+  so neither waits on a lock. Four connections at once; a fifth is refused (`GLOS-SSH refuse reason=busy`) with a line saying so, and
+  the connection idle longest with no channel (30 s at least) gives way (docs/v1/cli.md).
 - **Limits:** 60 s to log in; 20 authentication attempts per connection.
 - **Built-in commands:** `glos ver`, `glos echo …`, `glos run …` (M4e, §17.3), `glos shot`, `glos key`,
   `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos tick` (M4e:
