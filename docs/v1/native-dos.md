@@ -2463,8 +2463,17 @@ step 3, not with this step. What goes is a thinner layer:
        minutes up with the usual kernel, and leaves it be with another (so a fallback stays until `glos boot
        usual`). `glos boot` says this start's kernel, the count and whether GLOSK.PRV is there. Loop A: the ssh
        suite's `bootrescue` (BOOTNEXT's kernel once; the fallback; `glos boot usual`; the count cleared after two
-       minutes): PASS on bf6. Still to come: keeping GLOSK.PRV when a kernel is replaced (install.py, DISK
-       INSTALL), and the loader's COM1 console.
+       minutes): PASS on bf6.
+     - **A kernel changed from afar:** `glos kernel try NAME [OPTION]` writes BOOTNEXT for a kernel put in GLOS's
+       folder (by SFTP, say), and `glos reboot` starts it once; `glos kernel keep NAME` makes it the usual
+       GLOSK.BIN, the one before kept as GLOSK.PRV (the old GLOSK.PRV goes; `keep GLOSK.PRV` swaps the two back),
+       and the count set to 0. Loop A: the ssh suite's `kernelkeep`: PASS on bf6. The benches' own update
+       scripts should go this way rather than writing GLOSK.BIN straight.
+     - **The loader's COM1 console, first part (2026-12-10):** the menu and F8's options take COM1's keys
+       (Enter, Esc, digits, an xterm's arrows) and list themselves there; a byte waiting on COM1 as GLOS starts
+       is F8; after a start that never came up the loader gives COM1 ten seconds; options opened from COM1 start
+       normally after 30 s untouched. Still to come: a kernel received over the line (XMODEM into a file made
+       beforehand).
    - **The loader's emergency console on COM1:** the loader answers on the serial port by itself (the UART
      polled, no BIOS or driver): its start menu (the usual or previous kernel, safe, text, DOS), the last start's
      log, and a kernel received over the line (XMODEM) into a file made beforehand, sector by sector in place. It

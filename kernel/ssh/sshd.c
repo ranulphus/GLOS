@@ -4225,6 +4225,36 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ksnprintf(b, sizeof b, "console none\n");
         say(ch, r != 0, b);
         ssh_chan_exit(ch, r == -9 ? 2 : r != 0);
+    } else if (!strncmp(cmd, "glos kernel ", 12)) {
+        /* glos kernel try NAME [OPTION]: NAME in GLOS's folder at the next start, once (BOOTNEXT); glos kernel keep
+           NAME: NAME the usual GLOSK.BIN, the one before kept as GLOSK.PRV (kernel/core/starts.c) */
+        char w[3][16], why[120], b[160];
+        const char *p = cmd + 12;
+        u32 nw = 0, k;
+        int r;
+        memset(w, 0, sizeof w);
+        while (*p && nw < 3) {
+            while (*p == ' ')
+                p++;
+            for (k = 0; *p && *p != ' ' && k < sizeof w[0] - 1; p++)
+                w[nw][k++] = *p;
+            if (k)
+                nw++;
+        }
+        why[0] = 0;
+        if (nw >= 2 && !strcmp(w[0], "try"))
+            r = kernel_try(w[1], nw == 3 ? w[2] : "", why, sizeof why);
+        else if (nw == 2 && !strcmp(w[0], "keep"))
+            r = kernel_keep(w[1], why, sizeof why);
+        else
+            r = -2, ksnprintf(why, sizeof why, "usage: glos kernel try NAME [normal|safe|safe-text|text|verbose] | keep NAME");
+        if (r == 0)
+            ksnprintf(b, sizeof b, w[0][0] == 't' ? "kernel: %s at the next start, once (BOOTNEXT); glos reboot starts it\n"
+                                               : "kernel: %s is GLOSK.BIN now; the one before is GLOSK.PRV\n", w[1]);
+        else
+            ksnprintf(b, sizeof b, "glos kernel: %s\n", why);
+        say(ch, r != 0, b);
+        ssh_chan_exit(ch, r == -2 ? 2 : r != 0);
     } else if (!strcmp(cmd, "glos boot") || !strcmp(cmd, "glos boot usual")) {
         /* glos boot: this start's kernel (the usual GLOSK.BIN, or another: BOOTNEXT's once, or GLOSK.PRV after two
            starts that never came up), the start count, the previous kernel; glos boot usual: the count set to 0, the

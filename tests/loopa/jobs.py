@@ -2905,6 +2905,54 @@ def bootrescue_case(profile, card):
                              + " boot=%r" % [b1.strip(), b2.strip(), b3.strip(), b4.strip()]), not bad
 
 
+def kernelkeep_case(profile, card):
+    """A kernel changed from afar (the native rescue; kernel/core/starts.c's glos kernel): GLOSK.NEW in GLOS's
+    folder, `glos kernel try GLOSK.NEW` (BOOTNEXT), glos reboot: that kernel once (GLOS-BOOT next=glos ...
+    kernel=GLOSK.NEW, glos boot's kernel=other); `glos kernel keep GLOSK.NEW`: GLOSK.BIN now, the one before
+    GLOSK.PRV, GLOSK.NEW gone; glos reboot: the usual kernel (glos boot: kernel=GLOSK.BIN previous=GLOSK.PRV)."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "kernelkeep-" + tag
+    k = os.path.join(ROOT, "build/kernel/GLOSK.BIN")
+    agent = Agent(name, profile, card, ["--file", k + "=/TEST/GLOSK.NEW", "--cmd", "SERSAY HX-START kernelkeep",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    tried = kept = b1 = b2 = listing = ""
+
+    def started(count, limit=400):
+        t0 = time.time()
+        while time.time() - t0 < limit and agent.log().count("GLOS-SSH listen") < count:
+            time.sleep(1)
+        while time.time() - t0 < limit and agent.log().count("GLOS-BOOT starts ") < count:
+            time.sleep(1)
+        return agent.log().count("GLOS-BOOT starts ") >= count
+    try:
+        if agent.listening() and started(1):
+            _, tried, _ = agent.ssh("glos kernel try GLOSK.NEW")
+            agent.ssh("glos reboot")
+            if started(2):
+                _, b1, _ = agent.ssh("glos boot")
+                _, kept, _ = agent.ssh("glos kernel keep GLOSK.NEW")
+                _, listing, _ = agent.ssh("DIR /B C:\\TEST\\GLOSK.*")
+                agent.ssh("glos reboot")
+                if started(3):
+                    _, b2, _ = agent.ssh("glos boot")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    names = sorted(l.strip().upper() for l in listing.splitlines() if l.strip())
+    checks = {
+        "try": tried.startswith("kernel: GLOSK.NEW at the next start, once") and "GLOS-BOOT kernel try=GLOSK.NEW" in text,
+        "once": "GLOS-BOOT next=glos kernel=GLOSK.NEW used=yes" in text and b1.startswith("boot kernel=other "),
+        "keep": kept.startswith("kernel: GLOSK.NEW is GLOSK.BIN now") and names == ["GLOSK.BIN", "GLOSK.PRV"],
+        "usual": b2.strip().startswith("boot kernel=GLOSK.BIN ") and b2.strip().endswith("previous=GLOSK.PRV"),
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " %r" % [tried.strip(), b1.strip(), kept.strip(), names, b2.strip()]), not bad
+
+
 def reboot_case(profile, card):
     """glos reboot (M5 A5): refused while a job runs, then the machine resets, comes up and starts GLOS again
     (Loop A's boot runs the same RUN.BAT), which answers and leaves."""
@@ -21045,7 +21093,8 @@ def main():
             res += matrix(rescue_case, [("bf6",), ("486dx2",)], a.jobs)
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
-            return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+            return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
@@ -21077,6 +21126,7 @@ def main():
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             if NATIVE:
                 res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+                res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
