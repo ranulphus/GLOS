@@ -168,3 +168,25 @@ GLOS's answers (2026-12-10):
   with THREAD, where the same question comes back.
 - Left: AUDIO, CAPTURE, SECRETS, DEBUG, THREAD last (app_thread_wait's a->pic; app_machine_gone waits for
   a->nthr). SHELL stays the system VM's (class 3).
+
+### N6g.6b step 5, AUDIO, CAPTURE, SECRETS and DEBUG (ROSS 2026-12-10)
+
+- AUDIO: a stream's ring is mixer pages that win_map maps into the caller's context (as a window's); the mixer
+  reads its own pages; mixer_close unmaps on the app's thread, mixer_app_gone drops (the context goes with the
+  machine). A program that is not an app has no sound in a machine (6a: the system VM's one session).
+- CAPTURE reads the desktop's pixels of a child's window (kernel pages), handed back through the app's own call.
+- SECRETS: a grant is by the program's name; "GLOS's own" (app_own) is by its path after its environment, which
+  own_program now reads with dl_* (its machine's memory on its thread): a machine's app had own = 0 and no folder
+  until now. Only for a machine on the system VM's drives (ndm_start_dos: ndm_on_dos_drives): one on the native
+  volume (glos ndos run N:\..., HELLO) has that volume as its C:, where "C:\GLOS\" isn't GLOS's folder, and stays
+  not GLOS's own (GLOS's review: own gives the shared secrets and power over other apps' windows). Its password dialog waits for the user (deskpass.c), one of the known-limit waits.
+- DEBUG: the debugger's channel to the stub; READ's wait is a known-limit wait.
+- SYS opens with them: PROGRAMS (CAPTURE's and DEBUG's apps find their children's apps by it), KILL (GLOS's own
+  apps only, as in the system VM), TERMINAL (refused: a machine's app has no agent job; its terminal is its
+  machine's own). STAT and LOG were 6a's.
+- GLOS-APP end for a machine's app says sleeps=N cut=M: its waits, and those its machine's interrupts cut short.
+- Check: machine variants of api_audio_case (no sndsess), api_cap_case (the capturer in a machine, the other app
+  the system VM's), api_sec_case (every APITEST sec in a machine: C:\TEST's GLOS's own, C:\OTHER's not),
+  api_dbg_case (the debugger in a machine). (The audio case waits for the display: `glos display on` returns
+  before a 486's mode set has finished, and a machine starts at once where an agent's job waits behind it; a
+  stream opened before the desktop had the screen played late.)

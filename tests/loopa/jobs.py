@@ -1275,6 +1275,26 @@ def api_dnd_machine_case(profile, vcard, card):
     return api_dnd_case(profile, vcard, card, True)
 
 
+def api_audio_machine_case(profile, vcard, card):
+    """(N6g.6b) api_audio_case with APITEST audio a native machine's app."""
+    return api_audio_case(profile, vcard, card, machine=True)
+
+
+def api_cap_machine_case(profile, vcard, card):
+    """(N6g.6b) api_cap_case with APITEST cap a native machine's app."""
+    return api_cap_case(profile, vcard, card, True)
+
+
+def api_sec_machine_case(profile, vcard, card):
+    """(N6g.6b) api_sec_case with every APITEST sec a native machine's app."""
+    return api_sec_case(profile, vcard, card, True)
+
+
+def api_dbg_machine_case(profile, vcard, card):
+    """(N6g.6b) api_dbg_case with the debugger a native machine's app."""
+    return api_dbg_case(profile, vcard, card, True)
+
+
 def api_net_machine_case(profile, vcard, card):
     """(N6g.6b) api_net_case with APITEST net as a native machine's app."""
     return api_net_case(profile, vcard, card, True)
@@ -11619,14 +11639,19 @@ def api_job_case(profile, vcard, card):
     return "  %-22s %s%s" % ("apijob-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_audio_case(profile, vcard, card, sound="sb16"):
+def api_audio_case(profile, vcard, card, sound="sb16", machine=False):
     """API 2.0's AUDIO (APITEST audio; phase B step 10), under the agent with the desktop on and a sound card (an
     SB16, or a Crystal chip GLOS sets up): a stream out played at its rate with nothing short; its volume, balance,
     mute and pause seen in its level and position; told when it runs low; the master halved and muted; a second
-    stream beside it and the mixer's list; the chip's channels and input; the devices. Every case ok."""
+    stream beside it and the mixer's list; the chip's channels and input; the devices. Every case ok. machine
+    (N6g.6b): APITEST audio as a native machine's app (no sndsess: a program that isn't an app has no sound in a
+    machine, N6g.6a)."""
+    import time
     crystal = sound != "sb16"
     tag = "%s-%s" % (profile, vcard) + ("-" + sound if crystal else "")
-    agent = Agent("apiaudio-" + tag, profile, card, ["--card", vcard, "--sound", sound]
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apiaudiom-" + tag), True
+    agent = Agent(("apiaudiom-" if machine else "apiaudio-") + tag, profile, card, ["--card", vcard, "--sound", sound]
         + ([] if crystal else ["--pre", "SET BLASTER=A220 I5 D1 H5 T6"]) + [
         "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apiaudio", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
@@ -11637,11 +11662,16 @@ def api_audio_case(profile, vcard, card, sound="sb16"):
         # on when it takes the PC's own screen (the card was the session's alone until then); closed and opened
         # anew there; left open at its end, which GLOS closes. Then the app's cases: the desktop's mixer plays
         # again after such a session as it did before one.
-        checks["sess-run"] = agent.ssh("C:\\TEST\\APITEST.EXE sndsess", timeout=300)[0] == 0
-        log = agent.log().split("APITEST.EXE sndsess")[-1]
-        checks["sess-logged"] = "GLOS-AUDIO session psp=" in log and " session=1" in log and "GLOS-APP start" not in log
-        checks["sess-closed"] = len(re.findall(r"GLOS-AUDIO close app=0 stream=", log)) == 2
-        checks["run"] = agent.ssh("C:\\TEST\\APITEST.EXE audio", timeout=900)[0] == 0
+        if not machine:
+            checks["sess-run"] = agent.ssh("C:\\TEST\\APITEST.EXE sndsess", timeout=300)[0] == 0
+            log = agent.log().split("APITEST.EXE sndsess")[-1]
+            checks["sess-logged"] = "GLOS-AUDIO session psp=" in log and " session=1" in log and "GLOS-APP start" not in log
+            checks["sess-closed"] = len(re.findall(r"GLOS-AUDIO close app=0 stream=", log)) == 2
+        if machine:                             # (glos display on returns before a slow PC's mode set is done: an
+            t0 = time.time()                    # agent's job waits behind it, a machine started at once doesn't,
+            while time.time() - t0 < 180 and "GLOS-DISPLAY on mode=" not in agent.log():   # and its stream opened
+                time.sleep(0.5)                 # before the desktop had the screen played late: 486, 2026-12-10)
+        checks["run"] = agent.ssh(("glos ndos run " if machine else "") + "C:\\TEST\\APITEST.EXE audio", timeout=900)[0] == 0
         cfg = agent.ssh("type C:\\TEST\\GLOS.CFG")[1].replace("\r", "")       # (the master is kept there: as the test left it)
         checks["kept"] = "volume = 50" not in cfg and "mute = on" not in cfg
         agent.ssh("glos exit")
@@ -11649,26 +11679,33 @@ def api_audio_case(profile, vcard, card, sound="sb16"):
         info += " timeout"
     text = agent.wait()
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", text)
-    checks["cases"] = len(cases) >= 14 + 8 and all(k == "1" for c, k, w in cases)
-    checks["sess-cases"] = {"sess-open", "sess-plays", "sess-full-plays", "sess-volume", "sess-close", "sess-again",
-                            "sess-again-plays"} <= {c for c, k, w in cases if k == "1"}
+    checks["cases"] = len(cases) >= (13 if machine else 14 + 8) and all(k == "1" for c, k, w in cases)    # (in a
+                                                # machine no audio-no-blaster: its SB is its machine's own)
+    if not machine:
+        checks["sess-cases"] = {"sess-open", "sess-plays", "sess-full-plays", "sess-volume", "sess-close", "sess-again",
+                                "sess-again-plays"} <= {c for c, k, w in cases if k == "1"}
+    else:
+        checks["in-a-machine"] = bool(re.search(r"GLOS-APP start id=\d+ prog=APITEST\.EXE machine=\d+", text))
     checks["recorded"] = ("GLOS-SOUND record " if crystal else "GLOS-SB record ") in text
     if not checks["cases"]:
         info += " cases=%d failed-cases=%s" % (len(cases), ";".join(c + w.rstrip() for c, k, w in cases if k != "1"))
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apiaudio-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apiaudiom-" if machine else "apiaudio-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_cap_case(profile, vcard, card):
+def api_cap_case(profile, vcard, card, machine=False):
     """API 2.0's CAPTURE (APITEST cap; phase B step 12), under the agent with the desktop on and another app's
     window on it: APITEST runs a child as its job, sees its window's picture, types a key and presses the mouse
     in it and sees what it did, and is refused the other app's window. Its PNG of the child's window is the
-    same picture as that part of glos shot's (to the 16-bit screen's precision). Every case ok."""
+    same picture as that part of glos shot's (to the 16-bit screen's precision). Every case ok. machine (N6g.6b):
+    APITEST cap as a native machine's app; the other app the system VM's."""
     import time
     BORDER, TITLE = 1, 18                       # the look's sizes (kernel/wm/wm.c)
     tag = "%s-%s" % (profile, vcard)
-    agent = Agent("apicap-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apicapm-" + tag), True
+    agent = Agent(("apicapm-" if machine else "apicap-") + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apicap", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info, p, other = {"listen": agent.listening()}, "", None, None
     out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
@@ -11684,7 +11721,7 @@ def api_cap_case(profile, vcard, card):
         while time.time() - t0 < 240 and '"APITEST W"' not in desk():
             time.sleep(1)
         checks["other-up"] = '"APITEST W"' in desk()
-        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\APITEST.EXE cap"],
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", ("glos ndos run " if machine else "") + "C:\\TEST\\APITEST.EXE cap"],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         t0, m = time.time(), None
         while time.time() - t0 < 600 and not m and p.poll() is None:
@@ -11735,26 +11772,30 @@ def api_cap_case(profile, vcard, card):
         info += " cases=%d failed-cases=%s" % (len(cases), ";".join(c + w.rstrip() for c, k, w in cases if k != "1"))
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apicap-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apicapm-" if machine else "apicap-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_sec_case(profile, vcard, card):
+def api_sec_case(profile, vcard, card, machine=False):
     """API 2.0's SECRETS (APITEST sec; phase B step 13), under the agent, over three starts of GLOS. First:
     secrets put, got, replaced and removed, what is refused; the file is written, and has nothing of them in the
     clear. Second: they are still there; a copy of APITEST outside GLOS's folder is refused the shared one until
     `glos secrets allow`, and again after `deny`; a master password is set. Third: the store is locked: with no
     desktop the app is refused; with one, GLOS's dialog asks: Esc refuses, a wrong password asks again, the right
-    one opens the store and the app has its secret. The password taken away, it is the PC's key again."""
+    one opens the store and the app has its secret. The password taken away, it is the PC's key again. machine
+    (N6g.6b): every APITEST sec a native machine's app (C:\\TEST's GLOS's own by its path in its machine's
+    memory, C:\\OTHER's not)."""
     import time
     tag = "%s-%s" % (profile, vcard)
-    agent = Agent("apisec-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apisecm-" + tag), True
+    agent = Agent(("apisecm-" if machine else "apisec-") + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--file", "build/dj/APITEST.EXE=/OTHER/APITEST.EXE",
         "--cmd", "SERSAY HX-START apisec", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-AGAIN",
         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-THIRD", "--cmd", "C:\\TEST\\GLOS.EXE",
         "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
     checks, info = {"listen": agent.listening()}, ""
     out = os.path.join(ROOT, "out", agent.proc.run_name)    # (LOOPA_SUFFIX's too)
-    app = "C:\\TEST\\APITEST.EXE sec "
+    app = ("glos ndos run " if machine else "") + "C:\\TEST\\APITEST.EXE sec "
 
     def ran(mode, where=app):
         return agent.ssh(where + mode, timeout=300)[0] == 0
@@ -11803,7 +11844,7 @@ def api_sec_case(profile, vcard, card):
         checks["again"] = agent.listening(after="HX-AGAIN")
         checks["loaded"] = logged("GLOS-SECRETS loaded secrets=2")
         checks["second"] = ran("second")
-        other = "C:\\OTHER\\APITEST.EXE sec "
+        other = ("glos ndos run " if machine else "") + "C:\\OTHER\\APITEST.EXE sec "
         ran("shared", other)                    # a program that isn't GLOS's own: the shared one by leave only
         first = case("sec-shared")
         checks["shared-refused"] = first.startswith("0 r=19 ") and first.endswith(" own=0")
@@ -11875,24 +11916,28 @@ def api_sec_case(profile, vcard, card):
         info += " " + " | ".join(re.findall(r"HX-APITEST case=sec-\S+ ok=0.*", text))[:300]
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apisec-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apisecm-" if machine else "apisec-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_dbg_case(profile, vcard, card):
+def api_dbg_case(profile, vcard, card, machine=False):
     """API 2.0's DEBUG (APITEST dbg; phase B step 12), under the agent with the desktop on: APITEST is a small
     debugger, by gdb's remote protocol over its channel: GDBME run stopped at its start, the debugger's own files
     written and read meanwhile, a breakpoint at main, a step, its counter read and set, run to its end (it says
-    2001); then a program that becomes an app, interrupted as an app and let go. Every case ok."""
+    2001); then a program that becomes an app, interrupted as an app and let go. Every case ok. machine (N6g.6b):
+    the debugger (APITEST dbg) a native machine's app."""
     tag = "%s-%s" % (profile, vcard)
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apidbgm-" + tag), True
     sym = dict((l.split()[2], int(l.split()[0], 16)) for l in open(os.path.join(ROOT, "build/dj/GDBME.sym"))
                if len(l.split()) == 3)
-    agent = Agent("apidbg-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+    agent = Agent(("apidbgm-" if machine else "apidbg-") + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--file", "build/dj/GDBME.EXE=/TEST/GDBME.EXE",
         "--cmd", "SERSAY HX-START apidbg", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info = {"listen": agent.listening()}, ""
     try:
         checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
-        checks["run"] = agent.ssh("C:\\TEST\\APITEST.EXE dbg %x %x" % (sym["_main"], sym["_counter"]), timeout=900)[0] == 0
+        checks["run"] = agent.ssh(("glos ndos run " if machine else "") + "C:\\TEST\\APITEST.EXE dbg %x %x"
+                                  % (sym["_main"], sym["_counter"]), timeout=900)[0] == 0
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         info += " timeout"
@@ -11904,7 +11949,7 @@ def api_dbg_case(profile, vcard, card):
     checks["said"] = "HX-GDBME counter=2001" in text
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apidbg-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apidbgm-" if machine else "apidbg-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
 def api_net_case(profile, vcard, card, machine=False):
@@ -21846,6 +21891,8 @@ def main():
             res = matrix(api_machine_case, cases, a.jobs)
             res += matrix(api_net_machine_case, wins, a.jobs)   # (N6g.6b: NET as a machine's app)
             res += matrix(api_dnd_machine_case, wins, a.jobs)   # (... DND and CLIP with the system VM's)
+            for fn in (api_audio_machine_case, api_cap_machine_case, api_sec_machine_case, api_dbg_machine_case):
+                res += matrix(fn, wins, a.jobs)         # (... AUDIO, CAPTURE, SECRETS, DEBUG)
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
@@ -21877,6 +21924,8 @@ def main():
             res += matrix(api_machine_case, [(c[0], c[2]) for c in wins], a.jobs)    # ... and in a machine (N6g.6a)
             res += matrix(api_net_machine_case, wins, a.jobs)   # ... and the network as a machine's app (N6g.6b)
             res += matrix(api_dnd_machine_case, wins, a.jobs)   # ... and a drag from a machine's app (N6g.6b)
+            for fn in (api_audio_machine_case, api_cap_machine_case, api_sec_machine_case, api_dbg_machine_case):
+                res += matrix(fn, wins, a.jobs)         # ... and AUDIO, CAPTURE, SECRETS, DEBUG there (N6g.6b)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "dual":     # (one part of it, while it is worked on)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]

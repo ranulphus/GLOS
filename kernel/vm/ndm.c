@@ -695,6 +695,7 @@ u32 ndm_id(const struct ndm *m) { return m->id; }
 struct app *ndm_app(const void *m) { return m ? ((const struct ndm *)m)->app : 0; }
 void ndm_app_set(void *m, struct app *a) { if (m) ((struct ndm *)m)->app = a; }
 const char *ndm_prog(const void *m) { return m ? ((const struct ndm *)m)->name : ""; }
+int ndm_on_dos_drives(const void *m) { return m && ((const struct ndm *)m)->vdos; }
 int ndm_irq_pending(const void *m) { return vpic_pending(&((const struct ndm *)m)->pic) || ((const struct ndm *)m)->owed; }
 u32 ndm_wait_slice(const void *m)
 {

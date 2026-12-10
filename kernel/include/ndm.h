@@ -48,6 +48,7 @@ struct app;
 struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
 void ndm_app_set(void *m, struct app *a);
 const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
+int ndm_on_dos_drives(const void *m);           /* on the system VM's drives (ndm_start_dos), not the native volume's */
 int ndm_irq_pending(const void *m);             /* an interrupt raised on its PIC, or owed by its timer */
 u32 ndm_wait_slice(const void *m);              /* ticks to its timer's next period (1-55): an app's wait's slice */
 struct iso_vol;

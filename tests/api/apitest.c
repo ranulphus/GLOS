@@ -351,6 +351,16 @@ static void fill(glos_handle w, unsigned char byte)
     }
 }
 
+/* (N6g.6b) The machine this program runs in (API 2.22's glos_sys_system.machine): 0 the system VM. */
+static unsigned machine_no(void)
+{
+    struct glos_sys_system st;
+    unsigned len = 0, count = 0;
+    memset(&st, 0, sizeof st);
+    st.size = sizeof st;
+    return glos_sys_stat(GLOS_STAT_SYSTEM, &st, sizeof st, &len, &count) == 0 && count == 1 ? st.machine : 0;
+}
+
 static int in_machine;                          /* (N6g.6b) machine mode: windows() run in a native machine */
 
 static void windows(void)
@@ -2493,8 +2503,9 @@ static int audio_mode(int loop)
         com1(line);
         return fails;
     }
-    {   /* The virtual Sound Blaster is a session's program's: an app, which has the mixer, finds no card at
-           BLASTER's ports (a DSP reset there, and nothing to read). */
+    if (!machine_no()) {    /* The virtual Sound Blaster is a session's program's: an app, which has the mixer,
+           finds no card at BLASTER's ports (a DSP reset there, and nothing to read). (N6g.6b: in a machine those are
+           its machine's own virtual card's: not asked) */
         unsigned base = 0x220, got;
         const char *b = getenv("BLASTER"), *a = b ? strchr(b, 'A') : 0;
         if (a)

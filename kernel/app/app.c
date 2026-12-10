@@ -466,7 +466,8 @@ static void cwd_want(const struct cwd *w)
 static void app_main(void *arg);
 
 /* Is the program one of GLOS's own: its file in the folder GLOS.EXE is in (where GLOS.CFG is)? Its path is after
-   its environment's strings. Such programs may be the shell and act on other apps' windows (SHELL, WIN). */
+   its environment's strings (dl_*: the system VM's, or on a machine's thread its machine's, N6g.6b). Such
+   programs may be the shell and act on other apps' windows (SHELL, WIN). */
 static int own_program(const struct dpmi_ctx *c, char *folder, u32 room)
 {
     const char *cfg = vm.bi->cfg_path;
@@ -479,24 +480,24 @@ static int own_program(const struct dpmi_ctx *c, char *folder, u32 room)
         return 0;
     a = c->env_seg * 16u;
     end = a + 0x8000;
-    while (a + 1 < end && (vm_rd8(a) || vm_rd8(a + 1)))
+    while (a + 1 < end && (dl_rd8(a) || dl_rd8(a + 1)))
         a++;
-    if (a + 1 >= end || vm_rd16(a + 2) == 0)
+    if (a + 1 >= end || dl_rd16(a + 2) == 0)
         return 0;
     a += 4;
-    for (i = 0; vm_rd8(a + i); i++)             /* its folder, without the last backslash (the Start menu's entry) */
-        if (vm_rd8(a + i) == '\\' || vm_rd8(a + i) == '/')
+    for (i = 0; dl_rd8(a + i); i++)             /* its folder, without the last backslash (the Start menu's entry) */
+        if (dl_rd8(a + i) == '\\' || dl_rd8(a + i) == '/')
             k = i;
     for (i = 0; i < k && i < room - 1; i++)
-        folder[i] = (char)vm_rd8(a + i);
+        folder[i] = (char)dl_rd8(a + i);
     folder[i] = 0;
     if (!n)
         return 0;
     for (i = 0; i < n; i++)
-        if ((vm_rd8(a + i) & ~0x20) != (cfg[i] & ~0x20) && vm_rd8(a + i) != (u8)cfg[i])
+        if (((u8)dl_rd8(a + i) & ~0x20) != (cfg[i] & ~0x20) && (u8)dl_rd8(a + i) != (u8)cfg[i])
             return 0;
-    for (; vm_rd8(a + i); i++)                  /* (in the folder itself, not one below it) */
-        if (vm_rd8(a + i) == '\\' || vm_rd8(a + i) == '/')
+    for (; dl_rd8(a + i); i++)                  /* (in the folder itself, not one below it) */
+        if (dl_rd8(a + i) == '\\' || dl_rd8(a + i) == '/')
             return 0;
     return 1;
 }
@@ -625,6 +626,11 @@ int app_init_machine(void *machine, const char *prog, u32 *id)
     a->ctx = c;
     a->psp = c->psp;
     a->machine = machine;
+    if (ndm_on_dos_drives(machine))             /* (its path in its machine's memory: GLOS's own, and its folder
+                                                   for the Start menu, as a system VM app's; only on the system VM's
+                                                   drives: on the native volume's (glos ndos run N:\...) its C: is
+                                                   not the one GLOS's folder is on, GLOS's review) */
+        a->own = (u8)own_program(c, a->folder, sizeof a->folder);
     for (i = 0; prog && i < sizeof a->prog - 1 && prog[i]; i++)
         a->prog[i] = prog[i];
     f = irq_save();
@@ -649,7 +655,8 @@ void app_machine_gone(struct app *a)
         napps--;
     }
     irq_restore(f);
-    kprintf("GLOS-APP end id=%u prog=%s machine=%u\n", a->id, a->prog, ndm_id(a->machine));
+    kprintf("GLOS-APP end id=%u prog=%s machine=%u sleeps=%u cut=%u\n", a->id, a->prog, ndm_id(a->machine),
+            a->m_sleeps, a->m_cut);
     desk_app_gone(a);
     gpu_app_gone(a);
     mixer_app_gone(a);
@@ -913,6 +920,9 @@ u32 app_sleep(struct app *a, u32 ticks)
                                                    at the latest, so its interrupts come on time (the caller's
                                                    "again after its handler", as for an app's own interrupt) */
         u32 slice = timer_ticks() + ndm_wait_slice(a->machine);
+        a->m_sleeps++;
+        if (irq_due(a))
+            a->m_cut++;
         if ((s32)(slice - until) < 0) {
             while ((left = (s32)(slice - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev
                    && a->kb_kt == key)
