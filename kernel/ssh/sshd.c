@@ -5099,8 +5099,11 @@ static void give_way_turn(void)
             continue;
         }
         if (!s->nochan_since)
-            s->nochan_since = now | 1;
-        else if (now - s->nochan_since >= IDLE_GIVE_WAY && now - s->nochan_since >= best)
+            s->nochan_since = now ? now : 1;    /* (not now | 1: that is a tick ahead half the time, and a check in
+                                                   the same tick then read -1, 4,194,303 s idle: a connection that had
+                                                   just finished a command given away, the floppy case's install
+                                                   cut off, 2026-12-10) */
+        else if ((s32)(now - s->nochan_since) >= (s32)IDLE_GIVE_WAY && now - s->nochan_since >= best)
             best = now - s->nochan_since, pick = i;
     }
     busy = busy_at;
