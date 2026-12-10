@@ -67,6 +67,7 @@ static struct viewer {
     /* the update being sent */
     u8 *out;
     u32 out_n, out_at;
+    u32 out_big;                                /* (out's bytes when it came from mm_win_alloc's pages, else 0) */
     u32 updates;
     u8 shift;                                   /* its Shift keys held */
     u8 altgr;                                   /* ... and its AltGr */
@@ -155,16 +156,37 @@ int vnc_open(struct ssh_chan *ch)
     return 0;
 }
 
+/* An update's message: a whole screen is 1.2 MB at 32 bits, which the kernel's heap (4 MB at most, shared) often
+   hadn't in one piece while glos rec took its shots: every update then failed for want of memory, and a viewer got
+   nothing at all (the vnc case at 16 bits, 35,369 tries in one run, 2026-12-10). Past 64 KB, pages of their own
+   (mm_win_alloc, as windows' pixels), from the PC's memory; the small ones from the heap as before. */
+#define OUT_BIG 65536u
+
+static u8 *out_alloc(struct viewer *v, u32 size)
+{
+    v->out_big = size > OUT_BIG ? size : 0;
+    return v->out_big ? mm_win_alloc(size) : kmalloc(size);
+}
+
+static void out_free(struct viewer *v)
+{
+    if (v->out_big)
+        mm_win_free(v->out, v->out_big);
+    else
+        kfree(v->out);
+    v->out = 0;
+    v->out_big = 0;
+}
+
 void vnc_gone(struct ssh_chan *ch)
 {
     struct viewer *v = of(ch);
     if (!v)
         return;
     if (v->out)
-        kfree(v->out);
+        out_free(v);
     kprintf("GLOS-VNC close updates=%u\n", v->updates);
     v->ch = 0;
-    v->out = 0;
     if (!--nview)
         desk_note("");
 }
@@ -409,7 +431,8 @@ static void make_update(struct viewer *v)
     for (i = 0; i < todo.n; i++)
         size += 12 + (u32)(todo.r[i].w * todo.r[i].h) * (v->bpp / 8) + (u32)((todo.r[i].w + 15) / 16
                 * ((todo.r[i].h + 15) / 16)) * 24;     /* (a tile may go a little past raw before it falls back) */
-    if (!(v->out = kmalloc(size))) {
+    if (!(v->out = out_alloc(v, size))) {
+        v->out_big = 0;
         f = irq_save();
         gfx_region_add(&v->owed, &all);         /* (no memory now: again later) */
         irq_restore(f);
@@ -449,10 +472,8 @@ int vnc_turn(struct ssh_chan *ch, void *arg)
             k = 16384;
         send(v, v->out + v->out_at, k);
         v->out_at += k;
-        if (v->out_at == v->out_n) {
-            kfree(v->out);
-            v->out = 0;
-        }
+        if (v->out_at == v->out_n)
+            out_free(v);
     }
     return 0;
 }
