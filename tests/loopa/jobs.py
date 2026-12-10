@@ -1203,6 +1203,49 @@ def vifdirect_case(profile, card, where="machine"):
                                 "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def dos4g_case(profile, card):
+    """(2026-12-10) A DOS/4GW program (tests/dos/d4ghi.c: Open Watcom's 32-bit C bound to DOS4GW.EXE's stub, as games
+    that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
+    its exit code (3) both ways. In a machine DOS/16M (DOS/4GW's loader) looked down the vector table for two vectors
+    alike and searched for ever, each vector being at an ARPL of its own (DOS Ports' original Duke v1.5 on bench A);
+    the vectors nothing answers now share one IRET (kernel/vm/ndm.c's vec_unused)."""
+    name = "dos4g-" + profile
+    exe, ext = (os.path.join(ROOT, "build/ow/dos4g", n) for n in ("D4GHI.EXE", "DOS4GW.EXE"))
+    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/D4GHI.EXE", "--file", ext + "=/TEST/DOS4GW.EXE",
+                                        "--cmd", "SERSAY HX-START dos4g", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    got = {}
+    try:
+        if agent.listening():
+            for where, line in (("sysvm", "glos run C:\\TEST\\D4GHI.EXE abc"), ("machine", "C:\\TEST\\D4GHI.EXE abc")):
+                if where == "machine" and not NATIVE:
+                    continue
+                try:
+                    rc, out, _ = agent.ssh(line, timeout=120)
+                except subprocess.TimeoutExpired:
+                    rc, out = "timeout", ""
+                got[where] = (rc, out)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    want = "D4GHI hello argc=2 arg=abc"
+    checks = {
+        "inputs": os.path.exists(exe) and os.path.exists(ext),
+        "sysvm": got.get("sysvm", (0, ""))[0] == 3 and "GLOS-SESSION begin" in text      # (glos run's job: its output
+                 and bool(re.search(r"GLOS-SESSION end n=\d+ prog=D4GHI\.EXE why=exit", text)),  # the PC's, not the line's)
+        "clean": "GLOS-PANIC" not in text,
+    }
+    if NATIVE:
+        checks["machine"] = got.get("machine", (0, ""))[0] == 3 and want in got.get("machine", (0, ""))[1]
+        checks["in-a-machine"] = "GLOS-NDOS start prog=D4GHI.EXE" in text \
+            and bool(re.search(r"GLOS-NDOS end prog=D4GHI\.EXE code=3 why=int21-4c", text))
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s %s%s" % (name, "PASS" if not bad else "FAIL",
+                                " ".join("%s=%s" % (k, v[0]) for k, v in sorted(got.items())),
+                                "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 UMB_FILES = ["--file", os.path.join(MGA, "build/ow/dos/UMBINFO.COM") + "=/HX/UMBINFO.COM"]
 
 
@@ -21232,6 +21275,8 @@ def main():
         res += matrix(lazy_oom, combos, a.jobs)
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
+        res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                   if not a.profile or c[0] in a.profile], a.jobs)
         res += matrix(vifdirect_case, [c for c in [("bf6", "ne2kpci", "machine"), ("bf6", "ne2kpci", "sysvm"),
                                                     ("bf6", "ne2kpci", "batch"), ("bf6", "ne2kpci", "mbatch"),
                                                     ("486dx2", "ne2k", "machine"), ("486dx2", "ne2k", "sysvm")]

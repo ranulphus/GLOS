@@ -1256,6 +1256,17 @@ build/dj/FMSYNTH.EXE: tests/dos/fmsynth.c build/sdk/libfmsynth.a include/glos/fm
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -o $@ $< build/sdk/libfmsynth.a
 dos-tests: build/dj/FMSYNTH.EXE
+# D4GHI (tests/dos/d4ghi.c): a DOS/4GW program, Open Watcom's 32-bit C bound to DOS4GW.EXE's stub as the games that
+# use it are, and Open Watcom's DOS4GW.EXE beside it (jobs.py's dos4g_case: in a machine and the system VM, 2026-12-10).
+build/ow/dos4g/D4GHI.EXE: tests/dos/d4ghi.c
+	@mkdir -p build/ow/dos4g/obj
+	$(Q)echo "  WCC386  $<"
+	$(Q)$(OWENV) $(OWBIN)/wcc386 -bt=dos -zq -we -fo=build/ow/dos4g/obj/d4ghi.obj $<
+	$(Q)$(WLINK) system dos4g option quiet name $@ file build/ow/dos4g/obj/d4ghi.obj
+build/ow/dos4g/DOS4GW.EXE: $(WATCOM)/binw/dos4gw.exe
+	@mkdir -p build/ow/dos4g
+	$(Q)cp $< $@
+dos-tests: build/ow/dos4g/D4GHI.EXE build/ow/dos4g/DOS4GW.EXE
 # MPUSTEP (tests/dos/mpustep.c): one MPU-401 step a run, for the P3's resets at 330h (2026-11-26).
 build/dj/MPUSTEP.EXE: tests/dos/mpustep.c
 	@mkdir -p build/dj

@@ -629,6 +629,10 @@ static void vif_set(struct ndm *m, struct trapframe *tf, int on)
 
 static int is_stub(u32 n) { return rd16(n * 4) == 2 * n && rd16(n * 4 + 2) == STUB_SEG; }
 
+/* (2026-12-10) A vector nothing of ours answers: at UNUSED_OFF, one IRET they share (the vector table's setup) */
+#define UNUSED_OFF 0x1FEu                       /* (vector FFh's ARPL's place in STUB_SEG) */
+static int vec_unused(u32 n) { return (n >= 0x60 && n <= 0x6F && n != 0x67) || n >= 0x78; }
+
 /* An interrupt delivered into the machine as the CPU delivers one in real mode: FLAGS, CS and IP pushed, IF and TF
    cleared, its vector's CS:IP. */
 static void reflect(struct ndm *m, struct trapframe *tf, u32 n)
@@ -5504,12 +5508,20 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     rom_map(m);                                 /* (N6g.5: the video BIOS, read-only) */
     com_init(m);                                /* (its ports: after the name, for its profile's serial; after every
                                                    way out above, so that a PC's port it opens is given back) */
-    /* The vector table, every vector at its ARPL (ARPL AX, AX: #UD in V86 mode); then DOS. */
+    /* The vector table, every vector at its ARPL (ARPL AX, AX: #UD in V86 mode); then DOS. The vectors nothing of
+       ours answers (60h-66h, 68h-6Fh, 78h-FFh: none of BIOS's or DOS's, EMS's 67h and the second PIC's 70h-77h
+       apart) all at one IRET instead (vector FFh's place), as a PC's BIOS leaves its unused vectors alike:
+       DOS/16M, DOS/4GW's loader, looks down the table from BDh for two vectors alike, the value it then takes
+       free vectors by, and with each at an ARPL of its own it searched segment 0 for ever (DOS Ports' original
+       Duke Nukem 3D v1.5, and every DOS/4GW program, in a machine: 2026-12-10). */
     for (i = 0; i < 256; i++) {
-        m->mem[i * 4] = (u8)(2 * i), m->mem[i * 4 + 1] = (u8)((2 * i) >> 8);
+        u32 at = vec_unused(i) ? UNUSED_OFF : 2 * i;
+
+        m->mem[i * 4] = (u8)at, m->mem[i * 4 + 1] = (u8)(at >> 8);
         m->mem[i * 4 + 2] = (u8)STUB_SEG, m->mem[i * 4 + 3] = (u8)(STUB_SEG >> 8);
         m->mem[STUB_SEG * 16 + 2 * i] = 0x63, m->mem[STUB_SEG * 16 + 2 * i + 1] = 0xC0;
     }
+    m->mem[STUB_SEG * 16 + UNUSED_OFF] = 0xCF;  /* IRET */
     bda(m);
     kmutex_lock(&block_mx);
     if (mixer_found()) {                        /* (its card's, as DOS's AUTOEXEC has it) */
