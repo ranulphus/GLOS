@@ -1679,6 +1679,63 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
    As its first program's profile and kind say, its redirection and pipe or not (not DOS's own command nor a batch
    file): a GLOS app's line stays the system VM's, as typed to the agent (RUNTEST run ... > FILE: the console
    suite's watch). Else COMMAND.COM's profile and [dos] machines. */
+/* (2026-12-10) A batch file one of whose lines starts a GLOS app or a DOS-GL program (its EXE's mark): its line the
+   system VM's whole, as those programs' own lines are (the owner's "DOS-GL in system VM", 2026-12-09). DOS-GL's bench
+   runner runs its programs from a RUN.BAT, which went into a COMMAND.COM machine with them inside: no write-combining,
+   no AGP, a machine's clock (PilotIslands' PILOTIS on bench A, 2026-12-10: wc=-2 agp=0x). Each line's first word,
+   after an @, beside the batch file first (C:\TEST\X.EXE, as the runner ships them), else where the shell finds it
+   (DOS's own commands none); its first 4 KB, 64 lines. 1 if one is, else 0. */
+static int batch_runs_glos(struct shsess *s, const char *bat)
+{
+    const char *rest, *b = strrchr(bat, '\\');
+    struct fsv_vol *v = kfile_volume(bat, &rest);
+    struct fsv_file *f;
+    char *t, *w, *p;
+    long n = -1;
+    u32 i = 0, j, lines, dl = b ? (u32)(b - bat) + 1 : 0;
+    int k = 0;
+
+    if (!v || !(f = kmalloc(sizeof *f)))
+        return 0;
+    if (!(t = kmalloc(4097 + 2 * SH_PATH))) {
+        kfree(f);
+        return 0;
+    }
+    w = t + 4097, p = w + SH_PATH;
+    if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
+        n = fsv_read(f, t, 4096);
+        fsv_close(f);
+    }
+    for (lines = 0; n > 0 && i < (u32)n && lines < 64 && k != 1 && k != 2; lines++) {
+        u32 e = i;
+
+        while (e < (u32)n && t[e] != '\n' && t[e] != '\r')
+            e++;
+        while (i < e && (t[i] == ' ' || t[i] == '\t' || t[i] == '@'))
+            i++;
+        for (j = 0; i + j < e && j < SH_PATH - 5 && !strchr(" \t/<>|=,;", t[i + j]); j++)
+            w[j] = t[i + j];
+        w[j] = 0;
+        if (j && w[0] != ':' && !strchr(w, '%')) {
+            if (!strchr(w, '\\') && !strchr(w, ':') && dl && dl + j + 5 < SH_PATH) {   /* (beside the batch file) */
+                memcpy(p, bat, dl);
+                memcpy(p + dl, w, j + 1);
+                if (!strchr(w, '.'))
+                    memcpy(p + dl + j, ".EXE", 5);
+                k = exe_kind(p);
+            }
+            if (k != 1 && k != 2 && sh_line_program(&s->sh, w, p, SH_PATH) == 0)
+                k = exe_kind(p);
+        }
+        i = e;
+        while (i < (u32)n && (t[i] == '\n' || t[i] == '\r'))
+            i++;
+    }
+    kfree(t);
+    kfree(f);
+    return k == 1 || k == 2;
+}
+
 static int line_machine(struct shsess *s, const char *command, const char *name)
 {
     char found[SH_PATH];
@@ -1701,6 +1758,8 @@ static int line_machine(struct shsess *s, const char *command, const char *name)
         if (kcfg_profile_key(b ? b + 1 : found, "direct", v, sizeof v) == 1 && v[0] == '1')
             return 0;                           /* (direct mode is the system VM's: a batch pinned direct = 1, as a
                                                    program's, machine_wanted) */
+        if (batch_runs_glos(s, found))
+            return 0;                           /* (a GLOS app's or DOS-GL program's batch: the system VM's) */
     }
     return machine_wanted("COMMAND.COM");
 }

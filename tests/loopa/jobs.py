@@ -15480,8 +15480,10 @@ def ndos_dgl_case(profile, vcard, card):
     open(bat, "wb").write(b"@ECHO OFF\r\nC:\\TEST\\T01.EXE --noexit\r\nECHO HX-BAT-BACK\r\n")
     sysbat = os.path.join(ROOT, "out", name + "-SYSVM.BAT")      # (a batch file pinned to the system VM by its own
     open(sysbat, "wb").write(b"@ECHO OFF\r\nC:\\TEST\\T01.EXE --noexit\r\nECHO HX-SYS-BACK\r\n")    # profile)
+    glwbat = os.path.join(ROOT, "out", name + "-GLWRUN.BAT")     # (2026-12-10: unpinned, a DOS-GL program by its bare
+    open(glwbat, "wb").write(b"@ECHO OFF\r\nT04.EXE --noexit\r\nECHO HX-GLW-BACK\r\n")    # name beside it)
     agent = Agent(name, profile, card, ["--card", vcard] + files + ["--file", bat + "=/TEST/RUN.BAT",
-                  "--file", sysbat + "=/TEST/SYSVM.BAT",
+                  "--file", sysbat + "=/TEST/SYSVM.BAT", "--file", glwbat + "=/TEST/GLWRUN.BAT",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
     checks, info = {"tests": len(tests) == len(NDGL_TESTS), "listen": agent.listening()}, ""
     try:
@@ -15494,8 +15496,15 @@ def ndos_dgl_case(profile, vcard, card):
             checks["ran"] = not bad
             if bad:
                 info += " bad=" + ",".join(bad)
+            # (a DOS-GL program's batch is the system VM's since 2026-12-10, unless its profile says otherwise: this
+            # one pinned to a machine, for a DOS-GL client's end back to a machine's COMMAND.COM)
+            checks["mpin-set"] = agent.ssh("glos config set program:RUN.BAT machine 1")[0] == 0
             rc, out, _ = agent.ssh("C:\\TEST\\RUN.BAT", timeout=600)
             checks["bat-went-on"] = rc == 0 and "HX-BAT-BACK" in out
+            # (2026-12-10: an unpinned batch whose line starts a DOS-GL program, by its bare name beside it, goes to
+            # the system VM whole, as DOS-GL's bench runner's RUN.BAT must: PilotIslands on bench A, wc=-2 there)
+            rc, out, _ = agent.ssh("C:\\TEST\\GLWRUN.BAT", timeout=600)
+            checks["glw-bat"] = rc == 0 and "HX-GLW-BACK" in out
             # (a line by its first program, a batch file's own profile asked: [program SYSVM.BAT] machine = 0 keeps
             # it, and what it starts, in the system VM; bench A 2026-12-09, DOS-GL's RUN.BAT pin never asked)
             checks["pin-set"] = agent.ssh("glos config set program:SYSVM.BAT machine 0")[0] == 0
@@ -15511,6 +15520,9 @@ def ndos_dgl_case(profile, vcard, card):
     checks["in-machines"] = all("GLOS-NDOS start prog=%s.EXE" % t in log for t in tests)
     checks["glw-line-sysvm"] = checks.get("glw-line-sysvm", False) and \
         re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\T04\.EXE --noexit"', log) is not None
+    checks["machine-bat"] = re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=RUN\.BAT", log) is not None
+    checks["glw-bat-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\GLWRUN\.BAT"', log) is not None \
+        and not re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=GLWRUN\.BAT", log)
     checks["pinned-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSVM\.BAT"', log) is not None   # (the
     # system VM's job: its COMMAND.COM runs T01 as its child, no machine)
     checks["clean"] = not re.search(r"GLOS-NDOS fault|DGL-FAULT|GLOS-PANIC", log)
