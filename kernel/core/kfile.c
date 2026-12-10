@@ -167,6 +167,38 @@ int kfile_write(const char *path, const void *data, u32 n)
     return dos_wait(&q) == 0 && q.r[0].ax == n ? 0 : -1;
 }
 
+/* A native volume's file made SIZE bytes long: made if it isn't there, lengthened with zeros or cut. With spare, only
+   when the volume would keep that many bytes free after it. 0, or -1 (no native volume, no room, a failure). For
+   the native rescue's GLOSK.RCV (kernel/core/starts.c: a file the loader writes a received kernel into, in place)
+   and a kept kernel cut to its own length. */
+int kfile_size_set(const char *path, u32 size, u32 spare)
+{
+    struct fsv_vol *v;
+    struct fsv_file f;
+    const char *rest;
+    unsigned long free_cl = 0;
+    int e, c;
+
+    if (!(v = volume(path, &rest)))
+        return -1;
+    if (spare) {
+        PATIENT(e = fsv_free(v, &free_cl));
+        if (e != 0 || (u32)(((u64)free_cl * v->fat.spc) >> 11) < ((size >> 20) + (spare >> 20) + 1))
+            return -1;                          /* (in MB: free clusters x sectors a cluster / 2,048) */
+    }
+    PATIENT(e = fsv_open(v, rest, FSV_RW, FSV_COMPAT, &f));
+    if (e == FAT_ENOENT)
+        PATIENT(e = fsv_create(v, rest, 0, 0, FSV_RW, FSV_COMPAT, &f));
+    if (e != 0) {
+        last_error = e;
+        return -1;
+    }
+    PATIENT(e = fsv_seek(&f, size); if (e == 0) e = fsv_truncate(&f); c = fsv_close(&f));
+    if (e != 0 || c != 0)
+        last_error = e ? e : c;
+    return e == 0 && c == 0 ? 0 : -1;
+}
+
 int kfile_mkdir(const char *path)
 {
     struct fsv_vol *v;

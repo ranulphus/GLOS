@@ -17,6 +17,20 @@
 #include "vm.h"
 
 #define UP_TICKS (120u * 1024u)                 /* two minutes */
+#define RCV_SIZE (3u << 20)                     /* GLOSK.RCV: the kernel image's ceiling (one page table's 768 pages) */
+#define RCV_SPARE (32u << 20)                   /* ... made only where 32 MB stay free after it */
+
+/* GLOSK.RCV in GLOS's folder: a file the loader writes a kernel received over COM1 into, in place (XMODEM; the
+   loader never allocates a cluster: ROSS's rule), made here once, 3 MB of zeros. Taken by `glos kernel keep
+   GLOSK.RCV`: made again at the next start. */
+static void rcv_make(const char *home)
+{
+    char rcv[96], one[1];
+    ksnprintf(rcv, sizeof rcv, "%s\\GLOSK.RCV", home);
+    if (kfile_read(rcv, one, 1) > 0)
+        return;
+    kprintf("GLOS-BOOT rcv made=%s\n", kfile_size_set(rcv, RCV_SIZE, RCV_SPARE) == 0 ? "yes" : "no");
+}
 
 static char path[96];
 static volatile u32 count = (u32)-1;           /* as the loader left it this start; -1 none */
@@ -45,6 +59,7 @@ static void runner(void *arg)
     if (n != 512 || strncmp(s, "GLOS-STARTS ", 12)) {
         count = 0;
         kprintf("GLOS-BOOT starts made=%s\n", put(0) == 0 ? "yes" : "no");
+        rcv_make(home);
         thread_exit();
     }
     s[512] = 0;
@@ -53,6 +68,7 @@ static void runner(void *arg)
     for (p = p ? p + 6 : ""; *p >= '0' && *p <= '9'; p++)
         count = count * 10 + (u32)(*p - '0');
     kprintf("GLOS-BOOT starts count=%u kernel=%s\n", count, (vm.bi->flags & BI_F_OTHERKERNEL) ? "other" : "usual");
+    rcv_make(home);
     if (vm.bi->flags & BI_F_OTHERKERNEL)        /* (GLOSK.PRV's, or BOOTNEXT's: the count left be) */
         thread_exit();
     while ((s32)(timer_ticks() - UP_TICKS) < 0)
@@ -187,6 +203,12 @@ int kernel_keep(const char *name, char *why, u32 room)
             ksnprintf(why, room, "%s couldn't become GLOSK.BIN (the usual one kept)", strrchr(k, '\\') + 1);
             return -1;
         }
+    }
+    if (!strcmp(strrchr(k, '\\') + 1, "GLOSK.RCV")) {    /* (the received one: GLOSK.RCV's 3 MB cut to the
+                                                   image's own length, its header's file_size) */
+        u32 hdr[4];
+        if (kfile_read(bin, hdr, sizeof hdr) == (int)sizeof hdr && hdr[2] >= 24 && hdr[2] <= RCV_SIZE)
+            kfile_size_set(bin, hdr[2], 0);
     }
     if (path[0])
         put(0);

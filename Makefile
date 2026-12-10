@@ -114,7 +114,7 @@ SSHC_FLAGS := -Iinclude -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh
 HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:kernel/vm/v86dec.c \
               cache_test:kernel/drv/cstore.c umapage_test:kernel/mm/umapage.c \
               vpic_test:kernel/vm/vpic.c vpit_test:kernel/vm/vpit.c vcom_test:kernel/vm/vcom.c png_test:kernel/lib/png.c uhci_test:kernel/drv/uhcitd.c \
-              hid_test:kernel/drv/hidparse.c xpad_test:kernel/drv/xpad.c ata_test:kernel/drv/ata.c isapnp_test:kernel/drv/isapnp.c share_test:kernel/ndos/share.c exe_test:kernel/ndos/exe.c started_test:kernel/ndos/started.c mcb_test:kernel/ndos/mcb.c psp_test:kernel/ndos/psp.c dtime_test:kernel/ndos/dtime.c \
+              hid_test:kernel/drv/hidparse.c xpad_test:kernel/drv/xpad.c ata_test:kernel/drv/ata.c isapnp_test:kernel/drv/isapnp.c share_test:kernel/ndos/share.c exe_test:kernel/ndos/exe.c started_test:kernel/ndos/started.c xmrecv_test:loader/xmrecv.c mcb_test:kernel/ndos/mcb.c psp_test:kernel/ndos/psp.c dtime_test:kernel/ndos/dtime.c \
               usbkbd_test:kernel/drv/usbkbd.c handle_test:kernel/app/handle.c \
               tsync_test:kernel/app/tsync.c region_test:sdk/config/region.c theme_test:kernel/wm/theme.c \
               clip_test:kernel/app/clipstore.c dnd_test:kernel/wm/dnd.c notes_test:kernel/wm/notes.c \
@@ -574,24 +574,26 @@ build/ow/GLOS.EXE: build/ow/obj16/main.obj build/ow/obj16/lowlevel.obj build/ow/
 
 # ---- GLOSLDR.SYS: the same loader with no DOS under it (-dNATIVE; docs/v1/native-dos.md, native boot): GLOS's
 # boot sector loads it at 0060:0000h; its first 512 bytes (loader/nprelude.S) run the .EXE after them in place.
-NATIVE_OBJS := build/ow/native/nstart.obj build/ow/native/main.obj build/ow/native/nlib.obj build/ow/native/fat.obj \
+NATIVE_OBJS := build/ow/native/nstart.obj build/ow/native/main.obj build/ow/native/nlib.obj build/ow/native/fatro.obj \
                build/ow/native/letters.obj \
                build/ow/native/lowlevel.obj build/ow/native/stub.obj build/ow/native/cfg.obj build/ow/native/tz.obj \
-               build/ow/native/inflate.obj build/ow/native/cp.obj build/ow/native/cp_tables.obj
-NATIVE_FILES := build/ow/native/nstart.obj,build/ow/native/main.obj,build/ow/native/nlib.obj,build/ow/native/fat.obj,build/ow/native/letters.obj,build/ow/native/lowlevel.obj,build/ow/native/stub.obj,build/ow/native/cfg.obj,build/ow/native/tz.obj,build/ow/native/inflate.obj,build/ow/native/cp.obj,build/ow/native/cp_tables.obj
+               build/ow/native/inflate.obj build/ow/native/cp.obj build/ow/native/cp_tables.obj build/ow/native/xmrecv.obj
+NATIVE_FILES := build/ow/native/nstart.obj,build/ow/native/main.obj,build/ow/native/nlib.obj,build/ow/native/fatro.obj,build/ow/native/letters.obj,build/ow/native/lowlevel.obj,build/ow/native/stub.obj,build/ow/native/cfg.obj,build/ow/native/tz.obj,build/ow/native/inflate.obj,build/ow/native/cp.obj,build/ow/native/cp_tables.obj,build/ow/native/xmrecv.obj
 NWCC := $(WCC16) -bt=dos -ms -3 -os -s -zq -we -iinclude -dNATIVE
-build/ow/native/main.obj: loader/main.c loader/inflate.h include/glos/bootinfo.h include/glos/config.h kernel/disk/letters.h build/build_id
+build/ow/native/main.obj: loader/main.c loader/inflate.h loader/xmrecv.h include/glos/bootinfo.h include/glos/config.h kernel/disk/letters.h build/build_id
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
 	$(Q)$(NWCC) -dGLOS_BUILD="\"$(BUILD_ID)\"" -dINFL_FAR=far -fo=$@ $<
-build/ow/native/nlib.obj build/ow/native/inflate.obj: build/ow/native/%.obj: loader/%.c loader/inflate.h kernel/fs/fat.h
+build/ow/native/nlib.obj build/ow/native/inflate.obj build/ow/native/xmrecv.obj: build/ow/native/%.obj: loader/%.c loader/inflate.h loader/xmrecv.h kernel/fs/fat.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
 	$(Q)$(NWCC) -dINFL_FAR=far -fo=$@ $<
-build/ow/native/fat.obj: kernel/fs/fat.c kernel/fs/fat.h
+# (FAT_READ_ONLY: the loader reads, and writes sectors in place; fat.c's writing half left out. Its own name, so that
+# a tree's fat.obj from before the flag is never taken for it: make doesn't see a recipe's flags change)
+build/ow/native/fatro.obj: kernel/fs/fat.c kernel/fs/fat.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"
-	$(Q)$(NWCC) -fo=$@ $<
+	$(Q)$(NWCC) -dFAT_READ_ONLY -fo=$@ $<
 build/ow/native/letters.obj: kernel/disk/letters.c kernel/disk/letters.h
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WCC16   $< (native)"

@@ -186,6 +186,40 @@ int native_file_sector(const char *path, unsigned long *lba)
     return 0;
 }
 
+/* A file's sectors in order, for writing it in place (the native rescue's GLOSK.RCV, a kernel received by XMODEM:
+   the loader allocates nothing). native_walk_open: the walk at its first sector, and its size; native_walk_next:
+   the walk's sector, then on. 0, or -1 (no such file, or an empty one; the chain's end). */
+static unsigned long walk_cl;
+static unsigned walk_in;
+
+int native_walk_open(const char *path, unsigned long *size)
+{
+    struct fat_file f;
+
+    if (!mounted || fat_open(&vol, path[0] && path[1] == ':' ? path + 2 : path, &f) != 0 || f.first < 2
+        || f.size < 1)
+        return -1;
+    walk_cl = f.first, walk_in = 0;
+    *size = f.size;
+    return 0;
+}
+
+int native_walk_next(unsigned long *lba)
+{
+    unsigned long next;
+
+    if (walk_cl < 2 || walk_cl > vol.clusters + 1 || fat_is_end(&vol, walk_cl))
+        return -1;
+    *lba = vol_lba + vol.data_start + (walk_cl - 2) * (unsigned long)vol.spc + walk_in;
+    if (++walk_in == vol.spc) {
+        walk_in = 0;
+        if (fat_get(&vol, walk_cl, &next) != 0)
+            next = 0;
+        walk_cl = next;
+    }
+    return 0;
+}
+
 /* ---- files */
 
 struct nfile {

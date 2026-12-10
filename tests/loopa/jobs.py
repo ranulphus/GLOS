@@ -2905,6 +2905,130 @@ def bootrescue_case(profile, card):
                              + " boot=%r" % [b1.strip(), b2.strip(), b3.strip(), b4.strip()]), not bad
 
 
+def xmodem_send(sk, data, limit=120):
+    """XMODEM-1K with CRC-16 to a receiver at the far end of socket sk (the loader's, loader/xmrecv.c): its 'C' waited
+    for (limit s), each block sent until ACKed (10 tries), EOT. True when the EOT is ACKed."""
+    import binascii
+    import socket
+    import time
+
+    def byte(t):
+        sk.settimeout(t)
+        try:
+            d = sk.recv(1)
+            return d[0] if d else None
+        except socket.timeout:
+            return None
+    t0 = time.time()
+    while time.time() - t0 < limit and byte(5) != 0x43:
+        pass
+    if time.time() - t0 >= limit:
+        return False
+    for blk, off in enumerate(range(0, len(data), 1024), 1):
+        chunk = data[off:off + 1024].ljust(1024, b"\x1a")
+        pkt = bytes([2, blk & 0xFF, 0xFF - (blk & 0xFF)]) + chunk + binascii.crc_hqx(chunk, 0).to_bytes(2, "big")
+        for _ in range(10):
+            sk.sendall(pkt)
+            c = byte(20)
+            while c == 0x43:                    # (a second ask from before the first block: passed over)
+                c = byte(20)
+            if c == 0x06:
+                break
+            if c == 0x18:
+                return False
+        else:
+            return False
+    for _ in range(10):
+        sk.sendall(b"\x04")
+        if byte(10) == 0x06:
+            return True
+    return False
+
+
+def kernelrx_case(profile, card):
+    """A kernel received over the serial line by the loader (the native rescue's last way in: loader/xmrecv.c, F8's
+    R). A first start makes GLOSK.RCV (3 MB, kernel/core/starts.c); GLOS.CFG's cable link set on COM1 moves the
+    loader's console to COM2 (as the kernel's safe start does), Loop A's bridged port; a start count of 1 gives the
+    console its ten seconds after the restart. On COM2: a key (the options, listed there), R, the kernel sent by
+    XMODEM-1K (CRC), read back and its sum checked by the loader, 1: GLOSK.RCV starts this once (glos boot: kernel=
+    other), GLOSK.BIN still the usual one."""
+    import socket
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "kernelrx-" + tag
+    kernel = open(os.path.join(ROOT, "build/kernel/GLOSK.BIN"), "rb").read()
+    agent = Agent(name, profile, card, ["--com2", "--cmd", "SERSAY HX-START kernelrx", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
+    got, sent, b1, listing = b"", False, "", ""
+
+    def read_for(sk, secs, want):
+        data, t0 = b"", time.time()
+        sk.settimeout(0.5)
+        while time.time() - t0 < secs and want not in data:
+            try:
+                d = sk.recv(4096)
+                if not d:
+                    break
+                data += d
+            except socket.timeout:
+                pass
+        return data
+    try:
+        if agent.listening():
+            t0 = time.time()
+            while time.time() - t0 < 120 and "GLOS-BOOT rcv made=" not in agent.log():
+                time.sleep(1)
+            agent.ssh("glos config set net cable server COM1")
+            agent.ssh("COPY /Y C:\\TEST\\GLOSK.BIN C:\\TEST\\GLOSK.PRV")
+            sec = "GLOS-STARTS count=1"
+            agent.ssh("ECHO %s> C:\\TEST\\STARTS" % sec)
+            port = cable_port(name)
+            sk = socket.create_connection(("127.0.0.1", port), timeout=10) if port else None
+            agent.ssh("glos reboot")
+            if sk:
+                got += read_for(sk, 300, b"within 10 seconds")
+                sk.sendall(b"x")
+                got += read_for(sk, 20, b"to start once")
+                got += read_for(sk, 5, b"Esc: back")
+                sk.sendall(b"R")
+                got += read_for(sk, 20, b"(60 s)\r\n")
+                sent = xmodem_send(sk, kernel)
+                got += read_for(sk, 120, b"choose how it starts")
+                got += read_for(sk, 5, b"in 30 s\r\n")
+                sk.sendall(b"1")
+                got += read_for(sk, 40, b"options ")   # (the loader's word on it: chosen, or a timeout)
+                sk.close()
+            t0 = time.time()                    # (GLOSK.RCV's start: its SSH; the log stops when the cable opens COM1)
+            while time.time() - t0 < 400 and not b1.startswith("boot kernel="):
+                time.sleep(5)
+                try:
+                    _, b1, _ = agent.ssh("glos boot", timeout=30)
+                except subprocess.TimeoutExpired:
+                    pass
+            _, listing, _ = agent.ssh("DIR /B C:\\TEST\\GLOSK.*")
+            agent.ssh("glos config unset net cable")
+            agent.ssh("glos exit")
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    text = agent.wait()
+    con = got.decode("latin-1")
+    names = sorted(l.strip().upper() for l in listing.splitlines() if l.strip())
+    checks = {
+        "rcv-made": "GLOS-BOOT rcv made=yes" in text,
+        "console-com2": "console=COM2" in text and "press a key on COM2" in con,
+        "options-on-com2": "R  Receive a kernel by XMODEM on COM2" in con,
+        "sent": sent,
+        "received": ("GLOS-BOOT receive kernel=GLOSK.RCV bytes=%d" % len(kernel)) in con,
+        "chosen": "GLOS-BOOT options chosen=normal" in con and "options timeout" not in con,
+        "once": b1.startswith("boot kernel=other "),
+        "files": "GLOSK.BIN" in names and "GLOSK.RCV" in names,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " %r" % [con[-600:], b1.strip(), names]), not bad
+
+
 def kernelkeep_case(profile, card):
     """A kernel changed from afar (the native rescue; kernel/core/starts.c's glos kernel): GLOSK.NEW in GLOS's
     folder, `glos kernel try GLOSK.NEW` (BOOTNEXT), glos reboot: that kernel once (GLOS-BOOT next=glos ...
@@ -21094,7 +21218,8 @@ def main():
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
-                            + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+                            + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
@@ -21127,6 +21252,7 @@ def main():
             if NATIVE:
                 res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                 res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
+                res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
             res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)

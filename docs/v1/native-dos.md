@@ -2472,8 +2472,23 @@ step 3, not with this step. What goes is a thinner layer:
      - **The loader's COM1 console, first part (2026-12-10):** the menu and F8's options take COM1's keys
        (Enter, Esc, digits, an xterm's arrows) and list themselves there; a byte waiting on COM1 as GLOS starts
        is F8; after a start that never came up the loader gives COM1 ten seconds; options opened from COM1 start
-       normally after 30 s untouched. Still to come: a kernel received over the line (XMODEM into a file made
-       beforehand).
+       normally after 30 s untouched. Bytes with a line error (a serial mouse's 1,200 baud is breaks and bad frames
+       at 115,200) and NULs are no keys; at the start only a printable key, Enter or Esc opens the options. The
+       console is COM1, or COM2 where GLOS.CFG's cable link has COM1 (as the kernel's safe start; read with
+       [boot] before the menu).
+     - **A kernel received over the line (2026-12-10):** R in F8's options receives one by XMODEM on the
+       console's port (loader/xmrecv.c: 128 and 1,024-byte blocks, CRC-16 asked for first, a checksum sender
+       every fourth ask; host-tested, tests/host/xmrecv_test.c) into GLOSK.RCV, a 3 MB file the kernel makes in
+       GLOS's folder at a start where 32 MB stay free after it (kernel/core/starts.c; kfile_size_set), so the
+       loader allocates nothing: each block's sectors written in place, through the file's own chain, before its
+       ACK. Then read back: a GLOS kernel, no longer than what came, its header's sum right (a packed one's own
+       sum is checked as it loads); and GLOSK.RCV starts this once, as BOOTNEXT's kernel would (the count left
+       be), with the option chosen next in the dialog. `glos kernel keep GLOSK.RCV` makes it the usual kernel
+       (cut to its own length); the next start makes GLOSK.RCV again. The sender: `sx -k` (lrzsz), Tera Term,
+       PuTTY's successors, minicom; not YMODEM. Loop A: the ssh suite's `kernelrx` (the console moved to COM2 by
+       a cable link set on COM1, Loop A's COM1 being the log's file). The native loader's FAT code is now built
+       FAT_READ_ONLY (its writing half was linked in for nothing: 67 KB of code, over the small model's 64 KB
+       with the receive, to 56 KB).
    - **The loader's emergency console on COM1:** the loader answers on the serial port by itself (the UART
      polled, no BIOS or driver): its start menu (the usual or previous kernel, safe, text, DOS), the last start's
      log, and a kernel received over the line (XMODEM) into a file made beforehand, sector by sector in place. It

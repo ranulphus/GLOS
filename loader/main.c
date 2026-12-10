@@ -31,6 +31,7 @@
 #include "glos/bootinfo.h"
 #include "glos/config.h"
 #include "inflate.h"
+#include "xmrecv.h"
 #ifdef NATIVE
 #include "../kernel/disk/letters.h"
 #endif
@@ -84,11 +85,24 @@ static unsigned long far_addr(const void __far *p)
 
 /* ---- COM1 */
 
+static unsigned con_base = 0x3F8;              /* the loader's console (the native rescue): COM1, or COM2 where GLOS.CFG's
+                                                   cable link has COM1 (as the kernel's safe start, scon.c) */
+static int con_quiet;                           /* (an XMODEM receive has the console's port: no log lines on it) */
+
 static void put(char c)
 {
     long spin = 0;
+    if (con_quiet && con_base == 0x3F8)
+        return;
     while (!(inp(0x3FD) & 0x20) && ++spin < 100000L) ;
     outp(0x3F8, c);
+}
+
+static void con_put(unsigned char c)
+{
+    long spin = 0;
+    while (!(inp(con_base + 5) & 0x20) && ++spin < 100000L) ;
+    outp(con_base, c);
 }
 
 #ifdef NATIVE
@@ -130,6 +144,10 @@ static void log_line(const char *fmt, ...)
     va_end(ap);
     for (p = b; *p; p++) put(*p);
     put('\r'); put('\n');
+    if (con_base != 0x3F8 && !con_quiet) {      /* (the console on COM2: the menu's lines there too) */
+        for (p = b; *p; p++) con_put((unsigned char)*p);
+        con_put('\r'), con_put('\n');
+    }
 }
 
 static int refuse(const char *why)
@@ -1651,7 +1669,7 @@ static void read_boot(const char *self)
     char line[160], path[128], why[64], *k, *v, *e;
     const char *slash = strrchr(self, '\\');
     const struct cfg_key *ck;
-    int in_boot = 0;
+    int in_boot = 0, in_net = 0;
     FILE *f;
 
     if (!slash || (size_t)(slash - self) + 10 > sizeof path)
@@ -1666,6 +1684,14 @@ static void read_boot(const char *self)
         for (k = line; *k == ' ' || *k == '\t'; k++) ;
         if (*k == '[') {
             in_boot = !strnicmp(k, "[boot]", 6);
+            in_net = !strnicmp(k, "[net]", 5);
+            continue;
+        }
+        if (in_net && !strnicmp(k, "cable", 5) && (v = strchr(k, '=')) != NULL) {
+            char role[8], port[8];             /* (the cable link's port: the console goes to COM2 if it is COM1;
+                                                   read_cfg reads the setting itself, later) */
+            if (sscanf(v + 1, "%7s %7s", role, port) == 2 && !stricmp(port, "com1"))
+                con_base = 0x2F8;
             continue;
         }
         if (!in_boot || *k == ';' || *k == '#' || !(v = strchr(k, '=')))
@@ -1691,8 +1717,12 @@ static void read_boot(const char *self)
         }
     }
     fclose(f);
-    say("GLOS-BOOT cfg default=%c%d timeout=%d glos_name=%s dos_name=%s", boot_kind, boot_part, boot_timeout,
-        boot_glos_name, boot_dos_name);
+    if (con_base != 0x3F8) {                    /* (COM2 as COM1 is: 115,200 8N1, its FIFO) */
+        outp(con_base + 3, 0x80); outp(con_base, 1); outp(con_base + 1, 0); outp(con_base + 3, 0x03);
+        outp(con_base + 2, 0xC7); outp(con_base + 4, 0x03);
+    }
+    say("GLOS-BOOT cfg default=%c%d timeout=%d glos_name=%s dos_name=%s console=COM%u", boot_kind, boot_part,
+        boot_timeout, boot_glos_name, boot_dos_name, con_base == 0x3F8 ? 1 : 2);
 }
 
 #ifdef NATIVE
@@ -1929,29 +1959,39 @@ static unsigned rtc_seconds(void)
 /* COM1 as the loader's console too (the native rescue, the owner's choice of 2026-12-09: the PC's own serial port,
    no driver): a terminal on a null-modem cable sees the menu's lines (the log is COM1's already) and types its keys.
    A byte as a key: Enter, Esc, a digit, ESC [ A / B (an xterm's arrows) as the keyboard's; 0 if none waits. */
-static int com1_here(void) { return inp(0x3FD) != 0xFF; }
+static int con_here(void) { return inp(con_base + 5) != 0xFF; }
 
-static int com1_byte(unsigned wait_ticks)
+static unsigned con_dropped, con_lsr;          /* (bytes dropped for a line error, the last such status: said when the
+                                                   options time out) */
+
+static int con_byte(unsigned wait_ticks)
 {
     unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
-    do
-        if (inp(0x3FD) & 0x01)
-            return inp(0x3F8);
-    while (*ticks - t0 < wait_ticks);
+    do {
+        unsigned char lsr = (unsigned char)inp(con_base + 5);
+        if (lsr & 0x01) {
+            unsigned char c = (unsigned char)inp(con_base);
+            if (!(lsr & 0x1C))                  /* (a byte with a break, framing or parity error dropped: a serial
+                                                   mouse's 1,200 baud is breaks and bad frames at 115,200; an
+                                                   overrun, bit 1, is an earlier byte's loss, not this one's) */
+                return c;
+            con_dropped++, con_lsr = lsr;
+        }
+    } while (*ticks - t0 < wait_ticks);
     return -1;
 }
 
-static unsigned com1_key(void)
+static unsigned con_key(void)
 {
     int c;
-    if (!com1_here() || (c = com1_byte(0)) < 0)
+    if (!con_here() || (c = con_byte(0)) <= 0)     /* (NUL too: a mouse's, a line's noise) */
         return 0;
     if (c == '\r' || c == '\n')
         return 0x1C0D;
     if (c == 0x1B) {                            /* (an arrow's ESC [ A, or Esc alone) */
-        if (com1_byte(2) != '[')
+        if (con_byte(2) != '[')
             return 0x011B;
-        c = com1_byte(2);
+        c = con_byte(2);
         return c == 'A' ? 0x4800 : c == 'B' ? 0x5000 : 0xFFFF;
     }
     return (unsigned)c;
@@ -1963,14 +2003,135 @@ static unsigned menu_key(void)
     union REGS r;
 
     if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
-        return com1_key();                      /* (the BIOS's keyboard buffer: empty) */
+        return con_key();                      /* (the BIOS's keyboard buffer: empty) */
     r.h.ah = 0x00;
     int86(0x16, &r, &r);
     return r.x.ax ? r.x.ax : 0xFFFF;
 }
 
 /* F8's dialog, "Start GLOS how?" (the owner's entries, 2026-12-01): the option chosen (OPT_*), or -1 (Esc: back). */
-static int com1_hot;                            /* (the menu opened from COM1: its dialog gives up after 30 s) */
+static int con_hot;                            /* (the menu opened from COM1: its dialog gives up after 30 s) */
+
+#ifdef NATIVE
+/* ---- a kernel received over the console's port (the native rescue's last way in, when no kernel on the disk
+   starts: F8's options, R): XMODEM (loader/xmrecv.c) into GLOSK.RCV, a file GLOS makes beforehand
+   (kernel/core/starts.c: the loader allocates nothing), its sectors written in place; read back and its header's sum
+   checked; then GLOSK.RCV starts this once, as BOOTNEXT's kernel would. */
+int native_walk_open(const char *path, unsigned long *size);
+int native_walk_next(unsigned long *lba);
+
+static unsigned char rx_sec[512];
+static unsigned rx_fill;
+
+static int rx_flush(void)
+{
+    unsigned long lba;
+    if (!rx_fill)
+        return 0;
+    if (rx_fill < 512)
+        memset(rx_sec + rx_fill, 0, 512 - rx_fill);
+    rx_fill = 0;
+    return native_walk_next(&lba) == 0 && native_sector_out(lba, rx_sec) == 0 ? 0 : -1;
+}
+
+static int rx_data(void *ctx, unsigned long at, const unsigned char *d, unsigned n)
+{
+    (void)ctx, (void)at;
+    while (n) {
+        unsigned k = 512 - rx_fill < n ? 512 - rx_fill : n;
+        memcpy(rx_sec + rx_fill, d, k);
+        rx_fill += k, d += k, n -= k;
+        if (rx_fill == 512 && rx_flush() != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int rx_get(void *ctx, unsigned ticks) { (void)ctx; return con_byte(ticks); }
+static void rx_put(void *ctx, unsigned char c) { (void)ctx; con_put(c); }
+
+/* GLOSK.RCV read back: a GLOS kernel no longer than what came, its sum (KERNEL_SUM) right. 0, or -1 and why. */
+static int rx_check(const char *path, unsigned long got, unsigned long *fsize, const char **why)
+{
+    static unsigned char sec[512];
+    unsigned long size, lba, at, sa = 1, sb = 0, magic, want;
+    unsigned i, to;
+
+    if (native_walk_open(path, &size) != 0 || native_walk_next(&lba) != 0 || native_sector(lba, sec) != 0)
+        return *why = "GLOSK.RCV couldn't be read back", -1;
+    magic = *(unsigned long *)sec;
+    *fsize = *(unsigned long *)(sec + 8);
+    if (magic != KERNEL_MAGIC && magic != KERNEL_PACKED && magic != KERNEL_PACKED_X)
+        return *why = "what came isn't a GLOS kernel", -1;
+    if (*fsize < 24 || *fsize > got)
+        return *why = "what came is shorter than its header says", -1;
+    if (magic != KERNEL_MAGIC || *(unsigned long *)(sec + 16) != KERNEL_SUM)
+        return 0;                               /* (a packed one: its own sum is checked as it loads) */
+    want = *(unsigned long *)(sec + 20);
+    for (at = 0; at < *fsize; at += 512) {
+        if (at && (native_walk_next(&lba) != 0 || native_sector(lba, sec) != 0))
+            return *why = "GLOSK.RCV couldn't be read back", -1;
+        to = *fsize - at < 512 ? (unsigned)(*fsize - at) : 512;
+        for (i = at ? 0 : 24; i < to; i++) {
+            sa += sec[i];
+            sb += sa;
+        }
+        sa %= 65521UL;
+        sb %= 65521UL;
+    }
+    if (((sb << 16) | sa) != want)
+        return *why = "its sum is wrong: damaged on the way", -1;
+    return 0;
+}
+
+/* R in F8's options: 1 if GLOSK.RCV came and is the kernel this start, else 0. Its lines on the dialog's row y. */
+static int rx_kernel(unsigned x, unsigned y, unsigned w)
+{
+    struct xm_io io;
+    char path[140], msg[100];
+    unsigned long room, fsize;
+    unsigned com = con_base == 0x3F8 ? 1 : 2;
+    const char *why = "";
+    long r;
+
+    sprintf(path, "%sGLOSK.RCV", boot_dir);
+    if (!con_here()) {
+        sprintf(msg, "No serial port at COM%u to receive on.", com);
+        text(x, y, msg, A_DLG, w);
+        log_line("GLOS-BOOT receive failed=no-port");
+        return 0;
+    }
+    if (!boot_dir[0] || native_walk_open(path, &room) != 0) {
+        text(x, y, "No GLOSK.RCV in GLOS's folder to receive into (GLOS makes it as it starts).", A_DLG, w);
+        log_line("GLOS-BOOT receive failed=no-rcv");
+        return 0;
+    }
+    sprintf(msg, "Send the kernel by XMODEM on COM%u, 115,200 8N1 (up to %lu KB)...", com, room >> 10);
+    text(x, y, msg, A_DLG, w);
+    log_line("GLOS-BOOT receive port=COM%u room=%lu: send the kernel by XMODEM now (60 s)", com, room);
+    memset(&io, 0, sizeof io);
+    io.get = rx_get, io.put = rx_put, io.data = rx_data, io.room = room, io.tries = 20;
+    rx_fill = 0;
+    con_quiet = 1;
+    r = xm_receive(&io);
+    if (r >= 0 && rx_flush() != 0)
+        r = XM_WRITE;
+    while (con_byte(19) >= 0) ;                 /* (the sender's last bytes: a second's quiet) */
+    con_quiet = 0;
+    if (r < 0 || rx_check(path, (unsigned long)r, &fsize, &why) != 0) {
+        sprintf(msg, "Nothing started from it: %s.", r < 0 ? xm_why(r) : why);
+        text(x, y, msg, A_DLG, w);
+        log_line("GLOS-BOOT receive failed=%s", r < 0 ? xm_why(r) : why);
+        return 0;
+    }
+    strcpy(kname, "GLOSK.RCV");
+    kernel_once = 1;                            /* (the start count left be, as for BOOTNEXT's kernel) */
+    sprintf(msg, "GLOSK.RCV came (%lu bytes, sum good): it starts this once. How?", fsize);
+    text(x, y, msg, A_DLG, w);
+    log_line("GLOS-BOOT receive kernel=GLOSK.RCV bytes=%lu: choose how it starts", fsize);
+    return 1;
+}
+#endif
 
 static int native_options(const char *gname)
 {
@@ -1987,16 +2148,17 @@ static int native_options(const char *gname)
 
     unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
 
-    menu_frame(gname, " \x18\x19 Choose   Enter Start   1-5 That one   Esc Back");
+    menu_frame(gname, " \x18\x19 Choose   Enter Start   1-5 That one   R Receive a kernel   Esc Back");
     menu_dialog(x0, y0, w, h, "Start GLOS how?");
     log_line("GLOS-BOOT options shown");
     for (i = 0; i < OPT_N; i++)                 /* (for a terminal on COM1, which sees no screen) */
         log_line("  %u  %s: %s", i + 1, item[i], about[i]);
-    log_line("Press 1 to %u (Enter: %s; Esc: back)%s", OPT_N, item[0], com1_hot ? ", or the normal start in 30 s" : "");
+    log_line("  R  Receive a kernel by XMODEM on COM%u, to start once", con_base == 0x3F8 ? 1 : 2);
+    log_line("Press 1 to %u (Enter: %s; Esc: back)%s", OPT_N, item[0], con_hot ? ", or the normal start in 30 s" : "");
     for (;;) {
-        if (com1_hot && *ticks - t0 > 30u * 182u / 10u) {     /* (opened from COM1: a stray byte on the line
+        if (con_hot && *ticks - t0 > 30u * 182u / 10u) {     /* (opened from COM1: a stray byte on the line
                                                    never holds an unattended PC at this dialog) */
-            log_line("GLOS-BOOT options timeout: normal");
+            log_line("GLOS-BOOT options timeout: normal dropped=%u lsr=%02x", con_dropped, con_lsr);
             sel = 0;
             break;
         }
@@ -2014,6 +2176,14 @@ static int native_options(const char *gname)
             continue;
         if ((key & 0xFF) == '\r')
             break;
+#ifdef NATIVE
+        if ((key & 0xFF) == 'r' || (key & 0xFF) == 'R') {
+            if (rx_kernel(x0 + 2, y0 + h - 2, w - 4))
+                log_line("Press 1 to %u (Enter: %s)%s", OPT_N, item[0], con_hot ? ", or the normal start in 30 s" : "");
+            t0 = *ticks;                        /* (the 30 s again from here) */
+            continue;
+        }
+#endif
         if ((key & 0xFF) == 0x1B) {
             log_line("GLOS-BOOT options back");
             return -1;
@@ -2057,9 +2227,12 @@ static int boot_hotkey(void)
             f8 = 1;
     if (f8)
         *(unsigned __far *)MK_FP(0x40, 0x1A) = tail;    /* (the keys tapped then: not the menu's) */
-    if (!f8 && com1_here() && (inp(0x3FD) & 0x01)) {   /* (a key on COM1's terminal as GLOS started: its options) */
-        while (com1_byte(1) >= 0) ;
-        f8 = com1_hot = 1;
+    if (!f8 && con_here() && (inp(con_base + 5) & 0x01)) {   /* (a key on the console's terminal as GLOS started:
+                                                   its options; a printable one, or Enter or Esc, not a mouse's) */
+        int c, keyed = 0;
+        while ((c = con_byte(1)) >= 0)
+            keyed |= (c >= 0x20 && c < 0x7F) || c == '\r' || c == 0x1B;
+        f8 = con_hot = keyed;
     }
     return f8 || (*(unsigned char __far *)MK_FP(0x40, 0x17) & 0x03);
 }
@@ -2089,13 +2262,14 @@ static void native_menu(void)
     const char *gname = boot_glos_name[0] ? boot_glos_name : "GLOS";
     int hot = boot_hotkey(), opt;
 
-    if (!hot && starts_peek() >= 1 && com1_here()) {  /* (the last start never came up: ten seconds for COM1's
+    if (!hot && starts_peek() >= 1 && con_here()) {  /* (the last start never came up: ten seconds for COM1's
                                                    terminal to ask for the options; none on a start that went well) */
         unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
-        log_line("GLOS's last start didn't come up: press a key on COM1 (or F8 here) within 10 seconds for its options");
+        log_line("GLOS's last start didn't come up: press a key on COM%u (or F8 here) within 10 seconds for its options",
+                 con_base == 0x3F8 ? 1 : 2);
         while (!hot && *ticks - t0 < 182) {
-            if (com1_key())
-                hot = com1_hot = 1;
+            if (con_key())
+                hot = con_hot = 1;
             else if (*(unsigned __far *)MK_FP(0x40, 0x1A) != *(unsigned __far *)MK_FP(0x40, 0x1C)) {
                 union REGS r;
                 r.h.ah = 0x00;
@@ -2105,7 +2279,7 @@ static void native_menu(void)
         }
     }
     if (hot)
-        log_line("GLOS-BOOT menu hotkey%s", com1_hot ? " com1=1" : "");
+        log_line("GLOS-BOOT menu hotkey%s", con_hot ? " console=1" : "");
     if (native_systems(hot) || !hot)
         return;
     video_mode3(0);                             /* GLOS alone, F8 or Shift: how it starts */
