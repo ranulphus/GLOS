@@ -10,7 +10,7 @@
  *   Compare    two runs side by side, test by test
  *
  * A run is one job: GLBENCH.EXE from GLOS's folder as an exclusive session (GLOS_RUN_EXCLUSIVE: the system VM's,
- * where write-combining and AGP are), full-screen (DGL_FULLSCREEN=1), in the bench folder (where GLBENCH finds the
+ * where write-combining and AGP are), full-screen (DGL_FULLSCREEN=1, SDL_VIDEO_DRIVER=vesa), in the bench folder (where GLBENCH finds the
  * scenes' packs), its records in the run's own folder, BENCH\RUNS\<run> (benchrec.c, bench.h): GLBENCH's
  * RESULTS.TXT, what it wrote to its output (GLBENCH.LOG), and the app's RUN.TXT. A run's name is the day it was
  * started and a count (26121001: the first of 2026-12-10), as DOS names a folder. GLOS's apps wait while the
@@ -430,7 +430,9 @@ static int start(int p)
     struct glos_job_run q;
     struct glos_sys_system y;
     static char cmd[512], dir[100], out[100], log[100];
-    static const char env[] = "DGL_FULLSCREEN=1\0";
+    /* (DOS-GL full-screen; and SDL's own driver for the screen, not its GLOS one: that one makes the program an app,
+       which an exclusive session refuses, and gives up: "GLOS: the program can't be a GLOS app here") */
+    static const char env[] = "DGL_FULLSCREEN=1\0SDL_VIDEO_DRIVER=vesa\0";
     char tests[200], p2[160];
     int yy, mo, d, h, mi, sec, k;
     unsigned n = 0, c = 0, when = 0;

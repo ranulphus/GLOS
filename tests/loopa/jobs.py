@@ -17020,6 +17020,9 @@ def bench_case(profile, vcard, card):
             checks["s-line"] = re.search(r"^S .*prog=GLBENCH .* scorever=1 ", res, re.M) is not None
             h = re.search(r"^H .* card=(\S+) .* tier=(\w+) ", res, re.M)
             info += " card=%s tier=%s" % (h.group(1), h.group(2)) if h else ""
+            t = re.search(r"^T .* test=GCANY .* fps=(\S+) ", res, re.M)
+            sl = re.search(r"^S .* scorever=1 (status=\S+ (?:score=\S+ )?scenes=\S+)", res, re.M)
+            info += (" gcany_fps=%s" % t.group(1) if t else "") + (" %s" % sl.group(1) if sl else "")
             if not all(checks.values()):
                 info += " said=%r results=%r" % ("\n".join(l for l in o.split("\n") if l.startswith("BENCH "))[-600:],
                                                  res[-400:])
