@@ -565,10 +565,12 @@ def native_args(name, args, own_shell=False, cwd=None):
         put.append(os.path.join(work, "EMPTY") + "=\\TEST\\EMPTY")
     if not any(p.upper().endswith("=\\TEST\\GLOSK.RCV") for p in put):  # (GLOSK.RCV there already, as a PC has it
         rcv = os.path.join(ROOT, "out", "GLOSK.RCV.zero")    # from a start that ran two minutes: kernel/core/starts.c
-        if not os.path.exists(rcv) or os.path.getsize(rcv) != 3 << 20:  # writes its 3 MB then, which in every case
-            with open(rcv + ".tmp", "wb") as z:             # was in the way of what the case did; bootrescue's
-                z.truncate(3 << 20)                         # first start takes it away, and sees it made)
-            os.replace(rcv + ".tmp", rcv)
+        with _native_lock:                                  # writes its 3 MB then, which in every case was in the way
+            if not os.path.exists(rcv) or os.path.getsize(rcv) != 3 << 20:   # of what the case did; bootrescue's
+                tmp = "%s.%d.%d.tmp" % (rcv, os.getpid(), threading.get_ident())    # first start takes it away and
+                with open(tmp, "wb") as z:                  # sees it made. (Under the lock, a name of its own: cases
+                    z.truncate(3 << 20)                     # side by side made it at once, and one's rename took
+                os.replace(tmp, rcv)                        # the other's file away: 0957a35b's gates, 2026-12-10)
         put.append(rcv + "=\\TEST\\GLOSK.RCV")
     img = os.path.join(work, "c.img")
     # (256 MB, sparse: glwin's 45 frames of 900 KB filled the 64 MB disk native-image.sh makes by default, and Loop
