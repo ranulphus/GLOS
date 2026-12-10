@@ -20,7 +20,10 @@ with its network, SSH and SFTP, and answers as HOST (glos-setup.local, or its ad
 What goes to C:\\GLOS: GLOS.EXE and GLOSK.BIN, GLOSLDR.SYS (the loader with no DOS, for DISK n INSTALL p's upgrade
 to a GLOS that starts the PC by itself), the programs (build/apps), CERTS.DAT, the package key, the
 fonts' smoothing data, a GLOS.CFG with the PC's name (--name; one that is there already is kept), and KEYS\\ (the
-floppy's host key and AUTHKEYS, so the PC stays who it was and lets the same people in).
+floppy's host key and AUTHKEYS, so the PC stays who it was and lets the same people in). GLOS Bench's GLBENCH.EXE and
+in BENCH\\ its scenes' packs, Canyon's and Toy Town's (all four with --bench-all: Harbour's and Forest's are 13 and
+28 MB), where make apps found them (DOSBench's build: GLOSBENCH_DIR); without them, a line says so and GLOS goes
+without (BENCH.EXE then says what is missing). The USB stick and the CD (tools/ndos) carry all four.
 
 With no DOS (--native): the PC was started from tools/ndos/nfloppy.py's floppy (make native-floppy), GLOS alone
 with its network. GLOS's DISK command puts GLOS on the first hard disk: its loader, kernel, COMMAND.COM, keys and
@@ -45,7 +48,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH"]
+APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "BENCH"]
 SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR beside GLOS.EXE)
 
 # (natively GLOS runs the same AUTOEXEC.BAT itself, its DOS's OS_NAME=GLOS: the hosted start then skipped)
@@ -201,10 +204,29 @@ def new_disk(pc, erase):
 
 
 WALLS = ["SUNSET.PNG", "NIGHTCTY.PNG", "NEONROAD.PNG", "STARGRID.PNG"]       # (the Makefile's WALL_NAMES)
+# GLOS Bench's scenes' packs (DOSBench's, copied by make apps into build/glos/BENCH): the two every install has, then
+# the two --bench-all, the stick and the CD add (the native floppy has none: its 1.2 MB are full).
+BENCH_PACKS = ["GCANY", "GTOWN"]
+BENCH_PACKS_ALL = BENCH_PACKS + ["GHARB", "GFORS"]
 
 
-def glos_files(args):
-    """(local path, name there under /C/GLOS) for the whole system; what is missing ends the run."""
+def bench_files(bench_all=False):
+    """GLOS Bench's GLBENCH.EXE and the scenes' packs, as make apps copied them from DOSBench's build: (local path,
+    name there) for each that is there; what isn't is said, and GLOS goes without it (BENCH.EXE says what is
+    missing: GLBENCH.EXE, or a scene "not installed")."""
+    files, missing = [], []
+    for src, dst in [("build/glos/GLBENCH.EXE", "GLBENCH.EXE")] + [
+            ("build/glos/BENCH/%s.PAK" % p, "BENCH/%s.PAK" % p) for p in (BENCH_PACKS_ALL if bench_all else BENCH_PACKS)]:
+        (files if os.path.exists(os.path.join(ROOT, src)) else missing).append((src, dst))
+    if missing:
+        print("install: GLOS Bench's %s not built, so not copied (DOSBench's build in GLOSBENCH_DIR, then make apps)"
+              % ", ".join(dst.split("/")[-1] for _, dst in missing), file=sys.stderr)
+    return files
+
+
+def glos_files(args, bench_all=None):
+    """(local path, name there under /C/GLOS) for the whole system; what is missing ends the run (GLOS Bench's
+    program and packs apart: bench_files). bench_all: every scene's pack (default: --bench-all's)."""
     files = [("build/ow/GLOS.EXE", "GLOS.EXE"), ("build/kernel/GLOSK.BIN", "GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "COMMAND.COM"),         # (GLOS's own, for programs that shell out: S4c)
              ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (the loader with no DOS: DISK n INSTALL p's upgrade
@@ -232,20 +254,20 @@ def glos_files(args):
     if missing:
         die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE floppy)"
             % ", ".join(missing))
-    return files
+    return files + bench_files(getattr(args, "bench_all", False) if bench_all is None else bench_all)
 
 
 def put_glos(pc, args, files, drive="C", new_cfg=False):
     total = sum(os.path.getsize(os.path.join(ROOT, src)) for src, _ in files)
     print("GLOS into %s:\\GLOS: %d files, %.1f MB" % (drive, len(files), total / 1e6))
     pc.sftp(["-mkdir /%s/GLOS" % drive, "-mkdir /%s/GLOS/KEYS" % drive, "-mkdir /%s/GLOS/KEYS/PKG" % drive,
-             "-mkdir /%s/GLOS/WALLS" % drive])
+             "-mkdir /%s/GLOS/WALLS" % drive, "-mkdir /%s/GLOS/BENCH" % drive])
     t0 = time.time()
     rc, out = pc.sftp(["put %s /%s/GLOS/%s" % (os.path.join(ROOT, src), drive, dst) for src, dst in files])
     if rc != 0:
         die("copying failed: %s" % out.strip()[-300:])
     rc, out = pc.sftp(["ls -l /%s/GLOS" % drive, "ls -l /%s/GLOS/KEYS" % drive, "ls -l /%s/GLOS/KEYS/PKG" % drive,
-                       "ls -l /%s/GLOS/WALLS" % drive])
+                       "ls -l /%s/GLOS/WALLS" % drive, "-ls -l /%s/GLOS/BENCH" % drive])
     sizes = {}
     for line in out.split("\n"):
         w = line.split()
@@ -374,6 +396,8 @@ def main():
                                                           "GLOS's DISK puts GLOS on the disk (see above)")
     ap.add_argument("--free", action="store_true", help="with --native: in the disk's free space, beside the "
                                                         "systems there")
+    ap.add_argument("--bench-all", action="store_true", help="GLOS Bench's four scenes' packs, not Canyon's and Toy "
+                                                             "Town's alone (41 MB more: Harbour's and Forest's)")
     args = ap.parse_args()
     os.chdir(ROOT)
     key = args.key or next((k for k in (os.path.expanduser("~/.ssh/glos_bench"), os.path.expanduser("~/.ssh/id_ed25519"))

@@ -1,0 +1,21 @@
+# GLOS Bench (apps/bench; step G6): the Run page: the presets, the tests with their tiers and what each needs, the
+# scenes whose packs aren't in the bench folder greyed with what to copy (tests/gui/drives/C/GLOS/BENCH has GCANY's
+# and GTOWN's: stand-ins, as GLBENCH.EXE above it is), and the newest run's tests; Smoke, which chooses its own;
+# Triangles unticked, and Start: GLBENCH's job posted. (On the host nothing runs; in Loop A the stand-in, an
+# exclusive session, ends at once, a run with no records, and the screen is the desktop's again: settle. The
+# scripts after this one in the suite's order don't look at the runs' list.)
+run BENCH.EXE -dir C:\GLOS\BENCH
+wait "GLOS Bench"
+said BENCH dir C:\GLOS\BENCH runs=2 packs=GCANY,GTOWN glbench=1
+shot run "GLOS Bench"
+key alt+m
+shot run-smoke "GLOS Bench"
+key alt+d
+click "GLOS Bench" 20 160
+key alt+s
+said BENCH started preset=default tests=GCANY,GTOWN,GF1,GF3,GF4,GF5
+settle
+key alt+f4
+gone "GLOS Bench"
+expect BENCH started preset=default tests=GCANY,GTOWN,GF1,GF3,GF4,GF5
+expect BENCH end

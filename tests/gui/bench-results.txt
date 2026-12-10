@@ -1,0 +1,19 @@
+# GLOS Bench (apps/bench; step G6 of the owner's GLOS Bench plan, 2026-12-09): the Results page with the suite's
+# two runs (tests/gui/drives/C/GLOS/BENCH, made-up figures: a DX9 card's with every scene and a score; a DX6 card's,
+# its DX7 and DX9 scenes skipped, so no score): the newest chosen as the app starts, its card; the one before it
+# chosen, its card with the score; its feature tests further down the card.
+run BENCH.EXE -dir C:\GLOS\BENCH
+wait "GLOS Bench"
+said BENCH dir C:\GLOS\BENCH runs=2 packs=GCANY,GTOWN glbench=1
+key ctrl+tab
+shot results "GLOS Bench"
+click "GLOS Bench" 100 114
+said BENCH chose 26120901
+shot results-score "GLOS Bench"
+click "GLOS Bench" 300 300
+key pgdn
+shot results-features "GLOS Bench"
+key alt+f4
+gone "GLOS Bench"
+expect BENCH chose 26120901
+expect BENCH end

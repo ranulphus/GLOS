@@ -19,3 +19,6 @@ BORLAND_DIR   ?= $(HOME)/BORLAND
 DOSGL_DIR     ?= $(RETROGPU)/gl
 # Fifth Wheel, for M8's games suite: a tree built against DOSGL_DIR (its source unchanged).
 FIFTHWHEEL_DIR ?= $(HOME)/FifthWheel
+# GLOS Bench (apps/bench): DOSBench's checkout (its glosbench branch), built there (`make -o deps glbench`): make apps
+# copies its build/dos/GLBENCH.EXE and build/data/*.PAK, or says in a line that they aren't there.
+GLOSBENCH_DIR ?= $(HOME)/DOSBench

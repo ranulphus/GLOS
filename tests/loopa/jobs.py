@@ -16973,6 +16973,66 @@ def hover_pair_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+BENCH_CASES = [("bf6", "g400", "ne2kpci")]
+
+
+def bench_case(profile, vcard, card):
+    """GLOS Bench (apps/bench; step G6 of the owner's GLOS Bench plan, 2026-12-09) on the G400 for real: BENCH -run
+    smoke -quit with the desktop up, GLBENCH.EXE beside it and Canyon's pack in its BENCH folder (DOSBench's build,
+    GLOSBENCH_DIR, copied by make apps): GLBENCH run as an exclusive session (the system VM's, DOS-GL full-screen),
+    Canyon for 5 frames; BENCH ends with 0 (the run ended with its S line, every test ok or skipped); the run's
+    RESULTS.TXT has GLBENCH's H line with the run's name as its session, Canyon's T line ok, and an S line. Which
+    tier and how fast say nothing here (86Box's G400 is no card's speed)."""
+    tag = "%s-%s" % (profile, vcard)
+    name = "bench-" + tag
+    need = ["build/apps/BENCH.EXE", "build/glos/GLBENCH.EXE", "build/glos/BENCH/GCANY.PAK"]
+    missing = [f for f in need if not os.path.exists(os.path.join(ROOT, f))]
+    if missing:
+        return "  %-22s FAIL not built: %s (make apps, with DOSBench's GLBENCH built in GLOSBENCH_DIR)" % (
+            name, " ".join(missing)), False
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/BENCH.EXE=/TEST/BENCH.EXE",
+                  "--file", "build/glos/GLBENCH.EXE=/TEST/GLBENCH.EXE",
+                  "--file", "build/glos/BENCH/GCANY.PAK=/TEST/BENCH/GCANY.PAK",
+                  "--file", "sdk/gui/fonts/SMOOTH.DAT=/TEST/SMOOTH.DAT", "--file", "sdk/gui/fonts/FONTS.DAT=/TEST/FONTS.DAT",
+                  "--file", "sdk/gui/fonts/ICONS.DAT=/TEST/ICONS.DAT",
+                  "--cmd", "SERSAY HX-START bench", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=2400, idle=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        if checks["listen"]:
+            checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
+            t0 = time.time()
+            while time.time() - t0 < 60 and not agent.ssh("glos display")[1].startswith("display on mode="):
+                time.sleep(0.5)
+            t0 = time.time()
+            rc, o, e = agent.ssh("C:\\TEST\\BENCH.EXE -run smoke -quit", timeout=1800)
+            o = o.replace("\r", "")
+            info += " secs=%.0f" % (time.time() - t0)
+            m = re.search(r"^BENCH run (\w{8}): ", o, re.M)
+            checks["started"] = bool(m) and "BENCH started preset=smoke tests=GCANY" in o
+            checks["quit-0"] = rc == 0 and "BENCH quit 0" in o and "BENCH end" in o
+            res = ""
+            if m:
+                res = agent.ssh("type C:\\TEST\\BENCH\\RUNS\\%s\\RESULTS.TXT" % m.group(1))[1].replace("\r", "")
+            checks["h-line"] = bool(m) and re.search(r"^H .*prog=GLBENCH .* session=%s " % (m.group(1) if m else "-"),
+                                                     res, re.M) is not None
+            checks["gcany-ok"] = re.search(r"^T .*prog=GLBENCH .* test=GCANY .*status=ok ", res, re.M) is not None
+            checks["s-line"] = re.search(r"^S .*prog=GLBENCH .* scorever=1 ", res, re.M) is not None
+            h = re.search(r"^H .* card=(\S+) .* tier=(\w+) ", res, re.M)
+            info += " card=%s tier=%s" % (h.group(1), h.group(2)) if h else ""
+            if not all(checks.values()):
+                info += " said=%r results=%r" % ("\n".join(l for l in o.split("\n") if l.startswith("BENCH "))[-600:],
+                                                 res[-400:])
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    log = agent.wait()
+    checks["clean"] = not re.search(r"GLOS-PANIC|GLOS-NDOS fault|DGL-FAULT", log)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else "", info), \
+        not bad
+
+
 def tour_case(profile, vcard, card):
     """The first start after an installation (tools/floppy/install.py writes [desktop] tour = on and tips = on):
     when the desktop comes on, GLOS starts Help's tour (HELP /TOUR, beside GLOS.EXE) and turns the setting off,
@@ -20891,7 +20951,7 @@ def console_case(profile, vcard, card, bits):
 
 # The native apps (M9 steps D-G): their scripts (tests/gui, all but GUITEST's) on the desktop, the apps beside
 # GLOS.EXE.
-NATIVE_APPS = ["NOTEPAD", "CALC", "IMAGES", "TERM", "FILES", "MONITOR", "CONTROL", "PAINT", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI"]
+NATIVE_APPS = ["NOTEPAD", "CALC", "IMAGES", "TERM", "FILES", "MONITOR", "CONTROL", "PAINT", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "BENCH"]
 NATIVE_CASES = [("bf6", "vbe", "ne2kpci", 8), ("bf6", "g200", "ne2kpci", 16), ("bf6", "g400", "ne2kpci", 32),
                 ("486dx2", "vbe", "ne2k", 8)]
 
@@ -21486,7 +21546,8 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "s3lfb", "termsnap") else matrix(desk_case, cases, a.jobs)
+                                                    "termgfx", "termalt", "termfull", "s3lfb", "termsnap", "bench") \
+            else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
         savers = [c for c in [("bf6", "g200", "ne2kpci"), ("bf6", "vbe", "ne2kpci"), ("bf6", "g100", "ne2kpci")]
@@ -21518,6 +21579,9 @@ def main():
             return 0 if all(r[1] for r in matrix(s3lfb_case, s3, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termsnap":   # (DESK_ONLY=termsnap: sized in whole characters, API 2.18)
             return 0 if all(r[1] for r in matrix(termsnap_case, roms, a.jobs)) else 1
+        benches = [c for c in BENCH_CASES if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "bench":      # (DESK_ONLY=bench: GLOS Bench's smoke run on the G400, G6)
+            return 0 if all(r[1] for r in matrix(bench_case, benches, a.jobs)) else 1
         res += matrix(saver_case, savers, a.jobs)       # ... and a saver that is a program (phase D)
         res += matrix(hover_case, hovers, a.jobs)
         res += matrix(hover_pair_case, pairs, a.jobs)
@@ -21529,6 +21593,7 @@ def main():
         res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
         res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
+        res += matrix(bench_case, benches, a.jobs)      # ... and GLOS Bench's smoke run on the G400 (G6)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "win":
         cases = [(win_case,) + c for c in WIN_CASES if not a.profile or c[0] in a.profile] \

@@ -1,0 +1,11 @@
+; GLOS Bench's run (BENCH.EXE): GLBENCH's records are RESULTS.TXT, its output GLBENCH.LOG
+; (a fixture of GLOS's GUI tests: made-up figures)
+started=2026-12-09 14:05:31
+preset=default
+tests=GCANY,GTOWN,GHARB,GFORS,GF1FLT,GF1FIL,GF1MTX,GF1ZON,GF2M16,GF2HL1,GF3UPL,GF4D1,GF5S3T,GF5DOT,GF5FP,GF5OCC
+cpu=AMD Athlon(tm) 64 X2 Dual Core 4200+
+mhz=2211
+cpu_rating=41
+cpu_ref=provisional
+ended=2026-12-09 14:11:02
+code=0

@@ -84,7 +84,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
                                                 # in every install, for DISK n INSTALL p's upgrade)
 
@@ -316,6 +316,8 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/lex_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/paint_test tests/host/paint_test.c apps/paint/paintdoc.c \
 	  && build/host/paint_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/bench_test tests/host/bench_test.c apps/bench/benchrec.c -lm \
+	  && build/host/bench_test
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
 # (tests/gui/NAME.txt) run at 8, 16 and 32 bits, its shots written to build/host/gui/ (the goldens Loop A's
@@ -329,7 +331,7 @@ build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glo
 	$(Q)$(GUI_HOST) -o $@ build/host/guitest-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
 	  $(CFG_SRCS) $(CP_SRCS)
 # The native apps (apps/NAME/NAME.c, M9): on the host for their goldens, as GUITEST.
-APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski
+APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench
 # (TERM is a terminal alone since S2c: the shell is the kernel's, a session opened as a job. On the host the
 # shim runs the same interpreter and line editor for it: tests/host/shimshell.c.)
 APP_HOST_FLAGS := -Ithird_party/stb
@@ -1623,6 +1625,22 @@ endef
 $(foreach s,$(SAVERS),$(eval $(call saver_scr,$(shell echo $(s) | tr a-z A-Z),$(s))))
 savers: $(SAVER_SCRS)
 apps: $(APP_EXES) $(SSH_EXES) $(SAVER_SCRS) build/apps/EDIT.EXE
+# GLOS Bench (apps/bench; the owner's plan of 2026-12-09, step G6): BENCH.EXE is an app of the list above; the program
+# that runs its tests, GLBENCH.EXE, and the scenes' packs are DOSBench's (GLOSBENCH_DIR, config.mk), as they are built
+# there (`make -o deps glbench`: nothing is built there from here): GLBENCH.EXE to build/glos beside GLOS's other
+# programs from elsewhere, the packs to build/glos/BENCH (GLOS's BENCH folder; install.py takes GCANY and GTOWN, all
+# four with --bench-all; the stick and the CD carry all four). Without them, a line says so and nothing is copied:
+# BENCH then says that GLBENCH.EXE isn't there, and a scene whose pack isn't, that it isn't installed.
+GLOSBENCH_PACKS := GCANY GTOWN GHARB GFORS
+glosbench:
+	@if [ -f "$(GLOSBENCH_DIR)/build/dos/GLBENCH.EXE" ]; then \
+	  mkdir -p build/glos/BENCH && cp -pu "$(GLOSBENCH_DIR)/build/dos/GLBENCH.EXE" build/glos/GLBENCH.EXE || exit 1; \
+	  none=; for p in $(GLOSBENCH_PACKS); do \
+	    if [ -f "$(GLOSBENCH_DIR)/build/data/$$p.PAK" ]; then cp -pu "$(GLOSBENCH_DIR)/build/data/$$p.PAK" build/glos/BENCH/ || exit 1; \
+	    else none="$$none $$p.PAK"; fi; \
+	  done; [ -z "$$none" ] || echo "glosbench: not in $(GLOSBENCH_DIR)/build/data, so not copied:$$none"; \
+	else echo "glosbench: no GLBENCH.EXE in $(GLOSBENCH_DIR)/build/dos (DOSBench's glosbench branch, built): GLOS Bench's program and packs not copied"; fi
+apps: glosbench
 # The hovercraft game (phase F): its truth (apps/shared/hv*.c) and a picture drawn with RetroGPU's DOS-GL, as the
 # savers draw (no copy of it). Not a toolkit program: its window is DOS-GL's.
 HVCRAFT_SRCS := apps/hover/hvcraft.c apps/hover/hvsound.c apps/hover/hvlink.c apps/hover/lobby.c apps/shared/hvarena.c apps/shared/hvgame.c \

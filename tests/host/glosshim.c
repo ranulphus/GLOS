@@ -1372,6 +1372,24 @@ glos_handle glos_job_run(const char *command, const char *dir, const char *env, 
     last_error = flags & GLOS_RUNF_DETACH ? 0 : GLOS_E_REFUSED;
     return 0;
 }
+/* (2026-12-10, GLOS Bench) A job with every detail: posted, and nothing runs (its handle never hears of an end):
+   a script stops at "the job was posted"; GLOS's suites run it for real. */
+glos_handle glos_job_start(struct glos_job_run *run)
+{
+    static unsigned jobs;
+    if (!run || !run->command) {
+        last_error = GLOS_E_ARGUMENT;
+        return 0;
+    }
+    if (run->flags & GLOS_RUNF_DETACH) {
+        last_error = 0;
+        return 0;
+    }
+    last_error = 0;
+    run->id = ++jobs;
+    run->handle = 0x7600u + (jobs & 0xFF);
+    return run->handle;
+}
 __attribute__((weak)) int glos_job_read(glos_handle job, unsigned stream, void *buf, unsigned room) { (void)job, (void)stream, (void)buf, (void)room; return -1; }
 int glos_job_keys(glos_handle job, const unsigned short *k, unsigned n) { (void)job, (void)k, (void)n; return -1; }
 /* (2.15, N6e) No native machines on the host: no picture. */
@@ -1652,6 +1670,9 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         y.mixer_rate = 22050, y.streams = 1;
         y.agent = 1;
         strcpy(y.card, "Matrox G200"), strcpy(y.nic, "NE2000 PCI"), strcpy(y.hostname, "glos");
+        /* (2.21: the CPU, made up as bench-g400's; its rating as CPURATE might give it, the reference provisional) */
+        y.cpu_signature = 0x652, y.cpu_mhz = 350, y.cpu_rating = 6, y.cpu_rating_time = 1796947200u;
+        strcpy(y.cpu_rating_ref, "provisional"), strcpy(y.cpu_name, "Intel Pentium II");
         memcpy(out, &y, sizeof y);
         if (length)
             *length = sizeof y;
@@ -1672,6 +1693,17 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return 0;
     }
     return GLOS_E_ARGUMENT;
+}
+
+unsigned glos_cpu_rating(unsigned *when)        /* (2.21: as libglos's, from SYSTEM's figures above) */
+{
+    struct glos_sys_system y;
+    memset(&y, 0, sizeof y);
+    if (glos_sys_stat(GLOS_STAT_SYSTEM, &y, sizeof y, NULL, NULL) != 0)
+        return 0;
+    if (when)
+        *when = y.cpu_rating_time;
+    return y.cpu_rating;
 }
 
 int glos_programs(struct glos_program *out, unsigned room, unsigned *count)

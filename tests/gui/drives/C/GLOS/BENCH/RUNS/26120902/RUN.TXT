@@ -1,0 +1,11 @@
+; GLOS Bench's run (BENCH.EXE): GLBENCH's records are RESULTS.TXT, its output GLBENCH.LOG
+; (a fixture of GLOS's GUI tests: made-up figures)
+started=2026-12-09 16:42:10
+preset=default
+tests=GCANY,GTOWN,GHARB,GFORS,GF1FLT,GF1FIL,GF1MTX,GF1ZON,GF2M16,GF2HL1,GF3UPL,GF4D1,GF5S3T,GF5DOT,GF5FP,GF5OCC
+cpu=Intel Pentium III
+mhz=600
+cpu_rating=7
+cpu_ref=provisional
+ended=2026-12-09 16:49:57
+code=0

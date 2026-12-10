@@ -134,7 +134,8 @@ optdir() { sed -n "s|^$1 *?= *\$(HOME)/||p" config.mk; }
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" "$box"
        .cache/mga-glide/86box/roms .cache/mga-glide/loopa .cache/mga-glide/dl .cache/mga-glide/games
        .cache/mga-glide/glos .cache/mga-glide/fixtures/games FifthWheel/build/dos/FWHEEL.EXE FifthWheel/build/data/WORLD.PAK
-       RetroGPU/gl/build/exe RetroGPU/gl/build/doom RetroGPU/gl/build/duke3d RetroGPU/gl/build/lib)
+       RetroGPU/gl/build/exe RetroGPU/gl/build/doom RetroGPU/gl/build/duke3d RetroGPU/gl/build/lib
+       DOSBench/build/dos/GLBENCH.EXE DOSBench/build/data/GCANY.PAK)  # (GLOS Bench: loopa-desk's smoke run)
 present=()
 for p in "${paths[@]}"; do
     case "$p" in

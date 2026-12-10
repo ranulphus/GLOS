@@ -1,0 +1,16 @@
+# GLOS Bench (apps/bench; step G6): the System page: the card and its feature tier as the newest run with records
+# found them (tests/gui/drives/C/GLOS/BENCH's DX6 card), the CPU, its clock and rating, GLOS, where runs run (the
+# machine's own figures masked: the host's are made up); F1's words on what GLOS Bench is.
+run BENCH.EXE -dir C:\GLOS\BENCH
+wait "GLOS Bench"
+key ctrl+tab
+key ctrl+tab
+shot system "GLOS Bench" 90 92 500 76
+key f1
+wait "What is GLOS Bench?"
+shot about "What is GLOS Bench?"
+key enter
+gone "What is GLOS Bench?"
+key alt+f4
+gone "GLOS Bench"
+expect BENCH end

@@ -52,7 +52,7 @@ static const struct { const char *title, *exe; int kind, desk; } apps[] = {
     { "PDF Viewer", "PDF.EXE", IC_IMAGES, 0 }, { "Games", "GAMES.EXE", IC_GAME, 0 }, { "Chat", "CHAT.EXE", IC_NETWORK, 0 },
     { "Web Reader", "WEB.EXE", IC_NETWORK, 0 }, { "Disk Tools", "DISKS.EXE", IC_TOOL, 0 },
     { "Help", "HELP.EXE", IC_TEXT, 0 }, { "Fall Line", "SKI.EXE", IC_GAME, 0 },
-    { "Cushion", "HVCRAFT.EXE", IC_GAME, 0 } };
+    { "Cushion", "HVCRAFT.EXE", IC_GAME, 0 }, { "GLOS Bench", "BENCH.EXE", IC_MONITOR, 0 } };
 #define NAPPS ((int)(sizeof apps / sizeof *apps))
 
 static void say(const char *what, const char *a)
