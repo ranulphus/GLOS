@@ -1208,7 +1208,8 @@ def dos4g_case(profile, card):
     that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
     its exit code (3) both ways. In a machine DOS/16M (DOS/4GW's loader) looked down the vector table for two vectors
     alike and searched for ever, each vector being at an ARPL of its own (DOS Ports' original Duke v1.5 on bench A);
-    the vectors nothing answers now share one IRET (kernel/vm/ndm.c's vec_unused)."""
+    the vectors nothing answers now share one IRET (kernel/vm/ndm.c's vec_unused). Its DAC by REP OUTSB/INSB: a
+    client's string I/O in a machine faulted (Duke v1.5's VBE_setPalette) until the host's #GP handled it."""
     name = "dos4g-" + profile
     exe, ext = (os.path.join(ROOT, "build/ow/dos4g", n) for n in ("D4GHI.EXE", "DOS4GW.EXE"))
     agent = Agent(name, profile, card, ["--file", exe + "=/TEST/D4GHI.EXE", "--file", ext + "=/TEST/DOS4GW.EXE",
@@ -1229,7 +1230,7 @@ def dos4g_case(profile, card):
     except subprocess.TimeoutExpired:
         pass
     text = agent.wait()
-    want = "D4GHI hello argc=2 arg=abc"
+    want = "D4GHI hello argc=2 arg=abc"          # (and code 3: its DAC's entries read back alike, REP OUTSB/INSB)
     checks = {
         "inputs": os.path.exists(exe) and os.path.exists(ext),
         "sysvm": got.get("sysvm", (0, ""))[0] == 3 and "GLOS-SESSION begin" in text      # (glos run's job: its output
@@ -1237,7 +1238,8 @@ def dos4g_case(profile, card):
         "clean": "GLOS-PANIC" not in text,
     }
     if NATIVE:
-        checks["machine"] = got.get("machine", (0, ""))[0] == 3 and want in got.get("machine", (0, ""))[1]
+        checks["machine"] = got.get("machine", (0, ""))[0] == 3 and want in got.get("machine", (0, ""))[1] \
+            and "D4GHI dac=ok" in got.get("machine", (0, ""))[1]
         checks["in-a-machine"] = "GLOS-NDOS start prog=D4GHI.EXE" in text \
             and bool(re.search(r"GLOS-NDOS end prog=D4GHI\.EXE code=3 why=int21-4c", text))
     bad = [k for k, v in checks.items() if not v]

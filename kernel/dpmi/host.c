@@ -902,6 +902,41 @@ static int at_return(const struct trapframe *tf)
            && tf->eip < TR_RET10 + NENTRY;
 }
 
+
+/* (2026-12-10) A machine's DPMI client's INS or OUTS, one or a REP's count (ECX or CX by its address size): its
+   machine's ports (N6d), ES:EDI or the segment's ESI, forward or back by DF. Original Duke Nukem 3D v1.5's
+   VBE_setPalette writes its 768 palette bytes to 3C9h by REP OUTSB, which faulted in a machine (DOS Ports, bench A).
+   0; -1 where its memory is outside its segment's limit (its exception then, as the CPU's: the registers as far as
+   the instruction got). */
+static int pm_string_io(struct trapframe *tf, const struct v86insn *in)
+{
+    u32 port = tf->edx & 0xFFFF, w = in->width, mask = in->adsize == 4 ? 0xFFFFFFFFu : 0xFFFFu;
+    u32 n = in->rep ? tf->ecx & mask : 1, k;
+    u32 step = (tf->eflags & 0x400) ? (u32)-(int)w : w;
+    u16 sel = in->kind == V86_INS ? (u16)tf->es
+              : (u16)(in->seg == 0 ? tf->es : in->seg == 1 ? tf->cs : in->seg == 2 ? tf->ss : in->seg == 4 ? tf->fs
+                      : in->seg == 5 ? tf->gs : tf->ds);
+
+    for (k = 0; k < n; k++) {
+        u32 v = 0;
+
+        if (in->kind == V86_INS) {
+            v = ndm_port_in(port, w);
+            if (user_wr(sel, tf->edi & mask, &v, w) != 0)
+                return -1;
+            tf->edi = (tf->edi & ~mask) | ((tf->edi + step) & mask);
+        } else {
+            if (user_rd(sel, tf->esi & mask, &v, w) != 0)
+                return -1;
+            ndm_port_out(port, v, w);
+            tf->esi = (tf->esi & ~mask) | ((tf->esi + step) & mask);
+        }
+        if (in->rep)
+            tf->ecx = (tf->ecx & ~mask) | ((tf->ecx - 1) & mask);
+    }
+    return 0;
+}
+
 static void general_protection(struct trapframe *tf)
 {
     struct v86insn in;
@@ -962,6 +997,13 @@ static void general_protection(struct trapframe *tf)
             ndm_port_out(port, tf->eax, in.width);
         else
             vdev_out((u16)port, tf->eax, in.width);
+        break;
+    case V86_INS:
+    case V86_OUTS:
+        if (app_cur() || !mach() || pm_string_io(tf, &in) != 0) {
+            dpmi_exception(tf);
+            return;
+        }
         break;
     default:
         dpmi_exception(tf);
