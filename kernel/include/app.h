@@ -27,7 +27,12 @@ int glos_api(struct trapframe *tf);
 /* On the VM thread, from the program's trap. */
 int app_init(struct trapframe *tf, int asked, u32 *id);      /* the checks and the memory: 0, or a
                                            GLOS_INIT_ reason (the same numbers as 2.0's GLOS_WHY_) */
-void app_detach(struct trapframe *tf);  /* the frame goes to the app's thread; this one to the stub */
+void app_detach(struct trapframe *tf);
+/* (N6g.6b) A native machine's DPMI client made an app on its machine's own thread: the same checks (not nested,
+   32-bit), no thread of its own and nothing moved from the system VM. 0, or GLOS_WHY_*; and its end with the
+   machine's (ndm.c's end()): its windows, handles, jobs and the rest, as an app thread's end has them. */
+int app_init_machine(void *machine, const char *prog, u32 *id);
+void app_machine_gone(struct app *a);  /* the frame goes to the app's thread; this one to the stub */
 int app_force(struct trapframe *tf);    /* glos run --app: at a return to the session's client; 1: it is an app now */
 
 /* On an app's thread, from its traps (the DPMI host). */

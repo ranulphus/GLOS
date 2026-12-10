@@ -66,6 +66,7 @@
 #include "midi.h"
 #include "mixer.h"
 #include "mm.h"
+#include "ndm.h"
 #include "session.h"
 #include "sock.h"
 #include "timer.h"
@@ -599,6 +600,77 @@ static void app_main(void *arg)
     frame_start(&a->start, current->stack_top);
 }
 
+/* (N6g.6b) A native machine's client made an app on the machine's own thread (app.h) */
+int app_init_machine(void *machine, const char *prog, u32 *id)
+{
+    struct dpmi_ctx *c = dctx;
+    struct app *a;
+    u32 i, f;
+    if (!c || c->app || ndm_app(machine))
+        return GLOS_WHY_ALREADY;
+    if (c->nlv != 1 || c->npe || c->lstack_use || rm_nesting())
+        return GLOS_WHY_NESTED;
+    if (!c->bits32)
+        return GLOS_WHY_16BIT;
+    if (napps >= MAX_APPS || !(a = kmalloc(sizeof *a)))
+        return GLOS_WHY_MEMORY;
+    memset(a, 0, sizeof *a);
+    if (api2_app_new(a) != 0) {
+        kfree(a);
+        return GLOS_WHY_MEMORY;
+    }
+    a->id = next_id++;
+    ksnprintf(a->tname, sizeof a->tname, "app%u", a->id);
+    a->thread = current;                        /* (its machine's: TU_NDOS still, its ports and DOS the machine's) */
+    a->ctx = c;
+    a->psp = c->psp;
+    a->machine = machine;
+    for (i = 0; prog && i < sizeof a->prog - 1 && prog[i]; i++)
+        a->prog[i] = prog[i];
+    f = irq_save();
+    a->next = apps;
+    apps = a;
+    napps++;
+    irq_restore(f);
+    c->app = a;
+    ndm_app_set(machine, a);
+    *id = a->id;
+    kprintf("GLOS-APP start id=%u prog=%s machine=%u\n", a->id, a->prog, ndm_id(machine));
+    return 0;
+}
+
+void app_machine_gone(struct app *a)
+{
+    struct app **pp;
+    u32 f = irq_save();
+    for (pp = &apps; *pp && *pp != a; pp = &(*pp)->next) ;
+    if (*pp) {
+        *pp = a->next;
+        napps--;
+    }
+    irq_restore(f);
+    kprintf("GLOS-APP end id=%u prog=%s machine=%u\n", a->id, a->prog, ndm_id(a->machine));
+    desk_app_gone(a);
+    gpu_app_gone(a);
+    mixer_app_gone(a);
+    midi_app_gone(a);
+    agent_app_gone(a);
+    watch_app_gone(a);
+    sock_app_gone(a);
+    desk_shell(a, 0);
+    if (a->v2)
+        api2_app_gone(a);
+    if (a->ctx && a->ctx->app == a)
+        a->ctx->app = 0;
+    ndm_app_set(a->machine, 0);
+    kfree(a);
+    f = irq_save();                             /* (glos exit / restart may be waiting for the last app to go:
+                                                   v86.c's app_count() wait, as app_thread_end's; a wake wants
+                                                   interrupts off, and ndm's end() has them on) */
+    vm_kick();
+    irq_restore(f);
+}
+
 /* ---- on the app's thread */
 
 static void app_thread_end(struct app *a)
@@ -815,6 +887,8 @@ void app_end_from_thread(struct app *a, u8 code, int killed)
 /* An interrupt of its own that could be given to it now. */
 static int irq_due(const struct app *a)
 {
+    if (a->machine)                             /* (N6g.6b) its machine's interrupts: its PIC (ndm.c), not a->pic */
+        return current == a->thread && current->vif && ndm_irq_pending(a->machine);
     return current == a->thread && current->vif && vpic_pending(&a->pic) && !hs_other(a);
 }
 
@@ -827,6 +901,18 @@ u32 app_sleep(struct app *a, u32 ticks)
     s32 left;
     if (!until)
         until = 1;
+    if (a->machine && current == a->thread && current->vif) {  /* (N6g.6b) a machine's app: its timer's next period
+                                                   at the latest, so its interrupts come on time (the caller's
+                                                   "again after its handler", as for an app's own interrupt) */
+        u32 slice = timer_ticks() + ndm_wait_slice(a->machine);
+        if ((s32)(slice - until) < 0) {
+            while ((left = (s32)(slice - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev
+                   && a->kb_kt == key)
+                thread_wait(&a->wq, slice);
+            left = (s32)(until - timer_ticks());
+            return left > 0 ? (u32)left : 0;
+        }
+    }
     while ((left = (s32)(until - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev && a->kb_kt == key)
         thread_wait(&a->wq, until);
     return left > 0 ? (u32)left : 0;
@@ -836,10 +922,11 @@ u32 app_sleep(struct app *a, u32 ticks)
 
 void app_event(struct app *a, const struct kevent *e)
 {
-    u32 f = irq_save();                         /* its keyboard and mouse, as a DOS program reads them */
-    if (e->type == KEV_KEY)
+    u32 f = irq_save();                         /* its keyboard and mouse, as a DOS program reads them (a machine's
+                                                   app: its machine's own, N6g.6b) */
+    if (e->type == KEV_KEY && !a->machine)
         appdev_key(a, e->key, (int)e->down, e->ch, e->mods);
-    else if (e->type == KEV_MOUSE)
+    else if (e->type == KEV_MOUSE && !a->machine)
         appdev_mouse(a, e->x, e->y, (s32)e->size, (s32)e->time, e->buttons);    /* (the desktop's: dx, dy there) */
     if (!a->v2 && e->type < DESK_EV_STATE) {    /* (a program made an app without asking has no events: its wait */
         a->wake++;                              /* ends, as for a key of the PC's) */
@@ -892,7 +979,8 @@ void app_tick(void)
         return;
     for (a = apps; a; a = a->next)
         if (a->ctx) {
-            appdev_tick(a);
+            if (!a->machine)                    /* (a machine's app's devices are its machine's: N6g.6b) */
+                appdev_tick(a);
             if (a->v2)
                 api2_tick(a);
         }
@@ -1258,6 +1346,9 @@ void app_kill(struct app *a, const char *why)
         a->kill = 1;
         kprintf("GLOS-APP kill id=%u reason=%s\n", a->id, why);
     }
+    if (a->machine)                             /* (N6g.6b) a machine's app: its machine ends (ndm.c), and its end
+                                                   the app's (app_machine_gone); a->kill ends its waits meanwhile */
+        ndm_kill(ndm_id(a->machine));
     if (a->adopted) {                           /* in the system VM: the kill there (v86.c), which ends its call */
         vm.kill_req = 1;
         vm.kill_reason = why;

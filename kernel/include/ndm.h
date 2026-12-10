@@ -44,6 +44,12 @@ struct dpmi_ctx;
 int ndm_thread_dpmi(const struct thread *t, struct dpmi_ctx **ctx);    /* (N6g.5, glos gdb) a machine's thread: 1 */
 int ndm_thread_ending(const struct thread *t);                          /* ... ending or gone */
 u32 ndm_id(const struct ndm *m);
+struct app;
+struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
+void ndm_app_set(void *m, struct app *a);
+const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
+int ndm_irq_pending(const void *m);             /* an interrupt raised on its PIC, or owed by its timer */
+u32 ndm_wait_slice(const void *m);              /* ticks to its timer's next period (1-55): an app's wait's slice */
 struct iso_vol;
 int ndm_cd_open(const struct iso_vol *v);      /* a machine has a file open on that CD volume (N6g.2) */
 /* Moves (mickeys) and buttons (bit 0 left, 1 right, 2 middle, as they are now) for machine id's mouse (NDOS MOUSE,

@@ -63,6 +63,7 @@
 #include "line.h"
 #include "mscdex.h"
 #include "cmdcom.h"
+#include "app.h"
 #include "cpurate.h"
 #include "../ndos/started.h"
 
@@ -295,6 +296,7 @@ struct ndm {
        top of the chain the learner walks (kernel/ndos/started.c) */
     char profile[13];
     u16 root_psp;
+    struct app *app;                    /* (N6g.6b) its DPMI client made an app (app_init_machine), or 0 */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -687,6 +689,18 @@ static void listed(struct ndm *m, int in)
 }
 
 u32 ndm_id(const struct ndm *m) { return m->id; }
+
+/* (N6g.6b) its client's app, the API's (api2_call); its interrupts as an app's wait sees them (app.c's irq_due:
+   raised on its PIC, or owed by its timer); and how long such a wait may sleep before its timer's next period */
+struct app *ndm_app(const void *m) { return m ? ((const struct ndm *)m)->app : 0; }
+void ndm_app_set(void *m, struct app *a) { if (m) ((struct ndm *)m)->app = a; }
+const char *ndm_prog(const void *m) { return m ? ((const struct ndm *)m)->name : ""; }
+int ndm_irq_pending(const void *m) { return vpic_pending(&((const struct ndm *)m)->pic) || ((const struct ndm *)m)->owed; }
+u32 ndm_wait_slice(const void *m)
+{
+    u32 t = vpit_until(&((const struct ndm *)m)->pit);
+    return t > 55 ? 55 : t ? t : 1;
+}
 
 /* (a viewer's copy against a machine's end: its window and frames go only when no copy is under way) */
 static struct kmutex view_mx;
@@ -1087,6 +1101,13 @@ static void end(struct ndm *m, int code, const char *why)
     if (mpu_owner == m) {
         mpu_owner = 0;
         midi_unlend(MIDI_MPU);
+    }
+    if (m->app) {                               /* (N6g.6b) its client's app first, while its context is there:
+                                                   its windows, handles, jobs, sockets (app_machine_gone) */
+        u32 fl = irq_save();
+        sti();
+        app_machine_gone(m->app);
+        irq_restore(fl);
     }
     dpmi_machine_end();                         /* (its DPMI client's context, if it has one: N6d) */
     sti();

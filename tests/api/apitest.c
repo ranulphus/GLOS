@@ -24,6 +24,8 @@
 #include <stdarg.h>
 #include <ctype.h>
 #include <dpmi.h>
+#include <go32.h>
+#include <sys/farptr.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -3668,13 +3670,12 @@ static int shell_mode(void)
    APITEST.EXE machine), the calls that need no app are answered as in the system VM, and INIT, DRAW_CACHE and a
    program's own calls (POST, NET) are refused (GLOS_E_REFUSED), not taken from the system VM's one session for a
    program that is not an app. HX-APITEST lines as the other modes; the exit code is the failures. */
-static int machine_mode(void)
+static int machine_mode(int hold)
 {
     struct glos_version v;
     struct glos_time t;
     struct glos_screen scr;
     struct glos_sys_system st;
-    struct glos_init in;
     struct glos_post p = { sizeof p, 1, 0, 0, 0, 0 };
     unsigned char buf[32];
     char lb[256], line[64];
@@ -3700,19 +3701,39 @@ static int machine_mode(void)
           count, st.machine);                   /* (2.22: the machine's number) */
     r = glos_sys_log(0, lb, sizeof lb, &next, 0);
     check("m-log", r > 0 && next > 0, "r=%d next=%u", r, next);
-    memset(&in, 0, sizeof in);                  /* (an app's: its DOS state the system VM's until N6g.6b) */
-    in.size = sizeof in;
-    in.major = 2;
-    r = glos_call(GLOS_CORE_INIT, &in);
-    check("m-init-refused", r == GLOS_E_REFUSED && glos_app() == 0, "r=%d", r);
     r = glos_cache(0xA0000, 4096, GLOS_CACHE_WC);
     check("m-cache-refused", r == GLOS_E_REFUSED, "r=%d", r);     /* (a machine's frame buffer: N6g.6c) */
     r = glos_call(GLOS_CORE_POST, &p);
-    check("m-post-refused", r == GLOS_E_REFUSED, "r=%d", r);
+    check("m-post-refused", r == GLOS_E_REFUSED, "r=%d", r);      /* (not an app yet) */
     r = glos_call(GLOS_NET_STATE, lb);
     check("m-net-refused", r == GLOS_E_REFUSED, "r=%d", r);       /* (not the system VM's one session) */
+    /* N6g.6b: an app on its machine's own thread; CORE's calls, its waits keeping the machine's timer going */
+    r = glos_init("API test", "apitest", "Tests");
+    check("m-init", r == 0 && glos_app() > 0, "r=%d app=%u", r, glos_app());
+    {
+        unsigned char ev[64];
+        unsigned long t0, t1;
+        int n;
+        check("m-post", glos_post(7, 1, 2, 3) == 0, 0);
+        n = glos_event(ev, sizeof ev, 500, 0);
+        check("m-event", n > 0, "n=%d", n);
+        t0 = _farpeekl(_dos_ds, 0x46C);
+        r = glos_sleep(500);
+        t1 = _farpeekl(_dos_ds, 0x46C);
+        check("m-sleep", r == 0 && t1 - t0 >= 7 && t1 - t0 <= 12, "r=%d ticks=%lu", r, t1 - t0);   /* (9 in 500 ms:
+                                                   its timer's interrupts came during the wait) */
+        r = glos_call(GLOS_WIN_CREATE, ev);
+        check("m-win-refused", r == GLOS_E_REFUSED, "r=%d", r);   /* (WIN: a later step of N6g.6b) */
+    }
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
+    if (hold) {                                 /* (machine hold) asleep as an app until GLOS ends it: glos exit's
+                                                   wait for the last app (a machine's app ends with its machine) */
+        snprintf(line, sizeof line, "HX-APITEST hold app=%u\r\n", glos_app());
+        com1(line);
+        for (;;)
+            glos_sleep(1000);
+    }
     return fails > 99 ? 99 : fails;
 }
 
@@ -3721,7 +3742,7 @@ int main(int argc, char **argv)
     char line[64];
     find_home(argv[0]);
     if (argc > 1 && !strcmp(argv[1], "machine"))
-        return machine_mode();
+        return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
     if (argc > 1 && !strcmp(argv[1], "shell"))
         return shell_mode();
     if (argc > 1 && !strcmp(argv[1], "store"))

@@ -128,6 +128,8 @@ struct app {
         char line[160];
         u8 len, lcr, ier, mcr, scr;
     } com;
+    void *machine;                              /* (N6g.6b) a native machine's app: its machine (struct ndm), whose
+                                                   thread is its thread and whose DOS is its DOS; 0 the system VM's */
 };
 
 /* api2.c: the API (include/glos/api.h; docs/v1/phase-b.md). */

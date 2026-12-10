@@ -72,3 +72,51 @@ asks anyway (a DOS-GL program pinned to a machine) runs without the API: no `GLO
 
 6a, then 6b's areas one by one (each pushed when its cases pass natively, with the smoke tier), then 6c. Each stage
 ends with GLOS's review of the API side and a gate. API version bumps follow GLOS's checklist (glos-api-bump).
+
+## N6g.6b, the design (draft, ROSS 2026-12-10, for GLOS's review)
+
+From app.c's app_init / app_detach: a system VM app gets a TU_APP thread of its own (`thread_new`), and
+`app_detach` moves the program's DOS state (DOS's current program, DTA, its vectors) out of the system VM into the
+app. In a machine none of that is needed:
+
+1. **INIT in a machine** (`app_init_machine`): the same checks (not nested: `nlv == 1`, no PE nesting, no callback;
+   32-bit; the machine's own program, or the one below its COMMAND.COM); an `app` with `a->thread = current` (the
+   machine's thread), `a->ctx = dctx`, `a->machine = m`; no `thread_new`, no `pending`, no `app_detach`: INIT
+   returns 0, not 1. `api2_session_gone(dctx)` as now.
+2. **app_cur()** on a machine's thread: the machine's app (`ndm_app(current->ctx)`), so every handler's `a` is it.
+   `dpmi_return` asks `mach()` first for a TU_NDOS thread (its pause and kill are the machine's, not
+   `app_return`'s).
+3. **DOS calls**: the client's INT 21h reaches its machine's DOS as now; `sys.*` and the VM thread's posting are
+   never used for an app with `a->machine` (each use guarded).
+4. **The end**: ndm's `end()` ends the app first (`app_gone`: its windows, handles, events, timers, its session),
+   then the DPMI context as now. Kill (`glos kill`, the desktop's) ends the machine; pause stops its thread.
+5. **Areas, in order**, each refused (GLOS_E_REFUSED) in a machine until opened, each with APITEST in a machine:
+   CORE (GET/SET/CLOSE/EVENT/POST/TIMER/SLEEP/YIELD), JOB, FS; then WIN and DRAW's window calls (not the GPU's);
+   then NET, AUDIO, CLIP/DND/SETTINGS, CAPTURE, IDLE, SECRETS, DEBUG; THREAD last.
+6. **Start**: a GLOS-APP-marked program goes to a machine only with the new setting on ([dos] apps_in_machines,
+   off by default; the owner turns it on after 6b).
+
+GLOS's answers (2026-12-10):
+- WIN and DRAW's window calls (CREATE..PRESENT, BLIT, a window's events) are class 2, after CORE/JOB/FS; DRAW_SCREEN
+  stays class 1, DRAW_GPU..WINVRAM and GPU_LOCK class 3.
+- The machine's thread stays TU_NDOS (not TU_APP: `cpu_io_reach(next->user != TU_APP)` would take its ports away;
+  its own port policy stays). `app_cur()` looks the machine's app up (`ndm_app(current->ctx)`, never a cast of
+  current->arg); `app_first()` is true for it (its exit ends the app, host.c's `if (a && !app_first())`; the GPU
+  safe-point calls pair).
+- No `a->pic` path for a machine's app (glos_api's "2: an interrupt due" is the app's own virtual PIC): its
+  interrupts stay its machine's (`ndm_pic`).
+- `app_each`'s broadcasts (desktop, theme, shutdown) reach it on `apps`: complete struct; ndm's end unlinks it first.
+- Nothing in the scheduler keys on TU_APP; pause maps onto the machine thread.
+- [dos] apps_in_machines shifts the settings' CP masks: gui-goldens and the control-panel cases.
+
+### N6g.6b step 1, CORE (ROSS 2026-12-10)
+
+- `app_init_machine` / `app_machine_gone` (app.c): the app on the machine's thread, linked on `apps`; its end in
+  ndm's `end()` before `dpmi_machine_end`, with app_thread_end's cleanups.
+- `api2_call`: `a = app_cur()`, else the machine's (`ndm_app`), `first` true for it; INIT in a machine returns 0.
+  Areas other than CORE: GLOS_E_REFUSED (JOB and FS next).
+- Its waits: `irq_due` asks the machine's PIC (and its timer's owed interrupt); `app_sleep` sleeps at most to the
+  machine's timer's next period (`ndm_wait_slice`), then returns "again after its handler".
+- `app_tick` and the key/mouse feed skip `appdev_*` for a machine's app: its devices are its machine's
+  (`appdev_tick` divided by a zero reload on the first try).
+- APITEST's machine mode: 16 cases (INIT, POST, EVENT, a 500 ms SLEEP with 7-12 BIOS ticks, WIN refused).

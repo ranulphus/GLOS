@@ -12,6 +12,7 @@
 #include "clock.h"
 #include "display.h"
 #include "dpmi.h"
+#include "ndm.h"
 #include "gpu.h"
 #include "idle.h"
 #include "io.h"
@@ -780,6 +781,37 @@ static int cache_call(struct trapframe *tf)     /* DRAW's CACHE: for any program
     return r ? a2_fail(tf, r) : a2_ok(tf, 0);
 }
 
+/* (N6g.6b) INIT for a native machine's client: an app on its machine's own thread (app_init_machine), not detached
+   to one of its own: 0 back to it, not 1 (api.c's "an app from its return") */
+static int init_machine(struct trapframe *tf)
+{
+    struct glos_init in;
+    struct app *a;
+    u32 size, id;
+    int r;
+    if (a2_rd(tf, &in, sizeof in, &size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (in.major != GLOS_MAJOR)
+        return a2_fail(tf, GLOS_E_VERSION);
+    if ((r = app_init_machine(dctx->machine, ndm_prog(dctx->machine), &id)) != 0) {
+        kprintf("GLOS-APP refuse psp=%04x machine=%u why=%d\n", dctx->psp, ndm_id(dctx->machine), r);
+        in.why = (u32)r;
+        a2_wr(tf, &in, sizeof in, size);
+        return a2_fail(tf, GLOS_E_INIT);
+    }
+    api2_session_gone(dctx);                    /* (what it had open as a program that was not an app: closed) */
+    a = ndm_app(dctx->machine);
+    a->terminal = (in.flags & GLOS_INIT_TERMINAL) != 0;
+    in.name[sizeof in.name - 1] = in.help[sizeof in.help - 1] = in.category[sizeof in.category - 1] = 0;
+    memcpy(a->v2->name, in.name, sizeof in.name);
+    memcpy(a->v2->help, in.help, sizeof in.help);
+    memcpy(a->v2->category, in.category, sizeof in.category);
+    in.app = id;
+    in.why = 0;
+    a2_wr(tf, &in, sizeof in, size);
+    return a2_ok(tf, 0);
+}
+
 /* CLOSE, GET and SET for a program that is not an app, of a handle NET gave it (api2sess.c). */
 int api2_session_core(struct app *a, struct trapframe *tf, u32 fn)
 {
@@ -793,10 +825,14 @@ int api2_call(struct trapframe *tf)
     int r, first, in_machine = dctx && dctx->machine;    /* (N6g.6a, the owner's of 2026-12-10: a machine's client
                                                    has the calls below that need no app, and is refused INIT,
                                                    DRAW_CACHE and the rest until N6g.6b/c: docs/v1/n6g6-plan.md) */
+    /* (N6g.6b) a machine's client's app, on its machine's thread: app_cur() is the system VM's apps' alone, the
+       DPMI host's branches by it */
+    if (!a && in_machine)
+        a = ndm_app(dctx->machine);
     if (fn == GLOS_CORE_VERSION)                /* (for any program, as the others below) */
         return version(tf);
-    if (fn == GLOS_CORE_INIT)                   /* (an app's: its DOS state the system VM's, app_detach) */
-        return in_machine ? a2_fail(tf, GLOS_E_REFUSED) : init(tf);
+    if (fn == GLOS_CORE_INIT)                   /* (a machine's: on its own thread, app_init_machine) */
+        return in_machine ? init_machine(tf) : init(tf);
     if (fn == GLOS_CORE_TICKS)
         return a2_ok(tf, now_ms());
     if (fn == GLOS_CORE_TIME)
@@ -809,7 +845,7 @@ int api2_call(struct trapframe *tf)
         return in_machine ? a2_fail(tf, GLOS_E_REFUSED) : cache_call(tf);
     if (fn == GLOS_SYS_STAT)                    /* (what GLOS knows of itself: GLOSLOG's, and any program's) */
         return api2_sys_stat(tf);
-    if (fn == GLOS_SYS_LOG && (!a || !a->v2))  /* (... and its log, as far as it has got) */
+    if (fn == GLOS_SYS_LOG && (!a || !a->v2 || a->machine))   /* (... and its log, as far as it has got) */
         return api2_sys_log(0, tf);
     /* (not the system VM's one session for a program that is not an app: a machine's would take it, api2sess.c) */
     if (!a && in_machine)
@@ -818,12 +854,14 @@ int api2_call(struct trapframe *tf)
         return api2_session_call(tf, fn, &r) ? r : a2_fail(tf, GLOS_E_NOT_APP);
     if (!a->v2)
         return a2_fail(tf, GLOS_E_NOT_APP);        /* (made an app without asking: it has no handles or events) */
+    if (a->machine && area != GLOS_AREA_CORE)
+        return a2_fail(tf, GLOS_E_REFUSED);        /* (N6g.6b: the areas opened in a machine so far: CORE) */
     if (area > GLOS_AREA_SHELL && area != GLOS_AREA_THREAD && area != GLOS_AREA_SETTINGS && area != GLOS_AREA_IDLE
         && area != GLOS_AREA_CLIP && area != GLOS_AREA_DND && area != GLOS_AREA_FS && area != GLOS_AREA_JOB
         && area != GLOS_AREA_SYS && area != GLOS_AREA_AUDIO && area != GLOS_AREA_NET && area != GLOS_AREA_CAPTURE
         && area != GLOS_AREA_DEBUG && area != GLOS_AREA_SECRETS)
         return a2_fail(tf, GLOS_E_FUNCTION);       /* (the other areas come with phase B's later steps) */
-    first = app_first();
+    first = a->machine ? 1 : app_first();       /* (a machine's app: its thread its first, N6g.6b) */
     if (!first && area == GLOS_AREA_DRAW && n >= (GLOS_DRAW_GPU & 0xFF) && n <= (GLOS_DRAW_WINVRAM & 0xFF))
         return a2_fail(tf, GLOS_E_REFUSED);        /* (the GPU is the first thread's alone: supervisor.md 12.7) */
     if (fn == GLOS_DRAW_GPU_LOCK)               /* (not a safe point: the lock is being taken, not left) */

@@ -1214,29 +1214,49 @@ def vifdirect_case(profile, card, where="machine"):
 
 def api_machine_case(profile, card):
     """(N6g.6a, 2026-12-10; docs/v1/n6g6-plan.md) APITEST machine as a native machine's DPMI client (glos ndos run:
-    its GLOS-APP mark would send a plain line to the system VM): the API's calls that need no app answered, and INIT,
-    DRAW_CACHE and a program's own calls (POST, NET) refused with GLOS_E_REFUSED, not the system VM's one session."""
+    its GLOS-APP mark would send a plain line to the system VM): the API's calls that need no app answered, and
+    DRAW_CACHE and a non-app's own calls (POST, NET) refused with GLOS_E_REFUSED, not the system VM's one session;
+    then (N6g.6b) INIT makes it an app on its machine's thread: CORE's POST/EVENT, a SLEEP during which its timer
+    keeps ticking, WIN refused for now; its app gone with its machine. Then once more, held asleep as an app
+    (APITEST machine hold): glos exit kills the app, which ends its machine, and the exit's wait for the last app
+    ends (GLOS's review of N6g.6b step 1: a machine's app ignored its kill)."""
     name = "apimach-" + profile
     if not NATIVE:
         return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % name, True
     exe = os.path.join(ROOT, "build/dj/APITEST.EXE")
     agent = Agent(name, profile, card, ["--file", exe + "=/TEST/APITEST.EXE", "--cmd", "SERSAY HX-START apimach",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
-    rc = None
+    rc, held = None, False
     try:
         if agent.listening():
             rc, _, _ = agent.ssh("glos ndos run C:\\TEST\\APITEST.EXE machine", timeout=300)
-            agent.ssh("glos exit")
+            th = threading.Thread(target=lambda: subprocess.run(    # (a connection of its own: glos exit closes
+                agent._opts + ["glos@127.0.0.1", "glos ndos run C:\\TEST\\APITEST.EXE machine hold"],  # the shared
+                capture_output=True, timeout=600), daemon=True)  # one, and with it the session's machine)
+            th.start()
+            for _ in range(60):                 # (its cases again, then asleep as an app: glos ps lists it)
+                if "APITEST" in agent.ssh("glos ps", timeout=60)[1].upper():
+                    held = True
+                    break
+                time.sleep(2)
+            time.sleep(5)                       # (its second run's cases, about a second: then its long sleep)
+            agent.ssh("glos exit", timeout=300)
     except subprocess.TimeoutExpired:
         pass
     text = agent.wait()
     cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", text)
-    done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", text)
+    dones = re.findall(r"HX-APITEST done pass=(\d+) fail=(\d+)", text)
     bad = [c[0] + c[2][:60] for c in cases if c[1] != "1"]
     checks = {
         "exe": os.path.exists(exe),
         "in-a-machine": "GLOS-NDOS start prog=APITEST.EXE" in text,
-        "cases": len(cases) == 12 and done is not None and done.group(2) == "0",
+        "cases": len(cases) == 32 and len(dones) == 2 and all(d[1] == "0" for d in dones),
+        "app": len(re.findall(r"GLOS-APP start id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2     # (N6g.6b: an
+               and len(re.findall(r"GLOS-APP end id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2,  # app on
+                                                                                  # its machine's thread, gone with it)
+        "held": held and "HX-APITEST hold app=" in text,
+        "exit-killed": bool(re.search(r"GLOS-APP kill id=\d+ reason=", text))   # (glos exit: the held app's
+                       and "GLOS-NDOS kill id=" in text and hx_done(text),        # machine ended, the exit too)
         "exit": rc == 0,
         "clean": "GLOS-PANIC" not in text,
     }
