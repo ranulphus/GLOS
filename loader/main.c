@@ -1776,6 +1776,24 @@ static void read_next(void)
    since one last ran two minutes (the kernel sets it back to 0 then). Before this start: two that never got there,
    and GLOSK.PRV is in the folder: this start is GLOSK.PRV's, said, and it stays so (the kernel leaves the count be)
    until `glos boot usual`. The count overwritten in place, its one sector. With no STARTS: no count, no fallback. */
+/* The start count as the last start left it (read_starts writes it on later): -1 none. */
+static int starts_peek(void)
+{
+    static unsigned char raw[512];
+    char path[140], *p;
+    unsigned long lba;
+
+    if (!boot_dir[0])
+        return -1;
+    sprintf(path, "%sSTARTS", boot_dir);
+    if (native_file_sector(path, &lba) != 0 || native_sector(lba, raw) != 0)
+        return -1;
+    raw[511] = 0;
+    if (strncmp((char *)raw, "GLOS-STARTS ", 12) || !(p = strstr((char *)raw, "count=")))
+        return -1;
+    return atoi(p + 6);
+}
+
 static void read_starts(void)
 {
     static unsigned char raw[512];
@@ -1908,19 +1926,52 @@ static unsigned rtc_seconds(void)
     return (n & 0x04) ? v % 60 : ((v >> 4) * 10 + (v & 15)) % 60;     /* (BCD unless register B says binary) */
 }
 
-/* The keyboard: the BIOS's next key (AX of INT 16h 00h), or 0 if none waits. */
+/* COM1 as the loader's console too (the native rescue, the owner's choice of 2026-12-09: the PC's own serial port,
+   no driver): a terminal on a null-modem cable sees the menu's lines (the log is COM1's already) and types its keys.
+   A byte as a key: Enter, Esc, a digit, ESC [ A / B (an xterm's arrows) as the keyboard's; 0 if none waits. */
+static int com1_here(void) { return inp(0x3FD) != 0xFF; }
+
+static int com1_byte(unsigned wait_ticks)
+{
+    unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
+    do
+        if (inp(0x3FD) & 0x01)
+            return inp(0x3F8);
+    while (*ticks - t0 < wait_ticks);
+    return -1;
+}
+
+static unsigned com1_key(void)
+{
+    int c;
+    if (!com1_here() || (c = com1_byte(0)) < 0)
+        return 0;
+    if (c == '\r' || c == '\n')
+        return 0x1C0D;
+    if (c == 0x1B) {                            /* (an arrow's ESC [ A, or Esc alone) */
+        if (com1_byte(2) != '[')
+            return 0x011B;
+        c = com1_byte(2);
+        return c == 'A' ? 0x4800 : c == 'B' ? 0x5000 : 0xFFFF;
+    }
+    return (unsigned)c;
+}
+
+/* The keyboard: the BIOS's next key (AX of INT 16h 00h), else COM1's; 0 if none waits. */
 static unsigned menu_key(void)
 {
     union REGS r;
 
     if (*(unsigned __far *)MK_FP(0x40, 0x1A) == *(unsigned __far *)MK_FP(0x40, 0x1C))
-        return 0;                               /* (the BIOS's keyboard buffer: empty) */
+        return com1_key();                      /* (the BIOS's keyboard buffer: empty) */
     r.h.ah = 0x00;
     int86(0x16, &r, &r);
     return r.x.ax ? r.x.ax : 0xFFFF;
 }
 
 /* F8's dialog, "Start GLOS how?" (the owner's entries, 2026-12-01): the option chosen (OPT_*), or -1 (Esc: back). */
+static int com1_hot;                            /* (the menu opened from COM1: its dialog gives up after 30 s) */
+
 static int native_options(const char *gname)
 {
     static const char *const item[OPT_N] = { "Normal start", "Safe start", "Safe start, console only",
@@ -1934,10 +1985,21 @@ static int native_options(const char *gname)
     unsigned x0 = 6, w = 68, h = OPT_N + 6, y0 = (25 - h) / 2, i, key;
     int sel = 0, was = -1;
 
+    unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
+
     menu_frame(gname, " \x18\x19 Choose   Enter Start   1-5 That one   Esc Back");
     menu_dialog(x0, y0, w, h, "Start GLOS how?");
     log_line("GLOS-BOOT options shown");
+    for (i = 0; i < OPT_N; i++)                 /* (for a terminal on COM1, which sees no screen) */
+        log_line("  %u  %s: %s", i + 1, item[i], about[i]);
+    log_line("Press 1 to %u (Enter: %s; Esc: back)%s", OPT_N, item[0], com1_hot ? ", or the normal start in 30 s" : "");
     for (;;) {
+        if (com1_hot && *ticks - t0 > 30u * 182u / 10u) {     /* (opened from COM1: a stray byte on the line
+                                                   never holds an unattended PC at this dialog) */
+            log_line("GLOS-BOOT options timeout: normal");
+            sel = 0;
+            break;
+        }
         if (sel != was) {
             for (i = 0; i < OPT_N; i++) {
                 char row[40];
@@ -1995,6 +2057,10 @@ static int boot_hotkey(void)
             f8 = 1;
     if (f8)
         *(unsigned __far *)MK_FP(0x40, 0x1A) = tail;    /* (the keys tapped then: not the menu's) */
+    if (!f8 && com1_here() && (inp(0x3FD) & 0x01)) {   /* (a key on COM1's terminal as GLOS started: its options) */
+        while (com1_byte(1) >= 0) ;
+        f8 = com1_hot = 1;
+    }
     return f8 || (*(unsigned char __far *)MK_FP(0x40, 0x17) & 0x03);
 }
 
@@ -2023,8 +2089,23 @@ static void native_menu(void)
     const char *gname = boot_glos_name[0] ? boot_glos_name : "GLOS";
     int hot = boot_hotkey(), opt;
 
+    if (!hot && starts_peek() >= 1 && com1_here()) {  /* (the last start never came up: ten seconds for COM1's
+                                                   terminal to ask for the options; none on a start that went well) */
+        unsigned long __far *ticks = (unsigned long __far *)MK_FP(0x40, 0x6C), t0 = *ticks;
+        log_line("GLOS's last start didn't come up: press a key on COM1 (or F8 here) within 10 seconds for its options");
+        while (!hot && *ticks - t0 < 182) {
+            if (com1_key())
+                hot = com1_hot = 1;
+            else if (*(unsigned __far *)MK_FP(0x40, 0x1A) != *(unsigned __far *)MK_FP(0x40, 0x1C)) {
+                union REGS r;
+                r.h.ah = 0x00;
+                int86(0x16, &r, &r);
+                hot = r.x.ax == 0x4200;         /* (F8 at the keyboard; another key passes) */
+            }
+        }
+    }
     if (hot)
-        log_line("GLOS-BOOT menu hotkey");
+        log_line("GLOS-BOOT menu hotkey%s", com1_hot ? " com1=1" : "");
     if (native_systems(hot) || !hot)
         return;
     video_mode3(0);                             /* GLOS alone, F8 or Shift: how it starts */

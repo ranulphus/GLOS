@@ -2891,6 +2891,7 @@ def bootrescue_case(profile, card):
     checks = {
         "once": "GLOS-BOOT next=glos normal kernel=GLOSK.NEW used=yes" in text
                 and b1.strip() == "boot kernel=other starts=2 previous=GLOSK.PRV",
+        "window": "GLOS's last start didn't come up: press a key on COM1" in text,   # (COM1's 10 s, unanswered)
         "fallback": "GLOS-BOOT fallback kernel=GLOSK.PRV starts=2" in text
                     and b2.strip() == "boot kernel=other starts=3 previous=GLOSK.PRV",
         "usual": "GLOS-BOOT starts count=0: glos boot usual" in text
