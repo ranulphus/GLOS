@@ -15,8 +15,9 @@ linear space (mm-kernel-lin) or vif-stuck: the faults that make no other noise. 
 LOOPA_MAX_VMS's slots as every run's are (run.py), and nothing starts while a merge gate runs on this machine
 (SMOKE_FORCE=1 starts anyway).
 
-A profile runs in a process of its own (--one NAME), so that native ones (LOOPA_NATIVE=1: jobs.py reads it when
-it is imported) and hosted ones go side by side."""
+A profile runs in a process of its own (--one NAME), LOOPA_NATIVE=1 set for it (jobs.py reads it when it is
+imported). Every profile boots natively (hosted mode's end, step 6: docs/v1/native-dos.md); the two "native-"
+ones also run the DOS personality's checks (NDOSTEST, DOSDIFF, CONTEST), once on each machine."""
 import argparse
 import concurrent.futures
 import os
@@ -30,7 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 
-# name: (machine, network card, display card, desktop bits or 0, native, sound, GLOS.EXE's flags)
+# name: (machine, network card, display card, desktop bits or 0, the DOS checks, sound, GLOS.EXE's flags); all native
 PROFILES = {
     "bf6-g400": ("bf6", "ne2kpci", "g400", 32, False, None, ""),
     "bf6-vbe8": ("bf6", "ne2kpci", "vbe", 8, False, None, ""),
@@ -70,7 +71,7 @@ class Profile:
         import jobs                             # (here: LOOPA_NATIVE is set for a native one before this)
         self.jobs = jobs
         self.name = name
-        (self.machine, self.net, self.vcard, self.bits, self.native, self.sound, self.flags) = PROFILES[name]
+        (self.machine, self.net, self.vcard, self.bits, self.dos, self.sound, self.flags) = PROFILES[name]
         self.out = os.path.join(ROOT, "out", "smoke-" + name)
         os.makedirs(self.out, exist_ok=True)
         self.boots, self.agent, self.logs = 0, None, []
@@ -78,7 +79,7 @@ class Profile:
     def files(self):
         f = ["build/ow/dos/ECHOARGS.EXE", "build/ow/dos/SESSTEST.EXE", "build/ow/dos/TIMECHK.EXE",
              "build/dj/NETTEST.EXE", "build/dj/APITEST.EXE"]
-        if self.native:
+        if self.dos:
             f += ["build/ow/dos/NDOSTEST.EXE", "build/ow/dos/DOSDIFF.EXE", "build/ow/dos/CONTEST.EXE"]
         if self.bits:
             f += ["build/apps/CALC.EXE", "sdk/gui/fonts/SMOOTH.DAT", "sdk/gui/fonts/FONTS.DAT",
@@ -199,7 +200,7 @@ class Profile:
         cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)", serial)
         done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", serial)
         bad = [c for c, k in cases if k != "1"]
-        known = APITEST_KNOWN_NATIVE if self.native else {}
+        known = APITEST_KNOWN_NATIVE
         unexpected = [c for c in bad if c not in known]
         fixed = [c for c in known if c not in bad and any(c == x for x, _ in cases)]
         ok = bool(done) and len(cases) >= 100 and not unexpected and int(done.group(2)) == len(bad)
@@ -234,7 +235,7 @@ class Profile:
 
     def s_dosdiff(self):
         """GLOS's own DOS against MS-DOS 7.1's answers (tests/dos/dosdiff.msdos71.txt), every line."""
-        if not self.native:
+        if not self.dos:
             return None
         rc, o, e = self.ssh("C:\\TEST\\DOSDIFF.EXE", timeout=300)
         diffs = self.jobs.dosdiff_compare(o)
@@ -243,7 +244,7 @@ class Profile:
 
     def s_ndostest(self):
         """NDOSTEST (Open Watcom's C library on GLOS's DOS: files, folders, searches, memory, a spawn)."""
-        if not self.native:
+        if not self.dos:
             return None
         t0 = time.time()                        # (it checks the date: the clock set by SNTP first, as nboot2 waits)
         while time.time() - t0 < 120 and "GLOS-TIME set by=sntp" not in self.agent.log():
@@ -354,7 +355,7 @@ def main():
     os.chdir(ROOT)
     if a.list:
         for n, p in PROFILES.items():
-            print("%-14s %s %s %s%s%s" % (n, p[0], p[1], p[2], " native" if p[4] else "",
+            print("%-14s %s %s %s%s%s" % (n, p[0], p[1], p[2], " dos-checks" if p[4] else "",
                                           (" " + p[5] + p[6]) if p[5] else ""))
         print("steps: " + " ".join(Profile.STEPS))
         return 0
@@ -384,10 +385,7 @@ def main():
 
     def one(n):
         env = dict(os.environ)
-        if PROFILES[n][4]:
-            env["LOOPA_NATIVE"] = "1"
-        else:
-            env.pop("LOOPA_NATIVE", None)
+        env["LOOPA_NATIVE"] = "1"               # (every profile native: hosted mode's end, step 6)
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "--one", n]
                            + (["--steps", a.steps] if a.steps else []), env=env, capture_output=True, text=True)
         return n, p.returncode, p.stdout + p.stderr[-2000:]
