@@ -1035,8 +1035,10 @@ static void files(unsigned many)
         if ((fd = _creat(name, 0)) < 0)
             break;
         _close(fd);
-        if (i % 200 == 199)
-            com1("HX-APITEST making\r\n");             /* (Loop A takes a long silence for a hang) */
+        if (i % 50 == 49)                       /* (Loop A takes a minute's silence for a hang: natively on the
+                                                   486, 2026-12-10, a create in a folder of 1,300 files took 255 ms,
+                                                   each one a scan of the folder, so 200 between lines ran over) */
+            com1("HX-APITEST making\r\n");
     }
     n = i;
     memset(seen, 0, sizeof seen);
@@ -1079,7 +1081,7 @@ static void files(unsigned many)
     for (i = 0; i < many; i++) {
         snprintf(name, sizeof name, "C:\\OUT\\MANY\\F%04u.TMP", i);
         remove(name);
-        if (i % 200 == 199)
+        if (i % 50 == 49)
             com1("HX-APITEST removing\r\n");
     }
     rmdir("C:\\OUT\\MANY");

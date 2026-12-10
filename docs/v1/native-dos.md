@@ -2552,8 +2552,14 @@ step 3, not with this step. What goes is a thinner layer:
    - **As built so far (2026-12-10):** the smoke tier boots every profile natively (f78cfa4a); the gate's lists
      no longer have loopa-hosted and loopa-m1 (both stay make targets until step 7), now that the native rescue
      is on main and p4cuda starts natively (step 4: GLOS's boot sector written by SETUP's make_bootable through
-     DOS, GRUB chain-loading it; its 'glos-hosted' entry kept while hosted GLOS lasts). Still to do in step 6:
-     jobs.py's hosted halves, retired or made native.
+     DOS, GRUB chain-loading it; its 'glos-hosted' entry kept while hosted GLOS lasts). jobs.py's hosted halves
+     (2026-12-10): of the 43 cases every native gate skipped as hosted only, the 39 HIMEMX boots (GLOS above
+     HIMEMX: natively no DOS below it) are no longer listed natively (BOOTS natively the default alone); the api and
+     xfer suites' 486 combos, HIMEMX boots, are the default natively (HX486), so the 486's api and long-name cases
+     run natively at all; `/RTLCPLUS` passes to the native loader (its flag_arg had it already), so the RTL8139C+
+     C+ cases (ssh, reboot, net) run natively; `restart_case` (RUN.BAT's loop) isn't listed natively, `softrestart`
+     being glos restart's native case. What is left hosted only is step 7's: loopa-hosted, loopa-m1, and the
+     hosted branches inside cases, which go with GLOS.EXE.
 7. **The removal itself** (GLOS, last): the loader's non-NATIVE build and `make`'s GLOS.EXE, and the kernel's
    hosted branches above, with the full gate. The doubtful parts are decided there: `/ROUNDTRIP` (the native loader
    takes it), `[memory] stub_page` and DOWN (a page above 640 KB for a DOS's stub), NDOS's native-volume commands,

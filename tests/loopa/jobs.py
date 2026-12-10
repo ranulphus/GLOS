@@ -112,7 +112,6 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MGA = os.environ.get("RETROGPU", os.path.expanduser("~/RetroGPU"))     # the HAL and Loop A (MGA-Glide's until 2026-11-08)
 PROFILES = ["bf6", "486dx2", "486dx4"]
-BOOTS = ["default", "himemx"]
 EXPECT, TOL = 1012, 0.02
 
 
@@ -296,7 +295,14 @@ class Background(subprocess.Popen):
 # all) is hosted only, and skipped.
 NATIVE = os.environ.get("LOOPA_NATIVE", "") not in ("", "0")   # (merge-gate.sh: 1 unless LOOPA_NATIVE=0, N7)
 NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=",
-                "/SHAREIRQ")                    # (/SHAREIRQ: the native loader parses it as GLOS.EXE does, D4)
+                "/SHAREIRQ", "/RTLCPLUS")       # (/SHAREIRQ, /RTLCPLUS: the native loader parses them as GLOS.EXE
+                                                # does, its flag_arg: D4; hosted mode's end, step 6)
+# The RAM configurations a hosted case's DOS boots with: raw, and HIMEMX's XMS mode (DOS=HIGH). Natively there is
+# no DOS below GLOS and so no HIMEMX: one, the default (hosted mode's end, step 6, 2026-12-10: the himemx combos,
+# 39 cases skipped as hosted only in every native gate, retired there). HX486 is the 486's boot in the suites that
+# gave it HIMEMX (api, xfer): natively the default, so that their 486 cases run at all.
+BOOTS = ["default"] if NATIVE else ["default", "himemx"]
+HX486 = "default" if NATIVE else "himemx"
 HX_TOOLS = ("UTEXIT.COM", "SERSAY.COM", "WAITSEC.COM", "REBOOT.COM", "VMODE.COM", "KEYWAIT.COM", "VECCHK.COM", "SBCHK.COM")
 _native_lock = threading.Lock()
 WATCOM = os.environ.get("WATCOM", os.path.expanduser("~/.local/opt/watcom-20260901"))    # (as run.py finds them)
@@ -21662,7 +21668,8 @@ def main():
                 res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
-            res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            if not NATIVE:                      # (RUN.BAT's loop: natively softrestart, above, is glos restart's case)
+                res += matrix(restart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(idle_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(killed_case, [("bf6", "ne2kpci")], a.jobs)
@@ -21976,7 +21983,7 @@ def main():
         res = matrix(mem, combos, a.jobs) + matrix(int2f_exit, combos, a.jobs) + matrix(mempage, combos, a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "xfer":                       # (the DOS server's buffer at the top: bf6 raw, the 486 with HIMEMX)
-        cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", "himemx")]
+        cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", HX486)]
         return 0 if all(r[1] for r in matrix(xfer_case, cases, a.jobs)) else 1
     if a.suite == "api":                        # (API 2.0: bf6 raw, the 486 with HIMEMX)
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
@@ -22001,8 +22008,8 @@ def main():
             if os.environ["API_ONLY"] == "sched":
                 wins = [(c[0], c[2]) for c in wins]
             return 0 if all(r[1] for r in matrix(fn, wins, a.jobs)) else 1
-        cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", "himemx")]
-        res = matrix(api_case, cases, a.jobs)
+        cases = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", HX486)]   # (natively the 486's
+        res = matrix(api_case, cases, a.jobs)   # cases ran not at all before step 6: its HIMEMX boot was skipped)
         res += matrix(api_lfn_case, cases, a.jobs)      # ... and long names, with DOSLFN loaded before GLOS
         if not a.boot:                          # ... and its windows under the user's hands, on a Matrox card and VBE
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
