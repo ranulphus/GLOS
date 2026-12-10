@@ -1638,7 +1638,7 @@ static char *whole_env(struct shsess *s)
    there, its redirection and pipes that machine's DOS's), with no terminal a stream, at one seamless; the line's
    exit code its. 1 started; 0 not (the tail doesn't fit DOS's 127 bytes, or the folder a machine's CDS): the
    system VM's then, as before. */
-static int cmd_machine(struct shsess *s, const char *line, const char *cwd, const char *env)
+static int cmd_machine(struct shsess *s, const char *line, const char *cwd, const char *env, const char *profile)
 {
     char tail[128], dir[SH_PATH], sd[SH_PATH];
     struct ndm *m;
@@ -1657,8 +1657,8 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
         return 0;
     {
         char *all = whole_env(s);
-        m = ndm_start_dos(cmdcom_path(), "COMMAND.COM", tail, mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir,
-                          all ? all : env, &e);
+        m = ndm_start_dos(cmdcom_path(), "COMMAND.COM", profile, tail, mjob_kick, s,
+                          s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, all ? all : env, &e);
         if (all)
             kfree(all);
     }
@@ -1698,6 +1698,9 @@ static int line_machine(struct shsess *s, const char *command, const char *name)
 
         if (kcfg_profile_key(b ? b + 1 : found, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
             return v[0] == '1';
+        if (kcfg_profile_key(b ? b + 1 : found, "direct", v, sizeof v) == 1 && v[0] == '1')
+            return 0;                           /* (direct mode is the system VM's: a batch pinned direct = 1, as a
+                                                   program's, machine_wanted) */
     }
     return machine_wanted("COMMAND.COM");
 }
@@ -1726,7 +1729,17 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                                                    line run whole has it apart from its words, in io_in/io_out) */
         sh_fmt(line, sizeof line, "%s%s%s%s%s", command, s->io_in[0] ? " <" : "", s->io_in,
                s->io_out[0] ? (s->io_append ? " >>" : " >") : "", s->io_out);
-        if (strlen(line) < sizeof line - 1 && cmd_machine(s, line, cwd, env) == 1) {
+        const char *src = prog, *pb, *pn = 0;   /* (2026-12-10) its profile the line's first program's, a batch
+                                                   file's own too (as the system VM's: o.profile below) */
+        if (!src && name && sh_line_program(&s->sh, name, line_prog, sizeof line_prog) == 0)
+            src = line_prog;
+        if (src) {
+            pb = strrchr(src, '\\');
+            pn = pb ? pb + 1 : strrchr(src, ':') ? strrchr(src, ':') + 1 : src;
+            if (strlen(pn) > 12)
+                pn = 0;
+        }
+        if (strlen(line) < sizeof line - 1 && cmd_machine(s, line, cwd, env, pn) == 1) {
             s->io_in[0] = s->io_out[0] = 0;
             return 1;
         }
@@ -1763,7 +1776,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
                agent job's) */
             {
                 char *all = whole_env(s);     /* (N6g.5: the session's whole environment) */
-                m = ndm_start_dos(mp, b ? b + 1 : prog, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
+                m = ndm_start_dos(mp, b ? b + 1 : prog, 0, strlen(command) >= strlen(prog) ? command + strlen(prog) : "",
                                   mjob_kick, s, s->tty ? NDM_SEAMLESS : NDM_SPLIT, dir, all ? all : env, &e);
                 if (all)
                     kfree(all);

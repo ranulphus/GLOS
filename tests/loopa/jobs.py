@@ -1129,10 +1129,13 @@ def vifdirect_case(profile, card, where="machine"):
     where (N6g.5, plain DOS programs in machines by default): "machine", its first run a plain line's, in a machine
     (ndm.c's watchdog: GLOS-WARN vif-stuck ... pm=1 machine=N, learned at the machine's end), its second the system
     VM's direct mode (a direct profile's program goes there); "sysvm", its first run glos run's, in the system VM
-    (vdev.c's watchdog, learned at the session's end), its second the same."""
+    (vdev.c's watchdog, learned at the session's end), its second the same. "mbatch" (2026-12-10): a batch file's
+    line in a machine (GLOS's COMMAND.COM's, with the batch's profile: its start line's profile=VIF.BAT), the
+    program inside learning under its own name (kernel/ndos/started.c), never the batch's nor COMMAND.COM's; the
+    batch then pinned direct = 1 by hand: its line the system VM's direct mode."""
     tag = "%s-%s" % (profile, where)
     name = "vifdirect-" + tag
-    if where == "machine" and not NATIVE:
+    if where in ("machine", "mbatch") and not NATIVE:
         return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % name, True
     ift = os.path.join(ROOT, "build/dj/IFTEST.EXE")
     bat = batfile(name + "/VIF.BAT", ["@ECHO OFF", "C:\\TEST\\IFTEST.EXE"])
@@ -1142,7 +1145,11 @@ def vifdirect_case(profile, card, where="machine"):
     cfg = ""
     try:
         if agent.listening():
-            if where == "batch":                # (a batch file's line, kept in the system VM by its pin: its profile
+            if where == "mbatch":               # (its first run a machine's: no pin; then direct = 1 by hand)
+                agent.ssh("C:\\TEST\\VIF.BAT")
+                agent.ssh("glos config set program:VIF.BAT direct 1")
+                agent.ssh("C:\\TEST\\VIF.BAT")
+            elif where == "batch":              # (a batch file's line, kept in the system VM by its pin: its profile
                 agent.ssh("glos config set program:VIF.BAT machine 0")     # the batch's own, 2026-12-09; the program
                 agent.ssh("C:\\TEST\\VIF.BAT")                       # inside learns, the batch file doesn't (a
                 agent.ssh("glos config set program:VIF.BAT direct 1")      # runner's would for all it runs): pinned
@@ -1160,14 +1167,18 @@ def vifdirect_case(profile, card, where="machine"):
     rows = re.findall(r"HX-TEST if-(\S+) INFO ticks=(\d+) vif=(\d)", text)
     runs = [dict((k, int(t)) for k, t, v in rows[i:i + 3]) for i in (0, 3)] if len(rows) >= 6 else [{}, {}]
     begins = re.findall(r"GLOS-SESSION begin n=\d+ prog=%s[^\n]*" % (r"COMMAND\.COM[^\n]*profile=VIF\.BAT"
-                                                                     if where == "batch" else r"IFTEST\.EXE"), text)
-    starts = re.findall(r"GLOS-NDOS start prog=IFTEST\.EXE", text)
+                                                                     if where in ("batch", "mbatch")
+                                                                     else r"IFTEST\.EXE"), text)
+    starts = re.findall(r"GLOS-NDOS start prog=%s" % (r"COMMAND\.COM [^\n]*profile=VIF\.BAT" if where == "mbatch"
+                                                      else r"IFTEST\.EXE"), text)
     if where == "batch":                        # (both runs the system VM's, the second the batch's direct mode)
         direct = not starts and len(begins) == 2 and "direct=1" not in begins[0] and "direct=1" in begins[1]
         pm_eip = r"GLOS-WARN vif-stuck at=[0-9a-f]{4}:[0-9a-f]{8} pm=1 state"
-    elif where == "machine":                    # (its first run a machine's, its second the system VM's direct mode)
+    elif where in ("machine", "mbatch"):        # (its first run a machine's, its second the system VM's direct mode)
         direct = len(starts) == 1 and len(begins) == 1 and "direct=1" in begins[0]
         pm_eip = r"GLOS-WARN vif-stuck at=[0-9a-f]{4}:[0-9a-f]{8} pm=1 machine=\d+ prog=IFTEST\.EXE"
+        if where == "mbatch":
+            direct = direct and "GLOS-NDOS start prog=IFTEST.EXE" not in text     # (inside COMMAND.COM's machine)
     else:
         direct = not starts and len(begins) == 2 and "direct=1" not in begins[0] and "direct=1" in begins[1]
         pm_eip = r"GLOS-WARN vif-stuck at=[0-9a-f]{4}:[0-9a-f]{8} pm=1 state"
@@ -1175,11 +1186,13 @@ def vifdirect_case(profile, card, where="machine"):
         "inputs": os.path.exists(ift),
         "runs": len(rows) == 6,
         "learned": len(re.findall(r"GLOS-SESSION direct-learned prog=IFTEST(\.EXE)?[: ]", text)) == 1
-                   and (where != "batch" or ("inside=VIF.BAT" in text
-                                             and not re.search(r"GLOS-SESSION direct-learned prog=VIF\.BAT", text))),
+                   and (where not in ("batch", "mbatch") or ("inside=VIF.BAT" in text
+                                             and not re.search(r"GLOS-SESSION direct-learned prog=(VIF\.BAT|COMMAND)",
+                                                               text))),
         "pm-eip": bool(re.search(pm_eip, text)),
         "cfg": bool(re.search(r"\[program IFTEST(\.EXE)?\][^\[]*direct\s*=\s*1", cfg, re.I))
-               and (where != "batch" or bool(re.search(r"\[program VIF\.BAT\][^\[]*direct\s*=\s*1", cfg, re.I))),
+               and (where not in ("batch", "mbatch")
+                    or bool(re.search(r"\[program VIF\.BAT\][^\[]*direct\s*=\s*1", cfg, re.I))),
         "direct": direct,
         "popf": runs[0].get("after-pushf-cli-popf", -1) == 0 and runs[1].get("after-pushf-cli-popf", 0) >= 5,
         "cli": runs[1].get("after-cli", 9) <= 1,
@@ -21168,7 +21181,7 @@ def main():
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(vifdirect_case, [c for c in [("bf6", "ne2kpci", "machine"), ("bf6", "ne2kpci", "sysvm"),
-                                                    ("bf6", "ne2kpci", "batch"),
+                                                    ("bf6", "ne2kpci", "batch"), ("bf6", "ne2kpci", "mbatch"),
                                                     ("486dx2", "ne2k", "machine"), ("486dx2", "ne2k", "sysvm")]
                                        if not a.profile or c[0] in a.profile], a.jobs)
         return 0 if all(r[1] for r in res) else 1

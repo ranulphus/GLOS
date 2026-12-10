@@ -63,6 +63,7 @@
 #include "line.h"
 #include "mscdex.h"
 #include "cmdcom.h"
+#include "../ndos/started.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
 #define LOW_END   0xA0000u
@@ -288,6 +289,11 @@ struct ndm {
     u16 stuck_n;
     u8 stuck_warned;
     char learn_prog[13];
+    /* (2026-12-10) its profile when it isn't its program's own (a line run whole by GLOS's COMMAND.COM: the line's
+       first program's, a batch file's own too, as the system VM's session has it); and its first program's PSP, the
+       top of the chain the learner walks (kernel/ndos/started.c) */
+    char profile[13];
+    u16 root_psp;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -782,7 +788,11 @@ static int m_kind_of(void *ctx)
     return q->kind = k < 0 ? 0 : k;
 }
 
-static u32 cap_of(struct ndm *m, const char *path, const u8 *image, u32 len, int *kind)
+/* The name its profile is under: the line's first program's for a line GLOS's COMMAND.COM runs whole (a batch
+   file's, 2026-12-10), else its program's own */
+static const char *prof_name(const struct ndm *m) { return m->profile[0] ? m->profile : m->name; }
+
+static u32 cap_of(struct ndm *m, const char *path, const u8 *image, u32 len, int *kind, const char *pn)
 {
     const char *b = path;
     struct m_kind q;
@@ -791,6 +801,8 @@ static u32 cap_of(struct ndm *m, const char *path, const u8 *image, u32 len, int
     for (i = 0; path[i]; i++)
         if (path[i] == '\\' || path[i] == '/' || path[i] == ':')
             b = path + i + 1;
+    if (pn && pn[0])
+        b = pn;                                 /* (a profile not its program's own: prof_name) */
     q.m = m, q.path = path, q.image = image, q.len = len, q.kind = -1;
     cap = session_cap_kb(session_profile_memory_kb(b), m_kind_of, &q);
     *kind = q.kind;
@@ -810,7 +822,7 @@ static void exec_cap(struct ndm *m, const struct dos_regs86 *r)
     path[i] = 0;
     if (!path[0])
         return;
-    cap = cap_of(m, path, 0, 0, &kind);
+    cap = cap_of(m, path, 0, 0, &kind, 0);
     if (cap != m->cap_kb) {
         m->cap_kb = cap;
         xms_cap(m->xms, cap);
@@ -1094,7 +1106,7 @@ static void end(struct ndm *m, int code, const char *why)
         m->pre = 0;
     }
     if (m->learn_prog[0])                       /* (its code kept its interrupts off: stuck_watch) */
-        session_learn_direct(m->learn_prog, m->name);
+        session_learn_direct(m->learn_prog, prof_name(m));
     cli();
     fpu_drop(current);                          /* (its FPU state goes with its thread) */
     dpmi_native_leave();                        /* (the kernel's space, before its own goes) */
@@ -4526,7 +4538,7 @@ static void com_init(struct ndm *m)
     int k, r = 0, want = ndm_com_real >= 1 && ndm_com_real <= 4 ? ndm_com_real - 1 : -1;
     char v[8];
     m->com_real = -1;
-    if (m->name[0] && kcfg_profile_key(m->name, "serial", v, sizeof v) > 0     /* ([program X] serial = COM2; */
+    if (prof_name(m)[0] && kcfg_profile_key(prof_name(m), "serial", v, sizeof v) > 0     /* ([program X] serial = COM2; */
         && (v[0] == 'C' || v[0] == 'c') && v[3] >= '1' && v[3] <= '4' && !v[4])   /* none: no port of the PC's by */
         want = v[3] - '1';                                                         /* its profile) */
     m->com_usb = 0;
@@ -5117,15 +5129,29 @@ void ndm_return(struct trapframe *tf)
 /* (2026-12-09, the owner's "Learn, then direct mode", in a machine too) Its DPMI client's protected-mode code with
    its virtual IF clear while an interrupt waits on its PIC, past 50 of the timer's ticks seen so: as a rule a POPF
    meant to turn its interrupts back on, which at IOPL 0 changes nothing (vdev.c's watchdog finds the same in the
-   system VM: Duke Nukem 3D v1.5's sound and timer library). Said once; its program noted (its PSP's memory block's
-   name; the machine's own, with its extension, when it is that one), and at the machine's end direct = 1 goes into
-   its profile (session_learn_direct): its next start is the system VM's direct mode (GLOS's shell sends a direct
+   system VM: Duke Nukem 3D v1.5's sound and timer library). Said once; the program its user started noted
+   (kernel/ndos/started.c, as session.c's: up the PSPs from the one running to the machine's first program, that
+   one unless it is COMMAND.COM, else what that started; never a batch file, nor an extender a bound program's stub
+   runs: DOS Ports' original Duke learned "DOS4GW", 2026-12-10). At the machine's end direct = 1 goes into its
+   profile (session_learn_direct): its next start is the system VM's direct mode (GLOS's shell sends a direct
    profile's program there), where its POPF restores the real flag. Ticks are counted one by one as seen, not by
    the counter's difference (the counter jumps when the clock catches up: vdev.c). */
+static unsigned char m_byte(void *ctx, unsigned long lin)
+{
+    const struct ndm *m = ctx;
+    const struct dpmi_ctx *c = m->dpmi;
+
+    if (c && c->env_seg && (lin == (u32)c->psp * 16u + 0x2C || lin == (u32)c->psp * 16u + 0x2D))
+        return lin & 1 ? (u8)(c->env_seg >> 8) : (u8)c->env_seg;   /* (its DPMI client's PSP:2Ch is its
+                                                   environment's selector while it runs: the segment it had, which
+                                                   the host keeps; as session.c's vm_byte) */
+    return lin < LOW_PAGES * 4096u ? m->mem[lin] : 0;
+}
+
 static void stuck_watch(struct ndm *m, const struct trapframe *tf)
 {
-    u32 now, psp, mcb, i;
-    char n[9];
+    u32 now, i;
+    char n[13];
 
     if (current->vif || !vpic_pending(&m->pic)) {
         m->stuck_n = 0;
@@ -5138,24 +5164,19 @@ static void stuck_watch(struct ndm *m, const struct trapframe *tf)
     if (++m->stuck_n <= 51 || m->stuck_warned)
         return;
     m->stuck_warned = 1;
-    kprintf("GLOS-WARN vif-stuck at=%04x:%08x pm=1 machine=%u prog=%s\n", tf->cs & 0xFFFF, tf->eip, m->id, m->name);
-    psp = dos_cur_psp(&m->dos);
-    if (psp < 0x41 || psp >= 0xA000)
-        return;
-    mcb = (psp - 1u) << 4;
-    for (i = 0; i < 8; i++) {
-        char c = (char)m->mem[mcb + 8 + i];
-        if (!c || c == ' ')
-            break;
-        n[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
-    }
-    n[i] = 0;
-    if (!i)
-        return;
-    if (!strncmp(m->name, n, i) && (m->name[i] == '.' || !m->name[i]) && strlen(m->name) < sizeof m->learn_prog)
-        memcpy(m->learn_prog, m->name, strlen(m->name) + 1);
-    else
-        memcpy(m->learn_prog, n, i + 1);
+    if (!m->root_psp || m->root_psp >= 0xA000
+        || dos_started_prog(m_byte, m, dos_cur_psp(&m->dos),
+                            m_byte(m, m->root_psp * 16u + 0x16) | (unsigned)m_byte(m, m->root_psp * 16u + 0x17) << 8,
+                            n, sizeof n) != 0)
+        n[0] = 0;
+    for (i = 0; n[i] && n[i] != '.'; i++) ;
+    if (n[0] && !n[i] && !strncmp(m->name, n, i) && m->name[i] == '.' && strlen(m->name) < sizeof m->learn_prog)
+        memcpy(n, m->name, strlen(m->name) + 1);       /* (a memory block's name: the machine's own, with its
+                                                   extension) */
+    kprintf("GLOS-WARN vif-stuck at=%04x:%08x pm=1 machine=%u prog=%s\n", tf->cs & 0xFFFF, tf->eip, m->id,
+            n[0] ? n : m->name);
+    if (n[0])
+        memcpy(m->learn_prog, n, sizeof m->learn_prog);
 }
 
 /* Back into its DPMI client's protected-mode code (dpmi_return, N6d): as ndm_return, its interrupts to the client's
@@ -5443,7 +5464,7 @@ static void in_folder(struct ndm *m, const char *cwd)
 
 static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *path, const u8 *image, u32 len,
                          const char *name, const char *tail, void (*kick)(void *ctx), void *kick_ctx, int flags,
-                         const char *cwd, const char *env, int *dos_err, const char *pre)
+                         const char *cwd, const char *env, int *dos_err, const char *pre, const char *profile)
 {
     static char block[1280];                    /* (its environment's own strings: BLASTER, then the caller's: a
                                                    shell's whole environment since N6g.5) */
@@ -5469,6 +5490,8 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     vvga_reset(&m->vga);
     for (i = 0; name[i] && i < sizeof m->name - 1; i++)
         m->name[i] = name[i];
+    for (i = 0; profile && profile[i] && i < sizeof m->profile - 1; i++)
+        m->profile[i] = profile[i];             /* (2026-12-10: a line's first program's, not COMMAND.COM's) */
     if (!(m->space = mm_space_new_low(m->frame, LOW_PAGES))) {
         kfree(m);
         return 0;
@@ -5511,7 +5534,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
         static struct bi_profile prof;          /* (block_mx held) */
         const char *e;
 
-        if (name[0] && kcfg_profile(name, &prof) == 0)
+        if (prof_name(m)[0] && kcfg_profile(prof_name(m), &prof) == 0)
             for (e = prof.env; *e; e += strlen(e) + 1) {
                 const char *eq = strchr(e, '=');
                 u32 nl = eq ? (u32)(eq - e) + 1 : 0, k = (u32)strlen(e) + 1, at = 0;
@@ -5576,7 +5599,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     {                                           /* (its memory's cap, before its XMS and EMS: extended()) */
         int kind;
 
-        m->cap_kb = cap_of(m, image ? name : path, image, len, &kind);
+        m->cap_kb = cap_of(m, image ? name : path, image, len, &kind, m->profile);
         kprintf("GLOS-NDOS memory prog=%s cap_kb=%u kind=%d\n", m->name, m->cap_kb, kind);
     }
     memset(&m->start, 0, sizeof m->start);
@@ -5604,14 +5627,16 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
     {                                           /* (N6g.5) its profile's own pad mapping, the virtual game port's while
                                                    it runs, as session.c gives the system VM's program its own */
         char jm[48];
-        if (m->name[0] && kcfg_profile_key(m->name, "joymap", jm, sizeof jm) > 0) {
+        if (prof_name(m)[0] && kcfg_profile_key(prof_name(m), "joymap", jm, sizeof jm) > 0) {
             joy_program_map(jm);
             joymap_m = m;
         }
     }
-    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s dir=%c:%s\n", m->name,
-            dos_cur_psp(&m->dos), r.cs, r.ip, m->id, vdos ? "system" : "own", 'A' + (int)m->dos.cds.current,
-            m->dos.cds.cwd[m->dos.cds.current]);  /* (its folder at its start: N6g.5's diagnostics) */
+    m->root_psp = (u16)dos_cur_psp(&m->dos);
+    kprintf("GLOS-NDOS start prog=%s psp=%04x cs:ip=%04x:%04x id=%u drives=%s dir=%c:%s%s%s\n", m->name,
+            m->root_psp, r.cs, r.ip, m->id, vdos ? "system" : "own", 'A' + (int)m->dos.cds.current,
+            m->dos.cds.cwd[m->dos.cds.current], m->profile[0] ? " profile=" : "", m->profile);  /* (its folder at its
+                                                   start: N6g.5's diagnostics; a line's profile, 2026-12-10) */
     {
         u32 fl = irq_save();
 
@@ -5625,12 +5650,14 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 struct ndm *ndm_start(struct fsv_vol *v, const char *path, const u8 *image, u32 len, const char *name,
                       const char *tail, void (*kick)(void *ctx), void *kick_ctx, int *dos_err)
 {
-    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, 0, 0, dos_err, 0);
+    return start(0, v, 2, path, image, len, name, tail, kick, kick_ctx, 0, 0, 0, dos_err, 0, 0);
 }
 
-struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, void (*kick)(void *ctx),
-                          void *kick_ctx, int flags, const char *cwd, const char *env, int *dos_err)
+struct ndm *ndm_start_dos(const char *path, const char *name, const char *profile, const char *tail,
+                          void (*kick)(void *ctx), void *kick_ctx, int flags, const char *cwd, const char *env,
+                          int *dos_err)
 {
+    const char *pf = profile && profile[0] ? profile : name;
     int drive;
     struct fsv_vol *v;
     char da[80], pa[80], pre[176], ctail[128], dir[80];
@@ -5644,7 +5671,7 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
     da[0] = pa[0] = 0;
     if (kcfg_get("dos", "autoexec", da, sizeof da) < 0)
         da[0] = 0;
-    if (name && name[0] && kcfg_profile_key(name, "autoexec", pa, sizeof pa) != 1)
+    if (pf && pf[0] && kcfg_profile_key(pf, "autoexec", pa, sizeof pa) != 1)
         pa[0] = 0;
     b = strrchr(path, '\\');
     b = b ? b + 1 : path;
@@ -5684,7 +5711,8 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *tail, 
         *dos_err = 0x0F;                        /* (no such drive: DOS's 0Fh, invalid drive) */
         return 0;
     }
-    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err, pre[0] ? pre : 0);
+    return start(1, v, drive, path, 0, 0, name, tail, kick, kick_ctx, flags, cwd, env, dos_err, pre[0] ? pre : 0,
+                 profile);
 }
 
 u32 ndm_read_err(struct ndm *m, char *buf, u32 room)
