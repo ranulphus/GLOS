@@ -56,7 +56,8 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 21           /* (2.21: SYS's STAT SYSTEM: the CPU's signature, name and clock, and its rating
+#define GLOS_MINOR 22           /* (2.22: SYS's STAT SYSTEM says the native machine a program asked from, N6g.6a;
+                                   2.21: SYS's STAT SYSTEM: the CPU's signature, name and clock, and its rating
                                    (cpu_rating: DOS-GL's CPURATE, kept in GLOS.DAT; libglos's glos_cpu_rating()).
                                    2.20: JOB's RUN: GLOS_RUNF_FULL_START (a shell session's machines start
                                    full-screen: TERM -full); GLOS_RUN_HIDDEN's DOS programs in a machine go to the
@@ -2403,6 +2404,8 @@ struct glos_sys_system {
     unsigned cpu_rating_time;   /* when it was measured, seconds since 1970 (UTC); 0 not yet */
     char cpu_rating_ref[16];    /* CPURATE's reference word ("provisional", "ryzen9"), "" not yet */
     char cpu_name[48];          /* the CPU's brand string where it has one, else its maker and family */
+    /* 2.22 (N6g.6a): where the program asking runs */
+    unsigned machine;           /* 0 the system VM, else the native machine's number (glos ps's, GLOS-NDOS id=) */
 };
 
 struct glos_sys_memory {

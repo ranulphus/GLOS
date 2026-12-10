@@ -14,6 +14,7 @@
 #include "desk.h"
 #include "display.h"
 #include "dpmi.h"
+#include "ndm.h"
 #include "glos/bootinfo.h"
 #include "gpu.h"
 #include "io.h"
@@ -93,6 +94,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
             cpurate_get(&c);
             s->cpu_signature = c.signature, s->cpu_mhz = c.mhz;
             s->cpu_rating = c.rating, s->cpu_rating_time = c.time;
+            s->machine = dctx && dctx->machine ? ndm_id(dctx->machine) : 0;   /* (2.22, N6g.6a) */
             put_str(s->cpu_rating_ref, sizeof s->cpu_rating_ref, c.ref);
             put_str(s->cpu_name, sizeof s->cpu_name, c.name);
         }

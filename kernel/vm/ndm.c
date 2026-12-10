@@ -63,6 +63,7 @@
 #include "line.h"
 #include "mscdex.h"
 #include "cmdcom.h"
+#include "cpurate.h"
 #include "../ndos/started.h"
 
 #define LOW_PAGES 160                   /* 0-9FFFFh */
@@ -5539,6 +5540,17 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
             break;
         memcpy(block + bn, env, k);
         bn += k;
+    }
+    {                                           /* (2.21, as session.c's) GLOS_CPURATE=N: the CPU's rating, where
+                                                   the shell's variables have none; a profile's own word below */
+        struct cpu_rating c;
+        u32 at, have = 0;
+
+        cpurate_get(&c);
+        for (at = 0; at < bn; at += (u32)strlen((char *)block + at) + 1)
+            have |= !strncmp((char *)block + at, "GLOS_CPURATE=", 13);
+        if (c.rating && !have && bn + 24 < sizeof block)
+            bn += (u32)ksnprintf((char *)block + bn, sizeof block - bn, "GLOS_CPURATE=%u", c.rating) + 1;
     }
     {                                           /* (N6g.5) its profile's variables last, each in place of one of
                                                    the same name, as session.c gives the system VM's programs theirs

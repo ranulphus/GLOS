@@ -790,11 +790,13 @@ int api2_call(struct trapframe *tf)
 {
     struct app *a = app_cur();
     u32 fn = tf->eax, area = GLOS_FN_AREA(fn), n = fn & 0xFFu;
-    int r, first;
+    int r, first, in_machine = dctx && dctx->machine;    /* (N6g.6a, the owner's of 2026-12-10: a machine's client
+                                                   has the calls below that need no app, and is refused INIT,
+                                                   DRAW_CACHE and the rest until N6g.6b/c: docs/v1/n6g6-plan.md) */
     if (fn == GLOS_CORE_VERSION)                /* (for any program, as the others below) */
         return version(tf);
-    if (fn == GLOS_CORE_INIT)
-        return init(tf);
+    if (fn == GLOS_CORE_INIT)                   /* (an app's: its DOS state the system VM's, app_detach) */
+        return in_machine ? a2_fail(tf, GLOS_E_REFUSED) : init(tf);
     if (fn == GLOS_CORE_TICKS)
         return a2_ok(tf, now_ms());
     if (fn == GLOS_CORE_TIME)
@@ -803,12 +805,15 @@ int api2_call(struct trapframe *tf)
         return random_call(tf);
     if (fn == GLOS_DRAW_SCREEN)
         return api2_screen(tf);
-    if (fn == GLOS_DRAW_CACHE)
-        return cache_call(tf);
+    if (fn == GLOS_DRAW_CACHE)                  /* (a machine's frame buffer: N6g.6c) */
+        return in_machine ? a2_fail(tf, GLOS_E_REFUSED) : cache_call(tf);
     if (fn == GLOS_SYS_STAT)                    /* (what GLOS knows of itself: GLOSLOG's, and any program's) */
         return api2_sys_stat(tf);
     if (fn == GLOS_SYS_LOG && (!a || !a->v2))  /* (... and its log, as far as it has got) */
         return api2_sys_log(0, tf);
+    /* (not the system VM's one session for a program that is not an app: a machine's would take it, api2sess.c) */
+    if (!a && in_machine)
+        return a2_fail(tf, GLOS_E_REFUSED);
     if (!a)                                     /* (not an app: the network's calls all the same, API 2.3) */
         return api2_session_call(tf, fn, &r) ? r : a2_fail(tf, GLOS_E_NOT_APP);
     if (!a->v2)

@@ -601,8 +601,10 @@ static void fn_vendor(struct trapframe *tf)
         if (user_rd((u16)tf->ds, r_si(tf) + i, &name[i], 1) != 0 || !name[i])
             break;
     name[i] = 0;
-    if (strcmp(name, "GLOS") != 0 || dctx->machine)    /* DOS/4GW asks for its own: no (nor GLOS's, from a */
-        return fail(tf, 0x8001);                /* machine's client yet: N6d) */
+    /* DOS/4GW asks for its own: no. A machine's client is answered since N6g.6a: the context-free calls alone
+       there (api2_call). */
+    if (strcmp(name, "GLOS") != 0)
+        return fail(tf, 0x8001);
     tf->es = SEL_TRAMP;
     if (dctx->bits32)
         tf->edi = TR_VENDOR;
@@ -624,9 +626,9 @@ void dpmi_vendor_2f(struct trapframe *tf)
         if (user_rd((u16)tf->ds, r_si(tf) + i, &name[i], 1) != 0 || !name[i])
             break;
     name[i] = 0;
-    if (!strcmp(name, "GLOS") && !dctx->machine)
-        at = TR_VENDOR;                         /* (not a machine's client's yet: the API is the system VM's
-                                                   programs' and apps', N6d) */
+    if (!strcmp(name, "GLOS"))
+        at = TR_VENDOR;                         /* (a machine's client's too since N6g.6a: the context-free calls
+                                                   alone there, api2_call) */
     else if (!strcmp(name, "MS-DOS"))
         at = TR_MSDOS;
     if (vm.bi->flags & BI_F_DPMITRACE)

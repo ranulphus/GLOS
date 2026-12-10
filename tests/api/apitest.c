@@ -1543,7 +1543,8 @@ static void sys(void)
 
     r = glos_sys_stat(GLOS_STAT_SYSTEM, &st, sizeof st, &len, &count);
     ok = r == 0 && len == sizeof st && count == 1 && st.size == sizeof st && st.uptime_ms > 0 && st.busy_ms <= st.uptime_ms
-         && st.cpu_family >= 4 && st.threads > 3 && st.apps >= 1 && st.hostname[0] && st.agent <= 1;
+         && st.cpu_family >= 4 && st.threads > 3 && st.apps >= 1 && st.hostname[0] && st.agent <= 1
+         && st.machine == 0;                    /* (2.22: the system VM's) */
     check("sys-system", ok, "r=%d len=%u up=%u busy=%u cpu=%u threads=%u apps=%u windows=%u host=%s agent=%u", r, len,
           st.uptime_ms, st.busy_ms, st.cpu_family, st.threads, st.apps, st.windows, st.hostname, st.agent);
     r = glos_sys_stat(GLOS_STAT_MEMORY, &mem, sizeof mem, &len, &count);
@@ -3663,10 +3664,64 @@ static int shell_mode(void)
     return 42;
 }
 
+/* APITEST machine (N6g.6a, 2026-12-10; docs/v1/n6g6-plan.md): as a native machine's DPMI client (glos ndos run
+   APITEST.EXE machine), the calls that need no app are answered as in the system VM, and INIT, DRAW_CACHE and a
+   program's own calls (POST, NET) are refused (GLOS_E_REFUSED), not taken from the system VM's one session for a
+   program that is not an app. HX-APITEST lines as the other modes; the exit code is the failures. */
+static int machine_mode(void)
+{
+    struct glos_version v;
+    struct glos_time t;
+    struct glos_screen scr;
+    struct glos_sys_system st;
+    struct glos_init in;
+    struct glos_post p = { sizeof p, 1, 0, 0, 0, 0 };
+    unsigned char buf[32];
+    char lb[256], line[64];
+    unsigned len = 0, count = 0, next = 0;
+    int r;
+
+    check("m-present", glos_running(), 0);
+    memset(&v, 0, sizeof v);
+    v.size = sizeof v;
+    r = glos_version(&v);
+    check("m-version", r == 0 && v.major == 2 && v.minor == GLOS_MINOR, "r=%d %u.%u", r, v.major, v.minor);
+    check("m-ticks", glos_ticks() > 0, 0);
+    memset(&t, 0, sizeof t);
+    t.size = sizeof t;
+    r = glos_time(&t);
+    check("m-time", r == 0 && t.utc > 315532800u, "r=%d utc=%u", r, t.utc);
+    r = glos_random(buf, sizeof buf);
+    check("m-random", r == 0, "r=%d", r);
+    r = glos_screen(&scr);
+    check("m-screen", r == 0 && scr.w >= 320 && scr.h >= 200, "r=%d %dx%d", r, scr.w, scr.h);
+    r = glos_sys_stat(GLOS_STAT_SYSTEM, &st, sizeof st, &len, &count);
+    check("m-stat", r == 0 && count == 1 && st.uptime_ms > 0 && st.machine > 0, "r=%d count=%u machine=%u", r,
+          count, st.machine);                   /* (2.22: the machine's number) */
+    r = glos_sys_log(0, lb, sizeof lb, &next, 0);
+    check("m-log", r > 0 && next > 0, "r=%d next=%u", r, next);
+    memset(&in, 0, sizeof in);                  /* (an app's: its DOS state the system VM's until N6g.6b) */
+    in.size = sizeof in;
+    in.major = 2;
+    r = glos_call(GLOS_CORE_INIT, &in);
+    check("m-init-refused", r == GLOS_E_REFUSED && glos_app() == 0, "r=%d", r);
+    r = glos_cache(0xA0000, 4096, GLOS_CACHE_WC);
+    check("m-cache-refused", r == GLOS_E_REFUSED, "r=%d", r);     /* (a machine's frame buffer: N6g.6c) */
+    r = glos_call(GLOS_CORE_POST, &p);
+    check("m-post-refused", r == GLOS_E_REFUSED, "r=%d", r);
+    r = glos_call(GLOS_NET_STATE, lb);
+    check("m-net-refused", r == GLOS_E_REFUSED, "r=%d", r);       /* (not the system VM's one session) */
+    snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
+    com1(line);
+    return fails > 99 ? 99 : fails;
+}
+
 int main(int argc, char **argv)
 {
     char line[64];
     find_home(argv[0]);
+    if (argc > 1 && !strcmp(argv[1], "machine"))
+        return machine_mode();
     if (argc > 1 && !strcmp(argv[1], "shell"))
         return shell_mode();
     if (argc > 1 && !strcmp(argv[1], "store"))

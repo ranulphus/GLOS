@@ -1212,6 +1212,40 @@ def vifdirect_case(profile, card, where="machine"):
                                 "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def api_machine_case(profile, card):
+    """(N6g.6a, 2026-12-10; docs/v1/n6g6-plan.md) APITEST machine as a native machine's DPMI client (glos ndos run:
+    its GLOS-APP mark would send a plain line to the system VM): the API's calls that need no app answered, and INIT,
+    DRAW_CACHE and a program's own calls (POST, NET) refused with GLOS_E_REFUSED, not the system VM's one session."""
+    name = "apimach-" + profile
+    if not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % name, True
+    exe = os.path.join(ROOT, "build/dj/APITEST.EXE")
+    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/APITEST.EXE", "--cmd", "SERSAY HX-START apimach",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    rc = None
+    try:
+        if agent.listening():
+            rc, _, _ = agent.ssh("glos ndos run C:\\TEST\\APITEST.EXE machine", timeout=300)
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", text)
+    done = re.search(r"HX-APITEST done pass=(\d+) fail=(\d+)", text)
+    bad = [c[0] + c[2][:60] for c in cases if c[1] != "1"]
+    checks = {
+        "exe": os.path.exists(exe),
+        "in-a-machine": "GLOS-NDOS start prog=APITEST.EXE" in text,
+        "cases": len(cases) == 12 and done is not None and done.group(2) == "0",
+        "exit": rc == 0,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s cases=%d%s%s" % (name, "PASS" if not failed else "FAIL", len(cases),
+                                      "" if not failed else " failed: " + " ".join(failed),
+                                      "" if not bad else " bad=" + "; ".join(bad)[:200]), not failed
+
+
 def dos4g_case(profile, card):
     """(2026-12-10) A DOS/4GW program (tests/dos/d4ghi.c: Open Watcom's 32-bit C bound to DOS4GW.EXE's stub, as games
     that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
@@ -2864,7 +2898,7 @@ def cpurate_case(profile, card):
                                         os.path.join(ROOT, "build/dj/PROFCHK.EXE") + "=/TEST/PROFCHK.EXE",
                                         "--cmd", "SERSAY HX-START cpurate",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
-    cpu, env, cpu2 = "", "", ""
+    cpu, env, cpu2, envm = "", "", "", ""
 
     def wait_for(what, count, limit):
         t0 = time.time()
@@ -2876,6 +2910,8 @@ def cpurate_case(profile, card):
             _, cpu, _ = agent.ssh("glos cpu")
             agent.ssh("glos config set program:PROFCHK.EXE machine 0")     # (the system VM's sessions: machines
             _, env, _ = agent.ssh("C:\\TEST\\PROFCHK.EXE env GLOS_CPURATE")     # give it by ndm.c's own way)
+            agent.ssh("glos config set program:PROFCHK.EXE machine 1")     # (N6g.6a: a machine's, ndm.c's)
+            _, envm, _ = agent.ssh("C:\\TEST\\PROFCHK.EXE env GLOS_CPURATE")
             agent.ssh("glos reboot")
             if wait_for("GLOS-SSH listen", 2, 400) and wait_for("GLOS-CPURATE kept", 1, 120):
                 agent.ssh("glos cpu rerate")
@@ -2891,6 +2927,8 @@ def cpurate_case(profile, card):
         "measured": text.count("GLOS-CPURATE measured") == 2,
         "cpu": rating > 0 and m.group(2) != "-" and int(m.group(3)) > 0,
         "env": rating > 0 and ("HX-ENV GLOS_CPURATE=%d" % rating) in env,
+        "env-machine": rating > 0 and ("HX-ENV GLOS_CPURATE=%d" % rating) in envm
+                       and "GLOS-NDOS start prog=PROFCHK.EXE" in text,
         "kept": ("GLOS-CPURATE kept rating=%d " % rating) in text,
         "rerate": bool(re.search(r"rating=\d+ ref=\S+ measured=\d+", cpu2)),
         "clean": "GLOS-PANIC" not in text and "GLOS-CPURATE error" not in text,
@@ -2898,7 +2936,8 @@ def cpurate_case(profile, card):
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s rating=%d%s" % (name, "PASS" if not bad else "FAIL", rating,
                                       "" if not bad else " failed: " + " ".join(bad)
-                                      + (" set=%r" % env[-300:] if "env" in bad else "")), not bad
+                                      + (" set=%r" % env[-300:] if "env" in bad else "")
+                                      + (" machine=%r" % envm[-300:] if "env-machine" in bad else "")), not bad
 
 
 def bootrescue_case(profile, card):
@@ -21649,6 +21688,9 @@ def main():
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
             return 0 if all(r[1] for r in matrix(api_net_case, wins, a.jobs)) else 1
+        if os.environ.get("API_ONLY") == "machine":     # (N6g.6a: APITEST in a machine)
+            cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+            return 0 if all(r[1] for r in matrix(api_machine_case, cases, a.jobs)) else 1
         if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
             fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,   # the window cases' groups)
@@ -21676,6 +21718,7 @@ def main():
             res += matrix(api_cap_case, wins, a.jobs)   # ... and a child's window seen and driven
             res += matrix(api_dbg_case, wins, a.jobs)   # ... and a program debugged
             res += matrix(api_sec_case, wins, a.jobs)   # ... and secrets kept
+            res += matrix(api_machine_case, [(c[0], c[2]) for c in wins], a.jobs)    # ... and in a machine (N6g.6a)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "dual":     # (one part of it, while it is worked on)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
