@@ -53,6 +53,15 @@ int main(void)
     n = vpit_tick(&p, t += 61440);
     CHECK(n >= 35 && n <= 37);
     CHECK(vpit_until(&p) >= 1 && vpit_until(&p) <= 57);
+    /* (2026-12-10) Mode 2 at 65536: the caller's fine measure past the period's end before vpit_tick counts it reads
+       as the end (1), not a new period's start (a tick back to uclock). */
+    vpit_reset(&p, t);
+    vpit_tick(&p, t += 50);                     /* 50 ms in: about 58,250 counts of 65,536 */
+    vpit_fine(&p, VPIT_HZ / 1024 * 8);          /* and 8 ms more measured (9,320): past the end */
+    vpit_control(&p, 0x00);
+    c1 = vpit_read(&p);
+    c1 |= (unsigned)vpit_read(&p) << 8;
+    CHECK(c1 == 1);
     printf("vpit_test: %d failures\n", fails);
     return fails != 0;
 }

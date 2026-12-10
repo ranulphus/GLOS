@@ -44,7 +44,15 @@ u32 vpit_until(const struct vpit *p)
 /* The counter now. */
 static u16 count(const struct vpit *p)
 {
-    u32 c = (p->acc + p->fine) % p->reload;     /* (N6g.5: its caller's measure since the tick too) */
+    u32 c = p->acc + p->fine;                   /* (N6g.5: its caller's measure since the tick too) */
+
+    if (c >= p->reload)                         /* (2026-12-10) that measure past the period's end before its tick
+                                                   is counted (vpit_tick, a millisecond's steps): the end held (a
+                                                   count of 1), not a new period begun while the BIOS's tick count
+                                                   (0040:006C) hasn't moved on, a whole tick back to DJGPP's uclock
+                                                   (PilotIslands' programs in a machine, bench A: 3 to 120 a run;
+                                                   CLOCKMON in Loop A: 345 in 20 s, none after) */
+        c = p->reload - 1;
 
     if (p->mode == 3) {                         /* a square wave counts down twice a period, by twos */
         c *= 2;
