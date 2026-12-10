@@ -69,6 +69,8 @@ static struct session {
     u8 direct;                                  /* glos run --direct */
     u8 learn;                                   /* (2026-12-09) the vif-stuck watchdog's: direct mode learned at the end */
     char learn_prog[13];                        /* ... for this program (the one whose code was stuck) */
+    char line_prog[13];                         /* the line's first program, whose profile the session has (a batch
+                                                   file's, run by COMMAND.COM: 2026-12-09) */
     u8 exclusive;                               /* glos run --exclusive: not to become an app */
     u8 app;                                     /* glos run --app: an app without asking */
     u8 hint;                                    /* its file is marked as a GLOS app's, or glos run --app */
@@ -324,8 +326,13 @@ void session_learn_direct(const char *prog, const char *top_prog)
 
 static void learn_direct(void)
 {
+    const char *top = ses.line_prog[0] ? ses.line_prog : ses.prog;
+
     ses.learn = 0;
-    session_learn_direct(ses.learn_prog, ses.prog);
+    session_learn_direct(ses.learn_prog, top);
+    if (strcmp(ses.learn_prog, top) && strcmp(top, "COMMAND.COM"))
+        session_learn_direct(top, top);         /* (and the line's own program: its next start is direct mode, the
+                                                   program inside with it: a batch file's) */
 }
 
 /* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: its program noted, by its
@@ -682,6 +689,13 @@ void session_exec(const struct trapframe *tf)
     ses.grab = 0;
     ses.n++;
     ses.prof = profile_for(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog, &ses.prof_copy);
+    {
+        const char *lp = psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog;
+        u32 k;
+        for (k = 0; lp[k] && k < sizeof ses.line_prog - 1; k++)
+            ses.line_prog[k] = lp[k];
+        ses.line_prog[k] = 0;
+    }
     ses.cap_kb = cap;
     if (cap)
         kprintf("GLOS-SESSION memory prog=%s cap_kb=%u kind=%d\n", ses.prog, cap, kind);

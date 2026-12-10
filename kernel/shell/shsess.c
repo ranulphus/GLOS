@@ -1708,7 +1708,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
     struct shsess *s = ctx;
     struct krun r;
     struct agent_opts o;
-    char typed[1024];
+    char typed[1024], line_prog[128];
     u32 seq, i;
     int wait = detach == 2;                     /* (START /WAIT: run as any program, then waited for through an app) */
     if (wait)
@@ -1815,6 +1815,21 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
         r.env[i] = env[i];                      /* (NAME=VALUE strings, to their double NUL) */
     o.notify = job_notify;
     o.env_base = 1;                             /* (the session's environment: under the program's profile) */
+    {                                           /* (2026-12-09, as ROSS's machine pins: a line's profile is its first
+                                                   program's, a batch file's own too; the agent runs a batch through
+                                                   COMMAND.COM, whose session took COMMAND.COM's profile before. A
+                                                   line passed whole, the agent finding its program, by the shell's
+                                                   own search, as machine_wanted's) */
+        const char *src = prog, *pb, *pn;
+        if (!src && name && sh_line_program(&s->sh, name, line_prog, sizeof line_prog) == 0)
+            src = line_prog;
+        if (src) {
+            pb = strrchr(src, '\\');
+            pn = pb ? pb + 1 : strrchr(src, ':') ? strrchr(src, ':') + 1 : src;
+            if (strlen(pn) <= 12)
+                o.profile = pn;
+        }
+    }
     if (s->io_in[0])                            /* (< and >, and a pipe's files: the shell's, h_io) */
         o.file[0] = s->io_in;
     if (s->io_out[0]) {
