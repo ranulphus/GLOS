@@ -20304,8 +20304,9 @@ def vnc_case(profile, vcard, card, bits):
         data, tries = None, 0
         while tries < 3:                        # (a shot either side of the capture: the clock may turn between)
             before = shot()
-            if not vncdo("capture", "/out/%s.png" % name, timeout=45):  # (seconds as a rule: one that hangs is
-                # tried again, not waited for to 180 s while glos rec's 180 s go by: the gates' here-lane, 12-09/10)
+            if not vncdo("capture", "/out/%s.png" % name):    # (180 s: under a gate's load a 16-bit screen's
+                # first update takes over 45 s, which every capture then ran out of: cpurate's gate, 2026-12-10. glos
+                # rec no longer ends by its guest seconds, so a long capture costs it no screens)
                 tries += 1                      # (a capture that got no update: the first one beside rec's viewer,
                 notes.append("%s: capture %d got none" % (name, tries))    # now and then, 2026-12-09: again)
                 time.sleep(2)
