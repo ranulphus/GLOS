@@ -21296,6 +21296,8 @@ def main():
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
+            return 0 if all(r[1] for r in matrix(cpurate_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
@@ -21325,6 +21327,7 @@ def main():
         res = matrix(ssh_case, SSH_CASES, a.jobs)
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
+            res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             if NATIVE:
                 res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                 res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
