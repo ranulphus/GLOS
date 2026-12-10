@@ -552,6 +552,10 @@ static int find_in(struct fat_vol *v, unsigned long first, const char *want, str
     while ((r = fat_readdir(&d, e)) > 0) {
         if (fat_name_eq(e->name, want))
             return FAT_OK;
+        if (!e->has_long)                       /* (its name is its short one already, NT's case bits apart, which
+                                                   the comparison ignores: a folder of 2,000 files on the 486, a
+                                                   lookup's every entry converted and compared twice, 2026-12-10) */
+            continue;
         cp_to_utf8(v->cp, e->sname, sname, sizeof sname);
         if (fat_name_eq(sname, want))
             return FAT_OK;
@@ -1176,7 +1180,7 @@ static int to_utf16(const char *name, unsigned short *u16)
 
 /* fat_short_name's work, the name already UTF-16 (n units). */
 static int short_of(struct fat_vol *v, unsigned long dir, const unsigned short *u16, int n, unsigned char out[11],
-                    int *lfn)
+                    int *lfn, int absent)
 {
     unsigned char base[8], ext[3];
     int i, dot = -1, nb = 0, ne = 0, lossy = 0, cased = 0, fits = 1, start = 0, r;
@@ -1239,6 +1243,9 @@ static int short_of(struct fat_vol *v, unsigned long dir, const unsigned short *
         int taken;
 
         memcpy(plain, out, 11);
+        if (absent && fits && !lossy)           /* (the caller looked the name up and found nothing: no entry has
+                                                   this short name, which would have been found by it; fat_create) */
+            return FAT_OK;
         r = scan_names(v, dir, plain, base, nb, plain + 8, &taken, seen);
         if (r)
             return r;
@@ -1285,7 +1292,7 @@ int fat_short_name(struct fat_vol *v, unsigned long dir, const char *name, unsig
     unsigned short u16[255];
     int n = to_utf16(name, u16);
 
-    return n < 0 ? n : short_of(v, dir, u16, n, out, lfn);
+    return n < 0 ? n : short_of(v, dir, u16, n, out, lfn, 0);
 }
 
 /* ---- directory entries */
@@ -1397,7 +1404,7 @@ static int find_slots(struct fat_vol *v, unsigned long dir, unsigned n, unsigned
 /* A name's entries written into folder dir: its long-name entries (where it needs them), then its short entry
    with tmpl's bytes 11-31 (attributes, times, cluster, size). *index: the short entry's. */
 static int add_entry(struct fat_vol *v, unsigned long dir, const char *name, const unsigned char tmpl[32],
-                     unsigned long *index)
+                     unsigned long *index, int absent)
 {
     static const unsigned char at[13] = { 1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30 };
     unsigned short u16[255];
@@ -1408,7 +1415,7 @@ static int add_entry(struct fat_vol *v, unsigned long dir, const char *name, con
     n = to_utf16(name, u16);
     if (n < 0)
         return n;
-    r = short_of(v, dir, u16, n, sn, &lfn);
+    r = short_of(v, dir, u16, n, sn, &lfn, absent);
     if (r)
         return r;
     nl = lfn ? (n + 12) / 13 : 0;
@@ -1518,10 +1525,10 @@ int fat_create(struct fat_vol *v, const char *path, unsigned char attr, struct f
     r = split(v, path, &dir, name);
     if (r)
         return r;
-    if (fat_lookup(v, path, &e) == FAT_OK)
+    if ((r = fat_lookup(v, path, &e)) == FAT_OK)
         return FAT_EEXIST;
     make_tmpl(v, t, (unsigned char)((attr & (FAT_A_RDONLY | FAT_A_HIDDEN | FAT_A_SYSTEM)) | FAT_A_ARCHIVE), 0, 0);
-    r = add_entry(v, dir, name, t, &index);
+    r = add_entry(v, dir, name, t, &index, r == FAT_ENOENT);    /* (looked up just above: not there) */
     if (r)
         return r;
     memset(f, 0, sizeof *f);
@@ -1943,7 +1950,7 @@ int fat_mkdir(struct fat_vol *v, const char *path)
     }
     if (!r) {
         make_tmpl(v, t, FAT_A_DIR, c, 0);
-        r = add_entry(v, dir, name, t, &index);
+        r = add_entry(v, dir, name, t, &index, 0);
     }
     if (r)
         free_chain(v, c);
@@ -2013,7 +2020,7 @@ int fat_rename(struct fat_vol *v, const char *from, const char *to)
     ent[12] = 0;                                /* (NT's case bits: the old name's) */
     if (same) {
         r = del_entry(v, &e);                   /* its old entries go first, so its short name is free again */
-        return r ? r : add_entry(v, dir, name, ent, &index);
+        return r ? r : add_entry(v, dir, name, ent, &index, 0);
     }
     /* In steps, so that a cut between any two (a power cut) leaves no cluster in two chains and no folder whose
        ".." is wrong: the new name first as an empty file (a cut: the old as it was, and an empty file); the old
@@ -2029,7 +2036,7 @@ int fat_rename(struct fat_vol *v, const char *from, const char *to)
         wr16(empty + 20, 0);
         wr16(empty + 26, 0);
         memset(empty + 28, 0, 4);
-        r = add_entry(v, dir, name, empty, &index);
+        r = add_entry(v, dir, name, empty, &index, 0);
     }
     if (r)
         return r;
