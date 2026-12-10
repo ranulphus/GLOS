@@ -20042,7 +20042,8 @@ def vnc_case(profile, vcard, card, bits):
         data, tries = None, 0
         while tries < 3:                        # (a shot either side of the capture: the clock may turn between)
             before = shot()
-            if not vncdo("capture", "/out/%s.png" % name):
+            if not vncdo("capture", "/out/%s.png" % name, timeout=45):  # (seconds as a rule: one that hangs is
+                # tried again, not waited for to 180 s while glos rec's 180 s go by: the gates' here-lane, 12-09/10)
                 tries += 1                      # (a capture that got no update: the first one beside rec's viewer,
                 notes.append("%s: capture %d got none" % (name, tries))    # now and then, 2026-12-09: again)
                 time.sleep(2)
@@ -20095,12 +20096,18 @@ def vnc_case(profile, vcard, card, bits):
         while time.time() - t0 < 60 and "GLOS-VNC init" not in agent.log():
             time.sleep(0.5)
         time.sleep(3)
-        rec = None
+        rec = rec_ssh = None
         if bits == 16:                          # glos rec meanwhile, into rec/ (tools/rec.py)
             recout = os.path.join(out, "rec")
-            rec = subprocess.Popen("%s | %s %s %s" % (" ".join(agent.opts + ["glos@127.0.0.1", "'glos rec --fps 5 --seconds 120'"]),
-                                                    sys.executable, os.path.join(ROOT, "tools", "rec.py"), recout),
-                                   shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            # (ended by the case once its screens are done, its client stopped: glos rec's --seconds are the guest's,
+            # and under a loaded host 86Box's seconds run slow (2.5 minutes a guest minute, 12-10): a recording of
+            # guest seconds outlasted the wait for it. --seconds stays as a bound)
+            rec_ssh = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "glos rec --fps 5 --seconds 900"],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            rec = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "rec.py"), recout], stdin=rec_ssh.stdout,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            rec_ssh.stdout.close()              # (rec.py's end of the pipe alone)
+            procs += [rec_ssh, rec]
             time.sleep(3)
         checks["desk-same"] = same("desk")
         procs.append(subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\NOTEPAD.EXE C:\\TEST\\VNC.TXT"],
@@ -20136,7 +20143,9 @@ def vnc_case(profile, vcard, card, bits):
         time.sleep(3)
         checks["after-same"] = same("after")
         if rec:
-            o, _ = rec.communicate(timeout=300)
+            time.sleep(3)                       # (the last screen's frame on its way, then the client stopped)
+            rec_ssh.terminate()
+            o, _ = rec.communicate(timeout=120)
             frames = {}
             for f in sorted(os.listdir(recout)) if os.path.isdir(recout) else []:
                 if f.endswith(".png"):
