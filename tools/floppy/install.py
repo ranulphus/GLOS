@@ -219,6 +219,8 @@ def glos_files(args):
               ("build/apps/HELP.DAT", "HELP.DAT"),              # (the user guide's pages: Help)
               ("build/apps/PCIIDS.DAT", "PCIIDS.DAT"),          # (the Control Panel's names for PCI devices: phase F)
               ("build/apps/USBIDS.DAT", "USBIDS.DAT"),          # (... and for USB devices)
+              ("build/glos/CPURATE.EXE", "CPURATE.EXE"),        # (DOS-GL's CPU rating, run at the first start:
+                                                                #  kernel/core/cpurate.c)
               ("build/glos/KEYS/PKG/GLOS.PUB", "KEYS/PKG/GLOS.PUB"),
               (os.path.join(args.keys, "AUTHKEYS"), "KEYS/AUTHKEYS")]     # (no HOSTKEY: the PC makes its own at
                                                                 #  its first start, the owner's 2026-12-01/03)
@@ -228,7 +230,8 @@ def glos_files(args):
     files += [(seed, "KEYS/SEED.BIN")]
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
-        die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE floppy)" % ", ".join(missing))
+        die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE floppy)"
+            % ", ".join(missing))
     return files
 
 

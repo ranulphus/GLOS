@@ -2852,14 +2852,14 @@ def cpurate_case(profile, card):
     """The CPU's rating (kernel/core/cpurate.c; DOS-GL's CPURATE.EXE, the owner's rating plan, 2026-12-09): measured
     at the first start (a job in the system VM: GLOS-CPURATE measured), shown by `glos cpu` (the figure, its ref=),
     given to DOS programs (PROFCHK env GLOS_CPURATE has it); kept, not measured, at the next start (glos
-    reboot: GLOS-CPURATE kept, from GLOS.DAT); measured again by `glos cpu rerate`. CPURATE.EXE is RetroGPU's
-    (gl/build/exe), or $CPURATE_EXE; with neither the case is skipped, saying so."""
+    reboot: GLOS-CPURATE kept, from GLOS.DAT); measured again by `glos cpu rerate`. CPURATE.EXE: build/glos's copy of
+    RetroGPU's (make build/glos/CPURATE.EXE, a loopa-ssh prerequisite), or $CPURATE_EXE; none fails the case."""
     import time
     tag = "%s-%s" % (profile, card)
     name = "cpurate-" + tag
-    exe = os.environ.get("CPURATE_EXE") or os.path.join(MGA, "gl/build/exe/CPURATE.EXE")
+    exe = os.environ.get("CPURATE_EXE") or os.path.join(ROOT, "build/glos/CPURATE.EXE")
     if not os.path.exists(exe):
-        return "  %-22s PASS skipped: no CPURATE.EXE (RetroGPU's gl/build/exe, or $CPURATE_EXE)" % name, True
+        return "  %-22s FAIL no CPURATE.EXE (make build/glos/CPURATE.EXE, or $CPURATE_EXE)" % name, False
     agent = Agent(name, profile, card, ["--file", exe + "=/TEST/CPURATE.EXE", "--file",
                                         os.path.join(ROOT, "build/dj/PROFCHK.EXE") + "=/TEST/PROFCHK.EXE",
                                         "--cmd", "SERSAY HX-START cpurate",

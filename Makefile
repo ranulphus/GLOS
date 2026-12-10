@@ -921,7 +921,7 @@ loopa-net: all check-deps
 # On the host: ssh is not in the dev container; jobs.py starts Loop A through it.
 # (the member cases copy FETCH.EXE and NETTEST.EXE to the cable's far PC: built here, not by another suite's
 # target first, or a gate in a fresh checkout finds them missing: gate 46, 2026-11-23)
-loopa-ssh: all dos-tests build/dj/PROFCHK.EXE build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE build/apps/EDIT.EXE check-deps
+loopa-ssh: all dos-tests build/dj/PROFCHK.EXE build/glos/CPURATE.EXE build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE build/apps/EDIT.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py ssh -j $(JOBS)
 # M3's exit: the ssh suite (its 486DX2 + NE2000 and bf6 + RTL8029 cases).
 loopa-m3: loopa-ssh
@@ -1467,13 +1467,21 @@ native-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE buil
 	@echo "native-floppy: then tools/floppy/install.py --native $(FLOPPY_HOST).local --new-disk (or --free)"
 # A USB stick that starts GLOS with no DOS on it (tools/ndos/stick.py; docs/v1/native-dos.md, the BIOS's disks):
 # build/usb/glos-usb.img, the whole system, with a host key of its own and FLOPPY_AUTHKEYS as who may log in; then
+# DOS-GL's CPU rating program (RetroGPU's gl/src/dgl/cpurate.c, `make -C $(RETROGPU)/gl cpurate`): GLOS runs it from
+# its folder at a PC's first start (kernel/core/cpurate.c); install.py, the stick and the CD ship it.
+build/glos/CPURATE.EXE: $(RETROGPU)/gl/build/exe/CPURATE.EXE
+	@mkdir -p $(dir $@)
+	$(Q)cp $< $@
+$(RETROGPU)/gl/build/exe/CPURATE.EXE:
+	@echo "CPURATE.EXE: not built in $(RETROGPU): make -C $(RETROGPU)/gl cpurate"; exit 1
+
 # written to the stick with dd, as stick.py says. USB_HOST: the PC's name; USB_MB: the image's size.
 USB_HOST ?= glos-usb
 USB_MB ?= 128
 build/usb/keys/HOSTKEY:
 	@mkdir -p build/usb/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(USB_HOST)" -f $@
-usb-stick: all apps native-loader build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
+usb-stick: all apps native-loader build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/usb/keys/AUTHKEYS
@@ -1485,7 +1493,7 @@ CD_HOST ?= glos
 build/cd/keys/HOSTKEY:
 	@mkdir -p build/cd/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(CD_HOST)" -f $@
-cd-image: all apps native-loader build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
+cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/cd/keys/AUTHKEYS
@@ -1505,7 +1513,7 @@ build/host/fdbootdisk: tests/host/fdbootdisk.c kernel/disk/mbr.c kernel/disk/fat
 	$(Q)echo "  HOSTCC  $@"
 	$(Q)$(DEV) $(HOST_CC) -m32 -D_FILE_OFFSET_BITS=64 -O1 -g -Wall -Wextra -Werror -Wl,-z,noexecstack -o $@ tests/host/fdbootdisk.c \
 	  kernel/disk/mbr.c kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S
-loopa-floppy: all build/kernel/GLOSK.PAK apps build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
+loopa-floppy: all build/kernel/GLOSK.PAK apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
 	@mkdir -p out/floppy-keys out/fdboot
 	$(Q)$(DEV) build/host/mbrdisk out/floppy-mbr.img 20160
 	$(Q)cp tests/keys/hostkey out/floppy-keys/HOSTKEY && cp tests/keys/hostkey.pub out/floppy-keys/HOSTKEY.pub \
