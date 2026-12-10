@@ -11,6 +11,7 @@ enum { DISPLAY_OFF, DISPLAY_ON, DISPLAY_CARD };
 void display_init(const struct bootinfo *bi);   /* GLOS.CFG's [display] mode: asked for at the start */
 int display_card_settle(void);           /* a stuck Radeon engine reset before a BIOS mode set (gfx/radeon.c): 0, or
                                            -1 (stuck past two resets: no mode set may be made) */
+int display_card_watched(void);         /* a Radeon is there: the session's end says each step it takes */
 void display_refresh_changed(void);
 void display_quarter_changed(void);             /* (M6) [display] quarter changed: the modes listed again */
 /* (M6) The desktop has drawn these rectangles of display_fb(): a quarter mode drawn doubled copies them, twice as

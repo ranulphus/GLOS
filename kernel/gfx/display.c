@@ -1392,13 +1392,22 @@ static void savage_settle(void)
    the card is stuck past two resets, and no mode set may be made. */
 int display_card_settle(void)
 {
-    if (radeon_settle(0) == RADEON_DEAD)
+    int how = radeon_settle(0);
+    if (how == RADEON_DEAD)
         return -1;
-    if (radeon_regs)                            /* (the program's CP and write-backs off before its memory is freed) */
+    if (radeon_regs) {                          /* (the program's CP and write-backs off before its memory is freed) */
+        /* (each step said, so that a freeze names the one it stopped in: the P3, 2026-12-10, froze at a session's
+           end after DOS-GL's engine reset, and the guard, which speaks only when it acts, had said nothing) */
+        kprintf("GLOS-DISPLAY end radeon settle=%d gen_int_status=%08x: its CP quieted next\n", how,
+                radeon_regs[0x44 / 4]);         /* (GEN_INT_STATUS: the 9200's IRQ held after DOS-GL's reset, 12-10) */
         radeon_quiet_regs(radeon_regs);
+        kprintf("GLOS-DISPLAY end radeon quiet\n");
+    }
     savage_settle();
     return 0;
 }
+
+int display_card_watched(void) { return radeon_regs != 0; }
 
 /* (M6) A drawn quarter's surface given back. A display_present under way in the desk thread still reads it: then
    it is parked, and that present gives it back when it ends. */

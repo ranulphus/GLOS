@@ -151,7 +151,12 @@ static int remode_to(u8 mode)
         return 0;
     memset(&r, 0, sizeof r);
     r.eax = mode & 0x7F;
+    if (display_card_watched())                 /* (a card a freeze has been seen on: the BIOS's mode set said, before
+                                                   and after, so that a freeze there says so) */
+        kprintf("GLOS-SESSION mode-back %02x by the BIOS\n", (u32)(mode & 0x7F));
     bios(&r, 0x10);
+    if (display_card_watched())
+        kprintf("GLOS-SESSION mode-back done\n");
     return 1;
 }
 
@@ -396,6 +401,8 @@ static void end(const char *why)
         bios(&r, 0x21);
         ses.env_seg = 0;
     }
+    if (display_card_watched())                 /* (the program's own close done: what comes after is GLOS's) */
+        kprintf("GLOS-SESSION ending n=%u prog=%s: the card settled next\n", ses.n, ses.prog);
     vmouse_session_end();                       /* (GLOS's INT 33h: its cursor off the program's screen, its routine
                                                    forgotten; before the card is settled for the mode set) */
     display_card_settle();                      /* (a Radeon's engine looked at even with no mode to set: a program
