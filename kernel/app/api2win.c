@@ -687,9 +687,6 @@ static int monitor(struct trapframe *tf)
 
 int api2_draw(struct app *a, struct trapframe *tf, u32 n)
 {
-    if (a->machine && n == (GLOS_DRAW_MONITOR & 0xFF))
-        return a2_fail(tf, GLOS_E_REFUSED);     /* (N6g.6b: the monitor is the system VM's, as the engine and the card's
-                                                   memory are: api2_call's GPU..WINVRAM rule; docs/v1/n6g6-plan.md) */
     switch (n) {
     case GLOS_DRAW_PIXELS & 0xFF: return pixels(a, tf);
     case GLOS_DRAW_PRESENT & 0xFF: return present(a, tf);

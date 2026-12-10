@@ -1270,6 +1270,16 @@ def api_machine_case(profile, card):
                                       "" if not bad else " bad=" + "; ".join(bad)[:200]), not failed
 
 
+def api_dnd_machine_case(profile, vcard, card):
+    """(N6g.6b) api_dnd_case with its A a native machine's app."""
+    return api_dnd_case(profile, vcard, card, True)
+
+
+def api_net_machine_case(profile, vcard, card):
+    """(N6g.6b) api_net_case with APITEST net as a native machine's app."""
+    return api_net_case(profile, vcard, card, True)
+
+
 def dos4g_case(profile, card):
     """(2026-12-10) A DOS/4GW program (tests/dos/d4ghi.c: Open Watcom's 32-bit C bound to DOS4GW.EXE's stub, as games
     that use DOS/4GW are) as a plain line, in a machine (natively), and by glos run (the system VM): its output and
@@ -11250,17 +11260,20 @@ def api_set_case(profile, vcard, card):
     return "  %-22s %s%s" % ("apiset-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_dnd_case(profile, vcard, card):
+def api_dnd_case(profile, vcard, card, machine=False):
     """API 2.0's drag and drop and its clipboard between apps (APITEST dnd; phase B step 6), under the agent: two
     APITESTs with a window each. A press in A's window starts a drag of A's text with a picture; moved over B it
     is told to B (enter, over), which answers copy in its left half and move in its right; dropped there, B
     reads the text and A is told the effect. A drag dropped on the bare desktop, and one given up with Esc, do
     nothing and tell the source so. The clipboard: A puts text and ends; B reads it after; the agent's glos clip
-    reads and writes the same clipboard."""
+    reads and writes the same clipboard. machine (N6g.6b): A, the drag's source and the clipboard's writer, a native
+    machine's app (glos ndos run), B the system VM's."""
     import select
     import time
     tag = "%s-%s" % (profile, vcard)
-    agent = Agent("apidnd-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apidndm-" + tag), True
+    agent = Agent(("apidndm-" if machine else "apidnd-") + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apidnd", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
     agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
                    "-o", "ControlPersist=600"]
@@ -11271,7 +11284,8 @@ def api_dnd_case(profile, vcard, card):
 
     class App:
         def __init__(self, name, x):
-            self.p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\APITEST.EXE dnd %s %d" % (name, x)],
+            self.p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", ("glos ndos run " if machine and name == "A" else "")
+                                                    + "C:\\TEST\\APITEST.EXE dnd %s %d" % (name, x)],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.out, self.rest, self.name = [], "", name
 
@@ -11382,7 +11396,7 @@ def api_dnd_case(profile, vcard, card):
     text = agent.wait()
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apidnd-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apidndm-" if machine else "apidnd-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
 def api_shell_case(profile, vcard, card):
@@ -11893,7 +11907,7 @@ def api_dbg_case(profile, vcard, card):
     return "  %-22s %s%s" % ("apidbg-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
-def api_net_case(profile, vcard, card):
+def api_net_case(profile, vcard, card, machine=False):
     """API 2.0's NET (APITEST net; phase B step 11), under the agent: the network's state; a name; a connection
     out to an echo server on the host, 100,000 bytes through it; what is refused; events. Then APITEST listens on
     a port that SLiRP forwards from the host: the host connects, a line goes each way, 200,000 bytes come back
@@ -11901,13 +11915,16 @@ def api_net_case(profile, vcard, card):
     nobody takes is dropped when the port is closed. 2.9: the PC's own ports from the PC itself, at 127.0.0.1 and
     at its own address (50,000 bytes there and back by each, inside APITEST), and a port of its programs alone
     (GLOS_NETF_LOCAL): reached at 127.0.0.1, refused at the PC's own address, and nobody's for the host, which
-    tries it through a second forward. Every case ok, and no connection left in the kernel's table."""
+    tries it through a second forward. Every case ok, and no connection left in the kernel's table. machine
+    (N6g.6b): APITEST net as a native machine's app (glos ndos run), the same cases."""
     import socket
     import threading
     import time
     tag = "%s-%s" % (profile, card)
     echo, closed, fwd, fwd2 = EchoServer(), free_port(), free_port(), free_port()
-    agent = Agent("apinet-" + tag, profile, card, ["--card", vcard, "--net-fwd", "%d:7777" % fwd,
+    if machine and not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % ("apinetm-" + tag), True
+    agent = Agent(("apinetm-" if machine else "apinet-") + tag, profile, card, ["--card", vcard, "--net-fwd", "%d:7777" % fwd,
         "--net-fwd", "%d:7778" % fwd2,
         "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apinet", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
@@ -11937,8 +11954,9 @@ def api_net_case(profile, vcard, card):
         return got
 
     try:
-        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\APITEST.EXE net 10.0.2.2 %d %d 7777"
-                                           % (echo.port, closed)], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", ("glos ndos run " if machine else "")
+                                           + "C:\\TEST\\APITEST.EXE net 10.0.2.2 %d %d 7777" % (echo.port, closed)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         checks["listening"] = said("HX-APITEST net-listening", 600)
         c = dial()
         c.sendall(b"hello GLOS\n")
@@ -12003,7 +12021,8 @@ def api_net_case(profile, vcard, card):
         info += " cases=%d failed-cases=%s" % (len(cases), ";".join(c + w.rstrip() for c, k, w in cases if k != "1"))
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
     bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("apinet-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+    return "  %-22s %s%s" % (("apinetm-" if machine else "apinet-") + tag, "PASS" if not bad else "FAIL",
+                             info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
 def api_midi_case(profile, vcard, card, sound="sb16"):
@@ -21755,7 +21774,11 @@ def main():
             return 0 if all(r[1] for r in matrix(api_net_case, wins, a.jobs)) else 1
         if os.environ.get("API_ONLY") == "machine":     # (N6g.6a: APITEST in a machine)
             cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-            return 0 if all(r[1] for r in matrix(api_machine_case, cases, a.jobs)) else 1
+            wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
+            res = matrix(api_machine_case, cases, a.jobs)
+            res += matrix(api_net_machine_case, wins, a.jobs)   # (N6g.6b: NET as a machine's app)
+            res += matrix(api_dnd_machine_case, wins, a.jobs)   # (... DND and CLIP with the system VM's)
+            return 0 if all(r[1] for r in res) else 1
         if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
             fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,   # the window cases' groups)
@@ -21784,6 +21807,8 @@ def main():
             res += matrix(api_dbg_case, wins, a.jobs)   # ... and a program debugged
             res += matrix(api_sec_case, wins, a.jobs)   # ... and secrets kept
             res += matrix(api_machine_case, [(c[0], c[2]) for c in wins], a.jobs)    # ... and in a machine (N6g.6a)
+            res += matrix(api_net_machine_case, wins, a.jobs)   # ... and the network as a machine's app (N6g.6b)
+            res += matrix(api_dnd_machine_case, wins, a.jobs)   # ... and a drag from a machine's app (N6g.6b)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "dual":     # (one part of it, while it is worked on)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]

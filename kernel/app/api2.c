@@ -855,7 +855,8 @@ int api2_call(struct trapframe *tf)
     if (!a->v2)
         return a2_fail(tf, GLOS_E_NOT_APP);        /* (made an app without asking: it has no handles or events) */
     if (a->machine && area != GLOS_AREA_CORE && area != GLOS_AREA_JOB && area != GLOS_AREA_FS
-        && area != GLOS_AREA_WIN && area != GLOS_AREA_DRAW && area != GLOS_AREA_INPUT)
+        && area != GLOS_AREA_WIN && area != GLOS_AREA_DRAW && area != GLOS_AREA_INPUT && area != GLOS_AREA_NET
+        && area != GLOS_AREA_CLIP && area != GLOS_AREA_DND && area != GLOS_AREA_SETTINGS && area != GLOS_AREA_IDLE)
         return a2_fail(tf, GLOS_E_REFUSED);        /* (N6g.6b: the areas opened in a machine so far) */
     if (area > GLOS_AREA_SHELL && area != GLOS_AREA_THREAD && area != GLOS_AREA_SETTINGS && area != GLOS_AREA_IDLE
         && area != GLOS_AREA_CLIP && area != GLOS_AREA_DND && area != GLOS_AREA_FS && area != GLOS_AREA_JOB

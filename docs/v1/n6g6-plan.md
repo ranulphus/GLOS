@@ -146,3 +146,25 @@ GLOS's answers (2026-12-10):
   api2_call's rule for an app's other threads, before its own GPU_LOCK answer: GLOS's review) and MONITOR (the
   monitor's EDID: the Control Panel's, in the system VM; api2_draw).
 - Check: APITEST's own windows() run in the machine (82 cases with CORE/JOB/FS), gpu-machine expecting the refusals.
+
+### N6g.6b step 4, NET, CLIP, DND, SETTINGS and IDLE (ROSS 2026-12-10)
+
+- NET's data goes by user_rd/user_wr on the app's thread. CLIP and DND copy their data in and out on each caller's own thread (a
+  drag's data into the kernel at its start, out to the target at its drop), so a drag from a machine's app to
+  the system VM's, and the clipboard between them, need nothing of either's address space.
+- SETTINGS and IDLE are api2set.c's, GLOS.CFG's writer is global: a machine's app that changes a setting changes
+  the PC's, as a system VM app's does (GLOS's note). MONITOR likewise (an EDID override for the PC: no app is
+  refused it in the system VM), so its step 3 refusal is gone.
+- Check: APITEST's settings() and clipboard() run in the machine too (108 cases); api_net_case with APITEST net
+  as a machine's app (apinetm); api_dnd_case with A, the drag's source and the clipboard's writer, a machine's
+  app and B the system VM's (apidndm).
+- Known limit (GLOS's review): calls that wait without looking at the machine's interrupts hold its timer for as
+  long as they wait. NET's: RESOLVE up to its ms, CONNECT and SEND's room and RECEIVE through sock.c's wait_for
+  up to their ms (a second at a time for ever with 0xFFFFFFFF); MONITOR SET up to 10 s; DEBUG's READ. Not a
+  regression (a system VM app's wait holds the system VM the same way, on its thread), and a kill still ends
+  them. A plain slice as app_sleep's doesn't do for all: a cut-short CONNECT can't simply be made again (its SYN
+  has gone), so RESOLVE and RECEIVE could answer "again after its handler" while CONNECT and SEND keep their
+  state. Until then a program in a machine calls them with ms = 0 and waits through CORE's EVENT/WAIT. Decided
+  with THREAD, where the same question comes back.
+- Left: AUDIO, CAPTURE, SECRETS, DEBUG, THREAD last (app_thread_wait's a->pic; app_machine_gone waits for
+  a->nthr). SHELL stays the system VM's (class 3).

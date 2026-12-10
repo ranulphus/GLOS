@@ -3790,6 +3790,9 @@ static int machine_mode(int hold)
                                                    its window's pixels mapped into the machine's context */
         windows();
     }
+    settings();                                 /* (N6g.6b) SETTINGS and IDLE: GLOS.CFG's, the PC's (as the system
+                                                   VM's apps change them) */
+    clipboard();                                /* (N6g.6b) CLIP: the desktop's clipboard */
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
     if (hold) {                                 /* (machine hold) asleep as an app until GLOS ends it: glos exit's
