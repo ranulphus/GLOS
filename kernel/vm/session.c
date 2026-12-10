@@ -46,6 +46,7 @@
 #include "io.h"
 #include "joy.h"
 #include "kprintf.h"
+#include "../ndos/started.h"
 #include "lcon.h"
 #include "mixer.h"
 #include "mm.h"
@@ -332,51 +333,36 @@ static void learn_direct(void)
 }
 
 /* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: the program the user
-   started noted, by its memory block's name (DOS 4's): up the PSPs' parent chain from the one running to the
-   session's own program; that one when it isn't COMMAND.COM (a bound DOS/4GW program's code runs in the DOS4GW.EXE
-   its stub starts: DOS Ports' original Duke learned "DOS4GW", 2026-12-10), else the one just below it, the program a
-   batch file's line started (never the batch file: a runner's RUN.BAT would learn it for all it runs). The
-   session's own name with its extension when it is that program. */
-static u32 psp_name(u16 psp, char n[9])
+   started noted (kernel/ndos/started.c, which machines use too): up the PSPs' parent chain from the one running to
+   the session's own program; that one when it isn't COMMAND.COM (a bound DOS/4GW program's code runs in the
+   DOS4GW.EXE its stub starts: DOS Ports' original Duke learned "DOS4GW", 2026-12-10), else the one just below it,
+   the program a batch file's line started (never the batch file: a runner's RUN.BAT would learn it for all it runs).
+   Its name from its environment's trailing path (DUKE3D.EXE), else its memory block's. */
+static u8 vm_byte(void *ctx, unsigned long lin)
 {
-    u32 m = ((u32)psp - 1u) << 4, i;
-    for (i = 0; i < 8; i++) {
-        char c = (char)vm_rd8(m + 8 + i);
-        if (!c || c == ' ')
-            break;
-        n[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
-    }
-    n[i] = 0;
-    return i;
+    (void)ctx;
+    if (dctx && dctx->env_seg && (lin == (u32)dctx->psp * 16u + 0x2C || lin == (u32)dctx->psp * 16u + 0x2D))
+        return lin & 1 ? (u8)(dctx->env_seg >> 8) : (u8)dctx->env_seg;     /* (a DPMI client's PSP:2Ch is its
+                                                   environment's selector while it runs: the segment it had, which the
+                                                   host keeps) */
+    return vm_rd8((u32)lin);
 }
 
 void session_vif_stuck(void)
 {
-    u16 p = vm_current_psp(), below = 0, top = 0;
-    u32 i, k;
-    char n[9];
+    char n[13];
+    u32 i;
 
     if (!ses.active || ses.learn || session_direct())
         return;
-    for (k = 0; k < 16 && p; k++) {             /* (up to the session's own program, the parent's child) */
-        u16 par = vm_rd16((u32)p * 16 + 0x16);
-        if (par == ses.parent || par == p || !par) {
-            top = p;
-            break;
-        }
-        below = p;
-        p = par;
-    }
-    if (!top || !(i = psp_name(top, n)))
+    if (dos_started_prog(vm_byte, 0, vm_current_psp(), ses.parent, n, sizeof n) != 0)
         return;
-    if (!strcmp(n, "COMMAND")) {                /* (a batch file's line, or one COMMAND.COM runs: what it started) */
-        if (!below || !(i = psp_name(below, n)) || !strcmp(n, "COMMAND"))
-            return;
-    }
-    if (!strncmp(ses.prog, n, i) && (ses.prog[i] == '.' || !ses.prog[i]))
-        memcpy(ses.learn_prog, ses.prog, sizeof ses.learn_prog);
+    for (i = 0; n[i] && n[i] != '.'; i++) ;
+    if (!n[i] && !strncmp(ses.prog, n, i) && (ses.prog[i] == '.' || !ses.prog[i]))
+        memcpy(ses.learn_prog, ses.prog, sizeof ses.learn_prog);     /* (the block's name: the session's, with its
+                                                   extension) */
     else
-        memcpy(ses.learn_prog, n, i + 1);
+        memcpy(ses.learn_prog, n, sizeof ses.learn_prog);
     ses.learn = 1;
 }
 
