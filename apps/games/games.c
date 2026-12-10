@@ -349,6 +349,14 @@ static void scan_work(struct gui_task *t, void *arg)
     gamelib_free(&scratch);
 }
 
+static unsigned changed_at;             /* glos_ticks() of the last change told (0: none waiting) */
+/* A game's folder is told when it is made; what is then copied into it is not (the watch is of the library's folder
+   alone), and a slow copy outlasts the three seconds: the scan found the folder empty and nothing told it again (the
+   486's gameswatch, 2026-12-10). So a scan after a change that finds nothing new is made again, 6, 12, 24, 48 and 96
+   s later (three minutes in all, a copy's own pace), until one finds something or a new change starts it over. */
+static unsigned settle_ms = 3000, retries;
+static int from_watch;
+
 static void scan(void);
 
 /* (2026-12-09, the owner's choice) Known games that need direct mode (gamedb's direct): direct = 1 written into
@@ -392,6 +400,13 @@ static void scan_done(struct gui_window *owner, void *arg, int cancelled)
     free(j->ls);
     free(j);
     say("scanned folders=%u games=%u added=%d", lib.nfolders, lib.n, added);
+    if (from_watch && !cancelled) {
+        from_watch = 0;
+        if (added <= 0 && retries < 5 && !changed_at) {
+            settle_ms = 6000u << retries++;
+            changed_at = glos_ticks() | 1;
+        }
+    }
     if (added > 0)
         direct_defaults();
     keep();
@@ -449,7 +464,6 @@ static void play(int setup)
    its own, three seconds after its folder last changed (a game copied in takes a moment, and what changes inside
    its own folder is not told). */
 static glos_handle watches[GAMELIB_FOLDERS];
-static unsigned changed_at;             /* glos_ticks() of the last change told (0: none waiting) */
 
 static void watch_folders(void)
 {
@@ -464,8 +478,9 @@ static void watch_folders(void)
 static void watch_tick(void *arg)
 {
     (void)arg;
-    if (changed_at && glos_ticks() - changed_at >= 3000) {
+    if (changed_at && glos_ticks() - changed_at >= settle_ms) {
         changed_at = 0;
+        from_watch = 1;
         scan();
     }
 }
@@ -483,6 +498,7 @@ static void events(const struct glos_ev *ev)   /* the game ended: its time count
                 if (!changed_at)
                     say("folder changed %s", lib.folder[i]);
                 changed_at = glos_ticks() | 1;
+                settle_ms = 3000, retries = 0;
             }
         return;
     }
