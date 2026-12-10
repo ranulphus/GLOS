@@ -628,6 +628,41 @@ static int sys_kind_of(void *ctx)
     return q->kind = k < 0 ? 0 : k;
 }
 
+/* (memory for DOS programs, 2026-12-10) A program the session's own program starts, with no DPMI client running
+   (a DPMI client's children share its context, and its cap): the cap is that program's own, by its profile, else
+   its kind, as a machine's EXEC has it (ndm.c's exec_cap). A batch file's DOS-GL game ran under COMMAND.COM's 64 MB
+   (kind 0) before: PilotIslands' run.py jobs on p4cuda, GL_OUT_OF_MEMORY; and a [program NAME] memory profile
+   never reached a program a batch file started. */
+static void nested_cap(u32 path)
+{
+    struct sys_kind q;
+    struct bi_profile tmp;
+    const struct bi_profile *p;
+    char name[13];
+    u32 i, b = 0, cap;
+
+    for (i = 0; i < sizeof q.path - 1 && vm_rd8(path + i); i++)
+        q.path[i] = (char)vm_rd8(path + i);
+    q.path[i] = 0;
+    if (!q.path[0])
+        return;
+    for (i = 0; q.path[i]; i++)
+        if (q.path[i] == '\\' || q.path[i] == ':' || q.path[i] == '/')
+            b = i + 1;
+    for (i = 0; i < sizeof name - 1 && q.path[b + i]; i++) {
+        char c = q.path[b + i];
+        name[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    name[i] = 0;
+    p = profile_for(name, &tmp);
+    q.hint = 0, q.kind = -1;
+    cap = session_cap_kb(p ? p->memory_kb : 0, sys_kind_of, &q);
+    if (cap != ses.cap_kb) {
+        ses.cap_kb = cap;
+        kprintf("GLOS-SESSION memory prog=%s cap_kb=%u kind=%d nested=1\n", name, cap, q.kind);
+    }
+}
+
 /* INT 21h 4B00h from V86 code (DS:DX the program). */
 void session_exec(const struct trapframe *tf)
 {
@@ -637,6 +672,10 @@ void session_exec(const struct trapframe *tf)
     int hint, mark, kind;
     if (ses.active && psp == ses.parent)
         end("next-exec");                       /* the last one's EXEC failed */
+    if (ses.active && !dctx && (tf->eax & 0xFF) == 0) {
+        nested_cap(path);                       /* (a program the session's own starts: its cap, not the session's) */
+        return;
+    }
     if (ses.active || !is_session_parent(psp) || (tf->eax & 0xFF) != 0)
         return;
     memset(&r, 0, sizeof r);                    /* no file, no session: the agent looks for a program by */

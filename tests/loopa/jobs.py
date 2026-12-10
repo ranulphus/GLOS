@@ -15358,6 +15358,10 @@ def ndos_memcap_case(profile, card):
     agent = Agent(name, profile, card, ["--mem", "192", "--file", "build/dj/PROFCHK.EXE=/TEST/PROFCHK.EXE",
                                         "--file", "build/dj/PROFCHK.EXE=/TEST/BIGPROF.EXE",
                                         "--file", "build/dj/GLWCHK.EXE=/TEST/GLWCHK.EXE",
+                                        "--file", batfile(name + "/GLWBAT.BAT", ["@C:\\TEST\\GLWCHK.EXE stdout"])
+                                        + "=/TEST/GLWBAT.BAT",
+                                        "--file", batfile(name + "/PLNBAT.BAT", ["@C:\\TEST\\PROFCHK.EXE stdout"])
+                                        + "=/TEST/PLNBAT.BAT",
                                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info = {"listen": agent.listening()}, ""
 
@@ -15388,6 +15392,10 @@ def ndos_memcap_case(profile, card):
             capped("vm-plain", prof("vm-plain", "C:\\TEST\\PROFCHK.EXE stdout"), 65536)
             free("vm-none", prof("vm-none", "C:\\TEST\\BIGPROF.EXE stdout"))
             free("vm-glw", prof("vm-glw", "C:\\TEST\\GLWCHK.EXE stdout"))
+            for bat in ("GLWBAT.BAT", "PLNBAT.BAT"):    # (2026-12-10: a program a batch file starts has its own cap,
+                agent.ssh("glos config set program:%s machine 0" % bat)     # not COMMAND.COM's: session.c nested_cap)
+            free("vm-bat-glw", prof("vm-bat-glw", "C:\\TEST\\GLWBAT.BAT"))
+            capped("vm-bat-plain", prof("vm-bat-plain", "C:\\TEST\\PLNBAT.BAT"), 65536)
             capped("m-plain", prof("m-plain", "glos ndos run C:\\TEST\\PROFCHK.EXE stdout"), 65536)
             free("m-none", prof("m-none", "glos ndos run C:\\TEST\\BIGPROF.EXE stdout"))
             free("m-glw", prof("m-glw", "glos ndos run C:\\TEST\\GLWCHK.EXE stdout"))
@@ -15405,7 +15413,8 @@ def ndos_memcap_case(profile, card):
     checks["m-line"] = bool(re.search(r"GLOS-NDOS memory prog=PROFCHK.EXE cap_kb=65536 kind=0", text)) \
         and bool(re.search(r"GLOS-NDOS memory prog=PROFCHK.EXE cap_kb=16384 kind=0", text)) \
         and bool(re.search(r"GLOS-NDOS memory prog=GLWCHK.EXE cap_kb=0 kind=2", text))
-    checks["no-glw-cap"] = not re.search(r"GLOS-SESSION memory prog=(GLWCHK|BIGPROF)", text)
+    checks["no-glw-cap"] = not re.search(r"GLOS-SESSION memory prog=(GLWCHK|BIGPROF)\S* cap_kb=[1-9]", text)
+    checks["nested-line"] = "GLOS-SESSION memory prog=GLWCHK.EXE cap_kb=0 kind=2 nested=1" in text
     checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, "" if not bad else " failed: " + " ".join(bad)), \
