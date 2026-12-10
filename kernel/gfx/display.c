@@ -1306,7 +1306,56 @@ static u8 card_dead;
 
 static volatile u32 *radeon_regs;              /* (the Radeon's registers, once looked for: radeon_settle) */
 
-static int radeon_settle(int surfaces)
+/* DOS-GL's word that it gave up on the card (the contract of 2026-12-10, with DOS-GL): when its engine stays stuck
+   through a full reset, DOS-GL writes 16 bytes at the end of the card's memory, "DGLD" "RADE", a reason, and the
+   CRC-32 of those 12 bytes, and sets no mode itself. GLOS reads them through the frame buffer (BAR 0: never the
+   command FIFO, whose writes are what holds the bus on a stuck R100/R200; the memory's size from CONFIG_MEMSIZE,
+   below 1000h, read directly) and then treats the card as dead: no CP writes, no BIOS mode set (the P3's freezes of
+   2026-12-10: the engine stuck in DOS-GL's draw, its status register reading idle, and the BIOS's mode 3 after the
+   program's end held the bus). The bytes are cleared once seen, so a warm restart doesn't find them again; GLOS
+   writes nothing there otherwise. */
+#define RADEON_CONFIG_MEMSIZE 0x00F8u
+
+static u32 marker_crc(const u8 *p, u32 n)
+{
+    u32 c = 0xFFFFFFFFu, k;
+    while (n--) {
+        c ^= *p++;
+        for (k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static int radeon_marker(volatile u32 *regs, u32 *reason)
+{
+    static volatile u32 *tail;                  /* (the card's last page, mapped once) */
+    static int looked;
+    u32 w[4], i;
+    if (!looked) {
+        u32 mem, bar, size;
+        looked = 1;
+        if (!radeon_pd)
+            return 0;
+        bar = radeon_pd->bar[0], size = radeon_pd->bar_size[0];
+        mem = regs[RADEON_CONFIG_MEMSIZE / 4] & 0x1FFFFFFFu;
+        if ((bar & 1) || !(bar & ~15u) || mem < 0x100000u || mem > 0x10000000u || (size && mem > size))
+            return 0;
+        tail = mm_dev_map((bar & ~15u) + mem - 0x1000u, 0x1000u);
+    }
+    if (!tail)
+        return 0;
+    for (i = 0; i < 4; i++)
+        w[i] = tail[0x3F0 / 4 + i];
+    if (w[0] != 0x444C4744u || w[1] != 0x45444152u || w[3] != marker_crc((const u8 *)w, 12))   /* "DGLD" "RADE" */
+        return 0;
+    *reason = w[2];
+    for (i = 0; i < 4; i++)
+        tail[0x3F0 / 4 + i] = 0;
+    return 1;
+}
+
+static volatile u32 *radeon_lookup(void)
 {
     /* (R100, RV200, RV100; and the R200 family's RV280, DOS-GL's Radeon 9200 in the P3, 2026-12-06: a stuck ring
        there and a BIOS mode set froze the P3 as the 7500's had, its CP and RBBM where the R100's are) */
@@ -1314,7 +1363,6 @@ static int radeon_settle(int surfaces)
                                0x5960, 0x5961, 0x5962, 0x5963, 0x5964, 0x5965, 0x5C61, 0x5C63, 0x4C6E };
     static volatile u32 *regs;
     static int looked;
-    int how;
     if (!looked) {
         struct pci_dev *pd = 0;
         u32 k;
@@ -1326,9 +1374,26 @@ static int radeon_settle(int surfaces)
             && (regs = mm_dev_map(pd->bar[2] & ~15u, 0x4000)) != 0)
             radeon_pd = pd;
     }
+    return regs;
+}
+
+static int radeon_settle(int surfaces)
+{
+    volatile u32 *regs = radeon_lookup();
+    int how;
     if (!regs)
         return RADEON_IDLE;
     radeon_regs = regs;
+    if (card_dead)
+        return RADEON_DEAD;
+    {
+        u32 reason;
+        if (radeon_marker(regs, &reason)) {
+            kprintf("GLOS-WARN radeon-dead by=program reason=%u: no mode set from now until the PC restarts\n", reason);
+            card_dead = 1;
+            return RADEON_DEAD;
+        }
+    }
     how = radeon_settle_regs(regs, pit2_wait, radeon_bm, surfaces);
     if (how == RADEON_DEAD)
         card_dead = 1;                          /* (for good: until the PC is started again) */
@@ -1925,6 +1990,16 @@ static void app_turn(void)                      /* (the VM thread) */
     }
     if (d.app_done)
         d.app_done();
+}
+
+/* After the PCI scan (main.c): DOS-GL's dead-card word left from before this start (a warm restart's) cleared, not
+   taken, the card having been reset; before the scan the Radeon can't be found, and radeon_lookup looks once. */
+void display_pci_ready(void)
+{
+    volatile u32 *rr;
+    u32 why;
+    if ((rr = radeon_lookup()) != 0 && radeon_marker(rr, &why))
+        kprintf("GLOS-DISPLAY radeon marker from before this start cleared (reason=%u)\n", why);
 }
 
 void display_init(const struct bootinfo *bi)

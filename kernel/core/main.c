@@ -135,6 +135,7 @@ void kmain(struct bootinfo *loader_bi)
         pci_scan();
         if (bi->flags & BI_F_SHAREIRQ)
             pci_share_test();
+        display_pci_ready();                    /* (a Radeon's dead-card word from before: cleared) */
         cache_init(bi);                         /* the disk cache: its drives, the IDE ports it watches */
         lcon_init();                            /* the prompt on the PC's own screen (kernel/shell/lcon.c) */
         starts_start();                         /* (the native rescue's start count: starts.c) */

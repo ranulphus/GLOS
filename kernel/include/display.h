@@ -9,6 +9,7 @@ struct bootinfo;
 enum { DISPLAY_OFF, DISPLAY_ON, DISPLAY_CARD };
 
 void display_init(const struct bootinfo *bi);   /* GLOS.CFG's [display] mode: asked for at the start */
+void display_pci_ready(void);          /* after pci_scan: a Radeon dead-card word from before this start cleared */
 int display_card_settle(void);           /* a stuck Radeon engine reset before a BIOS mode set (gfx/radeon.c): 0, or
                                            -1 (stuck past two resets: no mode set may be made) */
 int display_card_watched(void);         /* a Radeon is there: the session's end says each step it takes */
