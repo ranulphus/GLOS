@@ -2520,7 +2520,7 @@ step 3, not with this step. What goes is a thinner layer:
    - the stick and the CD without GLOS.EXE;
    - SETUP.EXE's `has_glos()` no longer asking for GLOS.EXE;
    - `install.py`'s hosted path and `make floppy` retired.
-4. **p4cuda native** (GLOS, with DOS-GL's window): GLOS's boot sector and loader on its GLOS partition, GRUB's
+4. **p4cuda native** (GLOS, with DOS-GL's window; DONE 2026-12-10, the owner at the PC): GLOS's boot sector and loader on its GLOS partition, GRUB's
    `glos` entry chain-loading it, Ubuntu still the default, C:\BENCH kept. It is the last bench that starts GLOS
    from FreeDOS; its `glos restart` dropping to the FreeDOS prompt (2026-12-08) ends with it.
 5. **RetroGPU's uses of GLOS.EXE** (DOS-GL's, with the owner's word for RetroGPU's push):
@@ -2532,6 +2532,11 @@ step 3, not with this step. What goes is a thinner layer:
    - the hosted cases and suites above retired, or made native where they test something native GLOS has;
    - the smoke tier's profiles all native;
    - the gate's suite lists without loopa-hosted and m1.
+   - **As built so far (2026-12-10):** the smoke tier boots every profile natively (f78cfa4a); the gate's lists
+     no longer have loopa-hosted and loopa-m1 (both stay make targets until step 7), now that the native rescue
+     is on main and p4cuda starts natively (step 4: GLOS's boot sector written by SETUP's make_bootable through
+     DOS, GRUB chain-loading it; its 'glos-hosted' entry kept while hosted GLOS lasts). Still to do in step 6:
+     jobs.py's hosted halves, retired or made native.
 7. **The removal itself** (GLOS, last): the loader's non-NATIVE build and `make`'s GLOS.EXE, and the kernel's
    hosted branches above, with the full gate. The doubtful parts are decided there: `/ROUNDTRIP` (the native loader
    takes it), `[memory] stub_page` and DOWN (a page above 640 KB for a DOS's stub), NDOS's native-volume commands,

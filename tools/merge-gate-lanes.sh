@@ -4,7 +4,7 @@
 # container, GATE_LANES suites at once), then the four suites that run outside the container, one after another.
 #
 #   tools/merge-gate-lanes.sh                      the whole gate, of this checkout's HEAD as it is built here
-#   ONLY="loopa-m1 loopa-pkg" tools/merge-gate-lanes.sh   those suites alone (and no host suites)
+#   ONLY="loopa-time loopa-pkg" tools/merge-gate-lanes.sh those suites alone (and no host suites)
 #
 # Why: `tools/merge-gate.sh` by itself runs one suite after another (about six hours on a 20-core PC, whatever
 # JOBS is: most suites have few cases). In four lanes of two emulators the same gate took 141 minutes plus 21 for
@@ -20,7 +20,7 @@ rgpu=${RETROGPU:-$HOME/RetroGPU}
 HOST_SUITES="host-test gui-goldens"
 ALL=$(sed -n '/^LOOPA_SUITES="/,/"$/p' tools/merge-gate.sh | tr -d '"' | sed 's/^LOOPA_SUITES=//')
 HERE="loopa-pkg loopa-https loopa-vnc loopa-sshc"
-if [ -n "${ONLY:-}" ]; then                    # (ONLY="loopa-m1 loopa-pkg": those alone, and no host suites)
+if [ -n "${ONLY:-}" ]; then                    # (ONLY="loopa-time loopa-pkg": those alone, and no host suites)
     HOST_SUITES=
     ALL=$(for s in $ALL; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
     HERE=$(for s in $HERE; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
