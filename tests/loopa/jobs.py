@@ -563,6 +563,13 @@ def native_args(name, args, own_shell=False, cwd=None):
     if not has_dir:                             # (C:\TEST, RUN.BAT's folder, even with nothing of the case's in it)
         open(os.path.join(work, "EMPTY"), "w").close()
         put.append(os.path.join(work, "EMPTY") + "=\\TEST\\EMPTY")
+    if not any(p.upper().endswith("=\\TEST\\GLOSK.RCV") for p in put):  # (GLOSK.RCV there already, as a PC has it
+        rcv = os.path.join(ROOT, "out", "GLOSK.RCV.zero")    # from a start that ran two minutes: kernel/core/starts.c
+        if not os.path.exists(rcv) or os.path.getsize(rcv) != 3 << 20:  # writes its 3 MB then, which in every case
+            with open(rcv + ".tmp", "wb") as z:             # was in the way of what the case did; bootrescue's
+                z.truncate(3 << 20)                         # first start takes it away, and sees it made)
+            os.replace(rcv + ".tmp", rcv)
+        put.append(rcv + "=\\TEST\\GLOSK.RCV")
     img = os.path.join(work, "c.img")
     # (256 MB, sparse: glwin's 45 frames of 900 KB filled the 64 MB disk native-image.sh makes by default, and Loop
     # A's own C: is 492 MB; LOOPA_NATIVE_DISK_MB another size)
@@ -2861,7 +2868,7 @@ def bootrescue_case(profile, card):
                                         "--file", starts + "=/TEST/STARTS", "--file", nxt + "=/TEST/BOOTNEXT",
                                         "--cmd", "SERSAY HX-START bootrescue", "--cmd", "C:\\TEST\\GLOS.EXE",
                                         "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
-    b1 = b2 = b3 = b4 = ""
+    b1 = b2 = b3 = b4 = rcv = ""
 
     def starts_seen(count, limit=400):
         t0 = time.time()
@@ -2880,10 +2887,12 @@ def bootrescue_case(profile, card):
                 agent.ssh("glos reboot")
                 if starts_seen(3):
                     _, b3, _ = agent.ssh("glos boot")
+                    agent.ssh("DEL C:\\TEST\\GLOSK.RCV")   # (the image's: made again by this start, below)
                     t0 = time.time()
-                    while time.time() - t0 < 300 and "up two minutes" not in agent.log():
+                    while time.time() - t0 < 300 and "GLOS-BOOT rcv made=" not in agent.log():
                         time.sleep(2)
                     _, b4, _ = agent.ssh("glos boot")
+                    _, rcv, _ = agent.ssh("DIR C:\\TEST\\GLOSK.RCV")
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         pass
@@ -2898,7 +2907,8 @@ def bootrescue_case(profile, card):
                  and b3.strip() == "boot kernel=GLOSK.BIN starts=1 previous=GLOSK.PRV",
         "cleared": "GLOS-BOOT starts count=0: up two minutes" in text
                    and b4.strip() == "boot kernel=GLOSK.BIN starts=0 previous=GLOSK.PRV",
-        "clean": "GLOS-PANIC" not in text,
+        "rcv-made": "GLOS-BOOT rcv made=yes" in text and re.search(r"3,?145,?728", rcv) is not None,  # (after the
+        "clean": "GLOS-PANIC" not in text,                  # two minutes: kernel/core/starts.c rcv_make)
     }
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
@@ -2946,12 +2956,12 @@ def xmodem_send(sk, data, limit=120):
 
 
 def kernelrx_case(profile, card):
-    """A kernel received over the serial line by the loader (the native rescue's last way in: loader/xmrecv.c, F8's
-    R). A first start makes GLOSK.RCV (3 MB, kernel/core/starts.c); GLOS.CFG's cable link set on COM1 moves the
-    loader's console to COM2 (as the kernel's safe start does), Loop A's bridged port; a start count of 1 gives the
-    console its ten seconds after the restart. On COM2: a key (the options, listed there), R, the kernel sent by
-    XMODEM-1K (CRC), read back and its sum checked by the loader, 1: GLOSK.RCV starts this once (glos boot: kernel=
-    other), GLOSK.BIN still the usual one."""
+    """A kernel received over the serial line by the loader (the native rescue's last way in: loader/xmrecv.c, F8's R).
+    GLOSK.RCV is there (the image's, as a start's two minutes make it: kernel/core/starts.c); GLOS.CFG's cable link set
+    on COM1 moves the loader's console to COM2 (as the kernel's safe start does), Loop A's bridged port; a start count
+    of 1 gives the console its ten seconds after the restart. On COM2: a key (the options, listed there), R, the kernel
+    sent by XMODEM-1K (CRC), read back and its sum checked by the loader, 1: GLOSK.RCV starts this once (glos boot:
+    kernel=other), GLOSK.BIN still the usual one."""
     import socket
     import time
     tag = "%s-%s" % (profile, card)
@@ -2974,10 +2984,7 @@ def kernelrx_case(profile, card):
                 pass
         return data
     try:
-        if agent.listening():
-            t0 = time.time()
-            while time.time() - t0 < 120 and "GLOS-BOOT rcv made=" not in agent.log():
-                time.sleep(1)
+        if agent.listening():                   # (GLOSK.RCV: the image's, as a PC has it after a start's two minutes)
             agent.ssh("glos config set net cable server COM1")
             agent.ssh("COPY /Y C:\\TEST\\GLOSK.BIN C:\\TEST\\GLOSK.PRV")
             sec = "GLOS-STARTS count=1"
@@ -3014,7 +3021,7 @@ def kernelrx_case(profile, card):
     con = got.decode("latin-1")
     names = sorted(l.strip().upper() for l in listing.splitlines() if l.strip())
     checks = {
-        "rcv-made": "GLOS-BOOT rcv made=yes" in text,
+        "rcv-room": "GLOS-BOOT receive port=COM2 room=3145728" in text,
         "console-com2": "console=COM2" in text and "press a key on COM2" in con,
         "options-on-com2": "R  Receive a kernel by XMODEM on COM2" in con,
         "sent": sent,
@@ -3068,7 +3075,8 @@ def kernelkeep_case(profile, card):
     checks = {
         "try": tried.startswith("kernel: GLOSK.NEW at the next start, once") and "GLOS-BOOT kernel try=GLOSK.NEW" in text,
         "once": "GLOS-BOOT next=glos kernel=GLOSK.NEW used=yes" in text and b1.startswith("boot kernel=other "),
-        "keep": kept.startswith("kernel: GLOSK.NEW is GLOSK.BIN now") and names == ["GLOSK.BIN", "GLOSK.PRV"],
+        "keep": kept.startswith("kernel: GLOSK.NEW is GLOSK.BIN now")
+                and names == ["GLOSK.BIN", "GLOSK.PRV", "GLOSK.RCV"],   # (GLOSK.RCV: the image's, as a PC's)
         "usual": b2.strip().startswith("boot kernel=GLOSK.BIN ") and b2.strip().endswith("previous=GLOSK.PRV"),
         "clean": "GLOS-PANIC" not in text,
     }

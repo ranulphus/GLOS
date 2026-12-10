@@ -2479,7 +2479,9 @@ step 3, not with this step. What goes is a thinner layer:
      - **A kernel received over the line (2026-12-10):** R in F8's options receives one by XMODEM on the
        console's port (loader/xmrecv.c: 128 and 1,024-byte blocks, CRC-16 asked for first, a checksum sender
        every fourth ask; host-tested, tests/host/xmrecv_test.c) into GLOSK.RCV, a 3 MB file the kernel makes in
-       GLOS's folder at a start where 32 MB stay free after it (kernel/core/starts.c; kfile_size_set), so the
+       GLOS's folder once a start has run two minutes, where 32 MB stay free after it (kernel/core/starts.c;
+       kfile_size_set: 3 MB written as a PC starts was in everything's way, Loop A's typed keys lost; Loop A's
+       native images have it already, and `bootrescue` takes it away and sees it made), so the
        loader allocates nothing: each block's sectors written in place, through the file's own chain, before its
        ACK. Then read back: a GLOS kernel, no longer than what came, its header's sum right (a packed one's own
        sum is checked as it loads); and GLOSK.RCV starts this once, as BOOTNEXT's kernel would (the count left

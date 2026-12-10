@@ -21,8 +21,8 @@
 #define RCV_SPARE (32u << 20)                   /* ... made only where 32 MB stay free after it */
 
 /* GLOSK.RCV in GLOS's folder: a file the loader writes a kernel received over COM1 into, in place (XMODEM; the
-   loader never allocates a cluster: ROSS's rule), made here once, 3 MB of zeros. Taken by `glos kernel keep
-   GLOSK.RCV`: made again at the next start. */
+   loader never allocates a cluster: ROSS's rule), made once, 3 MB of zeros, after a start's first two minutes.
+   Taken by `glos kernel keep GLOSK.RCV`: made again by a later start. (Loop A's native images have it already.) */
 static void rcv_make(const char *home)
 {
     char rcv[96], one[1];
@@ -49,7 +49,7 @@ static void runner(void *arg)
 {
     char s[513], home[80];
     const char *p;
-    int n;
+    int n, made = 0;
     (void)arg;
     while (!kcfg_settled())                     /* (GLOS's own files: after GLOS.CFG's first read) */
         thread_sleep_until(timer_ticks() + 256);
@@ -59,24 +59,26 @@ static void runner(void *arg)
     if (n != 512 || strncmp(s, "GLOS-STARTS ", 12)) {
         count = 0;
         kprintf("GLOS-BOOT starts made=%s\n", put(0) == 0 ? "yes" : "no");
-        rcv_make(home);
-        thread_exit();
+        made = 1;
+    } else {
+        s[512] = 0;
+        p = strstr(s, "count=");
+        count = 0;
+        for (p = p ? p + 6 : ""; *p >= '0' && *p <= '9'; p++)
+            count = count * 10 + (u32)(*p - '0');
+        kprintf("GLOS-BOOT starts count=%u kernel=%s\n", count,
+                (vm.bi->flags & BI_F_OTHERKERNEL) ? "other" : "usual");
     }
-    s[512] = 0;
-    p = strstr(s, "count=");
-    count = 0;
-    for (p = p ? p + 6 : ""; *p >= '0' && *p <= '9'; p++)
-        count = count * 10 + (u32)(*p - '0');
-    kprintf("GLOS-BOOT starts count=%u kernel=%s\n", count, (vm.bi->flags & BI_F_OTHERKERNEL) ? "other" : "usual");
-    rcv_make(home);
-    if (vm.bi->flags & BI_F_OTHERKERNEL)        /* (GLOSK.PRV's, or BOOTNEXT's: the count left be) */
-        thread_exit();
     while ((s32)(timer_ticks() - UP_TICKS) < 0)
         thread_sleep_until(UP_TICKS);
-    if (count && put(0) == 0) {
+    /* (two minutes up: the count back to 0 for the usual kernel (GLOSK.PRV's, or BOOTNEXT's, leaves it be); and
+       GLOSK.RCV made if it isn't there, now that the start has settled: 3 MB written while a PC starts was in
+       everything's way, a cable's member typed at lost keys in Loop A, 2026-12-10) */
+    if (!made && !(vm.bi->flags & BI_F_OTHERKERNEL) && count && put(0) == 0) {
         kprintf("GLOS-BOOT starts count=0: up two minutes\n");
         count = 0;
     }
+    rcv_make(home);
     thread_exit();
 }
 
