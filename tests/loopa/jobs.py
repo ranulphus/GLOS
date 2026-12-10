@@ -1218,7 +1218,8 @@ def api_machine_case(profile, card):
     DRAW_CACHE and a non-app's own calls (POST, NET) refused with GLOS_E_REFUSED, not the system VM's one session;
     then (N6g.6b) INIT makes it an app on its machine's thread: CORE's POST/EVENT, a SLEEP during which its timer
     keeps ticking, WIN refused for now; FS (list, info, drives: its machine's DOS, in batches on its own thread; the
-    disk tools refused) and JOB (JOBTOOL run, its output and events); its app gone with its machine. Then once more, held asleep as an app
+    disk tools refused) and JOB (JOBTOOL run, its output and events); WIN and DRAW's window calls (APITEST's own
+    windows(), the system VM's cases; DRAW_GPU refused); its app gone with its machine. Then once more, held asleep as an app
     (APITEST machine hold): glos exit kills the app, which ends its machine, and the exit's wait for the last app
     ends (GLOS's review of N6g.6b step 1: a machine's app ignored its kill)."""
     name = "apimach-" + profile
@@ -1252,7 +1253,8 @@ def api_machine_case(profile, card):
     checks = {
         "exe": os.path.exists(exe),
         "in-a-machine": "GLOS-NDOS start prog=APITEST.EXE" in text,
-        "cases": len(cases) == 44 and len(dones) == 2 and all(d[1] == "0" for d in dones),
+        "cases": len(dones) == 2 and all(d[1] == "0" for d in dones) and dones[0][0] == dones[1][0]
+                 and int(dones[0][0]) >= 60 and len(cases) == 2 * int(dones[0][0]),    # (windows(): the system VM's)
         "app": len(re.findall(r"GLOS-APP start id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2     # (N6g.6b: an
                and len(re.findall(r"GLOS-APP end id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2,  # app on
                                                                                   # its machine's thread, gone with it)

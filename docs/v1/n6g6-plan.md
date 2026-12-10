@@ -133,3 +133,16 @@ GLOS's answers (2026-12-10):
   of changes those make, not of changes another machine's DOS makes. Open: watch each machine's DOS too.
 - Paths: a machine's app's current drive and folder are its machine's DOS's, so a relative path is its machine's,
   as it should be; the shell's current folder is not.
+
+### N6g.6b step 3, WIN, DRAW's window calls and INPUT (ROSS 2026-12-10)
+
+- WIN (create, show, place, focus, enum, drag, embed) and DRAW's PIXELS, PRESENT, BLIT, MODES open in a machine:
+  a window's pixels are kernel pages (`mm_win_alloc`) that `win_map` maps into the caller's own context, a
+  machine's DPMI context's page directory (`mm_space_new_beside`); the desktop reads the kernel's pages only. Its
+  events reach it through `api2_event_1x` as any app's.
+- INPUT opens with them: the keyboard's state, a window's mouse capture, pads (their events by `app_each`, which
+  reaches a machine's app on `apps`), the game port's state, the app's raw-keys flag.
+- Refused in a machine: DRAW_GPU, GPU_LOCK, GPU_UNLOCK, VRAM, WINVRAM (the engine and the card's memory, class 3;
+  api2_call's rule for an app's other threads, before its own GPU_LOCK answer: GLOS's review) and MONITOR (the
+  monitor's EDID: the Control Panel's, in the system VM; api2_draw).
+- Check: APITEST's own windows() run in the machine (82 cases with CORE/JOB/FS), gpu-machine expecting the refusals.

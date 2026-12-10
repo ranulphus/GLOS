@@ -854,7 +854,8 @@ int api2_call(struct trapframe *tf)
         return api2_session_call(tf, fn, &r) ? r : a2_fail(tf, GLOS_E_NOT_APP);
     if (!a->v2)
         return a2_fail(tf, GLOS_E_NOT_APP);        /* (made an app without asking: it has no handles or events) */
-    if (a->machine && area != GLOS_AREA_CORE && area != GLOS_AREA_JOB && area != GLOS_AREA_FS)
+    if (a->machine && area != GLOS_AREA_CORE && area != GLOS_AREA_JOB && area != GLOS_AREA_FS
+        && area != GLOS_AREA_WIN && area != GLOS_AREA_DRAW && area != GLOS_AREA_INPUT)
         return a2_fail(tf, GLOS_E_REFUSED);        /* (N6g.6b: the areas opened in a machine so far) */
     if (area > GLOS_AREA_SHELL && area != GLOS_AREA_THREAD && area != GLOS_AREA_SETTINGS && area != GLOS_AREA_IDLE
         && area != GLOS_AREA_CLIP && area != GLOS_AREA_DND && area != GLOS_AREA_FS && area != GLOS_AREA_JOB
@@ -862,8 +863,9 @@ int api2_call(struct trapframe *tf)
         && area != GLOS_AREA_DEBUG && area != GLOS_AREA_SECRETS)
         return a2_fail(tf, GLOS_E_FUNCTION);       /* (the other areas come with phase B's later steps) */
     first = a->machine ? 1 : app_first();       /* (a machine's app: its thread its first, N6g.6b) */
-    if (!first && area == GLOS_AREA_DRAW && n >= (GLOS_DRAW_GPU & 0xFF) && n <= (GLOS_DRAW_WINVRAM & 0xFF))
-        return a2_fail(tf, GLOS_E_REFUSED);        /* (the GPU is the first thread's alone: supervisor.md 12.7) */
+    if ((!first || a->machine) && area == GLOS_AREA_DRAW && n >= (GLOS_DRAW_GPU & 0xFF) && n <= (GLOS_DRAW_WINVRAM & 0xFF))
+        return a2_fail(tf, GLOS_E_REFUSED);        /* (the GPU is the first thread's alone: supervisor.md 12.7; and
+                                                      the system VM's, not a machine's app's: N6g.6b, GPU_LOCK too) */
     if (fn == GLOS_DRAW_GPU_LOCK)               /* (not a safe point: the lock is being taken, not left) */
         return gpu_app_lock(a) == 0 ? a2_ok(tf, 0) : a2_fail(tf, GLOS_E_NO_GPU);
     if (area == GLOS_AREA_NET || area == GLOS_AREA_DEBUG || area == GLOS_AREA_SECRETS) {   /* (NET's calls wait

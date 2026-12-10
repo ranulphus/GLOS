@@ -351,6 +351,8 @@ static void fill(glos_handle w, unsigned char byte)
     }
 }
 
+static int in_machine;                          /* (N6g.6b) machine mode: windows() run in a native machine */
+
 static void windows(void)
 {
     unsigned char ev[GLOS_EV_MAX];
@@ -555,7 +557,19 @@ static void windows(void)
         memset(&v, 0, sizeof v);
         v.size = sizeof v;
         glos_version(&v);
-        if (!(v.machine & GLOS_MACHINE_GPU)) {  /* no Matrox engine on this desktop: its calls say so */
+        if (in_machine) {                       /* (N6g.6b) in a native machine: the engine and the card's memory are
+                                                   the system VM's, whatever the card */
+            struct glos_gpu g;
+            struct glos_vram vr;
+            memset(&g, 0, sizeof g);
+            g.size = sizeof g;
+            memset(&vr, 0, sizeof vr);
+            vr.size = sizeof vr, vr.least = 65536, vr.align = 4096;
+            check("gpu-machine", glos_call(GLOS_DRAW_GPU, &g) == GLOS_E_REFUSED
+                  && glos_call(GLOS_DRAW_GPU_LOCK, 0) == GLOS_E_REFUSED      /* (GLOS's review: the engine's lock */
+                  && glos_call(GLOS_DRAW_GPU_UNLOCK, 0) == GLOS_E_REFUSED   /* too, which api2_call answers itself) */
+                  && glos_call(GLOS_DRAW_VRAM, &vr) == GLOS_E_REFUSED, 0);
+        } else if (!(v.machine & GLOS_MACHINE_GPU)) {   /* no Matrox engine on this desktop: its calls say so */
             struct glos_gpu g;
             struct glos_vram vr;
             memset(&g, 0, sizeof g);
@@ -3672,6 +3686,7 @@ static int shell_mode(void)
    program that is not an app. HX-APITEST lines as the other modes; the exit code is the failures. */
 static int machine_mode(int hold)
 {
+    in_machine = 1;
     struct glos_version v;
     struct glos_time t;
     struct glos_screen scr;
@@ -3722,8 +3737,6 @@ static int machine_mode(int hold)
         t1 = _farpeekl(_dos_ds, 0x46C);
         check("m-sleep", r == 0 && t1 - t0 >= 7 && t1 - t0 <= 12, "r=%d ticks=%lu", r, t1 - t0);   /* (9 in 500 ms:
                                                    its timer's interrupts came during the wait) */
-        r = glos_call(GLOS_WIN_CREATE, ev);
-        check("m-win-refused", r == GLOS_E_REFUSED, "r=%d", r);   /* (WIN: a later step of N6g.6b) */
     }
     {                                           /* (N6g.6b) FS: its machine's DOS, in batches on its own thread */
         static unsigned char buf[16384];
@@ -3772,6 +3785,10 @@ static int machine_mode(int hold)
         while (glos_event(ev, sizeof ev, 300, 1u << GLOS_AREA_JOB) > 0)
             n++;
         check("m-job-events", n + (int)job_events >= 2 && glos_close(j) == 0, "events=%d+%u", n, job_events);
+    }
+    {                                           /* (N6g.6b) WIN and DRAW's window calls: the system VM's own cases,
+                                                   its window's pixels mapped into the machine's context */
+        windows();
     }
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
