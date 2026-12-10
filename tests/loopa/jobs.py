@@ -1143,9 +1143,10 @@ def vifdirect_case(profile, card, where="machine"):
     try:
         if agent.listening():
             if where == "batch":                # (a batch file's line, kept in the system VM by its pin: its profile
-                agent.ssh("glos config set program:VIF.BAT machine 0")     # the batch's own, 2026-12-09)
-                agent.ssh("C:\\TEST\\VIF.BAT")
-                agent.ssh("C:\\TEST\\VIF.BAT")
+                agent.ssh("glos config set program:VIF.BAT machine 0")     # the batch's own, 2026-12-09; the program
+                agent.ssh("C:\\TEST\\VIF.BAT")                       # inside learns, the batch file doesn't (a
+                agent.ssh("glos config set program:VIF.BAT direct 1")      # runner's would for all it runs): pinned
+                agent.ssh("C:\\TEST\\VIF.BAT")                       # by hand, as a user would)
             else:
                 agent.ssh(("" if where == "machine" else "glos run ") + "C:\\TEST\\IFTEST.EXE")
                 agent.ssh("C:\\TEST\\IFTEST.EXE")
@@ -1174,7 +1175,8 @@ def vifdirect_case(profile, card, where="machine"):
         "inputs": os.path.exists(ift),
         "runs": len(rows) == 6,
         "learned": len(re.findall(r"GLOS-SESSION direct-learned prog=IFTEST(\.EXE)?[: ]", text)) == 1
-                   and (where != "batch" or len(re.findall(r"GLOS-SESSION direct-learned prog=VIF\.BAT:", text)) == 1),
+                   and (where != "batch" or ("inside=VIF.BAT" in text
+                                             and not re.search(r"GLOS-SESSION direct-learned prog=VIF\.BAT", text))),
         "pm-eip": bool(re.search(pm_eip, text)),
         "cfg": bool(re.search(r"\[program IFTEST(\.EXE)?\][^\[]*direct\s*=\s*1", cfg, re.I))
                and (where != "batch" or bool(re.search(r"\[program VIF\.BAT\][^\[]*direct\s*=\s*1", cfg, re.I))),

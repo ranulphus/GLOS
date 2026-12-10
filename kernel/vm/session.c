@@ -326,25 +326,20 @@ void session_learn_direct(const char *prog, const char *top_prog)
 
 static void learn_direct(void)
 {
-    const char *top = ses.line_prog[0] ? ses.line_prog : ses.prog;
-
     ses.learn = 0;
-    session_learn_direct(ses.learn_prog, top);
-    if (strcmp(ses.learn_prog, top) && strcmp(top, "COMMAND.COM"))
-        session_learn_direct(top, top);         /* (and the line's own program: its next start is direct mode, the
-                                                   program inside with it: a batch file's) */
+    session_learn_direct(ses.learn_prog, ses.line_prog[0] ? ses.line_prog : ses.prog);     /* (inside a batch line:
+                                                   named, its batch file left as it is, for the user to pin) */
 }
 
-/* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: its program noted, by its
-   memory block's name (DOS 4's), the session's own name with its extension when it is that program. */
-void session_vif_stuck(void)
+/* (vdev.c's watchdog, at a tick: any context) The VM's protected-mode code is stuck so: the program the user
+   started noted, by its memory block's name (DOS 4's): up the PSPs' parent chain from the one running to the
+   session's own program; that one when it isn't COMMAND.COM (a bound DOS/4GW program's code runs in the DOS4GW.EXE
+   its stub starts: DOS Ports' original Duke learned "DOS4GW", 2026-12-10), else the one just below it, the program a
+   batch file's line started (never the batch file: a runner's RUN.BAT would learn it for all it runs). The
+   session's own name with its extension when it is that program. */
+static u32 psp_name(u16 psp, char n[9])
 {
-    u32 m, i;
-    char n[9];
-
-    if (!ses.active || ses.learn || session_direct())
-        return;
-    m = ((u32)vm_current_psp() - 1u) << 4;
+    u32 m = ((u32)psp - 1u) << 4, i;
     for (i = 0; i < 8; i++) {
         char c = (char)vm_rd8(m + 8 + i);
         if (!c || c == ' ')
@@ -352,8 +347,32 @@ void session_vif_stuck(void)
         n[i] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
     }
     n[i] = 0;
-    if (!i)
+    return i;
+}
+
+void session_vif_stuck(void)
+{
+    u16 p = vm_current_psp(), below = 0, top = 0;
+    u32 i, k;
+    char n[9];
+
+    if (!ses.active || ses.learn || session_direct())
         return;
+    for (k = 0; k < 16 && p; k++) {             /* (up to the session's own program, the parent's child) */
+        u16 par = vm_rd16((u32)p * 16 + 0x16);
+        if (par == ses.parent || par == p || !par) {
+            top = p;
+            break;
+        }
+        below = p;
+        p = par;
+    }
+    if (!top || !(i = psp_name(top, n)))
+        return;
+    if (!strcmp(n, "COMMAND")) {                /* (a batch file's line, or one COMMAND.COM runs: what it started) */
+        if (!below || !(i = psp_name(below, n)) || !strcmp(n, "COMMAND"))
+            return;
+    }
     if (!strncmp(ses.prog, n, i) && (ses.prog[i] == '.' || !ses.prog[i]))
         memcpy(ses.learn_prog, ses.prog, sizeof ses.learn_prog);
     else
