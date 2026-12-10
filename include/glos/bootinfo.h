@@ -269,6 +269,8 @@ struct stub_data {
     unsigned char boot_dl;                      /* (native) the start's disk and its volume's first sector, for a
                                                    soft restart: the stub's alone (bytes: no padding either side) */
     unsigned char boot_lba[4];
+    unsigned char bios_imr[2];                  /* (native) the PICs' masks as the BIOS had them (master, slave), put
+                                                   back by a soft restart before its INT 13h (p4cuda, 2026-12-10) */
 };
 
 #endif

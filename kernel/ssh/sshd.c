@@ -4539,7 +4539,8 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                system by default comes back to GLOS */
             say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
             ssh_chan_exit(ch, 0);
-            agent_exit(512, AGENT_RESTART);
+            agent_exit(1024, AGENT_RESTART);    /* (a second for the reply: p4cuda's, 2026-12-10, never came in
+                                                   half of one, the network stopped first) */
         } else if (vm_own_shell() && !strcmp(cmd, "glos restart")) {
             /* GLOS is DOS's shell (S4d): there is no AUTOEXEC.BAT's loop under it to start it again, and what
                AUTOEXEC.BAT loaded would be loaded twice: the PC restarts. */

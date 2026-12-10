@@ -78,6 +78,7 @@ sd_vbe_list     dw      128 dup (0)     ; display modes M7: the VBE mode list a 
                                         ; numbers and GLOS's own), 0FFFFh at its end
 sd_boot_dl      db      0               ; a native start's disk (the BIOS's number) and its volume's first sector:
 sd_boot_lba     dd      0               ; a soft restart (code 200) reads GLOS's boot sector from there
+sd_bios_imr     db      2 dup (0)       ; ... with the PICs' masks the BIOS had when the loader started (master, slave)
 
 ; ---- the stub's own data
 _vm_state label word                    ; the kernel reads these three to resume
@@ -653,12 +654,23 @@ native_end:
         xor     al, al
         out     40h, al
         out     40h, al
+        mov     al, sd_bios_imr         ; the PICs' masks as the BIOS had them (its disk's interrupt open, as its
+        out     21h, al                 ; INT 13h waits for it on a real PC: p4cuda, 2026-12-10)
+        mov     al, sd_bios_imr+1
+        out     0A1h, al
         sti
         mov     ax, 0003h               ; text mode, by the BIOS (its vectors are its own again)
         int     10h
+        mov     si, offset msg_soft
+        call    sputs
         mov     dl, sd_boot_dl
         cmp     dl, 80h
         jb      soft_chs                ; (a floppy, or a stick the BIOS starts as one: its first sector by CHS)
+        mov     byte ptr soft_try, 3             ; the read made three times, the disk reset by the BIOS before each (GLOS
+soft_again:                             ; has driven the drive itself: its block size, its state; the BIOS sets
+        mov     ah, 00h                 ; them up again on a reset, as DOS's own retries have it do)
+        mov     dl, sd_boot_dl
+        int     13h
         mov     si, offset soft_dap
         mov     word ptr [si], 0010h
         mov     word ptr [si+2], 1
@@ -669,17 +681,21 @@ native_end:
         xor     eax, eax
         mov     [si+12], eax
         mov     ah, 42h
+        mov     dl, sd_boot_dl
         int     13h
         jnc     soft_read
+        mov     soft_err, ah
+        dec     byte ptr soft_try
+        jnz     soft_again
         mov     ah, 08h                 ; no extended read (a 486's BIOS): CHS by the BIOS's own geometry
         mov     dl, sd_boot_dl
         push    es
         int     13h
         pop     es
-        jc      soft_hard
+        jc      soft_fail
         movzx   ebx, cl
         and     bl, 3Fh                 ; EBX: sectors a track
-        jz      soft_hard
+        jz      soft_fail
         movzx   ecx, dh
         inc     ecx                     ; ECX: heads
         mov     eax, sd_boot_lba
@@ -690,7 +706,7 @@ native_end:
         xor     edx, edx
         div     ecx                     ; EAX: the cylinder, EDX: the head
         cmp     eax, 1023
-        ja      soft_hard
+        ja      soft_fail
         mov     dh, dl
         mov     ch, al                  ; the cylinder's low 8 bits ...
         mov     cl, ah
@@ -705,11 +721,11 @@ native_end:
         mov     ax, 0201h
         int     13h
         pop     es
-        jc      soft_hard
+        jc      soft_fail_ah
         jmp     soft_read
 soft_chs:
         or      dword ptr sd_boot_lba, 0
-        jnz     soft_hard               ; (a floppy's volume begins at its first sector)
+        jnz     soft_fail               ; (a floppy's volume begins at its first sector)
         push    es
         xor     ax, ax
         mov     es, ax
@@ -719,14 +735,19 @@ soft_chs:
         xor     dh, dh
         int     13h
         pop     es
-        jc      soft_hard
+        jc      soft_fail_ah
 soft_read:
         push    ds
         xor     ax, ax
         mov     ds, ax
         cmp     word ptr ds:[7DFEh], 0AA55h
         pop     ds
-        jne     soft_hard
+        mov     byte ptr soft_err, 0AAh          ; (no boot sector there: "code AA")
+        jne     soft_fail
+        mov     si, offset msg_soft_ok
+        call    sputs
+        mov     si, offset msg_soft_ok
+        call    puts
         push    es
         mov     ax, 40h
         mov     es, ax
@@ -742,6 +763,70 @@ soft_read:
         sti
         db      0EAh                    ; JMP FAR 0000:7C00h
         dw      7C00h, 0000h
+soft_fail_ah:
+        mov     soft_err, ah
+soft_fail:                              ; said on the screen and on COM1, left there five seconds (no interrupts
+        mov     si, offset msg_soft_bad ; needed: port 61h's refresh bit), then the keyboard controller's reset
+        call    sputs
+        mov     si, offset msg_soft_bad
+        call    puts
+        mov     al, soft_err
+        call    puthex
+        mov     al, soft_err
+        call    sputhex
+        mov     si, offset msg_soft_reset
+        call    sputs
+        mov     si, offset msg_soft_reset
+        call    puts
+        mov     ecx, 333333             ; (its bit 4 turns every 15 us: about five seconds)
+        in      al, 61h
+        and     al, 10h
+        mov     ah, al
+soft_wait:
+        in      al, 61h
+        and     al, 10h
+        cmp     al, ah
+        je      soft_wait
+        mov     ah, al
+        dec     ecx
+        jnz     soft_wait
+        jmp     soft_hard
+sputs proc near                         ; CS:SI, ASCIIZ, on the screen (the BIOS's teletype)
+sp_next:
+        mov     al, cs:[si]
+        or      al, al
+        jz      sp_done
+        push    si
+        mov     ah, 0Eh
+        xor     bx, bx
+        int     10h
+        pop     si
+        inc     si
+        jmp     sp_next
+sp_done:
+        ret
+sputs endp
+sputhex proc near                       ; AL as two hex digits, on the screen
+        push    ax
+        shr     al, 4
+        call    sp_dig
+        pop     ax
+        and     al, 0Fh
+sp_dig: add     al, '0'
+        cmp     al, '9'
+        jbe     sp_put
+        add     al, 7
+sp_put: mov     ah, 0Eh
+        xor     bx, bx
+        int     10h
+        ret
+sputhex endp
+soft_try        db      0
+soft_err        db      0
+msg_soft        db      'GLOS restarts: its own start, without the BIOS', 13, 10, 0
+msg_soft_ok     db      'GLOS-SOFT boot sector read', 13, 10, 0
+msg_soft_bad    db      13, 10, 'GLOS-SOFT the boot sector could not be read: code ', 0
+msg_soft_reset  db      13, 10, 'The PC restarts through the BIOS instead.', 13, 10, 0
 soft_dap        db      16 dup (0)      ; (INT 13h 42h's packet)
 soft_hard:
         cli

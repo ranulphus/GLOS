@@ -3310,6 +3310,7 @@ def softrestart_case(profile, card):
         checks["timeout"] = False
     text = agent.wait()
     checks["soft"] = "GLOS-BOOT restart=soft" in text and re.search(r"GLOS-VM leave code=200 .* soft=1", text) is not None
+    checks["soft-read"] = "GLOS-SOFT boot sector read" in text and "GLOS-SOFT the boot sector could not" not in text
     checks["two-starts"] = text.count("GLOS-BOOT step=start") == 2 and "GLOS-REBOOT" not in text
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)

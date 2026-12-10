@@ -2576,7 +2576,10 @@ void __cdecl native_main(void)
     unsigned char __far *t = (unsigned char __far *)MK_FP(native_psp, 0x80);
     unsigned n = t[0] < 127 ? t[0] : 126, i;
     char *w, letter;
+    unsigned char bios_imr[2];
 
+    bios_imr[0] = (unsigned char)inp(0x21);     /* (the PICs' masks as the BIOS left them: a soft restart puts them
+    bios_imr[1] = (unsigned char)inp(0xA1);        back for its INT 13h, stub.asm's native_end) */
     _psp = native_psp;
     outp(0x3FB, 0x80); outp(0x3F8, 1); outp(0x3F9, 0); outp(0x3FB, 0x03);
     outp(0x3FA, 0xC7); outp(0x3FC, 0x03);
@@ -2607,6 +2610,8 @@ void __cdecl native_main(void)
     bi.boot_dl = native_disk;
     bi.boot_lba = native_vol_lba();
     stub_data.boot_dl = (unsigned char)native_disk;     /* (a soft restart's: the stub reads GLOS's boot sector) */
+    stub_data.bios_imr[0] = bios_imr[0];                /* (... with the BIOS's masks, read as the loader began) */
+    stub_data.bios_imr[1] = bios_imr[1];
     *(unsigned long *)stub_data.boot_lba = bi.boot_lba;
     native_boot_disk();
     bi.boot_if = native_if();
