@@ -1452,6 +1452,67 @@ static void savage_settle(void)
     kprintf("GLOS-DISPLAY savage4 settled cr66=%02x cmd=%04x\n", cr66, cmd0);
 }
 
+/* The SiS 6326 (1039:6326, DOS-GL's in the P3, 2026-12-11): the extended sequencer registers a DOS program's 3D
+   left behind put back at its session's end, before the BIOS's mode set. GLOS Bench killed mid-3D by a time limit
+   left SR20/21/27/2C at e0/9b/70/7e, and the SiS video BIOS then reported every one of its 44 modes without a linear
+   frame buffer (its 4F01h reads them), a power cycle's matter. The values put back are the BIOS's own, read once at
+   GLOS's start in text mode (sis_snapshot, from display_pci_ready: before any program and before the desktop's first
+   mode set), not constants, so another BIOS's are its own: SR05 = 86h unlocks the extended registers, and is put
+   back as found (21h locked). Only SR0B's bits 5-6 are the guard's. DOS-GL's choice of registers and order
+   (SISPROBE, read-only, matched on the P3). */
+static struct { u8 taken, sr[5], sr0b; } sis;
+static const u8 sis_regs[5] = { 0x20, 0x21, 0x27, 0x2C, 0x39 };
+
+static u8 sr_get(u8 i) { outb(0x3C4, i); return inb(0x3C5); }
+static void sr_set(u8 i, u8 v) { outb(0x3C4, i); outb(0x3C5, v); }
+
+static void sis_snapshot(void)
+{
+    u8 lock, gr06, i;
+    if (!pci_find(0x1039, 0x6326, 0))
+        return;
+    outb(0x3CE, 0x06);
+    gr06 = inb(0x3CF);
+    if (gr06 & 1) {                             /* (a graphics mode: a warm start from one; its values aren't the BIOS's) */
+        kprintf("GLOS-DISPLAY sis6326 no snapshot: not in text mode (gr06=%02x)\n", gr06);
+        return;
+    }
+    lock = sr_get(0x05);
+    sr_set(0x05, 0x86);
+    for (i = 0; i < sizeof sis_regs; i++)
+        sis.sr[i] = sr_get(sis_regs[i]);
+    sis.sr0b = sr_get(0x0B);
+    sr_set(0x05, lock);
+    sis.taken = 1;
+    kprintf("GLOS-DISPLAY sis6326 snapshot sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr05=%02x\n",
+            sis.sr[0], sis.sr[1], sis.sr[2], sis.sr[3], sis.sr[4], sis.sr0b, lock);
+}
+
+static void sis_settle(void)
+{
+    u8 lock, got[5], b, i, diff = 0;
+    if (!sis.taken)
+        return;
+    lock = sr_get(0x05);
+    sr_set(0x05, 0x86);
+    for (i = 0; i < sizeof sis_regs; i++) {
+        got[i] = sr_get(sis_regs[i]);
+        if (got[i] != sis.sr[i]) {
+            sr_set(sis_regs[i], sis.sr[i]);
+            diff = 1;
+        }
+    }
+    b = sr_get(0x0B);
+    if ((b ^ sis.sr0b) & 0x60) {
+        sr_set(0x0B, (u8)((b & ~0x60) | (sis.sr0b & 0x60)));
+        diff = 1;
+    }
+    sr_set(0x05, lock);
+    if (diff)                                   /* (said only when it put something back: most sessions leave none) */
+        kprintf("GLOS-DISPLAY sis6326 settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x put back\n",
+                got[0], got[1], got[2], got[3], got[4], b);
+}
+
 /* Before a mode set the BIOS makes for GLOS outside this file (a session's end puts its first mode back:
    vm/session.c), which on a PC with no desktop is the only one: the P3's freeze at a kill was there. 0, or -1:
    the card is stuck past two resets, and no mode set may be made. */
@@ -1469,6 +1530,7 @@ int display_card_settle(void)
         kprintf("GLOS-DISPLAY end radeon quiet\n");
     }
     savage_settle();
+    sis_settle();
     return 0;
 }
 
@@ -2000,6 +2062,7 @@ void display_pci_ready(void)
     u32 why;
     if ((rr = radeon_lookup()) != 0 && radeon_marker(rr, &why))
         kprintf("GLOS-DISPLAY radeon marker from before this start cleared (reason=%u)\n", why);
+    sis_snapshot();                             /* (in text mode still: the desktop's first mode set is the VM thread's) */
 }
 
 void display_init(const struct bootinfo *bi)
