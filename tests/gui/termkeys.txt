@@ -1,0 +1,24 @@
+#loopa-run-only (the Terminal's shell runs in Loop A only; two runs)
+# Keys typed as the Terminal's window comes (docs/v1-route.md, "Open faults": gate 52, 2026-11-24, the 486
+# natively: "c:" and "cd \g" went nowhere, "ui" and what followed reached the shell). TERM -late 3000 makes both
+# orders certain: its window comes three seconds after it starts, and its shell three seconds after that.
+# - Another window titled "Terminal" is there first: the `wait` after a `run` is for a window made since that run
+#   (GuiDriver), so no key is typed into the other Terminal while this one is still to come.
+# - Keys typed while the window is shown and its shell not yet started wait in its events: every line typed
+#   reaches the shell, as a person typing at once on a slow PC expects.
+run TERM.EXE
+wait "Terminal"
+run TERM.EXE -log -late 3000
+wait "Terminal"
+type echo key-one\n
+type echo key-two\n
+type echo key-three\n
+pause 4000
+type exit\n
+wait "Terminal" 1
+type exit\n
+gone "Terminal"
+expect TERM late 3000
+expect TERM| key-one
+expect TERM| key-two
+expect TERM| key-three

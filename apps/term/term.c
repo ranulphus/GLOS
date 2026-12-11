@@ -40,7 +40,10 @@
  *                      -full: a DOS program the line starts in a machine is full-screen from its start (Alt+Enter
  *                      brings it to the tab; GLOS_RUNF_FULL_START). -log: on stdout, the screen whenever it has been still for a moment
  *                      ("VT| ...") and, at the end, every line kept and the screen ("TERM| ...": the suite's).
- *                      -theme: the theme's font, the card's ROM fonts left alone (the GUI suites' scripts) */
+ *                      -theme: the theme's font, the card's ROM fonts left alone (the GUI suites' scripts).
+ *                      -late MS (after -log; a test's): MS milliseconds before the window is shown, and as many
+ *                      between its showing and its shell's start, its events not read meanwhile (termkeys.txt:
+ *                      keys typed as the window comes, and before it) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +87,7 @@ static struct gui_widget *strip;        /* the tabs */
 static struct tab tab[TABS];
 static int ntabs, made;                 /* made: how many there have been (a new one's number) */
 static int exit_code, log_on, in_poll;
+static unsigned late_ms;                         /* -late: the window, then its shell, so long after */
 static const char *first_line, *first_dir;     /* (-close, -in) the first tab's line and folder (0: a login, at the
                                                    boot drive's root) */
 static char close_name[16];                     /* (-close) its program's name, the tab's and the window's */
@@ -1368,6 +1372,10 @@ int main(int argc, char **argv)
         log_on = 1;
         argv++, argc--;
     }
+    if (argc > 2 && !strcmp(argv[1], "-late")) {   /* (a test's: the window, then its shell, so long after) */
+        late_ms = (unsigned)atoi(argv[2]);
+        argv += 2, argc -= 2;
+    }
     if (argc > 2 && !strcmp(argv[1], "-session")) {     /* its first tab: that saved session's */
         if ((first = sessions_find(sess, nsess, argv[2])) < 0)
             printf("TERM no session %s\n", argv[2]);
@@ -1449,7 +1457,14 @@ int main(int argc, char **argv)
         fit_window(t, 80, 25);                  /* (the ROM font's 8x16 at 80 by 25: 640 by 400, a DOS text screen's) */
     win->focus = t->grid;
     gui_on_event(events);
+    if (late_ms)                                /* (-late: a window slow to come) */
+        glos_sleep(late_ms);
     gui_show(win, 1);
+    if (late_ms) {                              /* (-late: keys typed meanwhile wait in the window's events) */
+        glos_sleep(late_ms);
+        printf("TERM late %u\n", late_ms);
+        fflush(stdout);
+    }
     gui_term_size(t->grid, &cols, &rows);
     tab_start(t, cols, rows);
     if (close_name[0])

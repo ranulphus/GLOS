@@ -579,7 +579,8 @@ DOSBench within 3% under native GLOS of plain DOS (the P1 target, kept). Phase H
   whole of another thread's DOS call, ~300 ms natively on the 486, so a call's ticks came as one; now only the
   context's one stack for handlers is kept one thread's at a time, the owner's choice: supervisor.md §12.7);
 - the GUI scripts' races under load (~~`term-run`'s MODE done~~: the notice between a program's CR and LF, fixed
-  2026-11-26, 1613469; the Terminal's first keys; `studio-step`'s chord mended 2026-11-26);
+  2026-11-26, 1613469; ~~the Terminal's first keys~~: the harness's, mended 2026-12-11 (Open faults); `studio-step`'s
+  chord mended 2026-11-26);
 - ~~**the command-line tools' C1-C3**~~ (built 2026-11-27 to 11-30, CHKDSK's checker and EDIT's mouse last; the owner, 2026-11-27: "all of DOS, plus common Linux equivalents", an editor
   and full network management; [v1/cli.md](v1/cli.md)): C1 the DOS commands a native GLOS lacks (FIND, SORT, FC,
   TREE, LABEL, MEM, CHKDSK, MODE, KEYB, DOSKEY macros, FORMAT/FDISK/SYS onto DISK), C2 the editor (EDIT: EDIT.COM's
@@ -801,6 +802,17 @@ short Loop A smoke, and the Pentium 4 bench as the silicon tier.
   until it reads. Likely the window manager: keys pressed between the window's showing and its taking the focus
   go to the window that had it. Not chased; the script now waits for the shell's greeting (`said`), which a
   person typing at once on a slow PC does not. Next: the focus at a window's showing, in `kernel/wm`.
+  **Mended 2026-12-11: the harness's, not the window manager's.** A window is shown and given the focus in one
+  step under the desktop's lock (`desk_win_state`), so no key falls between them; and keys typed while the
+  Terminal's window is up and its shell not yet started do reach the shell (TERM's test switch `-late MS` makes
+  that order certain: 6 of 6 on the 486 natively, the three lines typed before `GLOS-SHELL begin`). What can
+  lose them is the script's `wait "Terminal"`, which took any shown window of that title: another Terminal
+  still on the desktop answered it at once, and the keys went to whichever window had the focus until the new
+  one came. Since then GuiDriver's first `wait` after a `run` takes only a window made after the run (a window's
+  id only grows). `tests/gui/termkeys.txt` makes the case certain: a Terminal, then a second one with `-late
+  3000`, keys typed at once; the old wait failed it 3 of 3 (every line in the first Terminal), the new one
+  passed it 6 of 6 (the 486 natively, three at once). The 11-24 run's own logs are gone, so which window answered then is not known; every script's first
+  wait after a run names its own program's window (checked), so the stricter wait changes no other script.
 
 - **The SB16's playback dead after a recording** (the fortieth gate, 2026-11-22, devserver:
   `audio-486dx2-vbe`; not seen in three runs here). The Player's stream was never mixed (`periods=0` for its

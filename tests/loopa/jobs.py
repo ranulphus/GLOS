@@ -17832,6 +17832,11 @@ class GuiDriver:
                 self.agent.ssh("glos config set %s %s %s" % (args[0], args[1], " ".join(args[2:])))
                 self.unset.append((args[0], args[1]))
             elif cmd == "run":
+                # (the windows there before it: the `wait` after a `run` is for a window made since, as the last
+                # window's id is the highest so far. term-run's first keys went to another window titled
+                # "Terminal" while its own was still to come: gate 52, 2026-11-24, the 486 natively)
+                self.run_floor = max([w["id"] for w in self.desk()["win"]] + [0])
+                self.fresh_wait = True
                 prog = self.appdir + args[0] + "".join(" " + a for a in args[1:])
                 p = subprocess.Popen(self.agent.opts + ["glos@127.0.0.1", prog], stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE)
@@ -17873,9 +17878,14 @@ class GuiDriver:
                 # its box, `wait "Fall Line" 1` the box gone again; the host's player, whose boxes come and go at
                 # once, takes no notice of N)
                 count = int(args[1]) if len(args) > 1 and args[1].isdigit() else 0
-                shown = lambda d: sum(1 for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar")
+                floor = getattr(self, "run_floor", 0) if getattr(self, "fresh_wait", False) else 0
+                self.fresh_wait = False
+                shown = lambda d: sum(1 for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar"
+                                      and w["id"] > floor)
                 if not self.until(lambda d: shown(d) == count if count else shown(d) >= 1, 120):
                     self.bad.append("wait-%d" % n)
+                    if floor and self.window(args[0]):
+                        self.notes.append("wait-%d: only a window %r from before the run" % (n, args[0]))
             elif cmd == "gone":
                 if not self.until(lambda d: self.window(args[0], d) is None, 60):
                     self.bad.append("gone-%d" % n)
