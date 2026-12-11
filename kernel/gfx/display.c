@@ -1460,7 +1460,7 @@ static void savage_settle(void)
    mode set), not constants, so another BIOS's are its own: SR05 = 86h unlocks the extended registers, and is put
    back as found (21h locked). Only SR0B's bits 5-6 are the guard's. DOS-GL's choice of registers and order
    (SISPROBE, read-only, matched on the P3). */
-static struct { u8 taken, sr[5], sr0b; } sis;
+static struct { u8 taken, sr[5], sr0b, sr07; } sis;
 static const u8 sis_regs[5] = { 0x20, 0x21, 0x27, 0x2C, 0x39 };
 
 static u8 sr_get(u8 i) { outb(0x3C4, i); return inb(0x3C5); }
@@ -1482,15 +1482,16 @@ static void sis_snapshot(void)
     for (i = 0; i < sizeof sis_regs; i++)
         sis.sr[i] = sr_get(sis_regs[i]);
     sis.sr0b = sr_get(0x0B);
+    sis.sr07 = sr_get(0x07);
     sr_set(0x05, lock);
     sis.taken = 1;
-    kprintf("GLOS-DISPLAY sis6326 snapshot sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr05=%02x\n",
-            sis.sr[0], sis.sr[1], sis.sr[2], sis.sr[3], sis.sr[4], sis.sr0b, lock);
+    kprintf("GLOS-DISPLAY sis6326 snapshot sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x "
+            "sr05=%02x\n", sis.sr[0], sis.sr[1], sis.sr[2], sis.sr[3], sis.sr[4], sis.sr0b, sis.sr07, lock);
 }
 
 static void sis_settle(void)
 {
-    u8 lock, got[5], b, i, diff = 0;
+    u8 lock, got[5], b, g, i, diff = 0;
     if (!sis.taken)
         return;
     lock = sr_get(0x05);
@@ -1507,10 +1508,35 @@ static void sis_settle(void)
         sr_set(0x0B, (u8)((b & ~0x60) | (sis.sr0b & 0x60)));
         diff = 1;
     }
+    /* SR07 bit 2: clear, the DAC's palette applies to direct-colour modes too, which the SiS layer clears for
+       Glide's gamma ramp (DOS-GL, 2026-12-11); the BIOS's value back. (The DAC itself is sis_dac_identity's, after
+       GLOS's own direct-colour mode set: here it would be too soon, a program's own mode 3 having loaded the text
+       palette with no mode set after this to load it again.) */
+    g = sr_get(0x07);
+    if ((g ^ sis.sr07) & 0x04) {
+        sr_set(0x07, (u8)((g & ~0x04) | (sis.sr07 & 0x04)));
+        diff = 1;
+    }
     sr_set(0x05, lock);
     if (diff)                                   /* (said only when it put something back: most sessions leave none) */
-        kprintf("GLOS-DISPLAY sis6326 settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x put back\n",
-                got[0], got[1], got[2], got[3], got[4], b);
+        kprintf("GLOS-DISPLAY sis6326 settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x put "
+                "back\n", got[0], got[1], got[2], got[3], got[4], b, g);
+}
+
+/* After GLOS's own direct-colour mode set on the SiS 6326 (mode_set): the DAC's 256 entries an identity ramp, i in
+   each of red, green and blue, the identity however the DAC widens 5- and 6-bit components. A program killed with
+   Glide's gamma ramp (1.7) loaded would leave the desktop brightened otherwise: the BIOS's VBE mode set doesn't load
+   the DAC for a direct-colour mode (a mode 3's does, the text palette), and with SR07 bit 2 clear the palette
+   applies to direct colour. DOS-GL's back end writes the same at its close: after a clean end, no change. Not for an
+   8-bit desktop, whose palette is GLOS's own, nor at a session's end into text mode. */
+static void sis_dac_identity(void)
+{
+    u32 k;
+    if (!sis.taken)
+        return;
+    outb(0x3C8, 0);
+    for (k = 0; k < 256; k++)
+        outb(0x3C9, (u8)k), outb(0x3C9, (u8)k), outb(0x3C9, (u8)k);
 }
 
 /* Before a mode set the BIOS makes for GLOS outside this file (a session's end puts its first mode back:
@@ -1690,6 +1716,8 @@ static int mode_set(void)
         }
     }
     f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : 32);
+    if (f.bpp != 8)
+        sis_dac_identity();                     /* (a killed Glide program's gamma ramp: not on the desktop) */
     f.rsize = m[0x1F], f.rpos = m[0x20], f.gsize = m[0x21], f.gpos = m[0x22], f.bsize = m[0x23], f.bpos = m[0x24];
     pitch = le16(m + 0x10);
     if (le16(m + 0x32) >= (u32)d.w * (f.bpp / 8u)) {    /* VBE 3: the linear framebuffer's own layout */
