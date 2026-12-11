@@ -32,6 +32,10 @@ struct app_thr {
     char name[12];                              /* app<id>.<number> */
 };
 
+#define CUT_CONNECT 1                           /* (N6g.6b step 7) cut_rec's kinds: token the socket's id */
+#define CUT_SEND    2                           /* ... the socket's id, done the bytes queued */
+#define CUT_RESOLVE 3                           /* ... the lookup's index */
+
 struct app {
     struct app *next;                           /* every app */
     struct app *qnext;                          /* those waiting for the VM thread */
@@ -132,6 +136,12 @@ struct app {
                                                    thread is its thread and whose DOS is its DOS; 0 the system VM's */
     u32 m_sleeps, m_cut;                        /* (N6g.6b) its waits, and those its machine's interrupts cut short */
     u32 cut_left;                               /* (N6g.6b) a wait cut short for its machine's interrupt: ms left */
+    struct {                                    /* (N6g.6b step 7) a cut call's state, for the call made again (EBX
+                                                   its structure's, EDX A2_RESUME): kept until that call takes it or
+                                                   the app's end (sock_app_gone), never by another call */
+        u8 kind;                                /* CUT_ */
+        u32 ebx, token, done;
+    } cut_rec;
 };
 
 /* api2.c: the API (include/glos/api.h; docs/v1/phase-b.md). */

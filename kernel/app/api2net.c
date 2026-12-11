@@ -83,12 +83,23 @@ static int again(struct app *a, struct trapframe *tf)
     return 2;
 }
 
+/* (N6g.6b step 7) ... and one whose state the call made again needs: kept (one at a time: a call while another's is
+   kept is not cut, cut 0 to sock.c) */
+static int record(struct app *a, struct trapframe *tf, u32 kind, u32 token, u32 done)
+{
+    a->cut_rec.kind = (u8)kind;
+    a->cut_rec.ebx = tf->ebx;
+    a->cut_rec.token = token;
+    a->cut_rec.done = done;
+    return again(a, tf);
+}
+
 static int resolve(struct app *a, struct trapframe *tf)
 {
     struct glos_net_resolve q;
     char name[128];
     u32 size, i;
-    int r;
+    int r, k = -1;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     for (i = 0; i < sizeof name; i++)
@@ -98,7 +109,16 @@ static int resolve(struct app *a, struct trapframe *tf)
             break;
     if (i == sizeof name || !i)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if ((r = sock_resolve(a, name, q.ms, &q.address)) != 0)
+    if (tf->edx == A2_RESUME) {                 /* (N6g.6b step 7) made again after its handler: its lookup, running */
+        if (a->cut_rec.kind != CUT_RESOLVE || a->cut_rec.ebx != tf->ebx)
+            return a2_fail(tf, GLOS_E_NET_TIMEOUT);     /* (no record of it: never begun anew) */
+        k = (int)a->cut_rec.token;
+        a->cut_rec.kind = 0;
+    }
+    r = sock_resolve_cut(a, name, a2_wait_ms(tf, q.ms), &q.address, &k, !a->cut_rec.kind);
+    if (r == (int)SOCK_AGAIN)
+        return record(a, tf, CUT_RESOLVE, (u32)k, 0);
+    if (r != 0)
         return a2_fail(tf, (u32)r);
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
@@ -108,9 +128,20 @@ static int connect(struct app *a, struct trapframe *tf)
     struct glos_net_connect q;
     u32 size, id = 0, waiting = 0, room = 0;
     int r;
+    int resume = tf->edx == A2_RESUME;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if ((r = sock_connect(a, q.address, q.port, q.ms, q.flags, &id)) != 0)
+    if (resume) {                               /* (N6g.6b step 7) made again after its handler: its socket, its SYN
+                                                   sent; no record of it (a handler that never came back): no new one */
+        if (a->cut_rec.kind != CUT_CONNECT || a->cut_rec.ebx != tf->ebx)
+            return a2_fail(tf, GLOS_E_NET_RESET);
+        id = a->cut_rec.token;
+        a->cut_rec.kind = 0;
+    }
+    r = sock_connect_cut(a, q.address, q.port, a2_wait_ms(tf, q.ms), q.flags, &id, !a->cut_rec.kind, resume);
+    if (r == (int)SOCK_AGAIN)
+        return record(a, tf, CUT_CONNECT, id, 0);
+    if (r != 0)
         return a2_fail(tf, (u32)r);
     q.handle = handle_for(a, id);
     sock_state(a, id, &waiting, &q.state, &room);
@@ -132,16 +163,31 @@ static int connect(struct app *a, struct trapframe *tf)
 static int io(struct app *a, struct trapframe *tf, int send)
 {
     struct glos_net_io q;
-    u32 size, id;
-    int r;
+    u32 size, id, start = 0, was = 0;
+    int r, resume = send && tf->edx == A2_RESUME;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (!(id = conn_of(a, q.handle)))
-        return a2_fail(tf, GLOS_E_HANDLE);
+    if (resume) {                               /* (N6g.6b step 7) SEND made again after its handler: on from what it
+                                                   had queued; no record of it: never its bytes again */
+        if (a->cut_rec.kind != CUT_SEND || a->cut_rec.ebx != tf->ebx)
+            return a2_fail(tf, GLOS_E_NET_RESET);
+        start = a->cut_rec.done;
+        was = a->cut_rec.token;
+        a->cut_rec.kind = 0;
+    }
+    if (!(id = conn_of(a, q.handle)) || (resume && id != was)) {
+        if (!resume)
+            return a2_fail(tf, GLOS_E_HANDLE);
+        q.done = start;                         /* (its handler closed it: what went, said) */
+        a2_wr(tf, &q, sizeof q, size);
+        return a2_fail(tf, GLOS_E_NET_RESET);
+    }
     q.done = 0;
     if (send) {
         u32 waiting, room;
-        r = sock_send(a, id, (u16)tf->ds, q.buffer, q.count, q.ms, &q.done);
+        r = sock_send_cut(a, id, (u16)tf->ds, q.buffer, q.count, a2_wait_ms(tf, q.ms), &q.done, start, !a->cut_rec.kind);
+        if (r == (int)SOCK_AGAIN)
+            return record(a, tf, CUT_SEND, id, q.done);
         if (sock_state(a, id, &waiting, &q.state, &room) != 0)
             q.state = GLOS_NETS_FAILED;
     } else {

@@ -3823,6 +3823,32 @@ static int machine_mode(int hold)
         glos_close(l);
         glos_close(d);
     }
+    {                                           /* (N6g.6b step 7) waits that keep their state: a CONNECT to
+                                                   TEST-NET's 192.0.2.1 (its SYN unanswered), a RESOLVE with a DNS
+                                                   server nobody answers on; each its second and a half, cut and made
+                                                   again (its socket, its lookup kept), its timer's ticks meanwhile */
+        static char old[64];
+        unsigned addr = 0, ms0, ms1, when = 0;
+        unsigned long t0, t1;
+        glos_handle c;
+        int e, set = 0;
+        t0 = _farpeekl(_dos_ds, 0x46C), ms0 = glos_ticks();
+        c = glos_net_connect(192u | 0u << 8 | 2u << 16 | 1u << 24, 80, 1500, 0);
+        e = glos_error();
+        t1 = _farpeekl(_dos_ds, 0x46C), ms1 = glos_ticks();
+        check("m-connect-wait", !c && e == GLOS_E_NET_TIMEOUT && t1 - t0 >= 22 && t1 - t0 <= 36 && ms1 - ms0 >= 1400
+              && ms1 - ms0 <= 3500, "c=%x e=%d ticks=%lu ms=%u", c, e, t1 - t0, ms1 - ms0);
+        old[0] = 0;
+        glos_setting_get("net", "dns", old, sizeof old, &set);
+        e = glos_setting_set("net", "dns", "10.0.2.99", &when, 0, 0);
+        glos_sleep(300);                        /* (the net thread applies it) */
+        t0 = _farpeekl(_dos_ds, 0x46C), ms0 = glos_ticks();
+        e = glos_net_resolve("nobody.example", 1500, &addr);
+        t1 = _farpeekl(_dos_ds, 0x46C), ms1 = glos_ticks();
+        glos_setting_set("net", "dns", set ? old : "", &when, 0, 0);
+        check("m-resolve-wait", e == GLOS_E_NET_TIMEOUT && t1 - t0 >= 22 && t1 - t0 <= 36 && ms1 - ms0 >= 1400
+              && ms1 - ms0 <= 3500, "r=%d ticks=%lu ms=%u", e, t1 - t0, ms1 - ms0);
+    }
     settings();                                 /* (N6g.6b) SETTINGS and IDLE: GLOS.CFG's, the PC's (as the system
                                                    VM's apps change them) */
     clipboard();                                /* (N6g.6b) CLIP: the desktop's clipboard */

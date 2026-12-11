@@ -34,6 +34,8 @@ static struct {
     u8 entered, cancelled, wrong;
     const char *prompt;                         /* the change's question now; 0: the unlocking's own words */
     struct waitq q;
+    struct app *owner;                          /* (N6g.6b step 7) whose unlocking it is: a machine's app's call, cut
+                                                   for its interrupt and made again, finds its own dialog still open */
 } pw;
 
 static void draw(struct wm *m)
@@ -104,8 +106,32 @@ int desk_password(struct app *a)
     int r;
     app_asking(a, 1);
     r = password_ask(a);
-    app_asking(a, 0);
+    if (r != -2)                                /* (cut: still asking, its dialog open) */
+        app_asking(a, 0);
     return r;
+}
+
+/* (N6g.6b step 7) Its app gone with its unlocking's dialog open (cut, not made again): the dialog goes too. */
+void desk_password_gone(struct app *a)
+{
+    struct wm *m;
+    struct wm_window *w;
+    u32 f;
+    if (!pw.win || pw.owner != a)
+        return;
+    m = desk_lock();
+    if ((w = wm_find(m, pw.win)) != 0)
+        wm_destroy(m, w);
+    pw.win = 0;
+    pw.owner = 0;
+    memset(pw.text, 0, sizeof pw.text);
+    pw.len = 0;
+    desk_refocus(m);
+    desk_unlock();
+    desk_kick();
+    f = irq_save();
+    thread_wake(&pw.q);
+    irq_restore(f);
 }
 
 int desk_password_change(struct app *a)
@@ -121,7 +147,7 @@ static int password_ask(struct app *a)
 {
     struct wm *m;
     struct wm_window *w;
-    int r = -1, mine = 0;
+    int r = -1, mine = pw.win && pw.owner == a;    /* (its own, open still: a cut call made again, N6g.6b) */
     for (;;) {
         u32 f;
         if (secrets_state() == SEC_OPEN)
@@ -136,6 +162,7 @@ static int password_ask(struct app *a)
                 return -1;
             }
             pw.win = w->id;
+            pw.owner = a;
             pw.len = 0, pw.text[0] = 0;
             pw.entered = pw.cancelled = pw.wrong = 0;
             mine = 1;
@@ -146,8 +173,14 @@ static int password_ask(struct app *a)
         desk_unlock();
         desk_kick();
         f = irq_save();                         /* an answer, or (another's dialog) its end */
-        if (!(mine && (pw.entered || pw.cancelled)))
-            thread_wait(&pw.q, timer_ticks() + 512);
+        if (!(mine && (pw.entered || pw.cancelled))) {
+            if (mine && app_wait_cut(a)) {      /* (N6g.6b step 7) a machine's app: cut for its interrupt, its dialog
+                                                   open; the call made again finds it (pw.owner) */
+                irq_restore(f);
+                return -2;
+            }
+            thread_wait(&pw.q, app_wait_cap(a, timer_ticks() + 512));
+        }
         irq_restore(f);
         if (!mine)
             continue;                           /* (looked at again: open by now, or the dialog gone and asked anew) */
@@ -177,6 +210,7 @@ static int password_ask(struct app *a)
         if (w)
             wm_destroy(m, w);
         pw.win = 0;
+        pw.owner = 0;
         memset(pw.text, 0, sizeof pw.text);
         pw.len = 0;
         desk_refocus(m);

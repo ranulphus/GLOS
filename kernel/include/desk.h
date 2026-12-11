@@ -101,7 +101,9 @@ int desk_password_change(struct app *a);        /* ... and its change, asked the
 int desk_password(struct app *a);       /* (kernel/wm/deskpass.c) the secrets store's master password asked of the
                                            user in a dialog of the desktop's, the calling app's thread waiting: 0
                                            once the store is open; -1: no desktop to ask on, the user said no, or
-                                           the app is ending */
+                                           the app is ending; -2: a machine's app's call cut for its interrupt, its
+                                           dialog open for the call made again (N6g.6b step 7) */
+void desk_password_gone(struct app *a);         /* (N6g.6b step 7) its unlocking's dialog, its app gone */
 /* API 2.0's CAPTURE (kernel/app/api2cap.c): any window by its number. */
 int desk_win_who(u32 id, u32 *owner, s32 *w, s32 *h);   /* whose it is (the app's id; 0: GLOS's own) and its client
                                                             area's size: 0, or GLOS_E_HANDLE */

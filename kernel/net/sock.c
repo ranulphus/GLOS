@@ -776,21 +776,34 @@ static void let_go(struct sock *s, int reset)
     net_kick();
 }
 
-int sock_resolve(struct app *a, const char *name, u32 ms, u32 *addr)
+/* (N6g.6b step 7) *lk: -1, a lookup begun here; else the lookup a cut call left (its own, running on). cut: a
+   machine's app's wait may be cut (SOCK_AGAIN, *lk the lookup's, a->cut_left the ms left). */
+int sock_resolve_cut(struct app *a, const char *name, u32 ms, u32 *addr, int *lk, int cut)
 {
     u8 ip[4];
     u32 until;
-    int k, r;
-    if (!net_up())
-        return GLOS_E_NET_DOWN;
-    if ((k = net_lookup_start(name)) < 0)
-        return GLOS_E_MEMORY;                   /* (the lookups are all taken) */
+    int k = *lk, r;
+    cut = cut && !a->session;
+    if (k < 0) {
+        if (!net_up())
+            return GLOS_E_NET_DOWN;
+        if ((k = net_lookup_start(name)) < 0)
+            return GLOS_E_MEMORY;               /* (the lookups are all taken) */
+    }
     until = ms == 0xFFFFFFFFu ? 0 : timer_ticks() + ticks_of(ms);
     while ((r = net_lookup_poll(k, ip)) == 0 && !killed(a) && (!until || (s32)(timer_ticks() - until) < 0)) {
         u32 f = irq_save();
-        thread_wait(wq_of(a), timer_ticks() + 32);      /* (the resolver wakes its own queue: looked at often) */
+        if (cut && app_wait_cut(a)) {
+            a->cut_left = !until ? 0xFFFFFFFFu : (until - timer_ticks()) * 1000u / 1024u + 1;
+            irq_restore(f);
+            *lk = k;                            /* (running on: the call made again asks it) */
+            return SOCK_AGAIN;
+        }
+        thread_wait(wq_of(a), cut ? app_wait_cap(a, timer_ticks() + 32) : timer_ticks() + 32);     /* (the
+                                                   resolver wakes its own queue: looked at often) */
         irq_restore(f);
     }
+    *lk = -1;
     if (r == 0) {
         net_lookup_drop(k);
         return GLOS_E_NET_TIMEOUT;
@@ -800,6 +813,14 @@ int sock_resolve(struct app *a, const char *name, u32 ms, u32 *addr)
     *addr = (u32)ip[0] | (u32)ip[1] << 8 | (u32)ip[2] << 16 | (u32)ip[3] << 24;
     return 0;
 }
+
+int sock_resolve(struct app *a, const char *name, u32 ms, u32 *addr)
+{
+    int k = -1;
+    return sock_resolve_cut(a, name, ms, addr, &k, 0);
+}
+
+void sock_lookup_drop(int k) { if (k >= 0) net_lookup_drop(k); }       /* (a cut call's, its app gone: step 7) */
 
 /* A free slot taken for a (the net thread's poll leaves it be until it has its rings, or is a port), or 0:
    16 an app, 32 in all. */
@@ -821,10 +842,18 @@ static struct sock *slot(struct app *a)
     return s;
 }
 
-int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
+/* (N6g.6b step 7) cut: a machine's app's wait may be cut (SOCK_AGAIN, *id the socket's, its SYN sent); resume: the
+   wait made again on *id, no new socket (api2net.c keeps the record). */
+int sock_connect_cut(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id, int cut, int resume)
 {
     struct sock *s;
     u8 *rx, *tx;
+    int w;
+    if (resume) {
+        if (!(s = find(a, *id)))
+            return GLOS_E_NET_RESET;
+        goto wait;
+    }
     if (!net_up())
         return GLOS_E_NET_DOWN;
     if (!port || port > 65535)
@@ -858,7 +887,12 @@ int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
         let_go(s, 1);
         return GLOS_E_NET_DOWN;
     }
-    if (ms && !wait_for(a, s, connected, ms, 0)) {
+wait:
+    if (ms && (w = wait_for(a, s, connected, ms, cut)) < 0) {
+        *id = id_of(s);                         /* (its SYN gone: the call made again waits on this one) */
+        return SOCK_AGAIN;
+    }
+    if (ms && !w) {
         let_go(s, 1);                           /* (given up: lwIP's own tries would take minutes) */
         return GLOS_E_NET_TIMEOUT;
     }
@@ -869,6 +903,11 @@ int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
     }
     *id = id_of(s);
     return 0;
+}
+
+int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
+{
+    return sock_connect_cut(a, addr, port, ms, flags, id, 0, 0);
 }
 
 /* A COM port opened as a connection (API 2.10): its bytes are SEND's and RECEIVE's, its end CLOSE's. One at a
@@ -929,11 +968,13 @@ int sock_serial_lines(struct app *a, u32 id, int set, u32 v)
     return (int)line_lines(s->line);
 }
 
-int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)
+/* (N6g.6b step 7) start: the bytes a cut call had queued already; cut: SOCK_AGAIN, *taken all queued so far */
+int sock_send_cut(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken, u32 start, int cut)
 {
     struct sock *s = find(a, id);
-    u32 done = 0;
-    *taken = 0;
+    u32 done = start;
+    int w;
+    *taken = start;
     if (!s || s->listen || s->dgram)
         return GLOS_E_ARGUMENT;
     for (;;) {
@@ -960,13 +1001,24 @@ int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)
             room -= k;
         }
         net_kick();
-        if (done == n || !wait_for(a, s, writable, ms, 0))
+        if (done == n)
+            break;
+        if ((w = wait_for(a, s, writable, ms, cut)) < 0) {
+            *taken = done;                      /* (the call made again sends the rest) */
+            return SOCK_AGAIN;
+        }
+        if (!w)
             break;
     }
     if (done < n)
         s->tx_ev = 1;                           /* (an event when there is room again) */
     *taken = done;
     return 0;
+}
+
+int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)
+{
+    return sock_send_cut(a, id, ds, off, n, ms, taken, 0, 0);
 }
 
 int sock_recv(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 *got, u32 *state)
@@ -1269,6 +1321,9 @@ void sock_app_gone(struct app *a)
 {
     int i, any = 0;
     u32 f = irq_save();
+    if (a->cut_rec.kind == CUT_RESOLVE)         /* (N6g.6b step 7) a cut RESOLVE's lookup, never asked again */
+        net_lookup_drop((int)a->cut_rec.token);
+    a->cut_rec.kind = 0;                        /* (a cut CONNECT's socket is the app's: it goes with the rest) */
     for (i = 0; i < NSOCK; i++)
         if (socks[i].used && socks[i].app == a) {
             socks[i].app = 0;

@@ -20,6 +20,15 @@ static u32 error(int r)
          : GLOS_E_REFUSED;                      /* (locked, no store, a file that can't be read) */
 }
 
+/* (N6g.6b step 7) A machine's app's unlocking cut for its interrupt: again after its handler, its dialog open (the
+   call made again finds it: deskpass.c's owner), its wait for ever (a person's typing) */
+static int again(struct trapframe *tf)
+{
+    tf->ecx = 0xFFFFFFFFu;
+    tf->edx = A2_RESUME;
+    return 2;
+}
+
 static int call(struct app *a, struct trapframe *tf, u32 fn)
 {
     struct glos_secret q;
@@ -39,8 +48,8 @@ static int call(struct app *a, struct trapframe *tf, u32 fn)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (secrets_state() == SEC_NONE)
         return a2_fail(tf, GLOS_E_REFUSED);
-    if (secrets_state() == SEC_LOCKED && desk_password(a) != 0)        /* the user's to open: asked now, once at a time */
-        return a2_fail(tf, GLOS_E_REFUSED);
+    if (secrets_state() == SEC_LOCKED && (r = desk_password(a)) != 0)  /* the user's to open: asked now, once at a time */
+        return r == -2 ? again(tf) : a2_fail(tf, GLOS_E_REFUSED);
     if (q.flags & GLOS_SECRET_SHARED) {
         if (!app_own(a) && !secrets_granted(a->prog, name))
             return a2_fail(tf, GLOS_E_REFUSED);
@@ -78,9 +87,12 @@ static int store(struct app *a, struct trapframe *tf)
     if (q.what == GLOS_STORE_PASSWORD && !app_own(a))
         return a2_fail(tf, GLOS_E_REFUSED);     /* (the user's to do, from GLOS's own Control Panel) */
     if (q.what != GLOS_STORE_STATE) {
-        if (secrets_state() == SEC_LOCKED)
-            bad = desk_password(a) != 0;
-        else if (secrets_state() != SEC_OPEN)
+        if (secrets_state() == SEC_LOCKED) {
+            int p = desk_password(a);
+            if (p == -2)
+                return again(tf);               /* (N6g.6b step 7: its dialog open, the call made again) */
+            bad = p != 0;
+        } else if (secrets_state() != SEC_OPEN)
             bad = 1;
         if (!bad && q.what == GLOS_STORE_PASSWORD)
             bad = desk_password_change(a) != 0;

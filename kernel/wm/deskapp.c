@@ -694,6 +694,7 @@ void deskapp_screen(struct wm *m)
    the pixels it had mapped are free. On its thread, as it ends. */
 void desk_app_gone(struct app *a)
 {
+    desk_password_gone(a);                      /* (N6g.6b step 7: a cut unlocking's dialog of its) */
     struct wm *m = desk_lock();
     struct wm_window *w, *next;
     u32 i;

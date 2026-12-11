@@ -293,3 +293,47 @@ GLOS's review of step 6 (2026-12-10), folded in:
   ~1019 ms and ends in its timeout, the machine's BIOS tick moving 18-19 meanwhile (bf6 and 486).
 - Left for step 7 (each its own state kept across the cut, and cleaned up at the app's end): CONNECT, SEND, RESOLVE
   (its lookup kept), MONITOR SET, the SECRETS dialog.
+
+### N6g.6b step 7, the waits that keep their state (design, ROSS 2026-12-11, for GLOS's review)
+
+What a cut call has done must be found again by the call made again after the handler. ECX carries the ms left and
+EDX A2_RESUME (CORE's convention); the rest is the app's cut record (struct app: kind, the call's EBX, a token,
+bytes done), set at the cut and taken by a call made again of the same kind with the same EBX and EDX A2_RESUME:
+- CONNECT: the socket is made and its SYN sent before the wait. Cut: kind CONNECT, token the socket's id (owned by
+  the app: s->app). Made again: no new socket, the wait on that one (wait_for connected, cut 1); then the handle as
+  now. A fresh CONNECT (no resume) while a record of one is there: that socket let go first.
+- SEND: bytes are queued as room comes. Cut: kind SEND, token the socket's id, done the bytes queued. Made again:
+  sock_send from done on (n the structure's count), *taken the whole.
+- RESOLVE: the lookup (net_lookup_start) runs on its own. Cut: kind RESOLVE, token the lookup's index. Made again:
+  net_lookup_poll on that index, not a new lookup. A fresh RESOLVE while one is recorded: the old one dropped.
+- The record's end: taken by its call made again, replaced by a fresh call of its kind (cleaned up as above), or
+  the app's end: sock_app_gone (app_machine_gone's, app_thread_end's) lets a recorded CONNECT's socket go with the
+  app's others and drops a recorded lookup. A handler that never returns to the call (a longjmp out of it) leaves
+  the record to the next call or the app's end.
+- Left as known limits, not cut: MONITOR SET (its work posted to the VM thread, ten seconds at most) and SECRETS'
+  password dialog (the user's typing; the app's own interrupts wait with it, its machine's clock catches up by one
+  coalesced tick after, as after any long call).
+- Check: APITEST net in a machine (apinetm) as now, and a CONNECT to a port nobody answers on a slow link? (Loop A's
+  SLiRP answers at once: instead a RESOLVE of a name the resolver takes long on, if one can be had; else a count of
+  cuts in GLOS-APP end's cut= for SEND's 200,000 bytes through the echo server, which waits for room).
+
+### N6g.6b step 7 as built (ROSS 2026-12-11; GLOS's review folded in)
+
+- struct app's cut_rec (kind CUT_CONNECT/SEND/RESOLVE, the call's EBX, a token, bytes done): set when a CONNECT,
+  SEND or RESOLVE is cut (api2net.c's record()); taken only by the call made again of its kind with its EBX and
+  EDX A2_RESUME. Never dropped by another call (a handler's own CONNECT or SEND while one waits would have sent a
+  new SYN or the bytes again): one at a time, a call while another's is kept is not cut (it waits its whole time).
+  A call made again that finds no record fails (GLOS_E_NET_RESET; RESOLVE: NET_TIMEOUT), never begins anew; a SEND
+  made again on a socket its handler closed fails with the bytes done so far. The app's end (sock_app_gone) drops a
+  kept lookup; a kept CONNECT's socket is the app's and goes with its others.
+- sock.c: sock_connect_cut (resume: its socket, no new SYN), sock_send_cut (from the bytes done), sock_resolve_cut
+  (its lookup kept running); the old names are those with no cut, for sshd's.
+- SECRETS' unlocking dialog: cut with its dialog open (deskpass.c's pw.owner), the call made again (a fresh read
+  of its arguments) finds its own dialog and waits on; its app's end closes it (desk_app_gone's
+  desk_password_gone). The change dialog (the Control Panel's, GLOS's own apps) and MONITOR SET stay known limits.
+- Check: APITEST machine mode m-connect-wait (192.0.2.1:80, SYN unanswered: ~1530 ms, NET_TIMEOUT, 28 BIOS ticks)
+  and m-resolve-wait ([net] dns 10.0.2.99 for it: ~1540 ms, NET_TIMEOUT, 28-29 ticks), GLOS-APP end's cut= ~93;
+  apinetm's SEND of 200,000 bytes through the echo server, apisecm's dialog (Esc, a wrong password, the right one).
+- GLOS's notes on step 7: a call made in a handler while a record is kept waits its whole time, uncut (handlers
+  shouldn't make long network calls); with the unlocking's dialog open across a cut, another app's request meets a
+  busy dialog, as before. Reviewed and approved by GLOS.
