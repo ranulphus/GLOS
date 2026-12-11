@@ -94,6 +94,9 @@ for the desk suite's smoke run.
 - **-quit:** the app ends when the run has. Exit codes: 0, the run ended with an S line and every test ok or skipped;
   1, it didn't (any other verdict above); 2, it couldn't be started (no GLBENCH.EXE, a folder that can't be made, GLOS
   refused the job, a bad `-run`, no GLOS).
+- **Over SSH:** a program started by an SSH exec belongs to that session's job, and GLOS ends it when the session
+  goes; so a BENCH run started over SSH ends with the session. Keep the session open (with ssh's own timeout long
+  enough for the run), or start it with START so it runs on.
 
 `BENCH ...` lines on standard output are the tests' (`dir`, `run`, `started`, `state`, `ended`, `why`, `log`,
 `stop`, `chose`, `compare`, `quit`, `end`).
