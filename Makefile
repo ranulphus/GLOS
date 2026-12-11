@@ -119,7 +119,7 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:ke
               tsync_test:kernel/app/tsync.c region_test:sdk/config/region.c theme_test:kernel/wm/theme.c \
               clip_test:kernel/app/clipstore.c dnd_test:kernel/wm/dnd.c notes_test:kernel/wm/notes.c \
               assoc_test:sdk/config/assoc.c sched_test:sdk/config/sched.c kdata_test:kernel/core/kdata.c \
-              mixgain_test:kernel/drv/mixgain.c fm_test:kernel/drv/fm.c midiq_test:kernel/drv/midiq.c softfm_test:kernel/drv/softfm.c \
+              mixgain_test:kernel/drv/mixgain.c fm_test:kernel/drv/fm.c midiq_test:kernel/drv/midiq.c \
               regex_test:sdk/gui/regex.c piece_test:sdk/gui/piece.c popmenu_test:kernel/wm/popmenu.c \
               vdma_test:kernel/vm/vdma.c radeon_test:kernel/gfx/radeon.c \
               iso_test:kernel/fs/iso.c msc_test:kernel/drv/msc.c \
@@ -166,6 +166,8 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/timing_test.c kernel/gfx/timing.c $(MGAHAL)/src/mode/edid.c && build/host/timing_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softfm_test \
+	  tests/host/softfm_test.c kernel/drv/softfm.c -lm && build/host/softfm_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vtext_test \
 	  tests/host/vtext_test.c kernel/vm/vtext.c $(CP_SRCS) && build/host/vtext_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vvga_test \

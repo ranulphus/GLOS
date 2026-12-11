@@ -9991,14 +9991,15 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         heard.start()
         checks["studio-window"] = bool(g.until(lambda d: g.window("MIDI Studio", d) is not None, 120))
 
-        def soft_line():
-            m = re.search(r"^midi soft samples=(\d+) periods=(\d+) slept=(\d+) early=(\d+) level=\d+,\d+(.*)$",
-                          agent.ssh("glos audio")[1].replace("\r", ""), re.M)
-            return [int(x) for x in m.groups()[:4]] + [m.group(5)] if m else None
+        def soft_line():                        # samples, periods, slept, early, late, short, the rest
+            m = re.search(r"^midi soft samples=(\d+) periods=(\d+) slept=(\d+) early=(\d+) late=(\d+) short=(\d+) "
+                          r"level=\d+,\d+(.*)$", agent.ssh("glos audio")[1].replace("\r", ""), re.M)
+            return [int(x) for x in m.groups()[:6]] + [m.group(7)] if m else None
 
         if es:                                  # (soft FM's cost while Studio plays: glos pmc prof's softfm slot,
-            soft0 = soft_line()                 # its periods rendered by glos audio's line; 86Box's cycles, not a
-            agent.ssh("glos pmc prof on")       # real Pentium II's: said, not checked)
+            soft0 = soft_line()                 # the mixer's part in the card's interrupt, and the softfm thread's,
+            agent.ssh("glos pmc prof on")       # the renderer's, a period with samples (glos audio's periods); 86Box's
+            #                                     cycles, not a real Pentium II's: said, not checked)
         keys("f5")
         t0 = time.time()
         while time.time() - t0 < 120 and b"STUDIO ended" not in stu.said:
@@ -10008,16 +10009,21 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             agent.ssh("glos pmc prof off")
             soft1 = soft_line()
             sl = re.search(r"GLOS-PROF slot=softfm n=(\d+) cyc=([0-9a-f]+)", prof)
+            th = re.search(r"GLOS-PROF thread=softfm runs=(\d+) cyc=([0-9a-f]+)", prof)
             irqs = {int(a): (int(b), int(c, 16)) for a, b, c in re.findall(r"GLOS-PROF slot=irq(\d+) n=(\d+) cyc=([0-9a-f]+)", prof)}
             es_irq = re.search(r"GLOS-ES found io=[0-9a-f]+ irq=(\d+)", agent.log())
             if sl and soft0 and soft1 and soft1[1] > soft0[1]:
-                per = int(sl.group(2), 16) // (soft1[1] - soft0[1])
-                info += " softfm=%d/period(%d rendered %d asleep)" % (per, soft1[1] - soft0[1], soft1[2] - soft0[2])
+                per = soft1[1] - soft0[1]
+                info += " softfm=%d/period(%d with samples %d asleep)" % (int(sl.group(2), 16) // per, per,
+                                                                          soft1[2] - soft0[2])
+                if th:
+                    info += " renderer=%d/period(%s runs)" % (int(th.group(2), 16) // per, th.group(1))
                 if es_irq and int(es_irq.group(1)) in irqs:
                     n_i, c_i = irqs[int(es_irq.group(1))]
                     info += " es-irq=%d/call" % (c_i // max(n_i, 1))
+                info += " short=%d" % (soft1[5] - soft0[5])
             checks["soft-fm-played"] = bool(soft1) and bool(soft0) and soft1[0] > soft0[0] and soft1[1] > soft0[1] \
-                and soft1[3] == 0
+                and soft1[3] == 0 and soft1[4] == 0
             if not checks["soft-fm-played"] or not sl:
                 print("    %s soft fm: %r %r %r" % (tag, soft0, soft1, prof[-600:]))
         keys("alt+f4")
@@ -10031,9 +10037,9 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             "STUDIO opened STUNE.MID tracks=1 notes=1", "STUDIO playing 5", "STUDIO ended", "STUDIO end"))
         if es:                                  # (... and once the music is over the soft chip sleeps: nothing
             t0 = time.time()                    # rendered while it is silent)
-            while time.time() - t0 < 30 and not ((soft_line() or [0, 0, 0, 0, ""])[4]).endswith(" asleep"):
+            while time.time() - t0 < 30 and not ((soft_line() or [0] * 6 + [""])[6]).endswith(" asleep"):
                 time.sleep(1)
-            checks["soft-fm-asleep"] = ((soft_line() or [0, 0, 0, 0, ""])[4]).endswith(" asleep")
+            checks["soft-fm-asleep"] = ((soft_line() or [0] * 6 + [""])[6]).endswith(" asleep")
         if not checks["studio-said"]:
             print("    %s studio: rc=%d %r" % (tag, rc_s, o_s[-400:]))
         if crystal or cmi:                      # the FM synthesiser in a session, at the AdLib's ports and the SB Pro's

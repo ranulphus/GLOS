@@ -666,9 +666,60 @@ static s32 clock_noise_and_lfo(struct softopl *s)
     return pm_scale[bitfield(pm_counter, 10, 3)] >> (pm_depth ^ 1);
 }
 
+/* (SF2b) Fast mode. A channel the last look found idle (every operator released and quieter than EG_QUIET: not in
+   s->active) is not clocked as ymfm clocks it, and nobody can tell:
+   - Its operators' phases stand still. An operator at EG_QUIET or quieter makes exactly 0 whatever its phase
+     (compute_volume: the attenuation shifts power_table's 13 bits away), an idle channel is not output at all,
+     and the only way back to sound is a key on (a write, so a look first), whose attack starts the phase at 0.
+     But the rhythm's hi-hat, snare and cymbal read operators 13 and 17's phases (channels 7 and 8's) directly, as
+     they are, and rhythm mode may come on at any write: channels 7 and 8 are always clocked (the first fast mode
+     let them stand while idle, and two of softopl_test's random scripts heard it after BDh's rhythm bit).
+   - Its envelopes still run (every fourth sample, as clock_op runs them) until every operator is at the floor
+     (EG_MAX, released): there clocking changes nothing (the release adds and clamps to EG_MAX), so a channel at
+     the floor (s->floor) is not clocked at all. An attack later starts from where ymfm's would.
+   - Its feedback history moves on as chan_clock moves it (to feedback_in, which nothing changes while the channel
+     is not output).
+   The look (prepare, after a write and every 4097 samples) decides both masks; a channel it found active is clocked
+   in full until the next one, as ymfm clocks it. What differs from ymfm is only state: the idle operators' phases. */
+static void chan_clock_idle(struct softopl *s, struct softopl_chan *c, u32 env_counter)
+{
+    u32 opnum;
+    c->feedback[0] = c->feedback[1];
+    c->feedback[1] = c->feedback_in;
+    if (bitfield(env_counter, 0, 2) == 0)
+        for (opnum = 0; opnum < 4; opnum++)
+            if (c->op[opnum] != 0xFF)
+                clock_envelope(&s->op[c->op[opnum]], env_counter >> 2);
+}
+
+static u32 floor_mask(const struct softopl *s)  /* idle channels with every operator at the floor */
+{
+    u32 chnum, opnum, mask = 0;
+    for (chnum = 0; chnum < CHANNELS; chnum++) {
+        const struct softopl_chan *c = &s->ch[chnum];
+        if (bitfield(s->active, chnum, 1))
+            continue;
+        for (opnum = 0; opnum < 4; opnum++) {
+            const struct softopl_op *o = c->op[opnum] != 0xFF ? &s->op[c->op[opnum]] : 0;
+            if (o && (o->env_state != EG_RELEASE || o->env_att != EG_MAX))
+                break;
+        }
+        if (opnum == 4)
+            mask |= 1u << chnum;
+    }
+    return mask;
+}
+
+void softopl_fast(struct softopl *s, int on)
+{
+    s->fast = (u8)(on != 0);
+    s->floor = 0;
+    s->modified = ALL_CHANNELS;                 /* (the masks from the next sample's look) */
+}
+
 static void engine_clock(struct softopl *s)
 {
-    u32 chnum;
+    u32 chnum, idle;
     s32 lfo_raw_pm;
     s->total_clocks++;
     if (s->modified != 0 || s->prepare_count++ >= 4096) {     /* (and every 4097 samples: notes ending) */
@@ -678,11 +729,21 @@ static void engine_clock(struct softopl *s)
             if (chan_prepare(s, &s->ch[chnum]))
                 s->active |= 1u << chnum;
         s->modified = s->prepare_count = 0;
+        if (s->fast)
+            s->floor = floor_mask(s);
     }
     s->env_counter += 4;
     lfo_raw_pm = clock_noise_and_lfo(s);
-    for (chnum = 0; chnum < CHANNELS; chnum++)
-        chan_clock(s, &s->ch[chnum], s->env_counter, lfo_raw_pm);
+    idle = s->fast ? ALL_CHANNELS & ~s->active & ~0x180u : 0;
+    for (chnum = 0; chnum < CHANNELS; chnum++) {
+        struct softopl_chan *c = &s->ch[chnum];
+        if (!bitfield(idle, chnum, 1))
+            chan_clock(s, c, s->env_counter, lfo_raw_pm);
+        else if (bitfield(s->floor, chnum, 1))
+            c->feedback[0] = c->feedback[1] = c->feedback_in;
+        else
+            chan_clock_idle(s, c, s->env_counter);
+    }
 }
 
 static void engine_output(struct softopl *s, s32 *out)

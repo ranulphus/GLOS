@@ -37,6 +37,7 @@
 #include "mm.h"
 #include "nic.h"
 #include "midi.h"
+#include "sched.h"
 #include "softfm.h"
 #include "timer.h"
 #include "vm.h"
@@ -68,7 +69,8 @@ static struct {
                                                    (midi_lend), the chip its own as a session's program's */
 } md;
 
-static struct softfm *soft;                     /* (SF2) port FM is soft FM: the chip, its queue (kmalloc'd) */
+static struct softfm *soft;                     /* (SF2) port FM is soft FM: its chip, queue and ring (kmalloc'd) */
+static struct waitq soft_wq;                    /* ... its renderer's: woken by the mixer and by a write */
 
 static u32 now_ms(void) { return (u32)(((unsigned long long)timer_ticks() * 125) >> 7); }
 
@@ -89,12 +91,32 @@ static void fm_out(u16 reg, u8 v)
     fm_wait(md.fm == 3 ? 2 : 36);
 }
 
-/* (SF2) fm.c's writes for soft FM: into its queue with the tick, for the mixer's next period (softfm.c). */
+/* (SF2) fm.c's writes for soft FM: into its queue, placed by the tick (softfm.c); the renderer woken if it had
+   stopped (the chip quiet). */
 static void soft_out(u16 reg, u8 v)
 {
     u32 f = irq_save();
-    softfm_write(soft, reg, v, timer_ticks());
+    if (softfm_write(soft, reg, v, timer_ticks()))
+        thread_wake(&soft_wq);
     irq_restore(f);
+}
+
+/* (SF2) Soft FM's renderer: the chip's samples kept ahead of the mixer, out of the card's interrupt. A chunk at a
+   time with interrupts off (32 of the chip's samples: about 0.2 ms with one voice on 86Box's Pentium II 350, 0.4
+   with eighteen), the tick's and the card's interrupts coming between; asleep when there is nothing to do. Urgent,
+   as the CD's audio reader is: the mixer needs its samples within a period. */
+static void soft_render(void *arg)
+{
+    u32 f = irq_save();
+    (void)arg;
+    for (;;) {
+        if (!softfm_render(soft)) {
+            thread_block(&soft_wq);
+            continue;
+        }
+        irq_restore(f);
+        f = irq_save();
+    }
 }
 
 /* (SF2) [sound] soft_fm: off, never; on, wherever there is no FM chip; auto (the default), where there is none and
@@ -324,6 +346,12 @@ void midi_late(void)
         const char *why = "memory";
         if (soft_wanted(&why) == 0 && (soft = kmalloc(sizeof *soft)) != 0) {
             softfm_init(soft);
+            if (!thread_create("softfm", PRIO_URGENT, soft_render, 0)) {
+                kfree(soft);
+                soft = 0;
+                kprintf("GLOS-MIDI fm none soft=thread\n");
+                return;
+            }
             md.fm = 3;                          /* (an OPL3's 18 voices in stereo, as fm.c drives one) */
             kprintf("GLOS-MIDI fm soft\n");
         } else {
@@ -555,11 +583,12 @@ void midi_unlend(u32 port)
 
 u16 midi_fm_port(void) { return md.fm && !soft ? md.fm_port : 0; }
 
-/* (SF2) The mixer's period (its card's interrupt): soft FM's samples added. */
+/* (SF2) The mixer's period (its card's interrupt): soft FM's samples, rendered ahead, added; its renderer woken when
+   the ring has room. */
 void midi_mix(s32 *acc, u32 frames, u32 rate)
 {
-    if (soft)
-        softfm_mix(soft, acc, frames, rate, timer_ticks());
+    if (soft && softfm_mix(soft, acc, frames, rate, timer_ticks()))
+        thread_wake(&soft_wq);
 }
 
 /* (SF2) The Mixer's FM channel where it is soft FM's: its level read, or set (0), or -1 if there is no soft FM. */
@@ -656,14 +685,16 @@ u32 midi_stat(char *buf, u32 max)
     if (md.in_app && n < max)
         n += (u32)ksnprintf(buf + n, max - n, "midi in port=mpu app=%u received=%u lost=%u\n", app_id(md.in_app),
                             md.in_got, md.in_lost);
-    if (soft && n < max) {                      /* (SF2: the soft chip's samples made, its periods rendered and
-                                                   asleep, writes made early, its level) */
-        u32 f = irq_save(), c[8];
-        c[0] = soft->made, c[1] = soft->periods, c[2] = soft->slept, c[3] = soft->early;
-        c[4] = soft->left, c[5] = soft->right, c[6] = soft->mute, c[7] = soft->asleep;
+    if (soft && n < max) {                      /* (SF2: the soft chip's samples made, the mixer's periods with
+                                                   them and asleep, writes made early and late, periods the ring ran
+                                                   dry in, its level) */
+        u32 f = irq_save(), c[10];
+        c[0] = soft->made, c[1] = soft->periods, c[2] = soft->slept, c[3] = soft->early, c[4] = soft->late;
+        c[5] = soft->short_periods, c[6] = soft->left, c[7] = soft->right, c[8] = soft->mute, c[9] = soft->asleep;
         irq_restore(f);
-        n += (u32)ksnprintf(buf + n, max - n, "midi soft samples=%u periods=%u slept=%u early=%u level=%u,%u%s%s\n",
-                            c[0], c[1], c[2], c[3], c[4], c[5], c[6] ? " muted" : "", c[7] ? " asleep" : "");
+        n += (u32)ksnprintf(buf + n, max - n, "midi soft samples=%u periods=%u slept=%u early=%u late=%u short=%u "
+                            "level=%u,%u%s%s\n", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] ? " muted" : "",
+                            c[9] ? " asleep" : "");
     }
     return n;
 }

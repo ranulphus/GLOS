@@ -75,18 +75,24 @@ static u8 status(void)
     return a;
 }
 
+static int fast;                                /* (SF2b) the port in fast mode: still every sample ymfm's */
+
 static void begin(const char *n)
 {
-    name = n;
+    static char named[32];
+    snprintf(named, sizeof named, "%s%s", n, fast ? " fast" : "");
+    name = named;
     frames = differ = first_frame = reads = bad_reads = loud = clipped = 0;
     softopl_reset(&chip);
+    if (fast)
+        softopl_fast(&chip, 1);
     ref = oracle_new();
 }
 
 static void end(u32 min_frames, int sounds)
 {
     int ok = differ == 0 && bad_reads == 0 && frames >= min_frames && (!sounds || loud > 0) && !oracle_odd(ref);
-    printf("softopl_test: %-14s %s: %u frames (%u ms), %u status reads, loudest %u (%u at the rails)", name,
+    printf("softopl_test: %-19s %s: %u frames (%u ms), %u status reads, loudest %u (%u at the rails)", name,
            ok ? "PASS" : "FAIL", frames, frames * 1000 / RATE, reads, loud, clipped);
     if (differ)
         printf("; %u samples differ, the first at frame %u: %d,%d, ymfm %d,%d", differ, first_frame,
@@ -560,21 +566,23 @@ int main(void)
     char n[24];
     u32 i;
 
-    begin("genmidi opl3"), s_genmidi(1), end(2 * RATE, 1);
-    begin("genmidi opl2"), s_genmidi(0), end(2 * RATE, 1);
-    begin("waveforms"), s_waveforms(1), end(2 * RATE, 1);
-    begin("waveforms opl2"), s_waveforms(0), end(2 * RATE, 1);
-    begin("four-op"), s_fourop(), end(2 * RATE, 1);
-    begin("rhythm"), s_rhythm(), end(2 * RATE, 1);
-    begin("opl2 mode"), s_opl2(), end(2 * RATE, 1);
-    begin("key scaling"), s_keyscale(), end(2 * RATE, 1);
-    begin("lfo"), s_lfo(), end(2 * RATE, 1);
-    begin("feedback"), s_feedback(), end(2 * RATE, 1);
-    begin("timers"), s_timers(), end(2 * RATE, 1);
-    begin("release"), s_release(), end(2 * RATE, 1);
-    for (i = 1; i <= 4; i++) {
-        snprintf(n, sizeof n, "random %u", i);
-        begin(n), s_random(0x50F7 * i), end(2 * RATE, 1);
+    for (fast = 0; fast < 2; fast++) {          /* (exact, the reference; then fast mode, which the kernel uses) */
+        begin("genmidi opl3"), s_genmidi(1), end(2 * RATE, 1);
+        begin("genmidi opl2"), s_genmidi(0), end(2 * RATE, 1);
+        begin("waveforms"), s_waveforms(1), end(2 * RATE, 1);
+        begin("waveforms opl2"), s_waveforms(0), end(2 * RATE, 1);
+        begin("four-op"), s_fourop(), end(2 * RATE, 1);
+        begin("rhythm"), s_rhythm(), end(2 * RATE, 1);
+        begin("opl2 mode"), s_opl2(), end(2 * RATE, 1);
+        begin("key scaling"), s_keyscale(), end(2 * RATE, 1);
+        begin("lfo"), s_lfo(), end(2 * RATE, 1);
+        begin("feedback"), s_feedback(), end(2 * RATE, 1);
+        begin("timers"), s_timers(), end(2 * RATE, 1);
+        begin("release"), s_release(), end(2 * RATE, 1);
+        for (i = 1; i <= 4; i++) {
+            snprintf(n, sizeof n, "random %u", i);
+            begin(n), s_random(0x50F7 * i), end(2 * RATE, 1);
+        }
     }
     if (fails) {
         printf("softopl_test: %u failed\n", fails);
