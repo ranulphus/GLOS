@@ -5431,11 +5431,18 @@ class Login:
         return re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", self.raw.decode("utf-8", "replace")).replace("\r", "")
 
     def send(self, keys):
-        self.p.stdin.write(keys if isinstance(keys, bytes) else keys.encode())
-        self.p.stdin.flush()
+        """Keys to the session; a session gone (its ssh ended: a login that never came, the PC's end) takes none, and
+        the case's own expects then fail, not the suite: a write to a dead login raised BrokenPipeError out of
+        sshprog_case and took loopa-sshc's every case with it (the Desktop session's gate, 2026-12-11)."""
+        try:
+            self.p.stdin.write(keys if isinstance(keys, bytes) else keys.encode())
+            self.p.stdin.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def expect(self, what, limit=60):
-        """what, after what was last expected: True, and on from there."""
+        """what, after what was last expected: True, and on from there. False at once when the session has ended and
+        what isn't in what came before its end (not the whole limit for each expect after a dead login)."""
         import time
         t0 = time.time()
         while time.time() - t0 < limit:
@@ -5443,6 +5450,12 @@ class Login:
             if i >= 0:
                 self.at = i + len(what)
                 return True
+            if self.p.poll() is not None:
+                i = self.text().find(what, self.at)
+                if i >= 0:
+                    self.at = i + len(what)
+                    return True
+                return False
             time.sleep(0.2)
         return False
 
