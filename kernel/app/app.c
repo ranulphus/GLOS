@@ -674,6 +674,26 @@ int app_init_machine(void *machine, const char *prog, u32 *id)
 }
 
 int app_machine_client(const struct app *a) { return a->ctx && dctx == a->ctx; }
+
+/* (N6g.6b) A wait of a machine's app's first thread that may be made again (RECEIVE, RECVFROM, ACCEPT, DEBUG's
+   READ): cut short when its machine's interrupt is due (the call then answers "again after its handler"), and slept
+   at most to its timer's next period meanwhile. Not for the system VM's apps: their waits are as they were. */
+int app_wait_cut(struct app *a)
+{
+    if (!a->machine || current != a->thread || !irq_due(a))
+        return 0;
+    a->m_cut++;
+    return 1;
+}
+
+u32 app_wait_cap(struct app *a, u32 until)
+{
+    u32 slice;
+    if (!a->machine || current != a->thread || !current->vif)
+        return until;
+    slice = timer_ticks() + ndm_wait_slice(a->machine);
+    return !until || (s32)(slice - until) < 0 ? slice : until;
+}
 int app_in_machine(const struct app *a) { return a && a->machine != 0; }
 
 void app_machine_gone(struct app *a)

@@ -75,6 +75,14 @@ void api2_net_changed(void) { app_each(changed_tell, 0); }
 
 /* ---- the calls */
 
+/* (N6g.6b) A wait cut short for its machine's interrupt: "again after its handler", the ms left in ECX (api2.c) */
+static int again(struct app *a, struct trapframe *tf)
+{
+    tf->ecx = a->cut_left;
+    tf->edx = A2_RESUME;
+    return 2;
+}
+
 static int resolve(struct app *a, struct trapframe *tf)
 {
     struct glos_net_resolve q;
@@ -137,7 +145,9 @@ static int io(struct app *a, struct trapframe *tf, int send)
         if (sock_state(a, id, &waiting, &q.state, &room) != 0)
             q.state = GLOS_NETS_FAILED;
     } else {
-        r = sock_recv(a, id, (u16)tf->ds, q.buffer, q.count, q.ms, &q.done, &q.state);
+        r = sock_recv(a, id, (u16)tf->ds, q.buffer, q.count, a2_wait_ms(tf, q.ms), &q.done, &q.state);
+        if (r == (int)SOCK_AGAIN)
+            return again(a, tf);
     }
     if (a2_wr(tf, &q, sizeof q, size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
@@ -174,7 +184,9 @@ static int accept(struct app *a, struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(id = conn_of(a, q.listener)))
         return a2_fail(tf, GLOS_E_HANDLE);
-    if ((r = sock_accept(a, id, q.ms, q.flags, &conn, &q.address, &q.port)) != 0)
+    if ((r = sock_accept(a, id, a2_wait_ms(tf, q.ms), q.flags, &conn, &q.address, &q.port)) == (int)SOCK_AGAIN)
+        return again(a, tf);
+    if (r != 0)
         return a2_fail(tf, (u32)r);
     q.handle = handle_for(a, conn);
     if (!q.handle || a2_wr(tf, &q, sizeof q, size) != 0) {
@@ -246,7 +258,10 @@ static int dgram_io(struct app *a, struct trapframe *tf, int send)
         if ((r = sock_sendto(a, id, (u16)tf->ds, q.buffer, q.count, q.ms, q.address, q.port)) == 0)
             q.done = q.length = q.count;
     } else {
-        r = sock_recvfrom(a, id, (u16)tf->ds, q.buffer, q.count, q.ms, &q.done, &q.length, &q.address, &q.port);
+        r = sock_recvfrom(a, id, (u16)tf->ds, q.buffer, q.count, a2_wait_ms(tf, q.ms), &q.done, &q.length, &q.address,
+                          &q.port);
+        if (r == (int)SOCK_AGAIN)
+            return again(a, tf);
     }
     if (a2_wr(tf, &q, sizeof q, size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);

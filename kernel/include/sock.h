@@ -15,6 +15,8 @@ u32 sock_count(void);                   /* connections in the table, closing one
 int sock_resolve(struct app *a, const char *name, u32 ms, u32 *addr);
 int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id);
 int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken);
+#define SOCK_AGAIN 0x7FFFu      /* (N6g.6b) a machine's app's wait cut short for its interrupt: the call again after
+                                   its handler, a->cut_left ms left */
 int sock_recv(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 *got, u32 *state);
 int sock_close(struct app *a, u32 id, int reset);       /* (reset -1: as sock_hard says) */
 int sock_hard(struct app *a, u32 id, int v);            /* its close resets it: read (-1) or set; -1 none, -2 a port */

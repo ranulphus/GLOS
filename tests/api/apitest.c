@@ -3801,6 +3801,28 @@ static int machine_mode(int hold)
                                                    its window's pixels mapped into the machine's context */
         windows();
     }
+    {                                           /* (N6g.6b) waits made again after its handler: a second's ACCEPT
+                                                   and RECVFROM with nothing coming, its timer's ticks meanwhile (a
+                                                   wait that held them had none) */
+        unsigned char buf[16];
+        unsigned addr = 0, port = 0, len = 0, ms0, ms1;
+        unsigned long t0, t1;
+        glos_handle l = glos_net_listen(7791, 2, 0), d = glos_net_datagram(7792, 0), c;
+        int e;
+        t0 = _farpeekl(_dos_ds, 0x46C), ms0 = glos_ticks();
+        c = glos_net_accept(l, 1000, 0, &addr, &port);
+        e = glos_error();
+        t1 = _farpeekl(_dos_ds, 0x46C), ms1 = glos_ticks();
+        check("m-accept-wait", l && !c && e == GLOS_E_NET_TIMEOUT && t1 - t0 >= 14 && t1 - t0 <= 26 && ms1 - ms0 >= 900
+              && ms1 - ms0 <= 2500, "l=%x c=%x e=%d ticks=%lu ms=%u", l, c, e, t1 - t0, ms1 - ms0);
+        t0 = _farpeekl(_dos_ds, 0x46C), ms0 = glos_ticks();
+        e = glos_net_recvfrom(d, buf, sizeof buf, 1000, &addr, &port, &len);
+        t1 = _farpeekl(_dos_ds, 0x46C), ms1 = glos_ticks();
+        check("m-recvfrom-wait", d && e == -GLOS_E_NET_TIMEOUT && t1 - t0 >= 14 && t1 - t0 <= 26 && ms1 - ms0 >= 900
+              && ms1 - ms0 <= 2500, "d=%x r=%d ticks=%lu ms=%u", d, e, t1 - t0, ms1 - ms0);
+        glos_close(l);
+        glos_close(d);
+    }
     settings();                                 /* (N6g.6b) SETTINGS and IDLE: GLOS.CFG's, the PC's (as the system
                                                    VM's apps change them) */
     clipboard();                                /* (N6g.6b) CLIP: the desktop's clipboard */

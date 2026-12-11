@@ -729,12 +729,15 @@ static u32 ticks_of(u32 ms)
 static struct waitq *wq_of(struct app *a) { return a->session ? &vm.waitq : &a->wq; }
 static int killed(const struct app *a) { return a->session ? vm.kill_req != 0 : a->kill != 0; }
 
-/* Waits until ok(s), the time is up, or the app is killed: 1 if ok(s). */
-static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *), u32 ms)
+/* Waits until ok(s), the time is up, or the app is killed: 1 if ok(s). cut (RECEIVE, RECVFROM, ACCEPT: nothing
+   of theirs done yet): a machine's app's first thread's wait is cut short for its machine's interrupt (-1, the ms
+   left in a->cut_left; the call is made again after the handler, N6g.6b); CONNECT's and SEND's are not (step 7). */
+static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *), u32 ms, int cut)
 {
     u32 until = ms == 0xFFFFFFFFu ? 0 : timer_ticks() + ticks_of(ms);
+    cut = cut && !a->session;
     for (;;) {
-        u32 f = irq_save();
+        u32 f = irq_save(), to;
         if (ok(s)) {
             irq_restore(f);
             return 1;
@@ -743,7 +746,13 @@ static int wait_for(struct app *a, struct sock *s, int (*ok)(const struct sock *
             irq_restore(f);
             return 0;
         }
-        thread_wait(wq_of(a), until ? until : timer_ticks() + 1024);    /* (for ever: a second at a time) */
+        if (cut && app_wait_cut(a)) {
+            a->cut_left = !until ? 0xFFFFFFFFu : (until - timer_ticks()) * 1000u / 1024u + 1;
+            irq_restore(f);
+            return -1;
+        }
+        to = until ? until : timer_ticks() + 1024;      /* (for ever: a second at a time) */
+        thread_wait(wq_of(a), cut ? app_wait_cap(a, to) : to);
         irq_restore(f);
     }
 }
@@ -849,7 +858,7 @@ int sock_connect(struct app *a, u32 addr, u32 port, u32 ms, u32 flags, u32 *id)
         let_go(s, 1);
         return GLOS_E_NET_DOWN;
     }
-    if (ms && !wait_for(a, s, connected, ms)) {
+    if (ms && !wait_for(a, s, connected, ms, 0)) {
         let_go(s, 1);                           /* (given up: lwIP's own tries would take minutes) */
         return GLOS_E_NET_TIMEOUT;
     }
@@ -951,7 +960,7 @@ int sock_send(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 *taken)
             room -= k;
         }
         net_kick();
-        if (done == n || !wait_for(a, s, writable, ms))
+        if (done == n || !wait_for(a, s, writable, ms, 0))
             break;
     }
     if (done < n)
@@ -970,7 +979,8 @@ int sock_recv(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 *got
     *state = s->state;
     if (s->state == GLOS_NETS_CONNECTING && !ms)
         return 0;
-    wait_for(a, s, readable, ms);
+    if (wait_for(a, s, readable, ms, 1) < 0)
+        return SOCK_AGAIN;
     while (n < room && s->rx_in != s->rx_out) {
         u32 at = s->rx_out % RING, k = s->rx_in - s->rx_out;
         if (k > RING - at)
@@ -1142,7 +1152,7 @@ int sock_sendto(struct app *a, u32 id, u16 ds, u32 off, u32 n, u32 ms, u32 addr,
     if (!net_up())
         return GLOS_E_NET_DOWN;
     s->tx_need = n;
-    if (!dg_room(s) && !wait_for(a, s, dg_room, ms)) {
+    if (!dg_room(s) && !wait_for(a, s, dg_room, ms, 0)) {
         s->tx_ev = 1;                           /* (an event when there is room for it) */
         return GLOS_E_NET_TIMEOUT;
     }
@@ -1172,7 +1182,9 @@ int sock_recvfrom(struct app *a, u32 id, u16 ds, u32 off, u32 room, u32 ms, u32 
     *got = *len = *addr = *port = 0;
     if (!s || !s->dgram)
         return GLOS_E_ARGUMENT;
-    if (!wait_for(a, s, dg_waiting, ms) || !s->rx_n)
+    if ((k = (u32)wait_for(a, s, dg_waiting, ms, 1)) == (u32)-1)
+        return SOCK_AGAIN;
+    if (!k || !s->rx_n)
         return GLOS_E_NET_TIMEOUT;
     ring_get(s->rx, s->rx_out, &h, DG_HDR);
     k = h.len < room ? h.len : room;
@@ -1231,7 +1243,8 @@ int sock_accept(struct app *a, u32 id, u32 ms, u32 flags, u32 *conn, u32 *addr, 
     u32 i, f;
     if (!l || !l->listen)
         return GLOS_E_ARGUMENT;
-    wait_for(a, l, has_waiting, ms);
+    if (wait_for(a, l, has_waiting, ms, 1) < 0)
+        return SOCK_AGAIN;
     f = irq_save();
     for (i = 0; i < NSOCK; i++)                 /* the one that came first */
         if (socks[i].used && socks[i].pending && socks[i].parent == l && (!s || (s32)(socks[i].seq - s->seq) < 0))

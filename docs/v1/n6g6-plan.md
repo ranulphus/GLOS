@@ -280,3 +280,16 @@ GLOS's review of step 6 (2026-12-10), folded in:
   they would start or end the program nested in it); ndm.c's full_switch and screen_req (turn() comes to them on
   the trap path's way back: Alt+Enter, Ctrl+Alt+Tab) cli() before irq_restore too. GLOS makes irq_restore exact
   (its own commit, after this one).
+
+### N6g.6b step 6b, the waits made again (ROSS 2026-12-11)
+
+- A machine's app's first thread's RECEIVE, RECVFROM, ACCEPT (sock.c's wait_for with cut) and DEBUG's READ are cut
+  short when its machine's interrupt is due (app_wait_cut) and slept at most to its timer's next period meanwhile
+  (app_wait_cap): the call answers "again after its handler" (GLOS_E_AGAIN, ECX the ms left, EDX A2_RESUME, as
+  CORE's waits), and made again it waits for what was left (a2_wait_ms). Nothing of theirs is done before the wait
+  ends. api2_call's NET/DEBUG/SECRETS block turns its 2 into GLOS_E_AGAIN. The system VM's apps' waits are as they
+  were (app_wait_cut is a machine's app's alone).
+- Check: APITEST's machine mode m-accept-wait and m-recvfrom-wait: a second's wait with nothing coming takes
+  ~1019 ms and ends in its timeout, the machine's BIOS tick moving 18-19 meanwhile (bf6 and 486).
+- Left for step 7 (each its own state kept across the cut, and cleaned up at the app's end): CONNECT, SEND, RESOLVE
+  (its lookup kept), MONITOR SET, the SECRETS dialog.

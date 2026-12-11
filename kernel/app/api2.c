@@ -880,6 +880,12 @@ int api2_call(struct trapframe *tf)
         r = area == GLOS_AREA_NET ? api2_net(a, tf, n) : area == GLOS_AREA_DEBUG ? api2_debug(a, tf, n) : api2_secrets(a, tf, n);
         if (first)
             gpu_safe_end(a);
+        if (r == 2) {                           /* (N6g.6b) a machine's app's wait cut short for its interrupt: again
+                                                   after its handler, ECX and EDX as the handler left them */
+            tf->eax = GLOS_E_AGAIN;
+            tf->eflags |= FL_CF;
+            r = 0;
+        }
         return r;
     }
     if (waits(fn)) {                            /* (a call that waits: beside the app's others; and

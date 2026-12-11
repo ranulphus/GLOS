@@ -130,6 +130,7 @@ static int io(struct app *a, struct trapframe *tf, int write)
             q.done += n;
         }
     } else {
+        q.ms = a2_wait_ms(tf, q.ms);            /* (made again after its handler: what was left, N6g.6b) */
         until = q.ms == 0xFFFFFFFFu ? 0 : timer_ticks() + a2_ticks_of(q.ms);
         for (;;) {
             gdbp_turn();                        /* (a stop the stub hasn't told of yet) */
@@ -138,7 +139,14 @@ static int io(struct app *a, struct trapframe *tf, int write)
                 irq_restore(f);
                 break;
             }
-            thread_wait(&a->wq, until ? until : timer_ticks() + 1024);
+            if (app_wait_cut(a)) {              /* (N6g.6b) a machine's app's: cut short for its interrupt, nothing
+                                                   read yet: again after its handler */
+                tf->ecx = !until ? 0xFFFFFFFFu : (until - timer_ticks()) * 1000u / 1024u + 1;
+                tf->edx = A2_RESUME;
+                irq_restore(f);
+                return 2;
+            }
+            thread_wait(&a->wq, app_wait_cap(a, until ? until : timer_ticks() + 1024));
             irq_restore(f);
         }
         while (q.done < q.count && d.in != d.out) {

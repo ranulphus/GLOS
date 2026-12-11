@@ -131,6 +131,7 @@ struct app {
     void *machine;                              /* (N6g.6b) a native machine's app: its machine (struct ndm), whose
                                                    thread is its thread and whose DOS is its DOS; 0 the system VM's */
     u32 m_sleeps, m_cut;                        /* (N6g.6b) its waits, and those its machine's interrupts cut short */
+    u32 cut_left;                               /* (N6g.6b) a wait cut short for its machine's interrupt: ms left */
 };
 
 /* api2.c: the API (include/glos/api.h; docs/v1/phase-b.md). */

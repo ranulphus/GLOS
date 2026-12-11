@@ -34,7 +34,9 @@ void app_detach(struct trapframe *tf);
 int app_init_machine(void *machine, const char *prog, u32 *id);
 void app_machine_gone(struct app *a);
 int app_machine_client(const struct app *a);    /* (N6g.6b) the running client is the app's own */
-int app_in_machine(const struct app *a);
+int app_in_machine(const struct app *a);        /* (N6g.6b) a native machine's app */
+int app_wait_cut(struct app *a);                /* (N6g.6b) a restartable wait of its first thread: cut it now */
+u32 app_wait_cap(struct app *a, u32 until);     /* ... and its deadline at most its timer's next period */
 void app_machine_turn(struct app *a, int in_dos, unsigned cur_psp);    /* (N6g.6b) on its machine's thread: another
                                                    thread's posted DOS call served, where it may be */  /* the frame goes to the app's thread; this one to the stub */
 int app_force(struct trapframe *tf);    /* glos run --app: at a return to the session's client; 1: it is an app now */
