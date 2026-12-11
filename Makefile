@@ -417,6 +417,7 @@ APP_HOST_LIBS_disks := $(DISKS_SRCS) $(DISKS_NET) build/host/libsshc32.a
 APP_LIBS_disks := $(DISKS_SRCS) $(DISKS_NET) build/sdk/libsshc.a
 APP_DEPS_disks := build/sdk/gloswrap.opt tools/wrapcheck.py kernel/disk/disk.h
 APP_LINK_disks := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/DISKS.map -Wl,--cref
+APP_MARK_disks := --system              # (N6g.6b: FS's sectors, format and defrag: the system VM's always)
 APP_AFTER_disks := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/DISKS.map
 # The Games Library's games (phase F): the known games, the library's file and scan; pictures as Images has them.
 GAMES_SRCS := apps/shared/gamedb.c apps/shared/gamelib.c apps/shared/picfile.c apps/shared/thumbs.c
@@ -1582,6 +1583,7 @@ APP_EXES := $(foreach a,$(APPS),build/apps/$(shell echo $(a) | tr a-z A-Z).EXE)
 # (@build/sdk/gloswrap.opt, as GUITEST is), and its map is checked for callers that went round the lock.
 APP_DEPS_files := build/sdk/gloswrap.opt tools/wrapcheck.py
 APP_LINK_files := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/FILES.map -Wl,--cref
+APP_MARK_files := --system              # (N6g.6b: the desktop's shell, SHELL's DESKTOP: the system VM's always)
 APP_AFTER_files := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/FILES.map
 APP_DEPS_notepad := build/sdk/gloswrap.opt tools/wrapcheck.py
 APP_LINK_notepad := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/NOTEPAD.map -Wl,--cref
@@ -1605,7 +1607,7 @@ build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
 	  $$(APP_LIBS_$(2)) build/sdk/libglos.a -lm $$(APP_LINK_$(2))
 	$$(Q)$$(or $$(APP_AFTER_$(2)),true)
-	$$(Q)python3 tools/glosmark.py $$@
+	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
 endef
 $(foreach a,$(APPS),$(eval $(call app_exe,$(shell echo $(a) | tr a-z A-Z),$(a))))
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy

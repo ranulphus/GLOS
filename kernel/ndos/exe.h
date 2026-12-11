@@ -48,7 +48,8 @@ void dos_exe_regs(const struct dos_exe *x, unsigned psp, unsigned long paras, in
    each: 8 letters, NUL, a version byte): 1 a GLOS app, libglos's "GLOS-APP" (sdk/libglos/glos.c: it needs the API,
    the system VM's); 2 a program that may have a window on the desktop, DOS-GL's "GLOS-GLW" (the system VM while a
    desktop is up, else a machine of its own); 3 both, an app that links DOS-GL (a user of the card's engine: the
-   system VM's, with [dos] apps_in_machines on too, N6g.6b: GLOS's savers, HVCRAFT); 0 neither (no MZ stub with a
+   system VM's, with [dos] apps_in_machines on too, N6g.6b: GLOS's savers, HVCRAFT), or an app whose MZ header's
+   mark (1Ch) is glosmark.py --system's "GLOSAPPS" (the desktop's shell, the disk tools); 0 neither (no MZ stub with a
    COFF after it, no .data, no mark); -1 a read failed. rd(ctx, off, buf, n) reads n of the file's bytes from off: how
    many, or -1. Only the headers and .data are read (.data up to 4 MB), so a mark's letters in a program's code or
    strings don't count. */

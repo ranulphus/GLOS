@@ -39,6 +39,7 @@
 #include "usbline.h"
 #include "vcom.h"
 #include "vpic.h"
+#include "watch.h"
 #include "vpit.h"
 #include "vtext.h"
 #include "vvga.h"
@@ -1141,7 +1142,9 @@ int ndm_kill_job(u32 seq)
     return id ? ndm_kill(id) : -1;
 }
 
-/* glos ps: "job N running machine[ killing] LINE" for each machine with a job number, as agent_ps's lines */
+/* glos ps: "job N running machine[ killing] LINE" for each machine with a job number, as agent_ps's lines; one
+   whose program is an app (N6g.6b) "job N running app[ killing] LINE", as the system VM's apps are listed (the
+   suites' settle waits out every job but apps': an app in a machine runs till it is closed) */
 u32 ndm_jobs(char *buf, u32 room)
 {
     u32 n = 0, f = irq_save();
@@ -1149,8 +1152,8 @@ u32 ndm_jobs(char *buf, u32 room)
 
     for (m = machines; m && n + sizeof m->job_line + 48 < room; m = m->next)
         if (m->job && !m->done)
-            n += (u32)ksnprintf(buf + n, room - n, "job %u running machine%s %s\n", m->job - 1,
-                                m->stop ? " killing" : "", m->job_line);
+            n += (u32)ksnprintf(buf + n, room - n, "job %u running %s%s %s\n", m->job - 1,
+                                m->app ? "app" : "machine", m->stop ? " killing" : "", m->job_line);
     irq_restore(f);
     return n;
 }
@@ -5663,7 +5666,9 @@ static void bda(struct ndm *m)
 
 #define W16(o, v) (b[o] = (u8)(v), b[(o) + 1] = (u8)((v) >> 8))
     W16(0x00, 0x03F8), W16(0x02, 0x02F8), W16(0x04, 0x03E8), W16(0x06, 0x02E8);  /* (its COM1-COM4: U9) */
-    W16(0x10, 0x0820);                          /* (4 serial ports, 80x25 colour) */
+    W16(0x10, 0x0820 | (vm_rd16(0x410) & 0x00C1));     /* (4 serial ports, 80x25 colour; the PC's floppies, which
+                                                   its DOS has, N6g.2: the GUI toolkit's drive lists read them
+                                                   here, N6g.6b) */
     W16(0x13, 640);
     W16(0x1A, 0x001E), W16(0x1C, 0x001E), W16(0x80, 0x001E), W16(0x82, 0x003E);
     b[0x49] = 3;
@@ -5738,6 +5743,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
 
     *dos_err = 0x08;
     dos_files_guard = kguard;                   /* (5Ch's regions: one table for every machine, N6a) */
+    dos_changed = watch_dos_change;             /* (N6g.6b: its DOS's changes to the watches, FS_WATCH) */
     if (!(m = kmalloc(sizeof *m)))
         return 0;
     memset(m, 0, sizeof *m);

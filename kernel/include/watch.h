@@ -9,6 +9,8 @@ void watch_drive(char letter);                  /* a change somewhere on that dr
 int watch_remove(void *app, u32 id);
 void watch_app_gone(void *app);
 void watch_path(const char *path);              /* a change there (NULL: somewhere) */
+void watch_dos_change(unsigned drive, const char *path);   /* (N6g.6b) GLOS's DOS's (ndos dos_changed): drive 0 = A:,
+                                                   its volume's path, or NULL: somewhere on that drive */
 void watch_int21(u16 ax, u16 bx, u16 cx, u16 dx, u32 dx_lin, u32 si_lin);      /* a DOS call about to be made */
 void watch_tick(u32 now);
 

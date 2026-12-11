@@ -1761,6 +1761,14 @@ static int lfn_refuse(struct dos_m *m, struct dos_regs86 *r)
 }
 
 /* The path at seg:off resolved: its volume, drive, and the whole path as UTF-8 in out (2 * DOS_LONG_PATH). */
+/* (N6g.6b) done() for a call that changes a drive's files: the watches told when it went (dos_change) */
+static int changed(struct dos_m *m, struct dos_regs86 *r, int e, int drive, const char *path)
+{
+    if (!e)
+        dos_change((unsigned)drive, path);
+    return done(m, r, e);
+}
+
 static int lfn_path(struct dos_m *m, unsigned seg, unsigned off, struct fsv_vol **v, int *drive, char *out)
 {
     unsigned u;
@@ -1964,7 +1972,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
         if (al == 0x3A && lfn_names(m, v, p, 0, m->lfn_res, sizeof m->lfn_res) == 0
             && !strcmp(m->lfn_res, m->cds.cwd[drive]))
             return err(m, r, 0x10);             /* (the current folder) */
-        return done(m, r, fs_err(al == 0x39 ? fsv_mkdir(v, p) : fsv_rmdir(v, p), 0x03));
+        return changed(m, r, fs_err(al == 0x39 ? fsv_mkdir(v, p) : fsv_rmdir(v, p), 0x03), drive, 0);
     case 0x3B:
         if ((e = lfn_path(m, r->ds, r->dx, &v, &drive, p)) != 0)
             return err(m, r, e == 0x02 ? 0x03 : (unsigned)e);
@@ -1982,7 +1990,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
         if ((e = lfn_path(m, r->ds, r->dx, &v, &drive, p)) != 0)
             return err(m, r, (unsigned)e);
         if (!strchr(p, '*') && !strchr(p, '?'))
-            return done(m, r, no_file(v, p, fs_err(fsv_unlink(v, p), 0x02)));
+            return changed(m, r, no_file(v, p, fs_err(fsv_unlink(v, p), 0x02)), drive, 0);
         if ((r->si & 0xFFFF) != 1)
             return err(m, r, 0x02);             /* (a pattern is SI 1's) */
         {
@@ -2014,7 +2022,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
                 strcpy(p2 + plen + (plen > 1), fe.name);
                 n += fsv_unlink(v, p2) == 0;
             }
-            return done(m, r, n ? 0 : 0x02);
+            return changed(m, r, n ? 0 : 0x02, drive, 0);
         }
     case 0x43: {
         unsigned bl = r->bx & 0xFF;
@@ -2024,10 +2032,10 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
         if (bl == 1) {
             if (r->cx & (FAT_A_LABEL | FAT_A_DIR | 0xC0))
                 return err(m, r, 0x05);
-            return done(m, r, fs_err(fsv_setattr(v, p, (unsigned char)r->cx), 0x02));
+            return changed(m, r, fs_err(fsv_setattr(v, p, (unsigned char)r->cx), 0x02), drive, 0);
         }
         if (bl == 3)
-            return done(m, r, fs_err(fsv_settime(v, p, (unsigned short)r->di, (unsigned short)r->cx), 0x02));
+            return changed(m, r, fs_err(fsv_settime(v, p, (unsigned short)r->di, (unsigned short)r->cx), 0x02), drive, 0);
         if ((e = fsv_lookup(v, p, &fe)) != 0)
             return err(m, r, (unsigned)no_file(v, p, fs_err(e, 0x02)));
         switch (bl) {
@@ -2102,7 +2110,7 @@ static int lfn(struct dos_m *m, struct dos_regs86 *r, unsigned al)
             e = 0x11;
         if (!e)
             e = no_file(v, p, fs_err(fsv_rename(v, p, p2), 0x02));
-        return done(m, r, e);
+        return changed(m, r, e, drive, 0);
     case 0x60: {
         unsigned how = r->cx & 0xFF;
 
@@ -2664,6 +2672,8 @@ static int fcb_names(struct dos_m *m, struct dos_regs86 *r, int rename)
         }
         done++;
     }
+    if (done)
+        dos_change((unsigned)drive, 0);         /* (N6g.6b) */
     if (done && !failed)
         set_al(r, 0);
     return DOS21_DONE;
@@ -3075,7 +3085,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
             return err(m, r, 0x05);             /* (the root: MS-DOS 7.1's 05h) */
         if (ah == 0x3A && !strcmp(path, m->cds.cwd[drive]))
             return err(m, r, 0x10);             /* (the current folder) */
-        return done(m, r, fs_err(ah == 0x39 ? fsv_mkdir(v, path) : fsv_rmdir(v, path), 0x03));
+        return changed(m, r, fs_err(ah == 0x39 ? fsv_mkdir(v, path) : fsv_rmdir(v, path), 0x03), drive, path);
     case 0x3B: {
         struct iso_vol *cv;
         char p3b[128];
@@ -3195,7 +3205,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x41:
         if ((e = resolve(m, r->ds, r->dx, &v, &drive, path)) == 0)
             e = no_file(v, path, fs_err(fsv_unlink(v, path), 0x02));
-        return done(m, r, e);
+        return changed(m, r, e, drive, path);
     case 0x42: {
         unsigned long pos;
         long off = (long)((unsigned long)r->cx << 16 | (r->dx & 0xFFFF));
@@ -3234,7 +3244,7 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
         }
         if (r->cx & (FAT_A_LABEL | FAT_A_DIR | 0xC0))
             return err(m, r, 0x05);
-        return done(m, r, fs_err(fsv_setattr(v, path, (unsigned char)r->cx), 0x02));
+        return changed(m, r, fs_err(fsv_setattr(v, path, (unsigned char)r->cx), 0x02), drive, path);
     case 0x44:
         if ((e = ioctl(m, r, al)) != DOS21_UNANSWERED)
             return e;
@@ -3353,7 +3363,9 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
             e = 0x11;                           /* (not the same device) */
         if (!e)
             e = no_file(v, path, fs_err(fsv_rename(v, path, path2), 0x02));
-        return done(m, r, e);
+        if (!e)
+            dos_change((unsigned)drive, path2);     /* (N6g.6b: where it went; where it was, below) */
+        return changed(m, r, e, drive, path);
     case 0x57:
         if (al == 0) {
             int i = dos_entry(&m->files, cur_psp(m), r->bx);

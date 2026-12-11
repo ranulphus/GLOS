@@ -605,7 +605,8 @@ static int marked(const struct trapframe *tf)
     r.ecx = 8;
     r.ds = vm.loader_cs;
     r.edx = __builtin_offsetof(struct stub_data, dregs);
-    ok = bios(&r, 0x21) == 0 && !(r.flags & FL_CF) && (r.eax & 0xFFFF) == 8 && !memcmp(vm_ptr(buf), "GLOSAPP1", 8);
+    ok = bios(&r, 0x21) == 0 && !(r.flags & FL_CF) && (r.eax & 0xFFFF) == 8 && !memcmp(vm_ptr(buf), "GLOSAPP", 7)
+         && (((const char *)vm_ptr(buf))[7] == '1' || ((const char *)vm_ptr(buf))[7] == 'S');  /* (S: --system's) */
     memset(&r, 0, sizeof r);
     r.eax = 0x3E00;
     r.ebx = h;

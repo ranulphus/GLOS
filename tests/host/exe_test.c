@@ -192,6 +192,11 @@ static void t_glos_kind(void)
     fail_reads = 1;
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == -1, "a read that fails: -1");
     fail_reads = 0;
+    memcpy(img + 0x1C, "GLOSAPPS", 8);                              /* (N6g.6b: glosmark.py --system's header mark) */
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 3, "GLOSAPPS at 1Ch: the system VM's, 3");
+    memcpy(img + 0x1C, "GLOSAPP1", 8);
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 3, "GLOSAPP1 at 1Ch: as its .data says (both marks: 3)");
+    memset(img + 0x1C, 0, 8);
     put16(img + 2048, 0x010B);
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 0, "no COFF after the stub: not an app");
     put16(img + 2048, 0x014C);

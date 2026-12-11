@@ -39,6 +39,7 @@
 #include "ems.h"
 #include "../drv/pcicard.h"
 #include "../disk/letters.h"
+#include "watch.h"
 
 static struct dos_m vd;
 static struct ata_dev *cdev;
@@ -990,6 +991,7 @@ int vdos_init(struct bootinfo *bi)
     int i;
 
     dos_files_guard = kguard;                   /* (5Ch's regions: one table for every machine, N6a) */
+    dos_changed = watch_dos_change;             /* (N6g.6b: GLOS's DOS's changes to the watches, FS_WATCH) */
 
     if (dos_m_init_vm(&vd, mem, (unsigned long)low_top * 16, psp, top, low_top, 0,
                       bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? (int)bi->boot_drive - 1 : 2, 437, X_PARAS,

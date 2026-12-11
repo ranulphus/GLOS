@@ -65,6 +65,13 @@ struct dos_files {
    kernel's keeps other threads out (interrupts off for the few steps). */
 extern void (*dos_files_guard)(int on);
 
+/* (N6g.6b) A change a machine's DOS made to a drive's files: drive (0 = A:), path its volume's ("\\GAMES\\X.TXT", a
+   short name's), or 0: somewhere on the drive (a long name's call, a handle's file written and closed). The kernel's
+   watches are told (kernel/dos/watch.c; FS_WATCH's apps: Games' folder, Files' windows), as the system VM's DOS
+   calls tell them; 0 on the host. dos_change calls it. */
+extern void (*dos_changed)(unsigned drive, const char *path);
+void dos_change(unsigned drive, const char *path);
+
 /* The table at linear address table, n entries, all free but the first three: AUX, CON and PRN as DOS has them
    (entries 0, 1, 2), each held by the handles a first process gets (dos_files_first_jft). */
 void dos_files_init(struct dos_files *t, unsigned char *m, unsigned long table, unsigned n);

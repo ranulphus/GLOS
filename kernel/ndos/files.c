@@ -397,6 +397,7 @@ int dos_create(struct dos_files *t, unsigned psp, struct fsv_vol *v, unsigned dr
     wr16(entry(t, (unsigned)i), 1);
     j[hd] = (unsigned char)i;
     *h = (unsigned)hd;
+    dos_change(drive, path);                    /* (N6g.6b: made, or cut to nothing) */
     return 0;
 }
 
@@ -410,6 +411,13 @@ static struct dos_lock {
 } locks[DOS_LOCKS];
 
 void (*dos_files_guard)(int on);
+void (*dos_changed)(unsigned drive, const char *path);
+
+void dos_change(unsigned drive, const char *path)
+{
+    if (dos_changed)
+        dos_changed(drive, path);
+}
 
 static void guard(int on)
 {
@@ -529,8 +537,11 @@ static void release(struct dos_files *t, unsigned i)
     }
     locks_off(t, (int)i, 0);
     shares_off(t, (int)i);
-    if (!t->k[i].dev && t->k[i].f.n)
+    if (!t->k[i].dev && t->k[i].f.n) {
+        if (!(entry(t, i)[5] & 0x40))           /* (N6g.6b: written since it was opened, its drive bits 0-5) */
+            dos_change(entry(t, i)[5] & 0x3F, 0);
         fsv_close(&t->k[i].f);
+    }
     t->k[i].cd = 0;
     wr16(entry(t, i), 0);
 }

@@ -144,8 +144,11 @@ int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsign
     if (!buf || room < 64)
         return -1;
     chunk = room - sizeof app;
-    if ((r = rd_all(rd, ctx, 0, h, 32)) <= 0 || h[0] != 'M' || h[1] != 'Z')
+    if ((r = rd_all(rd, ctx, 0, h, 0x24)) <= 0 || h[0] != 'M' || h[1] != 'Z')
         return r < 0 ? -1 : 0;
+    if (!memcmp(h + 0x1C, "GLOSAPPS", 8))
+        return 3;                               /* (N6g.6b: glosmark.py --system, an app of the system VM's: the
+                                                   desktop's shell, the disk tools) */
     pages = rd16(h + 4), last = rd16(h + 2);
     if (!pages)
         return 0;

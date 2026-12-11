@@ -144,6 +144,25 @@ void watch_path(const char *path)
     irq_restore(f);
 }
 
+/* (N6g.6b) A change GLOS's own DOS made (kernel/ndos: dos_changed), a machine's or the system VM's: its folder's
+   watches, or its drive's where the path isn't a whole short one. Every DOS program in a machine (N6g.5), Games'
+   folder watch heard nothing of a game installed in one (the native suite with apps_in_machines on: gameswatch). */
+void watch_dos_change(unsigned drive, const char *path)
+{
+    char full[80];
+    u32 n;
+
+    if (drive >= 26)
+        return;
+    if (!path || (n = (u32)strlen(path)) + 3 > sizeof full || path[0] != '\\') {
+        watch_drive((char)('A' + drive));
+        return;
+    }
+    full[0] = (char)('A' + drive), full[1] = ':';
+    memcpy(full + 2, path, n + 1);
+    watch_path(full);
+}
+
 /* Whether path (as a DOS call has it) is a whole one, "X:\..." with every part a short name (8.3, no wildcard):
    then it names its folder as the watches' (TRUENAME's) do, long-name call or not. */
 static int short_whole(u32 lin)

@@ -15989,7 +15989,7 @@ def ndos_apps_case(profile, card):
             # Held asleep as an app: glos ps lists its machine's job, glos kill N ends it.
             mark, rc, o = launch("C:\\TEST\\APITEST.EXE machine hold")
             held = until(lambda: "HX-APITEST hold app=" in since(mark), 300)
-            m = re.search(r"job (\d+) running machine C:\\TEST\\APITEST\.EXE machine hold", agent.ssh("glos ps")[1]) \
+            m = re.search(r"job (\d+) running app C:\\TEST\\APITEST\.EXE machine hold", agent.ssh("glos ps")[1]) \
                 if held else None
             checks["ps"] = m is not None
             checks["kill"] = m is not None and agent.ssh("glos kill " + m.group(1))[0] == 0 \
