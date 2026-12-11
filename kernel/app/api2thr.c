@@ -104,7 +104,8 @@ static int exit_call(struct app *a, struct trapframe *tf)
 {
     struct glos_thread_exit q;
     u32 size;
-    if (app_first())
+    if (current == a->thread)                   /* (a machine's app's too, whose thread is its machine's: app_first()
+                                                   is the system VM's apps' alone, N6g.6b) */
         return a2_fail(tf, GLOS_E_REFUSED);     /* (the first thread's end is the program's) */
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         q.code = 0;

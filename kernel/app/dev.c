@@ -46,6 +46,7 @@
 #include "io.h"
 #include "joy.h"
 #include "kprintf.h"
+#include "ndm.h"
 #include "session.h"
 #include "timer.h"
 #include "vm.h"
@@ -486,6 +487,12 @@ u32 app_in(struct app *a, u16 port, int width)
 {
     u32 v = 0;
     int i;
+    if (a->machine) {                           /* (N6g.6b) another thread of a machine's app (its first thread's
+                                                   are its machine's own): its machine's PIT, read only */
+        for (i = 0; i < width; i++)
+            v |= ndm_thread_port(a->machine, (u32)port + (u32)i, 0, 0) << (8 * i);
+        return v;
+    }
     for (i = 0; i < width; i++)
         v |= (u32)in8(a, (u16)(port + i)) << (8 * i);
     return v;
@@ -494,6 +501,11 @@ u32 app_in(struct app *a, u16 port, int width)
 void app_out(struct app *a, u16 port, u32 val, int width)
 {
     int i;
+    if (a->machine) {                           /* (N6g.6b: as app_in) */
+        for (i = 0; i < width; i++)
+            ndm_thread_port(a->machine, (u32)port + (u32)i, 1, (val >> (8 * i)) & 0xFF);
+        return;
+    }
     for (i = 0; i < width; i++)
         out8(a, (u16)(port + i), (u8)(val >> (8 * i)));
 }

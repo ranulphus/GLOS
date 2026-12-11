@@ -164,6 +164,7 @@ struct ndm {
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
+    int stop_code;                      /* (N6g.6b) the code a stop ends it with: 255, or its app's thread's exit()'s */
     struct dos_regs86 c23;              /* the call Ctrl-C stopped, made again after the program's INT 23h */
     u32 c23_sp;
     /* its devices (N6b): a PIC pair and PIT channel 0 of its own; its timer's interrupts owed it (periods that ended
@@ -297,6 +298,10 @@ struct ndm {
     char profile[13];
     u16 root_psp;
     struct app *app;                    /* (N6g.6b) its DPMI client made an app (app_init_machine), or 0 */
+    u32 dos_depth;                      /* (N6g.6b) its DOS's calls open (dos(): dos20/dos21 under way) */
+    u32 tick_due;                       /* (N6g.6b) the BIOS's tick (0040:006C) once its timer's last periods are
+                                           taken by its handler */
+    u32 thr_port_said;
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -696,11 +701,102 @@ struct app *ndm_app(const void *m) { return m ? ((const struct ndm *)m)->app : 0
 void ndm_app_set(void *m, struct app *a) { if (m) ((struct ndm *)m)->app = a; }
 const char *ndm_prog(const void *m) { return m ? ((const struct ndm *)m)->name : ""; }
 int ndm_on_dos_drives(const void *m) { return m && ((const struct ndm *)m)->vdos; }
-int ndm_irq_pending(const void *m) { return vpic_pending(&((const struct ndm *)m)->pic) || ((const struct ndm *)m)->owed; }
-u32 ndm_wait_slice(const void *m)
+
+static void pit_fine(struct ndm *m);
+static int period_out(const struct ndm *m);
+static u32 bios_tick(const struct ndm *m)       /* (N6g.6b) 0040:006C, from any thread (rd16's is its own's) */
 {
-    u32 t = vpit_until(&((const struct ndm *)m)->pit);
-    return t > 55 ? 55 : t ? t : 1;
+    return m->mem ? m->mem[0x46C] | (u32)m->mem[0x46D] << 8 | (u32)m->mem[0x46E] << 16 | (u32)m->mem[0x46F] << 24 : 0;
+}
+
+/* (N6g.6b) Its app's other thread posted a DOS call (app.c): its thread out of the waits it may be in (its idle,
+   its DOS's console wait; an app's waits end for it themselves). Interrupts off. */
+void ndm_post_wake(void *mv)
+{
+    struct ndm *m = mv;
+    thread_wake(&m->wq);
+    thread_wake(&m->kq);
+}
+
+/* (N6g.6b) The count another thread of its app's reads: held at its period's end (1) while that period's interrupt
+   is owed, raised and not yet taken, or not yet counted (its tick comes on its first thread's way back to its
+   code), so that the BIOS's tick its handler adds is never behind it: DJGPP's uclock() there went back (67 times in
+   a 486's 20,000 reads) where the count began a new period before the tick did. Else as its first thread's. */
+static void pit_base(struct ndm *m);
+
+static void thread_pit_fine(struct ndm *m)
+{
+    if (m->pit.at != timer_ticks()) {           /* (its first thread hasn't counted this kernel tick, being in a wait:
+                                                   counted here, as turn() does, its periods owed it; the fine
+                                                   measure is only that tick's, and ran back ~1000 counts a tick on
+                                                   the 486 while its first thread sat in a JOIN) */
+        u32 k = vpit_tick(&m->pit, timer_ticks());
+
+        m->owed += k;
+        if (k)
+            m->tick_due = bios_tick(m) + k;
+        pit_base(m);
+    }
+    if (m->owed || (m->pic.p[0].irr & 1) || period_out(m) || (s32)(bios_tick(m) - m->tick_due) < 0)
+        vpit_fine(&m->pit, m->pit.reload);      /* (... or taken and its handler not yet at its count) */
+    else
+        pit_fine(m);
+}
+
+/* (N6g.6b) In a GLOS wait of its app's first thread (app.c's app_sleep, app_thread_wait): its other threads' DOS
+   calls, where its DOS has none open (a call of the first thread's own under way below a handler's wait is not
+   one to go into). */
+void ndm_serve_in_wait(void *mv)
+{
+    struct ndm *m = mv;
+
+    if (m->app && !m->dos_depth)
+        app_machine_turn(m->app, 2, dos_cur_psp(&m->dos));
+}
+
+/* (N6g.6b) A port of another thread of its app's: its PIT read only, as a system VM app's other threads have
+   their app's (DJGPP's uclock: 43h's latch command, 40h; 61h's refresh bit), under its lock; any other port reads
+   FFh and takes nothing, as an app's unknown ports, said once. */
+u32 ndm_thread_port(void *mv, u32 port, int out, u32 v)
+{
+    struct ndm *m = mv;
+    u32 f = irq_save(), r = 0xFF;
+
+    if (!out && port == 0x40) {
+        thread_pit_fine(m);
+        r = vpit_read(&m->pit);
+    } else if (out && port == 0x43 && !(v & 0xF0)) {
+        thread_pit_fine(m);
+        vpit_control(&m->pit, (u8)v);           /* (channel 0's latch: nothing changed of how it counts) */
+    } else if (!out && port == 0x61) {
+        m->p61 ^= 0x10;
+        r = m->p61;
+    } else if (!m->thr_port_said++) {
+        kprintf("GLOS-NDOS thread-port id=%u %s port=%x (a thread of its app's: nothing there)\n", m->id,
+                out ? "out" : "in", port);
+    }
+    irq_restore(f);
+    return r;
+}
+/* (N6g.6b) Its timer's period ran out since its last tick (turn()'s vpit_tick, at a return to its code): due, though
+   nothing has counted it yet: a wait in its app's first thread ends for it, or its time stands still meanwhile
+   (a JOIN of a thread reading uclock() saw none pass) */
+static int period_out(const struct ndm *m)
+{
+    return (s32)(timer_ticks() - m->pit.at) >= (s32)vpit_until(&m->pit);
+}
+
+int ndm_irq_pending(const void *mv)
+{
+    const struct ndm *m = mv;
+    return vpic_pending(&m->pic) || m->owed || period_out(m);
+}
+
+u32 ndm_wait_slice(const void *mv)
+{
+    const struct ndm *m = mv;
+    s32 t = (s32)vpit_until(&m->pit) - (s32)(timer_ticks() - m->pit.at);
+    return t > 55 ? 55 : t > 0 ? (u32)t : 1;
 }
 
 /* (a viewer's copy against a machine's end: its window and frames go only when no copy is under way) */
@@ -975,6 +1071,20 @@ u32 ndm_list(char *buf, u32 room)
     return n;
 }
 
+/* (N6g.6b) Its app's other thread's exit(): the machine ends with that code, as a system VM app's program does. */
+int ndm_kill_code(u32 id, u8 code)
+{
+    u32 f = irq_save();
+    struct ndm *m;
+
+    for (m = machines; m && m->id != id; m = m->next)
+        ;
+    if (m)
+        m->stop_code = 0x100 | code;
+    irq_restore(f);
+    return ndm_kill(id);
+}
+
 int ndm_kill(u32 id)
 {
     u32 f = irq_save();
@@ -1108,6 +1218,7 @@ static void end(struct ndm *m, int code, const char *why)
         u32 fl = irq_save();
         sti();
         app_machine_gone(m->app);
+        cli();                                  /* (irq_restore turns them on only: off, as they came) */
         irq_restore(fl);
     }
     dpmi_machine_end();                         /* (its DPMI client's context, if it has one: N6d) */
@@ -1206,7 +1317,9 @@ static void dos(struct ndm *m, struct trapframe *tf, u32 n)
         vdos_machine_all(&m->dos);              /* (the system VM's drives as they are now: N6a, N6g.2) */
     if (n == 0x21 && ah == 0x4B && (tf->eax & 0xFF) == 0x00 && !m->dpmi)
         exec_cap(m, &r);                        /* (the program it starts: its memory's cap) */
+    m->dos_depth++;
     res = n == 0x20 ? dos20(&m->dos, &r) : dos21(&m->dos, &r);
+    m->dos_depth--;
     cli();
     if (res == DOS21_GONE)
         end(m, 255, "gone");
@@ -1327,7 +1440,7 @@ static int com_wait(struct ndm *m, int k, unsigned reg, u8 want)
         if ((s32)(timer_ticks() - until) >= 0)
             return 0;
         if (m->stop)
-            end(m, 255, "stopped");
+            end(m, m->stop_code ? m->stop_code & 0xFF : 255, "stopped");
         sti();
         thread_sleep_until(timer_ticks() + 1);
         cli();
@@ -2918,11 +3031,13 @@ static void full_switch(struct ndm *m)
     struct rmregs r;
     u32 fl = irq_save(), f;
 
-    sti();
+    sti();                                      /* (each way out cli()s before irq_restore, which turns them on only:
+                                                   turn() comes here on the trap path's way back, N6g.6b review) */
     m->sw_req = 0;
     if (!m->full || (m->vesa_mode ? vesa_keep(m) : vga_save(&m->vs)) != 0) {
         if (m->full)
             kprintf("GLOS-NDOS full prog=%s away=refused (no memory)\n", m->name);
+        cli();
         irq_restore(fl);
         return;
     }
@@ -2948,6 +3063,7 @@ static void full_switch(struct ndm *m)
             break;                              /* (another machine has the screen: still away) */
     }
     if (m->stop) {
+        cli();
         irq_restore(fl);
         return;                                 /* (turn() ends it; its kept state goes with it) */
     }
@@ -2972,6 +3088,7 @@ static void full_switch(struct ndm *m)
         m->mouse_on = 1;
     }
     kprintf("GLOS-NDOS full prog=%s id=%u back after=%u\n", m->name, m->id, timer_ticks() - m->away_at);
+    cli();
     irq_restore(fl);
 }
 
@@ -3490,6 +3607,7 @@ static void screen_req(struct ndm *m)
         full_enter(m);
     else if (r == 3)
         full_window(m);
+    cli();
     irq_restore(fl);
 }
 
@@ -5098,12 +5216,17 @@ static void turn(struct ndm *m)
     if (m->sw_req)
         screen_req(m);                          /* (Ctrl+Alt+Tab, Alt+Enter: between its instructions, N6f) */
     if (m->stop)
-        end(m, 255, "stopped");
+        end(m, m->stop_code ? m->stop_code & 0xFF : 255, "stopped");
     seq_due(m);
     {
         u32 was = m->pit.at;
 
-        m->owed += vpit_tick(&m->pit, timer_ticks());
+        u32 k = vpit_tick(&m->pit, timer_ticks());
+
+        m->owed += k;
+        if (k && m->app)                        /* (N6g.6b: the BIOS's tick its handler will have counted by then,
+                                                   for its app's other threads' reads: thread_pit_fine) */
+            m->tick_due = bios_tick(m) + k;
         if (m->pit.at != was || !m->pit_how)
             pit_base(m);                        /* (N6g.5: a tick counted: the fine measure from here; within a
                                                    tick it runs on from that tick's base) */
@@ -5215,6 +5338,8 @@ void ndm_dpmi_return(struct trapframe *tf)
     int vec;
 
     turn(m);
+    if (m->app && !(tf->eflags & EFL_VM) && !m->dos_depth)
+        app_machine_turn(m->app, 0, dos_cur_psp(&m->dos));     /* (N6g.6b: its app's other thread's DOS call) */
     if (m->dpmi && !(tf->eflags & EFL_VM))
         stuck_watch(m, tf);
     while (m->dpmi && current->vif && vpic_pending(&m->pic) && (vec = vpic_ack(&m->pic)) >= 0) {
@@ -5252,6 +5377,10 @@ static int key_wait(void *ctx)
     if (m->stop || m->gone || (m->eof && !m->full))
         return -1;                              /* (full-screen, its keys are the PC's keyboard's: its stream's
                                                    end is no end of its input, N6f) */
+    if (m->app && m->dos_depth == 1)            /* (N6g.6b) its app waits for a key: another thread's file call
+                                                   (one the console's wait doesn't take waits for its next return);
+                                                   the console's call the only one open (not under an INT 24h's) */
+        app_machine_turn(m->app, 1, dos_cur_psp(&m->dos));
     thread_wait(&m->kq, timer_ticks() + (m->seq_n ? 31 : 1024));
     if (m->sw_req)
         screen_req(m);                          /* (its INT 16h's wait: a safe point too, N6f) */  /* (a second at most: then it looks again; a

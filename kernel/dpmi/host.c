@@ -100,7 +100,17 @@ const struct dpmi_stub *dpmi_stub(void)
 /* ---- the client's real-mode memory (dpmi.h; N6d) */
 
 /* (the running thread's machine's memory: its window; 0 for the system VM's, as vm_ptr has it) */
-static u8 *mach_low(void) { return current && current->user == TU_NDOS ? ndm_low(current->ctx) : 0; }
+static u8 *mach_low(void)
+{
+    if (!current)
+        return 0;
+    if (current->user == TU_NDOS)
+        return ndm_low(current->ctx);
+    if (current->user == TU_APP && current->ctx && ((struct dpmi_ctx *)current->ctx)->machine)
+        return ndm_low(((struct dpmi_ctx *)current->ctx)->machine);     /* (N6g.6b: another thread of a machine's
+                                                   app: its machine's memory too, as its first thread's) */
+    return 0;
+}
 
 /* (a machine's address past its memory: nothing of anyone's, 64 KB: kmalloc'd at dpmi_init, not the kernel's image,
    near its ceiling, 2026-12-09; the small one if that failed) */
@@ -637,15 +647,17 @@ void dpmi_machine_end(void)
 static void end_level(int psp, int seen, int *depth, struct trapframe **f)
 {
     struct dpmi_level *l = &dctx->lv[dctx->nlv - 1];
-    int app = dctx->app && dctx->nlv == 1;      /* an app's own end, in the call the VM thread makes for it: */
+    int app = dctx->app && dctx->nlv == 1 && !app_in_machine(dctx->app);   /* an app's own end, in the call the VM
+                                                   thread makes for it (a machine's app's is its machine's: N6g.6b): */
     *depth = l->depth;                          /* that call's frame is where it began, as far as the VM goes */
     *f = l->frame;
     if (app)
         app_vm_base(depth, f);
     if (seen && rm_state()->nterm < NLEVEL)
         rm_state()->term[rm_state()->nterm++] = app ? TERM_APP : dctx->term_vec;
-    if (app)
-        app_ctx_ending(dctx->app);              /* (threads the app made: out of the context before it goes) */
+    if (dctx->app && dctx->nlv == 1)
+        app_ctx_ending(dctx->app);              /* (threads the app made: out of the context before it goes; a
+                                                   machine's app's end, N6g.6b) */
     if (dctx->nlv > 1)
         level_pop(psp);
     else
@@ -660,7 +672,7 @@ void dpmi_end(struct trapframe *tf, u8 code, int killed)
 {
     struct trapframe *f;
     struct app *a = app_cur();
-    int d, app = dctx->app && dctx->nlv == 1;
+    int d, app = dctx->app && dctx->nlv == 1 && !app_in_machine(dctx->app);
     if (a && !app_first())                      /* a thread the app made: its first ends the app */
         app_end_from_thread(a, code, killed);
     kprintf("GLOS-DPMI exit code=%u%s level=%u\n", code, killed ? " killed" : "", dctx->nlv);
@@ -1183,7 +1195,7 @@ static void terminated(struct trapframe *tf)
         return;
     }
     vec = dctx->term_vec;
-    app = dctx->app && dctx->nlv == 1;
+    app = dctx->app && dctx->nlv == 1 && !app_in_machine(dctx->app);
     kprintf("GLOS-DPMI exit terminated to=%08x psp=%04x restored=%u level=%u\n", vec, cur_psp(),
             app || mach() ? 0 : vm_restore_child(), dctx->nlv);
     end_level(0, 0, &d, &f);

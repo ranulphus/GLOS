@@ -17,6 +17,8 @@
  *   THRTEST leave    the first thread returns from main() while three
  *                    others spin: the app ends, code 3 */
 #include <conio.h>
+#include <dpmi.h>
+#include <time.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -151,6 +153,43 @@ static void file_once(struct job *j)
     fclose(f);
     if (remove(name) != 0)
         j->errors++;
+}
+
+/* (N6g.6b) DJGPP's uclock() in a thread (the PIT's 43h and 40h, the BIOS's tick): never back, and moving. In a
+   native machine the thread's ports are its machine's PIT, read only. */
+static unsigned long long back_at[4][2];
+
+static void uclock_thread(void *arg)
+{
+    struct job *j = arg;
+    uclock_t first = uclock(), last = first, now;
+    unsigned i;
+    for (i = 0; i < 20000; i++) {
+        now = uclock();
+        if (now < last) {
+            if (j->errors < 4)
+                back_at[j->errors][0] = (unsigned long long)last, back_at[j->errors][1] = (unsigned long long)now;
+            j->errors++;
+        }
+        last = now;
+    }
+    j->turns = (unsigned)((last - first) / (UCLOCKS_PER_SEC / 1000));     /* (ms it took) */
+}
+
+/* (N6g.6b) A worker's files while the first thread waits for a key in DOS; done, a file says so. */
+static volatile int worker_done;
+
+static void getchar_worker(void *arg)
+{
+    struct job *j = arg;
+    FILE *f;
+    file_once(j);
+    file_once(j);
+    worker_done = 1;
+    if ((f = fopen("WDONE.TXT", "w")) != 0) {
+        fputs("done\n", f);
+        fclose(f);
+    }
 }
 
 static void file_thread(void *arg)
@@ -688,6 +727,35 @@ int main(int argc, char **argv)
         glos_thread(key_waiter, 0, 0, 0);
         glos_thread(spinner, &j[0], 0, 0);
         idle_first();
+    }
+    if (!strcmp(mode, "uclock")) {             /* (N6g.6b) */
+        j[0].h = glos_thread(uclock_thread, &j[0], 0, 0);
+        r = join_all(j, 1, 60000);
+        printf("THR uclock ok=%d errors=%u ms=%u\n", r, j[0].errors, j[0].turns);
+        for (i = 0; i < 4 && i < j[0].errors; i++)
+            printf("THR uclock back %llx -> %llx (%lld)\n", back_at[i][0], back_at[i][1],
+                   (long long)(back_at[i][0] - back_at[i][1]));
+        return r && !j[0].errors && j[0].turns ? 0 : 1;
+    }
+    if (!strcmp(mode, "getchar")) {            /* (N6g.6b) DOS's key read (08h: no C library's lock taken) */
+        __dpmi_regs k;
+        int before;
+        remove("WDONE.TXT");
+        j[0].h = glos_thread(getchar_worker, &j[0], 0, 0);
+        memset(&k, 0, sizeof k);
+        k.h.ah = 0x08;
+        __dpmi_int(0x21, &k);
+        before = worker_done;
+        r = join_all(j, 1, 60000);
+        printf("THR getchar ok=%d errors=%u key=%c done-before=%d\n", r, j[0].errors, k.h.al, before);
+        return r && !j[0].errors && before ? 0 : 1;
+    }
+    if (!strcmp(mode, "one") || !strcmp(mode, "compute")) {     /* (N6g.6b) one thread: its file calls (DOS's,
+                                                   posted to its machine's thread there), or its sums alone */
+        j[0].h = glos_thread(!strcmp(mode, "one") ? file_thread : compute_thread, &j[0], 0, 0);
+        r = join_all(j, 1, 60000);
+        printf("THR %s ok=%d errors=%u\n", mode, r, j[0].errors);
+        return r && !j[0].errors ? 0 : 1;
     }
     if (!strcmp(mode, "quick")) {
         for (i = 0; i < 4; i++)

@@ -220,6 +220,21 @@ static void dump(const char *why, struct trapframe *tf)
                 tf->vec, tf->err, tf->eip, tf->cs, tf->eflags, read_cr2(), tf->eax, tf->ebx, tf->ecx, tf->edx,
                 tf->esi, tf->edi, tf->ebp);
     kprintf(" thread=%s user=%u\n", current && current->name ? current->name : "?", current ? current->user : 0);
+    if (!tf && current) {                       /* a panic with no frame (thread_block's with interrupts on): what
+                                                   on its stack looks like a return into the kernel's code, as a
+                                                   fault's below (N6g.6b found where its caller's flag came from) */
+        extern char __kernel_start[], __text_end[];
+        u32 here, *sp, k, n = 0;
+        __asm__ volatile("movl %%esp, %0" : "=r"(here));
+        sp = (u32 *)here;
+        kprintf("GLOS-PANIC calls-noframe sp=%p top=%p:", here, current->stack_top);
+        for (k = 0; n < 16 && (u32)(sp + k) < current->stack_top; k++)
+            if (sp[k] >= (u32)__kernel_start && sp[k] < (u32)__text_end) {
+                kprintf(" %p", sp[k]);
+                n++;
+            }
+        kprintf("\n");
+    }
     if (tf && tf->vec == 14 && !(tf->eflags & EFLAGS_VM) && (tf->cs & 3) == 0) {
         extern char __kernel_start[], __text_end[];
         u32 *sp = (u32 *)&tf->esp, k, n = 0;        /* (a fault in ring 0: the stack goes on where the frame ends) */

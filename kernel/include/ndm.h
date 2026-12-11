@@ -31,6 +31,7 @@ struct ndm *ndm_start_dos(const char *path, const char *name, const char *profil
    it (glos ndos kill id): 0, or -1 (no such machine). */
 u32 ndm_list(char *buf, u32 room);
 int ndm_kill(u32 id);
+int ndm_kill_code(u32 id, u8 code);           /* (N6g.6b) ... with that exit code */
 int ndm_kill_one(void);                         /* (N6g.5) the one machine running: 0, -1 none, -2 several */
 /* (N6g.5) The shell's line's job number for it (agent_new_seq); that job killed (0, -1 none); glos ps's lines for
    them; and one of them runs (glos reboot refused). */
@@ -48,7 +49,10 @@ struct app;
 struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
 void ndm_app_set(void *m, struct app *a);
 const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
-int ndm_on_dos_drives(const void *m);           /* on the system VM's drives (ndm_start_dos), not the native volume's */
+int ndm_on_dos_drives(const void *m);
+void ndm_post_wake(void *m);                    /* (N6g.6b) its app's other thread posted a DOS call */
+void ndm_serve_in_wait(void *m);                /* ... served in its first thread's GLOS wait */
+u32 ndm_thread_port(void *m, u32 port, int out, u32 v);    /* ... and such a thread's port: its PIT read only */           /* on the system VM's drives (ndm_start_dos), not the native volume's */
 int ndm_irq_pending(const void *m);             /* an interrupt raised on its PIC, or owed by its timer */
 u32 ndm_wait_slice(const void *m);              /* ticks to its timer's next period (1-55): an app's wait's slice */
 struct iso_vol;

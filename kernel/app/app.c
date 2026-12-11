@@ -234,15 +234,29 @@ static int hs_other(const struct app *a)
     return a->ctx && a->ctx->npe && a->ctx->hs_owner && a->ctx->hs_owner != current;
 }
 
+static int irq_due(const struct app *a);
+
 /* A thread's wait for another's doing (api2thr.c): on the app's queue, which every change wakes. */
 int app_thread_wait(struct app *a, u32 until)
 {
     if (a->kill)
         return 2;
-    if (current == a->thread && current->vif && vpic_pending(&a->pic) && !hs_other(a))
+    if (a->machine && current == a->thread)
+        ndm_serve_in_wait(a->machine);          /* (N6g.6b: its other threads' DOS calls, while it waits) */
+    if (current == a->thread && (a->machine ? irq_due(a)     /* (N6g.6b: its machine's interrupts) */
+                                 : current->vif && vpic_pending(&a->pic) && !hs_other(a)))
         return 3;
     if (until && (s32)(until - timer_ticks()) <= 0)
         return 1;
+    if (a->machine && current == a->thread && current->vif) {  /* (N6g.6b) at most to its machine's timer's next
+                                                   period: its interrupts on time (its BIOS's tick, DJGPP's uclock
+                                                   in its other threads), as app_sleep's */
+        u32 slice = timer_ticks() + ndm_wait_slice(a->machine);
+        if (!until || (s32)(slice - until) < 0) {
+            thread_wait(&a->wq, slice);
+            return 0;
+        }
+    }
     thread_wait(&a->wq, until);
     return 0;
 }
@@ -359,6 +373,20 @@ static void app_park(struct app *a)
    app's threads: every other thread of the app's must be out of it first. */
 void app_ctx_ending(struct app *a)
 {
+    if (a->machine) {                           /* (N6g.6b) a machine's app: its client's end is the app's, on its
+                                                   machine's thread (host.c's end_level): its other threads out of
+                                                   the context first (they faulted in its freed LDT), then the rest */
+        if (current == a->thread) {
+            u32 fl = irq_save();
+            sti();
+            app_machine_gone(a);
+            cli();                              /* (irq_restore only turns them on: the trap path had them off, and
+                                                   its exit switched threads with them on, the next thread's
+                                                   thread_block panicked) */
+            irq_restore(fl);
+        }
+        return;
+    }
     if (current != vm.thread)
         return;                                 /* (its first thread's own end: app_stop_threads saw to it) */
     for (;;) {
@@ -645,10 +673,25 @@ int app_init_machine(void *machine, const char *prog, u32 *id)
     return 0;
 }
 
+int app_machine_client(const struct app *a) { return a->ctx && dctx == a->ctx; }
+int app_in_machine(const struct app *a) { return a && a->machine != 0; }
+
 void app_machine_gone(struct app *a)
 {
     struct app **pp;
     u32 f = irq_save();
+    a->kill = 1;                                /* (N6g.6b) its other threads first: each leaves at its next return
+                                                   (app_return); a call one of them posted, not served, fails */
+    while (a->nthr || a->call != AC_NONE) {
+        if (a->call != AC_NONE) {
+            a->result = -1;
+            a->call = AC_NONE;
+        }
+        wake_all(a);
+        thread_wake(&a->wq);
+        if (a->nthr)
+            thread_wait(&a->tq, timer_ticks() + 32);
+    }
     for (pp = &apps; *pp && *pp != a; pp = &(*pp)->next) ;
     if (*pp) {
         *pp = a->next;
@@ -728,6 +771,64 @@ static int app_wait(struct app *a, int what)
     return a->result;
 }
 
+/* (N6g.6b) A call of another thread of a machine's app: to the machine's own thread, which runs its V86 code and
+   serves it on its way back to the app's code, or in its DOS's console wait (app_machine_turn); its end fails it.
+   Until then the call's registers are on this thread's stack: it waits for AC_NONE, never less. */
+static int app_wait_machine(struct app *a, int what)
+{
+    u32 f = irq_save();
+    a->result = -1;
+    a->call = (u8)what;
+    ndm_post_wake(a->machine);
+    thread_wake(&a->wq);                        /* (its first thread in a GLOS wait: that wait ends for it) */
+    while (a->call != AC_NONE)
+        thread_block(&a->wq);
+    irq_restore(f);
+    return a->result;
+}
+
+/* (N6g.6b) On a machine's thread: its app's other thread's posted call, if one is there and this is a place for it.
+   in_dos: from its DOS's console wait (NDOS's call open: DOS's INT 28h rule, a file's call, above 0Ch, or a batch);
+   else on a return to the app's own protected-mode code (its context, no nested client or handler, no real-mode
+   call open; the caller has seen its DOS's depth 0). Either way the program DOS has as running is the app (not a
+   child it started: that one's calls are its own). */
+/* (N6g.6b) In its DOS's console wait: a file's call (above 0Ch, DOS's INT 28h rule), never a program's start or end
+   (00h is below; 31h, 4Bh, 4Ch): run inside the console's open call they would start or end the program nested in
+   it, its DOS's depth left at 1 if the machine went on (GLOS's review). */
+static int dos_ok_in_console(const struct rmregs *r)
+{
+    u32 ah = (r->eax >> 8) & 0xFF;
+    return ah > 0x0C && ah != 0x31 && ah != 0x4B && ah != 0x4C;
+}
+
+void app_machine_turn(struct app *a, int in_dos, unsigned cur_psp)
+{
+    u32 f;
+    if (!a || a->call == AC_NONE)
+        return;
+    if (cur_psp != a->psp || !a->ctx || dctx != a->ctx
+        || (in_dos == 1 ? a->call == AC_RM && !(a->c.vec == 0x21 && a->c.kind != RM_FAR && dos_ok_in_console(a->c.r))
+            : in_dos == 2 ? a->ctx->nlv != 1      /* (2: in a GLOS wait of its first thread: in the kernel, in its own
+                                                   call, a handler's or not; its DOS's depth 0, the caller's look) */
+            : a->ctx->nlv != 1 || a->ctx->npe || rm_nesting()))
+        return;
+    a->ncalls++;
+    f = irq_save();                             /* (the caller's interrupt flag, kept: from the trap path's return
+                                                   they are off, and the call's own DOS turns them on, sti in ndm's
+                                                   dos(); left on, the trap's exit switched threads with them on,
+                                                   and the next thread ran so: the VM thread's thread_block panic) */
+    if (a->call == AC_RM)
+        a->result = rm_call(a->c.from, a->c.r, a->c.kind, a->c.vec, a->c.words, a->c.nwords);
+    else {
+        a->c.batch(a, a->c.batch_arg);
+        a->result = 0;
+    }
+    cli();
+    a->call = AC_NONE;
+    thread_wake(&a->wq);
+    irq_restore(f);
+}
+
 static int rm_call_app(struct app *a, struct trapframe *from, struct rmregs *r, int kind, u8 vec, const u16 *words,
                        u32 nwords);
 
@@ -762,9 +863,10 @@ static int rm_call_app(struct app *a, struct trapframe *from, struct rmregs *r, 
         r->flags &= (u16)~FL_CF;
         return 0;
     }
-    if (a->gui && vec == 0x16 && kind != RM_FAR && appdev_int16(a, from, r))
-        return 0;                               /* an app with a window: its own keyboard (dev.c) */
-    if (a->gui && vec == 0x33 && kind != RM_FAR && appdev_int33(a, r))
+    if (a->gui && !a->machine && vec == 0x16 && kind != RM_FAR && appdev_int16(a, from, r))
+        return 0;                               /* an app with a window: its own keyboard (dev.c; a machine's app's
+                                                   are its machine's, N6g.6b) */
+    if (a->gui && !a->machine && vec == 0x33 && kind != RM_FAR && appdev_int33(a, r))
         return 0;                               /* ... and its own mouse */
     if (vec == 0x21 && kind != RM_FAR && ((r->eax >> 8) & 0xFF) == 0x4D && a->child_have) {
         a->child_have = 0;                      /* how its child ended: asked of DOS when the child did */
@@ -781,7 +883,7 @@ static int rm_call_app(struct app *a, struct trapframe *from, struct rmregs *r, 
     a->c.words = words;
     a->c.nwords = nwords;
     {
-        int res = app_wait(a, AC_RM);
+        int res = a->machine ? app_wait_machine(a, AC_RM) : app_wait(a, AC_RM);
         dos_unlock(a);
         return res;
     }
@@ -793,10 +895,22 @@ int app_batch(struct app *a, void (*fn)(struct app *a, void *arg), void *arg, in
     if (a->machine) {                           /* (N6g.6b) a machine's app: its machine's DOS, on its own thread
                                                    (app_batch_int); BIOS batches (FS's sectors, format) are the
                                                    system VM's. No engine to hand back, one thread, no lock */
-        if (!first || bios || a->kill)
+        if (bios || a->kill)
             return -1;
-        fn(a, arg);
-        return 0;
+        if (first) {
+            fn(a, arg);
+            return 0;
+        }
+        if (dos_lock(a) != 0)                   /* (another thread's: to its machine's thread, as its DOS calls) */
+            return -1;
+        a->c.batch = fn;
+        a->c.batch_arg = arg;
+        a->c.bios = 0;
+        {
+            int res = app_wait_machine(a, AC_BATCH);
+            dos_unlock(a);
+            return res < 0 ? -1 : 0;
+        }
     }
     if (first)
         gpu_safe_begin(a);                      /* (as a DOS call: its turn with the engine may end) */
@@ -895,6 +1009,9 @@ void app_end_from_thread(struct app *a, u8 code, int killed)
         vm_kick();
     }
     wake_all(a);
+    if (a->machine)                             /* (N6g.6b) its first thread is its machine's: the machine ends, with
+                                                   this code (a crash's 255, as a kill's) */
+        ndm_kill_code(ndm_id(a->machine), code);
     irq_restore(f);
     app_thread_exit(a, code);
 }
@@ -902,7 +1019,9 @@ void app_end_from_thread(struct app *a, u8 code, int killed)
 /* An interrupt of its own that could be given to it now. */
 static int irq_due(const struct app *a)
 {
-    if (a->machine)                             /* (N6g.6b) its machine's interrupts: its PIC (ndm.c), not a->pic */
+    if (a->machine)                             /* (N6g.6b) its machine's interrupts: its PIC (ndm.c), not a->pic
+                                                   (its other threads' DOS calls are served in its waits: never a
+                                                   reason to leave one, which a handler's wait would make for ever) */
         return current == a->thread && current->vif && ndm_irq_pending(a->machine);
     return current == a->thread && current->vif && vpic_pending(&a->pic) && !hs_other(a);
 }
@@ -923,13 +1042,15 @@ u32 app_sleep(struct app *a, u32 ticks)
         a->m_sleeps++;
         if (irq_due(a))
             a->m_cut++;
-        if ((s32)(slice - until) < 0) {
-            while ((left = (s32)(slice - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev
-                   && a->kb_kt == key)
-                thread_wait(&a->wq, slice);
-            left = (s32)(until - timer_ticks());
-            return left > 0 ? (u32)left : 0;
+        for (;;) {                              /* (its other threads' DOS calls served meanwhile: N6g.6b) */
+            u32 to = (s32)(slice - until) < 0 ? slice : until;
+            ndm_serve_in_wait(a->machine);
+            if ((left = (s32)(to - timer_ticks())) <= 0 || a->kill || irq_due(a) || a->wake != ev || a->kb_kt != key)
+                break;
+            thread_wait(&a->wq, to);            /* (a post wakes it; one it can't serve yet doesn't spin it) */
         }
+        left = (s32)(until - timer_ticks());
+        return left > 0 ? (u32)left : 0;
     }
     while ((left = (s32)(until - timer_ticks())) > 0 && !a->kill && !irq_due(a) && a->wake == ev && a->kb_kt == key)
         thread_wait(&a->wq, until);

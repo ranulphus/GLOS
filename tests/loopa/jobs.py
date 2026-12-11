@@ -16475,6 +16475,103 @@ def thr_case(profile, card):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def thr_machine_case(profile, card):
+    """(N6g.6b step 6) An app's own threads with the app in a native machine (glos ndos run): THRTEST's every case
+    (threads computing, allocating and doing file I/O at once, their DOS calls served by the machine's own thread;
+    locks, signals, joins, waits; the first thread's timer signals meanwhile); then the ends as thr_case has them
+    (a second thread's exit() the machine's code, a second thread's fault, main() returning with others running,
+    quick); kills by glos ndos kill of one whose threads spin and of one whose second thread waits for a key in
+    DOS (a posted call being served); glos exit with threads running. GLOS's review's checks: a thread's uclock()
+    (the machine's PIT, read only, from a thread), and a worker's files while the first thread waits for a key in
+    DOS (served in the console's wait), the key typed once the worker says it is done."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "thrm-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: machines are a native boot's (LOOPA_NATIVE=1)" % name, True
+    agent = Agent(name, profile, card, [
+        "--file", "build/dj/THRTEST.EXE=/TEST/THRTEST.EXE", "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
+        "--cmd", "SERSAY HX-START thrm", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2700)
+    app = "glos ndos run C:\\TEST\\THRTEST.EXE"
+    checks, info = {"listen": agent.listening()}, ""
+
+    def start(cmd, stdin=None):
+        return subprocess.Popen(agent.opts + ["glos@127.0.0.1", cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                stdin=stdin)
+
+    def said(p, word, limit=300):               # the app's line on stdout
+        import select
+        t0, got = time.time(), b""
+        while time.time() - t0 < limit and word.encode() not in got and p.poll() is None:
+            if select.select([p.stdout], [], [], 0.5)[0]:
+                got += os.read(p.stdout.fileno(), 256)
+        return word.encode() in got
+
+    def machine_of(n):                          # the machine of the n-th THRTEST app since GLOS started
+        ids = re.findall(r"GLOS-APP start id=\d+ prog=THRTEST\.EXE machine=(\d+)", agent.log())
+        return ids[n - 1] if len(ids) >= n else None
+
+    def kill(n, p):
+        m = machine_of(n)
+        return bool(m) and agent.ssh("glos ndos kill " + m)[0] == 0 and p.wait(timeout=300) == 255
+
+    try:
+        rc, out, _ = agent.ssh(app, timeout=2000)
+        cases = re.findall(r"^THR case=(\S+) ok=(\d)(.*)$", out.replace("\r", ""), re.M)
+        done = re.search(r"^THR done pass=(\d+) fail=(\d+)", out, re.M)
+        failed = [c + w for c, k, w in cases if k != "1"]
+        checks["cases"] = rc == 0 and done is not None and done.group(2) == "0" and len(cases) >= 40 and not failed
+        info += " cases=%d" % len(cases) + (" failed-cases=" + ";".join(failed)[:300] if failed else "")
+        checks["thread-exit"] = agent.ssh(app + " exit 23", timeout=600)[0] == 23      # exit() in a second thread
+        rc, out, _ = agent.ssh(app + " crash", timeout=600)                              # a fault in a second thread
+        checks["thread-crash"] = rc == 255 and "THR crashing" in out
+        checks["leave"] = agent.ssh(app + " leave", timeout=600)[0] == 3                # main() returns, others spin
+        rc, out, _ = agent.ssh(app + " quick", timeout=600)
+        checks["quick"] = rc == 0 and "THR quick ok=1" in out
+        rc, out, _ = agent.ssh(app + " uclock", timeout=600)
+        checks["uclock"] = rc == 0 and "THR uclock ok=1 errors=0" in out
+        if not checks["uclock"]:
+            info += " uclock=%r" % out[-120:]
+        g = start(app + " getchar", stdin=subprocess.PIPE)      # the first thread in DOS's key read, a worker's files
+        t0 = time.time()
+        while time.time() - t0 < 300 and agent.ssh("type C:\\TEST\\WDONE.TXT")[0] != 0:
+            time.sleep(2)
+        checks["worker-done"] = time.time() - t0 < 300
+        try:
+            g.stdin.write(b"k")
+            g.stdin.flush()
+        except OSError:
+            pass
+        out = g.communicate(timeout=300)[0].decode("latin-1")
+        checks["getchar"] = g.returncode == 0 and "THR getchar ok=1 errors=0 key=k done-before=1" in out
+        if not checks["getchar"]:
+            info += " getchar=%r/%r" % (g.returncode, out[-120:])
+        n = len(re.findall(r"GLOS-APP start id=\d+ prog=THRTEST\.EXE", agent.log()))
+        spin = start(app + " spin")
+        checks["spin-started"] = said(spin, "THR spinning")
+        checks["kill-spin"] = kill(n + 1, spin)
+        key = start(app + " dos", stdin=subprocess.PIPE)    # a second thread in DOS for good: its call served, then
+                                                # killed (its input kept open: at its end a machine's key read ends it)
+        checks["dos-started"] = said(key, "THR waiting")
+        time.sleep(2)
+        checks["kill-in-dos"] = kill(n + 2, key)
+        rc, out, err = agent.ssh("C:\\TEST\\ECHOARGS.EXE after kills")     # (DOS as it was)
+        checks["dos-after-kill"] = rc == 7 and out == "after kills\r\nnine two six int29\r\n"
+        last = start(app + " spin")             # glos exit ends it first
+        checks["last-started"] = said(last, "THR spinning")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0 and last.wait(timeout=300) == 255
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["balanced"] = text.count("GLOS-APP start ") == text.count("GLOS-APP end ")
+    checks["crash-report"] = bool(re.search(r"GLOS-CRASH why=thread-exception vec=0e", text))
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-APP error" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 def apps_case(profile, card):
     """GLOS apps (M6 step A): APPTEST becomes an app (its own thread) and runs for some seconds in its own
     directory, checking between sleeps that its directory, its directory search (its DTA), its file's bytes,
@@ -22051,7 +22148,11 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "thr":                        # (an app's own threads: the bf6, and the 486)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(thr_case, cases, a.jobs)) else 1
+        if os.environ.get("THR_ONLY") == "machine":     # (N6g.6b: the app in a machine alone)
+            return 0 if all(r[1] for r in matrix(thr_machine_case, cases, a.jobs)) else 1
+        res = matrix(thr_case, cases, a.jobs)
+        res += matrix(thr_machine_case, cases, a.jobs)  # (... and in a native machine: N6g.6b)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "mem-page":
         return 0 if all(r[1] for r in matrix(mempage, combos, a.jobs)) else 1
     if a.suite == "umb":                        # (the bf6: a 440BX, which UMBPCI knows; MGA-Glide's umbpci boot)

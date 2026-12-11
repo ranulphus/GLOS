@@ -32,7 +32,11 @@ void app_detach(struct trapframe *tf);
    32-bit), no thread of its own and nothing moved from the system VM. 0, or GLOS_WHY_*; and its end with the
    machine's (ndm.c's end()): its windows, handles, jobs and the rest, as an app thread's end has them. */
 int app_init_machine(void *machine, const char *prog, u32 *id);
-void app_machine_gone(struct app *a);  /* the frame goes to the app's thread; this one to the stub */
+void app_machine_gone(struct app *a);
+int app_machine_client(const struct app *a);    /* (N6g.6b) the running client is the app's own */
+int app_in_machine(const struct app *a);
+void app_machine_turn(struct app *a, int in_dos, unsigned cur_psp);    /* (N6g.6b) on its machine's thread: another
+                                                   thread's posted DOS call served, where it may be */  /* the frame goes to the app's thread; this one to the stub */
 int app_force(struct trapframe *tf);    /* glos run --app: at a return to the session's client; 1: it is an app now */
 
 /* On an app's thread, from its traps (the DPMI host). */

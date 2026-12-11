@@ -190,3 +190,93 @@ GLOS's answers (2026-12-10):
   api_dbg_case (the debugger in a machine). (The audio case waits for the display: `glos display on` returns
   before a 486's mode set has finished, and a machine starts at once where an agent's job waits behind it; a
   stream opened before the desktop had the screen played late.)
+
+### N6g.6b step 6, THREAD and the waits (design, ROSS 2026-12-10, for GLOS's review)
+
+What an extra thread of a machine's app is today (app_thread_start): a TU_APP kernel thread with t->ctx the app's
+DPMI context. user_switch loads that context, a machine's own page directory (mm_space_new_beside), so its memory
+is right; three things are not:
+
+1. **Its DOS calls.** rm_call from a TU_APP thread goes to app_rm_call, which posts to the system VM's VM thread
+   (callq, serve, the sys.* swap): wrong for a machine. They go to the machine's own thread instead: a per-machine
+   queue (a->c as now: AC_RM/AC_BATCH), served by the machine's thread where the system VM's is (app_vm_turn's
+   rules): in turn() on a return to the client's protected-mode code (never V86, never inside a nested rm_call,
+   its machine's DOS not in a call: InDOS 0), and in the first thread's GLOS waits (app_sleep, thread waits),
+   which wake for it. Kernel ticks run turn() at 1024 Hz, so a posted call waits about a millisecond at worst
+   while the first thread computes. app_batch for a machine's other thread posts the same way.
+2. **Its ports.** A TU_APP thread's IN/OUT traps to appdev (the app's own virtual devices): a machine's app has
+   none (appdev_tick divided by a zero reload in step 1). An extra thread's port I/O is refused: the thread ends
+   with a crash report ("port I/O from a machine's app's thread"), the app goes on. Its machine's devices are its
+   first thread's; DJGPP threads that drive hardware are none of GLOS's apps.
+3. **Its end.** app_machine_gone waits for a->nthr as app_wait's loop does: a->kill set, every thread woken
+   (a->wq, and any posted call failed with -1, "the app is ending"), each leaves at its next return
+   (app_thread_exit), then the cleanups. app_kill already ends the machine; the machine's end ends them.
+4. **Its waits.** app_thread_wait's "interrupt due" asks the machine (ndm_irq_pending) for a->machine, not a->pic,
+   for the first thread only (as now); an extra thread's waits are never cut short.
+
+The waits that hold the machine's timer (step 4's known limit), made resumable for a machine's first thread,
+by the mechanism CORE's waits use (r == 2: GLOS_E_AGAIN, the call made again after the handler with ECX/EDX as
+GLOS left them):
+- RESOLVE, RECEIVE, DEBUG's READ, THREAD's JOIN/TAKE/WAIT: restartable as they are (nothing done is lost): cut
+  short at the machine's next timer period (ndm_wait_slice) or an interrupt due, as app_sleep.
+- CONNECT: the SYN has gone; the socket is in its handle already connecting. Cut short, it answers "again" with
+  EDX = the socket's handle; the call made again with that EDX waits on that socket (no new SYN).
+- SEND waiting for room: the bytes queued so far go in ECX; made again, it sends the rest.
+- MONITOR SET (posted to the VM thread, up to 10 s) and SECRETS' password dialog: EDX = the request's token;
+  made again, it waits for that request.
+The system VM's apps keep their waits as they are (their interrupts are their own vpic's: a separate fix).
+
+Check: THRTEST (the system VM's THREAD cases: threads computing, allocating and doing file I/O at once, locks,
+signals, a thread's fault's crash report) run in a machine; DOS calls from an extra thread (a file written by one
+thread, read by another); a thread's port I/O ending that thread only; the app killed with threads alive (glos exit), its threads gone, the machine
+gone. A wait case: a 1000 ms RECEIVE on a quiet socket in a machine, the BIOS ticks moving 16-20 meanwhile.
+
+GLOS's review of step 6 (2026-12-10), folded in:
+- Serving point: not InDOS (NDOS is kernel code; programs poke the byte) but NDOS's own call depth (ndm's dos()
+  counts its dos20/dos21 calls). A posted call is served at depth 0 on a return to the app's own protected-mode
+  code (dctx the app's context, no nested client), with the app's PSP and DTA swapped in and back out, as the
+  system VM's serve() does with its sys.* swap. A child the app EXEC'd running is "not the app's code": its posted
+  calls wait for its end.
+- Console waits: the first thread blocked in NDOS's console input (01h/07h/08h/0Ah, 3Fh on CON: NDOS's wait hook)
+  serves posted calls there too (DOS's INT 28h rule: what an extra thread asks is a file's call, above 0Ch), with
+  the same swap; otherwise a UI thread in getchar() stalls a worker loading files until a key.
+- Ports: an extra thread gets the machine's PIT read-only, as a system VM app's extra thread gets appdev's (DJGPP's
+  uclock(): 43h latch commands and 40h reads; 61h reads), under the machine's lock; any other port ends it.
+- dl_* (mach_low) keys on TU_NDOS today: an extra thread of a machine's app (TU_APP, its ctx the machine's) must
+  get its machine's memory too (api2 handlers run on it: FS and JOB batches, own_program-like reads).
+- Split: step 6 = THREAD and the plain restartable waits (RESOLVE, RECEIVE, DEBUG's READ, THREAD's waits); step 7 =
+  the token ones (CONNECT, SEND, MONITOR SET, SECRETS), each with its own cleanup in app_machine_gone for a
+  request outstanding between "again" and the call made again.
+- Checks added: a thread calling uclock() in a loop; a worker doing file I/O while the first thread sits in
+  getchar(); a kill while a posted call is being served.
+
+### N6g.6b step 6 as built (ROSS 2026-12-11)
+
+- Posting: an extra thread's DOS call (rm_call_app) and FS batch (app_batch) go to app_wait_machine: a->call set,
+  the machine's thread and the app's queue woken, the poster blocked until AC_NONE (its registers are on its stack).
+  Served by app_machine_turn in three places: ndm_dpmi_return (a return to the app's own PM code, NDOS's depth 0,
+  no handler, no real-mode call open), NDOS's console wait (key_wait: INT 21h above 0Ch, or a batch), and the first
+  thread's GLOS waits (app_sleep, app_thread_wait: ndm_serve_in_wait at depth 0, a handler's wait or not). A pending
+  call is never a reason to leave a wait: a wait inside the first thread's timer handler, returned "again" for it
+  and never served (npe 1), livelocked the PC. The interrupt flag is kept across a served call (ndm's dos() turns
+  it on; irq_restore only ever turns it on, so every "irq_save; sti; ...; irq_restore" here has a cli first).
+- The end: the client's end is the app's (host.c end_level's app_ctx_ending, a machine branch: app_machine_gone, its
+  threads out first: they faulted in the freed LDT); host.c's three system-VM app tests (TERM_APP -> app_vm_ended
+  derefs the VM's adopted app) exclude a machine's app. A thread's exit() ends its machine with that code
+  (ndm_kill_code); a crash ends it 255.
+- Its timer: the first thread's waits are cut at its timer's next period (app_thread_wait too), and a period that
+  ran out since its last tick counts as an interrupt due (period_out): a JOIN froze its clock. An extra thread's PIT
+  read counts the machine's timer itself when its base is an older kernel tick (the fine measure is one kernel
+  tick's: it ran back ~1000 counts a tick), and is held at the period's end until the BIOS's tick is past it.
+- Ports: an extra thread's are its machine's PIT, read only (43h latch, 40h, 61h); others read FFh (said once).
+- Check: thr_machine_case (THRTEST's 41 cases in a machine; exit 23; crash; leave; quick; uclock; a worker's files
+  while the first thread waits for a key in DOS; kills while threads spin and while a thread waits in DOS for a
+  key; glos exit with threads running), bf6 and 486 PASS.
+- RESOLVE is not plainly restartable (a cut call starts its lookup again, and a 55 ms period never lets it finish):
+  it goes with step 7's token waits (its lookup kept across the cut). RECEIVE, RECVFROM, ACCEPT and DEBUG's READ
+  are restartable as they are: the next step.
+- GLOS's review of step 6: the console's wait serves only with NDOS's depth 1 (its call the only one open, not under
+  an INT 24h's read) and never a program's start or end (00h, 31h, 4Bh, 4Ch: run inside the console's open call
+  they would start or end the program nested in it); ndm.c's full_switch and screen_req (turn() comes to them on
+  the trap path's way back: Alt+Enter, Ctrl+Alt+Tab) cli() before irq_restore too. GLOS makes irq_restore exact
+  (its own commit, after this one).
