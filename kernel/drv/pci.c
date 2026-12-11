@@ -324,11 +324,22 @@ u32 pci_lfb_range(u32 *base, const struct pci_dev **card)
             /* (The Savage4, 5333:8A22, bench E: BAR 0 its 512 KB of registers, BAR 1 the frame buffer's 128 MB
                aperture, of which its memory (32 MB there) is linear and the tiled windows follow: BAR 1, whatever
                its flags, its first 32 MB. DOS-GL, 2026-12-06) */
+            /* (The Permedia 2, 104C:3D07 (TI's: bench E's CT6610) and 3D3D:0007, and the Permedia 2v, 3D3D:0009: none
+               of its BARs is marked prefetchable. BAR 0 its 128 KB of registers, BARs 1 and 2 two 8 MB apertures
+               onto the same memory (4 MB on bench E); BAR 2 is the frame buffer, X.Org's region 2, whole: a
+               machine's DOS-GL maps BAR 0 and it, and without a range here every map was refused (0800h's 8021h:
+               GLQuake from a batch file, DOS-GL, 2026-12-11).) */
+            int pm2 = (d->vendor == 0x104C && d->device == 0x3D07)
+                      || (d->vendor == 0x3D3D && (d->device == 0x0007 || d->device == 0x0009));
             int savage4 = d->vendor == 0x5333 && d->device == 0x8A22;
             int fb0 = (d->vendor == 0x102B || (d->vendor == 0x5333 && !savage4)) && k == 0;
             int fb1 = savage4 && k == 1;
+            int fb2 = pm2 && k == 2;
             int mem = bar_mem32(d, k, &next);
-            if (!b || !mem || (!(b & 8) && !fb0 && !fb1))       /* (I/O, below 1 MB's or above 4 GB; not prefetchable) */
+            if (pm2 && k != 2)
+                continue;
+            if (!b || !mem || (!(b & 8) && !fb0 && !fb1 && !fb2))     /* (I/O, below 1 MB's or above 4 GB; not
+                                                                           prefetchable) */
                 continue;
             size = bar_size(d, k);
             if (size < (1u << 20) || (size & (size - 1)))
