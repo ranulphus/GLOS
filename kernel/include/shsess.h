@@ -16,6 +16,10 @@ struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir,
 /* (N6g.5 part two) A DOS program the desktop starts, its line for a Terminal window of its own (TERM -close; -full):
    1, or 0 (the system VM's, as before) */
 int shsess_desktop_line(const char *command, const char *dir, int full, char *out, u32 room);
+/* (N6g.6b) ... a GLOS app the desktop starts with [dos] apps_in_machines on that runs in a machine: 1 and the folder
+   to run its line in (shsess_app with no terminal), or 0 */
+int shsess_desktop_app(const char *command, const char *dir, char *dir_out, u32 room);
+int shsess_was_app(const struct shsess *s);     /* (N6g.6b) a machine it ran was made an app (INIT) */
                                                          /* an app's (GLOS_RUN_SHELL): a login (line 0) or a line run,
                                                             with a terminal or none, in a folder (0: DOS's own) */
 struct shsess *shsess_local(u32 cols, u32 rows, void (*kick)(void *arg), void *arg);    /* the PC's own screen's

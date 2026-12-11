@@ -298,6 +298,7 @@ struct ndm {
     char profile[13];
     u16 root_psp;
     struct app *app;                    /* (N6g.6b) its DPMI client made an app (app_init_machine), or 0 */
+    u8 was_app;                         /* (N6g.6b) ... once, at any time (a desktop job's notification) */
     u32 dos_depth;                      /* (N6g.6b) its DOS's calls open (dos(): dos20/dos21 under way) */
     u32 tick_due;                       /* (N6g.6b) the BIOS's tick (0040:006C) once its timer's last periods are
                                            taken by its handler */
@@ -700,7 +701,15 @@ u32 ndm_id(const struct ndm *m) { return m->id; }
 /* (N6g.6b) its client's app, the API's (api2_call); its interrupts as an app's wait sees them (app.c's irq_due:
    raised on its PIC, or owed by its timer); and how long such a wait may sleep before its timer's next period */
 struct app *ndm_app(const void *m) { return m ? ((const struct ndm *)m)->app : 0; }
-void ndm_app_set(void *m, struct app *a) { if (m) ((struct ndm *)m)->app = a; }
+void ndm_app_set(void *m, struct app *a)
+{
+    if (m) {
+        ((struct ndm *)m)->app = a;
+        ((struct ndm *)m)->was_app |= a != 0;
+    }
+}
+
+int ndm_was_app(const struct ndm *m) { return m->was_app; }
 const char *ndm_prog(const void *m) { return m ? ((const struct ndm *)m)->name : ""; }
 int ndm_on_dos_drives(const void *m) { return m && ((const struct ndm *)m)->vdos; }
 

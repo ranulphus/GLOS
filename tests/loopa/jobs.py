@@ -15913,6 +15913,125 @@ def ndos_desk_case(profile, card):
                                info if bad else ""), not bad
 
 
+def ndos_apps_case(profile, card):
+    """N6g.6b's last step (docs/v1/n6g6-plan.md): [dos] apps_in_machines = on. A GLOS app typed over SSH (APITEST
+    early 7: ends before its INIT, code 7) runs in a machine; RUNTEST, the launcher, is one too. One the desktop's
+    launchers start (GLOS_RUN_HIDDEN, detached: RUNTEST run --detach) runs in a machine with no Terminal (GLOS-JOB
+    desktop app machine): APITEST machine's cases there, made an app, ending 0 with nothing said. One held asleep as
+    an app is in glos ps as a machine's job and glos kill N ends it. One that ends before its INIT with code 5, or
+    with 0 at once, is told (a notification; its last lines in the log). machine = 0 (SYSAPP, APITEST by another
+    name) keeps an app in the system VM, as an app linking DOS-GL (PIPESX, the PIPES saver: kind 3) is, from the
+    desktop too. A batch whose lines run an app goes to a machine; one with a kind 3 line, even skipped, to the system
+    VM (batch_runs_glos). (Kind 3's saver: its system VM session, GLOS-SESSION begin, no machine and no desktop job.)"""
+    tag = "%s-%s" % (profile, card)
+    name = "ndapps-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    cfg = batfile("ndapps-%s/GLOS.CFG" % tag, ["; jobs.py ndos, N6g.6b", "[dos]", "apps_in_machines = on",
+                                               "[program SYSAPP.EXE]", "machine = 0"])
+    appb = batfile("ndapps-%s/APPB.BAT" % tag, ["@echo off", "C:\\TEST\\APITEST.EXE early 0"])
+    savb = batfile("ndapps-%s/SAVB.BAT" % tag, ["@echo off", "goto end", "C:\\TEST\\PIPESX.EXE", ":end",
+                                                "C:\\TEST\\APITEST.EXE early 0"])
+    agent = Agent(name, profile, card, ["--card", "g200",
+                                        "--file", "build/dj/RUNTEST.EXE=/TEST/RUNTEST.EXE",
+                                        "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+                                        "--file", "build/dj/APITEST.EXE=/TEST/SYSAPP.EXE",
+                                        "--file", "build/dj/JOBTOOL.EXE=/TEST/JOBTOOL.EXE",
+                                        "--file", "build/apps/PIPES.SCR=/TEST/PIPESX.EXE",
+                                        "--file", appb + "=/TEST/APPB.BAT", "--file", savb + "=/TEST/SAVB.BAT",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def until(pred, limit=60):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if pred():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def launch(cmd):
+        mark = len(agent.log())
+        rc, o, _ = agent.ssh("C:\\TEST\\RUNTEST.EXE run --detach " + cmd, timeout=120)
+        return mark, rc, o
+
+    def since(mark):
+        return agent.log()[mark:]
+    try:
+        if checks["listen"]:
+            agent.ssh("glos display on")
+            checks["desktop"] = until(lambda: agent.ssh("glos display")[1].startswith("display on mode="))
+            # Typed over SSH: in a machine.
+            mark = len(agent.log())
+            rc, o, _ = agent.ssh("C:\\TEST\\APITEST.EXE early 7", timeout=120)
+            checks["ssh-line"] = rc == 7 and "APITEST early:" in o \
+                and until(lambda: "GLOS-NDOS start prog=APITEST.EXE" in since(mark), 30)
+            # The desktop's: a machine with no Terminal; APITEST machine's cases there.
+            mark, rc, o = launch("C:\\TEST\\APITEST.EXE machine")
+            checks["launcher-machine"] = rc == 0 and "GLOS-NDOS start prog=RUNTEST.EXE" in since(mark)
+            checks["desk-machine"] = until(lambda: re.search(r"GLOS-JOB desktop app machine name=APITEST\.EXE "
+                                                             r"dir=C:\\TEST", since(mark)) is not None, 30) \
+                and until(lambda: re.search(r"GLOS-APP start id=\d+ prog=APITEST\.EXE machine=\d+", since(mark))
+                          is not None, 60)
+            checks["desk-cases"] = until(lambda: re.search(r"GLOS-JOB desktop app end name=APITEST\.EXE code=0 app=1 "
+                                                           r"ms=\d+(?![\d ])", since(mark)) is not None, 300) \
+                and bool(re.search(r"HX-APITEST done pass=(\d\d+) fail=0", since(mark))) \
+                and "GLOS-JOB desktop machine line" not in since(mark) and "told=1" not in since(mark)
+            if not checks["desk-cases"]:
+                info += " desk=%r" % [l for l in since(mark).split("\n") if "ok=0" in l or "GLOS-JOB" in l][:8]
+            # Held asleep as an app: glos ps lists its machine's job, glos kill N ends it.
+            mark, rc, o = launch("C:\\TEST\\APITEST.EXE machine hold")
+            held = until(lambda: "HX-APITEST hold app=" in since(mark), 300)
+            m = re.search(r"job (\d+) running machine C:\\TEST\\APITEST\.EXE machine hold", agent.ssh("glos ps")[1]) \
+                if held else None
+            checks["ps"] = m is not None
+            checks["kill"] = m is not None and agent.ssh("glos kill " + m.group(1))[0] == 0 \
+                and until(lambda: re.search(r"GLOS-JOB desktop app end name=APITEST\.EXE code=\d+ app=1 ms=\d+(?![\d ])",
+                                            since(mark)) is not None, 60)
+            # Ends before its INIT: told (code 5; code 0 at once).
+            mark, rc, o = launch("C:\\TEST\\APITEST.EXE early 5")
+            checks["told-code"] = until(lambda: re.search(r"GLOS-JOB desktop app end name=APITEST\.EXE code=5 app=0 "
+                                                          r"ms=\d+ told=1", since(mark)) is not None, 60) \
+                and "GLOS-JOB desktop app out=APITEST early: C:\\TEST\\NEEDED.DAT can't be opened" in since(mark)
+            mark, rc, o = launch("C:\\TEST\\APITEST.EXE early 0")
+            checks["told-quick"] = until(lambda: re.search(r"GLOS-JOB desktop app end name=APITEST\.EXE code=0 app=0 "
+                                                           r"ms=\d+ told=1", since(mark)) is not None, 60)
+            # machine = 0: the system VM's.
+            mark, rc, o = launch("C:\\TEST\\SYSAPP.EXE early 0")
+            checks["machine0"] = until(lambda: re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSAPP\.EXE early 0"',
+                                                         since(mark)) is not None, 60) \
+                and "GLOS-JOB desktop app" not in since(mark)
+            # Batch files: an app's line in a machine; a kind 3 line (skipped by its GOTO) keeps it the system VM's.
+            mark = len(agent.log())
+            rc, o, _ = agent.ssh("C:\\TEST\\APPB.BAT", timeout=120)
+            checks["bat-app"] = rc == 0 and "GLOS-NDOS start prog=COMMAND.COM" in since(mark)
+            mark = len(agent.log())
+            rc, o, _ = agent.ssh("C:\\TEST\\SAVB.BAT", timeout=120)
+            checks["bat-kind3"] = rc == 0 and "GLOS-NDOS start" not in since(mark)
+            # An app that links DOS-GL (the PIPES saver): the system VM's from the desktop, kind 3.
+            mark, rc, o = launch("C:\\TEST\\PIPESX.EXE")
+            seq = []
+            checks["saver"] = until(lambda: bool(seq.extend(re.findall(r'GLOS-AGENT run seq=(\d+) cmd="C:\\TEST\\'
+                                                                       r'PIPESX\.EXE"', since(mark))) or seq), 60) \
+                and until(lambda: re.search(r"GLOS-SESSION begin n=\d+ prog=PIPESX\.EXE ", since(mark))
+                          is not None, 60) \
+                and "GLOS-NDOS start prog=PIPESX" not in since(mark) and "GLOS-JOB desktop" not in since(mark)
+            if seq:
+                time.sleep(3)
+                agent.ssh("glos kill " + seq[0])
+                time.sleep(3)
+            checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    if bad:
+        info += " log=%r" % [l for l in text.split("\n") if re.search(r"GLOS-(JOB|NDOS (start|end)|SESSION memory)", l)][-14:]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad),
+                               info[:1500] if bad else ""), not bad
+
 def ndos_alt_case(profile, card, mode="13", desk=False):
     """N6f.3 (docs/v1/native-dos.md, N6f): GFXTEST 13 or 4 in a machine, windowed (its picture its own: NDOS FRAME's
     CRCs as ndgfx's), put full-screen on the PC's card by glos ndos full (Alt+Enter's request, as the Terminal's
@@ -21537,6 +21656,9 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
     checks, info, notes = {"listen": agent.listening()}, "", []
     try:
         checks["ver"] = agent.ssh("glos ver")[0] == 0
+        for kv in filter(None, os.environ.get("GUI_CFG", "").split(";")):  # (N6g.6b: e.g. GUI_CFG="dos apps_in_machines
+            checks["cfg"] = checks.get("cfg", True) and agent.ssh("glos config set " + kv)[0] == 0   # on": the
+                                                # scripts' programs in machines)
         checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
         line = ""
         t0 = time.time()
@@ -22190,6 +22312,8 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_memcap_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "desk":       # (NDOS_ONLY=desk: N6g.5 part two's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_desk_case, cases, a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "apps":       # (NDOS_ONLY=apps: N6g.6b's apps_in_machines case alone)
+            return 0 if all(r[1] for r in matrix(ndos_apps_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "dgl":        # (NDOS_ONLY=dgl: DOS-GL in machines on the Matrox cards)
             return 0 if all(r[1] for r in matrix(ndos_dgl_case, NDGL_CASES, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
@@ -22204,6 +22328,7 @@ def main():
             res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
             res += matrix(ndos_auto_case, cases, a.jobs)    # (N6g.4: a machine's AUTOEXECs, its TSRs its own)
             res += matrix(ndos_desk_case, cases, a.jobs)    # (N6g.5 part two: the desktop's DOS programs, a Terminal)
+            res += matrix(ndos_apps_case, [c for c in cases if c[0] == "bf6"], a.jobs)  # (N6g.6b: apps_in_machines)
             res += matrix(ndos_dgl_case, NDGL_CASES, a.jobs)    # (N6g.5: DOS-GL in machines, the Matrox cards)
             res += matrix(ndos_dpmi_case, cases, a.jobs)    # (N6d: a DPMI client in a machine)
             res += matrix(ndos_vds_case, cases, a.jobs)     # (VDS: a bus master's addresses of a machine's memory)

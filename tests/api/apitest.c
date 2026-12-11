@@ -1692,7 +1692,7 @@ static void shell(void)
     static char longtip[80], longtitle[60];
     unsigned char ev[GLOS_EV_MAX];
     struct glos_point bar;
-    unsigned text[1] = { GLOS_CLIP_TEXT }, i;
+    unsigned text[1] = { GLOS_CLIP_TEXT }, i, made;
     glos_handle t, n, n2, many[16];
     char buf[128];
     int r, e, ok, job;
@@ -1732,13 +1732,15 @@ static void shell(void)
     check("tray-props", ok, "r=%d e=%d tip=%s", r, e, buf);
     ok = glos_tray(0, 0) == 0 && glos_error() == GLOS_E_ARGUMENT && glos_tray(icon, longtip) == 0
          && glos_error() == GLOS_E_ARGUMENT;
-    for (i = 0; i < GLOS_TRAY_MAX - 1; i++)
-        ok &= (many[i] = glos_tray(icon, 0)) != 0;
-    ok &= glos_tray(icon, 0) == 0 && glos_error() == GLOS_E_MEMORY;
-    for (i = 0; i < GLOS_TRAY_MAX - 1; i++)
+    for (i = 0; i < GLOS_TRAY_MAX - 1 && (many[i] = glos_tray(icon, 0)) != 0; i++)
+        ;                                       /* (the tray is everybody's: with the desktop up, GLOS's own icons
+                                                   too, so as many as there is room for, N6g.6b) */
+    made = i;
+    ok &= made >= 1 && glos_tray(icon, 0) == 0 && glos_error() == GLOS_E_MEMORY;
+    for (i = 0; i < made; i++)
         ok &= glos_close(many[i]) == 0;
     ok &= glos_close(t) == 0 && glos_close(t) == GLOS_E_HANDLE;
-    check("tray-full", ok, "err=%d", glos_error());
+    check("tray-full", ok, "err=%d made=%u", glos_error(), made);
 
     /* Notifications: closed while shown or waiting; what one may not be; too many. */
     while (glos_event(ev, sizeof ev, 0, 0) > 0) ;
@@ -3878,6 +3880,11 @@ int main(int argc, char **argv)
 {
     char line[64];
     find_home(argv[0]);
+    if (argc > 2 && !strcmp(argv[1], "early")) {  /* (N6g.6b) an app that ends before its INIT: a line, then code N
+                                                   (the desktop's notification of an app that can't start) */
+        printf("APITEST early: C:\\TEST\\NEEDED.DAT can't be opened\n");
+        return atoi(argv[2]);
+    }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
     if (argc > 1 && !strcmp(argv[1], "shell"))

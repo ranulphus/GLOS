@@ -102,6 +102,7 @@ struct shsess {
     /* (N6c) the job is a native machine's instead (a program whose profile says machine = 1, at a terminal, on a
        native boot): its output a stream, then its screen through xterm as it takes it (NDM_SEAMLESS) */
     struct ndm *mjob;
+    u8 was_app;                                 /* (N6g.6b) a machine it ran had an app (INIT) */
     u8 mbuf[2048];
     u8 job_how;                         /* ... how: 'A' a piece of a line taken off and written again under the
                                            notice, 'B' a line ended first, 'P' plainly (the log's, with job_shown) */
@@ -1590,6 +1591,18 @@ static int exe_kind(const char *prog)
    API is the system VM's until N6g.6), and a program that may have a desktop window while the desktop is up
    (DOS-GL's GLWIN window, the system VM's). A name with no folder (as typed, not found yet) is answered by its
    profile and the setting alone. */
+/* (N6g.6b's last step) [dos] apps_in_machines: off by default (the owner turns it on). On, a GLOS app (kind 1) is a
+   program like the rest for machine_wanted: in a machine of its own, its API there (N6g.6). An app that links
+   DOS-GL (kind 3) and DOS-GL's programs (2) stay the system VM's either way: the card's engine is its. */
+static int apps_in_machines(void)
+{
+    char v[8] = "";
+
+    return kcfg_get("dos", "apps_in_machines", v, sizeof v) >= 0 && !strcmp(v, "on");
+}
+
+static int kind_system_vm(int k) { return k == 2 || k == 3 || (k == 1 && !apps_in_machines()); }
+
 static int machine_wanted(const char *prog)
 {
     const char *b = strrchr(prog, '\\'), *name = b ? b + 1 : prog;
@@ -1605,10 +1618,11 @@ static int machine_wanted(const char *prog)
     if (!b)
         return 1;
     k = exe_kind(prog);
-    return !(k == 1 || k == 2 || k == 3);       /* (a GLOS app; a DOS-GL program, desktop or not: the owner's of
-                                                   2026-12-09, as DOS-GL's cache and AGP requests are the GLOS API's,
-                                                   the system VM's until N6g.6: in a machine its rings ran cached and
-                                                   AGP off, FW1 -18.7%, GLQuake -3.4% on bench A's G400) */
+    return !kind_system_vm(k);                  /* (a GLOS app but with apps_in_machines on; a DOS-GL program, desktop
+                                                   or not, and an app that links DOS-GL: the owner's of 2026-12-09, as
+                                                   DOS-GL's cache and AGP requests are the GLOS API's, the system VM's
+                                                   until N6g.6c: in a machine its rings ran cached and AGP off, FW1
+                                                   -18.7%, GLQuake -3.4% on bench A's G400) */
 }
 
 /* (N6g.5) The environment a machine the shell starts is given: the session's whole one (the system VM's program had
@@ -1684,7 +1698,8 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
    runner runs its programs from a RUN.BAT, which went into a COMMAND.COM machine with them inside: no write-combining,
    no AGP, a machine's clock (PilotIslands' PILOTIS on bench A, 2026-12-10: wc=-2 agp=0x). Each line's first word,
    after an @, beside the batch file first (C:\TEST\X.EXE, as the runner ships them), else where the shell finds it
-   (DOS's own commands none); its first 4 KB, 64 lines. 1 if one is, else 0. */
+   (DOS's own commands none); its first 4 KB, 64 lines. 1 if one is, else 0. (N6g.6b) Kinds as machine_wanted's:
+   an app's (1) keeps the batch in a machine with [dos] apps_in_machines on, an app linking DOS-GL's (3) never. */
 static int batch_runs_glos(struct shsess *s, const char *bat)
 {
     const char *rest, *b = strrchr(bat, '\\');
@@ -1693,7 +1708,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
     char *t, *w, *p;
     long n = -1;
     u32 i = 0, j, lines, dl = b ? (u32)(b - bat) + 1 : 0;
-    int k = 0;
+    int k = 0, sys = 0;
 
     if (!v || !(f = kmalloc(sizeof *f)))
         return 0;
@@ -1706,9 +1721,10 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
         n = fsv_read(f, t, 4096);
         fsv_close(f);
     }
-    for (lines = 0; n > 0 && i < (u32)n && lines < 64 && !k; lines++) {   /* (till a GLOS kind: 1, 2 or 3) */
+    for (lines = 0; n > 0 && i < (u32)n && lines < 64 && !sys; lines++) {  /* (till a system VM's kind) */
         u32 e = i;
 
+        k = 0;
         while (e < (u32)n && t[e] != '\n' && t[e] != '\r')
             e++;
         while (i < e && (t[i] == ' ' || t[i] == '\t' || t[i] == '@'))
@@ -1726,6 +1742,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
             }
             if (!k && sh_line_program(&s->sh, w, p, SH_PATH) == 0)
                 k = exe_kind(p);
+            sys = kind_system_vm(k);
         }
         i = e;
         while (i < (u32)n && (t[i] == '\n' || t[i] == '\r'))
@@ -1733,7 +1750,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
     }
     kfree(t);
     kfree(f);
-    return k == 1 || k == 2 || k == 3;
+    return sys;
 }
 
 static int line_machine(struct shsess *s, const char *command, const char *name)
@@ -1972,6 +1989,7 @@ static void mjob_turn(struct shsess *s)
     s->nahead = (u8)ndm_unread(s->mjob, s->ahead, sizeof s->ahead);    /* (typed ahead and never read: the
                                                    shell's, as an agent job's are) */
     s->ahead_at = 0;
+    s->was_app |= (u8)ndm_was_app(s->mjob);
     ndm_free(s->mjob);
     s->mjob = 0;
     s->job_on = 0;
@@ -3108,6 +3126,36 @@ int shsess_desktop_line(const char *command, const char *dir, int full, char *ou
     return strlen(out) < room - 1;
 }
 
+/* (N6g.6b's last step; GLOS's (a) of 2026-12-11) A GLOS app the desktop starts (api2job's), by its whole path, that
+   runs in a machine of its own: [dos] apps_in_machines on, its EXE's kind 1 (an app linking DOS-GL, 3, stays the
+   system VM's), and machine_wanted (its profile's machine = 0 and direct = 1, [dos] machines = off, keep it there).
+   Its line is a session's with no terminal (shsess_app, cols 0): no Terminal window, the app's windows its own.
+   1 and its folder in dir_out (dir, else its own folder, as shsess_desktop_line's); 0: as before. */
+int shsess_desktop_app(const char *command, const char *dir, char *dir_out, u32 room)
+{
+    char path[SH_PATH];
+    const char *e, *b;
+    u32 n;
+
+    while (*command == ' ')
+        command++;
+    for (n = 0; command[n] && command[n] != ' ' && n < sizeof path - 1; n++)
+        path[n] = command[n];
+    path[n] = 0;
+    if (!vdos_on() || !cmdcom_path() || !(vm.bi->flags & BI_F_AGENT) || path[0] == 0 || path[1] != ':'
+        || path[2] != '\\' || !(b = strrchr(path, '\\')) || !(e = strrchr(b, '.'))
+        || !(same_word(e, ".EXE") || same_word(e, ".COM")) || !apps_in_machines() || exe_kind(path) != 1
+        || !machine_wanted(path))
+        return 0;
+    if (dir && dir[0])
+        sh_fmt(dir_out, room, "%s", dir);
+    else {
+        n = (u32)(b - path) > 2 ? (u32)(b - path) : 3;      /* (its own folder: "C:\\GLOS", "C:\\") */
+        sh_fmt(dir_out, room, "%.*s", (int)n, path);
+    }
+    return strlen(dir_out) < room - 1;
+}
+
 struct shsess *shsess_exec(const char *line, void (*kick)(void *), void *arg) { return make(0, 0, line, 0, kick, arg); }
 
 static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir, void (*kick)(void *), void *arg)
@@ -3299,6 +3347,8 @@ u32 shsess_term_write(struct shsess *s, const u8 *d, u32 n)    /* what there is 
     }
     return n;
 }
+
+int shsess_was_app(const struct shsess *s) { return s->was_app; }
 
 int shsess_ended(const struct shsess *s, int *code)
 {

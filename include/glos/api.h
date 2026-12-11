@@ -885,7 +885,11 @@ struct glos_job_run {
                                    Terminal window of its own instead (TERM -close: the job TERM's, its end and exit
                                    code the program's, nothing READ), full-screen from its start where its profile
                                    says screen = full or the app is full-screen (TERM -full). For a program's output,
-                                   GLOS_RUN_SHELL with no terminal */
+                                   GLOS_RUN_SHELL with no terminal. (N6g.6b) With [dos] apps_in_machines on, a GLOS
+                                   app (not one linking DOS-GL) by its whole path runs in a machine of its own with no
+                                   Terminal when detached, nobody's (a notification if it ends before its INIT, with
+                                   a code not 0 or at once); not detached, the system VM's as before (its job the
+                                   agent's: STATUS's id is glos_programs' job) */
 #define GLOS_RUN_WINDOW    1    /* its console is the app's to show (a text window): what it writes to the screen
                                    is READ as bytes, WRITE types its keys; full-screen if it wants the screen */
 #define GLOS_RUN_FULL      2    /* as WINDOW, full-screen from the start */

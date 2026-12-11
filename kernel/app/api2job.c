@@ -77,12 +77,13 @@ static void shjob_kick(void *arg)
     irq_restore(f);
 }
 
+static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size, const char *line,
+                     const char *dir, int full);
+
 static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size)
 {
     static char line[512];                      /* (the shell's longest line; no wait while it is used) */
     char dir[80] = "";
-    struct shjob *j;
-    u32 i, f;
     int has;
     if ((q->flags & ~(u32)GLOS_RUNF_FULL_START) || q->env || q->profile || q->in || q->out || q->err || q->cols > 500
         || q->rows > 200
@@ -95,6 +96,16 @@ static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(vm.bi->flags & BI_F_AGENT))           /* (GLOS /RUN: there is no DOS server for a session) */
         return a2_fail(tf, GLOS_E_REFUSED);
+    return shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0);
+}
+
+/* A session as a's job, its handle written back in q (RUN's answer). */
+static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size, const char *line,
+                     const char *dir, int full)
+{
+    struct shjob *j;
+    u32 i, f;
+
     f = irq_save();
     for (i = 0; i < SH_JOBS && shjobs[i].a; i++)
         ;
@@ -106,8 +117,10 @@ static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q
     j = &shjobs[i];
     j->told = j->was_done = 0;
     j->t0 = timer_ticks();
-    j->s = shsess_app(q->cols, q->rows, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0,
-                      shjob_kick, j);
+    f = irq_save();                             /* (j->s set before its thread's first kick: shsess_app's own
+                                                   irq_save keeps interrupts off to here) */
+    j->s = shsess_app(q->cols, q->rows, line, dir, full, shjob_kick, j);
+    irq_restore(f);
     f = irq_save();                             /* (the desktop's thread looks handles up for its events) */
     q->handle = j->s ? handle_new(&a->v2->h, GLOS_HK_JOB, (void *)(SH_OBJ | i)) : 0;
     irq_restore(f);
@@ -173,6 +186,125 @@ static void shell_end(struct shjob *j)
     }
 }
 
+/* ---- (N6g.6b's last step; GLOS's (a) of 2026-12-11) A GLOS app the desktop starts, detached, with [dos]
+   apps_in_machines on: its line a session's with no terminal (its machine's job: glos ps under the program's name,
+   glos kill reaching it), read by nobody. Its last DJ_TAIL bytes are kept; if it ends before it was made an app (no
+   INIT, or INIT refused) with a code not 0 or within DJ_QUICK ticks, a notification says so (its name, its code, its
+   last line) and the log has the whole tail: a double-click that can't start (a missing file, memory) isn't
+   silent. Only its session's thread kicks it (stream_bytes from mjob_turn, job_turn, ext_turn and the shell's
+   output; shsess_term_write is a terminal's, which this session has none of): its last kick, after s->ended, frees j
+   and s here, and that thread then calls thread_exit() with kick and kick_arg in locals, touching s no more (GLOS's
+   review, 2026-12-11). A caller of this kick from any other thread must keep to that. */
+#define DJ_TAIL  1024
+#define DJ_QUICK (3 * 1024)
+struct deskjob {
+    struct shsess *s;
+    u32 t0, n;                                  /* (n: every byte it wrote; the last DJ_TAIL are in tail) */
+    u8 done;
+    char name[13];
+    u8 tail[DJ_TAIL];
+};
+
+/* The tail's last line with something in it, from its end: at most room - 1 bytes of it, printable. */
+static void deskjob_last(const struct deskjob *j, char *out, u32 room)
+{
+    u32 have = j->n < DJ_TAIL ? j->n : DJ_TAIL, e = have, b, k = 0;
+    u8 c;
+
+    while (e && ((c = j->tail[(j->n - have + e - 1) % DJ_TAIL]) == '\r' || c == '\n' || c == ' '))
+        e--;
+    for (b = e; b && (c = j->tail[(j->n - have + b - 1) % DJ_TAIL]) != '\r' && c != '\n'; b--)
+        ;
+    if (e - b > room - 1)
+        b = e - (room - 1);                     /* (its end: what went wrong is said last) */
+    for (; b < e; b++) {
+        c = j->tail[(j->n - have + b) % DJ_TAIL];
+        out[k++] = c >= ' ' && c < 0x7F ? (char)c : ' ';
+    }
+    out[k] = 0;
+}
+
+static void deskjob_kick(void *arg)
+{
+    struct deskjob *j = arg;
+    u8 buf[128];
+    char line[96], text[128];
+    u32 n, i, ms;
+    int code = 0, stream, bad;
+
+    if (!j->s || j->done)
+        return;
+    for (stream = 0; stream < 2; stream++)
+        while ((n = shsess_read(j->s, stream, buf, sizeof buf)) != 0)
+            for (i = 0; i < n; i++)
+                j->tail[j->n++ % DJ_TAIL] = buf[i];
+    if (!shsess_ended(j->s, &code))
+        return;
+    j->done = 1;
+    ms = (timer_ticks() - j->t0) * 1000 / 1024;
+    bad = !shsess_was_app(j->s) && (code != 0 || timer_ticks() - j->t0 < DJ_QUICK);
+    kprintf("GLOS-JOB desktop app end name=%s code=%d app=%d ms=%u%s\n", j->name, code, shsess_was_app(j->s), ms,
+            bad ? " told=1" : "");
+    if (bad) {
+        u32 have = j->n < DJ_TAIL ? j->n : DJ_TAIL, at = 0, k;
+        char out[100];
+
+        while (at < have) {                     /* (its tail to the log, a line at a time) */
+            for (k = 0; at < have && k < sizeof out - 1; at++) {
+                u8 c = j->tail[(j->n - have + at) % DJ_TAIL];
+                if (c == '\n')
+                    break;
+                if (c != '\r')
+                    out[k++] = c >= ' ' && c < 0x7F ? (char)c : '.';
+            }
+            at++;
+            out[k] = 0;
+            if (k)
+                kprintf("GLOS-JOB desktop app out=%s\n", out);
+        }
+        deskjob_last(j, line, sizeof line);
+        if (code)
+            ksnprintf(text, sizeof text, "It ended with code %d before it started.%s%s", code, line[0] ? " " : "",
+                      line);
+        else
+            ksnprintf(text, sizeof text, "It ended at once, before it started.%s%s", line[0] ? " " : "", line);
+        desk_notify_own(j->name, text);
+    }
+    shsess_free(j->s);                          /* (ended: its memory goes now) */
+    j->s = 0;
+    kfree(j);
+}
+
+/* Started: 0, else GLOS_E_. */
+static int deskjob_start(const char *cmd, const char *dir)
+{
+    struct deskjob *j = kmalloc(sizeof *j);
+    const char *p = cmd, *b;
+    u32 f, n;
+
+    if (!j)
+        return GLOS_E_MEMORY;
+    memset(j, 0, sizeof *j);
+    while (*p == ' ')
+        p++;
+    for (n = 0; p[n] && p[n] != ' '; n++)
+        ;
+    for (b = p + n; b > p && b[-1] != '\\'; b--)
+        ;
+    n = (u32)(p + n - b) < sizeof j->name ? (u32)(p + n - b) : sizeof j->name - 1;
+    memcpy(j->name, b, n);
+    j->t0 = timer_ticks();
+    f = irq_save();                             /* (j->s set before its thread's first kick) */
+    j->s = shsess_app(0, 0, cmd, dir, 0, deskjob_kick, j);
+    irq_restore(f);
+    if (!j->s) {
+        kfree(j);
+        return GLOS_E_MEMORY;
+    }
+    kprintf("GLOS-JOB desktop app machine name=%s dir=%s\n", j->name, dir);
+    return 0;
+}
+
 static int run(struct app *a, struct trapframe *tf)
 {
     static struct krun r;                   /* (what the agent takes; no wait while it is used) */
@@ -219,6 +351,16 @@ static int run(struct app *a, struct trapframe *tf)
            app starting it is full-screen itself. (WINDOW and FULL are an app's own console, which it reads: as
            before) */
         static char term[1024];                 /* (no wait while it is used, as cmd) */
+        if (detach && strlen(cmd) < 511 /* (SH_LINE) */ && shsess_desktop_app(cmd, r.dir, term, sizeof term)) {
+            /* (detached alone: an app that keeps its job's handle finds the program by the agent's number for it,
+               glos_programs' job = STATUS's id: gui_preview's embedding; a session's job has none, so those stay
+               the agent's, the system VM's, as before) */
+            if ((e = deskjob_start(cmd, term)) != 0)
+                return a2_fail(tf, (u32)e);
+            q.id = 0;
+            q.handle = 0;
+            return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+        }
         if (shsess_desktop_line(cmd, r.dir, desk_app_full(a), term, sizeof term)) {
             kprintf("GLOS-JOB desktop machine line=\"%s\"\n", term);
             strcpy(cmd, term);                  /* (TERM is an app: its window its own) */

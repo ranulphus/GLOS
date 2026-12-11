@@ -387,3 +387,30 @@ is asked first, as now.
   program's name, glos kill reaching the machine). Nothing being on the screen: a program that ends before it is an
   app (no INIT, or INIT refused) with a code not 0, or within a few seconds, is said in a notification (its name,
   its code, its last output lines: the job's last ~1 KB kept), so a double-click that can't start isn't silent.
+
+### Step 8b as built: [dos] apps_in_machines (ROSS 2026-12-11; off until the owner turns it on)
+
+- cfg.c: `[dos] apps_in_machines = off|on` (off), the DOS page's last row, "&GLOS apps in machines" (G: free there
+  beside AUTOEXEC's A, Memory's M, every's E and Apply's P). [dos] machines = off still wins (only machine = 1's).
+- shsess.c: `kind_system_vm(k)` is 2, 3, and 1 while the setting is off; machine_wanted and batch_runs_glos (each
+  line's kind from 0 again; the scan stops at a system VM's kind) ask it. A line typed over SSH or in a Terminal that
+  starts an app runs it in a machine with the setting on; a batch whose lines start apps runs in a COMMAND.COM
+  machine; one with an app linking DOS-GL, or DOS-GL's program, stays the system VM's.
+- The desktop's launchers (GLOS_RUN_HIDDEN by a whole path, api2job's run): `shsess_desktop_app` (setting on, an
+  .EXE or .COM of kind 1, machine_wanted) before shsess_desktop_line's Terminal. Detached (Files, the Start menu,
+  Help): `deskjob_start`, the line a session's with no terminal (shsess_app, cols 0) in its folder (the one asked,
+  else its own), nobody's; its machine a job (ndm_job: glos ps `job N running machine LINE`, glos kill N). The
+  session's kicks keep its last 1 KB; at its end, if its machine was never made an app (ndm's was_app, set by
+  ndm_app_set at INIT, read by mjob_turn before ndm_free: shsess_was_app) and its code isn't 0 or it ended within
+  3 s, the log has `told=1` and its lines (`GLOS-JOB desktop app out=`) and desk_notify_own says so (title its name,
+  text its code and its last line). Not detached (Games, a preview: the app keeps its job's handle and finds the
+  program by the agent's number, glos_programs' job = STATUS's id, gui_preview's embedding): the system VM's as
+  before, the agent's (a session's job, tried first, had no number: GUITEST's preview never embedded, GLOS-review
+  run with the setting on). An app linking DOS-GL, machine = 0, direct = 1: the system VM's as before (the agent).
+- A machine's app's FS drives call counts the floppies by the PC's equipment word (0040:0010): its machine's says
+  none (0820h), though its DOS has the PC's floppies (N6g.2); the file dialogs had no A: with the setting on.
+- Check: ndos's `ndapps` (bf6, NDOS_ONLY=apps): an app typed over SSH in a machine; RUNTEST the launcher in one;
+  APITEST machine started by the desktop, its cases there, no Terminal, nothing told; held, in glos ps, glos kill
+  N; APITEST early 5 / early 0 (a new mode: a line, then its code, before INIT) told; SYSAPP (machine = 0) the
+  agent's; APPB.BAT in a machine, SAVB.BAT (a kind 3 line skipped by GOTO) the system VM's; the PIPES saver from
+  the desktop the agent's, its system VM session (GLOS-SESSION begin), no machine.

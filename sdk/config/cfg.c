@@ -279,8 +279,12 @@ const struct cfg_key cfg_schema[] = {
       "some fail with more. GLOS apps and DOS-GL's programs have no limit; a program's profile may say otherwise; "
       "none: no limit" },
     { "dos", "machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "Machine for &every program",
-      "Natively, each DOS program in a machine of its own (not GLOS's apps, direct mode, DOS-GL's desktop windows or "
-      "machine = 0); off: only machine = 1's" },
+      "Natively, each DOS program in a machine of its own (not GLOS's apps but as below, direct mode, DOS-GL's "
+      "programs or machine = 0); off: only machine = 1's" },
+    /* (N6g.6b, the owner's: off until the owner turns it on) */
+    { "dos", "apps_in_machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&GLOS apps in machines",
+      "With machines for every program: GLOS's apps too, each in a machine of its own (not those using the card's "
+      "engine through DOS-GL, nor machine = 0's); off: GLOS's apps in the system VM" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },

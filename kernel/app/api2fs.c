@@ -596,7 +596,10 @@ static void details(u32 seg, struct glos_fs_drive *d)
 static void drives_batch(struct app *a, void *arg)
 {
     struct drives_job *j = arg;
-    u32 seg, equip = dl_rd16(0x410), floppies = equip & 1 ? ((equip >> 6) & 3) + 1 : 0, l;
+    u32 seg, equip = a->machine ? vm_rd16(0x410) : dl_rd16(0x410), floppies = equip & 1 ? ((equip >> 6) & 3) + 1 : 0, l;
+                                        /* (N6g.6b: a machine's app the PC's floppies, which its machine's DOS has,
+                                           N6g.2, though its BIOS data says none: GUI_CFG apps_in_machines' file
+                                           dialogs had no A:) */
     (void)a;
     if (!(seg = low_get(LOW_PARAS))) {
         j->error = GLOS_E_MEMORY;
