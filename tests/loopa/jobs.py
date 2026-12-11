@@ -293,7 +293,13 @@ class Background(subprocess.Popen):
 # own files where the case has them (C:\TEST: the loader's command line says so); a case that can't be made one
 # (GLOS.EXE /RUN, /ROUNDTRIP, HIMEM's XMS mode, the DOS's COMMAND.COM under GLOS, a game's own disk, no GLOS at
 # all) is hosted only, and skipped.
-NATIVE = os.environ.get("LOOPA_NATIVE", "") not in ("", "0")   # (merge-gate.sh: 1 unless LOOPA_NATIVE=0, N7)
+# (Hosted mode's end, step 7a, 2026-12-11: every case natively; RetroGPU's Loop A drops its glosshell boots and
+# run.py --wrap, which a hosted run needed, so LOOPA_NATIVE=0 is no longer honoured. The hosted halves of the cases
+# below go with GLOS.EXE in step 7.)
+NATIVE = True
+if os.environ.get("LOOPA_NATIVE", "") == "0":
+    print("jobs.py: LOOPA_NATIVE=0 ignored: hosted runs are retired (hosted mode's end, step 7a); native it is",
+          file=sys.stderr)
 NATIVE_FLAGS = ("/DIRECT", "/NOVME", "/VERBOSE", "/DPMITRACE", "/SELFTEST", "/GDB", "/AGENT", "/CACHE=", "/STUBPAGE=",
                 "/SHAREIRQ", "/RTLCPLUS")       # (/SHAREIRQ, /RTLCPLUS: the native loader parses them as GLOS.EXE
                                                 # does, its flag_arg: D4; hosted mode's end, step 6)

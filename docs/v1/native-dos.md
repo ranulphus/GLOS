@@ -2560,6 +2560,12 @@ step 3, not with this step. What goes is a thinner layer:
      C+ cases (ssh, reboot, net) run natively; `restart_case` (RUN.BAT's loop) isn't listed natively, `softrestart`
      being glos restart's native case. What is left hosted only is step 7's: loopa-hosted, loopa-m1, and the
      hosted branches inside cases, which go with GLOS.EXE.
+   - **Step 7a (2026-12-11): GLOS's tools off the hosted boots,** so that RetroGPU's step 5 (its glosshell boots
+     and run.py --wrap retired) breaks nothing of GLOS's: jobs.py is native only (LOOPA_NATIVE=0 said and
+     ignored), tools/gate/run.py native only (its program and script cells were already made native disks'
+     there), survey.py's glos variants and tools/m4c-games.sh on its own (and make loopa-m4c-games) refuse with
+     a line saying the gate runs them natively. The hosted halves inside jobs.py's cases go with GLOS.EXE below.
+   - **The install media native (#67, ROSS's step 3's last part, taken by GLOS 2026-12-11):** see 3 above.
 7. **The removal itself** (GLOS, last): the loader's non-NATIVE build and `make`'s GLOS.EXE, and the kernel's
    hosted branches above, with the full gate. The doubtful parts are decided there: `/ROUNDTRIP` (the native loader
    takes it), `[memory] stub_page` and DOWN (a page above 640 KB for a DOS's stub), NDOS's native-volume commands,

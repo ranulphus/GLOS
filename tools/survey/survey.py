@@ -159,6 +159,10 @@ def jobs(suite):
 
 def run_job(name, spec, variant):
     """Run one job in one variant; copies its results to out/survey/NAME/VARIANT/."""
+    if variant.startswith("glos"):              # (hosted mode's end, step 7a, 2026-12-11: GLOS as DOS's shell, the
+        print("survey: %s/%s: hosted GLOS runs are retired (RetroGPU's glosshell boots are gone); "   # glosshell boot,
+              "tools/gate/run.py runs GLOS natively" % (name, variant), file=sys.stderr)   # is no more)
+        return None
     dest = os.path.join(OUT, name, variant)
     shutil.rmtree(dest, ignore_errors=True)
     env = dict(os.environ)

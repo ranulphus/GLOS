@@ -18,6 +18,13 @@
 # [shell] options = /DIRECT, from the same place. GLOS_BIN: another such
 # place (inside the cache, which the dev container mounts).
 set -u
+# (Hosted mode's end, step 7a, 2026-12-11: GLOS as DOS's shell, the glosshell boot, is gone from RetroGPU's Loop A.
+# Run as tools/gate/run.py's script cells, natively, its run.py calls are written out (LOOPA_ARGS_OUT) and made
+# native disks' there; run on its own, as a hosted run, it stops.)
+if [ -z "${LOOPA_ARGS_OUT:-}" ]; then
+    echo "m4c-games.sh: hosted GLOS runs are retired; tools/gate/run.py runs these natively" >&2
+    exit 2
+fi
 GLOS=$(cd "$(dirname "$0")/.." && pwd)
 CACHE=${MGA_CACHE:-$HOME/.cache/mga-glide}
 MGA_TREE=${M4C_MGA:-${RETROGPU:-$HOME/RetroGPU}}

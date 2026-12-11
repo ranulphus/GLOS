@@ -129,7 +129,7 @@ survey.SUITES.setdefault("quake2", dict(kind="script", cwd=PORTS, cmd=["tools/qu
 # HIMEMX boots are not native runs (said, not failed). Quake 2 natively is its map run with no DOSLFN (GLOS's
 # own DOS answers 71A0h) and its console to C:\OUT\Q2OUT.TXT, which must not say "Long file name support not
 # detected" (q2dos's Sys_DetectLFN, seen in a hosted FreeDOS run): GLOS's long names, by a real program.
-NATIVE = False
+NATIVE = True                                   # (hosted mode's end, step 7a, 2026-12-11: native only; --native kept)
 sys.path.insert(0, os.path.join(ROOT, "tests", "loopa"))
 import jobs as loopa_jobs  # noqa: E402
 Q2_NATIVE = dict(kind="run", cwd=PORTS, args=[
@@ -581,7 +581,7 @@ def main():
     ap.add_argument("--native", action="store_true", help="GLOS's runs on native disks (N7; LOOPA_NATIVE=1 too)")
     a = ap.parse_args()
     global NATIVE
-    NATIVE = a.native or bool(os.environ.get("LOOPA_NATIVE"))
+    NATIVE = True                               # (step 7a: the glosshell boots are gone from RetroGPU's Loop A)
     if a.action == "list":
         for c in JOBS:
             print("  %-16s jobs     %s" % (c[0], c[3]))

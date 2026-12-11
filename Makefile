@@ -1101,7 +1101,7 @@ loopa-hdpmireg: all dos-tests m4c-inputs check-deps
 loopa-ecm: all dos-tests m4c-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ecm --boot default -j $(JOBS)
 loopa-m4c-games: glos-cache check-deps
-	$(Q)tools/m4c-games.sh
+	@echo "loopa-m4c-games: hosted GLOS runs are retired (hosted mode's end, step 7a): make gate runs them natively"; exit 2
 loopa-m4c: loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games
 # M4d: DPMICONF-16 against HDPMI16 and HDPMI16i (all six profile and boot combinations), and TPX (Turbo
 # Pascal 7's IDE on Borland's RTM) compiling and running a program, without GLOS and under it.

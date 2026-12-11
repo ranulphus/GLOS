@@ -27,8 +27,8 @@
 # choice of 2026-11-17, after a gate's 5 GB helped the kernel's OOM killer end another project's job there). There
 # the gate's processes are also the first the OOM killer ends (LOOPA_OOM_FIRST, tests/loopa/jobs.py).
 # LOOPA_NATIVE: every suite's cases on native boots (jobs.py's NATIVE: those that need a DOS under GLOS skipped),
-# here and there (docs/v1/native-dos.md, N7): the gate's default since 2026-12-01; LOOPA_NATIVE=0 for the hosted
-# boots (GLOS.EXE from FreeDOS), as the gate was before.
+# here and there (docs/v1/native-dos.md, N7): the gate's default since 2026-12-01, and the only way since hosted
+# mode's end, step 7a (2026-12-11): LOOPA_NATIVE=0 is no longer honoured (RetroGPU's glosshell boots are gone).
 set -euo pipefail
 # (The whole of it is read before any of it runs, in these braces: a script changed on disk while it waits,
 # by an edit or a checkout, would go on from the wrong place.)
