@@ -1702,13 +1702,19 @@ static void shell(void)
     memset(longtip, 'x', sizeof longtip - 1);
     memset(longtitle, 'y', sizeof longtitle - 1);
 
-    /* The shell: one of GLOS's own programs (this one is in GLOS's folder); the bare desktop's drops are its. */
-    r = glos_shell(1);
-    e = glos_shell(1);
-    ok = r == 0 && e == 0 && glos_dnd_target(0, GLOS_DND_COPY, text, 1) == 0 && glos_dnd_target(0, 0, 0, 0) == 0;
-    check("shell-on", ok, "r=%d e=%d", r, e);
-    r = glos_shell(0);
-    check("shell-off", r == 0 && glos_dnd_target(0, GLOS_DND_COPY, text, 1) == GLOS_E_REFUSED, "r=%d", r);
+    /* The shell: one of GLOS's own programs (this one is in GLOS's folder); the bare desktop's drops are its. (In a
+       native machine the shell is the system VM's: refused, N6g.6b; the rest of SHELL is any app's.) */
+    if (in_machine) {
+        r = glos_shell(1);
+        check("shell-machine", r == GLOS_E_REFUSED, "r=%d", r);
+    } else {
+        r = glos_shell(1);
+        e = glos_shell(1);
+        ok = r == 0 && e == 0 && glos_dnd_target(0, GLOS_DND_COPY, text, 1) == 0 && glos_dnd_target(0, 0, 0, 0) == 0;
+        check("shell-on", ok, "r=%d e=%d", r, e);
+        r = glos_shell(0);
+        check("shell-off", r == 0 && glos_dnd_target(0, GLOS_DND_COPY, text, 1) == GLOS_E_REFUSED, "r=%d", r);
+    }
 
     check("point-bad", glos_point(0, &bar) == GLOS_E_ARGUMENT && glos_point(6, &bar) == GLOS_E_ARGUMENT, 0);
 
@@ -3854,6 +3860,8 @@ static int machine_mode(int hold)
     settings();                                 /* (N6g.6b) SETTINGS and IDLE: GLOS.CFG's, the PC's (as the system
                                                    VM's apps change them) */
     clipboard();                                /* (N6g.6b) CLIP: the desktop's clipboard */
+    shell();                                    /* (N6g.6b) SHELL but DESKTOP: the tray, notifications, Help, opening,
+                                                   the Start menu's entries */
     snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
     com1(line);
     if (hold) {                                 /* (machine hold) asleep as an app until GLOS ends it: glos exit's

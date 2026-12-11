@@ -533,8 +533,9 @@ static int assoc_do(struct app *a, struct trapframe *tf, char *out, char *secs)
 int api2_shell(struct app *a, struct trapframe *tf, u32 n)
 {
     switch (GLOS_FN(GLOS_AREA_SHELL, n)) {
-    case GLOS_SHELL_DESKTOP:
-        return desktop(a, tf);
+    case GLOS_SHELL_DESKTOP:                    /* (N6g.6b: the app that is the shell is the system VM's; the rest of
+                                                   SHELL is an app's asking of the shell, a machine's app's too) */
+        return app_in_machine(a) ? a2_fail(tf, GLOS_E_REFUSED) : desktop(a, tf);
     case GLOS_SHELL_TRAY:
         return tray(a, tf);
     case GLOS_SHELL_NOTIFY:

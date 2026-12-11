@@ -186,8 +186,9 @@ static void t_glos_kind(void)
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, 8) == -1, "a buffer too small: -1");
     memcpy(img + 2048 + 0x500 + 4096 - 4, "GLOS-GLW", 9);         /* (DOS-GL's alone: 2) */
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 2, "DOS-GL's mark alone: 2");
-    memcpy(img + 2048 + 0x500 + 0x40, mark, sizeof mark);           /* (both: the app's wins) */
-    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 1, "both marks: an app");
+    memcpy(img + 2048 + 0x500 + 0x40, mark, sizeof mark);           /* (both: an app that links DOS-GL, N6g.6b) */
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == 3, "both marks: an app linking DOS-GL, 3");
+    CHECK(dos_exe_glos_kind(rd, 0, kbuf, 64) == 3, "... and with a small buffer");
     fail_reads = 1;
     CHECK(dos_exe_glos_kind(rd, 0, kbuf, sizeof kbuf) == -1, "a read that fails: -1");
     fail_reads = 0;

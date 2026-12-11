@@ -1605,7 +1605,7 @@ static int machine_wanted(const char *prog)
     if (!b)
         return 1;
     k = exe_kind(prog);
-    return !(k == 1 || k == 2);                 /* (a GLOS app; a DOS-GL program, desktop or not: the owner's of
+    return !(k == 1 || k == 2 || k == 3);       /* (a GLOS app; a DOS-GL program, desktop or not: the owner's of
                                                    2026-12-09, as DOS-GL's cache and AGP requests are the GLOS API's,
                                                    the system VM's until N6g.6: in a machine its rings ran cached and
                                                    AGP off, FW1 -18.7%, GLQuake -3.4% on bench A's G400) */
@@ -1706,7 +1706,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
         n = fsv_read(f, t, 4096);
         fsv_close(f);
     }
-    for (lines = 0; n > 0 && i < (u32)n && lines < 64 && k != 1 && k != 2; lines++) {
+    for (lines = 0; n > 0 && i < (u32)n && lines < 64 && !k; lines++) {   /* (till a GLOS kind: 1, 2 or 3) */
         u32 e = i;
 
         while (e < (u32)n && t[e] != '\n' && t[e] != '\r')
@@ -1724,7 +1724,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
                     memcpy(p + dl + j, ".EXE", 5);
                 k = exe_kind(p);
             }
-            if (k != 1 && k != 2 && sh_line_program(&s->sh, w, p, SH_PATH) == 0)
+            if (!k && sh_line_program(&s->sh, w, p, SH_PATH) == 0)
                 k = exe_kind(p);
         }
         i = e;
@@ -1733,7 +1733,7 @@ static int batch_runs_glos(struct shsess *s, const char *bat)
     }
     kfree(t);
     kfree(f);
-    return k == 1 || k == 2;
+    return k == 1 || k == 2 || k == 3;
 }
 
 static int line_machine(struct shsess *s, const char *command, const char *name)

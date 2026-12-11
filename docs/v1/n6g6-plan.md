@@ -337,3 +337,53 @@ bytes done), set at the cut and taken by a call made again of the same kind with
 - GLOS's notes on step 7: a call made in a handler while a record is kept waits its whole time, uncut (handlers
   shouldn't make long network calls); with the unlocking's dialog open across a cut, another app's request meets a
   busy dialog, as before. Reviewed and approved by GLOS.
+
+### N6g.6b's last step: [dos] apps_in_machines (design, ROSS 2026-12-11, for GLOS's review; the owner turns it on)
+
+Off by default. On, a GLOS app (its EXE's GLOS-APP mark, kind 1) runs in a native machine of its own as a plain
+DOS program does since N6g.5, its API there (steps 1-7); DOS-GL programs (kind 2) and GLOS_RUN_EXCLUSIVE jobs stay
+the system VM's (the owner's "DOS-GL in system VM"); `[program X] machine = 0` keeps any app in the system VM, and
+is asked first, as now.
+
+1. The setting: [dos] apps_in_machines = off|on in cfg.c's schema (the Control Panel's DOS page). A new setting
+   shifts the settings' CP masks: gui-goldens regenerated and the control-panel cases run with it.
+2. Where a kind 1 goes to the system VM today, it goes to a machine when on:
+   - shsess.c's machine_wanted (a line from SSH or a Terminal: `APP.EXE`), and line_machine/batch_runs_glos (a
+     batch that starts one goes to the system VM only for kind 2 then);
+   - the agent's jobs the desktop and the Start menu start (JOB RUN_APP, the launcher, Files' open): a machine
+     with no Terminal window (the app has its own), its job the machine's (glos ps, glos kill as N6g.5's);
+   - vdos_exe_kind (the system VM's program EXECs an app) and ndm.c's m_kind_of (a machine's COMMAND.COM runs one):
+     the app in the machine that ran it, not moved to the system VM.
+3. What an app in a machine can't do (class 3): DRAW_GPU..WINVRAM, GPU_LOCK, DRAW_CACHE (until 6c), SHELL's
+   DESKTOP (the app that is the shell). Proposed: SHELL opens in machines but for DESKTOP (TRAY, NOTIFY, POINT,
+   HELP, OPEN, ASSOC, ENTRY, RECENT, SCHEDULE, SHOW are an app's requests of the shell, which runs elsewhere), so an
+   ordinary app's notifications and tray icon work. The shell itself (its app asks DESKTOP) and apps that ask for
+   the GPU engine: `[program X] machine = 0` in GLOS.CFG as shipped (their list in docs), or a flag in the
+   GLOS-APP mark's spare bytes ("system VM only") the SDK sets for an app that links the GPU's library: GLOS to say
+   which.
+4. Check: the gui suites with apps_in_machines = on (the desktop's own apps: Files, Notepad, Calc, Paint, Chat, the
+   Control Panel, Help...) as an extra run, their golden shots as with it off; APITEST's normal mode started
+   plainly (a machine) with it on; glos ps / kill / exit of a windowed app in a machine.
+- GLOS's answers (2026-12-11): SHELL opens in machines but for DESKTOP (the desktop is the kernel's own), every
+  call gated on GLOS's own kept as it is (own is right in machines, the vdos guard with it); SCHEDULE and ASSOC are
+  PC-wide, as SETTINGS (a machine's app may schedule a command that runs later in the system VM, as a system VM
+  app may). No list and no new flag for the system VM's apps: an EXE with both marks (GLOS-APP and GLOS-GLW) is an
+  app that links DOS-GL, a user of the card's engine: dos_exe_glos_kind says so (kind 3) and it stays the system
+  VM's with apps_in_machines on (GLOS's own: the savers, HVCRAFT; anyone's that links DOS-GL likewise). No GLOS app
+  calls DRAW_GPU without DOS-GL (if one ever does: a "system VM" byte in glosmark.py's GLOSAPP1 at 1Ch). Check
+  added: a saver started with the setting on lands in the system VM.
+
+### Step 8a: SHELL in machines, and kind 3 (ROSS 2026-12-11)
+
+- SHELL opens in machines but for DESKTOP (api2shell.c refuses it to a machine's app: the shell is the system VM's
+  and the desktop the kernel's own). APITEST's machine mode runs its shell(): shell-machine (DESKTOP refused), then
+  the tray, notifications, Help, opening, the Start menu's entries as a system VM app has them.
+- exe.c's dos_exe_glos_kind: 3 for both marks (an app that links DOS-GL); 1 an app's alone; 2 DOS-GL's alone (the
+  scan no longer stops at an app's mark: it reads on for DOS-GL's, as it does for a plain program). shsess.c's
+  machine_wanted and batch_runs_glos keep 3 in the system VM, as 1 and 2 (until the setting). The host test's
+  "both marks" case says 3.
+- GLOS's answer on the desktop's start of an app with the setting on: (a) a machine job with no Terminal (the app's
+  windows its own), its output to the log as N6g.1's terminal-less jobs, its job the machine's (glos ps under its
+  program's name, glos kill reaching the machine). Nothing being on the screen: a program that ends before it is an
+  app (no INIT, or INIT refused) with a code not 0, or within a few seconds, is said in a notification (its name,
+  its code, its last output lines: the job's last ~1 KB kept), so a double-click that can't start isn't silent.

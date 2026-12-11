@@ -139,7 +139,7 @@ int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsign
     unsigned char h[40];
     unsigned long coff, pages, last, off, size, at, keep = 0, k, chunk;
     unsigned nscn, opt, i;
-    int r, kind = 0;
+    int r, kind = 0, is_app = 0;
 
     if (!buf || room < 64)
         return -1;
@@ -164,20 +164,22 @@ int dos_exe_glos_kind(long (*rd)(void *ctx, unsigned long off, void *buf, unsign
         for (at = 0; at < size; at += k) {      /* (a chunk at a time, the last bytes kept: a mark across two) */
             k = size - at < chunk ? size - at : chunk;
             if ((r = rd_all(rd, ctx, off + at, buf + keep, k)) <= 0)
-                return r < 0 ? -1 : kind;
+                return r < 0 ? -1 : is_app ? (kind == 2 ? 3 : 1) : kind;
             for (r = 0; (unsigned long)r + sizeof app <= keep + k; r++) {
                 if (!memcmp(buf + r, app, sizeof app))
-                    return 1;                   /* (an app's mark wins: always the system VM) */
+                    is_app = 1;                 /* (an app: DOS_EXE_APP, or with DOS-GL's too DOS_EXE_APP_GL) */
                 if (!memcmp(buf + r, glw, sizeof glw))
                     kind = 2;
             }
+            if (is_app && kind == 2)
+                return 3;                       /* (both: no more to look for) */
             if (keep + k >= sizeof app - 1) {
                 memmove(buf, buf + keep + k - (sizeof app - 1), sizeof app - 1);
                 keep = sizeof app - 1;
             } else
                 keep += k;
         }
-        return kind;
+        return is_app ? 1 : kind;               /* (an app's mark alone: 1; DOS-GL's alone: 2) */
     }
     return 0;
 }
