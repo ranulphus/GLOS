@@ -243,7 +243,9 @@ void nds_vm_turn(void)
             t.eax = 0x0003;
             s.r = t, s.where = NDS_NONE, s.vec = 0x10;
             bios_int();
+            display_card_unblank();             /* (a Permedia 2 its guard blanked: shown again) */
         }
+        (void)display_card_dirty();             /* (a mode set made either way here: the desktop's, or mode 3) */
         kprintf("GLOS-NDOS screen id=%u given back\n", s.owner);
         s.owner = 0;
         break;

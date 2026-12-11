@@ -145,16 +145,21 @@ static u16 owner(u32 vec)
 static int remode_to(u8 mode)
 {
     struct rmregs r;
-    if ((session_bios_mode() & 0x7F) == (mode & 0x7F))
+    int dirty = display_card_dirty();           /* (a guard put the card back just before: a Permedia 2's SVGA, a
+                                                   SiS's registers; the program may have driven the chip itself with
+                                                   the BIOS's mode byte untouched, so the mode set is made anyway) */
+    if (!dirty && (session_bios_mode() & 0x7F) == (mode & 0x7F))
         return 0;
     if (display_card_settle() != 0)             /* (a program's stuck engine would hold the BIOS's writes: radeon.c) */
         return 0;
+    (void)display_card_dirty();
     memset(&r, 0, sizeof r);
     r.eax = mode & 0x7F;
     if (display_card_watched())                 /* (a card a freeze has been seen on: the BIOS's mode set said, before
                                                    and after, so that a freeze there says so) */
         kprintf("GLOS-SESSION mode-back %02x by the BIOS\n", (u32)(mode & 0x7F));
     bios(&r, 0x10);
+    display_card_unblank();                     /* (a Permedia 2 its guard blanked: shown again, the BIOS's mode set) */
     if (display_card_watched())
         kprintf("GLOS-SESSION mode-back done\n");
     return 1;

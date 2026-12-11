@@ -1460,6 +1460,7 @@ static void savage_settle(void)
    mode set), not constants, so another BIOS's are its own: SR05 = 86h unlocks the extended registers, and is put
    back as found (21h locked). Only SR0B's bits 5-6 are the guard's. DOS-GL's choice of registers and order
    (SISPROBE, read-only, matched on the P3). */
+static u8 card_dirty;                           /* a guard put something back: the caller's mode set is not to be skipped */
 static struct { u8 taken, sr[5], sr0b, sr07; } sis;
 static const u8 sis_regs[5] = { 0x20, 0x21, 0x27, 0x2C, 0x39 };
 
@@ -1518,9 +1519,123 @@ static void sis_settle(void)
         diff = 1;
     }
     sr_set(0x05, lock);
+    card_dirty |= diff;
     if (diff)                                   /* (said only when it put something back: most sessions leave none) */
         kprintf("GLOS-DISPLAY sis6326 settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x put "
                 "back\n", got[0], got[1], got[2], got[3], got[4], b, g);
+}
+
+/* The Permedia 2 (104C:3D07, TI's, the CT6610 in bench E; 3D3D:0007, 3Dlabs' own), DOS-GL's (2026-12-11): a program
+   killed in its own mode leaves the chip's SVGA switched off (ChipConfig 0x70 bits 0x22 cleared: the VGA's ports
+   don't answer, so the VBE BIOS lists no mode, and a BIOS call that waits on 3DAh's retrace hangs the PC: bench E,
+   17:35), the GP's timing generator on, its own clock and RAMDAC modes. As the SiS's: the values GLOS found at its
+   start in text mode (pm2_snapshot, from display_pci_ready), put back at a session's end before the BIOS's mode set
+   (pm2_settle), in DOS-GL's tested order (its device's restore, docs/permedia2.md on RetroGPU's pm2): the RAMDAC
+   blanked (TVP4020 index 1Eh bit 0, DACPowerDown), VideoControl, VClkCtl, the RAMDAC's 18h, 19h and 06h, ChipConfig's
+   two bits, SR05 and GR09, the apertures and BypassWriteMask; the caller's mode set next, forced (display_card_dirty),
+   and 1Eh as found after it (display_card_unblank). Region 0 (BAR0) alone, its control registers: never 0x2000-0x2FFF
+   (a read takes a word from the output FIFO), nothing from 0x8000 up, no MemConfig, no PLL (20h-22h are write-only
+   in effect: the BIOS's mode set sets the VGA's clock). Only when the card is found changed: after a clean close
+   (DOS-GL's own restore) nothing is written. */
+static struct {
+    u8 taken, unblank, d1e, d18, d19, d06, sr05, gr09;
+    u32 cc, vclk, ap1, ap2, bypass, vc;
+} pm2;
+static volatile u32 *pm2_r0;
+
+static u32 pm2_rd(u32 off) { return pm2_r0[off / 4]; }
+static void pm2_wr(u32 off, u32 v) { pm2_r0[off / 4] = v; }
+static void pm2_dac_room(void)                  /* (room in the input FIFO first, as X and DOS-GL's layer wait: bounded) */
+{
+    u32 n;
+    for (n = 0; n < 20000 && pm2_rd(0x0018) == 0; n++) ;
+}
+static u8 pm2_dac_rd(u8 i)
+{
+    int k;
+    pm2_dac_room();
+    pm2_wr(0x4000, i);
+    for (k = 0; k < 5; k++)                     /* (X's GLINTDACDelay(5): bus reads between the index and the data) */
+        (void)pm2_rd(0x0018);
+    return (u8)pm2_rd(0x4050);
+}
+static void pm2_dac_wr(u8 i, u8 v)
+{
+    pm2_dac_room();
+    pm2_wr(0x4000, i);
+    pm2_wr(0x4050, v);
+}
+static u8 gr_get(u8 i) { outb(0x3CE, i); return inb(0x3CF); }
+static void gr_set(u8 i, u8 v) { outb(0x3CE, i); outb(0x3CF, v); }
+
+static void pm2_snapshot(void)
+{
+    struct pci_dev *pd = pci_find(0x104C, 0x3D07, 0);
+    u32 bar;
+    if (!pd)
+        pd = pci_find(0x3D3D, 0x0007, 0);
+    if (!pd || pd->class != 0x03 || (pd->bar[0] & 1) || !(bar = pd->bar[0] & ~15u))
+        return;
+    if (gr_get(0x06) & 1) {                     /* (a graphics mode: a warm start from one; not the BIOS's values) */
+        kprintf("GLOS-DISPLAY permedia2 no snapshot: not in text mode\n");
+        return;
+    }
+    if (!(pm2_r0 = mm_dev_map(bar, 0x8000)))
+        return;
+    pm2.cc = pm2_rd(0x0070);
+    if (!(pm2.cc & 0x02)) {                     /* (the SVGA off already: a start after a kill; nothing to keep) */
+        kprintf("GLOS-DISPLAY permedia2 no snapshot: its VGA off (chipconfig=%08x)\n", pm2.cc);
+        return;
+    }
+    pm2.vclk = pm2_rd(0x0040), pm2.ap1 = pm2_rd(0x0050), pm2.ap2 = pm2_rd(0x0058);
+    pm2.bypass = pm2_rd(0x1100), pm2.vc = pm2_rd(0x3058);
+    pm2.d1e = pm2_dac_rd(0x1E), pm2.d18 = pm2_dac_rd(0x18), pm2.d19 = pm2_dac_rd(0x19), pm2.d06 = pm2_dac_rd(0x06);
+    pm2.sr05 = sr_get(0x05), pm2.gr09 = gr_get(0x09);
+    pm2.taken = 1;
+    kprintf("GLOS-DISPLAY permedia2 snapshot chipconfig=%08x vclk=%08x vc=%08x ap=%08x,%08x bypass=%08x dac=%02x,%02x,%02x,%02x "
+            "sr05=%02x gr09=%02x\n", pm2.cc, pm2.vclk, pm2.vc, pm2.ap1, pm2.ap2, pm2.bypass, pm2.d1e, pm2.d18, pm2.d19,
+            pm2.d06, pm2.sr05, pm2.gr09);
+}
+
+static void pm2_settle(void)
+{
+    u32 cc, vc, vclk;
+    if (!pm2.taken)
+        return;
+    cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040);
+    if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
+        return;                                 /* (as found: the program's own close restored it) */
+    pm2_dac_wr(0x1E, (u8)(pm2_dac_rd(0x1E) | 1));      /* blank, across the hand-over */
+    pm2_wr(0x3058, pm2.vc);
+    pm2_wr(0x0040, pm2.vclk);
+    pm2_dac_wr(0x18, pm2.d18), pm2_dac_wr(0x19, pm2.d19), pm2_dac_wr(0x06, pm2.d06);
+    pm2_wr(0x0070, (cc & ~0x22u) | (pm2.cc & 0x22u));  /* the SVGA on again */
+    sr_set(0x05, pm2.sr05), gr_set(0x09, pm2.gr09);
+    pm2_wr(0x0050, pm2.ap1), pm2_wr(0x0058, pm2.ap2), pm2_wr(0x1100, pm2.bypass);
+    pm2.unblank = 1;
+    card_dirty = 1;
+    kprintf("GLOS-DISPLAY permedia2 settled: chipconfig=%08x vc=%08x vclk=%08x put back (blank until the mode set)\n",
+            cc, vc, vclk);
+}
+
+/* After the BIOS's mode set that follows a session's end, or GLOS's own: the Permedia 2's RAMDAC as found again
+   (1Eh, DACPowerDown clear), if its guard blanked it. */
+void display_card_unblank(void)
+{
+    if (pm2.taken && pm2.unblank) {
+        pm2.unblank = 0;
+        pm2_dac_wr(0x1E, pm2.d1e);
+    }
+}
+
+/* A guard put the card's state back (display_card_settle): the mode set after it is to be made even when the
+   BIOS's mode byte says the mode is already the one wanted (a program that drove the chip itself, not by the BIOS).
+   Read once: 1, and cleared. */
+int display_card_dirty(void)
+{
+    int d = card_dirty;
+    card_dirty = 0;
+    return d;
 }
 
 /* After GLOS's own direct-colour mode set on the SiS 6326 (mode_set): the DAC's 256 entries an identity ramp, i in
@@ -1557,6 +1672,7 @@ int display_card_settle(void)
     }
     savage_settle();
     sis_settle();
+    pm2_settle();
     return 0;
 }
 
@@ -1718,6 +1834,7 @@ static int mode_set(void)
     f.bpp = (u8)(d.bpp == 8 ? 8 : d.bpp == 16 ? 16 : 32);
     if (f.bpp != 8)
         sis_dac_identity();                     /* (a killed Glide program's gamma ramp: not on the desktop) */
+    display_card_unblank();                     /* (a Permedia 2 its guard blanked: shown again) */
     f.rsize = m[0x1F], f.rpos = m[0x20], f.gsize = m[0x21], f.gpos = m[0x22], f.bsize = m[0x23], f.bpos = m[0x24];
     pitch = le16(m + 0x10);
     if (le16(m + 0x32) >= (u32)d.w * (f.bpp / 8u)) {    /* VBE 3: the linear framebuffer's own layout */
@@ -2091,6 +2208,7 @@ void display_pci_ready(void)
     if ((rr = radeon_lookup()) != 0 && radeon_marker(rr, &why))
         kprintf("GLOS-DISPLAY radeon marker from before this start cleared (reason=%u)\n", why);
     sis_snapshot();                             /* (in text mode still: the desktop's first mode set is the VM thread's) */
+    pm2_snapshot();
 }
 
 void display_init(const struct bootinfo *bi)

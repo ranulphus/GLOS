@@ -12,6 +12,8 @@ void display_init(const struct bootinfo *bi);   /* GLOS.CFG's [display] mode: as
 void display_pci_ready(void);          /* after pci_scan: a Radeon dead-card word from before this start cleared */
 int display_card_settle(void);           /* a stuck Radeon engine reset before a BIOS mode set (gfx/radeon.c): 0, or
                                            -1 (stuck past two resets: no mode set may be made) */
+int display_card_dirty(void);           /* a guard put the card back: the mode set after it not to be skipped (once) */
+void display_card_unblank(void);        /* after that mode set: a Permedia 2 its guard blanked shown again */
 int display_card_watched(void);         /* a Radeon is there: the session's end says each step it takes */
 void display_refresh_changed(void);
 void display_quarter_changed(void);             /* (M6) [display] quarter changed: the modes listed again */
