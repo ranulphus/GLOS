@@ -1,0 +1,25 @@
+# Notepad's Print (2026-12-11; sdk/gui/print.c, the toolkit's dialog and job; API 2.25's STAT PRINTERS) on a PC with
+# no printer ports, as Loop A's are and the host shim's are at first: the dialog offers a file, and says why. The text
+# printed to C:\OUT\PRINTED.TXT: the header (the file's name, "Page 1" at the 80th column), the lines (the tab
+# as spaces), CR LF, a form feed; on Loop A that is GLOS's own STAT PRINTERS and DOS's writes from the job's thread.
+# Esc prints nothing. (notepad-printers: the dialog with printers, on the host.)
+run NOTEPAD.EXE C:\GUI\EDIT.TXT
+wait "EDIT.TXT - Notepad"
+key ctrl+p
+wait "Print"
+quick alt+f
+quick home shift+end
+type C:\\OUT\\PRINTED.TXT
+shot print-dialog "Print"
+key enter
+gone "Print"
+pause 1000
+file C:\\OUT\\PRINTED.TXT EDIT.TXT                                                                  Page 1\r\n\r\nGLOS Notepad test file.\r\nThe second line has the word second in it.\r\n        A line that starts with a tab.\r\nThe last line.\r\n\x0c
+key ctrl+p
+wait "Print"
+key esc
+gone "Print"
+key alt+f4
+gone "EDIT.TXT - Notepad"
+expect NOTEPAD printed 1 C:\OUT\PRINTED.TXT
+expect NOTEPAD end

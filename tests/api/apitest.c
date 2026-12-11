@@ -1559,6 +1559,7 @@ static int interactive(void)
 static void sys(void)
 {
     static struct glos_sys_pci pci[40];
+    static struct glos_sys_printer lp[4];
     static struct glos_program progs[16];
     static char text[4096];
     unsigned char ev[GLOS_EV_MAX];
@@ -1588,6 +1589,23 @@ static void sys(void)
     n = glos_sys_stat(GLOS_STAT_PCI, pci, sizeof pci[0] * 2 + 5, &len, &i);
     check("sys-pci", ok && n == GLOS_E_ROOM && i == 2 && len == count * sizeof pci[0], "r=%d count=%u first=%04x:%04x n=%d given=%u",
           r, count, pci[0].vendor, pci[0].device, n, i);
+    {   /* The printers (2.25): each port the PC has, LPT1-3 in order, its state one GLOS knows (none on a PC without:
+           the harness's LPT1 only with run.py --lpt1). */
+        unsigned np = 99, last = 0;
+        r = glos_sys_stat(GLOS_STAT_PRINTERS, lp, sizeof lp, &len, &np);
+        ok = r == 0 && np <= 3 && len == np * sizeof lp[0];
+        for (i = 0; i < np; i++) {
+            ok = ok && lp[i].size == sizeof lp[0] && lp[i].port > last && lp[i].port <= 3 && lp[i].io
+                 && lp[i].state <= GLOS_PRINTER_HELD && lp[i].holder[sizeof lp[i].holder - 1] == 0;
+            last = lp[i].port;
+        }
+        if (np)                                 /* (room for none: the count given is 0, the length all of it) */
+            ok = ok && glos_sys_stat(GLOS_STAT_PRINTERS, lp, 5, &len, &i) == GLOS_E_ROOM && i == 0
+                 && len == np * sizeof lp[0];
+        check("sys-printers", ok, "r=%d count=%u first=LPT%u io=%x status=%02x state=%u holder=%s", r, np,
+              np ? lp[0].port : 0, np ? lp[0].io : 0, np ? lp[0].status : 0, np ? lp[0].state : 0,
+              np ? lp[0].holder : "-");
+    }
     ok = 1;
     for (i = GLOS_STAT_NET; i <= GLOS_STAT_THREADS; i++) {
         text[0] = 0;

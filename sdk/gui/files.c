@@ -29,6 +29,11 @@ static const char *native(const char *path, char *buf, size_t room)
     const char *root = getenv("GLOS_HOST_DRIVES");
     size_t n;
     char *p;
+    if (root && gui_print_port(path)) {         /* (2026-12-11: DOS's printers, PRN and LPT1-3, as files beside the
+                                                   drives: LPT1.OUT; never one by that name where the program is) */
+        snprintf(buf, room, "%s/LPT%d.OUT", root, gui_print_port(path));
+        return buf;
+    }
     if (!root || !path[0] || path[1] != ':')
         return path;
     snprintf(buf, room, "%s/%c%s", root, path[0] >= 'a' ? path[0] - 32 : path[0], path + 2);

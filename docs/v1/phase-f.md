@@ -1795,6 +1795,34 @@ the owner's "app basics", 2026-12-11).
 - **Not yet:** a link's place on its page (a destination's /XYZ: the page is shown from its top); links in a page
   over two in continuous view beyond the next; a link's own border drawn.
 
+## Printing, and Notepad's Print (2026-12-11)
+
+The owner's "app basics" (2026-12-11): Notepad's printing. GLOS couldn't print at all, so it begins in the kernel
+(GLOS's design; GLOS reviews it).
+
+- **The printers** (`kernel/drv/lpt.c`): the standard parallel port a byte at a time (the status looked at, BUSY
+  waited for, the byte, STROBE), waiting on the writer's own thread (a DOS call's, with interrupts on): a few looks,
+  then a tick's sleep at a time, up to 10 s a byte. Out of paper, not selected and an error stop it and say why; a
+  port PLIP holds is refused (`lpt_claim`). Nothing is queued: a spooler can come later.
+- **DOS's side:** GLOS's DOS (the system VM's and every machine's) has PRN (LPT1), LPT2 and LPT3 as devices,
+  written by handle, FCB and 05h; a failure is 1Fh with 59h's reason (1Ch paper, 1Dh fault, 20h held, 15h not
+  ready). A native machine's INT 17h prints, inits and says the status, the BDA's time-out kept. `glos devices`
+  says each port's printer and whether it is printing now.
+- **API 2.25:** `GLOS_STAT_PRINTERS`, the ports and their printers' state, for an app's dialog and its errors.
+- **The toolkit** (`sdk/gui/print.c`, `sdk/gui/prtfmt.c`): the Print dialog (the printers with their state, or a
+  file; copies; all or the selection; lines on a page, characters on a line, the left margin; the header); the
+  page layout (CR LF lines in DOS's code page, long lines broken at a space, tabs every 8, a form feed in the text a
+  new page, the header with the name and "Page N", a form feed after each page, copies numbered from 1); the job,
+  written by DOS on a worker's thread with the page and Cancel shown (a cancelled job's page is ended), a failure
+  explained by the port's state. On the host, DOS's printer names are files beside the drives (LPT1.OUT).
+- **Notepad:** File, Print... (Ctrl+P): the text or what is chosen, its file's name in the header.
+- **Tests:** `dos21_test` (a fake printer), `prtfmt_test` (the layout, 34 checks), APITEST's sys-printers, GUI
+  script `notepad-print` (the dialog, LPT1, a file, Esc), the ndos suite's `ndos_print_case` (PRNTEST by INT 17h
+  and DOS, COPY to PRN, a form feed, every line on 86Box's Generic Text Printer's page; no LPT1: the errors at
+  once). The last needs RetroGPU's run.py `--lpt1` (branch lpt1-device), skipped until then.
+- **Not yet:** a spooler (jobs queued, a machine's and an app's kept apart); printers on USB or the network;
+  graphics, fonts and printer languages (PCL, PostScript, ESC/P); the dialog's choices kept between runs.
+
 ## Files: a disk's image opened as a folder (2026-11-22)
 
 Disk Tools' plan: "open an image in Files as a folder (FAT12/16 read, through GLOS's own FAT reader: read only

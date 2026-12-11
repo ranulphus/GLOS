@@ -1557,6 +1557,8 @@ const char *glos_boot_root(void) { return "A:\\"; }  /* (as Loop A's machines, w
                                                            pictures made here are compared with theirs) */
 
 static int notepad_ended;
+static int shim_printers;                       /* (2.25) the made-up parallel ports: `printers N` */
+
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
@@ -1640,6 +1642,20 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         if (length)
             *length = sizeof disp - 1;
         return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
+    }
+    if (kind == GLOS_STAT_PRINTERS) {           /* (2.25; made up: none, as Loop A's PCs have unless run.py --lpt1;
+                                                   a script's `printers 2`: LPT1 ready, LPT2 out of paper) */
+        static const struct glos_sys_printer lp[2] = {
+            { sizeof(struct glos_sys_printer), 1, 0x378, 0x90, GLOS_PRINTER_READY, 0, "" },
+            { sizeof(struct glos_sys_printer), 2, 0x278, 0xB0, GLOS_PRINTER_PAPER, 0, "" },
+        };
+        unsigned have = (unsigned)shim_printers, give = room / sizeof lp[0] < have ? room / sizeof lp[0] : have;
+        memcpy(out, lp, give * sizeof lp[0]);
+        if (length)
+            *length = have * sizeof lp[0];
+        if (count)
+            *count = give;
+        return give < have ? GLOS_E_ROOM : 0;
     }
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
         static const char none[] = "no services ([services] run)\n";
@@ -2266,6 +2282,11 @@ static int step(void)
             if ((e = strchr(p, '\n')) != NULL)
                 *e = 0;
             clip_set(p, (unsigned)strlen(p));
+        } else if (!strcmp(cmd, "printers")) {  /* printers N (0-2): the PC's parallel ports from here on (2.25's
+                                                   STAT PRINTERS: LPT1 ready, LPT2 out of paper); none at first */
+            if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 2)
+                fail("printers: 0, 1 or 2");
+            shim_printers = atoi(b);
         } else if (!strcmp(cmd, "file")) {
             char want[2048], got[2048], *q;
             const char *root = getenv("GLOS_HOST_DRIVES");

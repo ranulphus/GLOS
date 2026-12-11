@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 24           /* (2.24: SHELL's OPEN of a kind [open] says nothing of opens it with GLOS's own app
+#define GLOS_MINOR 25           /* (2.25: SYS's STAT PRINTERS: the parallel ports' printers, their state and who
+                                   has the port, for an app's Print dialog (GLOS's printing, 2026-12-11);
+                                   2.24: SHELL's OPEN of a kind [open] says nothing of opens it with GLOS's own app
                                    for it (links and .HTM/.HTML the Web Reader, text Notepad, pictures Images, .PDF
                                    the PDF Viewer, sounds the Player); gemini: and gopher: links are links; a long
                                    name's four-letter extension (.HTML) is a kind;
@@ -2438,6 +2440,7 @@ struct glos_sys_stat {
 #define GLOS_STAT_SYSTEM  0     /* one struct glos_sys_system */
 #define GLOS_STAT_MEMORY  1     /* one struct glos_sys_memory */
 #define GLOS_STAT_PCI     2     /* a struct glos_sys_pci for each PCI function */
+#define GLOS_STAT_PRINTERS 3    /* (2.25) a struct glos_sys_printer for each parallel port the PC has (LPT1-3) */
 /* Kinds that are text: the lines GLOS's own commands print, for people and logs (their layout may change). */
 #define GLOS_STAT_NET     16    /* glos net */
 #define GLOS_STAT_AUDIO   17    /* glos audio */
@@ -2496,6 +2499,26 @@ struct glos_sys_pci {
 #define GLOS_KEEPER_DOS   0     /* left as the BIOS set it up, for DOS's drivers and programs */
 #define GLOS_KEEPER_GLOS  1     /* one of GLOS's drivers has it */
 #define GLOS_KEEPER_QUIET 2     /* nobody drives it: its interrupts are kept off */
+
+/* (2.25) A parallel port and what its printer says now. What is printed goes to the port's DOS device (LPT1, LPT2,
+   LPT3; PRN is LPT1) as a file's bytes are written: nothing is queued, a writer waits while the printer is busy.
+   After a write that failed, the port's state says why. */
+struct glos_sys_printer {
+    unsigned size;
+    unsigned port;              /* 1-3: LPTn */
+    unsigned io;                /* its registers' base */
+    unsigned status;            /* as INT 17h 02h says it: 80h not busy, 20h out of paper, 10h selected, 08h an I/O
+                                   error */
+    unsigned state;             /* GLOS_PRINTER_ */
+    unsigned printing;          /* something is being printed on it now (a DOS program's, an app's) */
+    char holder[12];            /* who has the port: "" nobody, "printing", "plip" (GLOS's PLIP network) */
+};
+#define GLOS_PRINTER_READY   0  /* it takes bytes */
+#define GLOS_PRINTER_BUSY    1  /* it is taking some: a writer waits */
+#define GLOS_PRINTER_PAPER   2  /* out of paper (or nothing is on the port: most ports read so with none) */
+#define GLOS_PRINTER_OFFLINE 3  /* not selected: switched off, or off line */
+#define GLOS_PRINTER_FAULT   4  /* the printer says it has an error */
+#define GLOS_PRINTER_HELD    5  /* the port is a network's (holder): it can't print */
 
 struct glos_program {
     unsigned size;

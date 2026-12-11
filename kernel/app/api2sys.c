@@ -19,6 +19,7 @@
 #include "gpu.h"
 #include "io.h"
 #include "kprintf.h"
+#include "lpt.h"
 #include "mixer.h"
 #include "mm.h"
 #include "nic.h"
@@ -125,6 +126,28 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
             p->vendor = d->vendor, p->device = d->device;
             p->class_code = d->class, p->subclass = d->subclass, p->progif = d->progif;
             p->keeper = d->keeper;              /* (GLOS_KEEPER_ are pci.h's DEV_) */
+        }
+        r = give(tf, &q, size, b, (u32)i * sizeof *p, sizeof *p);
+        break;
+    }
+    case GLOS_STAT_PRINTERS: {                  /* (2.25: kernel/drv/lpt.c's ports, as the BIOS found them) */
+        struct glos_sys_printer *p = (struct glos_sys_printer *)b;
+        u32 k;
+        for (k = 1, i = 0; k <= 3; k++) {
+            const char *who = lpt_holder(k);
+            u32 st;
+            if (!lpt_base(k))
+                continue;
+            st = lpt_status(k);
+            memset(p, 0, sizeof *p);
+            p->size = sizeof *p;
+            p->port = k, p->io = lpt_base(k), p->status = st;
+            p->printing = !strcmp(who, "printing");
+            put_str(p->holder, sizeof p->holder, who);
+            p->state = who[0] && !p->printing ? GLOS_PRINTER_HELD : st & 0x20 ? GLOS_PRINTER_PAPER
+                       : !(st & 0x10) ? GLOS_PRINTER_OFFLINE : st & 0x08 ? GLOS_PRINTER_FAULT
+                       : !(st & 0x80) ? GLOS_PRINTER_BUSY : GLOS_PRINTER_READY;
+            p++, i++;
         }
         r = give(tf, &q, size, b, (u32)i * sizeof *p, sizeof *p);
         break;

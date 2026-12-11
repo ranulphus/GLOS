@@ -1,0 +1,23 @@
+#host-only (the host shim's made-up printers; Loop A's PCs have none unless run.py --lpt1)
+# Notepad's Print with printers (2026-12-11; sdk/gui/print.c): the shim's LPT1 (ready) and LPT2 (out of paper) in
+# the dialog's choice, each one's state under it; Print to LPT1 (the host's LPT1.OUT beside the drives).
+run NOTEPAD.EXE C:\GUI\EDIT.TXT
+wait "EDIT.TXT - Notepad"
+printers 2
+key ctrl+p
+wait "Print"
+shot printers-dialog "Print"
+key enter
+gone "Print"
+pause 1000
+key ctrl+p
+wait "Print"
+key down
+pause 300
+shot printers-paper "Print"
+key esc
+gone "Print"
+key alt+f4
+gone "EDIT.TXT - Notepad"
+expect NOTEPAD printed 1 LPT1
+expect NOTEPAD end

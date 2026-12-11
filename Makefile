@@ -160,6 +160,8 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softfm_test \
 	  tests/host/softfm_test.c kernel/drv/softfm.c -lm && build/host/softfm_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/prtfmt_test \
+	  tests/host/prtfmt_test.c sdk/gui/prtfmt.c $(CP_SRCS) && build/host/prtfmt_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vtext_test \
 	  tests/host/vtext_test.c kernel/vm/vtext.c $(CP_SRCS) && build/host/vtext_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vvga_test \
@@ -1240,6 +1242,12 @@ build/ow/dos4g/DOS4GW.EXE: $(WATCOM)/binw/dos4gw.exe
 	@mkdir -p build/ow/dos4g
 	$(Q)cp $< $@
 dos-tests: build/ow/dos4g/D4GHI.EXE build/ow/dos4g/DOS4GW.EXE
+# PRNDJ (tests/dos/prndj.c): a DJGPP program's stdio to a printer's DOS device, as the toolkit's printing (2026-12-11).
+build/dj/PRNDJ.EXE: tests/dos/prndj.c
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -o $@ $<
+dos-tests: build/dj/PRNDJ.EXE
 # MPUSTEP (tests/dos/mpustep.c): one MPU-401 step a run, for the P3's resets at 330h (2026-11-26).
 build/dj/MPUSTEP.EXE: tests/dos/mpustep.c
 	@mkdir -p build/dj

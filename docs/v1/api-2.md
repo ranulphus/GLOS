@@ -549,6 +549,17 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   `[open]`'s keys), its letters in either case. An `[open]` line still wins. No new function. Found by the PDF Viewer's web links (the owner's
   "app basics", 2026-12-11), which an app couldn't open on a fresh GLOS. Tests: `assoc_test` (host), the PDF
   Viewer's pdf-links (a web link opens the Web Reader on Loop A).
+- **2.25 (2026-12-11): SYS's STAT PRINTERS.** GLOS prints (kernel/drv/lpt.c): DOS's PRN and LPT1-3, in the system
+  VM and every machine, and a machine's INT 17h, go to the parallel ports' printers. An app prints as DOS's
+  programs do, by writing the port's DOS device, but couldn't know which ports the PC has or why a write failed:
+  the device list's text says it, in a layout that may change. New kind `GLOS_STAT_PRINTERS` (3): a
+  `struct glos_sys_printer` for each port the BIOS found, LPT1-3 in order: its number, I/O base, the status as
+  INT 17h 02h says it, a `GLOS_PRINTER_` state (ready, busy, out of paper or nothing connected, off line, an
+  error, held by a network such as PLIP), whether something is being printed now, and who holds the port. No new
+  function. The toolkit's printing (gui.h: `gui_print_dialog`, `gui_print_format`, `gui_print_start`,
+  `gui_printer_state`) is built on it; Notepad's Print uses that. Found by Notepad's printing (the owner's "app
+  basics", 2026-12-11). Tests: APITEST's sys-printers (none on the default boot; LPT1's with run.py `--lpt1`),
+  `prtfmt_test` (host: the page layout), GUI script notepad-print (the host shim's made-up printers).
 
 ### 0Ch SETTINGS
 

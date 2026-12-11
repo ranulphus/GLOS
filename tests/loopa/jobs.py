@@ -14291,10 +14291,11 @@ def ndos_print_case(profile, card):
     """(2026-12-11) GLOS's printing (kernel/drv/lpt.c, GLOS's DOS's PRN and LPT1-3, a machine's INT 17h; GLOS's
     design): 86Box's Generic Text Printer on LPT1 (run.py --lpt1 text_prt), GLOS started natively. PRNTEST in a
     machine prints by INT 17h (01h, then 00h a byte) and by DOS (PRN, then LPT1); GLOS's COMMAND.COM in a machine
-    copies a file to PRN, and a form feed ends the page; glos devices says lpt1 and its printer's state. Every line is in the pages 86Box wrote
-    (out/CASE/printer/, run.py's copy). Then a PC with no LPT1: INT 17h's time-out (01h) and DOS's 1Fh with 59h's 15h (not
-    ready) reach the program at once, nothing hangs. Skipped until RetroGPU's run.py has --lpt1 (LOOPA_RUNPY names
-    a branch's)."""
+    copies a file to PRN; GLOS's own shell (ssh's, in the system VM) copies one to LPT1; PRNDJ prints to LPT1 by
+    DJGPP's stdio in the system VM (an app's way: the toolkit's printing); a form feed ends the page. glos devices
+    says lpt1 and its printer's state. Every line is in the pages 86Box wrote (out/CASE/printer/, run.py's copy).
+    Then a PC with no LPT1: INT 17h's time-out (01h) and DOS's 1Fh with 59h's 15h (not ready) reach the program at
+    once, nothing hangs. Skipped until RetroGPU's run.py has --lpt1 (LOOPA_RUNPY names a branch's)."""
     import glob
     tag = "%s-%s" % (profile, card)
     name = "ndprint-" + tag
@@ -14305,12 +14306,15 @@ def ndos_print_case(profile, card):
     cfg = batfile("ndprint-%s/GLOS.CFG" % tag, ["; jobs.py ndos, printing", "[program PRNTEST.EXE]", "machine = 1",
                                                 "[program COMMAND.COM]", "machine = 1"])
     hello = batfile("ndprint-%s/HELLO.TXT" % tag, ["Printed by COPY to PRN"])
+    shell = batfile("ndprint-%s/SHELL.TXT" % tag, ["Printed by GLOS's shell to LPT1"])
     checks, info = {}, ""
     for printer in (True, False):
         run_name = name if printer else name + "-none"
         agent = Agent(run_name, profile, card, (["--lpt1", "text_prt"] if printer else [])
                       + ["--file", "build/ow/dos/PRNTEST.EXE=/TEST/PRNTEST.EXE", "--file", cfg + "=/TEST/GLOS.CFG",
-                         "--file", hello + "=/TEST/HELLO.TXT", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                         "--file", "build/dj/PRNDJ.EXE=/TEST/PRNDJ.EXE",
+                         "--file", hello + "=/TEST/HELLO.TXT", "--file", shell + "=/TEST/SHELL.TXT",
+                         "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
                       timeout=900)
         key = "" if printer else "none-"
         checks[key + "listen"] = agent.listening()
@@ -14339,6 +14343,14 @@ def ndos_print_case(profile, card):
                     checks["copy-prn"] = rc == 0
                     if rc:
                         info += " copy=%r" % (o + e)[-80:]
+                    rc, o, e = agent.ssh("copy C:\\TEST\\SHELL.TXT LPT1", timeout=120)   # (GLOS's own shell, in
+                    checks["shell-copy"] = rc == 0                                  # the system VM: its DOS)
+                    if rc:
+                        info += " shell=%r" % (o + e)[-80:]
+                    rc, o, e = agent.ssh('C:\\TEST\\PRNDJ.EXE LPT1 "Printed by DJGPP\'s stdio"', timeout=120)
+                    checks["djgpp"] = rc == 0 and "PRNDJ LPT1 wrote=26 close=0" in o   # (the system VM's: an app's way,
+                    if not checks["djgpp"]:                                         # sdk/gui/print.c's)
+                        info += " djgpp=%r" % (o + e)[-80:]
                     checks["feed"], said = prn("FEED", "PRNTEST feed status=")   # (the page ends: 86Box writes it)
                     if not checks["feed"]:
                         info += " feed=%r" % said
@@ -14356,7 +14368,8 @@ def ndos_print_case(profile, card):
             for f in sorted(glob.glob(os.path.join(ROOT, "out", run_name, "printer", "*"))):
                 pages += open(f, "rb").read().decode("latin-1")
             want = (("int17", "Printed by INT 17h"), ("dos", "Printed by DOS to PRN"), ("lpt1", "Printed to LPT1"),
-                    ("copy", "Printed by COPY to PRN"))
+                    ("copy", "Printed by COPY to PRN"), ("shell", "Printed by GLOS's shell to LPT1"),
+                    ("djgpp", "Printed by DJGPP's stdio"))
             for k, line in want:
                 checks["paper-" + k] = line in pages
             if not all(line in pages for k, line in want):

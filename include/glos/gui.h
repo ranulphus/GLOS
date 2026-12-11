@@ -1144,6 +1144,39 @@ void gui_task_post(struct gui_task *t, void (*fn)(void *data), void *data);    /
                                            in the order posted (rows for a list, a picture made): the data is
                                            the app's to free there */
 
+/* ---- printing (2026-12-11; API 2.25's STAT PRINTERS; sdk/gui/print.c): text on a parallel port's printer (LPT1-3)
+   or in a file, as DOS's programs print: lines of the DOS code page's characters, CR LF, a form feed after each
+   page. The writing is DOS's (the port's device), on a worker's thread: a slow printer holds only that. */
+struct gui_print {
+    char to[260];               /* "LPT1", "LPT2", "LPT3", or a file's path */
+    char title[80];             /* the header's name (UTF-8) */
+    int copies;                 /* 1-99 */
+    int lines;                  /* a page's lines: 66 (11 inches at 6 an inch) */
+    int columns;                /* a line's characters, margin and all: 80 */
+    int margin;                 /* characters left empty on the left */
+    int top, bottom;            /* lines left empty at a page's top and its bottom */
+    int header;                 /* the name and the page's number at the top of each page */
+    int selection;              /* only what is chosen (the dialog's Selection); in: -1, nothing is chosen */
+    int page;                   /* the code page the printer takes; 0: DOS's own (cp_active) */
+};
+void gui_print_defaults(struct gui_print *p);   /* the first printer there is (else a file), 66 lines of 80, a header */
+int gui_print_dialog(struct gui_window *owner, struct gui_print *p);   /* the printers and their state, a file
+                                           instead, copies, all or the selection, the page. p in and out. 1: Print */
+char *gui_print_format(const struct gui_print *p, const char *text, size_t n, size_t *len, int *pages);
+                                        /* text (UTF-8) as the printer's bytes (malloc'd; NULL: no memory): long
+                                           lines wrapped, tabs every 8, a form feed in the text a new page */
+struct gui_task *gui_print_start(struct gui_window *owner, const struct gui_print *p, const char *text, size_t n,
+                                 void (*done)(struct gui_window *owner, void *ctx, int pages, const char *error),
+                                 void *ctx);
+                                        /* text copied, laid out and written on a worker's thread, a dialog over the
+                                           owner (the page, Cancel) while it lasts; done on the window's thread:
+                                           error NULL when every page went, "" when it was cancelled, else why not
+                                           ("The printer on LPT1 is out of paper, or not connected."); pages: those
+                                           that went. NULL: no threads, it was printed here (done told) */
+int gui_printer_state(unsigned port, char *text, int room);    /* LPTport's GLOS_PRINTER_ and words for it ("ready");
+                                           -1: the PC has no such port */
+int gui_print_port(const char *to);     /* the LPT port's number "LPT2" (PRN: 1) names, or 0: a file */
+
 /* ---- the clipboard (GLOS_FN_CLIP) */
 int gui_clip_set(const char *text, size_t n);
 char *gui_clip_get(size_t *n);          /* malloc'd (NUL after), or NULL */

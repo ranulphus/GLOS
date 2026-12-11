@@ -18,6 +18,9 @@
  * names, and View's and Format's choices, in NOTEPAD.CFG beside the program, and NOTEPAD started with no file
  * opens them again (off as a rule: a NOTEPAD started bare is an empty one).
  *
+ * Print (2026-12-11): the toolkit's Print dialog and job (sdk/gui/print.c): the text, or what is chosen, on a
+ * printer on LPT1-3 or in a file, a page at a time with the file's name and the page's number at the top.
+ *
  * A file that doesn't exist yet is a new one by that name, made when it is
  * saved. Changes not saved are asked about before the file or the window
  * goes. "NOTEPAD ..." lines on stdout say what happened (the suite's). */
@@ -33,7 +36,7 @@
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_CUT, C_COPY, C_PASTE, C_DELETE, C_FIND, C_NEXT,
        C_REPLACE, C_GOTO, C_ALL, C_WRAP, C_ABOUT, C_CLOSE, C_NUMBERS, C_COLOURS, C_SESSION, C_BOOK, C_BOOKNEXT,
-       C_BOOKPREV, C_INFILES, C_RESULTS,
+       C_BOOKPREV, C_INFILES, C_RESULTS, C_PRINT,
        C_ENC = 300,                     /* Format's Encoding: C_ENC UTF-8, C_ENC + i: the i-th code page (enc_pages) */
        C_KIND_AUTO = 200, C_KIND };     /* Highlight As: by the file's name; C_KIND + i: the i-th kind (lexers.c) */
 
@@ -648,6 +651,53 @@ static void session_load(int files)
     fclose(f);
 }
 
+/* Print: the toolkit's dialog and job; the choices last while NOTEPAD runs. */
+static struct gui_print prn;
+static int prn_set;
+
+static void print_done(struct gui_window *owner, void *ctx, int pages, const char *error)
+{
+    char t[300];
+    (void)ctx;
+    if (!error) {
+        snprintf(t, sizeof t, "%d %s", pages, prn.to);
+        note("printed %s", t);
+    } else if (!error[0]) {
+        note("print cancelled %s", prn.to);
+    } else {
+        note("print failed %s", error);
+        gui_message(owner, GUI_T("Print"), error, GUI_MB_OK);
+    }
+}
+
+static void print_doc(struct doc *d)
+{
+    char name[128], *text;
+    size_t n = 0, from, to;
+    if (d->loading)
+        return;
+    if (!prn_set) {
+        gui_print_defaults(&prn);
+        prn_set = 1;
+    }
+    gui_code_sel(d->ed, &from, &to);
+    prn.selection = from != to ? 0 : -1;        /* (all of it unless the dialog says the selection) */
+    snprintf(prn.title, sizeof prn.title, "%s",
+             d->path[0] ? gui_dos_text(gui_path_name(d->path), name, sizeof name) : GUI_T("Untitled"));
+    if (!gui_print_dialog(win, &prn))
+        return;
+    if (prn.selection > 0) {
+        if ((text = gui_code_selection(d->ed)) != NULL)
+            n = strlen(text);
+    } else {
+        text = gui_code_text(d->ed, &n);
+    }
+    if (!text)
+        return;
+    gui_print_start(win, &prn, text, n, print_done, NULL);
+    free(text);
+}
+
 /* Find and Replace: the toolkit's own dialog (gui_find), which stays up beside the text: Find next and previous,
    Replace, Replace all; Match case, Whole words, Regular expressions. What is looked for, what is put for it and
    the three choices are kept in `fr`; the finding is the editor's (gui_code_find_ex, by the toolkit's matching). */
@@ -1142,6 +1192,7 @@ static void command(struct gui_window *w, int id)
         break;
     case C_SAVE: save(d); break;
     case C_SAVEAS: save_as(d); break;
+    case C_PRINT: print_doc(d); break;
     case C_CLOSE: doc_close(d); break;
     case C_EXIT:
         for (i = 0; i < ndocs; i++)             /* each one's changes; any "cancel" keeps the window */
@@ -1305,6 +1356,9 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Open..."), C_OPEN, GUI_T("Ctrl+O"));
     gui_menu_item(m, GUI_T("&Save"), C_SAVE, GUI_T("Ctrl+S"));
     gui_menu_item(m, GUI_T("Save &As..."), C_SAVEAS, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("&Print..."), C_PRINT, GUI_T("Ctrl+P"));
+    gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Close"), C_CLOSE, GUI_T("Ctrl+W"));
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("E&xit"), C_EXIT, NULL);
