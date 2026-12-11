@@ -73,6 +73,10 @@ struct vm {
                                            program of its keeps its interrupts off meanwhile (vdev.c's watchdog) */
     u8 bios_slow;                       /* a BIOS call of GLOS's own that keeps interrupts off for long (the monitor's
                                            EDID by DDC, 4F15h): not a program's, so not warned of (gfx/display.c) */
+    u8 stuck_v86, stuck_rm;             /* (2026-12-11) where the watchdog's stretch began: V86 code, and inside a
+                                           real-mode call a DPMI client made (0300h-0302h, a reflected interrupt) */
+    u16 stuck_cs;
+    u32 stuck_ip;
     /* counts for the leave line */
     u32 n_gp, n_int, n_irq;
     /* the VM thread and its waits */

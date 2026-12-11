@@ -383,8 +383,20 @@ static void watchdog(struct trapframe *tf, u32 now)
        DOS's interrupt waits for nobody else's turn. For these 50 ms only; a program that keeps them off
        longer gets its share and no more, and the warning. */
     if (!vm.stuck_since) {
+        /* Where it began, for the warning, and for the learning below: the frame the tick interrupted when that
+           was the VM thread's own code, else the VM thread's last. A stretch that began in V86 code a DPMI client
+           called into (a card's video BIOS by 0300h: the X1650's mode 3 at DOS-GL's exit, athlon64, 2026-12-11)
+           was charged to the client's protected-mode code it returned to, where the warning named the bytes
+           after its INT 31h. */
+        const struct trapframe *b = current == vm.thread && ((tf->eflags & FL_VM) || (tf->cs & 3) == 3)
+                                    ? tf : vm_frame();
         vm.stuck_since = now | 1;               /* (which may be the tick after this one) */
         vm.stuck_n = 0;
+        vm.stuck_v86 = (b->eflags & FL_VM) != 0;
+        vm.stuck_rm = rm_nesting_vm() > 0;     /* (the VM thread inside a real-mode call: vm_frame() is then the
+                                                   client's own frame, its INT 31h's, not the nested code's) */
+        vm.stuck_cs = (u16)b->cs;
+        vm.stuck_ip = b->eip;
         sched_front(vm.thread);
         return;
     }
@@ -409,8 +421,12 @@ static void watchdog(struct trapframe *tf, u32 now)
             u32 lin;
             int have = current == vm.thread && sel_lin((u16)f->cs, f->eip, sizeof b, &lin) == 0
                        && ucopy(b, (const void *)lin, sizeof b) == 0;
-            if (current == vm.thread)
-                session_vif_stuck();            /* (direct mode learned for it: session.c, the owner's choice) */
+            if (current == vm.thread && !vm.stuck_rm && rm_nesting_vm() == 0)
+                session_vif_stuck();            /* (direct mode learned for it: session.c, the owner's choice; not
+                                                   when the stretch began in real-mode code it called: a BIOS's or
+                                                   DOS's, not its own, and direct mode wouldn't shorten it) */
+            kprintf("GLOS-WARN vif-stuck began=%s%04x:%08x%s\n", vm.stuck_v86 ? "v86 " : "pm ", vm.stuck_cs,
+                    vm.stuck_ip, vm.stuck_rm || rm_nesting_vm() ? " in a real-mode call: not learned" : "");
             kprintf("GLOS-WARN vif-stuck at=%04x:%08x pm=1 state=%u lockw=%u work=%u bytes=%s%02x %02x %02x %02x"
                     " %02x %02x %02x %02x\n", f->cs & 0xFFFF, f->eip, vm.thread->state, vm.lock_wait,
                     vm_work_running(), have ? "" : "?", have ? b[0] : 0, have ? b[1] : 0, have ? b[2] : 0,
