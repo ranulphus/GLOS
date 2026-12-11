@@ -2532,11 +2532,19 @@ step 3, not with this step. What goes is a thinner layer:
    build after N6g.5 lands.
 2. **The DOS server's users onto fsv.c** (step 3's rest, ROSS): SFTP first, then the shell's file calls, DISK's DD,
    NDOS COPY's source.
-3. **The install media native** (ROSS):
+3. **The install media native** (ROSS's, taken by GLOS 2026-12-11 as #67; as built below):
    - the setup floppy booting GLOSLDR (`make native-floppy` is that floppy already);
    - the stick and the CD without GLOS.EXE;
    - SETUP.EXE's `has_glos()` no longer asking for GLOS.EXE;
    - `install.py`'s hosted path and `make floppy` retired.
+   - **As built (#67, 2026-12-11):** `make floppy` makes nfloppy.py's floppy (no DOS: its boot sector starts
+     GLOSLDR.SYS; `--cable` for a PC reached by a serial or parallel cable, FLOPPY_CABLE; `native-floppy` the same
+     target), tools/floppy/mkfloppy.sh and tools/floppy/dos/ removed; install.py has the native way alone (DISK's
+     INSTALL; `--native` kept as a word; `--autoexec` and the FreeDOS new disk gone) and ships no GLOS.EXE, so the
+     stick and the CD (its files) carry none; SETUP.EXE's has_glos() wants GLOSK.BIN and GLOSLDR.SYS only. Loop A:
+     the floppy suite's hosted floppy_case gone, its cable install now nboot_setup_case on a 486DX4 with PLIP (the
+     NE2000 one is nboot's nsetup); fdboot-volumes.sh takes FreeDOS's KERNEL.SYS from FreeDOS's own boot floppy
+     (GLOS's DISK still makes a DOS's disk start: the boot code's test stays).
 4. **p4cuda native** (GLOS, with DOS-GL's window; DONE 2026-12-10, the owner at the PC): GLOS's boot sector and loader on its GLOS partition, GRUB's
    `glos` entry chain-loading it, Ubuntu still the default, C:\BENCH kept. It is the last bench that starts GLOS
    from FreeDOS; its `glos restart` dropping to the FreeDOS prompt (2026-12-08) ends with it.

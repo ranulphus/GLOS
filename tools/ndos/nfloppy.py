@@ -36,6 +36,8 @@ def main():
     ap.add_argument("--name", default="glos-setup", help="the PC's name on the network while it runs the floppy")
     ap.add_argument("--size", type=int, default=1440, choices=sorted(SHAPES), help="the floppy's size in KB")
     ap.add_argument("--quiet", action="store_true", help="no /VERBOSE: the kernel's log lines not on the screen")
+    ap.add_argument("--cable", metavar="SETTING", help="its cable link, as GLOS.CFG's [net] cable has it: \"client "
+                    "LPT1\" (docs/cable.md): a PC with no network card reached over a serial or parallel cable")
     a = ap.parse_args()
     if a.size == 720:
         sys.exit("nfloppy: 720 KB is no longer made: the packed kernel and GLOSLDR.SYS outgrew it "
@@ -60,7 +62,7 @@ def main():
         lines = ["; GLOS's setup floppy with no DOS on it (tools/ndos/nfloppy.py)"]
         if not a.quiet:
             lines += ["[shell]", "options = /VERBOSE"]
-        lines += ["[net]", "hostname = " + a.name]
+        lines += ["[net]", "hostname = " + a.name] + (["cable = " + a.cable] if a.cable else [])
         open(cfg, "w", newline="").write("\r\n".join(lines) + "\r\n")
         bat = os.path.join(tmp, "AUTOEXEC.BAT")
         open(bat, "w", newline="").write("\r\n".join([

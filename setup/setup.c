@@ -31,7 +31,7 @@
 
 #define ITERATIONS 10000UL              /* (GLOS's SSH server takes 1000 to 1000000; the time on a real 486 unmeasured) */
 
-static char src[128];                   /* GLOS's files: the folder that has GLOSK.BIN, GLOS.EXE and GLOSLDR.SYS */
+static char src[128];                   /* GLOS's files: the folder that has GLOSK.BIN and GLOSLDR.SYS */
 static char cfg[4096];                  /* GLOS.CFG's text as it is to be written */
 static char msg[1024];                  /* (every write to it bounded: snprintf) */
 static struct sha256 seed;              /* the typing's timing, hashed as it comes (KEYS\SEED.BIN) */
@@ -154,10 +154,8 @@ static int has_glos(const char *dir)
 {
     char p[160];
 
+    /* (No GLOS.EXE since hosted mode's end, #67, 2026-12-11: GLOS starts the PC itself, its loader GLOSLDR.SYS.) */
     snprintf(p, sizeof p, "%s\\GLOSK.BIN", dir);
-    if (!dos_exists(p))
-        return 0;
-    snprintf(p, sizeof p, "%s\\GLOS.EXE", dir);
     if (!dos_exists(p))
         return 0;
     snprintf(p, sizeof p, "%s\\GLOSLDR.SYS", dir);
@@ -930,7 +928,7 @@ int main(int argc, char **argv)
         return 2;
     }
     if (under_glos() ? glos_source() != 0 : find_source(argv[0]) != 0) {
-        printf("GLOS Setup: GLOS's files (GLOSK.BIN, GLOS.EXE, GLOSLDR.SYS) are not beside SETUP.EXE or in its "
+        printf("GLOS Setup: GLOS's files (GLOSK.BIN, GLOSLDR.SYS) are not beside SETUP.EXE or in its "
                "folder GLOS.\n");
         tui_serial("HX-SETUP error=no-source");
         return 2;

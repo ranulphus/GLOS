@@ -1438,36 +1438,30 @@ build/glos/KEYS/PKG/GLOS.PUB: tools/pkg/GLOS.PUB
 	$(Q)python3 -c "import base64,sys; w=open(sys.argv[1]).read().split(); \
 	  sys.exit(0 if w[0] == 'glos-pkg-ed25519' and len(base64.b64decode(w[1], validate=True)) == 32 else 'bad key')" $<
 	$(Q)cp $< $@
-# GLOS's setup floppy (docs/floppy.md; tools/floppy): build/floppy/glos1440.img (FLOPPY_SIZE=1440 or 1200: a
-# 1.44 MB or 1.2 MB disk, the smaller with the kernel packed; 720 KB no longer), a disk that boots FreeDOS and
-# starts GLOS with its network and SSH; tools/floppy/install.py then puts the whole system on the PC's hard disk from
-# this computer. Its host key is made once (build/floppy/keys, kept from one image to the next); who may log in is
-# FLOPPY_AUTHKEYS, an ed25519 public key (or a file of them).
+# GLOS's setup floppy (docs/floppy.md; tools/ndos/nfloppy.py): build/floppy/glos$(FLOPPY_SIZE).img (FLOPPY_SIZE=1440 or
+# 1200), a disk that starts GLOS by its own loader, no DOS on it (hosted mode's end, #67, 2026-12-11: FreeDOS's
+# kernel and GLOS.EXE are gone from it), with its network and SSH; SETUP at its prompt, or tools/floppy/install.py
+# from this computer, then puts the whole system on the PC's hard disk. Its host key is made once (build/floppy/keys,
+# kept from one image to the next); who may log in is FLOPPY_AUTHKEYS, an ed25519 public key (or a file of them).
+# native-floppy: the same (its name before #67).
 FLOPPY_HOST ?= glos-setup
 FLOPPY_SIZE ?= 1440
-# FLOPPY_CABLE="client COM1": the PC is reached over a serial cable, with or without a network card (docs/cable.md)
+# FLOPPY_CABLE="client LPT1": the PC is reached over a serial or parallel cable, with or without a network card
+# (docs/cable.md)
 FLOPPY_CABLE ?=
 FLOPPY_AUTHKEYS ?= $(firstword $(wildcard $(HOME)/.ssh/glos_bench.pub $(HOME)/.ssh/id_ed25519.pub))
 build/floppy/keys/HOSTKEY:
 	@mkdir -p build/floppy/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(FLOPPY_HOST)" -f $@
-floppy: all build/kernel/GLOSK.PAK build/floppy/keys/HOSTKEY check-deps
+floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/floppy/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "floppy: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/floppy/keys/AUTHKEYS
-	$(Q)$(DEV) env FREEDOS_FLOPPY_URL=$(FREEDOS_FLOPPY_URL) FREEDOS_FLOPPY_SHA256=$(FREEDOS_FLOPPY_SHA256) \
-	  tools/floppy/mkfloppy.sh build/floppy/glos$(FLOPPY_SIZE).img build/floppy/keys $(FLOPPY_HOST) $(FLOPPY_SIZE) "$(FLOPPY_CABLE)"
-	@echo "floppy: build/floppy/glos$(FLOPPY_SIZE).img for $(FLOPPY_HOST).local; then: tools/floppy/install.py $(FLOPPY_HOST).local"
-# GLOS's setup floppy with no DOS on it (tools/ndos/nfloppy.py; docs/floppy.md, "With no DOS"):
-# build/floppy/nglos$(FLOPPY_SIZE).img, with the setup floppy's host key and FLOPPY_AUTHKEYS; then
-# tools/floppy/install.py --native.
-native-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE build/floppy/keys/HOSTKEY check-deps
-	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
-	  || { echo "native-floppy: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
-	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/floppy/keys/AUTHKEYS
-	$(Q)$(DEV) python3 tools/ndos/nfloppy.py build/floppy/nglos$(FLOPPY_SIZE).img --keys build/floppy/keys \
-	  --name $(FLOPPY_HOST) --size $(FLOPPY_SIZE)
-	@echo "native-floppy: then tools/floppy/install.py --native $(FLOPPY_HOST).local --new-disk (or --free)"
+	$(Q)$(DEV) python3 tools/ndos/nfloppy.py build/floppy/glos$(FLOPPY_SIZE).img --keys build/floppy/keys \
+	  --name $(FLOPPY_HOST) --size $(FLOPPY_SIZE) $(if $(FLOPPY_CABLE),--cable "$(FLOPPY_CABLE)")
+	@echo "floppy: build/floppy/glos$(FLOPPY_SIZE).img for $(FLOPPY_HOST).local; then SETUP at its prompt, or" \
+	  "tools/floppy/install.py $(FLOPPY_HOST).local --new-disk (or --free)"
+native-floppy: floppy
 # A USB stick that starts GLOS with no DOS on it (tools/ndos/stick.py; docs/v1/native-dos.md, the BIOS's disks):
 # build/usb/glos-usb.img, the whole system, with a host key of its own and FLOPPY_AUTHKEYS as who may log in; then
 # DOS-GL's CPU rating program (RetroGPU's gl/src/dgl/cpurate.c, `make -C $(RETROGPU)/gl cpurate`): GLOS runs it from
@@ -1501,9 +1495,11 @@ cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK b
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/cd/keys/AUTHKEYS
 	$(Q)$(DEV) python3 tools/ndos/cdimage.py build/cd/glos.iso --keys build/cd/keys --name $(CD_HOST)
-# ... in Loop A (tests/loopa/jobs.py floppy): a 486 with an NE2000 and a blank disk boots the floppy (made here with
-# the tests' keys), install.py --new-disk does its work, and the PC then starts GLOS from the disk alone. It needs
-# RetroGPU's run.py to have --floppy.
+# ... in Loop A (tests/loopa/jobs.py floppy): a 486 with no network card, a parallel cable and a blank disk starts
+# the setup floppy (nfloppy.py's, with the cable link), install.py --new-disk does its work over the cable, and the PC
+# then starts GLOS from the disk alone (nboot_setup_case: its NE2000 half is the nboot suite's); the MBR's, the BIOS
+# disk's, DISK INSTALL's and GLOS's FAT boot code's cases (FreeDOS's kernel started by it, from FreeDOS's own boot
+# floppy: fdboot-volumes.sh).
 # The disk for the MBR boot code's test (tests/host/mbrdisk.c): made in the dev container, as the host tests are.
 build/host/mbrdisk: tests/host/mbrdisk.c tests/host/mbrstub.S kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/disk.h
 	@mkdir -p build/host
@@ -1516,19 +1512,15 @@ build/host/fdbootdisk: tests/host/fdbootdisk.c kernel/disk/mbr.c kernel/disk/fat
 	$(Q)echo "  HOSTCC  $@"
 	$(Q)$(DEV) $(HOST_CC) -m32 -D_FILE_OFFSET_BITS=64 -O1 -g -Wall -Wextra -Werror -Wl,-z,noexecstack -o $@ tests/host/fdbootdisk.c \
 	  kernel/disk/mbr.c kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S
-loopa-floppy: all build/kernel/GLOSK.PAK apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
+loopa-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/host/mbrdisk build/host/fdbootdisk check-deps
 	@mkdir -p out/floppy-keys out/fdboot
 	$(Q)$(DEV) build/host/mbrdisk out/floppy-mbr.img 20160
 	$(Q)cp tests/keys/hostkey out/floppy-keys/HOSTKEY && cp tests/keys/hostkey.pub out/floppy-keys/HOSTKEY.pub \
 	  && cp tests/keys/AUTHKEYS out/floppy-keys/AUTHKEYS
+	@# (the 1.2 MB floppy is made, not started: the packed kernel's and the loader's room on it, nfloppy's size check)
+	$(Q)$(DEV) python3 tools/ndos/nfloppy.py out/floppy-test-1200.img --keys out/floppy-keys --name glos-setup --size 1200
 	$(Q)$(DEV) env FREEDOS_FLOPPY_URL=$(FREEDOS_FLOPPY_URL) FREEDOS_FLOPPY_SHA256=$(FREEDOS_FLOPPY_SHA256) \
-	  tools/floppy/mkfloppy.sh out/floppy-test-1440.img out/floppy-keys glos-setup 1440
-	$(Q)$(DEV) env FREEDOS_FLOPPY_URL=$(FREEDOS_FLOPPY_URL) FREEDOS_FLOPPY_SHA256=$(FREEDOS_FLOPPY_SHA256) \
-	  tools/floppy/mkfloppy.sh out/floppy-test-1200.img out/floppy-keys glos-setup 1200
-	@# (the 1.2 MB disk is made, not started: the packed kernel's size check, its room said by mkfloppy)
-	$(Q)$(DEV) env FREEDOS_FLOPPY_URL=$(FREEDOS_FLOPPY_URL) FREEDOS_FLOPPY_SHA256=$(FREEDOS_FLOPPY_SHA256) \
-	  tools/floppy/mkfloppy.sh out/floppy-test-1440-lpt.img out/floppy-keys glos-setup 1440 "client LPT1"
-	$(Q)$(DEV) env FREEDOS_FLOPPY_URL=$(FREEDOS_FLOPPY_URL) tests/loopa/fdboot-volumes.sh out/floppy-test-1440.img out/fdboot
+	  tests/loopa/fdboot-volumes.sh out/fdboot
 	$(Q)python3 tests/loopa/jobs.py floppy -j $(JOBS)
 # The toolkit (sdk/gui, include/glos/gui.h; M9): build/sdk/libgui.a, linked before libglos.a.
 build/sdk/libgui.a: $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h

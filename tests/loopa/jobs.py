@@ -12384,12 +12384,13 @@ def nboot_dos_case(profile, card, bios=False):
     cfg = batfile("%s-%s/GLOS.CFG" % (tag, profile), ["; jobs.py nboot: NB2 (SNTP on: the clock, as every run's)",
                                                       "[dos]", "machines = off"])     # (N6g.5: the system VM's own
                                                       # DOS is this case's: its console by glos type, DOSDIFF's answers)
-    # C:\AUTOEXEC.BAT as a DOS start and a native one share it: install.py's lines that start GLOS from DOS, which
+    # C:\AUTOEXEC.BAT as a DOS start and a native one share it: the lines a hosted install put there to start GLOS
+    # from DOS (install.py's until #67, 2026-12-11: PCs installed before still have them, p4cuda's among them), which
     # natively (DOS's OS_NAME=GLOS) are skipped (the 486's, 2026-12-03: "cannot start: v86" at every native start)
-    sys.path.insert(0, os.path.join(ROOT, "tools", "floppy"))
-    import install
+    hosted_lines = ['IF "%OS_NAME%"=="GLOS" GOTO glosdone', ":glosrun", "C:\\GLOS\\GLOS.EXE",
+                    "IF ERRORLEVEL 200 GOTO glosrun", ":glosdone"]
     auto = batfile("%s-%s/AUTOEXEC.BAT" % (tag, profile), ["@ECHO OFF", "ECHO before> C:\\AUTO1.TXT"]
-                   + install.AUTOEXEC_LINES + ["ECHO after> C:\\AUTO2.TXT"])
+                   + hosted_lines + ["ECHO after> C:\\AUTO2.TXT"])
     mk = subprocess.run(["sh", "tools/ndos/native-image.sh", img, cfg + "=\\GLOS\\GLOS.CFG",
                          "build/glos/COMMAND.COM=\\GLOS\\COMMAND.COM", "tests/keys/hostkey=\\GLOS\\KEYS\\HOSTKEY",
                          "tests/keys/AUTHKEYS=\\GLOS\\KEYS\\AUTHKEYS", "build/ow/dos/TYPEIN.EXE=\\GLOS\\TYPEIN.EXE",
@@ -12792,7 +12793,7 @@ def nboot_setup_text_case(profile, card):
     for src, dst in (("hostkey", "HOSTKEY"), ("hostkey.pub", "HOSTKEY.pub"), ("AUTHKEYS", "AUTHKEYS")):
         shutil.copyfile(os.path.join(ROOT, "tests/keys", src), os.path.join(keys, dst))
     fimg, disk = os.path.join(d, "a.img"), os.path.join(d, "c.img")
-    mk = subprocess.run(["python3", "tools/ndos/nfloppy.py", fimg, "--keys", keys, "--name", "glos-setup"], cwd=ROOT,
+    mk = subprocess.run(in_dev(["python3", "tools/ndos/nfloppy.py", fimg, "--keys", keys, "--name", "glos-setup"]), cwd=ROOT,
                         capture_output=True)
     if os.path.exists(disk):
         os.unlink(disk)
@@ -12918,8 +12919,11 @@ def nboot_setup_case(profile, card):
     for src, dst in (("hostkey", "HOSTKEY"), ("hostkey.pub", "HOSTKEY.pub"), ("AUTHKEYS", "AUTHKEYS")):
         shutil.copyfile(os.path.join(ROOT, "tests/keys", src), os.path.join(keys, dst))
     fimg, disk = os.path.join(d, "a.img"), os.path.join(d, "c.img")
-    mk = subprocess.run(["python3", "tools/ndos/nfloppy.py", fimg, "--keys", keys, "--name", "glos-setup"], cwd=ROOT,
-                        capture_output=True)
+    lpt = card == "plip"                        # (N3 over a parallel cable: the PC has no network card, 86Box's PLIP
+    cable = ["--cable", "client LPT1"] if lpt else []   # device on LPT1; the floppy and the installed GLOS have the
+    mk = subprocess.run(in_dev(["python3", "tools/ndos/nfloppy.py", fimg, "--keys", keys, "--name", "glos-setup"]
+                               + cable), cwd=ROOT, capture_output=True)  # link: once the hosted floppy_case's, #67,
+                                                # 2026-12-11; nfloppy builds mkvol by gcc -m32: the dev container's)
     if os.path.exists(disk):
         os.unlink(disk)
     open(disk, "wb").truncate(130 * 16 * 63 * 512)     # (a blank disk of 64 MB)
@@ -12934,7 +12938,9 @@ def nboot_setup_case(profile, card):
         checks["listen"] = agent.listening()
         if checks["listen"]:
             p = subprocess.run(["python3", "tools/floppy/install.py", "--native", "127.0.0.1", "--port", str(agent.port),
-                                "--key", agent.key, "--keys", keys, "--new-disk", "--name", "glos-tested"],
+                                "--key", agent.key, "--keys", keys, "--new-disk", "--name", "glos-tested",
+                                "--no-bench"] + cable,     # (GLOS Bench's 53 MB of packs: not the install's test;
+                                                           # they overflowed the 64 MB disk, 2026-12-11)
                                cwd=ROOT, capture_output=True, timeout=2700)
             out = (p.stdout + p.stderr).decode("latin-1")
             checks["install"] = p.returncode == 0 and "Done. Take the floppy out" in out and "GLOS's volume is C:" in out
@@ -12976,6 +12982,8 @@ def nboot_setup_case(profile, card):
     agent.proc.wait()
     text = agent.log()
     checks["named"] = "glos-tested" in text
+    if lpt:
+        checks["cable-kept"] = "GLOS-NET cable role=client lpt=1 " in text
     checks["clean-2"] = "GLOS-PANIC" not in text and "GLOS-REFUSE" not in text
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % (tag, "PASS" if not bad else "FAIL", info if bad else copied,
@@ -18303,7 +18311,6 @@ NETAPP_CASES = [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
 # (The packed kernel's case went with the 720 KB disk, which phase G dropped as a target on 2026-11-25: the kernel
 # outgrew its 607,232 bytes of room. A 1.2 MB disk wants a 5.25" drive, which Loop A's PCs haven't got: the Makefile
 # makes one as the size check and says its room. The packed kernel starts on the native floppy: loopa-nboot.)
-FLOPPY_CASES = [("486dx4", "ne2k", 1440), ("486dx4", "plip", 1440)]
 
 
 def mbr_case(profile):
@@ -18561,188 +18568,6 @@ def fdboot_case(profile, kind):
     status, serial = run("floppy-" + tag, ["--machine", profile, "--hdd", disk, "--timeout", "240"] + extra)
     ok = status == "PASS" and "HX-FDBOOT-OK" in serial
     return "  %-22s %s%s" % ("floppy-" + tag, "PASS" if ok else "FAIL", "" if ok else " status=%s" % status), ok
-
-
-def floppy_case(profile, card, size):
-    """GLOS's setup floppy (docs/floppy.md; tools/floppy): a PC with a blank hard disk boots the floppy (made by
-    the Makefile with the tests' keys: out/floppy-test-SIZE.img; a disk other than 1.44 MB has the kernel packed), GLOS
-    answers on the network from it, and
-    tools/floppy/install.py --new-disk partitions and formats the disk, puts FreeDOS on it from the floppy and
-    GLOS's files by SFTP. Then the PC is started from the disk alone: GLOS comes up as the installed system (its
-    name, the same host key), with its programs there and one of them run as an app.
-    Card "plip" (N3): the PC has no network card and a parallel cable on LPT1 (86Box's PLIP device); the floppy
-    is the one made with FLOPPY_CABLE="client LPT1", and install.py --cable "client LPT1" gives the installed
-    system the same link: all of the above over the cable."""
-    import shutil
-    import socket
-    import tempfile
-    tag = "%s-%s-%d" % (profile, card, size)
-    lpt = card == "plip"
-    image = os.path.join(ROOT, "out", "floppy-test-%d%s.img" % (size, "-lpt" if lpt else ""))
-    disk = os.path.join(ROOT, "out", "floppy-%s-disk.img" % tag)
-    with open(disk, "wb") as f:                 # blank: 200 cylinders of 63 sectors by 16 heads, about 98 MB
-        f.truncate(63 * 16 * 512 * 200)
-    tmp = tempfile.mkdtemp()
-    key, known = os.path.join(tmp, "client"), os.path.join(tmp, "known")
-    shutil.copyfile(os.path.join(ROOT, "tests/keys/client"), key)
-    os.chmod(key, 0o600)
-    done = os.path.join(tmp, "HXDONE.COM")      # "HX-DONE 0" on COM1, by the port: the run's end for the harness
-    open(done, "wb").write(bytes.fromhex("BE1F01AC08C0741288C4BAFD03ECA82074F8BAF80388E0EEEBE9B8004CCD21")
-                           + b"HX-DONE 0\r\n\0")
-    checks, notes = {}, []
-
-    def start(name, extra, own_key=False):
-        s = socket.socket()
-        s.bind(("0.0.0.0", 0))
-        port = s.getsockname()[1]
-        s.close()
-        proc = run(name, ["--machine", profile, "--net", card, "--net-fwd", "%d:22" % port, "--hdd", disk,
-                          "--timeout", "3600", "--idle", "1500"] + extra, background=True)
-        # (own_key: the installed disk's GLOS, with a host key of its own made at its first start: taken at the
-        # first connection, then held to; install.py puts no floppy's key there)
-        open(known, "w").write("" if own_key else "[127.0.0.1]:%d %s" % (
-            port, open(os.path.join(ROOT, "tests/keys/hostkey.pub")).read()))
-        opts = ["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes",
-                "-o", "StrictHostKeyChecking=" + ("accept-new" if own_key else "yes"),
-                "-o", "UserKnownHostsFile=" + known, "-o", "ConnectTimeout=60", "-o", "LogLevel=ERROR", "-i", key]
-        return proc, port, opts, os.path.join(ROOT, "out", name, "serial.log")
-
-    def log(serial):
-        return open(serial, "rb").read().decode("latin-1").replace("\r", "") if os.path.exists(serial) else ""
-
-    def listening(serial, limit=600):
-        t0 = time.time()
-        while time.time() - t0 < limit:
-            t = log(serial)
-            if ("GLOS-NET cable member" if lpt else "GLOS-NET dhcp") in t and "GLOS-SSH listen" in t \
-                    and ("GLOS-SSH off reason=no-hostkey" not in t or "GLOS-SSH hostkey made" in t):
-                return True
-            time.sleep(1)
-        return False
-
-    def ssh(port, opts, cmd, timeout=300):
-        p = subprocess.run(["ssh", "-p", str(port)] + opts + ["glos@127.0.0.1", cmd], capture_output=True, timeout=timeout)
-        return p.returncode, (p.stdout + p.stderr).decode("latin-1").replace("\r", "")
-
-    def end(proc, port, opts):                  # HX-DONE from the guest ends the run; the disk stays as it is
-        batch = os.path.join(tmp, "batch")
-        open(batch, "w").write("put %s /C/HXDONE.COM\n" % done)
-        subprocess.run(["sftp", "-P", str(port), "-b", batch] + opts + ["glos@127.0.0.1"], capture_output=True, timeout=300)
-        ssh(port, opts, "C:\\HXDONE.COM")
-        try:
-            proc.wait(timeout=300)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            return False
-        return True
-
-    try:
-        # 1. From the floppy, onto the blank disk.
-        proc, port, opts, serial = start("floppy-" + tag, ["--floppy", image])
-        checks["floppy-up"] = listening(serial)
-        rc, o = ssh(port, opts, "glos ver")
-        checks["floppy-ssh"] = rc == 0 and "GLOS" in o
-        ssh(port, opts, "glos disktest list")       # (the kernel's own reading of the table: none on a blank disk)
-        t0 = time.time()
-        while time.time() - t0 < 60 and "GLOS-DISKTEST list done" not in log(serial):
-            time.sleep(1)
-        checks["blank"] = bool(re.search(r"GLOS-DISKTEST disk=80 sectors=\d+ chs=\S+ edd=\d parts=-1\n", log(serial)))
-        got = os.path.join(tmp, "GLOSK.BIN")    # a file read from the floppy through GLOS (SFTP): whole
-        batch = os.path.join(tmp, "batch")
-        open(batch, "w").write("get /A/GLOS/GLOSK.BIN %s\n" % got)
-        subprocess.run(["sftp", "-P", str(port), "-b", batch] + opts + ["glos@127.0.0.1"], capture_output=True, timeout=900)
-        checks["floppy-read"] = os.path.exists(got) and open(got, "rb").read() == \
-            open(os.path.join(ROOT, "build/kernel/GLOSK.PAK"), "rb").read()     # (both sizes: the packed kernel)
-        checks["packed"] = "packed=" in log(serial)    # (unpacked by GLOS.EXE on both sizes, since 2026-11-26)
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools/floppy/install.py"), "127.0.0.1", "--port", str(port),
-                            "--key", key, "--keys", os.path.join(ROOT, "out", "floppy-keys")], capture_output=True, timeout=600)
-        checks["refuses-blank"] = p.returncode == 1 and b"--new-disk" in p.stderr       # (nothing done unasked)
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools/floppy/install.py"), "127.0.0.1", "--port", str(port),
-                            "--key", key, "--keys", os.path.join(ROOT, "out", "floppy-keys"), "--new-disk", "--name",
-                            "glos486"] + (["--cable", "client LPT1"] if lpt else []), capture_output=True, timeout=3000)
-        out = (p.stdout + p.stderr).decode("latin-1")
-        open(os.path.join(ROOT, "out", "floppy-%s-install.txt" % tag), "w").write(out)
-        checks["install"] = p.returncode == 0 and "Done." in out
-        if not checks["install"]:
-            notes.append("install.py: rc=%d %s" % (p.returncode, out[-600:]))
-        rc, o = ssh(port, opts, "DIR C:\\GLOS")
-        checks["files"] = all(n in o.upper() for n in ("GLOS     EXE", "GLOSK    BIN", "FILES    EXE", "CERTS    DAT"))
-        checks["floppy-end"] = end(proc, port, opts)
-        t1 = log(serial)
-        checks["floppy-clean"] = "GLOS-PANIC" not in t1 and "GLOS-CRASH" not in t1
-        # 2. From the disk alone.
-        proc, port, opts, serial = start("floppy-%s-disk" % tag, [], own_key=True)
-        checks["disk-up"] = listening(serial)
-        rc, o = ssh(port, opts, "glos ver")
-        checks["disk-ssh"] = rc == 0 and "GLOS" in o            # (the same host key: ssh checks it)
-        checks["name"] = "GLOS-NET mdns name=glos486.local" in log(serial)
-        if lpt:
-            checks["cable-kept"] = "GLOS-NET cable role=client lpt=1 " in log(serial)
-        rc, o = ssh(port, opts, "C:\\GLOS\\PKG.EXE SOURCES")    # (one of its programs, an app)
-        checks["app"] = rc == 0 and "GLOS-APP start" in log(serial)
-        if not checks["app"]:
-            notes.append("PKG SOURCES: rc=%d %s" % (rc, o[-300:]))
-        # (S4d: GLOS is DOS's shell on the new disk, with no COMMAND.COM of FreeDOS's there or on the floppy; it
-        # ran AUTOEXEC.BAT itself, and a program started over SSH has the PATH that file set)
-        rc, o = ssh(port, opts, "TYPE C:\\FDCONFIG.SYS")
-        rc2, o2 = ssh(port, opts, "DIR C:\\")
-        rc3, o3 = ssh(port, opts, "SET")
-        checks["autoexec"] = "SHELL=C:\\GLOS\\GLOS.EXE /SHELL" in o and "COMMAND" not in o2.upper() \
-            and "GLOS-VM shell own autoexec=C:\\AUTOEXEC.BAT" in log(serial) \
-            and "GLOS-SHELL autoexec done code=0" in log(serial) and "PATH=C:\\GLOS;C:\\FREEDOS\\BIN" in o3.upper() \
-            and "GLOS-VM shell own autoexec=A:\\AUTOEXEC.BAT" in t1
-        if not checks["autoexec"]:
-            notes.append("autoexec: %r %r %r" % (o[-200:], o2[-300:], o3[-200:]))
-        checks["disk-end"] = end(proc, port, opts)
-        t2 = log(serial)
-        checks["disk-clean"] = "GLOS-PANIC" not in t2 and "GLOS-CRASH" not in t2 and "GLOS-WARN" not in t2
-        # 3. A disk DOS can't read (a partition made and not formatted): GLOS answers DOS's Abort, Retry, Fail
-        # itself where nobody is at the PC, in its own work (SFTP) and in a command run over SSH. Before
-        # 2026-11-12 each of these stopped DOS until a key was pressed at the PC.
-        if size == 1440 and not lpt:
-            with open(disk, "wb") as f:
-                f.truncate(63 * 16 * 512 * 200)
-            proc, port, opts, serial = start("floppy-%s-raw" % tag, ["--floppy", os.path.join(ROOT, "out", "floppy-test-%d.img" % size)])
-            checks["raw-up"] = listening(serial)
-            checks["raw-made"] = ssh(port, opts, "glos disk 1 new /y")[0] == 0     # (the floppy has no FDISK now)
-            n0 = log(serial).count("GLOS-SSH listen")
-            ssh(port, opts, "glos reboot --force", timeout=30)
-            t0 = time.time()
-            while time.time() - t0 < 600 and (log(serial).count("GLOS-SSH listen") <= n0 or log(serial).count("GLOS-NET dhcp") <= n0):
-                time.sleep(1)
-            batch = os.path.join(tmp, "batch")
-            open(batch, "w").write("ls /C\n")
-            t0 = time.time()
-            subprocess.run(["sftp", "-P", str(port), "-b", batch] + opts + ["glos@127.0.0.1"], capture_output=True, timeout=300)
-            checks["sftp-answers"] = time.time() - t0 < 60
-            t0 = time.time()
-            rc, o = ssh(port, opts, "VOL C:", timeout=120)
-            checks["job-answers"] = rc != 255 and time.time() - t0 < 60
-            checks["failed"] = len(re.findall(r"GLOS-DOS critical ah=\w+ drive=C code=\w+ psp=\w+ answer=fail", log(serial))) >= 2
-            rc, o = ssh(port, opts, "A:\\GLOS\\COMMAND.COM /C VER")     # (a DOS program run, and DOS calls made by
-            checks["dos-alive"] = rc == 0 and "GLOS shell" in o     # it: GLOS's own COMMAND.COM, the floppy's only one)
-            rc, o = ssh(port, opts, "MEM")                  # (and one of FreeDOS's, along AUTOEXEC.BAT's PATH)
-            checks["dos-alive"] = checks["dos-alive"] and rc == 0 and "emory" in o
-            p = subprocess.run([sys.executable, os.path.join(ROOT, "tools/floppy/install.py"), "127.0.0.1", "--port", str(port),
-                                "--key", key, "--keys", os.path.join(ROOT, "out", "floppy-keys")], capture_output=True, timeout=600)
-            checks["unformatted-refused"] = p.returncode == 1 and b"no C: that DOS can read" in p.stderr
-            batch2 = os.path.join(tmp, "batch2")        # (C: can't hold HXDONE: from the floppy)
-            open(batch2, "w").write("put %s /A/HXDONE.COM\n" % done)
-            subprocess.run(["sftp", "-P", str(port), "-b", batch2] + opts + ["glos@127.0.0.1"], capture_output=True, timeout=300)
-            ssh(port, opts, "A:\\HXDONE.COM")
-            try:
-                proc.wait(timeout=300)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                checks["raw-end"] = False
-    except subprocess.TimeoutExpired:
-        checks["timeout"] = False
-    for n in notes:
-        print("    floppy-%s %s" % (tag, n))
-    bad = [k for k, v in checks.items() if not v]
-    return "  %-22s %s%s" % ("floppy-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), not bad
-
-
 
 
 def netapp_case(profile, card):
@@ -21988,8 +21813,9 @@ def main():
         cases = [c for c in HTTPS_CASES if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(https_case, cases, a.jobs)) else 1
     if a.suite == "floppy":
-        cases = [c for c in FLOPPY_CASES if not a.profile or c[0] in a.profile]
-        res = matrix(floppy_case, cases, a.jobs)
+        res = matrix(nboot_setup_case, [c for c in [("486dx4", "plip")] if not a.profile or c[0] in a.profile],
+                     a.jobs)                    # (#67, 2026-12-11: the setup floppy is the native one; the hosted
+                                                # floppy_case went with mkfloppy.sh; its NE2000 half is nboot's nsetup)
         res += matrix(mbr_case, [(p,) for p in ("bf6", "486dx2") if not a.profile or p in a.profile], a.jobs)
         res += matrix(bdisk_case, [c for c in (("bf6", "ne2kpci"), ("486dx2", "ne2k")) if not a.profile or c[0] in a.profile],
                       a.jobs)

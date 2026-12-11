@@ -1,43 +1,27 @@
 #!/usr/bin/env python3
-"""install.py HOST: GLOS put on a PC's hard disk over the network (docs/floppy.md).
-The way to install is native: --native, below, from the native floppy, a USB stick or a CD (hosted mode's end,
-step 4: docs/v1/native-dos.md). The setup floppy's way, GLOS.EXE from a DOS, stays until step 2 retires it.
+"""install.py HOST: GLOS put on a PC's hard disk over the network (docs/floppy.md), from its setup floppy.
 
-The PC has been started from GLOS's setup floppy (make floppy: build/floppy/glos1440.img), so GLOS runs there
-with its network, SSH and SFTP, and answers as HOST (glos-setup.local, or its address). From this computer:
+The PC has been started from GLOS's setup floppy (make floppy: build/floppy/glos1440.img, tools/ndos/nfloppy.py's:
+GLOS with no DOS, started by its own loader), so GLOS runs there with its network, SSH and SFTP, and answers as
+HOST (glos-setup.local, or its address). GLOS's DISK command puts GLOS on the first hard disk: its loader, kernel,
+COMMAND.COM, keys and its own boot records, on a disk with nothing on it (--new-disk), one erased (--new-disk
+--erase-existing), or in the disk's free space beside the systems there (--free: GLOS's start-up menu offers them).
+The PC is restarted, from the floppy again, so that the new volume has its drive letter (MS-DOS's: C:, or D: beside
+another system's C:), and the programs go there over SFTP. From this computer:
 
-  tools/floppy/install.py glos-setup.local            GLOS into C:\\GLOS of the DOS that is on the disk; what to
-                                                      add to its AUTOEXEC.BAT is said, not done
-  ... --autoexec                                      ... and done: C:\\AUTOEXEC.BAT starts GLOS (the file as it
-                                                      was is kept as C:\\AUTOEXEC.PRE)
-  ... --new-disk                                      the PC's first hard disk has nothing on it: one partition is
-                                                      made, formatted, FreeDOS's kernel put on it from the floppy,
-                                                      then GLOS, which is DOS's shell there (FDCONFIG.SYS's SHELL=
-                                                      line: no COMMAND.COM of FreeDOS's; GLOS runs AUTOEXEC.BAT)
-  ... --new-disk --erase-existing                     the same on a disk that has partitions (any system's):
-                                                      EVERYTHING ON THE DISK IS LOST
+  tools/floppy/install.py glos-setup.local --new-disk
+  tools/floppy/install.py glos-setup.local --free
 
-What goes to C:\\GLOS: GLOS.EXE and GLOSK.BIN, GLOSLDR.SYS (the loader with no DOS, for DISK n INSTALL p's upgrade
-to a GLOS that starts the PC by itself), the programs (build/apps), CERTS.DAT, the package key, the
-fonts' smoothing data, a GLOS.CFG with the PC's name (--name; one that is there already is kept), and KEYS\\ (the
-floppy's host key and AUTHKEYS, so the PC stays who it was and lets the same people in). GLOS Bench's GLBENCH.EXE and
-in BENCH\\ all four of its scenes' packs (the owner's, 2026-12-10: Canyon's, Toy Town's, Harbour's and Forest's,
-52 MB), where make apps found them (GLOSBench's build: GLOSBENCH_DIR); without them, a line says so and GLOS goes
-without (BENCH.EXE then says what is missing). The USB stick and the CD (tools/ndos) carry the same.
+What goes to GLOS's folder: GLOSK.BIN and GLOSLDR.SYS (GLOS's own start: no GLOS.EXE and no DOS since hosted
+mode's end, #67, 2026-12-11), GLOS's own COMMAND.COM, the programs (build/apps), CERTS.DAT, the package key, the
+fonts' smoothing data, a GLOS.CFG with the PC's name (--name), and KEYS\\ (AUTHKEYS, who may log in; the PC makes
+its own host key at its first start). GLOS Bench's GLBENCH.EXE and in BENCH\\ all four of its scenes' packs (the
+owner's, 2026-12-10), where make apps found them (GLOSBench's build: GLOSBENCH_DIR; --no-bench: without); without
+them, a line says so and GLOS goes without. The USB stick and the CD (tools/ndos) carry the same.
 
-With no DOS (--native): the PC was started from tools/ndos/nfloppy.py's floppy (make native-floppy), GLOS alone
-with its network. GLOS's DISK command puts GLOS on the first hard disk: its loader, kernel, COMMAND.COM, keys and
-its own boot records, on a disk with nothing on it (--new-disk), one erased (--new-disk --erase-existing), or in
-the disk's free space beside the systems there (--free: GLOS's start-up menu offers them). The PC is restarted,
-from the floppy again, so that the new volume has its drive letter (MS-DOS's: C:, or D: beside another system's
-C:), and the programs go there over SFTP.
-
-  tools/floppy/install.py --native glos-setup.local --new-disk
-  tools/floppy/install.py --native glos-setup.local --free
-
-Nothing is partitioned or formatted without --new-disk, and never a disk whose partition table has an entry
-(DOS's or any other system's: GLOS reads the table itself) without --erase-existing. The disk is laid out,
-formatted and made to start by GLOS's own DISK command; FreeDOS's FDISK, FORMAT and SYS are not on the floppy. Run from the repository's root, after `make all apps floppy`.
+Nothing is partitioned or formatted without --new-disk, and never a disk whose partition table has an entry (any
+system's: GLOS reads the table itself) without --erase-existing. --native is the only way and is accepted as a
+word. Run from the repository's root, after `make all apps floppy`.
 """
 import argparse
 import os
@@ -49,14 +33,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "BENCH"]
-SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR beside GLOS.EXE)
+SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR, GLOS's folder)
 
-# (natively GLOS runs the same AUTOEXEC.BAT itself, its DOS's OS_NAME=GLOS: the hosted start then skipped)
-AUTOEXEC_LINES = ['IF "%OS_NAME%"=="GLOS" GOTO glosdone', ":glosrun", "C:\\GLOS\\GLOS.EXE",
-                  "IF ERRORLEVEL 200 GOTO glosrun", ":glosdone"]
-# A new disk (docs/v1/shell.md, S4d): FreeDOS's kernel with GLOS as its shell, which runs this AUTOEXEC.BAT itself.
-NEW_FDCONFIG = ["LASTDRIVE=Z", "BUFFERS=20", "FILES=40", "SHELL=C:\\GLOS\\GLOS.EXE /SHELL"]
-NEW_AUTOEXEC = ["@ECHO OFF", "SET PATH=C:\\GLOS;C:\\FREEDOS\\BIN"]
 
 
 def die(msg):
@@ -135,19 +113,6 @@ class Pc:
         if rc != 0:
             die("%s failed (exit code %d)" % (what, rc))
 
-    def has_c(self):
-        """DOS reads a C: there. (Asked only of a disk whose table has a DOS partition. One that isn't formatted
-        is a disk error to DOS: GLOS answers it Fail and says so in its log; a GLOS from before 2026-11-12 let
-        DOS ask Abort, Retry or Fail at the PC's keyboard, which is answered Abort here.)"""
-        errors = lambda: self.ssh("glos log", timeout=60)[1].count("GLOS-DOS critical")
-        before = errors()
-        rc, out = self.ssh("VOL C:", timeout=60)
-        if rc == 255 and "no answer" in out:
-            self.ssh("glos key 0x1E", timeout=30)
-            self.ssh("glos key 0x1E", timeout=30)
-            return False
-        return "Volume in drive C" in out and errors() == before
-
     def put_text(self, path, lines):
         """A text file there (DOS's line ends), by SFTP: path as /C/NAME."""
         src = os.path.join(self.tmp, "text")
@@ -165,42 +130,6 @@ class Pc:
         if rc != 0 or not os.path.exists(dst):
             return None
         return open(dst, "rb").read().decode("latin-1").replace("\r", "").rstrip("\x1a\n").split("\n")
-
-
-def new_disk(pc, erase):
-    """One partition over the first hard disk, formatted and made to start (GLOS's DISK command), with FreeDOS's
-    kernel copied from the floppy (and the few programs of FreeDOS's the floppy has); GLOS is its shell."""
-    parts = pc.parts()
-    if parts is None:
-        die("the PC's first hard disk can't be read (the BIOS has none?)")
-    if parts and not erase:
-        die("the disk has partitions already (%s). Without --new-disk GLOS goes into C:\\GLOS of the DOS there. To "
-            "destroy everything on the disk and start anew: --new-disk --erase-existing"
-            % ", ".join("%d: type %s, %d MB" % p[:3] for p in parts))
-    print("The first hard disk: one partition over all of it%s" % (" (EVERYTHING ON IT IS LOST)" if parts else ""))
-    pc.disk("1 NEW /Y", "making the partition")
-    parts = pc.parts()
-    if not parts or len(parts) != 1 or not parts[0][3]:
-        die("the partition wasn't made as expected: %r" % (parts,))
-    print("  partition 1: type %s, %d MB" % parts[0][1:3])
-    pc.disk("1 FORMAT 1 /V:GLOS /Y", "formatting the partition")
-    pc.disk("1 BOOT 1 /Y", "writing the boot records")
-    print("Restarting the PC, so that DOS sees the new volume (from the floppy again)")
-    pc.ssh("glos reboot --force", timeout=30)
-    time.sleep(20)
-    if not pc.up(900):
-        die("the PC didn't come back after the restart: is the floppy still in the drive, and the drive first in the "
-            "BIOS's boot order?")
-    if not pc.has_c():
-        die("C: can't be read after the format")
-    print("Putting FreeDOS's kernel on C:")
-    pc.dos("COPY /Y A:\\KERNEL.SYS C:\\", "copying FreeDOS's kernel")
-    pc.dos("MD C:\\FREEDOS", "making C:\\FREEDOS")
-    pc.dos("MD C:\\FREEDOS\\BIN", "making C:\\FREEDOS\\BIN")
-    pc.dos("COPY /Y A:\\FREEDOS\\BIN\\*.* C:\\FREEDOS\\BIN", "copying FreeDOS's programs",
-           ok=(0, 1))                           # (a 720 KB floppy has none)
-    pc.put_text("/C/FDCONFIG.SYS", NEW_FDCONFIG)
-    pc.put_text("/C/AUTOEXEC.BAT", NEW_AUTOEXEC)
 
 
 WALLS = ["SUNSET.PNG", "NIGHTCTY.PNG", "NEONROAD.PNG", "STARGRID.PNG"]       # (the Makefile's WALL_NAMES)
@@ -226,10 +155,9 @@ def bench_files():
 def glos_files(args):
     """(local path, name there under /C/GLOS) for the whole system; what is missing ends the run (GLOS Bench's
     program and packs apart: bench_files)."""
-    files = [("build/ow/GLOS.EXE", "GLOS.EXE"), ("build/kernel/GLOSK.BIN", "GLOSK.BIN"),
+    files = [("build/kernel/GLOSK.BIN", "GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "COMMAND.COM"),         # (GLOS's own, for programs that shell out: S4c)
-             ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (the loader with no DOS: DISK n INSTALL p's upgrade
-                                                                #  of a GLOS that DOS starts takes it from here)
+             ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (GLOS's loader: no GLOS.EXE since #67, 2026-12-11)
     files += [("build/apps/%s.EXE" % a, a + ".EXE") for a in APPS + ["SSH", "SFTP", "SSHKEY", "EDIT"]]
     files += [("build/apps/%s.SCR" % v, v + ".SCR") for v in SAVERS]   # (the savers' programs: phase D)
     files += [("build/glos/WALLS/%s" % w, "WALLS/" + w) for w in WALLS]     # (GLOS's own wallpapers: make apps)
@@ -251,9 +179,9 @@ def glos_files(args):
     files += [(seed, "KEYS/SEED.BIN")]
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
-        die("not built: %s (make all apps build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE floppy)"
+        die("not built: %s (make all apps native-loader build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE)"
             % ", ".join(missing))
-    return files + bench_files()
+    return files + ([] if getattr(args, "no_bench", False) else bench_files())
 
 
 def put_glos(pc, args, files, drive="C", new_cfg=False):
@@ -321,7 +249,7 @@ def old_blaster(pc):
 
 
 def native_install(pc, args, files):
-    """--native: GLOS put on the first hard disk by its own DISK command, the PC restarted (from the floppy again)
+    """GLOS put on the first hard disk by its own DISK command, the PC restarted (from the floppy again)
     so that the new volume has its letter, and the programs copied there. The drive GLOS went to: its letter."""
     parts = pc.parts()
     if parts is None:
@@ -356,27 +284,6 @@ def native_install(pc, args, files):
     die("GLOS's new volume has no drive after the restart (glos disk 1, and the log, say why)")
 
 
-def autoexec(pc, do):
-    """C:\\AUTOEXEC.BAT of a DOS that was there: GLOS started by its last lines."""
-    lines = pc.get_text("/C/AUTOEXEC.BAT") or pc.get_text("/C/FDAUTO.BAT")
-    if lines is not None and any("GLOS.EXE" in l.upper() for l in lines):
-        print("C:\\AUTOEXEC.BAT starts GLOS already")
-        return
-    if not do:
-        print("To have the PC start GLOS, add these as the last lines of C:\\AUTOEXEC.BAT (or run this again with "
-              "--autoexec):")
-        for l in AUTOEXEC_LINES:
-            print("    " + l)
-        return
-    if lines is None:
-        lines = ["@ECHO OFF"]
-    elif pc.get_text("/C/AUTOEXEC.PRE") is None:
-        pc.put_text("/C/AUTOEXEC.PRE", lines)
-        print("C:\\AUTOEXEC.BAT as it was is kept as C:\\AUTOEXEC.PRE")
-    pc.put_text("/C/AUTOEXEC.BAT", lines + AUTOEXEC_LINES)
-    print("C:\\AUTOEXEC.BAT starts GLOS now")
-
-
 def main():
     ap = argparse.ArgumentParser(description="GLOS put on a PC's hard disk over the network, from its setup floppy")
     ap.add_argument("host", help="the PC as the floppy's GLOS answers: glos-setup.local, or its address")
@@ -388,13 +295,11 @@ def main():
     ap.add_argument("--cable", metavar="SETTING", help="the installed system's cable link, as GLOS.CFG's [net] cable "
                                                        "has it: \"client COM1\" (docs/cable.md)")
     ap.add_argument("--new-disk", action="store_true", help="partition and format the first hard disk first")
-    ap.add_argument("--erase-existing", action="store_true", help="with --new-disk: even if the disk has a C: now")
-    ap.add_argument("--autoexec", action="store_true", help="make C:\\AUTOEXEC.BAT of the DOS there start GLOS")
-    ap.add_argument("--reboot", action="store_true", help="restart the PC when done")
-    ap.add_argument("--native", action="store_true", help="the PC runs GLOS from nfloppy.py's floppy, no DOS: "
-                                                          "GLOS's DISK puts GLOS on the disk (see above)")
-    ap.add_argument("--free", action="store_true", help="with --native: in the disk's free space, beside the "
-                                                        "systems there")
+    ap.add_argument("--erase-existing", action="store_true", help="with --new-disk: even if the disk has partitions")
+    ap.add_argument("--native", action="store_true", help="(the only way since hosted mode's end: kept as a word)")
+    ap.add_argument("--free", action="store_true", help="in the disk's free space, beside the systems there")
+    ap.add_argument("--no-bench", action="store_true", help="without GLOS Bench's program and scenes' packs (53 MB: "
+                                                          "a small disk, a slow link)")
     ap.add_argument("--bench-all", action="store_true", help="(as without it: every install has GLOS Bench's four "
                                                              "scenes' packs since 2026-12-10)")
     args = ap.parse_args()
@@ -412,29 +317,10 @@ def main():
         die("no answer from GLOS at %s port %d (is the PC started from the floppy, and on the network?)"
             % (args.host, args.port))
     print("GLOS there: " + ver)
-    if args.native:
-        drive = native_install(pc, args, files)
-        put_glos(pc, args, files, drive, new_cfg=True)
-        print("Done. Take the floppy out, then restart the PC (ssh ... glos reboot, or its reset button). It starts "
-              "GLOS from %s: and answers as %s.local, to the same keys." % (drive, args.name))
-        return
-    if args.new_disk:
-        new_disk(pc, args.erase_existing)
-    else:
-        parts = pc.parts()
-        if not parts or not any(p[3] for p in parts) or not pc.has_c():
-            die("the PC has no C: that DOS can read%s. If its disk is new, or may be erased: --new-disk"
-                % ("" if not parts else " (its disk has: %s)" % ", ".join("type %s, %d MB" % p[1:3] for p in parts)))
-    put_glos(pc, args, files)
-    if not args.new_disk:
-        autoexec(pc, args.autoexec)
-    print("Done. Take the floppy out (or have the BIOS start from the hard disk first), then restart the PC%s."
-          % (": doing that now" if args.reboot else " (ssh ... glos reboot, or its reset button)"))
-    print("Then it answers as %s.local, to the same keys, with a host key of its own (made at its first start: "
-          "ssh-keygen -R %s.local if your known_hosts has the floppy's for that name)." % (args.name, args.name))
-    if args.reboot:
-        pc.ssh("glos reboot --force", timeout=30)
-
+    drive = native_install(pc, args, files)
+    put_glos(pc, args, files, drive, new_cfg=True)
+    print("Done. Take the floppy out, then restart the PC (ssh ... glos reboot, or its reset button). It starts "
+          "GLOS from %s: and answers as %s.local, to the same keys." % (drive, args.name))
 
 if __name__ == "__main__":
     main()

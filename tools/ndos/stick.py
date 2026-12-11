@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """stick.py OUT.img: a USB stick's image that starts GLOS with no DOS (docs/v1/native-dos.md, the BIOS's disks).
 
-The whole system as tools/floppy/install.py puts it on a hard disk (GLOS.EXE and GLOS's kernel, its own
+The whole system as tools/floppy/install.py puts it on a hard disk (GLOS's loader and kernel, its own
 COMMAND.COM, the programs, the savers, the data files, the package key; GLOS Bench's GLBENCH.EXE and all four
 scenes' packs in \\GLOS\\BENCH, where make apps copied them), GLOSLDR.SYS in the root, a GLOS.CFG with the PC's name,
 and KEYS\\ (a host key of the stick's own; AUTHKEYS: who may log in). One FAT volume in a disk of 255 heads by 63,
@@ -37,10 +37,9 @@ def main():
     ap.add_argument("--name", default="glos-usb", help="the PC's name on the network (NAME.local)")
     ap.add_argument("--mb", type=int, default=128, help="the disk's size (the stick may be larger)")
     ap.add_argument("--quiet", action="store_true", help="no /VERBOSE: the kernel's log lines not on the screen")
-    ap.add_argument("--flags", default="", help="the loader's command line (GLOS.EXE's flags)")
+    ap.add_argument("--flags", default="", help="the loader's command line (its flags: /VERBOSE ...)")
     a = ap.parse_args()
-    files = install.glos_files(a)               # (GLOS.EXE too: the folder copied to a DOS's disk runs there, by
-                                                # GLOS.EXE from plain DOS; the stick itself starts by GLOSLDR.SYS)
+    files = install.glos_files(a)               # (the stick starts by GLOSLDR.SYS; no GLOS.EXE since #67)
     with tempfile.TemporaryDirectory() as tmp:
         cfg = os.path.join(tmp, "GLOS.CFG")
         lines = ["; GLOS on a USB stick (tools/ndos/stick.py)"]

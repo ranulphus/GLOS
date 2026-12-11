@@ -37,9 +37,9 @@ DOSLFN_URL    := https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/reposi
 DOSLFN_SHA256 := b96e93bb21c1cb4d9b6e37e76f96174345c027ce354aae9c09b38713e7114377
 
 # FreeDOS 1.4's floppy edition (freedos.org; its programs under their own licences, the GPL for most): its 1.44 MB
-# boot floppy is what GLOS's setup floppy starts from (tools/floppy/mkfloppy.sh; docs/floppy.md), FreeDOS's
-# kernel, shell, FDISK, FORMAT and SYS on it unchanged. None of it is in GLOS. (RetroGPU's Loop A boots the same
-# image: tools/loopa/mkgolden.sh.)
+# boot floppy was what GLOS's hosted setup floppy started from (until #67, 2026-12-11: GLOS's floppy is native now,
+# tools/ndos/nfloppy.py); the floppy suite's fdboot cases still take its KERNEL.SYS (tests/loopa/fdboot-volumes.sh),
+# FreeDOS's kernel unchanged. None of it is in GLOS. (RetroGPU's Loop A boots the same image: tools/loopa/mkgolden.sh.)
 FREEDOS_FLOPPY_URL    := https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/FD14-FloppyEdition.zip
 FREEDOS_FLOPPY_SHA256 := 45b1fa7c52dd996c3bfa5e352ffcd410781b952a6ad629f15a4c9ec4bbaefc5a
 
