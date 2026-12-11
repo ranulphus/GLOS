@@ -86,8 +86,10 @@ static inline int saver_begin(int argc, char **argv, const char *name, int depth
         glos_show(win, GLOS_WS_FULL);
     }
 #ifdef DGL_GLOS_HIDDEN
-    else
-        glos_show_quiet(win, GLOS_WS_NORMAL);   /* (the Control Panel takes it in) */
+    else if (ver.major == 2 && ver.minor < 23)  /* (the Control Panel takes it in. From 2.23 its EMBED shows the hidden
+                                                   window inside the page, so it is never seen at its own place first;
+                                                   an older GLOS leaves it hidden: shown here) */
+        glos_show_quiet(win, GLOS_WS_NORMAL);
 #endif
     glViewport(0, 0, *w, *h);
     {                                           /* [saver] speed: how fast the saver's clock goes */

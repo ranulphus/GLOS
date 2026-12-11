@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 22           /* (2.22: SYS's STAT SYSTEM says the native machine a program asked from, N6g.6a;
+#define GLOS_MINOR 23           /* (2.23: WIN's EMBED shows a window that is hidden as it is taken in, inside its host
+                                   (a saver's preview starts hidden and is never seen at its own place);
+                                   2.22: SYS's STAT SYSTEM says the native machine a program asked from, N6g.6a;
                                    2.21: SYS's STAT SYSTEM: the CPU's signature, name and clock, and its rating
                                    (cpu_rating: DOS-GL's CPURATE, kept in GLOS.DAT; libglos's glos_cpu_rating()).
                                    2.20: JOB's RUN: GLOS_RUNF_FULL_START (a shell session's machines start
@@ -412,7 +414,11 @@ struct glos_win_enum {
    GLOS_EV_SIZE, as for any change of size) and is not the user's to move. The mouse over it and, once it is
    pressed there, the keyboard are its app's as for any window. With w 0 it is let go: its own window again, where
    and as large as it was; so too when the host is closed. Refused (GLOS_E_REFUSED): another app's window, one
-   that is maximised, minimised or full screen, one with windows of its own, a host that is itself embedded. */
+   that is maximised, minimised or full screen, one with windows of its own, a host that is itself embedded.
+   (2.23) A window that is hidden as it is first taken in is shown inside the host (with the host, if that is
+   minimised): a program whose window is only to be seen inside its host makes it hidden and leaves it so (an
+   older GLOS leaves it hidden: such a program shows it itself there). Being shown so doesn't give it the keyboard;
+   an EMBED that only moves it doesn't show it again. */
 struct glos_win_embed {
     unsigned size;
     glos_handle handle;         /* the caller's window that takes it in */

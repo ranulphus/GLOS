@@ -3305,6 +3305,38 @@ static int cap_mode(void)
               closed_ok);
     }
 
+    /* (2.23) EMBED shows a window that is hidden as it is first taken in, inside the host (a saver's preview: never
+       seen at its own place first); one its program hides afterwards is not shown again by an EMBED that only moves
+       it. A window of this program's own (EMBED takes those too). */
+    {
+        glos_handle hw = glos_window("EMBHOST", 40, 60, 300, 200, GLOS_WK_NORMAL, 0, 0);
+        glos_handle cw = glos_window("EMBHID", 400, 300, 80, 50, GLOS_WK_NORMAL, GLOS_WF_BARE, 0);
+        unsigned cid = 0, n = 0;
+        int r1, r2, st0 = -1, st1 = -1, st2 = -1;
+        glos_show(hw, GLOS_WS_NORMAL);
+        if (glos_windows(0, wins, 16, &n) == 0)
+            for (i = 0; i < n && i < 16; i++)
+                if (!strcmp(wins[i].title, "EMBHID"))
+                    cid = wins[i].id, st0 = (int)wins[i].state;
+        r1 = glos_embed(hw, cid, 10, 10, 80, 50);
+        glos_sleep(300);
+        if (glos_windows(0, wins, 16, &n) == 0)
+            for (i = 0; i < n && i < 16; i++)
+                if (wins[i].id == cid)
+                    st1 = (int)wins[i].state;
+        glos_show(cw, GLOS_WS_HIDDEN);
+        r2 = glos_embed(hw, cid, 12, 12, 80, 50);
+        glos_sleep(300);
+        if (glos_windows(0, wins, 16, &n) == 0)
+            for (i = 0; i < n && i < 16; i++)
+                if (wins[i].id == cid)
+                    st2 = (int)wins[i].state;
+        glos_close(cw);
+        glos_close(hw);
+        check("cap-embed-shows", cid && st0 == GLOS_WS_HIDDEN && r1 == 0 && st1 == GLOS_WS_NORMAL && r2 == 0
+              && st2 == GLOS_WS_HIDDEN, "id=%u before=%d r=%d taken-in=%d r2=%d hidden-moved=%d", cid, st0, r1, st1, r2, st2);
+    }
+
     /* As a PNG: a file's signature, its size in the header; kept for the test to compare with the screen's. */
     keys[0].key = 0x11, keys[0].down = 1;       /* (white again: something to compare) */
     glos_capture_keys(win, keys, 1);

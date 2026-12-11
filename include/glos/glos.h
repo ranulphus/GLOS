@@ -291,7 +291,7 @@ glos_handle glos_debug_attach(glos_handle job);
 int glos_debug_write(glos_handle h, const void *bytes, unsigned count);
 int glos_debug_read(glos_handle h, void *buffer, unsigned room, unsigned ms);  /* the bytes copied, or -GLOS_E_ */
 /* EMBED: a window (by its number) of a program this one started, shown inside w at a rectangle of its client
-   area; cw 0: let go. */
+   area; cw 0: let go. (2.23) One hidden as it is first taken in is shown there. */
 int glos_embed(glos_handle w, unsigned window, int x, int y, int cw, int ch);
 
 /* ---- the system (SYS) */
