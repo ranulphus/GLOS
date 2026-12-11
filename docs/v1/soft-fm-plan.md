@@ -173,6 +173,39 @@ its cost (86Box's Pentium II 350: 3 ms of every 11.6 ms period for one voice, in
   (the first SF3 run: every tone "missing"). The first run also counted 6 late writes: the session's FMTEST played
   with the card idle (full-screen, the virtual DSP unused), and writes placed from the stale period held up those
   made once the card ran again; now placed from then and there (SF2's writes above).
+- **A game's music** (2026-12-11; Loop A's `fmgame` case in the audio suite, `LOOPA_AUDIO_SOUND=fmgame`): Duke
+  Nukem 3D's shareware 1.3D, its own DUKE3D.EXE (DOS/4GW Professional, the Apogee Sound System's FM driver), out
+  of the zip DOS Ports' tools/duke3d/fixtures.py fetched (MGA_CACHE's downloads/dn3dsw13.zip; the GRP, which has
+  the music, is the duke3d fixture's D:), on 86Box's ES1371. Its DUKE3D.CFG: sound effects off (FXDevice 13), so
+  all that is heard is FM; the music first on the Sound Blaster (MusicDevice 0: AdLib's detection at 388h, then
+  an OPL3 at BLASTER's 220h and 222h, NEW set, both halves) from an ssh line, in a machine; that one killed, then
+  on the AdLib (MusicDevice 3: an OPL2 at 388h) by `glos run`, in the system VM. Each plays 15 s of the PC's time
+  (the mixer's periods: 86Box ran at about a third of the wall's speed with the game's 18 voices on a busy host)
+  and is killed. The game checks the chip itself (Apogee's AL_DetectFM, timer 1 as FMTEST does; without it the
+  game ends, "Could not detect FM chip."): in the machine it says "Checking music inits." then "Checking sound
+  inits."; in the system VM its text is not had (a full-screen job's screen is said at its end, a killed one's
+  never, and redirected it waits in the C library's buffer), so there it is that it ran on to the kill with its
+  music heard. The program is pinned `direct = 0`: its library's POPF at IOPL 0 leaves its interrupts off
+  (GLOS-WARN vif-stuck, in both places), which GLOS would learn as direct mode, whose ports are the PC's: no chip.
+  Checked: `GLOS-NDOS fm prog=DUKE3D.EXE ... lent`; the renderer awake through every period of the 15 s, no write
+  early or late, none short; the chip asleep after each kill; and 86Box's recording, each run's stretch (by the
+  wall's time counted back from the recording's end) a tune: `wav_music` (jobs.py; wavcheck's fixed tones are no
+  use for a game's music) has the strongest semitone of 200 windows over it, from 110 Hz up four octaves: many
+  of them (17 in the machine's 40 loud seconds, 18 in the system VM's 31), none more than half the windows (0.23,
+  0.32), and tones, not noise (0.99 and 0.99 of the windows' strongest note ten times their median's). Cost
+  (86Box's cycles, glos pmc prof): the renderer 2,460,740 cycles a period for the OPL3 music (7.0 ms of 11.6 on
+  the Pentium II 350: 61%), 1,487,193 for the OPL2's (37%), as estimated above; the mixer's part ~14,500. No
+  write was early (the queue of 512 never filled; likely because Apogee's driver reads the port 33 times about
+  each write, each read trapped, so even its bursts, its reset and a song's start, come slowly).
+- **A program's turn handed back** (`softfm_hand_back`, at a session's end and a machine's): the first game run
+  had the system VM's AdLib music made and never heard (the renderer awake throughout, the recording silent). The
+  killed Sound Blaster run had left the chip an OPL3's, NEW set, and the next program, an OPL2's, writes C0h
+  without OPL3's left and right bits: with NEW set, such a channel is heard on neither side. A real OPL3 would
+  stay so too (a game killed, or one that leaves without its shutdown); a program given the soft chip now gets it
+  as a PC's start leaves it: what was left sounding keyed off in both sets, the rhythm off, four operators off,
+  then NEW clear, queued after the program's own writes, its timers stopped. The real chip lent to a machine is
+  still only keyed off (not this plan's). softfm_test: an OPL2 note after an OPL3 program's turn, peak 0 with its
+  voices keyed off alone (as before), 8202 handed back; and in Loop A the system VM's AdLib music then heard.
 
 ### SF4: the policy and the benches
 - `[sound] soft_fm = auto|on|off`; auto: no FM chip and the CPU rating at or over a floor measured on the benches

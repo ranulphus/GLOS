@@ -7282,6 +7282,114 @@ def wavcheck_run(args, **kw):
     return subprocess.run(args, preexec_fn=wav_limit, **kw)
 
 
+def wav_chunks(wav):
+    """A recording's (fmt chunk, data's offset, data's length), or None: its RIFF chunks as wavcheck reads them."""
+    import struct
+    try:
+        size = os.path.getsize(wav)
+        f = open(wav, "rb")
+    except OSError:
+        return None
+    with f:
+        head = f.read(12)
+        if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            return None
+        pos, fmt = 12, None
+        while pos + 8 <= size:
+            f.seek(pos)
+            cid, n = f.read(4), struct.unpack("<I", f.read(4))[0]
+            if cid == b"fmt ":
+                fmt = f.read(n)
+            elif cid == b"data":
+                return (fmt, pos + 8, min(n, size - pos - 8)) if fmt and len(fmt) >= 16 else None
+            pos += 8 + n + (n & 1)
+    return None
+
+
+def wav_seconds(wav):
+    """How long a recording is (0 if it can't be read)."""
+    import struct
+    c = wav_chunks(wav)
+    if not c:
+        return 0.0
+    rate, align = struct.unpack("<I", c[0][4:8])[0], struct.unpack("<H", c[0][12:14])[0]
+    return c[2] / float(rate * align) if rate and align else 0.0
+
+
+def wav_music(wav, spans=None, gap_s=4.0):
+    """A game's music in a Loop A recording, where wavcheck.py's fixed tones are no use (fmgame_case): its loud
+    stretches, and whether each is music. Read a tenth of a second at a time (a long recording never held whole:
+    WAV_MAX's reasons), mixed to one channel and taken down to an eighth of its rate (a mean of eight: six kHz from
+    48). A window over 0.01 of full scale (wavcheck's loud) is loud; loud windows with less than gap_s of quiet
+    between them are one stretch, or with spans (start and end, seconds into the recording) each span's loud windows
+    are one. In a stretch, up to 200 of its windows spread over it, each its 2048 samples' (a third of a second)
+    strongest semitone of the four octaves from 110 Hz (a DFT at each note, Hann's window): a tune's notes change
+    (distinct: how many different ones are strongest; top: the largest share one of them has) and are tones, not
+    noise (tonal: the share of windows whose strongest note stands ten times over their median note's). A single
+    tone, a stuck note, has one note; noise, a chip's garbage, no tonal windows. (Shown its teeth on made-up
+    recordings: twenty seconds of random notes, 23 distinct, top 0.11, tonal 1.00, and the same chopped by 20 ms of
+    silence every 50 ms as a lagging 86Box's is, 26, 0.12, 1.00; one tone, 1, 1.00, 1.00; white noise, tonal 0.04.)
+    Returns [(start s, length s, loud windows, distinct, top, tonal)]."""
+    import array
+    import math
+    import struct
+    sub, per_win, nfft = 8, 0.1, 2048
+    c = wav_chunks(wav)
+    if not c:
+        return []
+    fmt, data_at, data_len = c
+    tag, ch, rate = struct.unpack("<HHI", fmt[:8])
+    bits = struct.unpack("<H", fmt[14:16])[0]
+    if tag == 0xFFFE and len(fmt) >= 26:        # (extensible: the sub-format's first two bytes)
+        tag = struct.unpack("<H", fmt[24:26])[0]
+    if (tag, bits) not in ((1, 16), (3, 32)) or not ch or rate < 8000:
+        return []
+    code, scale = ("h", 32768.0 * ch * sub) if bits == 16 else ("f", float(ch * sub))
+    win = int(rate * per_win) // sub * sub      # (a window's frames: a whole number of eights)
+    nb = win * ch * bits // 8
+    low, rms = array.array("f"), []
+    with open(wav, "rb") as f:
+        f.seek(data_at)
+        for _ in range(data_len // nb):
+            a = array.array(code)
+            a.frombytes(f.read(nb))
+            d = [s / scale for s in map(sum, zip(*(a[k::ch * sub] for k in range(ch * sub))))]
+            low.extend(d)
+            rms.append(math.sqrt(sum(x * x for x in d) / len(d)))
+    lrate, wl = rate / float(sub), win // sub
+    loud = [i for i, r in enumerate(rms) if r > 0.01]
+    groups = []
+    if spans:
+        groups = [[i for i in loud if a0 <= i * per_win < a1] for a0, a1 in spans]
+    else:
+        for i in loud:
+            if groups and (i - groups[-1][-1]) * per_win <= gap_s:
+                groups[-1].append(i)
+            else:
+                groups.append([i])
+    hann = [0.5 - 0.5 * math.cos(2 * math.pi * j / (nfft - 1)) for j in range(nfft)]
+    tabs = [([h * math.cos(2 * math.pi * fq * j / lrate) for j, h in enumerate(hann)],
+             [h * math.sin(2 * math.pi * fq * j / lrate) for j, h in enumerate(hann)])
+            for fq in (110.0 * 2 ** (k / 12.0) for k in range(48))]
+    out = []
+    for g in groups:
+        pick = g if len(g) <= 200 else [g[k * len(g) // 200] for k in range(200)]
+        best, tonal = [], 0
+        for i in pick:
+            at = i * wl + wl // 2 - nfft // 2
+            if at < 0 or at + nfft > len(low):
+                continue
+            x = low[at:at + nfft]
+            e = [sum(map(float.__mul__, x, cs)) ** 2 + sum(map(float.__mul__, x, sn)) ** 2 for cs, sn in tabs]
+            k = max(range(len(e)), key=e.__getitem__)
+            best.append(k)
+            tonal += e[k] > 10 * sorted(e)[len(e) // 2]
+        n = len(best) or 1
+        out.append(((g[0] if g else 0) * per_win, (g[-1] - g[0] + 1) * per_win if g else 0.0, len(g), len(set(best)),
+                    max(best.count(k) for k in set(best)) / float(n) if best else 1.0, tonal / float(n)))
+    return out
+
+
 def rtcstall_case(profile, card):
     """GLOS's tick when the RTC's interrupt is left up with register C unread: a lost edge, which the PIC (edge-
     triggered) never sees, stopped GLOS's tick on the 486 and everything timed by it (2026-12-04: no ping, the real
@@ -10107,6 +10215,170 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text) and hx_vecchk(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("audio-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
+# (machine, video card, network card, sound card): a game's own AdLib music on soft FM (SF3), on a card with no FM chip
+FMGAME_CASES = [("bf6", "g200", "ne2kpci", "es1371")]
+
+
+def fmgame_case(profile, vcard, card, sound):
+    """Soft FM with a real game's music (docs/v1/soft-fm-plan.md, SF3): Duke Nukem 3D's shareware 1.3D, its own
+    DUKE3D.EXE (DOS/4GW, the Apogee Sound System's FM driver), out of the zip DOS Ports' tools/duke3d/fixtures.py
+    fetched (beside the data it unpacked, whose GRP has the music), on a card with no FM chip. Its sound effects off
+    (FXDevice 13, none), so all that is heard is FM. Its music set to the Sound Blaster (DUKE3D.CFG's MusicDevice 0:
+    AdLib's detection at 388h, then an OPL3 at BLASTER's 220h and 222h, both halves) and run from an ssh line, in a
+    machine of its own; then, after that one is killed, set to the AdLib (MusicDevice 3: an OPL2 at 388h) and run
+    with glos run, in the system VM: the chip as the killed one left it would be an OPL3's, its NEW bit set, and an
+    OPL2's music on it unheard (softfm_hand_back). Each: the game's own check of the chip passed (a chip not found
+    ends it, "Could not detect FM chip."; in the machine it says "Checking sound inits." once its music card has
+    started, and in the system VM it ran on to the kill), its music on the soft chip for 15 s of the PC's time
+    (glos audio: the renderer awake throughout, no write early or late; the machine's GLOS-NDOS fm ... lent), then
+    killed, and the chip asleep after. 86Box's recording: each run's music a tune (wav_music: many notes, tones not
+    noise), its stretch found by the wall's time counted back from the recording's end. The program is pinned to
+    direct = 0: Apogee's library's POPF at IOPL 0 leaves its interrupts off (GLOS-WARN vif-stuck, allowed here),
+    which GLOS learns as direct mode, where its ports are the PC's: no chip."""
+    import json
+    import zipfile
+    tag = "%s-%s-%s" % (profile, vcard, sound)
+    name = "fmgame-" + tag
+    cache = os.environ.get("MGA_CACHE", os.path.expanduser("~/.cache/mga-glide"))
+    zp = os.path.join(cache, "downloads", "dn3dsw13.zip")
+    fix = os.path.join(os.environ.get("FIXTURES_DIR", os.path.join(cache, "fixtures")), "games/duke3d/DUKE3D")
+    if not os.path.exists(zp) or not os.path.exists(os.path.join(fix, "DUKE3D.GRP")):
+        return "  %-22s SKIP no Duke Nukem 3D 1.3D (DOS Ports' tools/duke3d/fixtures.py: %s, %s)" % (name, zp, fix), True
+    d = os.path.join(ROOT, "out", "bat", name)
+    os.makedirs(d, exist_ok=True)
+    with zipfile.ZipFile(zp) as z:
+        open(os.path.join(d, "DUKE3D.EXE"), "wb").write(z.read("DUKE3D.EXE"))
+    games = os.path.join(d, "games.json")          # (the fixture's D:, as DOS Ports' duke3d.json makes it)
+    json.dump({"duke3d": {"title": "Duke Nukem 3D shareware 1.3D", "fixture": "games/duke3d/DUKE3D", "dir": "DUKE3D",
+                          "cwd": "DUKE3D", "run": [], "cylinders": 80}}, open(games, "w"))
+    for cfg, music in (("SB.CFG", 0), ("ADLIB.CFG", 3)):       # (the game's own settings: 320x200 in mode 13h)
+        with open(os.path.join(d, cfg), "w", newline="") as f:
+            f.write("[Setup]\r\nSetupVersion = \"1.3D\"\r\n[Screen Setup]\r\nScreenMode = 2\r\nScreenWidth = 320\r\n"
+                    "ScreenHeight = 200\r\n[Sound Setup]\r\nFXDevice = 13\r\nMusicDevice = %d\r\nFXVolume = 220\r\n"
+                    "MusicVolume = 255\r\nSoundToggle = 0\r\nVoiceToggle = 0\r\nAmbienceToggle = 0\r\nMusicToggle = 1\r\n"
+                    "NumVoices = 8\r\nNumChannels = 2\r\nNumBits = 16\r\nMixRate = 22050\r\nMidiPort = 0x330\r\n"
+                    "BlasterAddress = 0x220\r\nBlasterType = 6\r\nBlasterInterrupt = 5\r\nBlasterDma8 = 1\r\n"
+                    "BlasterDma16 = 5\r\nBlasterEmu = 0x620\r\nReverseStereo = 0\r\n" % music)
+    # (the settings beside GLOS's, not in the game's folder: with more than one .CFG there it asks which, for 10 s)
+    bats = {k: batfile("%s/DUKE%s.BAT" % (name, k), ["@ECHO OFF", "D:", "CD \\DUKE3D",
+                                                     "COPY /Y C:\\TEST\\%s.CFG DUKE3D.CFG > NUL" % k, "DUKE3D.EXE", "C:"])
+            for k in ("SB", "ADLIB")}
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py fmgame", "[time]", "sntp = off", "[program DUKE3D.EXE]", "direct = 0"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--sound", sound, "--wav", "--mem", "64",
+        "--file", cfg + "=/TEST/GLOS.CFG", "--games-file", games, "--game", "duke3d",
+        "--file", os.path.join(d, "DUKE3D.EXE") + "=D:/DUKE3D/DUKE3D.EXE",
+        "--file", os.path.join(d, "SB.CFG") + "=/TEST/SB.CFG", "--file", os.path.join(d, "ADLIB.CFG") + "=/TEST/ADLIB.CFG",
+        "--file", bats["SB"] + "=/TEST/DUKESB.BAT", "--file", bats["ADLIB"] + "=/TEST/DUKEADL.BAT",
+        "--cmd", "SERSAY HX-START fmgame", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
+    agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
+                   "-o", "ControlPersist=600"]
+    checks, info, spans = {"listen": agent.listening()}, "", []
+
+    def soft_line():                            # samples, periods, slept, early, late, short, the rest (audio_case's)
+        m = re.search(r"^midi soft samples=(\d+) periods=(\d+) slept=(\d+) early=(\d+) late=(\d+) short=(\d+) "
+                      r"level=\d+,\d+(.*)$", agent.ssh("glos audio")[1].replace("\r", ""), re.M)
+        return [int(x) for x in m.groups()[:6]] + [m.group(7)] if m else None
+
+    def asleep():                               # the chip silent, its renderer stopped (30 s for a release)
+        t0 = time.time()
+        while time.time() - t0 < 30 and not ((soft_line() or [0] * 6 + [""])[6]).endswith(" asleep"):
+            time.sleep(1)
+        return ((soft_line() or [0] * 6 + [""])[6]).endswith(" asleep")
+
+    def duke(what, cmd, machine):
+        """One run: the game started, its music heard for 15 s of the PC's time (the mixer's periods: 86Box runs
+        slower than the wall, a third of its speed here with the game's 18 voices), its cost said, the game killed."""
+        nonlocal info
+        at = len(agent.log())
+        s0 = soft_line() or [0] * 6 + [""]
+        p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        t0 = time.time()
+        while time.time() - t0 < 300 and p.poll() is None:     # (its music: the renderer awake three seconds' worth)
+            s = soft_line()
+            if s and (s[1] - s[2]) - (s0[1] - s0[2]) > 3 * 86:
+                break
+            time.sleep(2)
+        t_on = time.time()
+        s1 = s2 = soft_line() or s0
+        agent.ssh("glos pmc prof on")
+        while time.time() - t_on < 180 and s2[1] - s1[1] < 15 * 86 and p.poll() is None:
+            time.sleep(3)
+            s2 = soft_line() or s2
+        prof = agent.ssh("glos pmc prof")[1]
+        agent.ssh("glos pmc prof off")
+        s2 = soft_line() or s2
+        ps = agent.ssh("glos ps")[1].replace("\r", "")
+        job = re.search(r"^job (\d+) running (machine )?.*DUKE", ps, re.M | re.I)
+        ran = p.poll() is None                  # (still running: not ended by its music card's failure)
+        killed = bool(job) and agent.ssh("glos kill " + job.group(1))[0] == 0
+        t_off = time.time()
+        try:
+            o, _ = p.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            o, _ = p.communicate()
+        o = o.decode("latin-1").replace("\r", "")
+        spans.append((what, t_on, t_off))
+        t = agent.log()[at:]
+        # The game's own detection of the chip (Apogee's AL_DetectFM: timer 1 started at 388h, its flag read back
+        # 80 us on; MUSIC_Init fails without it, and the game ends: "Could not detect FM chip."). A machine's text is
+        # the ssh line's: "Checking sound inits." comes only after its music card started. A full-screen job in the
+        # system VM has its screen said at its end, and a killed one none (its text redirected to a file is still in
+        # the C library's buffer): there, that it ran on to the kill, and its music heard (the recording), say it.
+        checks[what + "-detect"] = ran and "Could not detect FM chip" not in o and (
+            not machine or ("Checking music inits.\nChecking sound inits." in o))
+        awake, per = (s2[1] - s2[2]) - (s1[1] - s1[2]), s2[1] - s1[1]
+        checks[what + "-played"] = per >= 10 * 86 and awake >= per * 95 // 100 and s2[3] == s0[3] and s2[4] == s0[4]
+        checks[what + "-killed"] = killed and p.returncode == 255
+        if machine:
+            checks[what + "-lent"] = re.search(r"GLOS-NDOS fm prog=DUKE3D\.EXE id=\d+ lent", t) is not None
+        checks[what + "-asleep"] = asleep()
+        # (its cost: glos pmc prof's softfm slot, the mixer's part in the card's interrupt, and the softfm thread's,
+        # the renderer's, a period; 86Box's cycles, not a real Pentium II's: said, not checked)
+        sl = re.search(r"GLOS-PROF slot=softfm n=(\d+) cyc=([0-9a-f]+)", prof)
+        th = re.search(r"GLOS-PROF thread=softfm runs=(\d+) cyc=([0-9a-f]+)", prof)
+        info += " %s: awake=%d/%d early=%d late=%d short=%d" % (what, awake, per, s2[3] - s0[3], s2[4] - s0[4],
+                                                               s2[5] - s0[5])
+        if sl and th and per:
+            info += " mixer=%d/period renderer=%d/period" % (int(sl.group(2), 16) // per, int(th.group(2), 16) // per)
+        if not all(v for kk, v in checks.items() if kk.startswith(what + "-")):
+            print("    %s %s: rc=%s job=%r out=%r soft=%r %r %r %r prof=%r" % (
+                tag, what, p.returncode, job and job.group(0), o[-600:], s0, s1, s2, soft_line(), prof[-300:]))
+
+    try:
+        t0 = time.time()                        # (the virtual card on with GLOS.CFG: the mixer's from the start)
+        while time.time() - t0 < 60 and not agent.ssh("glos audio")[1].startswith("audio on "):
+            time.sleep(0.5)
+        checks["soft-fm"] = ("GLOS-MIDI fm soft\n" in agent.log()
+                             and "midi fm=soft" in agent.ssh("glos audio")[1].replace("\r", ""))
+        duke("machine", "CALL C:\\TEST\\DUKESB.BAT", True)
+        duke("sysvm", "glos run C:\\TEST\\DUKEADL.BAT", False)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    agent.proc.wait()
+    t_end = time.time()                         # (86Box gone: its recording's end, in the wall's time as it is)
+    text = agent.wait()
+    warns = re.findall(r"GLOS-WARN (\S+)", text)
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and all(w == "vif-stuck" for w in warns)
+    if warns:
+        info += " warns=%s" % ",".join(sorted(set(warns)))
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    checks["sb-stopped"] = "GLOS-ES left" in text
+    wav = os.path.join(ROOT, "out", name + os.environ.get("LOOPA_SUFFIX", ""), "audio.wav")
+    dur = wav_seconds(wav)
+    music = wav_music(wav, [(a - (t_end - dur), b - (t_end - dur)) for w, a, b in spans]) if dur else []
+    for (what, a, b), r in zip(spans, music):  # (each run's stretch, by the wall's time from the recording's end)
+        checks[what + "-music"] = r[2] >= 100 and r[3] >= 6 and r[4] <= 0.5 and r[5] >= 0.5
+        info += " %s-music=%.0fs,%d notes,top %.2f,tonal %.2f" % (what, r[2] * 0.1, r[3], r[4], r[5])
+    if len(music) != len(spans):
+        checks["recorded"] = False
+    print("    %s recording: %.1f s, stretches %r" % (tag, dur, wav_music(wav) if dur else None))
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
@@ -22187,6 +22459,9 @@ def main():
                                              if not a.profile or c[0] in a.profile], a.jobs)
             res += matrix(share_resident_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
                           a.jobs)
+        if not os.environ.get("LOOPA_AUDIO_SOUND") or "fmgame" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
+            res += matrix(fmgame_case, [c for c in FMGAME_CASES if not a.profile or c[0] in a.profile],  # (a game's
+                          a.jobs)                                                              # music on soft FM, SF3)
         if not os.environ.get("LOOPA_AUDIO_SOUND") or "mpuhide" in os.environ["LOOPA_AUDIO_SOUND"].split(","):
             res += matrix(mpu_hidden_case, [c for c in [("bf6", "g200", "ne2kpci")] if not a.profile or c[0] in a.profile],
                           a.jobs)
