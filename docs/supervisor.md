@@ -531,6 +531,15 @@ ARPL (#UD in V86) is the breakpoint instruction for host stubs in the resident s
   them (`apps/shared/gamedb.c`'s `direct`). Direct mode is a line's first program's: one stuck inside another
   program's session (a batch file's) is named, and the line's program needs the profile too. Loop A: the dpmi
   suite's `vifdirect` (IFTEST twice: 0, 0, 9 ticks, then 0, 9, 9 as under CWSDPMI).
+- **Music wins (2026-12-11, the owner's choice):** direct mode's ports are the PC's, and where there is no FM
+  chip but soft FM plays programs' FM (docs/v1/soft-fm-plan.md), a game in direct mode has no music. So GLOS's
+  own direct mode is written so it can be told from the user's: learned as `direct = learned`, the Games
+  Library's as `direct = library` (the user's own is `1`, by hand or by the Control Panel's or the Games
+  Library's check box). Where soft FM plays, neither is learned nor applied (`GLOS-SESSION direct-learn skipped:
+  soft FM`, `GLOS-SESSION direct skipped prog=... direct=learned|library`, once a boot each): the program runs
+  trapped, its interrupts off for stretches (`vif-stuck`), its AdLib music heard. The user's `direct = 1` still
+  wins. Where a real FM chip is, both are direct mode as before; a learning from before 2026-12-11 wrote `1` and is
+  the user's from now on. Loop A: the audio suite's `fmgame` (Duke Nukem 3D 1.3D with `direct = library`).
 
 ### 9.4 The system VM as built (M2, M3)
 

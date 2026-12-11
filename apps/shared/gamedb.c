@@ -24,7 +24,9 @@ static const struct game_known known[] = {
     /* Apogee and 3D Realms */
     /* (direct: the Apogee Sound System's DisableInterrupts/RestoreInterrupts, pushfd; cli ... popfd: Duke Nukem 3D
        v1.5 measured 2026-12-09, its demo's clock 20 s behind at IOPL 0; Shadow Warrior and Rise of the Triad have
-       the same library) */
+       the same library. Written as direct = library, GLOS's own: given up where soft FM plays the music, the
+       owner's "Music wins" of 2026-12-11, since direct mode's ports have no FM chip; Duke Nukem 3D 1.3D's music
+       then plays trapped, in a machine or the system VM, Loop A's fmgame case) */
     { "Duke Nukem 3D", 1996, "3D Realms", "Action", "DUKE3D.EXE", "DUKE3D.GRP", "SETUP.EXE", 1 },
     { "Shadow Warrior", 1997, "3D Realms", "Action", "SW.EXE", "SW.GRP", "SETUP.EXE", 1 },
     { "Blood", 1997, "Monolith Productions", "Action", "BLOOD.EXE", "BLOOD.RFF", "SETUP.EXE", 0 },

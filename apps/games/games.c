@@ -359,9 +359,12 @@ static int from_watch;
 
 static void scan(void);
 
-/* (2026-12-09, the owner's choice) Known games that need direct mode (gamedb's direct): direct = 1 written into
-   their profile when GLOS.CFG has no word of it, so that their first start is right (and GLOS's shell sends them
-   to the system VM, where direct mode is); a choice of the user's, either way, is left as it is. */
+/* (2026-12-09, the owner's choice) Known games that need direct mode (gamedb's direct): direct = library written
+   into their profile when GLOS.CFG has no word of it, so that their first start is right (and GLOS's shell sends
+   them to the system VM, where direct mode is); a choice of the user's, either way, is left as it is. (soft FM,
+   2026-12-11, the owner's "Music wins") library, not 1: GLOS's own, which it gives up where soft FM plays the
+   music (direct mode's ports have no FM chip: the game runs trapped, its AdLib music the soft chip's; kernel's
+   session_direct_value), where the user's 1 would hold. */
 static void direct_defaults(void)
 {
     unsigned i, k;
@@ -375,7 +378,7 @@ static void direct_defaults(void)
                 continue;
             snprintf(sec, sizeof sec, "program %s", g->run);
             if (glos_setting_get(sec, "direct", v, sizeof v, &set) == 0 && !set
-                && glos_setting_set(sec, "direct", "1", NULL, why, sizeof why) == 0)
+                && glos_setting_set(sec, "direct", "library", NULL, why, sizeof why) == 0)
                 say("direct mode for %s (%s): its sound library's POPF", g->title, g->run);
             break;
         }
@@ -591,8 +594,9 @@ static void profile_read(const char *run, struct profile *pr)
     snprintf(sec, sizeof sec, "program %s", run);
     if (glos_setting_get(sec, "screen", v, sizeof v, &set) == 0)
         pr->screen = !strcmp(v, "full");
-    if (glos_setting_get(sec, "direct", v, sizeof v, &set) == 0)
-        pr->direct = !strcmp(v, "1");
+    if (glos_setting_get(sec, "direct", v, sizeof v, &set) == 0)     /* (1, or GLOS's own learned or library: on;
+                                                   written back, as 1 or 0, only when the box is changed) */
+        pr->direct = !strcmp(v, "1") || !strcmp(v, "learned") || !strcmp(v, "library");
     if (glos_setting_get(sec, "memory", v, sizeof v, &set) == 0 && !mem_auto(v))
         snprintf(pr->memory, sizeof pr->memory, "%s", v);
     if (glos_setting_get(sec, "env", pr->env, sizeof pr->env, &set) != 0)

@@ -318,6 +318,21 @@ static int profile_section(const char *prog, char *sec, u32 room)
     return -1;
 }
 
+/* (soft FM, 2026-12-11) A profile's direct written by GLOS, not by the user: 1 learned (the vif-stuck watchdog's,
+   session_learn_direct), 2 library (the Games library's, for a game known to need it); 0 anything else (0, 1: the
+   user's, as written by hand or chosen in the Control Panel or the Games library's page). Any case. */
+int kcfg_direct_auto(const char *v)
+{
+    static const char *const w[2] = { "learned", "library" };
+    u32 k, i;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; w[k][i] && (v[i] | 0x20) == w[k][i]; i++) ;
+        if (!w[k][i] && !v[i])
+            return (int)k + 1;
+    }
+    return 0;
+}
+
 int kcfg_profile_key(const char *name, const char *key, char *v, u32 room)
 {
     char sec[48];
@@ -342,6 +357,10 @@ int kcfg_profile(const char *name, struct bi_profile *p)
     kcfg_get(sec, "direct", v, sizeof v);
     if (v[0] == '1')
         p->flags |= BI_PROF_DIRECT;
+    else if (kcfg_direct_auto(v) == 1)
+        p->flags |= BI_PROF_LEARNED;
+    else if (kcfg_direct_auto(v) == 2)
+        p->flags |= BI_PROF_LIBRARY;
     kcfg_get(sec, "memory", v, sizeof v);
     if ((v[0] | 32) == 'n' && (v[1] | 32) == 'o' && (v[2] | 32) == 'n' && (v[3] | 32) == 'e' && !v[4])
         p->memory_kb = BI_MEM_NONE;             /* (none: no limit; auto, or 0: its kind's, session_cap_kb) */

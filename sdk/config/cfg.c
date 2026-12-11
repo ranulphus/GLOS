@@ -306,8 +306,10 @@ const struct cfg_key cfg_schema[] = {
     { "program", "screen", CFG_CHOICE, CFG_PROGRAM, 0, 0, "window|full", "window", "&Screen",
       "In a machine: in its terminal (from the desktop, a Terminal of its own) until it wants the screen, or "
       "full-screen from the start (always from a full-screen app)" },
-    { "program", "direct", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1", "0", "&Direct mode",
-      "It runs at IOPL 3 with the PC's ports (PRD D20)" },
+    { "program", "direct", CFG_CHOICE, CFG_PROGRAM, 0, 0, "0|1|learned|library", "0", "&Direct mode",
+      "It runs at IOPL 3 with the PC's ports (PRD D20). learned and library are GLOS's own (its watchdog's, the Games "
+      "library's for a game known to need it): as 1, but where soft FM plays the music it runs trapped, as direct "
+      "mode's ports have no FM chip" },
     { "program", "machine", CFG_CHOICE, CFG_PROGRAM, 0, 0, "auto|1|0", "auto", "&Own machine",
       "Natively, a DOS machine of its own (1) or the system VM (0); auto: as [dos] machines says" },
     { "program", "text_mode", CFG_CHOICE, CFG_PROGRAM, 0, 0, "80x25|keep", "80x25", "Te&xt mode",

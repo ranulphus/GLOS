@@ -15,9 +15,13 @@ struct game_known {
     const char *with;                   /* a file or a folder that must be beside it ("A|B": either); NULL: the
                                            program's name is enough */
     const char *setup;                  /* its setup program, if it is known to have one; NULL */
-    unsigned char direct;               /* (2026-12-09) 1: it needs direct mode (its profile's direct = 1): its sound
-                                           and timer library restores interrupts with POPF, which at GLOS's IOPL 0
-                                           leaves the virtual interrupt flag clear (supervisor.md 9.3) */
+    unsigned char direct;               /* (2026-12-09) 1: it needs direct mode (its profile's direct = library,
+                                           the Games app's direct_defaults): its sound and timer library restores
+                                           interrupts with POPF, which at GLOS's IOPL 0 leaves the virtual interrupt
+                                           flag clear (supervisor.md 9.3). (2026-12-11, "Music wins") Not where soft
+                                           FM plays the music: direct mode's ports have no FM chip, so the game runs
+                                           trapped there, its interrupts off for stretches (GLOS-WARN vif-stuck), its
+                                           AdLib music heard (docs/v1/soft-fm-plan.md) */
 };
 
 unsigned gamedb_count(void);

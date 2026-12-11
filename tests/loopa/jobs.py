@@ -1158,8 +1158,10 @@ def mempage(profile, boot):
 def vifdirect_case(profile, card, where="machine"):
     """(2026-12-09, the owner's "Learn, then direct mode") A DPMI program whose code keeps its virtual interrupt flag
     clear past the watchdog's 50 ms (IFTEST: a CLI's half second, then PUSHF/CLI/POPF, which at IOPL 0 turns
-    nothing back on) gets direct = 1 in its profile at its end, said in the log (GLOS-SESSION direct-learned) and
-    written into GLOS.CFG; its next start is direct mode (its session begin line's direct=1), where the POPF
+    nothing back on) gets direct = learned in its profile at its end (GLOS's own, told from the user's 1: given up
+    where soft FM plays the music, the owner's "Music wins" of 2026-12-11, fmgame_case; here there is no sound card,
+    and SSH_EXTRA="--sound sb16" gives it one with an FM chip: learned as before), said in the log
+    (GLOS-SESSION direct-learned) and written into GLOS.CFG; its next start is direct mode (its session begin line's direct=1), where the POPF
     restores the real flag: the timer's ticks come in the POPF's half second (as under CWSDPMI, survey-iopl0.md),
     and the CLI's still stops them. The watchdog's line names a protected-mode program's whole EIP (pm=1). Run as
     SSH jobs, each its line's first program (direct mode is a line's first program's).
@@ -1227,7 +1229,7 @@ def vifdirect_case(profile, card, where="machine"):
                                              and not re.search(r"GLOS-SESSION direct-learned prog=(VIF\.BAT|COMMAND)",
                                                                text))),
         "pm-eip": bool(re.search(pm_eip, text)),
-        "cfg": bool(re.search(r"\[program IFTEST(\.EXE)?\][^\[]*direct\s*=\s*1", cfg, re.I))
+        "cfg": bool(re.search(r"\[program IFTEST(\.EXE)?\][^\[]*direct\s*=\s*learned", cfg, re.I))
                and (where not in ("batch", "mbatch")
                     or bool(re.search(r"\[program VIF\.BAT\][^\[]*direct\s*=\s*1", cfg, re.I))),
         "direct": direct,
@@ -10229,15 +10231,20 @@ def fmgame_case(profile, vcard, card, sound):
     (FXDevice 13, none), so all that is heard is FM. Its music set to the Sound Blaster (DUKE3D.CFG's MusicDevice 0:
     AdLib's detection at 388h, then an OPL3 at BLASTER's 220h and 222h, both halves) and run from an ssh line, in a
     machine of its own; then, after that one is killed, set to the AdLib (MusicDevice 3: an OPL2 at 388h) and run
-    with glos run, in the system VM: the chip as the killed one left it would be an OPL3's, its NEW bit set, and an
-    OPL2's music on it unheard (softfm_hand_back). Each: the game's own check of the chip passed (a chip not found
-    ends it, "Could not detect FM chip."; in the machine it says "Checking sound inits." once its music card has
-    started, and in the system VM it ran on to the kill), its music on the soft chip for 15 s of the PC's time
-    (glos audio: the renderer awake throughout, no write early or late; the machine's GLOS-NDOS fm ... lent), then
-    killed, and the chip asleep after. 86Box's recording: each run's music a tune (wav_music: many notes, tones not
-    noise), its stretch found by the wall's time counted back from the recording's end. The program is pinned to
-    direct = 0: Apogee's library's POPF at IOPL 0 leaves its interrupts off (GLOS-WARN vif-stuck, allowed here),
-    which GLOS learns as direct mode, where its ports are the PC's: no chip."""
+    with glos run, its batch file given the game's profile (--profile), in the system VM: the chip as the killed
+    one left it would be an OPL3's, its NEW bit set, and an OPL2's music on it unheard (softfm_hand_back). Each:
+    the game's own check of the chip passed (a chip not found ends it, "Could not detect FM chip."; in the machine
+    it says "Checking sound inits." once its music card has started, and in the system VM it ran on to the kill),
+    its music on the soft chip for 15 s of the PC's time (glos audio: the renderer awake throughout, no write early or late; the machine's
+    GLOS-NDOS fm ... lent), then killed, and the chip asleep after. 86Box's recording: each run's music a tune
+    (wav_music: many notes, tones not noise), its stretch found by the wall's time counted back from the
+    recording's end.
+    Direct mode: Apogee's library's POPF at IOPL 0 leaves its interrupts off for stretches (GLOS-WARN vif-stuck,
+    allowed here), and in direct mode its ports would be the PC's, with no FM chip. Its profile has direct = library,
+    as the Games library writes it for a game known to need it; where soft FM plays the music GLOS gives that up
+    (the owner's "Music wins", 2026-12-11; session_direct_value): the batch's line goes to a machine all the same
+    and glos run's session is not direct (GLOS-SESSION direct skipped ... direct=library, once), and nothing is
+    learned at the machine's end (GLOS-SESSION direct-learn skipped: soft FM); GLOS.CFG still says library after."""
     import json
     import zipfile
     tag = "%s-%s-%s" % (profile, vcard, sound)
@@ -10266,7 +10273,8 @@ def fmgame_case(profile, vcard, card, sound):
     bats = {k: batfile("%s/DUKE%s.BAT" % (name, k), ["@ECHO OFF", "D:", "CD \\DUKE3D",
                                                      "COPY /Y C:\\TEST\\%s.CFG DUKE3D.CFG > NUL" % k, "DUKE3D.EXE", "C:"])
             for k in ("SB", "ADLIB")}
-    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py fmgame", "[time]", "sntp = off", "[program DUKE3D.EXE]", "direct = 0"])
+    cfg = batfile(name + "/GLOS.CFG", ["; jobs.py fmgame", "[time]", "sntp = off", "[program DUKE3D.EXE]",
+                                       "direct = library"])     # (as the Games library writes it)
     agent = Agent(name, profile, card, ["--card", vcard, "--sound", sound, "--wav", "--mem", "64",
         "--file", cfg + "=/TEST/GLOS.CFG", "--games-file", games, "--game", "duke3d",
         "--file", os.path.join(d, "DUKE3D.EXE") + "=D:/DUKE3D/DUKE3D.EXE",
@@ -10355,7 +10363,14 @@ def fmgame_case(profile, vcard, card, sound):
         checks["soft-fm"] = ("GLOS-MIDI fm soft\n" in agent.log()
                              and "midi fm=soft" in agent.ssh("glos audio")[1].replace("\r", ""))
         duke("machine", "CALL C:\\TEST\\DUKESB.BAT", True)
-        duke("sysvm", "glos run C:\\TEST\\DUKEADL.BAT", False)
+        duke("sysvm", "glos run --profile DUKE3D.EXE C:\\TEST\\DUKEADL.BAT", False)    # (the game's profile the line's)
+        lg = agent.log()                        # ("Music wins": the Games library's direct given up, nothing learned)
+        checks["direct-skipped"] = lg.count("GLOS-SESSION direct skipped prog=DUKE3D.EXE direct=library:") == 1
+        checks["learn-skipped"] = "GLOS-SESSION direct-learn skipped: soft FM prog=DUKE3D.EXE" in lg \
+            and "GLOS-SESSION direct-learned" not in lg
+        checks["not-direct"] = re.search(r"GLOS-SESSION begin n=\d+ prog=\S+ [^\n]*profile=DUKE3D\.EXE", lg) \
+            is not None and not re.search(r"GLOS-SESSION begin [^\n]*direct=1", lg)
+        checks["cfg-kept"] = agent.ssh("glos config get program:DUKE3D.EXE direct")[1].strip() == "library"
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -21897,8 +21912,9 @@ def control_script(schema):
     def value(k):
         letter = k["label"][k["label"].index("&") + 1].lower()
         ch = k["choices"]
-        if k["type"] == "CFG_CHOICE" and ch in (["on", "off"], ["0", "1"]):
-            lines.append("quick alt+" + letter)  # (its letter presses a check box)
+        if k["type"] == "CFG_CHOICE" and (ch == ["on", "off"] or ch[:2] == ["0", "1"]):
+            lines.append("quick alt+" + letter)  # (its letter presses a check box; 0|1 and GLOS's own words for 1,
+            #                                      direct's learned and library, a check box all the same)
             return ch[1] if k["default"] == ch[0] else ch[0]
         if k["type"] == "CFG_CHOICE":
             i = (ch.index(k["default"]) + 1) % len(ch)

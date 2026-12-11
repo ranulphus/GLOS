@@ -211,8 +211,9 @@ static void ctl_load(struct ctl *c)
     gui_enable(c->w, v != NULL);
     t = v ? val_text(v) : c->k->def;
     switch (c->kind) {
-    case W_CHECK:
-        gui_set_checked(c->w, !strcmp(t, "on") || !strcmp(t, "1"));
+    case W_CHECK:                               /* (a 0|1 key's other words are GLOS's own ones: on, direct's
+                                                   learned and library) */
+        gui_set_checked(c->w, !strcmp(t, "on") || !strcmp(t, "1") || (c->nchoice > 2 && strcmp(t, "0")));
         break;
     case W_CHOICE:
     case W_MODE:
@@ -252,8 +253,13 @@ static void ctl_save(struct ctl *c)
     switch (c->kind) {
     case W_CHECK: {
         int on = gui_checked(c->w);
-        snprintf(text, sizeof text, "%s", !strcmp(c->choice[0], "on") || !strcmp(c->choice[1], "on")
-                                          ? (on ? "on" : "off") : (on ? "1" : "0"));
+        const char *t = val_text(v);
+        if (c->nchoice > 2 && on == (strcmp(t, "0") != 0))
+            snprintf(text, sizeof text, "%s", t);   /* (left as it was: GLOS's own learned or library stays GLOS's;
+                                                   Apply alone doesn't make it the user's 1) */
+        else
+            snprintf(text, sizeof text, "%s", !strcmp(c->choice[0], "on") || !strcmp(c->choice[1], "on")
+                                              ? (on ? "on" : "off") : (on ? "1" : "0"));
         break;
     }
     case W_CHOICE:
@@ -328,8 +334,10 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
             c->choice[c->nchoice++] = p;
         }
     }
-    if (k->type == CFG_CHOICE && c->nchoice == 2 && ((!strcmp(c->choice[0], "on") && !strcmp(c->choice[1], "off"))
-                                                     || (!strcmp(c->choice[0], "0") && !strcmp(c->choice[1], "1")))) {
+    if (k->type == CFG_CHOICE && ((c->nchoice == 2 && !strcmp(c->choice[0], "on") && !strcmp(c->choice[1], "off"))
+                                  || (c->nchoice >= 2 && !strcmp(c->choice[0], "0") && !strcmp(c->choice[1], "1")))) {
+        /* (0|1 and more: a check all the same, its other words GLOS's own ones for 1: direct's learned and library,
+           soft FM, 2026-12-11) */
         c->kind = W_CHECK;
         row = gui_row(form, "", &c->label);
         c->w = gui_check(row, k->label, 0);

@@ -70,6 +70,8 @@ static struct session {
     const struct bi_profile *prof;              /* its profile, or 0 */
     struct bi_profile prof_copy;                /* ... read from GLOS.CFG as the kernel has it (M9) */
     u8 direct;                                  /* glos run --direct */
+    u8 prof_direct;                             /* its profile gives it direct mode (the user's 1, or GLOS's own
+                                                   learned or library where no soft FM plays: session_direct_value) */
     u8 learn;                                   /* (2026-12-09) the vif-stuck watchdog's: direct mode learned at the end */
     char learn_prog[13];                        /* ... for this program (the one whose code was stuck) */
     char line_prog[13];                         /* the line's first program, whose profile the session has (a batch
@@ -289,30 +291,80 @@ static void console_graphic(int on)
 
 u8 session_bios_mode(void) { return ses.graphic ? ses.mode : vm_rd8(0x449); }
 
+/* (soft FM, 2026-12-11, the owner's "Music wins") A program's line said once a boot (a few names kept; one more goes
+   round them): whether GLOS's own direct mode was given up for it, or its learning. */
+static int said_once(const char *prog, u32 what)
+{
+    static char said[8][14];
+    static u32 next;
+    u32 f = irq_save(), k;
+    int first = 1;
+    for (k = 0; k < 8 && first; k++)
+        if (said[k][0] == (char)('0' + what) && !strcmp(said[k] + 1, prog))
+            first = 0;
+    if (first && strlen(prog) < sizeof said[0] - 1) {
+        said[next][0] = (char)('0' + what);
+        memcpy(said[next] + 1, prog, strlen(prog) + 1);
+        next = (next + 1) % 8;
+    }
+    irq_restore(f);
+    return first;
+}
+
+/* (soft FM, 2026-12-11, the owner's "Music wins") Whether a profile's direct value v gives prog direct mode: the
+   user's 1 always; GLOS's own (learned: its watchdog's; library: the Games library's, for a game known to need it)
+   unless soft FM plays the music: a program in direct mode has the PC's ports, and there is no FM chip there, so
+   its music would be silent. Where soft FM plays (no FM chip, [sound] soft_fm allowing it) it runs trapped, at
+   IOPL 0, and its AdLib music is the soft chip's (Duke Nukem 3D's: Apogee's POPF then leaves its interrupts off for
+   a while, GLOS-WARN vif-stuck, and it plays on). Said once a boot for each program. Where a real FM chip is,
+   direct mode is as it always was. */
+int session_direct_value(const char *prog, const char *v)
+{
+    int how = kcfg_direct_auto(v);
+    if (v[0] == '1' && !v[1])
+        return 1;
+    if (!how)
+        return 0;
+    if (!midi_soft_on())
+        return 1;
+    if (said_once(prog, 1))
+        kprintf("GLOS-SESSION direct skipped prog=%s direct=%s: soft FM plays its music, so it runs trapped (direct "
+                "mode's ports have no FM chip)\n", prog, how == 1 ? "learned" : "library");
+    return 0;
+}
+
 /* (2026-12-09, the owner's choice: "Learn, then direct mode") A protected-mode program's code ran with its
    virtual interrupt flag clear past 50 ms while an interrupt waited (vdev.c's watchdog): as a rule a POPF meant to
    turn interrupts back on, which at IOPL 0 changes nothing (supervisor.md 9.3; Duke Nukem 3D v1.5's sound and timer
-   library, its demo's clock 20 s behind). direct = 1 written into its profile, and said: from its next start it
-   runs in direct mode (IOPL 3: its CLI, STI and POPF the real flag's), in the system VM (GLOS's shell sends a
+   library, its demo's clock 20 s behind). direct = learned written into its profile, and said: from its next start
+   it runs in direct mode (IOPL 3: its CLI, STI and POPF the real flag's), in the system VM (GLOS's shell sends a
    direct profile's program there). A profile that says direct itself is left as it is. Direct mode is for a
    line's first program: one stuck inside another's session (a batch file's) is named, so the line's can be
    given it too. A machine's program (N6g.5: ndm.c's watchdog, its DPMI client's code) learns it the same way at
-   its machine's end, unless its profile keeps it in a machine (machine = 1): there is no direct mode there. */
+   its machine's end, unless its profile keeps it in a machine (machine = 1): there is no direct mode there.
+   (soft FM, 2026-12-11, the owner's "Music wins") It is written as learned, not 1, so that it can be told from the
+   user's own (session_direct_value: given up where soft FM plays the music; an older learning's 1 stays the
+   user's); and where soft FM plays, nothing is learned (said once a boot for each program). */
 void session_learn_direct(const char *prog, const char *top_prog)
 {
-    struct { char sec[24], why[80], v[8], note[220]; } *b = kmalloc(sizeof *b);     /* (the heap's: a VM thread's
+    struct { char sec[24], why[80], v[12], note[220]; } *b = kmalloc(sizeof *b);    /* (the heap's: a VM thread's
                                                    or a machine's, and their stacks are spent at an end; the
                                                    shell threads' 16 KB overflowed, 2026-12-09) */
-    int top = !strcmp(prog, top_prog);
+    int top = !strcmp(prog, top_prog), have;
 
     if (!b) {
         kprintf("GLOS-WARN direct-learn prog=%s why=no-memory\n", prog);
         return;
     }
-    if (kcfg_profile_key(prog, "direct", b->v, sizeof b->v) > 0) {
-        if (b->v[0] == '1' && !top)             /* (direct = 1 already, but it ran inside another's session) */
-            kprintf("GLOS-SESSION vif-stuck prog=%s direct=1 inside=%s: direct mode is a line's first program's: "
-                    "that one needs it\n", prog, top_prog);
+    have = kcfg_profile_key(prog, "direct", b->v, sizeof b->v) > 0;
+    if (!(have && !kcfg_direct_auto(b->v)) && midi_soft_on()) {     /* (the user's own 0 or 1 aside: as below) */
+        if (said_once(prog, 2))
+            kprintf("GLOS-SESSION direct-learn skipped: soft FM prog=%s (direct mode's ports have no FM chip: it runs "
+                    "trapped, its music the soft chip's)\n", prog);
+    } else if (have) {
+        if ((b->v[0] == '1' || kcfg_direct_auto(b->v)) && !top)   /* (direct already, but inside another's session) */
+            kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s inside=%s: direct mode is a line's first program's: "
+                    "that one needs it\n", prog, b->v, top_prog);
         else
             kprintf("GLOS-SESSION vif-stuck prog=%s direct=%s: its profile's own choice, left as it is\n", prog,
                     b->v);
@@ -321,11 +373,11 @@ void session_learn_direct(const char *prog, const char *top_prog)
                 "mode: left as it is\n", prog);
     } else {
         ksnprintf(b->sec, sizeof b->sec, "program %s", prog);
-        if (kcfg_set(b->sec, "direct", "1", b->why, sizeof b->why) < 0) {
+        if (kcfg_set(b->sec, "direct", "learned", b->why, sizeof b->why) < 0) {
             kprintf("GLOS-WARN direct-learn prog=%s why=%s\n", prog, b->why);
         } else {
             kprintf("GLOS-SESSION direct-learned prog=%s%s%s: its interrupts stayed off past 50 ms (a POPF at IOPL "
-                    "0 turns none on): direct = 1 in its profile from its next start\n", prog,
+                    "0 turns none on): direct = learned in its profile from its next start\n", prog,
                     top ? "" : " inside=", top ? "" : top_prog);
             ksnprintf(b->note, sizeof b->note, "%s kept its interrupts off too long. GLOS runs it in direct mode "
                       "from its next start (its profile's Direct mode)%s.", prog,
@@ -749,6 +801,10 @@ void session_exec(const struct trapframe *tf)
     ses.grab = 0;
     ses.n++;
     ses.prof = profile_for(psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog, &ses.prof_copy);
+    ses.prof_direct = (u8)(ses.prof && ((ses.prof->flags & BI_PROF_DIRECT)
+                                        || ((ses.prof->flags & (BI_PROF_LEARNED | BI_PROF_LIBRARY))
+                                            && session_direct_value(ses.prof->name, ses.prof->flags & BI_PROF_LEARNED
+                                                                                    ? "learned" : "library"))));
     {
         const char *lp = psp == vm.loader_psp && job.profile[0] ? job.profile : ses.prog;
         u32 k;
@@ -1006,8 +1062,7 @@ u32 session_cap_kb(u32 prof_kb, int (*kind_of)(void *ctx), void *ctx)
 
 int session_direct(void)
 {
-    return ses.active && ((vm.bi->flags & BI_F_DIRECT) || ses.direct
-                          || (ses.prof && (ses.prof->flags & BI_PROF_DIRECT)));
+    return ses.active && ((vm.bi->flags & BI_F_DIRECT) || ses.direct || (ses.prof && ses.prof_direct));
 }
 
 /* The memory a program's profile gives it (a native machine's client's cap, N6d): KB, 0 for none. */

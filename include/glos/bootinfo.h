@@ -83,6 +83,9 @@ struct bi_range { bi_u32 base, length, type; };
 #define BI_PROFILES      16
 #define BI_PROF_ENV      192
 #define BI_PROF_DIRECT   0x0001                 /* direct = 1: the session runs at IOPL 3 (E3) */
+#define BI_PROF_LEARNED  0x0002                 /* direct = learned: GLOS's watchdog chose it (session_learn_direct) */
+#define BI_PROF_LIBRARY  0x0004                 /* direct = library: the Games library's, a game known to need it;
+                                                   these two are GLOS's own: direct mode but where soft FM plays */
 #define BI_MEM_NONE      0xFFFFFFFFu            /* memory = none: no limit (bi_profile.memory_kb) */
 struct bi_profile {
     char name[16];                              /* NAME.EXT, upper case; empty: an unused slot */

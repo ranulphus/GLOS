@@ -38,6 +38,7 @@
 #include "../fs/fsv.h"
 #include "../ndos/exe.h"
 #include "dos.h"
+#include "session.h"
 #include "io.h"
 #include "kapi.h"
 #include "kcfg.h"
@@ -1611,8 +1612,9 @@ static int machine_wanted(const char *prog)
 
     if (kcfg_profile_key(name, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
         return v[0] == '1';                     /* (auto: as below) */
-    if (kcfg_profile_key(name, "direct", v, sizeof v) == 1 && v[0] == '1')
-        return 0;
+    if (kcfg_profile_key(name, "direct", v, sizeof v) > 0 && session_direct_value(name, v))
+        return 0;                               /* (direct mode is the system VM's: the user's 1, or GLOS's own learned
+                                                   or library, which soft FM's music gives up: session.c) */
     if (kcfg_get("dos", "machines", v, sizeof v) >= 0 && !strcmp(v, "off"))
         return 0;
     if (!b)
@@ -1772,7 +1774,7 @@ static int line_machine(struct shsess *s, const char *command, const char *name)
 
         if (kcfg_profile_key(b ? b + 1 : found, "machine", v, sizeof v) == 1 && (v[0] == '1' || v[0] == '0'))
             return v[0] == '1';
-        if (kcfg_profile_key(b ? b + 1 : found, "direct", v, sizeof v) == 1 && v[0] == '1')
+        if (kcfg_profile_key(b ? b + 1 : found, "direct", v, sizeof v) > 0 && session_direct_value(b ? b + 1 : found, v))
             return 0;                           /* (direct mode is the system VM's: a batch pinned direct = 1, as a
                                                    program's, machine_wanted) */
         if (batch_runs_glos(s, found))
