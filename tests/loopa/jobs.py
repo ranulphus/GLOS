@@ -15717,6 +15717,11 @@ def ndos_switch_case(profile, card, mode="12", desk=False):
                     desk_away = " 800x600x16 " in agent.ssh("glos display")[1]
                 if not states or states[-1][0] != st:
                     states.append((st, k, f[1], time.time() - t0))
+                elif st == "pic" and f[1] is not None and states[-1][2] is not None and f[1] < states[-1][2]:
+                    states[-1] = (st, states[-1][1], f[1], states[-1][3])   # (its closest shot in the run: a shot
+                    # taken while the kept frame buffer was still being written back differed by a few pixels and
+                    # failed back-exact, 2 of 3 runs on one branch, 0 of 2 on its base, 2026-12-11; GFXTEST draws once
+                    # and waits, so a picture that comes right is the restore done, one that stays wrong still fails)
                 time.sleep(1.5)
             t.join()
             seq = [x[0] for x in states if x[0] != "part"]
