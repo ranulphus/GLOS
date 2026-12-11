@@ -14,7 +14,7 @@ shot end "A Long Page - Web Reader"
 key alt+left
 said WEB back at 0
 key alt+right
-said WEB back at 292
+said WEB back at 328
 key tab
 key tab
 key enter
@@ -45,7 +45,7 @@ type C:\\WEB\\PAGE2.HTM\n
 said WEB loaded file:///C:/WEB/PAGE2.HTM title=The Second Page blocks=5 links=2
 key alt+left
 said WEB loaded file:///C:/WEB/LONG.HTM#middle title=A Long Page blocks=28 links=3
-said WEB back at 173
+said WEB back at 200
 shot back "A Long Page - Web Reader"
 key alt+f4
 gone "A Long Page - Web Reader"

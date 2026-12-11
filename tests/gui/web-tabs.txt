@@ -1,0 +1,38 @@
+# The Web Reader's tabs (apps/web; 2026-12-11, the owner's "app basics"): a page in each, its own view, history
+# and title on the strip. A new tab (Ctrl+T) starts at the reader's own page; an address typed there is that
+# tab's; Ctrl+PgUp goes back to the first, still at its page; a link pressed with Ctrl (Ctrl+Enter on the link
+# reached by Tab) opens in a tab of its own; Back in a tab is that tab's history; Ctrl+W closes a tab, and the
+# one before it is shown; the last one closed ends the reader.
+run WEB.EXE C:\WEB\INDEX.HTM
+wait "A Test Page - Web Reader"
+said WEB loaded file:///C:/WEB/INDEX.HTM title=A Test Page blocks=17 links=2
+said WEB pictures 1 of 1
+key ctrl+t
+said WEB tab 2 of 2 shown
+said WEB loaded about:home title=Web Reader blocks=6 links=4
+key ctrl+l
+type C:\\WEB\\PAGE2.HTM\n
+said WEB loaded file:///C:/WEB/PAGE2.HTM title=The Second Page blocks=5 links=2
+shot two "The Second Page - Web Reader"
+key ctrl+pgup
+said WEB tab 1 of 2 shown file:///C:/WEB/INDEX.HTM
+wait "A Test Page - Web Reader"
+shot first "A Test Page - Web Reader"
+key tab
+chord ctrl enter
+said WEB link in a new tab
+said WEB tab 3 of 3 shown
+said WEB loaded file:///C:/WEB/PAGE2.HTM title=The Second Page blocks=5 links=2
+key ctrl+w
+said WEB tab 3 closed
+said WEB tab 2 of 2 shown file:///C:/WEB/PAGE2.HTM
+key alt+left
+said WEB back
+said WEB loaded about:home title=Web Reader blocks=6 links=4
+shot back "Web Reader - Web Reader"
+key ctrl+w
+said WEB tab 2 closed
+said WEB tab 1 of 1 shown file:///C:/WEB/INDEX.HTM
+key ctrl+w
+gone "A Test Page - Web Reader"
+expect WEB end

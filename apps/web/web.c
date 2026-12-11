@@ -38,26 +38,93 @@
 #endif
 
 enum { C_BACK = 1, C_FORWARD, C_RELOAD, C_STOP, C_HOME, C_ADDRESS, C_OPEN, C_EXIT, C_FIND, C_FINDNEXT, C_FINDPREV, C_MARK,
-       C_MARKS, C_READER, C_MARK_RENAME, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
+       C_MARKS, C_READER, C_MARK_RENAME, C_NEWTAB, C_CLOSETAB, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
 #define MENU_MARKS 20                   /* (the bookmarks the menu lists: the first so many) */
 
 #define PAGE_MAX (2ul << 20)            /* a page's bytes kept at most */
 #define HISTORY 40
 
 static struct gui_window *win;
-static struct gui_widget *address, *view, *status;
-static char current[1024];              /* the page shown */
-static char *history[HISTORY];          /* where one has been; `at` is the page shown */
-static int hpos[HISTORY];               /* (phase F) how far each was scrolled when it was left (-1: never left) */
-static int restoring;                   /* (Back, Forward: the page shown at its place when it comes) */
-static int restored;                    /* (... and so it was: not at its #place) */
+static struct gui_widget *address, *status;
 static void push_place(const char *url);
-static int nhistory, at = -1;
-static struct webget *getting;          /* a page on its way ... */
-static char getting_url[1024];
-static int getting_push;                /* ... and whether it is a new place (or Back, Forward, Reload) */
-static unsigned *picture;               /* a picture shown as a page: its pixels (the document only points at them) */
-static unsigned blocks, links;
+#define PICS 24                         /* a page's pictures at most */
+#define ANCHORS 256
+#define FORMS 16
+#define FIELDS 24
+struct pic { char url[400]; unsigned *px; int w, h, state; };  /* state: 0 wanted, 1 here, -1 not had */
+struct anchor { char name[48]; int block; };
+struct wform {
+    char action[600], method[8];
+    int n;
+    int touched;                        /* (2026-11-23) typed in or chosen since the page was made: kept if it is
+                                           made again (its pictures come, the reader view) */
+    struct {
+        char kind[12], name[48], value[120], label[64];
+        int on;
+        int typed;                      /* typed in the page: its words show what was typed */
+        char words[64];                 /* ... and its words as the page had them (shown again if it is emptied) */
+    } f[FIELDS];
+};
+
+/* (2026-12-11) A tab: a page and everything that goes with it, its own view in the tabs' strip. P is the one being
+   worked on: the tab shown, or (tick) one whose page or picture came while it was behind. */
+struct page {
+    struct gui_widget *view, *tab;      /* its rich view, and its page in the tabs */
+    char current[1024];                 /* the page shown */
+    char *history[HISTORY];             /* where one has been; `at` is the page shown */
+    int hpos[HISTORY];                  /* (phase F) how far each was scrolled when it was left (-1: never left) */
+    int restoring;                      /* (Back, Forward: the page shown at its place when it comes) */
+    int restored;                       /* (... and so it was: not at its #place) */
+    int nhistory, at;
+    struct webget *getting;             /* a page on its way ... */
+    char getting_url[1024];
+    int getting_push;                   /* ... and whether it is a new place (or Back, Forward, Reload) */
+    unsigned *picture;                  /* a picture shown as a page: its pixels (the document only points at them) */
+    unsigned blocks, links;
+    struct gui_rdoc *doc;
+    char page_title[240];
+    int text_in_block;                  /* (the block begun last has text: an anchor now is the next one's) */
+    struct pic pics[PICS];
+    int npics;
+    unsigned long pic_pixels;
+    struct webget *pic_get;             /* the one on its way */
+    int pic_at;
+    char *page_bytes, page_type[128], page_url[1024];  /* the page shown, kept to be made again with them */
+    unsigned long page_n;
+    int pics_came;                      /* web pictures that came since the page was last made */
+    struct anchor anchors[ANCHORS];     /* (phase F) the places a page's "#name" leads to */
+    int nanchors;
+    struct wform *forms;                /* (phase F) its forms (FORMS of them, made when the page has one) */
+    int nforms;
+    char said[300];                     /* what the status bar says of it */
+};
+#define TABS 8
+static struct page *tabs[TABS];
+static int ntabs;
+static struct page *P;                  /* the tab worked on */
+static struct page *shown_tab(void);    /* the tab shown */
+static struct gui_widget *strip;        /* the tabs */
+
+/* The window's shared parts say the tab shown's: the address, the status bar (each tab's kept), the title. */
+static void set_address(const char *text)
+{
+    if (P == shown_tab())
+        gui_set_text(address, text);
+}
+
+static void set_status(const char *text)
+{
+    snprintf(P->said, sizeof P->said, "%s", text);
+    if (P == shown_tab())
+        gui_set_text(status, text);
+}
+
+static void tab_name(struct page *t);
+static void set_title(const char *text)
+{
+    if (P == shown_tab())
+        gui_title(win, text);
+}
 
 static const char home_page[] =
     "<title>Web Reader</title><h1>Web Reader</h1>"
@@ -83,9 +150,6 @@ static void say(const char *fmt, ...)
 
 /* ---- a page into the view: what the HTML reader says, as a rich-text document */
 
-static struct gui_rdoc *doc;
-static char page_title[240];
-static int text_in_block;                /* (the block begun last has text: an anchor now is the next one's) */
 
 /* (phase F) The reader view: the page's main text alone. The page is read twice: first each block's text and
    how much of it is links counted; then made with the blocks that are mostly links (a site's menus, lists of
@@ -183,8 +247,8 @@ static void d_block(void *c, int kind, int depth)
         if (skipping)
             return;
     }
-    gui_rdoc_block(doc, kind, depth);   /* (the reader's kinds are the toolkit's) */
-    blocks++, text_in_block = 0;
+    gui_rdoc_block(P->doc, kind, depth);   /* (the reader's kinds are the toolkit's) */
+    P->blocks++, P->text_in_block = 0;
 }
 
 static void d_text(void *c, const char *text, int n, unsigned style, const char *link)
@@ -192,44 +256,35 @@ static void d_text(void *c, const char *text, int n, unsigned style, const char 
     (void)c;
     if (skipping)
         return;
-    text_in_block |= n != 0;
-    gui_rdoc_text(doc, text, n, style, link);
-    links += link != NULL;
+    P->text_in_block |= n != 0;
+    gui_rdoc_text(P->doc, text, n, style, link);
+    P->links += link != NULL;
 }
 
-static void d_cell(void *c) { (void)c; if (!skipping) gui_rdoc_cell(doc); }
-static void d_colour(void *c, long rgb) { (void)c; if (!reader) gui_rdoc_colour(doc, rgb < 0 ? GFX_NONE : (unsigned)rgb); }
+static void d_cell(void *c) { (void)c; if (!skipping) gui_rdoc_cell(P->doc); }
+static void d_colour(void *c, long rgb) { (void)c; if (!reader) gui_rdoc_colour(P->doc, rgb < 0 ? GFX_NONE : (unsigned)rgb); }
 
 /* ---- pictures in pages: a page's pictures (24 at most), each fetched once and kept while the page is: a file's
    at once, as the page is made; a web server's one after another once the page shows (the page is then made
    again with them). Each is made no wider than the page (560 pixels) and no taller than 700; 3 million pixels
    in all at most. One not had is shown by its words, as before. */
 
-#define PICS 24
 #define PIC_W 560
 #define PIC_H 700
 #define PIC_BYTES (1ul << 20)
 #define PIC_PIXELS 3000000ul
 
-static struct { char url[400]; unsigned *px; int w, h, state; } pics[PICS];     /* state: 0 wanted, 1 here, -1 not had */
-static int npics;
-static unsigned long pic_pixels;
-static struct webget *pic_get;          /* the one on its way */
-static int pic_at = -1;
-static char *page_bytes, page_type[128], page_url[1024];       /* the page shown, kept to be made again with them */
-static unsigned long page_n;
 static int remaking;                    /* (the page made again: not a new place, and its pictures kept) */
-static int pics_came;                   /* web pictures that came since the page was last made */
 
 static void pics_forget(void)
 {
     int i;
-    if (pic_get)
-        webget_free(pic_get);
-    pic_get = NULL, pic_at = -1;
-    for (i = 0; i < npics; i++)
-        free(pics[i].px);
-    npics = 0, pic_pixels = 0, pics_came = 0;
+    if (P->pic_get)
+        webget_free(P->pic_get);
+    P->pic_get = NULL, P->pic_at = -1;
+    for (i = 0; i < P->npics; i++)
+        free(P->pics[i].px);
+    P->npics = 0, P->pic_pixels = 0, P->pics_came = 0;
 }
 
 /* A picture's bytes decoded and made to fit: 1, or 0 (not had). */
@@ -237,10 +292,10 @@ static int pic_take(int k, const unsigned char *bytes, unsigned long n)
 {
     char kind[16];
     int w = 0, h = 0, nw, nh, x, y;
-    unsigned *px = pic_decode(bytes, n, pics[k].url, &w, &h, kind, sizeof kind, 0xFFFFFF), *small;
+    unsigned *px = pic_decode(bytes, n, P->pics[k].url, &w, &h, kind, sizeof kind, 0xFFFFFF), *small;
     if (!px || w <= 0 || h <= 0) {
         free(px);
-        pics[k].state = -1;
+        P->pics[k].state = -1;
         return 0;
     }
     nw = w, nh = h;
@@ -252,15 +307,15 @@ static int pic_take(int k, const unsigned char *bytes, unsigned long n)
         nw = 1;
     if (nh < 1)
         nh = 1;
-    if (pic_pixels + (unsigned long)nw * (unsigned long)nh > PIC_PIXELS) {
+    if (P->pic_pixels + (unsigned long)nw * (unsigned long)nh > PIC_PIXELS) {
         free(px);
-        pics[k].state = -1;
+        P->pics[k].state = -1;
         return 0;
     }
     if (nw != w || nh != h) {                   /* (the nearest of the picture's pixels to each of the smaller's) */
         if (!(small = malloc((size_t)nw * (size_t)nh * sizeof *small))) {
             free(px);
-            pics[k].state = -1;
+            P->pics[k].state = -1;
             return 0;
         }
         for (y = 0; y < nh; y++)
@@ -269,8 +324,8 @@ static int pic_take(int k, const unsigned char *bytes, unsigned long n)
         free(px);
         px = small;
     }
-    pics[k].px = px, pics[k].w = nw, pics[k].h = nh, pics[k].state = 1;
-    pic_pixels += (unsigned long)nw * (unsigned long)nh;
+    P->pics[k].px = px, P->pics[k].w = nw, P->pics[k].h = nh, P->pics[k].state = 1;
+    P->pic_pixels += (unsigned long)nw * (unsigned long)nh;
     return 1;
 }
 
@@ -280,19 +335,19 @@ static int starts(const char *s, const char *with);
 static int pic_find(const char *url)    /* its place in the list (made if new: a file's read now), or -1 */
 {
     int i;
-    for (i = 0; i < npics; i++)
-        if (!strcmp(pics[i].url, url))
+    for (i = 0; i < P->npics; i++)
+        if (!strcmp(P->pics[i].url, url))
             return i;
-    if (npics == PICS || strlen(url) >= sizeof pics[0].url)
+    if (P->npics == PICS || strlen(url) >= sizeof P->pics[0].url)
         return -1;
-    memset(&pics[npics], 0, sizeof pics[npics]);
-    snprintf(pics[npics].url, sizeof pics[npics].url, "%s", url);
+    memset(&P->pics[P->npics], 0, sizeof P->pics[P->npics]);
+    snprintf(P->pics[P->npics].url, sizeof P->pics[P->npics].url, "%s", url);
     if (starts(url, "file:")) {
         char path[300];
         FILE *f;
         long size;
         unsigned char *b;
-        pics[npics].state = -1;
+        P->pics[P->npics].state = -1;
         file_path(url, path, sizeof path);
         if ((f = gui_fopen(path, "rb")) != NULL) {
             fseek(f, 0, SEEK_END);
@@ -300,15 +355,15 @@ static int pic_find(const char *url)    /* its place in the list (made if new: a
             rewind(f);
             if (size > 0 && (unsigned long)size <= PIC_BYTES && (b = malloc((size_t)size)) != NULL) {
                 if (fread(b, 1, (size_t)size, f) == (size_t)size)
-                    pic_take(npics, b, (unsigned long)size);
+                    pic_take(P->npics, b, (unsigned long)size);
                 free(b);
             }
             fclose(f);
         }
     } else if (!starts(url, "http:") && !starts(url, "https:")) {
-        pics[npics].state = -1;
+        P->pics[P->npics].state = -1;
     }
-    return npics++;
+    return P->npics++;
 }
 
 static void d_image(void *c, const char *src, const char *alt, int w, int h, const char *link)
@@ -319,81 +374,67 @@ static void d_image(void *c, const char *src, const char *alt, int w, int h, con
     if (skipping)
         return;
     k = src && src[0] ? pic_find(src) : -1;
-    if (k >= 0 && pics[k].state == 1) {         /* the picture itself; a link it is part of under it, by its words */
-        gui_rdoc_image(doc, pics[k].px, pics[k].w, pics[k].h, alt);
-        blocks++;
+    if (k >= 0 && P->pics[k].state == 1) {         /* the picture itself; a link it is part of under it, by its words */
+        gui_rdoc_image(P->doc, P->pics[k].px, P->pics[k].w, P->pics[k].h, alt);
+        P->blocks++;
         if (!link)
             return;
     }
     /* a picture's place: the words that stand for it, as a link to the picture itself (or to where it leads) */
-    gui_rdoc_block(doc, GUI_RB_PARA, 0);
+    gui_rdoc_block(P->doc, GUI_RB_PARA, 0);
     snprintf(t, sizeof t, "[%s]", alt[0] ? alt : GUI_T("picture"));
-    gui_rdoc_colour(doc, GFX_NONE);
-    gui_rdoc_text(doc, t, -1, GUI_RS_ITALIC, link ? link : src);
-    blocks++, links++;
+    gui_rdoc_colour(P->doc, GFX_NONE);
+    gui_rdoc_text(P->doc, t, -1, GUI_RS_ITALIC, link ? link : src);
+    P->blocks++, P->links++;
 }
 
 /* (phase F) The places a page's "#name" leads to: each name, and the block it is (the one begun next, or the one
    just begun when no text is in it yet). */
-#define ANCHORS 256
-static struct { char name[48]; int block; } anchors[ANCHORS];
-static int nanchors;
 
 static void d_anchor(void *c, const char *name)
 {
-    int n = gui_rdoc_blocks(doc);
+    int n = gui_rdoc_blocks(P->doc);
     (void)c;
-    if (nanchors == ANCHORS || strlen(name) >= sizeof anchors[0].name)
+    if (P->nanchors == ANCHORS || strlen(name) >= sizeof P->anchors[0].name)
         return;
-    snprintf(anchors[nanchors].name, sizeof anchors[0].name, "%s", name);
-    anchors[nanchors++].block = text_in_block || n == 0 ? n : n - 1;
+    snprintf(P->anchors[P->nanchors].name, sizeof P->anchors[0].name, "%s", name);
+    P->anchors[P->nanchors++].block = P->text_in_block || n == 0 ? n : n - 1;
 }
 
 static void d_title(void *c, const char *title)
 {
     (void)c;
-    if (!page_title[0])
-        snprintf(page_title, sizeof page_title, "%s", title);
+    if (!P->page_title[0])
+        snprintf(P->page_title, sizeof P->page_title, "%s", title);
 }
 
 /* (phase F) A page's forms, as it is made: where each is sent, how, and its fields (their names and values as
    the page gives them). A field's word in the page is a link to about:form?N, which opens the form's dialog. */
-#define FORMS 16
-#define FIELDS 24
-static struct wform {
-    char action[600], method[8];
-    int n;
-    int touched;                        /* (2026-11-23) typed in or chosen since the page was made: kept if it is
-                                           made again (its pictures come, the reader view) */
-    struct {
-        char kind[12], name[48], value[120], label[64];
-        int on;
-        int typed;                      /* typed in the page: its words show what was typed */
-        char words[64];                 /* ... and its words as the page had them (shown again if it is emptied) */
-    } f[FIELDS];
-} forms[FORMS], forms_kept[FORMS];
-static int nforms, nforms_kept;
+static struct wform forms_kept[FORMS];  /* (a page made again: what was typed and chosen in its forms, kept) */
+static int nforms_kept;
 
 static void d_form(void *c, const char *action, const char *method)
 {
     (void)c;
-    if (nforms == FORMS) {
-        nforms++;                               /* (past the last kept: its fields go nowhere) */
+    if (P->nforms == FORMS) {
+        P->nforms++;                               /* (past the last kept: its fields go nowhere) */
         return;
     }
-    if (nforms > FORMS)
+    if (P->nforms > FORMS)
         return;
-    snprintf(forms[nforms].action, sizeof forms[0].action, "%s", action);
-    snprintf(forms[nforms].method, sizeof forms[0].method, "%s", method);
-    forms[nforms].touched = 0;
-    forms[nforms++].n = 0;
+    if (!P->forms && !(P->forms = calloc(FORMS, sizeof P->forms[0])))        /* (a tab's forms: when it has one; */
+        return;                                 /* without memory none, and nforms stays 0) */
+    snprintf(P->forms[P->nforms].action, sizeof P->forms[0].action, "%s", action);
+    snprintf(P->forms[P->nforms].method, sizeof P->forms[0].method, "%s", method);
+    P->forms[P->nforms].touched = 0;
+    P->forms[P->nforms++].n = 0;
 }
 
 static void d_field(void *c, const char *kind, const char *name, const char *value, const char *label, int on)
 {
     struct wform *f;
     (void)c;
-    if (!nforms || nforms > FORMS || (f = &forms[nforms - 1])->n == FIELDS)
+    if (!P->nforms || P->nforms > FORMS || (f = &P->forms[P->nforms - 1])->n == FIELDS)
         return;
     snprintf(f->f[f->n].kind, sizeof f->f[0].kind, "%s", kind);
     snprintf(f->f[f->n].name, sizeof f->f[0].name, "%s", name);
@@ -411,15 +452,15 @@ static void show_place(const char *name)
 {
     int i;
     if (!name[0]) {
-        gui_richview_show(view, 0);
+        gui_richview_show(P->view, 0);
         say("at top");
         return;
     }
-    for (i = 0; i < nanchors; i++)
-        if (!strcmp(anchors[i].name, name)) {
-            if (gui_richview_show(view, anchors[i].block) != 0)
-                gui_richview_show(view, anchors[i].block - 1);
-            say("at #%s block=%d", name, anchors[i].block);
+    for (i = 0; i < P->nanchors; i++)
+        if (!strcmp(P->anchors[i].name, name)) {
+            if (gui_richview_show(P->view, P->anchors[i].block) != 0)
+                gui_richview_show(P->view, P->anchors[i].block - 1);
+            say("at #%s block=%d", name, P->anchors[i].block);
             return;
         }
     say("no #%s", name);
@@ -471,8 +512,8 @@ static void field_shown(const struct wform *f, int i, char *out, size_t room)
 static void forms_restore(void)
 {
     int k, i;
-    for (k = 0; k < nforms_kept && k < nforms && k < FORMS; k++) {
-        struct wform *f = &forms[k];
+    for (k = 0; k < nforms_kept && k < P->nforms && k < FORMS; k++) {
+        struct wform *f = &P->forms[k];
         const struct wform *was = &forms_kept[k];
         if (!was->touched || was->n != f->n)
             continue;
@@ -488,7 +529,7 @@ static void forms_restore(void)
                 char link[32], shown[140];
                 snprintf(link, sizeof link, "about:form?%d.%d", k, i);
                 field_shown(f, i, shown, sizeof shown);
-                gui_richview_set_words_of(view, link, shown);
+                gui_richview_set_words_of(P->view, link, shown);
             }
     }
     nforms_kept = 0;
@@ -505,41 +546,41 @@ static void show_page(const char *url, const char *bytes, unsigned long n, const
     unsigned *px = NULL;
     if (!remaking) {                            /* (another page: its pictures, and the page kept to be made again) */
         pics_forget();
-        free(page_bytes);
-        page_bytes = NULL, page_n = 0;
-        if ((page_bytes = malloc(n + 1)) != NULL) {
-            memcpy(page_bytes, bytes, n);
-            page_bytes[n] = 0, page_n = n;
+        free(P->page_bytes);
+        P->page_bytes = NULL, P->page_n = 0;
+        if ((P->page_bytes = malloc(n + 1)) != NULL) {
+            memcpy(P->page_bytes, bytes, n);
+            P->page_bytes[n] = 0, P->page_n = n;
         }
-        snprintf(page_type, sizeof page_type, "%s", type);
-        snprintf(page_url, sizeof page_url, "%s", url);
+        snprintf(P->page_type, sizeof P->page_type, "%s", type);
+        snprintf(P->page_url, sizeof P->page_url, "%s", url);
     }
-    doc = gui_rdoc_new();
+    P->doc = gui_rdoc_new();
     nforms_kept = 0;                            /* (made again: what was typed and chosen in its forms kept) */
-    if (remaking && nforms) {
-        nforms_kept = nforms < FORMS ? nforms : FORMS;
-        memcpy(forms_kept, forms, (size_t)nforms_kept * sizeof forms[0]);
+    if (remaking && P->nforms) {
+        nforms_kept = P->nforms < FORMS ? P->nforms : FORMS;
+        memcpy(forms_kept, P->forms, (size_t)nforms_kept * sizeof P->forms[0]);
     }
-    page_title[0] = 0, blocks = links = 0, nanchors = 0, text_in_block = 0, nforms = 0;
-    if (!doc)
+    P->page_title[0] = 0, P->blocks = P->links = 0, P->nanchors = 0, P->text_in_block = 0, P->nforms = 0;
+    if (!P->doc)
         return;
     if (is_picture) {
         char kind[16];
         int w = 0, h = 0;
         px = pic_decode((const unsigned char *)bytes, n, url, &w, &h, kind, sizeof kind, 0xFFFFFF);
         if (px)
-            gui_rdoc_image(doc, px, w, h, NULL), blocks++;
+            gui_rdoc_image(P->doc, px, w, h, NULL), P->blocks++;
         else
-            gui_rdoc_block(doc, GUI_RB_PARA, 0), gui_rdoc_text(doc, GUI_T("This picture could not be shown."), -1, 0, NULL), blocks++;
+            gui_rdoc_block(P->doc, GUI_RB_PARA, 0), gui_rdoc_text(P->doc, GUI_T("This picture could not be shown."), -1, 0, NULL), P->blocks++;
     } else if (is_text) {
         unsigned long len = n;
         char *latin = NULL;
         const char *p = bytes;
         if (starts(type, "text/plain") && (strstr(type, "8859") || strstr(type, "1252")) && (latin = html_latin_utf8(bytes, n, &len)) != NULL)
             p = latin;
-        gui_rdoc_block(doc, GUI_RB_CODE, 0);
-        gui_rdoc_text(doc, p, (int)(len > 400000 ? 400000 : len), 0, NULL);
-        blocks++;
+        gui_rdoc_block(P->doc, GUI_RB_CODE, 0);
+        gui_rdoc_text(P->doc, p, (int)(len > 400000 ? 400000 : len), 0, NULL);
+        P->blocks++;
         free(latin);
     } else if (!type[0] || starts(type, "text/html") || starts(type, "application/xhtml")) {
         int kept = -1;
@@ -554,53 +595,54 @@ static void show_page(const char *url, const char *bytes, unsigned long n, const
         if (kept >= 0)
             say("reader kept %d of %d blocks", kept, nrs);
     } else {
-        gui_rdoc_block(doc, GUI_RB_PARA, 0);
+        gui_rdoc_block(P->doc, GUI_RB_PARA, 0);
         snprintf(t, sizeof t, GUI_T("This is no page to read but a file (%s, %lu bytes). Files are not saved from here yet."), type, n);
-        gui_rdoc_text(doc, t, -1, 0, NULL);
-        blocks++;
+        gui_rdoc_text(P->doc, t, -1, 0, NULL);
+        P->blocks++;
     }
     {
-        int keep = remaking ? gui_richview_pos(view) : -1;
-        gui_richview_set(view, doc);    /* (the view's now; the one before is freed, which pointed at the old picture) */
+        int keep = remaking ? gui_richview_pos(P->view) : -1;
+        gui_richview_set(P->view, P->doc);    /* (the view's now; the one before is freed, which pointed at the old picture) */
         forms_restore();
         if (keep > 0)
-            gui_richview_set_pos(view, keep);   /* (made again with its pictures: where it was) */
+            gui_richview_set_pos(P->view, keep);   /* (made again with its pictures: where it was) */
     }
-    free(picture);
-    picture = px;
-    snprintf(current, sizeof current, "%s", url);
-    gui_set_text(address, current);
+    free(P->picture);
+    P->picture = px;
+    snprintf(P->current, sizeof P->current, "%s", url);
+    set_address(P->current);
     if (push)                           /* a new place: what was ahead of here is forgotten */
         push_place(url);
-    else if (restoring && !remaking && at >= 0 && at < nhistory && hpos[at] >= 0) {
-        gui_richview_set_pos(view, hpos[at]);   /* (Back, Forward: where it was left, its #place or not) */
-        say("back at %d", hpos[at]);
-        restored = 1;
+    else if (P->restoring && !remaking && P->at >= 0 && P->at < P->nhistory && P->hpos[P->at] >= 0) {
+        gui_richview_set_pos(P->view, P->hpos[P->at]);   /* (Back, Forward: where it was left, its #place or not) */
+        say("back at %d", P->hpos[P->at]);
+        P->restored = 1;
     }
     if (!remaking)
-        restoring = 0;
-    snprintf(t, sizeof t, "%s%sWeb Reader", page_title, page_title[0] ? " - " : "");
-    gui_title(win, t);
-    gui_set_text(status, page_title[0] ? page_title : url);
+        P->restoring = 0;
+    snprintf(t, sizeof t, "%s%sWeb Reader", P->page_title, P->page_title[0] ? " - " : "");
+    set_title(t);
+    set_status(P->page_title[0] ? P->page_title : url);
+    tab_name(P);
     if (remaking) {
         int i, shown = 0;
-        for (i = 0; i < npics; i++)
-            shown += pics[i].state == 1;
-        say("pictures %d of %d", shown, npics);
+        for (i = 0; i < P->npics; i++)
+            shown += P->pics[i].state == 1;
+        say("pictures %d of %d", shown, P->npics);
         if (strchr(url, '#'))                   /* (the place again: the pictures moved it) */
             show_place(strchr(url, '#') + 1);
         return;
     }
-    say("loaded %s title=%s blocks=%u links=%u", url, page_title, blocks, links);
-    if (strchr(url, '#') && !restored)
+    say("loaded %s title=%s blocks=%u links=%u", url, P->page_title, P->blocks, P->links);
+    if (strchr(url, '#') && !P->restored)
         show_place(strchr(url, '#') + 1);
-    restored = 0;
+    P->restored = 0;
     {
         int i, here = 0;
-        for (i = 0; i < npics; i++)
-            here += pics[i].state == 1;
+        for (i = 0; i < P->npics; i++)
+            here += P->pics[i].state == 1;
         if (here)
-            say("pictures %d of %d", here, npics);
+            say("pictures %d of %d", here, P->npics);
     }
 }
 
@@ -610,21 +652,21 @@ static void pics_next(void)
 {
     char certs[300];
     int i;
-    if (pic_get)
+    if (P->pic_get)
         return;
-    for (i = 0; i < npics; i++)
-        if (pics[i].state == 0) {
+    for (i = 0; i < P->npics; i++)
+        if (P->pics[i].state == 0) {
             gui_path_join(certs, sizeof certs, glos_home(), TLS_CERTS);
-            if ((pic_get = webget_start(pics[i].url, certs, PIC_BYTES)) != NULL) {
-                pic_at = i;
+            if ((P->pic_get = webget_start(P->pics[i].url, certs, PIC_BYTES)) != NULL) {
+                P->pic_at = i;
                 return;
             }
-            pics[i].state = -1;
+            P->pics[i].state = -1;
         }
-    if (pics_came && page_bytes) {
-        pics_came = 0;
+    if (P->pics_came && P->page_bytes) {
+        P->pics_came = 0;
         remaking = 1;
-        show_page(page_url, page_bytes, page_n, page_type, 0);
+        show_page(P->page_url, P->page_bytes, P->page_n, P->page_type, 0);
         remaking = 0;
     }
 }
@@ -717,35 +759,35 @@ static void mark_page(void)             /* the page shown kept (once) */
     char t[300], title[240];
     int i;
     marks_load();
-    if (!current[0] || !strncmp(current, "about:", 6))
+    if (!P->current[0] || !strncmp(P->current, "about:", 6))
         return;
     for (i = 0; i < nmarks; i++)
-        if (!strcmp(marks[i].url, current)) {
-            gui_set_text(status, GUI_T("This page is among the bookmarks already."));
-            say("marked already %s", current);
+        if (!strcmp(marks[i].url, P->current)) {
+            set_status(GUI_T("This page is among the bookmarks already."));
+            say("marked already %s", P->current);
             return;
         }
     if (nmarks == MARKS) {
-        gui_set_text(status, GUI_T("There are as many bookmarks as can be kept: take some away first."));
+        set_status(GUI_T("There are as many bookmarks as can be kept: take some away first."));
         return;
     }
-    for (i = 0; page_title[i] && i < (int)sizeof title - 1; i++)       /* (a tab or a line's end in it: a blank) */
-        title[i] = page_title[i] == '\t' || page_title[i] == '\r' || page_title[i] == '\n' ? ' ' : page_title[i];
+    for (i = 0; P->page_title[i] && i < (int)sizeof title - 1; i++)       /* (a tab or a line's end in it: a blank) */
+        title[i] = P->page_title[i] == '\t' || P->page_title[i] == '\r' || P->page_title[i] == '\n' ? ' ' : P->page_title[i];
     title[i] = 0;
-    marks[nmarks].url = strdup(current);
-    marks[nmarks].title = strdup(title[0] ? title : current);
+    marks[nmarks].url = strdup(P->current);
+    marks[nmarks].title = strdup(title[0] ? title : P->current);
     if (!marks[nmarks].url || !marks[nmarks].title)
         return;
     nmarks++;
     if (marks_save() != 0) {
-        gui_set_text(status, GUI_T("The bookmarks couldn't be written."));
+        set_status(GUI_T("The bookmarks couldn't be written."));
         say("marks not written %s", marks_file);
         return;
     }
     marks_menu();
     snprintf(t, sizeof t, GUI_T("Kept among the bookmarks: %.200s"), marks[nmarks - 1].title);
-    gui_set_text(status, t);
-    say("marked %s", current);
+    set_status(t);
+    say("marked %s", P->current);
 }
 
 static void html_put(char **b, size_t *n, size_t *room, const char *s, int escape)     /* text onto a page made here */
@@ -830,11 +872,11 @@ static int marked(const char *url)      /* the bookmark of that page: its number
 static void rename_mark(void)           /* the page shown's bookmark given another name */
 {
     char t[200];
-    int k = marked(current);
+    int k = marked(P->current);
     char *now;
     if (k < 0) {
-        gui_set_text(status, GUI_T("This page is not among the bookmarks."));
-        say("rename no mark %s", current);
+        set_status(GUI_T("This page is not among the bookmarks."));
+        say("rename no mark %s", P->current);
         return;
     }
     snprintf(t, sizeof t, "%s", marks[k].title);
@@ -855,10 +897,10 @@ static void rename_mark(void)           /* the page shown's bookmark given anoth
 
 static void stop(void)
 {
-    if (getting) {
-        webget_free(getting);
-        getting = NULL;
-        gui_set_text(status, GUI_T("Stopped."));
+    if (P->getting) {
+        webget_free(P->getting);
+        P->getting = NULL;
+        set_status(GUI_T("Stopped."));
         say("stopped");
     }
 }
@@ -957,11 +999,11 @@ static void form_fill(int k)
     struct gui_widget *box, *form, *row;
     char label[120];
     int i, c, last_select = -1;
-    if (k < 0 || k >= nforms || k >= FORMS) {
+    if (k < 0 || k >= P->nforms || k >= FORMS) {
         say("form none %d", k);
         return;
     }
-    f = &forms[k];
+    f = &P->forms[k];
     if (strcmp(f->method, "get") && strcmp(f->method, "post")) {
         say("form %d %s refused", k, f->method);
         gui_message(win, GUI_T("Form Not Sent"), GUI_T("This form is sent in a way the Web Reader does not know."), GUI_MB_OK);
@@ -1059,10 +1101,10 @@ static void form_fill(int k)
    what is typed, a checked box's or radio button's value, a list's choice (its first if none is). */
 static void form_send(int k)
 {
-    struct wform *f = &forms[k];
+    struct wform *f = &P->forms[k];
     char url[1600], pairs[900], said[900];     /* (said: what is said of it, a password's value as stars) */
     int i, j, sent_button = 0, secret = 0;
-    size_t at;
+    size_t cut;
     if (strcmp(f->method, "get") && strcmp(f->method, "post")) {
         say("form %d %s refused", k, f->method);
         gui_message(win, GUI_T("Form Not Sent"), GUI_T("This form is sent in a way the Web Reader does not know."), GUI_MB_OK);
@@ -1099,10 +1141,10 @@ static void form_send(int k)
         go_post(f->action, pairs);
         return;
     }
-    at = strcspn(f->action, "?#");              /* GET: they are the query, in place of the address's */
-    snprintf(url, sizeof url, "%.*s?%s", (int)(at < 600 ? at : 600), f->action, pairs);
+    cut = strcspn(f->action, "?#");              /* GET: they are the query, in place of the address's */
+    snprintf(url, sizeof url, "%.*s?%s", (int)(cut < 600 ? cut : 600), f->action, pairs);
     if (secret)
-        say("form %d sent %.*s?(a password in it)", k, (int)(at < 600 ? at : 600), f->action);
+        say("form %d sent %.*s?(a password in it)", k, (int)(cut < 600 ? cut : 600), f->action);
     else
         say("form %d sent %s", k, url);
     go(url, 1);
@@ -1133,13 +1175,13 @@ static void inpage_end(int keep, int send, int refocus)
     if (!p)
         return;
     inp.pop = NULL;
-    if (keep && k >= 0 && k < nforms && k < FORMS && inp.idx < forms[k].n) {
-        struct wform *f = &forms[k];
+    if (keep && k >= 0 && k < P->nforms && k < FORMS && inp.idx < P->forms[k].n) {
+        struct wform *f = &P->forms[k];
         char shown[140];
         snprintf(f->f[inp.idx].value, sizeof f->f[0].value, "%s", gui_get_text(inp.box));
         f->f[inp.idx].typed = 1, f->touched = 1;
         field_shown(f, inp.idx, shown, sizeof shown);
-        gui_richview_set_link_words(view, shown);
+        gui_richview_set_link_words(P->view, shown);
         if (!strcmp(f->f[inp.idx].kind, "password"))
             say("field %d.%d typed (a password)", k, inp.idx);
         else
@@ -1152,9 +1194,9 @@ static void inpage_end(int keep, int send, int refocus)
     if (refocus) {                              /* (a key ended it: the page has the keyboard again) */
         if (win->id)
             glos_focus(win->id);
-        gui_focus(view);
+        gui_focus(P->view);
     }
-    if (send && typed_fields(&forms[k]) == 1)
+    if (send && typed_fields(&P->forms[k]) == 1)
         form_send(k);
 }
 
@@ -1185,16 +1227,16 @@ static void inpage_open(int k, int i)
     struct gfx_rect r;
     int ox, oy, w, mh, right;
     inpage_end(1, 0, 0);
-    if (!gui_richview_link_place(view, &r) || gui_origin(win, &ox, &oy) != 0) {
+    if (!gui_richview_link_place(P->view, &r) || gui_origin(win, &ox, &oy) != 0) {
         form_fill(k);                           /* (its words not shown: the dialog) */
         return;
     }
-    if (!forms[k].f[i].typed)                   /* (the page's own words, before anything was typed) */
-        gui_richview_link_words(view, forms[k].f[i].words, (int)sizeof forms[k].f[i].words);
-    right = view->r.x + view->r.w - GUI_SB;
+    if (!P->forms[k].f[i].typed)                   /* (the page's own words, before anything was typed) */
+        gui_richview_link_words(P->view, P->forms[k].f[i].words, (int)sizeof P->forms[k].f[i].words);
+    right = P->view->r.x + P->view->r.w - GUI_SB;
     w = r.w < 200 ? 200 : r.w;
-    if (w > right - view->r.x)
-        w = right - view->r.x;
+    if (w > right - P->view->r.x)
+        w = right - P->view->r.x;
     if (r.x + w > right)
         r.x = right - w;
     inp.pop = gui_window_at("", ox + r.x, oy + r.y, w, r.h + 6, GUI_W_POPUP | GUI_W_BARE);
@@ -1202,8 +1244,8 @@ static void inpage_open(int k, int i)
     inp.pop->on_popdown = inpage_popdown;
     inp.box = gui_field(inp.pop->root, 20);
     gui_grow(inp.box, 1);
-    gui_set_text(inp.box, forms[k].f[i].value);
-    gui_field_mask(inp.box, !strcmp(forms[k].f[i].kind, "password"));     /* (a password: as stars) */
+    gui_set_text(inp.box, P->forms[k].f[i].value);
+    gui_field_mask(inp.box, !strcmp(P->forms[k].f[i].kind, "password"));     /* (a password: as stars) */
     gui_keys(inp.box, inpage_keys);
     mh = gui_font->height + 6;                  /* (as tall as a field, over the words' line) */
     gui_resize(inp.pop, w, mh);
@@ -1218,11 +1260,11 @@ static void inpage_open(int k, int i)
 static void form_field(int k, int i)
 {
     const char *kind;
-    if (k < 0 || k >= nforms || k >= FORMS || i < 0 || i >= forms[k].n) {
+    if (k < 0 || k >= P->nforms || k >= FORMS || i < 0 || i >= P->forms[k].n) {
         form_fill(k);
         return;
     }
-    kind = forms[k].f[i].kind;
+    kind = P->forms[k].f[i].kind;
     if (typed_kind(kind))
         inpage_open(k, i);
     else if (!strcmp(kind, "submit") || !strcmp(kind, "image"))
@@ -1235,22 +1277,22 @@ static int reloading;                   /* (Reload: the page read again, though 
 
 static void push_place(const char *url)        /* a page or a place in it: kept in the history */
 {
-    while (nhistory > at + 1)
-        free(history[--nhistory]);
-    if (nhistory == HISTORY) {
-        free(history[0]);
-        memmove(history, history + 1, (HISTORY - 1) * sizeof history[0]);
-        memmove(hpos, hpos + 1, (HISTORY - 1) * sizeof hpos[0]);
-        nhistory--;
+    while (P->nhistory > P->at + 1)
+        free(P->history[--P->nhistory]);
+    if (P->nhistory == HISTORY) {
+        free(P->history[0]);
+        memmove(P->history, P->history + 1, (HISTORY - 1) * sizeof P->history[0]);
+        memmove(P->hpos, P->hpos + 1, (HISTORY - 1) * sizeof P->hpos[0]);
+        P->nhistory--;
     }
-    if ((history[nhistory] = malloc(strlen(url) + 1)) != NULL)
-        strcpy(history[nhistory], url), hpos[nhistory] = -1, at = nhistory++;
+    if ((P->history[P->nhistory] = malloc(strlen(url) + 1)) != NULL)
+        strcpy(P->history[P->nhistory], url), P->hpos[P->nhistory] = -1, P->at = P->nhistory++;
 }
 
 static void keep_pos(void)              /* the page shown left: how far it was scrolled, kept with it */
 {
-    if (at >= 0 && at < nhistory && current[0] && !strcmp(history[at], current))
-        hpos[at] = gui_richview_pos(view);
+    if (P->at >= 0 && P->at < P->nhistory && P->current[0] && !strcmp(P->history[P->at], P->current))
+        P->hpos[P->at] = gui_richview_pos(P->view);
 }
 
 static void go(const char *url, int push)
@@ -1258,21 +1300,21 @@ static void go(const char *url, int push)
     char certs[300], path[300], t[1100];
     if (push) {                                 /* (somewhere new: this one's place kept; nothing to restore) */
         keep_pos();
-        restoring = 0;
+        P->restoring = 0;
     }
-    if (!reloading && current[0] && !getting && same_page(url, current) && (strchr(url, '#') || strchr(current, '#'))) {
+    if (!reloading && P->current[0] && !P->getting && same_page(url, P->current) && (strchr(url, '#') || strchr(P->current, '#'))) {
         const char *h = strchr(url, '#');       /* (another place in the page shown: scrolled to) */
         char was[1024];
         snprintf(was, sizeof was, "%s", url);
-        if (restoring && at >= 0 && at < nhistory && hpos[at] >= 0) {
-            gui_richview_set_pos(view, hpos[at]);       /* (Back to the page's own entry: where it was left) */
-            say("back at %d", hpos[at]);
+        if (P->restoring && P->at >= 0 && P->at < P->nhistory && P->hpos[P->at] >= 0) {
+            gui_richview_set_pos(P->view, P->hpos[P->at]);       /* (Back to the page's own entry: where it was left) */
+            say("back at %d", P->hpos[P->at]);
         } else {
             show_place(h ? h + 1 : "");
         }
-        restoring = 0;
-        snprintf(current, sizeof current, "%s", was);
-        gui_set_text(address, current);
+        P->restoring = 0;
+        snprintf(P->current, sizeof P->current, "%s", was);
+        set_address(P->current);
         if (push)
             push_place(was);
         return;
@@ -1311,18 +1353,18 @@ static void go(const char *url, int push)
         fclose(f);
     } else if (starts(url, "http:") || starts(url, "https:") || starts(url, "gemini:") || starts(url, "gopher:")) {
         gui_path_join(certs, sizeof certs, glos_home(), TLS_CERTS);
-        if (!(getting = webget_start(url, certs, PAGE_MAX))) {
+        if (!(P->getting = webget_start(url, certs, PAGE_MAX))) {
             show_failure(url, "no memory");
             return;
         }
-        snprintf(getting_url, sizeof getting_url, "%s", url);
-        getting_push = push;
+        snprintf(P->getting_url, sizeof P->getting_url, "%s", url);
+        P->getting_push = push;
         snprintf(t, sizeof t, GUI_T("Asking for %s..."), url);
-        gui_set_text(status, t);
+        set_status(t);
         say("asking %s", url);
     } else {
         snprintf(t, sizeof t, GUI_T("This reader does not open such addresses: %.900s"), url);
-        gui_set_text(status, t);
+        set_status(t);
         say("refused %s", url);
     }
 }
@@ -1337,16 +1379,16 @@ static void go_post(const char *url, const char *body)
     }
     stop();
     keep_pos();
-    restoring = 0;
+    P->restoring = 0;
     gui_path_join(certs, sizeof certs, glos_home(), TLS_CERTS);
-    if (!(getting = webget_post(url, certs, PAGE_MAX, body, strlen(body)))) {
+    if (!(P->getting = webget_post(url, certs, PAGE_MAX, body, strlen(body)))) {
         show_failure(url, "no memory");
         return;
     }
-    snprintf(getting_url, sizeof getting_url, "%s", url);
-    getting_push = 1;
+    snprintf(P->getting_url, sizeof P->getting_url, "%s", url);
+    P->getting_push = 1;
     snprintf(t, sizeof t, GUI_T("Sending the form to %.900s..."), url);
-    gui_set_text(status, t);
+    set_status(t);
     say("posting %s", url);
 }
 
@@ -1398,7 +1440,7 @@ static void pending_turn(void *arg)
     pending = NULL;
     if (!g)
         return;
-    gui_set_text(status, "");
+    set_status("");
     if ((ask = webget_input(g, &sensitive)) != NULL) {         /* words, then the page again with them */
         snprintf(base, sizeof base, "%s", webget_url(g));
         if ((cut = strchr(base, '#')) != NULL)
@@ -1437,72 +1479,190 @@ static void pending_turn(void *arg)
     show_failure(pending_url, t);
 }
 
-static void tick(void *arg)             /* a page on its way: how far, and when it is here */
+static void tick_page(void)             /* P's page on its way: how far, and when it is here */
 {
     unsigned long got = 0, total = 0, n = 0;
     char t[1200], url[1024];
     int state;
-    (void)arg;
-    if (pic_get && !getting) {                  /* a picture of the page's on its way */
-        state = webget_state(pic_get, &got, &total);
+    if (P->pic_get && !P->getting) {                  /* a picture of the page's on its way */
+        state = webget_state(P->pic_get, &got, &total);
         if (state != 0) {
-            const char *b = state > 0 ? webget_bytes(pic_get, &n) : NULL;
-            if (!b || !pic_take(pic_at, (const unsigned char *)b, n))
-                pics[pic_at].state = -1;
+            const char *b = state > 0 ? webget_bytes(P->pic_get, &n) : NULL;
+            if (!b || !pic_take(P->pic_at, (const unsigned char *)b, n))
+                P->pics[P->pic_at].state = -1;
             else
-                pics_came++;
-            webget_free(pic_get);
-            pic_get = NULL;
+                P->pics_came++;
+            webget_free(P->pic_get);
+            P->pic_get = NULL;
             pics_next();
         }
         return;
     }
-    if (!getting) {
+    if (!P->getting) {
         int i;
-        for (i = 0; i < npics && pics[i].state != 0; i++)
+        for (i = 0; i < P->npics && P->pics[i].state != 0; i++)
             ;
-        if (i < npics)                          /* (one is wanted: on its way) */
+        if (i < P->npics)                          /* (one is wanted: on its way) */
             pics_next();
         return;
     }
-    state = webget_state(getting, &got, &total);
+    state = webget_state(P->getting, &got, &total);
     if (state == 0) {
         if (got) {
             if (total)
-                snprintf(t, sizeof t, GUI_T("%lu of %lu KB of %s"), got / 1024, (total + 1023) / 1024, getting_url);
+                snprintf(t, sizeof t, GUI_T("%lu of %lu KB of %s"), got / 1024, (total + 1023) / 1024, P->getting_url);
             else
-                snprintf(t, sizeof t, GUI_T("%lu KB of %s"), got / 1024, getting_url);
-            gui_set_text(status, t);
+                snprintf(t, sizeof t, GUI_T("%lu KB of %s"), got / 1024, P->getting_url);
+            set_status(t);
         }
         return;
     }
-    if ((state > 0 && webget_input(getting, NULL)) || (state < 0 && webget_changed(getting))) {
-        pending = getting, pending_push = getting_push;         /* (asked of the user once this turn is over) */
-        snprintf(pending_url, sizeof pending_url, "%s", getting_url);
-        getting = NULL;
+    if ((state > 0 && webget_input(P->getting, NULL)) || (state < 0 && webget_changed(P->getting))) {
+        if (P != shown_tab())                   /* (a tab behind asks when it is shown) */
+            return;
+        pending = P->getting, pending_push = P->getting_push;         /* (asked of the user once this turn is over) */
+        snprintf(pending_url, sizeof pending_url, "%s", P->getting_url);
+        P->getting = NULL;
         gui_idle(pending_turn, NULL, 1);
         return;
     }
     if (state > 0) {
-        const char *bytes = webget_bytes(getting, &n);
-        snprintf(url, sizeof url, "%s", webget_url(getting));
-        snprintf(t, sizeof t, "%s", webget_type(getting));
+        const char *bytes = webget_bytes(P->getting, &n);
+        snprintf(url, sizeof url, "%s", webget_url(P->getting));
+        snprintf(t, sizeof t, "%s", webget_type(P->getting));
         {                                       /* (where it was asked for with a "#part", it is shown with it) */
-            const char *hash = strchr(getting_url, '#');
+            const char *hash = strchr(P->getting_url, '#');
             if (hash && !strchr(url, '#') && strlen(url) + strlen(hash) < sizeof url)
                 strcat(url, hash);
         }
-        show_page(url, bytes, n, t, getting_push);
+        show_page(url, bytes, n, t, P->getting_push);
     } else {
-        snprintf(t, sizeof t, "%s", webget_why(getting));
-        snprintf(url, sizeof url, "%s", getting_url);
-        webget_free(getting);
-        getting = NULL;
+        snprintf(t, sizeof t, "%s", webget_why(P->getting));
+        snprintf(url, sizeof url, "%s", P->getting_url);
+        webget_free(P->getting);
+        P->getting = NULL;
         show_failure(url, t);
         return;
     }
-    webget_free(getting);
-    getting = NULL;
+    webget_free(P->getting);
+    P->getting = NULL;
+}
+
+/* Every tab's page and pictures on their way (a tab behind goes on loading, and is made in its own view). */
+static void tick(void *arg)
+{
+    int i;
+    (void)arg;
+    for (i = 0; i < ntabs; i++) {
+        P = tabs[i];
+        tick_page();
+    }
+    P = shown_tab();
+}
+
+/* ---- (2026-12-11) tabs: each a page of its own in the strip, its view, history and what is on its way */
+
+static struct page *shown_tab(void)
+{
+    int k = strip ? gui_tabs_get(strip) : 0;
+    return k >= 0 && k < ntabs ? tabs[k] : ntabs ? tabs[0] : NULL;
+}
+
+static void tab_name(struct page *t)    /* its title on the strip: the page's, else its address's host or itself */
+{
+    char name[40];
+    if (t->page_title[0]) {
+        snprintf(name, sizeof name, "%.24s%s", t->page_title, strlen(t->page_title) > 24 ? "..." : "");
+    } else {
+        struct url_parts u;
+        if (t->current[0] && url_split(t->current, &u) == 0 && u.host[0])
+            snprintf(name, sizeof name, "%.30s", u.host);
+        else
+            snprintf(name, sizeof name, "%s", t->current[0] ? GUI_T("Page") : GUI_T("New Tab"));
+    }
+    gui_set_text(t->tab, name);
+}
+
+static void tab_shown(void)             /* the window's shared parts made the tab shown's */
+{
+    char t[300];
+    P = shown_tab();
+    if (!P)
+        return;
+    gui_set_text(address, P->current);
+    gui_set_text(status, P->said);
+    snprintf(t, sizeof t, "%s%sWeb Reader", P->page_title, P->page_title[0] ? " - " : "");
+    gui_title(win, t);
+    say("tab %d of %d shown%s%s", gui_tabs_get(strip) + 1, ntabs, P->current[0] ? " " : "", P->current);
+}
+
+static void view_on(struct gui_widget *w, int what);
+
+/* A new tab, shown (its page asked for by the caller): NULL if there are as many as there can be. */
+static struct page *tab_new(void)
+{
+    struct page *t;
+    if (ntabs == TABS || !(t = calloc(1, sizeof *t)))
+        return NULL;
+    t->at = -1, t->pic_at = -1;
+    t->tab = gui_tab(strip, GUI_T("New Tab"));
+    t->view = gui_richview(t->tab);
+    gui_grow(t->view, 1);
+    gui_on(t->view, view_on, 0);
+    tabs[ntabs++] = t;
+    gui_tabs_set(strip, ntabs - 1);             /* (GUI_ON_SELECT: tab_shown; not for the first, already chosen) */
+    if (P != t)
+        tab_shown();
+    gui_focus(t->view);
+    return t;
+}
+
+static void tab_free(struct page *t)    /* what it has (its widgets go with its page) */
+{
+    int i;
+    if (t->getting)
+        webget_free(t->getting);
+    if (t->pic_get)
+        webget_free(t->pic_get);
+    for (i = 0; i < t->nhistory; i++)
+        free(t->history[i]);
+    for (i = 0; i < t->npics; i++)
+        free(t->pics[i].px);
+    free(t->page_bytes), free(t->picture), free(t->forms);
+    free(t);
+}
+
+static void tab_close(int k)            /* the last one closed ends the Web Reader */
+{
+    struct page *t = tabs[k];
+    if (ntabs == 1) {
+        gui_quit(0);
+        return;
+    }
+    memmove(tabs + k, tabs + k + 1, (size_t)(ntabs - k - 1) * sizeof tabs[0]);
+    ntabs--;
+    say("tab %d closed", k + 1);
+    P = NULL;
+    gui_tab_remove(strip, k);                   /* (the tab chosen now told by GUI_ON_SELECT, or here) */
+    tab_free(t);
+    if (!P)
+        tab_shown();
+    if (P)
+        gui_focus(P->view);
+}
+
+static void strip_on(struct gui_widget *w, int what)
+{
+    if (what == GUI_ON_NEW) {
+        if (tab_new())
+            go("about:home", 1);
+    } else if (what == GUI_ON_CLOSE) {
+        tab_close(gui_tabs_closing(w));
+    } else if (what == GUI_ON_SELECT || what == GUI_ON_CHANGE) {
+        tab_shown();                            /* (another title chosen: clicked, Ctrl+Tab, Ctrl+PgUp/PgDn) */
+        if (P)
+            gui_focus(P->view);
+    }
 }
 
 /* ---- (phase F) find in the page: the rich view's find, from what is chosen, round the end */
@@ -1518,18 +1678,18 @@ static void find_next(int back)
         find_ask();
         return;
     }
-    r = gui_richview_find(view, needle, 0, back);
+    r = gui_richview_find(P->view, needle, 0, back);
     if (r > 0) {
-        int all = gui_richview_tint(view, needle, 0);   /* (the others tinted: where else it is) */
-        block = gui_richview_chosen(view, &from, &to);
+        int all = gui_richview_tint(P->view, needle, 0);   /* (the others tinted: where else it is) */
+        block = gui_richview_chosen(P->view, &from, &to);
         snprintf(t, sizeof t, all == 1 ? GUI_T("Found once in this page.") : GUI_T("Found %d times in this page."), all);
-        gui_set_text(status, t);
+        set_status(t);
         say("found %s block=%d at=%d", needle, block, from);
         say("tinted %d", all);
         return;
     }
     snprintf(t, sizeof t, GUI_T("\"%s\" is not in this page."), needle);
-    gui_set_text(status, t);
+    set_status(t);
     say("not found %s", needle);
 }
 
@@ -1556,27 +1716,27 @@ static void command(struct gui_window *w, int id)
     }
     switch (id) {
     case C_BACK:
-        if (at > 0) {
+        if (P->at > 0) {
             keep_pos();
-            at--;
+            P->at--;
             say("back");
-            restoring = 1;
-            go(history[at], 0);
+            P->restoring = 1;
+            go(P->history[P->at], 0);
         }
         break;
     case C_FORWARD:
-        if (at + 1 < nhistory) {
+        if (P->at + 1 < P->nhistory) {
             keep_pos();
-            at++;
+            P->at++;
             say("forward");
-            restoring = 1;
-            go(history[at], 0);
+            P->restoring = 1;
+            go(P->history[P->at], 0);
         }
         break;
     case C_RELOAD:
-        if (current[0]) {
+        if (P->current[0]) {
             char was[1024];
-            snprintf(was, sizeof was, "%s", current);
+            snprintf(was, sizeof was, "%s", P->current);
             reloading = 1;
             go(was, 0);
             reloading = 0;
@@ -1597,14 +1757,14 @@ static void command(struct gui_window *w, int id)
     case C_READER:                              /* the page made again, with or without what is not its text */
         reader = !reader;
         say("reader %s", reader ? "on" : "off");
-        if (page_bytes && page_url[0]) {
+        if (P->page_bytes && P->page_url[0]) {
             char was[1024];
-            snprintf(was, sizeof was, "%s", current);
+            snprintf(was, sizeof was, "%s", P->current);
             remaking = 1;
-            show_page(page_url, page_bytes, page_n, page_type, 0);
+            show_page(P->page_url, P->page_bytes, P->page_n, P->page_type, 0);
             remaking = 0;
-            snprintf(current, sizeof current, "%s", was);
-            gui_set_text(address, current);
+            snprintf(P->current, sizeof P->current, "%s", was);
+            set_address(P->current);
         }
         break;
     case C_FINDNEXT:
@@ -1613,6 +1773,13 @@ static void command(struct gui_window *w, int id)
         break;
     case C_STOP:
         stop();
+        break;
+    case C_NEWTAB:
+        if (tab_new())
+            go("about:home", 1);
+        break;
+    case C_CLOSETAB:
+        tab_close(gui_tabs_get(strip));
         break;
     case C_HOME:
         go("about:home", 1);
@@ -1632,12 +1799,12 @@ static void command(struct gui_window *w, int id)
 
 static void update(struct gui_window *w)
 {
-    gui_command_enable(w, C_BACK, at > 0);
-    gui_command_enable(w, C_FORWARD, at + 1 < nhistory);
-    gui_command_enable(w, C_RELOAD, current[0] != 0);
-    gui_command_enable(w, C_STOP, getting != NULL);
-    gui_command_enable(w, C_MARK, current[0] && strncmp(current, "about:", 6));
-    gui_command_enable(w, C_MARK_RENAME, current[0] && marked(current) >= 0);
+    gui_command_enable(w, C_BACK, P->at > 0);
+    gui_command_enable(w, C_FORWARD, P->at + 1 < P->nhistory);
+    gui_command_enable(w, C_RELOAD, P->current[0] != 0);
+    gui_command_enable(w, C_STOP, P->getting != NULL);
+    gui_command_enable(w, C_MARK, P->current[0] && strncmp(P->current, "about:", 6));
+    gui_command_enable(w, C_MARK_RENAME, P->current[0] && marked(P->current) >= 0);
     gui_command_check(w, C_READER, reader);
 }
 
@@ -1646,7 +1813,7 @@ static void address_on(struct gui_widget *w, int what)
     if (what == GUI_ON_ACTIVATE) {
         char typed[700];
         snprintf(typed, sizeof typed, "%s", gui_get_text(w));
-        gui_focus(view);
+        gui_focus(P->view);
         go_typed(typed);
     }
 }
@@ -1656,7 +1823,18 @@ static void view_on(struct gui_widget *w, int what)
     const char *link = what == GUI_ON_ACTIVATE ? gui_richview_link(w) : NULL;
     if (link && link[0]) {
         char url[1024];
+        struct glos_keys k;
         snprintf(url, sizeof url, "%s", link);  /* (the link's text is the document's, which is about to go) */
+        memset(&k, 0, sizeof k);
+        k.size = sizeof k;
+        if (glos_keys(&k) == 0 && ((k.mods & GLOS_MOD_CTRL) || GLOS_KEY_DOWN(&k, 0x1D) || GLOS_KEY_DOWN(&k, 0x11D))
+            && strncmp(url, "about:", 6)) {
+            if (tab_new()) {                    /* (Ctrl and a link, pressed or Enter: in a tab of its own) */
+                say("link in a new tab");
+                go(url, 1);
+            }
+            return;
+        }
         go(url, 1);
     }
 }
@@ -1678,6 +1856,8 @@ static void build(void)
     gui_command(win, C_ADDRESS, GUI_T("&Address"), "Ctrl+L", NULL, NULL);
     gui_command(win, C_OPEN, GUI_T("&Open a File..."), "Ctrl+O", NULL, NULL);
     gui_command(win, C_EXIT, GUI_T("E&xit"), "Alt+F4", NULL, NULL);
+    gui_command(win, C_NEWTAB, GUI_T("New &Tab"), "Ctrl+T", NULL, GUI_T("Another page beside this one"));
+    gui_command(win, C_CLOSETAB, GUI_T("&Close Tab"), "Ctrl+W", NULL, NULL);
     gui_command(win, C_FIND, GUI_T("&Find in the Page..."), "Ctrl+F", gui_glyph("find"), GUI_T("Find words in the page"));
     gui_command(win, C_FINDNEXT, GUI_T("Find &Next"), "F3", NULL, NULL);
     gui_command(win, C_FINDPREV, GUI_T("Find &Previous"), "Shift+F3", NULL, NULL);
@@ -1687,6 +1867,8 @@ static void build(void)
     gui_command(win, C_READER, GUI_T("&Reader View"), "F9", NULL, GUI_T("The page's text alone: its menus and lists of links left out"));
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&File"));
+    gui_menu_command(m, C_NEWTAB), gui_menu_command(m, C_CLOSETAB);
+    gui_menu_sep(m);
     gui_menu_command(m, C_OPEN), gui_menu_command(m, C_ADDRESS);
     gui_menu_sep(m);
     gui_menu_command(m, C_EXIT);
@@ -1712,9 +1894,11 @@ static void build(void)
     address = gui_field(row, 60);
     gui_grow(address, 1);
     gui_on(address, address_on, 0);
-    view = gui_richview(win->root);
-    gui_grow(view, 1);
-    gui_on(view, view_on, 0);
+    strip = gui_tabs(win->root);                /* (2026-12-11) a page a tab */
+    gui_tabs_style(strip, GUI_TABS_SCROLL);
+    gui_tabs_flags(strip, GUI_TABS_CLOSE | GUI_TABS_NEW);
+    gui_grow(strip, 1);
+    gui_on(strip, strip_on, 0);
     status = gui_status(win);
 }
 
@@ -1775,7 +1959,7 @@ static void p_image(void *c, const char *src, const char *alt, int w, int h, con
 static int dump(const char *url, const char *resolve)
 {
     static const struct html_sink to_text = { p_block, p_text, p_cell, NULL, p_image, p_title, NULL, NULL, NULL, NULL };
-    struct tls_anchors anchors = { 0, 0 };
+    struct tls_anchors roots = { 0, 0 };
     struct http_get h;
     char certs[300];
     const char *home = glos_home();
@@ -1823,9 +2007,9 @@ static int dump(const char *url, const char *resolve)
         free(dumped.b);
         return 0;
     }
-    have = tls_anchors_load(&anchors, certs) == 0;
+    have = tls_anchors_load(&roots, certs) == 0;
     memset(&h, 0, sizeof h);
-    h.url = url, h.anchors = have ? &anchors : NULL, h.resolve = resolve, h.body = dump_body;
+    h.url = url, h.anchors = have ? &roots : NULL, h.resolve = resolve, h.body = dump_body;
     h.agent = "GLOS-Web-Reader/1.0", h.accept = "text/html, text/plain;q=0.9, */*;q=0.5";
     if (dump_post)
         h.post = dump_post, h.post_len = strlen(dump_post);
@@ -1839,7 +2023,7 @@ static int dump(const char *url, const char *resolve)
     printf("%sWEB dump end\n", dump_open ? "\n" : "");
     free(dumped.b);
     if (have)
-        tls_anchors_free(&anchors);
+        tls_anchors_free(&roots);
     return 0;
 }
 
@@ -1884,8 +2068,12 @@ int main(int argc, char **argv)
         webget_known(known);
     }
     build();
+    if (!tab_new()) {
+        printf("WEB no memory\n");
+        return 1;
+    }
     gui_show(win, 1);
-    gui_focus(view);
+    gui_focus(P->view);
     gui_idle(tick, NULL, 100);
     if (first)
         go_typed(first);
@@ -1893,13 +2081,11 @@ int main(int argc, char **argv)
         go("about:home", 1);
     gui_run();
     gui_idle(tick, NULL, 0);
-    stop();
-    for (i = 0; i < nhistory; i++)
-        free(history[i]);
+    for (i = 0; i < ntabs; i++)
+        tab_free(tabs[i]);
     for (i = 0; i < nmarks; i++)
         free(marks[i].url), free(marks[i].title);
-    free(rs), free(rkeep), free(page_bytes);
-    free(picture);
+    free(rs), free(rkeep);
     printf("WEB end\n");
     return 0;
 }

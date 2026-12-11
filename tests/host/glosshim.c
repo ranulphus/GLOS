@@ -1825,6 +1825,7 @@ static const struct { const char *name; unsigned key; } names[] = {
     { "f8", 0x42 }, { "f9", 0x43 }, { "f10", 0x44 }, { "f11", 0x57 }, { "f12", 0x58 }, { "home", 0x147 },
     { "up", 0x148 }, { "pgup", 0x149 }, { "left", 0x14B }, { "right", 0x14D }, { "end", 0x14F }, { "down", 0x150 },
     { "pgdn", 0x151 }, { "ins", 0x152 }, { "del", 0x153 }, { "win", 0x15B },
+    { "ctrl", 0x1D }, { "shift", 0x2A }, { "alt", 0x38 },     /* (for chord: Loop A's GUI_KEYS has them) */
 };
 
 /* A key's code by name ("a", "5", "f10", "del", "minus"...), or 0. */

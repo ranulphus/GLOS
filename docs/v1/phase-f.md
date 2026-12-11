@@ -1722,6 +1722,44 @@ is. `WEB -dump URL -post BODY` asks by POST (the suite's).
 - **Tests:** the https suite's `web-post` (a form's body echoed by the suite's server, over TLS) and
   `web-post-303` (a POST answered by a 303: the page then asked by GET); `web-form`'s second form sent by POST.
 
+## The Web Reader: Gemini, Gopher and tabs (2026-12-11)
+
+The owner's "app basics" (2026-12-11, first of the work after the Terminal's first keys): the reader's tabs and
+the small web.
+
+- **Gemini** (`gemini:`): `apps/shared/smallweb.c` on the fetch thread (webget.c) and in `WEB -dump`. TLS taken
+  on first use, as capsules ask (their certificates are mostly their own): `sdk/tls`'s new `tls_open_tofu` takes
+  any chain (no anchors, no clock, no name) and gives the end-entity certificate's SHA-256; GEMHOSTS.TXT in
+  GLOS's folder, beside the bookmarks, keeps a line a host ("HOST PORT HEX"). A certificate that isn't the kept
+  one is refused, and the window asks whether to trust the new one ("renewed, or someone between you and it");
+  `WEB -dump -trust` keeps it (tests). The header's status: 1x words asked for (a dialog, `gui_ask`, or
+  `gui_ask_secret` for 11), sent in the URL's query escaped as Gemini wants (`gemini_escape`: %20, never "+");
+  2x the page; 3x followed (five at most; to Gemini only); 4x and 5x said; 6x (a client's certificate) said not
+  had.
+- **Gopher** (`gopher:`): the selector (a search's words after a tab: from the URL's query or a "%09" in its
+  path), read to the close; a text's "." end dropped; a search with no words asks for them first.
+- **Pages:** `apps/shared/gemtext.c` makes text/gemini and Gopher's menus the HTML the reader already shows, so
+  the view, the reader view, Find and `-dump` take them as pages: gemtext's links (their labels, or the URL),
+  headings (the first the title), list items, quotes, preformatted lines; a menu one preformatted block, an item
+  a line with its kind (DIR, TXT, ASK, PIC, WEB, BIN), information lines as text, Telnet named.
+- **Tabs:** every page's state (its address, history, the page kept, its pictures, forms and places, what is on
+  its way) is a tab's (`struct page`); each has its own view in the window's strip (GUI_TABS_CLOSE, "+"), so a
+  tab chosen again is as it was, nothing asked for again. A tab behind goes on loading (tick serves every tab);
+  one whose page asks for words or whose certificate changed asks when it is shown. Ctrl+T a new tab (the
+  reader's own page), Ctrl+W closes one (the last ends the reader), Ctrl+Tab and Ctrl+PgUp/PgDn go between them;
+  a link pressed with Ctrl (Ctrl+Enter on one reached by Tab; Ctrl and a click) opens in a tab of its own. Eight
+  at most; a tab's forms are made only when its page has one (16 of them are 130 KB). The address, status bar
+  and title are the shown tab's. The rich view now takes Ctrl+Enter on a link too (sdk/gui/rich.c), and the host
+  shim's `chord` knows ctrl, shift and alt (as Loop A's GuiDriver does).
+- **Tests:** `gemtext_test` (host, 26 checks: every gemtext line, menus of every kind, headers, gopher: URLs, the
+  escape, 4000 random inputs through the converters and the HTML reader); `tests/gui/web-tabs.txt` (a new tab,
+  an address typed in it, Ctrl+PgUp back to the first as it was, Ctrl+Enter on a link, Ctrl+W, Back in a tab's
+  own history); the https suite's GeminiServer and GopherServer (a page, a redirect, words asked, given and
+  hidden, a 51, text/plain, a certificate changed: refused, then trusted; a menu, a text, a search asked and
+  sent): PASS on bf6 and the 486. `web-find.txt`'s two scrolled places moved with the view's height (the strip).
+- **Not yet** (the plan's rest): downloads, cookies, compressed bodies, styles' sheets; history kept between runs;
+  a tab dragged to another place; Gemini's client certificates.
+
 ## Files: a disk's image opened as a folder (2026-11-22)
 
 Disk Tools' plan: "open an image in Files as a folder (FAT12/16 read, through GLOS's own FAT reader: read only

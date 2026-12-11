@@ -874,6 +874,11 @@ static int rv_event(struct gui_widget *w, struct gui_ev *e)
             }
             return 1;
         }
+        if ((e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER) && v->link >= 0 && v->link < v->np) {
+            activate(v, v->link);               /* (Ctrl+Enter: the link the app's, with Ctrl held: the Web Reader's
+                                                   new tab, 2026-12-11) */
+            return 1;
+        }
         if (e->ch == 1 && v->doc && v->doc->n) {      /* Ctrl+A */
             v->sel_on = 1, v->sa_block = 0, v->sa_at = 0, v->sb_block = v->doc->n - 1, v->sb_at = 1 << 30;
             gui_damage(w);
