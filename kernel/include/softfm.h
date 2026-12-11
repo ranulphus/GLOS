@@ -65,5 +65,7 @@ void softfm_level(struct softfm *f, int set, u8 *left, u8 *right, u8 *mute);   /
 int softfm_port_out(struct softfm *f, u32 port, u8 v, u32 tick, u32 us);
 u8 softfm_port_in(struct softfm *f, u32 port, u32 us);
 void softfm_timers_stop(struct softfm *f);      /* its timers stopped and their flags clear (a program has gone) */
+int softfm_hand_back(struct softfm *f, u32 tick);    /* a program's turn over: its voices off, the chip an OPL2
+                                                   again as at power-on, its timers stopped (1: wake) */
 
 #endif

@@ -29,7 +29,8 @@
  * a machine's through midi_lend, as the real chip is lent (ndm.c). Their accesses come here (midi_soft_in and
  * midi_soft_out): writes into the same queue and ring, the status from softfm.c's timers counted by the
  * microsecond (now_us). GLOS's own MIDI leaves the chip to a session's program as it leaves a real one (fm_leave,
- * midi_desktop); a session's end, or a machine's, silences what its program left sounding. */
+ * midi_desktop); a session's end, or a machine's, silences what its program left sounding and makes the soft chip
+ * an OPL2 again, as the next program expects to find it (softfm_hand_back). */
 #include <string.h>
 
 #include "glos/bootinfo.h"
@@ -609,14 +610,16 @@ void midi_unlend(u32 port)
 
     if (port < MIDI_PORTS && (md.lent & (1u << port))) {
         md.lent &= (u8)~(1u << port);
-        if (port == MIDI_FM)                    /* (every voice off, as the machine's program may have left them) */
+        if (port == MIDI_FM && soft) {          /* (every voice off, and the chip an OPL2 again: softfm_hand_back) */
+            if (softfm_hand_back(soft, timer_ticks()))
+                thread_wake(&soft_wq);
+        } else if (port == MIDI_FM) {           /* (every voice off, as the machine's program may have left them) */
             for (k = 0; k < 9; k++) {
-                (soft ? soft_out : fm_out)((u16)(0xB0 + k), 0);
+                fm_out((u16)(0xB0 + k), 0);
                 if (md.fm == 3)
-                    (soft ? soft_out : fm_out)((u16)(0x1B0 + k), 0);
+                    fm_out((u16)(0x1B0 + k), 0);
             }
-        if (port == MIDI_FM && soft)
-            softfm_timers_stop(soft);
+        }
     }
     irq_restore(f);
 }
@@ -657,21 +660,16 @@ void midi_soft_out(u32 port, u8 v)
 
 int midi_soft_busy(void) { return soft && (!soft->asleep || soft->made != soft->used); }
 
-/* A session in the system VM has ended: what its program left sounding on the soft chip silenced, its timers
-   stopped (unless an app plays port FM now, or a machine has it: theirs). */
+/* A session in the system VM has ended: what its program left sounding on the soft chip silenced, the chip an
+   OPL2 again for the next, its timers stopped (unless an app plays port FM now, or a machine has it: theirs). */
 void midi_session_end(void)
 {
-    u32 f, k;
+    u32 f;
     if (!soft)
         return;
     f = irq_save();
-    if (!md.out[MIDI_FM].a && !(md.lent & (1u << MIDI_FM))) {
-        for (k = 0; k < 9; k++) {
-            soft_out((u16)(0xB0 + k), 0);
-            soft_out((u16)(0x1B0 + k), 0);
-        }
-        softfm_timers_stop(soft);
-    }
+    if (!md.out[MIDI_FM].a && !(md.lent & (1u << MIDI_FM)) && softfm_hand_back(soft, timer_ticks()))
+        thread_wake(&soft_wq);
     irq_restore(f);
 }
 

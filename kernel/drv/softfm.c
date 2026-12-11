@@ -300,6 +300,28 @@ void softfm_timers_stop(struct softfm *f)
     f->t_reg[2] = 0;
 }
 
+/* A program's turn with the chip over (its session ended, its machine gave the chip back, killed or not): what it
+   left sounding keyed off (both sets), the rhythm's drums off, and the chip an OPL2 again as at power-on (four
+   operators off, then NEW clear), queued after its own writes; its timers stopped. A game killed while its music
+   ran as an OPL3's leaves NEW set, and the next program, an OPL2's, writes C0h without OPL3's left and right bits:
+   with NEW set those channels are heard on neither side (Duke Nukem 3D's AdLib music after its Sound Blaster run
+   was killed, 2026-12-11: every note made and none heard). A real OPL3 would keep it so; a program given the chip
+   gets it as a PC's start leaves it. */
+int softfm_hand_back(struct softfm *f, u32 tick)
+{
+    u32 k;
+    int wake = 0;
+    for (k = 0; k < 9; k++) {
+        wake |= softfm_write(f, (u16)(0xB0 + k), 0, tick);
+        wake |= softfm_write(f, (u16)(0x1B0 + k), 0, tick);
+    }
+    wake |= softfm_write(f, 0xBD, 0, tick);
+    wake |= softfm_write(f, 0x104, 0, tick);   /* (while NEW is still set: the four operators' register) */
+    wake |= softfm_write(f, 0x105, 0, tick);
+    softfm_timers_stop(f);
+    return wake;
+}
+
 void softfm_level(struct softfm *f, int set, u8 *left, u8 *right, u8 *mute)
 {
     if (set) {

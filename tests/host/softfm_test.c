@@ -491,6 +491,37 @@ int main(void)
 #undef OUT
     }
 
+    /* (SF3) A program's turn over (softfm_hand_back, at a session's end and a machine's): one that left the chip an
+       OPL3's (NEW set, four operators on, notes on in both sets: Duke Nukem 3D's Sound Blaster music, killed), then
+       the next program's OPL2 note (C0h without OPL3's left and right bits). With only its voices keyed off, as
+       before, the note is made and heard on neither side; handed back, the chip is an OPL2 again and it is heard. */
+    {
+        u32 heard[2];
+        int h;
+        for (h = 0; h < 2; h++) {
+            start();
+            wr(0x105, 0x01), wr(0x104, 0x3F);
+            sine(0, 0, 0, 0x30), key(0, 1), wr(0x1B0, 0x32);
+            run(8);
+            if (h) {
+                woken |= softfm_hand_back(&sf, tick);
+                pump();
+            } else {
+                for (k = 0; k < 9; k++)
+                    wr((u16)(0xB0 + k), 0), wr((u16)(0x1B0 + k), 0);
+            }
+            run(1000);                          /* (released: quiet) */
+            CHECK(!(sf.chip.regs[0xB0] & 0x20) && !(sf.chip.regs[0x1B0] & 0x20));
+            if (h)
+                CHECK(sf.chip.regs[0x105] == 0 && sf.chip.regs[0x104] == 0 && sf.nw == 0);
+            sine(1, 0, 0, 0x00), key(1, 1);
+            heard[h] = run(8);
+        }
+        printf("softfm_test: an OPL2 program's note after an OPL3 program's turn: peak %u with its voices keyed off "
+               "alone, %u handed back\n", heard[0], heard[1]);
+        CHECK(heard[0] < 100 && heard[1] > 1000);
+    }
+
     /* softopl's fast mode against its exact mode (fm.c's notes: eight instruments, two drums, a bend; each by itself
        and all a second apart): sample for sample, and as the ear has them. The comparison is shown its teeth first:
        a note keyed on three samples late, and one 2.25 dB down, must each be told apart, and only they. */
