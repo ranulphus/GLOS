@@ -14292,7 +14292,8 @@ def ndos_print_case(profile, card):
     design): 86Box's Generic Text Printer on LPT1 (run.py --lpt1 text_prt), GLOS started natively. PRNTEST in a
     machine prints by INT 17h (01h, then 00h a byte) and by DOS (PRN, then LPT1); GLOS's COMMAND.COM in a machine
     copies a file to PRN; GLOS's own shell (ssh's, in the system VM) copies one to LPT1; PRNDJ prints to LPT1 by
-    DJGPP's stdio in the system VM (an app's way: the toolkit's printing); a form feed ends the page. glos devices
+    DJGPP's stdio in the system VM (an app's way: the toolkit's printing); while PRNTEST prints slowly in a machine,
+    PRNDJ is refused (one program a port at a time: its line whole on the page); a form feed ends the page. glos devices
     says lpt1 and its printer's state. Every line is in the pages 86Box wrote (out/CASE/printer/, run.py's copy).
     Then a PC with no LPT1: INT 17h's time-out (01h) and DOS's 1Fh with 59h's 15h (not ready) reach the program at
     once, nothing hangs. Skipped until RetroGPU's run.py has --lpt1 (LOOPA_RUNPY names a branch's)."""
@@ -14351,6 +14352,21 @@ def ndos_print_case(profile, card):
                     checks["djgpp"] = rc == 0 and "PRNDJ LPT1 wrote=26 close=0" in o   # (the system VM's: an app's way,
                     if not checks["djgpp"]:                                         # sdk/gui/print.c's)
                         info += " djgpp=%r" % (o + e)[-80:]
+                    # One program at a time (GLOS's review): PRNTEST printing slowly in a machine, PRNDJ meanwhile
+                    # in the system VM is refused (DOS's 1Fh: fwrite takes nothing); the slow line comes out whole.
+                    import threading
+                    slow = {}
+                    th = threading.Thread(target=lambda: slow.update(r=agent.ssh(
+                        'C:\\TEST\\PRNTEST.EXE SLOW "Printed slowly by one program"', timeout=180)))
+                    th.start()
+                    time.sleep(6)
+                    rc, o, e = agent.ssh('C:\\TEST\\PRNDJ.EXE LPT1 "Printed in the middle"', timeout=120)
+                    checks["held"] = rc != 0 and "PRNDJ LPT1 wrote=0" in o
+                    th.join(200)
+                    r = slow.get("r") or (255, "", "")
+                    checks["slow"] = r[0] == 0 and "PRNTEST slow sent=31 status=" in r[1]
+                    if not checks["held"] or not checks["slow"]:
+                        info += " held=%r slow=%r" % ((o + e)[-60:], (r[1] + r[2])[-60:])
                     checks["feed"], said = prn("FEED", "PRNTEST feed status=")   # (the page ends: 86Box writes it)
                     if not checks["feed"]:
                         info += " feed=%r" % said
@@ -14369,9 +14385,10 @@ def ndos_print_case(profile, card):
                 pages += open(f, "rb").read().decode("latin-1")
             want = (("int17", "Printed by INT 17h"), ("dos", "Printed by DOS to PRN"), ("lpt1", "Printed to LPT1"),
                     ("copy", "Printed by COPY to PRN"), ("shell", "Printed by GLOS's shell to LPT1"),
-                    ("djgpp", "Printed by DJGPP's stdio"))
+                    ("djgpp", "Printed by DJGPP's stdio"), ("slow", "Printed slowly by one program"))
             for k, line in want:
                 checks["paper-" + k] = line in pages
+            checks["paper-not-mixed"] = "Printed in the middle" not in pages
             if not all(line in pages for k, line in want):
                 info += " paper=%r" % pages[-200:]
     failed = [k for k, v in checks.items() if not v]

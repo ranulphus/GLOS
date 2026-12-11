@@ -7,7 +7,7 @@
  * is what it starts with and what it gets back.
  *
  * The job: the text copied, laid out (prtfmt.c) and written to the port's DOS device or the file by DOS, unbuffered,
- * a few hundred bytes at a time, on a worker's thread (a printer that is slow, or waits for paper, holds only that);
+ * 32 bytes at a time (the system VM's DOS is every app's, one call at a time), on a worker's thread (a printer that is slow, or waits for paper, holds only that);
  * the owner shows the page and Cancel while it lasts (GUI_TASK_DIALOG). A cancelled job's page is ended (CR LF FF)
  * so the paper isn't left half way. A write that fails is explained by the port's state (gui_printer_state). */
 #include <stdio.h>
@@ -18,7 +18,8 @@
 
 #include "guiint.h"
 
-#define CHUNK 256
+#define CHUNK 32                        /* (bytes a DOS write: the system VM's DOS calls are made one at a time, every
+                                           app's, and a write to a busy printer holds them while it waits) */
 
 static int printers(struct glos_sys_printer *lp, int room)
 {
@@ -214,6 +215,16 @@ struct job {
     void *ctx;
 };
 
+static int printing_on(unsigned port)  /* a program has the port (lpt.c's hold: another's, when ours failed) */
+{
+    struct glos_sys_printer lp[3];
+    int i, n = printers(lp, 3);
+    for (i = 0; i < n; i++)
+        if (lp[i].port == port)
+            return lp[i].printing != 0;
+    return 0;
+}
+
 static void why(struct job *j, int opening)
 {
     int port = gui_print_port(j->p.to), st;
@@ -226,6 +237,9 @@ static void why(struct job *j, int opening)
     st = gui_printer_state((unsigned)port, words, sizeof words);
     if (st < 0)
         snprintf(j->error, sizeof j->error, GUI_T("This PC has no LPT%d."), port);
+    else if ((st == GLOS_PRINTER_READY || st == GLOS_PRINTER_BUSY) && printing_on((unsigned)port))
+        snprintf(j->error, sizeof j->error, GUI_T("Another program is printing on LPT%d. Print again when it has "
+                 "finished."), port);
     else if (st == GLOS_PRINTER_READY || st == GLOS_PRINTER_BUSY)
         snprintf(j->error, sizeof j->error, GUI_T("The printer on LPT%d stopped taking the text: it is busy, or "
                  "not answering."), port);

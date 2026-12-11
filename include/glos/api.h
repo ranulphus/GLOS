@@ -2508,9 +2508,10 @@ struct glos_sys_printer {
     unsigned port;              /* 1-3: LPTn */
     unsigned io;                /* its registers' base */
     unsigned status;            /* as INT 17h 02h says it: 80h not busy, 20h out of paper, 10h selected, 08h an I/O
-                                   error */
+                                   error (0 while a network holds the port: its lines are the network's) */
     unsigned state;             /* GLOS_PRINTER_ */
-    unsigned printing;          /* something is being printed on it now (a DOS program's, an app's) */
+    unsigned printing;          /* a program is printing on it (a DOS program's, an app's): the port is that
+                                   program's until 3 s after its last byte, and another's writes are refused */
     char holder[12];            /* who has the port: "" nobody, "printing", "plip" (GLOS's PLIP network) */
 };
 #define GLOS_PRINTER_READY   0  /* it takes bytes */

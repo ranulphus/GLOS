@@ -555,7 +555,9 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   the device list's text says it, in a layout that may change. New kind `GLOS_STAT_PRINTERS` (3): a
   `struct glos_sys_printer` for each port the BIOS found, LPT1-3 in order: its number, I/O base, the status as
   INT 17h 02h says it, a `GLOS_PRINTER_` state (ready, busy, out of paper or nothing connected, off line, an
-  error, held by a network such as PLIP), whether something is being printed now, and who holds the port. No new
+  error, held by a network such as PLIP), whether a program is printing on it (it has the port until it closes its
+  printer's handle, ends, or 3 s after its last byte: another's writes are refused meanwhile), and who holds the
+  port (no status is read while PLIP has it: its lines are the network's). No new
   function. The toolkit's printing (gui.h: `gui_print_dialog`, `gui_print_format`, `gui_print_start`,
   `gui_printer_state`) is built on it; Notepad's Print uses that. Found by Notepad's printing (the owner's "app
   basics", 2026-12-11). Tests: APITEST's sys-printers (none on the default boot; LPT1's with run.py `--lpt1`),

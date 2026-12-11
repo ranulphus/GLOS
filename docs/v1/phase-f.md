@@ -1802,8 +1802,13 @@ The owner's "app basics" (2026-12-11): Notepad's printing. GLOS couldn't print a
 
 - **The printers** (`kernel/drv/lpt.c`): the standard parallel port a byte at a time (the status looked at, BUSY
   waited for, the byte, STROBE), waiting on the writer's own thread (a DOS call's, with interrupts on): a few looks,
-  then a tick's sleep at a time, up to 10 s a byte. Out of paper, not selected and an error stop it and say why; a
-  port PLIP holds is refused (`lpt_claim`). Nothing is queued: a spooler can come later.
+  then a tick's sleep at a time, up to 10 s a byte (interrupts off, which no caller is, it gives up after 2,000
+  looks). Out of paper, not selected and an error stop it and say why; a port PLIP holds is refused (`lpt_claim`).
+  Nothing is queued: a spooler can come later.
+- **One program a port at a time** (GLOS's review): the owner is a machine, or a program of the system VM's (its
+  PSP); it keeps the port until it closes its printer's handle, ends, or 3 s after its last byte, and another's
+  writes are refused at once (20h), never kept waiting: the system VM's DOS calls are every app's, one at a time,
+  and a wait there would hold them all. For the same reason the toolkit writes 32 bytes a call.
 - **DOS's side:** GLOS's DOS (the system VM's and every machine's) has PRN (LPT1), LPT2 and LPT3 as devices,
   written by handle, FCB and 05h; a failure is 1Fh with 59h's reason (1Ch paper, 1Dh fault, 20h held, 15h not
   ready). A native machine's INT 17h prints, inits and says the status, the BDA's time-out kept. `glos devices`
@@ -1816,10 +1821,13 @@ The owner's "app basics" (2026-12-11): Notepad's printing. GLOS couldn't print a
   written by DOS on a worker's thread with the page and Cancel shown (a cancelled job's page is ended), a failure
   explained by the port's state. On the host, DOS's printer names are files beside the drives (LPT1.OUT).
 - **Notepad:** File, Print... (Ctrl+P): the text or what is chosen, its file's name in the header.
-- **Tests:** `dos21_test` (a fake printer), `prtfmt_test` (the layout, 34 checks), APITEST's sys-printers, GUI
+- **Tests:** `dos21_test` (a fake printer; the caller's PSP; a printer's handle closed ends its job), `lpt_test`
+  (lpt.c with stubbed ports: the handshake, why it stops, a busy one given up, owners, PLIP),
+  `prtfmt_test` (the layout, 34 checks), APITEST's sys-printers, GUI
   script `notepad-print` (the dialog, LPT1, a file, Esc), the ndos suite's `ndos_print_case` (PRNTEST by INT 17h
-  and DOS, COPY to PRN, a form feed, every line on 86Box's Generic Text Printer's page; no LPT1: the errors at
-  once). The last needs RetroGPU's run.py `--lpt1` (branch lpt1-device), skipped until then.
+  and DOS, COPY to PRN, GLOS's shell's COPY to LPT1, PRNDJ's DJGPP stdio, PRNDJ refused while PRNTEST prints
+  slowly in a machine, a form feed, every line on 86Box's Generic Text Printer's page and none mixed; no LPT1: the
+  errors at once). The last needs RetroGPU's run.py `--lpt1` (branch lpt1-device), skipped until then.
 - **Not yet:** a spooler (jobs queued, a machine's and an app's kept apart); printers on USB or the network;
   graphics, fonts and printer languages (PCL, PostScript, ESC/P); the dialog's choices kept between runs.
 

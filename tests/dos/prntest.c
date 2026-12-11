@@ -4,6 +4,8 @@
  *                          by 00h on LPT1; "PRNTEST int17 sent=N status=XX" (AH after the last; 01h a time-out)
  *   PRNTEST STATUS         INT 17h 02h: "PRNTEST status=XX"
  *   PRNTEST FEED           a form feed by INT 17h 00h (the page ends): "PRNTEST feed status=XX"
+ *   PRNTEST SLOW TEXT      as INT17, a byte every half second (a program printing for a while: another's writes are
+ *                          refused meanwhile): "PRNTEST slow sent=N status=XX"
  *   PRNTEST DOS DEV TEXT   DOS's way: DEV (PRN, LPT1, LPT2) opened by 3Dh, TEXT and a CR LF written by 40h, closed;
  *                          "PRNTEST dos DEV wrote=N err=XX ext=XX" (err 0 if it went; ext: 59h's after a failure)
  *
@@ -11,6 +13,8 @@
 #include <dos.h>
 #include <stdio.h>
 #include <string.h>
+
+static unsigned long ticks(void) { return *(volatile unsigned long __far *)MK_FP(0x40, 0x6C); }
 
 static unsigned char int17(unsigned char ah, unsigned char al)
 {
@@ -38,6 +42,20 @@ int main(int argc, char **argv)
             sent++;
         }
         printf("PRNTEST int17 sent=%u status=%02X\n", sent, st);
+        return sent == n ? 0 : 1;
+    }
+    if (argc >= 3 && !stricmp(argv[1], "SLOW")) {
+        snprintf(text, sizeof text, "%s\r\n", argv[2]);
+        for (i = 0, n = (unsigned)strlen(text); i < n; i++) {
+            unsigned long t0 = ticks();
+            st = int17(0x00, (unsigned char)text[i]);
+            if (st & 0x29)
+                break;
+            sent++;
+            while (ticks() - t0 < 9)            /* (half a second: 9 of the BIOS's 18.2 a second) */
+                ;
+        }
+        printf("PRNTEST slow sent=%u status=%02X\n", sent, st);
         return sent == n ? 0 : 1;
     }
     if (argc >= 2 && !stricmp(argv[1], "FEED")) {

@@ -33,10 +33,14 @@ static int no_more(void *c) { (void)c; return -1; }
 static char printed[4][64];
 static unsigned nprinted[4];
 static int printer_says;
-static int print(void *c, unsigned lpt, const unsigned char *b, unsigned long n, unsigned long *did)
+static unsigned printer_psp;            /* (the owner: the caller's PSP, as the hook was told it) */
+static unsigned print_ends, print_end_psp;
+static void print_end(void *c, unsigned psp) { (void)c; print_ends++, print_end_psp = psp; }
+static int print(void *c, unsigned lpt, unsigned psp, const unsigned char *b, unsigned long n, unsigned long *did)
 {
     unsigned long i;
     (void)c;
+    printer_psp = psp;
     for (i = 0; i < n && nprinted[lpt] < sizeof printed[0] - 1; i++)
         printed[lpt][nprinted[lpt]++] = (char)b[i];
     *did = printer_says ? n / 2 : n;
@@ -300,6 +304,7 @@ int main(void)
        character by 05h; one that can't take it all: the write fails with 1Fh, 59h says out of paper (1Ch); no printer
        hook: what is printed goes nowhere, as before. */
     m.print = print;
+    m.print_end = print_end;
     str(psp, 0x300, "LPT2.TXT");
     r.dx = 0x300;
     call(&r, 0x3D01);
@@ -309,6 +314,7 @@ int main(void)
     r.bx = h2, r.cx = 3, r.dx = 0x400;
     call(&r, 0x4000);
     CHECK(!(r.flags & 1) && r.ax == 3 && nprinted[2] == 3 && !memcmp(printed[2], "abc", 3), "LPT2 printed %u", nprinted[2]);
+    CHECK(printer_psp == psp, "the printer told the program's PSP (%04x, %04x)", printer_psp, psp);
     printer_says = 0x09;
     r.bx = h2, r.cx = 2, r.dx = 0x400;
     call(&r, 0x4000);
@@ -318,6 +324,8 @@ int main(void)
     printer_says = 0;
     r.bx = h2;
     call(&r, 0x3E00);
+    CHECK(print_ends == 1 && print_end_psp == psp, "the printer's handle closed: its job over (%u, %04x)", print_ends,
+          print_end_psp);
     str(psp, 0x300, "PRN");
     r.dx = 0x300;
     call(&r, 0x3D01);
@@ -327,6 +335,12 @@ int main(void)
     CHECK(!(r.flags & 1) && nprinted[1] == 2 && !memcmp(printed[1], "ab", 2), "PRN is LPT1: %u", nprinted[1]);
     r.bx = h2;
     call(&r, 0x3E00);
+    str(psp, 0x300, "PLAIN.TXT");              /* (a file's handle closed: no printer's job) */
+    r.dx = 0x300, r.cx = 0;
+    call(&r, 0x3C00);
+    r.bx = r.ax;
+    call(&r, 0x3E00);
+    CHECK(print_ends == 2, "only printers' handles end a job (%u)", print_ends);
     r.dx = 'Z';
     call(&r, 0x0500);
     CHECK(nprinted[1] == 3 && printed[1][2] == 'Z', "05h to the printer: %u", nprinted[1]);

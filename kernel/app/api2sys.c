@@ -138,7 +138,8 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
             u32 st;
             if (!lpt_base(k))
                 continue;
-            st = lpt_status(k);
+            st = strcmp(who, "plip") ? lpt_status(k) : 0;  /* (PLIP's: its lines are the link's nibbles, no
+                                                   printer's state: none read, GLOS's review) */
             memset(p, 0, sizeof *p);
             p->size = sizeof *p;
             p->port = k, p->io = lpt_base(k), p->status = st;

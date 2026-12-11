@@ -103,7 +103,7 @@ static int lpt_out(struct dos_m *m, int dev, const unsigned char *b, unsigned lo
 {
     int r;
     *did = n;
-    if (!m->print || !n || (r = m->print(m->ctx, DOS_DEV_LPT_N(dev), b, n, did)) == 0)
+    if (!m->print || !n || (r = m->print(m->ctx, DOS_DEV_LPT_N(dev), cur_psp(m), b, n, did)) == 0)
         return 0;                               /* (no printer hook: nowhere, as before) */
     m->last_error = r == 0x09 ? 0x1C : r == 0x0A ? 0x1D : r == 0x20 ? 0x20 : 0x15;
     return 0x1F;
@@ -854,6 +854,8 @@ static int end_program(struct dos_m *m, struct dos_regs86 *r, unsigned code, uns
         unsigned k;
 
         dos_close_all(&m->files, cur);
+        if (m->print_end)                       /* (a port its printing held: another program's at once) */
+            m->print_end(m->ctx, cur);
         for (k = 0; k < DOS_LFN_FINDS; k++)     /* (its long-name searches left open) */
             if (m->lfn[k].used && m->lfn[k].psp == cur)
                 m->lfn[k].used = 0;
@@ -3248,8 +3250,14 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
         wr16(m, lin(psp, 0x34), off), wr16(m, lin(psp, 0x36), seg);
         return ok(r);
     }
-    case 0x3E:
-        return done(m, r, dos_close(&m->files, cur_psp(m), r->bx));
+    case 0x3E: {
+        int i = dos_entry(&m->files, cur_psp(m), r->bx), lpt = i >= 0 && DOS_DEV_IS_LPT(m->files.k[i].dev);
+        e = dos_close(&m->files, cur_psp(m), r->bx);
+        if (!e && lpt && m->print_end)          /* (a printer's handle closed: its job over, the port another's at
+                                                   once; a write after claims it again. GLOS's review, 2026-12-11) */
+            m->print_end(m->ctx, cur_psp(m));
+        return done(m, r, e);
+    }
     case 0x3F:
     case 0x40:
         return file_io(m, r, ah);

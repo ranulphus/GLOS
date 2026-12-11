@@ -1272,6 +1272,7 @@ static void end(struct ndm *m, int code, const char *why)
     vesa_free(m);
     dos_m_close(&m->dos);
     real_close(m);                              /* (U9: the PC's port given back) */
+    lpt_owner_gone(m, LPT_ANY);                 /* (a printer port its printing held) */
     usb_close(m);                               /* (... or its USB adapter's line) */
     vds_stop(m);                                /* (regions a card may still reach kept from the free pool: VDS) */
     if (m->ch.at)
@@ -1557,7 +1558,8 @@ static void printer_int(struct ndm *m, struct trapframe *tf)
     }
     sti();
     if (ah == 0)
-        r = lpt_write(n, &c, 1, &did, 1000u * (m->mem[0x478 + k] ? m->mem[0x478 + k] : 20u));
+        r = lpt_write(n, m, 0, &c, 1, &did, 1000u * (m->mem[0x478 + k] ? m->mem[0x478 + k] : 20u));
+                                                /* (the machine the owner, as for its DOS's PRN: m->dos.ctx) */
     else if (ah == 1)
         r = lpt_init(n);
     cli();
@@ -6298,7 +6300,9 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
             in_its_folder(m, path, drive);
     }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
-    m->dos.print = lpt_print;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers) */
+    m->dos.print = lpt_print;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers; the machine
+                                                   their owner) */
+    m->dos.print_end = lpt_print_end;
     m->dos.wait = key_wait, m->dos.idle = key_idle, m->dos.env_seg_of = vd_env_seg_of;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;

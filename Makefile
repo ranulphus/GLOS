@@ -160,6 +160,8 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softfm_test \
 	  tests/host/softfm_test.c kernel/drv/softfm.c -lm && build/host/softfm_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Itests/host/lptstub -Itests/host/devstub -Ikernel/include -Iinclude \
+	  -o build/host/lpt_test tests/host/lpt_test.c kernel/drv/lpt.c && build/host/lpt_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/prtfmt_test \
 	  tests/host/prtfmt_test.c sdk/gui/prtfmt.c $(CP_SRCS) && build/host/prtfmt_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vtext_test \
