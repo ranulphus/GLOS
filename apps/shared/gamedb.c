@@ -105,6 +105,14 @@ static const struct game_known known[] = {
     /* GLOS's own and its sister projects' (they run on DOS-GL) */
     { "Fifth Wheel", 2026, "The Fifth Wheel project", "Simulation", "FWHEEL.EXE", NULL, NULL, 0 },
     { "PrBoom-plus", 0, "The PrBoom-plus team", "Action", "PRBOOMP.EXE", NULL, NULL, 0 },
+    /* (2026-12-11) The DOS-Ports project's (github ranulphus/DOS-Ports: open-source engines on DOS-GL, each beside
+       the original game's data): the program's name is its own, the data folder or file tells the game */
+    { "Quake (DOS-GL)", 1996, "id Software", "Action", "QDOSDGL.EXE", "ID1", NULL, 0 },
+    { "Quake II (DOS-GL)", 1997, "id Software", "Action", "Q2DGL.EXE", "BASEQ2", NULL, 0 },
+    { "Quake III Arena (ioquake3)", 1999, "id Software", "Action", "Q3DGL.EXE", "BASEQ3|DEMOQ3", NULL, 0 },
+    { "Half-Life (Xash3D)", 1998, "Valve", "Action", "HLDGL.EXE", "VALVE", NULL, 0 },
+    { "Duke Nukem 3D (JFDuke3D)", 1996, "3D Realms", "Action", "DUKEDGL.EXE", "DUKE3D.GRP", NULL, 0 },
+    { "ClassiCube", 0, "The ClassiCube project", "Adventure", "CCDOS.EXE", NULL, NULL, 0 },
 };
 
 unsigned gamedb_count(void) { return (unsigned)(sizeof known / sizeof known[0]); }

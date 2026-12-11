@@ -111,6 +111,12 @@ int main(int argc, char **argv)
         CHECK(gamedb_match(doom, 3) && !strcmp(gamedb_match(doom, 3)->title, "Doom") && gamedb_match(two, 3)
               && !strcmp(gamedb_match(two, 3)->title, "Final Doom: TNT Evilution") && !gamedb_match(none, 1) && !gamedb_match(none, 0)
               && gamedb_match(quake, 2) && gamedb_match(quake, 2)->year == 1996, "known games by their files");
+        {                                       /* (2026-12-11) DOS-Ports' engines, by their data beside them */
+            static const char *const q3[] = { "Q3DGL.EXE", "demoq3" }, *const duke[] = { "DUKE3D.GRP", "DukeDGL.exe" };
+            CHECK(gamedb_match(q3, 2) && !strcmp(gamedb_match(q3, 2)->title, "Quake III Arena (ioquake3)")
+                  && gamedb_match(duke, 2) && !strcmp(gamedb_match(duke, 2)->title, "Duke Nukem 3D (JFDuke3D)"),
+                  "DOS-Ports' games by their files");
+        }
     }
 
     /* a folder of games gone through */
