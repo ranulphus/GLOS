@@ -17578,8 +17578,23 @@ def saver_case(profile, vcard, card):
         checks["preview"] = bool(small) and apps() == 2
         if small:                               # (stars in it: lit pixels on black where its window is)
             time.sleep(2)
-            pic = shot("preview")
-            x0, y0 = int(small.group(1)), int(small.group(2))
+            # (where the window is when the shot is taken, the same before it and after: the saver shows its window
+            # at its own place and the page takes it in at its next look, up to 200 ms later, so the first place
+            # seen may be the one before; a count there of the page's own pixels failed the check, 2026-12-11)
+            mw = re.search(r'^window (\d+) shown bare at -?\d+,-?\d+ 192x144 "', agent.ssh("glos desk")[1].replace("\r", ""),
+                           re.M)
+
+            def where():
+                m = mw and re.search(r'^window %s shown bare at (-?\d+),(-?\d+) 192x144 "' % mw.group(1),
+                                     agent.ssh("glos desk")[1].replace("\r", ""), re.M)
+                return (int(m.group(1)), int(m.group(2))) if m else None
+            for _ in range(5):
+                at = where()
+                pic = shot("preview")
+                if at and where() == at:
+                    break
+                time.sleep(1)
+            x0, y0 = at if at else (int(small.group(1)), int(small.group(2)))
             n = sum(1 for y in range(y0, y0 + 144) for x in range(x0, x0 + 192)
                     if pic and pic[2][(y * pic[0] + x) * 3:(y * pic[0] + x) * 3 + 3] != b"\0\0\0")
             checks["preview-stars"] = 5 < n < 6000
