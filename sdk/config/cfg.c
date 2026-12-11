@@ -108,6 +108,10 @@ const struct cfg_key cfg_schema[] = {
     { "sound", "cdaudio", CFG_CHOICE, CFG_NOW, 0, 0, "auto|analog", "auto", "CD &audio",
       "A music CD's sound: auto reads it through the mixer where the drive can (its volume the mixer's, played "
       "with the rest), analog leaves it to the drive's own output to the card (its cable). Images: the mixer's" },
+    /* (SF2, docs/v1/soft-fm-plan.md: auto's rule is provisional, SF4 sets it from the benches) */
+    { "sound", "soft_fm", CFG_CHOICE, CFG_RESTART, 0, 0, "auto|on|off", "auto", "Soft &FM",
+      "Where the card has no FM synthesiser, GLOS makes one in software and plays MIDI through the mixer: auto on a "
+      "Pentium Pro or later, on on any PC, off never" },
     /* [net] (M5) */
     { "net", "hostname", CFG_TEXT, CFG_NOW, 1, 15, "host", "glos", "&Host name",
       "This machine's name on the network (NAME.local)" },

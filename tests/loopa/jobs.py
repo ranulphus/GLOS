@@ -9721,7 +9721,8 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
     import time
     crystal = sound.startswith("cs42")
     cmi = sound == "cmi8738"                    # (phase H: a PCI card GLOS finds by itself; no BLASTER of its own)
-    es = sound in ("es1371", "es1373", "ct5880")     # (... another, with an AC'97 codec and no FM synthesiser)
+    es = sound in ("es1371", "es1373", "ct5880")     # (... another, with an AC'97 codec and no FM synthesiser: its
+    #   MIDI is soft FM's, the soft OPL3 through the mixer: kernel/drv/softfm.c, docs/v1/soft-fm-plan.md SF2)
     ess = sound.startswith("ess_")              # (... an ESS AudioDrive, ISA, BLASTER's: ess.c; no recording yet)
     opti = {"acermagic_s20": ("29", 7), "opti_82c930": ("30", 5)}.get(sound)   # (... an OPTi 82C929 or 82C930, ISA,
     #   found by its password: opti.c; BLASTER as its Sound Blaster Pro side starts in 86Box: 220h, its IRQ, DMA 1)
@@ -9814,6 +9815,9 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             checks["blaster"] = "BLASTER=" + blaster in agent.ssh("SET")[1]
         if cmi or es:                           # (found on the PCI bus, its I/O and its line)
             checks["setup"] = re.search(r"GLOS-(CMI|ES) found io=[0-9a-f]+ irq=\d+", agent.log()) is not None
+        if es:                                  # (no FM chip anywhere: port FM is soft FM, on a Pentium II by auto)
+            checks["soft-fm"] = ("GLOS-MIDI fm soft\n" in agent.log()
+                                 and "midi fm=soft" in agent.ssh("glos audio")[1].replace("\r", ""))
         if share:                               # (docs/devices.md, step D2: the network card took the line with the
             # sound chip made quiet; the sound driver's handler then chained to the network's; the whole case
             # after this is both of them at work on the one line)
@@ -9956,14 +9960,14 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             rc_p = -1
         heard.join(10)
         o_p = bytes(ply.said).decode("latin-1").replace("\r", "")
-        # (On the ES1371, no FM synthesiser and no MIDI port: the MIDI file is passed over, said, and the list goes
-        # on by itself.)
+        # (On the ES1371, no FM synthesiser and no MIDI port: soft FM plays the MIDI file, SF2; before it, the file
+        # was passed over, said, and the list went on by itself.)
         checks["player-said"] = rc_p == 0 and all(l in o_p for l in (
             "PLAYER added PTONE.WAV WAV 0:05", "PLAYER added PSONG.MOD MOD 0:07", "PLAYER playing 1 PTONE.WAV",
             "PLAYER ended PTONE.WAV", "PLAYER playing 2 PSONG.MOD", "PLAYER ended PSONG.MOD", "PLAYER through", "PLAYER end",
             "PLAYER added PS3M.S3M S3M 0:03", "PLAYER added PXM.XM XM 0:03", "PLAYER playing 3 PS3M.S3M",
             "PLAYER ended PS3M.S3M", "PLAYER playing 4 PXM.XM", "PLAYER ended PXM.XM", "PLAYER added PTUNE.MID MID 0:03")
-            + (("PLAYER refused midi",) if es else ("PLAYER playing 5 PTUNE.MID", "PLAYER ended PTUNE.MID"))
+            + ("PLAYER playing 5 PTUNE.MID", "PLAYER ended PTUNE.MID")
             + (("PLAYER added PMP3.MP3 MP3 0:03", "PLAYER added POGG.OGG OGG 0:03", "PLAYER playing 6 PMP3.MP3",
                 "PLAYER ended PMP3.MP3", "PLAYER playing 7 POGG.OGG", "PLAYER ended POGG.OGG") if packed else ())) \
             and "PLAYER slow" not in o_p
@@ -9986,10 +9990,36 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         heard = threading.Thread(target=GuiDriver._listen, args=(stu,), daemon=True)
         heard.start()
         checks["studio-window"] = bool(g.until(lambda d: g.window("MIDI Studio", d) is not None, 120))
+
+        def soft_line():
+            m = re.search(r"^midi soft samples=(\d+) periods=(\d+) slept=(\d+) early=(\d+) level=\d+,\d+(.*)$",
+                          agent.ssh("glos audio")[1].replace("\r", ""), re.M)
+            return [int(x) for x in m.groups()[:4]] + [m.group(5)] if m else None
+
+        if es:                                  # (soft FM's cost while Studio plays: glos pmc prof's softfm slot,
+            soft0 = soft_line()                 # its periods rendered by glos audio's line; 86Box's cycles, not a
+            agent.ssh("glos pmc prof on")       # real Pentium II's: said, not checked)
         keys("f5")
         t0 = time.time()
         while time.time() - t0 < 120 and b"STUDIO ended" not in stu.said:
             time.sleep(1)
+        if es:
+            prof = agent.ssh("glos pmc prof")[1]
+            agent.ssh("glos pmc prof off")
+            soft1 = soft_line()
+            sl = re.search(r"GLOS-PROF slot=softfm n=(\d+) cyc=([0-9a-f]+)", prof)
+            irqs = {int(a): (int(b), int(c, 16)) for a, b, c in re.findall(r"GLOS-PROF slot=irq(\d+) n=(\d+) cyc=([0-9a-f]+)", prof)}
+            es_irq = re.search(r"GLOS-ES found io=[0-9a-f]+ irq=(\d+)", agent.log())
+            if sl and soft0 and soft1 and soft1[1] > soft0[1]:
+                per = int(sl.group(2), 16) // (soft1[1] - soft0[1])
+                info += " softfm=%d/period(%d rendered %d asleep)" % (per, soft1[1] - soft0[1], soft1[2] - soft0[2])
+                if es_irq and int(es_irq.group(1)) in irqs:
+                    n_i, c_i = irqs[int(es_irq.group(1))]
+                    info += " es-irq=%d/call" % (c_i // max(n_i, 1))
+            checks["soft-fm-played"] = bool(soft1) and bool(soft0) and soft1[0] > soft0[0] and soft1[1] > soft0[1] \
+                and soft1[3] == 0
+            if not checks["soft-fm-played"] or not sl:
+                print("    %s soft fm: %r %r %r" % (tag, soft0, soft1, prof[-600:]))
         keys("alt+f4")
         try:
             rc_s = stu.wait(60)
@@ -9999,8 +10029,11 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         o_s = bytes(stu.said).decode("latin-1").replace("\r", "")
         checks["studio-said"] = rc_s == 0 and all(l in o_s for l in (
             "STUDIO opened STUNE.MID tracks=1 notes=1", "STUDIO playing 5", "STUDIO ended", "STUDIO end"))
-        if es:                                  # (no FM synthesiser and no MIDI port: Studio says it can't play)
-            checks["studio-said"] = "STUDIO opened STUNE.MID tracks=1 notes=1" in o_s and "STUDIO refused midi" in o_s
+        if es:                                  # (... and once the music is over the soft chip sleeps: nothing
+            t0 = time.time()                    # rendered while it is silent)
+            while time.time() - t0 < 30 and not ((soft_line() or [0, 0, 0, 0, ""])[4]).endswith(" asleep"):
+                time.sleep(1)
+            checks["soft-fm-asleep"] = ((soft_line() or [0, 0, 0, 0, ""])[4]).endswith(" asleep")
         if not checks["studio-said"]:
             print("    %s studio: rc=%d %r" % (tag, rc_s, o_s[-400:]))
         if crystal or cmi:                      # the FM synthesiser in a session, at the AdLib's ports and the SB Pro's
@@ -10037,7 +10070,7 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
         [sys.executable, os.path.join(MGA, "tools/loopa/wavcheck.py"), wav_for_check(wav), "--tone", "440", "--tone", "1000",
          "--tone", "784", "--tone", "523", "--tone", "1175", "--tone", "259",       # (the last two: the Player's;
          "--tone", "1319.8", "--tone", "1862.6"]                                    # its S3M's, its XM's, ...)
-        + ([] if es else ["--tone", "370", "--tone", "293.7"])                     # (... its MIDI file's; MIDI Studio's)
+        + ["--tone", "370", "--tone", "293.7"]                                     # (... its MIDI file's; MIDI Studio's)
         + (["--tone", "1568", "--tone", "2093"] if profile == "bf6" else [])      # (... and its MP3's and its Ogg's)
         + (["--tone", "330", "--tone", "659"] if crystal or cmi else []),
         capture_output=True).returncode == 0

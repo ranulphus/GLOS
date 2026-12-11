@@ -42,7 +42,10 @@ u16 cmi8738_fm_legacy(void);                    /* an older chip's FM, at the le
 u16 cmi8738_mpu_legacy(void);                   /* ... and its MPU-401 (330h) */
 
 u16 midi_mpu_port(void);                /* the MPU-401 GLOS uses (0: none) */
-u16 midi_fm_port(void);                 /* (N6g.5) the FM chip's (0: none) */
+u16 midi_fm_port(void);                 /* (N6g.5) the FM chip's (0: none, or soft FM) */
+void midi_mix(s32 *acc, u32 frames, u32 rate);  /* (SF2) the mixer's period (interrupts off): soft FM's samples */
+int midi_fm_level(int set, u8 *left, u8 *right, u8 *mute);     /* (SF2) soft FM's level as the Mixer's FM channel:
+                                                                   0, or -1 (no soft FM) */
 int midi_lend(u32 port);                /* (N6g.5) MIDI_FM or MIDI_MPU lent to a machine's program: 0, or -1 */
 void midi_unlend(u32 port);             /* ... given back (the FM chip silenced) */
 

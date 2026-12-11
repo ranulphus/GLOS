@@ -41,6 +41,50 @@ drivers and mixer; the core is what is missing.
 - Loop A: the ES1371 audio case plays the Player's MIDI file and MIDI Studio (tones 370 and 293.7 Hz found) where it
   refused them; `glos audio` says `fm=soft`. CPU cost measured per profile (`glos pmc prof`).
 
+**As built (2026-12-11).**
+- `kernel/drv/softfm.c` (`softfm.h`): the soft chip as a source of the mixer's, no globals (one `struct softfm`,
+  about 4.5 KB, kmalloc'd by midi.c only when soft FM is chosen: nothing in the image's bss). fm.c's writes wait in a
+  queue of 512 with their kernel tick; each mixer period places the writes of the ticks since the period before
+  across its own chip samples in proportion, so their spacing is kept to the tick (a period later) and a note of a
+  millisecond is heard (written straight into the chip, a key on and off within one 11.6 ms period would never
+  sound). A key on right after the same channel's key off (from on) gets one sample between, as a real chip's sample
+  clock sees one between fm.c's writes: a stolen voice starts again from its attack. A full queue makes its oldest
+  write at once (counted, `early`). The chip renders in chunks of 32 samples cut at the next write's place; the
+  mixer's frames are taken between two of its samples, 16.16 apart (linear). Level and mute: the Mixer's FM channel
+  (`mixer_chan`'s `MX_CH_FM` is soft FM's own where it plays, whatever FM input the card's mixer has; full by
+  default).
+- Sleep: once `softopl_quiet` (new in softopl.c: no channel active by the chip's own rule, every operator released
+  and below -84 dB, and nothing written since) and no write waits, a period renders nothing and counts `slept`; the
+  next write wakes it, from silence. What drifts while it sleeps: the chip's clocks stand still (LFO phase, noise,
+  envelope clock, operators' phases), and its timers do not count (fm.c uses none; SF3's AdLib detection needs time
+  counted by the tick).
+- midi.c: after midi_late's searches, no FM chip, `[sound] soft_fm` allowing it and a mixer with a card: port FM is
+  soft FM (`GLOS-MIDI fm soft`; otherwise `GLOS-MIDI fm none soft=off|cpu|no-mixer`). fm.c is unchanged: its
+  `fm_write` pointer is `fm_out` (the chip's ports, as before) or `soft_out` (the queue). The soft chip is never lent
+  to a machine (`midi_lend`, `midi_fm_port`: as no chip; SF3). `glos audio`: `midi fm=soft`, and a line
+  `midi soft samples= periods= slept= early= level=L,R [muted] [asleep]`; the device list's name `soft-opl3`.
+- The setting is `[sound] soft_fm = auto|on|off` (CFG_RESTART; the plan said [audio], but GLOS's sound settings are
+  all [sound]: the Control Panel's Sound page, "Soft &FM"). auto, PROVISIONAL until SF4: CPUID family 6 or later
+  (bootinfo's cpu_family: the Pentium Pro and after, the Athlon and after); CPURATE's rating is not known yet when
+  midi_late decides (cpurate.c's thread measures it after GLOS.CFG).
+- Cost: `glos pmc prof`'s slot `softfm` is the mixer's call into it (its periods rendered are `glos audio`'s
+  `periods`). The host test times a 256-frame period at 22,050 Hz (577 of the chip's samples) on the dev server's
+  Xeon E5-2690 v2 (3 GHz), -O1: asleep 0.6 µs, one voice ~180 µs, eighteen ~440 µs (1.6% and 3.8% of the period).
+  Loop A's ES1371 case (bf6, 86Box's Pentium II 350, its TSC: 86Box's cycle model, not silicon's) profiles MIDI
+  Studio's one flute note: 1,067,242 cycles a period rendered (259 rendered, 23 asleep), 3.05 ms of every 11.6 ms:
+  26% of that Pentium II for one voice, so perhaps 60% for eighteen (the host's ratio), and the card's handler
+  (1,014,782 cycles a call over the same time) is nearly all soft FM. About twice the Xeon's cycles a sample.
+  It all runs in the card's interrupt with interrupts off, as the mixer's streams do: there, 3 ms or more a period
+  (lost RTC ticks are put back by the PIT's check; serial and network interrupts wait). SF4: the floor (a Pentium
+  II 350 is likely under it), and if the benches find the time with interrupts off too long, rendering ahead in the
+  tick (48 samples a millisecond) or in a thread.
+- Tests: `tests/host/softfm_test.c` (in host-test): at the chip's rate the mixer's frames are softopl's own samples
+  through the queue (two frames late); fm.c's flute F sharp at 22,050 Hz is 370 Hz; a key on at tick 6 of 12 sounds
+  from frame ~129 of 256; a note of one tick is heard; sleep and wake; level and mute; the rekey; a full queue.
+  Loop A's audio case on the ES1371 (and its /SHAREIRQ twin, the same checks): `GLOS-MIDI fm soft`, `midi fm=soft`,
+  the Player's MIDI file and MIDI Studio play (370 and 293.7 Hz in the recording: wavcheck's ratios 716 and 452 on
+  2026-12-11's run), no write made early, the chip asleep after, the cost said; the real chip's cases unchanged.
+
 ### SF3: DOS programs' FM
 - The system VM's virtual Sound Blaster (vsbdev.c) and 388h-38Bh: with soft FM, the FM ports go to a soft chip of
   the session's (as the real chip is the session's while it has the machine), status reads with the timers' flags
@@ -49,7 +93,7 @@ drivers and mixer; the core is what is missing.
 - Loop A: FMTEST (tests/dos/fmtest.c) and a game's AdLib music on the ES1371; the AdLib detection a game runs.
 
 ### SF4: the policy and the benches
-- `[audio] soft_fm = auto|on|off`; auto: no FM chip and the CPU rating at or over a floor measured on the benches
+- `[sound] soft_fm = auto|on|off`; auto: no FM chip and the CPU rating at or over a floor measured on the benches
   (the P3, p4cuda, athlon64; the 486 below it). `glos audio` and Device Manager say which.
 - Silicon: a bench with an FM-less card (an ES1371 or AC'97/HDA board) plays a MIDI file and a DOS game's music.
 

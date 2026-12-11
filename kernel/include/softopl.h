@@ -90,6 +90,7 @@ struct softopl {
 void softopl_reset(struct softopl *s);          /* the chip as it powers on and is reset: silent, timers stopped */
 void softopl_write(struct softopl *s, u32 port, u8 data);      /* port 0-3 as at 388h-38Bh: 0 the address, 1 the
                                                    data, 2 the second set's address, 3 the data */
+int softopl_quiet(const struct softopl *s);     /* 1: its samples are zero until the next write (SF2's sleep) */
 u8 softopl_status(struct softopl *s);           /* the status port: 80h an interrupt, 40h timer 1, 20h timer 2 */
 void softopl_render(struct softopl *s, s16 *stereo, u32 frames);   /* frames of left and right, interleaved, at the
                                                    chip's rate; the timers count them */

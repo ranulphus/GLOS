@@ -18,7 +18,12 @@
  * with its time for the app's events.
  *
  * While a session has the machine the chips are the session's: what waited is dropped, the notes are ended, the
- * FM chip is an OPL2 again and the MPU-401 back in its first mode; the ports stay open and play again after. */
+ * FM chip is an OPL2 again and the MPU-401 back in its first mode; the ports stay open and play again after.
+ *
+ * (SF2, docs/v1/soft-fm-plan.md) With no FM chip found, port FM can be soft FM instead: the soft OPL3 (softopl.c)
+ * through the mixer (softfm.c), where [sound] soft_fm allows it and the mixer has a card. fm.c is the same driver
+ * either way: its register writes go to the chip's ports (fm_out) or to the soft chip's queue (soft_out). The soft
+ * chip is GLOS's MIDI's alone: no session's or machine's program reaches it (SF3's). */
 #include <string.h>
 
 #include "glos/bootinfo.h"
@@ -26,10 +31,13 @@
 #include "arch.h"
 #include "fm.h"
 #include "io.h"
+#include "kcfg.h"
 #include "kprintf.h"
 #include "mixer.h"
+#include "mm.h"
 #include "nic.h"
 #include "midi.h"
+#include "softfm.h"
 #include "timer.h"
 #include "vm.h"
 
@@ -39,7 +47,7 @@
 
 static struct {
     u16 fm_port;
-    u8 fm;                                      /* 0 none, 2 an OPL2, 3 an OPL3 */
+    u8 fm;                                      /* 0 none, 2 an OPL2, 3 an OPL3 (soft FM's too) */
     u16 mpu;                                    /* its port, 0 none */
     u8 mpu_sb;                                  /* ... the SB16's: its interrupt is the card's */
     u8 uart;                                    /* it is in UART mode */
@@ -60,6 +68,8 @@ static struct {
                                                    (midi_lend), the chip its own as a session's program's */
 } md;
 
+static struct softfm *soft;                     /* (SF2) port FM is soft FM: the chip, its queue (kmalloc'd) */
+
 static u32 now_ms(void) { return (u32)(((unsigned long long)timer_ticks() * 125) >> 7); }
 
 /* ---- the FM chip */
@@ -77,6 +87,45 @@ static void fm_out(u16 reg, u8 v)
     fm_wait(md.fm == 3 ? 2 : 6);
     outb((u16)(p + 1), v);
     fm_wait(md.fm == 3 ? 2 : 36);
+}
+
+/* (SF2) fm.c's writes for soft FM: into its queue with the tick, for the mixer's next period (softfm.c). */
+static void soft_out(u16 reg, u8 v)
+{
+    u32 f = irq_save();
+    softfm_write(soft, reg, v, timer_ticks());
+    irq_restore(f);
+}
+
+/* (SF2) [sound] soft_fm: off, never; on, wherever there is no FM chip; auto (the default), where there is none and
+   the CPU can afford the soft chip. PROVISIONAL: "afford" is CPUID's family 6 or later (the Pentium Pro, II and
+   III, the Pentium 4, the Athlon and after), not a 486, a Pentium or a K6. The chip costs ~240 ns a sample silent
+   and ~740 with 18 voices on a 3 GHz Xeon (SF1), 49,716 samples a second while it sounds, so a slow P6 (a Pentium
+   II at 233 MHz) may well pay too much of its time: SF4 puts a floor on CPURATE's rating here, measured on the
+   benches (the rating is not known yet when this is decided: cpurate.c's thread measures it after GLOS.CFG). 0, or
+   -1 with why not. */
+static int soft_wanted(const char **why)
+{
+    char v[8];
+    u32 i;
+    strcpy(v, "auto");
+    kcfg_get("sound", "soft_fm", v, sizeof v);
+    for (i = 0; v[i]; i++)                      /* (a choice in any case, as GLOS.CFG's are) */
+        if (v[i] >= 'A' && v[i] <= 'Z')
+            v[i] = (char)(v[i] + 32);
+    if (!strcmp(v, "off")) {
+        *why = "off";
+        return -1;
+    }
+    if (strcmp(v, "on") && vm.bi->cpu_family < 6) {
+        *why = "cpu";
+        return -1;
+    }
+    if (!mixer_found()) {                       /* (no card to play it through, or [sound] mixer = off) */
+        *why = "no-mixer";
+        return -1;
+    }
+    return 0;
 }
 
 static void fm_find(u16 port)
@@ -271,6 +320,16 @@ void midi_late(void)
         if (!md.mpu)
             mpu_find(cmi8738_mpu_legacy(), 0);
     }
+    if (!md.fm && !soft) {                      /* (SF2) no FM chip anywhere: soft FM, if it may */
+        const char *why = "memory";
+        if (soft_wanted(&why) == 0 && (soft = kmalloc(sizeof *soft)) != 0) {
+            softfm_init(soft);
+            md.fm = 3;                          /* (an OPL3's 18 voices in stereo, as fm.c drives one) */
+            kprintf("GLOS-MIDI fm soft\n");
+        } else {
+            kprintf("GLOS-MIDI fm none soft=%s\n", why);
+        }
+    }
 }
 
 u16 midi_mpu_port(void) { return md.mpu; }   /* (the device list: whose a Plug and Play MPU-401 is) */
@@ -310,7 +369,7 @@ int midi_open(struct app *a, u32 port, int in)
         md.out[port].played = md.out[port].late = 0;
         midiq_clear(&md.out[port].q);
         if (port == MIDI_FM)
-            fm_reset(fm_out, md.fm == 3);
+            fm_reset(soft ? soft_out : fm_out, md.fm == 3);
     }
     irq_restore(f);
     kprintf("GLOS-MIDI open app=%u port=%s dir=%s\n", app_id(a), port_name(port), in ? "in" : "out");
@@ -463,7 +522,7 @@ int midi_lend(u32 port)
     u32 f = irq_save();
     int r = -1;
 
-    if ((port == MIDI_FM ? md.fm != 0 : port == MIDI_MPU && md.mpu != 0) && !(md.lent & (1u << port))
+    if ((port == MIDI_FM ? md.fm != 0 && !soft : port == MIDI_MPU && md.mpu != 0) && !(md.lent & (1u << port))
         && !md.out[port].a && !(port == MIDI_MPU && md.in_app)) {
         md.lent |= (u8)(1u << port);
         if (port == MIDI_FM)
@@ -494,7 +553,26 @@ void midi_unlend(u32 port)
     irq_restore(f);
 }
 
-u16 midi_fm_port(void) { return md.fm ? md.fm_port : 0; }
+u16 midi_fm_port(void) { return md.fm && !soft ? md.fm_port : 0; }
+
+/* (SF2) The mixer's period (its card's interrupt): soft FM's samples added. */
+void midi_mix(s32 *acc, u32 frames, u32 rate)
+{
+    if (soft)
+        softfm_mix(soft, acc, frames, rate, timer_ticks());
+}
+
+/* (SF2) The Mixer's FM channel where it is soft FM's: its level read, or set (0), or -1 if there is no soft FM. */
+int midi_fm_level(int set, u8 *left, u8 *right, u8 *mute)
+{
+    u32 f;
+    if (!soft)
+        return -1;
+    f = irq_save();
+    softfm_level(soft, set, left, right, mute);
+    irq_restore(f);
+    return 0;
+}
 
 void midi_desktop(int on)
 {
@@ -543,7 +621,7 @@ void midi_app_gone(struct app *a)
 int midi_port(u32 port, const char **name, u32 *outs, u32 *ins)
 {
     if (port == MIDI_FM && md.fm) {
-        *name = md.fm == 3 ? "opl3" : "opl2";
+        *name = soft ? "soft-opl3" : md.fm == 3 ? "opl3" : "opl2";
         *outs = md.out[MIDI_FM].a != 0;
         *ins = 0xFFFFFFFFu;
         return 0;
@@ -563,7 +641,9 @@ u32 midi_stat(char *buf, u32 max)
     if (!md.fm && !md.mpu)
         return 0;
     n = (u32)ksnprintf(buf, max, "midi");
-    if (md.fm)
+    if (soft)
+        n += (u32)ksnprintf(buf + n, max - n, " fm=soft");
+    else if (md.fm)
         n += (u32)ksnprintf(buf + n, max - n, " fm=opl%u@%x", md.fm, md.fm_port);
     if (md.mpu)
         n += (u32)ksnprintf(buf + n, max - n, " mpu=%x%s", md.mpu, md.uart ? " uart" : "");
@@ -576,5 +656,14 @@ u32 midi_stat(char *buf, u32 max)
     if (md.in_app && n < max)
         n += (u32)ksnprintf(buf + n, max - n, "midi in port=mpu app=%u received=%u lost=%u\n", app_id(md.in_app),
                             md.in_got, md.in_lost);
+    if (soft && n < max) {                      /* (SF2: the soft chip's samples made, its periods rendered and
+                                                   asleep, writes made early, its level) */
+        u32 f = irq_save(), c[8];
+        c[0] = soft->made, c[1] = soft->periods, c[2] = soft->slept, c[3] = soft->early;
+        c[4] = soft->left, c[5] = soft->right, c[6] = soft->mute, c[7] = soft->asleep;
+        irq_restore(f);
+        n += (u32)ksnprintf(buf + n, max - n, "midi soft samples=%u periods=%u slept=%u early=%u level=%u,%u%s%s\n",
+                            c[0], c[1], c[2], c[3], c[4], c[5], c[6] ? " muted" : "", c[7] ? " asleep" : "");
+    }
     return n;
 }

@@ -750,6 +750,12 @@ void softopl_write(struct softopl *s, u32 port, u8 data)
     }
 }
 
+/* (SF2) Silent until the next write: no channel sounds (every operator released and quieter than EG_QUIET, as the
+   last look at them found, which engine_clock takes after a write and every 4097 samples) and nothing written since.
+   engine_output adds no channel then, and nothing but a write keys one on (the timers set flags, never a key): the
+   samples are zero until a write. */
+int softopl_quiet(const struct softopl *s) { return s->active == 0 && s->modified == 0; }
+
 u8 softopl_status(struct softopl *s)
 {
     return (u8)(s->status & ~(s->regs[REG_MODE] & 0x78));

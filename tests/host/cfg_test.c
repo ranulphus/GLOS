@@ -184,6 +184,7 @@ static const struct { const char *sec, *key, *val; int ok; } values[] = {
     { "joystick", "range", "99", 0 }, { "joystick", "range", "10001", 0 }, { "usb", "enabled", "off", 1 },
     { "usb", "enabled", "maybe", 0 },
     { "sound", "crystal", "off", 1 }, { "sound", "crystal", "wss=534 irq=5 dma=1", 1 }, { "sound", "crystal", "", 0 },
+    { "sound", "soft_fm", "auto", 1 }, { "sound", "soft_fm", "OFF", 1 }, { "sound", "soft_fm", "yes", 0 },
     { "net", "hostname", "retro-486", 1 }, { "net", "hostname", "-x", 0 },
     { "net", "cable", "off", 1 }, { "net", "cable", "client COM1", 1 }, { "net", "cable", "server com2 57600", 1 },
     { "net", "hostname", "a.b", 0 }, { "net", "hostname", "abcdefghijklmnop", 0 }, { "input", "repeat_rate", "30", 1 },

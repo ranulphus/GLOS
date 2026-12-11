@@ -123,7 +123,7 @@ const char *pmc_stop(u32 cpuid_edx)
 struct prof_bucket { u64 cyc; u32 n; };
 static struct prof_bucket prof_vec[3][256], prof_slot[PS_N];
 static const char *const slot_name[PS_N] = { "cmos-c", "sched_tick", "sched_watch", "tick_hook", "rtc_tick",
-    "vkbc_tick", "int15_tick", "joy_tick", "agent_vm_tick", "midi_tick", "mixer_tick", "vm_lines_tick", "app_tick",
+    "vkbc_tick", "int15_tick", "joy_tick", "agent_vm_tick", "midi_tick", "mixer_tick", "softfm", "vm_lines_tick", "app_tick",
     "vm_kick", "watchdog", "vm_user_entry", "eoi", "kprintf_pump", "sched_trap_exit", "back_to_user", "espfix", "dr-kill_window",
     "dr-app_cur", "dr-app_force", "dr-vm_work_turn", "dr-gdbp_return", "dr-vpic", "dr-tail",
     "gp-other", "gp-cli", "gp-sti", "gp-pushf", "gp-popf", "gp-int", "gp-iret", "gp-hlt", "gp-in", "gp-out", "gp-ins",

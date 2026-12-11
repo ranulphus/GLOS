@@ -45,6 +45,7 @@
 #include "mixgain.h"
 #include "mm.h"
 #include "pci.h"
+#include "pmc.h"
 #include "sched.h"
 #include "timer.h"
 #include "vsbdev.h"
@@ -357,6 +358,8 @@ static void fill(s16 *out, u32 frames, const struct trapframe *tf)
     vsbdev_mix(mx.acc, frames, mx.rate);        /* what a DOS program plays on the virtual Sound Blaster */
     ndm_mix(mx.acc, frames, mx.rate);           /* ... and the native machines on theirs (N6b) */
     cdaudio_mix(mx.acc, frames, mx.rate);       /* a CD's audio, read digitally (cdrom.c, N4's C6) */
+    PROF(PS_SOFTFM, midi_mix(mx.acc, frames, mx.rate));        /* ... and soft FM, with no FM chip (midi.c, SF2:
+                                                   glos pmc prof's slot softfm is its time) */
     {
         u16 peak[2] = { 0, 0 };
         mix_master(mx.acc, out, frames, mx.master, mx.mute, peak);
@@ -908,10 +911,16 @@ int mixer_wants(struct app *a, u32 *id)
 
 const char *mixer_card(void) { return mx.on && mx.card ? mx.card->name : 0; }
 
-/* The chip's own channels (MX_CH_), through the card's driver: only while the mixer has the card. 0, or -1. */
+/* The chip's own channels (MX_CH_), through the card's driver: only while the mixer has the card. 0, or -1. FM is
+   soft FM's own level where port FM is soft FM (SF2: there is no FM chip to set, whatever FM input the card's
+   mixer has). */
 int mixer_chan(int chan, int set, u8 *left, u8 *right, u8 *mute)
 {
-    if (!mx.on || mx.out || !mx.card || !mx.card->chan)
+    if (!mx.on || mx.out || !mx.card)
+        return -1;
+    if (chan == MX_CH_FM && midi_fm_level(set, left, right, mute) == 0)
+        return 0;
+    if (!mx.card->chan)
         return -1;
     return mx.card->chan(chan, set, left, right, mute);
 }
