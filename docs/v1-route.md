@@ -795,6 +795,14 @@ short Loop A smoke, and the Pentium 4 bench as the silicon tier.
   codec is a CS4231 through opti.c's crystal_card). To chase: whether the MIDI file's notes were played late (the
   FM's timing on the tick) or the recording missed them.
 
+- **A saver's preview flashes at its own place before the Control Panel takes it in** (found 2026-12-11 by the
+  `saver` case's preview count, bf6-g200 under load). In preview mode the saver shows its window itself
+  (`apps/savers/saver.h`, `glos_show_quiet`), and the page's preview surface finds it only at its next look, every
+  200 ms (`sdk/gui/preview.c`), so a bare black window is on the desktop at its own place for that long, more on a
+  slow PC. The case now counts where the window is at its shot. Mending it needs the window to wait for its host:
+  an app can't tell that its window has been taken in, and embedding doesn't show a hidden window (API: a SHOW
+  that waits for EMBED, or EMBED showing such a window; GLOS's to agree). Cosmetic; not chased.
+
 - **Keys typed as the Terminal's window comes are lost** (gate 52, 2026-11-24, local: `native-486dx2-vbe-8
   term-run`, the 486 natively). `c:`, Enter and `cd \g` went nowhere; `ui` and what followed reached the shell.
   Neither end drops them by design: the Terminal's keys wait in its event queue until its shell's job exists
