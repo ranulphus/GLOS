@@ -46,6 +46,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "ndm.h"
 #include "pci.h"
 #include "png.h"
 #include "sched.h"
@@ -72,6 +73,8 @@ struct shot {
     struct vm_work work;                        /* (first: capture() gets it) */
     u8 raw, phase;
     int got;                                    /* the capture's result: 1, or -1 with why */
+    u8 park_asked;                              /* (2026-12-11) a full-screen machine asked to stand still */
+    u32 park_t0;
     const char *why;
     u32 t0;
     /* what the capture found */
@@ -711,12 +714,24 @@ static int capture(struct vm_work *w, struct trapframe *tf)
         return 1;                               /* the desktop is painting, or owes the screen something: the
                                                    picture is of a whole frame, not of one half drawn (seen: its
                                                    first frame, the CPU drawing, caught at row 44) */
+    if (!s->park_asked) {                       /* a full-screen machine's program draws on the card from its own
+                                                   thread: it stands still for the capture (ndm.c park), which
+                                                   moves the bank, the planes and the index registers as below */
+        s->park_asked = 1;
+        s->park_t0 = timer_ticks();
+        if (ndm_shot_park_ask())
+            return 1;
+    }
+    if (!ndm_shot_parked() && timer_ticks() - s->park_t0 < 64)
+        return 1;                               /* (64 ticks at most: one waiting on the VM thread itself, its BIOS
+                                                   call, draws nothing meanwhile) */
     vga_read(&v);
     if (vbe.mode)
         r = grab_vbe(s, tf, &v);
     if (!r)
         r = (v.gc6 & 1) ? grab_vga(s, &v) : grab_text(s, &v);
     s->got = r;
+    ndm_shot_unpark();
     if (r > 0 && (s->kind == K_DIRECT || s->kind == K_PACKED) && mga_cursor_state(&s->cx, &s->cy, &s->cand, &s->cxor)) {
         s->cursor = 1;
         s->black = gfx_pal_nearest(0x000000);

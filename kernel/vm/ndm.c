@@ -303,6 +303,8 @@ struct ndm {
     u32 tick_due;                       /* (N6g.6b) the BIOS's tick (0040:006C) once its timer's last periods are
                                            taken by its handler */
     u32 thr_port_said;
+    volatile u8 park_req, parked;       /* (2026-12-11) glos shot's capture of the card it has full-screen: it stands
+                                           still meanwhile (ndm_shot_park) */
 };
 
 static struct ndm *machine(void) { return current->ctx; }
@@ -5262,8 +5264,60 @@ void ndm_exception(struct trapframe *tf)
 
 /* On every way back to its code, either mode: its command gone, it ends; its timer's periods owed it (one at a time:
    the next once the last one's interrupt has ended); its screen's changes to its reader; its keys to its 8042. */
+/* (2026-12-11) glos shot's capture (shot.c, on the VM thread) of the card a full-screen machine has: the machine
+   stands still at its next turn until the capture is done, so that its program draws nothing while the capture
+   moves the card's bank, planes and index registers (they are put back after, as for a system VM program stopped
+   between two instructions: ROSS's ndswitch find, the bank register two threads moved at once). At most 2 s,
+   whatever the capture does. */
+static void park(struct ndm *m)
+{
+    u32 fl = irq_save(), t0 = timer_ticks();
+
+    sti();
+    m->parked = 1;
+    while (m->park_req && timer_ticks() - t0 < 2048)
+        thread_wait(&m->wq, timer_ticks() + 16);
+    m->parked = 0;
+    cli();
+    irq_restore(fl);
+}
+
+int ndm_shot_park_ask(void)
+{
+    struct ndm *m = screen_m;
+    u32 f;
+
+    if (!m || !m->full || current == m->t)
+        return 0;
+    f = irq_save();
+    m->park_req = 1;
+    thread_wake(&m->wq);
+    thread_wake(&m->kq);
+    irq_restore(f);
+    return 1;
+}
+
+int ndm_shot_parked(void)
+{
+    struct ndm *m = screen_m;
+
+    return !m || !m->park_req || m->parked;
+}
+
+void ndm_shot_unpark(void)
+{
+    struct ndm *m = screen_m;
+
+    if (m && m->park_req) {
+        m->park_req = 0;
+        thread_wake(&m->wq);
+    }
+}
+
 static void turn(struct ndm *m)
 {
+    if (m->park_req)
+        park(m);
     if (m->sw_req)
         screen_req(m);                          /* (Ctrl+Alt+Tab, Alt+Enter: between its instructions, N6f) */
     if (m->stop)
