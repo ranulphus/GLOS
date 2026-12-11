@@ -666,6 +666,20 @@ def native_watch(name, proc):
     return t
 
 
+def emu_fatal(out):
+    """86Box's own fault in a run (its out folder): its old dynarec's fatal "Over limit!" (a compiled block past
+    BLOCK_GPF_OFFSET, codegen_x86-64.c) stops the guest's CPU dead, and Loop A sees a hang (2026-12-11: GLOS's
+    ssh-member case, one loader binary's Adler-32 loop, depending on code layout and the host's load). Said on its
+    own line, so that such a hang isn't chased as GLOS's."""
+    try:
+        log = open(os.path.join(out, "86box.log"), "rb").read().decode("latin-1")
+    except OSError:
+        return
+    if "Over limit!" in log:
+        print("  NOTE %s: 86Box's dynarec stopped (\"Over limit!\" in 86box.log): an emulator fault, not GLOS's"
+              % os.path.basename(out), flush=True)
+
+
 def run(name, args, background=False, own_shell=False):
     """(own_shell: a glosshell case's lines, natively, in GLOS's own shell: native_args's; the session cases of
     profiles and direct mode, whose programs GLOS's shell runs in the system VM by session.c's paths natively too:
@@ -713,6 +727,8 @@ def run(name, args, background=False, own_shell=False):
     status = open(os.path.join(out, "status")).read().strip() if os.path.exists(os.path.join(out, "status")) else "?"
     serial = open(os.path.join(out, "serial.log"), "rb").read().decode("latin-1").replace("\r", "") \
         if os.path.exists(os.path.join(out, "serial.log")) else ""
+    if status != "PASS":
+        emu_fatal(out)
     return status, serial
 
 
@@ -2737,6 +2753,7 @@ class Agent:
             self.proc.wait()
         if getattr(self.proc, "native_img", None):  # (N7: a native run's C:\\OUT, as run.py takes the golden disk's)
             native_collect(self.proc.run_name, self.proc.native_img)
+        emu_fatal(os.path.dirname(self.serial))
         return self.log()
 
 
