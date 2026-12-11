@@ -107,6 +107,18 @@ its cost (86Box's Pentium II 350: 3 ms of every 11.6 ms period for one voice, in
   `GLOS-MIDI fm soft`, `midi fm=soft`, the Player's MIDI file and MIDI Studio play (370 and 293.7 Hz in the
   recording: wavcheck's ratios 716 and 452 on the first cut's run, 102 and 2408 on the renderer's; 8 passes), no
   write made early or late, the chip asleep after, the cost said; the real chip's cases unchanged.
+- **The 370 Hz ratio (2026-12-11).** wavcheck's best ratio for the Player's flute fell from 716 (the first cut's
+  run) to 102 and 101 (the renderer's two runs), while MIDI Studio's 293.7 Hz stayed high (2408, 789). Kept and
+  measured, the note is whole: 2.6 s (its 2.5 s and the release), -37 dBFS as Studio's, a 25 ms attack, no cut at
+  either end. The host's render of the same note through the same code has nothing beside the tone (at +-86 Hz, -87
+  dB). The recording itself carries, in some runs, a disturbance at the ES1371's period: every 11.6 ms (256 frames
+  at 22,050 Hz) about 3.5 ms of every sound comes out at 0.72 of its amplitude and 21 degrees off in phase, on
+  stream tones too that never touch soft FM (AUDTEST's 880 Hz, the Player's 1175 Hz WAV: sidebands at +-86 and
+  +-172 Hz, -15 to -18 dB). Those land beside the frequencies wavcheck compares 370 Hz with (296 and 462.5 Hz),
+  not beside 293.7's (235, 367), so 370's ratio falls. The /SHAREIRQ twin's run had none (sidebands under -86 dB,
+  the 1175 Hz tone flat in amplitude and phase): 370 Hz 321. So it comes and goes from run to run, and it is not
+  soft FM's; whether it is 86Box's ES1371 or es1371.c's timing of its halves is still open (it was there before soft
+  FM). wavcheck's best window alone also swings, 93 to 181 for the same note, as its 50 ms grid moves.
 
 ### SF3: DOS programs' FM
 - The system VM's virtual Sound Blaster (vsbdev.c) and 388h-38Bh: with soft FM, the FM ports go to a soft chip of
