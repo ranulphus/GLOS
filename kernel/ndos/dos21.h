@@ -70,6 +70,10 @@ struct dos_m {
     unsigned long (*now)(void *ctx);    /* GLOS's local time: seconds since 1980 */
     void (*out)(void *ctx, const char *s, unsigned n);  /* CON's output */
     unsigned out_handle;                /* (during out) the handle 40h wrote CON by: 2 stderr; else 0 (N6g.1) */
+    /* (2026-12-11) A printer's (PRN, LPT1-3; lpt 1 to 3): n bytes printed in the call's thread, *did of them; 0, or
+       why it stopped, as a critical error's code: 02h not ready, 09h out of paper, 0Ah write fault; 20h the port is
+       another's of GLOS's. NULL: what is printed goes nowhere (no printer). kernel/drv/lpt.c's lpt_print. */
+    int (*print)(void *ctx, unsigned lpt, const unsigned char *b, unsigned long n, unsigned long *did);
     void *ctx;
     unsigned char ctrl_break, verify;
     unsigned exit_code;                 /* 4Dh's: the last child's AL, AH its kind (00h normal) */

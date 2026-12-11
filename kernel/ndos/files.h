@@ -20,7 +20,10 @@ enum {                                  /* DOS's error codes these give */
 };
 
 /* A device the table may hold (its entry is the device's; reading and writing it is the caller's). */
-enum { DOS_DEV_NONE = 0, DOS_DEV_CON, DOS_DEV_AUX, DOS_DEV_PRN, DOS_DEV_NUL };
+enum { DOS_DEV_NONE = 0, DOS_DEV_CON, DOS_DEV_AUX, DOS_DEV_PRN, DOS_DEV_NUL, DOS_DEV_LPT2, DOS_DEV_LPT3 };
+/* (2026-12-11) The printers: PRN is LPT1; each writes to its port (kernel/drv/lpt.c). */
+#define DOS_DEV_IS_LPT(d) ((d) == DOS_DEV_PRN || (d) == DOS_DEV_LPT2 || (d) == DOS_DEV_LPT3)
+#define DOS_DEV_LPT_N(d) ((d) == DOS_DEV_LPT3 ? 3u : (d) == DOS_DEV_LPT2 ? 2u : 1u)
 
 struct dos_sft_k {                      /* the kernel's side of an entry */
     int dev;                            /* DOS_DEV_*, or 0: a file */

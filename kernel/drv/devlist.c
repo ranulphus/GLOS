@@ -27,6 +27,7 @@
 #include "midi.h"
 #include "mixer.h"
 #include "nic.h"
+#include "lpt.h"
 #include "plip.h"
 #include "pnpbus.h"
 #include "timer.h"
@@ -435,8 +436,12 @@ static void legacy_lines(struct out *o, char *tmp, u32 tmp_room)
     for (k = 0; k < 3; k++)
         if ((port = vm_rd16(0x408 + 2 * k)) != 0) {
             int ours = lpt == k + 1;
-            put(o, "lpt%u kind=port state=%s%s name=LPT%u io=%04x-%04x", k + 1, ours ? "on" : "dos",
-                ours ? " driver=plip" : "", k + 1, port, port + 2);
+            const char *who = lpt_holder(k + 1);
+            /* (2026-12-11) printing: GLOS's DOS's PRN and LPT1-3 and a machine's INT 17h through kernel/drv/lpt.c;
+               printing=now while a byte goes, and the printer's state as INT 17h gives it */
+            put(o, "lpt%u kind=port state=%s%s name=LPT%u io=%04x-%04x printer=%02x%s", k + 1, ours ? "on" : "dos",
+                ours ? " driver=plip" : "", k + 1, port, port + 2, ours ? 0u : (unsigned)lpt_status(k + 1),
+                !strcmp(who, "printing") ? " printing=now" : "");
             if (ours && irq)
                 put(o, " irq=%u", irq);
             put(o, "\n");

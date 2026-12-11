@@ -26,7 +26,22 @@ static int rd(void *c, unsigned long lba, unsigned char *b, unsigned n) { (void)
 static int wr(void *c, unsigned long lba, const unsigned char *b, unsigned n) { (void)c; memcpy(disk + lba * 512, b, n * 512UL); return 0; }
 static void con(void *c, const char *s, unsigned n) { (void)c; memcpy(out + outn, s, n); outn += n; out[outn] = 0; }
 static unsigned long now(void *c) { (void)c; return now_secs; }
-static int no_more(void *c) { (void)c; return -1; }      /* (nothing else will be typed: a wait is told to end) */
+static int no_more(void *c) { (void)c; return -1; }
+
+/* (2026-12-11) A printer (dos21.h: print): what each port was given, and what it says next (0, or a critical error's
+   code). */
+static char printed[4][64];
+static unsigned nprinted[4];
+static int printer_says;
+static int print(void *c, unsigned lpt, const unsigned char *b, unsigned long n, unsigned long *did)
+{
+    unsigned long i;
+    (void)c;
+    for (i = 0; i < n && nprinted[lpt] < sizeof printed[0] - 1; i++)
+        printed[lpt][nprinted[lpt]++] = (char)b[i];
+    *did = printer_says ? n / 2 : n;
+    return printer_says;
+}      /* (nothing else will be typed: a wait is told to end) */
 
 /* A floppy drive's disk (a removable drive's media callback): there or not. */
 static unsigned char *disk2_p;
@@ -280,6 +295,45 @@ int main(void)
     CHECK((r.dx & 0x84) == 0x84, "NUL's word %x", r.dx);
     r.bx = h2;
     call(&r, 0x3E00);
+
+    /* (2026-12-11) The printers: LPT2 by its name (and with an extension, as DOS has device names), PRN as LPT1, a
+       character by 05h; one that can't take it all: the write fails with 1Fh, 59h says out of paper (1Ch); no printer
+       hook: what is printed goes nowhere, as before. */
+    m.print = print;
+    str(psp, 0x300, "LPT2.TXT");
+    r.dx = 0x300;
+    call(&r, 0x3D01);
+    h2 = r.ax;
+    CHECK(!(r.flags & 1), "LPT2 opened");
+    str(psp, 0x400, "abc");
+    r.bx = h2, r.cx = 3, r.dx = 0x400;
+    call(&r, 0x4000);
+    CHECK(!(r.flags & 1) && r.ax == 3 && nprinted[2] == 3 && !memcmp(printed[2], "abc", 3), "LPT2 printed %u", nprinted[2]);
+    printer_says = 0x09;
+    r.bx = h2, r.cx = 2, r.dx = 0x400;
+    call(&r, 0x4000);
+    CHECK((r.flags & 1) && r.ax == 0x1F, "a printer out of paper: 1Fh (%x)", r.ax);
+    call(&r, 0x5900);
+    CHECK(r.ax == 0x1C, "59h: out of paper (%x)", r.ax);
+    printer_says = 0;
+    r.bx = h2;
+    call(&r, 0x3E00);
+    str(psp, 0x300, "PRN");
+    r.dx = 0x300;
+    call(&r, 0x3D01);
+    h2 = r.ax;
+    r.bx = h2, r.cx = 2, r.dx = 0x400;
+    call(&r, 0x4000);
+    CHECK(!(r.flags & 1) && nprinted[1] == 2 && !memcmp(printed[1], "ab", 2), "PRN is LPT1: %u", nprinted[1]);
+    r.bx = h2;
+    call(&r, 0x3E00);
+    r.dx = 'Z';
+    call(&r, 0x0500);
+    CHECK(nprinted[1] == 3 && printed[1][2] == 'Z', "05h to the printer: %u", nprinted[1]);
+    m.print = 0;
+    r.dx = 'Y';
+    call(&r, 0x0500);
+    CHECK(nprinted[1] == 3, "no printer: nowhere");
 
     /* ---- folders */
     str(psp, 0x300, "NEW");

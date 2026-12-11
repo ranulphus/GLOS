@@ -14281,6 +14281,91 @@ def ndos_comreal_case(profile, card):
                                info), not failed
 
 
+def lpt_runpy():
+    """The run.py that has --lpt1 (LOOPA_RUNPY's, or RETROGPU's once it has it): its path, or None."""
+    p = os.environ.get("LOOPA_RUNPY", os.path.join(MGA, "tools/loopa/run.py"))
+    return p if os.path.exists(p) and "--lpt1" in open(p).read() else None
+
+
+def ndos_print_case(profile, card):
+    """(2026-12-11) GLOS's printing (kernel/drv/lpt.c, GLOS's DOS's PRN and LPT1-3, a machine's INT 17h; GLOS's
+    design): 86Box's Generic Text Printer on LPT1 (run.py --lpt1 text_prt), GLOS started natively. PRNTEST in a
+    machine prints by INT 17h (01h, then 00h a byte) and by DOS (PRN, then LPT1); GLOS's COMMAND.COM in a machine
+    copies a file to PRN, and a form feed ends the page; glos devices says lpt1 and its printer's state. Every line is in the pages 86Box wrote
+    (out/CASE/printer/, run.py's copy). Then a PC with no LPT1: INT 17h's time-out (01h) and DOS's 1Fh with 59h's 15h (not
+    ready) reach the program at once, nothing hangs. Skipped until RetroGPU's run.py has --lpt1 (LOOPA_RUNPY names
+    a branch's)."""
+    import glob
+    tag = "%s-%s" % (profile, card)
+    name = "ndprint-" + tag
+    if not NATIVE:
+        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
+    if not lpt_runpy():
+        return "  %-22s SKIP RetroGPU's run.py has no --lpt1 (LOOPA_RUNPY)" % name, True
+    cfg = batfile("ndprint-%s/GLOS.CFG" % tag, ["; jobs.py ndos, printing", "[program PRNTEST.EXE]", "machine = 1",
+                                                "[program COMMAND.COM]", "machine = 1"])
+    hello = batfile("ndprint-%s/HELLO.TXT" % tag, ["Printed by COPY to PRN"])
+    checks, info = {}, ""
+    for printer in (True, False):
+        run_name = name if printer else name + "-none"
+        agent = Agent(run_name, profile, card, (["--lpt1", "text_prt"] if printer else [])
+                      + ["--file", "build/ow/dos/PRNTEST.EXE=/TEST/PRNTEST.EXE", "--file", cfg + "=/TEST/GLOS.CFG",
+                         "--file", hello + "=/TEST/HELLO.TXT", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                      timeout=900)
+        key = "" if printer else "none-"
+        checks[key + "listen"] = agent.listening()
+        try:
+            if checks[key + "listen"]:
+                devs = agent.ssh("glos devices")[1].replace("\r", "")
+                lpt = [l for l in devs.split("\n") if l.startswith("lpt1 ")]
+                checks[key + "devices"] = bool(lpt) == printer and (not lpt or "printer=" in lpt[0])
+                info += " %sdevices=%r" % (key, lpt[0][:90] if lpt else "-")
+
+                def prn(args, want, limit=60):
+                    t0 = time.time()
+                    rc, o, e = agent.ssh("C:\\TEST\\PRNTEST.EXE " + args, timeout=limit + 60)
+                    o = (o + e).replace("\r", "").strip()
+                    took = time.time() - t0
+                    ok = want in o and took < limit
+                    return ok, "%s(%.0fs)" % (o[-80:], took)
+                if printer:
+                    for k, args, want in (("int17", 'INT17 "Printed by INT 17h"', "PRNTEST int17 sent=20 status="),
+                                          ("dos-prn", 'DOS PRN "Printed by DOS to PRN"', "wrote=23 err=00"),
+                                          ("dos-lpt1", 'DOS LPT1 "Printed to LPT1"', "wrote=17 err=00")):
+                        checks[k], said = prn(args, want)
+                        if not checks[k]:
+                            info += " %s=%r" % (k, said)
+                    rc, o, e = agent.ssh("C:\\TEST\\COMMAND.COM /C COPY C:\\TEST\\HELLO.TXT PRN", timeout=120)
+                    checks["copy-prn"] = rc == 0
+                    if rc:
+                        info += " copy=%r" % (o + e)[-80:]
+                    checks["feed"], said = prn("FEED", "PRNTEST feed status=")   # (the page ends: 86Box writes it)
+                    if not checks["feed"]:
+                        info += " feed=%r" % said
+                else:
+                    for k, args, want in (("none-int17", 'INT17 "nobody"', "PRNTEST int17 sent=0 status=01"),
+                                          ("none-dos", 'DOS PRN "nobody"', "wrote=0 err=1F ext=15")):
+                        checks[k], said = prn(args, want, 30)
+                        if not checks[k]:
+                            info += " %s=%r" % (k, said)
+            agent.ssh("glos exit")
+        finally:
+            agent.wait()
+        if printer:
+            pages = ""
+            for f in sorted(glob.glob(os.path.join(ROOT, "out", run_name, "printer", "*"))):
+                pages += open(f, "rb").read().decode("latin-1")
+            want = (("int17", "Printed by INT 17h"), ("dos", "Printed by DOS to PRN"), ("lpt1", "Printed to LPT1"),
+                    ("copy", "Printed by COPY to PRN"))
+            for k, line in want:
+                checks["paper-" + k] = line in pages
+            if not all(line in pages for k, line in want):
+                info += " paper=%r" % pages[-200:]
+    failed = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not failed else "FAIL", " failed: " + " ".join(failed) if failed else "",
+                               info), not failed
+
+
 def ndos_drives_case(profile, card):
     """N6g.2 (docs/v1/native-dos.md): the system VM's other drives in native machines. A data floppy in A: (its boot
     code hands the start on to the disk: chain_to_hdd), an ISO 9660 image of mkiso.py's mounted by glos cdrom mount
@@ -21924,6 +22009,8 @@ def main():
                 [c for c in [("bf6", "ne2kpci", "12", False), ("bf6", "ne2kpci", "x", True), ("bf6", "ne2kpci", "v", True),
                              ("486dx2", "ne2k", "12", False), ("486dx2", "ne2k", "x", False)]
                  if not a.profile or c[0] in a.profile], a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "print":      # (NDOS_ONLY=print: GLOS's printing alone, natively)
+            return 0 if all(r[1] for r in matrix(ndos_print_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "dgl":        # (NDOS_ONLY=dgl: DOS-GL in machines on the Matrox cards)
             return 0 if all(r[1] for r in matrix(ndos_dgl_case, NDGL_CASES, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)
@@ -21934,6 +22021,7 @@ def main():
         res += matrix(ndos_shell_case, cases, a.jobs)   # (N6c: the shell's programs in machines, seamless)
         res += matrix(ndos_job_case, cases, a.jobs)     # (N6g.1: `ssh pc PROG`, no terminal, in machines)
         res += matrix(ndos_comreal_case, cases, a.jobs)  # (U9: a machine's COM2 on the PC's own)
+        res += matrix(ndos_print_case, cases, a.jobs)   # (2026-12-11: LPT1's printer, from DOS and INT 17h)
         res += matrix(ndos_drives_case, cases, a.jobs)  # (N6g.2: floppies, CDs, images, sticks in machines)
         res += matrix(ndos_cmd_case, cases, a.jobs)     # (N6g.3: GLOS's COMMAND.COM in a machine)
         res += matrix(ndos_auto_case, cases, a.jobs)    # (N6g.4: a machine's AUTOEXECs, its TSRs its own)

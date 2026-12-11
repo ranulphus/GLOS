@@ -53,8 +53,10 @@ int dos_entry(struct dos_files *t, unsigned psp, unsigned h)
 
 static void set_device(struct dos_files *t, unsigned i, int dev, unsigned owner)
 {
-    static const unsigned info[] = { 0, 0x80D3, 0x80C0, 0xA8C0, 0x80C4 };   /* (4400h's: CON, AUX, PRN, NUL as MS-DOS 7.1) */
-    static const char *const name[] = { "", "CON        ", "AUX        ", "PRN        ", "NUL        " };
+    /* (4400h's: CON, AUX, PRN, NUL as MS-DOS 7.1; LPT2 and LPT3 as PRN, 2026-12-11: DOS_DEV_*'s order) */
+    static const unsigned info[] = { 0, 0x80D3, 0x80C0, 0xA8C0, 0x80C4, 0xA8C0, 0xA8C0 };
+    static const char *const name[] = { "", "CON        ", "AUX        ", "PRN        ", "NUL        ", "LPT2       ",
+                                        "LPT3       " };
     unsigned char *e = entry(t, i);
 
     memset(e, 0, DOS_SFT_SIZE);

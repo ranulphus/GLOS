@@ -94,6 +94,21 @@ static int err(struct dos_m *m, struct dos_regs86 *r, unsigned code)
 
 static int done(struct dos_m *m, struct dos_regs86 *r, int e) { return e ? err(m, r, (unsigned)e) : ok(r); }
 
+/* (2026-12-11) Bytes to a printer (PRN, LPT1-3: kernel/drv/lpt.c), in this call's thread (a DOS call's: interrupts
+   on). 0 and *did all of them; else the call's error. GLOS's DOS makes no INT 24h, so a printer that can't take them
+   is as a critical error failed (its handler's Fail): the call says 1Fh, general failure, and 59h the reason, as the
+   critical error's code plus 13h: 15h not ready (offline, busy past the wait, no such port), 1Ch out of paper, 1Dh
+   write fault; 20h when GLOS's cable link has the port (a sharing violation's). */
+static int lpt_out(struct dos_m *m, int dev, const unsigned char *b, unsigned long n, unsigned long *did)
+{
+    int r;
+    *did = n;
+    if (!m->print || !n || (r = m->print(m->ctx, DOS_DEV_LPT_N(dev), b, n, did)) == 0)
+        return 0;                               /* (no printer hook: nowhere, as before) */
+    m->last_error = r == 0x09 ? 0x1C : r == 0x0A ? 0x1D : r == 0x20 ? 0x20 : 0x15;
+    return 0x1F;
+}
+
 /* A volume's error as DOS gives it; nf: what "no such name" is for the call (02h a file, 03h a folder). */
 static int fs_err(int r, int nf)
 {
@@ -117,7 +132,8 @@ static int dev_name(const struct dos_m *m, const char *path)
 {
     static const struct { const char *n; int dev; } devs[] = {
         { "CON", DOS_DEV_CON }, { "NUL", DOS_DEV_NUL }, { "AUX", DOS_DEV_AUX }, { "COM1", DOS_DEV_AUX },
-        { "PRN", DOS_DEV_PRN }, { "LPT1", DOS_DEV_PRN }, { "EMMXXXX0", DOS_DEV_NUL },
+        { "PRN", DOS_DEV_PRN }, { "LPT1", DOS_DEV_PRN }, { "LPT2", DOS_DEV_LPT2 }, { "LPT3", DOS_DEV_LPT3 },
+        { "EMMXXXX0", DOS_DEV_NUL },
     };
     const char *b = path, *p;
     char base[9];
@@ -1101,9 +1117,28 @@ static int file_io(struct dos_m *m, struct dos_regs86 *r, unsigned ah)
         return ok(r);
     }
     case DOS_DEV_AUX:
-    case DOS_DEV_PRN:
-        r->ax = ah == 0x40 ? (unsigned)cnt : 0; /* (no ports: what's written goes nowhere) */
+        r->ax = ah == 0x40 ? (unsigned)cnt : 0; /* (no port: what's written goes nowhere) */
         return ok(r);
+    case DOS_DEV_PRN:
+    case DOS_DEV_LPT2:
+    case DOS_DEV_LPT3: {                        /* (2026-12-11) a printer: written to it; read, nothing */
+        unsigned long did = 0;
+        int e;
+
+        if (ah != 0x40) {
+            r->ax = 0;
+            return ok(r);
+        }
+        if ((e = lpt_out(m, m->files.k[i].dev, m->mem + a, (unsigned long)cnt, &did)) != 0) {
+            unsigned keep = m->last_error;
+
+            err(m, r, (unsigned)e);
+            m->last_error = keep;               /* (59h: the reason, not the 1Fh) */
+            return DOS21_DONE;
+        }
+        r->ax = (unsigned)did;
+        return ok(r);
+    }
     }
     if (m->files.k[i].cd) {                     /* (a CD's file: read alone) */
         if (ah == 0x40)
@@ -2445,10 +2480,19 @@ static unsigned fcb_rw(struct dos_m *m, unsigned long f, unsigned attr, int writ
     case DOS_DEV_CON:
     case DOS_DEV_AUX:
     case DOS_DEV_PRN:
+    case DOS_DEV_LPT2:
+    case DOS_DEV_LPT3:
         if (!write)
             return 1;                           /* (a device's input is the console calls') */
         if (m->files.k[i].dev == DOS_DEV_CON)
             con_out(m, (const char *)m->mem + a, (unsigned)bytes);
+        if (DOS_DEV_IS_LPT(m->files.k[i].dev)) {        /* (2026-12-11) a printer: written to it */
+            unsigned long went = 0;
+            if (lpt_out(m, m->files.k[i].dev, m->mem + a, bytes, &went) != 0) {
+                *did = (unsigned)(went / size);
+                return 1;
+            }
+        }
         *did = n;
         return wrap ? 2 : 0;
     }
@@ -2899,9 +2943,16 @@ static int dos21_call(struct dos_m *m, struct dos_regs86 *r)
     case 0x03:                                  /* AUX's input: no port, the end of what there is (Ctrl-Z) */
         set_al(r, 0x1A);
         return DOS21_DONE;
-    case 0x04:                                  /* AUX's output, the printer's: nowhere, as writes by handle */
-    case 0x05:
+    case 0x04:                                  /* AUX's output: nowhere, as writes by handle */
         return DOS21_DONE;
+    case 0x05: {                                /* (2026-12-11) the printer's (PRN, LPT1): DL to it. No error is
+                                                   said: a character that couldn't go is gone, and 59h says why */
+        unsigned char c = (unsigned char)(r->dx & 0xFF);
+        unsigned long did;
+
+        lpt_out(m, DOS_DEV_PRN, &c, 1, &did);
+        return DOS21_DONE;
+    }
     case 0x1F:                                  /* the current drive's parameter block, a drive's: DS:BX (one
                                                    place for every drive: made at each call) */
     case 0x32:

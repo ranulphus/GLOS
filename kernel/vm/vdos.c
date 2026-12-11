@@ -40,6 +40,7 @@
 #include "../drv/pcicard.h"
 #include "../disk/letters.h"
 #include "watch.h"
+#include "lpt.h"
 
 static struct dos_m vd;
 static struct ata_dev *cdev;
@@ -1011,6 +1012,7 @@ int vdos_init(struct bootinfo *bi)
         xdata = lin, xrun = (end - lin) / 512;
     }
     vd.out = vd_out, vd.now = vd_now, vd.wait = vd_wait, vd.fill = vd_fill, vd.env_seg_of = vd_env_seg_of;
+    vd.print = lpt_print;                       /* (2026-12-11: PRN, LPT1-3 to the ports' printers) */
     vd.boot_drive = bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? bi->boot_drive : 3;
     bi->indos = vd.lay.sda + 1;
     bi->sda = vd.lay.sda;

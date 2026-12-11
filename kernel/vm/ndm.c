@@ -60,6 +60,7 @@
 #include "clock.h"
 #include "timer.h"
 #include "../ndos/dos21.h"
+#include "lpt.h"
 #include "../ndos/exe.h"
 #include "../ndos/path.h"
 #include "ems.h"
@@ -1536,6 +1537,36 @@ static void serial_int(struct ndm *m, struct trapframe *tf)
     unanswered(m, tf, 0x14);
 }
 
+/* (2026-12-11) INT 17h, the BIOS's printer calls, on the PC's own ports through kernel/drv/lpt.c (DX 0-2: LPT1-LPT3):
+   00h prints AL, 01h starts the printer (INIT), 02h its state; AH back the state as the BIOS gives it, 01h (a
+   time-out) where the byte couldn't go. Each byte waits as long as the machine's BIOS data area says (40:78h, in
+   seconds; 20 if nought), with interrupts on: the machine's own thread waits, nobody else. No such port: 01h. */
+static void printer_int(struct ndm *m, struct trapframe *tf)
+{
+    u32 ah = (tf->eax >> 8) & 0xFF, k = tf->edx & 0xFFFF, n = k + 1, did = 0;
+    u8 c = (u8)(tf->eax & 0xFF), st;
+    int r = LPT_OK;
+
+    if (ah > 2) {
+        unanswered(m, tf, 0x17);
+        return;
+    }
+    if (k > 2 || !lpt_base(n)) {
+        tf->eax = (tf->eax & 0xFFFF00FFu) | 0x0100u;
+        return;
+    }
+    sti();
+    if (ah == 0)
+        r = lpt_write(n, &c, 1, &did, 1000u * (m->mem[0x478 + k] ? m->mem[0x478 + k] : 20u));
+    else if (ah == 1)
+        r = lpt_init(n);
+    cli();
+    st = lpt_status(n);
+    if (r != LPT_OK && !(st & 0x29))           /* (the reason, where the state doesn't say it: a time-out) */
+        st |= 0x01;
+    tf->eax = (tf->eax & 0xFFFF00FFu) | (u32)st << 8;
+}
+
 /* INT 08h's end in GLOS's own handler: the BIOS's tick count, then INT 1Ch if the program has one. */
 static void timer_int(struct ndm *m, struct trapframe *tf)
 {
@@ -1632,6 +1663,8 @@ static void answer(struct ndm *m, struct trapframe *tf, u32 n)
         clock_int(m, tf);
     else if (n == 0x14)
         serial_int(m, tf);
+    else if (n == 0x17)                         /* (2026-12-11) the printer */
+        printer_int(m, tf);
     else if (n == 0x12)                         /* (the base memory's KB, the BDA's: MS-DOS 7.1's MEM sizes the
                                                    conventional memory by it; unanswered, its AX was left and MEM
                                                    said 25,088K, 2026-12-02) */
@@ -6265,6 +6298,7 @@ static struct ndm *start(int vdos, struct fsv_vol *v, int drive, const char *pat
             in_its_folder(m, path, drive);
     }
     m->dos.out = dos_out, m->dos.now = dos_now, m->dos.ctx = m;
+    m->dos.print = lpt_print;                   /* (2026-12-11: PRN, LPT1-3 to the ports' printers) */
     m->dos.wait = key_wait, m->dos.idle = key_idle, m->dos.env_seg_of = vd_env_seg_of;
     m->mem[C23_SEG * 16 + C23_OFF] = 0x63, m->mem[C23_SEG * 16 + C23_OFF + 1] = 0xC0;
     m->mem[C23_SEG * 16 + MEV_OFF] = 0x63, m->mem[C23_SEG * 16 + MEV_OFF + 1] = 0xC0;

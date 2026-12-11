@@ -27,6 +27,7 @@
 
 #include "io.h"
 #include "kprintf.h"
+#include "lpt.h"
 #include "plip.h"
 #include "sched.h"
 #include "timer.h"
@@ -234,16 +235,22 @@ int plip_open(u32 lpt, void (*kick)(void))
     base = (u16)(vm_rd8(0x408 + 2 * (lpt - 1)) | (u16)vm_rd8(0x409 + 2 * (lpt - 1)) << 8);     /* the BIOS's */
     if (base != 0x378 && base != 0x278 && base != 0x3BC)
         base = usual[lpt - 1];
+    if (lpt_base(lpt) && lpt_claim(lpt, "plip") != LPT_OK) {    /* (2026-12-11: one owner a port; printing has it) */
+        kprintf("GLOS-PLIP lpt%u held by %s\n", lpt, lpt_holder(lpt));
+        return -2;                              /* (in use, as the cable's caller says it) */
+    }
     f = irq_save();
     pl.was_data = inb(base), pl.was_ctrl = inb((u16)(base + 2));
     outb(base, 0x55);                           /* is a port there? Its data register keeps what is written */
     if (inb(base) != 0x55) {
         irq_restore(f);
+        lpt_release(lpt, "plip");
         return -1;
     }
     outb(base, 0x00);
     if (inb(base) != 0x00) {
         irq_restore(f);
+        lpt_release(lpt, "plip");
         return -1;
     }
     pl.base = base, pl.lpt = (u8)lpt, pl.irq = base == 0x278 ? 5 : 7, pl.kick = kick;
@@ -273,6 +280,7 @@ void plip_close(void)
         outb(pl.base, pl.was_data);
         outb((u16)(pl.base + 2), (u8)(pl.was_ctrl & ~0x10u));
         vdev_unhide(pl.base);
+        lpt_release(pl.lpt, "plip");
     }
     irq_restore(f);
 }
