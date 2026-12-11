@@ -58,6 +58,8 @@ struct cmdcom {
     volatile u8 clear;                  /* CLS: 1 the screen is to be cleared, 2 the program is told to */
     u32 result;
     char path[80], tail[128];
+    u8 longtail;                        /* (2026-12-11) its line was longer than DOS's 126: the tail's length 127, the
+                                           whole line in its environment's CMDLINE (Windows 9x's way, agent.c's) */
     char *env;                          /* the program's environment (NAME=VALUE strings, a NUL after the last) */
     u32 env_len;
     const struct cmdhost *host;         /* (N6g.3) where it runs; 0: a free entry */
@@ -305,11 +307,14 @@ static u32 next(struct cmdcom *c, u32 result)
     if (c->exec == 1) {
         put(h, base + B_PATH, c->path, 80);
         i = (u32)strlen(c->tail);
-        wr8(h, base + B_TAIL, i);
+        wr8(h, base + B_TAIL, c->longtail ? 127 : i);   /* (127: the whole line is in CMDLINE, psp.c passes it on) */
         put(h, base + B_TAIL + 1, c->tail, i);
         wr8(h, base + B_TAIL + 1 + i, 13);
         wr8(h, base + B_ENV, 0);
         wr8(h, base + B_ENV + 1, 0);
+        if (c->env && c->longtail && !(c->env_seg && c->env_len + 1 <= (u32)c->env_paras * 16))
+            kprintf("GLOS-WARN command-cmdline psp=%04x why=no-room env=%u room=%u\n", c->psp, c->env_len,
+                    (u32)c->env_paras * 16);    /* (its CMDLINE not passed: the program sees 126 characters) */
         if (c->env && c->env_seg && c->env_len + 1 <= (u32)c->env_paras * 16) {
             put(h, (u32)c->env_seg * 16, c->env, c->env_len);
             wr8(h, (u32)c->env_seg * 16 + c->env_len, 0);
@@ -424,15 +429,31 @@ int cmdcom_exec(void *via, struct shsess *sess, const char *path, const char *ta
     u32 len = 0, f;
     int i;
     char *env;
-    if (strlen(path) >= sizeof c->path || strlen(tail) >= sizeof c->tail - 2)
+    u32 tl = (u32)strlen(tail);
+    int lng = tl > 126;                 /* (a batch file's long line, PilotIslands' ~200 characters on p4cuda,
+                                           2026-12-10: "GLOS can't run it here" before; now as MS-DOS 7 has it) */
+    if (strlen(path) >= sizeof c->path || tl > 1000)
         return -1;
     for (i = 0; i < nvars; i++)
-        len += (u32)strlen(vars[i]) + 1;
+        if (!lng || strncmp(vars[i], "CMDLINE=", 8))    /* (a CMDLINE of its own: the long line's in its place) */
+            len += (u32)strlen(vars[i]) + 1;
+    if (lng)
+        len += 8 + (u32)strlen(path) + tl + 1;
     if (!(env = kmalloc(len + 1)))
         return -1;
     for (i = 0, len = 0; i < nvars; i++) {
+        if (lng && !strncmp(vars[i], "CMDLINE=", 8))
+            continue;
         strcpy(env + len, vars[i]);
         len += (u32)strlen(vars[i]) + 1;
+    }
+    if (lng) {                          /* (the program's path first, then the tail as it is: agent.c long_line) */
+        u32 pl = (u32)strlen(path);
+        memcpy(env + len, "CMDLINE=", 8);
+        memcpy(env + len + 8, path, pl);
+        memcpy(env + len + 8 + pl, tail, tl);
+        env[len + 8 + pl + tl] = 0;
+        len += 8 + pl + tl + 1;
     }
     f = irq_save();
     if (c->sess != sess || c->exec) {           /* (its COMMAND.COM has gone) */
@@ -445,7 +466,9 @@ int cmdcom_exec(void *via, struct shsess *sess, const char *path, const char *ta
     c->env = env;
     c->env_len = len;
     strcpy(c->path, path);
-    strcpy(c->tail, tail);
+    memcpy(c->tail, tail, lng ? 126 : tl);       /* (a long one: its first 126 characters, the rest in CMDLINE) */
+    c->tail[lng ? 126 : tl] = 0;
+    c->longtail = (u8)lng;
     c->exec = 1;
     c->host->wake(c->host->ctx);
     irq_restore(f);

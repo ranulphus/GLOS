@@ -3298,6 +3298,44 @@ def reboot_case(profile, card):
         not bad
 
 
+def longline_case(profile, card):
+    """A batch file's line longer than DOS's 126 characters (2026-12-11; PilotIslands' PILOTIS with ten -shot
+    arguments, ~200 characters, said "GLOS can't run it here" on p4cuda): GLOS's COMMAND.COM passes its first 126
+    with the length 127 and the whole line in the environment's CMDLINE (Windows 9x's way, kernel/shell/cmdcom.c),
+    and a DJGPP program (PROFCHK args) gets every argument: in the system VM (a batch file over SSH) and in a
+    machine (glos ndos run COMMAND.COM /C the same batch file). A short line is as before."""
+    tag = "longline-%s-%s" % (profile, card)
+    words = ["A%04d" % i for i in range(1, 41)]                     # (40 of 6 characters: 240 with their spaces)
+    bat = batfile(tag + "/LONGARG.BAT", ["@C:\\TEST\\PROFCHK.EXE args " + " ".join(words)])
+    short = batfile(tag + "/SHORTARG.BAT", ["@C:\\TEST\\PROFCHK.EXE args B1 B2 B3"])
+    agent = Agent("ssh-" + tag, profile, card, ["--file", "build/dj/PROFCHK.EXE=/TEST/PROFCHK.EXE",
+                                                "--file", bat + "=/TEST/LONGARG.BAT", "--file", short + "=/TEST/SHORTARG.BAT",
+                                                "--cmd", "SERSAY HX-START longline", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                                "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"listen": agent.listening()}, ""
+    want = "HX-ARGS argc=42 total=240 last=A0040"
+    try:
+        if checks["listen"]:
+            agent.ssh("glos config set program:LONGARG.BAT machine 0")
+            agent.ssh("glos config set program:SHORTARG.BAT machine 0")
+            o = agent.ssh("C:\\TEST\\LONGARG.BAT", timeout=300)[1]
+            checks["vm-long"] = want in o
+            o2 = agent.ssh("C:\\TEST\\SHORTARG.BAT", timeout=300)[1]
+            checks["vm-short"] = "HX-ARGS argc=5 total=9 last=B3" in o2
+            o3 = agent.ssh("glos ndos run C:\\TEST\\COMMAND.COM /C C:\\TEST\\LONGARG.BAT", timeout=300)[1]
+            checks["m-long"] = want in o3
+            if not all(checks.values()):
+                info += " vm=%r short=%r m=%r" % (o.strip()[-120:], o2.strip()[-80:], o3.strip()[-120:])
+            checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN command-cmdline" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("ssh-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + info), not bad
+
+
 def softrestart_case(profile, card):
     """glos restart natively (loader/stub.asm native_end; the owner's choice, 2026-12-10): GLOS leaves with 200, the
     kernel puts the vectors and BIOS data it found back, the stub reads GLOS's own boot sector by INT 13h (extended,
@@ -21633,6 +21671,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "sshreset":    # (SSH_ONLY=sshreset: glos ssh, and its reset)
             return 0 if all(r[1] for r in matrix(sshreset_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1
+        if os.environ.get("SSH_ONLY") == "longline":    # (SSH_ONLY=longline: a batch file's line past 126 characters)
+            return 0 if all(r[1] for r in matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "softrestart":     # (SSH_ONLY=softrestart: a native glos restart)
             return 0 if all(r[1] for r in matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")],
                                                  a.jobs)) else 1
@@ -21688,6 +21728,7 @@ def main():
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             if NATIVE:
                 res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
                 res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)

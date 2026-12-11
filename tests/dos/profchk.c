@@ -60,6 +60,16 @@ int main(int argc, char **argv)
     long x = out ? xms_free() : 0;
     char line[160];
 
+    if (argc > 1 && !strcmp(argv[1], "args")) {  /* (2026-12-11) PROFCHK args ...: how many it was given, and the
+                                                   last: a line longer than DOS's 126 characters comes whole (its
+                                                   environment's CMDLINE, DJGPP's start-up's when the tail says 127) */
+        size_t t = 0;
+        int k;
+        for (k = 2; k < argc; k++)
+            t += strlen(argv[k]) + 1;
+        printf("HX-ARGS argc=%d total=%u last=%s\n", argc, (unsigned)t, argc > 2 ? argv[argc - 1] : "-");
+        return 0;
+    }
     if (argc > 2 && !strcmp(argv[1], "env")) {   /* (2026-12-10) PROFCHK env NAME: the variable on stdout, alone:
                                                    "HX-ENV NAME=value" or "HX-ENV NAME -" (GLOS_CPURATE, cpurate's case) */
         const char *e = getenv(argv[2]);
