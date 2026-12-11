@@ -498,13 +498,16 @@ static u32 key_char(u32 key)
 
 /* The saver is on the screen (idle.c): the input that ends it is used up here, so that the key that wakes the
    screen types nothing and the press that wakes it presses nothing. A key that went down then is nobody's until
-   it has come up, and the mouse's buttons until they are all up. */
+   it has come up, and the mouse's buttons until they are all up. That one input alone: a key's press, or one
+   report of the mouse's (its movement, its buttons, its wheel); what comes after it is the windows', in the same
+   turn too. (Until 2026-12-11 every input of the turn that began with the saver on was used up: keys typed at
+   once, a burst of glos type, or keys queued while the desktop's thread waited on a loaded 486, were lost.) */
 static u8 dnd_on;                               /* an app's drag has the pointer (API 2.0's DND) */
 static u32 dnd_pic;                             /* ... and this window is its picture (0: none) */
 #define DND_PX 14                               /* the picture's corner from the pointer's point: never under it */
 #define DND_PY 20
 
-static u8 asleep;                               /* this turn began with the saver on */
+static u8 asleep;                               /* the saver is on, and the input that ends it hasn't come */
 static u8 woke_key[0x200 / 8];                  /* keys whose press was used up so */
 static u8 woke_buttons;                         /* ... and the mouse's buttons */
 
@@ -515,8 +518,9 @@ static void key_event(struct wm *m, u32 key, int down)
     int again;
 
     if (asleep || (woke_key[key >> 3] & bit)) {
-        woke_key[key >> 3] = (u8)(down && (asleep || (woke_key[key >> 3] & bit)) ? woke_key[key >> 3] | bit
-                                                                                  : woke_key[key >> 3] & ~bit);
+        woke_key[key >> 3] = (u8)(down ? woke_key[key >> 3] | bit : woke_key[key >> 3] & ~bit);
+        if (down)
+            asleep = 0;                         /* (this press ended the saver: the keys after it are the windows') */
         return;
     }
     if (dnd_on && key == 0x01 && down) {        /* Esc: the drag is given up (and the key is nobody's) */
@@ -876,8 +880,9 @@ static void mouse_to(struct wm *m, s32 x, s32 y, u32 now)
     u32 was = buttons, bit;
     s32 x0 = m->px, y0 = m->py, dx, dy;
 
-    if (asleep) {                               /* (the movement or press that ended the saver) */
+    if (asleep) {                               /* (the movement or press that ended the saver: it alone) */
         woke_buttons = now != 0;
+        asleep = 0;
         return;
     }
     if (woke_buttons) {                         /* (the pointer still moves: nothing is told of it) */
@@ -937,9 +942,13 @@ static void wheel(struct wm *m, int notches)
     struct kevent e;
     struct gfx_rect c;
     int part;
-    if (!asleep && notches && deskshell_wheel(m, notches))
+    if (asleep) {                               /* (a turn of the wheel that ended the saver: it alone) */
+        asleep = 0;
+        return;
+    }
+    if (notches && deskshell_wheel(m, notches))
         return;                                 /* (over one of GLOS's own tray icons: the volume's) */
-    if (asleep || !notches || !(w = wm_hit(m, m->px, m->py, &part)) || part != WH_CLIENT || !w->owner)
+    if (!notches || !(w = wm_hit(m, m->px, m->py, &part)) || part != WH_CLIENT || !w->owner)
         return;
     wm_client(m, w, &c);
     memset(&e, 0, sizeof e);
@@ -958,6 +967,7 @@ static void wheel(struct wm *m, int notches)
 static void aux_byte(struct wm *m, u8 b, int wheel_mouse)
 {
     u32 now = timer_ticks();
+    u8 waking;
     if (npkt && now - pkt_at > 100)             /* (half a packet, long ago: lost) */
         npkt = 0;
     if (!npkt && !(b & 0x08))                   /* (not a packet's first byte) */
@@ -969,8 +979,9 @@ static void aux_byte(struct wm *m, u8 b, int wheel_mouse)
     npkt = 0;
     if (pkt[0] & 0xC0)                          /* (it overflowed: a movement that means nothing) */
         return;
+    waking = asleep;                            /* (a packet that ends the saver is used up whole, its wheel too) */
     mouse(m, (s32)pkt[1] - (pkt[0] & 0x10 ? 256 : 0), -((s32)pkt[2] - (pkt[0] & 0x20 ? 256 : 0)), pkt[0] & 7u);
-    if (wheel_mouse && (pkt[3] & 0x0F))         /* (the fourth byte's Z: 4 bits, negative for a turn away) */
+    if (wheel_mouse && (pkt[3] & 0x0F) && !waking)      /* (the fourth byte's Z: 4 bits, negative for a turn away) */
         wheel(m, -((int)(pkt[3] & 0x0F) - ((pkt[3] & 0x08) ? 16 : 0)));
 }
 
@@ -1005,6 +1016,7 @@ void deskin_turn(struct wm *m)
 {
     struct in e;
     u32 f;
+    u8 was, woke_mouse = 0;
     asleep = idle_saver() != 0;
     for (;;) {
         f = irq_save();
@@ -1014,6 +1026,12 @@ void deskin_turn(struct wm *m)
         }
         e = ring[rh++ % ARRAY_SIZE(ring)];
         irq_restore(f);
+        was = asleep;
+        if (e.what == DESK_WHEEL && woke_mouse) {       /* (the report's wheel whose movement ended the saver:
+                                                           vkbc_mouse_wheel's DESK_MOUSE, then DESK_WHEEL) */
+            woke_mouse = 0;
+            continue;
+        }
         switch (e.what) {
         case DESK_KEY: key_byte(m, (u8)e.a); break;
         case DESK_AUX: aux_byte(m, (u8)e.a, e.b); break;
@@ -1026,6 +1044,7 @@ void deskin_turn(struct wm *m)
                 to_shell(m, KEV_SYSKEY);
             break;
         }
+        woke_mouse = was && !asleep && (e.what == DESK_MOUSE || e.what == DESK_POINT);
     }
     asleep = 0;
     if (drag && !wm_find(m, drag_id))           /* (the window went while it was being moved) */

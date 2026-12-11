@@ -11229,7 +11229,8 @@ def api_set_case(profile, vcard, card):
     section it doesn't watch is not); the theme changed to dark and back, told to the app and drawn by the
     desktop; the region's clock; the saver: after its wait without input (glos idle +SECONDS pretends the time),
     ended by a key that the app never sees, not started while the app holds an AWAKE handle (a), started and
-    ended by hand; then the screen's power off after its further wait where the card can, and on again."""
+    ended by hand, keys at once ending it (the first used up, the rest the app's); then the screen's power off after
+    its further wait where the card can, and on again."""
     import time
     tag = "%s-%s" % (profile, vcard)
     agent = Agent("apiset-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
@@ -11324,6 +11325,16 @@ def api_set_case(profile, vcard, card):
         checks["wake"] = agent.ssh("glos idle wake")[0] == 0 and saver("off")
         time.sleep(3)                           # (ended by hand, it stays off: its wait starts again)
         checks["stays-off"] = idle()[:1] == ("off",)
+        # Keys at once while the saver is on (one `glos key`, all due together: the desktop's thread takes them in
+        # one turn): the first press ends it and is used up, the others are the app's (until 2026-12-11 every key
+        # of that turn was used up).
+        agent.ssh("glos idle +200")
+        checks["saver-burst"] = saver("on")
+        n = len(out)
+        agent.ssh("glos key 0.00:0x30,0.00:0x2e,0.00:0x20,0.00:0x12")     # b (used up), then c, d and e
+        checks["burst-rest"] = saver("off") and said("EV key 012 down=1") and all(
+            "EV key %03X down=1" % k in out[n:] for k in (0x2E, 0x20))
+        checks["burst-first-used-up"] = not any(l.startswith("EV key 030") for l in out[n:])
         checks["by-hand"] = agent.ssh("glos idle saver")[0] == 0 and saver("on")
         # The screen's power: off [saver] power minutes after the saver came on, where the card can; on with its end.
         agent.ssh("glos config set saver power 1")
@@ -11353,7 +11364,7 @@ def api_set_case(profile, vcard, card):
             p.kill()
     text = agent.wait()
     checks["drawn"] = "GLOS-DESK theme=dark" in text and "GLOS-DESK theme=slate" in text
-    checks["saver-log"] = text.count("GLOS-IDLE saver on") == 3 and text.count("GLOS-IDLE saver off") == 3
+    checks["saver-log"] = text.count("GLOS-IDLE saver on") == 4 and text.count("GLOS-IDLE saver off") == 4
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
     if bad:
