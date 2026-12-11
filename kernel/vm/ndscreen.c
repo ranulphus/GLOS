@@ -225,6 +225,15 @@ void nds_vm_turn(void)
         kprintf("GLOS-NDOS screen id=%u taken desk=%u\n", s.id, s.had_desk);
         break;
     case R_GIVE:
+        /* The card settled first, as at the system VM's session end (vm/session.c's remode_to): a Radeon's engine
+           stopped, the Savage4's reset, the SiS 6326's extended registers the BIOS's again (display.c). A program
+           in a machine left them as the system VM's would; without this every machine's end skipped them (DOS-GL's
+           unmarked SISTRI in a machine, the P3, 2026-12-11). A card stuck past its resets: no mode set, as there. */
+        if (display_card_settle() != 0) {
+            kprintf("GLOS-NDOS screen id=%u given back: the card is stuck, no mode set\n", s.owner);
+            s.owner = 0;
+            break;
+        }
         if (s.had_desk) {
             display_session(0);                 /* (the desktop's mode and picture again) */
         } else {
