@@ -23,6 +23,13 @@ u32 nds_owner(void);                            /* the machine with the screen, 
 int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len);
 /* The BIOS's video data (0040:0049h-0066h, 0084h-008Ah) as the system VM has it, for the owner's own copy. */
 void nds_bda(u8 *b49, u8 *b84);
+/* (2026-12-11) fn(arg) made by the VM thread in one turn: the card's registers and memory then that thread's alone,
+   as glos shot's capture is (shot.c moves window A's bank, the GC's and sequencer's registers and reads the DAC
+   there). A switch's card work goes this way: from the machine's thread, a shot in between moved the one bank
+   register under a machine's copy through window A (ndswitch v-desk: 1-2 KB of the picture never written back, 3
+   runs in 8). 0, or -1 (not made in time: fn not run). For the owner only. */
+int nds_run(void (*fn)(void *arg), void *arg);
+int nds_vm_int(u8 vec, struct rmregs *r);       /* fn's own BIOS call, no buffer (the VM thread, in nds_run): 0, -1 */
 u32 nds_last_buf(void);                         /* where the last call's buffer was in the system VM (seg << 16 | off) */
 void nds_vm_turn(void);                         /* the VM thread, at the stub's NEXT */
 int nds_vm_pending(void);                       /* a request waits for nds_vm_turn (vm_idle wakes for it) */

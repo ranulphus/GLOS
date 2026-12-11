@@ -15,7 +15,7 @@
 #include "timer.h"
 #include "vm.h"
 
-enum { R_NONE, R_TAKE, R_GIVE, R_INT };
+enum { R_NONE, R_TAKE, R_GIVE, R_INT, R_RUN };
 
 #define WAIT_TICKS (30u * 1024u)                /* (a session may have the system VM a while: then the machine's
                                                    mode set fails, said in the log) */
@@ -32,6 +32,8 @@ static struct {
     u8 data[NDS_BIG];                           /* (the call's buffer, here: not the caller's stack, which a
                                                    request given up leaves) */
     u32 buf_at;                                 /* (where it was in the system VM: seg << 16 | off) */
+    void (*fn)(void *arg);                      /* (R_RUN's) */
+    void *arg;
     struct waitq q;
 } s;
 
@@ -105,6 +107,17 @@ int nds_int(u8 vec, struct rmregs *r, int where, u8 *buf, u32 len)
     return res;
 }
 
+int nds_run(void (*fn)(void *arg), void *arg)
+{
+    int res;
+
+    kmutex_lock(&s.mx);
+    s.fn = fn, s.arg = arg;
+    res = ask(R_RUN);
+    kmutex_unlock(&s.mx);
+    return res;
+}
+
 u32 nds_last_buf(void) { return s.buf_at; }
 
 void nds_bda(u8 *b49, u8 *b84)
@@ -172,6 +185,16 @@ static int bios_int(void)
     return r == 0 ? 0 : -2;
 }
 
+int nds_vm_int(u8 vec, struct rmregs *r)
+{
+    int res;
+
+    s.vec = vec, s.r = *r, s.where = NDS_NONE, s.len = 0;
+    res = bios_int();
+    *r = s.r;
+    return res == 0 ? 0 : -1;
+}
+
 void nds_vm_turn(void)
 {
     u32 f = irq_save(), k;
@@ -217,6 +240,9 @@ void nds_vm_turn(void)
         break;
     case R_INT:
         r = bios_int();
+        break;
+    case R_RUN:
+        s.fn(s.arg);
         break;
     }
     f = irq_save();

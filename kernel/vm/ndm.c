@@ -343,6 +343,8 @@ static int full_from_13h(struct ndm *m);
 static void vesa_video(struct ndm *m, struct trapframe *tf);
 static int vesa_keep(struct ndm *m);
 static void vesa_back(struct ndm *m);
+static int vga_save_vm(struct vga_saved *vs);
+static void vga_restore_vm(struct vga_saved *vs);
 static void vesa_free(struct ndm *m);
 unsigned vd_env_seg_of(void *ctx, unsigned psp, unsigned at_2ch);    /* (vdos.c) */
 
@@ -3034,7 +3036,7 @@ static void full_switch(struct ndm *m)
     sti();                                      /* (each way out cli()s before irq_restore, which turns them on only:
                                                    turn() comes here on the trap path's way back, N6g.6b review) */
     m->sw_req = 0;
-    if (!m->full || (m->vesa_mode ? vesa_keep(m) : vga_save(&m->vs)) != 0) {
+    if (!m->full || (m->vesa_mode ? vesa_keep(m) : vga_save_vm(&m->vs)) != 0) {
         if (m->full)
             kprintf("GLOS-NDOS full prog=%s away=refused (no memory)\n", m->name);
         cli();
@@ -3073,7 +3075,7 @@ static void full_switch(struct ndm *m)
         memset(&r, 0, sizeof r);
         r.eax = (m->mem[0x449] & 0x7F) | 0x80;  /* (its mode, the BIOS's data as the card's BIOS left it) */
         nds_int(0x10, &r, NDS_NONE, 0, 0);
-        vga_restore(&m->vs);
+        vga_restore_vm(&m->vs);
         vga_saved_free(&m->vs);
     }
     screen_map(m, 1);
@@ -3345,7 +3347,11 @@ static void vesa_glos_off(struct ndm *m)
     }
 }
 
-/* Its frame buffer copied out of the card (out) or back in: through the LFB's pages, or window A by banks. */
+/* (2026-12-11) The switch's card work is the VM thread's (nds_run), in one turn each way, as glos shot's capture is:
+   from the machine's thread, a shot in between moved window A's one bank register under its copy (ndswitch v-desk,
+   1-2 KB never written back), and shot's GC, sequencer and DAC index writes could split a save's or restore's.
+   Its frame buffer copied out of the card (out) or back in: through the LFB's pages, or window A by banks (4F05h
+   by nds_vm_int, the VM thread's own). */
 static void vesa_copy(struct ndm *m, int out)
 {
     u32 off, k;
@@ -3364,13 +3370,53 @@ static void vesa_copy(struct ndm *m, int out)
             if (!at) {                          /* (a new 64 KB window: its place in the granularity's units) */
                 memset(&r, 0, sizeof r);
                 r.eax = 0x4F05, r.ebx = 0, r.edx = bank * (64u / (m->vk_gran ? m->vk_gran : 64));
-                vesa_call(&r, 0, 0);
+                nds_vm_int(0x10, &r);
             }
             card = vm_ptr(((u32)m->vk_seg << 4) + at);
             memcpy(out ? frame : card, out ? card : frame, 4096);
         }
         kunmap(frame);
     }
+}
+
+static void keep_card(void *arg)                /* (nds_run's: the DAC and the frame buffer out) */
+{
+    struct ndm *m = arg;
+    u32 k;
+
+    outb(0x3C7, 0);
+    for (k = 0; k < 256; k++)
+        m->vk_dac[k][0] = inb(0x3C9), m->vk_dac[k][1] = inb(0x3C9), m->vk_dac[k][2] = inb(0x3C9);
+    vesa_copy(m, 1);
+}
+
+static void back_card(void *arg)                /* (... and back in, then the DAC) */
+{
+    struct ndm *m = arg;
+    u32 k;
+
+    vesa_copy(m, 0);
+    outb(0x3C8, 0);
+    for (k = 0; k < 256; k++)
+        outb(0x3C9, m->vk_dac[k][0]), outb(0x3C9, m->vk_dac[k][1]), outb(0x3C9, m->vk_dac[k][2]);
+}
+
+struct vga_turn { struct vga_saved *vs; int r; };
+static void vga_save_turn(void *arg) { struct vga_turn *t = arg; t->r = vga_save(t->vs); }
+static void vga_restore_turn(void *arg) { vga_restore(((struct vga_turn *)arg)->vs); }
+
+static int vga_save_vm(struct vga_saved *vs)    /* (a VGA mode's state, kept by the VM thread: 0, or -1) */
+{
+    struct vga_turn t = { vs, -1 };
+
+    return nds_run(vga_save_turn, &t) == 0 ? t.r : -1;
+}
+
+static void vga_restore_vm(struct vga_saved *vs)
+{
+    struct vga_turn t = { vs, 0 };
+
+    nds_run(vga_restore_turn, &t);
 }
 
 static int vesa_keep(struct ndm *m)
@@ -3398,9 +3444,6 @@ static int vesa_keep(struct ndm *m)
     memset(&r, 0, sizeof r);
     r.eax = 0x4F08, r.ebx = 0x0001;             /* (the DAC's width) */
     m->vk_dac8 = vesa_call(&r, 0, 0) == 0 && ((r.ebx >> 8) & 0xFF) == 8;
-    outb(0x3C7, 0);
-    for (k = 0; k < 256; k++)
-        m->vk_dac[k][0] = inb(0x3C9), m->vk_dac[k][1] = inb(0x3C9), m->vk_dac[k][2] = inb(0x3C9);
     m->vk_bytes = (u32)m->vk_pitch * m->vk_yres * 2;
     if (m->vram && m->vk_bytes > m->vram)
         m->vk_bytes = m->vram;
@@ -3415,7 +3458,10 @@ static int vesa_keep(struct ndm *m)
             vesa_free(m);
             return -1;
         }
-    vesa_copy(m, 1);
+    if (nds_run(keep_card, m) != 0) {           /* (the DAC and the frame buffer: the VM thread's) */
+        vesa_free(m);
+        return -1;
+    }
     kprintf("GLOS-NDOS full prog=%s vesa=%03x kept=%u KB%s\n", m->name, m->vesa_mode, m->vk_bytes >> 10,
             m->vesa_lfb ? " lfb" : " banked");
     return 0;
@@ -3424,7 +3470,6 @@ static int vesa_keep(struct ndm *m)
 static void vesa_back(struct ndm *m)
 {
     struct rmregs r;
-    u32 k;
 
     memset(&r, 0, sizeof r);
     r.eax = 0x4F02, r.ebx = m->vesa_mode | 0x8000 | (m->vesa_lfb ? 0x4000 : 0);   /* (its memory: written next) */
@@ -3435,10 +3480,7 @@ static void vesa_back(struct ndm *m)
         r.eax = 0x4F08, r.ebx = 0x0800;
         vesa_call(&r, 0, 0);
     }
-    vesa_copy(m, 0);
-    outb(0x3C8, 0);
-    for (k = 0; k < 256; k++)
-        outb(0x3C9, m->vk_dac[k][0]), outb(0x3C9, m->vk_dac[k][1]), outb(0x3C9, m->vk_dac[k][2]);
+    nds_run(back_card, m);                      /* (the frame buffer and the DAC: the VM thread's) */
     memset(&r, 0, sizeof r);
     r.eax = 0x4F07, r.ebx = 0x0000, r.ecx = m->vk_cx, r.edx = m->vk_cy;
     vesa_glos_call(m, &r, 0, 0);
