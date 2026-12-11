@@ -149,6 +149,9 @@ menu that would cross the screen's right edge or the task bar moves left or open
   button (`gui_toolbar_command`) show it and follow it; the shortcut is the command's, menu bar or none.
   The window's `on_update` is asked which commands can be used now before a menu opens, before a shortcut is
   looked up and before a toolbar is drawn; `on_command` is told the id wherever it came from.
+  `gui_post_command` (public since 2026-12-11) runs a command once the event or idle turn under way is over,
+  in order, eight waiting at most: a menu's choice is run so, and an app's own work that must not run inside
+  the caller (the Web Reader's question from a page that came in its idle turn).
 - **Menus** have icons where their commands do, a tick or (for one of a group) a dot, and submenus
   (`gui_menu_sub`): the open menus are a stack, a choice closes them all, Left or Esc goes back one.
 - **The toolbar** (`gui_toolbar`) is under the menu bar: icons, texts beside them if asked, a command with no

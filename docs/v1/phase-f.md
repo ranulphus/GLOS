@@ -1749,8 +1749,10 @@ the small web.
   reader's own page), Ctrl+W closes one (the last ends the reader), Ctrl+Tab and Ctrl+PgUp/PgDn go between them;
   a link pressed with Ctrl (Ctrl+Enter on one reached by Tab; Ctrl and a click) opens in a tab of its own. Eight
   at most; a tab's forms are made only when its page has one (16 of them are 130 KB). The address, status bar
-  and title are the shown tab's. The rich view now takes Ctrl+Enter on a link too (sdk/gui/rich.c), and the host
-  shim's `chord` knows ctrl, shift and alt (as Loop A's GuiDriver does).
+  and title are the shown tab's. What the desktop's side lacked was added there, not worked round in the
+  reader (the owner, 2026-12-11): the rich view takes Ctrl+Enter on a link (sdk/gui/rich.c); `gui_post_command`
+  is public, a queue of eight (the reader's questions run after its idle turn); the host shim's `glos_keys` says
+  the modifiers held, as GLOS's does; `chord` knows ctrl, shift and alt on both players.
 - **Tests:** `gemtext_test` (host, 26 checks: every gemtext line, menus of every kind, headers, gopher: URLs, the
   escape, 4000 random inputs through the converters and the HTML reader); `tests/gui/web-tabs.txt` (a new tab,
   an address typed in it, Ctrl+PgUp back to the first as it was, Ctrl+Enter on a link, Ctrl+W, Back in a tab's

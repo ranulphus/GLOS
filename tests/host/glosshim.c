@@ -221,6 +221,9 @@ int glos_keys(struct glos_keys *k)
     memset(k, 0, sizeof *k);
     k->size = sizeof *k;
     memcpy(k->down, chord_down, sizeof k->down);
+    k->mods = (GLOS_KEY_DOWN(k, 0x2A) || GLOS_KEY_DOWN(k, 0x36) ? GLOS_MOD_SHIFT : 0u)     /* (as GLOS's: the */
+            | (GLOS_KEY_DOWN(k, 0x1D) || GLOS_KEY_DOWN(k, 0x11D) ? GLOS_MOD_CTRL : 0u)   /* modifiers of the keys */
+            | (GLOS_KEY_DOWN(k, 0x38) || GLOS_KEY_DOWN(k, 0x138) ? GLOS_MOD_ALT : 0u);   /* held: kernel/wm deskin) */
     return 0;
 }
 

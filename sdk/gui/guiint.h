@@ -131,7 +131,6 @@ void gui_show_nofocus(struct gui_window *w, int sx, int sy);   /* (core.c) a pop
 int gui_menubar_key(struct gui_window *w, struct gui_ev *e, int late);  /* Alt+letter, F10, shortcuts: 1 taken.
                                            late 0: before the focus has the key (shortcuts with Ctrl or Alt); 1: after
                                            it has left it (those without) */
-void gui_post_command(struct gui_window *w, int id);    /* w's on_command(id), then */
 void gui_popdown_all(void);
 int gui_menubar_height(struct gui_menubar *b);
 

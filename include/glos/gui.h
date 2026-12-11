@@ -602,6 +602,11 @@ unsigned gui_command_state(struct gui_window *w, int id);      /* GUI_CS_ */
 #define GUI_CS_OFF     1                /* it can't be used now */
 #define GUI_CS_CHECKED 2
 #define GUI_CS_RADIO   4
+/* (2026-12-11) w's on_command(id) run once the event or idle turn under way is over, as a menu's choice is (after
+   its menu has gone): for what is not to be done inside the caller, a modal dialog wanted by an idle function or a
+   widget's event (the Web Reader's question from a fetch that came). In order; eight may wait: 0, or -1 when they
+   do already. */
+int gui_post_command(struct gui_window *w, int id);
 
 /* ---- the toolbar (toolkit 2; docs/v1/toolkit-2.md 7): a bar under the menu bar whose buttons show commands:
    an icon (and the text, if asked for; the text alone where a command has no icon), greyed while the command

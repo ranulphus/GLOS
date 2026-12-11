@@ -38,7 +38,7 @@
 #endif
 
 enum { C_BACK = 1, C_FORWARD, C_RELOAD, C_STOP, C_HOME, C_ADDRESS, C_OPEN, C_EXIT, C_FIND, C_FINDNEXT, C_FINDPREV, C_MARK,
-       C_MARKS, C_READER, C_MARK_RENAME, C_NEWTAB, C_CLOSETAB, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
+       C_MARKS, C_READER, C_MARK_RENAME, C_NEWTAB, C_CLOSETAB, C_PENDING, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
 #define MENU_MARKS 20                   /* (the bookmarks the menu lists: the first so many) */
 
 #define PAGE_MAX (2ul << 20)            /* a page's bytes kept at most */
@@ -1424,19 +1424,17 @@ static void go_typed(const char *typed)
 }
 
 /* (phase F) Gemini and Gopher: a page that asks for words (a capsule's 1x, a Gopher search), or a capsule whose
-   certificate isn't the one kept for it: asked of the user from an idle turn of its own, not from tick's. */
+   certificate isn't the one kept for it: asked of the user once tick's turn is over (C_PENDING, posted). */
 static struct webget *pending;
 static char pending_url[1024];
 static int pending_push;
 
-static void pending_turn(void *arg)
+static void pending_turn(void)
 {
     struct webget *g = pending;
     char base[1024], words[512], esc[1600], next[1700], t[700], *cut;
     int sensitive = 0, push = pending_push, ok;
     const char *ask;
-    (void)arg;
-    gui_idle(pending_turn, NULL, 0);
     pending = NULL;
     if (!g)
         return;
@@ -1523,7 +1521,7 @@ static void tick_page(void)             /* P's page on its way: how far, and whe
         pending = P->getting, pending_push = P->getting_push;         /* (asked of the user once this turn is over) */
         snprintf(pending_url, sizeof pending_url, "%s", P->getting_url);
         P->getting = NULL;
-        gui_idle(pending_turn, NULL, 1);
+        gui_post_command(win, C_PENDING);
         return;
     }
     if (state > 0) {
@@ -1774,6 +1772,9 @@ static void command(struct gui_window *w, int id)
     case C_STOP:
         stop();
         break;
+    case C_PENDING:
+        pending_turn();
+        break;
     case C_NEWTAB:
         if (tab_new())
             go("about:home", 1);
@@ -1827,8 +1828,7 @@ static void view_on(struct gui_widget *w, int what)
         snprintf(url, sizeof url, "%s", link);  /* (the link's text is the document's, which is about to go) */
         memset(&k, 0, sizeof k);
         k.size = sizeof k;
-        if (glos_keys(&k) == 0 && ((k.mods & GLOS_MOD_CTRL) || GLOS_KEY_DOWN(&k, 0x1D) || GLOS_KEY_DOWN(&k, 0x11D))
-            && strncmp(url, "about:", 6)) {
+        if (glos_keys(&k) == 0 && (k.mods & GLOS_MOD_CTRL) && strncmp(url, "about:", 6)) {
             if (tab_new()) {                    /* (Ctrl and a link, pressed or Enter: in a tab of its own) */
                 say("link in a new tab");
                 go(url, 1);

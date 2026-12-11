@@ -18,8 +18,9 @@ const struct gfx_font *gui_font = &gfx_font_ui, *gui_bold = &gfx_font_bold, *gui
 static struct {
     struct gui_window *wins;
     int quit, code;
-    struct gui_window *cmd_win;         /* a command to run when the event is done (gui_post_command) */
-    int cmd_id, cmd;
+    struct { struct gui_window *w; int id; } cmd[8];   /* commands to run when the event is done, in order
+                                                           (gui_post_command) */
+    int ncmd;
     struct gui_window *modal;           /* the innermost modal window */
     struct { struct gui_widget *w; unsigned ms, due; } timer[MAX_TIMERS];
     struct { void (*fn)(void *); void *arg; unsigned ms, due; } idle[MAX_IDLE];
@@ -1507,11 +1508,12 @@ void gui_close_later(struct gui_window *w)
     }
 }
 
-void gui_post_command(struct gui_window *w, int id)
+int gui_post_command(struct gui_window *w, int id)
 {
-    G.cmd_win = w;
-    G.cmd_id = id;
-    G.cmd = 1;
+    if (G.ncmd == (int)(sizeof G.cmd / sizeof G.cmd[0]))
+        return -1;
+    G.cmd[G.ncmd].w = w, G.cmd[G.ncmd++].id = id;
+    return 0;
 }
 
 static void after_event(void)
@@ -1525,12 +1527,14 @@ static void after_event(void)
         w->closing = 0;
         gui_close(w);
     }
-    if (G.cmd) {
-        G.cmd = 0;
-        for (w = G.wins; w && w != G.cmd_win; w = w->next)
+    while (G.ncmd) {                            /* (in order; one may post more, run after it) */
+        struct gui_window *cw = G.cmd[0].w;
+        int id = G.cmd[0].id;
+        memmove(G.cmd, G.cmd + 1, (size_t)--G.ncmd * sizeof G.cmd[0]);
+        for (w = G.wins; w && w != cw; w = w->next)
             ;
         if (w && w->on_command && !w->closing)
-            w->on_command(w, G.cmd_id);
+            w->on_command(w, id);
     }
 }
 
