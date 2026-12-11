@@ -48,7 +48,12 @@ two += b"0 G 0.5 w " + b" ".join(b"%d 560 m %d 600 l S" % (72 + 12 * i, 72 + 12 
 two += b"BT /F4 11 Tf 72 80 Td (Page 2) Tj ET\n"
 fonts = b"<< /F1 6 0 R /F2 7 0 R /F3 8 0 R /F4 9 0 R /F5 10 0 R >>"
 
-def guide(lock=None):
+def guide_objs():
+    """the guide's objects, as they are"""
+    return guide(None, objects=True)
+
+
+def guide(lock=None, objects=False):
     """the file's objects: as they are, or locked"""
     L = (lambda n, data: lock.data(n, data)) if lock else (lambda n, data: data)
     T = (lambda n, text: lock.string(n, text)) if lock else (lambda n, text: b"(" + text + b")")
@@ -71,6 +76,8 @@ def guide(lock=None):
         14: b"<< /Title " + T(14, b"The shapes") + b" /Parent 13 0 R /Dest [3 0 R /XYZ 72 520 0] >>",
         15: b"<< /Title " + T(15, b"The Second Page") + b" /Parent 12 0 R /Prev 13 0 R /A << /S /GoTo /D [4 0 R /Fit] >> >>",
     }
+    if objects:
+        return objs
     if not lock:
         return pdf(objs)
     objs[16] = lock.dictionary()
@@ -78,7 +85,20 @@ def guide(lock=None):
     return pdf(objs, b"/Encrypt 16 0 R /ID [<%s> <%s>]" % (ident, ident))
 
 
+def links():
+    """(2026-12-11) LINKS.PDF: the guide with links on its first page, in this order: its title to the second page (a
+    destination), the box to the last page (a named action), "Page 1" at its foot to a Gopher address (one nobody
+    answers: the Web Reader's page that it couldn't be had, on Loop A)"""
+    objs = dict((n, o) for n, o in guide_objs().items())
+    objs[3] = b"<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [16 0 R 17 0 R 18 0 R] >>"
+    objs[16] = b"<< /Type /Annot /Subtype /Link /Rect [72 695 420 730] /Border [0 0 0] /Dest [4 0 R /Fit] >>"
+    objs[17] = b"<< /Type /Annot /Subtype /Link /Rect [72 435 192 525] /Border [0 0 0] /A << /S /Named /N /LastPage >> >>"
+    objs[18] = b"<< /Type /Annot /Subtype /Link /Rect [72 76 130 94] /Border [0 0 0] /A << /S /URI /URI (gopher://10.0.2.2:1/) >> >>"
+    return pdf(objs)
+
+
 open(os.path.join(here, "GUIDE.PDF"), "wb").write(guide())
+open(os.path.join(here, "LINKS.PDF"), "wb").write(links())
 open(os.path.join(here, "OPENLOCK.PDF"), "wb").write(guide(pdf_lock.Lock(4, 4, 128, "aes")))
 open(os.path.join(here, "LOCKED.PDF"), "wb").write(guide(pdf_lock.Lock(4, 4, 128, "aes", user=b"secret")))
 print(here)

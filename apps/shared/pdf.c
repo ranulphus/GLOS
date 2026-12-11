@@ -1535,3 +1535,59 @@ char *pdf_text_string(const struct pdf_obj *o)
     *p = 0;
     return t;
 }
+
+/* ---- (2026-12-11) a page's place: its box (CropBox, else MediaBox) and how it is turned; its points as shown */
+
+int pdf_page_box(struct pdf *d, struct pdf_obj *page, double box[4], int *turn)
+{
+    struct pdf_obj *b = pdf_page_attr(d, page, "CropBox");
+    int i;
+    if (!pdf_is(b, PDF_ARRAY) || b->n < 4)
+        b = pdf_page_attr(d, page, "MediaBox");
+    box[0] = box[1] = 0, box[2] = 612, box[3] = 792;
+    if (pdf_is(b, PDF_ARRAY) && b->n >= 4)
+        for (i = 0; i < 4; i++)
+            box[i] = pdf_num(pdf_item(d, b, (unsigned)i), box[i]);
+    if (box[0] > box[2]) {
+        double t = box[0];
+        box[0] = box[2], box[2] = t;
+    }
+    if (box[1] > box[3]) {
+        double t = box[1];
+        box[1] = box[3], box[3] = t;
+    }
+    if (!(box[2] - box[0] >= 1 && box[2] - box[0] < 20000 && box[3] - box[1] >= 1 && box[3] - box[1] < 20000))
+        box[0] = box[1] = 0, box[2] = 612, box[3] = 792;
+    *turn = (int)(((pdf_int(pdf_page_attr(d, page, "Rotate"), 0) % 360) + 360) % 360) / 90;
+    return 0;
+}
+
+/* The page's points to the device's pixels at `scale`: its top left at the top left, as it is turned. */
+void pdf_page_ctm(const double box[4], int turn, double scale, double m[6])
+{
+    switch (turn) {
+    case 1:
+        m[0] = 0, m[1] = scale, m[2] = scale, m[3] = 0, m[4] = -box[1] * scale, m[5] = -box[0] * scale;
+        break;
+    case 2:
+        m[0] = -scale, m[1] = 0, m[2] = 0, m[3] = scale, m[4] = box[2] * scale, m[5] = -box[1] * scale;
+        break;
+    case 3:
+        m[0] = 0, m[1] = -scale, m[2] = -scale, m[3] = 0, m[4] = box[3] * scale, m[5] = box[2] * scale;
+        break;
+    default:
+        m[0] = scale, m[1] = 0, m[2] = 0, m[3] = -scale, m[4] = -box[0] * scale, m[5] = box[3] * scale;
+    }
+}
+
+int pdf_page_matrix(struct pdf *d, unsigned n, double m[6])
+{
+    struct pdf_obj *page = pdf_page(d, n);
+    double box[4];
+    int turn;
+    if (!page)
+        return PDF_E_DAMAGED;
+    pdf_page_box(d, page, box, &turn);
+    pdf_page_ctm(box, turn, 1, m);
+    return PDF_OK;
+}

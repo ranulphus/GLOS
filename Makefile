@@ -264,7 +264,7 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -o build/host/hv_test tests/host/hv_test.c apps/shared/hvarena.c \
 	  apps/shared/hvgame.c apps/shared/hvarenas.c apps/shared/hvnet.c && build/host/hv_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdf_test tests/host/pdf_test.c apps/shared/pdf.c apps/shared/pdfnav.c \
-	  apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a \
+	  apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
 	  && build/host/pdf_test `python3 tests/host/pdf_cases.py build/host/pdfcases`
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdfdraw_test tests/host/pdfdraw_test.c apps/shared/pdfdraw.c \
 	  apps/shared/pdffont.c apps/shared/psfont.c apps/shared/ttf.c apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c \
@@ -339,11 +339,11 @@ APPS := notepad calc images term files monitor control paint mixer recorder play
 APP_HOST_FLAGS := -Ithird_party/stb
 define app_host
 build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
-                 kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h $$(APP_HOST_LIBS_$(1))
+                 kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h sdk/config/assoc.c $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
 	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -Dmain=app_main -c -o build/host/$(1)-app.o apps/$(1)/$(1).c
 	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -o $$@ build/host/$(1)-app.o $$(filter-out apps/$(1)/$(1).c,$$(wildcard apps/$(1)/*.c)) \
-	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) $$(APP_HOST_LIBS_$(1)) -lm
+	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) sdk/config/assoc.c $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
 APP_HOST_LIBS_term := tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c sdk/vga/vgapix.c
@@ -1234,7 +1234,7 @@ build/dj/GDBME.EXE: tests/dos/gdbme.c
 LIBGLOS_GFX := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/region.c \
                kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c
 LIBGLOS_SRCS := sdk/libglos/glos.c sdk/libglos/glosthr.c sdk/libglos/gloswrap.c sdk/libglos/socket.c
-LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c
+LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c sdk/config/assoc.c  # (assoc: 2026-12-11, apps' glos/assoc.h)
 LIBGLOS_VGA := sdk/vga/vgapix.c          # (N6e: a machine's picture made RGB, the kernel's own code: the Terminal's)
 LIBGLOS_OBJS := $(patsubst sdk/libglos/%.c,build/sdk/glos/%.o,$(LIBGLOS_SRCS)) \
                  $(patsubst sdk/config/%.c,build/sdk/glos/%.o,$(LIBGLOS_CFG)) \
@@ -1242,7 +1242,7 @@ LIBGLOS_OBJS := $(patsubst sdk/libglos/%.c,build/sdk/glos/%.o,$(LIBGLOS_SRCS)) \
                  $(foreach f,$(LIBGLOS_GFX),build/sdk/glos/gfx_$(basename $(notdir $(f))).o)
 build/sdk/libglos.a: $(LIBGLOS_SRCS) include/glos/glos.h include/glos/api.h include/glos/gfx.h include/glos/net.h \
                       $(LIBGLOS_GFX) $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h include/glos/cp.h \
-                      $(LIBGLOS_VGA) include/glos/vgapix.h
+                      $(LIBGLOS_VGA) include/glos/vgapix.h sdk/config/assoc.c include/glos/assoc.h
 	@mkdir -p build/sdk/glos
 	$(Q)rm -f $@
 	$(Q)set -e; for f in $(LIBGLOS_SRCS); do echo "  DJCC    $$f"; \

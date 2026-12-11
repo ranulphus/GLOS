@@ -1,0 +1,21 @@
+#loopa-run-only #pentium (GLOS starts the Web Reader through OPEN, which the host's player doesn't; the PDF Viewer's floor is a Pentium)
+# A PDF's web link opened (2026-12-11, the owner's "app basics"): LINKS.PDF's third link, a Gopher address, marked by
+# Tab and followed by Enter. GLOS's OPEN starts the Web Reader with it, as no [open] line says otherwise (API 2.24:
+# GLOS's own apps for kinds [open] sets nothing for); nobody answers at that address, so the Web Reader says it
+# couldn't be had. The Web Reader closed, then the PDF Viewer.
+run PDF.EXE C:\GLOS\LINKS.PDF
+wait "PDF Viewer"
+said PDF links 3 and 0
+key tab
+key tab
+key tab
+said PDF link 3 of 3 marked
+key enter
+said PDF link opened gopher://10.0.2.2:1/
+wait "The page could not be had - Web Reader"
+key alt+f4
+gone "The page could not be had - Web Reader"
+wait "PDF Viewer"
+key alt+f4
+gone "PDF Viewer"
+expect PDF link opened gopher://10.0.2.2:1/

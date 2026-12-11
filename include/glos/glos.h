@@ -169,8 +169,8 @@ glos_handle glos_notify(const char *title, const char *text, const char *action1
 int glos_point(unsigned what, struct glos_point *out);  /* where a part of the shell is (GLOS_POINT_) */
 int glos_help(const char *page);                        /* Help at a page (0: the app's own) */
 int glos_shell_show(unsigned what);                     /* (2.14) a part of the shell shown (GLOS_SHELL_LAUNCH) */
-/* A file or a link opened: with (a program) and verb (a verb's label of that program's) may be 0. The job's
-   number, or -1 (glos_error()). */
+/* A file or a link opened: with (a program) and verb (a verb's label of that program's) may be 0: the kind's
+   program ([open], or (2.24) GLOS's own app for it). The job's number, or -1 (glos_error()). */
 int glos_open(const char *path, const char *with, const char *verb);
 int glos_assoc_get(const char *kind, char *program, unsigned room);    /* the program that opens a kind ("" none) */
 int glos_assoc_set(const char *kind, const char *program);             /* (0: none) */

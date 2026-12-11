@@ -987,29 +987,6 @@ static void run(struct ctx *c, const unsigned char *bytes, unsigned long len, st
 
 /* ---- pages */
 
-static int page_box(struct pdf *d, struct pdf_obj *page, double box[4], int *turn)
-{
-    struct pdf_obj *b = pdf_page_attr(d, page, "CropBox");
-    int i;
-    if (!pdf_is(b, PDF_ARRAY) || b->n < 4)
-        b = pdf_page_attr(d, page, "MediaBox");
-    box[0] = box[1] = 0, box[2] = 612, box[3] = 792;
-    if (pdf_is(b, PDF_ARRAY) && b->n >= 4)
-        for (i = 0; i < 4; i++)
-            box[i] = pdf_num(pdf_item(d, b, (unsigned)i), box[i]);
-    if (box[0] > box[2]) {
-        double t = box[0];
-        box[0] = box[2], box[2] = t;
-    }
-    if (box[1] > box[3]) {
-        double t = box[1];
-        box[1] = box[3], box[3] = t;
-    }
-    if (!(box[2] - box[0] >= 1 && box[2] - box[0] < 20000 && box[3] - box[1] >= 1 && box[3] - box[1] < 20000))
-        box[0] = box[1] = 0, box[2] = 612, box[3] = 792;
-    *turn = (int)(((pdf_int(pdf_page_attr(d, page, "Rotate"), 0) % 360) + 360) % 360) / 90;
-    return 0;
-}
 
 int pdf_page_size(struct pdf *d, unsigned n, double *w, double *h)
 {
@@ -1019,11 +996,12 @@ int pdf_page_size(struct pdf *d, unsigned n, double *w, double *h)
     *w = 612, *h = 792;
     if (!page)
         return PDF_E_DAMAGED;
-    page_box(d, page, box, &turn);
+    pdf_page_box(d, page, box, &turn);
     *w = turn & 1 ? box[3] - box[1] : box[2] - box[0];
     *h = turn & 1 ? box[2] - box[0] : box[3] - box[1];
     return PDF_OK;
 }
+
 
 /* A page gone through: drawn into the canvas, or (letters not NULL) read for its text. */
 static int go_through(struct pdf *d, unsigned n, double scale, int ox, int oy, struct pdf_canvas *cv, struct pdf_letter **letters,
@@ -1039,26 +1017,9 @@ static int go_through(struct pdf *d, unsigned n, double scale, int ox, int oy, s
     if (!(c = calloc(1, sizeof *c)))
         return PDF_E_MEMORY;
     c->d = d, c->c = cv, c->text = letters != NULL;
-    page_box(d, page, box, &turn);
+    pdf_page_box(d, page, box, &turn);
     w = box[2] - box[0], h = box[3] - box[1];
-    /* the page's points to the device's pixels: its top left at the top left, as it is turned */
-    switch (turn) {
-    case 1:
-        c->g.ctm[0] = 0, c->g.ctm[1] = scale, c->g.ctm[2] = scale, c->g.ctm[3] = 0;
-        c->g.ctm[4] = -box[1] * scale, c->g.ctm[5] = -box[0] * scale;
-        break;
-    case 2:
-        c->g.ctm[0] = -scale, c->g.ctm[1] = 0, c->g.ctm[2] = 0, c->g.ctm[3] = scale;
-        c->g.ctm[4] = box[2] * scale, c->g.ctm[5] = -box[1] * scale;
-        break;
-    case 3:
-        c->g.ctm[0] = 0, c->g.ctm[1] = -scale, c->g.ctm[2] = -scale, c->g.ctm[3] = 0;
-        c->g.ctm[4] = box[3] * scale, c->g.ctm[5] = box[2] * scale;
-        break;
-    default:
-        c->g.ctm[0] = scale, c->g.ctm[1] = 0, c->g.ctm[2] = 0, c->g.ctm[3] = -scale;
-        c->g.ctm[4] = -box[0] * scale, c->g.ctm[5] = box[3] * scale;
-    }
+    pdf_page_ctm(box, turn, scale, c->g.ctm);       /* (the page's points to the device's pixels) */
     c->g.ctm[4] -= ox, c->g.ctm[5] -= oy;
     c->g.fill = c->g.stroke = 0, c->g.fill_alpha = c->g.stroke_alpha = 1, c->g.width = 1, c->g.th = 1;
     c->g.clip[0] = -ox, c->g.clip[1] = -oy;

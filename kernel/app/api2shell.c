@@ -415,7 +415,10 @@ static int open_call(struct app *a, struct trapframe *tf)
         ksnprintf(cmd, sizeof cmd, "%s", path);         /* (DOS runs it itself) */
         goto run;
     } else if (!have_kind || kcfg_get("open", kind, prog, sizeof prog) <= 0 || !prog[0]) {
-        return a2_fail(tf, GLOS_E_NOT_FOUND);   /* (nothing is set to open its kind) */
+        const char *def = have_kind ? assoc_default(kind) : 0;
+        if (!def)                               /* (nothing is set to open its kind, and no app of GLOS's does) */
+            return a2_fail(tf, GLOS_E_NOT_FOUND);
+        ksnprintf(prog, sizeof prog, "%s", def);        /* (2.24: GLOS's own app for it) */
     }
     if (assoc_command(prog, path, dir, cmd, sizeof cmd) < 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);

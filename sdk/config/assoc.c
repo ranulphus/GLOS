@@ -18,7 +18,38 @@ static int starts(const char *s, const char *with)     /* (letters in either cas
     return !*with;
 }
 
-int assoc_link(const char *path) { return starts(path, "http://") || starts(path, "https://"); }
+int assoc_link(const char *path)
+{
+    return starts(path, "http://") || starts(path, "https://") || starts(path, "gemini://") || starts(path, "gopher://");
+}
+
+/* (API 2.24) What GLOS's own apps open, for a kind [open] says nothing of: the program beside GLOS.EXE. */
+const char *assoc_default(const char *kind)
+{
+    static const struct { const char *kinds, *program; } d[] = {
+        { ".URL .HTM", "WEB.EXE" },
+        { ".TXT .LOG .MD .INI .CFG .DIZ", "NOTEPAD.EXE" },
+        { ".PNG .JPG .BMP .GIF .TGA .PCX .PPM .PGM .PNM", "IMAGES.EXE" },
+        { ".PDF", "PDF.EXE" },
+        { ".WAV .MOD .S3M .XM .MID .RMI .MP3 .MP2 .OGG .M3U", "PLAYER.EXE" },
+    };
+    unsigned i;
+    int n = len(kind);
+    if (n < 2 || n > 4 || kind[0] != '.')
+        return 0;
+    for (i = 0; i < sizeof d / sizeof d[0]; i++) {
+        const char *k = d[i].kinds;
+        while (*k) {                            /* each of the kinds, a blank between */
+            int m = 0;
+            while (k[m] && k[m] != ' ')
+                m++;
+            if (m == n && starts(k, kind))
+                return d[i].program;
+            k += m + (k[m] == ' ');
+        }
+    }
+    return 0;
+}
 
 int assoc_kind(const char *path, char *out)
 {

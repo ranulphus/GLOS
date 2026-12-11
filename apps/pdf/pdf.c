@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glos/assoc.h>
 #include <glos/gui.h>
 
 #include "../shared/pdfdraw.h"
@@ -377,10 +378,199 @@ static void cont_tick(void *arg)
     }
 }
 
+/* ---- (2026-12-11) links: the page shown's (and in continuous or two-page view the next's), read with its picture.
+   The pointer over one is a hand and the status bar says where it leads; a press and its release on one follow it
+   (the moving tool's: Select Text's left button chooses text, as ever). Tab and Shift+Tab mark the page shown's one
+   after another as found words are, Enter follows the one marked, Esc leaves it; past the last, Tab goes on to the
+   next widget. A page of the file is shown; an address elsewhere GLOS opens (SHELL's OPEN: the Web Reader, by API
+   2.24's own apps where [open] says nothing). */
+static struct pdf_link *plinks[2];
+static unsigned nplinks[2];
+static int first_w, first_h;            /* the page shown's picture (the next's beside it, or under it at split_y) */
+static int link_k = -1;                 /* the link of the page shown Tab has marked, or -1 */
+static const struct pdf_link *pressed;  /* a press on a link: followed if let go on it */
+static int over_link;                   /* the pointer is over one: the hand */
+
+static void links_forget(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        pdf_links_free(plinks[i], nplinks[i]);
+        plinks[i] = NULL, nplinks[i] = 0;
+    }
+    link_k = -1, pressed = NULL;
+}
+
+static void links_read(void)            /* (the pictures made: their pages' links) */
+{
+    unsigned i;
+    links_forget();
+    if (!doc)
+        return;
+    lock();
+    for (i = 0; i < 2; i++)
+        if (i == 0 || (comp && page + 1 < pdf_pages(doc)))
+            pdf_links(doc, page + i, &plinks[i], &nplinks[i]);
+    unlock();
+    if (nplinks[0] || nplinks[1])
+        say("links %u and %u", nplinks[0], nplinks[1]);
+}
+
+/* The link at the picture's point x, y (on the page shown, or the next beside or under it), or NULL. */
+static const struct pdf_link *link_at(int x, int y)
+{
+    double s = zoom / 100.0, px, py;
+    unsigned i, k;
+    for (k = 0; k < 2; k++) {
+        if (k == 0) {
+            if (x < 0 || y < 0 || x >= first_w || y >= first_h)
+                continue;
+            px = x / s, py = y / s;
+        } else if (two) {
+            if (x < first_w + CONT_GAP)
+                continue;
+            px = (x - first_w - CONT_GAP) / s, py = y / s;
+        } else {
+            if (!split_y || y < split_y)
+                continue;
+            px = x / s, py = (y - split_y) / s;
+        }
+        for (i = 0; i < nplinks[k]; i++)
+            if (px >= plinks[k][i].x0 && px < plinks[k][i].x1 && py >= plinks[k][i].y0 && py < plinks[k][i].y1)
+                return &plinks[k][i];
+    }
+    return NULL;
+}
+
+static void link_say(const struct pdf_link *l)  /* where it leads, in the status bar */
+{
+    char t[300];
+    if (l->uri)
+        snprintf(t, sizeof t, GUI_T("Link: %.250s"), l->uri);
+    else
+        snprintf(t, sizeof t, GUI_T("Link: page %ld"), l->page + 1);
+    gui_set_text(status, t);
+}
+
+static void go(long to);
+
+static void link_follow(const struct pdf_link *l)
+{
+    char uri[300], t[320];
+    long to = l->page;
+    if (!l->uri) {
+        say("link to page %ld", to + 1);
+        go(to);                                 /* (the page's links are read again: l is gone) */
+        return;
+    }
+    snprintf(uri, sizeof uri, "%s", l->uri);
+    if (!assoc_link(uri)) {                     /* (mailto:, file:, javascript: ... not GLOS's to open) */
+        say("link not opened %s", uri);
+        snprintf(t, sizeof t, GUI_T("Not opened here: %.240s"), uri);
+        gui_set_text(status, t);
+    } else if (glos_open(uri, NULL, NULL) < 0) {
+        say("link refused %s", uri);
+        snprintf(t, sizeof t, GUI_T("Nothing opens links: %.240s"), uri);
+        gui_set_text(status, t);
+    } else {
+        say("link opened %s", uri);
+    }
+}
+
+static void show_status(void);
+
+static void link_mark(void)             /* the link Tab chose: marked (what was found is unmarked), and in sight */
+{
+    const struct pdf_link *l = &plinks[0][link_k];
+    double s = zoom / 100.0;
+    int x0 = (int)floor(l->x0 * s), y0 = (int)floor(l->y0 * s), x1 = (int)ceil(l->x1 * s), y1 = (int)ceil(l->y1 * s);
+    hit = -1, sel_a = sel_b = -1;
+    unmark();
+    mark(x0, y0, x1, y1);
+    gui_cview_scroll(view, x0 > view->r.w - 80 ? x0 - 40 : 0, y0 > view->r.h / 3 ? y0 - view->r.h / 3 : 0);
+    gui_damage(view);
+    link_say(l);
+    say("link %d of %u marked", link_k + 1, nplinks[0]);
+}
+
+static void link_unmark(void)
+{
+    link_k = -1;
+    unmark();
+    gui_damage(view);
+    show_status();
+}
+
+static void pointer_shape(void)
+{
+    gui_cview_cursor(view, over_link ? GLOS_CURSOR_HAND : text_tool ? GLOS_CURSOR_TEXT : GLOS_CURSOR_MOVE);
+}
+
+/* The links' share of the view's events: 1 taken. */
+static int link_event(struct gui_ev *e, int x, int y)
+{
+    const struct pdf_link *l;
+    if (!doc)
+        return 0;
+    if (e->type == GUI_EV_KEY && e->key == GUI_K_TAB && !(e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))) {
+        int back = (e->mods & GLOS_MOD_SHIFT) != 0;
+        if (!nplinks[0])
+            return 0;
+        link_k = link_k < 0 ? (back ? (int)nplinks[0] - 1 : 0) : link_k + (back ? -1 : 1);
+        if (link_k < 0 || link_k >= (int)nplinks[0]) {
+            link_unmark();                      /* (past the page's last: on to the next widget) */
+            return 0;
+        }
+        link_mark();
+        return 1;
+    }
+    if (e->type == GUI_EV_KEY && link_k >= 0 && !e->mods && (e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER)) {
+        link_follow(&plinks[0][link_k]);
+        return 1;
+    }
+    if (e->type == GUI_EV_KEY && link_k >= 0 && e->key == GUI_K_ESC) {
+        link_unmark();
+        return 1;
+    }
+    if (text_tool)                              /* (Select Text: the left button chooses text) */
+        return 0;
+    if (e->type == GUI_EV_MOVE) {
+        l = link_at(x, y);
+        if ((l != NULL) != over_link) {
+            over_link = l != NULL;
+            pointer_shape();
+            if (l) {
+                link_say(l);
+                if (l->uri)
+                    say("over a link to %s", l->uri);
+                else
+                    say("over a link to page %ld", l->page + 1);
+            } else {
+                show_status();
+            }
+        }
+        return 0;
+    }
+    if (e->type == GUI_EV_PRESS && e->button == 1 && (l = link_at(x, y)) != NULL) {
+        pressed = l;                            /* (taken: the picture isn't moved) */
+        return 1;
+    }
+    if (e->type == GUI_EV_RELEASE && pressed) {
+        const struct pdf_link *p = pressed;
+        pressed = NULL;
+        if ((l = link_at(x, y)) == p)
+            link_follow(l);
+        return 1;
+    }
+    return 0;
+}
+
 static int view_mouse(struct gui_widget *w, struct gui_ev *e, int x, int y)
 {
     long k;
     (void)w;
+    if (link_event(e, x, y))
+        return 1;
     if (cont && doc && page > 0 && !(e->type == GUI_EV_KEY && e->mods)
         && ((e->type == GUI_EV_KEY && (e->key == GUI_K_UP || e->key == GUI_K_PGUP)) || (e->type == GUI_EV_WHEEL && e->wheel > 0))) {
         int sx, sy, vh;
@@ -657,6 +847,8 @@ static void draw_page(void)             /* the page into its picture, at the zoo
         gui_image_view_set(view, px, pw, ph, pw);
         bitmap = px, bw = pw, bh = ph;
     }
+    first_w = pw, first_h = ph;                 /* (2026-12-11: its links, as they lie on the pictures) */
+    links_read();
     gui_cview_zoom(view, 100);
     gui_cview_scroll(view, keep_x > 0 ? keep_x : 0, keep_y > 0 ? keep_y : 0);
     keep_x = keep_y = -1;
@@ -674,6 +866,8 @@ static void forget(void)                /* the file and its pictures let go (the
 {
     free(comp), comp = NULL, split_y = 0;
     marks_forget();
+    links_forget();
+    over_link = 0;
     free(letters);
     letters = NULL, nletters = 0, have_letters = 0, hit = -1, sel_a = sel_b = -1;
     pdf_marks_free(toc, ntoc);
@@ -1024,7 +1218,8 @@ static void command(struct gui_window *w, int id)
         text_tool = !text_tool;
         gui_cview_style(view, GUI_CV_CENTRE | GUI_CV_RING | (text_tool ? GUI_CV_TOOLS : 0), 0);   /* (the left button: the
                                                    app's, not the view's pan) */
-        gui_cview_cursor(view, text_tool ? GLOS_CURSOR_TEXT : GLOS_CURSOR_MOVE);
+        over_link = 0;
+        pointer_shape();
         say("select text %s", text_tool ? "on" : "off");
         break;
     case C_FIND:

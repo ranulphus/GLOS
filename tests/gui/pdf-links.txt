@@ -1,0 +1,39 @@
+#pentium (the PDF Viewer's floor is a Pentium: not on the 486)
+# The PDF Viewer's links (apps/pdf; 2026-12-11, the owner's "app basics"): LINKS.PDF (tests/gui/mkpdf.py: the guide
+# with three links on its first page) and its links read with the page. Tab marks the first (the title, to the
+# second page) and Enter follows it; Ctrl+Home back; Tab, Tab and Shift+Tab: the second, then the first again; Esc
+# leaves it; the third (a Gopher address) marked, and Tab past it goes on (Shift+Tab back, PgUp to the page's top);
+# the second followed by a press and its
+# release on it (the red box: to the last page), the pointer resting on it first (a hand, and where it leads said).
+# The web link is opened on Loop A by pdf-weblink.txt.
+run PDF.EXE C:\GLOS\LINKS.PDF
+wait "PDF Viewer"
+said PDF opened LINKS.PDF pages=2
+said PDF links 3 and 0
+key tab
+said PDF link 1 of 3 marked
+key enter
+said PDF link to page 2
+key ctrl+home
+said PDF links 3 and 0
+key tab
+key tab
+said PDF link 2 of 3 marked
+key shift+tab
+said PDF link 1 of 3 marked
+key esc
+key tab
+key tab
+key tab
+said PDF link 3 of 3 marked
+key tab
+key shift+tab
+key pgup
+move "PDF Viewer" 270 260
+said PDF over a link to page 2
+click "PDF Viewer" 270 260
+said PDF link to page 2
+said PDF page 2 of 2 423x547 at 69%
+key alt+f4
+gone "PDF Viewer"
+expect PDF end

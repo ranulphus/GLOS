@@ -21,4 +21,18 @@ void pdf_marks_free(struct pdf_mark *m, unsigned count);
    file's lists of them (the catalog's Dests, or its tree of names). -1: none. */
 long pdf_dest_page(struct pdf *d, struct pdf_obj *dest);
 
+/* (2026-12-11) A page's links (its annotations of the kind Link): each a rectangle on the page as shown at one pixel
+   to the point (pdf_page_matrix: as pdf_letter's), and where it leads: a page of this file's (a destination, a
+   GoTo, or a named NextPage, PrevPage, FirstPage or LastPage), or an address elsewhere (a URI action). One that
+   leads nowhere the reader can go (another file, a program, JavaScript) is left out. */
+struct pdf_link {
+    float x0, y0, x1, y1;               /* x0 <= x1, y0 <= y1 */
+    long page;                          /* from 0; -1: elsewhere (uri) */
+    char *uri;                          /* the address (malloc'd), or NULL */
+};
+/* Page n's: malloc'd (pdf_links_free), *count of them, in the page's order; at most 500. PDF_OK, PDF_E_MEMORY, or
+   PDF_E_DAMAGED: no such page. */
+int pdf_links(struct pdf *d, unsigned n, struct pdf_link **links, unsigned *count);
+void pdf_links_free(struct pdf_link *l, unsigned count);
+
 #endif

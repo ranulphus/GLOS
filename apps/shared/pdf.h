@@ -54,6 +54,14 @@ struct pdf_obj *pdf_catalog(struct pdf *d);
 /* Which page (from 0) object `num` is, by its place in the tree of pages; -1: none of that tree's. */
 long pdf_page_number(struct pdf *d, unsigned num);
 
+/* (2026-12-11) A page's box (its CropBox, else MediaBox, ordered; 612 by 792 for none or nonsense) and its turn (Rotate
+   in quarters, 0 to 3); the matrix from its points to the page as shown at `scale` pixels to the point (the top left
+   the origin, y down); and that at one pixel to the point for page n (pdf_letter's, pdf_link's): x' = m0 x + m2 y +
+   m4, y' = m1 x + m3 y + m5. PDF_OK, or PDF_E_DAMAGED: no such page. */
+int pdf_page_box(struct pdf *d, struct pdf_obj *page, double box[4], int *turn);
+void pdf_page_ctm(const double box[4], int turn, double scale, double m[6]);
+int pdf_page_matrix(struct pdf *d, unsigned n, double m[6]);
+
 /* Objects. Every object given here is the document's and stays good until pdf_trim or pdf_close. A reference is
    followed (to PDF_NULL where it leads nowhere); NULL is taken as a null object: these never fail. */
 struct pdf_obj *pdf_object(struct pdf *d, unsigned num);        /* object num, or NULL */

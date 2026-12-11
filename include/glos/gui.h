@@ -801,7 +801,9 @@ void gui_cview_get_scroll(struct gui_widget *w, int *doc_x, int *doc_y, int *doc
 void gui_cview_scale(struct gui_widget *w, int num, int den);  /* exactly num/den: an app's own zoom steps */
 void gui_cview_get_scale(struct gui_widget *w, int *num, int *den);
 void gui_cview_on_event(struct gui_widget *w, int (*event)(struct gui_widget *, struct gui_ev *, int x, int y));
-                                        /* the app's, before the view's own (the image view's keys); nonzero: taken */
+                                        /* the app's, before the view's own (the image view's keys; and
+                                           (2026-12-11) its left button's press, which then moves no picture: a
+                                           link pressed); nonzero: taken */
 /* (toolkit 2) An image view: a canvas view of a picture (00RRGGBBh pixels, kept, not copied), fitted or at a zoom
    (gui_cview_zoom), centred; the left button pans it; + and - zoom, 0 fits, 1 shows it at its size. */
 struct gui_widget *gui_image_view(struct gui_widget *parent);

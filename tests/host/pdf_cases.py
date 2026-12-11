@@ -482,4 +482,22 @@ nav = {
     32: b"<< /Limits [(n) (z)] /Names [(sec.1.1) [5 0 R /Fit] (sec.1.2) << /D [6 0 R /FitH 100] >>] >>",
 }
 write("nav.pdf", classic(nav, 1)[0])
+
+# ---- (2026-12-11) links (apps/shared/pdfnav.c's pdf_links): nav.pdf's pages, the first with links of every kind (a
+#      destination written out, a GoTo by a name in the tree, a URI with blanks round it, a NextPage, a name in the
+#      catalog's Dests, a rectangle written backwards) and what is no link to follow (a Launch, a Text note, a
+#      destination leading nowhere); the fourth turned a quarter with a PrevPage
+links = dict(nav)
+links[4] = b"<< /Type /Page /Parent 3 0 R /Contents 10 0 R /Annots [40 0 R 41 0 R 42 0 R 43 0 R 44 0 R 45 0 R 46 0 R 47 0 R] >>"
+links[8] = b"<< /Type /Page /Parent 7 0 R /Contents 10 0 R /Rotate 90 /Annots [48 0 R] >>"
+links[40] = b"<< /Type /Annot /Subtype /Link /Rect [20 150 120 170] /Dest [8 0 R /Fit] >>"
+links[41] = b"<< /Type /Annot /Subtype /Link /Rect [120 30 20 10] /A << /S /GoTo /D (sec.1.1) >> >>"
+links[42] = b"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI ( http://example.invalid/page ) >> >>"
+links[43] = b"<< /Type /Annot /Subtype /Link /Rect [200 100 250 120] /A << /S /Named /N /NextPage >> >>"
+links[44] = b"<< /Type /Annot /Subtype /Link /Rect [0 0 50 50] /A << /S /Launch /F (RUN.EXE) >> >>"
+links[45] = b"<< /Type /Annot /Subtype /Text /Rect [0 0 50 50] /Contents (A note) >>"
+links[46] = b"<< /Type /Annot /Subtype /Link /Rect [250 150 290 190] /Dest /Old >>"
+links[47] = b"<< /Type /Annot /Subtype /Link /Rect [100 100 110 110] /Dest (nowhere) >>"
+links[48] = b"<< /Type /Annot /Subtype /Link /Rect [0 0 100 50] /A << /S /Named /N /PrevPage >> >>"
+write("links.pdf", classic(links, 1)[0])
 print(out)

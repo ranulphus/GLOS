@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 23           /* (2.23: WIN's EMBED shows a window that is hidden as it is taken in, inside its host
+#define GLOS_MINOR 24           /* (2.24: SHELL's OPEN of a kind [open] says nothing of opens it with GLOS's own app
+                                   for it (links and .HTM the Web Reader, text Notepad, pictures Images, .PDF the
+                                   PDF Viewer, sounds the Player); gemini: and gopher: links are links;
+                                   2.23: WIN's EMBED shows a window that is hidden as it is taken in, inside its host
                                    (a saver's preview starts hidden and is never seen at its own place);
                                    2.22: SYS's STAT SYSTEM says the native machine a program asked from, N6g.6a;
                                    2.21: SYS's STAT SYSTEM: the CPU's signature, name and clock, and its rating
@@ -1987,8 +1990,10 @@ struct glos_help {
 
 struct glos_open {
     unsigned size;
-    unsigned path;              /* a file ("C:\\DOCS\\A.TXT"), a program, or a link ("http://...") */
-    unsigned with;              /* "open with": a program to open it with (0: the one its kind has) */
+    unsigned path;              /* a file ("C:\\DOCS\\A.TXT"), a program, or a link ("http://...", "https://...",
+                                   "gemini://...", "gopher://...": 2.24) */
+    unsigned with;              /* "open with": a program to open it with (0: the one its kind has: [open]'s, or
+                                   (2.24) GLOS's own app for the kind where [open] sets none) */
     unsigned verb;              /* a verb's label ("Add to ZIP": `with` is then the program whose verb it is) */
     unsigned job;               /* -> the job's number (for JOB's calls) */
 };

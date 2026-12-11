@@ -9,10 +9,13 @@
 #define ASSOC_VERBS 192         /* a kind's verbs as one setting's value, with its NUL */
 
 /* A file's kind from its path or from a bare extension ("C:\\DOCS\\A.txt", "a.txt", ".txt", "txt"): the key
-   [open] and [verbs] have for it (".TXT") into out. A link ("http://...", "https://...") is the kind ".URL".
+   [open] and [verbs] have for it (".TXT") into out. A link ("http://...", "https://...", "gemini://...",
+   "gopher://...") is the kind ".URL".
    0, or -1: it has none (no extension, or one longer than three characters). */
 int assoc_kind(const char *path, char *out);
-int assoc_link(const char *path);       /* 1: it is a link, not a file */
+int assoc_link(const char *path);       /* 1: it is a link (http, https, gemini, gopher), not a file */
+/* (API 2.24) The program GLOS's own apps give a kind when [open] sets none ("WEB.EXE" for ".URL"), or 0. */
+const char *assoc_default(const char *kind);
 /* Is it a program DOS runs itself (.EXE, .COM, .BAT)? */
 int assoc_program(const char *kind);
 

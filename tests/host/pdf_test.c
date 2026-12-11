@@ -5,6 +5,7 @@
  * harm.
  *
  *     pdf_test DIR        (the .pdf files pdf_cases.py wrote) */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -285,6 +286,36 @@ int main(int argc, char **argv)
         pdf_close(d);
     } else {
         CHECK(0, "nav.pdf: not opened: %d", err);
+    }
+    /* (2026-12-11) A page's links: their rectangles as the page is shown (y down from its top; a page turned a quarter
+       turned with it), where each leads; what is no link to follow left out; a page with none; no such page. */
+    if ((d = open_pdf("links.pdf", &err)) != NULL) {
+        static const struct { float x0, y0, x1, y1; long page; const char *uri; } want[5] = {
+            { 20, 30, 120, 50, 3, NULL }, { 20, 170, 120, 190, 1, NULL }, { 0, 190, 10, 200, -1, "http://example.invalid/page" },
+            { 200, 80, 250, 100, 1, NULL }, { 250, 10, 290, 50, 3, NULL } };
+        struct pdf_link *l = NULL;
+        unsigned count = 0, i;
+        int ok;
+        CHECK(pdf_links(d, 0, &l, &count) == PDF_OK && count == 5, "links: page 1's: %u", count);
+        for (i = 0, ok = count == 5; ok && i < 5; i++)
+            if (fabs(l[i].x0 - want[i].x0) > 0.01 || fabs(l[i].y0 - want[i].y0) > 0.01 || fabs(l[i].x1 - want[i].x1) > 0.01
+                || fabs(l[i].y1 - want[i].y1) > 0.01 || l[i].page != want[i].page || (want[i].uri == NULL) != (l[i].uri == NULL)
+                || (want[i].uri && strcmp(want[i].uri, l[i].uri))) {
+                printf("  link %u: %g,%g %g,%g page %ld uri %s\n", i, l[i].x0, l[i].y0, l[i].x1, l[i].y1, l[i].page,
+                       l[i].uri ? l[i].uri : "-");
+                ok = 0;
+            }
+        CHECK(ok, "links: each one's rectangle and where it leads");
+        pdf_links_free(l, count);
+        CHECK(pdf_links(d, 3, &l, &count) == PDF_OK && count == 1 && fabs(l[0].x0) < 0.01 && fabs(l[0].y0) < 0.01
+              && fabs(l[0].x1 - 50) < 0.01 && fabs(l[0].y1 - 100) < 0.01 && l[0].page == 2, "links: a page turned a quarter: %u",
+              count);
+        pdf_links_free(l, count);
+        CHECK(pdf_links(d, 1, &l, &count) == PDF_OK && !l && !count, "links: a page with none");
+        CHECK(pdf_links(d, 99, &l, &count) == PDF_E_DAMAGED && !l && !count, "links: no such page");
+        pdf_close(d);
+    } else {
+        CHECK(0, "links.pdf: not opened: %d", err);
     }
     if ((d = open_pdf("plain.pdf", &err)) != NULL) {     /* a file with no outline */
         struct pdf_mark *m = (struct pdf_mark *)&err;

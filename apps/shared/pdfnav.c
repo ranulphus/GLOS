@@ -135,3 +135,104 @@ void pdf_marks_free(struct pdf_mark *m, unsigned count)
         free(m[i].title);
     free(m);
 }
+
+/* ---- (2026-12-11) a page's links */
+
+#define MAX_LINKS 500
+
+static long named_page(struct pdf *d, const char *name, unsigned n)    /* a named action's page, or -1 */
+{
+    unsigned pages = pdf_pages(d);
+    if (!strcmp(name, "NextPage"))
+        return n + 1 < pages ? (long)n + 1 : -1;
+    if (!strcmp(name, "PrevPage"))
+        return n > 0 ? (long)n - 1 : -1;
+    if (!strcmp(name, "FirstPage"))
+        return pages ? 0 : -1;
+    if (!strcmp(name, "LastPage"))
+        return pages ? (long)pages - 1 : -1;
+    return -1;
+}
+
+int pdf_links(struct pdf *d, unsigned n, struct pdf_link **links, unsigned *count)
+{
+    struct pdf_obj *page = pdf_page(d, n), *annots;
+    struct pdf_link *out = NULL;
+    unsigned i, k = 0;
+    double m[6];
+    *links = NULL, *count = 0;
+    if (!page || pdf_page_matrix(d, n, m) != PDF_OK)
+        return PDF_E_DAMAGED;
+    annots = pdf_get(d, page, "Annots");
+    if (!pdf_is(annots, PDF_ARRAY) || !annots->n)
+        return PDF_OK;
+    if (!(out = calloc(annots->n < MAX_LINKS ? annots->n : MAX_LINKS, sizeof *out)))
+        return PDF_E_MEMORY;
+    for (i = 0; i < annots->n && k < MAX_LINKS; i++) {
+        struct pdf_obj *a = pdf_item(d, annots, i), *rect, *dest, *act;
+        double r[4], x[4], y[4];
+        long to = -1;
+        char *uri = NULL;
+        int j;
+        if (!pdf_is(a, PDF_DICT) || !pdf_name_is(pdf_get(d, a, "Subtype"), "Link"))
+            continue;
+        rect = pdf_get(d, a, "Rect");
+        if (!pdf_is(rect, PDF_ARRAY) || rect->n < 4)
+            continue;
+        for (j = 0; j < 4; j++)
+            r[j] = pdf_num(pdf_item(d, rect, (unsigned)j), 0);
+        if ((dest = pdf_get(d, a, "Dest")) != NULL) {
+            to = pdf_dest_page(d, dest);
+        } else if (pdf_is(act = pdf_get(d, a, "A"), PDF_DICT)) {
+            struct pdf_obj *s = pdf_get(d, act, "S");
+            if (pdf_name_is(s, "GoTo")) {
+                to = pdf_dest_page(d, pdf_get(d, act, "D"));
+            } else if (pdf_name_is(s, "Named")) {
+                to = named_page(d, pdf_name(pdf_get(d, act, "N")), n);
+            } else if (pdf_name_is(s, "URI")) {
+                unsigned len = 0;
+                const char *u = pdf_string(pdf_get(d, act, "URI"), &len);
+                if (len && (uri = malloc(len + 1)) != NULL) {
+                    unsigned b, c = 0;
+                    for (b = 0; b < len; b++)   /* (an address's bytes: blanks round it and controls dropped) */
+                        if ((unsigned char)u[b] > ' ')
+                            uri[c++] = u[b];
+                    uri[c] = 0;
+                    if (!c)
+                        free(uri), uri = NULL;
+                }
+            }
+        }
+        if (to < 0 && !uri)
+            continue;
+        for (j = 0; j < 4; j++) {               /* the rectangle's corners, as shown */
+            double px = j & 1 ? r[2] : r[0], py = j & 2 ? r[3] : r[1];
+            x[j] = m[0] * px + m[2] * py + m[4];
+            y[j] = m[1] * px + m[3] * py + m[5];
+        }
+        out[k].x0 = out[k].x1 = (float)x[0], out[k].y0 = out[k].y1 = (float)y[0];
+        for (j = 1; j < 4; j++) {
+            out[k].x0 = (float)x[j] < out[k].x0 ? (float)x[j] : out[k].x0;
+            out[k].x1 = (float)x[j] > out[k].x1 ? (float)x[j] : out[k].x1;
+            out[k].y0 = (float)y[j] < out[k].y0 ? (float)y[j] : out[k].y0;
+            out[k].y1 = (float)y[j] > out[k].y1 ? (float)y[j] : out[k].y1;
+        }
+        out[k].page = to;
+        out[k].uri = uri;
+        k++;
+    }
+    if (!k) {
+        free(out);
+        return PDF_OK;
+    }
+    *links = out, *count = k;
+    return PDF_OK;
+}
+
+void pdf_links_free(struct pdf_link *l, unsigned count)
+{
+    unsigned i;
+    for (i = 0; l && i < count; i++)
+        free(l[i].uri);
+    free(l);
+}

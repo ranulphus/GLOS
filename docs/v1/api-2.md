@@ -540,6 +540,14 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   window the keyboard, and an EMBED that only moves an embedded window doesn't show it again (one its program has
   hidden stays hidden). No new function. Tests: APITEST's cap-embed-shows (API_ONLY=cap), the desk suite's saver
   cases (DESK_ONLY=saver), GUITEST's preview and preview-late.
+- **2.24 (2026-12-11): OPEN with GLOS's own apps where [open] sets nothing.** A fresh GLOS has no `[open]` lines,
+  so OPEN failed for every kind (GLOS_E_NOT_FOUND) and Files kept a table of its own of which app opens what. Now
+  a kind `[open]` says nothing of opens with GLOS's own app for it (`assoc_default`, sdk/config/assoc.c): links
+  and .HTM the Web Reader; .TXT, .LOG, .MD, .INI, .CFG and .DIZ Notepad; pictures Images; .PDF the PDF Viewer;
+  sounds and playlists the Player. `gemini:` and `gopher:` addresses are links (kind .URL) as `http:` and
+  `https:` are. An `[open]` line still wins. No new function. Found by the PDF Viewer's web links (the owner's
+  "app basics", 2026-12-11), which an app couldn't open on a fresh GLOS. Tests: `assoc_test` (host), the PDF
+  Viewer's pdf-links (a web link opens the Web Reader on Loop A).
 
 ### 0Ch SETTINGS
 

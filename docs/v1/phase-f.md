@@ -1762,6 +1762,37 @@ the small web.
 - **Not yet** (the plan's rest): downloads, cookies, compressed bodies, styles' sheets; history kept between runs;
   a tab dragged to another place; Gemini's client certificates.
 
+## The PDF Viewer: links (2026-12-11)
+
+The plan's "links inside the document followed (and web links offered to the Web Reader)" (`docs/v1/apps/pdf-viewer.md`;
+the owner's "app basics", 2026-12-11).
+
+- **Read** (`apps/shared/pdfnav.c`, `pdf_links`): a page's annotations of the kind Link, each a rectangle on the
+  page as shown (top left the origin, y down, turned as the page is: `pdf_page_matrix`, as the letters are) and where
+  it leads: a destination (written out, or a name in the catalog's Dests or the tree of names), a GoTo, a named
+  NextPage, PrevPage, FirstPage or LastPage; or an address (a URI action, blanks round it dropped). Others (another
+  file, a program, JavaScript) are left out. The page's box and its turn moved from pdfdraw.c into pdf.c
+  (`pdf_page_box`, `pdf_page_ctm`), so that the reader's navigation and its drawing place a page alike.
+- **In the viewer** (`apps/pdf/pdf.c`): the links of the page shown (and the next, in continuous or two-page view)
+  are read with its picture. The pointer over one is a hand and the status bar says where it leads; a press and its
+  release on one follow it (with the moving tool: Select Text's left button chooses text, as ever). Tab and
+  Shift+Tab mark the page's links one after another as found words are, Enter follows the one marked, Esc leaves
+  it; past the last, Tab goes on to the next widget. A page of the file is shown; an address that is a link to GLOS
+  (`http:`, `https:`, `gemini:`, `gopher:`) is opened by GLOS (`glos_open`), anything else (mail, files, scripts) is
+  named in the status bar, not opened.
+- **What the desktop's side lacked, added there** (the owner, 2026-12-11): OPEN opened nothing on a fresh GLOS
+  (no `[open]` lines): API 2.24 opens a kind `[open]` sets nothing for with GLOS's own app for it
+  (`assoc_default`), and `gemini:` and `gopher:` are links; the association rules (`glos/assoc.h`) are in libglos
+  and the host's apps, as their header always said they were for apps; an image view's event hook is asked before
+  its left button pans (`gui_cview_on_event`): a press it takes (a link) moves no picture.
+- **Tests:** `pdf_test` (host: links.pdf, nav.pdf's pages with links of every kind and what isn't one, a page turned
+  a quarter, a page with none, no such page); `assoc_test` (gemini: and gopher: as links, `assoc_default` for every
+  kind); `tests/gui/pdf-links.txt` (host and the Pentiums: Tab, Enter, Shift+Tab, Esc, past the last, the pointer
+  resting on a link and a click on it); `tests/gui/pdf-weblink.txt` (Loop A: the Gopher link opens the Web Reader,
+  which says the page couldn't be had); LINKS.PDF made by `tests/gui/mkpdf.py`.
+- **Not yet:** a link's place on its page (a destination's /XYZ: the page is shown from its top); links in a page
+  over two in continuous view beyond the next; a link's own border drawn.
+
 ## Files: a disk's image opened as a folder (2026-11-22)
 
 Disk Tools' plan: "open an image in Files as a folder (FAT12/16 read, through GLOS's own FAT reader: read only
