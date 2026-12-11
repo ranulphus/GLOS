@@ -545,7 +545,8 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   a kind `[open]` says nothing of opens with GLOS's own app for it (`assoc_default`, sdk/config/assoc.c): links
   and .HTM the Web Reader; .TXT, .LOG, .MD, .INI, .CFG and .DIZ Notepad; pictures Images; .PDF the PDF Viewer;
   sounds and playlists the Player. `gemini:` and `gopher:` addresses are links (kind .URL) as `http:` and
-  `https:` are. An `[open]` line still wins. No new function. Found by the PDF Viewer's web links (the owner's
+  `https:` are. A long name's four-letter extension is a kind too (.HTML, .JPEG, .MIDI: `assoc_kind`, and
+  `[open]`'s keys), its letters in either case. An `[open]` line still wins. No new function. Found by the PDF Viewer's web links (the owner's
   "app basics", 2026-12-11), which an app couldn't open on a fresh GLOS. Tests: `assoc_test` (host), the PDF
   Viewer's pdf-links (a web link opens the Web Reader on Loop A).
 

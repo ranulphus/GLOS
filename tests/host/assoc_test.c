@@ -20,7 +20,8 @@ int main(void)
     CHECK(kind("a.b.Jpg") == 0 && !strcmp(k, ".JPG"));
     CHECK(kind(".zip") == 0 && !strcmp(k, ".ZIP") && kind("zip") == 0 && !strcmp(k, ".ZIP") && kind("c") == 0 && !strcmp(k, ".C"));
     CHECK(kind("C:\\DIR.EXT\\README") == -1 && kind("C:\\DOCS\\") == -1 && kind("README") == -1 && kind("") == -1);
-    CHECK(kind("A.HTML") == -1 && kind("A.") == -1 && kind("C:/x/y.z") == 0 && !strcmp(k, ".Z") && kind("C:A.MID") == 0);
+    CHECK(kind("A.HTML") == 0 && !strcmp(k, ".HTML") && kind("page.jpeg") == 0 && !strcmp(k, ".JPEG") && kind("A.ABCDE") == -1);
+    CHECK(kind("A.") == -1 && kind("C:/x/y.z") == 0 && !strcmp(k, ".Z") && kind("C:A.MID") == 0);
     CHECK(kind("http://example.org/page.html") == 0 && !strcmp(k, ".URL") && kind("HTTPS://x") == 0 && !strcmp(k, ".URL"));
     CHECK(assoc_link("http://x") && assoc_link("Https://x") && !assoc_link("C:\\HTTP.TXT") && !assoc_link("ftp://x"));
     /* (2.24) gemini: and gopher: are links too; GLOS's own apps for kinds [open] says nothing of */
@@ -32,9 +33,10 @@ int main(void)
     CHECK(!strcmp(assoc_default(".PNG"), "IMAGES.EXE") && !strcmp(assoc_default(".PNM"), "IMAGES.EXE")
           && !strcmp(assoc_default(".PDF"), "PDF.EXE") && !strcmp(assoc_default(".XM"), "PLAYER.EXE")
           && !strcmp(assoc_default(".M3U"), "PLAYER.EXE"));
-    CHECK(!strcmp(assoc_default(".pdf"), "PDF.EXE"));          /* (letters in either case, as kinds are) */
+    CHECK(!strcmp(assoc_default(".pdf"), "PDF.EXE") && !strcmp(assoc_default(".Html"), "WEB.EXE")
+          && !strcmp(assoc_default(".JPEG"), "IMAGES.EXE") && !strcmp(assoc_default(".MIDI"), "PLAYER.EXE"));          /* (letters in either case, as kinds are) */
     CHECK(!assoc_default(".ZIP") && !assoc_default(".EXE") && !assoc_default(".X") && !assoc_default(".PN")
-          && !assoc_default(".PNGS") && !assoc_default("PNG") && !assoc_default("") && !assoc_default(".M"));
+          && !assoc_default(".PNGS") && !assoc_default(".ABCDE") && !assoc_default("PNG") && !assoc_default("") && !assoc_default(".M"));
     CHECK(assoc_program(".EXE") && assoc_program(".COM") && assoc_program(".BAT") && !assoc_program(".TXT") && !assoc_program(".EX"));
 
     /* Verbs in a program's profile: none; added; one changed in place; taken out; read back in order. */

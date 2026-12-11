@@ -4,14 +4,14 @@
 #ifndef GLOS_ASSOC_H
 #define GLOS_ASSOC_H
 
-#define ASSOC_EXT   8           /* a kind's key, with its NUL: ".TXT" */
+#define ASSOC_EXT   8           /* a kind's key, with its NUL: ".TXT", ".HTML" */
 #define ASSOC_LABEL 32          /* a verb's name (its kind, a colon, its label), with its NUL */
 #define ASSOC_VERBS 192         /* a kind's verbs as one setting's value, with its NUL */
 
 /* A file's kind from its path or from a bare extension ("C:\\DOCS\\A.txt", "a.txt", ".txt", "txt"): the key
    [open] and [verbs] have for it (".TXT") into out. A link ("http://...", "https://...", "gemini://...",
    "gopher://...") is the kind ".URL".
-   0, or -1: it has none (no extension, or one longer than three characters). */
+   0, or -1: it has none (no extension, or one longer than four characters: 2.24, a long name's .HTML). */
 int assoc_kind(const char *path, char *out);
 int assoc_link(const char *path);       /* 1: it is a link (http, https, gemini, gopher), not a file */
 /* (API 2.24) The program GLOS's own apps give a kind when [open] sets none ("WEB.EXE" for ".URL"), or 0. */

@@ -23,19 +23,20 @@ int assoc_link(const char *path)
     return starts(path, "http://") || starts(path, "https://") || starts(path, "gemini://") || starts(path, "gopher://");
 }
 
-/* (API 2.24) What GLOS's own apps open, for a kind [open] says nothing of: the program beside GLOS.EXE. */
+/* (API 2.24) What GLOS's own apps open, for a kind [open] says nothing of: the program in GLOS's folder. The kind's
+   letters in either case (starts() is so). */
 const char *assoc_default(const char *kind)
 {
     static const struct { const char *kinds, *program; } d[] = {
-        { ".URL .HTM", "WEB.EXE" },
+        { ".URL .HTM .HTML", "WEB.EXE" },
         { ".TXT .LOG .MD .INI .CFG .DIZ", "NOTEPAD.EXE" },
-        { ".PNG .JPG .BMP .GIF .TGA .PCX .PPM .PGM .PNM", "IMAGES.EXE" },
+        { ".PNG .JPG .JPEG .BMP .GIF .TGA .PCX .PPM .PGM .PNM", "IMAGES.EXE" },
         { ".PDF", "PDF.EXE" },
-        { ".WAV .MOD .S3M .XM .MID .RMI .MP3 .MP2 .OGG .M3U", "PLAYER.EXE" },
+        { ".WAV .MOD .S3M .XM .MID .MIDI .RMI .MP3 .MP2 .OGG .M3U", "PLAYER.EXE" },
     };
     unsigned i;
     int n = len(kind);
-    if (n < 2 || n > 4 || kind[0] != '.')
+    if (n < 2 || n > 5 || kind[0] != '.')
         return 0;
     for (i = 0; i < sizeof d / sizeof d[0]; i++) {
         const char *k = d[i].kinds;
@@ -64,14 +65,14 @@ int assoc_kind(const char *path, char *out)
             break;
         }
     if (dot < 0) {                      /* (a bare extension without its dot: "txt") */
-        if (n < 1 || n > 3)
+        if (n < 1 || n > 4)
             return -1;
         for (i = 0; i < n; i++)
             if (path[i] == '\\' || path[i] == '/' || path[i] == ':' || path[i] == ' ')
                 return -1;
         dot = -1;
     }
-    if (n - dot - 1 < 1 || n - dot - 1 > 3)
+    if (n - dot - 1 < 1 || n - dot - 1 > 4)        /* (four letters: a long name's .HTML, .JPEG, .MIDI) */
         return -1;
     out[0] = '.';
     for (i = dot + 1; i < n; i++)

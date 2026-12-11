@@ -601,7 +601,8 @@ const struct cfg_key *cfg_find(const char *section, const char *key)
     for (i = 0; i < cfg_schema_n; i++)
         if (same(kind, cfg_schema[i].section)) {
             if (cfg_schema[i].key[0] == '*' && !cfg_schema[i].key[1]) {
-                if (key[0] == '.' && len(key) >= 2 && len(key) <= 4)    /* an [open] key: .EXT */
+                if (key[0] == '.' && len(key) >= 2 && len(key) <= 5)    /* an [open] key: .EXT (four letters
+                                                                           at most: a long name's .HTML) */
                     return &cfg_schema[i];
             } else if (same(cfg_schema[i].key, key)) {
                 return &cfg_schema[i];

@@ -57,8 +57,9 @@
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
 #define GLOS_MINOR 24           /* (2.24: SHELL's OPEN of a kind [open] says nothing of opens it with GLOS's own app
-                                   for it (links and .HTM the Web Reader, text Notepad, pictures Images, .PDF the
-                                   PDF Viewer, sounds the Player); gemini: and gopher: links are links;
+                                   for it (links and .HTM/.HTML the Web Reader, text Notepad, pictures Images, .PDF
+                                   the PDF Viewer, sounds the Player); gemini: and gopher: links are links; a long
+                                   name's four-letter extension (.HTML) is a kind;
                                    2.23: WIN's EMBED shows a window that is hidden as it is taken in, inside its host
                                    (a saver's preview starts hidden and is never seen at its own place);
                                    2.22: SYS's STAT SYSTEM says the native machine a program asked from, N6g.6a;
