@@ -353,6 +353,8 @@ build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glo
 	  $(CFG_SRCS) $(CP_SRCS)
 # The native apps (apps/NAME/NAME.c, M9): on the host for their goldens, as GUITEST.
 APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench
+APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's: its ROM fonts (the VGA BIOS's),
+                                        # its machines' screens; GLOS's machines run what it starts)
 # (TERM is a terminal alone since S2c: the shell is the kernel's, a session opened as a job. On the host the
 # shim runs the same interpreter and line editor for it: tests/host/shimshell.c.)
 APP_HOST_FLAGS := -Ithird_party/stb
@@ -1414,7 +1416,7 @@ build/apps/EDIT.EXE: apps/edit/edit.c apps/edit/ed.c apps/edit/ed.h build/sdk/li
 	$(Q)echo "  DJCC    apps/edit"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -o $@ apps/edit/edit.c apps/edit/ed.c \
 	  build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py $@
+	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: GLOS_INIT_TERMINAL: the system VM's)
 # SSH.EXE, SFTP.EXE and SSHKEY.EXE (apps/ssh; docs/v1/shell.md, S2c): the SSH client as programs run at a
 # terminal (API 2.1's GLOS_INIT_TERMINAL), one source built three ways.
 SSH_EXES := build/apps/SSH.EXE build/apps/SFTP.EXE build/apps/SSHKEY.EXE build/apps/TELNET.EXE build/apps/SERIAL.EXE
@@ -1431,7 +1433,8 @@ build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/telnetc.c apps/ssh/cli.h apps/share
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
 	  apps/ssh/cli.c apps/ssh/telnetc.c apps/shared/telnet.c apps/shared/sessions.c apps/shared/sesslog.c \
 	  build/sdk/libglos.a
-	$$(Q)python3 tools/glosmark.py $$@
+	$$(Q)python3 tools/glosmark.py --system $$@     # (N6g.6b: a GLOS_INIT_TERMINAL program, its
+	# session's terminal its own: the system VM's, as machines' apps have no terminal yet)
 endef
 $(eval $(call telnet_exe,TELNET,3))
 $(eval $(call telnet_exe,SERIAL,4))
@@ -1442,7 +1445,8 @@ build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/ssh.c apps/ssh/cli.h apps/shared/se
 	$$(Q)echo "  DJCC    apps/ssh ($(1))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
 	  apps/ssh/cli.c apps/ssh/ssh.c apps/shared/sessions.c apps/shared/sesslog.c build/sdk/libsshc.a build/sdk/libglos.a
-	$$(Q)python3 tools/glosmark.py $$@
+	$$(Q)python3 tools/glosmark.py --system $$@     # (N6g.6b: a GLOS_INIT_TERMINAL program, its
+	# session's terminal its own: the system VM's, as machines' apps have no terminal yet)
 endef
 $(eval $(call ssh_exe,SSH,0))
 $(eval $(call ssh_exe,SFTP,1))
@@ -1582,7 +1586,7 @@ build/dj/NETTEST.EXE: tests/dos/nettest.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $< build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py $@
+	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: the system VM's: a program that is not an app on the network: the system VM's one session)
 # IRCTEST (phase F): Chat's connection and its IRC with no window, for the https suite's IRC server on the host.
 build/dj/IRCTEST.EXE: tests/dos/irctest.c apps/shared/irc.c apps/shared/irc.h apps/shared/ircnet.c apps/shared/ircnet.h \
                       build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libglos.a build/sdk/gloswrap.opt tools/glosmark.py
@@ -1689,13 +1693,13 @@ build/dj/APPTEST.EXE: tests/dos/apptest.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $< build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py $@
+	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: the system VM's: the system VM's app model (sessions pause it, the BIOS's tick) and GLOS_INIT_TERMINAL)
 # WINTEST (tests/dos/wintest.c): an app with a window, for the win suite (M6 steps E and F).
 build/dj/WINTEST.EXE: tests/dos/wintest.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $< build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py $@
+	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: the system VM's: an app beside the system VM's sessions: its keys, ports, mouse and turns)
 # GPUTEST (tests/dos/gputest.c): an app that draws with the Matrox engine from its own copy of the HAL (M8). (Its
 # list as RetroGPU's HAL_DJGPP: since RetroGPU 37ef59a pci.c maps a frame buffer through sys_wc_fb, mtrr_fb.c's.)
 GPUTEST_HAL := $(addprefix $(MGAHAL)/,src/pci.c src/chip.c src/fifo.c src/engine.c src/blit.c src/debug/serial.c \
@@ -1704,7 +1708,7 @@ build/dj/GPUTEST.EXE: tests/dos/gputest.c build/sdk/libglos.a $(GPUTEST_HAL) too
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -DMGA_DJGPP=1 -Iinclude -I$(MGAHAL)/include -o $@ $< $(GPUTEST_HAL) build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py $@
+	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: the system VM's: an app on the GPU's API without DOS-GL: the engine is the system VM's)
 # AUDTEST (tests/dos/audtest.c): a tone through GLOS's mixer (M8 step E).
 build/dj/AUDTEST.EXE: tests/dos/audtest.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj

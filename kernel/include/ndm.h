@@ -48,7 +48,8 @@ u32 ndm_id(const struct ndm *m);
 struct app;
 struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
 void ndm_app_set(void *m, struct app *a);
-int ndm_was_app(const struct ndm *m);           /* (N6g.6b) 1 if its program was ever made an app (INIT) */
+int ndm_was_app(const struct ndm *m);
+int ndm_client_marked(void *m);                  /* (N6g.6b) its client's program carries GLOS's app mark (1Ch) */           /* (N6g.6b) 1 if its program was ever made an app (INIT) */
 const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
 int ndm_on_dos_drives(const void *m);
 void ndm_post_wake(void *m);                    /* (N6g.6b) its app's other thread posted a DOS call */

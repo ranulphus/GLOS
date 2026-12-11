@@ -414,3 +414,22 @@ is asked first, as now.
   N; APITEST early 5 / early 0 (a new mode: a line, then its code, before INIT) told; SYSAPP (machine = 0) the
   agent's; APPB.BAT in a machine, SAVB.BAT (a kind 3 line skipped by GOTO) the system VM's; the PIPES saver from
   the desktop the agent's, its system VM session (GLOS-SESSION begin), no machine.
+
+### Default on (the owner's choice of 2026-12-11: "Make it the default"; GLOS's review folded in)
+
+[dos] apps_in_machines defaults to on. What the gate showed with it on, and what is done about it:
+- Programs run at a terminal (GLOS_INIT_TERMINAL) have no terminal in a machine: glosmark --system on EDIT's rule,
+  ssh_exe's (SSH, SFTP, SSHKEY) and telnet_exe's (TELNET, SERIAL). **The real fix (#84):** a machine's app gets
+  the terminal of the session that started its machine (SYS TERMINAL routed to that session, its keys to TERMINAL
+  READ while it runs, its bytes to the terminal); then these six marks go.
+- The Terminal (TERM.EXE, APP_MARK_term) is the system VM's: its ROM fonts are the VGA BIOS's, and the programs it
+  runs go to machines of their own anyway.
+- A machine's program built as a GLOS app (the 1Ch mark: ndm_client_marked) that skipped INIT and asks for the
+  network or a stream out is made its machine's app as INIT makes it ("GLOS-APP implicit"), a safety net; a plain
+  DOS program's network in a machine stays refused. WEB -dump now calls INIT itself, as FETCH does.
+- Tests about the system VM's own behaviour, their programs marked --system: GPUTEST (an app on the GPU's API
+  without DOS-GL: the engine is the system VM's), APPTEST (the system VM's app model: a session pauses it, the
+  BIOS's tick stays the system's; and GLOS_INIT_TERMINAL), WINTEST (an app beside the system VM's sessions: their
+  keys, ports, mouse and turns), NETTEST (a program that is not an app on the network: the system VM's one session).
+  Cases pinned by a profile in jobs.py (pin_sysvm): apishell (the app as the desktop's shell), apiaudio's sndsess
+  (a program that is not an app on the mixer), apimidi (an app a session pauses), console's shell step (RTSHELL).

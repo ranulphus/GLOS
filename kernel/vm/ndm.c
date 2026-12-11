@@ -39,6 +39,8 @@
 #include "usbline.h"
 #include "vcom.h"
 #include "vpic.h"
+#include "kfile.h"
+#include "../fs/fsv.h"
 #include "watch.h"
 #include "vpit.h"
 #include "vtext.h"
@@ -5428,6 +5430,43 @@ static unsigned char m_byte(void *ctx, unsigned long lin)
                                                    environment's selector while it runs: the segment it had, which
                                                    the host keeps; as session.c's vm_byte) */
     return lin < LOW_PAGES * 4096u ? m->mem[lin] : 0;
+}
+
+/* (N6g.6b) Whether the program its client runs is built as a GLOS app: glosmark.py's mark in its file's MZ header
+   ("GLOSAPP1", or "GLOSAPPS" at 1Ch), its path from the end of its environment (DOS 3's), read through GLOS's own
+   files. An app that skipped INIT (WEB -dump) may be made an app by its first network call; a plain program not. */
+int ndm_client_marked(void *mv)
+{
+    struct ndm *m = mv;
+    u32 psp, env, a, i, end;
+    char path[128];
+    const char *rest;
+    struct fsv_vol *v;
+    struct fsv_file *f;
+    u8 head[0x24];
+    long got = -1;
+
+    if (!m)
+        return 0;
+    psp = dos_cur_psp(&m->dos);
+    env = m_byte(m, psp * 16u + 0x2C) | (u32)m_byte(m, psp * 16u + 0x2D) << 8;
+    if (!env || (a = env * 16u) >= LOW_END)
+        return 0;
+    for (end = a + 32768u; a + 1 < end && a + 1 < LOW_END && (m_byte(m, a) || m_byte(m, a + 1)); a++)
+        ;
+    a += 4;                                     /* (the double NUL, then the count of strings after it: 1) */
+    for (i = 0; i < sizeof path - 1 && a + i < LOW_END && (path[i] = (char)m_byte(m, a + i)) != 0; i++)
+        ;
+    path[i] = 0;
+    if (i < 4 || path[1] != ':' || !(v = kfile_volume(path, &rest)) || !(f = kmalloc(sizeof *f)))
+        return 0;
+    if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
+        got = fsv_read(f, head, sizeof head);
+        fsv_close(f);
+    }
+    kfree(f);
+    return got == (long)sizeof head && head[0] == 'M' && head[1] == 'Z' && !memcmp(head + 0x1C, "GLOSAPP", 7)
+           && (head[0x23] == '1' || head[0x23] == 'S');
 }
 
 static void stuck_watch(struct ndm *m, const struct trapframe *tf)

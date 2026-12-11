@@ -3800,8 +3800,15 @@ static int machine_mode(int hold)
     check("m-cache-refused", r == GLOS_E_REFUSED, "r=%d", r);     /* (a machine's frame buffer: N6g.6c) */
     r = glos_call(GLOS_CORE_POST, &p);
     check("m-post-refused", r == GLOS_E_REFUSED, "r=%d", r);      /* (not an app yet) */
-    r = glos_call(GLOS_NET_STATE, lb);
-    check("m-net-refused", r == GLOS_E_REFUSED, "r=%d", r);       /* (not the system VM's one session) */
+    {
+        struct glos_net_if nif[4];
+        unsigned nn = 0;
+
+        r = glos_net_state(nif, 4, &nn);
+        check("m-net-implicit", r == 0 || r == GLOS_E_ROOM, "r=%d count=%u", r, nn);    /* (N6g.6b: a program built
+                                                   as an app, its first network call before INIT makes it its
+                                                   machine's app; INIT then names it) */
+    }
     /* N6g.6b: an app on its machine's own thread; CORE's calls, its waits keeping the machine's timer going */
     r = glos_init("API test", "apitest", "Tests");
     check("m-init", r == 0 && glos_app() > 0, "r=%d app=%u", r, glos_app());

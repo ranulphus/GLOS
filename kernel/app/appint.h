@@ -142,6 +142,8 @@ struct app {
         u8 kind;                                /* CUT_ */
         u32 ebx, token, done;
     } cut_rec;
+    u8 implicit;                                /* (N6g.6b) a machine's marked program made an app by its first
+                                                   network call, before INIT: INIT then names it (init_machine) */
 };
 
 /* api2.c: the API (include/glos/api.h; docs/v1/phase-b.md). */

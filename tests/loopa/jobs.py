@@ -801,6 +801,14 @@ HOSTILE = ["CLIJMP", "POPFIF", "HLTCLI", "A20OFF", "PICREMAP", "RTCWRITE", "PITP
            "PRIV"]
 
 
+def pin_sysvm(agent, prog):
+    """(N6g.6b) A case about the system VM's own behaviour with a GLOS app (the app as the desktop's shell, a
+    program that is not an app using the mixer, an app a session pauses): the app pinned there by its profile
+    (machine = 0), since GLOS apps run in machines of their own by default ([dos] apps_in_machines, the owner's
+    of 2026-12-11). The machines' variants of these cases are their own."""
+    return agent.ssh("glos config set program:%s machine 0" % prog)[0] == 0
+
+
 def batfile(name, lines):
     """A DOS batch file in out/, for --file."""
     path = os.path.join(ROOT, "out", "bat", name)
@@ -11876,6 +11884,8 @@ def api_shell_case(profile, vcard, card):
     agent.opts += ["-o", "ControlMaster=auto", "-o", "ControlPath=" + os.path.join(agent.tmp, "cm"),
                    "-o", "ControlPersist=600"]
     checks, info, procs = {"listen": agent.listening()}, "", {}
+    if checks["listen"]:                        # (the app as the desktop's shell: SHELL's DESKTOP, the system VM's)
+        checks["pinned"] = pin_sysvm(agent, "APITEST.EXE")
 
     class App:
         def __init__(self, command):
@@ -12095,6 +12105,8 @@ def api_audio_case(profile, vcard, card, sound="sb16", machine=False):
         "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
         "--cmd", "SERSAY HX-START apiaudio", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info = {"listen": agent.listening()}, ""
+    if checks["listen"] and not machine:        # (a program that is not an app has the mixer in the system VM)
+        checks["pinned"] = pin_sysvm(agent, "APITEST.EXE")
     try:
         checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
         # First a program that is not an app (API 2.5, APITEST sndsess): its stream plays beside the desktop, and
@@ -12525,6 +12537,8 @@ def api_midi_case(profile, vcard, card, sound="sb16"):
         "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE", "--file", "build/ow/dos/FMTEST.EXE=/TEST/FMTEST.EXE",
         "--cmd", "SERSAY HX-START apimidi", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
     checks, info, p = {"listen": agent.listening()}, "", None
+    if checks["listen"]:                        # (the app stands still while a session has the system VM: an app's
+        checks["pinned"] = pin_sysvm(agent, "APITEST.EXE")      # pause there, not a machine's app's)
     try:
         checks["on"] = agent.ssh("glos display on 640x480x16")[0] == 0
         t0 = time.time()                        # (a Crystal chip is set up once GLOS.CFG is read)
@@ -16220,8 +16234,9 @@ def ndos_desk_case(profile, card):
     --detach) runs in a Terminal window of its own: TERM -close, its tab named after the program ("CONIN -
     Terminal"), its machine there, and the Terminal's end with the program's. One whose profile says screen = full
     (FULLC, CONIN by another name): TERM -full, its machine on the card from its start (GLOS-NDOS full), the desktop
-    back after. One whose profile says machine = 0 (SYSC), and a GLOS app (RUNTEST itself): the system VM's, as
-    before (no Terminal)."""
+    back after. One whose profile says machine = 0 (SYSC): the system VM's, as before (no Terminal). A GLOS app
+    (RUNTEST itself): a machine of its own with no Terminal ([dos] apps_in_machines, on by default since
+    2026-12-11)."""
     tag = "%s-%s" % (profile, card)
     name = "nddesk-" + tag
     if not NATIVE:
@@ -16285,8 +16300,11 @@ def ndos_desk_case(profile, card):
                                                     agent.log()[mark:]) is not None, 60) \
                 and "GLOS-JOB desktop" not in agent.log()[mark:]
             mark, rc, o = launch("C:\\TEST\\RUNTEST.EXE beside 2")
-            checks["app"] = until(lambda: re.search(r"GLOS-APP start id=\d+ prog=RUNTEST\.EXE", agent.log()[mark:])
-                                  is not None, 60) and "GLOS-JOB desktop" not in agent.log()[mark:]
+            checks["app"] = until(lambda: re.search(r"GLOS-APP start id=\d+ prog=RUNTEST\.EXE machine=", agent.log()[mark:])
+                                  is not None, 60) \
+                and "GLOS-JOB desktop app machine name=RUNTEST.EXE" in agent.log()[mark:] \
+                and "GLOS-JOB desktop machine line" not in agent.log()[mark:]   # (an app: its machine, no Terminal:
+                                                # [dos] apps_in_machines, on by default, the owner's of 2026-12-11)
             time.sleep(4)
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
@@ -21563,6 +21581,7 @@ def console_case(profile, vcard, card, bits):
     open(bat, "w").write("@ECHO batch %1 %2\r\n@C:\\TEST\\CONIN.EXE code 4\r\n@IF ERRORLEVEL 4 ECHO level 4\r\n")
     agent = Agent("console-" + tag, profile, card, ["--card", vcard,
         "--file", "build/dj/RUNTEST.EXE=/TEST/RUNTEST.EXE", "--file", "build/dj/PMVGA.EXE=/TEST/PMVGA.EXE",
+        "--file", "build/dj/RUNTEST.EXE=/TEST/RTSHELL.EXE",     # (the shell's step: the system VM's, below)
         "--file", "build/ow/dos/CONIN.EXE=/TEST/CONIN.EXE", "--file", "build/ow/dos/ECHOARGS.EXE=/TEST/ECHOARGS.EXE",
         "--file", "%s=/TEST/T.BAT" % os.path.relpath(bat, ROOT),
         "--cmd", "SERSAY HX-START console", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"],
@@ -21660,7 +21679,9 @@ def console_case(profile, vcard, card, bits):
               and (m.group(4) == "1") == (vcard in MATROX_CARDS) and "name=RUNTEST" in so
               and re.search(r"threads=[1-9]", so) and re.search(r"LOG bytes=[1-9]", so), so[-500:])
         # The shell: the launcher three ways, Ctrl-Alt-Del, its desktop at the bottom.
-        sh = subprocess.Popen(agent.opts + ["glos@127.0.0.1", rt + "shell 30"], stdout=subprocess.PIPE,
+        pin_sysvm(agent, "RTSHELL.EXE")         # (RUNTEST as the desktop's shell, SHELL's DESKTOP: the system VM's,
+        # by a name of its own pinned there; the rest of this case's RUNTEST in a machine, apps_in_machines on)
+        sh = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\RTSHELL.EXE shell 30"], stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE)
         t0 = time.time()
         while time.time() - t0 < 60 and '"RUNTEST Desktop"' not in agent.ssh("glos desk")[1]:

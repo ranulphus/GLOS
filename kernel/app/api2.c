@@ -793,7 +793,11 @@ static int init_machine(struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (in.major != GLOS_MAJOR)
         return a2_fail(tf, GLOS_E_VERSION);
-    if ((r = app_init_machine(dctx->machine, ndm_prog(dctx->machine), &id)) != 0) {
+    if ((a = ndm_app(dctx->machine)) != 0 && a->implicit) {
+        a->implicit = 0;                        /* (made an app by a call before its INIT: INIT names it now, as an
+                                                   app's own INIT would have, N6g.6b) */
+        id = a->id;
+    } else if ((r = app_init_machine(dctx->machine, ndm_prog(dctx->machine), &id)) != 0) {
         kprintf("GLOS-APP refuse psp=%04x machine=%u why=%d\n", dctx->psp, ndm_id(dctx->machine), r);
         in.why = (u32)r;
         a2_wr(tf, &in, sizeof in, size);
@@ -847,6 +851,22 @@ int api2_call(struct trapframe *tf)
         return api2_sys_stat(tf);
     if (fn == GLOS_SYS_LOG && (!a || !a->v2 || a->machine))   /* (... and its log, as far as it has got) */
         return api2_sys_log(0, tf);
+    /* (N6g.6b, apps in machines by default) A machine's program built as a GLOS app (glosmark's mark: kind 1 or 3)
+       that skipped INIT, asking what the system VM gives programs that are not apps (API 2.3's NET, 2.5's stream
+       out: api2_session_call): made its machine's app as INIT makes it, its calls an app's from there (a safety
+       net, GLOS's review: an app should INIT; WEB -dump now does). A plain DOS program stays refused: the system
+       VM's one session for programs that are not apps is the system VM's alone (api2sess.c). */
+    if (!a && in_machine && (area == GLOS_AREA_NET || fn == GLOS_AUDIO_OUT) && ndm_client_marked(dctx->machine)) {
+        u32 id;
+        int why = app_init_machine(dctx->machine, ndm_prog(dctx->machine), &id);
+
+        if (why == 0 && (a = ndm_app(dctx->machine)) != 0) {
+            a->implicit = 1;
+            kprintf("GLOS-APP implicit machine=%u fn=%08x\n", ndm_id(dctx->machine), fn);
+        }
+        else
+            kprintf("GLOS-APP refuse psp=%04x machine=%u why=%d (implicit)\n", dctx->psp, ndm_id(dctx->machine), why);
+    }
     /* (not the system VM's one session for a program that is not an app: a machine's would take it, api2sess.c) */
     if (!a && in_machine)
         return a2_fail(tf, GLOS_E_REFUSED);

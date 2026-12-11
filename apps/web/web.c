@@ -1962,8 +1962,14 @@ static int dump(const char *url, const char *resolve)
     struct tls_anchors roots = { 0, 0 };
     struct http_get h;
     char certs[300];
-    const char *home = glos_home();
+    const char *home;
     int have, r;
+    if (glos_init("WEB", "", "") != 0) {        /* (an app for its network calls, as FETCH is: in a machine of its
+                                                   own a program that is not an app has no network, N6g.6b) */
+        printf("WEB dump failed: %s\n", glos_running() ? "GLOS refused it as an app" : "this needs GLOS");
+        return 1;
+    }
+    home = glos_home();
     snprintf(certs, sizeof certs, "%s%s%s", home, home[0] && home[strlen(home) - 1] != '\\' ? "\\" : "", TLS_CERTS);
     if (!strncmp(url, "gemini:", 7) || !strncmp(url, "gopher:", 7)) {  /* (phase F) the small web's */
         struct smallweb sw;

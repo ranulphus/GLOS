@@ -285,10 +285,10 @@ const struct cfg_key cfg_schema[] = {
     { "dos", "machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "Machine for &every program",
       "Natively, each DOS program in a machine of its own (not GLOS's apps but as below, direct mode, DOS-GL's "
       "programs or machine = 0); off: only machine = 1's" },
-    /* (N6g.6b, the owner's: off until the owner turns it on) */
-    { "dos", "apps_in_machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "off", "&GLOS apps in machines",
+    /* (N6g.6b; on by default, the owner's choice of 2026-12-11: "Make it the default") */
+    { "dos", "apps_in_machines", CFG_CHOICE, CFG_NOW, 0, 0, "on|off", "on", "&GLOS apps in machines",
       "With machines for every program: GLOS's apps too, each in a machine of its own (not those using the card's "
-      "engine through DOS-GL, nor machine = 0's); off: GLOS's apps in the system VM" },
+      "engine through DOS-GL, the shell and the disk tools, nor machine = 0's); off: GLOS's apps in the system VM" },
     /* [open] (M9): a kind of file and the program that opens it */
     { "open", "*", CFG_PATH, CFG_NOW, 0, 79, 0, "", "Opened by",
       "The program the file manager opens a kind of file with (.TXT = NOTEPAD.EXE)" },
