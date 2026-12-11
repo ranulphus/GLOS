@@ -415,8 +415,8 @@ struct glos_win_enum {
    pressed there, the keyboard are its app's as for any window. With w 0 it is let go: its own window again, where
    and as large as it was; so too when the host is closed. Refused (GLOS_E_REFUSED): another app's window, one
    that is maximised, minimised or full screen, one with windows of its own, a host that is itself embedded.
-   (2.23) A window that is hidden as it is first taken in is shown inside the host (with the host, if that is
-   minimised): a program whose window is only to be seen inside its host makes it hidden and leaves it so (an
+   (2.23) A window that is hidden as it is first taken in is shown inside the host (with the host, when that is
+   hidden or minimised now and shown later): a program whose window is only to be seen inside its host makes it hidden and leaves it so (an
    older GLOS leaves it hidden: such a program shows it itself there). Being shown so doesn't give it the keyboard;
    an EMBED that only moves it doesn't show it again. */
 struct glos_win_embed {

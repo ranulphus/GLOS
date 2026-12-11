@@ -937,15 +937,16 @@ int desk_win_embed(struct app *a, u32 host, u32 child, const struct gfx_rect *at
             r = DESK_E_REFUSED;
         } else {
             embed_fit(m, w);
-            /* (2.23) A window hidden as it is taken in is shown inside its host: at once, or with the host when a
-               minimised one comes back. So a program whose window is only to be seen inside its host (a saver's
+            /* (2.23) A window hidden as it is taken in is shown inside its host: at once, or with the host when
+               that is next shown (hidden or minimised now: WF_WITH, which embed_fit turns into shown on the first
+               desktop turn the host is). So a program whose window is only to be seen inside its host (a saver's
                preview) makes it hidden and leaves it so, and it is never seen at its own place first (the
                preview's flash, 2026-12-11). Not again on a later EMBED (the host's widget moved): a window its
                program has hidden since stays hidden. */
             if (first && !(w->flags & WF_SHOWN)) {
                 if (h->flags & WF_SHOWN)
                     wm_show(m, w, 1);
-                else if (h->flags & WF_MIN)
+                else
                     w->flags |= WF_WITH;
             }
         }

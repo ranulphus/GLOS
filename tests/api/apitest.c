@@ -3336,6 +3336,35 @@ static int cap_mode(void)
         check("cap-embed-shows", cid && st0 == GLOS_WS_HIDDEN && r1 == 0 && st1 == GLOS_WS_NORMAL && r2 == 0
               && st2 == GLOS_WS_HIDDEN, "id=%u before=%d r=%d taken-in=%d r2=%d hidden-moved=%d", cid, st0, r1, st1, r2, st2);
     }
+    /* ... and into a host that is hidden then: hidden still, and shown once the host is (GLOS's review). */
+    {
+        glos_handle hw = glos_window("EMBHOST2", 40, 60, 300, 200, GLOS_WK_NORMAL, 0, 0);
+        glos_handle cw = glos_window("EMBHID2", 400, 300, 80, 50, GLOS_WK_NORMAL, GLOS_WF_BARE, 0);
+        unsigned cid = 0, n = 0;
+        int r1, st1 = -1, st2 = -1;
+        if (glos_windows(0, wins, 16, &n) == 0)
+            for (i = 0; i < n && i < 16; i++)
+                if (!strcmp(wins[i].title, "EMBHID2"))
+                    cid = wins[i].id;
+        r1 = glos_embed(hw, cid, 10, 10, 80, 50);
+        glos_sleep(300);
+        if (glos_windows(0, wins, 16, &n) == 0)
+            for (i = 0; i < n && i < 16; i++)
+                if (wins[i].id == cid)
+                    st1 = (int)wins[i].state;
+        glos_show(hw, GLOS_WS_NORMAL);
+        for (tries = 0; tries < 30 && st2 != GLOS_WS_NORMAL; tries++) {
+            glos_sleep(100);
+            if (glos_windows(0, wins, 16, &n) == 0)
+                for (i = 0; i < n && i < 16; i++)
+                    if (wins[i].id == cid)
+                        st2 = (int)wins[i].state;
+        }
+        glos_close(cw);
+        glos_close(hw);
+        check("cap-embed-host-later", cid && r1 == 0 && st1 == GLOS_WS_HIDDEN && st2 == GLOS_WS_NORMAL,
+              "id=%u r=%d host-hidden=%d host-shown=%d", cid, r1, st1, st2);
+    }
 
     /* As a PNG: a file's signature, its size in the header; kept for the test to compare with the screen's. */
     keys[0].key = 0x11, keys[0].down = 1;       /* (white again: something to compare) */

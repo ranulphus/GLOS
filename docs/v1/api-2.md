@@ -532,8 +532,8 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   New flag GLOS_RUNF_FULL_START (64), with GLOS_RUN_SHELL alone: that session's machines start on the card
   (an older GLOS refuses any flag there: check the version). GLOS_RUN_SHELL with a command and a terminal now
   runs that line and ends with it, as this API always said. Tests: ndos's nddesk case (NDOS_ONLY=desk).
-- **2.23 (2026-12-11): EMBED shows a window that is hidden as it is first taken in**, inside the host (with the
-  host, if that is minimised). A saver's preview started by the Control Panel showed its window itself and the
+- **2.23 (2026-12-11): EMBED shows a window that is hidden as it is first taken in**, inside the host (or once the
+  host is next shown, if it is hidden or minimised then). A saver's preview started by the Control Panel showed its window itself and the
   page's preview surface took it in at its next look, up to 200 ms later, so a bare black window flashed at its
   own place first; now the saver leaves its window hidden (with an API of 2.23 or more; an older GLOS leaves such
   a window hidden, so there it shows it itself) and EMBED shows it in the page. Being shown so doesn't give the
