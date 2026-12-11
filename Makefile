@@ -84,7 +84,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
                                                 # in every install, for DISK n INSTALL p's upgrade)
 
@@ -141,6 +141,22 @@ fat-test-run:
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -Ikernel/fs -o build/host/fatdefrag_test \
 	  tests/host/fatdefrag_test.c kernel/fs/fatdefrag.c kernel/fs/fat.c $(CP_SRCS) \
 	  && sh tests/host/fatdefrag_test.sh build/host/fatdefrag_test build/host/fatchk_test build/host/fatdefrag
+# The soft OPL3 (kernel/drv/softopl.c; docs/v1/soft-fm-plan.md, SF1) against ymfm's ymf262 itself (third_party/ymfm,
+# unchanged: the reference only, never in the kernel), built by g++: every sample and status byte the same.
+# softopl-test alone.
+SOFTOPL_YMFM := $(addprefix third_party/ymfm/,ymfm_opl.cpp ymfm_adpcm.cpp ymfm_pcm.cpp)
+softopl-test:
+	$(Q)$(DEV) $(MAKE) -s softopl-test-run
+softopl-test-run:
+	@mkdir -p build/host/ymfm
+	@set -e; for f in $(SOFTOPL_YMFM); do \
+	  $(HOST_CXX) -m32 -O2 -w -c -o build/host/ymfm/$$(basename $$f .cpp).o $$f; done
+	@$(HOST_CXX) -m32 -O2 -g -Wall -Wextra -Werror -isystem third_party/ymfm -c -o build/host/ymfm/softopl_oracle.o \
+	  tests/host/softopl_oracle.cpp
+	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softopl_test \
+	  tests/host/softopl_test.c kernel/drv/softopl.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c \
+	  $(patsubst third_party/ymfm/%.cpp,build/host/ymfm/%.o,$(SOFTOPL_YMFM)) build/host/ymfm/softopl_oracle.o -lstdc++ \
+	  && build/host/softopl_test
 host-test-run: build/host/libpdfbr32.a
 	@mkdir -p build/host
 	@set -e; for t in $(HOST_TESTS); do n=$${t%%:*}; src=$${t#*:}; \
@@ -289,6 +305,7 @@ host-test-run: build/host/libpdfbr32.a
 	  kernel/disk/fatfmt.c kernel/disk/mbrboot.S kernel/disk/fdboot.S \
 	  && tests/host/disk_test.sh build/host/disk_test build/host/disk
 	@$(MAKE) -s fat-test-run
+	@$(MAKE) -s softopl-test-run
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c \
 	  kernel/fs/fat.c kernel/fs/fatchk.c $(CP_SRCS) \
 	  && tests/host/shell_test.sh build/host/shell_test build/host/shell
@@ -763,7 +780,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c \
          kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
          kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dbg/crash.c \
-         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c
+         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,

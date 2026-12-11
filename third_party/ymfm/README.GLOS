@@ -1,0 +1,24 @@
+ymfm, Aaron Giles's emulator of Yamaha's FM chips (github.com/aaronsgiles/ymfm), BSD 3-Clause (LICENSE), at commit
+7c14828549bcfc0fde5347aa32518eb25386d68b (2026-12-09), the files of its src/ as they are, unchanged.
+
+These are the host test's reference only, never built into the kernel or anything that runs on GLOS.
+GLOS's soft OPL3 is a C port of their YMF262 path (kernel/drv/softopl.c, kernel/include/softopl.h; under the
+same licence, its notice in both), and tests/host/softopl_test.c (make host-test, or make softopl-test alone)
+renders register scripts through the port and through these files' ymf262, built by g++
+(tests/host/softopl_oracle.cpp), and wants every sample and status byte the same.
+
+The port's sources: ymfm.h, ymfm_fm.h, ymfm_fm.ipp, ymfm_opl.h, ymfm_opl.cpp. ymfm_adpcm.h, ymfm_adpcm.cpp,
+ymfm_pcm.h and ymfm_pcm.cpp are here only because the reference needs them to build: ymfm_opl.h includes the two
+headers, and ymfm_opl.cpp's Y8950 and OPL4 classes, which are not ported, link against the two sources.
+
+sha256:
+  2d2e9213c170a9866c616fa85b6da993a6724e10befc61f468ed9bfb84c4691c  LICENSE
+  f5ab6fed63c8669abab8403e0e93132e1dad0ae4d8e4954e7836ab9e5b228405  ymfm.h
+  351b4cd0e9afc10d1a1b1285ad2dbfc56fd757dfe987f1a15e864bd611da1fe4  ymfm_fm.h
+  a0b2af154f0e7b2521fc4306f79caf96e97c42078b2859c7019c0e81b972dde7  ymfm_fm.ipp
+  4a3f9e49c333fd1eb2773e785fb425d7fc5023b3e880ca26224128a5817e0440  ymfm_opl.h
+  5385496aa4a12b7ffc422b367fcb62823cfcc406ffffbcf4b23888201d4c1adb  ymfm_opl.cpp
+  b691d6bfd5d627561e5a8ee44dbf6a4a02cce37b43b8d7248228e6438e0a7811  ymfm_adpcm.h
+  d2767f26790d4ff68b6ef3c472d21de4838effbbe7cad4dc36f0b374c2b6359a  ymfm_adpcm.cpp
+  d738b45f9406da413d29334ec062f217c42811af68ffa599ae4a2dc839cc2200  ymfm_pcm.h
+  336cd0c227fe4f3ec7c8afe21e41323cca7e5913c2c284e4a01e4244f068c082  ymfm_pcm.cpp

@@ -6,6 +6,8 @@ RETROGPU      ?= $(HOME)/RetroGPU
 WATCOM        ?= $(HOME)/.local/opt/watcom-20260901
 DJGPP_PREFIX  ?= $(HOME)/.local/opt/djgpp-gcc1220
 HOST_CC       ?= gcc
+# (C++ only for the host's tests' references: tests/host/softopl_oracle.cpp)
+HOST_CXX      ?= g++
 
 # Loop A (86Box), run through RetroGPU's harness.
 CARD          ?= g450
