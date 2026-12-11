@@ -873,6 +873,13 @@ static int aux_byte(void)
    AUX interface" can't tell). */
 static int bios_mouse(void) { return (vm_rd16(0x410) & 0x0004) != 0; }
 
+/* A PS/2 mouse that answered at GLOS's start (vkbc_init): one a driver had set up before GLOS (its port on in the
+   command byte) that answers its identify (F2h: FAh), or an AUX port whose device took the knock's first command. Not the BIOS's equipment word alone:
+   p4cuda's says a pointing device is there with none (2026-12-11), and its BIOS's INT 15h C2 code then polled the
+   virtual 8042 for minutes (int15.c). */
+static u8 aux_dev;
+int vkbc_aux_device(void) { return aux_dev; }
+
 void vkbc_init(void)
 {
     u32 n = 0;
@@ -886,6 +893,7 @@ void vkbc_init(void)
        know whether it is a wheel mouse by now (its ID is 3 or 4 then). */
     aux_on = (cmd & 0x22) == 0x02;
     aux_port = aux_on;
+    aux_dev = aux_on;
     if (!aux_on && !bios_mouse())
         kprintf("GLOS-KBC aux none why=no-bios-mouse\n");
     if (!aux_on && bios_mouse()) {              /* is there an AUX port? Its clock's bit follows A7h and A8h then */
@@ -923,6 +931,7 @@ void vkbc_init(void)
                 }
             }
             aux_wheel = id >= 3;
+            aux_dev = k > 0;                    /* (it took the knock's first command: a device is there) */
             kprintf("GLOS-KBC mouse id=%d wheel=%d\n", id, aux_wheel);
         }
         if (cmd & 0x20)
@@ -931,9 +940,13 @@ void vkbc_init(void)
         write_cmd_byte();
     }
     if (aux_on) {
+        int a;
         chip_cmd(0xD4);
         chip_data(0xF2);
-        if (aux_byte() == 0xFA)
+        a = aux_byte();
+        aux_dev = a == 0xFA;                    /* (a mouse answered; FEh or nothing: the port on with none, as
+                                                   p4cuda's BIOS leaves its command byte, 47h, 2026-12-11) */
+        if (a == 0xFA)
             aux_wheel = aux_byte() >= 3;
         /* ... and whether the mouse reports at all: a driver that was
            unloaded again (CuteMouse's /U) leaves the port and IRQ 12 on and

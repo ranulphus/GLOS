@@ -184,6 +184,7 @@ void vdev_leave(void);
 
 /* vkbc.c: the 8042 */
 void vkbc_init(void);
+int vkbc_aux_device(void);              /* a PS/2 mouse answered at GLOS's start (int15.c's C2xx) */
 u8 vkbc_in(u16 port);
 void vkbc_out(u16 port, u8 val);
 void vkbc_irq(struct trapframe *tf);

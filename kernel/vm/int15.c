@@ -51,6 +51,22 @@ int vm_int15(struct trapframe *tf, u32 ret_ip)
         SETHI(tf->eax, 0);
         return done(tf, ret_ip, 0);
 
+    case 0xC2:
+        /* The BIOS's PS/2 pointing device, with none there by the BIOS's own equipment word (0040:0010 bit 2): its
+           failure at once (CF set, AH 03h, an interface error, as such a BIOS ends with), not the BIOS's own way to
+           it. That way sent the controller D4h E9h (a status request to the AUX port), got FEh from a chip with no
+           mouse, and polled port 64h for bytes that never come, each read trapped by the virtual 8042 (vkbc.c): its
+           bounded wait took minutes. Quake's DOS-GL build stalled so on p4cuda (no PS/2 mouse) right after its
+           memory, in the system VM, killed at F000:AE9E (DOS-GL, 2026-12-11); a PC with a PS/2 mouse (bench A) was
+           never asked. With one there the call goes to the BIOS as before. Whether one is there is the virtual
+           8042's word (vkbc_aux_device: a mouse that answered at GLOS's start), not the BIOS's equipment word alone,
+           which on p4cuda says a pointing device is there with none (the first form of this, by that word, let
+           Quake's call through). */
+        if (vkbc_aux_device())
+            return 0;
+        SETHI(tf->eax, 0x03);
+        return done(tf, ret_ip, 1);
+
     case 0x83:
         if (al == 0x01) {
             vm.event_lin = 0;
