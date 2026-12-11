@@ -49,6 +49,7 @@
 #include "kprintf.h"
 #include "../ndos/started.h"
 #include "lcon.h"
+#include "midi.h"
 #include "mixer.h"
 #include "mm.h"
 #include "vsbdev.h"
@@ -415,6 +416,7 @@ static void end(const char *why)
                                                    the P3 at 20:55, 2026-11-25) */
     remode = remode_to(ses.mode);               /* the mode it began in, and so the palette */
     vsbdev_session_end();                       /* (the virtual Sound Blaster: silent, as after a reset) */
+    midi_session_end();                         /* (and soft FM, where its program had it: SF3) */
     if (!mixer_on())
         sb_stop();                              /* (not the mixer's: a program's that started as an app's) */
     mixer_refresh();                            /* (... and the mixer's again, where the virtual Sound Blaster keeps

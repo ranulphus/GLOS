@@ -46,6 +46,11 @@ u16 midi_fm_port(void);                 /* (N6g.5) the FM chip's (0: none, or so
 void midi_mix(s32 *acc, u32 frames, u32 rate);  /* (SF2) the mixer's period (interrupts off): soft FM's samples */
 int midi_fm_level(int set, u8 *left, u8 *right, u8 *mute);     /* (SF2) soft FM's level as the Mixer's FM channel:
                                                                    0, or -1 (no soft FM) */
+int midi_soft_on(void);                 /* (SF3) port FM is soft FM: programs' FM ports go to midi_soft_in/out */
+u8 midi_soft_in(u32 port);              /* ... a program's read of the chip's port 0-3 (388h-38Bh's order) */
+void midi_soft_out(u32 port, u8 v);     /* ... and its write */
+int midi_soft_busy(void);               /* ... the soft chip sounds, or has samples to play: the card kept */
+void midi_session_end(void);            /* ... a session has ended: what its program left sounding silenced */
 int midi_lend(u32 port);                /* (N6g.5) MIDI_FM or MIDI_MPU lent to a machine's program: 0, or -1 */
 void midi_unlend(u32 port);             /* ... given back (the FM chip silenced) */
 

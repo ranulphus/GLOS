@@ -22,8 +22,14 @@
  *
  * (SF2, docs/v1/soft-fm-plan.md) With no FM chip found, port FM can be soft FM instead: the soft OPL3 (softopl.c)
  * through the mixer (softfm.c), where [sound] soft_fm allows it and the mixer has a card. fm.c is the same driver
- * either way: its register writes go to the chip's ports (fm_out) or to the soft chip's queue (soft_out). The soft
- * chip is GLOS's MIDI's alone: no session's or machine's program reaches it (SF3's). */
+ * either way: its register writes go to the chip's ports (fm_out) or to the soft chip's queue (soft_out).
+ *
+ * (SF3) DOS programs reach the soft chip as they would a real one: the system VM's 388h-38Bh (trapped while there is
+ * soft FM: vdev.c) and its virtual Sound Blaster's FM ports (vsbdev.c) at once, as its programs reach a real chip;
+ * a machine's through midi_lend, as the real chip is lent (ndm.c). Their accesses come here (midi_soft_in and
+ * midi_soft_out): writes into the same queue and ring, the status from softfm.c's timers counted by the
+ * microsecond (now_us). GLOS's own MIDI leaves the chip to a session's program as it leaves a real one (fm_leave,
+ * midi_desktop); a session's end, or a machine's, silences what its program left sounding. */
 #include <string.h>
 
 #include "glos/bootinfo.h"
@@ -31,6 +37,7 @@
 #include "arch.h"
 #include "fm.h"
 #include "io.h"
+#include "joy.h"
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mixer.h"
@@ -89,6 +96,34 @@ static void fm_out(u16 reg, u8 v)
     fm_wait(md.fm == 3 ? 2 : 6);
     outb((u16)(p + 1), v);
     fm_wait(md.fm == 3 ? 2 : 36);
+}
+
+/* (SF3) Microseconds, wrapping: the tick's, finer by the TSC where it has been measured (vjoy.c), as the AdLib
+   timers' flags need them (timer 1 at its shortest runs out in 80 us). The TSC's count runs from a base that moves
+   on every half second; without a TSC, each call within a tick counts 4 us (a trapped port access at least). */
+static u32 now_us(void)
+{
+    static u32 b_us, b_tick, b_tsc, calls, calls_tick;
+    u32 t = timer_ticks(), mhz = joy_tsc_mhz(), d;
+    if (!mhz) {
+        if (t != calls_tick)
+            calls_tick = t, calls = 0;
+        else if (calls < 240)
+            calls++;
+        return (u32)(((unsigned long long)t * 15625) >> 4) + calls * 4;
+    }
+    if (!b_tick || t - b_tick > 512) {
+        d = (u32)rdtsc() - b_tsc;
+        if (b_tick && t - b_tick < 1024) {      /* (the TSC's count still whole: the base moved on by it) */
+            b_us += d / mhz;
+            b_tsc += d / mhz * mhz;
+        } else {
+            b_us = (u32)(((unsigned long long)t * 15625) >> 4);
+            b_tsc = (u32)rdtsc();
+        }
+        b_tick = t;
+    }
+    return b_us + ((u32)rdtsc() - b_tsc) / mhz;
 }
 
 /* (SF2) fm.c's writes for soft FM: into its queue, placed by the tick (softfm.c); the renderer woken if it had
@@ -344,6 +379,7 @@ void midi_late(void)
     }
     if (!md.fm && !soft) {                      /* (SF2) no FM chip anywhere: soft FM, if it may */
         const char *why = "memory";
+        u32 i;
         if (soft_wanted(&why) == 0 && (soft = kmalloc(sizeof *soft)) != 0) {
             softfm_init(soft);
             if (!thread_create("softfm", PRIO_URGENT, soft_render, 0)) {
@@ -353,6 +389,8 @@ void midi_late(void)
                 return;
             }
             md.fm = 3;                          /* (an OPL3's 18 voices in stereo, as fm.c drives one) */
+            for (i = 0x388; i <= 0x38B; i++)    /* (SF3: the system VM's programs at the AdLib's ports: vdev.c) */
+                cpu_io_trap(i, 1);
             kprintf("GLOS-MIDI fm soft\n");
         } else {
             kprintf("GLOS-MIDI fm none soft=%s\n", why);
@@ -550,7 +588,7 @@ int midi_lend(u32 port)
     u32 f = irq_save();
     int r = -1;
 
-    if ((port == MIDI_FM ? md.fm != 0 && !soft : port == MIDI_MPU && md.mpu != 0) && !(md.lent & (1u << port))
+    if ((port == MIDI_FM ? md.fm != 0 : port == MIDI_MPU && md.mpu != 0) && !(md.lent & (1u << port))
         && !md.out[port].a && !(port == MIDI_MPU && md.in_app)) {
         md.lent |= (u8)(1u << port);
         if (port == MIDI_FM)
@@ -573,10 +611,66 @@ void midi_unlend(u32 port)
         md.lent &= (u8)~(1u << port);
         if (port == MIDI_FM)                    /* (every voice off, as the machine's program may have left them) */
             for (k = 0; k < 9; k++) {
-                fm_out((u16)(0xB0 + k), 0);
+                (soft ? soft_out : fm_out)((u16)(0xB0 + k), 0);
                 if (md.fm == 3)
-                    fm_out((u16)(0x1B0 + k), 0);
+                    (soft ? soft_out : fm_out)((u16)(0x1B0 + k), 0);
             }
+        if (port == MIDI_FM && soft)
+            softfm_timers_stop(soft);
+    }
+    irq_restore(f);
+}
+
+/* ---- (SF3) soft FM at a DOS program's ports */
+
+int midi_soft_on(void) { return soft != 0; }
+
+/* The chip's port (0-3, as at 388h-38Bh), read or written by a program in the system VM or in a machine that has
+   borrowed it. A write that wakes the renderer may need the card started again (no desktop, the virtual Sound
+   Blaster idle: card_want keeps it while soft FM sounds, midi_soft_busy). */
+u8 midi_soft_in(u32 port)
+{
+    u32 f;
+    u8 v;
+    if (!soft)
+        return 0xFF;
+    f = irq_save();
+    v = softfm_port_in(soft, port, now_us());
+    irq_restore(f);
+    return v;
+}
+
+void midi_soft_out(u32 port, u8 v)
+{
+    u32 f;
+    int wake;
+    if (!soft)
+        return;
+    f = irq_save();
+    wake = softfm_port_out(soft, port, v, timer_ticks(), now_us());
+    if (wake)
+        thread_wake(&soft_wq);
+    irq_restore(f);
+    if (wake)
+        mixer_refresh();
+}
+
+int midi_soft_busy(void) { return soft && (!soft->asleep || soft->made != soft->used); }
+
+/* A session in the system VM has ended: what its program left sounding on the soft chip silenced, its timers
+   stopped (unless an app plays port FM now, or a machine has it: theirs). */
+void midi_session_end(void)
+{
+    u32 f, k;
+    if (!soft)
+        return;
+    f = irq_save();
+    if (!md.out[MIDI_FM].a && !(md.lent & (1u << MIDI_FM))) {
+        for (k = 0; k < 9; k++) {
+            soft_out((u16)(0xB0 + k), 0);
+            soft_out((u16)(0x1B0 + k), 0);
+        }
+        softfm_timers_stop(soft);
     }
     irq_restore(f);
 }

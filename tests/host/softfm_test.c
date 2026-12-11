@@ -409,6 +409,24 @@ int main(void)
     run(8);
     CHECK(sf.q_n == 0 && sf.chip.regs[0x40] == ((SOFTFM_QUEUE + 87) & 0x3F) && sf.late == 0);
 
+    /* The card stopped (no period for 200 ticks): a write is placed from now, a lead after the position where it
+       stopped, and the next from there by its ticks, not from the old period (which put them after the writes made
+       once the card played again: late). */
+    start();
+    sine(0, 0, 0, 0x30);
+    run(4);
+    tick += 200;
+    a = sf.used;
+    key(0, 1);
+    n = sf.q_n ? sf.q_at[(sf.q_h + sf.q_n - 1) % SOFTFM_QUEUE] : 0;
+    CHECK(sf.q_n == 0 || n == a + sf.lead);
+    tick += 5;
+    woken |= softfm_write(&sf, 0x40, 0x00, tick);
+    CHECK(sf.q_at[(sf.q_h + sf.q_n - 1) % SOFTFM_QUEUE] == a + 5 * SOFTFM_RATE / 1024 + sf.lead);
+    base = tick - (u32)((unsigned long long)done * 1024 / MIX);    /* (the card's clock from here) */
+    m = run(8);
+    CHECK(m > 1000 && sf.late == 0);
+
     /* A renderer that is late (not run for four periods): the ring runs dry, said, the position held; then it
        catches up. */
     start();
@@ -426,6 +444,52 @@ int main(void)
     printf("softfm_test: the renderer late four periods: %u of them short, then a peak of %u\n", sf.short_periods - a,
            m);
     CHECK(sf.short_periods - a >= 1 && m > 1000);
+
+    /* (SF3) A program at the chip's ports (0-3, as at 388h): AdLib's detection as FMTEST makes it (the timers reset,
+       timer 1 at its shortest started, its flag up 80 us on and not before, the low bits an OPL3's); the interrupt's
+       reset, the flags periodic, a mask, timer 2; 04h through port 2 an OPL2's timers but an OPL3's four-operator
+       register; the timers never queued for the chip; a note through the ports sounds. */
+    start();
+    {
+        u32 us = 5000, q;
+#define OUT(r, v, t) (softfm_port_out(&sf, 0, (r), tick, (t)), woken |= softfm_port_out(&sf, 1, (v), tick, (t)))
+        q = sf.q_n;
+        OUT(4, 0x60, us);
+        OUT(4, 0x80, us);
+        CHECK((softfm_port_in(&sf, 0, us) & 0xE0) == 0);
+        OUT(2, 0xFF, us);
+        OUT(4, 0x21, us);
+        CHECK(softfm_port_in(&sf, 0, us + 79) == 0);
+        CHECK(softfm_port_in(&sf, 0, us + 81) == 0xC0);
+        CHECK(softfm_port_in(&sf, 1, us + 81) == 0xFF && softfm_port_in(&sf, 2, us + 81) == 0xFF);
+        OUT(4, 0x80, us + 100);                 /* (the flags reset; the timer runs on: next out at +160) */
+        CHECK(softfm_port_in(&sf, 0, us + 159) == 0 && softfm_port_in(&sf, 0, us + 161) == 0xC0);
+        OUT(4, 0x41, us + 200);                 /* (timer 1's flag masked: cleared, and hidden as it runs out) */
+        CHECK(softfm_port_in(&sf, 0, us + 400) == 0);
+        OUT(4, 0x60, us + 400);
+        OUT(4, 0x80, us + 400);
+        OUT(3, 0xFE, us + 400);                 /* (timer 2: 2 steps of 16 samples, 643.6 us) */
+        OUT(4, 0x02, us + 400);
+        CHECK(softfm_port_in(&sf, 0, us + 400 + 642) == 0 && softfm_port_in(&sf, 0, us + 400 + 645) == 0xA0);
+        softfm_port_out(&sf, 2, 0x04, tick, us);                /* (04h of the second set, NEW clear: 04h) */
+        softfm_port_out(&sf, 3, 0x80, tick, us + 700);
+        CHECK(softfm_port_in(&sf, 0, us + 700) == 0 && sf.q_n == q);
+        softfm_port_out(&sf, 2, 0x05, tick, us);                /* (NEW set: 104h is the chip's, queued) */
+        softfm_port_out(&sf, 3, 0x01, tick, us);
+        softfm_port_out(&sf, 2, 0x04, tick, us);
+        softfm_port_out(&sf, 3, 0x00, tick, us);
+        CHECK(sf.q_n == q + 2 && (sf.q[(sf.q_h + q + 1) % SOFTFM_QUEUE] & 0x1FF) == 0x104);
+        OUT(0x20, 0x21, us), OUT(0x40, 0x3F, us), OUT(0x60, 0xF0, us), OUT(0x80, 0x05, us);
+        OUT(0x23, 0x21, us), OUT(0x43, 0x00, us), OUT(0x63, 0xF0, us), OUT(0x83, 0x05, us);
+        OUT(0xC0, 0x30, us), OUT(0xA0, 0x44, us), OUT(0xB0, 0x32, us);
+        pump();
+        m = run(8);
+        printf("softfm_test: a program's note through the ports: peak %u\n", m);
+        CHECK(m > 1000);
+        softfm_timers_stop(&sf);
+        CHECK(softfm_port_in(&sf, 0, us + 100000) == 0);
+#undef OUT
+    }
 
     /* softopl's fast mode against its exact mode (fm.c's notes: eight instruments, two drums, a bend; each by itself
        and all a second apart): sample for sample, and as the ear has them. The comparison is shown its teeth first:
@@ -452,9 +516,9 @@ int main(void)
     {
         static struct softopl c;
         static s16 buf[2 * 4096];
-        u32 voices[3] = { 0, 1, 18 }, fast, j, reps = 100;
-        double t0, t1, t2, chip_ns[3][2], ren[2] = { 0, 0 }, mx[2] = { 0, 0 };
-        for (j = 0; j < 3; j++)
+        u32 voices[4] = { 0, 1, 9, 18 }, fast, j, reps = 100;
+        double t0, t1, t2, chip_ns[4][2], ren[2] = { 0, 0 }, mx[2] = { 0, 0 };
+        for (j = 0; j < 4; j++)
             for (fast = 0; fast < 2; fast++) {
                 cut = &c;
                 softopl_reset(cut);
@@ -471,8 +535,9 @@ int main(void)
                 t1 = now_ns();
                 chip_ns[j][fast] = (t1 - t0) / (reps * 4096.0);
             }
-        printf("softfm_test: the chip a sample, exact/fast: silent %.0f/%.0f ns, one voice %.0f/%.0f, eighteen "
-               "%.0f/%.0f\n", chip_ns[0][0], chip_ns[0][1], chip_ns[1][0], chip_ns[1][1], chip_ns[2][0], chip_ns[2][1]);
+        printf("softfm_test: the chip a sample, exact/fast: silent %.0f/%.0f ns, one voice %.0f/%.0f, nine %.0f/%.0f, "
+               "eighteen %.0f/%.0f\n", chip_ns[0][0], chip_ns[0][1], chip_ns[1][0], chip_ns[1][1], chip_ns[2][0],
+               chip_ns[2][1], chip_ns[3][0], chip_ns[3][1]);
         for (j = 0; j < 2; j++) {
             start();
             fm_reset(wr, 1);

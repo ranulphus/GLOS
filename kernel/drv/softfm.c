@@ -29,7 +29,14 @@
  * envelope clock and its operators' phases are not where a real chip's would be when it wakes, and its timers do
  * not count (fm.c uses none; a program's AdLib detection will need its time counted another way: SF3). Nothing to
  * hear: a real chip's phases at a key on are as good as random. (The chip runs in softopl's fast mode, which is
- * bit-exact: idle channels are not clocked, and nothing of theirs is heard.) */
+ * bit-exact: idle channels are not clocked, and nothing of theirs is heard.)
+ *
+ * Programs (SF3). A DOS program writes the chip's address port and then its data port, and reads its status: its
+ * writes join the same queue (softfm_port_out keeps its address latch, folded as an OPL2's while NEW is clear), but
+ * the timers (02h-04h) are its alone and are counted here by the microsecond the caller gives (t_*), not by the
+ * chip's samples: AdLib's detection starts timer 1 at its shortest and reads the status about 80 us later, while a
+ * write reaches the chip a lead (~25 ms) after it is made. The chip's own timers, which only rendering moves, never
+ * hear of them, and no sound depends on them (the YMF262 has no CSM mode). */
 #include <string.h>
 
 #include "softfm.h"
@@ -79,6 +86,7 @@ static void set_rate(struct softfm *f, u32 rate, u32 frames)
     if (f->want > SOFTFM_RING - SOFTFM_CHUNK)
         f->want = SOFTFM_RING - SOFTFM_CHUNK;
     f->lead = f->want + SOFTFM_CHUNK;
+    f->stale = 2 * frames * 1024 / rate + 4;    /* (ticks: two periods and some) */
 }
 
 void softfm_init(struct softfm *f)
@@ -97,8 +105,16 @@ int softfm_write(struct softfm *f, u16 reg, u8 v, u32 tick)
 {
     u32 d = tick - f->t_last, k;
     int wake = f->asleep;
-    if (d > 64)                                 /* (the card stopped, or not started yet: so far ahead, no further) */
-        d = 64;
+    if ((reg & 0x1FF) == 0x105)
+        f->nw = v & 1;                          /* (as the next writes' addresses will be folded) */
+    if (d > f->stale) {                         /* (no period for two and more: the card is stopped, or not started.
+                                                   The places from here and now, the position where it stopped: one
+                                                   from the old period, as far on as its ticks say, would come after
+                                                   the writes once the card plays again, and hold them up behind it:
+                                                   a session's FMTEST, its card idle, 2026-12-11) */
+        f->t_last = tick, f->u_last = f->used;
+        d = 0;
+    }
     if (f->q_n == SOFTFM_QUEUE) {               /* full: the oldest made now, before its place */
         apply(f, f->q[f->q_h]);
         pop(f);
@@ -202,6 +218,86 @@ int softfm_mix(struct softfm *f, s32 *acc, u32 frames, u32 rate, u32 tick)
     f->t_last = tick, f->u_last = f->used;
     f->periods++;
     return !f->asleep && f->made - f->used < f->want;
+}
+
+/* ---- (SF3) a DOS program at the chip's ports */
+
+/* A timer's period in microseconds: timer 1 counts 4 of the chip's samples a step, timer 2 sixteen (softopl's own
+   count: 20.114 us a sample) */
+static u32 t_period(const struct softfm *f, u32 t)
+{
+    return (256u - f->t_reg[t]) * (t ? 16u : 4u) * 20114u / 1000u;
+}
+
+static void t_run(struct softfm *f, u32 us)     /* the timers' flags as at `us` (they run on, periodic) */
+{
+    u32 t, p, d;
+    for (t = 0; t < 2; t++) {
+        if (!f->t_run[t])
+            continue;
+        p = t_period(f, t), d = us - f->t_at[t];
+        if (d >= p) {
+            f->t_status |= t ? 0x20 : 0x40;
+            f->t_at[t] += d / p * p;
+        }
+    }
+}
+
+static void t_write(struct softfm *f, u32 reg, u8 v, u32 us)    /* 02h, 03h, 04h (ymfm's engine_mode_write) */
+{
+    u32 t;
+    t_run(f, us);
+    if (reg != 4) {
+        f->t_reg[reg - 2] = v;
+        return;
+    }
+    if (v & 0x80) {                             /* the flags' reset; the rest of 04h kept */
+        f->t_reg[2] |= 0x80;
+        f->t_status &= (u8)~0x78;
+        return;
+    }
+    f->t_reg[2] = v;
+    f->t_status &= (u8)~(v & 0x60);             /* (a mask bit clears its flag) */
+    for (t = 0; t < 2; t++) {
+        if (!(v & (1u << t)))
+            f->t_run[t] = 0;
+        else if (!f->t_run[t]) {
+            f->t_run[t] = 1;
+            f->t_at[t] = us;
+        }
+    }
+}
+
+int softfm_port_out(struct softfm *f, u32 port, u8 v, u32 tick, u32 us)
+{
+    u32 reg;
+    switch (port & 3) {
+    case 0: f->latch = v; return 0;
+    case 2: f->latch = (u16)(v | 0x100); return 0;
+    }
+    reg = f->nw || f->latch == 0x105 ? f->latch : f->latch & 0xFFu;   /* (an OPL2's: one set, but 105h) */
+    if (reg >= 2 && reg <= 4) {
+        t_write(f, reg, v, us);                 /* (the timers: here, at once; never the chip's) */
+        return 0;
+    }
+    return softfm_write(f, (u16)reg, v, tick);
+}
+
+u8 softfm_port_in(struct softfm *f, u32 port, u32 us)
+{
+    u8 s;
+    if (port & 3)
+        return 0xFF;                            /* (ymfm's YMF262: the status at its first port alone) */
+    t_run(f, us);
+    s = (u8)(f->t_status & ~(f->t_reg[2] & 0x78));
+    return (u8)(s | (s & 0x60 ? 0x80 : 0));     /* (the interrupt's bit: a flag not masked) */
+}
+
+void softfm_timers_stop(struct softfm *f)
+{
+    f->t_run[0] = f->t_run[1] = 0;
+    f->t_status = 0;
+    f->t_reg[2] = 0;
 }
 
 void softfm_level(struct softfm *f, int set, u8 *left, u8 *right, u8 *mute)

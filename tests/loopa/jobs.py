@@ -10047,6 +10047,26 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
             rc1, o1, _ = agent.ssh("C:\\TEST\\FMTEST.EXE 388 330 1500")
             rc2, o2, _ = agent.ssh("C:\\TEST\\FMTEST.EXE 220 659 1500")
             checks["fm"] = rc1 == 0 and rc2 == 0 and "found=1 notes=1" in o1 and "found=1 notes=1" in o2
+        if es:                                  # (SF3) DOS programs' FM on soft FM: AdLib's detection (FMTEST's timer
+            # test) and a note, in the system VM (glos run: a session there, at the AdLib's ports, then at its virtual
+            # Sound Blaster's) and in a machine (an ssh line: it borrows the chip, midi_lend), each its own tone
+            fm_runs = []
+            for cmd in ("glos run C:\\TEST\\FMTEST.EXE 388 330 1500", "glos run C:\\TEST\\FMTEST.EXE 220 392 1500",
+                        "C:\\TEST\\FMTEST.EXE 388 587 1500", "C:\\TEST\\FMTEST.EXE 220 659 1500"):
+                rc, o, _ = agent.ssh(cmd)
+                fm_runs.append(rc == 0 and "found=1 notes=1" in o)
+                if not fm_runs[-1]:
+                    print("    %s %s: rc=%d %r" % (tag, cmd, rc, o[-200:]))
+            checks["fm"] = all(fm_runs)
+            t0 = time.time()                    # (the last note's release played out, the renderer asleep: the card
+            while time.time() - t0 < 30 and not ((soft_line() or [0] * 6 + [""])[6]).endswith(" asleep"):
+                time.sleep(1)                   # stopped at GLOS's exit holds its last sample, and a recording that
+            time.sleep(1)                       # ends on a level, not on zero, is not cut short: wav_for_check)
+            sl = soft_line()
+            checks["fm-soft"] = (re.search(r"GLOS-NDOS fm prog=FMTEST\.EXE id=\d+ lent", agent.log()) is not None
+                                 and bool(sl) and sl[3] == 0 and sl[4] == 0)
+            if not checks["fm-soft"]:
+                print("    %s fm soft: %r" % (tag, sl))
         log = agent.log()
         on, off = ("GLOS-SOUND start", "GLOS-SOUND stop") if crystal else ("GLOS-CMI start", "GLOS-CMI stop") if cmi \
             else ("GLOS-ES start", "GLOS-ES stop") if es else ("GLOS-ESS start", "GLOS-ESS stop") if ess \
@@ -10078,7 +10098,8 @@ def audio_case(profile, vcard, card, sound="sb16", virtual=True, share=False):
          "--tone", "1319.8", "--tone", "1862.6"]                                    # its S3M's, its XM's, ...)
         + ["--tone", "370", "--tone", "293.7"]                                     # (... its MIDI file's; MIDI Studio's)
         + (["--tone", "1568", "--tone", "2093"] if profile == "bf6" else [])      # (... and its MP3's and its Ogg's)
-        + (["--tone", "330", "--tone", "659"] if crystal or cmi else []),
+        + (["--tone", "330", "--tone", "659"] if crystal or cmi else [])
+        + (["--tone", "330", "--tone", "392", "--tone", "587", "--tone", "659"] if es else []),     # (SF3's FMTEST)
         capture_output=True).returncode == 0
     checks["sb-stopped"] = hx_sbchk(text) if not (cmi or es) \
         else ("GLOS-CMI left" if cmi else "GLOS-ES left") in text     # (a PCI bus master stopped at glos exit)

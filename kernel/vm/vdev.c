@@ -251,6 +251,8 @@ static u8 dev_inb(u16 port)
     default:
         if (vsbdev_port(port))                  /* the virtual Sound Blaster's, and the DMA controllers' under it */
             return vsbdev_in(port);
+        if (port >= 0x388 && port <= 0x38B && midi_soft_on())
+            return midi_soft_in(port - 0x388u); /* (SF3: no FM chip, soft FM's: midi.c) */
         return is_hidden(port) ? 0xFF : inb(port);
     }
 }
@@ -299,6 +301,10 @@ static void dev_outb(u16 port, u8 v)
     default:
         if (vsbdev_port(port)) {
             vsbdev_out(port, v);
+            return;
+        }
+        if (port >= 0x388 && port <= 0x38B && midi_soft_on()) {
+            midi_soft_out(port - 0x388u, v);    /* (SF3: no FM chip, soft FM's: midi.c) */
             return;
         }
         cache_port_out(port, v);                /* an IDE command the disk cache must see (when it watches) */

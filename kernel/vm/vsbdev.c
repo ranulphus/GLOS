@@ -2,8 +2,8 @@
  *
  * The card's sixteen ports (BLASTER's A) and the two DMA controllers' are trapped. The DSP's and the mixer
  * chip's go to vsb.c; the card's FM ports (the first four, and two more) go to the real FM chip at 388h, which
- * is the session's as before; the DMA controllers' go to vdma.c, which keeps the virtual channels' part and
- * says what is the real chip's.
+ * is the session's as before, or with no chip to soft FM (midi.c, SF3); the DMA controllers' go to vdma.c, which
+ * keeps the virtual channels' part and says what is the real chip's.
  *
  * What a program plays is asked for by GLOS's mixer once a period, in the sound card's interrupt
  * (vsbdev_mix): the DSP takes the program's bytes from the VM's memory by its DMA channel and gives 16-bit
@@ -20,6 +20,7 @@
 #include "io.h"
 #include "kcfg.h"
 #include "kprintf.h"
+#include "midi.h"
 #include "mixer.h"
 #include "timer.h"
 #include "session.h"
@@ -141,8 +142,10 @@ u8 vsbdev_in(u16 port)
                                                    never reach it: Echoes as an app on SDL's Sound Blaster driver,
                                                    2026-11-19) */
             val = 0xFF;
+        else if (fm_port(reg) >= 0)
+            val = midi_soft_on() ? midi_soft_in((u32)fm_port(reg) - 0x388u) : inb((u16)fm_port(reg));
         else
-            val = fm_port(reg) >= 0 ? inb((u16)fm_port(reg)) : vsb_in(&v.sb, reg);
+            val = vsb_in(&v.sb, reg);
     } else {
         int r = vdma_in(&v.dma, port, &val, &mask);
         if (r == 0)
@@ -163,7 +166,10 @@ void vsbdev_out(u16 port, u8 val)
         unsigned reg = port - v.base;
         if (current != vm.thread) {             /* (an app's: no card there) */
         } else if (fm_port(reg) >= 0) {
-            outb((u16)fm_port(reg), val);
+            if (midi_soft_on())
+                midi_soft_out((u32)fm_port(reg) - 0x388u, val);
+            else
+                outb((u16)fm_port(reg), val);
         } else {
             u32 was = v.sb.begun, fresh = v.sb.fresh;
             vsb_out(&v.sb, reg, val);

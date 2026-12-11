@@ -2665,11 +2665,15 @@ static int chip_mine(struct ndm *m, struct ndm **owner, u32 port)
 }
 
 /* The real chip's port for one of the machine's: the AdLib's 388h-38Bh, its Sound Blaster's FM registers (base+0-3,
-   +8 and +9, as vsbdev.c's), the MPU-401's 330h and 331h; -1 for none. *which: MIDI_FM or MIDI_MPU. */
+   +8 and +9, as vsbdev.c's), the MPU-401's 330h and 331h; -1 for none. *which: MIDI_FM or MIDI_MPU. With no FM
+   chip but soft FM (SF3), SOFT_FM and the chip's port 0-3: midi_soft_in and midi_soft_out's. */
+#define SOFT_FM 0x10000
 static int chip_port(struct ndm *m, u32 port, u32 *which)
 {
     u32 fm = midi_fm_port(), mpu = midi_mpu_port(), r;
 
+    if (!fm && midi_soft_on())
+        fm = SOFT_FM;
     *which = MIDI_FM;
     if (fm && port >= 0x388 && port <= 0x38B)
         return (int)(fm + port - 0x388);
@@ -4844,7 +4848,8 @@ static u8 in8(struct ndm *m, u32 port)
         int real = chip_port(m, port, &which);
 
         if (real >= 0)
-            return chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which) ? inb((u16)real) : 0xFF;
+            return !chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which) ? 0xFF
+                   : real >= SOFT_FM ? midi_soft_in((u32)real - SOFT_FM) : inb((u16)real);
     }
     if (sb_in(m, port, &v))
         return v;
@@ -4920,7 +4925,11 @@ static void out8(struct ndm *m, u32 port, u8 v)
         int real = chip_port(m, port, &which);
 
         if (real >= 0) {
-            if (chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which))
+            if (!chip_mine(m, which == MIDI_FM ? &fm_owner : &mpu_owner, which))
+                return;
+            if (real >= SOFT_FM)
+                midi_soft_out((u32)real - SOFT_FM, v);
+            else
                 outb((u16)real, v);
             return;
         }

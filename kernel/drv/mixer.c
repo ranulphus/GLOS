@@ -384,13 +384,13 @@ static int session_streams(void)        /* streams of a program that is not an a
    bench A, P1, 2026-12-04). But for a session in direct mode, whose ports are not trapped: its program reaches
    the real card, which is the session's as it ever was (vsbdev_on() says no for as long). GLOS-AUDIO out and
    back say when the card goes to a session and comes back (a driver's own stop line is said for an idle stop
-   too). */
+   too). Soft FM that sounds keeps the card too (midi_soft_busy, SF3: a session's AdLib music, no desktop). */
 static void card_want(void)
 {
     static u32 idle_said;
     if (!mx.on)
         return;
-    if (mx.desk || session_streams() || vsbdev_wants_card() || ndm_sb_on() || cdaudio_on()) {
+    if (mx.desk || session_streams() || vsbdev_wants_card() || ndm_sb_on() || cdaudio_on() || midi_soft_busy()) {
         if (mx.out)
             kprintf("GLOS-AUDIO back card=%s\n", mx.card->name);
         mx.out = 0;
@@ -867,7 +867,7 @@ void mixer_tick(void)
     u32 n, now = timer_ticks();
     u8 mirr, misr, sirr, sisr;
     if (!(now & 1023) && mx.on && !mx.out && mx.card && mx.card->running() && vsbdev_on() && !vsbdev_wants_card()
-        && !ndm_sb_on())
+        && !ndm_sb_on() && !midi_soft_busy())
         card_want();                            /* (the virtual card idle 2 s: the real one stopped) */
     if (!mx.on || mx.out || !mx.card || !mx.card->kick || !mx.card->running()) {
         since = now;

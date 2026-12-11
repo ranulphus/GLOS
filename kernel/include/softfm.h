@@ -26,6 +26,7 @@ struct softfm {
     u32 want;                                   /* samples to keep rendered ahead: two periods and a chunk */
     u32 lead;                                   /* a write's place after the mixer's position: want and a chunk */
     u32 t_last, u_last;                         /* the mixer's last period: its tick, and `used` after it */
+    u32 stale;                                  /* ticks with no period after which the card is taken as stopped */
     u32 rate, frames, step;                     /* the mixer's rate and period; the chip's samples a mixer frame,
                                                    16.16 */
     u32 frac;                                   /* 16.16: where the next mixer frame is, from prev towards cur */
@@ -33,6 +34,17 @@ struct softfm {
     u32 off;                                    /* channels keyed off since the chip's last sample (rekey) */
     u8 left, right, mute;                       /* the Mixer's FM channel: 0 to 255 each, and its mute */
     u8 asleep;                                  /* the renderer has stopped: the chip quiet, no write waiting */
+    /* (SF3) A DOS program's view: its address latch, and the timers in real time. Its status read must show timer
+       1's flag ~80 us after it started it (AdLib detection), while its writes are made a lead later: so the timers
+       (02h-04h) are counted here, by the microsecond, and never reach the chip, whose own count only rendering moves
+       and no sound depends on (the YMF262 has no CSM). */
+    u16 latch;                                  /* the address written last (100h and up: the second set's) */
+    u8 nw;                                      /* 105h's NEW bit as written last (queued or not): an OPL2's address
+                                                   folding, as the program sees the chip */
+    u8 t_reg[3];                                /* 02h, 03h, 04h as written */
+    u8 t_status;                                /* the timers' flags: 40h timer 1, 20h timer 2 */
+    u8 t_run[2];
+    u32 t_at[2];                                /* when its count began, or it last ran out: microseconds */
     u32 periods, slept;                         /* the mixer's periods with samples; without (all asleep) */
     u32 early, late, short_periods;             /* writes made before their place (the queue full); after it (a
                                                    chunk or more); periods the ring ran dry in, awake */
@@ -48,5 +60,10 @@ int softfm_mix(struct softfm *f, s32 *acc, u32 frames, u32 rate, u32 tick);    /
                                                    be woken */
 void softfm_level(struct softfm *f, int set, u8 *left, u8 *right, u8 *mute);   /* the FM channel's level read, or
                                                                                    set and read back */
+/* (SF3) A program's port access (port 0-3 as at 388h-38Bh) at the kernel tick and the microsecond `us`: a write (1
+   if the renderer is to be woken), a read (the status at port 0, its timers' flags by `us`; FFh elsewhere) */
+int softfm_port_out(struct softfm *f, u32 port, u8 v, u32 tick, u32 us);
+u8 softfm_port_in(struct softfm *f, u32 port, u32 us);
+void softfm_timers_stop(struct softfm *f);      /* its timers stopped and their flags clear (a program has gone) */
 
 #endif

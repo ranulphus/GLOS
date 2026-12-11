@@ -65,7 +65,10 @@ its cost (86Box's Pentium II 350: 3 ms of every 11.6 ms period for one voice, in
   mixer's position at its last period, the ticks since then at the chip's rate, and `lead` (want and a chunk: 24.5
   ms at 22,050 Hz) after that, so it is never behind what has been rendered and its spacing from the others is kept
   to the tick (to a tick: writes and periods are stamped in whole milliseconds). Written straight into the chip, a
-  note begun and ended between two renders would never sound. A key on right after the same channel's key off (from
+  note begun and ended between two renders would never sound. With no period for two periods and more (the card
+  stopped: a full-screen session with the virtual DSP idle), a write is placed from then and there, a lead after
+  where the card stopped (SF3: placed from the old period, writes made while it was stopped went after the ones
+  made once it played again, and held them up: `late`). A key on right after the same channel's key off (from
   on) gets one sample between (a stolen voice starts again from its attack). A full queue makes its oldest write at
   once (`early`); one made a chunk or more after its place is `late`.
 - **Sleep**: once `softopl_quiet` (no channel active, nothing written since) and no write waits, the renderer stops;
@@ -126,6 +129,50 @@ its cost (86Box's Pentium II 350: 3 ms of every 11.6 ms period for one voice, in
   (AdLib detection runs timer 1 and reads them back), rendered into the mixer as the virtual DSP's samples are.
 - Machines: the same through midi_lend/midi_unlend's soft counterpart.
 - Loop A: FMTEST (tests/dos/fmtest.c) and a game's AdLib music on the ES1371; the AdLib detection a game runs.
+
+**As built (2026-12-11).**
+- **The chip is shared as a real one is.** One soft chip (SF2's: queue, renderer, ring). GLOS's MIDI drives it
+  through fm.c; a DOS program reaches it at its ports as it would a real chip's, and its writes join the same queue
+  (a lead later, their spacing kept to the tick). A session that takes the machine gets it as it gets a real chip
+  (`midi_desktop`, `fm_leave`); a session's program that runs beside the desktop shares it with GLOS's MIDI, as with
+  a real chip (the MIDI suite's case plays both at once). Machines borrow it through `midi_lend` as they borrow a
+  real chip (no app has port FM open; one machine at a time; another finds FFh), and `midi_unlend` silences it.
+  A session's end silences what its program left sounding (`midi_session_end`, unless an app or a machine has the
+  chip), so a program that leaves notes on does not keep the renderer at work for ever.
+- **The ports.** The system VM: 388h-38Bh are trapped while there is soft FM (vdev.c: `midi_soft_in`/`out`), and its
+  virtual Sound Blaster's FM ports (base+0-3, +8, +9) go there too (vsbdev.c) where they went to a real chip at
+  388h. A machine: `chip_port` answers soft FM's ports (SOFT_FM) where there is no chip but soft FM (ndm.c), at
+  388h-38Bh and its Sound Blaster's FM ports, once `chip_mine` has the chip. Direct-mode sessions reach the PC's own
+  ports, untrapped, as before: no chip there.
+- **The status and its timers** (softfm.c's `softfm_port_in/out`, `t_*`). A program's address latch is kept, folded
+  as an OPL2's while 105h's NEW bit is clear (as last written, queued or not). Writes to 02h-04h (timer 1, timer 2,
+  their control) never reach the chip: they run a model of the YMF262's timers (ymfm's engine_mode_write: 04h's
+  bit 7 resets the flags and keeps the rest; masks clear and hide their flags; a start bit starts a stopped timer;
+  timer 1 4 of the chip's samples a step, timer 2 16; periodic) counted by the microsecond, so the status read
+  shows the flags when the program expects them (AdLib's detection: timer 1 at its shortest, 80.5 us). The status
+  is read at port 0 alone (ymfm's YMF262: FFh elsewhere), its low bits an OPL3's (zero). The microseconds (midi.c's
+  `now_us`): the tick's, finer by the TSC where vjoy.c has measured it (a base that moves on every half second);
+  without a TSC each call within a tick counts 4 us. The chip's own timers, which only rendering moves, hear
+  nothing of this, and no sound depends on them (no CSM mode). The renderer need not stay awake for the timers.
+- **The card**: soft FM that sounds keeps the mixer's card (`midi_soft_busy` in `card_want` and the idle check),
+  and a write that wakes the renderer refreshes the mixer: a session's AdLib music with no desktop and the virtual
+  DSP idle is still heard.
+- **Cost of a DOS program's FM** (host, the kernel's flags, fast mode, a chip sample): one voice 142 ns, nine (an
+  OPL2 game: all its melodic voices) 426 ns, eighteen (an OPL3 game) about 780 ns, against SF2's one-voice Pentium
+  II 350 figure (482,000 cycles a period: 12% of that CPU) nine voices would be about 36% and eighteen about 65% of
+  it, all in the renderer's thread (the card's interrupt takes ~15,000 cycles a period whatever plays).
+- Tests: softfm_test's program section (FMTEST's detection by the microsecond: no flag at 79 us, C0h at 81; the
+  interrupt's reset and the timer running on; a masked flag; timer 2's 644 us; 04h through port 2 a timer while
+  NEW is clear and 104h when set; timer writes never queued; a note through the ports sounds). Loop A's ES1371 case:
+  FMTEST finds the chip and plays its note in the system VM (`glos run`, at 388h: 330 Hz, and at the virtual Sound
+  Blaster's 220h: 392 Hz) and in a machine (an ssh line, at 388h: 587 Hz, and at its Sound Blaster's: 659 Hz,
+  `GLOS-NDOS fm ... lent`), every tone in the recording (wavcheck: 69.5, 1482.8, 269.6 and 1960.0 on 2026-12-11's
+  run), no write early or late. The case then waits for the soft chip to sleep before GLOS leaves: a card stopped
+  at the exit holds its last sample, and a recording that ends on a level (FMTEST's last release cut, -71 for
+  minutes) is not cut back to its last sound by wav_for_check, so its last two minutes were all that was checked
+  (the first SF3 run: every tone "missing"). The first run also counted 6 late writes: the session's FMTEST played
+  with the card idle (full-screen, the virtual DSP unused), and writes placed from the stale period held up those
+  made once the card ran again; now placed from then and there (SF2's writes above).
 
 ### SF4: the policy and the benches
 - `[sound] soft_fm = auto|on|off`; auto: no FM chip and the CPU rating at or over a floor measured on the benches
