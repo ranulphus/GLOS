@@ -28,7 +28,7 @@ fi
 GLOS=$(cd "$(dirname "$0")/.." && pwd)
 CACHE=${MGA_CACHE:-$HOME/.cache/mga-glide}
 MGA_TREE=${M4C_MGA:-${RETROGPU:-$HOME/RetroGPU}}
-DOSBENCH=${DOSBENCH:-$HOME/DOSBench}
+DOSBENCH=${DOSBENCH:-$HOME/GLOSBench}   # (DOSBench's checkout, renamed 2026-12-11)
 BIN=${GLOS_BIN:-$CACHE/glos/bin}       # make glos-cache's (GLOS_CACHE=)
 export LOOPA_EXTRA_ARGS="--boot-cfg glosshell --file $BIN/GLOS.EXE=/TEST/GLOS.EXE --file $BIN/GLOSK.BIN=/TEST/GLOSK.BIN"
 VARIANT=glos

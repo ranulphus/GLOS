@@ -17321,7 +17321,7 @@ BENCH_CASES = [("bf6", "g400", "ne2kpci")]
 
 def bench_case(profile, vcard, card):
     """GLOS Bench (apps/bench; step G6 of the owner's GLOS Bench plan, 2026-12-09) on the G400 for real: BENCH -run
-    smoke -quit with the desktop up, GLBENCH.EXE beside it and Canyon's pack in its BENCH folder (DOSBench's build,
+    smoke -quit with the desktop up, GLBENCH.EXE beside it and Canyon's pack in its BENCH folder (GLOSBench's build,
     GLOSBENCH_DIR, copied by make apps): GLBENCH run as an exclusive session (the system VM's, DOS-GL full-screen),
     Canyon for 5 frames; BENCH ends with 0 (the run ended with its S line, every test ok or skipped); the run's
     RESULTS.TXT has GLBENCH's H line with the run's name as its session, Canyon's T line ok, and an S line. Which
@@ -17331,7 +17331,7 @@ def bench_case(profile, vcard, card):
     need = ["build/apps/BENCH.EXE", "build/glos/GLBENCH.EXE", "build/glos/BENCH/GCANY.PAK"]
     missing = [f for f in need if not os.path.exists(os.path.join(ROOT, f))]
     if missing:
-        return "  %-22s FAIL not built: %s (make apps, with DOSBench's GLBENCH built in GLOSBENCH_DIR)" % (
+        return "  %-22s FAIL not built: %s (make apps, with GLOSBench's GLBENCH built in GLOSBENCH_DIR)" % (
             name, " ".join(missing)), False
     agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/BENCH.EXE=/TEST/BENCH.EXE",
                   "--file", "build/glos/GLBENCH.EXE=/TEST/GLBENCH.EXE",

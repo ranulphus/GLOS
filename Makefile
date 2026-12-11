@@ -1626,7 +1626,7 @@ $(foreach s,$(SAVERS),$(eval $(call saver_scr,$(shell echo $(s) | tr a-z A-Z),$(
 savers: $(SAVER_SCRS)
 apps: $(APP_EXES) $(SSH_EXES) $(SAVER_SCRS) build/apps/EDIT.EXE
 # GLOS Bench (apps/bench; the owner's plan of 2026-12-09, step G6): BENCH.EXE is an app of the list above; the program
-# that runs its tests, GLBENCH.EXE, and the scenes' packs are DOSBench's (GLOSBENCH_DIR, config.mk), as they are built
+# that runs its tests, GLBENCH.EXE, and the scenes' packs are GLOSBench's (GLOSBENCH_DIR, config.mk), as they are built
 # there (`make -o deps glbench`: nothing is built there from here): GLBENCH.EXE to build/glos beside GLOS's other
 # programs from elsewhere, the packs to build/glos/BENCH (GLOS's BENCH folder: install.py, the stick and the CD carry
 # all four, the native floppy none). Without them, a line says so and nothing is copied:
@@ -1639,7 +1639,7 @@ glosbench:
 	    if [ -f "$(GLOSBENCH_DIR)/build/data/$$p.PAK" ]; then cp -pu "$(GLOSBENCH_DIR)/build/data/$$p.PAK" build/glos/BENCH/ || exit 1; \
 	    else none="$$none $$p.PAK"; fi; \
 	  done; [ -z "$$none" ] || echo "glosbench: not in $(GLOSBENCH_DIR)/build/data, so not copied:$$none"; \
-	else echo "glosbench: no GLBENCH.EXE in $(GLOSBENCH_DIR)/build/dos (DOSBench's glosbench branch, built): GLOS Bench's program and packs not copied"; fi
+	else echo "glosbench: no GLBENCH.EXE in $(GLOSBENCH_DIR)/build/dos (GLOSBench's build): GLOS Bench's program and packs not copied"; fi
 apps: glosbench
 # The hovercraft game (phase F): its truth (apps/shared/hv*.c) and a picture drawn with RetroGPU's DOS-GL, as the
 # savers draw (no copy of it). Not a toolkit program: its window is DOS-GL's.

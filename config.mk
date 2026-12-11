@@ -22,6 +22,6 @@ DOSGL_DIR     ?= $(RETROGPU)/gl
 DOSPORTS_DIR  ?= $(HOME)/DOS-Ports
 # Fifth Wheel, for M8's games suite: a tree built against DOSGL_DIR (its source unchanged).
 FIFTHWHEEL_DIR ?= $(HOME)/FifthWheel
-# GLOS Bench (apps/bench): DOSBench's checkout (its glosbench branch), built there (`make -o deps glbench`): make apps
+# GLOS Bench (apps/bench): GLOSBench's checkout (DOSBench's until 2026-12-11), built there (`make -o deps glbench`): make apps
 # copies its build/dos/GLBENCH.EXE and build/data/*.PAK, or says in a line that they aren't there.
-GLOSBENCH_DIR ?= $(HOME)/DOSBench
+GLOSBENCH_DIR ?= $(HOME)/GLOSBench
