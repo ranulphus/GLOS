@@ -192,16 +192,48 @@ static void fpu_open(void)
     __asm__ volatile("clts");
 }
 
+/* The state saved and loaded: FNSAVE's 108 bytes, or with CR4.OSFXSR (cpu_fxsr: a Pentium II or later, an Athlon)
+   FXSAVE's 512, the x87's and SSE's together (XMM0-7, MXCSR), in a 16-byte aligned area (kmalloc's blocks are:
+   kernel/mm/heap.c). FXSAVE leaves the FPU as it was; FNSAVE initialises it, hence its FRSTOR in fpu_fork. */
+static void fpu_save(u8 *a)
+{
+    if (cpu_fxsr)
+        __asm__ volatile("fxsave (%0)" :: "r"(a) : "memory");
+    else
+        __asm__ volatile("fnsave (%0)" :: "r"(a) : "memory");
+}
+
+static void fpu_load(const u8 *a)
+{
+    if (cpu_fxsr)
+        __asm__ volatile("fxrstor (%0)" :: "r"(a) : "memory");
+    else
+        __asm__ volatile("frstor (%0)" :: "r"(a) : "memory");
+}
+
+/* A new user thread's area before its first state is saved in it: the FPU as FNINIT leaves it (control word 037Fh,
+   every register empty) and, for FXRSTOR, MXCSR as the processor's reset (1F80h: every SIMD exception masked).
+   Never garbage: FXRSTOR of an MXCSR with a reserved bit set is a #GP in the kernel. */
+void fpu_area_init(u8 *a)
+{
+    memset(a, 0, FPU_AREA);
+    *(u16 *)a = 0x037F;
+    if (cpu_fxsr)
+        *(u32 *)(a + 24) = 0x1F80;              /* (FXSAVE: FTW abridged at 4 is 0, every register empty) */
+    else
+        *(u16 *)(a + 8) = 0xFFFF;               /* (FNSAVE: the full tag word, 3 for each register: empty) */
+}
+
 static void fpu_switch(struct thread *next)
 {
     if (!has_fpu || fpu_owner == next)
         return;
     fpu_open();
     if (fpu_owner)
-        __asm__ volatile("fnsave (%0)" :: "r"(fpu_owner->fpu) : "memory");
+        fpu_save(fpu_owner->fpu);
     else
         __asm__ volatile("fninit");
-    __asm__ volatile("frstor (%0)" :: "r"(next->fpu) : "memory");
+    fpu_load(next->fpu);
     fpu_owner = next;
 }
 
@@ -212,8 +244,9 @@ void fpu_fork(struct thread *t)
     if (!has_fpu)
         return;
     fpu_open();
-    __asm__ volatile("fnsave (%0)" :: "r"(t->fpu) : "memory");
-    __asm__ volatile("frstor (%0)" :: "r"(t->fpu) : "memory");
+    fpu_save(t->fpu);
+    if (!cpu_fxsr)
+        fpu_load(t->fpu);
 }
 
 /* The thread is ending. */

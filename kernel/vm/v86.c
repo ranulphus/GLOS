@@ -1082,6 +1082,8 @@ static void vm_leave(u32 code)
     pic_init(vm.pic.p[0].base, vm.pic.p[1].base, vpic_imr(&vm.pic));
     if (vm.vme)
         cpu_set_cr4(0, 1);
+    if (cpu_fxsr)
+        cpu_set_cr4(0, 0x600);                  /* (OSFXSR, OSXMMEXCPT: DOS's as it had them, off; cpu.c) */
     sched_report();
     net_report();
     lcon_leave();                               /* (the prompt on the PC's own screen: DOS's again) */
@@ -2067,6 +2069,13 @@ void vm_exception(struct trapframe *tf)
             return;
         if (vdos_arpl(tf))                      /* (a native boot: INT 20h or 21h through its vector) */
             return;
+        glos_fault_said(tf);
+        vm_int(tf, 6, ip);
+        return;
+    case 19:                                    /* #XM: an unmasked SIMD exception (CR4.OSXMMEXCPT, cpu.c). Real-mode
+                                                   code is given what plain DOS gives it, whose CR4 has the bit clear:
+                                                   #UD, INT 6. (Through the vector table as a real-mode CPU would,
+                                                   19 would be INT 13h, the disk's.) */
         glos_fault_said(tf);
         vm_int(tf, 6, ip);
         return;

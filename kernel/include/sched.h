@@ -18,6 +18,7 @@
 
 struct trapframe;
 
+#define FPU_AREA 512u                       /* a user thread's FPU state: FXSAVE's 512 bytes (FNSAVE uses 108 of them) */
 #define THREAD_STACK 16384u                 /* the ssh thread peaked at 5,420 bytes of 8 KB, and IRQs nest on it */
 
 enum { PRIO_URGENT, PRIO_NORMAL, PRIO_BULK, PRIO_IDLE };
@@ -50,7 +51,7 @@ struct thread {
     u32 vrun;                           /* the normal class: ticks it has run, from the class's floor when it began */
     void *ctx;                          /* ... in this DPMI context (struct dpmi_ctx), or 0; TU_NDOS: its machine */
     u32 space;                          /* TU_NDOS: its machine's address space (a page directory) */
-    u8 *fpu;                            /* ... and its FPU state (FNSAVE's 108 bytes) while it isn't in the FPU */
+    u8 *fpu;                            /* ... and its FPU state (FPU_AREA) while it isn't in the FPU */
     u32 prof_runs;                      /* glos pmc prof (branch prof-diag): times switched to, and TSC cycles run */
     u64 prof_cyc;
     u8 stack_warned;                    /* (2026-12-09) its stack ran low once: said (cpu.c's trap path) */

@@ -49,12 +49,12 @@ HOST_SUITES="host-test gui-goldens"
 LOOPA_SUITES="loopa-nboot loopa-audio loopa-desk loopa-ssh loopa-native-3 loopa-native-1 loopa-floppy
     loopa-native-2 loopa-ndos loopa-gui-1 loopa-gui-2 loopa-sess loopa-games loopa-api loopa-glwin loopa-display
     loopa-cdrom loopa-gpu loopa-sshc loopa-win loopa-dpmi loopa-cache loopa-apps loopa-vnc loopa-pkg loopa-sdlwin
-    loopa-m5exit loopa-control loopa-console loopa-qemu-usb loopa-time loopa-thr loopa-netapp
+    loopa-m5exit loopa-control loopa-console loopa-qemu-usb loopa-qemu-sse loopa-time loopa-thr loopa-netapp
     loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https"
 # (Hosted mode's end, step 6, 2026-12-10: loopa-hosted, which guarded the DOS rescue path, and loopa-m1, whose cases
 # are all hosted (skipped natively), are out of the gate: the native rescue is on main and p4cuda, the last PC that
 # started GLOS from FreeDOS, starts natively. Both stay as make targets until hosted mode is removed, step 7.)
-HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb"
+HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb loopa-qemu-sse"
 if [ -n "${ONLY:-}" ]; then
     HOST_SUITES=$(for s in $HOST_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
     LOOPA_SUITES=$(for s in $LOOPA_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)

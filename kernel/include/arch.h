@@ -58,6 +58,7 @@ void ndm_return(struct trapframe *tf);
 
 extern u32 cpu_cr4_bits;        /* CR4 bits that stick (0 without CR4) */
 extern int cpu_has_cr4;
+extern int cpu_fxsr;            /* CR4.OSFXSR on: the FPU's state is FXSAVE's 512 bytes (SSE's registers too) */
 
 /* arch/mtrr.c: memory types by the MTRRs (GLOS_FN_CACHE) */
 #define MTRR_WC 1

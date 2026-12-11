@@ -50,6 +50,7 @@ static int (*trap_fn[32])(struct trapframe *);
 
 u32 cpu_cr4_bits;
 int cpu_has_cr4;
+int cpu_fxsr;                                   /* CR4.OSFXSR on: FXSAVE's FPU state (SSE) */
 
 static void set_desc(int sel, u32 base, u32 limit, u8 access, u8 flags)
 {
@@ -147,7 +148,7 @@ void cpu_set_df_cr3(u32 cr3) { dftss.cr3 = cr3; }
    socket before the ST 486DX4 that is there now: the owner, 2026-11-12.) */
 void cpu_features(u32 cpuid_edx)
 {
-    static const u32 bits[] = { 0x001, 0x002, 0x004, 0x008, 0x010, 0x040, 0x080, 0x100, 0x200 };
+    static const u32 bits[] = { 0x001, 0x002, 0x004, 0x008, 0x010, 0x040, 0x080, 0x100, 0x200, 0x400 };
     u32 base, got, i;
     if (!(cpuid_edx & 0x20DEu))                 /* (bits 1-4, 6, 7 and 13) */
         return;
@@ -158,6 +159,16 @@ void cpu_features(u32 cpuid_edx)
         if (try_wr_cr4(base | bits[i]) == 0 && try_rd_cr4(&got) == 0 && (got & bits[i]))
             cpu_cr4_bits |= bits[i];
         try_wr_cr4(base);
+    }
+    /* SSE (2026-12-11): a program's SSE instructions are #UD until the OS says it saves their registers
+       (CR4.OSFXSR, bit 9), and its unmasked SIMD exceptions #UD too until it says it takes #XM (OSXMMEXCPT,
+       bit 10). Both on where CPUID has FXSR (bit 24; SSE, bit 25, for the second) and the bit sticks: the FPU's
+       switch then saves with FXSAVE (dpmi/host.c), the x87's state and the XMM registers and MXCSR together.
+       Without them every DPMI program's SSE was a SIGILL on a Pentium III or later (Quake 3's QVM compiler,
+       found by DOS-Ports on p4cuda), where plain DOS's DPMI hosts (CWSDPMI r7, HDPMI) switch them on. */
+    if ((cpuid_edx & (1u << 24)) && (cpu_cr4_bits & 0x200)) {
+        cpu_set_cr4(0x200 | ((cpuid_edx & (1u << 25)) ? cpu_cr4_bits & 0x400 : 0), 0);
+        cpu_fxsr = 1;
     }
 }
 

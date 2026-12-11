@@ -1060,6 +1060,14 @@ loopa-qemu-usb: all
 # U10 (docs/v1/usb-plan.md): a USB network adapter in QEMU (tools/qemu/nettest.py): QEMU's usb-net (CDC-ECM in its
 # second configuration) as the PC's only card on UHCI and OHCI: DHCP, SSH and 1 MB by SFTP each way through it, pulled out
 # and put back. The build host's, as above.
+# SSE in DPMI programs (tools/qemu/ssetest.py, 2026-12-11): SSETEST in QEMU with KVM on a Pentium III (SSE, FXSR),
+# a Pentium II (FXSR alone) and a 486 (FNSAVE's switch): no SIGILL, each machine's XMM registers, MXCSR and x87
+# control word kept across switches, #XM a program's end. 86Box has no CPU with SSE; the build host's, as above.
+loopa-qemu-sse: all build/dj/SSETEST.EXE
+	@mkdir -p build/qemu
+	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
@@ -1279,6 +1287,12 @@ build/dj/MPUSTEP.EXE: tests/dos/mpustep.c
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -o $@ $<
 dos-tests: build/dj/MPUSTEP.EXE
+# SSETEST (tests/dos/ssetest.c): SSE in a DPMI program, its registers kept across switches, #XM (2026-12-11).
+build/dj/SSETEST.EXE: tests/dos/ssetest.c
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -o $@ $<
+dos-tests: build/dj/SSETEST.EXE
 # The linker's options for a program with threads (glos_thread: include/glos/glos.h): --wrap for each of the C
 # library's functions libglos puts its lock round (sdk/libglos/wrap.list). Used as @build/sdk/gloswrap.opt.
 build/sdk/gloswrap.opt: sdk/libglos/wrap.list

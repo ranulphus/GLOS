@@ -16,6 +16,7 @@
  * interrupt.
  * A thread's stack has a canary word at its base, checked at each switch. */
 #include "arch.h"
+#include "dpmi.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -301,12 +302,14 @@ static struct thread *thread_new_sized(const char *name, int prio, void (*fn)(vo
     if (!t)
         return NULL;
     memset(t, 0, sizeof *t);
-    if (!(t->stack = kmalloc(size)) || (user && !(t->fpu = kmalloc(108)))) {
+    if (!(t->stack = kmalloc(size)) || (user && !(t->fpu = kmalloc(FPU_AREA)))) {
         if (t->stack)
             kfree(t->stack);
         kfree(t);
         return NULL;
     }
+    if (user)
+        fpu_area_init(t->fpu);                  /* (never garbage for FXRSTOR: a reserved MXCSR bit is a #GP) */
     *(u32 *)t->stack = CANARY;
     t->stack_top = (u32)t->stack + size;
     t->esp0 = t->stack_top;
