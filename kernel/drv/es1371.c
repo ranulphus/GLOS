@@ -25,7 +25,8 @@
  *
  * The chip's own MIDI UART and its legacy SB (by trapping, which needs a DOS TSR) are not used. A bus master is
  * stopped at glos exit.
- * Log: GLOS-ES found io=XXXX irq=N id=DDDD rev=R | refused no-io|no-irq|no-codec; GLOS-ES start|stop; GLOS-ES left. */
+ * Log: GLOS-ES found io=XXXX irq=N id=DDDD rev=R | refused no-io|no-irq|no-codec; GLOS-ES start|stop (stop: the
+ * interrupts, the handler's calls, and dac2_half's waits and moves); GLOS-ES left. */
 #include <string.h>
 #include "ac97.h"
 #include "devlist.h"
@@ -83,6 +84,7 @@ static struct {
     struct ac97 ac;
     u8 *buf, *rbuf;
     u32 phys, rphys, frames, rframes, irqs, half, rhalf;
+    u32 lastpos, late, moved, waits, moves;     /* DAC2's place at its last interrupt; dac2_half's */
     mixer_fill fill;
     mixer_got got;
 } es;
@@ -339,6 +341,59 @@ int es1371_init(void)
 
 static u32 calls;                       /* (the handler's calls: said at stop) */
 
+/* DAC2's place in its buffer: its frame register's count (page 0Ch, 3Ch's upper half), the longwords its bus
+   master has read, a frame each at 16-bit stereo: 0 to 2 * frames - 1 (Linux's and FreeBSD's es137x take their
+   play position from it too). The memory page is put back as it was found: es_rec_start sets page 0Dh for the
+   ADC's frame with this handler free to run between its writes. */
+static u32 dac2_pos(void)
+{
+    u32 page = rd32(MEMPAGE) & 0x0F, pos;
+    wr32(MEMPAGE, 0x0C);
+    pos = rd32(0x3C) >> 16;
+    wr32(MEMPAGE, page);
+    return pos;
+}
+
+/* A DAC2 interrupt: the half the DAC has left, filled again.
+   Which half that is, is read from where the DAC is, not counted. Counting (the halves in turn, one an interrupt,
+   until 2026-12-11) holds only while every interrupt comes at a half's end. In 86Box's ES1371 (snd_audiopci.c) the
+   period counter, 28h's upper half, is not loaded when DAC2 is turned on: it goes on from wherever it was when DAC2
+   was last turned off. After the mixer's idle stop and its start again, the interrupts came mid-half, and GLOS
+   refilled the half the DAC was still playing: the first part of every half played two periods late (Loop A's
+   ES1371 recordings, 2026-12-11: the first 60 to 190 frames of every 256, 156 degrees off on an 880 Hz tone,
+   sidebands at +-86 and +-172 Hz as little as 1.5 dB under it). A real chip loads its counter when DAC2 starts
+   (Linux's es1371 writes the first period's count before it sets DAC2_EN, the next one's after), but an interrupt
+   lost or late, the watchdog's kick (mixer_tick) among them, would leave the counting a half out of step for as
+   long as the card played.
+   So a half is filled only once the DAC has left it; an interrupt that finds the DAC still in it waits for the next
+   (one at most, at a start in 86Box). And interrupts that keep coming past the middle of a half, where the fill
+   would race the DAC into the half it fills, are moved: the period count set once so that the one after next comes
+   an eighth of a half after a half's end, then set back (a count written while DAC2 plays is taken at the next
+   interrupt, in 86Box and, by that Linux driver's second write, on the chip). A start's first interrupt late is
+   enough (86Box's count left from before); after that two running (not one late handler). A place that never moves
+   (no chip seen so: a guard) leaves the counting as it was. */
+static void dac2_half(struct trapframe *tf)
+{
+    u32 pos = dac2_pos(), at = pos % es.frames, in = (pos / es.frames) & 1, stuck = pos == es.lastpos;
+    es.irqs++;
+    es.lastpos = pos;
+    if (es.moved) {                             /* (the moved count was taken at this one: a half's again) */
+        wr32(DAC2_SCOUNT, es.frames - 1);
+        es.moved = 0;
+    } else if (at < es.frames / 2)
+        es.late = 0;
+    else if (++es.late >= 2) {
+        wr32(DAC2_SCOUNT, es.frames - at + es.frames / 8 - 1);
+        es.moved = 1, es.late = 0, es.moves++;
+    }
+    if (in == es.half && !stuck) {              /* (still playing the half to be filled) */
+        es.waits++;
+        return;
+    }
+    es.fill((s16 *)(es.buf + es.half * es.frames * 4), es.frames, tf);
+    es.half ^= 1;
+}
+
 /* The card's interrupt: each channel's said and acknowledged, again until it says none, so that the line is low
    when this returns (an edge-triggered PIC sees no new edge from a line that stayed high: playback stopped for
    good, once in Loop A's first runs). */
@@ -360,11 +415,8 @@ static void irq(struct trapframe *tf)
     if (st & ST_DAC2) {                         /* a half played: filled again */
         wr32(SERIAL, es.serial & ~S_P2INT);
         wr32(SERIAL, es.serial);
-        if (es.running) {
-            es.irqs++;
-            es.fill((s16 *)(es.buf + es.half * es.frames * 4), es.frames, tf);
-            es.half ^= 1;
-        }
+        if (es.running)
+            dac2_half(tf);
     }
     }
 }
@@ -392,6 +444,7 @@ static int es_start(u32 rate, u32 frames, mixer_fill fill)
         }
     }
     es.frames = frames, es.fill = fill, es.half = 0;
+    es.lastpos = ~0u, es.late = 1, es.moved = 0;        /* (dac2_half's: a start's first interrupt late moves them) */
     fill((s16 *)es.buf, frames, 0);
     fill((s16 *)(es.buf + frames * 4), frames, 0);
     claim();
@@ -423,7 +476,7 @@ static void es_stop(void)
     es.serial &= ~S_P2INT;
     wr32(SERIAL, es.serial);
     es.running = 0;
-    kprintf("GLOS-ES stop irqs=%u calls=%u\n", es.irqs, calls);
+    kprintf("GLOS-ES stop irqs=%u calls=%u waits=%u moves=%u\n", es.irqs, calls, es.waits, es.moves);
 }
 
 static int es_running(void) { return es.running; }
