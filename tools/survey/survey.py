@@ -38,6 +38,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 HOME = os.path.expanduser("~")
 MGA = os.environ.get("RETROGPU", os.path.join(HOME, "RetroGPU"))
 DOSGL = os.environ.get("DOSGL", os.path.join(MGA, "gl"))
+PORTS = os.environ.get("DOSPORTS", os.path.expanduser("~/DOS-Ports"))  # (the game ports since 2026-12-11)
 FW = os.environ.get("FIFTHWHEEL", os.path.join(HOME, "FifthWheel"))
 CACHE = os.environ.get("MGA_CACHE", os.path.join(HOME, ".cache", "mga-glide"))
 HX = os.path.join(CACHE, "glos", "hx")           # inside the cache the dev container mounts
@@ -89,7 +90,7 @@ SUITES = {
                           args=["--exe", "build/exe/conform/{T}.EXE", "--card", "g450"]),
     "dosgl-texcube": dict(kind="run", cwd=DOSGL, args=["--exe", "build/exe/TEXCUBE.EXE", "--args=--frames 150",
                                                        "--card", "g450"]),
-    "classicube": dict(kind="run", cwd=DOSGL, args=["--exe", "build/cc/CCDOS.EXE", "--card", "g450",
+    "classicube": dict(kind="run", cwd=PORTS, args=["--exe", "build/cc/CCDOS.EXE", "--card", "g450",
                                                     "--args=--singleplayer",
                                                     "--file", "build/cc/default.zip=/TEST/TEXPACKS/DEFAULT.ZIP",
                                                     "--pre", "SET DGL_EXIT_AFTER=300", "--pre", "SET DGL_STATS=1",
@@ -100,9 +101,9 @@ SUITES = {
                                                  "--args=-test -fixed -autopilot -laps 1 -hash", "--card", "g450",
                                                  "--sound", "sb16", "--pre", BLASTER, "--idle", "300",
                                                  "--timeout", "3600"]),
-    "quake": dict(kind="script", cwd=DOSGL, cmd=["tools/quake/run.sh", "quake", "g450"]),
-    "prboom": dict(kind="script", cwd=DOSGL, cmd=["tools/doom/run.sh", "timedemo", "g450"]),
-    "halflife": dict(kind="script", cwd=DOSGL, cmd=["tools/halflife/run.sh", "timedemo", "g450"]),
+    "quake": dict(kind="script", cwd=PORTS, cmd=["tools/quake/run.sh", "quake", "g450"]),
+    "prboom": dict(kind="script", cwd=PORTS, cmd=["tools/doom/run.sh", "timedemo", "g450"]),
+    "halflife": dict(kind="script", cwd=PORTS, cmd=["tools/halflife/run.sh", "timedemo", "g450"]),
     # Retail: GTA (3dfx build, DOS/4GW) through its menus into the game. Enter until well after the menu
     # appears (about 34 s in; a few seconds later under GLOS, which the 35 s press missed, M4c). With the Sound
     # Blaster its DIG.INI names (220h, IRQ 5, DMA 1): without a card, Miles' SBLASTER.DIG probes for it with

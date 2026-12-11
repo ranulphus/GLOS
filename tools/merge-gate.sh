@@ -91,7 +91,7 @@ host=${GATE_HOST:-retro@devserver}
 lanes=${GATE_LANES:-4} vms=${LOOPA_MAX_VMS:-8} niceness=${MGA_NICE:-10} minfree=${LOOPA_MIN_FREE_MB:-8192}
 tjobs=${JOBS:-$(( vms / lanes > 0 ? vms / lanes : 1 ))}
 # RetroGPU is ~/RetroGPU, or (RETROGPU=) another checkout of it, for a branch's run: its HEAD is sent, and its
-# own built DOS-GL programs and library (gl/build/exe, gl/build/doom, gl/build/lib: GLOS's savers are linked against
+# own built DOS-GL programs and library (gl/build/exe, gl/build/lib: GLOS's savers are linked against
 # libGL.a) take ~/RetroGPU's place there. A suite whose programs
 # it has not built is refused here: there it would run the ones ~/RetroGPU built, another branch's. Fifth
 # Wheel in loopa-games is ~/FifthWheel's build unless FIFTHWHEEL_DIR names another checkout's (one built against
@@ -104,10 +104,15 @@ if [ -n "$other" ]; then
         case $s in
             loopa-glwin) need $s exe/conform/T01.EXE;;
             loopa-sdlwin) need $s exe/conform/T01.EXE; need $s exe/SDLGL.EXE;;
-            loopa-games) need $s doom/PRBOOMP.EXE;;
         esac
     done
 fi
+# The game ports (PrBoom-plus, JFDuke3D for loopa-games) are ~/DOS-Ports's builds since 2026-12-11 (the owner's move
+# out of RetroGPU; DOSPORTS_DIR in config.mk): its build/doom, build/duke3d and their games.json go there as they are.
+case " $LOOPA_SUITES " in *" loopa-games "*)
+    [ -e "$HOME/DOS-Ports/build/doom/PRBOOMP.EXE" ] && [ -e "$HOME/DOS-Ports/build/duke3d/DUKEDGL.EXE" ] \
+        || { echo "merge-gate: loopa-games needs ~/DOS-Ports's build (make doom duke3d there)" >&2; exit 1; };;
+esac
 # GLOS's savers (apps/savers) are linked against DOS-GL's library as it is built here.
 [ -e "$rgpu/gl/build/lib/libGL.a" ] || { echo "merge-gate: $rgpu/gl/build/lib/libGL.a is not built (make -C $rgpu/gl)" >&2; exit 1; }
 rcommit=$(git -C "$rgpu" rev-parse HEAD)
@@ -134,7 +139,8 @@ optdir() { sed -n "s|^$1 *?= *\$(HOME)/||p" config.mk; }
 paths=("$(optdir WATCOM)" "$(optdir DJGPP_PREFIX)" "$box"
        .cache/mga-glide/86box/roms .cache/mga-glide/loopa .cache/mga-glide/dl .cache/mga-glide/games
        .cache/mga-glide/glos .cache/mga-glide/fixtures/games FifthWheel/build/dos/FWHEEL.EXE FifthWheel/build/data/WORLD.PAK
-       RetroGPU/gl/build/exe RetroGPU/gl/build/doom RetroGPU/gl/build/duke3d RetroGPU/gl/build/lib
+       RetroGPU/gl/build/exe RetroGPU/gl/build/lib
+       DOS-Ports/build/doom DOS-Ports/build/duke3d DOS-Ports/tools/doom/games.json DOS-Ports/tools/duke3d/games.json
        DOSBench/build/dos/GLBENCH.EXE DOSBench/build/data/GCANY.PAK)  # (GLOS Bench: loopa-desk's smoke run)
 present=()
 for p in "${paths[@]}"; do
@@ -152,7 +158,7 @@ ssh -o BatchMode=yes "$host" '
 ( cd "$HOME" && rsync -aR --delete --exclude __pycache__ --exclude '/.cache/mga-glide/glos/bin-*' \
       --exclude /.cache/mga-glide/glos/trace "${present[@]}" "$host:" )
 if [ -n "$other" ]; then
-    for d in exe doom duke3d lib; do
+    for d in exe lib; do
         if [ -d "$other/gl/build/$d" ]; then
             ssh -o BatchMode=yes "$host" "mkdir -p RetroGPU/gl/build"
             rsync -a --delete --exclude __pycache__ "$other/gl/build/$d" "$host:RetroGPU/gl/build/"

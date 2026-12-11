@@ -17,6 +17,9 @@ BORLAND_DIR   ?= $(HOME)/BORLAND
 
 # DOS-GL, for M8's windowed GL suites (its conformance EXEs, SDL): RetroGPU's gl/, built.
 DOSGL_DIR     ?= $(RETROGPU)/gl
+# The DOS game ports (PrBoom-plus, JFDuke3D, Quake, Quake II, Half-Life, ClassiCube): ~/DOS-Ports since 2026-12-11
+# (the owner's move out of RetroGPU; built against RetroGPU and dgk as siblings), the same paths under its root.
+DOSPORTS_DIR  ?= $(HOME)/DOS-Ports
 # Fifth Wheel, for M8's games suite: a tree built against DOSGL_DIR (its source unchanged).
 FIFTHWHEEL_DIR ?= $(HOME)/FifthWheel
 # GLOS Bench (apps/bench): DOSBench's checkout (its glosbench branch), built there (`make -o deps glbench`): make apps

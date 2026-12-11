@@ -68,6 +68,7 @@ import survey  # noqa: E402
 
 MGA = survey.MGA
 DOSGL = survey.DOSGL
+PORTS = survey.PORTS
 CACHE = survey.CACHE
 BIN = os.environ.get("GLOS_BIN", os.path.join(CACHE, "glos", "bin"))      # make glos-cache's (GLOS_CACHE=)
 GATE_CACHE = os.path.join(CACHE, "glos", "gate")
@@ -119,7 +120,7 @@ SCRIPTS = [
 CELLS = [c[0] for c in JOBS] + [p[0] for p in PROGRAMS] + [s[0] for s in SCRIPTS]
 
 # Quake 2 isn't one of the survey's suites: its map run, as DOS-GL's runner does it.
-survey.SUITES.setdefault("quake2", dict(kind="script", cwd=DOSGL, cmd=["tools/quake/run.sh", "quake2", "g450"]))
+survey.SUITES.setdefault("quake2", dict(kind="script", cwd=PORTS, cmd=["tools/quake/run.sh", "quake2", "g450"]))
 
 # --native (N7, docs/v1/native-dos.md; the owner, 2026-11-29: the census gate's games on native GLOS): each program's
 # GLOS runs on a native disk (tests/loopa/jobs.py's native_args: its files and RUN.BAT's lines, GLOS's own shell in
@@ -131,7 +132,7 @@ survey.SUITES.setdefault("quake2", dict(kind="script", cwd=DOSGL, cmd=["tools/qu
 NATIVE = False
 sys.path.insert(0, os.path.join(ROOT, "tests", "loopa"))
 import jobs as loopa_jobs  # noqa: E402
-Q2_NATIVE = dict(kind="run", cwd=DOSGL, args=[
+Q2_NATIVE = dict(kind="run", cwd=PORTS, args=[
     "--games-file", "tools/quake/games.json", "--game", "quake2", "--card", "g450", "--pre", "SET DGL_STATS=1",
     "--timeout", "3600", "--idle", "300", "--file", "build/quake/Q2DGL.EXE=D:/QUAKE2/Q2DGL.EXE",
     "--file", "build/quake/GAMEX86.DXE=D:/QUAKE2/BASEQ2/GAMEX86.DXE", "--pre", "SET DGL_EXIT_AFTER=600",
