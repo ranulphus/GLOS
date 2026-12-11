@@ -1875,12 +1875,10 @@ static int store_mode(void)
     check("open-verb", job > 0 && opened_is(hp("said %s\\openme.zzt"), 60000), "job=%d err=%d", job, glos_error());
     job = glos_open(hp("%s\\OPENME.ZZT"), hp("%s\\APITEST.EXE with"), 0);
     check("open-with", job > 0 && opened_is(hp("with %s\\OPENME.ZZT"), 60000), "job=%d err=%d", job, glos_error());
-    r = glos_open("http://example.com/a.zzt", 0, 0);
-    e = glos_error();
-    glos_assoc_set(".URL", "APITEST.EXE");
+    glos_assoc_set(".URL", "APITEST.EXE");     /* (2.24: with none set a link is the Web Reader's, GLOS's own app
+                                                   for it, which this would start: assoc_test has that on the host) */
     job = glos_open("http://example.com/a.zzt", 0, 0);
-    check("open-link", r == -1 && e == GLOS_E_NOT_FOUND && job > 0 && opened_is("http://example.com/a.zzt", 60000),
-          "r=%d e=%d job=%d err=%d", r, e, job, glos_error());
+    check("open-link", job > 0 && opened_is("http://example.com/a.zzt", 60000), "job=%d err=%d", job, glos_error());
     glos_assoc_set(".URL", 0);
     ok = glos_open(hp("%s\\NOSUCH.ZZT"), 0, 0) == -1 && glos_error() == GLOS_E_NOT_FOUND
          && glos_open(hp("%s\\*.ZZT"), 0, 0) == -1 && glos_error() == GLOS_E_NOT_FOUND

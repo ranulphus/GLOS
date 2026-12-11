@@ -22260,11 +22260,12 @@ def main():
             for fn in (api_audio_machine_case, api_cap_machine_case, api_sec_machine_case, api_dbg_machine_case):
                 res += matrix(fn, wins, a.jobs)         # (... AUDIO, CAPTURE, SECRETS, DEBUG)
             return 0 if all(r[1] for r in res) else 1
-        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec"):  # (one of
+        if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec",
+                                          "shell"):     # (one of the window cases' groups)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
-            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,   # the window cases' groups)
+            fn = {"job": api_job_case, "audio": api_audio_case, "midi": api_midi_case,
                   "set": api_set_case, "sched": api_sched_case, "cap": api_cap_case, "dbg": api_dbg_case,
-                  "sec": api_sec_case}[os.environ["API_ONLY"]]
+                  "sec": api_sec_case, "shell": api_shell_case}[os.environ["API_ONLY"]]
             if os.environ["API_ONLY"] in ("audio", "midi"):
                 wins += [w + ("cs4236b",) for w in wins[:1]]
             if os.environ["API_ONLY"] == "sched":
