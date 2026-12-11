@@ -13,9 +13,21 @@
 #include <glos/glos.h>
 #include <glos/tls.h>
 
+/* (phase F: the Web Reader's Gemini) A certificate checker that takes any chain: the end-entity certificate's key
+   for the handshake, and the SHA-256 of its DER for the caller to hold against the one it kept (trust on first
+   use, as Gemini's capsules ask: their certificates are mostly their own). */
+struct tofu {
+    const br_x509_class *vtable;
+    br_x509_decoder_context dc;
+    br_sha256_context sha;
+    int seen;                           /* certificates of the chain so far */
+    unsigned char fp[32];
+};
+
 struct tls {
     br_ssl_client_context sc;
     br_x509_minimal_context xc;
+    struct tofu tofu;
     unsigned char buf[BR_SSL_BUFSIZE_BIDI];
     glos_handle conn;
     unsigned timeout_ms;
@@ -120,16 +132,77 @@ static void reason(struct tls *t)
     snprintf(t->why, sizeof t->why, "%s", w);
 }
 
+/* ---- trust on first use: the chain's first certificate, not checked */
+
+static void tofu_start_chain(const br_x509_class **ctx, const char *server_name)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    (void)server_name;
+    x->seen = 0;
+}
+
+static void tofu_start_cert(const br_x509_class **ctx, uint32_t length)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    (void)length;
+    if (!x->seen) {
+        br_x509_decoder_init(&x->dc, 0, 0);
+        br_sha256_init(&x->sha);
+    }
+}
+
+static void tofu_append(const br_x509_class **ctx, const unsigned char *buf, size_t len)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    if (!x->seen) {
+        br_x509_decoder_push(&x->dc, buf, len);
+        br_sha256_update(&x->sha, buf, len);
+    }
+}
+
+static void tofu_end_cert(const br_x509_class **ctx)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    if (!x->seen)
+        br_sha256_out(&x->sha, x->fp);
+    x->seen++;
+}
+
+static unsigned tofu_end_chain(const br_x509_class **ctx)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    int e;
+    if (!x->seen)
+        return BR_ERR_X509_EMPTY_CHAIN;
+    if (br_x509_decoder_get_pkey(&x->dc))
+        return 0;
+    e = br_x509_decoder_last_error(&x->dc);
+    return e ? (unsigned)e : BR_ERR_X509_UNSUPPORTED;
+}
+
+static const br_x509_pkey *tofu_get_pkey(const br_x509_class *const *ctx, unsigned *usages)
+{
+    struct tofu *x = (struct tofu *)(void *)ctx;
+    if (usages)
+        *usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+    return br_x509_decoder_get_pkey(&x->dc);
+}
+
+static const br_x509_class tofu_class = {
+    sizeof(struct tofu), tofu_start_chain, tofu_start_cert, tofu_append, tofu_end_cert, tofu_end_chain, tofu_get_pkey
+};
+
 /* ---- the connection */
 
-struct tls *tls_open(unsigned conn, const char *host, const struct tls_anchors *a, unsigned timeout_ms, char *why,
-                     size_t room)
+/* The handshake, against the anchors a (and the clock), or (a 0) with any certificate: tls_open_tofu's. */
+static struct tls *open_with(unsigned conn, const char *host, const struct tls_anchors *a, unsigned timeout_ms,
+                             unsigned char fp[32], char *why, size_t room)
 {
     struct tls *t;
     unsigned char seed[32];
     struct glos_time now = { sizeof now, 0, 0, 0 };
     unsigned long utc;
-    if (glos_time(&now) != 0 || now.how == GLOS_TIME_RTC) {
+    if (a && (glos_time(&now) != 0 || now.how == GLOS_TIME_RTC)) {
         snprintf(why, room, "clock not set");
         glos_net_close(conn, 1);
         return 0;
@@ -142,9 +215,15 @@ struct tls *tls_open(unsigned conn, const char *host, const struct tls_anchors *
     }
     t->conn = conn;
     t->timeout_ms = timeout_ms;
-    utc = now.utc;
-    br_ssl_client_init_full(&t->sc, &t->xc, a->ta, a->n);
-    br_x509_minimal_set_time(&t->xc, (unsigned)(utc / 86400) + 719528u, (unsigned)(utc % 86400));
+    if (a) {
+        utc = now.utc;
+        br_ssl_client_init_full(&t->sc, &t->xc, a->ta, a->n);
+        br_x509_minimal_set_time(&t->xc, (unsigned)(utc / 86400) + 719528u, (unsigned)(utc % 86400));
+    } else {
+        br_ssl_client_init_full(&t->sc, &t->xc, NULL, 0);       /* (its suites and hashes; its checker replaced) */
+        t->tofu.vtable = &tofu_class;
+        br_ssl_engine_set_x509(&t->sc.eng, &t->tofu.vtable);
+    }
     br_ssl_engine_set_buffer(&t->sc.eng, t->buf, sizeof t->buf, 1);
     br_ssl_engine_inject_entropy(&t->sc.eng, seed, sizeof seed);
     memset(seed, 0, sizeof seed);
@@ -155,7 +234,21 @@ struct tls *tls_open(unsigned conn, const char *host, const struct tls_anchors *
         free(t);
         return 0;
     }
+    if (fp)
+        memcpy(fp, t->tofu.fp, 32);
     return t;
+}
+
+struct tls *tls_open(unsigned conn, const char *host, const struct tls_anchors *a, unsigned timeout_ms, char *why,
+                     size_t room)
+{
+    return open_with(conn, host, a, timeout_ms, NULL, why, room);
+}
+
+struct tls *tls_open_tofu(unsigned conn, const char *host, unsigned timeout_ms, unsigned char fp[32], char *why,
+                          size_t room)
+{
+    return open_with(conn, host, NULL, timeout_ms, fp, why, room);
 }
 
 int tls_read(struct tls *t, void *buf, size_t n)

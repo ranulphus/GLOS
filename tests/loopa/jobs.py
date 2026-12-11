@@ -18915,6 +18915,136 @@ class HttpsServer:
         self.httpd.shutdown()
 
 
+class GeminiServer:
+    """A small Gemini server on 127.0.0.1 (the guest's 10.0.2.2) for the Web Reader (phase F): TLS with one of the test
+    certificates, which the guest's CERTS.DAT doesn't trust (Gemini's are taken on first use), and another to change
+    to (swap: a capsule's certificate not the one kept). Pages: / (every kind of gemtext line), /two.gmi, /old (31 to
+    /two.gmi), /ask (10, then the words echoed), /secret (11), /missing (51), /text (text/plain)."""
+
+    def __init__(self, pki, cert, other):
+        import socket
+        import ssl
+        import threading
+        self.ctxs = []
+        for c in (cert, other):
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(os.path.join(pki, c + ".pem"), os.path.join(pki, c + ".key"))
+            self.ctxs.append(ctx)
+        self.which = 0
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(4)
+        self.port = self.sock.getsockname()[1]
+        self.seen = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def swap(self):
+        self.which = 1
+
+    def answer(self, url):
+        import urllib.parse
+        u = urllib.parse.urlsplit(url)
+        if u.path in ("", "/"):
+            return ("20 text/gemini; charset=utf-8\r\n# Loop A's capsule\nSome text.\n\n=> /two.gmi The second page\n"
+                    "* one\n* two\n> quoted\n```art\n pre <x>\n```\n")
+        if u.path == "/two.gmi":
+            return "20 text/gemini\r\n# Two\n=> / Home\n"
+        if u.path == "/old":
+            return "31 /two.gmi\r\n"
+        if u.path == "/ask":
+            if u.query:
+                return "20 text/gemini\r\n# You said\n%s\n" % urllib.parse.unquote(u.query)
+            return "10 What is your name?\r\n"
+        if u.path == "/secret":
+            return "11 Password\r\n"
+        if u.path == "/text":
+            return "20 text/plain\r\nplain text\n"
+        return "51 Not found\r\n"
+
+    def serve(self):
+        import threading
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(conn,), daemon=True).start()
+
+    def one(self, conn):
+        try:
+            t = self.ctxs[self.which].wrap_socket(conn, server_side=True)
+            t.settimeout(60)
+            line = b""
+            while not line.endswith(b"\r\n") and len(line) < 1100:
+                b = t.recv(1100)
+                if not b:
+                    break
+                line += b
+            url = line.decode("utf-8", "replace").strip()
+            self.seen.append(url)
+            t.sendall(self.answer(url).encode("utf-8"))
+            t.close()
+        except Exception:
+            conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
+class GopherServer:
+    """A small Gopher server on 127.0.0.1 (the guest's 10.0.2.2) for the Web Reader (phase F): a menu at the root
+    (information, a text, a menu, a search, a Web link), /readme.txt (text, ended by Gopher's "."), /search (the words
+    sent after a tab: a menu that says them back)."""
+
+    def __init__(self):
+        import socket
+        import threading
+        self.sock = socket.socket()
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(4)
+        self.port = self.sock.getsockname()[1]
+        self.seen = []
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def answer(self, sel):
+        here = "\t10.0.2.2\t%d\r\n" % self.port
+        if sel in ("", "/"):
+            return ("iWelcome to Loop A's hole\tfake\t(NULL)\t0\r\n0Read me\t/readme.txt" + here + "1A menu\t/sub" + here
+                    + "7Search\t/search" + here + "hA web page\tURL:https://www.example.com/" + here + ".\r\n")
+        if sel == "/readme.txt":
+            return "Line one\r\nLine two\r\n.\r\n"
+        if sel.startswith("/search\t"):
+            return "iYou searched for %s\tfake\t(NULL)\t0\r\n.\r\n" % sel.split("\t", 1)[1]
+        return "3No such thing\t\terror.host\t1\r\n.\r\n"
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            try:
+                conn.settimeout(60)
+                line = b""
+                while not line.endswith(b"\r\n") and len(line) < 2000:
+                    b = conn.recv(2000)
+                    if not b:
+                        break
+                    line += b
+                sel = line.decode("latin-1")[:-2] if line.endswith(b"\r\n") else line.decode("latin-1")
+                self.seen.append(sel)
+                conn.sendall(self.answer(sel).encode("latin-1"))
+            except Exception:
+                pass
+            conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
 class IrcServer:
     """A small IRC server on 127.0.0.1 (the guest's 10.0.2.2) for IRCTEST (phase F: Chat's connection and IRC):
     plain, or TLS with one of the test certificates. It offers capabilities in two lines (server-time,
@@ -19125,6 +19255,45 @@ def https_case(profile, card):
         rc, o, e = agent.ssh("C:\\TEST\\WEB.EXE -dump https://test.glos:%d/post-redirect -post a=1 "
                              "-resolve test.glos:10.0.2.2" % good, timeout=600)
         checks["web-post-303"] = rc == 0 and "WEB dump H1: Served over TLS" in (o + e)
+        # (phase F) Gemini and Gopher: pages made HTML and read so; Gemini's certificates taken on first use
+        gem, gopher = GeminiServer(pki, "untrusted", "expired"), GopherServer()
+        gbase, pbase = "gemini://10.0.2.2:%d" % gem.port, "gopher://10.0.2.2:%d" % gopher.port
+
+        def dumped(name, url, want, rc_want=0, more=""):
+            rc, o, e = agent.ssh("C:\\TEST\\WEB.EXE -dump %s%s" % (more, url), timeout=600)
+            o = (o + e).replace("\r", "")
+            checks[name] = rc == rc_want and all(l in o for l in want)
+            if not checks[name]:
+                notes.append("%s: %s" % (name, " | ".join(o.strip().split("\n"))[-400:]))
+            return o
+        dumped("gemini-page", gbase + "/", ["WEB dump got ", "type=text/html; charset=utf-8 from %s/" % gbase,
+               "WEB dump TITLE: Loop A's capsule", "WEB dump H1: Loop A's capsule", "WEB dump P0: Some text.",
+               "WEB dump P0: <%s/two.gmi|The second page>" % gbase, "WEB dump B0: one", "WEB dump B0: two",
+               "WEB dump Q0: quoted", "WEB dump C0:  pre <x>", "WEB dump end"])
+        dumped("gemini-redirect", gbase + "/old", ["from %s/two.gmi" % gbase, "WEB dump H1: Two"])
+        dumped("gemini-input", gbase + "/ask", ["WEB dump input: What is your name?"])
+        dumped("gemini-input-sent", gbase + "/ask?Ann%20Be", ["WEB dump H1: You said", "WEB dump P0: Ann Be"])
+        dumped("gemini-secret", gbase + "/secret", ["WEB dump input (hidden): Password"])
+        dumped("gemini-51", gbase + "/missing", ["WEB dump failed: the capsule says 51 Not found"], 1)
+        dumped("gemini-text", gbase + "/text", ["type=text/plain from", "WEB dump end"])
+        gem.swap()                              # (another certificate: not the one kept at the first visit)
+        dumped("gemini-changed", gbase + "/", ["WEB dump failed: 10.0.2.2's certificate isn't the one it had before"], 1)
+        dumped("gemini-trusted", gbase + "/", ["WEB dump trusting 10.0.2.2 %d's new certificate" % gem.port,
+               "WEB dump H1: Loop A's capsule"], 0, "-trust ")
+        dumped("gemini-kept", gbase + "/two.gmi", ["WEB dump H1: Two"])
+        checks["gemini-requests"] = "%s/ask?Ann%%20Be" % gbase in gem.seen
+        dumped("gopher-menu", pbase + "/", ["type=text/html; charset=utf-8 from %s/" % pbase, "WEB dump TITLE: 10.0.2.2",
+               "WEB dump C0: Welcome to Loop A's hole", "TXT <%s/0/readme.txt|Read me>" % pbase,
+               "DIR <%s/1/sub|A menu>" % pbase, "ASK <%s/7/search|Search>" % pbase,
+               "WEB <https://www.example.com/|A web page>"])
+        o = dumped("gopher-text", pbase + "/0/readme.txt", ["type=text/plain from", "WEB dump TEXT: Line one",
+                   "WEB dump TEXT: Line two", "WEB dump end"])
+        checks["gopher-text-end"] = "WEB dump TEXT: .\n" not in o     # (Gopher's own end, not the text's)
+        dumped("gopher-search-ask", pbase + "/7/search", ["WEB dump input: Words to search for:"])
+        dumped("gopher-search", pbase + "/7/search?dos%20games", ["You searched for dos games"])
+        checks["gopher-requests"] = "/search\tdos games" in gopher.seen and "" in gopher.seen
+        gem.close()
+        gopher.close()
         # Chat's connection and IRC, against IRC servers on the host
         import socket
         irc = {"tls": IrcServer(pki, "good"), "plain": IrcServer(), "name": IrcServer(pki, "name")}

@@ -35,3 +35,8 @@ const char *webget_type(struct webget *g) { (void)g; return ""; }
 const char *webget_url(struct webget *g) { (void)g; return ""; }
 const char *webget_why(struct webget *g) { (void)g; return "no network"; }
 void webget_free(struct webget *g) { free(g); }
+
+void webget_known(const char *path) { (void)path; }
+const char *webget_input(struct webget *g, int *sensitive) { (void)g; if (sensitive) *sensitive = 0; return NULL; }
+int webget_changed(struct webget *g) { (void)g; return 0; }
+int webget_trust(struct webget *g) { (void)g; return -1; }

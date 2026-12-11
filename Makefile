@@ -249,6 +249,8 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/url_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/html_test tests/host/html_test.c apps/shared/html.c \
 	  apps/shared/url.c && build/host/html_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/gemtext_test tests/host/gemtext_test.c \
+	  apps/shared/gemtext.c apps/shared/html.c apps/shared/url.c && build/host/gemtext_test
 	@mkdir -p build/host/gamecases && $(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/gamelib_test \
 	  tests/host/gamelib_test.c apps/shared/gamedb.c apps/shared/gamelib.c && build/host/gamelib_test build/host/gamecases
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wl,-z,noexecstack -o build/host/fatimg_test tests/host/fatimg_test.c \
@@ -382,9 +384,9 @@ APP_AFTER_chat := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/CH
 # The Web Reader (phase F): HTML read, URLs, pictures as Images has them; pages fetched on a thread by GLOS's HTTP
 # client (TLS: BearSSL), so the lock round the C library; on the host, where there is no network, a stand-in (its
 # suite reads pages from the test drive).
-WEB_SRCS := apps/shared/html.c apps/shared/url.c apps/shared/picfile.c
+WEB_SRCS := apps/shared/html.c apps/shared/url.c apps/shared/picfile.c apps/shared/gemtext.c
 APP_HOST_LIBS_web := $(WEB_SRCS) apps/shared/webget_none.c
-APP_LIBS_web := $(WEB_SRCS) apps/shared/webget.c build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a
+APP_LIBS_web := $(WEB_SRCS) apps/shared/webget.c apps/shared/smallweb.c build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a
 APP_DEPS_web := build/sdk/gloswrap.opt tools/wrapcheck.py
 APP_LINK_web := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/WEB.map -Wl,--cref
 APP_AFTER_web := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/WEB.map

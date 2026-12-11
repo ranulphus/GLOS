@@ -38,6 +38,11 @@ struct tls;
 struct tls *tls_open(unsigned conn, const char *host, const struct tls_anchors *a, unsigned timeout_ms, char *why,
                      size_t room);      /* the handshake done over GLOS connection `conn` (it is the TLS's then),
                                            host the name checked; 0 and why */
+/* (phase F: the Web Reader's Gemini) Trust on first use: the handshake done whatever the server's certificate, which
+   isn't checked (no anchors, no clock, no name): fp gets the SHA-256 of its end-entity certificate (its DER), for
+   the caller to hold against the one it kept for that host. 0 and why, as tls_open. */
+struct tls *tls_open_tofu(unsigned conn, const char *host, unsigned timeout_ms, unsigned char fp[32], char *why,
+                          size_t room);
 int tls_read(struct tls *t, void *buf, size_t n);     /* bytes; 0 at the end; -1 (tls_why) */
 int tls_read_wait(struct tls *t, void *buf, size_t n, unsigned ms);    /* as tls_read, waiting ms at most for
                                            bytes: -2 if none came in that time (nothing is lost: asked again

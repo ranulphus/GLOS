@@ -32,6 +32,10 @@
 #include "../shared/picfile.h"
 #include "../shared/url.h"
 #include "../shared/webget.h"
+#include "../shared/gemtext.h"
+#ifdef __DJGPP__
+#include "../shared/smallweb.h"
+#endif
 
 enum { C_BACK = 1, C_FORWARD, C_RELOAD, C_STOP, C_HOME, C_ADDRESS, C_OPEN, C_EXIT, C_FIND, C_FINDNEXT, C_FINDPREV, C_MARK,
        C_MARKS, C_READER, C_MARK_RENAME, C_MARK_GO = 100 /* (C_MARK_GO + n: the Bookmarks menu's nth) */ };
@@ -1305,7 +1309,7 @@ static void go(const char *url, int push)
             free(b);
         }
         fclose(f);
-    } else if (starts(url, "http:") || starts(url, "https:")) {
+    } else if (starts(url, "http:") || starts(url, "https:") || starts(url, "gemini:") || starts(url, "gopher:")) {
         gui_path_join(certs, sizeof certs, glos_home(), TLS_CERTS);
         if (!(getting = webget_start(url, certs, PAGE_MAX))) {
             show_failure(url, "no memory");
@@ -1377,6 +1381,62 @@ static void go_typed(const char *typed)
     go(url, 1);
 }
 
+/* (phase F) Gemini and Gopher: a page that asks for words (a capsule's 1x, a Gopher search), or a capsule whose
+   certificate isn't the one kept for it: asked of the user from an idle turn of its own, not from tick's. */
+static struct webget *pending;
+static char pending_url[1024];
+static int pending_push;
+
+static void pending_turn(void *arg)
+{
+    struct webget *g = pending;
+    char base[1024], words[512], esc[1600], next[1700], t[700], *cut;
+    int sensitive = 0, push = pending_push, ok;
+    const char *ask;
+    (void)arg;
+    gui_idle(pending_turn, NULL, 0);
+    pending = NULL;
+    if (!g)
+        return;
+    gui_set_text(status, "");
+    if ((ask = webget_input(g, &sensitive)) != NULL) {         /* words, then the page again with them */
+        snprintf(base, sizeof base, "%s", webget_url(g));
+        if ((cut = strchr(base, '#')) != NULL)
+            *cut = 0;
+        if ((cut = strchr(base, '?')) != NULL)
+            *cut = 0;
+        snprintf(t, sizeof t, "%s", ask);
+        webget_free(g);
+        say("asks %s%s", t, sensitive ? " (hidden)" : "");
+        words[0] = 0;
+        ok = sensitive ? gui_ask_secret(win, GUI_T("Web Reader"), t, words, sizeof words)
+                       : gui_ask(win, GUI_T("Web Reader"), t, words, sizeof words);
+        if (ok != 1 || !words[0]) {
+            say("asked, nothing given");
+            return;
+        }
+        gemini_escape(words, esc, sizeof esc);
+        snprintf(next, sizeof next, "%s?%s", base, esc);
+        go(next, push);
+        return;
+    }
+    snprintf(t, sizeof t, GUI_T("%s. It may have been renewed, or someone may be between you and it.\n\n"
+                                "Trust its new certificate from now on?"), webget_why(g));
+    say("certificate changed %s", pending_url);
+    if (gui_message(win, GUI_T("Web Reader"), t, GUI_MB_YESNO) == GUI_YES && webget_trust(g) == 0) {
+        webget_free(g);
+        say("certificate trusted");
+        reloading = 1;                          /* (the same page asked for again) */
+        go(pending_url, push);
+        reloading = 0;
+        return;
+    }
+    snprintf(t, sizeof t, "%s", webget_why(g));
+    webget_free(g);
+    say("certificate refused");
+    show_failure(pending_url, t);
+}
+
 static void tick(void *arg)             /* a page on its way: how far, and when it is here */
 {
     unsigned long got = 0, total = 0, n = 0;
@@ -1414,6 +1474,13 @@ static void tick(void *arg)             /* a page on its way: how far, and when 
                 snprintf(t, sizeof t, GUI_T("%lu KB of %s"), got / 1024, getting_url);
             gui_set_text(status, t);
         }
+        return;
+    }
+    if ((state > 0 && webget_input(getting, NULL)) || (state < 0 && webget_changed(getting))) {
+        pending = getting, pending_push = getting_push;         /* (asked of the user once this turn is over) */
+        snprintf(pending_url, sizeof pending_url, "%s", getting_url);
+        getting = NULL;
+        gui_idle(pending_turn, NULL, 1);
         return;
     }
     if (state > 0) {
@@ -1653,6 +1720,7 @@ static void build(void)
 
 /* ---- WEB -dump URL: a page fetched and read with no window, a line a block (on GLOS: the host has no network) */
 static const char *dump_post;          /* (WEB -dump -post BODY: the page asked for by POST, BODY its form's) */
+static int dump_trust;                  /* (WEB -dump -trust: a Gemini capsule's new certificate kept, and asked again) */
 
 #ifdef __DJGPP__
 
@@ -1713,6 +1781,48 @@ static int dump(const char *url, const char *resolve)
     const char *home = glos_home();
     int have, r;
     snprintf(certs, sizeof certs, "%s%s%s", home, home[0] && home[strlen(home) - 1] != '\\' ? "\\" : "", TLS_CERTS);
+    if (!strncmp(url, "gemini:", 7) || !strncmp(url, "gopher:", 7)) {  /* (phase F) the small web's */
+        struct smallweb sw;
+        char known[300];
+        int tries;
+        snprintf(known, sizeof known, "%s%s%s", home, home[0] && home[strlen(home) - 1] != '\\' ? "\\" : "", "GEMHOSTS.TXT");
+        for (tries = 0; tries < 2; tries++) {
+            memset(&sw, 0, sizeof sw);
+            sw.url = url, sw.known = known, sw.resolve = resolve, sw.body = dump_body;
+            dumped.n = 0;
+            r = smallweb_get(&sw);
+            if (r != 0 && sw.changed && dump_trust && !tries) {
+                printf("WEB dump trusting %s %u's new certificate\n", sw.host, sw.port);
+                smallweb_trust(known, sw.host, sw.port, sw.fp);
+                continue;
+            }
+            break;
+        }
+        if (r != 0) {
+            printf("WEB dump failed: %s\n", sw.why);
+            return 1;
+        }
+        if (sw.input) {
+            printf("WEB dump input%s: %s\n", sw.sensitive ? " (hidden)" : "", sw.prompt);
+            return 0;
+        }
+        printf("WEB dump got %lu bytes type=%s from %s\n", dumped.n, sw.type, sw.url_got);
+        if (!strncmp(sw.type, "text/html", 9)) {
+            html_read(dumped.b ? dumped.b : "", dumped.n, sw.type, sw.url_got, &to_text);
+        } else if (!strncmp(sw.type, "text/plain", 10)) {         /* (a Gopher text: its lines) */
+            unsigned long i, from = 0;
+            for (i = 0; i <= dumped.n; i++)
+                if (i == dumped.n || dumped.b[i] == '\n') {
+                    unsigned long e = i > from && dumped.b[i - 1] == '\r' ? i - 1 : i;
+                    if (i < dumped.n || e > from)
+                        printf("%sWEB dump TEXT: %.*s", dump_open ? "\n" : "", (int)(e - from), dumped.b + from), dump_open = 1;
+                    from = i + 1;
+                }
+        }
+        printf("%sWEB dump end\n", dump_open ? "\n" : "");
+        free(dumped.b);
+        return 0;
+    }
     have = tls_anchors_load(&anchors, certs) == 0;
     memset(&h, 0, sizeof h);
     h.url = url, h.anchors = have ? &anchors : NULL, h.resolve = resolve, h.body = dump_body;
@@ -1753,6 +1863,8 @@ int main(int argc, char **argv)
             resolve = argv[++i];
         else if (!strcmp(argv[i], "-post") && i + 1 < argc)
             dump_post = argv[++i];
+        else if (!strcmp(argv[i], "-trust"))
+            dump_trust = 1;
         else if (!strcmp(argv[i], "-marks") && i + 1 < argc)
             snprintf(marks_file, sizeof marks_file, "%s", argv[++i]);
         else if (argv[i][0] != '-')
@@ -1766,6 +1878,11 @@ int main(int argc, char **argv)
     }
     if (!marks_file[0])
         gui_path_join(marks_file, sizeof marks_file, glos_home(), "WEBMARKS.TXT");
+    {                                           /* (Gemini's certificates kept beside the bookmarks) */
+        char known[300];
+        gui_path_join(known, sizeof known, glos_home(), "GEMHOSTS.TXT");
+        webget_known(known);
+    }
     build();
     gui_show(win, 1);
     gui_focus(view);
