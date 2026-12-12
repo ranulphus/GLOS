@@ -13433,6 +13433,84 @@ def nboot_hotkey_case(profile, card):
     return "  %-22s %s%s" % (name, "PASS" if ok else "FAIL", info), ok
 
 
+def nboot_kernel_case(profile, card, kind):
+    """A usual kernel that won't start, and the loader's fallback to the one kept before (loader/main.c: the kernel's
+    checks, read_starts; kernel/core/starts.c): what the hosted shell suite's shellbad and shellfb checked of GLOS.EXE
+    (its refusal, then DOS's COMMAND.COM), natively, where no DOS is under GLOS to fall back to (hosted mode's end,
+    step 7b). A PC that has run GLOS before: STARTS in GLOS's folder at count=0, GLOSK.PRV the kernel kept from
+    before (glos kernel keep's). Its GLOSK.BIN is damaged (kind "bad": a byte in its middle changed, so its Adler-32
+    is not its header's, KERNEL_SUM, tools/kernelsum.py) or gone ("none"). The first start: the loader counts it
+    (STARTS 1), refuses the kernel before any jump into it (GLOS-REFUSE reason=bad-kernel, the sum against the
+    header's said; reason=no-kernel), says GLOS-EXIT code=2 and the PC stops (nstart.asm's hlt). Switched off and
+    on: the second start alike (STARTS 2), after the COM1 console's ten seconds for a start that never came up; the
+    third, the usual kernel's last two starts never having come up, is GLOSK.PRV's (GLOS-BOOT fallback
+    kernel=GLOSK.PRV starts=2) and the PC comes up: SSH answers, and glos boot says this start's kernel is the other
+    one, the count 3 (left be with another kernel, until glos boot usual: bootrescue_case)."""
+    import time
+    name = "nkernel-%s-%s" % (kind, profile)
+    k = os.path.join(ROOT, "build/kernel/GLOSK.BIN")
+    work = os.path.join(ROOT, "out", name + "-files")
+    os.makedirs(work, exist_ok=True)
+    starts = os.path.join(work, "STARTS")
+    open(starts, "wb").write(b"GLOS-STARTS count=0" + b" " * (510 - 19) + b"\r\n")
+    files = ["--file", "build/glos/COMMAND.COM=/TEST/COMMAND.COM", "--file", k + "=/TEST/GLOSK.PRV",
+             "--file", starts + "=/TEST/STARTS"] + KEYS
+    if kind == "bad":
+        img = bytearray(open(k, "rb").read())
+        img[len(img) // 2] ^= 0x10
+        open(os.path.join(work, "GLOSK.BIN"), "wb").write(img)
+        files += ["--file", os.path.join(work, "GLOSK.BIN") + "=/TEST/GLOSK.BIN"]
+    args = native_args(name, files + ["--machine", profile, "--cmd", "SERSAY HX-START nkernel",
+                                      "--cmd", "C:\\TEST\\GLOS.EXE"])
+
+    def log_of(run_name):
+        f = os.path.join(ROOT, "out", run_name, "serial.log")
+        return open(f, "rb").read().decode("latin-1").replace("\r", "") if os.path.exists(f) else ""
+
+    def refused(i):                             # (a start that stops: switched off once the loader has said its end)
+        p = run("%s-%d" % (name, i), args + ["--timeout", "300", "--idle", "200"], background=True)
+        t0 = time.time()
+        while time.time() - t0 < 280 and p.poll() is None:
+            t = log_of(p.run_name)
+            if "GLOS-EXIT code=" in t or "GLOS-BOOT step=enter" in t:
+                time.sleep(3)                   # (its last lines, or the kernel's first: a refusal that wasn't)
+                break
+            time.sleep(1)
+        p.kill()
+        p.wait()
+        return log_of(p.run_name)
+    s1 = refused(1)
+    s2 = refused(2)
+    agent = Agent(name + "-3", profile, card, args, timeout=900, files=False)
+    up, boot = False, ""
+    try:
+        up = agent.listening(limit=400)
+        if up:
+            boot = agent.ssh("glos boot")[1].strip()
+    except subprocess.TimeoutExpired:
+        pass
+    agent.proc.kill()
+    s3 = agent.log()
+    why = "GLOS-REFUSE reason=" + ("bad-kernel" if kind == "bad" else "no-kernel")
+    window = "GLOS's last start didn't come up"
+    checks = {
+        "refused": all(why in t and "GLOS-EXIT code=2" in t and "GLOS-BOOT step=enter" not in t for t in (s1, s2)),
+        "counted": window not in s1 and window in s2 and "GLOS-BOOT fallback" not in s1 + s2,
+        "fallback": "GLOS-BOOT fallback kernel=GLOSK.PRV starts=2" in s3 and "GLOS-BOOT step=enter" in s3
+                    and "GLOS-REFUSE" not in s3,
+        "up": up and boot == "boot kernel=other starts=3 previous=GLOSK.PRV",
+        "clean": "GLOS-PANIC" not in s1 + s2 + s3,
+    }
+    if kind == "bad":                           # (its sum, against the header's: the loader's own line)
+        m = re.search(r"GLOS-BOOT step=kernel sum=([0-9a-f]{8}) want=([0-9a-f]{8})", s1)
+        checks["sum"] = m is not None and m.group(1) != m.group(2)
+    bad = [c for c, v in checks.items() if not v]
+    info = "" if not bad else " boot=%r starts=%r" % (boot, [[l for l in t.split("\n") if re.match(
+        r"GLOS-(BOOT (fallback|step=(kernel|enter))|REFUSE|EXIT)", l)][:6] for t in (s1, s2, s3)])
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad),
+                               info), not bad
+
+
 def setupexe_image(d, disk, cyls, auto, cfg, where="SETUP"):
     """SETUP.EXE's cases' disk (cyls cylinders of 16 x 63): FreeDOS on its first 64 cylinders, AUTOEXEC.BAT auto, and
     C:\\SETUP\\SETUP.EXE with GLOS's files in C:\\SETUP\\GLOS (GLOS.CFG cfg); where "": SETUP.EXE in C:\\ and the
@@ -21750,6 +21828,10 @@ def main():
         if not os.environ.get("NBOOT_MSDOS"):
             res += matrix(nboot_hotkey_case, cases, a.jobs)
         return 0 if all(r[1] for r in res) else 1
+    if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "kernel":   # (a kernel that won't start: GLOSK.PRV)
+        cases = [c for c in [("bf6", "ne2kpci")] if not a.profile or c[0] in a.profile]
+        return 0 if all(r[1] for r in matrix(nboot_kernel_case, [c + (k,) for c in cases for k in ("bad", "none")],
+                                             a.jobs)) else 1
     if a.suite == "nboot" and os.environ.get("NBOOT_ONLY") == "setuptext":    # (the on-PC installer alone)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         return 0 if all(r[1] for r in matrix(nboot_setup_text_case, cases, a.jobs)) else 1
@@ -21788,6 +21870,8 @@ def main():
         res += matrix(nboot_setup_text_case, cases, a.jobs)     # (... and its installer at the PC itself)
         res += matrix(nboot_dual_case, cases, a.jobs)           # (GLOS beside another system: the start-up menu)
         res += matrix(nboot_hotkey_case, cases, a.jobs)         # (... and F8 with GLOS alone)
+        res += matrix(nboot_kernel_case, [c + (k,) for c in cases if c[0] == "bf6" for k in ("bad", "none")],
+                      a.jobs)                   # (a damaged or missing kernel: the loader's refusal, then GLOSK.PRV)
         res += matrix(nboot_dual_case, [c + (True,) for c in cases if c[0] == "bf6"], a.jobs)  # (... beside MS-DOS 7.1)
         res += matrix(nboot_setupexe_case, [c for c in cases if c[0] == "bf6"], a.jobs)    # (SETUP.EXE from plain DOS)
         res += matrix(nboot_setupexe_src_case, [("bf6",)], a.jobs)  # (run from a drive's own \\GLOS: a stick's)
