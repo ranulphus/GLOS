@@ -12062,7 +12062,7 @@ def nboot_case(profile, card):
         "loader": re.search(r"GLOS-BOOT step=start build=\S+ native=1 disk=80", serial) is not None,
         "kernel-read": "GLOS-BOOT step=enter" in serial,
         "kernel": "GLOS-NATIVE step=kernel" in serial
-                  and re.search(r"GLOS-RING0 step=entry mode=raw .*flags=1001", serial) is not None,
+                  and re.search(r"GLOS-RING0 step=entry .*flags=1001", serial) is not None,
         "clock": re.search(r"GLOS-RING0 ticks=\d+", serial) is not None,
         "back": "GLOS-BOOT step=back ret=00000000" in serial and "GLOS-EXIT code=0" in serial,
         "clean": "GLOS-REFUSE" not in serial and "GLOS-PANIC" not in serial,
@@ -17646,7 +17646,7 @@ CONFIG_SETS = [
     ("region", "thousands", "point", None), ("region", "first_day", "sunday", None), ("region", "codepage", "850", None),
     ("saver", "wait", "240", None), ("saver", "power", "240", None),
     ("shell", "comspec", "C:\\COMMAND.COM", None),
-    ("shell", "autoexec", "C:\\AUTOEXEC.BAT", None), ("shell", "console", "C:\\KIOSK.BAT", None),
+    ("shell", "autoexec", "C:\\AUTOEXEC.BAT", None),
     ("shell", "envsize", "2048", None), ("shell", "options", "/NOVME", None),
     ("open", ".TXT", "NOTEPAD.EXE", None),
     ("program:FWHEEL.EXE", "title", "Fifth Wheel", None), ("program:FWHEEL.EXE", "args", "-fixed", None),
@@ -20709,7 +20709,7 @@ def config_case(profile, vcard, card):
         if not (checks["file-kept"] and checks["file-set"]):
             notes.append("the file: %r" % text[:600])
         # Put back what would get in the second start's way, then a new start reads the file.
-        for sec, key in (("shell", "comspec"), ("shell", "autoexec"), ("shell", "console"), ("shell", "options"),
+        for sec, key in (("shell", "comspec"), ("shell", "autoexec"), ("shell", "options"),
                          ("desktop", "start"), ("display", "accel")):
             agent.ssh("glos config unset %s %s" % (sec, key))
         agent.ssh("glos config set display mode 800x600x16")
@@ -21057,7 +21057,7 @@ CONTROL_CASES = [("bf6", "g200", "ne2kpci")]
 CONTROL_NUMBERS = {"gpu_watchdog": "1000", "repeat_rate": "20", "double_click": "400", "envsize": "2048",
                    "memory": "8192", "interval": "12", "size": "16", "range": "2000", "wait": "240", "power": "240",
                    "volume": "70", "timeout": "12", "tabs": "4"}
-CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "console": "C:\\KIOSK.BAT", "options": "/NOVME",
+CONTROL_TEXTS = {"hostname": "cptest", "start": "NOTEPAD.EXE", "options": "/NOVME",
                  "ems": "4096", "card": "00:00.0",     # (a host bridge: GLOS refuses it, not-display)
                  "title": "CP Test", "args": "-a -b", "comspec": "C:\\COMMAND.COM",
                  "autoexec": "C:\\AUTOEXEC.BAT", "dir": "C:\\CP", "blaster": "A220 I7 D1 H5",

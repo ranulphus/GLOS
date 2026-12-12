@@ -19,7 +19,7 @@
  * command registers are trapped outside its own calls, and a command that
  * may write drops everything; a direct-mode session (its protected-mode
  * code at IOPL 3 reaches the ports untrapped) bypasses the cache and drops
- * everything when it ends; with SMARTDRV there at start the cache stays off.
+ * everything when it ends.
  *
  * Memory: frames from the top (pmm_alloc_high), given back the moment
  * anything else needs one (cache_reclaim, from kernel/mm/vmm.c). Its tables
@@ -1237,8 +1237,8 @@ void cache_init(struct bootinfo *bi)
     }
     if (bi->cache_mode == BI_CACHE_OFF)
         return;
-    if (bi->smartdrv || !c.nd || !ok) {
-        kprintf("GLOS-CACHE off reason=%s\n", bi->smartdrv ? "smartdrv" : !c.nd ? "no-disk" : "controller");
+    if (!c.nd || !ok) {                         /* (no SMARTDRV under GLOS: its refusal went with hosted mode) */
+        kprintf("GLOS-CACHE off reason=%s\n", !c.nd ? "no-disk" : "controller");
         return;
     }
     set_mode(bi->cache_mode);

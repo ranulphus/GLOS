@@ -3,11 +3,11 @@
  * whole by the config thread. Each had its own copy of the same calls through the DOS server: a request posted
  * into the system VM and waited for at its safe point, with GLOS's own DOS answering it natively.
  *
- * Natively, a path on one of the system VM's fixed drives goes to that volume's file system (fsv.c) instead:
- * its lock and its cache are the ones the system VM's DOS uses (vdos.c), so both see the same files. The
- * volume is mounted at the system VM's first DOS call, which may come after the config thread starts, so the
- * first call waits for that. Hosted GLOS, and a drive that is not one of those (a start from a floppy, a CD or
- * a stick), go through the DOS server as before. */
+ * A path on one of the system VM's fixed drives goes to that volume's file system (fsv.c) instead: its lock
+ * and its cache are the ones the system VM's DOS uses (vdos.c), so both see the same files. The volume is
+ * mounted at the system VM's first DOS call, which may come after the config thread starts, so the first call
+ * waits for that. A drive that is not one of those (a start from a floppy, a CD or a stick) goes through the
+ * DOS server as before. */
 #include <string.h>
 
 #include "glos/bootinfo.h"
@@ -25,7 +25,7 @@ static int last_error;
 
 int kfile_error(void) { return last_error; }
 
-/* ---- natively: the volume's file system */
+/* ---- a fixed drive: the volume's file system */
 
 /* The volume of path's drive, and the path on it ("\GLOS\GLOS.CFG"); 0 for the DOS server's way. Only a path
    with its drive and from the root ("C:\..."): one without is the system VM's current drive's or folder's, which
@@ -37,7 +37,7 @@ static struct fsv_vol *volume(const char *path, const char **rest)
     u32 t0 = timer_ticks();
     int drive;
 
-    if (!(vm.bi->flags & BI_F_NATIVE) || !path || !path[0] || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
+    if (!path || !path[0] || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
         return 0;
     while (!waited && !vdos_drives_up() && timer_ticks() - t0 < 60u * 1024u)
         thread_sleep_until(timer_ticks() + 32);     /* (C: mounted at the system VM's first DOS call: waited for
@@ -62,7 +62,7 @@ int kfile_native(const char *path)
     return volume(path, &rest) != 0;
 }
 
-/* ---- hosted: the DOS server */
+/* ---- any other drive: the DOS server */
 
 static int dos_wait(struct dos_req *q)
 {

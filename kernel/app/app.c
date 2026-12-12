@@ -80,7 +80,7 @@ static int base;                                /* ... which is the nested call 
 static u8 ending;                               /* ... its last */
 static u8 exclusive;                            /* ... or one that runs a program: the other apps wait */
 static struct waitq pauseq;
-static u32 next_id = 1, napps, last_code;
+static u32 next_id = 1, napps;
 static struct cwd dos_has, sys_cwd;             /* DOS's drive and directory now; the system VM's own */
 static struct {                                 /* the system VM's own, while the VM thread is an app's */
     u8 vif;
@@ -493,7 +493,7 @@ static void cwd_want(const struct cwd *w)
 
 static void app_main(void *arg);
 
-/* Is the program one of GLOS's own: its file in the folder GLOS.EXE is in (where GLOS.CFG is)? Its path is after
+/* Is the program one of GLOS's own: its file in GLOS's folder (where GLOS.CFG is)? Its path is after
    its environment's strings (dl_*: the system VM's, or on a machine's thread its machine's, N6g.6b). Such
    programs may be the shell and act on other apps' windows (SHELL, WIN). */
 static int own_program(const struct dpmi_ctx *c, char *folder, u32 room)
@@ -547,7 +547,7 @@ int app_init(struct trapframe *tf, int asked, u32 *id)
         return GLOS_WHY_16BIT;
     if (session_exclusive() || vm.direct)
         return GLOS_WHY_EXCLUSIVE;             /* glos run --exclusive or --direct, a direct-mode profile */
-    if (!vm.sda || !vm.bi->detached_off || vm_dos_shell() || !session_active() || psp != c->psp
+    if (!vm.sda || !vm.bi->detached_off || !session_active() || psp != c->psp
         || vm_rd16(psp * 16u + 0x16) != vm.loader_psp)
         return GLOS_WHY_PARENT;                /* GLOS itself didn't start it (a program's child, a batch file's) */
     if (napps >= MAX_APPS || !(a = kmalloc(sizeof *a)))
@@ -1386,7 +1386,6 @@ static void serve(struct app *a)
         memset(&r, 0, sizeof r);
         r.eax = 0x4D00;
         a->code = dos21(&r) == 0 ? r.eax & 0xFFFF : 0xFF;
-        last_code = a->code;
         kprintf("GLOS-APP end id=%u prog=%s code=%u how=%u calls=%u ticks=%u t=%u irq0=%u irq13=%u\n", a->id, a->prog,
                 a->code & 0xFF, a->code >> 8, a->ncalls, a->thread->ticks, timer_ticks() - a->t0, a->nirq[0],
                 a->nirq[13]);
@@ -1648,8 +1647,6 @@ void app_session_end(void)
 }
 
 u32 app_count(void) { return napps; }
-
-u32 app_last_code(void) { return last_code; }
 
 static const char *state_of(const struct app *a)
 {

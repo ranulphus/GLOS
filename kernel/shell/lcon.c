@@ -640,8 +640,8 @@ void lcon_leave(void)
 
 void lcon_init(void)
 {
-    if (vm_own_shell() && vm.bi->autoexec[0])
+    if (vm.bi->autoexec[0])
         vm.autoexec = 1;
-    if (!(vm.bi->flags & BI_F_AGENT) || !thread_create("console", PRIO_NORMAL, lcon_thread, 0))
+    if (!thread_create("console", PRIO_NORMAL, lcon_thread, 0))
         l.off = 1;
 }

@@ -18,9 +18,9 @@ int agent_post_run(void *owner, const char *cmd, int direct, int how, const char
 void agent_drop(void *owner);                   /* the channel has gone */
 void agent_service(u32 (*write)(void *owner, int stream, const u8 *d, u32 n),
                    void (*done)(void *owner, u32 code));       /* code: the exit status */
-#define AGENT_RESTART 200                       /* glos restart's exit code: AUTOEXEC.BAT starts GLOS again on it */
+#define AGENT_RESTART 200                       /* glos restart's exit code: the stub's soft restart (native_end) */
 void agent_exit(u32 delay_ticks, u8 code);      /* glos exit (code 0), glos restart (AGENT_RESTART): leave once
-                                                   idle, this many ticks on, DOS's ERRORLEVEL the code */
+                                                   idle, this many ticks on, with the code */
 u8 agent_exit_code(void);
 int agent_exiting(void);                        /* asked to leave, and not refused */
 void agent_on_done(void (*fn)(u32 seq, u32 code));      /* told of every job's end (its code; 126: not run);

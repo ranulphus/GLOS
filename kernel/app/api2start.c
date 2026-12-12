@@ -12,13 +12,11 @@
 #include "clock.h"
 #include "desk.h"
 #include "glos/assoc.h"
-#include "glos/bootinfo.h"
 #include "glos/sched.h"
 #include "kcfg.h"
 #include "kdata.h"
 #include "kprintf.h"
 #include "mm.h"
-#include "vm.h"
 
 #define OUT_ROOM 4096u
 
@@ -266,8 +264,6 @@ static int sched_call(struct trapframe *tf)
         if (a2_text_in(tf, q.when, when, sizeof when) <= 0 || sched_parse(when, &w) != 0 || sched_format(&w, canon, sizeof canon) < 0
             || a2_text_in(tf, q.command, cmd, sizeof cmd) <= 0 || has_tab(cmd))
             return a2_fail(tf, GLOS_E_ARGUMENT);
-        if (!(vm.bi->flags & BI_F_AGENT))       /* (GLOS /RUN: no file to keep it in, nobody to run it) */
-            return a2_fail(tf, GLOS_E_REFUSED);
         at = sched_find(name, rec, sizeof rec);
         if (at < 0 && kdata_count("sched") >= GLOS_SCHEDULE_MAX)
             return a2_fail(tf, GLOS_E_MEMORY);

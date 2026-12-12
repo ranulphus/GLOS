@@ -7,7 +7,7 @@
  * with CF set, with optional bytes copied into a transfer buffer before the
  * first call and out of it after the last. The buffer is a DOS memory block
  * (up to 32 KB) that the stub allocates on the first request, so it belongs
- * to GLOS.EXE and costs conventional memory only while someone (an SFTP
+ * to the loader's PSP and costs conventional memory only while someone (an SFTP
  * session) holds the server; it is freed when the last one lets go. It is
  * allocated last fit, at the top of conventional memory (DOS's strategy 02h
  * for the one call, then DOS's own again), so a TSR started while it is
@@ -75,7 +75,7 @@ u32 dos_xfer_size(void) { return xfer_paras ? xfer_paras * 16u : XFER_PARAS * 16
 int dos_post(struct dos_req *q)
 {
     u32 f;
-    if (!(vm.bi->flags & BI_F_AGENT) || !q->n || q->n > DOS_MAX_CALLS)
+    if (!q->n || q->n > DOS_MAX_CALLS)
         return -1;
     q->ran = 0;
     q->error = 0;

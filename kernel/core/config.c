@@ -778,7 +778,7 @@ static void apply_read(void)
     quarter_config();                           /* [display] quarter */
 }
 
-/* The desktop has come on (display.c, the VM thread): [desktop] start's programs, beside GLOS.EXE when they have
+/* The desktop has come on (display.c, the VM thread): [desktop] start's programs, in GLOS's folder when they have
    no folder of their own, each a job of nobody's. */
 void kcfg_desktop_started(void)
 {
@@ -792,7 +792,7 @@ void kcfg_desktop_started(void)
     memcpy(dir, c.path, n);
     dir[n] = 0;
     /* Help's tour of the desktop, once ([desktop] tour: the installer's, for the first start), or else the tip of
-       the day ([desktop] tips). HELP.EXE is beside GLOS.EXE. */
+       the day ([desktop] tips). HELP.EXE is in GLOS's folder. */
     v[0] = 0;
     if (kcfg_get("desktop", "tour", v, sizeof v) == 1 && !strcmp(v, "on")) {
         char why[64];
@@ -1087,7 +1087,7 @@ void kcfg_init(const struct bootinfo *bi)
     }
     memcpy(c.path, bi->cfg_path, sizeof c.path);
     c.path[sizeof c.path - 1] = 0;
-    if (!c.path[0] || !(bi->flags & BI_F_AGENT)) {     /* (the DOS server is the agent's) */
+    if (!c.path[0]) {
         c.failed = 1;
         return;
     }

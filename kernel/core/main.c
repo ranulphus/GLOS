@@ -79,8 +79,8 @@ static void selftest_start(void)
     thread_create("sleeper", PRIO_URGENT, sleeper, NULL);
 }
 
-/* The kernel's own copy: GLOS.EXE frees its data once its resident stub is
-   all that is left of it (supervisor.md §2.2). */
+/* The kernel's own copy: the loader's data is GLOS's own DOS's once its
+   resident stub is all that is left of it (supervisor.md §2.2). */
 static struct bootinfo kbi;
 
 void kmain(struct bootinfo *loader_bi)
@@ -97,8 +97,7 @@ void kmain(struct bootinfo *loader_bi)
         leave_to_loader(3, loader_bi->pd_phys);
     kbi = *loader_bi;
     tsc = (bi->cpuid_edx & 0x10) != 0;
-    kprintf("GLOS-RING0 step=entry mode=%s kernel=%p ranges=%u flags=%x\n",
-            bi->mode == BI_MODE_XMS ? "xms" : "raw", bi->kernel_phys, bi->n_ranges, bi->flags);
+    kprintf("GLOS-RING0 step=entry kernel=%p ranges=%u flags=%x\n", bi->kernel_phys, bi->n_ranges, bi->flags);
     cpu_init(bi->cs_base, bi->ds_base, bi->ret_off);
     cpu_features(bi->cpuid_edx);
     mtrr_init(bi->cpuid_edx);
@@ -109,9 +108,8 @@ void kmain(struct bootinfo *loader_bi)
             cpu_has_cr4 ? "yes" : "absent", cpu_cr4_bits, (u32)probe);
     kfree(probe);
 
-    if (bi->flags & BI_F_NATIVE)                /* (GLOSLDR.SYS started it: no DOS under it; docs/v1/native-dos.md) */
-        kprintf("GLOS-NATIVE step=kernel disks=%u boot_drive=%u cfg=%s\n", bi->n_disks, bi->boot_drive,
-                bi->cfg_path);
+    kprintf("GLOS-NATIVE step=kernel disks=%u boot_drive=%u cfg=%s\n", bi->n_disks, bi->boot_drive,
+            bi->cfg_path);                      /* (GLOSLDR.SYS started it: no DOS under it; docs/v1/native-dos.md) */
 
     if (bi->flags & BI_F_GDB) {
         gdb_init(COM2);

@@ -370,10 +370,10 @@ static int cmd_dir(struct ndcmd *c, const char *arg)
     return r < 0;
 }
 
-/* A DOS drive's file, whole (DOS_MAX of it at most): natively, a path with its drive from the root on one of the
-   system VM's fixed drives by its volume's file system (kfile_volume: hosted mode's end, step 3, 2026-12-06),
-   else through the DOS server: its bytes, or -1. */
-static long hosted_read(const char *path, u8 *buf, u32 max)
+/* A DOS drive's file, whole (DOS_MAX of it at most): a path with its drive from the root on one of the system
+   VM's fixed drives by its volume's file system (kfile_volume: hosted mode's end, step 3, 2026-12-06), else
+   through the DOS server: its bytes, or -1. */
+static long dos_file_read(const char *path, u8 *buf, u32 max)
 {
     struct dos_req q;
     u32 room = dos_xfer_size(), got = 0, plen = (u32)strlen(path) + 1;
@@ -445,7 +445,7 @@ static int cmd_copy(struct ndcmd *c, const char *arg)
         say(c, "NDOS COPY: no memory\n");
         return 1;
     }
-    n = hosted_read(from, buf, 256 * 1024);
+    n = dos_file_read(from, buf, 256 * 1024);
     if (n < 0) {
         kfree(buf);
         say(c, "NDOS COPY: %s can't be read\n", from);

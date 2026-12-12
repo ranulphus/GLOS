@@ -12,7 +12,8 @@
  * keeps to one side for what it opened there. Floppies, USB disks, CDs and images go to the DOS server as before
  * (machines have them since N6g.2: vdos_machine_all; this worker keeps to the fixed drives).
  *
- * Hosted, there is no context (dosnat_open: 0) and everything goes to the DOS server. */
+ * With GLOS's own DOS not up (vdos_init failed) there is no context (dosnat_open: 0) and everything goes to the DOS
+ * server. */
 #include <string.h>
 
 #include "glos/bootinfo.h"
@@ -136,7 +137,7 @@ struct dosnat *dosnat_open(void)
     unsigned seg, largest;
     int drive = vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= DOS_DRIVES ? (int)vm.bi->boot_drive - 1 : 2;
 
-    if (!(vm.bi->flags & BI_F_NATIVE) || !vdos_on())
+    if (!vdos_on())
         return 0;
     if (!(x = kmalloc(sizeof *x)))
         return 0;

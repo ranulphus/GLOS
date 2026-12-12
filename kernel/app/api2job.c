@@ -10,7 +10,6 @@
 #include "api2int.h"
 #include "desk.h"
 #include "dpmi.h"
-#include "glos/bootinfo.h"
 #include "glos/vgapix.h"
 #include "io.h"
 #include "kmutex.h"
@@ -20,7 +19,6 @@
 #include "shsess.h"
 #include "sshd.h"
 #include "timer.h"
-#include "vm.h"
 
 static u32 seq_of(struct app *a, struct trapframe *tf, u32 h, int *fail)
 {
@@ -94,8 +92,6 @@ static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (q->dir && a2_text_in(tf, q->dir, dir, sizeof dir) <= 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (!(vm.bi->flags & BI_F_AGENT))           /* (GLOS /RUN: there is no DOS server for a session) */
-        return a2_fail(tf, GLOS_E_REFUSED);
     return shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0);
 }
 
@@ -341,8 +337,6 @@ static int run(struct app *a, struct trapframe *tf)
     }
     if (q.env && i == sizeof r.env - 1)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (!(vm.bi->flags & BI_F_AGENT))           /* (GLOS /RUN: there is nobody to run it) */
-        return a2_fail(tf, GLOS_E_REFUSED);
     if (q.how == GLOS_RUN_HIDDEN && !q.env && !q.profile && !q.in && !q.out && !q.err
         && !(q.flags & (GLOS_RUNF_STDIN | GLOS_RUNF_DIRECT | GLOS_RUNF_DEBUG))) {
         /* (N6g.5 part two, the owner's choice of 2026-12-08) A DOS program the desktop starts (Files, Games, the

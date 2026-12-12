@@ -77,8 +77,8 @@ sd_comspec      db      80 dup (0)      ; unused since hosted mode's end (step 7
                                         ; its last bytes are the kernel's (v86.c STUB_INT10 at 72, rmcall.c at 76)
 sd_fbtail       db      64 dup (0)      ; unused since hosted mode's end (step 7c): the fallback's tail
 sd_dregs        dw      9 dup (0)       ; NEXT 3: AX BX CX DX SI DI DS ES in, the same and FLAGS out
-sd_keep_psp     dw      0               ; unused since hosted mode's end (step 7c): the PSP kept (31h) at the way
-                                        ; back to DOS (the kernel's int2f_unhook may still set it)
+sd_keep_psp     dw      0               ; unused since hosted mode's end (step 7c; the kernel's int2f_unhook set it
+                                        ; until 7d): the PSP kept (31h) at the way back to DOS
 sd_vbe_list     dw      128 dup (0)     ; display modes M7: the VBE mode list a DPMI program is shown (the BIOS's
                                         ; numbers and GLOS's own), 0FFFFh at its end
 sd_boot_dl      db      0               ; a native start's disk (the BIOS's number) and its volume's first sector:

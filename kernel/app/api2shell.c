@@ -335,8 +335,6 @@ static int show(struct trapframe *tf)
 static int start(const char *command, u32 *job)        /* 0, or GLOS_E_ */
 {
     static struct krun run;                 /* (no wait between filling it and its post) */
-    if (!(vm.bi->flags & BI_F_AGENT))           /* (GLOS /RUN: there is nobody to start it) */
-        return GLOS_E_REFUSED;
     memset(&run, 0, sizeof run);
     run.size = sizeof run;
     run.flags = KRUN_DETACH;

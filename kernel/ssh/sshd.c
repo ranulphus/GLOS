@@ -5,9 +5,9 @@
  * each with one writer and one reader, so neither side waits on a lock:
  *   rx  bytes from the client: the net thread writes, the ssh thread reads;
  *   tx  bytes to the client: the other way round.
- * The host key and AUTHKEYS come from KEYS\ beside GLOS.EXE (bootinfo);
+ * The host key and AUTHKEYS come from KEYS\ in GLOS's folder (bootinfo);
  * without a host key there is no SSH (GLOS-SSH off). A command is a
- * built-in "glos ..." one, or, headless, a DOS command line for the agent
+ * built-in "glos ..." one, or a command line for GLOS's shell and the agent
  * (kernel/dos/agent.c), whose output and exit code come back here. */
 #include <string.h>
 
@@ -119,7 +119,6 @@ static struct waitq sshq;
 static struct thread *ssh_thread;
 static volatile u8 ssh_kick;
 static void (*kick_net)(void);
-static int agent_mode;
 static struct sftp *sftps[8];                   /* SFTP sessions, kept until they have closed their files */
 
 /* The channel's SFTP session, or NULL. A channel's user pointer is an SFTP session's only on the "sftp"
@@ -3366,10 +3365,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                                                    all nc's from the first byte (the shell's would type some ahead) */
             return 0;
         }
-        if (!agent_mode) {
-            say(ch, 1, "glos: DOS commands need GLOS started without /RUN or /SHELL\n");
-            ssh_chan_exit(ch, 126);
-        } else if (shell_line(ch, cmd) != 0) {  /* (GLOS's shell runs the line: docs/v1/shell.md, S2b) */
+        if (shell_line(ch, cmd) != 0) {         /* (GLOS's shell runs the line: docs/v1/shell.md, S2b) */
             say(ch, 1, "glos: busy\n");
             ssh_chan_exit(ch, 126);
         }
@@ -3413,9 +3409,6 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         if (!*p || *p == '-') {
             say(ch, 1, "glos run: usage: glos run [--exclusive|--app] [--direct] [--profile NAME] COMMAND\n");
             ssh_chan_exit(ch, 2);
-        } else if (!agent_mode) {
-            say(ch, 1, "glos: DOS commands need GLOS started without /RUN or /SHELL\n");
-            ssh_chan_exit(ch, 126);
         } else if (agent_post_run(ch, p, direct, excl, prof) != 0) {
             say(ch, 1, "glos: busy\n");
             ssh_chan_exit(ch, 126);
@@ -3837,8 +3830,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         /* glos testdisk attach PATH | detach | gone: a disk image as a disk that comes and goes (vdos.c), as a USB
            stick's driver attaches one: for loopa's cases (native GLOS's) */
         char t[256];
-        int e = !(vm.bi->flags & BI_F_NATIVE) ? (ksnprintf(t, sizeof t, "glos testdisk: a native GLOS's\n"), -1)
-                : vdos_testdisk(cmd + 14, t, sizeof t);
+        int e = vdos_testdisk(cmd + 14, t, sizeof t);
         say(ch, e != 0, t);
         ssh_chan_exit(ch, e != 0);
     } else if ((ci_starts(cmd, "glos eject ") || ci_starts(cmd, "glos unmount ")) && strchr(cmd, ':')) {
@@ -3851,7 +3843,6 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         while (*p == ' ')
             p++;
         e = (p[1] != ':' || p[2]) ? (ksnprintf(t, sizeof t, "%s X:\n", eject ? "EJECT" : "UNMOUNT"), -1)
-            : !(vm.bi->flags & BI_F_NATIVE) ? (ksnprintf(t, sizeof t, "%s: a native GLOS's\n", eject ? "EJECT" : "UNMOUNT"), -1)
             : vdos_disk_unmount((p[0] | 32) - 'a', eject, t, sizeof t);
         say(ch, e != 0, t);
         ssh_chan_exit(ch, e != 0);
@@ -3859,8 +3850,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         /* (U7) glos mount: the removable disks, mounted or not; glos mount n: one unmounted mounted again. The shell's
            MOUNT. */
         char t[400];
-        int e = !(vm.bi->flags & BI_F_NATIVE) ? (ksnprintf(t, sizeof t, "MOUNT: a native GLOS's\n"), -1)
-                : vdos_disk_mount(cmd + 10, t, sizeof t);
+        int e = vdos_disk_mount(cmd + 10, t, sizeof t);
         say(ch, e != 0, t);
         ssh_chan_exit(ch, e != 0);
     } else if (ci_starts(cmd, "glos cdrom") && (!cmd[10] || cmd[10] == ' ')) {
@@ -3872,11 +3862,6 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         int e = 0;
         while (*p == ' ')
             p++;
-        if (!(vm.bi->flags & BI_F_NATIVE)) {
-            say(ch, 1, "glos cdrom: a native GLOS's (under DOS, DOS's own MSCDEX has the drives)\n");
-            ssh_chan_exit(ch, 1);
-            return 0;
-        }
         if (!*p) {
             vdos_cd_list(t, sizeof t);
         } else if (ci_starts(p, "mount ") && p[6]) {
@@ -4536,26 +4521,18 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 0);
         }
     } else if (!strcmp(cmd, "glos exit") || !strcmp(cmd, "glos restart")) {
-        if (!agent_mode) {
-            say(ch, 1, "glos: exit and restart need GLOS started without /RUN or /SHELL\n");
-            ssh_chan_exit(ch, 1);
-        } else if ((vm.bi->flags & BI_F_NATIVE) && !strcmp(cmd, "glos restart")) {
-            /* natively: GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
+        if (!strcmp(cmd, "glos restart")) {
+            /* GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
                (loader/stub.asm native_end; glos reboot is the reset): a PC whose boot manager starts another
                system by default comes back to GLOS */
             say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
             ssh_chan_exit(ch, 0);
             agent_exit(1024, AGENT_RESTART);    /* (a second for the reply: p4cuda's, 2026-12-10, never came in
                                                    half of one, the network stopped first) */
-        } else if (vm_own_shell() && !strcmp(cmd, "glos restart")) {
-            /* GLOS is DOS's shell (S4d): there is no AUTOEXEC.BAT's loop under it to start it again, and what
-               AUTOEXEC.BAT loaded would be loaded twice: the PC restarts. */
-            say(ch, 0, "GLOS is DOS's shell on this PC: the PC restarts.\n");
+        } else {                                /* (glos exit: GLOS leaves with 0, and the stub stops the PC:
+                                                   native_end) */
             ssh_chan_exit(ch, 0);
-            reboot_ask();
-        } else {                                /* (restart: GLOS leaves with ERRORLEVEL 200, which AUTOEXEC.BAT */
-            ssh_chan_exit(ch, 0);               /* can loop on to start GLOS.EXE again, new files and all) */
-            agent_exit(512, strcmp(cmd, "glos restart") ? 0 : AGENT_RESTART);  /* half a second for the reply */
+            agent_exit(512, 0);                 /* half a second for the reply */
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
@@ -4576,13 +4553,13 @@ static u32 agent_write(void *owner, int stream, const u8 *d, u32 n)
 
 static void agent_done(void *owner, u32 code) { ssh_chan_exit(owner, code); }
 
-/* SFTP (kernel/ssh/sftp.c) on the DOS server: headless only, for now. */
+/* SFTP (kernel/ssh/sftp.c): on GLOS's own DOS, or the DOS server (dosnat.c). */
 static int k_subsystem(struct ssh_chan *ch, const char *name)
 {
     struct sftp *s;
     u32 i;
     for (i = 0; i < ARRAY_SIZE(sftps) && sftps[i]; i++) ;
-    if (strcmp(name, "sftp") || !agent_mode || i == ARRAY_SIZE(sftps) || !(s = sftp_open(ch))) {
+    if (strcmp(name, "sftp") || i == ARRAY_SIZE(sftps) || !(s = sftp_open(ch))) {
         kprintf("GLOS-SSH subsystem=%s refused\n", name);
         return -1;
     }
@@ -5367,7 +5344,6 @@ void sshd_start(const struct bootinfo *bi)
     srv.n_authkeys = ssh_parse_authkeys(bi->authkeys, bi->authkeys_len, srv.authkeys, SSH_MAX_AUTHKEYS);
     srv.ops = &ops;
     srv.version = "SSH-2.0-GLOS_M3";
-    agent_mode = (bi->flags & BI_F_AGENT) != 0;
     agent_init(wake_ssh);
     dos_init(wake_ssh);
     if (!bi->hostkey_len) {

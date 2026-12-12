@@ -84,8 +84,7 @@ static void runner(void *arg)
 
 void starts_start(void)
 {
-    if (vm.bi->flags & BI_F_NATIVE)
-        thread_create("starts", PRIO_BULK, runner, 0);
+    thread_create("starts", PRIO_BULK, runner, 0);
 }
 
 int starts_usual(void)

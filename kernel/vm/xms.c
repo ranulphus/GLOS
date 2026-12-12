@@ -1,10 +1,9 @@
-/* GLOS's XMS 3.0 server (supervisor.md §16), reached through GLOS.EXE's
+/* GLOS's XMS 3.0 server (supervisor.md §16), reached through the loader's
  * entry point (INT 2Fh 4310h under GLOS; an ARPL there traps here). Blocks
  * are contiguous runs of the kernel's frames, so a lock can hand out a
- * physical address. In XMS mode the driver's version and HMA state carry
- * over, and its existing handles stay its own: programs that kept its entry
- * point from before GLOS still reach it, and its moves (INT 15h 87h in V86
- * mode) are kept out of GLOS's memory. UMBs are not provided.
+ * physical address. No XMS driver is under GLOS (GLOS.EXE's XMS mode, whose
+ * driver's version, HMA and handles carried over, went with hosted mode's
+ * end). UMBs are not provided.
  *
  * A native machine has an XMS of its own (N6d: xms_new, ndm.c): its handles over the same frames, its own HMA and
  * A20, handle 0's addresses its own memory (its host's low), what its handles hold capped by its profile. */
@@ -25,7 +24,7 @@ struct emb {
 
 struct xms {
     struct emb emb[NHANDLES];
-    u8 hma_taken;                               /* 1 before GLOS (DOS=HIGH), 2 through GLOS */
+    u8 hma_taken;                               /* 2: taken through GLOS (01h) */
     u8 a20_global;
     u32 a20_local;
     u32 cap_kb;                                 /* (a machine's: what its handles may hold, its program's
@@ -37,18 +36,14 @@ struct xms {
 
 static struct xms sys;                          /* the system VM's */
 static struct bootinfo *bi;
-static u16 ver = 0x0300, rev = 0x0001, hma_exists = 1;
+#define XMS_VER 0x0300                          /* (00h's AX, BX and DX) */
+#define XMS_REV 0x0001
+#define HMA_EXISTS 1
 static u8 bounce[PAGE_SIZE];                    /* (phys_copy's: the system VM's thread alone, its XMS and INT 15h) */
 
 void xms_init(struct bootinfo *b)
 {
     bi = b;
-    if (bi->mode == BI_MODE_XMS && bi->xms_ver) {
-        ver = (u16)bi->xms_ver;
-        rev = (u16)bi->xms_rev;
-        hma_exists = (u16)bi->xms_hma;
-    }
-    sys.hma_taken = bi->hma_used ? 1 : 0;
     sys.a20_global = bi->a20_initial ? 1 : 0;
 }
 
@@ -343,12 +338,12 @@ void xms_call_in(struct xms *x, struct trapframe *tf)
 
     switch (fn) {
     case 0x00:
-        SET16(tf->eax, ver);
-        SET16(tf->ebx, rev);
-        SET16(tf->edx, hma_exists);
+        SET16(tf->eax, XMS_VER);
+        SET16(tf->ebx, XMS_REV);
+        SET16(tf->edx, HMA_EXISTS);
         return;
     case 0x01:
-        err = !hma_exists ? 0x90 : x->hma_taken ? 0x91 : 0;
+        err = x->hma_taken ? 0x91 : 0;          /* (90h, no HMA, is never the answer: HMA_EXISTS) */
         if (!err)
             x->hma_taken = 2;
         break;

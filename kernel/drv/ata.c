@@ -238,7 +238,8 @@ static void describe(struct ata_dev *d)
     }
 }
 
-/* Hosted: device i asked as it is, IDENTIFY and, where it aborts with ATAPI's signature, IDENTIFY PACKET. */
+/* Beside the BIOS (no ATA_PROBE_OWN): device i asked as it is, IDENTIFY and, where it aborts with ATAPI's signature,
+   IDENTIFY PACKET. */
 static void probe_as_is(struct ata_chan *ch, struct ata_dev *d)
 {
     unsigned char s;

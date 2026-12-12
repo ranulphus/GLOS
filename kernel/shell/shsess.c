@@ -882,7 +882,7 @@ static void ck_table_free(unsigned long *t, unsigned long room, int big)
 
 /* (CK3) CHKDSK /F's mending, natively: on GLOS's own DOS's mount of a fixed disk's volume (vdos_machine_volume),
    under the volume's lock with no file open on it (fsv_locked_idle: any machine's files count), so there is one
-   FAT cache, the volume's own, and nobody writes meanwhile. Under a DOS (hosted), or a floppy, a CD: not here. */
+   FAT cache, the volume's own, and nobody writes meanwhile. A floppy, a CD: not here. */
 struct ck_fix {
     unsigned long *own;
     int files;
@@ -1002,9 +1002,9 @@ static int mcb_chain(struct shsess *s, struct sh_mem_block *b, int max)
     call(s, 0, 0x5200, 0, 0, 0);
     if (made(s) != 0)
         return -1;
-    /* The first block's segment, the word before the List of Lists: FreeDOS keeps that list in the high memory
-       area (FFFF:0026), which the VM's view wraps to the interrupt table while its A20 is off. */
-    seg = vm_rd16_a20(vm_lin(s->q.r[0].es, (u16)(s->q.r[0].bx - 2)));
+    /* The first block's segment, the word before the List of Lists (GLOS's own DOS keeps it in conventional
+       memory: FreeDOS's in the high memory area went with hosted mode's end) */
+    seg = vm_rd16(vm_lin(s->q.r[0].es, (u16)(s->q.r[0].bx - 2)));
     req(s);
     call(s, 0, 0x5802, 0, 0, 0);
     if (made(s) == 0 && !(was = s->q.r[0].ax & 0xFF)) {
@@ -1051,8 +1051,8 @@ static int mcb_chain(struct shsess *s, struct sh_mem_block *b, int max)
                 sh_fmt(x->name, sizeof x->name, "SYSTEM");
                 x->type = name[0] == 'S' && name[1] == 'C' ? SH_MB_SYSPROG : SH_MB_SYSDATA;
             } else {
-                /* (GLOS's own, the loader's PSP, has no name in its MCB natively: GLOS's DOS started it, not
-                   DOS's EXEC from GLOS.EXE. "GLOS", as MS-DOS's MEM shows it hosted) */
+                /* (GLOS's own, the loader's PSP, has no name in its MCB: GLOS's DOS adopted it, no EXEC made
+                   it. "GLOS", as MS-DOS's MEM showed GLOS.EXE) */
                 sh_fmt(x->name, sizeof x->name, "%s", !name[0] && owner == vm.loader_psp ? "GLOS" : name);
                 x->type = owner == mem ? SH_MB_PROGRAM : vm_rd16((owner << 4) + 0x2C) == mem ? SH_MB_ENV : SH_MB_DATA;
             }
@@ -1401,15 +1401,11 @@ static int h_serial(void *ctx, int drive, unsigned long *serial)
    (44 bytes each): FFh, five reserved, the attribute, the drive (1: A:), the name. GLOS's own DOS makes and deletes
    the boot sector's copy with the root's entry, as MS-DOS 7.1 does (ROSS's fsv_setlabel under 16h and 13h; DOSDIFF
    5's L lines). The shell has checked the label (LABEL's rules) and made it capitals. */
-static int dos_oem(struct shsess *s);
-
 static int h_setlabel(void *ctx, int drive, const char *label)
 {
     struct shsess *s = ctx;
     u32 i;
     u8 *f;
-    if (dos_oem(s) == 0xFD)
-        return -2;
     if (drive < 0 || drive > 25 || paths(s, "", 0) != 0)
         return -1;
     for (i = 0; i < 2; i++) {
@@ -1429,24 +1425,9 @@ static int h_setlabel(void *ctx, int drive, const char *label)
     return (s->q.r[label[0] ? 1 : 0].ax & 0xFF) == 0 ? 0 : -1;
 }
 
-/* DOS's OEM number (INT 21h 3000h's BH), asked once: FDh is FreeDOS's kernel, which answers LABEL's extended-FCB
-   16h with AL=00h and makes no label, nor deletes one by 13h (Loop A, 2026-11-28: VOL the same after, nothing in
-   the current folder touched). GLOS's own DOS says FFh, as MS-DOS does. -1: not known. */
-static int dos_oem(struct shsess *s)
-{
-    static int oem = -1;
-    if (oem < 0) {
-        req(s);
-        call(s, 0, 0x3000, 0, 0, 0);
-        if (made(s) == 0)
-            oem = s->q.r[0].bx >> 8;
-    }
-    return oem;
-}
-
 /* (C2) GLOS's own programs that take a DOS name, as the built-ins take theirs: EDIT is GLOS's editor
    (docs/v1/edit.md) wherever the DOS keeps its own (FreeDOS's EDIT.EXE, MS-DOS's EDIT.COM, on PATH); that one is
-   still run by its path. EDIT.EXE beside GLOS.EXE. */
+   still run by its path. EDIT.EXE in GLOS's folder. */
 static int same_word(const char *a, const char *b);
 
 static int h_own_program(void *ctx, const char *name, char *found, unsigned room)
@@ -2581,7 +2562,7 @@ static int key(struct shsess *s)
 /* ---- the session's thread */
 
 /* AUTOEXEC.BAT has ended in the session that ran it as DOS's shell (S4d): what it SET (PATH, BLASTER, TEMP ...)
-   becomes the system's environment, the block GLOS.EXE's PSP points at, which every program the agent starts
+   becomes the system's environment, the block the loader's PSP points at, which every program the agent starts
    is given and every session's variables start from. As far as that block holds ([shell] envsize). */
 static void boot_done(struct shsess *s)
 {
@@ -2616,7 +2597,7 @@ static void boot_done(struct shsess *s)
 
 /* The folder DOS is in: the shell's to start with. */
 /* (long names) Does the DOS have them? INT 21h 71A0h for the drive's root: CF clear and BX's bit 14 (the 71xxh
-   calls) say so (GLOS's own DOS; DOSLFN's, hosted); MS-DOS 7.1 with no Windows, or FreeDOS alone, refuse it
+   calls) say so (GLOS's own DOS; DOSLFN's); MS-DOS 7.1 with no Windows, or FreeDOS alone, refuse it
    (AX 7100h). Asked once a session, with its first folder. The answer is the shell's sh.lfn. */
 static void lfn_probe(struct shsess *s, int drive)
 {
@@ -2742,7 +2723,7 @@ static void session(void *arg)
             env[n++] = e;
         at = 0;
     }
-    while (at && n < SH_VARS && vm_rd8(at)) {   /* DOS's environment, as GLOS.EXE was given it */
+    while (at && n < SH_VARS && vm_rd8(at)) {   /* DOS's environment, the master one the loader's PSP has */
         const char *e = (const char *)vm_ptr(at);
         at += strlen(e) + 1;
         if (cmdcom_path() && !strncmp(e, "COMSPEC=", 8)) {      /* (COMSPEC is GLOS's own COMMAND.COM: S4c) */
@@ -3089,7 +3070,7 @@ int shsess_desktop_line(const char *command, const char *dir, int full, char *ou
     for (n = 0; command[n] && command[n] != ' ' && n < sizeof path - 1; n++)
         path[n] = command[n];
     path[n] = 0;
-    if (!vdos_on() || !cmdcom_path() || !(vm.bi->flags & BI_F_AGENT) || path[0] == 0 || path[1] != ':'
+    if (!vdos_on() || !cmdcom_path() || path[0] == 0 || path[1] != ':'
         || path[2] != '\\' || !(b = strrchr(path, '\\')) || !(e = strrchr(b, '.')))
         return 0;
     b++;
@@ -3144,7 +3125,7 @@ int shsess_desktop_app(const char *command, const char *dir, char *dir_out, u32 
     for (n = 0; command[n] && command[n] != ' ' && n < sizeof path - 1; n++)
         path[n] = command[n];
     path[n] = 0;
-    if (!vdos_on() || !cmdcom_path() || !(vm.bi->flags & BI_F_AGENT) || path[0] == 0 || path[1] != ':'
+    if (!vdos_on() || !cmdcom_path() || path[0] == 0 || path[1] != ':'
         || path[2] != '\\' || !(b = strrchr(path, '\\')) || !(e = strrchr(b, '.'))
         || !(same_word(e, ".EXE") || same_word(e, ".COM")) || !apps_in_machines() || exe_kind(path) != 1
         || !machine_wanted(path))
@@ -3168,7 +3149,7 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
         own_names, own_help, h_extra, h_alloc, h_free, h_seek, h_key, h_stop, h_io, h_setattr, h_serial, h_setlabel, h_mem,
         h_mem_blocks, h_term_size, h_setting, h_fsinfo, h_own_program, h_check, h_own_machine };
     struct shsess *s;
-    if (!(vm.bi->flags & BI_F_AGENT) || !(s = kmalloc(sizeof *s)))
+    if (!(s = kmalloc(sizeof *s)))
         return 0;
     memset(s, 0, sizeof *s);
     if (line) {

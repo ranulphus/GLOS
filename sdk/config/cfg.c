@@ -241,8 +241,6 @@ const struct cfg_key cfg_schema[] = {
       "(for a program that needs the real one)" },
     { "shell", "autoexec", CFG_PATH, CFG_RESTART, 0, 79, 0, "", "&AUTOEXEC.BAT",
       "As the shell: the batch file run first (empty: the boot drive's \\AUTOEXEC.BAT)" },
-    { "shell", "console", CFG_TEXT, CFG_RESTART, 0, 127, "line", "", "C&onsole",
-      "As the shell: run (through COMSPEC /C) instead of the prompt" },
     { "shell", "text_mode", CFG_CHOICE, CFG_NOW, 0, 0, "80x25|80x50|80x30|80x60|132x25|132x43|132x50|native", "80x25",
       "&Text mode",
       "The PC's own screen with GLOS's prompt (no desktop): its columns and rows. 80x30 and 80x60 on 640x480's timing "
@@ -254,7 +252,7 @@ const struct cfg_key cfg_schema[] = {
     { "shell", "envsize", CFG_NUMBER, CFG_RESTART, 256, 32768, 0, "1024", "&Environment (bytes)",
       "As the shell: the master environment's size" },
     { "shell", "options", CFG_TEXT, CFG_RESTART, 0, 79, "line", "", "&Flags",
-      "GLOS.EXE's flags: /DPMITRACE, /NOVME, /GDB, /DIRECT" },
+      "The loader's flags: /DPMITRACE, /NOVME, /GDB, /DIRECT" },
     /* [boot] (native GLOS's start-up menu: the loader reads them, GLOSLDR.SYS; 2026-11-25) */
     { "boot", "default", CFG_TEXT, CFG_RESTART, 1, 12, "boot", "glos", "&Start",
       "What the start-up menu starts when nobody chooses: glos, dos (the DOS on GLOS's volume), or partition N" },

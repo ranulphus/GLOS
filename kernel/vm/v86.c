@@ -1,9 +1,9 @@
-/* The system VM's monitor (supervisor.md §9). GLOS.EXE comes back from
+/* The system VM's monitor (supervisor.md §9). The loader comes back from
  * pm_enter in virtual-8086 mode at IOPL 0, and from then on the kernel runs
  * only in traps from it:
  *   #GP     CLI, STI, PUSHF, POPF, INT n, IRET, HLT and I/O to trapped ports,
  *           emulated against the virtual interrupt flag and the virtual devices;
- *   #UD     ARPL: GLOS.EXE's calls (glos_call) and its XMS entry point;
+ *   #UD     ARPL: the loader's calls (glos_call) and its XMS entry point;
  *           otherwise reflected as INT 06h, like the other exceptions a
  *           real-mode CPU raises;
  *   IRQs    the physical line is masked and passed to the virtual PIC, and
@@ -772,23 +772,6 @@ void vm_set_a20(int on)
     mm_set_a20(vm.a20);
 }
 
-/* A word of the system VM's memory, the high memory area's as it is with A20 on, whatever the VM's A20 is now: DOS's
-   tables kept high (FreeDOS's List of Lists, INT 21h 52h's FFFF:0026, for MEM's chain). A20 is on for the read
-   alone, with interrupts off, and as the VM had it again after. */
-u16 vm_rd16_a20(u32 lin)
-{
-    u32 f;
-    u16 v;
-    if (lin < 0x100000 || vm.a20)
-        return vm_rd16(lin);
-    f = irq_save();
-    mm_set_a20(1);
-    v = vm_rd16(lin);
-    mm_set_a20(vm.a20);
-    irq_restore(f);
-    return v;
-}
-
 /* The idle screen: GLOS with no desktop and nothing running, the stub waiting for a command. The screen says
    so (vcon_notice) and Ctrl-Alt-Del restarts the PC, as it would under DOS, so that a PC in that state is not
    taken for one that has stopped (the 486 bench, 2026-11-12). A temporary rule: GLOS's shell has that screen
@@ -809,10 +792,10 @@ void vm_reset_req(const char *source)
 u16 vm_current_psp(void) { return vm.sda ? vm_rd16(vm.sda + 0x10) : 0; }
 
 /* A program's end (INT 20h, INT 21h 4Ch or 00h) asked from V86 code while DOS's current program is GLOS's own
-   (the loader's, which every job is a child of): DOS would end GLOS.EXE and carry on with whatever started it,
-   the kernel still under it. Seen as GLOS gone without a word and the batch file going on under DOS (the gui
-   suite on the 486 in a gate, 2026-11-19; bench C the day before, by its look). What asked for it is not known
-   yet: it is said at once here, the log's held lines with it, so that the next time leaves something. */
+   (the loader's, which every job is a child of; GLOS's own DOS adopted it as its first program): DOS would end
+   the stub's program itself. Seen, under GLOS.EXE, as GLOS gone without a word and the batch file going on under
+   DOS (the gui suite on the 486 in a gate, 2026-11-19; bench C the day before, by its look). What asked for it is
+   not known yet: it is said at once here, the log's held lines with it, so that the next time leaves something. */
 static void stub_end_watch(const struct trapframe *tf, u32 ax)
 {
     if (!vm.loader_psp || vm_current_psp() != vm.loader_psp)
@@ -820,7 +803,7 @@ static void stub_end_watch(const struct trapframe *tf, u32 ax)
     kprintf("GLOS-VM stub-end ax=%04x from=%04x:%04x app-psp=%04x indos=%u: GLOS's own DOS program is being ended\n", ax,
             tf->cs & 0xFFFF, tf->eip & 0xFFFF, app_vm_psp(), vm.indos ? vm_rd8(vm.indos) : 0);
     /* (2026-11-30: who asked, by the vectors DOS would have gone through: INT 23h's and 24h's now, and those
-       GLOS.EXE's PSP keeps for its parent's; and the stack the INT 21h came from) */
+       the loader's PSP keeps for its parent's; and the stack the INT 21h came from) */
     {
         u32 st = vm_lin(tf->ss, tf->esp & 0xFFFF), p = (u32)vm.loader_psp * 16u;
         kprintf("GLOS-VM stub-end vectors int23=%04x:%04x int24=%04x:%04x psp22=%04x:%04x psp23=%04x:%04x"
@@ -866,7 +849,7 @@ static void vm_exec_snap(void)
 
 /* The kill (Ctrl-Alt-Shift-Esc): the current program's interrupt vectors
    and virtual devices as it found them, then INT 21h 4CFFh as that program
-   from GLOS.EXE's stub, so DOS ends it and its parent carries on. Not while
+   from the loader's stub, so DOS ends it and its parent carries on. Not while
    it is inside DOS, unless it stays there for two seconds (or force).
    1 when it did. */
 /* The vectors and virtual devices as parent's child found them (the
@@ -933,7 +916,7 @@ static int vm_try_kill(struct trapframe *tf, int force)
                 vm_rd16(st + 4), vm_rd16(st + 6), vm_rd16(st + 8), vm_rd16(st + 10), vm_rd16(st + 12),
                 vm_rd16(st + 14), vm.kill_reason ? vm.kill_reason : "crash");
         vm.kill_reason = 0;
-                                                /* (where GLOS.EXE itself was, if it hung) */
+                                                /* (where the stub itself was, if it hung) */
         return 0;
     }
 
@@ -1032,7 +1015,7 @@ void vm_return(struct trapframe *tf)
     }
 }
 
-/* ---- GLOS.EXE's calls and leaving */
+/* ---- the loader's calls and leaving */
 
 /* The stub's spare stack (loader/stub.asm: 320 words under _glos_kill_top, bootinfo's kill_sp), which the kernel's
    real-mode calls run on: filled once the stub is resident, and at GLOS's way out how deep anything went said (a
@@ -1102,9 +1085,9 @@ static void vm_leave(u32 code)
         selftest_report();
     kill_stack_say();
     kprintf("GLOS-VM leave code=%u ticks=%u gp=%u int=%u irq=%u spurious=%u%s\n", code, timer_ticks(), vm.n_gp,
-            vm.n_int, vm.n_irq, timer_spurious(), (vm.bi->flags & BI_F_NATIVE) && code == 200 ? " soft=1" : "");
+            vm.n_int, vm.n_irq, timer_spurious(), code == 200 ? " soft=1" : "");
     vm.bi->result = code;
-    if ((vm.bi->flags & BI_F_NATIVE) && code == 200) {   /* (a soft restart: the BIOS's own again for the stub,
+    if (code == 200) {                          /* (a soft restart: the BIOS's own again for the stub,
                                                    which reads GLOS's boot sector by INT 13h and starts it) */
         ide_release();                          /* (the drives' interrupts the BIOS's, as cpu_reboot gives them) */
         memcpy(vm_ptr(0), bios_low, sizeof bios_low);
@@ -1173,28 +1156,20 @@ static u16 stub_page(u16 seg)
     return vm.page_seg;
 }
 
-/* GLOS.EXE's stub moved to seg:0, just above its PSP, and from there to its
+/* The loader's stub moved to seg:0, just above its PSP, and from there to its
    page of upper memory if it has one (EAX back: the page's segment, where it
-   goes on; or 0); the rest of GLOS.EXE goes back to DOS, and with a page the
-   copy after the PSP too, the block buffer taking its place. A vector the C
-   runtime hooked would be left pointing at free memory: the ones a runtime
-   hooks are checked (others may hold any value, and some do, by chance
-   inside that range). */
+   goes on; or 0); the rest of the loader goes back to GLOS's own DOS, and with
+   a page the copy after the PSP too, the block buffer taking its place. (No
+   vector can point into what is freed: GLOSLDR.SYS has its own start-up,
+   nstart.asm, and the C library's, which hooked some under GLOS.EXE, never
+   runs.) */
 static u32 vm_resident(u16 seg)
 {
-    static const u8 hooked[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x1B, 0x23, 0x24 };
     u16 psp = (u16)(seg - 0x10), page = stub_page(seg);
     u32 keep = page ? 0 : vm.bi->stub_paras;    /* the stub's paragraphs after the PSP */
-    u32 end = psp + vm_rd16(((u32)psp - 1) * 16 + 3), lo = (u32)(seg + keep) << 4, i, v, x, lin;
+    u32 end = psp + vm_rd16(((u32)psp - 1) * 16 + 3), lo = (u32)(seg + keep) << 4;
     char at[8];
 
-    for (i = 0; i < sizeof hooked; i++) {
-        v = hooked[i];
-        x = vm_rd32(v * 4);
-        lin = (x >> 16) * 16 + (x & 0xFFFF);
-        if (lin >= lo && lin < end * 16)
-            kprintf("GLOS-WARN ivt-into-loader vec=%02x at=%04x:%04x\n", v, x >> 16, x & 0xFFFF);
-    }
     vm.loader_cs = page ? page : seg;           /* (INT 2Fh's entry is in the PSP: it stays) */
     vm.loader_psp = psp;
     vm.bi->cs_base = (u32)vm.loader_cs << 4;
@@ -1204,33 +1179,18 @@ static u32 vm_resident(u16 seg)
             (end - psp - keep - vm.bi->cache_paras - 0x10) * 16, at, vm.bi->cache_paras ? " buffer=4112" : "");
     if (vm.bi->cache_paras)                     /* the disk cache's block buffer, kept after the stub (or PSP) */
         cache_resident(lo);
-    if (!(vm.bi->flags & BI_F_NATIVE) && pcicard_named()) {    /* ([display] card's BIOS, hosted: pcicard.c; natively
-                                                   vdos.c's mount_c starts it, before EMS) */
-        struct rmregs r;
-        memset(&r, 0, sizeof r);
-        r.eax = 0x4800, r.ebx = 0x100;          /* (its start's stack: 4 KB of DOS's, given back after) */
-        r.ss = vm.loader_cs, r.sp = (u16)vm.bi->kill_sp, r.flags = 2;
-        if (rm_call(0, &r, RM_INT, 0x21, 0, 0) == 0 && !(r.flags & FL_CF)) {
-            u32 seg2 = r.eax & 0xFFFF;
-            pcicard_start(seg2, 4096);
-            memset(&r, 0, sizeof r);
-            r.eax = 0x4900, r.es = (u16)seg2;
-            r.ss = vm.loader_cs, r.sp = (u16)vm.bi->kill_sp, r.flags = 2;
-            rm_call(0, &r, RM_INT, 0x21, 0, 0);
-        }
-    }
     kill_stack_fill();
     return page;
 }
 
 /* Leave with code: at once, or, with the stub in a page, once it has copied
-   itself down (NEXT 4, then DOWN). /RUN's GLOS stays if DOS had no room. */
+   itself down (NEXT 4, then DOWN). */
 static void vm_go(struct trapframe *tf, u32 code)
 {
     if (!vm.page_seg)
         vm_leave(code);
     vm.leave_code = code;
-    tf->eax = vm.down_refused ? 2 : 4;
+    tf->eax = 4;
 }
 
 /* DOWN: the stub copied itself back to seg:0 in conventional memory, where
@@ -1241,8 +1201,7 @@ static void vm_down(struct trapframe *tf, u16 seg)
 {
     if (!seg) {
         kprintf("GLOS-EXIT refused reason=stub-memory bytes=%u\n", vm.bi->stub_paras * 16);
-        vm.down_refused = !(vm.bi->flags & BI_F_AGENT);         /* (the agent's next glos exit tries again) */
-        agent_exit_cancel();
+        agent_exit_cancel();                    /* (the agent's next glos exit tries again) */
         tf->eax = 0;
         return;
     }
@@ -1277,55 +1236,6 @@ static void stub_exec(const char *path, const char *t1, const char *t2, int long
         vm_wr8(t + 1 + n++, (u8)t2[i]);
     vm_wr8(t, (u8)(longtail ? 127 : n));        /* (127: the rest is in the environment's CMDLINE, agent.c) */
     vm_wr8(t + 1 + n, 0x0D);
-}
-
-/* As the shell (PRD D39, D40): AUTOEXEC.BAT through COMSPEC /C, then the
-   console (COMSPEC, or COMSPEC /C the configured command), again and again. */
-static void vm_shell_next(struct trapframe *tf, u32 result)
-{
-    struct bootinfo *bi = vm.bi;
-    if (result != 0xFFFFFFFFu)
-        kprintf("GLOS-VM %s code=%u%s\n", vm.shell_state == 1 ? "autoexec" : "console", result & 0xFF,
-                (result & 0x10000) ? " cannot-run" : "");
-    if (vm.shell_state == 0 && bi->autoexec[0]) {
-        vm.shell_state = 1;
-        stub_exec(bi->comspec, " /C ", bi->autoexec, 0);
-    } else {
-        vm.shell_state = 2;
-        stub_exec(bi->comspec, bi->console[0] ? " /C " : "", bi->console, 0);
-    }
-    tf->eax = 1;
-}
-
-/* The COMMAND.COM running AUTOEXEC.BAT is ending (INT 21h 4Ch or 00h, before
-   DOS frees its memory): its environment becomes the master environment,
-   the one GLOS.EXE's PSP points at, as far as that block holds (PRD D40). */
-static void vm_env_back(void)
-{
-    u16 psp = vm_current_psp();
-    u32 s, d, size, i = 0, end = 0;
-
-    if (!psp || vm_rd16(psp * 16u + 0x16) != vm.loader_psp)
-        return;
-    s = (u32)vm_rd16(psp * 16u + 0x2C) << 4;
-    d = (u32)vm_rd16((u32)vm.loader_psp * 16 + 0x2C) << 4;
-    if (!s || !d)
-        return;
-    size = (u32)vm_rd16(d - 16 + 3) << 4;               /* the master block, from its arena header */
-    while (i < 32768 && vm_rd8(s + i)) {                /* whole strings that fit, with 3 bytes to end */
-        u32 j = i;
-        while (j < 32768 && vm_rd8(s + j))
-            j++;
-        if (j + 1 + 3 > size)
-            break;
-        i = end = j + 1;
-    }
-    for (i = 0; i < end; i++)
-        vm_wr8(d + i, vm_rd8(s + i));
-    vm_wr8(d + end, 0);                                 /* the end of the strings, no program name */
-    vm_wr8(d + end + 1, 0);
-    vm_wr8(d + end + 2, 0);
-    kprintf("GLOS-VM env bytes=%u of %u\n", end + 1, size);
 }
 
 /* Headless: between jobs, the DOS server's calls (kernel/dos/dos.c, EAX =
@@ -1395,7 +1305,7 @@ static void vm_agent_next(struct trapframe *tf, u32 result)
         r = 0;
     }
     if (r < 0) {
-        vm_go(tf, agent_exit_code());           /* (glos restart: AGENT_RESTART, for AUTOEXEC.BAT to start GLOS again) */
+        vm_go(tf, agent_exit_code());           /* (glos restart: AGENT_RESTART, the stub's soft restart) */
         return;
     }
     if (r > 0)
@@ -1403,41 +1313,16 @@ static void vm_agent_next(struct trapframe *tf, u32 result)
     tf->eax = r > 0 ? 1 : 2;
 }
 
-/* What the stub does next: EXEC the /RUN program it holds, then leave with
-   its exit code; as the shell, vm_shell_next(); headless, vm_agent_next(). */
+/* What the stub does next: the agent's (vm_agent_next), with what came of
+   the last thing it did. (GLOS is always the shell and the agent in the
+   system VM: the loader sets BI_F_AGENT whenever it sets BI_F_VM.) */
 static void vm_next(struct trapframe *tf, u32 result)
 {
-    static u8 ran;
     display_vm_turn();                          /* the desktop's mode set or given up (gfx/display.c) */
     nds_vm_turn();                              /* the screen machine's BIOS calls (ndscreen.c, N6f) */
     app_vm_turn();                              /* apps' calls into the system VM, now that it is idle (M6) */
     bdisk_vm_turn();                            /* disks' sectors read and written (disk/bdisk.c) */
-    if (vm.bi->flags & BI_F_AGENT) {
-        vm_agent_next(tf, result);
-        return;
-    }
-    if (vm.bi->flags & BI_F_SHELL) {
-        vm_shell_next(tf, result);
-        return;
-    }
-    if (result == 0xFFFFFFFFu && !ran) {
-        ran = 1;
-        tf->eax = 1;
-        return;
-    }
-    if (result == NEXT_DETACHED || result == 0xFFFFFFFFu) {    /* /RUN's program became an app: its end is */
-        if (app_count()) {                      /* the run's, with its exit code */
-            tf->eax = 2;
-            return;
-        }
-        result = app_last_code();
-    }
-    if (result & 0x10000) {
-        kprintf("GLOS-VM error=cannot-run dos_error=%u\n", result & 0xFFFF);
-        vm_go(tf, 126);
-        return;
-    }
-    vm_go(tf, result & 0xFF);
+    vm_agent_next(tf, result);
 }
 
 static void vm_call(struct trapframe *tf)
@@ -1447,10 +1332,6 @@ static void vm_call(struct trapframe *tf)
     switch (fn) {
     case GLOS_CALL_LEAVE:
         vm_leave(arg);
-    case GLOS_CALL_EXEC:
-        vm.loader_psp = (u16)arg;
-        tf->eax = 0;
-        break;
     case GLOS_CALL_RESIDENT:
         tf->eax = vm_resident((u16)arg);
         break;
@@ -1530,7 +1411,7 @@ static void string_io(struct trapframe *tf, const struct v86insn *in)
    as it would under HDPMI or CWSDPMI; anything else goes on down the chain.
    The vector points at an ARPL in GLOS's own PSP (BI_INT2F_PSP), which stays
    where it is below 640K whether or not the stub moves into a page of upper
-   memory, and the leave puts the old vector back. */
+   memory, and the leave puts the old vector back (int2f_unhook). */
 static u32 int2f_lin(void) { return (vm.bi->int2f_entry >> 16) * 16 + (vm.bi->int2f_entry & 0xFFFF); }
 
 static void int2f_hook(void)
@@ -1543,29 +1424,19 @@ static void int2f_hook(void)
         vm_wr8(0x2F * 4 + i, (u8)(vm.bi->int2f_entry >> (i * 8)));
 }
 
-/* Hooked over and still so at the leave (DOSLFN, loaded under GLOS and
-   resident): the hooker chains to PSP:5Ch, and calls INT 2Fh's old handler
-   through it from then on. So the ARPL becomes a JMP FAR to that handler,
-   and the stub ends with the PSP kept resident (stub_data.keep_psp: 31h),
-   rather than leave the chain running into freed memory, or into a page of
-   upper memory that no longer exists once paging is off (bench-g400 hung
-   so, 2026-11-05). */
+/* The old vector back at the leave, where GLOS's is still the vector. Hooked
+   over (DOSLFN, loaded under GLOS and resident), the chain is left as it is:
+   no DOS runs after GLOS (the stub stops the PC, or a soft restart puts the
+   BIOS's vectors back: vm_leave), so nothing calls it again. (GLOS.EXE made
+   the ARPL a JMP FAR to the old handler and kept its PSP resident, for the
+   DOS it went back to: hosted mode's end, step 7d.) */
 static void int2f_unhook(void)
 {
-    u32 ours = vm.bi->int2f_entry, v = vm.int2f_prev, cur = vm_rd32(0x2F * 4), at = int2f_lin(), i;
-    if (!v)
-        return;                                 /* (never hooked: GLOS left before RESIDENT) */
-    if (cur == ours) {
-        for (i = 0; i < 4; i++)
-            vm_wr8(0x2F * 4 + i, (u8)(v >> (i * 8)));
-        return;
-    }
-    vm_wr8(at, 0xEA);
+    u32 ours = vm.bi->int2f_entry, v = vm.int2f_prev, i;
+    if (!v || vm_rd32(0x2F * 4) != ours)
+        return;                                 /* (never hooked: GLOS left before RESIDENT; or hooked over) */
     for (i = 0; i < 4; i++)
-        vm_wr8(at + 1 + i, (u8)(v >> (i * 8)));
-    vm_wr8(((u32)vm.loader_cs << 4) + __builtin_offsetof(struct stub_data, keep_psp), 1);
-    kprintf("GLOS-VM int2f pass-through vec=%04x:%04x psp=%04x prev=%04x:%04x\n", cur >> 16, cur & 0xFFFF,
-            ours >> 16, v >> 16, v & 0xFFFF);
+        vm_wr8(0x2F * 4 + i, (u8)(v >> (i * 8)));
 }
 
 static void vm_int2f(struct trapframe *tf)
@@ -1830,8 +1701,6 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
             session_exit_code();
         if ((ax >> 8) == 0x4B && (ax & 0xFF) <= 1)
             vm_exec_snap();
-        if (vm.shell_state == 1 && ((ax >> 8) == 0x4C || (ax >> 8) == 0x00))
-            vm_env_back();
         if ((ax >> 8) == 0x4C || (ax >> 8) == 0x00)
             stub_end_watch(tf, ax);
         if ((ax >> 8) == 0x4C || (ax >> 8) == 0x00)
@@ -2018,10 +1887,10 @@ static void vm_gp(struct trapframe *tf)
     tf->eip = next;
 }
 
-/* A CPU exception in V86 code while GLOS.EXE is DOS's current program, said with the bytes where it happened
-   before it goes through the program's vector: DOS's own handler of a divide error or an invalid opcode ends
-   the current program (FreeDOS's with 7Fh), which is then GLOS.EXE (stub_end_watch says that next). The 486's
-   stub-end of 2026-11-30 was one: the timer's vector written over by the kernel (sshd.c's sftp_of). */
+/* A CPU exception in V86 code while the loader's stub is DOS's current program, said with the bytes where it
+   happened before it goes through the program's vector: DOS's own handler of a divide error or an invalid opcode
+   ends the current program, which is then the stub's (stub_end_watch says that next). The 486's stub-end of
+   2026-11-30 was one: the timer's vector written over by the kernel (sshd.c's sftp_of). */
 static void glos_fault_said(const struct trapframe *tf)
 {
     static u32 said;
@@ -2093,7 +1962,7 @@ void vm_exception(struct trapframe *tf)
     }
 }
 
-/* ---- starting: GLOS.EXE resumes in V86 mode at _vm_resume with SS, SP and
+/* ---- starting: the loader resumes in V86 mode at _vm_resume with SS, SP and
    DS as pm_enter saved them (bootinfo vm_state_off). */
 
 /* Software INTs GLOS handles (supervisor.md §9.3): with VME, the rest go
@@ -2121,11 +1990,9 @@ void vm_start(struct bootinfo *bi)
     u8 *st = vm_ptr(bi->cs_base + bi->vm_state_off);
     u32 i, f;
 
-    if (bi->flags & BI_F_NATIVE)
-        memcpy(bios_low, vm_ptr(0), sizeof bios_low);
+    memcpy(bios_low, vm_ptr(0), sizeof bios_low);
     vm.bi = bi;
-    if (bi->flags & BI_F_NATIVE)                /* (no DOS under GLOS: its own answers INT 20h and 21h; vdos.c) */
-        vdos_init(bi);
+    vdos_init(bi);                              /* (no DOS under GLOS: its own answers INT 20h and 21h; vdos.c) */
     vm.indos = bi->indos;
     vm.sda = bi->sda;
     vm.loader_cs = (u16)(bi->cs_base >> 4);
@@ -2165,9 +2032,8 @@ void vm_start(struct bootinfo *bi)
     tf->ss = (u32)(st[0] | (st[1] << 8));
     tf->esp = (u32)(st[2] | (st[3] << 8));
     tf->v86_ds = tf->v86_es = (u32)(st[4] | (st[5] << 8));
-    kprintf("GLOS-RING0 step=vm cs=%04x ss:sp=%04x:%04x a20=%u pic=%04x kbc=%02x xms=%s vme=%u\n", vm.loader_cs,
-            tf->ss, tf->esp, vm.a20, vpic_imr(&vm.pic), vkbc_cmd(), bi->mode == BI_MODE_XMS ? "takeover" : "raw",
-            vm.vme);
+    kprintf("GLOS-RING0 step=vm cs=%04x ss:sp=%04x:%04x a20=%u pic=%04x kbc=%02x vme=%u\n", vm.loader_cs,
+            tf->ss, tf->esp, vm.a20, vpic_imr(&vm.pic), vkbc_cmd(), vm.vme);
     kprintf("GLOS-VM dos indos=%05x sda=%05x psp=%04x\n", vm.indos, vm.sda, vm_current_psp());
     if (bi->flags & BI_F_VERBOSE)
         vcon_start();                           /* (the log's lines on the text screen from here: vm/vcon.c) */
@@ -2205,8 +2071,6 @@ void vm_glos_home(char *out, u32 room)
 char vm_boot_drive(void)
 {
     char l = vm.bi->boot_drive >= 1 && vm.bi->boot_drive <= 26 ? (char)('A' + vm.bi->boot_drive - 1) : 0;
-    if (!l && vm.bi->comspec[0] && vm.bi->comspec[1] == ':')
-        l = up(vm.bi->comspec[0]);
     if (!l && vm.bi->cfg_path[0] && vm.bi->cfg_path[1] == ':')
         l = up(vm.bi->cfg_path[0]);
     return l >= 'A' && l <= 'Z' ? l : 'C';

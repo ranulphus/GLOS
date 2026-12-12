@@ -4,8 +4,9 @@
 
 #include "ata.h"
 
-/* The channels found and their devices asked (once; again after ide_forget). own: ATA_PROBE_OWN (native GLOS
-   alone drives them) or 0 (hosted: the BIOS beside). How many ATA disks were found. */
+/* The channels found and their devices asked (once; again after ide_forget). own: ATA_PROBE_OWN (GLOS alone
+   drives them) or 0 (the BIOS beside, which goes on driving them too: vdos.c's and the cache's probes). How many
+   ATA disks were found. */
 int ide_probe(int own);
 /* While on, the calling thread's waits for a disk leave the processor to other threads (interrupts on; after 64
    looks at the clock within a tick, asleep to the next) rather than keeping it: for the VM's thread in a call of

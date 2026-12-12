@@ -54,7 +54,7 @@ struct ata_dev {
 
 /* The channel's devices found, IDENTIFY's words read: 0 with d[0..1].present telling which; ATA_ENODEV if the
    channel isn't there (a floating bus). ATA_PROBE_OWN when GLOS alone drives the channel (native): a soft reset
-   and the signatures first, and its own SET MULTIPLE. Without it (hosted: the BIOS drives these disks too) the
+   and the signatures first, and its own SET MULTIPLE. Without it (the BIOS drives these disks too) the
    devices are asked as they are (a reset would put back their power-on settings, under the BIOS's feet: its
    multiple, its PIO timing, an old drive's CHS translation), and the multiple the BIOS set is the one used. */
 #define ATA_PROBE_OWN 1

@@ -87,7 +87,6 @@ struct vm {
     u8 idle_agent;                      /* the halt is the stub's: an agent command ends it too */
     u8 notice_due;                      /* the idle screen's notice has something new to say (vcon.c) */
     u8 reboot_req;                      /* Ctrl-Alt-Del at the idle screen: the PC restarts */
-    u8 shell_state;                     /* as the shell: 0 start, 1 AUTOEXEC.BAT running, 2 the console */
     volatile u8 autoexec;               /* as the shell with GLOS's own (S4d): 1 AUTOEXEC.BAT is still to be run by
                                            the first session, 2 it runs, 0 done (or there is none) */
     /* the stub in a page of upper memory (docs/upper-memory.md) */
@@ -97,7 +96,6 @@ struct vm {
     u32 stk_frame[VM_STACK_PAGES];
     u32 nstk;
     u32 leave_code;                     /* what GLOS leaves with once the stub is down (NEXT 4) */
-    u8 down_refused;                    /* DOS had no room for it: /RUN's GLOS stays */
 };
 
 extern struct vm vm;
@@ -138,7 +136,6 @@ void vm_kill_window(void);                      /* a kill asked for: GLOS's DOS'
 int vm_restore_child(void);                     /* after DOS aborted the current PSP's child: as a kill leaves it */
 void vm_idle(u32 until);                        /* block until a deliverable IRQ, a kill or tick `until` (0: none) */
 void vm_set_a20(int on);
-u16 vm_rd16_a20(u32 lin);                       /* a word of the VM's memory, the HMA's as with A20 on (any context) */
 void vm_sync_mask(void);                        /* the physical IMR from the virtual one */
 void vm_lines_ended(u16 ended);                 /* (D4) DOS's EOIs: the lines no longer in flight (vdev.c) */
 u32 vm_irq_report(char *b, u32 max);            /* (D4) glos irq's text: each line taken, how, whose, its devices */
@@ -276,11 +273,5 @@ int phys_owned(u32 base, u32 len);              /* 1 if GLOS owns any of it */
 
 void vm_int10_hook(int on);             /* (v86.c) a console job's INT 10h vector is GLOS's stub, or as it was again */
 extern const struct trapframe *vdev_from;      /* (vdev.c) the instruction making the port access under way */
-
-/* GLOS is DOS's shell (SHELL= in CONFIG.SYS) in one of two ways: with a COMMAND.COM of the DOS's under it, which
-   runs AUTOEXEC.BAT and is the console (no agent: M3), or with the shell its own (S4d): the agent's mode, where
-   the first session runs AUTOEXEC.BAT. */
-#define vm_dos_shell() ((vm.bi->flags & (BI_F_SHELL | BI_F_AGENT)) == BI_F_SHELL)
-#define vm_own_shell() ((vm.bi->flags & (BI_F_SHELL | BI_F_AGENT)) == (BI_F_SHELL | BI_F_AGENT))
 
 #endif

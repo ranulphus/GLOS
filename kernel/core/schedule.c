@@ -179,6 +179,6 @@ static void runner(void *arg)
 
 void schedule_init(const struct bootinfo *bi)
 {
-    if (bi->flags & BI_F_AGENT)
-        thread_create("schedule", PRIO_BULK, runner, 0);
+    (void)bi;
+    thread_create("schedule", PRIO_BULK, runner, 0);
 }

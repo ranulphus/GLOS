@@ -272,9 +272,9 @@ struct stub_data {
     unsigned char fbtail[64];                   /* unused since hosted mode's end (step 7c): the fallback's tail */
     unsigned short dregs[9];                    /* NEXT 3: INT 21h with AX BX CX DX SI DI DS ES; then
                                                    what came back, and FLAGS (the DOS server) */
-    unsigned short keep_psp;                    /* unused since hosted mode's end (step 7c), the stub reads it no
-                                                   more: leaving to DOS with INT 2Fh hooked over, the PSP kept (31h)
-                                                   with the pass-through at PSP:5Ch (kernel/vm/v86.c int2f_unhook) */
+    unsigned short keep_psp;                    /* unused since hosted mode's end (step 7c: the stub; 7d: the
+                                                   kernel's int2f_unhook): leaving to DOS with INT 2Fh hooked over,
+                                                   the PSP kept (31h) with the pass-through at PSP:5Ch */
     unsigned short vbe_list[128];               /* display modes M7: the VBE mode list (4F00h's VideoModePtr) a
                                                    DPMI program is shown, the BIOS's numbers and GLOS's own, 0FFFFh
                                                    at its end (kernel/gfx/display.c display_vbe) */

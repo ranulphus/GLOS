@@ -7,7 +7,7 @@
  * up to five minutes while it keeps ending within a minute of its start; one that ran a minute or more starts
  * again after two seconds. `glos services` lists them; `glos services stop NAME` ends one and leaves it ended;
  * `glos services start NAME` starts it again. A service's name is its program's file name (CHATD.EXE); one
- * written with no folder is beside GLOS.EXE. A change
+ * written with no folder is in GLOS's folder. A change
  * to the setting takes effect at once: what is no longer listed is ended, what is new is started.
  *
  * A service is a GLOS app, or a 32-bit DPMI program GLOS can make one. Anything else would run as a DOS program
@@ -163,7 +163,7 @@ static void start(struct svc *s)
     memset(&o, 0, sizeof o);
     run.size = sizeof run;
     for (p = s->cmd; *p && *p != ' ' && *p != ':' && *p != '\\' && *p != '/'; p++) ;
-    if (!*p || *p == ' ') {                     /* named with no folder: beside GLOS.EXE, as [desktop] start's */
+    if (!*p || *p == ' ') {                     /* named with no folder: GLOS's folder's, as [desktop] start's */
         char home[80];
         vm_glos_home(home, sizeof home);
         ksnprintf(run.command, sizeof run.command, "%s%s%s", home, home[strlen(home) - 1] == '\\' ? "" : "\\", s->cmd);
@@ -244,8 +244,8 @@ static void runner(void *arg)
 
 void services_init(const struct bootinfo *bi)
 {
-    if (bi->flags & BI_F_AGENT)
-        thread_create("services", PRIO_BULK, runner, 0);
+    (void)bi;
+    thread_create("services", PRIO_BULK, runner, 0);
 }
 
 /* glos services: a line each. */

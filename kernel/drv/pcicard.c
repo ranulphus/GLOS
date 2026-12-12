@@ -8,8 +8,8 @@
  * Bench C's 486 (2026-11-26): its PCI G450 behind a HiNT bridge, beside the ViRGE the BIOS started, had only its
  * 16 KB of registers placed (or nothing at all). One bridge level for now (a deeper chain is refused, said why).
  *
- * pcicard_start (the system VM's thread, once it runs DOS: natively before EMS chooses its window, hosted when the
- * stub goes resident): the card's x86 ROM image read (its ROM BAR placed in the bridge's window for the reading
+ * pcicard_start (the system VM's thread, once it runs GLOS's own DOS: vdos.c's mount_c, before EMS chooses its
+ * window): the card's x86 ROM image read (its ROM BAR placed in the bridge's window for the reading
  * and given back), copied into frames of GLOS's and shown at C0000h by the VM's page tables (where a VGA BIOS
  * expects to be; the old card's ROM no longer seen there); the VGA ranges switched to the card (the old display's
  * I/O and memory decode off, the card's bridge's VGA Enable on, the card's own decode on); INT 10h pointed at the
@@ -32,9 +32,9 @@
 #define MAXBUS 8
 
 static int on;                                  /* placed: the card is to be started */
-/* What pcicard_start changed that DOS must have back when a hosted GLOS leaves (pcicard_leave): the PC's INT 10h
-   (the old display's BIOS) and INT 6Dh, the old display's command word and its place, the card's bridge's control
-   word. started: there is something to give back. */
+/* What pcicard_start changed that the BIOS must have back when GLOS leaves (pcicard_leave: a soft restart's INT 10h
+   and 13h come after it): the PC's INT 10h (the old display's BIOS) and INT 6Dh, the old display's command word and
+   its place, the card's bridge's control word. started: there is something to give back. */
 static struct { int started, ob, od, of; u32 v10, v6d, ocmd, bctl; } was = { 0, -1, 0, 0, 0, 0, 0, 0 };
 static int cb, cd, cf, bd = -1, bf;             /* the card; its bridge on bus 0 (bd -1: none, the card on bus 0) */
 static u32 rom_size;
@@ -465,11 +465,11 @@ int pcicard_start(u32 stack_seg, u32 stack_bytes)
     return 0;
 }
 
-/* A hosted GLOS leaves (v86.c's vm_leave, after display_leave): DOS gets the PC back as its BIOS had it. The card's
-   BIOS was in GLOS's own pages at C0000h, which go with GLOS: left as it was, INT 10h would point into the middle
-   of the old display's BIOS, which is what C0000h holds without GLOS (bench C, 2026-11-27: the next GLOS.EXE hung
-   at its first line on the screen). So INT 10h and INT 6Dh as they were before the card's start, the card's
-   bridge's VGA Enable off again, and the old display's decode on: it shows DOS's screen as before. */
+/* GLOS leaves (v86.c's vm_leave, after display_leave: glos exit, or a soft restart, whose INT 10h and 13h follow):
+   the PC back as its BIOS had it. The card's BIOS was in GLOS's own pages at C0000h, which go with GLOS: left as it
+   was, INT 10h would point into the middle of the old display's BIOS, which is what C0000h holds without GLOS
+   (bench C, 2026-11-27: the next start hung at its first line on the screen). So INT 10h and INT 6Dh as they were
+   before the card's start, the card's bridge's VGA Enable off again, and the old display's decode on. */
 void pcicard_leave(void)
 {
     if (!was.started)

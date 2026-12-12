@@ -1,11 +1,10 @@
 /* Exclusive sessions (supervisor.md §11; M4e).
  *
- * A session is a top-level program: what GLOS.EXE's stub EXECs (an agent
- * job, the /RUN program), or, as the shell, what the console COMMAND.COM
- * EXECs. Its own EXECs belong to it. It begins at that INT 21h 4B00h (of a
+ * A session is a top-level program: what the loader's stub EXECs (an agent
+ * job). Its own EXECs belong to it. It begins at that INT 21h 4B00h (of a
  * file that is there) and ends when its parent asks for its exit code (INT
- * 21h 4Dh, which the stub and COMMAND.COM both call), or at the parent's
- * next EXEC or the stub's next NEXT when the EXEC failed.
+ * 21h 4Dh, which the stub calls), or at the parent's next EXEC or the stub's
+ * next NEXT when the EXEC failed.
  *
  * At the end GLOS puts back what a program leaves behind: the video mode it
  * began in, the virtual PIC's masks, PIT channel 0 (mode 2, FFFFh), the
@@ -30,7 +29,7 @@
  * A session takes the profile (GLOS.CFG's [program NAME.EXT], §11.2) of the
  * program that begins it: its env lines go into that EXEC's environment (a
  * copy GLOS makes in DOS memory the parent owns, freed at the end), and its
- * memory caps the DPMI context the session makes; direct = 1 (or GLOS.EXE's
+ * memory caps the DPMI context the session makes; direct = 1 (or the loader's
  * /DIRECT) runs the session in direct mode, at IOPL 3 (§9.7, v86.c). */
 #include <string.h>
 
@@ -96,13 +95,7 @@ static struct session {
 
 static int is_session_parent(u16 psp)
 {
-    if (!psp)
-        return 0;
-    if (vm_dos_shell()) {                       /* the console (or AUTOEXEC.BAT's) COMMAND.COM, which */
-        u16 parent = vm_rd16(psp * 16u + 0x16); /* FreeCOM makes its own parent */
-        return psp != vm.loader_psp && (parent == vm.loader_psp || parent == psp);
-    }
-    return psp == vm.loader_psp;                /* the stub: agent jobs, /RUN */
+    return psp && psp == vm.loader_psp;         /* the stub: agent jobs */
 }
 
 /* A real-mode INT on the stub's spare stack (the kill stub's, 256 bytes),
@@ -673,9 +666,8 @@ static int marked(const struct trapframe *tf)
     return ok;
 }
 
-/* A session's program's kind, for its memory's cap: an app's by its mark or glos run --app (hint); natively the
-   rest by its file, read by GLOS's DOS (vdos_exe_kind); hosted, where DOS's files are DOS's to read, a plain
-   program's (0). */
+/* A session's program's kind, for its memory's cap: an app's by its mark or glos run --app (hint); the rest by
+   its file, read by GLOS's DOS (vdos_exe_kind; a plain program's, 0, where it can't be read). */
 struct sys_kind {
     int hint, kind;
     char path[128];
@@ -968,7 +960,7 @@ void session_exit_code(void)
         end("exit");
 }
 
-/* GLOS.EXE's stub asking for the next thing to run: anything it EXECed
+/* The loader's stub asking for the next thing to run: anything it EXECed
    has ended (or never started). */
 void session_stub_next(void)
 {
