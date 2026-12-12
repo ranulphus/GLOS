@@ -25,16 +25,19 @@ GLOS's log before it say most.
 
 ## GLOS will not start
 
-At DOS's prompt GLOS says why in a line that begins GLOS-REFUSE:
+Press **F8** as the PC starts (or hold Shift), and GLOS asks how to start. *Safe start* sets GLOS's own drivers
+aside (the disks by the BIOS, no cache, no network card, the display card by its BIOS), *Text console only*
+starts it with no desktop, and *Show every step* puts its start on the screen, to see where it stops.
+
+If GLOS stops before it starts, it says why in a line that begins GLOS-REFUSE:
 
 | It says | What it means |
 |---|---|
 | reason=cpu | The processor is older than a 486 |
-| reason=v86 | A memory manager such as EMM386 is running: start DOS without it |
-| reason=windows | Windows is running: GLOS starts from plain DOS |
-| reason=dpmi or vcpi | Another program has the PC's protected mode already |
+| reason=no-kernel or bad-kernel | GLOSK.BIN in GLOS's folder is missing or damaged |
 
-From Windows 98, start with "Command prompt only" from the start-up menu, not "Restart in MS-DOS mode".
+After two starts that never came up, GLOS starts the kernel it kept from before (GLOSK.PRV) by itself, and says
+so.
 
 ## There is no desktop, only a prompt
 
@@ -49,8 +52,8 @@ and start GLOS again. See [Settings](SETTINGS.MD).
 ## The screen is black or garbled after a change
 
 A new screen mode chosen in the Control Panel goes back by itself after fifteen seconds if you do not keep
-it. If GLOS.CFG itself has a mode the monitor cannot show, edit the file from DOS and set
-`mode = 640x480x8`.
+it. If GLOS.CFG itself has a mode the monitor cannot show, start GLOS with F8's *Text console only* and type
+`CONFIG set display mode 640x480x8` at its prompt.
 
 ## No sound
 
@@ -62,8 +65,8 @@ it. If GLOS.CFG itself has a mode the monitor cannot show, edit the file from DO
 ## No network
 
 The task bar's network icon and the Control Panel's Network page show whether GLOS found the card and got an
-address. No address usually means no cable, or no router answering. A DOS packet driver loaded before GLOS
-keeps the card for DOS. See [The network](NETWORK.MD).
+address. No address usually means no cable, or no router answering. A card turned off on the Control Panel's
+Devices page is left to DOS programs, and GLOS has no network. See [The network](NETWORK.MD).
 
 ## GLOS's log
 

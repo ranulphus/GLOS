@@ -2,7 +2,7 @@
 
 The [Control Panel](CONTROL.MD) is the easy way to change a setting. All of them are lines in one text file,
 **GLOS.CFG**, in GLOS's own folder (C:\GLOS if you put it there), and can be changed there too: with
-[Notepad](NOTEPAD.MD), with DOS's EDIT when GLOS is not running, or from the command line:
+[Notepad](NOTEPAD.MD), with EDIT at the command line, or with CONFIG there:
 
 `CONFIG set desktop theme dark`
 
@@ -42,10 +42,10 @@ theme = slate
 | sound volume | 0 to 100 | The main volume |
 | sound virtual | on, off | The Sound Blaster that DOS programs find |
 | net hostname | a name | The PC's name on the network |
-| memory ems | auto, off, or KB (64 to 32768) | Expanded memory for DOS programs, with GLOS started by itself. auto is up to 8 MB |
+| memory ems | auto, off, or KB (64 to 32768) | Expanded memory for DOS programs. auto is up to 8 MB |
 | saver wait | minutes, or off | When the screen saver starts |
 | saver saver | blank, stars, pipes, text, objects, maze | Which one |
-| boot default | glos, dos, partition 1 to 8 | What the start-up menu of a PC that starts GLOS by itself starts when nobody chooses |
+| boot default | glos, dos, partition 1 to 8 | What the start-up menu starts when nobody chooses |
 | boot timeout | seconds (0 to 60), or off | How long that menu waits |
 
 Some changes take effect at once, some when GLOS next starts. The Control Panel says which, for each.

@@ -40,11 +40,14 @@ and `ECHO OFF` work as in DOS. Ctrl+C asks whether to stop it.
 ## Leaving
 
 - **EXIT** ends this command line (a Terminal tab).
-- **SHUTDOWN** ends GLOS and returns to DOS.
-- **RESTART** ends GLOS so that a loop in AUTOEXEC.BAT can start it again.
+- **SHUTDOWN** ends GLOS. When the screen says so, the PC can be switched off.
+- **RESTART** starts GLOS again without restarting the PC.
 - **REBOOT** restarts the PC.
 
 ## Starting GLOS
 
-Type `C:\GLOS\GLOS.EXE` at DOS's prompt, or put that line in AUTOEXEC.BAT. GLOS can also be DOS's own command
-line: `SHELL=C:\GLOS\GLOS.EXE /SHELL` in CONFIG.SYS.
+The PC starts GLOS by itself: GLOS's installer puts its own start on the disk, and the files it needs, GLOSLDR.SYS
+and the folder GLOS. If the disk has another system too (MS-DOS, Windows 98, FreeDOS), GLOS's start-up menu offers
+both and waits a few seconds; the Control Panel's Start-up page chooses which it starts by itself. Press **F8** as
+the PC starts (or hold Shift) for other ways to start GLOS, a safe start among them. There is no DOS under GLOS:
+the DOS programs you run have GLOS's own.

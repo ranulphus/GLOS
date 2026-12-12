@@ -24,7 +24,7 @@ Open it with the GLOS mark at the end of the task bar, with **Ctrl+Esc**, or wit
 - **The buttons at the bottom:** Settings, Files, More and Power.
   - *More* is for the program chosen: open it, pin it to Start or unpin it, move its tile, its recent
     documents.
-  - *Power:* Exit GLOS (back to DOS), Restart GLOS, Restart the PC.
+  - *Power:* Exit GLOS (then the PC can be switched off), Restart GLOS, Restart the PC.
 - Keys: Down goes into the list, Tab to the tiles, Enter opens, Esc goes back and then away.
 
 ## The task bar
