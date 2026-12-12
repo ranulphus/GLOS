@@ -304,9 +304,16 @@ static int terminal(struct app *a, struct trapframe *tf)
         n = q.what == GLOS_TERMINAL_INFO ? 0 : q.length - done < sizeof buf ? q.length - done : sizeof buf;
         if (q.what == GLOS_TERMINAL_WRITE && n && user_rd((u16)tf->ds, q.buffer + done, buf, n) != 0)
             return a2_fail(tf, GLOS_E_ARGUMENT);
-        f = irq_save();                         /* (the session is there while the agent's job says so) */
-        s = app_terminal(a) && app_job_of(a) ? agent_job_session(app_job_of(a)) : 0;
-        ok = s && shsess_term_is(s, agent_job_seq(app_job_of(a)), &cols, &rows);
+        f = irq_save();                         /* (the session is there while the agent's job says so; #84: a
+                                                   machine's app, the session that started its machine, while it
+                                                   says so: shsess clears it before letting go of the machine) */
+        if (a->machine) {
+            s = app_terminal(a) ? ndm_term(a->machine) : 0;
+            ok = s && shsess_term_is(s, ndm_job_seq(a->machine), &cols, &rows);
+        } else {
+            s = app_terminal(a) && app_job_of(a) ? agent_job_session(app_job_of(a)) : 0;
+            ok = s && shsess_term_is(s, agent_job_seq(app_job_of(a)), &cols, &rows);
+        }
         if (ok && q.what == GLOS_TERMINAL_READ)
             n = shsess_term_read(s, buf, n);
         else if (ok && q.what == GLOS_TERMINAL_WRITE)

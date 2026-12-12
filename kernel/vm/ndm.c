@@ -176,6 +176,8 @@ struct ndm {
     u32 lent_at;                        /* ... the range's place in it (its first 64 KB step: physical, below 640 KB) */
     struct dpmi_ctx *wc_ctx;            /* ... the client whose range it is (mtrr_set's owner) */
     u32 lent_old[LENT_PAGES];           /* ... its own frames there, kept for the copy back */
+    void *term;                         /* (#84) the shell's session at a terminal that started it (shsess), whose
+                                           terminal its GLOS_INIT_TERMINAL app has (SYS TERMINAL); 0 none */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     int stop_code;                      /* (N6g.6b) the code a stop ends it with: 255, or its app's thread's exit()'s */
@@ -729,6 +731,9 @@ void ndm_app_set(void *m, struct app *a)
 }
 
 int ndm_was_app(const struct ndm *m) { return m->was_app; }
+void ndm_set_term(void *m, void *sess) { if (m) ((struct ndm *)m)->term = sess; }
+void *ndm_term(const void *m) { return m ? ((const struct ndm *)m)->term : 0; }
+u32 ndm_job_seq(const void *m) { return m && ((const struct ndm *)m)->job ? ((const struct ndm *)m)->job - 1 : 0; }
 const char *ndm_prog(const void *m) { return m ? ((const struct ndm *)m)->name : ""; }
 int ndm_on_dos_drives(const void *m) { return m && ((const struct ndm *)m)->vdos; }
 

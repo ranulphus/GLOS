@@ -48,6 +48,10 @@ u32 ndm_id(const struct ndm *m);
 struct app;
 struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
 void ndm_app_set(void *m, struct app *a);
+void ndm_set_term(void *m, void *sess);         /* (#84) the shell's session at a terminal that started it, or 0 */
+void *ndm_term(const void *m);                  /* ... (interrupts off while it is used: the session's own thread
+                                                   clears it before it lets go of the machine) */
+u32 ndm_job_seq(const void *m);                 /* its job's number (ndm_job), 0 none */
 int ndm_was_app(const struct ndm *m);
 struct dpmi_ctx;
 int ndm_cache(void *m, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc);  /* (N6g.6c) its DOS memory WC (1) or WB:

@@ -1349,7 +1349,7 @@ build/apps/EDIT.EXE: apps/edit/edit.c apps/edit/ed.c apps/edit/ed.h build/sdk/li
 	$(Q)echo "  DJCC    apps/edit"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -o $@ apps/edit/edit.c apps/edit/ed.c \
 	  build/sdk/libglos.a
-	$(Q)python3 tools/glosmark.py --system $@     # (N6g.6b: GLOS_INIT_TERMINAL: the system VM's)
+	$(Q)python3 tools/glosmark.py $@     # (#84: GLOS_INIT_TERMINAL in a machine: its session's terminal)
 # SSH.EXE, SFTP.EXE and SSHKEY.EXE (apps/ssh; docs/v1/shell.md, S2c): the SSH client as programs run at a
 # terminal (API 2.1's GLOS_INIT_TERMINAL), one source built three ways.
 SSH_EXES := build/apps/SSH.EXE build/apps/SFTP.EXE build/apps/SSHKEY.EXE build/apps/TELNET.EXE build/apps/SERIAL.EXE
@@ -1366,8 +1366,8 @@ build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/telnetc.c apps/ssh/cli.h apps/share
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
 	  apps/ssh/cli.c apps/ssh/telnetc.c apps/shared/telnet.c apps/shared/sessions.c apps/shared/sesslog.c \
 	  build/sdk/libglos.a
-	$$(Q)python3 tools/glosmark.py --system $$@     # (N6g.6b: a GLOS_INIT_TERMINAL program, its
-	# session's terminal its own: the system VM's, as machines' apps have no terminal yet)
+	$$(Q)python3 tools/glosmark.py $$@     # (#84: GLOS_INIT_TERMINAL in a machine: the
+	# terminal of the session that started its machine)
 endef
 $(eval $(call telnet_exe,TELNET,3))
 $(eval $(call telnet_exe,SERIAL,4))
@@ -1378,8 +1378,8 @@ build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/ssh.c apps/ssh/cli.h apps/shared/se
 	$$(Q)echo "  DJCC    apps/ssh ($(1))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
 	  apps/ssh/cli.c apps/ssh/ssh.c apps/shared/sessions.c apps/shared/sesslog.c build/sdk/libsshc.a build/sdk/libglos.a
-	$$(Q)python3 tools/glosmark.py --system $$@     # (N6g.6b: a GLOS_INIT_TERMINAL program, its
-	# session's terminal its own: the system VM's, as machines' apps have no terminal yet)
+	$$(Q)python3 tools/glosmark.py $$@     # (#84: GLOS_INIT_TERMINAL in a machine: the
+	# terminal of the session that started its machine)
 endef
 $(eval $(call ssh_exe,SSH,0))
 $(eval $(call ssh_exe,SFTP,1))

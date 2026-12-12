@@ -1498,6 +1498,7 @@ static void job_notify(void *owner)             /* (the agent's: any thread, int
 }
 
 static void mjob_kick(void *ctx) { job_notify(ctx); }     /* (a machine's job: N6c) */
+static void mjob_term(struct shsess *s, void *m);
 
 /* (S5) shsess.h: for DISK, which a COMMAND.COM's session asked the server for. */
 void *shsess_dos_via(struct shsess *s, u32 *xfer, const volatile u8 **gone)
@@ -1666,6 +1667,7 @@ static int cmd_machine(struct shsess *s, const char *line, const char *cwd, cons
     ndm_job(m, agent_new_seq(), line);          /* (N6g.5: a job number, glos ps and glos kill N) */
     if (s->full_start)
         ndm_full(ndm_id(m), 1);                 /* (N6g.5 part two: on the PC's card from its start) */
+    mjob_term(s, m);
     s->mjob = m;
     s->job_on = 1;
     s->job_esc = s->job_full = 0;
@@ -1842,6 +1844,7 @@ static int h_run(void *ctx, const char *command, const char *prog, const char *n
             }
             if (m) {
                 ndm_job(m, agent_new_seq(), command);   /* (N6g.5: a job number, as the system VM's) */
+                mjob_term(s, m);
                 s->mjob = m;
                 s->job_on = 1;
                 s->job_esc = s->job_full = 0;
@@ -1933,7 +1936,7 @@ static void fg_tell(struct shsess *s)
     struct kevent e;
     struct app *a;
     u32 f = irq_save();
-    if (s->fg && s->job_on && (a = app_of_job(s->job)) != 0) {
+    if (s->fg && s->job_on && (a = s->mjob ? ndm_app(s->mjob) : app_of_job(s->job)) != 0) {     /* (#84) */
         memset(&e, 0, sizeof e);
         e.type = KEV_TERM;
         app_event(a, &e);
@@ -1957,11 +1960,18 @@ static void fg_key(struct shsess *s, int c)
 }
 
 /* What the program has written, to the terminal; its end, to the shell. */
-/* A machine's job (N6c): what it sent, then its end, as an agent job's. */
+/* A machine's job (N6c): what it sent, then its end, as an agent job's. (#84) An app in it run at a terminal
+   (GLOS_INIT_TERMINAL) has this session's terminal while it runs (SYS TERMINAL: shsess_term_is with the machine's
+   job number); when that app has gone and the machine goes on, what is typed is the machine's keyboard's again. */
 static void mjob_turn(struct shsess *s)
 {
     int code = 255, done = ndm_done(s->mjob, &code);
-    u32 n;
+    u32 n, f;
+
+    f = irq_save();
+    if (s->fg && !ndm_app(s->mjob))
+        s->fg = 0;
+    irq_restore(f);
 
     while ((n = ndm_read(s->mjob, (char *)s->mbuf, sizeof s->mbuf)) != 0)
         term_bytes(s, s->mbuf, n);
@@ -1973,6 +1983,10 @@ static void mjob_turn(struct shsess *s)
                                                    shell's, as an agent job's are) */
     s->ahead_at = 0;
     s->was_app |= (u8)ndm_was_app(s->mjob);
+    f = irq_save();
+    ndm_set_term(s->mjob, 0);                   /* (#84: no app's TERMINAL reaches this session after this) */
+    s->fg = 0;
+    irq_restore(f);
     ndm_free(s->mjob);
     s->mjob = 0;
     s->job_on = 0;
@@ -2124,6 +2138,19 @@ static void type_key(struct shsess *s, u16 k)
 {
     u32 f = irq_save();
     agent_app_type(s, s->job, &k, 1);
+    irq_restore(f);
+}
+
+/* (#84) A machine started for this session's line: its job's number the session's, and its app's terminal this
+   session's where it has one (a terminal) */
+static void mjob_term(struct shsess *s, void *m)
+{
+    u32 f = irq_save();
+
+    s->job = ndm_job_seq(m);
+    s->fg = 0;
+    if (s->tty)
+        ndm_set_term(m, s);
     irq_restore(f);
 }
 
@@ -2934,6 +2961,12 @@ static void session(void *arg)
         }
     }
     if (s->job_on && s->mjob) {                 /* (the terminal went from under its machine: it ends) */
+        {
+            u32 f_ = irq_save();
+
+            ndm_set_term(s->mjob, 0);           /* (#84) */
+            irq_restore(f_);
+        }
         ndm_stop(s->mjob);
         ndm_free(s->mjob);
         s->mjob = 0;
