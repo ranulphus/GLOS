@@ -187,7 +187,8 @@ share a line with one. So the first half of D2 was built the same morning:
 - **Tests:**
   - host: `dev_test` (the rule; each sound chip's quiet driver idle, with an enable left on, driven, and with
     its I/O not decoded);
-  - Loop A: no 86Box board shares a line by itself, so `GLOS.EXE /SHAREIRQ` (a test's switch) leads the first
+  - Loop A: no 86Box board shares a line by itself, so `/SHAREIRQ` (a test's switch on the loader's command line;
+    `GLOS.EXE`'s when this was written) leads the first
     sound card's interrupt to the network card's line through the PIIX's routing registers. The audio suite's
     `es1371-share` case then runs whole, over SSH, with both drivers on IRQ 11: `GLOS-PCI shareirq irq=11
     was=12`, `GLOS-DEV quiet ... class=es1371 irq=11 how=no-intr`, `GLOS-DEV line irq=11 drivers=2`, every
@@ -215,7 +216,7 @@ The owner's choice after phase H's tier 2: OPTi first, then this.
   line in flight for 64 ticks (its interrupts off, a program stopped), GLOS's handlers are called from the tick
   too.
 - **Tests:** host, `dev_test` (every case that was "in the way" now shares the line, `vm_line_dos` told). Loop A,
-  the audio suite's `sharedos` case: 86Box's CMI8738 left to DOS (`[devices] off`), `GLOS.EXE /SHAREIRQ` leading
+  the audio suite's `sharedos` case: 86Box's CMI8738 left to DOS (`[devices] off`), `/SHAREIRQ` leading
   its line to the network card's, and `SHAREDOS` (`tests/dos/sharedos.c`) playing silence on it by bus master with
   its interrupt at each half for five seconds, over SSH: its PCI BIOS write gives the card back, its handler gets
   all its interrupts (429 of 431) and is passed two of the network card's, which it ends, and the SSH session on

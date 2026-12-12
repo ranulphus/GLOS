@@ -491,14 +491,16 @@ GLOS's own boot sector and loader (`GLOSLDR.SYS`), its own DOS answering INT 21h
 Windows 9x through its start-up menu, or alone. Hosted GLOS (`GLOS.EXE` from a DOS's AUTOEXEC.BAT) goes on the
 owner's conditions of 2026-11-20 ([native-dos.md](v1/native-dos.md)): the acceptance set, the conformance program
 and the gate on native boots, the benches native beside their DOS, and native GLOS's own CD-ROM, EMS and USB mass
-storage first. Nothing of FreeDOS's is shipped or needed.
+storage first. Nothing of FreeDOS's is shipped or needed. **Hosted mode ended on 2026-12-12** (native-dos.md's
+"Hosted mode's end", step 7): GLOS starts only natively.
 
 Where the native work stands (the native-dos session, 2026-11-25): the boot sector, the loader and the start-up
 menu built (N3); the native 1.44 MB floppy and `install.py --native` built (N5); native-DOS machines built (N6's
 first half); the harness boots native (N7's), most suites pass natively. Not started: N4's mouse, keyboard layout,
 EMS and CD-ROM; USB mass storage partly (a stick boots through the BIOS).
 
-**G1. Native first: what hosted mode's end needs** (the native-dos session builds most of it)
+**G1. Native first: what hosted mode's end needs** (the native-dos session builds most of it; hosted mode ended
+2026-12-12)
 
 - **N4:**
   - INT 33h for DOS programs in a machine (from the PS/2, serial or USB mouse GLOS reads): no CuteMouse;
@@ -514,7 +516,8 @@ EMS and CD-ROM; USB mass storage partly (a stick boots through the BIOS).
     disk, or GLOS in the free space beside MS-DOS or Windows, with the menu; the apps then come by network, the
     stick or the CD;
   - the one command that turns a hosted install into a native one on the same volume (GLOS's boot records, DOS's
-    sector kept, `C:\GLOS` kept);
+    sector kept, `C:\GLOS` kept): built 2026-11-25 (`DISK n INSTALL p` on GLOS's own volume), dropped at hosted
+    mode's end by the owner's choice, once no hosted install was left;
   - XCOPY, MORE and DELTREE as built-ins of GLOS's shell (ATTRIB is in);
   - `--free` proven end to end onto a disk with MS-DOS and onto one with Windows 98.
 - **N3:** the start-up menu's settings (`[boot]` default, timeout, names: in the schema; the loader reading
@@ -524,7 +527,10 @@ EMS and CD-ROM; USB mass storage partly (a stick boots through the BIOS).
   native profiles its default ones; hosted-only cases converted or retired; the size check moves to the native
   floppy (below).
 - **Then hosted mode is removed**: `GLOS.EXE`'s DOS start, the DOS server, the FreeDOS floppy, FreeDOS in Loop A
-  (MS-DOS 7.1 stays there as the conformance program's reference, the owner's private image).
+  (MS-DOS 7.1 stays there as the conformance program's reference, the owner's private image). **Done 2026-12-12:**
+  `GLOS.EXE` and its DOS start, the FreeDOS floppy and FreeDOS under GLOS in Loop A are gone (FreeDOS stays as the
+  other system in the start-up menu's dual-boot cases). The DOS server stays for now, answered natively by GLOS's
+  own DOS: it ends with N6g and step 3's rest, not with GLOS.EXE (native-dos.md's step 2 survey).
 
 **G2. What the release adds** (the owner's choices)
 
@@ -618,8 +624,8 @@ release key (its private half offline).
 3. The on-PC installer is **text in GLOS's shell**, from the floppy alone.
 
 The order this gives: N4's mouse and layout, then CD-ROM (the CD's boot needs it), EMS and USB mass storage beside
-them; N5's installer and the upgrade command; N7's native gate; then hosted mode removed; G2-G4 alongside; G5-G7
-last.
+them; N5's installer and the upgrade command; N7's native gate; then hosted mode removed (done 2026-12-12); G2-G4
+alongside; G5-G7 last.
 
 ## Designed for the IDE (a follow-up)
 
@@ -742,7 +748,8 @@ short Loop A smoke, and the Pentium 4 bench as the silicon tier.
   2026-12-09.** The block is 2048 paragraphs, the DOS server's transfer buffer's size (`GLOS-DOS xfer ...
   bytes=32768`), held by hosted GLOS.EXE while an SSH job ran. Natively nothing of the kind: MEM /C from
   AUTOEXEC.BAT and as two SSH jobs on the bf6 gave the same (GLOS 9,136 bytes, free 622,656). The mem-page suite
-  is hosted mode's (GLOS.EXE /STUBPAGE, the copy-down) and goes with it (native-dos.md, hosted mode's end).
+  was hosted mode's (GLOS.EXE /STUBPAGE, the copy-down) and went with it (native-dos.md, hosted mode's end, step
+  7b).
 
 - **The 486's cable link loses bytes at its first echoes, about one run in two** (`ssh-cable-486dx2-none`,
   2026-12-09): the COM2 16550 overruns as the test's first two echo requests arrive. The test retries once and

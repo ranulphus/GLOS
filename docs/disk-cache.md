@@ -4,6 +4,12 @@
 ([Decisions](#decisions)); built (see [As built](#as-built)) and past C4 on bench-g400 (2026-10-31); on by
 default.**
 
+**Since hosted mode's end (2026-12-12, [v1/native-dos.md](v1/native-dos.md)):** GLOS starts only from its own
+boot sector, by GLOSLDR.SYS, so there is no DOS and no SMARTDRV under it: what the loader did as `GLOS.EXE` (the
+BIOS's disks, the block buffer, `[cache]` read through the schema) GLOSLDR.SYS does, and the SMARTDRV check
+([Another cache](#another-cache)) went. The measurements below were made with GLOS started from MS-DOS 7.1, and
+`/RUN` and HIMEMX boots were among the tests; they stand as they were taken.
+
 PRD §2.3 lists "GLOS's own 32-bit FAT driver and disk cache" after v1. This plan takes the cache alone, now, and
 leaves the FAT driver where it is. PRD sections: §4.5 (storage), §6.2 (memory), §6.8 (the DOS server), §7.2
 (commands), §10.7 (configuration), §13 (performance, P7); decisions D20, D28, D41, D57; supervisor.md §4, §9,
@@ -101,18 +107,18 @@ because a write drops its range before the BIOS call and a read keeps nothing un
 
 ### Which drives
 
-GLOS.EXE asks the BIOS about each hard disk before it goes resident, for drives 80h up to the BDA's count
-(0040:0075), at most four:
+The loader (`GLOS.EXE` when this was built, GLOSLDR.SYS now) asks the BIOS about each hard disk before it goes
+resident, for drives 80h up to the BDA's count (0040:0075), at most four:
 - AH=08h for the geometry;
 - AH=41h for the extensions;
 - AH=48h for the sector count, the sector size and the removable flag.
 
-The answers go in bootinfo version 5 (`disks[4]`), with a flag if SMARTDRV answered and the block buffer's
-address. A drive is cached when it has 512-byte sectors, isn't removable, and the machine's disk controllers can
-be watched: no PCI mass-storage controller other than IDE (class 01h, subclass 01h). The IDE ports are the legacy ones unless the controller's
-programming interface says native mode; then they come from BAR0 and BAR2. Otherwise the cache is off, with
-`GLOS-CACHE off reason=controller`. Floppies and other drives still go through `rm_call` (for the busy flag) but
-are never cached.
+The answers go in bootinfo version 5 (`disks[4]`), with a flag if SMARTDRV answered (always 0 since hosted mode's
+end) and the block buffer's address. A drive is cached when it has 512-byte sectors, isn't removable, and the
+machine's disk controllers can be watched: no PCI mass-storage controller other than IDE (class 01h, subclass 01h).
+The IDE ports are the legacy ones unless the controller's programming interface says native mode; then they come from
+BAR0 and BAR2. Otherwise the cache is off, with `GLOS-CACHE off reason=controller`. Floppies and other drives still
+go through `rm_call` (for the busy flag) but are never cached.
 
 ### Requests
 
@@ -165,7 +171,7 @@ that.
 
 - **4,112 bytes of conventional memory** (`BI_CACHE_PARAS`, 257 paragraphs): 4,096 for a block, then its 16-byte
   DAP. They are kept after the stub when it goes resident (`stub_data.extra_paras`; the stub's `AH=4Ah` keeps
-  them). This happens only when `[cache] enabled` is `on` or `verify` as GLOS starts; GLOS.EXE reads that through
+  them). This happens only when `[cache] enabled` is `on` or `verify` as GLOS starts; the loader reads that through
   the schema, as it reads its other settings. With the cache on, GLOS's own memory is 7,184 bytes in MEM /C
   (P7, amended by D72: 8 KB).
 - **Where it lands:** right after the stub (`GLOS_CALL_RESIDENT` tells the kernel). About one start in sixteen it
@@ -232,9 +238,10 @@ that.
 
 ### Another cache
 
-If SMARTDRV answers INT 2Fh AX=4A10h BX=0 with AX=BABEh when GLOS.EXE starts, GLOS's cache stays off
-(`reason=smartdrv`). A cache loaded later, under GLOS, sits below GLOS's trap: GLOS's writes go through it, so the
-two stay coherent.
+There is no DOS under GLOS, and so no SMARTDRV loaded before it. (While `GLOS.EXE` started GLOS from DOS, a
+SMARTDRV answering INT 2Fh AX=4A10h BX=0 with AX=BABEh kept GLOS's cache off, `reason=smartdrv`; that check went
+at hosted mode's end, step 7d.) A cache a program loads under GLOS sits below GLOS's trap: GLOS's writes go
+through it, so the two stay coherent.
 
 ### Interface
 
@@ -260,7 +267,7 @@ two stay coherent.
     would have served), then up to 200 of the most-read sectors as `dl lba reads` lines.
 - **Log grammar:**
   - `GLOS-CACHE start mode= drives=80:lba:SECTORS kb_max= ports=1f7,177`;
-  - `GLOS-CACHE off reason=config|smartdrv|controller`;
+  - `GLOS-CACHE off reason=controller|no-disk|memory` (`smartdrv` until hosted mode's end);
   - `GLOS-CACHE drop reason=port|direct|format|write-error|ended|command blocks=`;
   - `GLOS-CACHE mismatch dl= lba=`;
   - `GLOS-IDE dev= chan=1f0/3f6 master|slave ata|atapi sectors= hi= mult= lba= lba48= model=""` for each device

@@ -81,7 +81,8 @@ FORMAT and SYS did for this floppy, over the BIOS's disks.
 - **The disk GLOS or DOS runs from is never written.** A volume is known by its serial number: DOS is asked for
   that of the drives GLOS, COMMAND.COM and DOS itself started from, and each must be found on a disk. Where DOS
   can't say, or one isn't found, no hard disk is written at all. Started from this floppy, the hard disks are
-  free.
+  free. `DISK n INSTALL p` into the volume GLOS runs from is refused like any other write there (its upgrade of
+  a GLOS started from DOS went at hosted mode's end).
 - **After a write the PC is to be restarted** before DOS uses that disk: DOS knows it as it was.
 - **Not yet:** more than one partition, logical drives made (they are listed), a floppy formatted.
 

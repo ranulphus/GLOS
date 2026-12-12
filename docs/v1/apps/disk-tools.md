@@ -26,7 +26,7 @@ and backups over the network to an SFTP server.
   being written) with the files in pieces and the way advised chosen; Unfragment files only or Full optimization,
   hidden files too if asked; Start, Stop (after the move under way: the drive whole), Analyse; the map as the
   run changes it, how far it has come, the moves and the time; a notification at the end. A block clicked names
-  the file there (its path, short names). Hosted, GLOS refuses, and the window says why.
+  the file there (its path, short names). Where GLOS refuses (a drive its own DOS hasn't), the window says why.
 - **Backups over SFTP:**
   - folders backed up to an SFTP server: full, or only what changed since the last (by size and date), as ZIPs or
     as files;

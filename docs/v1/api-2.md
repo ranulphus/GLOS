@@ -472,9 +472,9 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
 - **2.16 (2026-11-30): a drive defragmented** (the owner's DEFRAG, [defrag.md](defrag.md), D3; 2.15 is the
   Terminal's JOB FRAME, N6e). FS's DEFRAG (6) runs the shell's DEFRAG's engine for an app, on a thread of
   GLOS's own: with `handle` 0 it begins a run on a drive of GLOS's own DOS (`drive`, `way` LOOK, FILES or FULL,
-  GLOS_DEFRAG_HIDDEN) and gives its handle (GLOS_HK_DEFRAG, 17); a hosted start answers GLOS_E_REFUSED, `text`
-  saying why. With the handle, the run's state (STARTING while CHKDSK's checker and the look run; RUNNING; DONE,
-  STOPPED; REFUSED with errors on the drive; FAILED) and figures as they are now (how far,
+  GLOS_DEFRAG_HIDDEN) and gives its handle (GLOS_HK_DEFRAG, 17); a hosted start answered GLOS_E_REFUSED, `text`
+  saying why, until hosted mode's end. With the handle, the run's state (STARTING while CHKDSK's checker and the
+  look run; RUNNING; DONE, STOPPED; REFUSED with errors on the drive; FAILED) and figures as they are now (how far,
   the files in pieces now and at the start, the free space's runs, the moves and KB moved, the seconds, the
   drive's clusters and their size, the way advised, the open files left be, the looks again: the run takes the
   drive's lock a move at a time, others going on between), and with `map` and `cells` the map: a byte a cell for the

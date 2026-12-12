@@ -6,8 +6,9 @@ equivalents too. We need some kind of text editor, like EDIT.COM or nano, and we
 capability. So all of DOS, plus common Linux equivalents."
 
 Why it matters now: a native GLOS (phase G, [native-dos.md](native-dos.md)) ships no FreeDOS, so every DOS
-external command a user expects (FIND, SORT, FC, EDIT, TREE ...) is missing there unless GLOS has it. On a hosted
-GLOS the DOS's own commands still run, but the shell's built-ins answer first for the ones it has.
+external command a user expects (FIND, SORT, FC, EDIT, TREE ...) is missing there unless GLOS has it. (On a hosted
+GLOS the DOS's own commands still ran, the shell's built-ins answering first for the ones it had; hosted mode
+ended on 2026-12-12.)
 
 ## What there is today (main 0db53e6)
 

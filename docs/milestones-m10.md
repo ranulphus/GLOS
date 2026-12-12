@@ -1,5 +1,7 @@
 # GLOS M10: community features
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [v1/native-dos.md](v1/native-dos.md).)
+
 The task-level breakdown of PRD §19's M10, in the form of [milestones-m9.md](milestones-m9.md). PRD sections:
 §8.4 (TLS), §8.5 (services exposed), §9.8 (capture and VNC hooks), §10.6 (apps), §11 (community features),
 §18 (layout); decisions D13, D19, D29, D35, D37, D52; questions Q4 and Q13.

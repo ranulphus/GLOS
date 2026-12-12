@@ -33,7 +33,8 @@ has since given the kernel what a defragmenter stands on. The owner's choices th
     power cut could leave half done, for a few clusters' gain); the root folder (FAT32's first cluster too).
   GLOSLDR.SYS may move: GLOS's boot code follows its chain through the FAT (kernel/disk/fdboot.S).
 - **Natively only:** GLOS's own DOS mounts the volume (kernel/fs/fsv.c), so GLOS can take its lock for each move.
-  Under another DOS (hosted mode, gone at v1) it is refused: that DOS caches the FAT and would write over the moves.
+  Under another DOS (hosted mode, gone since 2026-12-12) it was refused: that DOS cached the FAT and would have
+  written over the moves.
 - **The volume's lock a move at a time** (the owner, 2026-12-01, "Lock per move (Recommended)": Windows 98's way,
   after D3's first run showed the whole run's lock freezing whatever touched C: for its 66 s, GLOS's screenshot
   among them): before each move what the handles hold is written out (fsv_locked); GLOS and its DOS programs go on
@@ -157,4 +158,5 @@ anywhere but on clusters its chain reaches, so no move can lose one.
 ## Not in v1
 
 - Sorting the files (MS-DOS 6's /S: by name, date, size); moving folders' first clusters; defragmenting a volume
-  another DOS holds (hosted mode goes at v1); a schedule (Disk Tools' backups have one: the same later if wanted).
+  another DOS holds (hosted mode went on 2026-12-12); a schedule (Disk Tools' backups have one: the same later if
+  wanted).

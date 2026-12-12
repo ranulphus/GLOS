@@ -4,6 +4,28 @@ What each milestone added. Everything here is built and tested in 86Box (Loop A,
 (real PCs and Matrox cards) re-verifies before a release (PRD §19). Each milestone's plan, status and evidence is
 in its `docs/milestones-*.md`.
 
+## Hosted mode's end (2026-12-12)
+
+- **GLOS starts only natively:** its own boot code starts `GLOSLDR.SYS`, which shows the start-up menu and starts
+  GLOS, with a DOS of its own for DOS programs. Another system on the same disk (MS-DOS, Windows 98, FreeDOS) is
+  offered beside it in the menu. GLOS is installed from its setup floppy, a USB stick or a CD (`SETUP`, or `DISK n
+  INSTALL`), or by `SETUP.EXE` from DOS ([floppy.md](floppy.md), [v1/setup.md](v1/setup.md)).
+- **Gone:** `GLOS.EXE`, which started GLOS from DOS, with `/RUN`, `/SHELL` (`SHELL=...GLOS.EXE /SHELL` in
+  CONFIG.SYS), XMS mode (GLOS above HIMEM's memory) and the check that kept GLOS's disk cache off beside SMARTDRV;
+  FreeDOS as the DOS under GLOS in its system VM; `DISK n INSTALL p`'s upgrade of a GLOS started from DOS into one
+  that starts by itself; and the setting `[shell] console`.
+- **Leaving GLOS:** SHUTDOWN (`glos exit`) stops the PC, which can then be switched off; RESTART (`glos restart`)
+  starts GLOS again from its own boot code, without the PC's reset; REBOOT resets the PC. Nothing goes back to a
+  DOS prompt.
+- **Settings:** a GLOS.CFG that still sets `[shell] console` gets a `GLOS-WARN cfg-key` line from the loader, and
+  the key does nothing. `DISK n INSTALL p` on the disk GLOS runs from is refused, as any install there is.
+  `[shell] comspec`, `autoexec`, `envsize`, `options` and `command`, `[memory] stub_page` and `[cache] driver`
+  stay.
+- **Smaller:** GLOSLDR.SYS is about 5 KB smaller, and the kernel 8 KB.
+- **The log:** `GLOS-RING0 step=entry` has no `mode=` and `step=vm` no `xms=`; the lines only a start from DOS
+  wrote are gone ([supervisor.md §18](supervisor.md#18-logging)). How it was done, step by step:
+  [v1/native-dos.md](v1/native-dos.md), "Hosted mode's end".
+
 ## The welcome tour and the tip of the day (2026-11-22)
 
 - **The tour:** a few steps over the desktop (the Start button, the task bar, the notification area, the clock,

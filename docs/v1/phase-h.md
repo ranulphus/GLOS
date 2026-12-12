@@ -1,5 +1,7 @@
 # Phase H: hardware compatibility, as built
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 The plan is `docs/v1/hardware-audit.md`, approved by the owner on 2026-11-23: tier 1 (the fleet's own hardware),
 then tier 2. This file says what was built, how it is tested and what is still owed, a part at a time. Work is
 on branch `phase-h` (from phase-f's tip).

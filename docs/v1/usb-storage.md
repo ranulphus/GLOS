@@ -1,5 +1,7 @@
 # USB mass storage (phase G, G1)
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 The owner (2026-11-25): native EMS and USB mass storage come **before v1**, so hosted mode can go at v1. The
 G plan's scope: UHCI, OHCI and EHCI storage, Bulk-Only. The native-dos session builds EMS, the CD-ROM's rest and the
 installer; this is the GLOS session's (agreed 2026-11-26), on its USB stack (`kernel/drv/uhci.c`: UHCI, hubs, HID,

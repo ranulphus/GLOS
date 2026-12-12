@@ -1,5 +1,7 @@
 # Phase F, as built: the new apps
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 The route (`docs/v1-route.md`, F) and each app's plan (`docs/v1/apps/`) say what is wanted; this says what was
 built, in the order it was built, and what is left. Phase F began on 2026-11-20, when phase E's list was done
 (`phase-e.md`); its order is the route's: the audio apps first.

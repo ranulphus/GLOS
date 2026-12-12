@@ -1,14 +1,22 @@
 # Native GLOS: no DOS underneath
 
-**Status (2026-11-22):** a design the owner reviewed (2026-11-20), being built. Built: N0 (the census, `tools/census`,
-results in [native-dos-census.md](native-dos-census.md); the checklist of every DOS function from Ralf Brown's
-Interrupt List, [native-dos-rbil.md](native-dos-rbil.md), `make rbil`); N1a-N1d (FAT read and write, GLOS's IDE
-driver under the cache, many callers); N2's groundwork and GLOS's own INT 21h (`kernel/ndos/`), checked line by
-line against MS-DOS 7.1 (DOSDIFF); native-DOS sessions NS1-NS3 (`glos ndos`, `loopa-ndos`); and native boot NB1-NB3
-and NB4's first part (GLOS started by its own boot sector and GLOSLDR.SYS with no DOS on the disk, its own DOS in
-the system VM under the agent, SSH, the console, Open Watcom and DJGPP programs and GLOS apps: `loopa-nboot`). Each
-step's own section says what was built and how it was shown to work. Hosted GLOS (GLOS.EXE from DOS) is unchanged
-but where a step says otherwise (N1c's `[cache] driver`).
+**Status (2026-12-12): built, and the only way GLOS starts.** Every PC starts GLOS by itself: GLOS's boot code
+loads `GLOSLDR.SYS`, which shows the start-up menu and loads the kernel; GLOS's own DOS runs the system VM and a
+machine per DOS program (N2, N6); the boot manager starts the other systems on the disk (N3); CD-ROM, EMS and USB
+disks are GLOS's own (N4); the setup floppy, a USB stick or a CD installs it (N5). Hosted mode, GLOS started from
+DOS by `GLOS.EXE`, ended on 2026-12-12 ([Hosted mode's end](#hosted-modes-end-approved-2026-12-02-done-2026-12-12),
+step 7). The sections below are the design and each step as built, in the order they came: where one speaks of
+hosted GLOS, `GLOS.EXE` or a DOS under GLOS as of today, that was so when it was written.
+
+**Status (2026-11-22, as it stood then):** a design the owner reviewed (2026-11-20), being built. Built: N0 (the
+census, `tools/census`, results in [native-dos-census.md](native-dos-census.md); the checklist of every DOS function
+from Ralf Brown's Interrupt List, [native-dos-rbil.md](native-dos-rbil.md), `make rbil`); N1a-N1d (FAT read and
+write, GLOS's IDE driver under the cache, many callers); N2's groundwork and GLOS's own INT 21h (`kernel/ndos/`),
+checked line by line against MS-DOS 7.1 (DOSDIFF); native-DOS sessions NS1-NS3 (`glos ndos`, `loopa-ndos`); and
+native boot NB1-NB3 and NB4's first part (GLOS started by its own boot sector and GLOSLDR.SYS with no DOS on the
+disk, its own DOS in the system VM under the agent, SSH, the console, Open Watcom and DJGPP programs and GLOS apps:
+`loopa-nboot`). Each step's own section says what was built and how it was shown to work. Hosted GLOS (GLOS.EXE from
+DOS) is unchanged but where a step says otherwise (N1c's `[cache] driver`).
 
 ## What the owner asked for (2026-11-20)
 
@@ -980,6 +988,26 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
 
 ### GLOS's own start
 
+**How a PC starts GLOS now (2026-12-12, the only way since hosted mode's end):**
+- The disk's first sector (`kernel/disk/mbrboot.S`, or another boot manager's, such as GRUB's chain-loading the
+  partition) starts the active volume's boot sector: GLOS's (`kernel/disk/fdboot.S`, put there by `DISK n
+  INSTALL`, SETUP or the setup floppy's image; the sector it replaced kept as `\GLOS\BOOTSECT.DOS`). It loads
+  `\GLOSLDR.SYS` whole at 0060:0000h.
+- `GLOSLDR.SYS` (`loader/nprelude.S`, `nstart.asm`, `main.c`'s `native_main`; files by `kernel/fs/fat.c` over
+  INT 13h through `nlib.c`, read-only) reads `\GLOS\GLOS.CFG`, `BOOTNEXT` and the start count (`STARTS`); shows
+  the start-up menu where there is another system or F8 or Shift asks (the other system started from
+  `BOOTSECT.DOS` or its partition; F8's ways to start GLOS; R, a kernel received by XMODEM), with the same menu on
+  COM1; loads `GLOSK.BIN` (or BOOTNEXT's kernel once, or `GLOSK.PRV` after two starts that never came up); and
+  enters the kernel with bootinfo's `BI_F_NATIVE`. Its resident stub stays below 640 KB.
+- The kernel adopts the loader's PSP as the first program of its own DOS in the system VM and mounts the volumes;
+  GLOS's shell runs AUTOEXEC.BAT (the volume's root's, or `[shell] autoexec`'s: `OS_NAME=GLOS` lets one shared
+  with a DOS on the same volume tell the two apart), then the desktop or the prompt.
+- At the end, `glos exit` (SHUTDOWN) stops the PC ("GLOS has stopped. It is safe to switch this PC off."),
+  `glos restart` starts GLOS again from its boot sector without the BIOS's reset
+  ([a soft restart](#a-soft-restart-2026-12-10)), and `glos reboot` resets the PC. Nothing returns to a DOS.
+
+The design, as written before it was built (2026-11-20):
+
 1. **The disk's first sector** (`kernel/disk/mbrboot.S`, GLOS's already): the boot manager's first stage.
 2. **The volume's boot sector** (`kernel/disk/fdboot.S`, GLOS's already, for FAT12/16/32): loads GLOS's loader
    (`\GLOSLDR.SYS`, hidden and system: the owner's name) whole at 0060:0000h, as it loads `KERNEL.SYS` today (BL
@@ -1383,7 +1411,9 @@ Before hosted mode goes (the owner, 2026-11-20), native GLOS has all of this sec
   starts from the kept sector. And on a copy of the private MS-DOS 7.1 disk (NBOOT_MSDOS=1; its FAT32 volume,
   hosted GLOS under MS-DOS 7.1): the volume's third sector, where MS-DOS's boot code goes on, unchanged, the menu
   offering "Windows 95/98 (on GLOS's volume)", MS-DOS 7.1 started again from it: PASS. Owed: a real bench (N3's
-  item); an AUTOEXEC.BAT that starts GLOS.EXE still does so when DOS is chosen.
+  item); an AUTOEXEC.BAT that starts GLOS.EXE still does so when DOS is chosen. **Dropped at hosted mode's end**
+  (step 7d, 2026-12-12, the owner's choice: no hosted install was left): `DISK n INSTALL p` on GLOS's own volume
+  is now refused as any install on the disk GLOS runs from, and `loopa-nboot`'s upgrade case went (step 7b).
 - **DISK INSTALL's settings (2026-11-25, native-dos; for the on-PC installer):** `/SET:section.key=value` (up to
   four, lower-cased as GLOS.CFG writes them) checked against the schema before anything is written, and applied to
   GLOS.CFG as it is copied to the new volume (`cfg_text_set`, sdk/config/cfg.c: the key's line changed, or added at
@@ -2342,7 +2372,12 @@ Every suite today boots FreeDOS and starts `GLOS.EXE`; before hosted mode goes, 
     (one more row in C:'s tree; Files lists hidden folders too). They are now at C:\HX\FREEDOS\BIN
     (jobs.py's NATIVE_FREEDOS), under a folder the hosted C: has: all 11 pass natively on vbe, g200 and g400.
 
-## Hosted mode's end: the plan (approved 2026-12-02: steps 1, 3 and 4 now, step 2 later; step 2 2026-12-09)
+## Hosted mode's end (approved 2026-12-02; done 2026-12-12)
+
+**Done (2026-12-12):** GLOS starts only natively. `GLOS.EXE`, `/RUN`, `/SHELL`, XMS mode and the SMARTDRV check,
+FreeDOS as the system VM's DOS, DISK INSTALL's hosted-to-native upgrade and `[shell] console` are gone: step 7
+below says how. The plan as it was approved (2026-12-02: steps 1, 3 and 4 then, step 2 later; step 2 2026-12-09)
+and each step as built follow.
 
 Where the owner's condition stands (2026-12-01): the acceptance set and the conformance program run on native
 boots (N2, N7's census gate); the gate boots natively by default (n7-default: `LOOPA_NATIVE=0` for the hosted
@@ -2578,7 +2613,46 @@ step 3, not with this step. What goes is a thinner layer:
    hosted branches above, with the full gate. The doubtful parts are decided there: `/ROUNDTRIP` (the native loader
    takes it), `[memory] stub_page` and DOWN (a page above 640 KB for a DOS's stub), NDOS's native-volume commands,
    `[cache] driver` (a trial) and DISK INSTALL's hosted-to-native upgrade (kept until no hosted install is left).
-8. **The docs** with each step, and the user guide's install pages after UAT (none before it).
+   - **As built (2026-12-12, branches step7d and step7e), in four parts:**
+     - **7b, the tests and tools:** nothing the gate runs needs `GLOS.EXE`. jobs.py's wholly hosted cases and
+       suites went (m1, refuse, int2f, mem, mem-page, umaprobe, umb, shell, xfer, `restart_case`,
+       `nboot_upgrade_case`), with the hosted halves inside the rest (the cache case's DOS beneath GLOS, ownshell's
+       `[shell] command = dos`, chk's and defrag's refusals, the cli case's FreeDOS LABEL refusal); so did `make
+       loopa` (GLOS.EXE /ROUNDTRIP), loopa-m1, loopa-hosted, the hosted suites' targets, loopa-gdb,
+       loopa-m4c-games and `make glos-cache`, tools/gdb-loopa.sh and tools/m4c-games.sh, and survey.py's glos
+       variants. The cases' words stay: `C:\TEST\GLOS.EXE [flags] [/RUN prog]` and `--boot-cfg glosshell` are what
+       `native_args` reads to make each case's native disk. The shell suite's shellbad and shellfb (a damaged
+       kernel, none at all) have their native twin in nboot's `nboot_kernel_case` (refused twice, then GLOSK.PRV).
+     - **7c, the loader:** `GLOS.EXE`, the loader built without `-dNATIVE`, is no longer built. `loader/main.c`
+       lost the DOS build's code (XMS mode, the SMARTDRV probe, the DPMI, Windows and VCPI refusals, DOS's
+       pointers, `/RUN`, `/SHELL` with its COMMAND.COM and environment, `[shell] console`, `SET GLOS=`, the
+       running-already check) and `stub.asm` its ways back to DOS (4Ch, `keep_psp`'s 31h). GLOSLDR.SYS 75,882 to
+       70,442 bytes (C's stdio no longer linked), its resident stub 4,360 to 4,004. `struct bootinfo` and `struct
+       stub_data` keep every field where it was (BOOTINFO_VERSION 18), those `GLOS.EXE` alone filled marked
+       unused, so that a new loader still starts a kept GLOSK.PRV or BOOTNEXT's kernel.
+     - **7d, the kernel:** the branches only `GLOS.EXE` reached: `vm_shell_next` (AUTOEXEC.BAT and `[shell]
+       console` through COMSPEC /C) and `vm_env_back`, `/RUN`'s end in `vm_next`, `int2f_unhook`'s pass-through,
+       `vm_resident`'s hosted card start and its check of the vectors Open Watcom's start-up hooks, sshd's
+       `agent_mode` refusals ("need GLOS started without /RUN or /SHELL"), XMS mode in `xms.c`, the cache's
+       SMARTDRV refusal, the shell's FreeDOS LABEL refusal and its List of Lists in the HMA, `[shell] console` in
+       the schema, and DISK INSTALL's hosted-to-native upgrade. GLOSK.BIN 1,911,792 to 1,903,600 bytes.
+     - **7e, the docs** (this note among them): README, the help pages that told how GLOS starts and ends, this
+       file, shell.md, upper-memory.md, disk-cache.md, v1-route.md and the other current docs; a line at the top
+       of the historical ones; the release notes; the code's comments.
+   - **The doubtful parts, decided:** `/ROUNDTRIP` stays (the native loader takes it; it runs no VM); `[memory]
+     stub_page`, `/STUBPAGE=` and the stub's DOWN path stay (the native stub reaches them); `[cache] driver` stays
+     (the native loader and `cache.c` read it); `[shell] comspec`, `autoexec`, `envsize`, `options` and `command`
+     stay; NDOS's native-volume commands stay (`ndcmd.c`'s `hosted_read` is `dos_file_read` now, for native
+     COPY); DISK INSTALL's upgrade went (the owner's choice), so `DISK n INSTALL p` on GLOS's own disk is refused
+     as any install on the disk GLOS runs from.
+   - **What a log or GLOS.CFG shows now:** `GLOS-RING0 step=entry` has no `mode=`, and `step=vm` no `xms=`.
+     These lines are no longer said: `GLOS-VM int2f pass-through`, `GLOS-WARN ivt-into-loader`, `GLOS-VM
+     autoexec`, `console` and `env`, `GLOS-VM error=cannot-run` (and the stub's `GLOS-SHELL error=cannot-run`),
+     `GLOS-CACHE off reason=smartdrv` and `GLOS-DISK upgrade` ([supervisor.md §18](../supervisor.md#18-logging)).
+     A GLOS.CFG that still sets `[shell] console` gets a `GLOS-WARN cfg-key section=shell key=console` line from
+     the loader, and the key does nothing.
+8. **The docs** with each step, and the user guide's install pages after UAT (none before it). Step 7's docs are
+   7e above.
 
 ## The order, and how each step shows it works
 
@@ -2592,7 +2666,7 @@ step 3, not with this step. What goes is a thinner layer:
 | N5 | The floppy and `install.py` with nothing of FreeDOS's | `loopa-floppy`; the 486 |
 | N6 | A machine per DOS program | Its own plan (not a condition for hosted mode's end) |
 | N7 | Loop A's suites and the gate on native boots | The gate green on native images |
-| then | Hosted mode removed (`GLOS.EXE` from DOS) | The owner's condition: the acceptance set on native boots, the conformance program matching MS-DOS 7.1, the gate on native boots (N7), the benches (bench-g400, the P3, the 486) running native GLOS beside their DOS |
+| then | Hosted mode removed (`GLOS.EXE` from DOS): done 2026-12-12 ([step 7](#hosted-modes-end-approved-2026-12-02-done-2026-12-12)) | The owner's condition: the acceptance set on native boots, the conformance program matching MS-DOS 7.1, the gate on native boots (N7), the benches (bench-g400, the P3, the 486) running native GLOS beside their DOS |
 
 The benches: bench C (the 486, no VME: where DOS calls cost most today, DOSCALLS before and after), the P3
 (Windows 98 SE on the same disk: the boot manager and FAT32 with long names shared), bench-g400 (MS-DOS 7.1 on

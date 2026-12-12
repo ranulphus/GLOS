@@ -66,7 +66,7 @@ business.
 ```
 
 - **The left column:** recently added and most used apps, then every app A to Z (letters jump), from the Start
-  menu's entries (SHELL): the apps beside GLOS.EXE, installed packages' apps, programs with profiles that ask to be
+  menu's entries (SHELL): the apps in GLOS's folder, installed packages' apps, programs with profiles that ask to be
   listed.
 - **Search as you type:**
   - apps, Control Panel pages (by their labels and the schema's descriptions), recent documents, files in the user's

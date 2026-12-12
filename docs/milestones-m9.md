@@ -1,5 +1,7 @@
 # GLOS M9: native apps and the Control Panel
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [v1/native-dos.md](v1/native-dos.md).)
+
 The task-level breakdown of PRD §19's M9, in the form of [milestones-m8.md](milestones-m8.md). PRD sections:
 §6.11 (keys GLOS reserves), §10.2 (what the API covers), §10.6 (toolkit and native apps), §10.7 (Control Panel
 and configuration), §14.5 (GUI tests), §18 (layout); decisions D7, D19, D33, D34, D36, D37, D40; questions Q11 and

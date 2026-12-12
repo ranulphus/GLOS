@@ -6,7 +6,7 @@ the three screens GLOS's shell runs on: the PC's own console, the Terminal app, 
 
 ## How it is built
 
-- **A program, `EDIT.EXE` beside `GLOS.EXE`** (DJGPP, `apps/edit/`), run by GLOS's shell as `EDIT [/N] [file]`.
+- **A program, `EDIT.EXE` in GLOS's folder** (DJGPP, `apps/edit/`), run by GLOS's shell as `EDIT [/N] [file]`.
   It is a terminal program (API 2.1's `GLOS_INIT_TERMINAL`, as SSH.EXE is): it writes xterm's sequences and reads
   the bytes the terminal sends. The console (`kernel/shell/lcon.c`) and the Terminal app (`sdk/gui/term.c`) both
   draw those with the toolkit's xterm screen (`sdk/gui/vt.c`), and a real terminal draws them over SSH, so one
@@ -69,7 +69,7 @@ as EDIT starts (the Control Panel's Editor page sets them).
 
 `EDIT` at GLOS's shell is GLOS's editor wherever the DOS has its own on PATH (FreeDOS's `EDIT.EXE`, MS-DOS's
 `EDIT.COM`), as the shell's built-ins take DOS's names (FIND, SORT ...): the shell asks its host for one of GLOS's
-own programs first (`own_program`, the kernel's: `EDIT.EXE` beside `GLOS.EXE`, by `vm_glos_home`), and the agent is
+own programs first (`own_program`, the kernel's: `EDIT.EXE` in GLOS's folder, by `vm_glos_home`), and the agent is
 given its path, so it starts it itself (a GLOS app must be the loader's child: through COMMAND.COM it would be
 refused, `GLOS-APP refuse why=parent`). The DOS's editor is still run by its path.
 

@@ -3,6 +3,12 @@
 **Status: agreed by the owner (2026-11-12, 2026-11-13) and built through S3 (S0 to S2d, and S3 but for `DD` from
 the connection). Step S4 is designed below and agreed (2026-11-16); it is being built, S4a first.**
 
+**Since hosted mode's end (2026-12-12, [native-dos.md](native-dos.md)):** there is no DOS under GLOS. GLOSLDR.SYS
+starts GLOS with its shell its own (S4d's first way, the only one now): GLOS runs AUTOEXEC.BAT, COMSPEC is GLOS's
+own COMMAND.COM, and `glos exit` stops the PC. `SHELL=...GLOS.EXE /SHELL`, the DOS's COMMAND.COM under GLOS and
+`[shell] console` went with `GLOS.EXE`. Where the sections below speak of them, or of "the DOS underneath", they
+say how it was when they were written.
+
 ## What the owner asked for (2026-11-12)
 
 - A shell that is reached **through the Terminal app or through SSH**, the same shell either way. The terminal
@@ -76,7 +82,8 @@ prompt holds it, and everything else that needs DOS waits behind it.
   `COMMAND.COM` of GLOS's (a few KB) that hands the line to the kernel's shell and runs, as the caller's child,
   what the shell tells it to. `COMSPEC` points at it.
 - **Starting the PC:** GLOS as DOS's shell (`SHELL=GLOS.EXE /SHELL`, which exists) runs `AUTOEXEC.BAT` itself.
-  A GLOS disk then needs the DOS's kernel and nothing else of it.
+  A GLOS disk then needs the DOS's kernel and nothing else of it. (Since hosted mode's end it needs no DOS at
+  all: GLOS's boot sector starts GLOSLDR.SYS, which runs `AUTOEXEC.BAT` the same way.)
 - **Checked against** FreeDOS's and MS-DOS's COMMAND.COM: the same batch files, the same results (host tests on
   the interpreter; Loop A for the real ones).
 
@@ -325,6 +332,9 @@ it for everything GLOS starts.
 
 ### 4. `AUTOEXEC.BAT`, and GLOS as DOS's shell
 
+(The design of 2026-11-16. Since hosted mode's end GLOS is nobody's shell: it starts the PC itself, and runs
+`AUTOEXEC.BAT` as below; S4d says what is so now.)
+
 - With `SHELL=C:\GLOS\GLOS.EXE /SHELL` in CONFIG.SYS, GLOS is what DOS starts instead of a COMMAND.COM (this
   exists: today GLOS then starts the DOS's COMMAND.COM to run `AUTOEXEC.BAT` and to be the console).
 - **New:** GLOS runs `AUTOEXEC.BAT` itself, in the root of the drive DOS started from, as the first thing the
@@ -339,6 +349,9 @@ it for everything GLOS starts.
   screen and the PC stops there.
 
 ### 5. The setup floppy, and new disks
+
+(The design of 2026-11-16. Since #67, 2026-12-11, the setup floppy and new disks have no DOS at all:
+[floppy.md](../floppy.md).)
 
 - The floppy: `SHELL=A:\GLOS\GLOS.EXE /SHELL`, and FreeDOS's COMMAND.COM goes (about 90 KB, which doubles what
   the 720 KB disk has to spare). FreeDOS's kernel is the one file of FreeDOS's left.
@@ -436,17 +449,17 @@ it for everything GLOS starts.
   folder GLOS runs from); `[shell] comspec = dos` leaves the DOS's.
 - **`OS_NAME=GLOS`** in the master environment of a native start (with no DOS: since 2026-12-03). It is FreeDOS's
   variable, so an `AUTOEXEC.BAT` that a DOS start and a native start share can tell them apart:
-  `IF "%OS_NAME%"=="GLOS" GOTO native`. `install.py`'s lines that start GLOS from DOS skip themselves so.
-  `GLOS.EXE` run inside a running GLOS with it says "GLOS is running already" and returns 0, where it used to
-  refuse with "cannot start: v86".
+  `IF "%OS_NAME%"=="GLOS" GOTO native`. (`install.py`'s lines that started GLOS from DOS skipped themselves so,
+  and `GLOS.EXE` run inside a running GLOS said "GLOS is running already", until hosted mode's end.)
 
 ### S4c as built (2026-11-16)
 
 As designed above, with these particulars:
 
-- **Where it is:** `COMMAND.COM` beside `GLOS.EXE` (1.2 KB; `make all` builds `build/glos/COMMAND.COM`; the
-  installer, the setup floppy and `~/bench-update.sh` carry it). The loader looks for it there and knows it by
-  its mark (`BI_F_OWNCMD`). Without the file GLOS behaves as before: the DOS's COMMAND.COM everywhere.
+- **Where it is:** `COMMAND.COM` in GLOS's folder, beside `GLOSK.BIN` (1.2 KB; `make all` builds
+  `build/glos/COMMAND.COM`; the installer, the setup floppy, the stick and the CD carry it). The loader looks for
+  it there and knows it by its mark (`BI_F_OWNCMD`). (Without the file GLOS used the DOS's COMMAND.COM everywhere,
+  while there was a DOS under it.)
 - **Who is given it:** every program the agent starts has `COMSPEC` set to it (unless its profile or the job
   sets `COMSPEC`); the agent's own "through COMSPEC" jobs (a line that is not a program's name, a batch file
   named with no terminal) go through it; and GLOS's shell's own variables have it as `COMSPEC`. The DOS's own
@@ -487,34 +500,33 @@ As designed above, with these particulars:
   - `COMMAND /P`, `/E:` and `/Y` are accepted and ignored. No `/F`, no `CTTY`.
   - A program that looks for COMMAND.COM along `PATH` rather than by `COMSPEC` finds the DOS's (which works).
   - GLOS started as DOS's shell (`[shell]` mode) still runs `AUTOEXEC.BAT` and its console through the DOS's
-    COMMAND.COM: that is S4d.
+    COMMAND.COM: that is S4d. (Gone with hosted mode: GLOS's shell runs it now.)
 
 ### S4d as built (2026-11-16)
 
-- **Two ways of being DOS's shell.** With `SHELL=...GLOS.EXE /SHELL` in CONFIG.SYS:
-  - GLOS's own `COMMAND.COM` beside `GLOS.EXE` and `[shell] command` not `dos`: **the shell is GLOS's own**
-    (`GLOS-VM shell own autoexec=`). GLOS starts in its ordinary mode (the agent's: SSH, jobs, the prompt at the
-    PC), with no COMMAND.COM of the DOS's under it.
-  - otherwise, as since M3: the DOS's COMMAND.COM under GLOS runs `AUTOEXEC.BAT` and is the console
-    (`GLOS-VM shell comspec=`). Loop A's older shell suites test this way (their file lists leave GLOS's
-    COMMAND.COM out).
+- **One way now.** GLOSLDR.SYS starts GLOS with **the shell its own** (`GLOS-VM shell own autoexec=`): GLOS in
+  its ordinary mode (the agent's: SSH, jobs, the prompt at the PC), its own `COMMAND.COM` as COMSPEC. Until
+  hosted mode's end there were two ways, both with `SHELL=...GLOS.EXE /SHELL` in CONFIG.SYS: this one, and the
+  DOS's COMMAND.COM under GLOS running `AUTOEXEC.BAT` and being the console (`GLOS-VM shell comspec=`), which went
+  with `GLOS.EXE` (steps 7c and 7d), as did the shell suites that tested it (7b).
 - **`AUTOEXEC.BAT`** (the boot drive's, or `/P=`, or `[shell] autoexec`) is run by the first session at the PC's
   own screen, before its prompt (`GLOS-SHELL autoexec=`): its lines are the shell's (S4a), its programs have the
   screen and the keyboard, as any program started at that prompt. Where the screen is not a text screen of
   GLOS's (`[shell] prompt = off`, the desktop) it is run with no terminal: what it writes is dropped.
 - **The system's environment:** at the file's end the session's variables are written into the master
-  environment, the block `GLOS.EXE`'s PSP points at (`GLOS-SHELL autoexec done code= env=N of SIZE`): every
+  environment, the block the loader's PSP points at (`GLOS-SHELL autoexec done code= env=N of SIZE`): every
   program the agent starts is given it, and every later session's variables start from it. Its size is
   `[shell] envsize` (or `/E:`); what does not fit is left out and said.
-- **`glos restart` restarts the PC** in this mode: there is no `AUTOEXEC.BAT` loop under GLOS to start it again,
-  and what `AUTOEXEC.BAT` loaded would be loaded twice. `glos exit` (SHUTDOWN) leaves GLOS: the resident stub
-  then runs the DOS's COMMAND.COM if the loader found one, and otherwise says that there is none and stops.
-- **If GLOS cannot start:** the same: the DOS's COMMAND.COM if there is one, else the message stays and the PC
-  stops. The loader never takes GLOS's own COMMAND.COM for the DOS's (it knows it by its mark).
-- **The setup floppy and `install.py --new-disk`:** `SHELL=X:\GLOS\GLOS.EXE /SHELL`, FreeDOS's kernel, no
-  COMMAND.COM of FreeDOS's ([floppy.md](../floppy.md)).
-- **`[shell] console`** (a command run again and again instead of the prompt) is the other way's only: with
-  the shell GLOS's own it is not used.
+- **`glos restart`** starts GLOS again from its own boot sector, without the PC's reset (the soft restart,
+  [native-dos.md](native-dos.md#a-soft-restart-2026-12-10)): nothing `AUTOEXEC.BAT` loaded is loaded twice, as
+  the start is a new one. `glos exit` (SHUTDOWN) stops the PC: there is no DOS to go back to.
+- **If GLOS cannot start:** the loader says why (`GLOS-REFUSE reason=`) and the PC stops; after two starts that
+  never came up it starts the kept GLOSK.PRV ([native-dos.md](native-dos.md), the native rescue).
+- **The setup floppy and `install.py --new-disk`:** no DOS on them since #67: GLOS's boot sector starts
+  GLOSLDR.SYS ([floppy.md](../floppy.md)).
+- **`[shell] console`** (a command run again and again instead of the prompt) was the other way's only, and went
+  with it (step 7d): a GLOS.CFG that still sets it gets `GLOS-WARN cfg-key section=shell key=console` from the
+  loader, and the key does nothing.
 - **Not done:** a session started before `AUTOEXEC.BAT` has ended (an SSH login in the PC's first seconds) has
   the environment as it was before; a job of such a session can run between two of `AUTOEXEC.BAT`'s programs.
 - **Tested:** `ssh-ownshell-*` (Loop A's machine with GLOS as the shell: `AUTOEXEC.BAT` run by GLOS, `COMSPEC`
@@ -734,8 +746,9 @@ its host is a new call of `struct sh_host`'s, each optional: without it the comm
   MS-DOS 7.1's LABEL.EXE does, by DOS: the old label deleted (13h, an extended FCB with attribute 08h and the name
   `???????????`), the new one made (16h, then 10h); GLOS's own DOS keeps the root's entry and the boot sector's copy
   together (ROSS's `fsv_setlabel`). FreeDOS's kernel answers those calls without making or deleting a label, so
-  beside FreeDOS (INT 21h 3000h's OEM number FDh) LABEL says `LABEL: FreeDOS's kernel can't set a volume's label by
-  DOS's calls: its own LABEL.EXE can` (exit code 1), and the label stays.
+  beside FreeDOS (INT 21h 3000h's OEM number FDh) LABEL said `LABEL: FreeDOS's kernel can't set a volume's label by
+  DOS's calls: its own LABEL.EXE can` (exit code 1), and the label stayed; with no FreeDOS under GLOS since hosted
+  mode's end, that refusal went (step 7d).
   - *Not done in the kernel:* `setlabel`. A hosted DOS would do it through extended FCBs (delete, then create with
     attribute 08h) and the boot sector's copy through 440Dh 0846h; a native GLOS's own DOS has neither yet (its
     label is the boot sector's alone, kernel/ndos/find.c). So a label is shown everywhere, and changed only where a
@@ -878,7 +891,7 @@ DOSKEY.COM on the reference disk (some 35 cases); FORMAT, FDISK and SYS are GLOS
       machine's files count, N6a opening theirs through the same fsv_vol), its waiting writes flushed first, the
       free-cluster search begun again after. One FAT cache, the volume's own: nothing to keep coherent (ROSS's
       advice, 2026-11-30). A machine's or the system VM's current folder is a path: a folder /F removes fails at
-      its next use, as after DOS's CHKDSK /F. Under a DOS (hosted): refused, checked only (hosted mode goes at v1).
+      its next use, as after DOS's CHKDSK /F. Under a DOS (hosted, until hosted mode's end): refused, checked only.
       Loop A: `SSH_ONLY=chk` (in the ssh suite): natively, the disk image damaged before it boots (a file's size
       past its chain, three lost clusters: fatdamage.py on its first partition, the harness's NATIVE_IMG_HOOK),
       CHKDSK C: says both (exit 1), ECHO Y| CHKDSK C: /F mends them (one recovered file), CHKDSK C: then clean,

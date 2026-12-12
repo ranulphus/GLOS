@@ -384,7 +384,7 @@ value typed or chosen), plays it, and checks `glos config get` and the file the 
 
 ## 3. The apps (`apps/`)
 
-Each is one DJGPP EXE beside GLOS.EXE, on the toolkit, with a script in `tests/gui` (its goldens and effects):
+Each is one DJGPP EXE in GLOS's folder, on the toolkit, with a script in `tests/gui` (its goldens and effects):
 
 | App | What it does | Script |
 |---|---|---|

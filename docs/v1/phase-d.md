@@ -1,5 +1,7 @@
 # Phase D: the desktop shell and the system (step plan)
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 Plan v1, 2026-11-17 (the owner's one question answered the same day), written when phase C (toolkit 2) was merged (GLOS main 07dbd70) and the owner chose phase D
 next. What D is for: `docs/v1-route.md`, "D. The shell and the system". Its design is phase A's `desktop.md` (the
 task bar, the Start menu, notifications, savers, the look), the Control Panel's and the task manager's plans

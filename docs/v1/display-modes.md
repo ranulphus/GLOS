@@ -1,5 +1,7 @@
 # Display modes: plan (widescreen, the monitor's own modes, quarter modes, a CRU-like editor)
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 **Status: approved by the owner (2026-12-01, "Approve (Recommended)"); all of it, M1-M10, before UAT; the mode
 setter in RetroGPU's HAL. Built 2026-12-01 on GLOS branch `modes` with RetroGPU branch `modes`: M1 (the monitor
 read whole, overrides, DISPLAY MONITOR/EDID, caps), M2 (DMT, CVT, CVT-RB, RB2, GTF), M3 (Matrox G100-G400's mode

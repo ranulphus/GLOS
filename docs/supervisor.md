@@ -6,6 +6,7 @@
 | Last updated | 2026-10-01 |
 | Covers | Milestones M1–M4 (PRD §6, §19) |
 | Companion | [PRD.md](../PRD.md) v0.2, [milestones-m0-m4.md](milestones-m0-m4.md) |
+| Since | Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [v1/native-dos.md](v1/native-dos.md). What this design says of `GLOS.EXE`, XMS mode, `/RUN`, `/SHELL` and the return to DOS is how GLOS first started; §18 notes the log lines that went with it |
 
 This document fixes the supervisor's design before any kernel code is written. Choices that are expensive to
 change later are marked **[fixed]**. Changing one needs a PRD decision-register entry.
@@ -2095,16 +2096,22 @@ and GLOS's:
 
 - Lines on COM1 have the form `GLOS-<TAG> key=value …`, one line per event, written synchronously so the last
   line survives a hang.
-- **Whole lines only.** Programs in the system VM write to COM1 too (Loop A's HX tools, GLOS.EXE itself). While
+- **Whole lines only.** Programs in the system VM write to COM1 too (Loop A's HX tools, the loader's stub). While
   one is part-way through a line, the kernel holds its own lines and writes them when that line ends, or after
   100 ticks at the latest (M3). A panic is written at once.
 - **No periodic output, ever:** Loop A detects hangs by serial silence.
-- **The text screen too, with `/VERBOSE`** (`kernel/vm/vcon.c`), for a PC with no serial cable. GLOS.EXE's flag, or
-  `[shell] options`. Every kernel line goes to the screen as well, where the BIOS's cursor is, as Linux's console
-  shows its messages. From when the VM starts, the lines logged before it come first. Only while the screen is in
-  a text mode and the desktop doesn't have it.
+- **The text screen too, with `/VERBOSE`** (`kernel/vm/vcon.c`), for a PC with no serial cable. The loader's flag
+  (the start-up menu's F8, "Show every step"; `GLOS.EXE`'s until hosted mode's end), or `[shell] options`. Every
+  kernel line goes to the screen as well, where the BIOS's cursor is, as Linux's console shows its messages. From
+  when the VM starts, the lines logged before it come first. Only while the screen is in a text mode and the
+  desktop doesn't have it.
 - **From DOS:** `GLOS_FN_STAT` is open to any program (not only apps), so `GLOSLOG` (`tests/dos/gloslog.c`) prints
   the log's last lines at the DOS prompt.
+- **Since hosted mode's end (2026-12-12, [v1/native-dos.md](v1/native-dos.md)):** `GLOS-RING0 step=entry` has no
+  `mode=` (it said `xms` or `raw`), and `step=vm` no `xms=`. These lines went with `GLOS.EXE` and are no longer
+  written: `GLOS-VM int2f pass-through`, `GLOS-WARN ivt-into-loader`, `GLOS-VM autoexec code=`, `GLOS-VM console
+  code=` and `GLOS-VM env bytes=`, `GLOS-VM error=cannot-run` (the kernel's, and the loader's for `/RUN`),
+  `GLOS-SHELL error=cannot-run`, `GLOS-CACHE off reason=smartdrv` and `GLOS-DISK upgrade`.
 - Tags:
 
 | Tag | Emitted for |
@@ -2132,7 +2139,7 @@ and GLOS's:
 | SESSION | A session (§11.1): `begin n= prog= parent= mode= [profile=] [direct=1]`, `direct-end imr= rtc=` (§9.7), `end n= prog= why=exit\|next-exec\|stub mode= [remode=1] vectors= ticks= t= irq=` (`mode=` the mode it ended in, `vectors=` those put back, `ticks=` the BIOS tick count set from the RTC, `t=` its length in kernel ticks, `irq=` `ok` when IRQ 0, 1, 5, 7 and 12's vectors and mask bits are as the session found them, as VECCHK compares, else which aren't) |
 | RESET-REQ | A reset request: `source=kbc`, `port92`, `cf9` or `cad` |
 | DPMI | The DPMI host: `start bits= psp= cs= ds= ss= level= term= parent= rm=page\|own`, `exit code=` (`real-mode`, `killed`), `exit terminated restored=`, `bad-frame`, `rmcb-failed`, and with `/DPMITRACE` `call fn= ... if= -> cf= ax=` (`if=` the virtual IF at the call), `raw to=rm|pm`, `dosx ax= ... -> cf=`, `vendor name=`, `v86-int21` (a client's real-mode DOS calls), `exception-code` (the code bytes and registers at a fault),, `deliver irq=|passup=|exception=|rmcb= to= from= at= err= entries= lstack=` (the first four of each) and `int23`/`int24 from= hooked= ivt=` for those from real mode |
-| CACHE | The disk cache (§9.8): `start mode= drives=DL:lba\|chs:SECTORS kb_max= ports= [buffer=4096]`, `off reason=config\|smartdrv\|controller\|no-disk\|memory`, `mode=` (changed live), `drop reason=port\|direct\|command blocks=` (with `port= cmd=` for a port), `port port= cmd= [writes=1]` (count mode: a command outside its calls), `mismatch dl= lba=` (verify mode), `nofill dl= why=dma-boundary`, `end mode= hits= misses= hit_sectors= miss_sectors= write_sectors= fills= drops= reclaims= mismatches= kb= counted= distinct=` |
+| CACHE | The disk cache (§9.8): `start mode= drives=DL:lba\|chs:SECTORS kb_max= ports= [buffer=4096]`, `off reason=controller\|no-disk\|memory`, `mode=` (changed live), `drop reason=port\|direct\|command blocks=` (with `port= cmd=` for a port), `port port= cmd= [writes=1]` (count mode: a command outside its calls), `mismatch dl= lba=` (verify mode), `nofill dl= why=dma-boundary`, `end mode= hits= misses= hit_sectors= miss_sectors= write_sectors= fills= drops= reclaims= mismatches= kb= counted= distinct=` |
 | CRASH | A client the host ends (§19): `why= vec= err= prog= psp= bits= mode=`, `cs:eip= ss:esp= eflags= cr2=`, the general registers, `code=` (16 bytes at CS:EIP), `stack=`, a `seg` line per segment register, `handlers= lstack= nesting=`, `file=` |
 | DPMI-UNIMPL | An unimplemented call |
 | PANIC | A panic: registers and CR2. A double fault adds the interrupted context from the TSS, ESP0 and its page-table entry, any IDT gate or GDT descriptor that changed since start-up, and a `thread=` line per thread (stack, saved ESP, canary) |

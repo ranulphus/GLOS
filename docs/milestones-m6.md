@@ -1,5 +1,7 @@
 # GLOS M6: the GUI core on VBE
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [v1/native-dos.md](v1/native-dos.md).)
+
 The task-level breakdown of PRD §19's M6, in the form of [milestones-m5.md](milestones-m5.md). PRD sections: §5.4
 (processes), §6.5 (the virtual PIT), §6.8 (the DOS server), §9 (graphics and the window system), §10.1–10.2 (the
 API).

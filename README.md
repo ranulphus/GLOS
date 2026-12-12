@@ -1,11 +1,13 @@
 # GLOS
 Graphics Library Operating System (for DOS)
 
-GLOS is a graphical environment for DOS PCs, in the Windows 3.x 386 enhanced mode tradition. `GLOS.EXE`, started
-from DOS, loads a 32-bit supervisor:
-- DOS keeps running in a virtual-8086 VM.
+GLOS is a graphical environment for DOS PCs, in the Windows 3.x 386 enhanced mode tradition. The PC starts it by
+itself: GLOS's boot code loads its loader, `GLOSLDR.SYS`, which loads a 32-bit supervisor:
+- DOS programs run in virtual-8086 machines, on a DOS of GLOS's own.
 - The supervisor is the DPMI host for DOS programs.
 - An SSH server, a network stack and a window system run inside it.
+
+Other systems on the same disk (MS-DOS, Windows 98, FreeDOS) stay in GLOS's start-up menu.
 
 What it is for:
 
@@ -29,7 +31,11 @@ before a release. [PRD.md](PRD.md) is the full requirements document: decisions,
 [docs/release-notes.md](docs/release-notes.md) says what each milestone added and which M10 features have
 passed their gates.
 
-- The supervisor: DOS in a V86 machine, a DPMI host (32- and 16-bit clients, DOS/4GW), sessions, profiles.
+- The supervisor: GLOS's own DOS in V86 machines, a DPMI host (32- and 16-bit clients, DOS/4GW), sessions,
+  profiles.
+- GLOS's own start: its boot code and loader, the start-up menu, and the installer on its setup floppy, a USB
+  stick or a CD ([docs/floppy.md](docs/floppy.md)). Starting GLOS from DOS (`GLOS.EXE`) ended in December 2026
+  ([docs/v1/native-dos.md](docs/v1/native-dos.md)).
 - The agent: SSH, SFTP, `glos shot`, `glos rec`, input, logs, gdb.
 - The desktop: VBE and Matrox 2D, windows, DOS-GL and SDL3 in windows, the mixer, the apps and the Control Panel.
 - M10: network time, HTTPS (`FETCH`), the terminal's SSH and SFTP client, packages (`PKG`), VNC through SSH,
@@ -41,9 +47,9 @@ Needs Open Watcom v2 and a checkout of [RetroGPU](https://github.com/ranulphus/R
 and whose Loop A harness runs GLOS in 86Box. Paths are set in `config.mk`; override them in `config.local.mk`.
 
 ```
-make                     # build/ow/GLOS.EXE
+make                     # build/kernel/GLOSK.BIN, build/ow/GLOSLDR.SYS, build/glos/COMMAND.COM
 make check-deps          # RetroGPU's checkout beside this one (RETROGPU, default ~/RetroGPU)
-make loopa CARD=g450     # boot 86Box with a G450, run GLOS.EXE: out/loopa-g450/ (status, serial.log)
+make apps floppy         # GLOS's programs, and its setup floppy: build/floppy/glos1440.img (docs/floppy.md)
 make loopa-smoke         # the smoke tier: six profiles, one boot each (PRD.md §14.2), after every change
 ```
 

@@ -86,9 +86,9 @@ A drive that isn't the active partition is offered, but said so. Nothing is writ
    sector is not written, nor is the disk's first sector.
 
 Sectors are read and written with INT 21h 7305h (DOS 7.1, FreeDOS) or INT 25h/26h. The volume is locked
-(440Dh 084Ah) where DOS has locks. This is `DISK n INSTALL p`'s upgrade of GLOS's own volume
-(`kernel/disk/diskcmd.c`, `do_upgrade`), done from DOS. A volume whose boot code loads `GLOSLDR SYS` already is
-left alone.
+(440Dh 084Ah) where DOS has locks. This is what `DISK n INSTALL p`'s upgrade of GLOS's own volume did
+(`kernel/disk/diskcmd.c`'s `do_upgrade`, gone with hosted mode's end: `DISK n INSTALL p` on GLOS's own disk is now
+refused), done from DOS. A volume whose boot code loads `GLOSLDR SYS` already is left alone.
 
 At the end SETUP offers a restart, by the keyboard controller with a warm start's flag. GLOS's start-up menu then
 offers GLOS and that DOS.

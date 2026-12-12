@@ -28,7 +28,7 @@ its network nor its sound, and EDIT's menus didn't open by their Alt keys at its
 
 | | Device | Driver | Tested in Loop A | Silicon |
 |---|---|---|---|---|
-| Network | Realtek RTL8110SC (10EC:8167), the RTL8169 family (10EC:8169, 1186:4300) | kernel/drv/rtl8169.c | yes, through 86Box's RTL8139C+ in its C+ mode, whose descriptors are the 8169's (GLOS.EXE /RTLCPLUS: the net and ssh suites' `rtl8139c+:cplus`) | bench H |
+| Network | Realtek RTL8110SC (10EC:8167), the RTL8169 family (10EC:8169, 1186:4300) | kernel/drv/rtl8169.c | yes, through 86Box's RTL8139C+ in its C+ mode, whose descriptors are the 8169's (/RTLCPLUS: the net and ssh suites' `rtl8139c+:cplus`) | bench H |
 | Sound | VIA VT8237A's HD Audio (1106:3288); any PCI class 0403h controller | kernel/drv/hda.c | no (86Box has no HD Audio) | bench H |
 | Keys | EDIT's Alt+letter at the PC's own screen, any keyboard | kernel/shell/lcon.c (the console's key translation) | owed: a console case pressing Alt+F in EDIT | bench H |
 

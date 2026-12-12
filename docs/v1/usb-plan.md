@@ -429,7 +429,8 @@ shared with the e100), and a USB keyboard's or pad's latency.
     - The bench was then restored as it was.
     - Seen there: `glos restart` over SSH dropped to the FreeDOS prompt instead of looping (AUTOEXEC.BAT's
       ERRORLEVEL 200), from both the old kernel and the new, with the adapter plugged in. It ends with p4cuda's
-      move to native GLOS (native-dos.md, hosted mode's end, step 2's item 4).
+      move to native GLOS (native-dos.md, hosted mode's end, step 2's item 4: done 2026-12-10, its `glos restart`
+      the native soft restart since; hosted mode itself ended 2026-12-12).
 - **U10.5 as built (2026-12-09, branch u10-txbatch): several frames a send.** Until now a send was one frame, and the
   next waited for the USB thread's next turn after it (an interrupt, a wake, a thread switch: about 2 ms on
   p4cuda, where the AX88179 sent 730 KB/s).
@@ -449,7 +450,7 @@ shared with the e100), and a USB keyboard's or pad's latency.
   - **QEMU** (`make loopa-qemu-net`): both PASS, 1 MB by SFTP each way the same. UHCI's down 1.7 s -> 1.2 s
     (620 -> 868 KB/s); OHCI's 0.9 s as before (the bus's own 1.1 MB/s).
   - **EHCI's chains are proven by host test only**: QEMU has no high-speed network device. p4cuda's AX88179 proves
-    them when p4cuda moves to native GLOS (hosted mode's end, step 4).
+    them when p4cuda moves to native GLOS (hosted mode's end, step 4: p4cuda is native since 2026-12-10).
 
 ### Later, not in this plan
 

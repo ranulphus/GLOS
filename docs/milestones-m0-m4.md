@@ -5,6 +5,7 @@
 | Status | Draft 0.1 |
 | Last updated | 2026-10-01 |
 | Companion | [PRD.md](../PRD.md) §19, [supervisor.md](supervisor.md) |
+| Since | Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [v1/native-dos.md](v1/native-dos.md) |
 
 - Each numbered task is one commit or a short series. "T:" is the test the task adds.
 - Exits are checked in Loop A unless marked "bench".

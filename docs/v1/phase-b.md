@@ -1,5 +1,7 @@
 # Phase B: API 2.0 and the window system, the step plan
 
+(Hosted mode, GLOS started from DOS by `GLOS.EXE`, ended in December 2026: [native-dos.md](native-dos.md).)
+
 **Status (2026-11-09): plan v1, approved.** The owner's answers to its four questions are written in. Their other
 changes (period profiles, cable networks, the hardware ceiling) went to phase H.
 

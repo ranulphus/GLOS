@@ -5,6 +5,14 @@ U5 bench-g400 ([U5's results](#u5s-results-bench-g400-2026-11-05)). B1 done: Loo
 MGA-Glide's `umbpci` boot) and bench-g400 (below, under B1). Plan v1 (2026-10-31), with the
 owner's answers ([Decisions](#decisions)), written for the disk cache's Q6 (docs/disk-cache.md, Decisions).**
 
+**Since hosted mode's end (2026-12-12, [v1/native-dos.md](v1/native-dos.md)):** GLOS starts only from its own
+boot sector, by GLOSLDR.SYS, with GLOS's own DOS in the system VM. Part A stands: the native loader reads
+`[memory] stub_page` and `/STUBPAGE=`, its resident stub moves to the page, and at GLOS's end it comes down into
+conventional memory (DOWN) before paging goes off. The PSP and environment below 640 KB are the loader's, which
+GLOS's own DOS adopts as its first program. What this plan says of `GLOS.EXE`, HIMEMX, the XMS blocks, the
+refusals of memory managers and Part B's UMBPCI runs (`LOADHIGH GLOS.EXE`) was of GLOS started from DOS, which
+ended; `make loopa-umb` and `jobs.py mem-page` went with it (step 7b).
+
 Two parts:
 - **Part A** is D41's opt-in setting, owed since M9. GLOS moves its resident stub into an upper-memory page it maps
   itself, so only the PSP and the environment stay below 640K (about 0.5 KB).
@@ -20,8 +28,8 @@ GLOS keeps 3 KB of conventional memory today, or 7 KB with the disk cache on (P7
 
 | Piece | Size | Where it must be |
 |---|---|---|
-| GLOS.EXE's PSP | 256 bytes | Conventional memory (DOS owns it) |
-| GLOS.EXE's environment | about 0.25 KB | Conventional memory (DOS owns it) |
+| GLOS.EXE's PSP (the loader's now) | 256 bytes | Conventional memory (DOS owns it) |
+| GLOS.EXE's environment (the loader's now) | about 0.25 KB | Conventional memory (DOS owns it) |
 | The stub (`loader/stub.asm`, `_stub_end` = 0A3Eh) | 2,622 bytes | Any real-mode segment while GLOS runs; real memory when the kernel leaves (below) |
 | The disk cache's block buffer | 4,112 bytes | Real memory at its physical address: the BIOS may DMA into it (disk-cache.md, The block buffer) |
 | The master environment (shell mode only) | 1–2 KB | Real memory: the shell keeps running after `glos exit` |
@@ -79,8 +87,8 @@ because a page that looks free may belong to an adapter that isn't awake yet.
 ### The setting
 
 `[memory] stub_page = off | auto | SEGMENT` (for example `D800`), off by default (D41: opt-in). `/STUBPAGE=` on
-GLOS.EXE's command line says the same for one start. The Control Panel's Memory page gets the setting, with its
-golden.
+the loader's command line (GLOS.EXE's until hosted mode's end) says the same for one start. The Control Panel's
+Memory page gets the setting, with its golden.
 
 ### Which page
 
