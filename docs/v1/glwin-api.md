@@ -38,6 +38,10 @@ every card the HAL knows:
     the Savage4's command overflow buffer, shadow status and cursor, the SiS's Turbo Queue and its staging in the
     low 4 MB, the Permedia 2's and the others' as the HAL lists them;
   - GLOS's own: a hardware cursor's image, a second card start's needs.
+- **The reserved regions are the engine owner's too:** kept out of the heap, but mapped read/write into the view of
+  the app holding the card for windowed GL (at their offsets from `glos_gpu.base`), while it holds it: NV's ring
+  (at the HAL's `fb_usable`) and PRAMIN are written by the CPU through the frame buffer's BAR. They are never copied
+  out: after a session or a mode set the HAL rebuilds its rings and objects in its resync (`lost` moved).
 - **Lent to apps** through GLOS_DRAW_VRAM, unchanged (`struct glos_vram`: least, most, align, offset, bytes;
   op 1 frees). Blocks are mapped into the app at their offsets from `glos_gpu.base` (§3). An app's blocks are freed
   when it ends.
@@ -148,7 +152,9 @@ struct glos_present_end {
    - The software pointer is hidden first if it overlaps the window's visible rectangles. A hardware cursor stays.
 3. **Between BEGIN and END** the app only queues its engine's copies (its back block to the screen at origin plus
    each rectangle) and waits for them to finish. It makes no GLOS call but END (another is refused with
-   GLOS_E_REFUSED, the state still open). DOS calls aren't refused, but count against the limit.
+   GLOS_E_REFUSED, the state still open; the program's own interrupt handlers get the same if they call). DOS
+   calls aren't refused, but count against the limit, and inside a present a DOS call is not a safe point: the
+   engine lock doesn't change hands there.
 4. **END** closes the state: GLOS takes `front_offset`/`front_pitch` as the window's pixels (the expose source),
    redraws the pointer, tells VNC of the damage, and does what it queued. An END whose `gen` isn't BEGIN's is
    refused with GLOS_E_ARGUMENT (the state stays open, and the limit runs).
