@@ -26,16 +26,14 @@
 # LOOPA_MIN_FREE_MB (8192: an emulator starts only while that machine has this much memory available; the owner's
 # choice of 2026-11-17, after a gate's 5 GB helped the kernel's OOM killer end another project's job there). There
 # the gate's processes are also the first the OOM killer ends (LOOPA_OOM_FIRST, tests/loopa/jobs.py).
-# LOOPA_NATIVE: every suite's cases on native boots (jobs.py's NATIVE: those that need a DOS under GLOS skipped),
-# here and there (docs/v1/native-dos.md, N7): the gate's default since 2026-12-01, and the only way since hosted
-# mode's end, step 7a (2026-12-11): LOOPA_NATIVE=0 is no longer honoured (RetroGPU's glosshell boots are gone).
+# Every suite's cases start GLOS natively, here and there (docs/v1/native-dos.md, N7): the gate's default since
+# 2026-12-01, and the only way since hosted mode's end (LOOPA_NATIVE is no more: step 7b).
 set -euo pipefail
 # (The whole of it is read before any of it runs, in these braces: a script changed on disk while it waits,
 # by an edit or a checkout, would go on from the wrong place.)
 {
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root"
-export LOOPA_NATIVE=${LOOPA_NATIVE-1}           # (N7: native boots unless LOOPA_NATIVE=0, or empty, says hosted)
 rgpu=${RETROGPU:-$HOME/RetroGPU}
 
 # The suites, the long ones first (the lanes fill better: xargs hands them out in this order), by their minutes in
@@ -52,8 +50,7 @@ LOOPA_SUITES="loopa-nboot loopa-audio loopa-desk loopa-ssh loopa-native-3 loopa-
     loopa-m5exit loopa-control loopa-console loopa-qemu-usb loopa-qemu-sse loopa-time loopa-thr loopa-netapp
     loopa-joy loopa-input loopa-config loopa-gdbprog loopa-https"
 # (Hosted mode's end, step 6, 2026-12-10: loopa-hosted, which guarded the DOS rescue path, and loopa-m1, whose cases
-# are all hosted (skipped natively), are out of the gate: the native rescue is on main and p4cuda, the last PC that
-# started GLOS from FreeDOS, starts natively. Both stay as make targets until hosted mode is removed, step 7.)
+# were all hosted, left the gate; step 7b removed them.)
 HERE_SUITES="loopa-pkg loopa-https loopa-vnc loopa-sshc loopa-qemu-usb loopa-qemu-sse"
 if [ -n "${ONLY:-}" ]; then
     HOST_SUITES=$(for s in $HOST_SUITES; do case " $ONLY " in *" $s "*) echo "$s";; esac; done)
@@ -185,7 +182,6 @@ ssh -o BatchMode=yes "$host" "set -e
     ln -sfn ../../86box/bin/86Box-$key \$HOME/.cache/mga-glide/86box-glosgate/bin/86Box
     ln -sfn ../86box/roms \$HOME/.cache/mga-glide/86box-glosgate/roms
     MGA_NICE=$niceness LOOPA_MAX_VMS=$vms LOOPA_MIN_FREE_MB=$minfree LOOPA_OOM_FIRST=1 GATE_LANES=$lanes JOBS=$tjobs \
-        LOOPA_NATIVE='${LOOPA_NATIVE:-}' \
         HOST_SUITES='$(echo $HOST_SUITES)' \
         LOOPA_SUITES='$(echo $there)' \
         setsid nohup bash tools/merge-gate-there.sh > out/gate-run.log 2>&1 < /dev/null &"

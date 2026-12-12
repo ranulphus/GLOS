@@ -1,22 +1,16 @@
 # GLOS (Graphics Library Operating System, for DOS). See PRD.md.
 #
-#   make                build/ow/GLOS.EXE (16-bit loader) and build/kernel/GLOSK.BIN (the kernel)
-#   make loopa [CARD=g450]   run GLOS.EXE in 86Box through RetroGPU's Loop A: out/loopa-CARD/
+#   make                build/kernel/GLOSK.BIN (the kernel), build/ow/GLOSLDR.SYS (the loader GLOS's own boot code
+#                       starts, with no DOS) and build/glos/COMMAND.COM (build/ow/GLOS.EXE too, until the loader's
+#                       DOS build goes: hosted mode's end, docs/v1/native-dos.md)
 #   make check-deps     RetroGPU's checkout is there (RETROGPU: its harness and HAL, built from its main)
 #   make host-test      kernel code's host tests (in the dev container)
 #   make ssh-test       the SSH layer on host sockets against OpenSSH's ssh (M3)
-#   make loopa-m1       M1's exit matrix in Loop A (tests/loopa/jobs.py)
-#   make loopa-gdb      gdb on the kernel's COM2 stub in Loop A (tools/gdb-loopa.sh)
 #   make loopa-m2       M2's exit: HX tools with and without GLOS (JOBS=3 at once)
 #   make loopa-hostile  M2's exit: hostile programs killed with the hotkey
 #   make loopa-sched    the scheduler's self-test threads beside the VM (M3)
-#   make loopa-mem      conventional memory under GLOS against plain DOS (PRD P7)
 #   make loopa-api      API 2.0's conformance: APITEST's cases (tests/api; phase B, docs/v1/phase-b.md)
 #   make loopa-thr      an app's own threads: THRTEST (tests/api/thrtest.c; phase B step 4)
-#   make loopa-mem-page the resident stub in a page of upper memory (docs/upper-memory.md)
-#   make loopa-umaprobe what is in each Loop A machine's upper memory area (U0, read-only)
-#   make loopa-umb      GLOS among UMBs from the chipset (B1: MGA-Glide's umbpci boot)
-#   make loopa-shell    GLOS as the DOS shell: SHELL= boots, AUTOEXEC.BAT, the fallback
 #   make loopa-net      the NE2000s: DHCP, TCP echo, refused under a packet driver
 #   make loopa-ssh      ssh from the host into GLOS in Loop A (runs on the host)
 #   make loopa-m3       M3's exit: the ssh suite (agent, capture, SFTP, glos shot, VECCHK)
@@ -24,10 +18,8 @@
 #                       MGA-Glide's HELLOs (M4a's exit: make loopa-m4a)
 #   make loopa-m4b      loopa-dpmi, djtst205 against CWSDPMI (loopa-djtst), MGA-Glide's DJGPP
 #                       tools (loopa-dpmitools)
-#   make loopa-m4c      loopa-m4b, HDPMI's regression tests against HDPMI32i (loopa-hdpmireg),
-#                       lDebugX on ecm's dpmimini (loopa-ecm), and MGA-Glide's conform and replays,
-#                       GTA, Screamer Rally and DOSBench under GLOS as the shell (loopa-m4c-games,
-#                       tools/m4c-games.sh; M4C_MGA= another MGA-Glide tree)
+#   make loopa-m4c      loopa-m4b, HDPMI's regression tests against HDPMI32i (loopa-hdpmireg) and
+#                       lDebugX on ecm's dpmimini (loopa-ecm)
 #   make loopa-m4d      loopa-m4c, DPMICONF-16 against HDPMI16/16i (loopa-dpmi16), and TPX on RTM
 #                       compiling and running a program (loopa-tpx; BORLAND_DIR, make m4d-inputs)
 #   make loopa-sess     exclusive sessions: what SESSTEST leaves behind, natively and under
@@ -84,7 +76,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-int2f loopa-cache loopa-mem-page loopa-umaprobe loopa-umb sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-hosted loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa loopa-m1 loopa-m2 loopa-hostile loopa-sched loopa-mem loopa-shell loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate loopa-gdb djtst glos-cache m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
                                                 # in every install, for DISK n INSTALL p's upgrade)
 
@@ -875,7 +867,7 @@ build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HA
 build/kernel/GLOSK.BIN: build/kernel/glosk.elf tools/kernelsum.py
 	$(Q)objcopy -O binary $< $@ && python3 tools/kernelsum.py $@
 kernel: build/kernel/GLOSK.BIN
-# ... and packed (tools/packkernel.py): half the size, for a small disk. GLOS.EXE takes either as GLOSK.BIN.
+# ... and packed (tools/packkernel.py): half the size, for a small disk. The loader takes either as GLOSK.BIN.
 build/kernel/GLOSK.PAK: build/kernel/GLOSK.BIN tools/packkernel.py
 	$(Q)python3 tools/packkernel.py $< $@
 
@@ -887,15 +879,6 @@ build/build_id: FORCE
 FORCE:
 .PHONY: FORCE
 
-loopa: all check-deps
-	$(Q)$(DEV) python3 $(RETROGPU)/tools/loopa/run.py --name glos --card $(CARD) \
-	  --exe build/ow/GLOS.EXE --file build/kernel/GLOSK.BIN --args /ROUNDTRIP \
-	  --out $(CURDIR)/out/loopa-$(CARD) --timeout $(LOOPA_TIMEOUT); cat out/loopa-$(CARD)/status
-
-# M1's exit matrix: three machine profiles x raw and HIMEMX boots (tests/loopa/jobs.py).
-loopa-m1: all check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py m1
-
 # M2's exit: the HX tools' lines with and without GLOS, and the hostile
 # programs killed (tests/loopa/jobs.py; JOBS runs at once).
 JOBS ?= 3
@@ -905,14 +888,8 @@ loopa-hostile: all dos-tests check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py hostile -j $(JOBS)
 loopa-sched: all dos-tests check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py sched -j $(JOBS)
-loopa-mem: all dos-tests build/dj/UMAPROBE.EXE build/dj/NESTRM.EXE build/ow/dos/I2FTSR.EXE check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py mem -j $(JOBS)
-# The stub in a page of upper memory (docs/upper-memory.md U1, U2; in loopa-mem too), and U0's probe.
-# The DOS server's 32 KB transfer buffer at the top of conventional memory: a TSR started during an SFTP session
-# goes below it (no hole when it goes), and DOS's allocation strategy is its own again.
-loopa-xfer: all dos-tests check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py xfer -j $(JOBS)
-# API 2.0's conformance (phase B): APITEST as GLOS.EXE /RUN's app, every case of the areas built so far.
+# API 2.0's conformance (phase B): APITEST as an app (GLOS.EXE /RUN's, in the cases' words), every case of the areas
+# built so far.
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
@@ -928,21 +905,9 @@ loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py cdrom -j $(JOBS)
 loopa-thr: all dos-tests build/dj/THRTEST.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py thr -j $(JOBS)
-loopa-mem-page: all dos-tests build/dj/UMAPROBE.EXE build/dj/NESTRM.EXE check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py mem-page -j $(JOBS)
-# B1: GLOS among UMBs from the chipset's shadow RAM (docs/upper-memory.md); needs MGA-Glide's umbpci boot.
-loopa-umb: all dos-tests build/dj/UMAPROBE.EXE build/dj/NESTRM.EXE build/dj/DSKTORT.EXE build/dj/DISKRD.EXE build/dj/LAZYCHK.EXE check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py umb -j $(JOBS)
-loopa-umaprobe: all build/dj/UMAPROBE.EXE check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py umaprobe -j $(JOBS)
-# GLOS leaving with INT 2Fh hooked over by a TSR (in loopa-mem too).
-loopa-int2f: all build/ow/dos/I2FTSR.EXE check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py int2f -j $(JOBS)
 # The disk cache (docs/disk-cache.md C3): needs MGA-Glide's run.py --scratch-hdd.
 loopa-cache: all dos-tests build/dj/DSKTORT.EXE build/dj/DISKRD.EXE build/dj/LAZYCHK.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py cache -j $(JOBS)
-loopa-shell: all check-deps
-	$(Q)$(DEV) python3 tests/loopa/jobs.py shell -j $(JOBS)
 loopa-net: all check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py net -j $(JOBS)
 # On the host: ssh is not in the dev container; jobs.py starts Loop A through it.
@@ -968,17 +933,6 @@ loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE check-deps
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py display -j $(JOBS)
-# Hosted mode's end, step 1 (docs/v1/native-dos.md): the gate's suites run natively; while GLOS.EXE started from DOS
-# is the benches' rescue (step 2 waits), this smoke proves that path hosted: m1 on the bf6 (FreeDOS, GLOS.EXE,
-# glos exit back to DOS), one ssh case (SSH, SFTP and the agent through the real DOS server), and the custom
-# display case on the G400 (an own timing, the EDID override through the real DOS, a BIOS mode set from it).
-# (LOOPA_SUFFIX=-hosted: its runs in folders of their own; ssh-bf6-ne2kpci by the same name in loopa-ssh's lane, at
-# the same time, wrote over its log, and the native case failed "clean done": the mustfix gate, 2026-12-03)
-loopa-hosted: all dos-tests build/dj/APPTEST.EXE build/dj/DEVLIST.EXE build/apps/FETCH.EXE build/dj/NETTEST.EXE \
-              build/apps/EDIT.EXE host-test check-deps
-	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted $(DEV) python3 tests/loopa/jobs.py m1 --profile bf6
-	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted SSH_ONLY=ne2kpci python3 tests/loopa/jobs.py ssh --profile bf6
-	$(Q)LOOPA_NATIVE=0 LOOPA_SUFFIX=-hosted DISPLAY_ONLY=custom python3 tests/loopa/jobs.py display
 # The desktop (M6 step D): the demonstration's windows on the S3 and the G200 against the host's composition.
 loopa-desk: all dos-tests apps host-test check-deps
 	$(Q)python3 tests/loopa/jobs.py desk -j $(JOBS)
@@ -1133,9 +1087,7 @@ loopa-hdpmireg: all dos-tests m4c-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py hdpmireg --profile bf6 --profile 486dx2 --boot default -j $(JOBS)
 loopa-ecm: all dos-tests m4c-inputs check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py ecm --boot default -j $(JOBS)
-loopa-m4c-games: glos-cache check-deps
-	@echo "loopa-m4c-games: hosted GLOS runs are retired (hosted mode's end, step 7a): make gate runs them natively"; exit 2
-loopa-m4c: loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c-games
+loopa-m4c: loopa-m4b loopa-hdpmireg loopa-ecm
 # M4d: DPMICONF-16 against HDPMI16 and HDPMI16i (all six profile and boot combinations), and TPX (Turbo
 # Pascal 7's IDE on Borland's RTM) compiling and running a program, without GLOS and under it.
 loopa-dpmi16: all dos-tests m4d-inputs check-deps
@@ -1149,12 +1101,8 @@ loopa-sess: all dos-tests build/dj/PROFCHK.EXE build/dj/DIRTEST.EXE build/dj/djt
 # M4e's exit: the gate (tools/gate/run.py). Its baselines are cached in $(MGA_CACHE)/glos/gate.
 gate: all dos-tests djtst build/dj/DPMICONF.EXE build/dj/PROFCHK.EXE build/dj/DIRTEST.EXE build/dj/CRASHME.EXE \
       build/dj/LAZYCHK.EXE \
-      m4c-inputs m4d-inputs glos-cache check-deps
+      m4c-inputs m4d-inputs check-deps
 	$(Q)python3 tools/gate/run.py -j $(JOBS)
-
-# gdb attached to the kernel over COM2 (tools/gdb-loopa.sh).
-loopa-gdb: all check-deps
-	$(Q)$(DEV) tools/gdb-loopa.sh
 
 # The M0 survey's own probe (tests/dos/iftest.c): DJGPP, run under CWSDPMI and HDPMI.
 DJENV := env LD_LIBRARY_PATH=$(DJGPP_PREFIX)/hostlib
@@ -1846,17 +1794,6 @@ $(GLOS_RBIL)/.rbil: tools/setup/versions.mk
 	@touch $@
 rbil: $(GLOS_RBIL)/.rbil
 	$(Q)python3 tools/census/rbil.py --rbil $(GLOS_RBIL)
-
-# GLOS for other repos' Loop A jobs (M4c): in the cache the dev container
-# mounts, for LOOPA_EXTRA_ARGS="--boot-cfg glosshell --file $(GLOS_CACHE)/GLOS.EXE=/TEST/GLOS.EXE ..."
-GLOS_CACHE := $(MGA_CACHE)/glos/bin
-glos-cache: all
-	@mkdir -p $(GLOS_CACHE)/direct $(GLOS_CACHE)/keys
-	$(Q)cp build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM $(GLOS_CACHE)/
-	$(Q)cp tests/keys/hostkey $(GLOS_CACHE)/keys/HOSTKEY
-	$(Q)cp tests/keys/AUTHKEYS $(GLOS_CACHE)/keys/AUTHKEYS
-	$(Q)printf '; every program in direct mode (M4C_DIRECT=1, the survey variant glos-direct)\r\n[shell]\r\noptions = /DIRECT\r\n' \
-	    > $(GLOS_CACHE)/direct/GLOS.CFG
 
 clean:
 	rm -rf build out

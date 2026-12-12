@@ -12,8 +12,9 @@ Three kinds of cell (CELLS below):
            itself and judges each run; then again with GLOS_SET=/DIRECT
   program  a program in Loop A (a tools/survey/survey.py suite), with no host
            of its own or with its own (CWSDPMI, DOS/4GW): the baseline, then
-           GLOS as the shell (the glosshell boots) and the same with direct
-           mode forced, each compared with the baseline after
+           under GLOS on a native disk (jobs.py's native_args: GLOS's own
+           shell runs the program, a game's D: beside it) and the same with
+           direct mode forced, each compared with the baseline after
            normalize.toml (status, HX-TEST/HX-IMG/DGL-/MGL- lines as
            multisets, end markers, state hashes, dumped frames pixel for
            pixel); GLOS's own lines judged (GLOS-PANIC and the like fail, a
@@ -30,14 +31,14 @@ Three kinds of cell (CELLS below):
                     screen each time it is asked (M5: up to six times, in
                     whatever mode the program has set), and the program
                     must still end as in the baseline
-  script   a runner that judges itself (tools/m4c-games.sh: MGA-Glide's
-           conform and replays, DOSBench; DOS-GL's loopa-sdl): as the shell,
-           and with direct mode forced (loopa-sdl's baseline too)
+  script   a runner that judges itself (DOS-GL's loopa-sdl): under GLOS, and
+           with direct mode forced (its baseline too)
 Baselines are cached in ~/.cache/mga-glide/glos/gate/ by the program's
 files, its repository's state, the boot, the harness and the 86Box build;
---fresh runs them again. `make glos-cache` must have put this build where
-the runs take it from (make gate does; GLOS_BIN= another such directory,
-inside the cache). Results: out/gate/, with
+--fresh runs them again. GLOS's runs take this tree's build (make gate
+builds it: build/kernel/GLOSK.BIN, the native disk's loader) and the test
+keys (tests/keys); --native is still taken, and changes nothing (hosted
+mode's end: GLOS starts natively only). Results: out/gate/, with
 out/gate/summary.txt; exit status 1 if any part failed. Runs on the host:
 the probes use OpenSSH."""
 import argparse
@@ -70,7 +71,8 @@ MGA = survey.MGA
 DOSGL = survey.DOSGL
 PORTS = survey.PORTS
 CACHE = survey.CACHE
-BIN = os.environ.get("GLOS_BIN", os.path.join(CACHE, "glos", "bin"))      # make glos-cache's (GLOS_CACHE=)
+KERNEL = os.path.join(ROOT, "build", "kernel", "GLOSK.BIN")       # (GLOS's runs': this tree's build, on native disks)
+TEST_KEYS = os.path.join(ROOT, "tests", "keys")
 GATE_CACHE = os.path.join(CACHE, "glos", "gate")
 OUT = os.path.join(ROOT, "out", "gate")
 
@@ -112,8 +114,6 @@ PROGRAMS = [
 
 # script: a runner that judges itself: (cwd, command), its base run too (or GLOS only), extra environment.
 SCRIPTS = [
-    ("m4c", ROOT, ["tools/m4c-games.sh", "conform", "replay", "dosbench"], False,
-     "MGA-Glide's conform 27x4 and replays, DOSBench, under GLOS as the shell (tools/m4c-games.sh)"),
     ("sdl", DOSGL, ["tools/sdl/loopa.sh", "g450"], True, "DOS-GL's loopa-sdl checks; G450"),
 ]
 
@@ -122,14 +122,14 @@ CELLS = [c[0] for c in JOBS] + [p[0] for p in PROGRAMS] + [s[0] for s in SCRIPTS
 # Quake 2 isn't one of the survey's suites: its map run, as DOS-GL's runner does it.
 survey.SUITES.setdefault("quake2", dict(kind="script", cwd=PORTS, cmd=["tools/quake/run.sh", "quake2", "g450"]))
 
-# --native (N7, docs/v1/native-dos.md; the owner, 2026-11-29: the census gate's games on native GLOS): each program's
-# GLOS runs on a native disk (tests/loopa/jobs.py's native_args: its files and RUN.BAT's lines, GLOS's own shell in
-# place of GLOS as DOS's shell, a game's D: beside it), its baselines still plain DOS's; a game's own runner (GLQuake,
-# Half-Life, PrBoom) gives its run.py call (RetroGPU's run.py: LOOPA_ARGS_OUT) and that is made native the same way;
-# HIMEMX boots are not native runs (said, not failed). Quake 2 natively is its map run with no DOSLFN (GLOS's
-# own DOS answers 71A0h) and its console to C:\OUT\Q2OUT.TXT, which must not say "Long file name support not
-# detected" (q2dos's Sys_DetectLFN, seen in a hosted FreeDOS run): GLOS's long names, by a real program.
-NATIVE = True                                   # (hosted mode's end, step 7a, 2026-12-11: native only; --native kept)
+# Native runs (N7, docs/v1/native-dos.md; the owner, 2026-11-29: the census gate's games on native GLOS; the only
+# way since hosted mode's end): each program's GLOS runs on a native disk (tests/loopa/jobs.py's native_args: its
+# files and RUN.BAT's lines, GLOS's own shell in place of GLOS as DOS's shell, a game's D: beside it), its baselines
+# still plain DOS's; a game's own runner (GLQuake, Half-Life, PrBoom) gives its run.py call (RetroGPU's run.py:
+# LOOPA_ARGS_OUT) and that is made native the same way; HIMEMX boots are not native runs (said, not failed).
+# Quake 2 is its map run with no DOSLFN (GLOS's own DOS answers 71A0h) and its console to C:\OUT\Q2OUT.TXT, which
+# must not say "Long file name support not detected" (q2dos's Sys_DetectLFN, seen in a hosted FreeDOS run):
+# GLOS's long names, by a real program.
 sys.path.insert(0, os.path.join(ROOT, "tests", "loopa"))
 import jobs as loopa_jobs  # noqa: E402
 Q2_NATIVE = dict(kind="run", cwd=PORTS, args=[
@@ -273,13 +273,23 @@ def slack(spec):
     return ["--timeout", "%d" % (t * 1.5)]
 
 
+def direct_cfg():
+    """GLOS.CFG for the forced-direct runs: every program in direct mode (IOPL 3, M4e), in out/gate."""
+    path = os.path.join(OUT, "direct", "GLOS.CFG")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", newline="") as f:
+        f.write("; every program in direct mode (the gate's forced-direct runs)\r\n[shell]\r\noptions = /DIRECT\r\n")
+    return path
+
+
 def glos_args(boot, direct=False):
-    a = ["--boot-cfg", "glosshell" + ("-himemx" if boot == "himemx" else ""),
-         "--file", BIN + "/GLOS.EXE=/TEST/GLOS.EXE", "--file", BIN + "/GLOSK.BIN=/TEST/GLOSK.BIN"]
-    # (without GLOS's own COMMAND.COM beside it: as DOS's shell GLOS has the DOS's COMMAND.COM under it here, which
-    # runs the programs as it does in the baselines: docs/v1/shell.md, S4d)
+    """A GLOS run's arguments, in the words jobs.py's native_args makes a native disk of (run_program): the glosshell
+    boot (GLOS's own shell runs the program's lines there), the kernel in C:\\TEST. (boot: the baseline's; only
+    "default" comes here, a native run having no DOS of its own to set up: program_job.)"""
+    del boot
+    a = ["--boot-cfg", "glosshell", "--file", KERNEL + "=/TEST/GLOSK.BIN"]
     if direct:
-        a += ["--file", BIN + "/direct/GLOS.CFG=/TEST/GLOS.CFG"]
+        a += ["--file", direct_cfg() + "=/TEST/GLOS.CFG"]
     return a
 
 
@@ -307,14 +317,14 @@ def run_program(job, spec, args, dest, during=None):
     os.makedirs(dest)
     env = dict(os.environ, MGA_DOCKER_NETWORK="host")
     env.pop("MGA_CARD", None)
-    if NATIVE and not env.get("MGA_EXTRA_DIR"):
+    if not env.get("MGA_EXTRA_DIR"):
         env["MGA_EXTRA_DIR"] = ROOT             # (the native disk is this tree's: run.py's container must see it)
     name = "gate-" + os.path.relpath(dest, OUT).replace(os.sep, "-")      # (unique: runs go in parallel)
     img = None
     if spec["kind"] == "run":
         out = os.path.join(MGA, "out", "gate", name)
         run_args = spec["args"] + args
-        if NATIVE and "--boot-cfg" in args:     # (a GLOS run: natively, from GLOS's own disk; a baseline as it is)
+        if "--boot-cfg" in args:                # (a GLOS run: from GLOS's own native disk; a baseline as it is)
             run_args = loopa_jobs.native_args(name, run_args, own_shell=True, cwd=spec["cwd"])
             img = run_args[run_args.index("--hdd") + 1]
         cmd = [os.path.join(MGA, "tools/dev"), "python3", os.path.join(MGA, "tools/loopa/run.py"),
@@ -324,7 +334,7 @@ def run_program(job, spec, args, dest, during=None):
         env.update(MGAHAL_DIR=MGA, NAME=name, LOOPA_EXTRA_ARGS=" ".join(shlex.quote(a) for a in args))
         cmd = spec["cmd"]
     cwd = spec["cwd"]
-    if NATIVE and spec["kind"] == "script" and "--boot-cfg" in args:
+    if spec["kind"] == "script" and "--boot-cfg" in args:
         # (a game's own runner natively: its run.py call written out instead of made (LOOPA_ARGS_OUT), those
         # arguments made a native disk's, and run.py run with them here, its results this gate's own)
         argf = os.path.join(OUT, name + ".args.json")
@@ -351,7 +361,7 @@ def run_program(job, spec, args, dest, during=None):
     for sub in ("", "files"):                   # frames the program dumped (not run.py's screenshots)
         d = os.path.join(out, sub)
         for fn in os.listdir(d) if os.path.isdir(d) else []:
-            if fn.lower().endswith((".png", ".ppm") + ((".txt",) if NATIVE and sub else ())) \
+            if fn.lower().endswith((".png", ".ppm") + ((".txt",) if sub else ())) \
                     and not fn.startswith("screen-") and not fn.endswith(".diff.png"):
                 shutil.copyfile(os.path.join(d, fn), os.path.join(dest, fn))
     if spec["kind"] == "script" and not img:
@@ -493,9 +503,9 @@ def jobs_cell(name, args, direct, jobs_n):
 def program_job(cell, job, spec, boot, kill_at, fresh, direct):
     d = os.path.join(OUT, cell, job, boot)
     res = []
-    if NATIVE and cell == "quake2":
+    if cell == "quake2":
         spec = Q2_NATIVE
-    if NATIVE and boot != "default":
+    if boot != "default":
         return [("%s/%s/%s" % (cell, job, boot), True, "not a native run (a DOS's own set-up, %s)" % boot)]
     how = baseline(job, spec, boot, os.path.join(d, "base"), fresh)
     base_st = read(os.path.join(d, "base", "status")).strip()
@@ -506,7 +516,7 @@ def program_job(cell, job, spec, boot, kill_at, fresh, direct):
         bad, reports = glos_trouble(read(os.path.join(d, variant, "serial.log")))
         res.append(("%s/%s/%s/%s" % (cell, job, boot, variant), not diffs and not bad,
                     "; ".join(diffs + bad + reports) or "same"))
-        if NATIVE and cell == "quake2" and variant == "glos":  # (GLOS's own long names, as q2dos finds them)
+        if cell == "quake2" and variant == "glos":  # (GLOS's own long names, as q2dos finds them)
             q2 = read(os.path.join(d, variant, "Q2OUT.TXT"))
             res.append(("%s/%s/lfn" % (cell, job), bool(q2.strip()) and LFN_WARNING not in q2,
                         "no console output" if not q2.strip() else "%r said" % LFN_WARNING if LFN_WARNING in q2
@@ -523,8 +533,8 @@ def program_job(cell, job, spec, boot, kill_at, fresh, direct):
         (["no kill %gs into it (did it end first?)" % kill_at] if k < 0 else []) + bad + reports) or "killed, clean"))
     port = free_port()
     probe = run_program(job, spec, glos_args(boot) + slack(spec) + [
-        "--net", "ne2kpci", "--net-fwd", "%d:22" % port, "--file", BIN + "/keys/HOSTKEY=/TEST/KEYS/HOSTKEY",
-        "--file", BIN + "/keys/AUTHKEYS=/TEST/KEYS/AUTHKEYS"], os.path.join(d, "probe"), during=Probe(port))
+        "--net", "ne2kpci", "--net-fwd", "%d:22" % port, "--file", os.path.join(TEST_KEYS, "hostkey") + "=/TEST/KEYS/HOSTKEY",
+        "--file", os.path.join(TEST_KEYS, "AUTHKEYS") + "=/TEST/KEYS/AUTHKEYS"], os.path.join(d, "probe"), during=Probe(port))
     ok, what = probe.judge()
     json.dump({"replies": probe.replies, "fails": probe.fails, "shots": probe.shots},
               open(os.path.join(d, "probe", "probe.json"), "w"), indent=1)
@@ -542,11 +552,7 @@ def script_cell(name, cwd, cmd, with_base, direct):
     outs = {}
     for v in variants:
         env = dict(os.environ, MGAHAL_DIR=MGA)
-        env.pop("M4C_DIRECT", None)
-        if name == "m4c":
-            if v == "direct":
-                env["M4C_DIRECT"] = "1"
-        elif v != "base":
+        if v != "base":
             env["LOOPA_EXTRA_ARGS"] = " ".join(shlex.quote(a) for a in glos_args("default", v == "direct"))
         p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
         os.makedirs(os.path.join(OUT, name), exist_ok=True)
@@ -578,10 +584,8 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=3, help="Loop A runs at once")
     ap.add_argument("--fresh", action="store_true", help="run the baselines again, cached or not")
     ap.add_argument("--no-direct", action="store_true", help="leave out the forced-direct runs")
-    ap.add_argument("--native", action="store_true", help="GLOS's runs on native disks (N7; LOOPA_NATIVE=1 too)")
+    ap.add_argument("--native", action="store_true", help="taken and ignored: GLOS's runs are on native disks always")
     a = ap.parse_args()
-    global NATIVE
-    NATIVE = True                               # (step 7a: the glosshell boots are gone from RetroGPU's Loop A)
     if a.action == "list":
         for c in JOBS:
             print("  %-16s jobs     %s" % (c[0], c[3]))
@@ -592,9 +596,9 @@ def main():
         return 0
     if not shutil.which("ssh"):
         raise SystemExit("gate: the probes need OpenSSH's ssh (run on the host)")
-    for f in ("GLOS.EXE", "GLOSK.BIN", "direct/GLOS.CFG", "keys/HOSTKEY", "keys/AUTHKEYS"):
-        if not os.path.exists(os.path.join(BIN, f)):
-            raise SystemExit("gate: no %s in %s (make glos-cache)" % (f, BIN))
+    for f in (KERNEL, os.path.join(TEST_KEYS, "hostkey"), os.path.join(TEST_KEYS, "AUTHKEYS")):
+        if not os.path.exists(f):
+            raise SystemExit("gate: no %s (make gate builds GLOS first)" % f)
     want = [c for c in (a.cell or CELLS) if c not in a.skip]
     os.makedirs(OUT, exist_ok=True)
     began = time.time()

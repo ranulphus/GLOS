@@ -15,9 +15,9 @@ linear space (mm-kernel-lin) or vif-stuck: the faults that make no other noise. 
 LOOPA_MAX_VMS's slots as every run's are (run.py), and nothing starts while a merge gate runs on this machine
 (SMOKE_FORCE=1 starts anyway).
 
-A profile runs in a process of its own (--one NAME), LOOPA_NATIVE=1 set for it (jobs.py reads it when it is
-imported). Every profile boots natively (hosted mode's end, step 6: docs/v1/native-dos.md); the two "native-"
-ones also run the DOS personality's checks (NDOSTEST, DOSDIFF, CONTEST), once on each machine."""
+A profile runs in a process of its own (--one NAME). Every profile boots natively, as every Loop A run does since
+hosted mode's end (docs/v1/native-dos.md); the two "native-" ones also run the DOS personality's checks (NDOSTEST,
+DOSDIFF, CONTEST), once on each machine."""
 import argparse
 import concurrent.futures
 import os
@@ -31,7 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 
-# name: (machine, network card, display card, desktop bits or 0, the DOS checks, sound, GLOS.EXE's flags); all native
+# name: (machine, network card, display card, desktop bits or 0, the DOS checks, sound, the loader's flags)
 PROFILES = {
     "bf6-g400": ("bf6", "ne2kpci", "g400", 32, False, None, ""),
     "bf6-vbe8": ("bf6", "ne2kpci", "vbe", 8, False, None, ""),
@@ -68,7 +68,7 @@ def gate_running():
 
 class Profile:
     def __init__(self, name):
-        import jobs                             # (here: LOOPA_NATIVE is set for a native one before this)
+        import jobs
         self.jobs = jobs
         self.name = name
         (self.machine, self.net, self.vcard, self.bits, self.dos, self.sound, self.flags) = PROFILES[name]
@@ -369,7 +369,7 @@ def main():
     os.makedirs(keys, exist_ok=True)
     for src, dst in (("hostkey", "HOSTKEY"), ("AUTHKEYS", "AUTHKEYS")):
         shutil.copyfile(os.path.join(ROOT, "tests", "keys", src), os.path.join(keys, dst))
-    import jobs                                 # (the parent's: not native, only its in_dev here)
+    import jobs                                 # (the parent's: only its in_dev here)
     mk = subprocess.run(jobs.in_dev(["sh", "-c", "python3 tools/ndos/nfloppy.py %s --keys out/smoke-keys --size %d --quiet "
                                      "&& MTOOLS_SKIP_CHECK=1 mdir -i %s ::/ | grep \"bytes free\"" % (img, FLOPPY_KB, img)]),
                         cwd=ROOT, capture_output=True)
@@ -384,10 +384,8 @@ def main():
         time.sleep(60)
 
     def one(n):
-        env = dict(os.environ)
-        env["LOOPA_NATIVE"] = "1"               # (every profile native: hosted mode's end, step 6)
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "--one", n]
-                           + (["--steps", a.steps] if a.steps else []), env=env, capture_output=True, text=True)
+                           + (["--steps", a.steps] if a.steps else []), capture_output=True, text=True)
         return n, p.returncode, p.stdout + p.stderr[-2000:]
 
     results = []

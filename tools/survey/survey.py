@@ -51,13 +51,9 @@ VARIANTS = {
     "hdpmi32i": ["--file", HX + "/HDPMI32I.EXE=/HX/HDPMI32I.EXE", "--pre", "HDPMI32I -r"],
     # Diagnosis only (not in the default set): HDPMI reporting less free memory (-n).
     "hdpmi32i-n": ["--file", HX + "/HDPMI32I.EXE=/HX/HDPMI32I.EXE", "--pre", "HDPMI32I -r -n"],
-    # GLOS as the shell (M4c): every program runs in its system VM, with GLOS as the DPMI host. `make
-    # glos-cache` puts the build in the cache first.
-    "glos": ["--boot-cfg", "glosshell", "--file", CACHE + "/glos/bin/GLOS.EXE=/TEST/GLOS.EXE",
-             "--file", CACHE + "/glos/bin/GLOSK.BIN=/TEST/GLOSK.BIN"],
 }
-# The same with every program in direct mode (IOPL 3, M4e): GLOS.CFG's [shell] options = /DIRECT.
-VARIANTS["glos-direct"] = VARIANTS["glos"] + ["--file", CACHE + "/glos/bin/direct/GLOS.CFG=/TEST/GLOS.CFG"]
+# (GLOS's own variants, glos and glos-direct, GLOS as DOS's shell, went with hosted mode (its end, step 7b): GLOS runs
+# these suites' programs natively in tools/gate/run.py, which takes their jobs from here.)
 # The INT 21h census (docs/v1/native-dos.md, N0): CENSUS.EXE resident first, on plain DOS, counting the DOS
 # services each program asks for (tools/census/census.c; its lines in serial.log, tools/census/report.py). With
 # -lfn, DOSLFN under it, so that long-name calls reach it (DOSLFN started later, as Half-Life's runner does,
@@ -159,10 +155,6 @@ def jobs(suite):
 
 def run_job(name, spec, variant):
     """Run one job in one variant; copies its results to out/survey/NAME/VARIANT/."""
-    if variant.startswith("glos"):              # (hosted mode's end, step 7a, 2026-12-11: GLOS as DOS's shell, the
-        print("survey: %s/%s: hosted GLOS runs are retired (RetroGPU's glosshell boots are gone); "   # glosshell boot,
-              "tools/gate/run.py runs GLOS natively" % (name, variant), file=sys.stderr)   # is no more)
-        return None
     dest = os.path.join(OUT, name, variant)
     shutil.rmtree(dest, ignore_errors=True)
     env = dict(os.environ)
@@ -284,7 +276,7 @@ def main():
     if a.action == "diff":
         bad = 0
         for name, _ in all_jobs(a.suite or list(SUITES)):
-            for v in a.variant or ["glos"]:
+            for v in a.variant or [v for v in DEFAULT_VARIANTS if v != "base"]:
                 c = compare(name, v)
                 bad += c != "same"
                 print("  %-26s %-9s %s" % (name, v, c))
