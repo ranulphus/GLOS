@@ -11677,11 +11677,11 @@ def api_sec_case(profile, vcard, card, machine=False):
         ran("grants", other)
         checks["grants-other"] = case("sec-grants").startswith("1 r=19 ")
         ran("grant", other)
-        checks["grant-other"] = case("sec-grant").startswith("1 r=19 ")
+        checks["grant-other"] = case("sec-grant") == "1 r=19"
         ran("grant-bad")
         checks["grant-bad"] = case("sec-grant-bad").startswith("1 ")
         ran("grant")
-        checks["grant-no-desk"] = case("sec-grant").startswith("1 r=19 ") and "GLOS-SECRETS grant prog=CHAT" not in agent.log()
+        checks["grant-no-desk"] = case("sec-grant") == "1 r=19" and "GLOS-SECRETS grant prog=CHAT" not in agent.log()
         ran("store")                            # (phase D) the store itself: open, no master password yet
         checks["store-open"] = case("sec-store").startswith("1 r=0 state=1 password=0")
         ran("store-pw", other)                  # its password's change is not for another's program to ask
@@ -11742,16 +11742,16 @@ def api_sec_case(profile, vcard, card, machine=False):
         p = grant_asks("grant")
         checks["grant-asked"] = '"Secrets"' in agent.ssh("glos desk")[1]
         agent.ssh("glos key 0x01")              # Esc: no
-        checks["grant-no"] = case("sec-grant").startswith("1 r=19 ") and " grants=0 " in stat()
+        checks["grant-no"] = case("sec-grant") == "1 r=19" and " grants=0 " in stat()
         p.wait(timeout=120)
         p = grant_asks("grant")
         agent.ssh("glos key 0x1C")              # Enter: yes
-        checks["grant-yes"] = case("sec-grant").startswith("1 r=0") and " grants=1 " in stat() \
+        checks["grant-yes"] = case("sec-grant") == "1 r=0" and " grants=1 " in stat() \
             and logged("GLOS-SECRETS grant prog=CHAT.EXE name=wifi allow=1 r=0")
         p.wait(timeout=120)
         p = grant_asks("deny")
         agent.ssh("glos key 0x1C")
-        checks["deny-yes"] = case("sec-grant").startswith("1 r=0") and " grants=0 " in stat() \
+        checks["deny-yes"] = case("sec-grant") == "1 r=0" and " grants=0 " in stat() \
             and logged("GLOS-SECRETS grant prog=CHAT.EXE name=wifi allow=0 r=0")
         p.wait(timeout=120)
         rc, o, _ = agent.ssh("glos secrets password nope -")
