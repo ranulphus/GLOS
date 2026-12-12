@@ -690,6 +690,36 @@ The owner's answer for screensavers on non-Matrox cards. It reaches further than
 - **What it opens:** 3D games on the CPU alone, on a PC with no card GLOS drives. A Haswell-class CPU's single core
   with SSE2 should play the 1997-2000 games at 640x480, which the route's new ceiling (phase H) takes in.
 
+## Planned next, beyond the phases above (the owner's, 2026-12)
+
+Work the owner has asked for, with its plan to be made jointly where a card's own code is DOS-GL's (the HAL in
+RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
+
+- **Hardware video: overlays first, then decode acceleration (the owner, 2026-12-12: "Yes please add it to the
+  roadmap").** The split: the HAL (DOS-GL) programs each family's video overlay (the back-end scaler: YUV frames
+  scaled and converted to the screen's colours on their way out) and, where a card has it, decode help (MPEG-2
+  IDCT or motion compensation: the Rage 128 and Radeon family, GeForce4 MX onwards, some S3 and SiS parts), behind
+  one interface; GLOS owns everything about sharing it: an app's API (a video surface, frames queued, the card's
+  abilities), the overlay's place on the desktop (following its window, clipped by the windows over it by colour
+  key or clip list, hidden with it, handed over when a full-screen program takes the card), one owner at a time
+  and taken back from a program that ends, the frames' memory (VRAM, with DOS-GL's VRAM lending, and DMA pages), and
+  the Player's side (demuxing, the decode path, sound and picture kept together by the mixer's clock, a software
+  path where a card has neither). The overlay comes first: nearly every card of the era has one, and the scaling and
+  colour conversion it takes off the CPU are most of the win (a Pentium II decodes MPEG-2 in software if it isn't
+  also converting and scaling every pixel). Decode acceleration after, family by family. A joint plan with DOS-GL,
+  starting with the benches' families.
+- **Windowed GL on every card (the owner, 2026-12-10):** GLOS's GPU/GLWIN windows beyond the Matrox at 16 bits,
+  for every DOS-GL family; a joint plan with DOS-GL, its VRAM lending part of it.
+- **Software FM (the owner, 2026-12-11):** a soft OPL3 (ymfm's, in C) for cards with no FM chip, GLOS's MIDI and DOS
+  programs' FM music, only where the CPU can afford it (docs/v1/soft-fm-plan.md; branch softfm, its CPU floor from
+  the benches still to set).
+- **Machines as fast as the system VM for DOS-GL (the owner, 2026-12-11: "Fix machines instead"):** DOS-GL's
+  write-combining rings and AGP in a machine (N6g.6c).
+- **Virtual memory (the owner, 2026-12-12):** paging out, with a disk swap file and spare VRAM (a region GLOS owns
+  and guards, paged out before a program takes the whole card) as backing stores.
+- **Intel GMA 900/950 laptops (DOS-GL's plan, approved 2026-12-11):** GLOS's parts: a page list whose physical pages
+  outlive a machine, and the integrated graphics as a machine's card.
+
 ## Testing, throughout: three tiers
 
 The owner's choices (2026-11-06): 86Box's speed must not make suites hours long, so tests go host first, with a
