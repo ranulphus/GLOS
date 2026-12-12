@@ -57,6 +57,22 @@ int main(void)
     CHECK(ss_count(&s, SS_SECRET) == 3 && ss_count(&s, SS_GRANT) == 1);
     CHECK(ss_remove(&s, SS_SECRET, "CHAT.EXE", "host1") == 0 && ss_remove(&s, SS_SECRET, "CHAT.EXE", "host1") == -1);
     CHECK(ss_count(&s, SS_SECRET) == 2 && ss_get(&s, SS_SECRET, "*", "wifi", v, sizeof v, &n) == 0 && n == 6);
+    {   /* (API 2.26) Walked: every record once, its kind, owner and name, in the store's order. */
+        u32 at = 0, seen = 0;
+        int kind, k;
+        char o[SS_NAME_MAX + 1], nm[SS_NAME_MAX + 1];
+        for (k = 0; ss_next(&s, &at, &kind, o, nm) == 0 && k < 10; k++) {
+            if (kind == SS_SECRET && !strcmp(o, "TERM.EXE") && !strcmp(nm, "host1"))
+                seen |= 1;
+            else if (kind == SS_SECRET && !strcmp(o, "*") && !strcmp(nm, "wifi"))
+                seen |= 2;
+            else if (kind == SS_GRANT && !strcmp(o, "CHAT.EXE") && !strcmp(nm, "wifi"))
+                seen |= 4;
+            else
+                seen |= 8;
+        }
+        CHECK(k == 3 && seen == 7 && at == s.len && ss_next(&s, &at, &kind, o, nm) == -1);
+    }
     CHECK(ss_put(&s, SS_SECRET, "", "x", v, 1) == -2 && ss_put(&s, SS_SECRET, "A.EXE", "", v, 1) == -2);
     CHECK(ss_put(&s, SS_SECRET, "A.EXE", "x", big, SS_VALUE_MAX + 1) == -2 && ss_put(&s, SS_SECRET, "A.EXE", "x", big, 0) == 0);
     CHECK(ss_put(&s, SS_SECRET, "A.EXE", "0123456789012345678901234567890123456789012345678901234567890123", v, 1) == -2);

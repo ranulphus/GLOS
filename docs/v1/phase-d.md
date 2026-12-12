@@ -616,8 +616,11 @@ The steps:
   refused the change, the store locked after a restart with one); Loop A `control-secrets` (a master password
   set in the dialog, typed twice, then taken away with the old one: the page's lines say each state); the
   page's shot in `control`; the control suite (its walk counts the page).
-- **Not done:** the shared secrets' grants (which program may use which name) as a list on the page; today
-  `glos secrets allow|deny` over SSH alone.
+- **The grants as a list** (2026-12-11, API 2.26): under the store's state, each shared secret and the programs
+  allowed it (and grants made ahead of a secret); Allow a program... (the program from the Start menu's entries or
+  typed, the secret from the list or typed) and Take away, each asked of the user in GLOS's own window before it
+  is done (SECRETS's GRANT). The list is read only while the store is open (a locked one is not asked for by
+  merely opening the page). Tests: host `control-grants`; Loop A `control-secrets` (allowed and taken away).
 
 ## Where phase D stands (2026-11-18)
 
@@ -627,7 +630,7 @@ The steps:
 | **D2** the tray | GLOS's own icons (volume, network, pads, a remote session), its notifications (a pad, the network, an app not answering, a scheduled run that failed, a disk nearly full: the shell's), the overflow, the held count | (nothing) |
 | **D3** the Start menu | Apps, pins and tiles, the most used, search (apps, settings, files by name), Power, tiles dragged; tiles' groups and sizes (2026-12-11) | (nothing) |
 | **D4** the wallpaper | A picture in four styles, drawn by the shell | (its chooser and preview are D5's, done) |
-| **D5** the Control Panel | The page list and search; the desktop's look and Choose...; the card and its own modes; the network, USB and pads as they are; places to try keys, mouse and sound; the clock set by hand or by the server, the time zone by place; the services' list and the startup programs'; USB as a tree; the pads' mapping; the Secrets page (the store's state, Unlock, the master password in GLOS's own dialog) | The shared secrets' grants as a list (the pads' mapping by pressing, and icons in the list: done 2026-12-11) |
+| **D5** the Control Panel | The page list and search; the desktop's look and Choose...; the card and its own modes; the network, USB and pads as they are; places to try keys, mouse and sound; the clock set by hand or by the server, the time zone by place; the services' list and the startup programs'; USB as a tree; the pads' mapping; the Secrets page (the store's state, Unlock, the master password in GLOS's own dialog) | (nothing: the pads' mapping by pressing, icons in the list, the shared secrets' grants as a list: done 2026-12-11) |
 | **D6** savers | The kernel runs a saver's program and falls back to the blank one; STARS, PIPES, TEXT, OBJECTS and MAZE (the five of the plan), on any card and at 8, 16 and 32 bits (DOS-GL 1.7); the Control Panel's preview; the text saver's word, the savers' speed and detail | (the pipes' joints and such: not planned); their speed measured where the software renderer draws them |
 | **D7** background apps | `[services] run`, started again when they end, `glos services`, refused if no app | A folder or a user for each |
 | **D8** the task manager | Monitor's Services page with Stop and Start; Switch To; the Windows page with Go To; each app's share of the processor | Sessions and streams; SYS's structures for NET, AUDIO and USB |

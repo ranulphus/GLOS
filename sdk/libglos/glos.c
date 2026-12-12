@@ -1418,6 +1418,23 @@ int glos_secret_remove(const char *name, unsigned flags)
     return raw(GLOS_SECRETS_REMOVE, &q, 0);
 }
 
+int glos_secrets_grants(char *list, unsigned room, unsigned *length)
+{
+    struct glos_secrets_grants q = { sizeof q, (unsigned)list, room ? room - 1 : 0, 0 };
+    int r = raw(GLOS_SECRETS_GRANTS, &q, 0);
+    if (room)
+        list[q.length < room - 1 ? q.length : room - 1] = 0;
+    if (length)
+        *length = q.length;
+    return r;
+}
+
+int glos_secrets_grant(const char *program, const char *name, int allow)
+{
+    struct glos_secrets_grant q = { sizeof q, (unsigned)program, (unsigned)name, allow ? 1u : 0u };
+    return raw(GLOS_SECRETS_GRANT, &q, 0);
+}
+
 int glos_cache(unsigned address, unsigned bytes, unsigned type)
 {
     struct glos_cache q = { sizeof q, address, bytes, type };

@@ -1,0 +1,28 @@
+#host-only (the host shim's made-up store: wifi with Chat allowed, and mail; control-secrets has GLOS's own window)
+# The Secrets page's grants (apps/control/status.c; API 2.26, the owner's "finish the shell", 2026-12-11): each
+# shared secret and the programs allowed it; Allow a program... (the program and the secret typed: here the shim
+# says yes, on GLOS its own window asks) lets Notepad use mail; Take away on the first row stops Chat using wifi.
+run CONTROL.EXE secrets
+wait "Control Panel"
+shot grants-page "Control Panel"
+key alt+a
+wait "Allow a Program"
+type notepad.exe
+key alt+s
+type mail
+shot grants-allow "Allow a Program"
+key enter
+gone "Allow a Program"
+pause 500
+key shift+tab
+key home
+key alt+t
+pause 500
+shot grants-after "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL secrets grants rows=2
+expect SHIM secrets grant NOTEPAD.EXE mail 1
+expect CONTROL secrets allow notepad.exe mail r=0
+expect SHIM secrets grant CHAT.EXE wifi 0
+expect CONTROL secrets deny CHAT.EXE wifi r=0

@@ -128,6 +128,21 @@ u32 ss_count(const struct secstore *s, int kind)
     return n;
 }
 
+int ss_next(const struct secstore *s, u32 *at, int *kind, char owner[SS_NAME_MAX + 1], char name[SS_NAME_MAX + 1])
+{
+    const u8 *r;
+    u32 ol, nl;
+    if (*at + 5 > s->len || *at + rec_len(s->b + *at) > s->len)
+        return -1;
+    r = s->b + *at;
+    ol = r[1] > SS_NAME_MAX ? SS_NAME_MAX : r[1], nl = r[2] > SS_NAME_MAX ? SS_NAME_MAX : r[2];
+    *kind = r[0];
+    memcpy(owner, r + 5, ol), owner[ol] = 0;
+    memcpy(name, r + 5 + r[1], nl), name[nl] = 0;
+    *at += rec_len(r);
+    return 0;
+}
+
 /* ---- the file */
 
 static void put32(u8 *p, u32 v) { p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = (u8)(v >> 24); }

@@ -205,19 +205,66 @@ int secrets_remove(const char *owner, const char *name)
     return r;
 }
 
+/* (API 2.26, GLOS's review) A name fit for the store's lines: 1 to max bytes, none of them a control character
+   (the grants' list is tab- and line-separated), nor a path's separator where it is a program's file name. Too
+   long is refused, never cut. */
+static int fit(const char *t, u32 max, int file)
+{
+    u32 i;
+    for (i = 0; t[i]; i++)
+        if ((u8)t[i] < 0x20 || t[i] == 0x7F || (file && (t[i] == '\\' || t[i] == '/' || t[i] == ':')))
+            return 0;
+    return i >= 1 && i <= max;
+}
+
+int secrets_grant_fit(const char *prog, const char *name) { return fit(prog, 12, 1) && fit(name, SS_NAME_MAX, 0); }
+
 int secrets_grant(const char *prog, const char *name, int on)
 {
+    char p[13];
+    u32 i;
     int r;
+    if (!fit(prog, 12, 1) || !fit(name, SS_NAME_MAX, 0))
+        return SEC_E_LONG;
+    for (i = 0; prog[i]; i++)                   /* (as an app's program is named: its file's, in capitals) */
+        p[i] = prog[i] >= 'a' && prog[i] <= 'z' ? (char)(prog[i] - 32) : prog[i];
+    p[i] = 0;
     lock();
     if ((r = usable()) == 0) {
         if (on)
-            r = ss_put(&s.st, SS_GRANT, prog, name, 0, 0) == 0 ? 0 : SEC_E_ROOM;
+            r = ss_put(&s.st, SS_GRANT, p, name, 0, 0) == 0 ? 0 : SEC_E_ROOM;
         else
-            r = ss_remove(&s.st, SS_GRANT, prog, name) == 0 ? 0 : SEC_E_NONE;
+            r = ss_remove(&s.st, SS_GRANT, p, name) == 0 ? 0 : SEC_E_NONE;
         if (r == 0)
             changed();
     }
     unlock();
+    kprintf("GLOS-SECRETS grant prog=%s name=%s allow=%d r=%d\n", p, name, on ? 1 : 0, r);
+    return r;
+}
+
+int secrets_list(char *out, u32 room, u32 *len)
+{
+    u32 at = 0, n = 0;
+    int kind, r;
+    char o[SS_NAME_MAX + 1], nm[SS_NAME_MAX + 1], line[2 * SS_NAME_MAX + 8];
+    lock();
+    if ((r = usable()) == 0)
+        while (ss_next(&s.st, &at, &kind, o, nm) == 0) {
+            u32 k;
+            if (kind == SS_SECRET && !strcmp(o, "*"))
+                k = (u32)ksnprintf(line, sizeof line, "S\t%s\n", nm);
+            else if (kind == SS_GRANT)
+                k = (u32)ksnprintf(line, sizeof line, "G\t%s\t%s\n", o, nm);
+            else
+                continue;                       /* (an app's own secrets: nobody's business) */
+            if (n + k <= room)
+                memcpy(out + n, line, k);
+            n += k;
+        }
+    unlock();
+    memset(o, 0, sizeof o), memset(nm, 0, sizeof nm), memset(line, 0, sizeof line);
+    *len = n;
     return r;
 }
 

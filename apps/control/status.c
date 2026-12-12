@@ -674,6 +674,78 @@ void status_add_display(struct gui_window *win, struct gui_widget *page)
 static struct gui_widget *sec_line, *sec_unlock, *sec_change;
 static unsigned sec_state = 99, sec_has = 99;
 
+/* (API 2.26; the owner's "finish the shell", 2026-12-11) The shared secrets and which programs may use each: a row
+   for each grant, and one for a secret nobody has been let use. Read only while the store is open (a locked one
+   would be asked for at once). Allow a program... and Take away change one: GLOS asks the user for a yes in its
+   own window first, which the call waits for. */
+static struct gui_widget *gr_list, *gr_allow, *gr_take, *gr_line;
+
+static void grants_load(void)
+{
+    static char list[4096];
+    char *p, *q;
+    unsigned len = 0, rows = 0;
+    if (!gr_list)
+        return;
+    gui_list_clear(gr_list);
+    if (sec_state != GLOS_STORE_OPEN || glos_secrets_grants(list, sizeof list, &len) != 0) {
+        gui_set_text(gr_line, sec_state == GLOS_STORE_LOCKED
+                     ? GUI_T("Unlock the store to see which programs may use its shared secrets.") : "");
+        gui_enable(gr_allow, 0), gui_enable(gr_take, 0);
+        return;
+    }
+    gui_set_text(gr_line, GUI_T("Shared secrets, and the programs you let use each:"));
+    for (p = list; *p; p = q) {                 /* each shared secret, then its grants under it */
+        char name[64];
+        int any = 0;
+        q = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p);
+        if (p[0] != 'S' || p[1] != '\t' || q - p - 2 >= (int)sizeof name)
+            continue;
+        snprintf(name, sizeof name, "%.*s", (int)(q - p - 2 - (q[-1] == '\n')), p + 2);
+        {
+            char *g, *h;
+            for (g = list; *g; g = h) {
+                char prog[16], gname[64], *t;
+                h = strchr(g, '\n') ? strchr(g, '\n') + 1 : g + strlen(g);
+                if (g[0] != 'G' || g[1] != '\t' || !(t = memchr(g + 2, '\t', (size_t)(h - g - 2))) || t - g - 2 > 12)
+                    continue;
+                snprintf(prog, sizeof prog, "%.*s", (int)(t - g - 2), g + 2);
+                snprintf(gname, sizeof gname, "%.*s", (int)(h - t - 1 - (h[-1] == '\n')), t + 1);
+                if (!strcmp(gname, name)) {
+                    const char *cells[2];
+                    cells[0] = name, cells[1] = prog;
+                    gui_list_add(gr_list, cells, NULL, NULL);
+                    any = 1, rows++;
+                }
+            }
+        }
+        if (!any) {
+            const char *cells[2];
+            cells[0] = name, cells[1] = GUI_T("(no program)");
+            gui_list_add(gr_list, cells, NULL, NULL);
+            rows++;
+        }
+    }
+    for (p = list; *p; p = q) {                 /* grants for a name no shared secret has yet (allowed ahead) */
+        char prog[16], gname[64], line[80], *t;
+        q = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p);
+        if (p[0] != 'G' || p[1] != '\t' || !(t = memchr(p + 2, '\t', (size_t)(q - p - 2))) || t - p - 2 > 12)
+            continue;
+        snprintf(prog, sizeof prog, "%.*s", (int)(t - p - 2), p + 2);
+        snprintf(gname, sizeof gname, "%.*s", (int)(q - t - 1 - (q[-1] == '\n')), t + 1);
+        snprintf(line, sizeof line, "S\t%s\n", gname);
+        if (!strstr(list, line)) {
+            const char *cells[2];
+            cells[0] = gname, cells[1] = prog;
+            gui_list_add(gr_list, cells, NULL, NULL);
+            rows++;
+        }
+    }
+    gui_enable(gr_allow, 1), gui_enable(gr_take, rows > 0);
+    printf("CONTROL secrets grants rows=%u\n", rows);
+    fflush(stdout);
+}
+
 static void secrets_poll(void)
 {
     unsigned state = GLOS_STORE_NONE, has = 0;
@@ -696,6 +768,99 @@ static void secrets_poll(void)
     gui_set_text(sec_change, has ? GUI_T("&Master password...") : GUI_T("Set a &master password..."));
     printf("CONTROL secrets state=%u password=%u\n", state, has);
     fflush(stdout);
+    grants_load();                              /* (opened, or locked again: what may be shown of the grants) */
+}
+
+/* Allow a program...: the program by its file name, chosen from the Start menu's entries or typed. */
+static struct { struct gui_window *win; struct gui_widget *prog, *secret; char got[16], name[64]; } ga;
+
+static void allow_button(struct gui_widget *b, int ev)
+{
+    (void)ev;
+    if (b->id == 1) {
+        snprintf(ga.got, sizeof ga.got, "%s", gui_get_text(ga.prog));
+        snprintf(ga.name, sizeof ga.name, "%s", gui_get_text(ga.secret));
+    }
+    gui_end_modal(ga.win, b->id == 1);
+}
+
+static int allow_ask(struct gui_window *owner, const char *secret)
+{
+    static char list[8192];
+    struct gui_widget *box, *row, *form;
+    char *p, *q;
+    unsigned len;
+    int i;
+    memset(&ga, 0, sizeof ga);
+    ga.win = gui_window(GUI_T("Allow a Program"), 340, 0, GUI_W_DIALOG);
+    ga.win->owner = owner;
+    box = gui_vbox(ga.win->root, 6, 8);
+    gui_label(box, GUI_T("Let a program use a shared secret (GLOS asks you to say yes):"));
+    form = gui_form(box);
+    ga.prog = gui_combo(gui_row(form, GUI_T("&Program:"), NULL), 16);
+    ga.secret = gui_combo(gui_row(form, GUI_T("Shared &secret:"), NULL), 24);
+    for (i = 0; i < gui_list_count(gr_list); i++) {      /* (the names listed, each once) */
+        const char *n = gui_list_cell(gr_list, i, 0);
+        int j, seen = 0;
+        for (j = 0; j < i; j++)
+            seen |= !strcmp(gui_list_cell(gr_list, j, 0), n);
+        if (!seen)
+            gui_combo_add(ga.secret, n);
+    }
+    gui_set_text(ga.secret, secret ? secret : "");
+    if (glos_entry_list(list, sizeof list - 1, &len) == 0) {
+        list[len < sizeof list - 1 ? len : sizeof list - 1] = 0;
+        for (p = list; *p; p = q) {             /* each entry's program: its file's name (before any arguments, after
+                                                   any folder) */
+            char name[16];
+            size_t n = strcspn(p, "\t\n"), k;
+            const char *base = p;
+            q = p[n] ? strchr(p + n, '\n') : NULL;
+            q = q ? q + 1 : p + strlen(p);
+            for (k = 0; k < n && p[k] != ' '; k++)
+                if (p[k] == '\\' || p[k] == ':')
+                    base = p + k + 1;
+            n = (size_t)(p + k - base);
+            if (n && n < sizeof name) {
+                snprintf(name, sizeof name, "%.*s", (int)n, base);
+                gui_combo_add(ga.prog, name);
+            }
+        }
+    }
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("Allow"), allow_button, 1)->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Cancel"), allow_button, 2)->flags |= GUI_CANCEL;
+    gui_focus(ga.prog);
+    return gui_modal(ga.win) == 1 && ga.got[0] && ga.name[0];
+}
+
+static void grants_button(struct gui_widget *b, int what)
+{
+    int row = gui_list_get(gr_list), r;
+    const char *secret = row >= 0 ? gui_list_cell(gr_list, row, 0) : NULL;
+    const char *prog = row >= 0 ? gui_list_cell(gr_list, row, 1) : NULL;
+    (void)what;
+    if (b->id == 23) {                          /* Allow a program... (the chosen row's secret offered) */
+        char name[64];
+        snprintf(name, sizeof name, "%s", secret ? secret : "");
+        if (!allow_ask(b->win, name))
+            return;
+        r = glos_secrets_grant(ga.got, ga.name, 1);    /* (GLOS asks the user first) */
+        printf("CONTROL secrets allow %s %s r=%d\n", ga.got, ga.name, r);
+    } else {                                    /* Take away: the row's program, if it has one */
+        char name[64], pg[16];
+        if (!secret || !prog || prog[0] == '(')
+            return;
+        snprintf(name, sizeof name, "%s", secret);
+        snprintf(pg, sizeof pg, "%s", prog);
+        r = glos_secrets_grant(pg, name, 0);
+        printf("CONTROL secrets deny %s %s r=%d\n", pg, name, r);
+    }
+    fflush(stdout);
+    if (r == GLOS_E_ARGUMENT)
+        gui_message(b->win, GUI_T("Secrets"), GUI_T("A program is given by its file's name, as CHAT.EXE."), GUI_MB_OK);
+    grants_load();
 }
 
 static void secrets_button(struct gui_widget *b, int what)
@@ -717,7 +882,19 @@ void status_add_secrets(struct gui_widget *page)
     sec_unlock = gui_button(row, GUI_T("&Unlock..."), secrets_button, 21);
     sec_change = gui_button(row, GUI_T("Set a &master password..."), secrets_button, 22);
     gui_space(row, 0, 0);
-    gui_space(page, 0, 0);
+    {                                           /* (2.26) the shared secrets' grants */
+        static const char *const heads[] = { GUI_N("Shared secret"), GUI_N("Program") };
+        static const int widths[] = { 160, 0 };
+        const char *h[2];
+        h[0] = GUI_T(heads[0]), h[1] = GUI_T(heads[1]);
+        gr_line = gui_label(page, "");
+        gr_list = gui_list(page, 2, h, widths);
+        gui_grow(gr_list, 1);
+        row = gui_hbox(page, 6, 0);
+        gr_allow = gui_button(row, GUI_T("&Allow a program..."), grants_button, 23);
+        gr_take = gui_button(row, GUI_T("&Take away"), grants_button, 24);
+        gui_space(row, 0, 0);
+    }
     secrets_poll();
 }
 

@@ -11572,7 +11572,9 @@ def api_sec_case(profile, vcard, card, machine=False):
     clear. Second: they are still there; a copy of APITEST outside GLOS's folder is refused the shared one until
     `glos secrets allow`, and again after `deny`; a master password is set. Third: the store is locked: with no
     desktop the app is refused; with one, GLOS's dialog asks: Esc refuses, a wrong password asks again, the right
-    one opens the store and the app has its secret. The password taken away, it is the PC's key again. machine
+    one opens the store and the app has its secret. The password taken away, it is the PC's key again. (2.26) The
+    grants: listed for GLOS's own program, refused to another's, bad names refused, a change refused with no
+    desktop; with one, GLOS's own window asks: Esc no, Enter yes (allow, then deny; each logged). machine
     (N6g.6b): every APITEST sec a native machine's app (C:\\TEST's GLOS's own by its path in its machine's
     memory, C:\\OTHER's not)."""
     import time
@@ -11643,6 +11645,22 @@ def api_sec_case(profile, vcard, card, machine=False):
         checks["deny"] = agent.ssh("glos secrets deny APITEST.EXE wifi")[0] == 0 and " grants=0 " in stat()
         ran("shared", other)
         checks["shared-denied"] = case("sec-shared").startswith("0 r=19 ")
+        # (2.26) The grants: listed for GLOS's own program (the shared secret's name, never its value); refused to
+        # another's; bad names refused before anyone is asked; a change with no desktop to ask on: refused.
+        agent.ssh("glos secrets allow APITEST.EXE wifi")
+        ran("grants")
+        g = case("sec-grants")
+        checks["grants"] = g.startswith("1 r=0 ") and "list=S,wifi|G,APITEST.EXE,wifi|" in g and "room=18," in g \
+            and "shared-value" not in g
+        agent.ssh("glos secrets deny APITEST.EXE wifi")
+        ran("grants", other)
+        checks["grants-other"] = case("sec-grants").startswith("1 r=19 ")
+        ran("grant", other)
+        checks["grant-other"] = case("sec-grant").startswith("1 r=19 ")
+        ran("grant-bad")
+        checks["grant-bad"] = case("sec-grant-bad").startswith("1 ")
+        ran("grant")
+        checks["grant-no-desk"] = case("sec-grant").startswith("1 r=19 ") and "GLOS-SECRETS grant prog=CHAT" not in agent.log()
         ran("store")                            # (phase D) the store itself: open, no master password yet
         checks["store-open"] = case("sec-store").startswith("1 r=0 state=1 password=0")
         ran("store-pw", other)                  # its password's change is not for another's program to ask
@@ -11691,6 +11709,30 @@ def api_sec_case(profile, vcard, card, machine=False):
         checks["open"] = stat().startswith("secrets open key=password ") and '"Secrets"' not in agent.ssh("glos desk")[1]
         ran("get")                              # open for the rest of this run: nothing asked
         checks["no-more-asked"] = case("sec-get").startswith("1 r=0 ")
+
+        def grant_asks(mode):                   # (2.26) a grant's change: GLOS's own window asks the user
+            p = subprocess.Popen(agent.opts + ["glos@127.0.0.1", app + mode], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE)
+            t0 = time.time()
+            while time.time() - t0 < 120 and '"Secrets"' not in agent.ssh("glos desk")[1]:
+                time.sleep(0.5)
+            return p
+
+        p = grant_asks("grant")
+        checks["grant-asked"] = '"Secrets"' in agent.ssh("glos desk")[1]
+        agent.ssh("glos key 0x01")              # Esc: no
+        checks["grant-no"] = case("sec-grant").startswith("1 r=19 ") and " grants=0 " in stat()
+        p.wait(timeout=120)
+        p = grant_asks("grant")
+        agent.ssh("glos key 0x1C")              # Enter: yes
+        checks["grant-yes"] = case("sec-grant").startswith("1 r=0") and " grants=1 " in stat() \
+            and logged("GLOS-SECRETS grant prog=CHAT.EXE name=wifi allow=1 r=0")
+        p.wait(timeout=120)
+        p = grant_asks("deny")
+        agent.ssh("glos key 0x1C")
+        checks["deny-yes"] = case("sec-grant").startswith("1 r=0") and " grants=0 " in stat() \
+            and logged("GLOS-SECRETS grant prog=CHAT.EXE name=wifi allow=0 r=0")
+        p.wait(timeout=120)
         rc, o, _ = agent.ssh("glos secrets password nope -")
         rc2, o2, _ = agent.ssh("glos secrets password sesame -")
         checks["password-off"] = rc == 1 and rc2 == 0 and "secrets open key=pc " in o2

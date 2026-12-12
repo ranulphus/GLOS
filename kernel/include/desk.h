@@ -103,6 +103,8 @@ int desk_password(struct app *a);       /* (kernel/wm/deskpass.c) the secrets st
                                            once the store is open; -1: no desktop to ask on, the user said no, or
                                            the app is ending; -2: a machine's app's call cut for its interrupt, its
                                            dialog open for the call made again (N6g.6b step 7) */
+int desk_confirm(struct app *a, const char *line1, const char *line2);  /* (deskpass.c; API 2.26) a yes or no of
+                                           the user's in GLOS's own window: 0 yes, -1 no, -2 cut (made again) */
 void desk_password_gone(struct app *a);         /* (N6g.6b step 7) its unlocking's dialog, its app gone */
 /* API 2.0's CAPTURE (kernel/app/api2cap.c): any window by its number. */
 int desk_win_who(u32 id, u32 *owner, s32 *w, s32 *h);   /* whose it is (the app's id; 0: GLOS's own) and its client

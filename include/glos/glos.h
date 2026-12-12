@@ -280,6 +280,11 @@ int glos_secret_remove(const char *name, unsigned flags);
 /* The store itself (what: GLOS_STORE_STATE, _UNLOCK, _PASSWORD): its state (GLOS_STORE_) and whether it has a
    master password, as they are afterwards (either pointer may be 0). The user is asked in GLOS's own dialogs. */
 int glos_secrets_store(unsigned what, unsigned *state, unsigned *has_password);
+/* (2.26) The shared secrets' names and their grants, for GLOS's own programs: text lines "S\tNAME" and
+   "G\tPROGRAM\tNAME" (NUL after what fits; *length all of it). A grant given (allow 1) or taken away (0): the user
+   says yes in GLOS's own window first (GLOS_E_REFUSED if not). 0, or GLOS_E_. */
+int glos_secrets_grants(char *list, unsigned room, unsigned *length);
+int glos_secrets_grant(const char *program, const char *name, int allow);
 /* DRAW's CACHE: some of the program's DOS memory write-combining (GLOS_CACHE_WC) or write-back again, or 4 to
    64 KB of a video card's memory that it has mapped write-combining or uncached again (GLOS_CACHE_UC; 2.11);
    for any program. 0, or GLOS_E_. */

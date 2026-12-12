@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 25           /* (2.25: SYS's STAT PRINTERS: the parallel ports' printers, their state and who
+#define GLOS_MINOR 26           /* (2.26: SECRETS's GRANTS and GRANT: the shared secrets' names and which programs
+                                   may use each, and a grant given or taken away with the user's yes in GLOS's
+                                   own window, for GLOS's own programs (the Control Panel's Secrets page);
+                                   2.25: SYS's STAT PRINTERS: the parallel ports' printers, their state and who
                                    has the port, for an app's Print dialog (GLOS's printing, 2026-12-11);
                                    2.24: SHELL's OPEN of a kind [open] says nothing of opens it with GLOS's own app
                                    for it (links and .HTM/.HTML the Web Reader, text Notepad, pictures Images, .PDF
@@ -1770,6 +1773,27 @@ struct glos_secrets_store {
 #define GLOS_STORE_OPEN   1     /* usable */
 #define GLOS_STORE_LOCKED 2     /* its master password hasn't been given since GLOS started */
 #define GLOS_STORE_BAD    3     /* its file can't be read */
+
+/* (2.26) The grants, for GLOS's own programs alone (the Control Panel's Secrets page; another's is refused).
+   GRANTS: text, a line each (LF): "S\tNAME" for each shared secret (its name, never its value), "G\tPROGRAM\tNAME"
+   for each program the user let use that name; an app's own secrets are not listed. GRANT: a program let use a
+   shared secret's name (allow 1) or no more (0), only once the user has said yes in GLOS's own window (no app can
+   say it): GLOS_E_REFUSED if not. PROGRAM is a program's file name ("CHAT.EXE": no path; capitals taken), NAME
+   1 to 63 bytes; neither may hold a tab or any other control character (GLOS_E_ARGUMENT: never cut). A locked
+   store is opened by the user first, as GET's is. GLOS_E_ROOM: GRANTS's text is longer than the room (what fits
+   is given, `length` says how long it is). */
+#define GLOS_SECRETS_GRANTS GLOS_FN(GLOS_AREA_SECRETS, 4)       /* struct glos_secrets_grants */
+#define GLOS_SECRETS_GRANT  GLOS_FN(GLOS_AREA_SECRETS, 5)       /* struct glos_secrets_grant */
+struct glos_secrets_grants {
+    unsigned size;
+    unsigned buffer, room;      /* where the text goes, and its room */
+    unsigned length;            /* -> the text's length (all of it) */
+};
+struct glos_secrets_grant {
+    unsigned size;
+    unsigned program, name;     /* texts (NUL-ended) */
+    unsigned allow;             /* 1: may use it; 0: no more */
+};
 
 /* ================================================================== SETTINGS (0Ch): GLOS.CFG, the theme, the region
  *

@@ -562,6 +562,20 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   `gui_printer_state`) is built on it; Notepad's Print uses that. Found by Notepad's printing (the owner's "app
   basics", 2026-12-11). Tests: APITEST's sys-printers (none on the default boot; LPT1's with run.py `--lpt1`),
   `prtfmt_test` (host: the page layout), GUI script notepad-print (the host shim's made-up printers).
+- **2.26 (2026-12-11): SECRETS's GRANTS and GRANT.** Which programs may use a shared secret was the user's to
+  say only over SSH (`glos secrets allow|deny`). GRANTS (SECRETS 4) gives the shared secrets' names ("S\tNAME", never a
+  value; an app's own secrets are not listed) and the grants ("G\tPROGRAM\tNAME"), a line each; GRANT (SECRETS 5)
+  lets a program use a shared secret's name, or no more. Both are for GLOS's own programs alone, enforced by the
+  kernel (another's is refused: GRANTS would show who reads what, GRANT give anyone access); GRANT changes
+  nothing until the user has said yes in GLOS's own window (kernel/wm/deskpass.c's question: Enter yes, Esc no;
+  no app can answer it; with no desktop, refused), and nothing is asked when it would change nothing. A program is
+  a file's name ("CHAT.EXE": no path, taken in capitals), a name 1 to 63 bytes, neither with a control character:
+  refused, never cut. Each change is logged (`GLOS-SECRETS grant prog= name= allow= r=`), never a value. A locked
+  store is opened by the user first, as GET's is. The Control Panel's Secrets page lists them (Allow a program...,
+  Take away). GLOS's review set the rules. Tests: `secstore_test` (the records walked), APITEST's sec-grants,
+  sec-grant-bad and sec-grant (API_ONLY=sec: listed for GLOS's own, refused to another's, bad names, no desktop;
+  GLOS's window: Esc no, Enter yes, allow then deny, logged), GUI scripts control-grants (host) and
+  control-secrets (Loop A: allowed and taken away through GLOS's window).
 
 ### 0Ch SETTINGS
 

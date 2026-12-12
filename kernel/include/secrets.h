@@ -21,6 +21,11 @@ int secrets_get(const char *owner, const char *name, u8 *out, u32 room, u32 *len
 int secrets_remove(const char *owner, const char *name);
 int secrets_grant(const char *prog, const char *name, int on); /* the user lets prog use the shared secret (or no more) */
 int secrets_granted(const char *prog, const char *name);        /* 1 if so */
+int secrets_grant_fit(const char *prog, const char *name);      /* (2.26) 1: a program's file name of 12 bytes at
+                                                   most, a name of 63, no control character in either (SEC_E_LONG) */
+int secrets_list(char *out, u32 room, u32 *len);        /* (API 2.26) the shared secrets' names ("S\tNAME\n") and the
+                                                   grants ("G\tPROGRAM\tNAME\n"), never a value nor an app's own:
+                                                   what fits in room; *len all of it. 0, or SEC_E_ (locked...) */
 int secrets_unlock(const char *password);       /* 0; SEC_E_WRONG; SEC_E_NONE: not locked */
 int secrets_password(const char *old, const char *now);         /* the master password set, changed (old: the one it
                                                    has) or, with now empty, taken away: 0; SEC_E_WRONG; SEC_E_LOCKED */

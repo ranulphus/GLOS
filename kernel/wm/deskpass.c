@@ -10,7 +10,10 @@
  *
  * The master password's change (phase D: the Control Panel's Secrets page) is asked in the same window, a
  * question at a time: the password it has now (where it has one), the new one (none: just Enter), the new one
- * once more. The store must be open. */
+ * once more. The store must be open.
+ *
+ * (API 2.26, GLOS's review) A grant's change is the user's to say, here too: desk_confirm asks a question of two
+ * lines in the same window, no field in it, Enter yes and Esc no: no app can answer it for the user. */
 #include <string.h>
 
 #include "app.h"
@@ -18,6 +21,7 @@
 #include "display.h"
 #include "gfx.h"
 #include "io.h"
+#include "kprintf.h"
 #include "sched.h"
 #include "secrets.h"
 #include "theme.h"
@@ -36,6 +40,8 @@ static struct {
     struct waitq q;
     struct app *owner;                          /* (N6g.6b step 7) whose unlocking it is: a machine's app's call, cut
                                                    for its interrupt and made again, finds its own dialog still open */
+    u8 confirm;                                 /* (2.26) a yes or no: question[], no field */
+    char question[2][80];
 } pw;
 
 static void draw(struct wm *m)
@@ -50,6 +56,13 @@ static void draw(struct wm *m)
     theme_look(desk_theme(), &c);
     s = &w->store;
     gfx_fill(s, 0, 0, W, H, c.bar);
+    if (pw.confirm) {                           /* (2.26) a question of two lines, yes or no */
+        gfx_text(s, 12, 10, &gfx_font_ui, pw.question[0], -1, c.bar_text);
+        gfx_text(s, 12, 30, &gfx_font_ui, pw.question[1], -1, c.bar_text);
+        gfx_text(s, 12, 70, &gfx_font_ui, "Enter: yes     Esc: no", -1, c.bar_text);
+        wm_damage(m, w, 0);
+        return;
+    }
     gfx_text(s, 12, 10, &gfx_font_ui, pw.prompt ? pw.prompt : pw.wrong ? "That was not it. The master password:"
                                                     : "The master password for your secrets:", -1, c.bar_text);
     gfx_fill(s, 12, 34, W - 24, 22, c.face);
@@ -79,6 +92,8 @@ int deskpass_key(struct wm *m, u32 key, int down, u32 ch)
             pw.entered = 1;
         thread_wake(&pw.q);
         irq_restore(f);
+    } else if (pw.confirm) {
+        return 1;                               /* (a yes or no: nothing typed) */
     } else if (key == 0x0E) {
         if (pw.len)
             pw.text[--pw.len] = 0;
@@ -99,6 +114,19 @@ void deskpass_turn(struct wm *m, int again)
 
 static int password_ask(struct app *a);
 static int password_change(struct app *a);
+static int confirm_ask(struct app *a, const char *line1, const char *line2);
+
+/* (2.26) A yes or no of the user's, in GLOS's own window: 0 yes, -1 no (Esc, closed, nobody to ask), -2 cut (a
+   machine's app: made again, it finds its question still open). */
+int desk_confirm(struct app *a, const char *line1, const char *line2)
+{
+    int r;
+    app_asking(a, 1);
+    r = confirm_ask(a, line1, line2);
+    if (r != -2)
+        app_asking(a, 0);
+    return r;
+}
 
 /* (While GLOS itself asks the user, the app that waits for the answer is not "not answering": app.c.) */
 int desk_password(struct app *a)
@@ -124,6 +152,7 @@ void desk_password_gone(struct app *a)
         wm_destroy(m, w);
     pw.win = 0;
     pw.owner = 0;
+    pw.confirm = 0;
     memset(pw.text, 0, sizeof pw.text);
     pw.len = 0;
     desk_refocus(m);
@@ -147,7 +176,8 @@ static int password_ask(struct app *a)
 {
     struct wm *m;
     struct wm_window *w;
-    int r = -1, mine = pw.win && pw.owner == a;    /* (its own, open still: a cut call made again, N6g.6b) */
+    int r = -1, mine = pw.win && pw.owner == a && !pw.confirm;     /* (its own, open still: a cut call made
+                                                   again, N6g.6b; not its question of 2.26's) */
     for (;;) {
         u32 f;
         if (secrets_state() == SEC_OPEN)
@@ -220,6 +250,72 @@ static int password_ask(struct app *a)
         thread_wake(&pw.q);                     /* (others who waited for this answer) */
         irq_restore(f);
         return r == 0 ? 0 : -1;
+    }
+}
+
+static int confirm_ask(struct app *a, const char *line1, const char *line2)
+{
+    struct wm *m;
+    struct wm_window *w;
+    int r, mine = pw.win && pw.owner == a && pw.confirm;
+    for (;;) {
+        u32 f;
+        if (app_ending(a) || !display_fb())
+            return -1;                          /* (nobody to ask: no desktop on the screen) */
+        m = desk_lock();
+        if (!pw.win) {                          /* its question: this thread's */
+            w = wm_create(m, (m->w - W) / 2, (m->h - H) / 3, W, H, "Secrets", WF_FRAME | WF_FIXED | WF_TOPMOST | WF_NOBAR | WF_NOMIN, 0);
+            if (!w) {
+                desk_unlock();
+                return -1;
+            }
+            pw.win = w->id;
+            pw.owner = a;
+            pw.confirm = 1;
+            ksnprintf(pw.question[0], sizeof pw.question[0], "%s", line1);
+            ksnprintf(pw.question[1], sizeof pw.question[1], "%s", line2);
+            pw.len = 0, pw.text[0] = 0;
+            pw.entered = pw.cancelled = pw.wrong = 0;
+            mine = 1;
+            draw(m);
+            wm_show(m, w, 1);
+            wm_set_focus(m, w);
+        }
+        desk_unlock();
+        desk_kick();
+        f = irq_save();                         /* an answer, or (another's dialog) its end */
+        if (!(mine && (pw.entered || pw.cancelled))) {
+            if (mine && app_wait_cut(a)) {
+                irq_restore(f);
+                return -2;
+            }
+            thread_wait(&pw.q, app_wait_cap(a, timer_ticks() + 512));
+        }
+        irq_restore(f);
+        if (!mine)
+            continue;                           /* (another's dialog: asked when it has gone) */
+        m = desk_lock();
+        w = wm_find(m, pw.win);
+        if (!w || pw.cancelled || app_ending(a)) {
+            r = -1;
+        } else if (pw.entered) {
+            r = 0;
+        } else {
+            desk_unlock();
+            continue;
+        }
+        if (w)
+            wm_destroy(m, w);
+        pw.win = 0;
+        pw.owner = 0;
+        pw.confirm = 0;
+        desk_refocus(m);
+        desk_unlock();
+        desk_kick();
+        f = irq_save();
+        thread_wake(&pw.q);
+        irq_restore(f);
+        return r;
     }
 }
 

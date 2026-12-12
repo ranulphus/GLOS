@@ -30,6 +30,7 @@
  *   file PATH TEXT             the file's bytes are TEXT (C escapes: \r \n \t \\ \xNN)
  * When the script is done and the app waits for an event for ever, the run
  * ends (status 0). Its lines on stdout: "SHOT name WxH", "SCRIPT-ERROR ...". */
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1450,6 +1451,44 @@ int glos_secret_remove(const char *name, unsigned flags)
     for (i = 0; i < 4; i++)
         if (!strcmp(kept_secrets[i].name, name))
             kept_secrets[i].name[0] = 0;
+    return 0;
+}
+
+/* (2.26) The shared secrets and their grants: made up (two shared secrets, Chat allowed the first); a grant's
+   change is said yes to here (GLOS's own window asks on GLOS). */
+static char shim_grants[1024] = "S\twifi\nS\tmail\nG\tCHAT.EXE\twifi\n";
+int glos_secrets_grants(char *list, unsigned room, unsigned *length)
+{
+    unsigned n = (unsigned)strlen(shim_grants);
+    if (room) {
+        unsigned k = n < room - 1 ? n : room - 1;
+        memcpy(list, shim_grants, k);
+        list[k] = 0;
+    }
+    if (length)
+        *length = n;
+    return room && n >= room ? GLOS_E_ROOM : 0;
+}
+int glos_secrets_grant(const char *program, const char *name, int allow)
+{
+    char line[160], prog[16], *at;
+    unsigned i;
+    if (!program[0] || !name[0] || strlen(program) > 12 || strlen(name) > 63 || strpbrk(program, "\t\r\n\\/:")
+        || strpbrk(name, "\t\r\n"))
+        return last_error = GLOS_E_ARGUMENT;
+    for (i = 0; program[i]; i++)
+        prog[i] = (char)toupper((unsigned char)program[i]);
+    prog[i] = 0;
+    snprintf(line, sizeof line, "G\t%s\t%s\n", prog, name);
+    at = strstr(shim_grants, line);
+    if (allow && !at && strlen(shim_grants) + strlen(line) < sizeof shim_grants)
+        strcat(shim_grants, line);
+    else if (!allow && at)
+        memmove(at, at + strlen(line), strlen(at + strlen(line)) + 1);
+    else if (!allow)
+        return last_error = GLOS_E_NOT_FOUND;
+    printf("SHIM secrets grant %s %s %d\n", prog, name, allow ? 1 : 0);
+    fflush(stdout);
     return 0;
 }
 

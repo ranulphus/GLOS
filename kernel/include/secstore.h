@@ -27,6 +27,9 @@ int ss_get(const struct secstore *s, int kind, const char *owner, const char *na
                                         /* 0 (as much as fits copied; *vlen its whole length), -1 none */
 int ss_remove(struct secstore *s, int kind, const char *owner, const char *name);      /* 0, -1 none */
 u32 ss_count(const struct secstore *s, int kind);
+int ss_next(const struct secstore *s, u32 *at, int *kind, char owner[SS_NAME_MAX + 1], char name[SS_NAME_MAX + 1]);
+                                        /* (2026-12-11, API 2.26's grants) the record at *at (0: the first): its
+                                           kind, owner and name, never its value; *at moved past it. 0, -1 no more */
 
 /* The file: a header, the records encrypted, a tag over both.
      "GLOSSEC1" (8), flags (4), iterations (4), salt (16), nonce (8), length (4) | ciphertext | tag (16)

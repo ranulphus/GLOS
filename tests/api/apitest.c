@@ -146,7 +146,7 @@ static void before(void)
           && GLOS_HAS(&v, GLOS_CAPTURE_MOUSE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_CAPTURE, 3))
           && GLOS_HAS(&v, GLOS_DEBUG_WRITE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DEBUG, 3))
           && GLOS_HAS(&v, GLOS_SECRETS_REMOVE) && GLOS_HAS(&v, GLOS_SECRETS_STORE)
-          && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SECRETS, 4)),
+          && GLOS_HAS(&v, GLOS_SECRETS_GRANT) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SECRETS, 6)),
           "major=%u minor=%u build=%s core=%x machine=%x", v.major, v.minor, v.build, v.functions[0][0], v.machine);
     /* 2.6: a card's engine or a DOS-GL window on the desktop is never said without the desktop itself. */
     check("version-desktop", !(v.machine & (GLOS_MACHINE_GPU | GLOS_MACHINE_GLWIN)) || (v.machine & GLOS_MACHINE_DESKTOP),
@@ -3680,6 +3680,29 @@ static int sec_mode(const char *what)
         r = glos_secret_get("wifi", v, sizeof v - 1, &len, GLOS_SECRET_SHARED);
         r2 = glos_secret_get("keep-me", v + 32, 16, &len, 0);          /* (the same program's name: its own) */
         check("sec-shared", r == 0, "r=%d value=%s own=%d", r, r == 0 ? v : "-", r2);
+    } else if (!strcmp(what, "grants")) {       /* (2.26) the shared secrets and their grants, as one line */
+        static char list[512];
+        unsigned i, len2 = 0;
+        r = glos_secrets_grants(list, sizeof list, &len);
+        r2 = glos_secrets_grants(list + 300, 4, &len2);         /* (no room: what fits, the length all of it) */
+        for (i = 0; list[i] && i < 300; i++)
+            if (list[i] == '\n' || list[i] == '\t')
+                list[i] = list[i] == '\n' ? '|' : ',';
+        check("sec-grants", 1, "r=%d len=%u room=%d,%u list=%.120s", r, len, r2, len2, r == 0 ? list : "-");
+    } else if (!strcmp(what, "grant-bad")) {    /* (2.26) refused, never cut, before anyone is asked */
+        memset(name64, 'n', 64);
+        ok = glos_secrets_grant("A\tB.EXE", "wifi", 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("TOOLONGNAME1.EXE", "wifi", 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("C:\\X.EXE", "wifi", 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("CHAT.EXE", "", 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("CHAT.EXE", "a\nb", 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("CHAT.EXE", name64, 1) == GLOS_E_ARGUMENT
+             && glos_secrets_grant("", "wifi", 1) == GLOS_E_ARGUMENT;
+        r = glos_secrets_grant("NOBODY.EXE", "wifi", 0);   /* (nothing to take away: not found, nobody asked) */
+        check("sec-grant-bad", ok && (r == GLOS_E_NOT_FOUND || r == GLOS_E_REFUSED), "ok=%d deny-none=%d", ok, r);
+    } else if (!strcmp(what, "grant") || !strcmp(what, "deny")) {      /* (2.26) the user's yes asked for */
+        r = glos_secrets_grant("chat.exe", "wifi", what[0] == 'g');
+        check("sec-grant", 1, "r=%d", r);
     } else if (!strcmp(what, "store") || !strcmp(what, "store-pw")) {   /* (phase D: the store itself) */
         unsigned state = 99, has = 99;
         r = glos_secrets_store(what[5] ? GLOS_STORE_PASSWORD : GLOS_STORE_STATE, &state, &has);
