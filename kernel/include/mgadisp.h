@@ -24,6 +24,7 @@ void mga_clocks_config(void);                   /* a G400's clocks raised to Mat
                                                    ([display] clocks; nothing may be drawing) ... */
 void mga_clocks_leave(void);                    /* ... and the BIOS's back as GLOS leaves */
 const char *mga_clocks_now(void);               /* "fast" or "bios"; 0: no G400 */
+int mga_engine_quiet(void);                     /* (N6g.6c) the engine idle before AGP goes off: 0, -1 reset */
 void mga_display_down(void);                    /* drained and let go of: a session has the screen, or no desktop */
 int mga_display_on(void);
 void mga_display_sync(void);                    /* the engine finished: the CPU may read the screen */

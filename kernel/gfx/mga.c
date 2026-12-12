@@ -169,6 +169,20 @@ static void drain(const char *when)
         kprintf("GLOS-WARN mga-reset when=%s resets=%u\n", when, engine_resets);
 }
 
+/* (N6g.6c) the engine idle, a machine's WARP stopped, before AGP is turned off under it (a fetch in flight with
+   AGP off may hang the bus): 0, or -1 (it had to be reset) */
+int mga_engine_quiet(void)
+{
+    int r;
+
+    if (!m.found)
+        return 0;
+    gpu_take();
+    r = engine_sync(100000) != 0 ? -1 : 0;
+    gpu_give();
+    return r;
+}
+
 static void take(void) { gpu_take(); }
 static void give(void) { gpu_give(); }
 

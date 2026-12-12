@@ -545,3 +545,21 @@ So:
   so, or GLOS_E_FUNCTION; write-back again); `make loopa-qemu-cache` (tools/qemu/cachetest.py, QEMU with KVM:
   pentium3, the PAT path; pentium2 with its PAT taken away, as bench A). Loop A proves function only; the memory type
   shows on silicon: bench A (the owner's OK first), GLQuake's ring timings, cached against WC.
+
+### N6g.6c part 2 as built: AGP for the full-screen machine (ROSS 2026-12-12)
+
+- pci_cfg_out lets the machine that has the card full-screen write one more dword: the host bridge's AGP command
+  (0:0.0's AGP capability +8, found by its capability list), as DOS-GL's agp_enable writes it (bridge first, then
+  the card's own at its capability +8, which pci_mine already allowed). DOS-GL reads the bridge back and keeps PCI's
+  rings if it didn't stick, so a refusal is safe.
+- The bridge's and the card's values before the first write kept; on switch-away (full_switch, after nds_give) the
+  engine quiet first (mga_engine_quiet: engine_sync under the GPU lock), then the card's value and the bridge's put
+  back; written again on its return before it runs (agp_again); put back for good at full_give and at its end (a
+  machine killed while away too). DOS-GL's own agp_disable (the enable bit clear) ends the ownership.
+- One owner: another machine while one holds it, or the bridge's AGP already on with no owner (the system VM's
+  DOS-GL), refused (GLOS-NDOS agp refused ... why=). No GART touched.
+- Condition 6 confirmed by DOS-GL (2026-12-12): warp.c:233 wc_drain() is `lock; orl $0,(%esp)` (the DRM's
+  mga_flush_write_combine), run before the only doorbell (PRIMEND, warp.c:380-386; SECEND is written into the list),
+  when ring_wc, which needs sys_cache_wc and the VDS lock both (warp.c:658-661). AGP is tried only after that.
+- Test: function only where a machine's rings are WC first (a PAT CPU, or the fixed-range path to come on bf6);
+  86Box has no PAT CPU, so Loop A meets this path with the fixed-range path; silicon: bench A.

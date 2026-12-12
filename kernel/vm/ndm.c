@@ -50,6 +50,7 @@
 #include "mixer.h"
 #include "midi.h"
 #include "display.h"
+#include "mgadisp.h"
 #include "agent.h"
 #include "gdbprog.h"
 #include "joy.h"
@@ -166,6 +167,8 @@ struct ndm {
     char *pre;                          /* (N6g.4) its AUTOEXECs' CALLs, for its first COMMAND.COM (ch.pre); 0 none */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     u32 wc_lin, wc_bytes;               /* (N6g.6c) its DOS memory made write-combining (ndm_cache): 0 bytes, none */
+    u32 agp_bridge, agp_card;           /* (N6g.6c) its AGP commands, the bridge's and its card's, put back on its
+                                           return (agp_again) */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     int stop_code;                      /* (N6g.6b) the code a stop ends it with: 255, or its app's thread's exit()'s */
@@ -346,6 +349,8 @@ static void full_give(struct ndm *m);
 static void vesa_glos_off(struct ndm *m);
 static int vesa_glos_call(struct ndm *m, struct rmregs *r, u8 *buf, u32 len);
 static void full_switch(struct ndm *m);
+static void agp_put_back(struct ndm *m, int end);
+static void agp_again(struct ndm *m);
 static void screen_req(struct ndm *m);
 static int full_from_13h(struct ndm *m);
 static void vesa_video(struct ndm *m, struct trapframe *tf);
@@ -1277,6 +1282,7 @@ static void end(struct ndm *m, int code, const char *why)
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
     }
+    agp_put_back(m, 1);                         /* (N6g.6c: a machine ended while away: its AGP given back) */
     cache_end(m);                               /* (N6g.6c: its DOS-GL rings write-back again, before its frames go) */
     kmutex_lock(&view_mx);                      /* (its viewer's copy done first: ndm_frame, N6e) */
     slot_free(m);
@@ -3146,6 +3152,7 @@ static void full_give(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+    agp_put_back(m, 1);                         /* (N6g.6c) */
 }
 
 /* Switched away from (Ctrl+Alt+Tab, on its own thread at a safe point: N6f.2): the card's state kept, the screen
@@ -3178,6 +3185,7 @@ static void full_switch(struct ndm *m)
     }
     screen_map(m, 0);
     nds_give(m->id);
+    agp_put_back(m, 0);                         /* (N6g.6c: its AGP off while it is away, the engine quiet first) */
     kprintf("GLOS-NDOS full prog=%s id=%u away\n", m->name, m->id);
     for (;;) {
         while (!m->sw_req && !m->stop)
@@ -3202,6 +3210,7 @@ static void full_switch(struct ndm *m)
         vga_restore_vm(&m->vs);
         vga_saved_free(&m->vs);
     }
+    agp_again(m);                               /* (N6g.6c: its AGP as it had it, before it runs) */
     screen_map(m, 1);
     m->mem[0x417] &= (u8)~0x0C;                 /* (Ctrl and Alt: their releases went elsewhere) */
     m->pit.at = timer_ticks(), m->owed = 0;
@@ -4555,11 +4564,112 @@ static u32 pci_cfg_in(struct ndm *m, u32 addr, u32 reg, int w)
     return v;
 }
 
+/* ---- (N6g.6c) AGP for the machine with the card full-screen: the host bridge's AGP command (its AGP capability's
+   dword at +8, 0:0.0) lent to it, that dword alone, as its card's own registers are (pci_mine). DOS-GL turns AGP on
+   only with write-combining rings (warp.c's agp_enable, after sys_cache_wc and its VDS lock) and reads it back:
+   refused, it keeps PCI's. The bridge's and the card's values before its first write kept, and put back when it is
+   switched away (the card's engine quiet first: a fetch in flight with AGP off may hang the bus) and at its end;
+   written again on its return, before it runs. No GART is touched (none on this path). One owner: another machine
+   while it holds it, or the bridge's AGP on already (the system VM's DOS-GL), refused. */
+static struct ndm *agp_owner;
+static u32 agp_bridge0, agp_card0;      /* (before the owner's first write) */
+static u8 agp_cap = 0xFF, agp_ccap;     /* (0:0.0's AGP capability: 0 none, FFh not looked for; the card's) */
+static u8 agp_cbus, agp_cdev, agp_cfn;
+
+static u8 agp_cap_of(u32 bus, u32 dev, u32 fn)
+{
+    u32 cap, v, k;
+
+    if (!((pci_read32(bus, dev, fn, 0x04) >> 16) & 0x10))
+        return 0;                               /* (no capabilities list) */
+    cap = pci_read32(bus, dev, fn, 0x34) & 0xFC;
+    for (k = 0; k < 16 && cap; k++) {
+        v = pci_read32(bus, dev, fn, cap);
+        if ((v & 0xFF) == 2)
+            return (u8)cap;
+        cap = (v >> 8) & 0xFC;
+    }
+    return 0;
+}
+
+static int agp_bridge_reg(u32 addr)             /* (CF8h's form: bus 0, device 0, function 0, the AGP command) */
+{
+    if (addr & 0x00FFFF00u)
+        return 0;
+    if (agp_cap == 0xFF)
+        agp_cap = agp_cap_of(0, 0, 0);
+    return agp_cap && (addr & 0xFC) == (u32)agp_cap + 8;
+}
+
+static int agp_bridge_out(struct ndm *m, u32 v, int w)
+{
+    const struct pci_dev *card = ndm_card();
+    u32 cur;
+
+    if (w != 4 || !m->full || !card) {
+        if (!m->pci_said++)
+            kprintf("GLOS-NDOS agp refused prog=%s why=%s\n", m->name, w != 4 ? "width" : "not-full-screen");
+        return -1;
+    }
+    if (agp_owner && agp_owner != m) {
+        kprintf("GLOS-NDOS agp refused prog=%s why=machine-%u-has-it\n", m->name, agp_owner->id);
+        return -1;
+    }
+    if (!agp_owner) {
+        if ((cur = pci_read32(0, 0, 0, (u32)agp_cap + 8)) & 0x100u) {
+            kprintf("GLOS-NDOS agp refused prog=%s why=on-already bridge=%08x\n", m->name, cur);
+            return -1;                          /* (the system VM's DOS-GL has it) */
+        }
+        agp_bridge0 = cur;
+        agp_cbus = card->bus, agp_cdev = card->dev, agp_cfn = card->fn;
+        agp_ccap = agp_cap_of(agp_cbus, agp_cdev, agp_cfn);
+        agp_card0 = agp_ccap ? pci_read32(agp_cbus, agp_cdev, agp_cfn, (u32)agp_ccap + 8) : 0;
+        agp_owner = m;
+    }
+    pci_write32(0, 0, 0, (u32)agp_cap + 8, v);
+    m->agp_bridge = v;
+    kprintf("GLOS-NDOS agp prog=%s id=%u bridge=%08x was=%08x\n", m->name, m->id, v, agp_bridge0);
+    if (!(v & 0x100u))
+        agp_owner = 0;                          /* (its own agp_disable: the bridge as it was) */
+    return 0;
+}
+
+/* Switched away (end 0: still its, written again on its return) or ended (end 1): the engine quiet, then its card's
+   AGP command and the bridge's as they were before it */
+static void agp_put_back(struct ndm *m, int end)
+{
+    if (agp_owner != m)
+        return;
+    if (mga_engine_quiet() != 0)
+        kprintf("GLOS-WARN agp quiet prog=%s: the engine reset\n", m->name);
+    if (agp_ccap) {
+        m->agp_card = pci_read32(agp_cbus, agp_cdev, agp_cfn, (u32)agp_ccap + 8);
+        pci_write32(agp_cbus, agp_cdev, agp_cfn, (u32)agp_ccap + 8, agp_card0);
+    }
+    pci_write32(0, 0, 0, (u32)agp_cap + 8, agp_bridge0);
+    kprintf("GLOS-NDOS agp prog=%s id=%u back bridge=%08x card=%08x%s\n", m->name, m->id, agp_bridge0, agp_card0,
+            end ? " end=1" : " away=1");
+    if (end)
+        agp_owner = 0;
+}
+
+static void agp_again(struct ndm *m)            /* (its return, before it runs: the bridge first, as DOS-GL has it) */
+{
+    if (agp_owner != m)
+        return;
+    pci_write32(0, 0, 0, (u32)agp_cap + 8, m->agp_bridge);
+    if (agp_ccap)
+        pci_write32(agp_cbus, agp_cdev, agp_cfn, (u32)agp_ccap + 8, m->agp_card);
+    kprintf("GLOS-NDOS agp prog=%s id=%u again bridge=%08x card=%08x\n", m->name, m->id, m->agp_bridge, m->agp_card);
+}
+
 static int pci_cfg_out(struct ndm *m, u32 addr, u32 reg, u32 v, int w)
 {
     u32 f;
 
     addr = (addr & ~0xFFu) | (reg & 0xFC) | 0x80000000u;
+    if (!pci_owned_addr(addr) && agp_bridge_reg(addr))
+        return agp_bridge_out(m, v, w);
     if (pci_owned_addr(addr) || !pci_mine(m, addr)) {
         if (!m->pci_said++)
             kprintf("GLOS-NDOS pci-write refused prog=%s addr=%08x reg=%02x: not its card\n", m->name, addr, reg);
