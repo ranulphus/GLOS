@@ -611,12 +611,14 @@ step):
   gpu_views_out unmaps every open app's views; the per-family settle hook first (GLOS's W step). Nothing
   machine-specific, given the above.
 - **Its machine's own screen:** a machine with an app that holds DRAW_GPU must not also be full-screen on the card
-  (ndm's full-screen path owns the card then): refused one way or the other (the app's DRAW_GPU while its machine
-  is full-screen: GLOS_E_NO_GPU; Alt+Enter while it holds the engine: refused).
+  (ndm's full-screen path owns the card then): its full-screen switch is refused while its app holds the engine
+  (GLOS's choice, 2026-12-12: simpler than revoking), and its app's DRAW_GPU while it is full-screen gets
+  GLOS_E_NO_GPU.
 - **WC on the view:** DRAW_CACHE on the mapped view in a machine is cache_card's (part 1's api2.c routes addresses
   at and above 110000h there), the MTRR page one program's at a time, as in the system VM.
 - **Tests:** APITEST machine's DRAW_GPU case (today "refused") made a real open + lock + a register read + unlock,
   on bf6's G400; a revoke while it holds (a session over it) and its view touched again (gpu_fault's path); its kill
   while holding (the engine back, the desktop's next frame drawn).
 To be built after GLOS's VRAM manager and DRAW_GPU-on-every-card land (W steps), so that it is one change for every
-card, not a Matrox-only one first.
+card, not a Matrox-only one first (GLOS agreed, 2026-12-12, with both findings: the #PF path's app by
+ndm_app(dctx->machine), and the full-screen exclusion).
