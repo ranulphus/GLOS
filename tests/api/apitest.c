@@ -3951,7 +3951,12 @@ static int machine_mode(int hold)
     com1(line);
     if (hold) {                                 /* (machine hold) asleep as an app until GLOS ends it: glos exit's
                                                    wait for the last app (a machine's app ends with its machine) */
-        snprintf(line, sizeof line, "HX-APITEST hold app=%u\r\n", glos_app());
+        int sel = 0, seg = __dpmi_allocate_dos_memory(0x2000, &sel), wc = -1;   /* (N6g.6c: a WC range left */
+        unsigned at = seg > 0 ? (((unsigned)seg << 4) + 0xFFFF) & ~0xFFFFu : 0;     /* in place, given back */
+                                                                                    /* by its machine's end) */
+        if (at && at + 0x10000 <= ((unsigned)seg << 4) + 0x20000)
+            wc = glos_cache(at, 0x10000, GLOS_CACHE_WC);
+        snprintf(line, sizeof line, "HX-APITEST hold app=%u wc=%d\r\n", glos_app(), wc);
         com1(line);
         for (;;)
             glos_sleep(1000);

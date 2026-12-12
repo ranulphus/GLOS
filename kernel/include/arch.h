@@ -78,6 +78,8 @@ int mtrr_vga(int on);                   /* A0000h-AFFFFh write-combining (a fixe
                                            CPU can't */
 void mtrr_leave(void);                  /* GLOS's ranges off again */
 int mtrr_pat_wc(void);                  /* (N6g.6c) the PAT's entry 1 write-combining: a page's PWT alone makes it WC */
+int mtrr_fixed_ok(void);                /* (N6g.6c) the fixed ranges usable for WC (mtrr_set's) */
+void mtrr_release_range(u32 lin, u32 bytes);    /* (N6g.6c) those units as at boot, whoever had them */
 #define MM_PAT_WC 0x08u                 /* (... that PWT, in a 4 KB entry: mtrr_pat_wc() first) */
 
 /* kernel/dpmi: traps from a DPMI client (ring 3), and the way back to it */

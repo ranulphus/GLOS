@@ -941,6 +941,20 @@ def vifdirect_case(profile, card, where="machine"):
                                 "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def wc_end_ok(text):
+    """(N6g.6c) APITEST machine hold left a WC range on 64 KB of its DOS block (wc=0) when glos exit killed it: its
+    machine's end gave it back (the lent frames' units as at boot and the block back to the system VM, or the PAT's
+    bits off), and nothing was left lent. wc=-N (no way on this CPU or PC now): nothing to give back."""
+    m = re.search(r"HX-APITEST hold app=\d+ wc=(-?\d+)", text)
+    if not m:
+        return False
+    if m.group(1) != "0":
+        return "GLOS-MTRR fixed-wc owner=" not in text.split("HX-APITEST hold app=")[-1]
+    after = text.split("HX-APITEST hold app=")[-1]
+    return bool(re.search(r"GLOS-MTRR fixed-wc off owner=machine-\d+|GLOS-NDM wc off machine=\d+", after)) \
+        and "not given back" not in after
+
+
 def api_machine_case(profile, card):
     """(N6g.6a, 2026-12-10; docs/v1/n6g6-plan.md) APITEST machine as a native machine's DPMI client (glos ndos run:
     its GLOS-APP mark would send a plain line to the system VM): the API's calls that need no app answered, and
@@ -986,6 +1000,7 @@ def api_machine_case(profile, card):
                and len(re.findall(r"GLOS-APP end id=\d+ prog=APITEST\.EXE machine=\d+", text)) == 2,  # app on
                                                                                   # its machine's thread, gone with it)
         "held": held and "HX-APITEST hold app=" in text,
+        "wc-end": wc_end_ok(text),          # (N6g.6c: the held run's WC range given back by its machine's end)
         "exit-killed": bool(re.search(r"GLOS-APP kill id=\d+ reason=", text))   # (glos exit: the held app's
                        and "GLOS-NDOS kill id=" in text and hx_done(text),        # machine ended, the exit too)
         "exit": rc == 0,

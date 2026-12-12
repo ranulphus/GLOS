@@ -117,6 +117,8 @@
 
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
+#define LENT_PAGES 64u                  /* (N6g.6c) a lent WC range at most: DOS-GL's rings, 256 KB */
+
 struct ndm {
     u32 space;
     u32 frame[LOW_PAGES];
@@ -169,6 +171,11 @@ struct ndm {
     u32 wc_lin, wc_bytes;               /* (N6g.6c) its DOS memory made write-combining (ndm_cache): 0 bytes, none */
     u32 agp_bridge, agp_card;           /* (N6g.6c) its AGP commands, the bridge's and its card's, put back on its
                                            return (agp_again) */
+    u16 lent_seg;                       /* (N6g.6c, no PAT) its WC range on frames the system VM lent: that DOS block
+                                           (its segment; 0: none, the PAT's way or no range) */
+    u32 lent_at;                        /* ... the range's place in it (its first 64 KB step: physical, below 640 KB) */
+    struct dpmi_ctx *wc_ctx;            /* ... the client whose range it is (mtrr_set's owner) */
+    u32 lent_old[LENT_PAGES];           /* ... its own frames there, kept for the copy back */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     int stop_code;                      /* (N6g.6b) the code a stop ends it with: 255, or its app's thread's exit()'s */
@@ -1861,17 +1868,149 @@ static void wc_pages(struct ndm *m, u32 lin, u32 bytes, u32 cache)
     irq_restore(f);
 }
 
+/* ---- (N6g.6c, no PAT: a Pentium II, a K6) its range on frames the system VM lends, made WC by the fixed ranges
+   (the first 1 MB's, which override the variable ones: a WC variable range over the BIOS's WB one over RAM is
+   undefined, SDM 11.11.4.1). GLOS's conditions (docs/v1/n6g6-plan.md): the block got and given back through DOS;
+   lent frames never reach the page pool (MM_LENT: mm_space_free_low and vd_held pass them by); swapped while the
+   machine is stopped (its own thread asks), a VDS lock already out on its own frames refusing it; mtrr_set's
+   protocol and boot values; whole units inside the block, never shared. */
+
+static void lent_put(u16 seg)                   /* (the block back to the system VM's DOS: INT 21h 49h, posted) */
+{
+    struct rmregs r;
+
+    if (agent_exiting()) {                      /* (GLOS leaving, the system VM with it: the block is moot, and its
+                                                   thread won't serve a request before it goes) */
+        kprintf("GLOS-NDM lent seg=%04x left: GLOS is leaving\n", seg);
+        return;
+    }
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4900, r.es = seg;
+    if (nds_int(0x21, &r, NDS_NONE, 0, 0) != 0 || (r.flags & FL_CF))
+        kprintf("GLOS-WARN lent-block seg=%04x not given back (the system VM busy): kept\n", seg);
+}
+
+/* A block of `paras` from the system VM's DOS: INT 21h 48h posted to it (nds_int: made by its thread while its stub
+   is idle between jobs, DOS not in use), its owner GLOS's own PSP (the stub's, current then: 51h said so first, and
+   its MCB says so after), so that no program's end frees it. Its segment, or 0 (busy, or no room). */
+static u16 lent_get(u32 paras)
+{
+    struct rmregs r;
+    u16 seg;
+
+    memset(&r, 0, sizeof r);
+    r.eax = 0x5100;
+    if (nds_int(0x21, &r, NDS_NONE, 0, 0) != 0 || (u16)r.ebx != vm.loader_psp)
+        return 0;
+    memset(&r, 0, sizeof r);
+    r.eax = 0x4800, r.ebx = paras;
+    if (nds_int(0x21, &r, NDS_NONE, 0, 0) != 0 || (r.flags & FL_CF))
+        return 0;
+    seg = (u16)r.eax;
+    if (vm_rd16((((u32)seg - 1) << 4) + 1) != vm.loader_psp) {
+        lent_put(seg);                          /* (a program's PSP current after all: not ours to keep) */
+        return 0;
+    }
+    return seg;
+}
+
+/* Its pages [lin, lin + n pages) onto the lent frames at phys (in 1), or back onto its own (in 0): each page's bytes
+   copied, its entry, its frame record and the kernel's window pointed at the other frame, interrupts off throughout
+   (dma_bytes reads its memory at a card's interrupt time); then the TLB and the caches. A page whose entry its end's
+   vd_held took (still locked: pte 0) has its own frame freed here, the lent one being the system VM's. */
+static void lent_swap(struct ndm *m, u32 lin, u32 n, u32 phys, int in)
+{
+    u32 k, f = irq_save();
+
+    for (k = 0; k < n; k++) {
+        u32 a = lin + (k << 12), pte = mm_space_get(m->space, a), lent = phys + (k << 12);
+
+        if (in) {
+            m->lent_old[k] = pte & ~0xFFFu;
+            memcpy(vm_ptr(lent), m->mem + a, 4096);
+            mm_space_set(m->space, a, lent | (pte & 0xFE7u) | MM_LENT);
+            m->frame[a >> 12] = lent;
+            mm_ndm_frame(m->slot, a >> 12, lent);
+        } else if (!(pte & 1)) {
+            pmm_free(m->lent_old[k]);
+        } else {
+            mm_ndm_frame(m->slot, a >> 12, m->lent_old[k]);
+            memcpy(m->mem + a, vm_ptr(lent), 4096);
+            mm_space_set(m->space, a, m->lent_old[k] | (pte & 0xFE7u & ~MM_LENT));
+            m->frame[a >> 12] = m->lent_old[k];
+        }
+    }
+    write_cr3(read_cr3());
+    __asm__ volatile("wbinvd" ::: "memory");
+    irq_restore(f);
+}
+
+/* Its WC range given back (end 1: its end; 0: write-back asked, or its client gone): the PAT's bits off, or the lent
+   frames' units as at boot, its own frames back under it with their bytes, the block back to the system VM. */
+static void cache_drop(struct ndm *m, int end)
+{
+    if (!m->wc_bytes)
+        return;
+    if (m->lent_seg) {
+        if (end && mga_engine_quiet() != 0)     /* (the WARP only reads its rings: quiet first all the same) */
+            kprintf("GLOS-WARN lent quiet machine=%u: the engine reset\n", m->id);
+        mtrr_release_range(m->lent_at, m->wc_bytes);
+        lent_swap(m, m->wc_lin, m->wc_bytes >> 12, m->lent_at, 0);
+        kprintf("GLOS-MTRR fixed-wc off owner=machine-%u phys=%x bytes=%x%s\n", m->id, m->lent_at, m->wc_bytes,
+                end ? " end=1" : "");           /* (the memory type and its own frames back: then the block) */
+        lent_put(m->lent_seg);
+        m->lent_seg = 0;
+    } else {
+        wc_pages(m, m->wc_lin, m->wc_bytes, 0);
+        kprintf("GLOS-NDM wc off machine=%u lin=%x bytes=%x%s\n", m->id, m->wc_lin, m->wc_bytes, end ? " end=1" : "");
+    }
+    m->wc_lin = m->wc_bytes = 0, m->wc_ctx = 0;
+}
+
+/* The fixed ranges' way: 0, or -2 (no fixed ranges, too big, a lock out, the system VM busy or without room, the
+   units another's) */
+static int cache_lent(struct ndm *m, struct dpmi_ctx *c, u32 lin, u32 bytes)
+{
+    u32 end = lin + bytes, n = bytes >> 12, at, i;
+    u16 seg;
+
+    if (!mtrr_fixed_ok() || n > LENT_PAGES)
+        return -2;
+    for (i = 0; i < VDS_LOCKS; i++)
+        if (m->vds.lock[i].used && m->vds.lock[i].lin < end && lin < m->vds.lock[i].lin + m->vds.lock[i].size) {
+            kprintf("GLOS-NDM wc refused machine=%u lin=%x why=vds-lock\n", m->id, lin);
+            return -2;
+        }
+    if (!(seg = lent_get((bytes >> 4) + 0x1000))) {      /* (64 KB more: the range on whole units inside it) */
+        kprintf("GLOS-NDM wc refused machine=%u lin=%x bytes=%x why=no-block\n", m->id, lin, bytes);
+        return -2;
+    }
+    at = (((u32)seg << 4) + 0xFFFFu) & ~0xFFFFu;
+    lent_swap(m, lin, n, at, 1);
+    if (mtrr_set(c, at, bytes, MTRR_WC) != 0) {
+        lent_swap(m, lin, n, at, 0);
+        lent_put(seg);
+        kprintf("GLOS-NDM wc refused machine=%u phys=%x bytes=%x why=units\n", m->id, at, bytes);
+        return -2;
+    }
+    m->lent_seg = seg, m->lent_at = at;
+    kprintf("GLOS-MTRR fixed-wc owner=machine-%u prog=%s lin=%x phys=%x bytes=%x units=%x-%x lent=%04x\n", m->id,
+            m->name, lin, at, bytes, at, at + bytes - 1, seg);
+    return 0;
+}
+
 /* (N6g.6c) DRAW's CACHE for a machine's own DOS memory (DOS-GL's rings: warp.c's sys_cache_wc before its VDS lock):
    a range within one of its client's DOS blocks (DPMI 0100h's, by its MCB in the machine's memory), whole pages
-   below A0000h, made write-combining (wc 1) or write-back again (wc 0). By the PAT's entry 1 (mtrr_pat_wc), in
-   its entries and the kernel's window alike; frames unchanged, so a VDS lock before or after sees the same ones.
-   One range a machine: a new one replaces it. Given back at its end (ndm_cache_end). 0; -1 not such a range;
-   -2 this CPU can't (no PAT: the fixed ranges' way, docs/v1/n6g6-plan.md, is to come). */
+   below A0000h, made write-combining (wc 1) or write-back again (wc 0). By the PAT's entry 1 (mtrr_pat_wc), in its
+   entries and the kernel's window alike, its frames unchanged; with no PAT, on frames the system VM lends, by the
+   fixed ranges (cache_lent). One range a machine: a new one replaces it. Given back when its client ends
+   (ndm_cache_client_end) or at its end. 0; -1 not such a range; -2 this CPU or this PC can't now (cached rings). */
 int ndm_cache(void *mv, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc)
 {
     struct ndm *m = mv;
     const struct dosblk *d;
     u32 end = lin + bytes;
+    int r;
 
     if (!m || !m->mem || !m->space || (lin & 0xFFF) || !bytes || (bytes & 0xFFF) || end > NDM_LOW_END || end < lin)
         return -1;
@@ -1887,21 +2026,29 @@ int ndm_cache(void *mv, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc)
     if (!d)
         return -1;
     if (!wc) {
-        if (m->wc_bytes && lin <= m->wc_lin && m->wc_lin + m->wc_bytes <= end) {
-            wc_pages(m, m->wc_lin, m->wc_bytes, 0);
-            kprintf("GLOS-NDM wc off machine=%u lin=%x bytes=%x\n", m->id, m->wc_lin, m->wc_bytes);
-            m->wc_lin = m->wc_bytes = 0;
-        }
+        if (m->wc_bytes && lin <= m->wc_lin && m->wc_lin + m->wc_bytes <= end)
+            cache_drop(m, 0);
         return 0;
     }
-    if (!mtrr_pat_wc())
-        return -2;
-    if (m->wc_bytes)
-        wc_pages(m, m->wc_lin, m->wc_bytes, 0);
-    wc_pages(m, lin, bytes, MM_PAT_WC);
-    m->wc_lin = lin, m->wc_bytes = bytes;
-    kprintf("GLOS-NDM wc on machine=%u lin=%x bytes=%x by=pat\n", m->id, lin, bytes);
+    cache_drop(m, 0);
+    if (!mtrr_pat_wc()) {
+        if ((r = cache_lent(m, c, lin, bytes)) != 0)
+            return r;
+    } else {
+        wc_pages(m, lin, bytes, MM_PAT_WC);
+        kprintf("GLOS-NDM wc on machine=%u lin=%x bytes=%x by=pat\n", m->id, lin, bytes);
+    }
+    m->wc_lin = lin, m->wc_bytes = bytes, m->wc_ctx = c;
     return 0;
+}
+
+/* (N6g.6c) its client c ends (dpmi/host.c, before DOS frees its blocks): its range given back */
+void ndm_cache_client_end(void *mv, struct dpmi_ctx *c)
+{
+    struct ndm *m = mv;
+
+    if (m && m->wc_bytes && m->wc_ctx == c)
+        cache_drop(m, 0);
 }
 
 /* (N6g.6c) DRAW CACHE's query (2.19) for its DOS memory: GLOS_CACHE_WC's 1 if every page of the range is in its WC
@@ -1918,14 +2065,11 @@ int ndm_cache_query(void *mv, u32 lin, u32 bytes)
     return in == bytes >> 12 ? 1 : in ? 2 : 0;
 }
 
-/* (its end) write-back again before its frames go */
+/* (its end) its WC range given back before its frames go */
 static void cache_end(struct ndm *m)
 {
-    if (!m->wc_bytes || !m->space)
-        return;
-    wc_pages(m, m->wc_lin, m->wc_bytes, 0);
-    kprintf("GLOS-NDM wc off machine=%u lin=%x bytes=%x end=1\n", m->id, m->wc_lin, m->wc_bytes);
-    m->wc_lin = m->wc_bytes = 0;
+    if (m->space)
+        cache_drop(m, 1);
 }
 
 static void extended_end(struct ndm *m)
@@ -1970,7 +2114,7 @@ static unsigned long vd_phys(void *ctx, unsigned long lin)
     if (lin >= 0x100000 || !m->space)
         return VDS_NONE;
     pte = mm_space_get(m->space, (u32)lin & ~0xFFFu);
-    if (!(pte & 1) || !(pte & MM_W) || (pte & MM_MAPPED))
+    if (!(pte & 1) || !(pte & MM_W) || (pte & MM_MAPPED))   /* (lent pages, MM_LENT, are its to lock: N6g.6c) */
         return VDS_NONE;
     return (pte & ~0xFFFu) | (lin & 0xFFF);
 }
@@ -2126,7 +2270,7 @@ static void vd_held(void *ctx, unsigned long lin, unsigned long size)
     u32 at = (u32)lin & ~0xFFFu, end = (u32)(lin + (size ? size : 1));
 
     for (; at < end && at < 0x100000; at += 4096)
-        if (vd_phys(m, at) != VDS_NONE) {
+        if (vd_phys(m, at) != VDS_NONE && !(mm_space_get(m->space, at) & MM_LENT)) {   /* (lent: cache_end's) */
             mm_space_set(m->space, at, 0);
             m->vds_kept++;
         }

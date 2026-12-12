@@ -563,3 +563,26 @@ So:
   when ring_wc, which needs sys_cache_wc and the VDS lock both (warp.c:658-661). AGP is tried only after that.
 - Test: function only where a machine's rings are WC first (a PAT CPU, or the fixed-range path to come on bf6);
   86Box has no PAT CPU, so Loop A meets this path with the fixed-range path; silicon: bench A.
+
+### N6g.6c part 1b as built: the fixed ranges' way (no PAT; ROSS 2026-12-12, on GLOS's conditions)
+
+- ndm_cache with no PAT (cache_lent): fixed ranges usable (mtrr_fixed_ok), the range at most 256 KB, no VDS lock
+  out on it (refused: why=vds-lock), then a block of the range + 64 KB from the system VM's DOS (lent_get: INT 21h
+  51h, the stub's PSP current, vm.loader_psp; 48h; the MCB's owner read back), posted by nds_int: served by the
+  system VM's thread only while its stub is idle between jobs (DOS not in use); busy (30 s) or no room: refused
+  (why=no-block), cached rings.
+- The range on the block's first 64 KB step (whole units inside the block, never shared). lent_swap with interrupts
+  off: each page's bytes copied, its entry pointed at the lent frame with MM_LENT (AVL bit 10: mm_space_free_low
+  and vd_held pass such frames by; VDS locks them as its own), m->frame and the kernel's window (mm_ndm_frame)
+  likewise; its own frames kept (lent_old) for the copy back; CR3, WBINVD. Then mtrr_set (the SDM's procedure, each
+  unit's boot value) by the client: refused (another's units), all undone. Logged `GLOS-MTRR fixed-wc owner=machine-N
+  prog=... lin=... phys=... bytes=... units=...-... lent=SEG`.
+- Given back (cache_drop) when write-back is asked, when its client ends (host.c: ndm_cache_client_end before DOS
+  frees its blocks), and at its end (the engine quiet first; the WARP only reads its rings): mtrr_release_range (the
+  units as at boot, no context looked at: its client may be gone), the frames swapped back with their bytes (a page
+  vd_held took at its end: its own frame freed, the lent one being the system VM's), `GLOS-MTRR fixed-wc off ...`,
+  then the block back (INT 21h 49h posted; GLOS leaving: left, the system VM going with it).
+- Loop A (86Box, 2026-12-12, local): apimach-bf6 m-cache: WC on lent frames at 20000h (units 20000-2FFFF), the query
+  WC, WB again, the block back; the held run's range given back at glos exit's kill (the units restored before GLOS
+  left); apimach-486dx2: GLOS_E_FUNCTION (no MTRRs). APITEST's hold now leaves a range in place (wc=) and
+  jobs.py's wc-end checks it is given back.

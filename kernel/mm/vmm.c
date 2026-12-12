@@ -372,6 +372,16 @@ void mm_ndm_cache(u32 slot, u32 page, u32 cache)
     invlpg(NDM_BASE + (i << 12));
 }
 
+void mm_ndm_frame(u32 slot, u32 page, u32 frame)
+{
+    u32 i = slot * 256 + page;
+
+    if (slot >= NDM_SLOTS || page >= 256 || !kpt_ndm[i])
+        return;
+    kpt_ndm[i] = (frame & ~0xFFFu) | (kpt_ndm[i] & 0xFFFu);
+    invlpg(NDM_BASE + (i << 12));
+}
+
 void mm_ndm_unmap(u32 slot)
 {
     u32 i, base = slot * 256;
@@ -394,7 +404,7 @@ void mm_space_free_low(u32 pd)
     kunmap(p);
     p = kmap(pt);
     for (i = 0; i < 1024; i++)
-        if ((p[i] & PTE_P) && !(p[i] & MM_MAPPED))
+        if ((p[i] & PTE_P) && !(p[i] & (MM_MAPPED | MM_LENT)))     /* (lent: the system VM's, N6g.6c) */
             pmm_free(p[i] & ~0xFFFu);
     kunmap(p);
     pmm_free(pt);

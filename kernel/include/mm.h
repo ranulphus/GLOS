@@ -56,6 +56,8 @@ void mm_set_a20(int on);                /* 100000h-10FFFFh: the HMA, or wrapped 
 #define MM_U 4u                         /* user (ring 3) */
 #define MM_UC 0x18u                     /* uncached (PCD, PWT): device memory */
 #define MM_MAPPED 0x200u                /* (an AVL bit) not a frame of ours: 0508h/0509h mappings */
+#define MM_LENT 0x400u                  /* (an AVL bit, N6g.6c) a frame the system VM lent a machine (its WC rings below
+                                           640 KB): never freed with the machine's, given back to the system VM's DOS */
 #define MM_LAZY 0x800u                  /* (an AVL bit, in a not-present PTE) memory to back when first touched */
 u32 mm_space_new(void);                 /* a page directory with the kernel's PDEs; 0 without memory */
 void mm_space_free(u32 pd_phys);        /* not the current one: its page tables and itself */
@@ -64,6 +66,7 @@ void mm_space_enter(u32 pd_phys);       /* CR3; 0: the kernel's own */
 u8 *mm_ndm_map(u32 slot, const u32 *frames, u32 n);
 void mm_ndm_unmap(u32 slot);
 void mm_ndm_cache(u32 slot, u32 page, u32 cache);       /* a page of its window: PCD/PWT as given (N6g.6c) */
+void mm_ndm_frame(u32 slot, u32 page, u32 frame);       /* ... its frame another (N6g.6c's lent frames) */
 u32 mm_space_new_low(u32 *frames, u32 n);       /* a native machine's: PDE 0 its own table over n fresh zeroed
                                                    frames from 0 (into frames[]); 0 without memory */
 void mm_space_free_low(u32 pd_phys);    /* ... and freed (not while loaded) */

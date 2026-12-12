@@ -472,6 +472,8 @@ static void ctx_destroy(int psp)
     }
     if (!c->machine)
         dpmi_rm_slot_free(c->rm_seg);
+    else
+        ndm_cache_client_end(c->machine, c);    /* (N6g.6c: its WC rings given back, before DOS frees its blocks) */
     lin_free_all(c);
     while (c->dosblks) {                        /* DOS frees the blocks with the program */
         struct dosblk *d = c->dosblks;

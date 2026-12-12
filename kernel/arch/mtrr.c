@@ -89,6 +89,7 @@ static void pat_write(u64 v)
 }
 
 int mtrr_pat_wc(void) { return pat_on; }
+int mtrr_fixed_ok(void) { return usable; }
 
 void mtrr_init(u32 cpuid_edx)
 {
@@ -211,6 +212,29 @@ void mtrr_release(struct dpmi_ctx *c)
     }
     if (c && pg_bytes && pg_owner == c)
         mtrr_wc_page(c, 0, 0, 0);
+}
+
+/* (N6g.6c) the units of [lin, lin + bytes) as they were at boot, whoever had them (a machine's lent rings, whose
+   client may be gone already: no context looked at) */
+void mtrr_release_range(u32 lin, u32 bytes)
+{
+    int u, changed = 0;
+
+    for (u = 0; u < UNITS; u++) {
+        u32 b = unit_base(u);
+
+        if (b < lin || b >= lin + bytes)
+            continue;
+        owner[u] = 0;
+        if (cur_type[u] != boot_type[u]) {
+            cur_type[u] = boot_type[u];
+            changed = 1;
+        }
+    }
+    if (changed) {
+        write_fixed();
+        kprintf("GLOS-MTRR restored lin=%x bytes=%x\n", lin, bytes);
+    }
 }
 
 /* ---- a variable range for a linear framebuffer */
