@@ -433,3 +433,78 @@ is asked first, as now.
   keys, ports, mouse and turns), NETTEST (a program that is not an app on the network: the system VM's one session).
   Cases pinned by a profile in jobs.py (pin_sysvm): apishell (the app as the desktop's shell), apiaudio's sndsess
   (a program that is not an app on the mixer), apimidi (an app a session pauses), console's shell step (RTSHELL).
+
+### N6g.6c, DOS-GL's write-combining rings and AGP in machines (design, ROSS 2026-12-11, for GLOS's review)
+
+The owner's choice of 2026-12-11, "Fix machines instead": a DOS-GL program that runs in a machine (its launcher was
+one: RUN.BAT, DBMENU's BENCHGL) is as fast there as in the system VM. Today a machine's DOS-GL gets cached rings and
+PCI cycles (DGL-WARP ring=1 wc=-2 agp=0x against the system VM's ring=3 wc=1 agp=1x; bench A's G400: FW1 -18.7%,
+FW1H -15.2%, GLQuake -3.4%, 2026-12-09).
+
+What DOS-GL asks (RetroGPU hal/include/mga/warp.h): its rings in conventional memory made write-combining by
+GLOS's DRAW_CACHE (warp_wc_status: 1 given, -2 refused); with them, the WARP's DMA fetches by AGP cycles
+(PRIMEND/SECEND bit 1), AGP switched on in the card's and the host bridge's AGP command registers at the rate both
+have (1x on an Intel 440BX). No GART: the rings are fetched where they are.
+
+1. **DRAW_CACHE in a machine, its own conventional memory.** The system VM's way (mtrr.c's fixed ranges below
+   A0000h, physical = linear there) can't serve a machine: its conventional memory is kernel frames anywhere. So a
+   machine's range goes by the page tables:
+   - PAT where CPUID says so (EDX bit 16, GLOS's note a): the PAT MSR's entry 7 made WC once at start, on every CPU
+     path (BSP only: GLOS is uniprocessor), its other entries as reset (WB, WT, UC-, UC). A page of the range gets
+     PAT=1 PCD=1 PWT=1 in its machine's entry (entry 7). On the machine's end its pages go back to WB with the
+     frames (they are freed; a frame given out later starts from WB entries).
+   - No PAT (a Pentium II, K6: **bench A's 300PL is a Pentium II Deschutes**, the case the owner's numbers come
+     from, so this path is needed, not optional): the range's frames are replaced by one physically contiguous
+     block aligned to its power-of-two size (pmm's runs; the range at most 256 KB, warp_ring_bytes), its bytes
+     copied, the machine's entries pointed at it, and one variable MTRR made WC over it (mtrr.c's wc_reg, the one
+     GLOS takes: one owner at a time, refused while the MTRR command or another machine holds it). DOS-GL asks
+     DRAW_CACHE before it VDS-locks the rings (hal/src/warp.c:658: sys_cache_wc, then vds_lock_life), so the lock
+     sees the new frames. No free variable range, or no contiguous block: GLOS_E_FUNCTION, DOS-GL keeps cached
+     rings as today. Every other view of those pages follows the swap (GLOS's review): the kernel's own mapping of
+     the machine's memory (m->mem, which ndm, its DOS and the API's dl_* read and write through) remapped to the
+     new block in the same step, and DRAW_CACHE refused (GLOS_E_REFUSED) while any VDS lock or DMA address is out
+     for a page of the range (DOS-GL asks before it locks, so it never meets this).
+   - The range must be the machine's DOS memory (its MCB chain, as glos_cache_range checks the system VM's), whole
+     pages; A000h-BFFFFh stays UC. WBINVD after the change: a WB line must not linger beside the WC alias. The
+     kernel's own WB mapping of machine memory: nothing of GLOS's writes into a range while the program owns it
+     WC, or the write is refused (GLOS's note 6): a DOS read (3Fh) or any machine DOS call whose buffer lies in a
+     WC range is checked against the machine's WC range and refused with 05h (the rings are the WARP's alone; DOS-GL
+     never reads into them), said once in the log.
+   - PAT MSR (GLOS's note 2): no PTE GLOS makes today sets bit 7 (checked: mm.h's flags are W, U, UC = PCD|PWT
+     and AVL bits); GLOS has no 4 MB pages (cpu.c probes CR4.PSE and puts CR4 back; where bit 7 is PS, PAT is bit 12). Programmed with interrupts off: WBINVD, the write, WBINVD and
+     a CR3 reload, per the SDM.
+   - The end (GLOS's note 3): the pages back to WB (PAT) or the MTRR given back (the MTRR path), INVLPG each or a CR3
+     reload, SFENCE, WBINVD, all before the frames go back to pmm (the contiguous block too). On switch-away the ring
+     stays WC while the program is paused (nothing writes it then).
+   - Card memory a machine maps (its LFB by DPMI 0800h): cache_card already sets PCD over GLOS's MTRR in the
+     caller's page tables: allowed in a machine as it is.
+   - The query (2.19) answers from the machine's entries likewise.
+2. **AGP in a machine.** The card's AGP command register is its card's (pci_cfg_out already lets the full-screen
+   machine write its card). The host bridge's AGP command register (its AGP capability's command dword, found by
+   the capability list) is opened to the full-screen machine that owns the card, that dword alone:
+   - its value before the machine's first write kept; put back when the machine ends, and when it is switched away
+     (the desktop's own engine use doesn't want AGP on with a ring that isn't there), then written again on its
+     return, before the program resumes, as the machine had it. Order (GLOS's note 4): the card's engine quiesced
+     first (the WARP stopped: the card settle on switch-away, mga_display_down's quiet at the end), then the bridge's
+     dword back: a fetch in flight with AGP off may hang the bus;
+   - one owner at a time (GLOS's note b): refused while the system VM's DOS-GL has AGP on (the system VM's write
+     recorded the same way: its ndscreen / session state), and the system VM's refused while a machine has it.
+   - No GART is touched (none is used on this path). Should a later back end want the aperture, its GART entries
+     are dropped and the GART TLB flushed before the machine's VDS locks are released (GLOS's note b), in the same
+     end path.
+3. **Tests (GLOS's note c, and note 1):** 86Box's bf6 is a Deschutes (no PAT): there the MTRR path, Loop A's glwin
+   suite with a G400 machine running FW1 (its log DGL-WARP ring=3 wc=1 agp=1x in the machine, frames' CRCs the
+   same as the system VM's run). The PAT path in QEMU/KVM's pentium3: the gpu suite's DRAW_CACHE set and query in a
+   machine and its end (the pages WB again, the MTRR or PAT state as found). A refusal: no free variable range.
+4. **Measure** on bench A (G400, Pentium II, 440BX: the MTRR path): FW1, FW1H, GLQuake, the same binaries, a
+   machine (launched by a batch file) against the system VM; each bench step asked of the owner first. p4cuda has
+   the 7600 GT now (G73: DOS-GL's NV back end, its own ring and WC path, GLOS's note 5): its own note, measured
+   after the Matrox one.
+
+5. **DRAW_GPU from a machine's app (added 2026-12-12, GLOS):** the owner-approved windowed-GL-on-every-card plan
+   (~/.claude/plans/ok-let-s-plan-this-vectorized-goblet.md) has GLOS map a card's registers and a VRAM view into the
+   app (DRAW_GPU, one hardware-windowed GL app per card). Apps in machines are refused the GPU calls today
+   (api2.c's in_machine check), so GLOS's first proposal limits GPU windows to system-VM apps. N6g.6c is to map the
+   card's BARs (MMIO, the VRAM view) into a machine's page tables with the same ownership as the system VM's (one
+   app per card, taken back for sessions, mode sets and kills, the HAL's settle hook first). The WC part (1) and
+   cache_card's PCD over the MTRR apply to those mappings too. To be planned with GLOS, as part of this step.
