@@ -781,6 +781,32 @@ static int cache_call(struct trapframe *tf)     /* DRAW's CACHE: for any program
     return r ? a2_fail(tf, r) : a2_ok(tf, 0);
 }
 
+/* (N6g.6c) DRAW's CACHE in a machine: its own DOS memory by its entries (ndm_cache: the PAT's; DOS-GL's rings), a
+   card's memory it has mapped as the system VM's programs have it (cache_card: the caller's own entries, the
+   MTRR page one program's at a time); the query likewise */
+static int cache_call_machine(struct trapframe *tf)
+{
+    struct glos_cache q;
+    u32 size, r;
+    int k;
+
+    if (a2_rd(tf, &q, sizeof q, &size) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q.address >= 0x110000u)
+        return cache_call(tf);
+    if (q.type == GLOS_CACHE_QUERY) {
+        if ((k = ndm_cache_query(dctx->machine, q.address, q.bytes)) < 0)
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+        q.type = k == 1 ? GLOS_CACHE_WC : k ? GLOS_CACHE_MIXED : GLOS_CACHE_WB;
+        return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+    }
+    if (q.type != GLOS_CACHE_WC && q.type != GLOS_CACHE_WB)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    k = ndm_cache(dctx->machine, dctx, q.address, q.bytes, q.type == GLOS_CACHE_WC);
+    r = k == -2 ? GLOS_E_FUNCTION : k ? GLOS_E_ARGUMENT : 0;
+    return r ? a2_fail(tf, r) : a2_ok(tf, 0);
+}
+
 /* (N6g.6b) INIT for a native machine's client: an app on its machine's own thread (app_init_machine), not detached
    to one of its own: 0 back to it, not 1 (api.c's "an app from its return") */
 static int init_machine(struct trapframe *tf)
@@ -845,8 +871,8 @@ int api2_call(struct trapframe *tf)
         return random_call(tf);
     if (fn == GLOS_DRAW_SCREEN)
         return api2_screen(tf);
-    if (fn == GLOS_DRAW_CACHE)                  /* (a machine's frame buffer: N6g.6c) */
-        return in_machine ? a2_fail(tf, GLOS_E_REFUSED) : cache_call(tf);
+    if (fn == GLOS_DRAW_CACHE)                  /* (a machine's: its own DOS memory by its entries, N6g.6c) */
+        return in_machine ? cache_call_machine(tf) : cache_call(tf);
     if (fn == GLOS_SYS_STAT)                    /* (what GLOS knows of itself: GLOSLOG's, and any program's) */
         return api2_sys_stat(tf);
     if (fn == GLOS_SYS_LOG && (!a || !a->v2 || a->machine))   /* (... and its log, as far as it has got) */

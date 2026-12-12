@@ -76,7 +76,7 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: glosbench loopa-qemu-serial loopa-qemu-cache loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader, GLOS's only start: in
                                                 # every install)
 
@@ -1024,6 +1024,13 @@ loopa-qemu-sse: all build/dj/SSETEST.EXE
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
+# DRAW's CACHE for a machine's own DOS memory (tools/qemu/cachetest.py, N6g.6c 2026-12-12): APITEST machine's m-cache
+# in QEMU with KVM, on a Pentium III (the PAT's write-combining) and a Pentium II (no PAT: GLOS_E_FUNCTION).
+loopa-qemu-cache: all build/dj/APITEST.EXE
+	@mkdir -p build/qemu
+	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)r=0; for c in pentium3 pentium2; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey

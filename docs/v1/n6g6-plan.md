@@ -508,3 +508,40 @@ have (1x on an Intel 440BX). No GART: the rings are fetched where they are.
    card's BARs (MMIO, the VRAM view) into a machine's page tables with the same ownership as the system VM's (one
    app per card, taken back for sessions, mode sets and kills, the HAL's settle hook first). The WC part (1) and
    cache_card's PCD over the MTRR apply to those mappings too. To be planned with GLOS, as part of this step.
+
+### N6g.6c part 1 revised: no WC variable range over RAM (ROSS 2026-12-12; GLOS agreed)
+
+The design above made a machine's ring block WC by one variable MTRR. That is undefined: where two variable ranges
+overlap, the SDM (11.11.4.1) defines only identical types, UC over anything, and WT over WB, and every BIOS seen
+covers RAM with WB variable ranges (bf6: var 0, 0-128 MB, type 6; bench A's low ranges). 86Box would never show it.
+So:
+- **PAT path (as built):** the PAT's **entry 1** (PWT alone) is made WC at start (mtrr.c, `GLOS-PAT entry1=wc`),
+  not entry 7. Entries 4-7 need the PAT bit of a 4 KB entry, which P6-family errata say can be ignored (Linux keeps
+  WC at entry 1 too). Nothing in GLOS maps with PWT alone. PAT WC over MTRR WB is WC (table 11-7). A machine's range
+  gets PWT in its own entries (its DPMI client's space shares the table) **and in the kernel's window onto them**
+  (kpt_ndm, mm_ndm_cache), so no page is ever both WC and WB and a DOS read into the ring can't leave a stale line.
+  The TLB is flushed (CR3), then WBINVD. One range a machine; write-back again at its end (cache_end, before its
+  frames go). The frames are unchanged, so VDS locks before or after see the same ones. The machine's low memory is
+  one contiguous run where there is one (mm_space_new_low), so the ring's VDS lock is direct.
+- **No-PAT path (PII/K6, bench A), to come, on GLOS's conditions:** only the fixed ranges (the first 1 MB, which
+  override the variable ones) make RAM WC, as the system VM's DOS-GL has it (mtrr_set). A machine's ring is backed
+  by frames below 640 KB lent by the system VM:
+  1. the block got through DOS (INT 21h 48h posted to the system VM at a safe point, owner a GLOS PSP), freed the same
+     way; never MCBs edited behind DOS's back;
+  2. lent frames never reach the page pool: marked borrowed in the machine's records, so 0502h/0503h, its teardown and
+     kmap copies give them back only to the system VM's block; its own ring frames' fate (freed at the swap, or kept
+     for the copy back) the same on every exit, a kill mid-start included;
+  3. the swap only while the machine is stopped (copy, remap, invlpg, then resumed); a VDS lock already out on the old
+     frames refuses it (cached rings then);
+  4. the MTRR protocol in full (interrupts off, CR0.CD, WBINVD, MTRRdefType.E off, the fixed ranges, on again, WBINVD;
+     FE set), each unit's old value recorded and given back exactly;
+  5. whole units only (64 KB below 512 KB, 16 KB above), never shared with anything else (the block's slop sees to
+     it); logged `GLOS-MTRR fixed-wc owner=... units=...`, and a line in glos mem or the Device Manager;
+  6. the HAL drains the WC buffers before the engine's doorbell (no SFENCE on a PII: a serialising or locked
+     instruction, or a UC access), as the system VM's path does: confirmed with DOS-GL.
+  One owner of fixed-range WC at a time (the system VM's program or one machine). No block free: GLOS_E_FUNCTION,
+  cached rings as today.
+- **Tests:** APITEST machine's m-cache (DRAW's CACHE on 64 KB of its DOS block: WC by the PAT and the query saying
+  so, or GLOS_E_FUNCTION; write-back again); `make loopa-qemu-cache` (tools/qemu/cachetest.py, QEMU with KVM:
+  pentium3, the PAT path; pentium2 with its PAT taken away, as bench A). Loop A proves function only; the memory type
+  shows on silicon: bench A (the owner's OK first), GLQuake's ring timings, cached against WC.

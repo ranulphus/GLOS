@@ -165,6 +165,7 @@ struct ndm {
     struct cmdhost ch;                  /* (N6g.3) where its GLOS COMMAND.COMs run: its memory, its DOS, its wake */
     char *pre;                          /* (N6g.4) its AUTOEXECs' CALLs, for its first COMMAND.COM (ch.pre); 0 none */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
+    u32 wc_lin, wc_bytes;               /* (N6g.6c) its DOS memory made write-combining (ndm_cache): 0 bytes, none */
     struct waitq kq;                    /* its keys: a reader waits here for dos_type's */
     volatile int stop, eof;             /* its command has gone (end it); nothing more will be typed */
     int stop_code;                      /* (N6g.6b) the code a stop ends it with: 255, or its app's thread's exit()'s */
@@ -322,6 +323,7 @@ static void port_out(struct ndm *m, u32 port, u32 v, u32 width);
 static void kb_feed(struct ndm *m);
 static void mouse_event(struct ndm *m, struct trapframe *tf);
 static void extended_end(struct ndm *m);
+static void cache_end(struct ndm *m);
 static void vds_int(struct ndm *m, struct trapframe *tf);
 static void vds_start(struct ndm *m);
 static void vds_stop(struct ndm *m);
@@ -1275,6 +1277,7 @@ static void end(struct ndm *m, int code, const char *why)
         m->last_cursor = !(m->mem[0x461] & 0x20);
         memcpy(m->last, m->mem + TEXT_BASE, m->last_cols * m->last_rows * 2);
     }
+    cache_end(m);                               /* (N6g.6c: its DOS-GL rings write-back again, before its frames go) */
     kmutex_lock(&view_mx);                      /* (its viewer's copy done first: ndm_frame, N6e) */
     slot_free(m);
     mm_space_free_low(m->space);
@@ -1831,6 +1834,92 @@ static void extended(struct ndm *m)
     } else if (m->emsf) {
         kfree(m->emsf), m->emsf = 0;
     }
+}
+
+/* (N6g.6c) Its pages [lin, lin + bytes) given the cache bits `cache` (MM_PAT_WC or none) in its own entries (its
+   DPMI client's space shares that table: mm_space_new_ndm_dpmi) and in the kernel's window onto them alike, so
+   that no page is both write-combining and write-back. The TLB flushed (no global pages: CR3), then the caches
+   written back (a line cached through the old type must not linger beside the new). */
+static void wc_pages(struct ndm *m, u32 lin, u32 bytes, u32 cache)
+{
+    u32 a, pte, f = irq_save();
+
+    for (a = lin; a < lin + bytes; a += 4096) {
+        pte = mm_space_get(m->space, a);
+        if ((pte & 1) && !(pte & MM_MAPPED))
+            mm_space_set(m->space, a, (pte & ~0x18u) | cache);
+        mm_ndm_cache(m->slot, a >> 12, cache);
+    }
+    write_cr3(read_cr3());
+    __asm__ volatile("wbinvd" ::: "memory");
+    irq_restore(f);
+}
+
+/* (N6g.6c) DRAW's CACHE for a machine's own DOS memory (DOS-GL's rings: warp.c's sys_cache_wc before its VDS lock):
+   a range within one of its client's DOS blocks (DPMI 0100h's, by its MCB in the machine's memory), whole pages
+   below A0000h, made write-combining (wc 1) or write-back again (wc 0). By the PAT's entry 1 (mtrr_pat_wc), in
+   its entries and the kernel's window alike; frames unchanged, so a VDS lock before or after sees the same ones.
+   One range a machine: a new one replaces it. Given back at its end (ndm_cache_end). 0; -1 not such a range;
+   -2 this CPU can't (no PAT: the fixed ranges' way, docs/v1/n6g6-plan.md, is to come). */
+int ndm_cache(void *mv, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc)
+{
+    struct ndm *m = mv;
+    const struct dosblk *d;
+    u32 end = lin + bytes;
+
+    if (!m || !m->mem || !m->space || (lin & 0xFFF) || !bytes || (bytes & 0xFFF) || end > NDM_LOW_END || end < lin)
+        return -1;
+    for (d = c ? c->dosblks : 0; d; d = d->next) {
+        u32 b = (u32)d->seg << 4, e;
+
+        if (b < 16 || b >= NDM_LOW_END)
+            continue;
+        e = b + ((u32)(m->mem[b - 16 + 3] | m->mem[b - 16 + 4] << 8) << 4);     /* (its MCB's size) */
+        if (lin >= b && end <= e)
+            break;
+    }
+    if (!d)
+        return -1;
+    if (!wc) {
+        if (m->wc_bytes && lin <= m->wc_lin && m->wc_lin + m->wc_bytes <= end) {
+            wc_pages(m, m->wc_lin, m->wc_bytes, 0);
+            kprintf("GLOS-NDM wc off machine=%u lin=%x bytes=%x\n", m->id, m->wc_lin, m->wc_bytes);
+            m->wc_lin = m->wc_bytes = 0;
+        }
+        return 0;
+    }
+    if (!mtrr_pat_wc())
+        return -2;
+    if (m->wc_bytes)
+        wc_pages(m, m->wc_lin, m->wc_bytes, 0);
+    wc_pages(m, lin, bytes, MM_PAT_WC);
+    m->wc_lin = lin, m->wc_bytes = bytes;
+    kprintf("GLOS-NDM wc on machine=%u lin=%x bytes=%x by=pat\n", m->id, lin, bytes);
+    return 0;
+}
+
+/* (N6g.6c) DRAW CACHE's query (2.19) for its DOS memory: GLOS_CACHE_WC's 1 if every page of the range is in its WC
+   range, 0 if none, 2 if some; -1 not its memory */
+int ndm_cache_query(void *mv, u32 lin, u32 bytes)
+{
+    struct ndm *m = mv;
+    u32 a, in = 0;
+
+    if (!m || (lin & 0xFFF) || !bytes || (bytes & 0xFFF) || lin + bytes > NDM_LOW_END || lin + bytes < lin)
+        return -1;
+    for (a = lin; a < lin + bytes; a += 4096)
+        in += m->wc_bytes && a >= m->wc_lin && a < m->wc_lin + m->wc_bytes;
+    return in == bytes >> 12 ? 1 : in ? 2 : 0;
+}
+
+/* (its end) write-back again before its frames go */
+static void cache_end(struct ndm *m)
+{
+    if (!m->wc_bytes || !m->space)
+        return;
+    wc_pages(m, m->wc_lin, m->wc_bytes, 0);
+    kprintf("GLOS-NDM wc off machine=%u lin=%x bytes=%x end=1\n", m->id, m->wc_lin, m->wc_bytes);
+    m->wc_lin = m->wc_bytes = 0;
 }
 
 static void extended_end(struct ndm *m)

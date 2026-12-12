@@ -3796,8 +3796,25 @@ static int machine_mode(int hold)
           count, st.machine);                   /* (2.22: the machine's number) */
     r = glos_sys_log(0, lb, sizeof lb, &next, 0);
     check("m-log", r > 0 && next > 0, "r=%d next=%u", r, next);
-    r = glos_cache(0xA0000, 4096, GLOS_CACHE_WC);
-    check("m-cache-refused", r == GLOS_E_REFUSED, "r=%d", r);     /* (a machine's frame buffer: N6g.6c) */
+    {   /* (N6g.6c) DRAW's CACHE for a machine's own DOS memory (DOS-GL's rings): write-combining by the PAT where
+           the CPU has one (done, the query saying so), GLOS_E_FUNCTION where not (the bf6's Pentium II, the 486);
+           write-back again either way; the screen's is no DOS block of its own */
+        int sel = 0, seg = __dpmi_allocate_dos_memory(0x2000, &sel), r1, r2 = -1, r3 = -1, r4 = -1;
+        unsigned at = seg > 0 ? (((unsigned)seg << 4) + 0xFFFF) & ~0xFFFFu : 0, how = 0, after = 0;
+
+        r1 = glos_cache(0xA0000, 4096, GLOS_CACHE_WC);
+        if (at && at + 0x10000 <= ((unsigned)seg << 4) + 0x20000) {
+            r2 = glos_cache(at, 0x10000, GLOS_CACHE_WC);
+            r3 = glos_cache_query(at, 0x10000, &how);
+            r4 = glos_cache(at, 0x10000, GLOS_CACHE_WB);
+            glos_cache_query(at, 0x10000, &after);
+        }
+        if (seg > 0)
+            __dpmi_free_dos_memory(sel);
+        check("m-cache", r1 == GLOS_E_ARGUMENT && (r2 == 0 || r2 == GLOS_E_FUNCTION) && r3 == 0 && r4 == 0
+              && how == (r2 == 0 ? GLOS_CACHE_WC : GLOS_CACHE_WB) && after == GLOS_CACHE_WB,
+              "seg=%x at=%x r=%d,%d,%d,%d how=%x after=%x", seg, at, r1, r2, r3, r4, how, after);
+    }
     r = glos_call(GLOS_CORE_POST, &p);
     check("m-post-refused", r == GLOS_E_REFUSED, "r=%d", r);      /* (not an app yet) */
     {

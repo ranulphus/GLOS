@@ -49,6 +49,10 @@ struct app;
 struct app *ndm_app(const void *m);             /* (N6g.6b) its DPMI client's app, or 0 */
 void ndm_app_set(void *m, struct app *a);
 int ndm_was_app(const struct ndm *m);
+struct dpmi_ctx;
+int ndm_cache(void *m, struct dpmi_ctx *c, u32 lin, u32 bytes, int wc);  /* (N6g.6c) its DOS memory WC (1) or WB:
+                                                   0; -1 not such a range; -2 this CPU can't */
+int ndm_cache_query(void *m, u32 lin, u32 bytes);   /* (... 2.19's query) 1 all WC, 0 none, 2 some; -1 not its own */
 int ndm_client_marked(void *m);                  /* (N6g.6b) its client's program carries GLOS's app mark (1Ch) */           /* (N6g.6b) 1 if its program was ever made an app (INIT) */
 const char *ndm_prog(const void *m);            /* its program's name ("APITEST.EXE") */
 int ndm_on_dos_drives(const void *m);

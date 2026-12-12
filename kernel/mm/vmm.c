@@ -361,6 +361,17 @@ u8 *mm_ndm_map(u32 slot, const u32 *frames, u32 n)
     return (u8 *)(NDM_BASE + (slot << 20));
 }
 
+/* (N6g.6c) a page of a machine's window: its cache bits (MM_PAT_WC, PCD) replaced by `cache`, its frame kept */
+void mm_ndm_cache(u32 slot, u32 page, u32 cache)
+{
+    u32 i = slot * 256 + page;
+
+    if (slot >= NDM_SLOTS || page >= 256 || !kpt_ndm[i])
+        return;
+    kpt_ndm[i] = (kpt_ndm[i] & ~0x18u) | (cache & 0x18u);
+    invlpg(NDM_BASE + (i << 12));
+}
+
 void mm_ndm_unmap(u32 slot)
 {
     u32 i, base = slot * 256;

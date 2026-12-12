@@ -77,6 +77,8 @@ u32 mtrr_text(char *out, u32 room);     /* the variable ranges, a line each */
 int mtrr_vga(int on);                   /* A0000h-AFFFFh write-combining (a fixed range), or as found: 0; -1 the
                                            CPU can't */
 void mtrr_leave(void);                  /* GLOS's ranges off again */
+int mtrr_pat_wc(void);                  /* (N6g.6c) the PAT's entry 1 write-combining: a page's PWT alone makes it WC */
+#define MM_PAT_WC 0x08u                 /* (... that PWT, in a 4 KB entry: mtrr_pat_wc() first) */
 
 /* kernel/dpmi: traps from a DPMI client (ring 3), and the way back to it */
 void dpmi_trap(struct trapframe *tf);

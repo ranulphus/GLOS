@@ -63,6 +63,7 @@ void mm_space_enter(u32 pd_phys);       /* CR3; 0: the kernel's own */
 /* A native machine's frames (n, at most 256) at its kernel window, slot's: the window; and taken away. */
 u8 *mm_ndm_map(u32 slot, const u32 *frames, u32 n);
 void mm_ndm_unmap(u32 slot);
+void mm_ndm_cache(u32 slot, u32 page, u32 cache);       /* a page of its window: PCD/PWT as given (N6g.6c) */
 u32 mm_space_new_low(u32 *frames, u32 n);       /* a native machine's: PDE 0 its own table over n fresh zeroed
                                                    frames from 0 (into frames[]); 0 without memory */
 void mm_space_free_low(u32 pd_phys);    /* ... and freed (not while loaded) */

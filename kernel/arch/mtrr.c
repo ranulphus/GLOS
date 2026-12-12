@@ -44,6 +44,9 @@ static struct dpmi_ctx *pg_owner;       /* ... the program that asked (0: the MT
 static u8 boot_type[UNITS], cur_type[UNITS];
 static struct dpmi_ctx *owner[UNITS];
 
+#define MSR_PAT 0x277u
+#define PAT_WC  0x01u                          /* (a PAT entry's type: write-combining) */
+
 static u64 rdmsr(u32 msr)
 {
     u32 lo, hi;
@@ -61,10 +64,42 @@ static void wbinvd(void) { __asm__ volatile("wbinvd" ::: "memory"); }
 static u32 unit_base(int u) { return u < 8 ? (u32)u << 16 : 0x80000u + ((u32)(u - 8) << 14); }
 static u32 unit_size(int u) { return u < 8 ? 0x10000u : 0x4000u; }
 
+/* The PAT (CPUID EDX bit 16, the Pentium III's and later; N6g.6c): its entry 1, as reset write-through, made
+   write-combining, so a page whose entry has PWT alone (PCD and PAT clear) is WC whatever the MTRRs say of RAM
+   (WB there: the SDM's table 11-7, PAT WC over MTRR WB is WC). Entry 1, not 7 (PAT, PCD, PWT): entries 4-7 need
+   the PAT bit of a 4 KB entry, which P6-family errata say can be ignored (as Linux, which keeps WC at entry 1).
+   Nothing of GLOS's maps with PWT alone (mm.h's flags: MM_UC is PCD and PWT, a card's WC through the MTRRs PCD
+   alone), so only the pages given it (ndm_cache: a machine's DOS-GL rings) change. Written by the SDM's procedure
+   (11.12.4): caching off, caches written back and the TLB flushed around the write (no global pages: CR3 does). */
+static int pat_on;
+static u64 pat_boot;
+
+static void pat_write(u64 v)
+{
+    u32 f = irq_save(), cr0 = read_cr0();
+
+    write_cr0((cr0 | (1u << 30)) & ~(1u << 29));        /* (CD on, NW off: no new lines) */
+    wbinvd();
+    write_cr3(read_cr3());
+    wrmsr(MSR_PAT, v);
+    wbinvd();
+    write_cr3(read_cr3());
+    write_cr0(cr0);
+    irq_restore(f);
+}
+
+int mtrr_pat_wc(void) { return pat_on; }
+
 void mtrr_init(u32 cpuid_edx)
 {
     u64 cap, def, b, m;
     u32 i;
+    if (cpuid_edx & (1u << 16)) {
+        pat_boot = rdmsr(MSR_PAT);
+        pat_write((pat_boot & ~((u64)0xFF << 8)) | ((u64)PAT_WC << 8));
+        pat_on = 1;
+        kprintf("GLOS-PAT entry1=wc was=%x%08x\n", (u32)(pat_boot >> 32), (u32)pat_boot);
+    }
     if (!(cpuid_edx & (1u << 12))) {
         kprintf("GLOS-MTRR none\n");
         return;
@@ -428,6 +463,10 @@ int mtrr_vga_state(void) { return vga_on; }
 
 void mtrr_leave(void)                           /* GLOS is leaving: the CPU as it was found */
 {
+    if (pat_on) {
+        pat_write(pat_boot);
+        pat_on = 0;
+    }
     if (wc_reg >= 0)
         mtrr_wc(0, 0, 0);
     if (pg_bytes)
