@@ -62,7 +62,10 @@ GLOS_DRAW_GPU (DRAW 3) answers on every card the HAL knows, not only the Matrox,
 time holds a card for windowed GL, from DRAW_GPU until it ends or lets the card go (GLOS_GPU_RELEASE, below): a
 second app's DRAW_GPU gets GLOS_E_NO_GPU, and DOS-GL uses its software window for that one. On the Matrox, where
 DRAW_GPU answered every app before 2.28 (the compositor path, DRAW_WINVRAM), a second app's DRAW_GPU is answered as
-before with `gpuwin` 0: the first app whose DRAW_GPU passes 2.28's `size` holds the card for windowed GL.
+before with `gpuwin` 0. **The claim is explicit:** an app asks for the present path by setting `gpuwin` to 1 in
+its DRAW_GPU call (libglos's `glos_gpu_present()`); one that wants the engine only (a compositor window's app, or
+libglos's `glos_gpu()`, which clears the structure) passes 0 and never holds the card for windowed GL. The first
+app that asks, while GPUWIN holds, gets it.
 
 **Letting the card go (2.28):** `GLOS_DRAW_GPU_UNLOCK` with EBX = `GLOS_GPU_RELEASE` (1) releases the app's DRAW_GPU
 for good: the lock dropped, the registers and its view of the card's memory unmapped, its blocks freed (as at its
@@ -88,7 +91,8 @@ struct glos_gpu {
     unsigned surf_pitch;        /*        bytes from one row to the next */
     int surf_w, surf_h;         /*        its size in pixels */
     struct glos_format surf_format;     /* its pixel format, as DRAW_SCREEN gives it (16: 565; 32: x8r8g8b8) */
-    unsigned gpuwin;            /* (2.28) 1: DRAW_PRESENT_BEGIN/END are this app's to use (GPUWIN was set) */
+    unsigned gpuwin;            /* (2.28) in: 1 asks for the present path; -> 1: DRAW_PRESENT_BEGIN/END are this
+                                   app's to use (GPUWIN was set, and no other app holds the card for it) */
 };
 ```
 

@@ -82,6 +82,8 @@ int glos_blit(glos_handle w, int x, int y, const void *pixels, int pw, int ph, u
    memory (least to most bytes, most 0: least; align a power of two, 4096 at least) and freed; a window showing
    pixels in such a block (GLOS_OWN_PIXELS: its own again). GLOS_E_NO_GPU without such a card. */
 int glos_gpu(struct glos_gpu *g);
+int glos_gpu_present(struct glos_gpu *g);               /* (2.28) ... asking for windowed GL's present path too:
+                                                           g->gpuwin says whether the app has it */
 int glos_gpu_lock(void);
 int glos_gpu_unlock(void);
 int glos_gpu_release(void);                             /* (2.28) the card let go for good (GLOS_GPU_RELEASE) */

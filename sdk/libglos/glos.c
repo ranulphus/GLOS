@@ -410,6 +410,14 @@ int glos_gpu(struct glos_gpu *g)
     return raw(GLOS_DRAW_GPU, g, 0);
 }
 
+int glos_gpu_present(struct glos_gpu *g)
+{
+    memset(g, 0, sizeof *g);
+    g->size = sizeof *g;
+    g->gpuwin = 1;                              /* (2.28: the present path asked for) */
+    return raw(GLOS_DRAW_GPU, g, 0);
+}
+
 int glos_gpu_lock(void) { return raw(GLOS_DRAW_GPU_LOCK, 0, 0); }
 int glos_gpu_unlock(void) { return raw(GLOS_DRAW_GPU_UNLOCK, 0, 0); }
 int glos_gpu_release(void) { return raw(GLOS_DRAW_GPU_UNLOCK, (void *)GLOS_GPU_RELEASE, 0); }

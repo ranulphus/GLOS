@@ -1345,7 +1345,9 @@ static int present_mode(void)
     glos_sleep(500);                            /* (the desktop has drawn it) */
     cx = prop(w, GLOS_PROP_WIN_X), cy = prop(w, GLOS_PROP_WIN_Y);
     check("present-window", w && r == 0 && cx > 0 && cy > 0, "w=%x r=%d at=%d,%d", w, r, cx, cy);
-    r = glos_gpu(&g);
+    r = glos_gpu(&g);                           /* (the engine only: no claim on the present path) */
+    check("present-noclaim", r == 0 && g.gpuwin == 0 && g.vendor == 0x102B, "r=%d gpuwin=%u", r, g.gpuwin);
+    r = glos_gpu_present(&g);
     check("present-gpu", r == 0 && g.gpuwin == 1 && g.vendor == 0x102B && g.regs_bytes == 16384 && !g.regs2 && !g.regs2_bytes
           && g.surf_w >= 640 && g.surf_h >= 480 && (g.surf_format.bpp == 16 || g.surf_format.bpp == 32)
           && g.surf_pitch >= (unsigned)g.surf_w * (g.surf_format.bpp / 8) && g.surf_offset < g.vram && g.bpp == g.surf_format.bpp,
@@ -1451,7 +1453,7 @@ static int present_mode(void)
     r2 = glos_gpu_release();
     r3 = glos_vram_free(off[0]);
     memset(&g, 0, sizeof g);
-    r4 = glos_gpu(&g);                          /* (a fresh open: a new share page, `lost` moved, no blocks) */
+    r4 = glos_gpu_present(&g);                  /* (a fresh open: a new share page, `lost` moved, no blocks) */
     sh = (volatile struct glos_gpu_share *)glos_ptr(g.share);
     r5 = glos_vram(pitch * 100, 0, 4096, &off[0], &bytes);
     t = glos_gpu_lock();

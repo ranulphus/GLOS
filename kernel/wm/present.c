@@ -302,15 +302,20 @@ int present_gpuwin(const struct app *a, int in_machine)
 void present_gpu(struct app *a, struct glos_gpu *g, u32 size)
 {
     struct surf s;
-    u32 f = irq_save();
-    int win = gpuwin_locked(a, 0, &s);
+    u32 want = size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g->gpuwin ? g->gpuwin : 0, f;
+    int win;
+    memset(&g->vendor, 0, sizeof *g - __builtin_offsetof(struct glos_gpu, vendor));    /* (answers only, but
+                                                   gpuwin's ask, read above: nothing of the app's echoed) */
+    f = irq_save();
+    win = gpuwin_locked(a, 0, &s);
     if (win || surf_now(&s)) {
         g->vendor = s.c->vendor, g->regs_bytes = s.c->regs_bytes;
         g->regs2 = g->regs2_bytes = g->regs2_phys = 0;
         surf_put(&s, &g->surf_format, &g->surf_offset, &g->surf_pitch, &g->surf_w, &g->surf_h);
-        /* The card for windowed GL: the first app to ask that knows of it (2.28's size), until it ends or lets
-           it go. */
-        if (win && size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g->gpuwin) {
+        /* The card for windowed GL: the first app that asks for it (gpuwin 1 in its call: an app that only
+           wants the engine, a compositor window's, passes 0, as libglos's glos_gpu() does), until it ends or
+           lets it go. */
+        if (win && want == 1) {
             if (!gpuwin_app)
                 kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
             gpuwin_app = app_id(a);

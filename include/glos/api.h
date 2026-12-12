@@ -722,8 +722,9 @@ struct glos_gpu {
     unsigned surf_pitch;        /* ... bytes from one of its rows to the next */
     int surf_w, surf_h;         /* ... its size in pixels */
     struct glos_format surf_format;     /* ... its pixels (16: 565; 32: x8r8g8b8) */
-    unsigned gpuwin;            /* 1: DRAW_PRESENT_BEGIN/END are the app's to use (GLOS_MACHINE_GPUWIN; one app at a
-                                   time, until it ends or GLOS_GPU_RELEASE) */
+    unsigned gpuwin;            /* in: 1 to ask for windowed GL's present path (0: the engine only, as a compositor
+                                   window's app wants it); -> 1: DRAW_PRESENT_BEGIN/END are the app's to use
+                                   (GLOS_MACHINE_GPUWIN; one app at a time, until it ends or GLOS_GPU_RELEASE) */
 };
 /* GLOS writes it; the app reads it before each piece of work with the engine: it clears `quiet`, then if `held`
    is 0 it calls GPU_LOCK, and if `lost` is not what it was the last time, someone else has had the engine since,
