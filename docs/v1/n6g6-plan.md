@@ -586,3 +586,37 @@ So:
   WC, WB again, the block back; the held run's range given back at glos exit's kill (the units restored before GLOS
   left); apimach-486dx2: GLOS_E_FUNCTION (no MTRRs). APITEST's hold now leaves a range in place (wc=) and
   jobs.py's wc-end checks it is given back.
+
+### N6g.6c part 5: DRAW_GPU from a machine's app (design, ROSS 2026-12-12, for GLOS's and DOS-GL's review)
+
+The owner-approved windowed-GL-on-every-card plan (~/.claude/plans/ok-let-s-plan-this-vectorized-goblet.md; GLOS's
+side docs/v1/glwin-api.md, API 2.28) has GLOS map a card's registers and a VRAM view into the app (DRAW_GPU). An app
+in a machine is refused (api2.c's in_machine check), so GLOS offers GPU windows to system-VM apps only for now.
+What a machine's app needs, from reading gpu.c (the Matrox path that exists; every card's VRAM manager is GLOS's W
+step):
+- **Most of it is context-generic already.** gpu_app_open reserves the register and view ranges (lin_reserve) and
+  maps the share page (win_map) in the current DPMI context, which for a machine's app is its client's (dctx); the
+  registers are mapped on the app's own thread (map_regs: mm_map, current space) and revoked from anywhere by the
+  app's context's page directory (unmap_regs, view_unmap: mm_space_set(a->ctx->cr3, ...)). A machine's client has
+  its own directory (mm_space_new_ndm_dpmi, PDE 0 the machine's), and the reserved ranges are above USER_BASE, its
+  own: so map and revoke work unchanged, provided a->ctx is the client's (app_init_machine sets it).
+- **The fault path:** host.c's #PF handler calls gpu_fault(app_cur(), cr2), and app_cur() knows only apps on their
+  own threads (TU_APP). A machine's app runs on its machine's thread: there, the app is ndm_app(dctx->machine).
+  Without this, a machine's app touching its view after a revoke would take the fault as its own (a crash).
+- **Safe points:** gpu_safe_begin/end around an app's blocking calls (api2.c) are on the shared path; a machine's
+  app's waits go through the same calls (N6g.6b step 6/7), so the engine can be taken back while it waits.
+  To check: the watchdog's kill of an app that holds the engine too long, for a machine's app, ends its machine
+  (app_kill on a machine's app does).
+- **Revocation at sessions, mode sets and kills:** gpu_take's handover revokes the holder (unmap + held=0) and
+  gpu_views_out unmaps every open app's views; the per-family settle hook first (GLOS's W step). Nothing
+  machine-specific, given the above.
+- **Its machine's own screen:** a machine with an app that holds DRAW_GPU must not also be full-screen on the card
+  (ndm's full-screen path owns the card then): refused one way or the other (the app's DRAW_GPU while its machine
+  is full-screen: GLOS_E_NO_GPU; Alt+Enter while it holds the engine: refused).
+- **WC on the view:** DRAW_CACHE on the mapped view in a machine is cache_card's (part 1's api2.c routes addresses
+  at and above 110000h there), the MTRR page one program's at a time, as in the system VM.
+- **Tests:** APITEST machine's DRAW_GPU case (today "refused") made a real open + lock + a register read + unlock,
+  on bf6's G400; a revoke while it holds (a session over it) and its view touched again (gpu_fault's path); its kill
+  while holding (the engine back, the desktop's next frame drawn).
+To be built after GLOS's VRAM manager and DRAW_GPU-on-every-card land (W steps), so that it is one change for every
+card, not a Matrox-only one first.
