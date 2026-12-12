@@ -209,6 +209,8 @@ codec:
     return 0;
 }
 
+static void aux_levels(void);
+
 static int opti_start(u32 rate, u32 frames, mixer_fill fill)
 {
     int r;
@@ -217,6 +219,8 @@ static int opti_start(u32 rate, u32 frames, mixer_fill fill)
     wss_on();
     r = crystal_card.start(rate, frames, fill);
     master930();
+    if (r == 0)
+        aux_levels();
     return r;
 }
 
@@ -242,7 +246,32 @@ static void opti_rec_stop(void)
 static int opti_running(void) { return crystal_card.running(); }
 static u32 opti_irqs(void) { return crystal_card.irqs(); }
 static u32 opti_errors(void) { return crystal_card.errors(); }
-static int opti_chan(int chan, int set, u8 *left, u8 *right, u8 *mute) { return crystal_card.chan(chan, set, left, right, mute); }
+/* The FM chip's line and the CD's: on OPTi's cards the OPL feeds the codec's AUX2 (I4/I5) and the CD AUX1 (I2/I3),
+   the other way round from the Crystal cards crystal_chan is written for. OPTi's own 82C93x codec is wired so
+   (Linux's opti92x-ad1848 names its AUX1 "CD" and AUX2 "FM"), and 86Box's 82C929 (snd_optimc.c) mixes its OPL
+   through AUX2; an 82C929 board wires an external codec as its maker chose, and opti_start gives both inputs a
+   level, so FM plays either way and only the two sliders would be swapped. */
+static int opti_chan(int chan, int set, u8 *left, u8 *right, u8 *mute)
+{
+    if (chan == MX_CH_FM || chan == MX_CH_CD)
+        chan = chan == MX_CH_FM ? MX_CH_CD : MX_CH_FM;
+    return crystal_card.chan(chan, set, left, right, mute);
+}
+
+/* An AUX input muted (the codec's reset leaves both so, and GLOS keeps no levels of its own) gets 0 dB: the FM chip
+   and the CD would otherwise play nothing. A level a DOS program or the BIOS set is kept. */
+static void aux_levels(void)
+{
+    static const int ch[2] = { MX_CH_FM, MX_CH_CD };
+    u32 i;
+    for (i = 0; i < 2; i++) {
+        u8 l, r, m;
+        if (crystal_card.chan(ch[i], 0, &l, &r, &m) == 0 && m) {
+            l = r = 191, m = 0;                 /* (31 - 191 * 31 / 255 = 8: AUX's 0 dB) */
+            crystal_card.chan(ch[i], 1, &l, &r, &m);
+        }
+    }
+}
 static int opti_input(int set, int *input) { return crystal_card.input(set, input); }
 
 void opti_leave(void)                           /* glos exit */
