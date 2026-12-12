@@ -19,8 +19,10 @@ The owner's choices:
 - **GLOS_MACHINE_GPUWIN = 32** in VERSION's `machine`: app-presented windows are possible now. All of these hold:
   a desktop on the screen at 16 or 32 bits a pixel, on a card the HAL knows (its family has an `rg_engine_settle`
   and an `rg_vram_reserved` entry, §6), with no other app holding the card's engine for windowed GL (§3), and the
-  asking program in the system VM (§8). The bit can change while an app runs (a mode change, another app); the
-  app reads it before opening and DRAW_GPU's answer is what counts.
+  asking program in the system VM (§8); for an app whose windows have front blocks, the screen in their format
+  (§4 rule 9). The 16 bits are 565 and the 32 x8r8g8b8 (a 15-bit or 8-bit desktop never has it). The bit can change
+  while an app runs (a mode change, another app); the app reads it before opening and DRAW_GPU's answer is what
+  counts. (The Matrox has it now; the other families once their HAL entries land.)
 - **GLOS_MACHINE_GPU (1)** keeps its meaning: the Matrox's engine draws the desktop, and the compositor path is
   there.
 - New functions are listed in VERSION's `functions` bits as any are (DRAW 12, DRAW 13).
@@ -57,8 +59,18 @@ blocks from.
 ## 3. The card's engine (GLOS_DRAW_GPU, every known card)
 
 GLOS_DRAW_GPU (DRAW 3) answers on every card the HAL knows, not only the Matrox, while GPUWIN is set. One app at a
-time holds a card for windowed GL, from DRAW_GPU until it ends (or CORE_CLOSE): a second app's DRAW_GPU gets
-GLOS_E_NO_GPU, and DOS-GL uses its software window for that one.
+time holds a card for windowed GL, from DRAW_GPU until it ends or lets the card go (GLOS_GPU_RELEASE, below): a
+second app's DRAW_GPU gets GLOS_E_NO_GPU, and DOS-GL uses its software window for that one. On the Matrox, where
+DRAW_GPU answered every app before 2.28 (the compositor path, DRAW_WINVRAM), a second app's DRAW_GPU is answered as
+before with `gpuwin` 0: the first app whose DRAW_GPU passes 2.28's `size` holds the card for windowed GL.
+
+**Letting the card go (2.28):** `GLOS_DRAW_GPU_UNLOCK` with EBX = `GLOS_GPU_RELEASE` (1) releases the app's DRAW_GPU
+for good: the lock dropped, the registers and its view of the card's memory unmapped, its blocks freed (as at its
+end), its windows back to their own pixels, and the card free for another app's DRAW_GPU. EBX = 0 keeps today's
+meaning (the lock alone). The same app may call DRAW_GPU again and get the card back as a fresh open (for windowed
+GL unless another app took it meanwhile): a new share page whose `lost` has moved, no blocks (it allocates again),
+and the 2.28 fields filled anew. DOS-GL's Matrox fallback relies on it (a release after a refused present path,
+then the card opened again for the compositor's window).
 
 `struct glos_gpu` grows at its end (the `size` an app passes says which fields it knows; an app built for 2.27 or
 older gets today's answer, and only on a Matrox):
@@ -71,7 +83,8 @@ struct glos_gpu {
     unsigned regs_bytes;        /* (2.28) the size of the registers' range at `regs` (the Matrox: 16 KB) */
     unsigned regs2, regs2_bytes;        /* (2.28) a second register range (the family's second BAR), or 0, 0 */
     unsigned regs2_phys;
-    unsigned surf_offset;       /* (2.28) the screen: its offset in the card's memory (the display start) */
+    unsigned surf_offset;       /* (2.28) the screen: its offset in the card's memory (the display start; the
+                                          screen's own while a full-screen window's block is scanned out) */
     unsigned surf_pitch;        /*        bytes from one row to the next */
     int surf_w, surf_h;         /*        its size in pixels */
     struct glos_format surf_format;     /* its pixel format, as DRAW_SCREEN gives it (16: 565; 32: x8r8g8b8) */
@@ -79,6 +92,8 @@ struct glos_gpu {
 };
 ```
 
+- `gpuwin` reads 0 while the screen's format is not the one the app's windows' front blocks have (§4, the front
+  block's format): after a depth change the app may no longer present until it lets the card go and asks again.
 - `base` maps the app's own blocks only; the screen is not mapped into the app. The app reaches it with its
   engine's copies alone (its offset and pitch), never with the CPU.
 - The engine itself can reach all of the card's memory, and GLOS can't fence it (these cards have no IOMMU or
@@ -140,7 +155,11 @@ struct glos_present_end {
 
 1. **Before BEGIN** the app holds the engine (GPU_LOCK, or `held` in the share page), and **no rendering is in
    flight**: its frame is finished (the HAL waits for it before BEGIN). A slow card's frame may take 300 ms to
-   render; the present covers the copies alone.
+   render; the present covers the copies alone. **BEGIN and END are never safe points**: neither moves the engine
+   lock (`held` and `lost` are as they were after either), and neither waits. BEGIN that would have to wait (GLOS
+   is drawing on the screen or reading it: its compositor's turn, VNC, `glos shot`, a mode set; or a present is
+   open, anyone's) is refused with GLOS_E_REFUSED, nothing opened; the app then names its frame's block with END
+   outside a present (rule 7).
 2. **BEGIN** answers the window's origin, its visible rectangles (in screen coordinates, clipped to the screen, not
    overlapping, top to bottom), the screen surface and the generation, and opens the **present state** (unless
    OBSCURED). From then until END:
@@ -148,26 +167,48 @@ struct glos_present_end {
      windows' redraws, VNC's grabs and `glos shot` wait. (Some families don't allow the CPU into the frame buffer
      while the engine writes it, and a present is a few milliseconds, so the whole screen is held, not only the
      window's rectangles.)
-   - Nothing that changes the generation (§5) happens; GLOS queues it for END.
-   - The software pointer is hidden first if it overlaps the window's visible rectangles. A hardware cursor stays.
+   - Nothing that changes the generation (§5) happens: whatever would (a move, a window opened, a mode set) waits
+     for END at the same gate as GLOS's drawing.
+   - The software pointer, where it lies over the window's visible rectangles, may be covered by the app's copies:
+     GLOS draws it again after END (it is never drawn into the screen while the present is open). A hardware cursor
+     stays. The outline of a window being moved counts as over the window (its rectangles leave it out).
 3. **Between BEGIN and END** the app only queues its engine's copies (its back block to the screen at origin plus
    each rectangle) and waits for them to finish. It makes no GLOS call but END (another is refused with
-   GLOS_E_REFUSED, the state still open; the program's own interrupt handlers get the same if they call). DOS
-   calls aren't refused, but count against the limit, and inside a present a DOS call is not a safe point: the
-   engine lock doesn't change hands there.
+   GLOS_E_REFUSED, the state still open; the program's own interrupt handlers and its other threads get the same if
+   they call). DOS calls aren't refused, but count against the limit, and inside a present a DOS call is not a
+   safe point: the engine lock doesn't change hands there.
 4. **END** closes the state: GLOS takes `front_offset`/`front_pitch` as the window's pixels (the expose source),
-   redraws the pointer, tells VNC of the damage, and does what it queued. An END whose `gen` isn't BEGIN's is
-   refused with GLOS_E_ARGUMENT (the state stays open, and the limit runs).
+   redraws the pointer, tells VNC of the damage, and lets what waited for it go on. An END whose `gen` isn't BEGIN's (0
+   included), or whose block isn't one of the app's (64-byte aligned, the window's size in the screen's format), is
+   refused with GLOS_E_ARGUMENT (the state stays open, and the limit runs). **Before the first END** the window
+   shows its own pixels (its store, as any window's).
 5. **The limit:** a present open for more than 100 ms ends the app (`GLOS-GPU present-limit app=N`), as the
    watchdog does. GLOS then closes the state, settles the engine (`rg_engine_settle`) before any redraw, and draws
-   its desktop where the window was.
+   its desktop where the window was. The limit is kept by whatever of GLOS's waits for the screen or the engine
+   (each waits until BEGIN + 100 ms at most): with nothing waiting a present may stay open longer, harming nobody,
+   until the desktop's next turn (input, its clock).
 6. **OBSCURED:** no state is opened, no copies; END is still called (it names the new front block and closes
    nothing). The app keeps rendering at its own pace, or slows down: GLOS doesn't throttle it.
-7. **GLOS_E_ROOM:** the rectangles didn't fit (n_rects says how many there are); no state is opened. DOS-GL retries
-   once with a bigger buffer, then shows that frame through DRAW_WINVRAM.
+7. **END outside a present** (after OBSCURED, GLOS_E_ROOM, or any refused BEGIN) is valid on every card. Its `gen`
+   is BEGIN's answer, or 0 when BEGIN failed outright (0 is accepted only when no present is open; another `gen`
+   is refused). It names the front block (checked as in rule 4, against the window's size now), and GLOS fills the
+   window from it at its next turn (with the CPU, or on the Matrox the compositor's engine copy). **GLOS_E_ROOM:**
+   the rectangles didn't fit (n_rects says how many there are); no state is opened. DOS-GL retries once with a
+   bigger buffer, then names that frame with END outside a present. (GLOS answers 256 rectangles at most: more is
+   GLOS_E_ROOM whatever the room.)
 8. **Exposes and moves outside a present:** GLOS fills the window's newly visible pixels from the front block with
    the CPU, and sets PRESENT_AGAIN for the app's next BEGIN. The front block stays at its offset, untouched by the
-   app, until the next END names another; GLOS reads it only outside a present.
+   app, until the next END names another; GLOS reads it only outside a present. A single-buffered app's front
+   block is also its render target: an expose then may show a frame partly drawn. PRESENT_AGAIN is set at the
+   window's first BEGIN, and whenever GLOS composed any of its content since the app's last END (an expose, a move,
+   a session's end; the software pointer drawn again over it counts too).
+9. **The front block's format:** END records the front's pixel format, the screen's format at the window's first
+   END, and keeps it. If the screen's format later differs (a depth change), GLOS converts with the CPU when it
+   fills the window from the front (565 and x8r8g8b8 either way), BEGIN refuses with GLOS_E_NO_GPU and DRAW_GPU's
+   `gpuwin` reads 0 for that app (until it lets the card go), and END outside a present still names fronts in the
+   recorded format.
+10. **A window that presents is never scanned out** (shown by pointing the display at its block, as a full-screen
+   window of DRAW_WINVRAM's may be): its frames are the ones its engine copies into the screen.
 
 ## 5. The generation
 
@@ -178,7 +219,10 @@ A window's generation is a count GLOS bumps when anything BEGIN answers could ch
 - the screen surface changes: a mode set, a depth change, a second card start;
 - the card is taken (a full-screen session, a machine) and given back.
 
-None of these happens inside a present: GLOS queues them until END. A BEGIN whose `gen` matches the window's says
+None of these happens inside a present: they wait for END. GLOS computes the generation at each BEGIN, from a
+64-bit hash of all BEGIN answers (the content's place and size, whether it shows, its rectangles, the surface's
+offset, pitch, size and format, and a count of the card's being taken and given back), bumped when the hash isn't
+the one of the window's last BEGIN. A BEGIN whose `gen` matches the window's says
 PRESENT_SAME and doesn't write the rectangles again.
 
 ## 6. What GLOS needs from the HAL
@@ -217,7 +261,11 @@ machine gets GLOS_E_NO_GPU from DRAW_GPU and DOS-GL uses its software window the
 
 - **GLOS host tests:** the present state (open, refused calls, END's generation check, the limit), the generation's
   bumps and the queue held until END, the rectangles (clipping, order, GLOS_E_ROOM, PRESENT_SAME), the heap with
-  reserved regions, copy-out and back.
+  reserved regions, copy-out and back. (Built: tests/host/pstate_test.c, on kernel/wm/pstate.c.)
+- **GLOS's Loop A, the API alone** (APITEST present, `API_ONLY=present`, in the api suite): on a Matrox desktop at 16
+  and at 32 bits, VERSION's bit and functions, DRAW_GPU's 2.28 answer, BEGIN's answer and rectangles, the calls
+  refused inside a present, END's refusals and END outside a present, PRESENT_SAME, a window over it, GLOS_E_ROOM,
+  OBSCURED, GLOS_GPU_RELEASE.
 - **DOS-GL's host test** (`test_glwin.c`) against a fake GLOS: blocks, the clip loop, the generation, `lost` and
   resync, exposes.
 - **Loop A (W1):** the Matrox's opt-in path (`DGL_GLWIN=present`) on the g200, g400 and g450 profiles: conformance

@@ -16,7 +16,10 @@
  *   APITEST win    becomes an app with a window "APITEST W" and writes each
  *                  event it is sent as a line on stdout (the test drives the
  *                  desktop with glos key and glos mouse), until the window
- *                  is closed: WIN-OK closed, exit code 40. */
+ *                  is closed: WIN-OK closed, exit code 40.
+ *   APITEST present  (2.28) DRAW_PRESENT_BEGIN and END on a Matrox desktop
+ *                  (GLOS_MACHINE_GPUWIN), and GLOS_GPU_RELEASE: its cases,
+ *                  then done, exit code the failures. */
 #include <io.h>
 #include <pc.h>
 #include <unistd.h>
@@ -1269,6 +1272,192 @@ static void files(unsigned many)
     q.count = 1;
     x = (unsigned)glos_fs_sectors(&q);
     check("fs-sectors-write", ok && x == GLOS_E_REFUSED, "r=%d total=%u past=%u", r, n, x);
+}
+
+/* APITEST present (2.28; docs/v1/glwin-api.md §4, tests/loopa/jobs.py api_present_case): a window presented as
+   DOS-GL's DGL_GLWIN=present path does, but with no drawing of its own: what BEGIN and END answer and refuse. On
+   a desktop where GLOS_MACHINE_GPUWIN holds (a Matrox card's, at 16 or 32 bits). The look's border and title bar
+   (kernel/wm/wm.c) place the second window's frame. While a present is open nothing is written to COM1 (the
+   limit is 100 ms): the answers are kept, and said after END. */
+#define PB 1                                    /* (the look's border and title bar) */
+#define PT 18
+
+static unsigned rects_area(const struct glos_rect_xywh *r, unsigned n)
+{
+    unsigned a = 0, i;
+    for (i = 0; i < n; i++)
+        a += (unsigned)(r[i].w * r[i].h);
+    return a;
+}
+
+static int rects_miss(const struct glos_rect_xywh *r, unsigned n, int x, int y, int w, int h)   /* none in it, in order */
+{
+    unsigned i;
+    for (i = 0; i < n; i++) {
+        if (r[i].x < x + w && x < r[i].x + r[i].w && r[i].y < y + h && y < r[i].y + r[i].h)
+            return 0;
+        if (i && (r[i].y < r[i - 1].y || (r[i].y == r[i - 1].y && r[i].x <= r[i - 1].x)))
+            return 0;
+    }
+    return 1;
+}
+
+/* BEGIN with the engine the app's. BEGIN never waits: with the desktop busy (its turn, which may want the engine
+   the app holds) it is refused; then a moment's sleep (a GLOS call: the engine may change hands there), the lock
+   again, and BEGIN again. */
+static int begin_locked(glos_handle w, unsigned gen, struct glos_rect_xywh *rc, unsigned room, struct glos_present_begin *b)
+{
+    int r = -1, k;
+    for (k = 0; k < 25; k++) {
+        if (glos_gpu_lock() != 0)
+            return -1;
+        if ((r = glos_present_begin(w, gen, rc, room, b)) != GLOS_E_REFUSED)
+            break;
+        glos_sleep(20);
+    }
+    return r;
+}
+
+static int present_mode(void)
+{
+    static struct glos_rect_xywh rc[64];
+    unsigned char ev[GLOS_EV_MAX];
+    struct glos_present_begin b, b2;
+    struct glos_win_info list[4];
+    struct glos_version v;
+    struct glos_gpu g;
+    glos_handle w, w2;
+    unsigned off[2] = { 0, 0 }, bytes = 0, pitch, gen, count = 0, i, need, lost;
+    volatile struct glos_gpu_share *sh;
+    int r, r2, r3, r4, r5, s, t, t2, cx, cy, n, fx = 0, fy = 0, fw = 0, fh = 0;
+    char line[64];
+
+    if (glos_init("API test", "apitest", "Tests") != 0)
+        return 98;
+    memset(&v, 0, sizeof v);
+    v.size = sizeof v;
+    r = glos_version(&v);
+    check("present-version", r == 0 && GLOS_HAS(&v, GLOS_DRAW_PRESENT_BEGIN) && GLOS_HAS(&v, GLOS_DRAW_PRESENT_END)
+          && (v.machine & GLOS_MACHINE_GPUWIN) && (v.machine & GLOS_MACHINE_GPU), "r=%d machine=%x", r, v.machine);
+    w = glos_window("APITEST P", 60, 60, 160, 100, GLOS_WK_NORMAL, GLOS_WF_FIXED, 0);
+    r = w ? glos_show(w, GLOS_WS_NORMAL) : -1;
+    await(GLOS_EV_FOCUS, w, ev, 2000);
+    glos_sleep(500);                            /* (the desktop has drawn it) */
+    cx = prop(w, GLOS_PROP_WIN_X), cy = prop(w, GLOS_PROP_WIN_Y);
+    check("present-window", w && r == 0 && cx > 0 && cy > 0, "w=%x r=%d at=%d,%d", w, r, cx, cy);
+    r = glos_gpu(&g);
+    check("present-gpu", r == 0 && g.gpuwin == 1 && g.vendor == 0x102B && g.regs_bytes == 16384 && !g.regs2 && !g.regs2_bytes
+          && g.surf_w >= 640 && g.surf_h >= 480 && (g.surf_format.bpp == 16 || g.surf_format.bpp == 32)
+          && g.surf_pitch >= (unsigned)g.surf_w * (g.surf_format.bpp / 8) && g.surf_offset < g.vram && g.bpp == g.surf_format.bpp,
+          "r=%d gpuwin=%u vendor=%x regs=%u surf=%x+%u %dx%dx%u", r, g.gpuwin, g.vendor, g.regs_bytes, g.surf_offset,
+          g.surf_pitch, g.surf_w, g.surf_h, g.surf_format.bpp);
+    pitch = (160u * (g.surf_format.bpp / 8) + 63) & ~63u;
+    r2 = glos_vram(pitch * 100, 0, 4096, &off[0], &bytes);
+    r3 = glos_vram(pitch * 100, 0, 4096, &off[1], &bytes);
+    r = glos_gpu_lock();
+    check("present-lock", r == 0 && r2 == 0 && r3 == 0 && off[0] != off[1], "r=%d,%d,%d off=%x,%x", r, r2, r3, off[0], off[1]);
+
+    /* BEGIN for a window nothing covers: its content, one rectangle; the first: AGAIN. Inside it every GLOS call
+       but END is refused; END with another generation, or a block not the app's, is refused too, and the present
+       stays open; then END. */
+    memset(&b, 0, sizeof b);
+    r = begin_locked(w, 0, rc, 64, &b);
+    r2 = glos_get(w, GLOS_PROP_WIN_STATE, &n);
+    t = glos_call(GLOS_CORE_TICKS, 0);
+    r3 = glos_present_end(w, b.gen + 1, off[0], pitch, 0, 0, 0, 0);
+    r4 = glos_present_end(w, b.gen, off[0] + 4, pitch, 0, 0, 0, 0);
+    r5 = glos_present_end(w, b.gen, g.surf_offset, pitch, 0, 0, 0, 0);
+    t2 = glos_present_end(w, 0, off[0], pitch, 0, 0, 0, 0);     /* (0: only outside a present) */
+    s = glos_get(w, GLOS_PROP_WIN_STATE, &n);   /* (still open) */
+    i = (unsigned)glos_present_end(w, b.gen, off[0], pitch, 0, 0, 0, 0);
+    check("present-begin", r == 0 && b.gen != 0 && (b.flags & GLOS_PRESENT_AGAIN)
+          && !(b.flags & (GLOS_PRESENT_OBSCURED | GLOS_PRESENT_SAME)) && b.origin_x == cx && b.origin_y == cy && b.n_rects == 1
+          && rc[0].x == cx && rc[0].y == cy && rc[0].w == 160 && rc[0].h == 100 && b.surf_offset == g.surf_offset
+          && b.surf_pitch == g.surf_pitch && b.surf_w == g.surf_w && b.surf_format.bpp == g.surf_format.bpp,
+          "r=%d gen=%u flags=%u origin=%d,%d n=%u rect=%d,%d %dx%d", r, b.gen, b.flags, b.origin_x, b.origin_y, b.n_rects,
+          rc[0].x, rc[0].y, rc[0].w, rc[0].h);
+    check("present-refused", r2 == GLOS_E_REFUSED && t == GLOS_E_REFUSED && s == GLOS_E_REFUSED, "r=%d,%d,%d", r2, t, s);
+    check("present-end-bad", r3 == GLOS_E_ARGUMENT && r4 == GLOS_E_ARGUMENT && r5 == GLOS_E_ARGUMENT && t2 == GLOS_E_ARGUMENT,
+          "r=%d,%d,%d,%d", r3, r4, r5, t2);
+    check("present-end", i == 0 && glos_get(w, GLOS_PROP_WIN_STATE, &n) == 0, "r=%d", (int)i);
+
+    /* again with the generation it gave: SAME, the rectangles not written again; END with a damage rectangle */
+    gen = b.gen;
+    memset(rc, 0x55, sizeof rc);
+    memset(&b2, 0, sizeof b2);
+    r = begin_locked(w, gen, rc, 64, &b2);
+    r2 = glos_present_end(w, b2.gen, off[1], pitch, 10, 10, 20, 20);
+    check("present-same", r == 0 && r2 == 0 && b2.gen == gen && (b2.flags & GLOS_PRESENT_SAME) && b2.n_rects == 1
+          && rc[0].x == 0x55555555, "r=%d,%d gen=%u flags=%u n=%u", r, r2, b2.gen, b2.flags, b2.n_rects);
+    /* the engine not the app's: refused; END outside a present names the front all the same (gen 0 after a BEGIN
+       that failed outright, or BEGIN's answer; another refused) */
+    glos_gpu_unlock();
+    r = glos_present_begin(w, gen, rc, 64, &b2);
+    r3 = glos_present_end(w, 0, off[0], pitch, 0, 0, 0, 0);
+    r4 = glos_present_end(w, gen + 7, off[0], pitch, 0, 0, 0, 0);
+    r5 = glos_present_end(w, gen, off[1], pitch, 0, 0, 0, 0);
+    r2 = glos_gpu_lock();
+    check("present-unlocked", r == GLOS_E_REFUSED && r3 == 0 && r4 == GLOS_E_ARGUMENT && r5 == 0 && r2 == 0,
+          "r=%d,%d,%d,%d,%d", r, r3, r4, r5, r2);
+
+    /* a window over its bottom right: a new generation, the rectangles round the other's frame, top to bottom */
+    w2 = glos_window("APITEST Q", cx + 100, cy + 50, 120, 80, GLOS_WK_NORMAL, GLOS_WF_FIXED, 0);
+    r = w2 ? glos_show(w2, GLOS_WS_NORMAL) : -1;
+    await(GLOS_EV_FOCUS, w2, ev, 2000);
+    glos_sleep(500);
+    glos_windows(0, list, 4, &count);
+    for (i = 0; i < count && i < 4; i++)
+        if (!strcmp(list[i].title, "APITEST Q"))
+            fx = list[i].x, fy = list[i].y, fw = list[i].w + 2 * PB, fh = list[i].h + 3 * PB + PT;
+    need = 160 * 100;                           /* (what of the content the other's frame leaves) */
+    {
+        int x0 = fx > cx ? fx : cx, y0 = fy > cy ? fy : cy;
+        int x1 = fx + fw < cx + 160 ? fx + fw : cx + 160, y1 = fy + fh < cy + 100 ? fy + fh : cy + 100;
+        if (x1 > x0 && y1 > y0)
+            need -= (unsigned)((x1 - x0) * (y1 - y0));
+    }
+    memset(rc, 0, sizeof rc);
+    r2 = begin_locked(w, gen, rc, 64, &b2);
+    r3 = glos_present_end(w, b2.gen, off[0], pitch, 0, 0, 0, 0);
+    check("present-covered", w2 && r == 0 && r2 == 0 && r3 == 0 && b2.gen != gen && !(b2.flags & GLOS_PRESENT_SAME)
+          && b2.n_rects == 2 && need < 160 * 100 && rects_area(rc, b2.n_rects) == need && rects_miss(rc, b2.n_rects, fx, fy, fw, fh),
+          "r=%d,%d,%d gen=%u->%u n=%u area=%u need=%u frame=%d,%d %dx%d", r, r2, r3, gen, b2.gen, b2.n_rects,
+          rects_area(rc, b2.n_rects), need, fx, fy, fw, fh);
+    gen = b2.gen;
+    /* too little room: GLOS_E_ROOM, how many there are, nothing open */
+    r = begin_locked(w, 0, rc, 1, &b2);
+    check("present-room", r == GLOS_E_ROOM && b2.n_rects == 2 && b2.gen == gen && glos_get(w, GLOS_PROP_WIN_STATE, &n) == 0,
+          "r=%d n=%u", r, b2.n_rects);
+    /* minimised: OBSCURED, a new generation, nothing open; END names its front all the same */
+    r = glos_show(w, GLOS_WS_MIN);
+    glos_sleep(300);
+    r2 = begin_locked(w, gen, rc, 64, &b2);
+    r3 = glos_get(w, GLOS_PROP_WIN_STATE, &n);
+    r4 = glos_present_end(w, b2.gen, off[1], pitch, 0, 0, 0, 0);
+    check("present-obscured", r == 0 && r2 == 0 && (b2.flags & GLOS_PRESENT_OBSCURED) && b2.n_rects == 0 && b2.gen != gen
+          && r3 == 0 && r4 == 0, "r=%d,%d,%d,%d flags=%u n=%u", r, r2, r3, r4, b2.flags, b2.n_rects);
+
+    /* the card let go for good (GLOS_GPU_RELEASE): its blocks gone with it; DRAW_GPU again starts afresh (a new share
+       page, `lost` moved, blocks to allocate again), the card for windowed GL the app's again */
+    glos_close(w2);
+    glos_close(w);
+    sh = (volatile struct glos_gpu_share *)glos_ptr(g.share);
+    lost = sh ? sh->lost : 0;
+    r = glos_vram_free(off[1]);
+    r2 = glos_gpu_release();
+    r3 = glos_vram_free(off[0]);
+    memset(&g, 0, sizeof g);
+    r4 = glos_gpu(&g);                          /* (a fresh open: a new share page, `lost` moved, no blocks) */
+    sh = (volatile struct glos_gpu_share *)glos_ptr(g.share);
+    r5 = glos_vram(pitch * 100, 0, 4096, &off[0], &bytes);
+    t = glos_gpu_lock();
+    check("present-release", r == 0 && r2 == 0 && r3 == GLOS_E_ARGUMENT && r4 == 0 && g.gpuwin == 1 && g.vendor == 0x102B
+          && g.surf_w > 0 && sh && sh->lost != lost && r5 == 0 && t == 0 && glos_gpu_unlock() == 0
+          && glos_vram_free(off[0]) == 0 && glos_gpu_release() == 0, "r=%d,%d,%d,%d,%d,%d gpuwin=%u lost=%u->%u", r, r2,
+          r3, r4, r5, t, g.gpuwin, lost, sh ? sh->lost : 0);
+    snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
+    com1(line);
+    return fails > 99 ? 99 : fails;
 }
 
 /* APITEST lfn: long file names where DOS has them (a driver loaded before GLOS: DOSLFN; tests/loopa/jobs.py
@@ -4068,6 +4257,8 @@ int main(int argc, char **argv)
         return dnd_mode(argv[2], atoi(argv[3]));
     if (argc > 1 && !strcmp(argv[1], "lfn"))
         return lfn_mode();
+    if (argc > 1 && !strcmp(argv[1], "present"))
+        return present_mode();
     before();
     init();
     if (glos_app()) {

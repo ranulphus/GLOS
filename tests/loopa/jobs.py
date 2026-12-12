@@ -11913,6 +11913,44 @@ def api_dbg_case(profile, vcard, card, machine=False):
     return "  %-22s %s%s" % (("apidbgm-" if machine else "apidbg-") + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
 
 
+PRESENT_CASES = [("bf6", "g200", "ne2kpci", 16), ("bf6", "g400", "ne2kpci", 32)]
+
+
+def api_present_case(profile, vcard, card, bits):
+    """API 2.28's app-presented windows (APITEST present; docs/v1/glwin-api.md §4, kernel/wm/present.c) on a Matrox
+    desktop at 16 or 32 bits, under the agent: VERSION's GPUWIN and DRAW 12 and 13; DRAW_GPU's 2.28 answer (Matrox's
+    vendor, 16 KB of registers, the screen's surface, gpuwin 1); BEGIN for a window nothing covers (its content as one
+    rectangle, AGAIN the first time); inside the present every other call refused, END with another generation, 0,
+    a block not the app's or one not aligned refused with it still open, then END; BEGIN again with the generation
+    it gave (SAME, the rectangles not written again); with the engine not held refused, and END outside a present
+    naming the front all the same (gen 0, or BEGIN's; another refused); a second window over its corner (a new
+    generation, two rectangles round the other's frame, top to bottom); too little room (GLOS_E_ROOM, how many,
+    nothing open); minimised (OBSCURED, a new generation, END names the front); GLOS_GPU_RELEASE (its blocks gone;
+    DRAW_GPU again a fresh open: gpuwin 1, `lost` moved, a block allocated again). Every case ok, no present-limit,
+    no panic or warning."""
+    tag = "%s-%s-%d" % (profile, vcard, bits)
+    agent = Agent("apipresent-" + tag, profile, card, ["--card", vcard, "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+        "--cmd", "SERSAY HX-START apipresent", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1200)
+    checks, info = {"listen": agent.listening()}, ""
+    try:
+        checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
+        checks["run"] = agent.ssh("C:\\TEST\\APITEST.EXE present", timeout=600)[0] == 0
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        info += " timeout"
+    text = agent.wait()
+    cases = re.findall(r"HX-APITEST case=(\S+) ok=(\d)(.*)", text)
+    checks["cases"] = len(cases) >= 14 and all(k == "1" for c, k, w in cases)
+    if not checks["cases"]:
+        info += " cases=%d failed-cases=%s" % (len(cases), ";".join(c + w.rstrip() for c, k, w in cases if k != "1"))
+    checks["done"] = bool(re.search(r"HX-APITEST done pass=\d+ fail=0", text))
+    checks["gpuwin"] = bool(re.search(r"GLOS-GPU gpuwin app=\d+\r?$", text, re.M)) and "released" in text
+    checks["no-limit"] = "present-limit" not in text
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "GLOS-WARN" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % ("apipresent-" + tag, "PASS" if not bad else "FAIL", info + (" failed: " + " ".join(bad) if bad else "")), not bad
+
+
 def api_net_case(profile, vcard, card, machine=False):
     """API 2.0's NET (APITEST net; phase B step 11), under the agent: the network's state; a name; a connection
     out to an echo server on the host, 100,000 bytes through it; what is refused; events. Then APITEST listens on
@@ -22127,6 +22165,9 @@ def main():
             for fn in (api_audio_machine_case, api_cap_machine_case, api_sec_machine_case, api_dbg_machine_case):
                 res += matrix(fn, wins, a.jobs)         # (... AUDIO, CAPTURE, SECRETS, DEBUG)
             return 0 if all(r[1] for r in res) else 1
+        if os.environ.get("API_ONLY") == "present":     # (2.28: app-presented windows, on the Matrox)
+            cases = [c for c in PRESENT_CASES if not a.profile or c[0] in a.profile]
+            return 0 if all(r[1] for r in matrix(api_present_case, cases, a.jobs)) else 1
         if os.environ.get("API_ONLY") in ("job", "audio", "midi", "set", "sched", "cap", "dbg", "sec",
                                           "shell"):     # (one of the window cases' groups)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
@@ -22155,6 +22196,8 @@ def main():
             res += matrix(api_cap_case, wins, a.jobs)   # ... and a child's window seen and driven
             res += matrix(api_dbg_case, wins, a.jobs)   # ... and a program debugged
             res += matrix(api_sec_case, wins, a.jobs)   # ... and secrets kept
+            res += matrix(api_present_case, [c for c in PRESENT_CASES if not a.profile or c[0] in a.profile],
+                          a.jobs)                       # ... and windows the app presents itself (2.28)
             res += matrix(api_machine_case, [(c[0], c[2]) for c in wins], a.jobs)    # ... and in a machine (N6g.6a)
             res += matrix(api_net_machine_case, wins, a.jobs)   # ... and the network as a machine's app (N6g.6b)
             res += matrix(api_dnd_machine_case, wins, a.jobs)   # ... and a drag from a machine's app (N6g.6b)
