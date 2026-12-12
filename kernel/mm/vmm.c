@@ -13,6 +13,7 @@
 #include "kprintf.h"
 #include "cache.h"
 #include "mm.h"
+#include "kslots.h"
 
 #define PTE_P 1u
 #define PTE_W 2u
@@ -39,7 +40,7 @@ static u32 win_used[(WIN_MAX >> 12) / 32];      /* a bit a page of the windows' 
 static u32 *frame_bits;
 static struct pmm pmm;
 static struct heap kheap;
-static u32 image_phys, kmap_next, given;       /* given: the frames the loader handed over */
+static u32 image_phys, given;       /* given: the frames the loader handed over */
 static u32 dma_next, dev_next;          /* pages handed out of the DMA and device regions */
 
 u32 kernel_phys(const void *p) { return image_phys + ((u32)p - (u32)__kernel_start); }
@@ -177,19 +178,43 @@ void mm_set_a20(int on)
     }
 }
 
-void *kmap(u32 phys)
+static struct kslots kslots;                  /* (mm.h) the window's pages held, kmap to kunmap */
+
+/* __attribute__((noinline)): the caller's address is kmap's caller's, for the panic */
+__attribute__((noinline)) void *kmap(u32 phys)
 {
-    u32 slot = kmap_next++ % 1024, lin = KMAP_BASE + slot * PAGE_SIZE;
+    u32 f = irq_save(), lin;
+    int slot = kslots_take(&kslots);
+
+    if (slot < 0) {                             /* (a kmap without its kunmap somewhere: a leak) */
+        static char why[96];
+
+        ksnprintf(why, sizeof why, "kmap-full caller=%p held=%u (a kmap without its kunmap)",
+                  __builtin_return_address(0), kslots.n);
+        panic(why, 0);
+    }
+    lin = KMAP_BASE + (u32)slot * PAGE_SIZE;
     kpt_kmap[slot] = (phys & ~0xFFFu) | PTE_P | PTE_W;
     invlpg(lin);
+    irq_restore(f);
     return (void *)(lin + (phys & 0xFFF));
 }
 
 void kunmap(void *p)
 {
-    u32 lin = (u32)p & ~0xFFFu;
-    kpt_kmap[(lin - KMAP_BASE) / PAGE_SIZE] = 0;
+    u32 lin = (u32)p & ~0xFFFu, slot = (lin - KMAP_BASE) / PAGE_SIZE, f = irq_save();
+
+    kpt_kmap[slot] = 0;                         /* (the entry gone and its TLB entry with it before the page is
+                                                   anyone's again: its next holder never meets the old frame) */
     invlpg(lin);
+    if (kslots_give(&kslots, slot) != 0)
+        kprintf("GLOS-WARN kunmap not-held slot=%u caller=%p\n", slot, __builtin_return_address(0));
+    irq_restore(f);
+}
+
+void mm_kmap_figures(u32 *held, u32 *peak)
+{
+    *held = kslots.n, *peak = kslots.peak;
 }
 
 /* The heap grows by mapping fresh frames, zeroed. */

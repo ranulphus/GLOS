@@ -394,6 +394,7 @@ int pcicard_start(u32 stack_seg, u32 stack_bytes)
         to = kmap(frames[p]);
         memset(to, 0, 4096);
         memcpy(to, rom + off + p * 4096, n);
+        kunmap(to);
     }
     wcfg(cb, cd, cf, 0x30, 0);                  /* (the ROM's range given up) */
     kprintf("GLOS-CARD rom card=%02x:%02x.%u from=%08x image=%u bytes=%u checksum=%02x\n", cb, cd, cf, (u32)at, off, len,

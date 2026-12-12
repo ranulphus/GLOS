@@ -99,6 +99,10 @@ static unsigned char *f_buf_at(void *c, unsigned long phys)
     return pool[i] + (phys - pool_phys[i]);
 }
 
+static int bufs_out;                            /* buf_at's pointers (vds.c's) not yet given back by buf_done */
+static unsigned char *f_buf_at_op(void *c, unsigned long phys) { bufs_out++; return f_buf_at(c, phys); }
+static void f_buf_done(void *c, unsigned char *p) { (void)c; (void)p; bufs_out--; }
+
 static struct vds v;
 static struct vds_regs r;
 
@@ -133,7 +137,7 @@ static void held(void *c, unsigned long lin, unsigned long size) { (void)c; held
 
 int main(void)
 {
-    static const struct vds_ops ops = { 0, f_phys, f_at, f_alloc, f_free, f_buf_at };
+    static const struct vds_ops ops = { 0, f_phys, f_at, f_alloc, f_free, f_buf_at_op, f_buf_done };
     unsigned long i, p, bp;
     unsigned id, bufs;
     unsigned long kept;
@@ -360,6 +364,7 @@ int main(void)
     k = (int)vds_end(&v, held, &bufs, &kept);
     CHECK(k == 0 && bufs == 0 && kept == 0 && helds == 1, "end twice: locks=%d bufs=%u", k, bufs);
 
+    CHECK(bufs_out == 0, "buf_at's pointers not all given back: %d", bufs_out);      /* (each kmap its kunmap) */
     printf("vds_test: %d failures\n", fails);
     return fails != 0;
 }

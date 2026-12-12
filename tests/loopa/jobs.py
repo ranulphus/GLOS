@@ -22733,6 +22733,12 @@ def main():
             return 0 if all(r[1] for r in matrix(ndos_desk_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "apps":       # (NDOS_ONLY=apps: N6g.6b's apps_in_machines case alone)
             return 0 if all(r[1] for r in matrix(ndos_apps_case, [c for c in cases if c[0] == "bf6"], a.jobs)) else 1
+        if os.environ.get("NDOS_ONLY") == "switch":     # (NDOS_ONLY=switch: N6f.2's Ctrl+Alt+Tab cases alone, the
+            return 0 if all(r[1] for r in matrix(       # shot and switch load that found kmap's race, 2026-12-12)
+                lambda pr, c, md, d: ndos_switch_case(pr, c, md, d),
+                [c for c in [("bf6", "ne2kpci", "12", False), ("bf6", "ne2kpci", "x", True), ("bf6", "ne2kpci", "v", True),
+                             ("486dx2", "ne2k", "12", False), ("486dx2", "ne2k", "x", False)]
+                 if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "dgl":        # (NDOS_ONLY=dgl: DOS-GL in machines on the Matrox cards)
             return 0 if all(r[1] for r in matrix(ndos_dgl_case, NDGL_CASES, a.jobs)) else 1
         res = matrix(ndos_case, cases, a.jobs)

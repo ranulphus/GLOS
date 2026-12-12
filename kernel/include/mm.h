@@ -75,8 +75,14 @@ u32 mm_space_get(u32 pd_phys, u32 lin);         /* ... read; 0 without one */
 int mm_lazy(u32 lin);                   /* not present, MM_LAZY | W | U: backed on the first touch; -1 without memory */
 void *mm_tramp_page(u32 lin);           /* a ring-3 read-only page in PDE 0's table, for the host to fill */
 
+/* A frame mapped into the kernel's kmap window (1024 pages), any thread or interrupt time. Its page is held until
+   its kunmap: no other kmap takes it meanwhile, however long its holder is preempted (2026-12-12: before, the
+   window was a ring, kmap_next++ unguarded, so a holder's page could be another's after 1024 more kmaps or at
+   once; a machine's start clearing its memory lost its page to a glos shot's and a switch's kmaps, and faulted).
+   Every kmap has its kunmap: the window full is a panic naming the kmap that found it so. */
 void *kmap(u32 phys);
 void kunmap(void *p);
+void mm_kmap_figures(u32 *held, u32 *peak);     /* the window's pages held now, the most ever (glos mem) */
 
 void *dma_alloc(u32 frames, u32 *phys); /* contiguous, zeroed, mapped for good: a device's own memory; 0 if none */
 u32 mm_dma_used(void);                  /* the DMA window's pages handed out (of 1024) */

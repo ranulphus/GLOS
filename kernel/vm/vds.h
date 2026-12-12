@@ -35,8 +35,10 @@ struct vds_ops {
        physical address, 0 when there is none */
     unsigned long (*buf_alloc)(void *ctx, unsigned pages, unsigned long align);
     void (*buf_free)(void *ctx, unsigned long phys, unsigned pages);
-    /* a buffer's byte at phys, valid to the next 4 KB boundary */
+    /* a buffer's byte at phys, valid to the next 4 KB boundary, until buf_done */
     unsigned char *(*buf_at)(void *ctx, unsigned long phys);
+    /* buf_at's pointer no longer used (0: nothing to do; GLOS's kunmap, 2026-12-12) */
+    void (*buf_done)(void *ctx, unsigned char *p);
 };
 
 /* The caller's registers: in, then out. cf set: AL is the error (01h-0Fh as the specification has them). */

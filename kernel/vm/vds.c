@@ -65,6 +65,8 @@ static int copy(struct vds *v, unsigned long lin, unsigned long phys, unsigned l
             memcpy(q, p, k);
         else
             memcpy(p, q, k);
+        if (v->ops.buf_done)
+            v->ops.buf_done(v->ops.ctx, q);
         lin += k, phys += k, n -= k;
     }
     return 0;

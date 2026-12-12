@@ -197,6 +197,13 @@ static unsigned char *byte_at(struct ems *e, const struct region *g, unsigned lo
     return e->ops.page_at(e->ops.ctx, e->h[g->h].page[a / EMS_PAGE], (unsigned)(a % EMS_PAGE));
 }
 
+/* byte_at's pointer no longer used (an expanded page's: page_done) */
+static void byte_done(struct ems *e, const struct region *g, unsigned char *p)
+{
+    if (p && g->ems && e->ops.page_done)
+        e->ops.page_done(e->ops.ctx, p);
+}
+
 static int overlap(const struct region *a, const struct region *b, unsigned long len)
 {
     if (a->ems != b->ems || (a->ems && a->h != b->h))
@@ -230,14 +237,18 @@ static unsigned move(struct ems *e, unsigned long d, int exchange)
             if (n > at)
                 n = at;
             ps = byte_at(e, &s, at - n, &rs), pt = byte_at(e, &t, at - n, &rt);
+            if (ps && pt)
+                memmove(pt, ps, n);
+            byte_done(e, &s, ps), byte_done(e, &t, pt);
             if (!ps || !pt)
                 return 0x80;
-            memmove(pt, ps, n);
             continue;
         }
         ps = byte_at(e, &s, at, &rs), pt = byte_at(e, &t, at, &rt);
-        if (!ps || !pt)
+        if (!ps || !pt) {
+            byte_done(e, &s, ps), byte_done(e, &t, pt);
             return 0x80;
+        }
         n = len - pos;
         if (n > rs)
             n = rs;
@@ -250,6 +261,7 @@ static unsigned move(struct ems *e, unsigned long d, int exchange)
             }
         else
             memmove(pt, ps, n);
+        byte_done(e, &s, ps), byte_done(e, &t, pt);
     }
     return warn ? 0x92 : 0;                     /* (92h: done, the regions overlapping) */
 }

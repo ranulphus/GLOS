@@ -23,8 +23,10 @@ struct ems_ops {
     /* a new 16 KB frame's id, or EMS_UNMAPPED when none is left; one given back */
     unsigned long (*alloc)(void *ctx);
     void (*free)(void *ctx, unsigned long id);
-    /* the byte at off (0 to 16383) of frame id, valid up to the next 4 KB boundary */
+    /* the byte at off (0 to 16383) of frame id, valid up to the next 4 KB boundary, until page_done */
     unsigned char *(*page_at)(void *ctx, unsigned long id, unsigned off);
+    /* page_at's pointer no longer used (0: nothing to do; GLOS's kunmap, 2026-12-12) */
+    void (*page_done)(void *ctx, unsigned char *p);
 };
 
 struct ems_handle {

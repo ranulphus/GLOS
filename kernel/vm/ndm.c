@@ -1769,7 +1769,13 @@ static unsigned char *em_page_at(void *ctx, unsigned long id, unsigned off)
 {
     struct ndm *m = ctx;
 
-    return (unsigned char *)kmap(m->emsf[id][off >> 12]) + (off & 0xFFF);     /* (kmap's ring: as emsvm.c's) */
+    return (unsigned char *)kmap(m->emsf[id][off >> 12]) + (off & 0xFFF);  /* (until em_page_done) */
+}
+
+static void em_page_done(void *ctx, unsigned char *p)
+{
+    (void)ctx;
+    kunmap(p);
 }
 
 static void *em_grow(void *old, unsigned long bytes)
@@ -1794,7 +1800,7 @@ static void *em_grow(void *old, unsigned long bytes)
 /* Its XMS and EMS, before its program's first instruction (either may be missing: no memory for it). */
 static void extended(struct ndm *m)
 {
-    static const struct ems_ops ops0 = { 0, em_map, em_alloc, em_free, em_page_at };
+    static const struct ems_ops ops0 = { 0, em_map, em_alloc, em_free, em_page_at, em_page_done };
     struct xms_host h = { 0, x_low, x_a20_set, x_a20_get };
     struct ems_ops ops = ops0;
     u32 cap = m->cap_kb, total = pmm_free_frames() / 8;
@@ -1996,12 +2002,18 @@ static void vd_buf_free(void *ctx, unsigned long phys, unsigned pages)
 static unsigned char *vd_buf_at(void *ctx, unsigned long phys)
 {
     (void)ctx;
-    return kmap((u32)phys);                     /* (kmap's ring: as em_page_at's) */
+    return kmap((u32)phys);                     /* (until vd_buf_done) */
+}
+
+static void vd_buf_done(void *ctx, unsigned char *p)
+{
+    (void)ctx;
+    kunmap(p);
 }
 
 static void vds_start(struct ndm *m)
 {
-    static const struct vds_ops ops0 = { 0, vd_phys, vd_at, vd_buf_alloc, vd_buf_free, vd_buf_at };
+    static const struct vds_ops ops0 = { 0, vd_phys, vd_at, vd_buf_alloc, vd_buf_free, vd_buf_at, vd_buf_done };
     struct vds_ops ops = ops0;
 
     ops.ctx = m;
@@ -2572,6 +2584,7 @@ static void dma_bytes(struct ndm *m, u32 a, u8 *buf, u32 n)
     while (n) {
         u32 k = 4096 - (a & 0xFFF), i;
         const u8 *p = 0;
+        u8 *mapped = 0;
 
         if (k > n)
             k = n;
@@ -2583,12 +2596,14 @@ static void dma_bytes(struct ndm *m, u32 a, u8 *buf, u32 n)
             if (i < LOW_PAGES && m->mem)
                 p = m->mem + (i << 12) + (a & 0xFFF);
             else if (vds_buf_has(&m->vds, a))
-                p = kmap(a);                    /* (kmap's ring: a page at a time, used at once) */
+                p = mapped = kmap(a);           /* (a page at a time) */
         }
         if (p)
             memcpy(buf, p, k);
         else
             memset(buf, 0, k);
+        if (mapped)
+            kunmap(mapped);
         a += k, buf += k, n -= k;
     }
 }

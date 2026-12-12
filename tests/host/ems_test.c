@@ -33,7 +33,9 @@ static unsigned long f_alloc(void *c)
     return EMS_UNMAPPED;
 }
 static void f_free(void *c, unsigned long id) { (void)c; if (frame_used[id]) frame_used[id] = 0, frames_out--; }
-static unsigned char *f_page(void *c, unsigned long id, unsigned off) { (void)c; return frame[id] + off; }
+static int pages_out;                           /* page_at's pointers not yet given back by page_done */
+static unsigned char *f_page(void *c, unsigned long id, unsigned off) { (void)c; pages_out++; return frame[id] + off; }
+static void f_page_done(void *c, unsigned char *p) { (void)c; (void)p; pages_out--; }
 static void *f_grow(void *old, unsigned long n) { if (!n) { free(old); return 0; } return realloc(old, n); }
 
 static struct ems e;
@@ -66,7 +68,7 @@ static unsigned char eb(unsigned h, unsigned long at) { return frame[e.h[h].page
 
 int main(void)
 {
-    static const struct ems_ops ops = { 0, f_map, f_alloc, f_free, f_page };
+    static const struct ems_ops ops = { 0, f_map, f_alloc, f_free, f_page, f_page_done };
     unsigned h1, h2, h3, k;
     unsigned long i;
     int ok;
@@ -244,6 +246,7 @@ int main(void)
     CHECK(call(0x4500) == 0 && e.h[0].used, "45h of handle 0: kept");
     r.bx = 1;
     CHECK(call(0x4300) == 0 && r.dx == 1, "a handle given back is given again: %u", r.dx);
+    CHECK(pages_out == 0, "page_at's pointers not all given back: %d", pages_out);     /* (each kmap its kunmap) */
     printf("ems_test: %d failures\n", fails);
     return fails != 0;
 }

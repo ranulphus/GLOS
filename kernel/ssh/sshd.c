@@ -3571,6 +3571,12 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             n += (u32)ksnprintf(b + n, 4096 - n, "dpmi ");
             n += dpmi_stat(b + n, 4096 - n);
             n += (u32)ksnprintf(b + n, 4096 - n, "\ncache kb=%u\n", cache_kb());
+            {
+                u32 held, peak;
+
+                mm_kmap_figures(&held, &peak);  /* (the kmap window: a slow leak shows here before it's full) */
+                n += (u32)ksnprintf(b + n, 4096 - n, "kmap held=%u peak=%u of=1024\n", held, peak);
+            }
         }
         ssh_chan_write(ch, 0, (const uint8_t *)b, n);
         kfree(b);

@@ -47,7 +47,12 @@ static unsigned long em_alloc(void *ctx)
                 pmm_free(frames[i][k]), frames[i][k] = 0;
             return EMS_UNMAPPED;
         }
-        memset(kmap(frames[i][k]), 0, 4096);    /* (another program's bytes not seen) */
+        {
+            void *p = kmap(frames[i][k]);
+
+            memset(p, 0, 4096);                 /* (another program's bytes not seen) */
+            kunmap(p);
+        }
     }
     return i;
 }
@@ -65,6 +70,12 @@ static unsigned char *em_page_at(void *ctx, unsigned long id, unsigned off)
 {
     (void)ctx;
     return (unsigned char *)kmap(frames[id][off >> 12]) + (off & 0xFFF);
+}
+
+static void em_page_done(void *ctx, unsigned char *p)
+{
+    (void)ctx;
+    kunmap(p);
 }
 
 /* realloc's way for a handle's page list (its size kept in the word before it). */
@@ -105,7 +116,7 @@ static u32 find_window(void)
 
 int ems_vm_init(void)
 {
-    static const struct ems_ops ops = { 0, em_map, em_alloc, em_free, em_page_at };
+    static const struct ems_ops ops = { 0, em_map, em_alloc, em_free, em_page_at, em_page_done };
     unsigned total = pmm_free_frames() / 8, want = AUTO_PAGES;     /* (half the free memory, in 16 KB pages) */
     u32 kb = vm.bi->ems_kb;                     /* ([memory] ems as the loader read it: GLOS.CFG isn't the
                                                    kernel's yet when EMS starts) */
