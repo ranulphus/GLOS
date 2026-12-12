@@ -95,7 +95,7 @@ int main(void)
        a gradient on the left, deep square bevels, no effects. */
     CHECK(themes[0].style.frame == THEME_FRAME_RIDGE && themes[0].style.fill == THEME_FILL_STRIPES && themes[0].style.centre
           && themes[0].style.bevel == THEME_BEVEL_SOFT && themes[0].style.corner && themes[0].style.shadow
-          && themes[0].border >= 3);
+          && themes[0].border == 1 && themes[0].title == 18);  /* (GLOS's frame sizes: the apps fit 640x480 in them) */
     CHECK(themes[1].style.frame == THEME_FRAME_FLAT && themes[1].style.fill == THEME_FILL_SCANLINES
           && themes[1].style.face == THEME_FACE_MONO && !themes[1].style.corner && !themes[1].style.shadow);
     CHECK(themes[2].colour2[THEME_GLOW] != 0xFF000000u && themes[2].style.fill == THEME_FILL_GRADIENT

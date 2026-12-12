@@ -920,7 +920,10 @@ again GLOS's own), Slate, Dark and High contrast dropped, and effects automatic 
   raised look, soft and rounded, deep and square), windows' corners' radius and shadows' size, the UI's face (sans,
   mono), and more roles: a bevel's light, the title bar's second colour, the desktop's second (a gradient), a neon
   glow, shadows'. Each theme has its own frame sizes: a change frames every window again round its client area
-  (wm_sizes), the placed ones placed again.
+  (wm_sizes), the placed ones placed again. Classic keeps GLOS's (a line round a window, an 18-pixel title bar):
+  the apps were made to fit 640x480 in them, and its first gate showed a thicker frame squeezing them (and every
+  test that knew GLOS's frame). Synthwave's (2, 20) and Ninety-Eight's (4, 20) are thicker. `glos desk` says the
+  frame in force (`frame=BORDER,TITLE` on its first line), which Loop A's GUI driver reads.
 - **The window manager** (kernel/wm/wm.c) draws frames, title bars, their boxes and the task bar by it; with
   effects on, windows' corners rounded and their shadows (gfx_shade: darkened in place at 16 and 32 bits, a
   checkerboard at 8), composed bottom up in each piece of what changed, every damage grown by the shadow and the

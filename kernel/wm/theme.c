@@ -9,9 +9,10 @@
 
 const struct theme themes[] = {
     /* (2026-12-12, the owner's overhaul) Classic: GLOS's own grey desktop in the spirit of the late-90s classics
-       (no one's patterns, icons or fonts copied): light grey faces, raised bevels, a ridged border, the active
-       title bar ribbed in light and shade with its title centred on plain grey, slightly rounded corners and a
-       soft shadow where effects are on. A fresh GLOS's theme. */
+       (no one's patterns, icons or fonts copied): light grey faces, soft raised bevels, the active title bar ribbed
+       in light and shade with its title centred on plain grey, raised title boxes and task bar, slightly rounded
+       corners and a soft shadow where effects are on. A fresh GLOS's theme, so it keeps GLOS's frame sizes (a
+       line round a window, an 18-pixel title bar): the apps were made to fit 640x480 in those. */
     { "classic", 0, {
         [GLOS_ROLE_FACE] = 0xCCCCCC, [GLOS_ROLE_FACE_TEXT] = 0x000000,
         [GLOS_ROLE_FIELD] = 0xFFFFFF, [GLOS_ROLE_FIELD_TEXT] = 0x000000,
@@ -30,7 +31,7 @@ const struct theme themes[] = {
         [GLOS_ROLE_CODE_COMMENT] = 0x666666, [GLOS_ROLE_CODE_NUMBER] = 0x993300,
         [GLOS_ROLE_CODE_TYPE] = 0x660099, [GLOS_ROLE_CODE_DIRECTIVE] = 0x996600,
         [GLOS_ROLE_ERROR] = 0xCC0000, [GLOS_ROLE_GOOD] = 0x006633 },
-      3, 20, 12, 22, 14, 16, 1,
+      1, 18, 10, 20, 14, 16, 1,         /* (GLOS's frame: apps sized for 640x480 fit as they always have) */
       { THEME_FRAME_RIDGE, THEME_FILL_STRIPES, 1, THEME_BEVEL_SOFT, 4, 4, THEME_FACE_SANS },
       { 0xFFFFFF, 0x999999, 0x666699, GFX_NONE, 0x000000 } },
     /* Terminal: a hacker's screen, and GLOS's dark theme (the owner, 2026-12-12): black, phosphor green, the mono

@@ -17510,12 +17510,14 @@ class GuiDriver:
         m = re.search(r"focus=(\d+) pointer=(-?\d+),(-?\d+)", text)
         d = {"focus": int(m.group(1)) if m else -1, "ptr": (int(m.group(2)), int(m.group(3))) if m else (0, 0),
              "win": []}
+        f = re.search(r" frame=(\d+),(\d+)", text)  # (2026-12-12: the theme's border and title bar; GLOS's own
+        bd, th = (int(f.group(1)), int(f.group(2))) if f else (1, 18)  # 1 and 18 before themes had sizes of their own)
         for w in re.finditer(r'^window (\d+) (\w+)(?: (\w+))? at (-?\d+),(-?\d+) (\d+)x(\d+) "(.*)"$', text, re.M):
             kind = w.group(3) or ""
             fx, fy = int(w.group(4)), int(w.group(5))
             framed = kind not in ("popup", "bare", "bar", "desktop", "full")   # (full: full screen, no frame drawn)
             d["win"].append({"id": int(w.group(1)), "shown": w.group(2) == "shown", "kind": kind, "title": w.group(8),
-                             "x": fx + (1 if framed else 0), "y": fy + (20 if framed else 0),
+                             "x": fx + (bd if framed else 0), "y": fy + (2 * bd + th if framed else 0),
                              "w": int(w.group(6)), "h": int(w.group(7))})
         return d
 

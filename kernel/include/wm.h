@@ -227,6 +227,8 @@ s32 wm_step_fit(s32 v, s32 base, s32 step, s32 lo, s32 hi);
 void wm_bar(struct wm *m, int on);                      /* the task bar: made, or taken away */
 void wm_bar_text(struct wm *m, const char *clock, const char *note);
 int wm_bar_mark(const struct wm *m, s32 x, s32 y);     /* the Start menu's button at the task bar's start */
+void wm_theme(struct wm *m, const struct theme_look *c);   /* (2026-12-12) a theme in force (its colours, style,
+                                           typeface, frame sizes): theme.c's theme_look of it */
 void wm_sizes(struct wm *m, s32 border, s32 title_h, s32 box);  /* (2026-12-12) a theme's frame sizes: windows
                                            framed again round their client areas (placed ones placed again) */
 s32 wm_bar_name(const struct wm *m);    /* (2026-12-12) its width: where the windows' buttons start */

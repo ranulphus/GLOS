@@ -583,6 +583,12 @@ static void desk(const struct gfx_fmt *f, const char *name, s32 w, s32 h, int pt
     FILE *fp;
     screen_new(&s, f, w, h);
     wm_init(&m, &host, w, h, f);
+    {                                           /* (2026-12-12) in the theme Loop A's desk suite has: Classic, a fresh
+                                                   GLOS's (effects off there: the bf6's rating is 1) */
+        struct theme_look c;
+        theme_look(theme_find(THEME_DEFAULT), &c);
+        wm_theme(&m, &c);
+    }
     wm_demo(&m);
     {                                           /* GLOS's own network icon, as the PCs of Loop A's desk suite */
         u32 px[256];                            /* have it in the tray (they have an address: desktray.c) */

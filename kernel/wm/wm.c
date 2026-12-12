@@ -1664,6 +1664,21 @@ void wm_sizes(struct wm *m, s32 border, s32 title_h, s32 box)
     wm_damage_all(m);
 }
 
+/* (2026-12-12) A theme in force: its colours, its style, its typeface and its frame sizes (desk.c's, and the host's
+   tests', so that both draw a theme alike). */
+void wm_theme(struct wm *m, const struct theme_look *c)
+{
+    struct wm_look *l = &m->look;
+    l->desk = c->desk, l->edge = c->edge, l->face = c->face, l->text = c->text, l->face_off = c->face_off;
+    l->text_off = c->text_off, l->mark = c->mark, l->bar = c->bar, l->bar_text = c->bar_text, l->bar_on = c->bar_on;
+    l->bar_on_text = c->bar_on_text;
+    l->ground = c->ground, l->light = c->light, l->shade = c->shade, l->title2 = c->title2, l->desk2 = c->desk2;
+    l->glow = c->glow, l->shadow = c->shadow, l->style = c->style;
+    l->font = c->style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_ui;
+    l->bold = c->style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_bold;
+    wm_sizes(m, c->border, c->title, c->box);
+}
+
 /* ---- the composer */
 
 /* What of window w lies in the clip rectangle of the screen, drawn. */

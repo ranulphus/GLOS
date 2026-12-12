@@ -734,7 +734,7 @@ static void settings(void)
     /* (2.27) Classic (the suite's, and a fresh GLOS's): its colours, sizes and style; effects out only */
     check("theme", r == 0 && !strcmp(th.name, "classic") && th.flags == 0 && th.roles == GLOS_ROLES
           && th.colour[GLOS_ROLE_FACE] == 0xCCCCCC && th.colour[GLOS_ROLE_MARK] == 0x336699
-          && th.colour[GLOS_ROLE_TITLE] == 0xCCCCCC && th.border == 3 && th.title == 20 && th.bar == 22 && th.text == 1
+          && th.colour[GLOS_ROLE_TITLE] == 0xCCCCCC && th.border == 1 && th.title == 18 && th.bar == 20 && th.text == 1
           && th.frame == GLOS_FRAME_RIDGE && th.title_fill == GLOS_FILL_STRIPES && th.title_align == 1
           && th.bevel == GLOS_BEVEL_SOFT && th.corner == 4 && th.shadow == 4 && th.face == GLOS_FACE_SANS
           && (th.effects == 0 || th.effects == 1) && th.colour2[GLOS_ROLE2_LIGHT] == 0xFFFFFF

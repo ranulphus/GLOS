@@ -356,19 +356,9 @@ int desk_theme_set(const char *name)
 
 static void theme_show(struct wm *m, const struct theme *t)
 {
-    struct wm_look *l = &m->look;
     struct theme_look c;
     theme_look(t, &c);
-    l->desk = c.desk, l->edge = c.edge, l->face = c.face, l->text = c.text, l->face_off = c.face_off;
-    l->text_off = c.text_off, l->mark = c.mark, l->bar = c.bar, l->bar_text = c.bar_text, l->bar_on = c.bar_on;
-    l->bar_on_text = c.bar_on_text;
-    /* (2026-12-12, the theme overhaul) its style, its other colours, its typeface, its frame sizes */
-    l->ground = c.ground, l->light = c.light, l->shade = c.shade, l->title2 = c.title2, l->desk2 = c.desk2;
-    l->glow = c.glow;
-    l->shadow = c.shadow, l->style = c.style;
-    l->font = c.style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_ui;
-    l->bold = c.style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_bold;
-    wm_sizes(m, c.border, c.title, c.box);
+    wm_theme(m, &c);                            /* (its colours, style, typeface and frame sizes: wm.c) */
 }
 
 static void desk_thread(void *arg)
@@ -548,8 +538,10 @@ u32 desk_stat(char *buf, u32 max)
     for (w = m->top; w; w = w->below)
         if (w->store.dev)                       /* (pixels in the card's memory) */
             vram++, bytes += w->store.pitch * (u32)w->store.h;
-    n = (u32)ksnprintf(buf, max, "desk %dx%dx%u windows=%u focus=%u pointer=%d,%d%s vram=%u/%uK\n", m->w, m->h, m->fmt.bpp,
-                       m->count, m->focus ? m->focus->id : 0, m->px, m->py, m->pointer ? "" : " hidden", vram, bytes >> 10);
+    n = (u32)ksnprintf(buf, max, "desk %dx%dx%u windows=%u focus=%u pointer=%d,%d%s vram=%u/%uK frame=%d,%d\n", m->w, m->h,
+                       m->fmt.bpp, m->count, m->focus ? m->focus->id : 0, m->px, m->py, m->pointer ? "" : " hidden", vram,
+                       bytes >> 10, m->look.border, m->look.title_h);   /* (frame: the theme's border and title bar,
+                                                   2026-12-12: where a framed window's client area is) */
     for (w = m->top; w && n < max; w = w->below)
         n += (u32)ksnprintf(buf + n, max - n, "window %u %s%s at %d,%d %dx%d \"%s\"\n", w->id,
                             w->flags & WF_SHOWN ? "shown" : "hidden", w == m->bar ? " bar" : w->flags & WF_POPUP ? " popup"
