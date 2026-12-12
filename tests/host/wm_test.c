@@ -298,9 +298,11 @@ static void places(void)
     wm_show(&m, b, 0);
     CHECK(wm_next(&m, a) == c);
     wm_show(&m, b, 1);
-    /* (two buttons from 62, 74 wide here; c has no frame: no button) */
-    CHECK(wm_bar_hit(&m, 70, 230) == a && wm_bar_hit(&m, 70 + 74, 230) == b && wm_bar_hit(&m, 20, 230) == 0
-          && wm_bar_hit(&m, 70 + 148, 230) == 0 && wm_bar_hit(&m, 70, 100) == 0);
+    {   /* (two buttons after the Start menu's, half the room each; c has no frame: no button) */
+        s32 n = wm_bar_name(&m), half = (320 - n - 110) / 2;
+        CHECK(wm_bar_hit(&m, n + 8, 230) == a && wm_bar_hit(&m, n + 8 + half, 230) == b && wm_bar_hit(&m, 20, 230) == 0
+              && wm_bar_hit(&m, n + 8 + 2 * half, 230) == 0 && wm_bar_hit(&m, n + 8, 100) == 0);
+    }
     /* States. Maximised: the work area, no edges to size it by; back where and as it was. */
     CHECK(wm_state(&m, a, WS_MAX) == 0 && wm_state_of(a) == WS_MAX);
     CHECK(a->frame.x == 0 && a->frame.y == 0 && a->frame.w == 320 && a->frame.h == 220 && a->store.w == 318
@@ -713,26 +715,32 @@ static void groups(void)
     c = wm_create(&m, 30, 30, 50, 40, "B.TXT - Notepad", WF_FRAME, 0);
     a->owner = &x, b->owner = &y, c->owner = &x;
     wm_show(&m, a, 1), wm_show(&m, b, 1), wm_show(&m, c, 1);
-    /* 148 pixels for three buttons: too narrow (49), so grouped: Notepad's two at a, then Files, 74 each. */
-    CHECK(m.bar_group == WG_AUTO);
-    CHECK(wm_bar_entry_at(&m, 70, 230, &count, &left) == a && count == 2 && left == 62);
-    CHECK(wm_bar_entry_at(&m, 62 + 74 + 5, 230, &count, &left) == b && count == 1 && left == 62 + 74);
-    CHECK(wm_bar_entry_at(&m, 62 + 148 + 5, 230, &count, &left) == 0);
-    CHECK(wm_bar_hit(&m, 70, 230) == a);
-    wm_bar_group(&m, WG_NEVER);                 /* each its own, 49 wide */
-    CHECK(wm_bar_entry_at(&m, 70, 230, &count, &left) == a && count == 1);
-    CHECK(wm_bar_entry_at(&m, 62 + 49 + 5, 230, &count, &left) == b && count == 1 && left == 62 + 49);
-    CHECK(wm_bar_entry_at(&m, 62 + 98 + 5, 230, &count, &left) == c && count == 1);
+    /* The room after the Start menu's button (its word's width: wm_bar_name) and the clock's 110 for three buttons:
+       too narrow (a third, under 50), so grouped: Notepad's two at a, then Files, a half each. */
+    {
+        s32 n = wm_bar_name(&m), room = 320 - n - 110, half = room / 2, third = room / 3;
+        CHECK(n > 40 && n < 90 && third < 50);
+        CHECK(m.bar_group == WG_AUTO);
+        CHECK(wm_bar_entry_at(&m, n + 8, 230, &count, &left) == a && count == 2 && left == n);
+        CHECK(wm_bar_entry_at(&m, n + half + 5, 230, &count, &left) == b && count == 1 && left == n + half);
+        CHECK(wm_bar_entry_at(&m, n + 2 * half + 5, 230, &count, &left) == 0);
+        CHECK(wm_bar_hit(&m, n + 8, 230) == a);
+        CHECK(wm_bar_mark(&m, n - 1, 230) && !wm_bar_mark(&m, n, 230));        /* (the Start menu's button) */
+        wm_bar_group(&m, WG_NEVER);             /* each its own, a third wide */
+        CHECK(wm_bar_entry_at(&m, n + 8, 230, &count, &left) == a && count == 1);
+        CHECK(wm_bar_entry_at(&m, n + third + 5, 230, &count, &left) == b && count == 1 && left == n + third);
+        CHECK(wm_bar_entry_at(&m, n + 2 * third + 5, 230, &count, &left) == c && count == 1);
+    }
     wm_bar_group(&m, WG_AUTO);
     wm_state(&m, a, WS_MIN);                    /* (a minimised window keeps its place in its group) */
-    CHECK(wm_bar_entry_at(&m, 70, 230, &count, &left) == a && count == 2);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 8, 230, &count, &left) == a && count == 2);
     wm_state(&m, a, WS_UNMIN);
     wm_screen(&m, 640, 480, &gfx_fmt8);         /* room enough (156 each): auto doesn't group, always does */
-    CHECK(wm_bar_entry_at(&m, 70, 470, &count, &left) == a && count == 1);
-    CHECK(wm_bar_entry_at(&m, 62 + 120 + 5, 470, &count, &left) == b && count == 1);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 8, 470, &count, &left) == a && count == 1);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 120 + 5, 470, &count, &left) == b && count == 1);
     wm_bar_group(&m, WG_ALWAYS);
-    CHECK(wm_bar_entry_at(&m, 70, 470, &count, &left) == a && count == 2);
-    CHECK(wm_bar_entry_at(&m, 62 + 120 + 5, 470, &count, &left) == b && count == 1);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 8, 470, &count, &left) == a && count == 2);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 120 + 5, 470, &count, &left) == b && count == 1);
     /* The bar at the top (phase D, D1): the work area under it, a maximised window there, a full-screen one the
        whole screen; things open below it. Hidden: nothing taken from the work area; out and in. */
     {
@@ -783,8 +791,8 @@ static void groups(void)
     k1 = wm_create(&m, 40, 40, 50, 40, "Secrets", WF_FRAME, 0);         /* the kernel's own: never grouped */
     k2 = wm_create(&m, 50, 50, 50, 40, "Secrets 2", WF_FRAME, 0);
     wm_show(&m, k1, 1), wm_show(&m, k2, 1);
-    CHECK(wm_bar_entry_at(&m, 62 + 240 + 5, 470, &count, &left) == k1 && count == 1);
-    CHECK(wm_bar_entry_at(&m, 62 + 360 + 5, 470, &count, &left) == k2 && count == 1);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 240 + 5, 470, &count, &left) == k1 && count == 1);
+    CHECK(wm_bar_entry_at(&m, wm_bar_name(&m) + 360 + 5, 470, &count, &left) == k2 && count == 1);
     wm_destroy(&m, k1), wm_destroy(&m, k2);
     wm_destroy(&m, a), wm_destroy(&m, b), wm_destroy(&m, c);
     wm_bar(&m, 0);

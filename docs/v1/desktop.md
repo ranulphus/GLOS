@@ -28,7 +28,8 @@ business.
 +--------------------------------------------------------------------------------------+
 ```
 
-- **The Start button:** the GLOS mark, at the left. A click, the Windows key or Ctrl+Esc opens the Start menu.
+- **The Start button:** a menu's mark (three bars) and "Menu", at the left (the owner, 2026-12-12; GLOS's mark
+  and name until then). A click, the Windows key or Ctrl+Esc opens the Start menu.
 - **Window buttons:**
   - one for each window that asks for one (WIN), with its icon and title;
   - clicking restores, focuses or minimises it; a right click gives its menu (restore, minimise, maximise, close);

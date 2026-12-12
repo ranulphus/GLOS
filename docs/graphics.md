@@ -256,7 +256,8 @@ that one time everything in its bounds is drawn from the bottom up.
 
 ### 3.3 The task bar
 
-A window of the manager's own along the bottom, topmost and never the focus: GLOS's mark and name, a button
+A window of the manager's own along the bottom, topmost and never the focus: the Start menu's button (a menu's
+mark and "Menu" since 2026-12-12, as wide as the word in the bar's font; GLOS's mark and name before), a button
 for every framed window that is shown (in the order they were made, the focus's filled in), and at the right
 a note and the clock. The note is "ssh" while someone is connected, with a sign beside it (PRD D35): the
 remote-session sign is there and nowhere else, never drawn over a program's own picture. Its pictures are

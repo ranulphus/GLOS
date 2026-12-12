@@ -219,7 +219,8 @@ void wm_ghost_sized(struct wm *m, const struct gfx_rect *r, const char *text);  
 s32 wm_step_fit(s32 v, s32 base, s32 step, s32 lo, s32 hi);
 void wm_bar(struct wm *m, int on);                      /* the task bar: made, or taken away */
 void wm_bar_text(struct wm *m, const char *clock, const char *note);
-int wm_bar_mark(const struct wm *m, s32 x, s32 y);     /* GLOS's mark at the task bar's start (the launcher) */
+int wm_bar_mark(const struct wm *m, s32 x, s32 y);     /* the Start menu's button at the task bar's start */
+s32 wm_bar_name(const struct wm *m);    /* (2026-12-12) its width: where the windows' buttons start */
 struct wm_window *wm_bar_hit(const struct wm *m, s32 x, s32 y); /* the window whose button is at a point of the bar */
 struct wm_window *wm_bar_entry_at(const struct wm *m, s32 x, s32 y, u32 *count, s32 *left);  /* ... the same, a group's
                                            first window (count: how many it stands for) and the button's left edge */

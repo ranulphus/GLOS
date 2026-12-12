@@ -40,18 +40,21 @@ const struct wm_look wm_look_default = {
 };
 
 #define BAR_H     20                    /* the task bar's height */
-#define BAR_NAME  62                    /* its buttons start here, after GLOS's mark and name */
+#define MENU_TEXT "Menu"                /* (the owner, 2026-12-12) the Start menu's button: its icon and this */
+#define BAR_NAME  bar_name(m)           /* its buttons start here, after the Start menu's button */
+struct wm;
+static s32 bar_name(const struct wm *m);
 #define BAR_BTN   120                   /* a button's width at most */
 #define BAR_RIGHT 110                   /* room for the note and the clock */
 #define ICON_W    11
 #define TRAY_W    20                    /* a tray icon's place: its 16 pixels and the gap */
 #define TRAY_SHOWN 4                    /* tray icons on the bar at most: the rest behind its ^ (phase D, D1) */
 
-/* The task bar's pictures, one bit a pixel: GLOS's mark (two windows), a
-   window (a button's), and a line in use (beside the note). */
-static const u8 ico_glos[11][2] = {
-    { 0xFE, 0x00 }, { 0xFE, 0x00 }, { 0x82, 0x00 }, { 0x8F, 0xE0 }, { 0x8F, 0xE0 }, { 0x88, 0x20 },
-    { 0xF8, 0x20 }, { 0x08, 0x20 }, { 0x08, 0x20 }, { 0x08, 0x20 }, { 0x0F, 0xE0 },
+/* The task bar's pictures, one bit a pixel: the Start menu's (three bars: a menu's mark, the owner's choice of
+   2026-12-12; GLOS's mark of two windows until then), a window (a button's), and a line in use (beside the note). */
+static const u8 ico_menu[11][2] = {
+    { 0x00, 0x00 }, { 0xFF, 0xE0 }, { 0xFF, 0xE0 }, { 0x00, 0x00 }, { 0x00, 0x00 }, { 0xFF, 0xE0 },
+    { 0xFF, 0xE0 }, { 0x00, 0x00 }, { 0x00, 0x00 }, { 0xFF, 0xE0 }, { 0xFF, 0xE0 },
 };
 static const u8 ico_win[9][2] = {
     { 0xFF, 0xE0 }, { 0xFF, 0xE0 }, { 0x80, 0x20 }, { 0x80, 0x20 }, { 0x80, 0x20 }, { 0x80, 0x20 },
@@ -528,6 +531,15 @@ static s32 tray_right(const struct wm *m)
     return right - held_w(m);
 }
 
+/* Where the bar's window buttons start: after the Start menu's button (its icon, its word in the bar's bold font,
+   a gap), as wide as the word is in the font of the moment. */
+static s32 bar_name(const struct wm *m)
+{
+    return 6 + ICON_W + 5 + (m->look.bold ? gfx_text_width(m->look.bold, MENU_TEXT, -1) : 30) + 10;
+}
+
+s32 wm_bar_name(const struct wm *m) { return bar_name(m); }
+
 /* The icons on the bar (the first ones added: GLOS's own come first), and whether the rest are behind a ^. */
 static u32 tray_shown(const struct wm *m) { return m->ntray > TRAY_SHOWN ? TRAY_SHOWN : m->ntray; }
 static int tray_more(const struct wm *m) { return m->ntray > TRAY_SHOWN; }
@@ -553,8 +565,8 @@ static void bar_paint(struct wm *m)
     gfx_clip(s, 0);
     gfx_fill(s, 0, 0, s->w, s->h, l->bar);
     gfx_fill(s, 0, 0, s->w, 1, l->edge);
-    gfx_mono(s, 6, (BAR_H - 11) / 2 + 1, &ico_glos[0][0], ICON_W, 11, 2, l->bar_text, GFX_NONE);
-    gfx_text(s, 6 + ICON_W + 5, ty, l->bold, "GLOS", -1, l->bar_text);
+    gfx_mono(s, 6, (BAR_H - 11) / 2 + 1, &ico_menu[0][0], ICON_W, 11, 2, l->bar_text, GFX_NONE);
+    gfx_text(s, 6 + ICON_W + 5, ty, l->bold, MENU_TEXT, -1, l->bar_text);
     for (k = 0; (w = bar_entry(m, k, &bw, &count)); k++) {
         struct wm_window *v;
         int front = w == m->focus, flash = w->flash;
