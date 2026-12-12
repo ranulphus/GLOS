@@ -1416,18 +1416,22 @@ static int present_mode(void)
         if (x1 > x0 && y1 > y0)
             need -= (unsigned)((x1 - x0) * (y1 - y0));
     }
+    /* first too little room: GLOS_E_ROOM, the new generation and how many there are, nothing open; then again with
+       room and the generation GLOS_E_ROOM gave, as DOS-GL retries: the rectangles written, not SAME (the app never
+       had them for it) */
     memset(rc, 0, sizeof rc);
-    r2 = begin_locked(w, gen, rc, 64, &b2);
-    r3 = glos_present_end(w, b2.gen, off[0], pitch, 0, 0, 0, 0);
-    check("present-covered", w2 && r == 0 && r2 == 0 && r3 == 0 && b2.gen != gen && !(b2.flags & GLOS_PRESENT_SAME)
+    r2 = begin_locked(w, gen, rc, 1, &b);
+    n = glos_get(w, GLOS_PROP_WIN_STATE, &s);
+    memset(rc, 0, sizeof rc);
+    r3 = begin_locked(w, b.gen, rc, 64, &b2);
+    r4 = glos_present_end(w, b2.gen, off[0], pitch, 0, 0, 0, 0);
+    check("present-room", w2 && r == 0 && r2 == GLOS_E_ROOM && b.n_rects == 2 && b.gen != gen && n == 0,
+          "r=%d,%d n=%u gen=%u->%u get=%d", r, r2, b.n_rects, gen, b.gen, n);
+    check("present-covered", r3 == 0 && r4 == 0 && b2.gen == b.gen && !(b2.flags & GLOS_PRESENT_SAME)
           && b2.n_rects == 2 && need < 160 * 100 && rects_area(rc, b2.n_rects) == need && rects_miss(rc, b2.n_rects, fx, fy, fw, fh),
-          "r=%d,%d,%d gen=%u->%u n=%u area=%u need=%u frame=%d,%d %dx%d", r, r2, r3, gen, b2.gen, b2.n_rects,
+          "r=%d,%d gen=%u flags=%u n=%u area=%u need=%u frame=%d,%d %dx%d", r3, r4, b2.gen, b2.flags, b2.n_rects,
           rects_area(rc, b2.n_rects), need, fx, fy, fw, fh);
     gen = b2.gen;
-    /* too little room: GLOS_E_ROOM, how many there are, nothing open */
-    r = begin_locked(w, 0, rc, 1, &b2);
-    check("present-room", r == GLOS_E_ROOM && b2.n_rects == 2 && b2.gen == gen && glos_get(w, GLOS_PROP_WIN_STATE, &n) == 0,
-          "r=%d n=%u", r, b2.n_rects);
     /* minimised: OBSCURED, a new generation, nothing open; END names its front all the same */
     r = glos_show(w, GLOS_WS_MIN);
     glos_sleep(300);

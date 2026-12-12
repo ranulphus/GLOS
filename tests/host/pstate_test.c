@@ -197,6 +197,25 @@ static void gen_cases(void)
     CHECK(pstate_again(pw, 5));
     CHECK(pstate_begin(&ps, 3, 7, g, 5, 100) == 0 && pstate_end(&ps, 3, 7, g) == 0);
     CHECK(!pstate_again(pw, 5) && pstate_again(pw, 6) && pstate_again(pw2, 5));
+    /* SAME only for a generation whose rectangles an opened present gave: GLOS_E_ROOM's gen, retried with more
+       room, gets them; so does OBSCURED's when the window shows again */
+    g2 = gen_of(pw, &v, over, 1);
+    CHECK(g2 == g && !pstate_same(pw, g) && !pstate_same(pw, 0));     /* (never given yet) */
+    pstate_sent(pw);                            /* (a present opened for it) */
+    CHECK(pstate_same(pw, g) && !pstate_same(pw, g + 1) && !pstate_same(pw, 0));
+    over[0] = R(20, 15, 10, 10);                /* a window over it: ROOM answered with the new gen ... */
+    g2 = gen_of(pw, &v, over, 1);
+    CHECK(g2 == g + 1 && !pstate_same(pw, g2) && !pstate_same(pw, g));
+    CHECK(gen_of(pw, &v, over, 1) == g2 && !pstate_same(pw, g2));   /* ... retried with it: not SAME, the rectangles */
+    pstate_sent(pw);
+    CHECK(pstate_same(pw, g2));
+    v.shown = 0;                                /* minimised: OBSCURED's gen, nothing given */
+    g = gen_of(pw, &v, over, 1);
+    CHECK(g == g2 + 1 && !pstate_same(pw, g));
+    v.shown = 1;                                /* shown again: neither the OBSCURED gen nor the last given is SAME */
+    g2 = gen_of(pw, &v, over, 1);
+    CHECK(g2 == g + 1 && !pstate_same(pw, g) && !pstate_same(pw, g2) && !pstate_same(pw, g - 1));
+    g = g2;
     /* the front's format: the first END's, kept; a screen of another format after it keeps the app from presenting */
     CHECK(pw->fmt == 0 && pstate_fmt_ok(&ps, 3, 16) && pstate_fmt_ok(&ps, 3, 32));
     CHECK(pstate_fmt(pw, 16) == 16 && pstate_fmt(pw, 32) == 16 && pw->fmt == 16);

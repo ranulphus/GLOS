@@ -43,6 +43,8 @@ struct pstate_view {
 struct pstate_win {
     u32 id, app;                                /* (id 0: a free record) */
     u32 gen;
+    u32 sent;                                   /* the generation whose rectangles an opened present gave the app (not
+                                                   OBSCURED's, GLOS_E_ROOM's): SAME only for that one */
     u64 hash;                                   /* at its last BEGIN */
     u32 drawn;                                  /* the window's draw count at its last END (pstate_end) */
     u8 seen;                                    /* a present of it has ended */
@@ -83,6 +85,9 @@ struct pstate_win *pstate_win(struct pstate *ps, u32 id, u32 app, int make);
 u32 pstate_gen(struct pstate_win *pw, u64 hash);        /* its generation now: bumped if hash isn't its last */
 int pstate_again(const struct pstate_win *pw, u32 drawn);       /* GLOS drew it since its last present (or it has
                                                    had none): PRESENT_AGAIN */
+int pstate_same(const struct pstate_win *pw, u32 gen_in);      /* PRESENT_SAME: the app's gen is the window's now,
+                                                   and its rectangles were given for it */
+void pstate_sent(struct pstate_win *pw);        /* (a present opened, the rectangles in the app) for its gen now */
 u32 pstate_fmt(struct pstate_win *pw, u32 now);  /* (END) its front's format: the one it has, or now's, kept */
 int pstate_fmt_ok(const struct pstate *ps, u32 app, u32 now);  /* none of the app's windows' fronts is of a format
                                                    other than the screen's now: it may present (BEGIN, gpuwin) */

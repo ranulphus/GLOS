@@ -136,8 +136,10 @@ struct glos_present_begin {
                                    GLOS filled from the front block, a move, a session): present the whole window */
 #define GLOS_PRESENT_OBSCURED 2 /* nothing of the window shows (covered, minimised, off the screen): n_rects 0, no
                                    present is open; skip the copies (END is still called, to name the new front) */
-#define GLOS_PRESENT_SAME     4 /* `gen` passed in is the window's now: the rectangles weren't written again (the
-                                   app's from that generation still hold); n_rects says how many */
+#define GLOS_PRESENT_SAME     4 /* `gen` passed in is the window's now, and GLOS gave its rectangles for it (an opened
+                                   present's: never a gen that came with GLOS_E_ROOM or OBSCURED): the rectangles
+                                   weren't written again (the app's from that generation still hold); n_rects says
+                                   how many */
 
 struct glos_present_end {
     unsigned size;
@@ -176,7 +178,9 @@ struct glos_present_end {
    each rectangle) and waits for them to finish. It makes no GLOS call but END (another is refused with
    GLOS_E_REFUSED, the state still open; the program's own interrupt handlers and its other threads get the same if
    they call). DOS calls aren't refused, but count against the limit, and inside a present a DOS call is not a
-   safe point: the engine lock doesn't change hands there.
+   safe point: the engine lock doesn't change hands there. A DOS call that needs the screen or the desktop (output
+   to a console window of the app's, anything that takes the desktop's lock) waits at the gate for the app's own
+   present, so the limit ends the app: none belongs inside a present.
 4. **END** closes the state: GLOS takes `front_offset`/`front_pitch` as the window's pixels (the expose source),
    redraws the pointer, tells VNC of the damage, and lets what waited for it go on. An END whose `gen` isn't BEGIN's (0
    included), or whose block isn't one of the app's (64-byte aligned, the window's size in the screen's format), is
@@ -222,8 +226,9 @@ A window's generation is a count GLOS bumps when anything BEGIN answers could ch
 None of these happens inside a present: they wait for END. GLOS computes the generation at each BEGIN, from a
 64-bit hash of all BEGIN answers (the content's place and size, whether it shows, its rectangles, the surface's
 offset, pitch, size and format, and a count of the card's being taken and given back), bumped when the hash isn't
-the one of the window's last BEGIN. A BEGIN whose `gen` matches the window's says
-PRESENT_SAME and doesn't write the rectangles again.
+the one of the window's last BEGIN. A BEGIN whose `gen` matches the window's, and whose rectangles an opened present
+gave the app for that generation, says PRESENT_SAME and doesn't write the rectangles again; a `gen` that came with
+GLOS_E_ROOM or OBSCURED never does (a retry with more room gets the rectangles).
 
 ## 6. What GLOS needs from the HAL
 
@@ -264,7 +269,7 @@ machine gets GLOS_E_NO_GPU from DRAW_GPU and DOS-GL uses its software window the
   reserved regions, copy-out and back. (Built: tests/host/pstate_test.c, on kernel/wm/pstate.c.)
 - **GLOS's Loop A, the API alone** (APITEST present, `API_ONLY=present`, in the api suite): on a Matrox desktop at 16
   and at 32 bits, VERSION's bit and functions, DRAW_GPU's 2.28 answer, BEGIN's answer and rectangles, the calls
-  refused inside a present, END's refusals and END outside a present, PRESENT_SAME, a window over it, GLOS_E_ROOM,
+  refused inside a present, END's refusals and END outside a present, PRESENT_SAME, GLOS_E_ROOM and its retry, a window over it,
   OBSCURED, GLOS_GPU_RELEASE.
 - **DOS-GL's host test** (`test_glwin.c`) against a fake GLOS: blocks, the clip loop, the generation, `lost` and
   resync, exposes.

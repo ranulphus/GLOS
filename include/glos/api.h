@@ -785,7 +785,8 @@ struct glos_present_begin {
 #define GLOS_PRESENT_AGAIN    1 /* the window's pixels on the screen were lost since the app's last present (GLOS
                                    filled an expose from the front block, a move, a session): present all of it */
 #define GLOS_PRESENT_OBSCURED 2 /* nothing of the window shows: n_rects 0 and no present open */
-#define GLOS_PRESENT_SAME     4 /* `gen` was the window's now: the rectangles weren't written again */
+#define GLOS_PRESENT_SAME     4 /* `gen` was the window's now, its rectangles given by an opened present (not a gen of
+                                   GLOS_E_ROOM's or OBSCURED's): they weren't written again */
 struct glos_present_end {
     unsigned size;
     glos_handle handle;

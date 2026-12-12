@@ -11923,9 +11923,9 @@ def api_present_case(profile, vcard, card, bits):
     rectangle, AGAIN the first time); inside the present every other call refused, END with another generation, 0,
     a block not the app's or one not aligned refused with it still open, then END; BEGIN again with the generation
     it gave (SAME, the rectangles not written again); with the engine not held refused, and END outside a present
-    naming the front all the same (gen 0, or BEGIN's; another refused); a second window over its corner (a new
-    generation, two rectangles round the other's frame, top to bottom); too little room (GLOS_E_ROOM, how many,
-    nothing open); minimised (OBSCURED, a new generation, END names the front); GLOS_GPU_RELEASE (its blocks gone;
+    naming the front all the same (gen 0, or BEGIN's; another refused); a second window over its corner, first with
+    too little room (GLOS_E_ROOM, a new generation, how many, nothing open), then with room and that generation
+    (two rectangles round the other's frame, top to bottom, not SAME); minimised (OBSCURED, a new generation, END names the front); GLOS_GPU_RELEASE (its blocks gone;
     DRAW_GPU again a fresh open: gpuwin 1, `lost` moved, a block allocated again). Every case ok, no present-limit,
     no panic or warning."""
     tag = "%s-%s-%d" % (profile, vcard, bits)

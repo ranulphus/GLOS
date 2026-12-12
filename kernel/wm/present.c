@@ -418,8 +418,9 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
     drawn = w->drawn;
     q->gen = pstate_gen(pw, pstate_hash(&v, n, h));
     pw->w = c.w, pw->h = c.h, pw->bpp = s.fmt.bpp;
-    flags = (pstate_again(pw, drawn) ? GLOS_PRESENT_AGAIN : 0u) | (gen_in == q->gen ? GLOS_PRESENT_SAME : 0u)
-          | (!n ? GLOS_PRESENT_OBSCURED : 0u);
+    flags = (pstate_again(pw, drawn) ? GLOS_PRESENT_AGAIN : 0u) | (pstate_same(pw, gen_in) ? GLOS_PRESENT_SAME : 0u)
+          | (!n ? GLOS_PRESENT_OBSCURED : 0u);    /* (SAME: the app has this generation's rectangles, an opened
+                                                   present's; a gen GLOS_E_ROOM or OBSCURED answered isn't one) */
     q->flags = flags;
     q->origin_x = c.x, q->origin_y = c.y;
     q->n_rects = n;
@@ -441,6 +442,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
         return GLOS_E_REFUSED;
     }
     holder = a;
+    pstate_sent(pw);
     w->presents = 1;                            /* (never shown by the display itself: wm_scanout) */
     content = v.content;
     nvis = n;

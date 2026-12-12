@@ -154,7 +154,7 @@ struct pstate_win *pstate_win(struct pstate *ps, u32 id, u32 app, int make)
         return 0;
     free_->id = id, free_->app = app;
     free_->gen = 0, free_->hash = 0, free_->drawn = 0, free_->seen = 0, free_->w = free_->h = 0, free_->bpp = 0;
-    free_->fmt = 0;
+    free_->fmt = 0, free_->sent = 0;
     return free_;
 }
 
@@ -169,6 +169,10 @@ u32 pstate_gen(struct pstate_win *pw, u64 hash)
 }
 
 int pstate_again(const struct pstate_win *pw, u32 drawn) { return !pw->seen || pw->drawn != drawn; }
+
+int pstate_same(const struct pstate_win *pw, u32 gen_in) { return gen_in && gen_in == pw->gen && gen_in == pw->sent; }
+
+void pstate_sent(struct pstate_win *pw) { pw->sent = pw->gen; }
 
 u32 pstate_fmt(struct pstate_win *pw, u32 now)
 {
