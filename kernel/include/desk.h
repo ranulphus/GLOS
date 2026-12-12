@@ -164,7 +164,7 @@ int desk_shell_set(struct app *a, int on);      /* a is the shell (0), or no lon
 void api2_tray_event(struct app *a, u32 tray, int what, const struct gfx_rect *r);
 void api2_note_event(const struct note_news *n);
 void api2_shell_hung(struct app *shell, u32 window, struct app *owner, int hung);
-int api2_shell_start(const char *prog, const char *args);      /* one of GLOS's own programs (beside GLOS.EXE)
+int api2_shell_start(const char *prog, const char *args);      /* one of GLOS's own programs (in GLOS's folder)
                                                                    started for the desktop (the clock's double click:
                                                                    CONTROL.EXE time): 0, or GLOS_E_ */
 

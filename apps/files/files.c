@@ -11,8 +11,8 @@
  *
  * A file is opened by the program [open] names for its kind (.TXT = ...),
  * or, without one: text by Notepad, pictures by Images, a program run as
- * itself, a batch file in a terminal. The apps are beside FILES.EXE (and
- * GLOS.EXE). Where the desktop's icons are kept in DESKTOP.CFG there.
+ * itself, a batch file in a terminal. The apps are beside FILES.EXE, in
+ * GLOS's folder. Where the desktop's icons are kept in DESKTOP.CFG there.
  * "FILES ..." lines on stdout say what it did (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>

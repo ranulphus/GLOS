@@ -39,7 +39,7 @@ u32 mm_avail_frames(void);              /* free, and the disk cache's to give ba
 u32 pmm_frames(void);                   /* one past the highest frame of RAM (the bitmap's own size since the memory diet) */
 u32 pmm_alloc_high(u32 keep);           /* the disk cache's: the highest free frame while more than keep are free */
 void *mm_cache_map(u32 off, u32 bytes);  /* the disk cache's tables at CACHE_BASE + off; NULL if no room */
-u32 pmm_total_frames(void);             /* frames the loader gave GLOS (in XMS mode, its pool) */
+u32 pmm_total_frames(void);             /* frames the loader gave GLOS */
 u32 kheap_bytes(void);                  /* the heap's size now */
 u32 kernel_bytes(void);                 /* the image and its bss */
 

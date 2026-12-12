@@ -7,7 +7,7 @@
  *   - the map as the run changes it (the blocks being read and written lit), how far it has come, the moves;
  *   - at its end a notification, and the figures;
  *   - a block clicked names the file there.
- * Hosted (another DOS holds the drives), GLOS refuses, and the window says why.
+ * Where GLOS refuses (a drive its own DOS hasn't, no memory), the window says why.
  *
  * The suite's lines (tests/gui/disks-defrag.txt): "DISKS defrag ..." on the output. */
 #include <stdarg.h>

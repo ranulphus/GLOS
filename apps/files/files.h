@@ -12,7 +12,7 @@ int icon_by_name(const char *name);     /* [program] icon = NAME */
 int icon_for_file(const char *name, int dir);
 
 /* files.c */
-extern char files_home[260];            /* where GLOS.EXE and the apps are: FILES.EXE's own folder */
+extern char files_home[260];            /* where GLOS's files and the apps are: FILES.EXE's own folder */
 int files_open(const char *path);       /* a folder's window, or the file opened as [open] says: 0, or -1 */
 int files_run(const char *command, const char *dir);    /* a program started, nobody's */
 void files_watch_event(unsigned id);

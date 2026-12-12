@@ -1,6 +1,7 @@
-/* kmain: the M1 kernel. Takes over the CPU tables and memory, runs the
- * kernel clock for about a second against PIT channel 2, reports, restores
- * the PIC and RTC as GLOS.EXE found them and returns to it (supervisor.md §2,
+/* kmain: the M1 kernel, grown since. Takes over the CPU tables and memory,
+ * runs the kernel clock for about a second against PIT channel 2, reports,
+ * and at GLOS's end restores the PIC and RTC as the loader (GLOSLDR.SYS)
+ * found them and returns to its resident stub (supervisor.md §2,
  * milestones-m0-m4.md M1). */
 #include "glos/bootinfo.h"
 #include "arch.h"

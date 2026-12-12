@@ -168,8 +168,8 @@ static inline void vm_wr16(u32 lin, u16 v) { *(volatile u16 *)vm_ptr(lin) = v; }
 /* vdev.c: the trapped ports */
 void vdev_init(void);
 /* Where things are (no drive is C: by name): the folder GLOS runs from, where its own files are ("C:\\GLOS";
-   GLOS.CFG's, as GLOS.EXE found it); and the drive DOS started from, a capital letter: as DOS says it, else
-   the drive its command interpreter is on (COMSPEC), else GLOS's own. */
+   GLOS.CFG's, as the loader found it); and the drive GLOS started from, a capital letter: as the loader says it
+   (bootinfo's boot_drive), else GLOS.CFG's drive, else C. */
 void vm_glos_home(char *out, u32 room);
 char vm_boot_drive(void);
 void vdev_hide(u16 base, u16 len);              /* ports the kernel owns: FFh to the VM, writes dropped */

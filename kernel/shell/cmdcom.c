@@ -399,8 +399,8 @@ void cmdcom_killed(void)
         shsess_cmd_stop(c->sess);
 }
 
-/* GLOS's own COMMAND.COM for the programs GLOS starts: its path (beside GLOS.EXE), or 0: the DOS's own is
-   theirs (there is none of GLOS's there, or [shell] command = dos). */
+/* GLOS's own COMMAND.COM for the programs GLOS starts: its path (in GLOS's folder, beside GLOS.CFG), or 0:
+   COMSPEC's is theirs (there is none of GLOS's there, or [shell] command = dos). */
 const char *cmdcom_path(void)
 {
     static char p[96];

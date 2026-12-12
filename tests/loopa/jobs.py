@@ -5481,13 +5481,11 @@ def batch_case(profile, card):
 
 
 def ownshell_case(profile, card):
-    """GLOS as DOS's shell with the shell its own (docs/v1/shell.md, step S4d): SHELL=GLOS.EXE /SHELL in CONFIG.SYS
-    and GLOS's COMMAND.COM beside GLOS.EXE. GLOS starts in the agent's mode with no COMMAND.COM of the DOS's under
-    it; the session at the PC's own screen runs AUTOEXEC.BAT first (the Loop A machine's: it sets PATH and calls
-    RUN.BAT, whose lines are this test's and which takes itself out of the way at its end), with COMSPEC GLOS's
-    own; what the file SET is the system's environment after: a program started over SSH has it, and so has a
-    new session's shell; the prompt is at the PC after it; and with [shell] command = dos the DOS's COMMAND.COM
-    runs AUTOEXEC.BAT as before."""
+    """GLOS's own shell at the start (docs/v1/shell.md, step S4d): a glosshell boot's lines, which native_args puts
+    on a native disk with GLOS's COMMAND.COM in C:\\TEST. The session at the PC's own screen runs AUTOEXEC.BAT
+    first (the disk's: it sets PATH and calls RUN.BAT, whose lines are this test's and which takes itself out of
+    the way at its end), with COMSPEC GLOS's own; what the file SET is the system's environment after: a program
+    started over SSH has it, and so has a new session's shell; the prompt is at the PC after it."""
     import time
     tag = "ownshell-%s-%s" % (profile, card)
     lines = ["SERSAY HX-START ownshell", "SET GLOSVAR=from-autoexec", "SERSAY HX-SHELL autoexec comspec=%COMSPEC%",
@@ -5503,8 +5501,7 @@ def ownshell_case(profile, card):
             time.sleep(1)
         text = agent.log()
         boot = "C"                              # (the disk GLOS started from: there is no boot floppy)
-        checks["mode"] = "GLOS-VM shell own autoexec=%s:\\AUTOEXEC.BAT" % boot in text \
-            and "GLOS-VM autoexec code=" not in text
+        checks["mode"] = "GLOS-VM shell own autoexec=%s:\\AUTOEXEC.BAT" % boot in text
         checks["autoexec"] = "GLOS-SHELL autoexec=%s:\\AUTOEXEC.BAT" % boot in text \
             and "GLOS-SHELL autoexec done code=0" in text \
             and "HX-SHELL autoexec comspec=C:\\TEST\\COMMAND.COM" in text and "UTEXIT" not in text

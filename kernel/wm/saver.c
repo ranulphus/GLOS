@@ -1,5 +1,5 @@
 /* A saver that is a program (phase D, docs/v1/phase-d.md D6): [saver] saver names one, whose program is
- * NAME.SCR beside GLOS.EXE: a GLOS app that puts a full-screen window up and draws in it.
+ * NAME.SCR in GLOS's folder: a GLOS app that puts a full-screen window up and draws in it.
  *
  * The desktop's thread asks each turn while the saver is on (saver_turn). The first time, the program is started,
  * as a job of the kernel's own (as a background app is: services.c), and the desktop goes on composing, so that

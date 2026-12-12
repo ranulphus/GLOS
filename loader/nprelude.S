@@ -8,8 +8,8 @@
      past its memory at 2 (its image and its minimum allocation), the rest zero; the kernel adopts it as the
      first program when GLOS's own DOS starts in the system VM (NB2);
    - its command tail, PSP:80h, from the 94 bytes at 01A0h of this sector (CMDLINE: an ASCIZ string, empty as
-     built; tools/ndos/native-image.sh writes one there): the loader's command line, as GLOS.EXE's was under DOS
-     (a folder for GLOS's files, \GLOS if none, and GLOS's flags);
+     built; tools/ndos/native-image.sh writes one there): the loader's command line (a folder for GLOS's files,
+     \GLOS if none, and GLOS's flags);
    - DS and ES the PSP, SS:SP and CS:IP from the header, DL the disk;
    - the volume's first sector on the disk, for the loader, at 7000:0070h: the "hidden sectors" of the volume's
      parameters as GLOS's boot sector has them in memory when it enters here (it runs at 1FE0:7C00h with SS its

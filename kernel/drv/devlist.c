@@ -110,7 +110,7 @@ static int listed(const char *id)
 {
     char v[200];
     v[0] = 0;
-    if (!kcfg_loaded()) {                       /* (GLOS /RUN: the kernel keeps no GLOS.CFG) */
+    if (!kcfg_loaded()) {                       /* (GLOS.CFG not read yet, or unreadable: the loader's copy) */
         if (!vm.bi)
             return 0;
         memcpy(v, vm.bi->dev_off, sizeof vm.bi->dev_off);

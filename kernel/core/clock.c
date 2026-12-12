@@ -146,7 +146,7 @@ static void dos_now(void)
     k.q.n = 2;
     k.q.r[0].ax = 0x2B00, k.q.r[0].cx = (u16)tm.year, k.q.r[0].dx = (u16)(tm.mon << 8 | tm.day);
     k.q.r[1].ax = 0x2D00, k.q.r[1].cx = (u16)(tm.hour << 8 | tm.min), k.q.r[1].dx = (u16)(tm.sec << 8);
-    if (dos_post(&k.q) != 0) {                  /* no DOS server (/RUN, /SHELL): the BIOS's ticks since midnight */
+    if (dos_post(&k.q) != 0) {                  /* refused by the server: the BIOS's ticks since midnight */
         u32 secs = (u32)(tm.hour * 3600 + tm.min * 60 + tm.sec), f;
         u32 n = secs * 18 + secs * 13533u / 65536u;     /* (1193182 / 65536 = 18.2065 a second) */
         f = irq_save();

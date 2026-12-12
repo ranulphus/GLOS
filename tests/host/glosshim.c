@@ -2289,7 +2289,7 @@ static int step(void)
                 want[n++] = c;
             }
             if (!strncmp(a, "%GLOS%", 6)) {      /* (GLOS's own folder: glos_home()'s, C:\GLOS here; Loop A's
-                                                   native suite has it where GLOS.EXE is, C:\TEST) */
+                                                   native suite has it in C:\TEST) */
                 char rest[sizeof a];
                 snprintf(rest, sizeof rest, "%s", a + 6);
                 snprintf(a, sizeof a, "%s%s", glos_home(), rest);

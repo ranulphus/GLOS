@@ -31,7 +31,7 @@ dd if="$tmp/mbr" of="$out" conv=notrunc status=none
 "$tmp/mkvol" "$out" "$start" "$sectors" "${GLOS_LABEL:-GLOSNATIVE}" "$heads"
 export MTOOLS_SKIP_CHECK=1
 i="$out@@$((start * 512))"
-# GLOSLDR.SYS, its command line (GLOS_CMDLINE: a folder for GLOS's files and GLOS.EXE's flags, 93 bytes at most)
+# GLOSLDR.SYS, its command line (GLOS_CMDLINE: a folder for GLOS's files and the loader's flags, 93 bytes at most)
 # written into its first sector at 01A0h (loader/nprelude.S).
 cp "$here/build/ow/GLOSLDR.SYS" "$tmp/GLOSLDR.SYS"
 if [ -n "${GLOS_CMDLINE:-}" ]; then

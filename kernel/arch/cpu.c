@@ -130,7 +130,7 @@ void cpu_init(u32 cs16_base, u32 ds16_base, u32 ret_off)
     ret_farptr.sel = SEL_CODE16;
 }
 
-/* 38h follows GLOS.EXE's resident stub when it moves (supervisor.md §2.2). */
+/* 38h follows the loader's resident stub when it moves (supervisor.md §2.2). */
 void cpu_set_code16_base(u32 base)
 {
     set_desc(SEL_CODE16, base, 0xFFFF, 0x9A, 0x00);

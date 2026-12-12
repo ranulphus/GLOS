@@ -910,7 +910,7 @@ struct glos_ev_wheel {
  * (GLOS_HK_JOB), the app's until CLOSE. Jobs run one at a time, in the order they were asked for; while one runs,
  * the others wait (QUEUED). What the program writes to its standard output and error is kept for the app to READ
  * (16 KB each: a program that fills one waits for the app); what the app WRITEs is the program's standard input.
- * Only where GLOS runs with its agent (GLOS_E_REFUSED under GLOS /RUN). */
+ * Every GLOS runs with its agent now (GLOS_E_REFUSED was GLOS /RUN's answer, before hosted mode's end). */
 #define GLOS_JOB_RUN    GLOS_FN(GLOS_AREA_JOB, 0)       /* struct glos_job_run: a program started */
 #define GLOS_JOB_READ   GLOS_FN(GLOS_AREA_JOB, 1)       /* struct glos_job_io: what it has written, as far as it has */
 #define GLOS_JOB_WRITE  GLOS_FN(GLOS_AREA_JOB, 2)       /* struct glos_job_io: its input */
@@ -2403,7 +2403,7 @@ struct glos_wait_any {
 /* ================================================================== SYS (0Eh): what GLOS knows of the system
  *
  * For System Monitor, Task Manager and anything that shows the machine's state. STAT, LOG and PROGRAMS are for
- * every app; KILL is for GLOS's own programs (those in GLOS.EXE's folder), but that an app is asked to end
+ * every app; KILL is for GLOS's own programs (those in GLOS's folder), but that an app is asked to end
  * (GLOS_KILL_ASK) by anybody. */
 #define GLOS_SYS_STAT     GLOS_FN(GLOS_AREA_SYS, 0)     /* struct glos_sys_stat: figures, a kind at a time */
 #define GLOS_SYS_KILL     GLOS_FN(GLOS_AREA_SYS, 1)     /* struct glos_sys_kill: a program ended */
@@ -2459,7 +2459,8 @@ struct glos_sys_system {
     unsigned char ip[4];
     unsigned screen_w, screen_h, screen_bpp, accel;
     unsigned mixer_rate, streams, underruns;
-    unsigned agent;             /* 1: GLOS runs with its agent (jobs, settings, SSH); 0: GLOS /RUN */
+    unsigned agent;             /* 1: GLOS runs with its agent (jobs, settings, SSH): always since hosted mode's
+                                   end (0 was GLOS /RUN) */
     char card[24], nic[16], hostname[16];
     char session[16];           /* the program that has the machine (a full-screen session), or "" */
     char home[80];              /* 2.1: the folder GLOS runs from ("C:\\GLOS"), where its own files are */

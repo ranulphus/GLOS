@@ -1,4 +1,4 @@
-/* What the loader had of DOS as GLOS.EXE, for GLOSLDR.SYS (-dNATIVE; docs/v1/native-dos.md, native boot, NB1):
+/* What the loader's code asks of DOS, given by GLOSLDR.SYS itself (-dNATIVE; docs/v1/native-dos.md, native boot, NB1):
  * files by kernel/fs/fat.c over the BIOS's INT 13h on the disk GLOS started from (its active FAT partition, or the
  * whole disk: a floppy, a disk with no table), as stdio's fopen, fgets, fread, fseek and fclose, which main.c
  * calls; paths "C:\GLOS\GLOS.CFG" or "\GLOS\..." (the drive ignored: there is only the one volume yet); memory

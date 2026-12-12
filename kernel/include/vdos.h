@@ -36,7 +36,7 @@ int vdos_on_vm(int (*fn)(void *arg), void *arg);        /* (N6g.2) fn on the sys
 struct fsv_vol *vdos_machine_volume(const char *path, int *drive);
 /* (memory for DOS programs, 2026-12-08) A program file's kind, by exe.c's dos_exe_glos_kind: 1 a GLOS app, 2 a
    DOS-GL program, 0 neither, -1 not read. vdos_file_kind: a path on a volume ("\GAMES\X.EXE"); vdos_exe_kind: a
-   name as the system VM's program gives it to EXEC (from the system VM's thread; -1 hosted). */
+   name as the system VM's program gives it to EXEC (from the system VM's thread, its drives mounted; else -1). */
 int vdos_file_kind(struct fsv_vol *v, const char *path);
 int vdos_exe_kind(const char *name);
 

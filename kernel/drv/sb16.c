@@ -139,13 +139,13 @@ int sb16_init_pnp(void)
     return -1;
 }
 
-/* With no BLASTER on a native boot (no DOS, no AUTOEXEC.BAT to say one: the native-dos session's finding,
+/* With no BLASTER (no DOS before GLOS, no AUTOEXEC.BAT run first to say one: the native-dos session's finding,
    2026-11-24): a jumpered Sound Blaster 16, which most are, looked for where one can be, 220h, 240h, 260h, 280h.
    Carefully: a port range a found network card or a Plug and Play device that is on holds is passed over (an
    NE2000 at 240h or 280h would take a DSP reset as a write to its own registers). A DSP that answers 4.xx is an
    SB16: its interrupt and DMA channels from its mixer (80h: bit 0 IRQ 2/9, 1 IRQ 5, 2 IRQ 7, 3 IRQ 10; 81h: bits
    0, 1, 3 the 8-bit channel 0, 1, 3, bits 5-7 the 16-bit 5, 6, 7), as Creative's hardware guide has them. An
-   older DSP, or an ESS's (it answers E7h, not an SB16's mixer), is said and passed over. Hosted, BLASTER says. */
+   older DSP, or an ESS's (it answers E7h, not an SB16's mixer), is said and passed over. */
 static int legacy;
 int sb16_legacy(void) { return legacy; }
 

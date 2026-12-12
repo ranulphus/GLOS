@@ -119,7 +119,7 @@ def name(vec, ax):
 
 
 def kind(prog):
-    if prog == "GLOS":                  # GLOS.EXE's stub (its PSP): GLOS's own calls, under GLOS
+    if prog == "GLOS":                  # the loader's stub (its PSP): GLOS's own calls, under GLOS
         return "glos"
     if prog in HARNESS:
         return "harness"

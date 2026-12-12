@@ -155,8 +155,9 @@ df_entry:
         hlt
         jmp     1b
 
-/* void leave_to_loader(u32 code, u32 loader_cr3): back to GLOS.EXE's 16-bit
-   code (38h:ret_off), which leaves protected mode. */
+/* void leave_to_loader(u32 code, u32 loader_cr3): back to the loader's 16-bit
+   code (38h:ret_off: its resident stub's, once that has moved), which leaves
+   protected mode. */
         .globl  leave_to_loader
 leave_to_loader:
         cli

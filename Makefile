@@ -22,8 +22,8 @@
 #                       lDebugX on ecm's dpmimini (loopa-ecm)
 #   make loopa-m4d      loopa-m4c, DPMICONF-16 against HDPMI16/16i (loopa-dpmi16), and TPX on RTM
 #                       compiling and running a program (loopa-tpx; BORLAND_DIR, make m4d-inputs)
-#   make loopa-sess     exclusive sessions: what SESSTEST leaves behind, natively and under
-#                       GLOS /RUN, as the shell and as agent jobs (runs on the host)
+#   make loopa-sess     exclusive sessions: what SESSTEST leaves behind, from GLOS's shell and
+#                       as agent jobs (runs on the host)
 #   make loopa-display  the desktop's screen (M6): the 2D library's test card at 8, 16 and 32 bits on the S3
 #                       and the G200, a screenshot of each against the host's own rendering
 #   make loopa-desk     the desktop (M6): the demonstration's windows, task bar and pointer composed on the
@@ -32,7 +32,7 @@
 #                       glos key and glos mouse; the keyboard three ways; a busy app beside one that draws
 #   make fonts          kernel/gfx/fonts again from TrueType fonts (tools/mkfont.py; on the host)
 #   make loopa-apps     GLOS apps (M6): APPTESTs at once, beside a busy one, a session, a crash; kills;
-#                       GLOS /RUN with an app (runs on the host)
+#                       a program GLOS's shell starts that becomes an app (runs on the host)
 #   make loopa-gpu      the GPU lock and apps' VRAM (M8): GPUTESTs drawing with the engine beside the desktop
 #   make loopa-audio    GLOS's mixer (M8): AUDTESTs through the SB16, recorded
 #   make loopa-glwin    DOS-GL's conformance EXEs (DOSGL_DIR) full-screen on plain DOS and windowed on GLOS
@@ -77,8 +77,8 @@ WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
 .PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
-all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS: in every
-                                                # install, for DISK n INSTALL p's upgrade)
+all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader, GLOS's only start: in
+                                                # every install)
 
 help:
 	@sed -n '3,/^[^#]/p' Makefile | grep '^#' | sed 's/^# //'
@@ -1569,7 +1569,7 @@ build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a
 endef
 $(foreach a,$(APPS),$(eval $(call app_exe,$(shell echo $(a) | tr a-z A-Z),$(a))))
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy
-# of it), each NAME.SCR beside GLOS.EXE (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
+# of it), each NAME.SCR in GLOS's folder (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
 # ends .EXE only: built as one, then named.)
 SAVERS := stars pipes text objects maze
 SAVER_SCRS := $(foreach s,$(SAVERS),build/apps/$(shell echo $(s) | tr a-z A-Z).SCR)

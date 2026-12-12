@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """packkernel.py GLOSK.BIN OUT: the kernel's image packed (deflate), for where the disk is small (a 720 KB setup
-floppy: docs/floppy.md). GLOS.EXE takes either form under the name GLOSK.BIN (loader/main.c, loader/inflate.c).
+floppy: docs/floppy.md). The loader takes either form under the name GLOSK.BIN (loader/main.c, loader/inflate.c).
 
 OUT: "GLOX", then the image's own entry, file size and total (its header's, which the loader needs before it
 has memory to unpack into), the packed stream's length, the image's Adler-32, and the stream: the whole image,

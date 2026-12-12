@@ -39,7 +39,7 @@ struct dfr {
 };
 
 /* A run begun on drive (0: A:) of GLOS's own DOS: way FDG_LOOK, FDG_FILES or FDG_FULL; 0 with why (no such drive
-   GLOS's DOS has, hosted GLOS, no memory). It runs on its own thread; dfr_free once r->finished. */
+   GLOS's DOS has, no memory). It runs on its own thread; dfr_free once r->finished. */
 struct dfr *dfr_start(int drive, int way, int hidden, char *why, u32 room);
 /* The map's n cells (fatdefrag.h's FDG_ kinds) as the run has the volume now; 0 before it has looked. */
 int dfr_map(struct dfr *r, unsigned char *cells, unsigned long n);

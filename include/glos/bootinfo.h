@@ -37,17 +37,18 @@ typedef unsigned int   bi_u32;
 /* Command-line flags. */
 #define BI_F_ROUNDTRIP   0x0001                 /* /ROUNDTRIP: tick for a second, report, return */
 #define BI_F_GDB         0x0002                 /* /GDB: stop in the gdb stub on COM2 first */
-#define BI_F_VM          0x0004                 /* /RUN: keep DOS running in the system VM (M2) */
+#define BI_F_VM          0x0004                 /* the system VM: DOS runs on in V86 mode (M2); all but /ROUNDTRIP */
 #define BI_F_SELFTEST    0x0008                 /* /SELFTEST: scheduler test threads beside the VM (M3) */
 #define BI_F_NOVME       0x0010                 /* /NOVME: trap every INT and CLI/STI even with VME (M3) */
 #define BI_F_SHELL       0x0020                 /* GLOS is the DOS shell (SHELL=, supervisor.md §2.2) */
-#define BI_F_AGENT       0x0040                 /* headless: SSH commands run in DOS (no mode option, or /AGENT) */
+#define BI_F_AGENT       0x0040                 /* the agent: SSH commands run in DOS (set with BI_F_VM) */
 #define BI_F_DPMITRACE   0x0080                 /* /DPMITRACE: every INT 31h call and its result on COM1 */
 #define BI_F_DIRECT      0x0100                 /* /DIRECT: every session in direct mode (M4e: the gate's runs) */
 #define BI_F_OWNCMD      0x0800                 /* GLOS's own COMMAND.COM is beside GLOS's files (S4c) */
 #define BI_F_NOCARD      0x0400                 /* [net] card = off: no network card is looked for */
 #define BI_F_VERBOSE     0x0200                 /* /VERBOSE: the kernel's log lines on the text screen too */
-#define BI_F_NATIVE      0x1000                 /* GLOSLDR.SYS started GLOS: no DOS in the system VM (native boot) */
+#define BI_F_NATIVE      0x1000                 /* GLOSLDR.SYS started GLOS, no DOS under it: every start since
+                                                   hosted mode's end (GLOS's own DOS in the system VM) */
 #define BI_F_BIOSDISK    0x2000                 /* /BIOSDISK: a native boot's C: by the BIOS's calls, an IDE disk too */
 #define BI_F_SHAREIRQ    0x4000                 /* /SHAREIRQ (a test's): the first PCI sound card's line made the
                                                    first network card's (pci.c: Loop A's boards share none) */
@@ -73,7 +74,7 @@ typedef unsigned int   bi_u32;
                                                    FFFFFFFEh; 4: GLOS leaves, copy the stub down and say
                                                    where (DOWN). FFFFFFFDh (M6): the program runs on as a
                                                    GLOS app, and the kernel sent the stub to detached_off */
-#define GLOS_CALL_RESIDENT 5                    /* the stub moves to arg:0, right after GLOS.EXE's PSP; EAX = 0,
+#define GLOS_CALL_RESIDENT 5                    /* the stub moves to arg:0, right after the loader's PSP; EAX = 0,
                                                    or the segment of the upper-memory page the kernel copied it
                                                    to (docs/upper-memory.md), where it goes on */
 #define GLOS_CALL_DOWN   6                      /* after NEXT's EAX = 4 (GLOS leaves, the stub is in a page):

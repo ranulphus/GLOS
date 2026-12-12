@@ -2,7 +2,7 @@
 ; (COMMAND /C line, the C library's system(), a "DOS shell" in its menu). COMSPEC points here.
 ;
 ; There is no interpreter in it: the shell is the kernel's (kernel/shell/cmdcom.c, sdk/shell). This program
-; tells the kernel it has begun and then asks what to do next, again and again, as GLOS.EXE's resident stub
+; tells the kernel it has begun and then asks what to do next, again and again, as the loader's resident stub
 ; does (loader/stub.asm): start a program, make a DOS call, wait, or leave with an exit code. The programs it
 ; starts are its children, so the grandchildren of whoever shelled out, as under DOS; the DOS calls are made
 ; by this process, so its files and its standard output are the ones the calling program gave it.

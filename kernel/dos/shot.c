@@ -31,7 +31,7 @@
  * back, the place within an entry's three bytes does not: a program
  * stopped there, interrupts on, gets that entry wrong.
  *
- * Text is drawn with the video BIOS's ROM fonts (found by GLOS.EXE through
+ * Text is drawn with the video BIOS's ROM fonts (found by the loader through
  * INT 10h 1130h), 8 pixels to a cell, without the cursor; a font the
  * program loaded is not seen. In direct-colour modes the picture has the
  * framebuffer's values, not what a gamma ramp in the DAC makes of them. */

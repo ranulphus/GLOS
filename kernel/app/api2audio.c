@@ -267,7 +267,7 @@ static int mixer_call(struct app *a, struct trapframe *tf)
         if (q.mute >= 0)
             mute = q.mute;
         ksnprintf(v, sizeof v, "%u", n);        /* through GLOS.CFG, so that it is kept and its watchers are told; */
-        if (kcfg_set("sound", "volume", v, why, sizeof why) < 0     /* where there is no file (GLOS /RUN), as it is */
+        if (kcfg_set("sound", "volume", v, why, sizeof why) < 0     /* where it can't be set (unread), as it is */
             || kcfg_set("sound", "mute", mute ? "on" : "off", why, sizeof why) < 0)
             mixer_master_set(mix_from_percent(n), mute);
         q.volume = (int)n;

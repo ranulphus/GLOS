@@ -1,4 +1,4 @@
-/* The kernel's entry: the header GLOS.EXE reads, then the first instructions.
+/* The kernel's entry: the header the loader (GLOSLDR.SYS) reads, then the first instructions.
    The loader arrives with paging on (its page tables), CS=08h, DS=ES=SS=10h,
    ESI = the struct bootinfo (linear, identity-mapped). */
         .code32

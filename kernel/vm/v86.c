@@ -793,9 +793,9 @@ u16 vm_current_psp(void) { return vm.sda ? vm_rd16(vm.sda + 0x10) : 0; }
 
 /* A program's end (INT 20h, INT 21h 4Ch or 00h) asked from V86 code while DOS's current program is GLOS's own
    (the loader's, which every job is a child of; GLOS's own DOS adopted it as its first program): DOS would end
-   the stub's program itself. Seen, under GLOS.EXE, as GLOS gone without a word and the batch file going on under
-   DOS (the gui suite on the 486 in a gate, 2026-11-19; bench C the day before, by its look). What asked for it is
-   not known yet: it is said at once here, the log's held lines with it, so that the next time leaves something. */
+   the stub's program itself. Seen as GLOS gone without a word (the gui suite on the 486 in a gate, 2026-11-19;
+   bench C the day before, by its look). What asked for it is not known yet: it is said at once here, the log's
+   held lines with it, so that the next time leaves something. */
 static void stub_end_watch(const struct trapframe *tf, u32 ax)
 {
     if (!vm.loader_psp || vm_current_psp() != vm.loader_psp)
@@ -1161,8 +1161,7 @@ static u16 stub_page(u16 seg)
    goes on; or 0); the rest of the loader goes back to GLOS's own DOS, and with
    a page the copy after the PSP too, the block buffer taking its place. (No
    vector can point into what is freed: GLOSLDR.SYS has its own start-up,
-   nstart.asm, and the C library's, which hooked some under GLOS.EXE, never
-   runs.) */
+   nstart.asm, and never runs the C library's, which hooks some.) */
 static u32 vm_resident(u16 seg)
 {
     u16 psp = (u16)(seg - 0x10), page = stub_page(seg);

@@ -1,7 +1,7 @@
 /* SHAREDOS (docs/devices.md, step D2's second half): a DOS driver's interrupts on a line GLOS shares. It plays
  * silence on a CMI8738 that GLOS has left to DOS ([devices] off), by bus master from a buffer of its own, with the
  * channel's interrupt at each half, and counts them in its own handler; the interrupts of the line that are not
- * its card's (GLOS's network card's, under GLOS.EXE /SHAREIRQ) are counted too, and ended as the BIOS's handler
+ * its card's (GLOS's network card's, under GLOS /SHAREIRQ) are counted too, and ended as the BIOS's handler
  * would end them. The PCI BIOS's configuration write that turns the card's bus mastering on is what tells GLOS
  * the card is DOS's again (a quiet device given back: its line is then passed to DOS as well as to GLOS).
  *     SHAREDOS [seconds]          (5 by default)

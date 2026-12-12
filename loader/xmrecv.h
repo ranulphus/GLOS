@@ -1,5 +1,5 @@
 /* XMODEM's receiving end for GLOSLDR.SYS: the native rescue's kernel sent over the PC's own serial port when no kernel
- * on the disk starts (docs/v1/native-dos.md, hosted mode's end, step 2). Plain C over callbacks, as 16-bit Open Watcom
+ * on the disk starts (docs/v1/native-dos.md: the native rescue). Plain C over callbacks, as 16-bit Open Watcom
  * and the host's compiler both take it (tests/host/xmrecv_test.c). Blocks of 128 bytes (SOH) and 1,024 (STX,
  * XMODEM-1K), CRC-16 or the old checksum: the receiver asks with 'C' for CRC, every fourth time with NAK for a
  * checksum sender. Not YMODEM: its block 0 cancels. */

@@ -7,7 +7,7 @@ void session_exec(const struct trapframe *tf);  /* INT 21h 4B00h from V86 code *
 void session_terminate(void);
 void session_kill(u8 mode, u8 leds);            /* after a kill's (or abort's) snapshot restore (E5) */                   /* INT 20h, INT 21h 4Ch or 00h from V86 code */
 void session_exit_code(void);                   /* INT 21h 4Dh from V86 code */
-void session_stub_next(void);                   /* GLOS.EXE's stub's NEXT */
+void session_stub_next(void);                   /* the loader's resident stub's NEXT */
 int session_active(void);
 const char *session_prog(void);                 /* the session's program's file name */
 const u32 *session_ivt(void);                   /* the real-mode vectors as the session found them */

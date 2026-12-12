@@ -1157,15 +1157,15 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
        DPMI program's, reflected: interrupts off, as an INT leaves them) and takes its time in the kernel here (a
        file read) is no stretch of the program's with its interrupts off. Left off, the watch on such stretches
        (vdev.c: vif-stuck) put the VM's thread before every other for 50 ms of each long call and then warned:
-       95 of the 163 jobs on the owner's bench G (2026-11-23), none on the hosted benches. The caller's own flag
-       comes back at the call's end. */
+       95 of the 163 jobs on the owner's bench G (2026-11-23). The caller's own flag comes back at the call's
+       end. */
     vm.thread->vif = 1;
     call_tf = tf;
     vd_window();                                /* (one that waits now is taken at once, as at DOS's own STI: a call
                                                    with no disk wait in it has no other moment, and an app's calls
                                                    come one after another with the VM never back in its own code) */
     /* The call, its work with interrupts on ("interrupts during a call", above): an app's own threads, the mixer
-       and the network go on while a program is in DOS, as they do while a DOS under GLOS runs in the VM. */
+       and the network go on while a program is in DOS. */
     ide_patient(1);
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) + 1));        /* (InDOS, as a DOS has it during a call: the agent's hooks
                                                            and the kill look at it) */
@@ -1378,7 +1378,8 @@ int vdos_file_kind(struct fsv_vol *v, const char *path)
 }
 
 /* ... a name as the system VM's program gave it to EXEC (its folder's, its drive's), from the system VM's thread:
-   with interrupts on, its disk waits patient, as a DOS call's (vdos_int). -1 hosted, or not found. */
+   with interrupts on, its disk waits patient, as a DOS call's (vdos_int). -1 before the drives are mounted,
+   from another thread, or not found. */
 int vdos_exe_kind(const char *name)
 {
     char full[128];

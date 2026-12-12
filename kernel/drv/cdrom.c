@@ -4,8 +4,8 @@
  *
  * A disc changed (UNIT ATTENTION) is mounted afresh; none in (NOT READY), or one that isn't ISO 9660 (an audio
  * CD), is "not ready" to DOS. Whether a disc is there is asked (TEST UNIT READY) at most once a second while one
- * is mounted, so a program's reads don't each cost a packet more. Native only: a hosted GLOS leaves the drive to
- * DOS's own driver and MSCDEX.
+ * is mounted, so a program's reads don't each cost a packet more. No DOS driver or MSCDEX is under GLOS: these
+ * are the only CD drives its DOS has.
  *
  * Images as drives (step C7): an ISO 9660 image, or a CUE sheet's disc (cue.c: its first track, a data one,
  * MODE1/2048 or MODE1/2352 whose sectors' user data is read past their 16-byte headers, the volume DOS reads), on

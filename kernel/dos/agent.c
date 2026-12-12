@@ -1,9 +1,9 @@
 /* The agent shell and output capture (PRD §7.2, §7.4; supervisor.md §17.3,
  * §17.4; M3 items 7 and 8).
  *
- * Headless (GLOS.EXE with no mode option, or /AGENT), the resident stub
- * asks the kernel what to run (NEXT); while there is nothing it halts until
- * an IRQ or a command wakes it, so DOS keeps its clock. An SSH exec that is
+ * In the system VM (every start: GLOSLDR.SYS sets BI_F_AGENT), the resident
+ * stub asks the kernel what to run (NEXT); while there is nothing it halts
+ * until an IRQ or a command wakes it, so DOS keeps its clock. An SSH exec that is
  * not a built-in "glos ..." command becomes a job, and jobs run one at a
  * time in the order they came:
  *   - a program (NAME, NAME.COM or NAME.EXE, in the current directory and
@@ -909,7 +909,8 @@ static int split(struct agent_job *j)
     return 0;
 }
 
-/* PATH's entry k from the master environment (GLOS.EXE's), or 0. */
+/* PATH's entry k from the master environment (the loader's PSP's: GLOS's own DOS adopts it as its first
+   program), or 0. */
 static int path_entry(u32 k, char *out, u32 max)
 {
     u32 env = (u32)vm_rd16(((u32)vm.loader_psp << 4) + 0x2C) << 4, i = 0, n;

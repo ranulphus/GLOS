@@ -919,8 +919,8 @@ struct sftp *sftp_open(struct ssh_chan *ch)
     s->homing = 1;
     ssh_chan_hold(ch);
     dos_hold();
-    s->nat = dosnat_open();                     /* (natively: the fixed drives' calls on a thread of their own, off
-                                                   the system VM's; 0 hosted, or if it couldn't be had) */
+    s->nat = dosnat_open();                     /* (the fixed drives' calls on a thread of their own, off the
+                                                   system VM's; 0 if it couldn't be had) */
     return s;
 }
 

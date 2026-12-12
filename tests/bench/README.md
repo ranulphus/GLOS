@@ -3,7 +3,7 @@
 These scripts run Loop A's checks against a real PC running GLOS in agent mode, using jobs.py's own code where
 it can: its GUI driver, its test PKI and repositories, its containers. They talk to the PC over SSH, so the PC
 needs only a network. A serial cable from COM1 is useful for boots that fail before the network is up, and
-without one `GLOS.EXE /VERBOSE` shows the kernel's log on the text screen.
+without one F8's "Show every step" (`/VERBOSE`) shows the kernel's log on the text screen.
 
 | Script | What it checks | Loop A's version |
 |---|---|---|
