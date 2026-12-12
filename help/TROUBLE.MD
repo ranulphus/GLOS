@@ -26,7 +26,8 @@ GLOS's log before it say most.
 ## GLOS will not start
 
 Press **F8** as the PC starts (or hold Shift), and GLOS asks how to start. *Safe start* sets GLOS's own drivers
-aside (the disks by the BIOS, no cache, no network card, the display card by its BIOS), *Text console only*
+aside (the disks by the BIOS, no disk cache, none of its drivers for sound, network or USB, no background
+programs, and the display card by its BIOS at 640 x 480), *Text console only*
 starts it with no desktop, and *Show every step* puts its start on the screen, to see where it stops.
 
 If GLOS stops before it starts, it says why in a line that begins GLOS-REFUSE:
