@@ -15,6 +15,8 @@
 #include "mm.h"
 #include "io.h"
 #include "kprintf.h"
+#include "present.h"
+#include "pstate.h"
 #include "wm.h"
 
 static u32 win_id(struct app *a, u32 handle)
@@ -576,10 +578,23 @@ static int gpu(struct app *a, struct trapframe *tf)
     int r;
     if (a2_rd(tf, &g, sizeof g, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    memset(&g.vendor, 0, sizeof g - __builtin_offsetof(struct glos_gpu, vendor));        /* (2.28's: answers only; none yet) */
     if ((r = gpu_app_open(a, &g)) != 0)
         return a2_fail(tf, (u32)r);
+    present_gpu(a, &g, size);                   /* (2.28: the screen, and the card for windowed GL: gpuwin) */
     return a2_wr(tf, &g, sizeof g, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+}
+
+/* (2.28) GPU_UNLOCK with GLOS_GPU_RELEASE: the card let go for good, its windows showing their own pixels again. */
+static int gpu_release(struct app *a, struct trapframe *tf)
+{
+    u32 from, start, bytes;
+    if (!a->gpu.share)
+        return a2_ok(tf, 0);                    /* (nothing held) */
+    present_gpu_release(a);
+    for (from = 0; mga_app_next(app_id(a), from, &start, &bytes); from = start + bytes)
+        desk_app_vram_gone(a, start, bytes);
+    gpu_app_release(a);
+    return a2_ok(tf, 0);
 }
 
 static int vram(struct app *a, struct trapframe *tf)
@@ -617,6 +632,49 @@ static int winvram(struct app *a, struct trapframe *tf)
         return a2_fail(tf, (u32)r);
     q.shown = (u32)shown;                       /* (2.7: to a caller whose structure has the field) */
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+}
+
+/* (2.28) DRAW_PRESENT_BEGIN and END (docs/v1/glwin-api.md §4; kernel/wm/present.c does the work). BEGIN's answer
+   and rectangles are written into the app before a present is opened (put_answer); api2.c dispatches both outside
+   the app's lock and its safe points: neither waits, nor moves the engine's lock. */
+struct put_ctx {
+    struct trapframe *tf;
+    u32 size;
+};
+
+static int put_answer(void *ctx, const struct glos_present_begin *q, const struct pstate_rect *r, u32 n)
+{
+    struct put_ctx *p = ctx;
+    if (n && user_wr((u16)p->tf->ds, q->rects, r, n * sizeof *r) != 0)
+        return -1;
+    return a2_wr(p->tf, q, sizeof *q, p->size);
+}
+
+int api2_present_begin(struct app *a, struct trapframe *tf)
+{
+    struct glos_present_begin q;
+    struct put_ctx p;
+    u32 id;
+    int r;
+    if (a2_rd(tf, &q, sizeof q, &p.size) != 0 || p.size < sizeof q)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (!(id = win_id(a, q.handle)))
+        return not_window(a, tf, q.handle);
+    p.tf = tf;
+    r = present_begin(a, id, &q, put_answer, &p);
+    return r ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
+}
+
+int api2_present_end(struct app *a, struct trapframe *tf)
+{
+    struct glos_present_end q;
+    u32 size, id;
+    int r;
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < sizeof q)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (!(id = win_id(a, q.handle)))
+        return not_window(a, tf, q.handle);
+    return (r = present_end(a, id, &q)) != 0 ? a2_fail(tf, (u32)r) : a2_ok(tf, 0);
 }
 
 /* MODES: the screen modes the card has (the display lists them once, by the VM thread: this may wait for it). */
@@ -694,6 +752,8 @@ int api2_draw(struct app *a, struct trapframe *tf, u32 n)
     case GLOS_DRAW_SCREEN & 0xFF: return api2_screen(tf);
     case GLOS_DRAW_GPU & 0xFF: return gpu(a, tf);
     case GLOS_DRAW_GPU_UNLOCK & 0xFF:
+        if (tf->ebx == GLOS_GPU_RELEASE)
+            return gpu_release(a, tf);
         gpu_app_unlock(a);
         return a2_ok(tf, 0);
     case GLOS_DRAW_VRAM & 0xFF: return vram(a, tf);

@@ -197,11 +197,15 @@ static void gen_cases(void)
     CHECK(pstate_again(pw, 5));
     CHECK(pstate_begin(&ps, 3, 7, g, 5, 100) == 0 && pstate_end(&ps, 3, 7, g) == 0);
     CHECK(!pstate_again(pw, 5) && pstate_again(pw, 6) && pstate_again(pw2, 5));
+    /* the front's format: the first END's, kept; a screen of another format after it keeps the app from presenting */
+    CHECK(pw->fmt == 0 && pstate_fmt_ok(&ps, 3, 16) && pstate_fmt_ok(&ps, 3, 32));
+    CHECK(pstate_fmt(pw, 16) == 16 && pstate_fmt(pw, 32) == 16 && pw->fmt == 16);
+    CHECK(pstate_fmt_ok(&ps, 3, 16) && !pstate_fmt_ok(&ps, 3, 32) && pstate_fmt_ok(&ps, 4, 32));
     /* records: the app's go with it; a full table makes no more */
     pstate_win_gone(&ps, 9);
     CHECK(pstate_win(&ps, 9, 3, 0) == 0);
     pstate_app_gone(&ps, 3);
-    CHECK(pstate_win(&ps, 7, 3, 0) == 0);
+    CHECK(pstate_win(&ps, 7, 3, 0) == 0 && pstate_fmt_ok(&ps, 3, 32));
     for (g = 1; g <= PSTATE_WINDOWS; g++)
         CHECK(pstate_win(&ps, 100 + g, 5, 1) != 0);
     CHECK(pstate_win(&ps, 999, 5, 1) == 0 && pstate_win(&ps, 0, 5, 1) == 0);

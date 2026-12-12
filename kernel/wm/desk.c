@@ -39,6 +39,7 @@
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "present.h"
 #include "sched.h"
 #include "theme.h"
 #include "timer.h"
@@ -222,14 +223,48 @@ int desk_app_full(const struct app *a)
     return r;
 }
 
+/* The manager, the caller's. An app's present open (API 2.28, kernel/wm/present.c) is waited out first, without
+   the lock, as everything that draws or moves windows must; a holder taking it again passes (no present began
+   while it held it). Then what an END left for the desktop (a window's new pixels) is applied. */
 struct wm *desk_lock(void)
 {
     u32 f = irq_save();
-    while (owner && owner != current)
-        thread_block(&lockq);
+    if (owner != current)
+        for (;;) {
+            while (owner && owner != current)
+                thread_block(&lockq);
+            if (!present_shut())
+                break;
+            irq_restore(f);
+            screen_wait();
+            f = irq_save();
+        }
     owner = current;
     irq_restore(f);
+    deskapp_fronts(&desk);
     return &desk;
+}
+
+/* (2.28) For an app's BEGIN and END, which never wait: the manager if nobody has it, else NULL. */
+struct wm *desk_trylock(void)
+{
+    u32 f = irq_save();
+    int got = !owner;
+    if (got)
+        owner = current;
+    irq_restore(f);
+    if (!got)
+        return 0;
+    deskapp_fronts(&desk);
+    return &desk;
+}
+
+void desk_unlock_quiet(void)
+{
+    u32 f = irq_save();
+    owner = 0;
+    thread_wake(&lockq);
+    irq_restore(f);
 }
 
 void desk_unlock(void)

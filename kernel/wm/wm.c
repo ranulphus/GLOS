@@ -1478,6 +1478,21 @@ void wm_cursor(struct wm *m, int shape, const struct wm_cursor *custom)
         damage(m, &r);
 }
 
+int wm_pointer_rect(const struct wm *m, struct gfx_rect *r)
+{
+    if (!m->pointer || m->hw_pointer)
+        return 0;
+    ptr_rect(m, r);
+    return 1;
+}
+
+void wm_pointer_again(struct wm *m)
+{
+    struct gfx_rect r;
+    if (wm_pointer_rect(m, &r))
+        damage(m, &r);
+}
+
 void wm_hw_pointer(struct wm *m, int on)
 {
     struct gfx_rect r;
@@ -1577,10 +1592,56 @@ void wm_ghost(struct wm *m, const struct gfx_rect *r) { wm_ghost_sized(m, r, "")
 
 void wm_ext(struct wm *m, struct wm_window *w, const struct gfx_surface *s)
 {
+    wm_ext_shown(m, w, s);
+    wm_damage(m, w, 0);
+}
+
+void wm_ext_shown(struct wm *m, struct wm_window *w, const struct gfx_surface *s)
+{
+    (void)m;
     w->has_ext = s && s->w == w->store.w && s->h == w->store.h;
     if (w->has_ext)
         w->ext = *s;
-    wm_damage(m, w, 0);
+}
+
+static void over_put(struct gfx_rect *out, u32 room, u32 *n, const struct gfx_rect *r)
+{
+    if (r->w <= 0 || r->h <= 0 || !room)
+        return;
+    if (*n < room) {
+        out[(*n)++] = *r;
+    } else {                                    /* (no room: the last grows over it) */
+        struct gfx_rect *l = &out[room - 1];
+        s32 x1 = l->x + l->w > r->x + r->w ? l->x + l->w : r->x + r->w;
+        s32 y1 = l->y + l->h > r->y + r->h ? l->y + l->h : r->y + r->h;
+        l->x = l->x < r->x ? l->x : r->x, l->y = l->y < r->y ? l->y : r->y;
+        l->w = x1 - l->x, l->h = y1 - l->y;
+    }
+}
+
+static int ghost_label(const struct wm *m, struct gfx_rect *r);
+
+u32 wm_over(const struct wm *m, const struct wm_window *w, struct gfx_rect *out, u32 room)
+{
+    const struct wm_window *v;
+    struct gfx_rect g = m->ghost, r;
+    u32 n = 0;
+    for (v = w->above; v; v = v->above)
+        if (shown(v))
+            over_put(out, room, &n, &v->frame);
+    if (m->ghost_on) {                          /* (its four sides and its text: as ghost_damage) */
+        if (ghost_label(m, &r))
+            over_put(out, room, &n, &r);
+        r = g, r.h = 2;
+        over_put(out, room, &n, &r);
+        r.y = g.y + g.h - 2;
+        over_put(out, room, &n, &r);
+        r = g, r.w = 2;
+        over_put(out, room, &n, &r);
+        r.x = g.x + g.w - 2;
+        over_put(out, room, &n, &r);
+    }
+    return n;
 }
 
 /* The window that is all there is to see, in pixels that are not the manager's (docs/v1/fullscreen-apps.md,
@@ -1597,7 +1658,7 @@ struct wm_window *wm_scanout(const struct wm *m)
         if (shown(w) && w->frame.x < m->w && w->frame.y < m->h && w->frame.x + w->frame.w > 0
             && w->frame.y + w->frame.h > 0)
             break;
-    if (!w || !(w->flags & WF_FULL) || !w->has_ext || w->frame.x || w->frame.y || w->frame.w != m->w
+    if (!w || !(w->flags & WF_FULL) || !w->has_ext || w->presents || w->frame.x || w->frame.y || w->frame.w != m->w
         || w->frame.h != m->h || ((w->ext.w != m->w || w->ext.h != m->h) && !ownmode(w)))
         return 0;
     return w;                                   /* (WF_OWNMODE: its pixels may be smaller than the screen: shown as
@@ -1618,7 +1679,8 @@ void wm_screen(struct wm *m, s32 w, s32 h, const struct gfx_fmt *fmt)
     for (v = m->bottom; v && !same; v = v->above) {    /* pixels of another format mean nothing: cleared */
         struct gfx_surface s;
         void *mem;
-        v->has_ext = 0;
+        if (!v->presents)                       /* (a presented window's front keeps its own: converted, 2.28) */
+            v->has_ext = 0;
         if (store_new(m, &s, &mem, v->store.w, v->store.h, kind_of(v)) == 0) {
             if (v->store.dev)
                 v->store.dev->sync(&v->store);
@@ -1680,6 +1742,29 @@ void wm_theme(struct wm *m, const struct theme_look *c)
 }
 
 /* ---- the composer */
+
+static int fmt_same(const struct gfx_fmt *a, const struct gfx_fmt *b)
+{
+    return a->bpp == b->bpp && a->rpos == b->rpos && a->rsize == b->rsize && a->gpos == b->gpos && a->gsize == b->gsize
+           && a->bpos == b->bpos && a->bsize == b->bsize;
+}
+
+/* Pixels of another format than the screen's (a presented window's front block after a depth change, 2.28): a
+   row at a time, converted by the CPU, clipped as gfx_blit clips. */
+static void blit_convert(struct gfx_surface *d, s32 dx, s32 dy, const struct gfx_surface *s, s32 w, s32 h)
+{
+    struct gfx_rect r = { dx, dy, w < s->w ? w : s->w, h < s->h ? h : s->h }, all = { 0, 0, d->w, d->h };
+    s32 j;
+    if (!gfx_rect_cut(&r, &d->clip) || !gfx_rect_cut(&r, &all))
+        return;
+    if (d->dev)
+        d->dev->sync(d);
+    if (s->dev)
+        s->dev->sync(s);
+    for (j = 0; j < r.h; j++)
+        gfx_convert(&d->fmt, d->pix + (u32)(r.y + j) * d->pitch + (u32)r.x * (d->fmt.bpp / 8u), &s->fmt,
+                    s->pix + (u32)(r.y - dy + j) * s->pitch + (u32)(r.x - dx) * (s->fmt.bpp / 8u), r.w, 0, r.x, r.y + j);
+}
 
 /* What of window w lies in the clip rectangle of the screen, drawn. */
 /* ---- (2026-12-12, the theme overhaul) drawing by the theme's style */
@@ -1759,7 +1844,7 @@ static void title_fill(const struct wm_look *l, struct gfx_surface *s, const str
     }
 }
 
-static void draw_window(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
+static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_window *w)
 {
     const struct wm_look *l = &m->look;
     struct gfx_rect c, in = scr->clip, bar, whole, keep = scr->clip;
@@ -1850,7 +1935,15 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
         gfx_fill(scr, fx, c.y, c.x - fx, c.h, 0x000000);
         gfx_fill(scr, c.x + c.w, c.y, fx + fw - c.x - c.w, c.h, 0x000000);
     }
-    gfx_blit(scr, c.x, c.y, w->has_ext ? &w->ext : &w->store, 0, 0, c.w, c.h);
+    {
+        struct gfx_rect part = c;               /* (any of its client area: counted, for an app that presents) */
+        if (gfx_rect_cut(&part, &keep))
+            w->drawn++;
+    }
+    if (w->has_ext && !fmt_same(&w->ext.fmt, &scr->fmt))
+        blit_convert(scr, c.x, c.y, &w->ext, c.w, c.h);
+    else
+        gfx_blit(scr, c.x, c.y, w->has_ext ? &w->ext : &w->store, 0, 0, c.w, c.h);
 }
 
 /* (2026-12-12) Effects: a window's corners rounded and its shadow, for framed windows that aren't maximised,

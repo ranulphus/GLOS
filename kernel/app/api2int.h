@@ -84,6 +84,8 @@ extern const u32 api2_win_nprops;
 int api2_win(struct app *a, struct trapframe *tf, u32 n);       /* WIN's calls */
 int api2_draw(struct app *a, struct trapframe *tf, u32 n);      /* DRAW's */
 int api2_screen(struct trapframe *tf);
+int api2_present_begin(struct app *a, struct trapframe *tf);   /* (2.28) DRAW_PRESENT_BEGIN and END */
+int api2_present_end(struct app *a, struct trapframe *tf);
 
 /* api2thr.c */
 extern const struct propdef api2_thr_props[];

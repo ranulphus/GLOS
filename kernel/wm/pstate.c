@@ -154,6 +154,7 @@ struct pstate_win *pstate_win(struct pstate *ps, u32 id, u32 app, int make)
         return 0;
     free_->id = id, free_->app = app;
     free_->gen = 0, free_->hash = 0, free_->drawn = 0, free_->seen = 0, free_->w = free_->h = 0, free_->bpp = 0;
+    free_->fmt = 0;
     return free_;
 }
 
@@ -168,6 +169,22 @@ u32 pstate_gen(struct pstate_win *pw, u64 hash)
 }
 
 int pstate_again(const struct pstate_win *pw, u32 drawn) { return !pw->seen || pw->drawn != drawn; }
+
+u32 pstate_fmt(struct pstate_win *pw, u32 now)
+{
+    if (!pw->fmt)
+        pw->fmt = now;
+    return pw->fmt;
+}
+
+int pstate_fmt_ok(const struct pstate *ps, u32 app, u32 now)
+{
+    u32 i;
+    for (i = 0; i < PSTATE_WINDOWS; i++)
+        if (ps->w[i].id && ps->w[i].app == app && ps->w[i].fmt && ps->w[i].fmt != now)
+            return 0;
+    return 1;
+}
 
 void pstate_win_gone(struct pstate *ps, u32 id)
 {

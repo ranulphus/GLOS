@@ -90,6 +90,9 @@ struct wm_window {
     struct gfx_surface ext;             /* what it shows instead, if has_ext: pixels that aren't the manager's (an
                                            app's in the card's memory, M8), of the client area's size and format */
     u8 has_ext;
+    u8 presents;                        /* (2.28) its app presents its frames itself (kernel/wm/present.c): never
+                                           shown by pointing the display at its pixels (wm_scanout) */
+    u32 drawn;                          /* the times the composer drew any of its client area (a present's AGAIN) */
     struct gfx_rect embed_at;           /* WF_EMBED: where in its parent's client area */
     u32 embed_flags;                    /* ... and what it was before: its flags, its corner, its client's size */
     s32 embed_x, embed_y, embed_w, embed_h;
@@ -179,6 +182,14 @@ void wm_ext(struct wm *m, struct wm_window *w, const struct gfx_surface *s);   /
                                                    own pixels again); dropped when its size or the screen's format changes */
 void wm_damage(struct wm *m, struct wm_window *w, const struct gfx_rect *r);    /* its owner drew there (client
                                                                                     coordinates; NULL: all of it) */
+void wm_ext_shown(struct wm *m, struct wm_window *w, const struct gfx_surface *s);     /* as wm_ext, but the screen
+                                                   shows s already (an app's present put it there): nothing drawn */
+/* (2.28) What the manager draws over window w's client area: the frames of the shown windows above it, the
+   outline of a move and its text. How many are written (room at most: past it, the last grows to cover the
+   rest: more is said to be over it than is, never less). */
+u32 wm_over(const struct wm *m, const struct wm_window *w, struct gfx_rect *out, u32 room);
+int wm_pointer_rect(const struct wm *m, struct gfx_rect *r);   /* the pointer drawn here (not the card's): 1, its box */
+void wm_pointer_again(struct wm *m);    /* ... drawn again (something drew over it) */
 void wm_client(const struct wm *m, const struct wm_window *w, struct gfx_rect *out);    /* its client area on the screen */
 /* A window shown inside another's client area (API 2.0's EMBED): it loses its frame and its button, belongs to
    the host (in front of it, minimised with it), and is never the user's to move or size. -1: not these two (one

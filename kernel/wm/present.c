@@ -1,0 +1,562 @@
+/* App-presented windows (present.h; API 2.28, docs/v1/glwin-api.md §4-7): the present state of the one screen,
+ * the gate in front of GLOS's own use of the screen, and DRAW_PRESENT_BEGIN and END's work.
+ *
+ * An app holding the card's engine (the GPU lock, gpu.c) asks BEGIN for one of its windows: where its content
+ * is, what of it shows (the visible rectangles, from the window manager's own order: wm_over) and the screen's
+ * surface; its engine then copies its frame into the screen itself, and END names the block holding that frame
+ * as the window's pixels from then on (what GLOS composes the window from when it must: an expose, a move). From
+ * BEGIN to END the screen is the app's: GLOS neither writes nor reads its pixels, and nothing that changes what
+ * BEGIN answered happens (the window's generation, pstate.c, is computed at each BEGIN and can't move inside one).
+ *
+ * BEGIN and END never wait, and are never safe points for the engine: an app holds the engine across them, and a
+ * wait for anything of GLOS's that may want the engine meanwhile (the desktop's turn, which draws with it on the
+ * Matrox; VNC's sync) would wait for the app itself. So BEGIN only takes the desktop's lock if it is free and the
+ * screen is nobody's; otherwise it is refused (GLOS_E_REFUSED), and the app names its frame's block with an END
+ * outside a present, which GLOS composes at its next turn. END inside a present takes no lock at all; outside
+ * one it looks at the window only if the lock is free.
+ *
+ * The gate. Everything of GLOS's that touches the screen passes it first:
+ *   - desk_lock() (desk.c) waits at it: the composer's turn, the software pointer (drawn by the composer), the
+ *     saver, every window's move, size, order and drawing, an app's window calls, the input that moves windows;
+ *   - screen_enter() and screen_leave() around display.c's mode sets and sessions (a mode of a window's own, the
+ *     test card, the desktop going or coming back, GLOS's exit);
+ *   - screen_try_enter() for those that may not wait: VNC's grab (vnc.c) and glos shot's capture (shot.c), which
+ *     come back when the present has ended;
+ *   - gpu.c: an app's present is no safe point for its engine (gpu_safe_begin, the watchdog's wait), and a forced
+ *     take (a mode set's) waits at the gate first.
+ * Users counted by screen_enter keep BEGIN off while they read or write; desk_lock's holders keep it off by the
+ * lock itself.
+ *
+ * Nobody waits at the gate holding desk_lock (a holder that is in the manager already, by desk_lock again, passes:
+ * no present can have begun while it held it), or anything END needs: END takes no lock but interrupts off, and
+ * what it leaves for the desktop (the window's new pixels) waits in a slot here until the next desk_lock applies
+ * it (deskapp_fronts).
+ *
+ * The limit: a present open 100 ms (PSTATE_LIMIT) ends the app (GLOS-GPU present-limit), checked by whoever
+ * waits at the gate (each waits until then at most), by those that may not wait, and by the GPU lock's waiters.
+ * Ended so, or by the app's end while one is open, the present is first SETTLING: the engine taken from the app
+ * and owed a reset (gpu.c), the gate shut until that reset is done (the next owner's handover, or a waiter's
+ * gpu_settle), and then the window is drawn again by GLOS.
+ *
+ * A window's front block keeps the format the screen had at its first END. A screen of another depth after it
+ * (a mode set) composes the window from it converted (wm.c), and its app may no longer present (BEGIN refused,
+ * gpuwin 0) until it lets the card go (GLOS_GPU_RELEASE) and asks again; its ENDs still name fronts in that
+ * format. */
+#include <string.h>
+
+#include "kapi.h"
+#include "app.h"
+#include "deskint.h"
+#include "display.h"
+#include "gpu.h"
+#include "io.h"
+#include "kprintf.h"
+#include "present.h"
+#include "pstate.h"
+#include "sched.h"
+#include "timer.h"
+#include "vnc.h"
+
+#define RECTS 256                               /* rectangles BEGIN can answer (more: GLOS_E_ROOM) */
+#define VIS   32                                /* ... kept for END's damage (more: the damage unclipped) */
+#define OVER  160                               /* frames over a window looked at one by one (wm_over grows the
+                                                   last over the rest) */
+
+static struct pstate ps;                        /* (interrupts off around each use) */
+static struct waitq gate;                       /* waiters for a present's end */
+static u32 users;                               /* screen_enter's now */
+static struct app *holder;                      /* whose present is open or settling */
+static u32 gpuwin_app;                          /* the app holding the card for windowed GL (DRAW_GPU's gpuwin) */
+static struct pstate_rect rects[RECTS];         /* (BEGIN's: under the desktop's lock) */
+static struct gfx_rect over[OVER];
+static struct pstate_rect vis[VIS];             /* the open present's rectangles, if no more than VIS */
+static u32 nvis;
+static struct pstate_rect content;              /* ... its window's content on the screen */
+static u8 ptr_over;                             /* ... the software pointer over them (drawn again at its end) */
+static struct present_front fronts[PSTATE_WINDOWS];
+
+static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far) */
+
+static const struct present_card *card(void)
+{
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(cards); i++)
+        if (cards[i]->up())
+            return cards[i];
+    return 0;
+}
+
+/* The screen as windowed GL sees it: a 16-bit (565) or 32-bit (x8r8g8b8) desktop on a card with a part. Its
+   format is then told by its bits a pixel alone. */
+struct surf {
+    const struct present_card *c;
+    u32 offset, pitch;
+    s32 w, h;
+    struct gfx_fmt fmt;
+};
+
+static int surf_now(struct surf *s)
+{
+    const struct gfx_surface *fb = display_fb();
+    const struct gfx_fmt *f;
+    if (!(s->c = card()) || !fb)
+        return 0;
+    f = &fb->fmt;
+    if (!(f->bpp == 16 && f->rpos == 11 && f->rsize == 5 && f->gpos == 5 && f->gsize == 6 && f->bpos == 0 && f->bsize == 5)
+        && !(f->bpp == 32 && f->rpos == 16 && f->rsize == 8 && f->gpos == 8 && f->gsize == 8 && f->bpos == 0 && f->bsize == 8))
+        return 0;
+    s->c->surface(&s->offset);
+    s->pitch = fb->pitch, s->w = fb->w, s->h = fb->h, s->fmt = *f;
+    return 1;
+}
+
+static void surf_put(const struct surf *s, struct glos_format *f, u32 *offset, u32 *pitch, int *w, int *h)
+{
+    *offset = s->offset, *pitch = s->pitch, *w = s->w, *h = s->h;
+    f->bpp = s->fmt.bpp;
+    f->rpos = s->fmt.rpos, f->rsize = s->fmt.rsize, f->gpos = s->fmt.gpos, f->gsize = s->fmt.gsize;
+    f->bpos = s->fmt.bpos, f->bsize = s->fmt.bsize;
+    f->pad[0] = f->pad[1] = 0;
+}
+
+/* ---- what is left for the desktop (interrupts off) */
+
+static void front_note(u32 win, u32 app, u32 off, u32 pitch, u32 bpp, u32 how)
+{
+    struct present_front *e = 0;
+    u32 i;
+    for (i = 0; i < ARRAY_SIZE(fronts); i++)
+        if (fronts[i].how && fronts[i].win == win && fronts[i].app == app)
+            e = &fronts[i];
+    for (i = 0; i < ARRAY_SIZE(fronts) && !e; i++)
+        if (!fronts[i].how)
+            e = &fronts[i];
+    if (!e) {                                   /* (every slot a window's: the first drawn again, as it is) */
+        e = &fronts[0];
+        e->how = (e->how & ~(u32)(PF_SET | PF_QUIET)) | PF_DAMAGE;
+    }
+    if (!e->how)
+        e->win = win, e->app = app, e->how = how;
+    else                                        /* (quiet only if all of it was: the screen has the newest) */
+        e->how = ((e->how | how) & ~(u32)PF_QUIET) | (e->how & how & PF_QUIET);
+    if (how & PF_SET)
+        e->off = off, e->pitch = pitch, e->bpp = bpp;
+}
+
+int present_front_take(struct present_front *f)
+{
+    u32 fl = irq_save(), i;
+    for (i = 0; i < ARRAY_SIZE(fronts); i++)
+        if (fronts[i].how) {
+            *f = fronts[i];
+            fronts[i].how = 0;
+            irq_restore(fl);
+            return 1;
+        }
+    irq_restore(fl);
+    return 0;
+}
+
+static int front_fits(const struct present_card *c, u32 app, u32 off, u32 pitch, s32 w, s32 h, u32 bpp)
+{
+    u32 row = (u32)w * (bpp / 8u);
+    return c && w > 0 && h > 0 && (bpp == 16 || bpp == 32) && !(off & 63) && !(pitch & 63) && pitch >= row
+           && c->block(app, off, pitch * (u32)(h - 1) + row);
+}
+
+void *present_front_ptr(u32 app, u32 off, u32 pitch, s32 w, s32 h, u32 bpp)
+{
+    const struct present_card *c = card();
+    return front_fits(c, app, off, pitch, w, h, bpp) ? c->ptr(off) : 0;
+}
+
+/* ---- the state's ends other than END (interrupts off) */
+
+static void settled_locked(void)
+{
+    if (ps.state == PS_SETTLING) {
+        pstate_settled(&ps);
+        holder = 0;
+        thread_wake(&gate);
+    }
+}
+
+void present_settled(void)
+{
+    u32 f = irq_save();
+    settled_locked();
+    irq_restore(f);
+}
+
+/* The open present ended other than by END (the app killed at the limit, or ending): the engine taken from it,
+   its reset owed before the screen is GLOS's; the window drawn again after. */
+static void abort_open(struct app *a, const char *why)
+{
+    if (!pstate_abort(&ps, app_id(a)))
+        return;
+    if (why)
+        app_kill(a, why);
+    front_note(ps.win, app_id(a), 0, 0, 0, PF_DAMAGE | (ptr_over ? PF_POINTER : 0u));
+    if (!gpu_present_lost(a))                   /* (another has had the engine since: drained at its handover) */
+        settled_locked();
+    thread_wake(&gate);
+    desk_kick();
+}
+
+static void expire(void)
+{
+    struct app *a = holder;
+    kprintf("GLOS-GPU present-limit app=%u ms=%u\n", app_id(a), (u32)(((timer_ticks() - ps.start) * 125u) >> 7));
+    abort_open(a, "present-limit");
+}
+
+void present_poll(void)
+{
+    u32 f = irq_save();
+    if (pstate_expired(&ps, timer_ticks()))
+        expire();
+    irq_restore(f);
+}
+
+/* (interrupts off: *f the caller's flags) Until no present is open: over its limit, ended here; settling, settled
+   here when nobody has the engine. */
+static void gate_locked(u32 *f)
+{
+    while (pstate_shut(&ps)) {
+        u32 at;
+        if (ps.state == PS_SETTLING) {
+            irq_restore(*f);
+            gpu_settle();
+            *f = irq_save();
+            if (ps.state == PS_SETTLING)        /* (another has the engine: its handover settles it) */
+                thread_wait(&gate, timer_ticks() + 8);
+            continue;
+        }
+        if (pstate_expired(&ps, timer_ticks())) {
+            expire();
+            continue;
+        }
+        at = ps.start + PSTATE_LIMIT;
+        thread_wait(&gate, at ? at : 1);
+    }
+}
+
+void screen_wait(void)
+{
+    u32 f = irq_save();
+    gate_locked(&f);
+    irq_restore(f);
+}
+
+void screen_enter(void)
+{
+    u32 f = irq_save();
+    gate_locked(&f);
+    users++;
+    irq_restore(f);
+}
+
+int screen_try_enter(void)
+{
+    u32 f = irq_save();
+    int ok = !pstate_shut(&ps);
+    if (ok)
+        users++;
+    irq_restore(f);
+    if (!ok)
+        present_poll();
+    return ok;
+}
+
+void screen_leave(void)
+{
+    u32 f = irq_save();
+    if (users)
+        users--;
+    irq_restore(f);
+}
+
+int present_shut(void) { return pstate_shut(&ps); }
+
+int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)); }
+
+/* ---- the API */
+
+/* (interrupts off) Windowed GL for app a (NULL: a program that isn't an app) on the screen now. */
+static int gpuwin_locked(const struct app *a, int in_machine, struct surf *s)
+{
+    if (in_machine || (a && app_in_machine(a)) || (gpuwin_app && (!a || gpuwin_app != app_id(a))) || !surf_now(s))
+        return 0;
+    return !a || pstate_fmt_ok(&ps, app_id(a), s->fmt.bpp);
+}
+
+int present_gpuwin(const struct app *a, int in_machine)
+{
+    struct surf s;
+    u32 f = irq_save();
+    int r = gpuwin_locked(a, in_machine, &s);
+    irq_restore(f);
+    return r;
+}
+
+void present_gpu(struct app *a, struct glos_gpu *g, u32 size)
+{
+    struct surf s;
+    u32 f = irq_save();
+    int win = gpuwin_locked(a, 0, &s);
+    if (win || surf_now(&s)) {
+        g->vendor = s.c->vendor, g->regs_bytes = s.c->regs_bytes;
+        g->regs2 = g->regs2_bytes = g->regs2_phys = 0;
+        surf_put(&s, &g->surf_format, &g->surf_offset, &g->surf_pitch, &g->surf_w, &g->surf_h);
+        /* The card for windowed GL: the first app to ask that knows of it (2.28's size), until it ends or lets
+           it go. */
+        if (win && size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g->gpuwin) {
+            if (!gpuwin_app)
+                kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
+            gpuwin_app = app_id(a);
+            g->gpuwin = 1;
+        }
+    }
+    irq_restore(f);
+}
+
+/* (interrupts off) What GLOS keeps of an app's windows that present: their records and what their ENDs left. */
+static void forget(u32 id)
+{
+    u32 i;
+    if (gpuwin_app == id)
+        gpuwin_app = 0;
+    pstate_app_gone(&ps, id);
+    for (i = 0; i < ARRAY_SIZE(fronts); i++)
+        if (fronts[i].app == id)
+            fronts[i].how = 0;
+}
+
+void present_gpu_release(struct app *a)
+{
+    u32 f = irq_save();
+    if (gpuwin_app == app_id(a))
+        kprintf("GLOS-GPU gpuwin app=%u released\n", app_id(a));
+    forget(app_id(a));                          /* (never inside a present: api2.c refuses every call but END) */
+    irq_restore(f);
+}
+
+/* The software pointer drawn over any of the rectangles. */
+static int pointer_over(const struct wm *m, const struct pstate_rect *r, u32 n)
+{
+    struct gfx_rect p;
+    u32 i;
+    if (!wm_pointer_rect(m, &p))
+        return 0;
+    for (i = 0; i < n; i++)
+        if (p.x < r[i].x + r[i].w && r[i].x < p.x + p.w && p.y < r[i].y + r[i].h && r[i].y < p.y + p.h)
+            return 1;
+    return 0;
+}
+
+/* A record for the window: one of a window that is gone given up if every one is taken (m: the manager, held). */
+static struct pstate_win *record(struct wm *m, u32 win, u32 app)
+{
+    struct pstate_win *pw = pstate_win(&ps, win, app, 1);
+    u32 i;
+    for (i = 0; !pw && m && i < PSTATE_WINDOWS; i++)
+        if (!wm_find(m, ps.w[i].id))
+            pstate_win_gone(&ps, ps.w[i].id), pw = pstate_win(&ps, win, app, 1);
+    return pw;
+}
+
+int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_put put, void *ctx)
+{
+    u32 id = app_id(a), gen_in = q->gen, f, n = 0, flags, drawn, k;
+    struct pstate_view v;
+    struct pstate_win *pw;
+    struct wm_window *w;
+    struct gfx_rect c;
+    struct surf s;
+    struct wm *m;
+    u64 h = PSTATE_HASH0;
+    int r;
+
+    if (gpuwin_app != id || !present_gpuwin(a, 0))
+        return GLOS_E_NO_GPU;                   /* (the card for windowed GL the app's, DRAW_GPU's gpuwin 1; and the
+                                                   screen of its windows' fronts' format) */
+    if (!gpu_app_holds(a))
+        return GLOS_E_REFUSED;                  /* (the engine the app's first: GPU_LOCK, or held in the share) */
+    f = irq_save();
+    k = pstate_shut(&ps) || users;
+    irq_restore(f);
+    if (k || !(m = desk_trylock()))
+        return GLOS_E_REFUSED;                  /* (a present open, GLOS on the screen, the manager busy: no waiting
+                                                   with the engine the app's; its END names the frame's block) */
+    w = wm_find(m, win);
+    if (!w || w->owner != (void *)a) {
+        desk_unlock_quiet();
+        return GLOS_E_HANDLE;
+    }
+    if (!surf_now(&s)) {
+        desk_unlock_quiet();
+        return GLOS_E_NO_GPU;
+    }
+    wm_client(m, w, &c);
+    memset(&v, 0, sizeof v);
+    v.content.x = c.x, v.content.y = c.y, v.content.w = c.w, v.content.h = c.h;
+    v.shown = (w->flags & WF_SHOWN) != 0;
+    v.surf_offset = s.offset, v.surf_pitch = s.pitch, v.surf_w = s.w, v.surf_h = s.h;
+    v.surf_format = s.fmt.bpp | (u32)s.fmt.rpos << 8 | (u32)s.fmt.gpos << 16 | (u32)s.fmt.gsize << 24;
+    v.taken = s.c->taken();
+    /* (the manager not yet on the screen as the display has it: a mode set's, until its next turn: OBSCURED) */
+    if (v.shown && s.w == m->w && s.h == m->h && s.fmt.bpp == m->fmt.bpp && s.fmt.gsize == m->fmt.gsize
+        && s.fmt.rpos == m->fmt.rpos) {
+        struct pstate_rect scr = { 0, 0, s.w, s.h };
+        u32 no = wm_over(m, w, over, OVER);
+        n = pstate_rects(&ps.sc, &v.content, &scr, (const struct pstate_rect *)over, no, rects, RECTS, &h);
+    }
+    if (!(pw = record(m, win, id))) {
+        desk_unlock_quiet();
+        return GLOS_E_MEMORY;
+    }
+    drawn = w->drawn;
+    q->gen = pstate_gen(pw, pstate_hash(&v, n, h));
+    pw->w = c.w, pw->h = c.h, pw->bpp = s.fmt.bpp;
+    flags = (pstate_again(pw, drawn) ? GLOS_PRESENT_AGAIN : 0u) | (gen_in == q->gen ? GLOS_PRESENT_SAME : 0u)
+          | (!n ? GLOS_PRESENT_OBSCURED : 0u);
+    q->flags = flags;
+    q->origin_x = c.x, q->origin_y = c.y;
+    q->n_rects = n;
+    surf_put(&s, &q->surf_format, &q->surf_offset, &q->surf_pitch, &q->surf_w, &q->surf_h);
+    if (!n || (!(flags & GLOS_PRESENT_SAME) && (n > q->room || n > RECTS))) {
+        r = put(ctx, q, 0, 0) != 0 ? GLOS_E_ARGUMENT : n ? GLOS_E_ROOM : 0;
+        desk_unlock_quiet();                    /* (OBSCURED, or no room: nothing opened) */
+        return r;
+    }
+    if (put(ctx, q, flags & GLOS_PRESENT_SAME ? 0 : rects, flags & GLOS_PRESENT_SAME ? 0 : n) != 0) {
+        desk_unlock_quiet();
+        return GLOS_E_ARGUMENT;
+    }
+    k = pointer_over(m, rects, n <= RECTS ? n : RECTS);
+    f = irq_save();
+    if (users || !gpu_app_engine(a) || pstate_begin(&ps, id, win, q->gen, drawn, timer_ticks()) != 0) {
+        irq_restore(f);                         /* (none of it moves without a wait, and there was none: a check) */
+        desk_unlock_quiet();
+        return GLOS_E_REFUSED;
+    }
+    holder = a;
+    w->presents = 1;                            /* (never shown by the display itself: wm_scanout) */
+    content = v.content;
+    nvis = n;
+    if (n <= VIS)
+        memcpy(vis, rects, n * sizeof *rects);
+    ptr_over = (u8)k;
+    irq_restore(f);
+    desk_unlock_quiet();
+    return 0;
+}
+
+/* END with no present of the app's open (after OBSCURED, GLOS_E_ROOM or a refused BEGIN): gen BEGIN's answer, or
+   0 when BEGIN failed outright. The front is named, in the format the window's fronts have, and composed by GLOS
+   at its next turn; checked against the window's size now if the manager is free, else its size at its last
+   BEGIN (or, with neither, once it is applied: deskapp_fronts). */
+static int end_outside(struct app *a, u32 win, const struct glos_present_end *q, const struct present_card *c)
+{
+    u32 id = app_id(a), bpp;
+    struct pstate_win *pw = pstate_win(&ps, win, id, 0);
+    s32 ww = pw ? pw->w : 0, wh = pw ? pw->h : 0;
+    struct surf s;
+    struct wm *m;
+    s.fmt.bpp = 0;
+    if (q->gen && (!pw || q->gen != pw->gen))
+        return GLOS_E_ARGUMENT;
+    if (q->front_offset == 0xFFFFFFFFu)
+        return 0;                               /* (nothing named) */
+    if ((m = desk_trylock()) != 0) {
+        struct wm_window *w = wm_find(m, win);
+        if (!w || w->owner != (void *)a) {
+            desk_unlock_quiet();
+            return GLOS_E_HANDLE;
+        }
+        ww = w->store.w, wh = w->store.h;
+        if (!pw)
+            pw = record(m, win, id);
+        desk_unlock_quiet();
+    } else if (!pw) {
+        pw = record(0, win, id);
+    }
+    if (!pw)
+        return GLOS_E_MEMORY;
+    if (!pw->fmt && !surf_now(&s))
+        return GLOS_E_NO_GPU;                   /* (no front yet, and no screen windowed GL knows: no format) */
+    bpp = pstate_fmt(pw, pw->fmt ? pw->fmt : s.fmt.bpp);
+    if ((q->front_offset & 63) || (q->front_pitch & 63) || !c || !c->block(id, q->front_offset, 1)
+        || (ww && !front_fits(c, id, q->front_offset, q->front_pitch, ww, wh, bpp)))
+        return GLOS_E_ARGUMENT;
+    front_note(win, id, q->front_offset, q->front_pitch, bpp, PF_SET);
+    desk_kick();
+    return 0;
+}
+
+int present_end(struct app *a, u32 win, const struct glos_present_end *q)
+{
+    const struct present_card *c = card();
+    u32 f = irq_save(), id = app_id(a), i, how;
+    struct pstate_win *pw;
+    struct gfx_region dmg;
+    struct gfx_rect d;
+    int full = q->front_offset == 0xFFFFFFFFu, r;
+
+    if (!pstate_holds(&ps, id)) {
+        r = end_outside(a, win, q, c);
+        irq_restore(f);
+        return r;
+    }
+    pw = pstate_win(&ps, win, id, 0);
+    if (ps.state != PS_OPEN || ps.win != win || ps.gen != q->gen || !pw
+        || (!full && !front_fits(c, id, q->front_offset, q->front_pitch, pw->w, pw->h, pw->bpp))) {
+        irq_restore(f);
+        return GLOS_E_ARGUMENT;                 /* (another generation, window or block: still open, the limit runs) */
+    }
+    pstate_end(&ps, id, win, q->gen);
+    holder = 0;
+    how = (full ? 0u : PF_SET | PF_QUIET) | (ptr_over ? PF_POINTER : 0u);
+    if (how)
+        front_note(win, id, q->front_offset, q->front_pitch, full ? 0 : pstate_fmt(pw, pw->bpp), how);
+    /* What VNC's viewers are owed: the damage (the window's coordinates; w 0: all of it) on the screen, in the
+       rectangles BEGIN gave. */
+    d.x = content.x, d.y = content.y, d.w = content.w, d.h = content.h;
+    if (q->w > 0 && q->h > 0) {
+        struct gfx_rect part = { content.x + q->x, content.y + q->y, q->w, q->h };
+        if (!gfx_rect_cut(&part, &d))
+            part.w = part.h = 0;
+        d = part;
+    }
+    gfx_region_set(&dmg, 0);
+    for (i = 0; i < nvis && nvis <= VIS && d.w > 0; i++) {
+        struct gfx_rect part = { vis[i].x, vis[i].y, vis[i].w, vis[i].h };
+        if (gfx_rect_cut(&part, &d))
+            gfx_region_add(&dmg, &part);
+    }
+    if (nvis > VIS && d.w > 0)
+        gfx_region_set(&dmg, &d);
+    thread_wake(&gate);
+    irq_restore(f);
+    if (dmg.n && vnc_viewers())
+        vnc_damage(&dmg, display_fb());
+    if (how & PF_POINTER)
+        desk_kick();
+    return 0;
+}
+
+void present_app_gone(struct app *a)
+{
+    u32 f = irq_save(), id = app_id(a);
+    if (pstate_holds(&ps, id) && ps.state == PS_OPEN)
+        abort_open(a, 0);
+    while (pstate_holds(&ps, id)) {             /* (settled before its windows and its blocks go) */
+        irq_restore(f);
+        gpu_settle();
+        f = irq_save();
+        if (pstate_holds(&ps, id))
+            thread_wait(&gate, timer_ticks() + 8);
+    }
+    forget(id);                                 /* (its windows go: drawn where they were) */
+    irq_restore(f);
+}

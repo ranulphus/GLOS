@@ -412,6 +412,7 @@ int glos_gpu(struct glos_gpu *g)
 
 int glos_gpu_lock(void) { return raw(GLOS_DRAW_GPU_LOCK, 0, 0); }
 int glos_gpu_unlock(void) { return raw(GLOS_DRAW_GPU_UNLOCK, 0, 0); }
+int glos_gpu_release(void) { return raw(GLOS_DRAW_GPU_UNLOCK, (void *)GLOS_GPU_RELEASE, 0); }
 
 int glos_vram(unsigned least, unsigned most, unsigned align, unsigned *offset, unsigned *bytes)
 {
@@ -442,6 +443,23 @@ int glos_winvram_shown(glos_handle w, unsigned offset, unsigned pitch, int *show
     int r = raw(GLOS_DRAW_WINVRAM, &q, 0);
     *shown = r == 0 && q.shown;                 /* (a GLOS before 2.7 leaves it 0) */
     return r;
+}
+
+int glos_present_begin(glos_handle w, unsigned gen, struct glos_rect_xywh *rects, unsigned room, struct glos_present_begin *b)
+{
+    memset(b, 0, sizeof *b);
+    b->size = sizeof *b;
+    b->handle = w;
+    b->gen = gen;
+    b->rects = (unsigned)rects;
+    b->room = room;
+    return raw(GLOS_DRAW_PRESENT_BEGIN, b, 0);
+}
+
+int glos_present_end(glos_handle w, unsigned gen, unsigned front_offset, unsigned front_pitch, int x, int y, int cw, int ch)
+{
+    struct glos_present_end q = { sizeof q, w, gen, front_offset, front_pitch, x, y, cw, ch };
+    return raw(GLOS_DRAW_PRESENT_END, &q, 0);
 }
 
 /* The code page DOS has (glos/cp.h): GLOSCP in the environment (a profile's env), else INT 21h 6601h's (with

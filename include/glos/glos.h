@@ -84,11 +84,19 @@ int glos_blit(glos_handle w, int x, int y, const void *pixels, int pw, int ph, u
 int glos_gpu(struct glos_gpu *g);
 int glos_gpu_lock(void);
 int glos_gpu_unlock(void);
+int glos_gpu_release(void);                             /* (2.28) the card let go for good (GLOS_GPU_RELEASE) */
 int glos_vram(unsigned least, unsigned most, unsigned align, unsigned *offset, unsigned *bytes);
 int glos_vram_free(unsigned offset);
 int glos_winvram(glos_handle w, unsigned offset, unsigned pitch);
 int glos_winvram_shown(glos_handle w, unsigned offset, unsigned pitch, int *shown);     /* 2.7: ... and whether the
                                                            display itself is on those pixels now (api.h) */
+/* (2.28) A window's frame presented by the app's own engine (docs/v1/glwin-api.md §4): BEGIN with the engine the
+   app's and its frame finished (gen: the window's generation it last saw, 0 none; rects: room of them for the
+   visible rectangles) fills *b; until END the app makes no other GLOS call, and copies its frame into the screen
+   through b's rectangles. END names the block holding that frame (~0: unchanged) and what changed (cw 0: all of
+   it), within 100 ms. GLOS_E_ROOM: b->n_rects rectangles; nothing is open. */
+int glos_present_begin(glos_handle w, unsigned gen, struct glos_rect_xywh *rects, unsigned room, struct glos_present_begin *b);
+int glos_present_end(glos_handle w, unsigned gen, unsigned front_offset, unsigned front_pitch, int x, int y, int cw, int ch);
 /* ---- input (INPUT) */
 int glos_keys(struct glos_keys *k);                     /* the keyboard as it is now */
 int glos_capture(glos_handle w, int on);                /* the mouse to w, wherever the pointer is; or let go */

@@ -25,6 +25,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "present.h"
 #include "timer.h"
 
 /* Pixels an app has mapped. */
@@ -247,6 +248,39 @@ int desk_win_vram(struct app *a, u32 id, u32 off, u32 pitch, int *shown)
     }
     desk_unlock();
     return r;
+}
+
+/* What presents' ENDs left (kernel/wm/present.c), applied by the next holder of the manager: a window's pixels
+   the block its app named, in the format its fronts have (another than the screen's after a depth change: the
+   composer converts; quiet: the screen shows them already, nothing to compose), a window or the pointer to be
+   drawn again (a present ended other than by END). */
+void deskapp_fronts(struct wm *m)
+{
+    struct present_front e;
+    while (present_front_take(&e)) {
+        struct wm_window *w = wm_find(m, e.win);
+        if (!w || !w->owner || app_id(w->owner) != e.app)
+            continue;
+        if (e.how & PF_SET) {
+            void *p = present_front_ptr(e.app, e.off, e.pitch, w->store.w, w->store.h, e.bpp);
+            struct gfx_surface s;
+            if (p) {
+                gfx_init(&s, p, w->store.w, w->store.h, e.pitch, e.bpp == 16 ? &gfx_fmt565 : &gfx_fmt888);
+                s.dev = display_vram_dev(s.pix);
+                if (e.how & PF_QUIET)
+                    wm_ext_shown(m, w, &s);
+                else
+                    wm_ext(m, w, &s);
+                w->presents = 1;
+            } else {
+                e.how |= PF_DAMAGE;             /* (its size changed meanwhile, or the block went: as it is) */
+            }
+        }
+        if (e.how & PF_DAMAGE)
+            wm_damage(m, w, 0);
+        if (e.how & PF_POINTER)
+            wm_pointer_again(m);
+    }
 }
 
 void desk_app_vram_gone(struct app *a, u32 off, u32 bytes)
@@ -825,19 +859,20 @@ int desk_win_rows(u32 id, s32 y, s32 n, s32 w, u8 *rgb)
     struct wm_window *win = wm_find(m, id);
     const struct gfx_surface *s;
     s32 x, got = 0;
-    u32 bytes = m->fmt.bpp / 8u;
+    u32 bytes;
     if (!win || win->store.w != w) {
         desk_unlock();
         return -1;
     }
     s = win->has_ext ? &win->ext : &win->store;        /* (what it shows: an app's own pixels in the card's memory) */
+    bytes = s->fmt.bpp / 8u;                            /* (a presented window's front: its own format, 2.28) */
     if (s->dev)
         s->dev->sync((struct gfx_surface *)s);          /* (an engine's work on them done first) */
     for (; got < n && y + got < s->h; got++) {
         const u8 *p = s->pix + (u32)(y + got) * s->pitch;
         for (x = 0; x < w; x++, p += bytes) {
             u32 px = bytes == 1 ? p[0] : bytes == 2 ? (u32)(p[0] | p[1] << 8) : (u32)(p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24);
-            u32 c = gfx_rgb(&m->fmt, px);
+            u32 c = gfx_rgb(&s->fmt, px);
             *rgb++ = (u8)(c >> 16), *rgb++ = (u8)(c >> 8), *rgb++ = (u8)c;
         }
     }

@@ -21,6 +21,7 @@
 #include "mixer.h"
 #include "mm.h"
 #include "nic.h"
+#include "present.h"
 #include "randombytes.h"
 #include "sched.h"
 #include "timer.h"
@@ -436,7 +437,8 @@ void api2_app_gone(struct app *a)
 
 /* ---- the calls */
 
-static u32 machine(void)                        /* (as api.c's caps(): the desktop's, even under a session) */
+static u32 machine(const struct app *a, int in_machine)        /* (as api.c's caps(): the desktop's, even under a
+                                                   session; GPUWIN alone is the screen's now, and the asker's) */
 {
     u32 bpp = (u32)display_desktop_bpp();
     u32 m = (mixer_on() || mixer_found() ? GLOS_MACHINE_AUDIO : 0u) | (net_up() ? GLOS_MACHINE_NET : 0u);
@@ -444,10 +446,12 @@ static u32 machine(void)                        /* (as api.c's caps(): the deskt
         m |= GLOS_MACHINE_DESKTOP;
     if (bpp && mga_desktop_card())
         m |= GLOS_MACHINE_GPU | (bpp == 16 ? GLOS_MACHINE_GLWIN : 0u);
+    if (present_gpuwin(a, in_machine))          /* (2.28: kernel/wm/present.c) */
+        m |= GLOS_MACHINE_GPUWIN;
     return m;
 }
 
-static int version(struct trapframe *tf)
+static int version(const struct app *a, int in_machine, struct trapframe *tf)
 {
     struct glos_version v;
     u32 size;
@@ -457,14 +461,14 @@ static int version(struct trapframe *tf)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     v.major = GLOS_MAJOR;
     v.minor = GLOS_MINOR;
-    v.machine = machine();
+    v.machine = machine(a, in_machine);
     memset(v.build, 0, sizeof v.build);
     memcpy(v.build, GLOS_BUILD, strlen(GLOS_BUILD) < sizeof v.build ? strlen(GLOS_BUILD) : sizeof v.build - 1);
     memset(v.functions, 0, sizeof v.functions);
     v.functions[GLOS_AREA_CORE][0] = (1u << 13) - 1;    /* VERSION to RANDOM */
     v.functions[GLOS_AREA_WIN][0] = 0x7F;               /* CREATE, SHOW, PLACE, FOCUS, ENUM, EMBED, DRAG */
-    v.functions[GLOS_AREA_DRAW][0] = 0xFFF;             /* PIXELS, PRESENT, SCREEN, the GPU's five, BLIT, MODES, CACHE,
-                                                           MONITOR (2.17) */
+    v.functions[GLOS_AREA_DRAW][0] = 0x3FFF;            /* PIXELS, PRESENT, SCREEN, the GPU's five, BLIT, MODES, CACHE,
+                                                           MONITOR (2.17), PRESENT_BEGIN and _END (2.28) */
     v.functions[GLOS_AREA_INPUT][0] = 0x1F;             /* KEYS, CAPTURE, PADS, GAMEPORT, MODE */
     v.functions[GLOS_AREA_SHELL][0] = 0x7FF;            /* DESKTOP, TRAY, NOTIFY, POINT, HELP, OPEN, ASSOC, ENTRY,
                                                            RECENT, SCHEDULE, SHOW (2.14) */
@@ -866,8 +870,11 @@ int api2_call(struct trapframe *tf)
        DPMI host's branches by it */
     if (!a && in_machine)
         a = ndm_app(dctx->machine);
+    if (a && present_holds(a) && fn != GLOS_DRAW_PRESENT_END)
+        return a2_fail(tf, GLOS_E_REFUSED);     /* (2.28: inside a present END alone, from any of its threads or its
+                                                   handlers: the screen is the app's, and no call may wait for it) */
     if (fn == GLOS_CORE_VERSION)                /* (for any program, as the others below) */
-        return version(tf);
+        return version(a, in_machine, tf);
     if (fn == GLOS_CORE_INIT)                   /* (a machine's: on its own thread, app_init_machine) */
         return in_machine ? init_machine(tf) : init(tf);
     if (fn == GLOS_CORE_TICKS)
@@ -919,11 +926,16 @@ int api2_call(struct trapframe *tf)
         && area != GLOS_AREA_DEBUG && area != GLOS_AREA_SECRETS)
         return a2_fail(tf, GLOS_E_FUNCTION);       /* (the other areas come with phase B's later steps) */
     first = a->machine ? 1 : app_first();       /* (a machine's app: its thread its first, N6g.6b) */
-    if ((!first || a->machine) && area == GLOS_AREA_DRAW && n >= (GLOS_DRAW_GPU & 0xFF) && n <= (GLOS_DRAW_WINVRAM & 0xFF))
+    if ((!first || a->machine) && area == GLOS_AREA_DRAW && ((n >= (GLOS_DRAW_GPU & 0xFF) && n <= (GLOS_DRAW_WINVRAM & 0xFF))
+                                                         || fn == GLOS_DRAW_PRESENT_BEGIN || fn == GLOS_DRAW_PRESENT_END))
         return a2_fail(tf, GLOS_E_REFUSED);        /* (the GPU is the first thread's alone: supervisor.md 12.7; and
                                                       the system VM's, not a machine's app's: N6g.6b, GPU_LOCK too) */
     if (fn == GLOS_DRAW_GPU_LOCK)               /* (not a safe point: the lock is being taken, not left) */
         return gpu_app_lock(a) == 0 ? a2_ok(tf, 0) : a2_fail(tf, GLOS_E_NO_GPU);
+    if (fn == GLOS_DRAW_PRESENT_BEGIN || fn == GLOS_DRAW_PRESENT_END)    /* (2.28: never safe points, no lock: neither
+                                                   waits, and the engine stays the app's across both, held and lost
+                                                   as they were; kernel/wm/present.c) */
+        return fn == GLOS_DRAW_PRESENT_BEGIN ? api2_present_begin(a, tf) : api2_present_end(a, tf);
     if (area == GLOS_AREA_NET || area == GLOS_AREA_DEBUG || area == GLOS_AREA_SECRETS) {   /* (NET's calls wait
                                                    for the network, DEBUG's for the program debugged, SECRETS'
                                                    for the user's password: beside the app's others, and, as

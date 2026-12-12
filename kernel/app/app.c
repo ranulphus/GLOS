@@ -67,6 +67,7 @@
 #include "mixer.h"
 #include "mm.h"
 #include "ndm.h"
+#include "present.h"
 #include "session.h"
 #include "sock.h"
 #include "timer.h"
@@ -720,6 +721,7 @@ void app_machine_gone(struct app *a)
     irq_restore(f);
     kprintf("GLOS-APP end id=%u prog=%s machine=%u sleeps=%u cut=%u\n", a->id, a->prog, ndm_id(a->machine),
             a->m_sleeps, a->m_cut);
+    present_app_gone(a);
     desk_app_gone(a);
     gpu_app_gone(a);
     mixer_app_gone(a);
@@ -751,6 +753,7 @@ static void app_thread_end(struct app *a)
         *pp = a->next;
     napps--;
     fpu_drop(current);
+    present_app_gone(a);                        /* (a present it had open: closed, the engine settled, 2.28) */
     desk_app_gone(a);                           /* (its windows; none may point at it after this) */
     gpu_app_gone(a);                            /* (the engine, if it had it; its blocks of VRAM) */
     mixer_app_gone(a);                          /* (its streams) */
@@ -951,6 +954,7 @@ int app_batch(struct app *a, void (*fn)(struct app *a, void *arg), void *arg, in
 
 void app_end(struct app *a, u32 code)
 {
+    present_app_gone(a);                        /* (2.28: a present it had open, before its engine goes) */
     gpu_app_unlock(a);                          /* (its turn with the engine ends with it: nobody waits for an end) */
     a->dos_owner = current;
     a->ctx = 0;

@@ -32,6 +32,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "present.h"
 #include "sched.h"
 
 #include "mga/hal.h"
@@ -50,6 +51,8 @@ static struct {
     u8 off;                                     /* [display] accel = off */
     u8 found, mapped, up;
     u8 desk;                                    /* the last desktop mode was on the card (up() worked) */
+    u32 ups;                                    /* desktops brought up on the card: one more each time it was another's
+                                                   (a session, a mode set) and is the desktop's again (present.c) */
     u32 vram;                                   /* bytes, sized at the first desktop */
     mga_vram heap;
     mga_target screen;
@@ -337,6 +340,7 @@ static int up(u8 *pix, u32 lfb, u32 pitch, u32 bpp, u32 h, u32 bytes)
     m.info.option = mga.option;
     m.info.subsys = mga.subsys;
     m.up = m.desk = 1;
+    m.ups++;
     kprintf("GLOS-MGA up %s vram=%u screen=%x+%u pitch=%u bpp=%u\n", mga.name, m.vram, m.screen.color_off, bytes,
             m.screen.pitch_px, bpp);
     return 1;
@@ -756,6 +760,15 @@ int mga_handover(int kernel, int reset)
     m.busy = 0;
     return r;
 }
+
+/* ---- app-presented windows (API 2.28; kernel/wm/present.c): the Matrox's part */
+
+static int pc_up(void) { return m.up; }
+static void pc_surface(u32 *offset) { *offset = m.screen.color_off; }
+static u32 pc_taken(void) { return m.ups; }
+static int pc_block(u32 app, u32 off, u32 len) { return mga_app_block(app, off, len, 0, 0); }
+
+const struct present_card mga_present_card = { pc_up, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000 };
 
 /* ---- the desktop's windows' pixels (step E) */
 

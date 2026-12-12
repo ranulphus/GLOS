@@ -48,6 +48,9 @@ struct pstate_win {
     u8 seen;                                    /* a present of it has ended */
     s32 w, h;                                   /* its content's size at its last BEGIN (END's front checked by it) */
     u32 bpp;                                    /* ... and the screen's bits a pixel then */
+    u32 fmt;                                    /* its front block's format, as its first END found the screen
+                                                   (16: 565, 32: x8r8g8b8; 0: no END yet), kept: a screen of another
+                                                   format after it is the app's to leave (pstate_fmt_ok) */
 };
 
 /* The rectangle builder's room (kept with the state: one BEGIN at a time builds). */
@@ -80,6 +83,9 @@ struct pstate_win *pstate_win(struct pstate *ps, u32 id, u32 app, int make);
 u32 pstate_gen(struct pstate_win *pw, u64 hash);        /* its generation now: bumped if hash isn't its last */
 int pstate_again(const struct pstate_win *pw, u32 drawn);       /* GLOS drew it since its last present (or it has
                                                    had none): PRESENT_AGAIN */
+u32 pstate_fmt(struct pstate_win *pw, u32 now);  /* (END) its front's format: the one it has, or now's, kept */
+int pstate_fmt_ok(const struct pstate *ps, u32 app, u32 now);  /* none of the app's windows' fronts is of a format
+                                                   other than the screen's now: it may present (BEGIN, gpuwin) */
 void pstate_win_gone(struct pstate *ps, u32 id);
 void pstate_app_gone(struct pstate *ps, u32 app);       /* its windows' records */
 

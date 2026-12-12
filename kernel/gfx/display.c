@@ -49,6 +49,7 @@
 #include "mixer.h"
 #include "mm.h"
 #include "pci.h"
+#include "present.h"
 #include "radeon.h"
 #include "timing.h"
 #include "mode/edid.h"
@@ -2704,13 +2705,18 @@ void display_vm_turn(void)
         irq_restore(f);
     }
     what = d.ask - 1;
-    if (d.app_ask && !d.ask)
+    if (d.app_ask && !d.ask) {
+        screen_enter();                         /* (2.28: never inside an app's present, kernel/wm/present.c) */
         app_turn();
+        screen_leave();
+    }
     if (!d.ask)
         return;
     d.turning = 1;                              /* (set before the asking is taken: never neither) */
     d.ask = 0;
+    screen_enter();
     turn(what);
+    screen_leave();
     {
         u32 f = irq_save();
         d.turning = 0;
@@ -2784,7 +2790,16 @@ int display_held(void) { return d.held; }
 
 int display_dac_bits(void) { return d.dac == 8 ? 8 : 6; }
 
+static void session(int begin);
+
 void display_session(int begin)
+{
+    screen_enter();                             /* (2.28: the screen changes hands: never inside an app's present) */
+    session(begin);
+    screen_leave();
+}
+
+static void session(int begin)
 {
     if (!begin) {                               /* (M7: a program that ended in a mode of GLOS's, no desktop to come
                                                    back: text mode, the zoom off) */
@@ -2864,6 +2879,7 @@ int display_vga_port(u32 port)
 void display_leave(void)
 {
     int was = d.on && !d.held;
+    screen_wait();                              /* (2.28: an app's present ends first; GLOS goes) */
     mixer_desktop(0);
     leaving();
     mga_display_down();

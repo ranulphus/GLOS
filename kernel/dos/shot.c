@@ -49,6 +49,7 @@
 #include "ndm.h"
 #include "pci.h"
 #include "png.h"
+#include "present.h"
 #include "sched.h"
 #include "shot.h"
 #include "timer.h"
@@ -725,11 +726,17 @@ static int capture(struct vm_work *w, struct trapframe *tf)
     if (!ndm_shot_parked() && timer_ticks() - s->park_t0 < 64)
         return 1;                               /* (64 ticks at most: one waiting on the VM thread itself, its BIOS
                                                    call, draws nothing meanwhile) */
+    if (!screen_try_enter()) {                  /* (2.28: an app's present: after its END, kernel/wm/present.c) */
+        ndm_shot_unpark();
+        s->park_asked = 0;
+        return 1;
+    }
     vga_read(&v);
     if (vbe.mode)
         r = grab_vbe(s, tf, &v);
     if (!r)
         r = (v.gc6 & 1) ? grab_vga(s, &v) : grab_text(s, &v);
+    screen_leave();
     s->got = r;
     ndm_shot_unpark();
     if (r > 0 && (s->kind == K_DIRECT || s->kind == K_PACKED) && mga_cursor_state(&s->cx, &s->cy, &s->cand, &s->cxor)) {

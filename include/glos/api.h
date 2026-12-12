@@ -538,6 +538,11 @@ struct glos_ev_state {
                                                            programs with a HAL of their own (DOS-GL) */
 #define GLOS_DRAW_GPU_LOCK   GLOS_FN(GLOS_AREA_DRAW, 4) /* (EBX 0) the engine the app's own (it waits for it) */
 #define GLOS_DRAW_GPU_UNLOCK GLOS_FN(GLOS_AREA_DRAW, 5) /* (EBX 0) ... and no longer */
+#define GLOS_GPU_RELEASE 1      /* (2.28) GPU_UNLOCK's EBX: the app's DRAW_GPU let go for good: the lock dropped, the
+                                   registers and its view of the card unmapped, its blocks of VRAM freed (as at its
+                                   end), its windows back to their own pixels, and the card free for another app's
+                                   DRAW_GPU (gpuwin). DRAW_GPU again is a fresh open: a new share page whose `lost`
+                                   has moved, no blocks (allocated again), its 2.28 fields anew */
 #define GLOS_DRAW_VRAM    GLOS_FN(GLOS_AREA_DRAW, 6)    /* struct glos_vram: a block of the card's memory */
 #define GLOS_DRAW_WINVRAM GLOS_FN(GLOS_AREA_DRAW, 7)    /* struct glos_winvram: a window shows pixels in such a block */
 #define GLOS_DRAW_BLIT    GLOS_FN(GLOS_AREA_DRAW, 8)    /* struct glos_blit: pixels in a format of the app's own into
@@ -717,7 +722,8 @@ struct glos_gpu {
     unsigned surf_pitch;        /* ... bytes from one of its rows to the next */
     int surf_w, surf_h;         /* ... its size in pixels */
     struct glos_format surf_format;     /* ... its pixels (16: 565; 32: x8r8g8b8) */
-    unsigned gpuwin;            /* 1: DRAW_PRESENT_BEGIN/END are the app's to use (GLOS_MACHINE_GPUWIN) */
+    unsigned gpuwin;            /* 1: DRAW_PRESENT_BEGIN/END are the app's to use (GLOS_MACHINE_GPUWIN; one app at a
+                                   time, until it ends or GLOS_GPU_RELEASE) */
 };
 /* GLOS writes it; the app reads it before each piece of work with the engine: it clears `quiet`, then if `held`
    is 0 it calls GPU_LOCK, and if `lost` is not what it was the last time, someone else has had the engine since,
@@ -757,8 +763,10 @@ struct glos_winvram {
 /* 2.28: a window whose app presents its own frames, its engine copying them into the screen (docs/v1/glwin-api.md
    has the rules). BEGIN, with the engine the app's and no drawing of its own in flight: the window's place, the
    visible rectangles and the screen; GLOS then neither writes nor reads the screen until END, which comes within
-   100 ms (or the app is ended), and the app makes no other GLOS call before it (GLOS_E_REFUSED). OBSCURED or
-   GLOS_E_ROOM: no present is open (END is still called after OBSCURED, to name the front block). */
+   100 ms (or the app is ended), and the app makes no other GLOS call before it (GLOS_E_REFUSED). Neither call
+   waits or moves the engine's lock: a BEGIN that would wait (GLOS on the screen, a present open) is refused
+   (GLOS_E_REFUSED). OBSCURED, GLOS_E_ROOM or a refused BEGIN: no present is open, and END outside a present names
+   the front block all the same (gen BEGIN's answer, or 0 after a BEGIN that failed outright), which GLOS composes. */
 struct glos_rect_xywh { int x, y, w, h; };
 struct glos_present_begin {
     unsigned size;
@@ -781,9 +789,12 @@ struct glos_present_begin {
 struct glos_present_end {
     unsigned size;
     glos_handle handle;
-    unsigned gen;               /* BEGIN's (another: GLOS_E_ARGUMENT, and the present stays open) */
+    unsigned gen;               /* BEGIN's (another, 0 too: GLOS_E_ARGUMENT, and the present stays open; outside a
+                                   present 0 is taken too) */
     unsigned front_offset;      /* the block with the frame just presented, in the screen's format at the window's
-                                   size: the window's pixels from now on (in place of DRAW_WINVRAM); ~0: unchanged */
+                                   size: the window's pixels from now on (in place of DRAW_WINVRAM); ~0: unchanged.
+                                   Its format is the screen's at the window's first END, kept (a depth change after
+                                   it: converted by GLOS, and the app may present no more until GLOS_GPU_RELEASE) */
     unsigned front_pitch;
     int x, y, w, h;             /* what changed, in the window's coordinates (w 0: all of it) */
 };

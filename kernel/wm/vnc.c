@@ -35,6 +35,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "present.h"
 #include "ssh.h"
 #include "sshd.h"
 #include "timer.h"
@@ -384,8 +385,19 @@ static u8 *hextile(const struct viewer *v, const struct gfx_surface *fb, const s
     return o;
 }
 
-/* The next update, made whole into v->out, if one is asked for and owed. */
+static void make_update_in(struct viewer *v);
+
+/* The next update, made whole into v->out, if one is asked for and owed: not while an app presents (2.28,
+   kernel/wm/present.c), whose END tells the viewers of what it drew and wakes this thread. */
 static void make_update(struct viewer *v)
+{
+    if (!v->asked || v->out || !screen_try_enter())
+        return;
+    make_update_in(v);
+    screen_leave();
+}
+
+static void make_update_in(struct viewer *v)
 {
     struct gfx_surface *fb = display_fb();
     struct gfx_region todo;

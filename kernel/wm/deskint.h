@@ -7,6 +7,12 @@
 
 struct app;
 
+/* desk.c: the manager's lock for an app's BEGIN and END (kernel/wm/present.c), which never wait: the manager if
+   nobody has it (no present open: the caller's to know), else NULL; and let go without the composer told
+   (nothing changed). Unless it says otherwise, the rest is called with desk_lock's lock. */
+struct wm *desk_trylock(void);
+void desk_unlock_quiet(void);
+
 /* deskin.c: the keyboard and the mouse. */
 void deskin_turn(struct wm *m);         /* what has come in since the last turn */
 void deskin_focus(struct wm *m);        /* the focus may have changed: its old owner and its new one are told */
@@ -21,6 +27,7 @@ int deskin_drag(struct wm *m, struct wm_window *w, int part);  /* the outline fr
                                                                    (WH_TITLE, or WH_SIZE with WD_): -1 if no button is down */
 
 /* deskapp.c: apps' windows. */
+void deskapp_fronts(struct wm *m);      /* (each desk_lock) what presents' ENDs left: windows' new pixels */
 int deskapp_keep(void *mem);            /* a window's pixels being freed: 1 if an app still has them mapped (they
                                            are freed when it has let go) */
 int deskapp_resize(struct wm *m, struct wm_window *w, s32 cw, s32 ch); /* the user's new size for a window: its

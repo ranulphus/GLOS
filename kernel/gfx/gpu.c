@@ -26,6 +26,13 @@
  * limit ([display] gpu_watchdog, 500 ms by default) while an app holds it
  * outside a safe point ends that app and resets the engine.
  *
+ * An app's present (API 2.28, kernel/wm/present.c) is no safe point: from
+ * its BEGIN to its END the engine stays the app's whatever calls it makes
+ * (DOS's), and a waiter keeps to the present's limit (100 ms) rather than
+ * the watchdog's. A present ended other than by END (the limit, the app's
+ * end) takes the engine from the app and owes a reset, which the next
+ * owner's handover (or gpu_settle) does before anyone draws.
+ *
  * The hardware cursor and the display start are not the engine's: their
  * registers are the RAMDAC's and the CRTC's, written directly, so they move
  * whoever has the engine (mga.c). */
@@ -38,6 +45,7 @@
 #include "kprintf.h"
 #include "mgadisp.h"
 #include "mm.h"
+#include "present.h"
 #include "sched.h"
 #include "timer.h"
 
@@ -98,7 +106,7 @@ static void revoke(struct app *a)
 
 static int safe(const struct app *a)
 {
-    return ((a->gpu.safe || a->gpu.share->quiet) && !a->gpu.granting) || a->kill;
+    return ((a->gpu.safe || a->gpu.share->quiet) && !a->gpu.granting && !present_holds(a)) || a->kill;
 }
 
 static void watchdog(struct app *a, u32 waited)
@@ -125,7 +133,11 @@ static void wait_turn(int force, struct app *me)
         }
         if (me && me->kill)
             return;
-        if (g.app && g.limit && timer_ticks() - start >= g.limit) {
+        if (g.app && present_holds(g.app)) {    /* (its present: until its END, or its limit, which ends it) */
+            present_poll();
+            if (!g.app || !present_holds(g.app))
+                continue;
+        } else if (g.app && g.limit && timer_ticks() - start >= g.limit) {
             watchdog(g.app, timer_ticks() - start);
             continue;
         }
@@ -143,19 +155,25 @@ static void wait_turn(int force, struct app *me)
 static void handover(int kernel)
 {
     const void *prev = g.prev;
+    int reset = g.reset;
     g.turns++;
     if (mga_handover(kernel, g.reset) < 0 && prev && prev != KERNEL) {
         g.hangs++;                              /* (an app that is gone is no longer prev) */
         app_kill((struct app *)prev, "gpu-hang");
     }
     g.reset = 0;
+    if (reset)
+        present_settled();                      /* (a present ended by the limit or an end: the screen GLOS's again) */
 }
 
 /* ---- kernel threads */
 
 static void take(int force)
 {
-    u32 f = irq_save();
+    u32 f;
+    if (force && g.kt != current)
+        screen_wait();                          /* (a mode set's: never inside an app's present) */
+    f = irq_save();
     if (g.kt == current) {
         g.depth++;
         irq_restore(f);
@@ -212,6 +230,7 @@ int gpu_app_open(struct app *a, struct glos_gpu *out)
             return GLOS_E_MEMORY;
         }
         s->size = sizeof *s;
+        s->lost = ga->lost_base;                /* (0, or past a released card's: moved) */
         ga->share_lin = lin;
         ga->share = s;
         for (u32 i = 0; i < ARRAY_SIZE(g.open); i++)
@@ -222,6 +241,8 @@ int gpu_app_open(struct app *a, struct glos_gpu *out)
     }
     memset(out, 0, sizeof *out);
     out->size = sizeof *out;
+    out->vendor = 0x102B;                       /* (2.28: Matrox's) */
+    out->regs_bytes = REGS;
     out->device = c->device;
     out->revision = c->revision;
     out->vram = c->vram;
@@ -276,6 +297,35 @@ int gpu_app_lock(struct app *a)
 
 int gpu_app_holds(const struct app *a) { return g.app == a && !a->gpu.safe && !a->gpu.share->quiet; }
 
+int gpu_app_engine(const struct app *a) { return g.app == a; }
+
+int gpu_present_lost(struct app *a)
+{
+    if (g.app == a)
+        revoke(a);
+    else if (g.app || g.kt || (g.prev && g.prev != a))
+        return 0;                               /* (another has had it since: drained at that handover) */
+    g.reset = 1;
+    return 1;
+}
+
+void gpu_settle(void)
+{
+    u32 f = irq_save();
+    if (!g.reset || g.app || g.kt) {            /* (done already, or the next owner's handover does it) */
+        irq_restore(f);
+        if (!g.reset)
+            present_settled();
+        return;
+    }
+    g.kt = current;                             /* (a kernel thread's turn, which the engine is nobody's for) */
+    g.depth = 1;
+    irq_restore(f);
+    handover(1);
+    g.prev = KERNEL;
+    gpu_give();
+}
+
 void gpu_app_unlock(struct app *a)
 {
     u32 f = irq_save();
@@ -288,7 +338,7 @@ void gpu_safe_begin(struct app *a)
 {
     u32 f = irq_save();
     a->gpu.safe++;
-    if (g.app == a && g.waiting && !a->gpu.granting)
+    if (g.app == a && g.waiting && !a->gpu.granting && !present_holds(a))
         revoke(a);
     irq_restore(f);
 }
@@ -378,6 +428,34 @@ int gpu_fault(struct app *a, u32 lin)
     if (!a->kill && mga_app_block(a->id, lin - a->gpu.view, 1, &start, &bytes))
         view_map(a, start, bytes);
     return 1;
+}
+
+void gpu_app_release(struct app *a)
+{
+    struct gpu_app *ga = &a->gpu;
+    u32 f, i, start, bytes;
+    if (!ga->share)
+        return;
+    f = irq_save();
+    if (g.app == a)
+        revoke(a);
+    if (g.prev == a)
+        g.prev = 0;                             /* (a DRAW_GPU after: its HAL resynchronises, lost moved) */
+    for (i = 0; i < ARRAY_SIZE(g.open); i++)
+        if (g.open[i] == a)
+            g.open[i] = 0;
+    irq_restore(f);
+    while (mga_app_next(a->id, 0, &start, &bytes) && gpu_vram_free(a, start) == 0)
+        ;
+    mga_app_gone(a->id);                        /* (any the card's absence kept: freed all the same) */
+    ga->lost_base = ga->share->lost + 1;        /* (a DRAW_GPU again: a fresh share page, its `lost` moved) */
+    phys_unmap(ga->regs);                       /* (its own thread, its context: the ranges and what is mapped) */
+    phys_unmap(ga->view);
+    phys_unmap(ga->share_lin);
+    mm_win_free(ga->share, 4096);
+    ga->share = 0;
+    ga->regs = ga->view = ga->share_lin = 0;
+    kprintf("GLOS-GPU released app=%u\n", a->id);
 }
 
 void gpu_app_gone(struct app *a)
