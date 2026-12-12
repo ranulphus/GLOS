@@ -37,6 +37,10 @@ const struct wm_look wm_look_default = {
     0xCC6633,
     0x333333, 0xFFFFFF, 0xCC6633, 0xFFFFFF,
     &gfx_font_ui, &gfx_font_bold,
+    0xCCCCCC, 0xFFFFFF, 0x666666, 0x333333, 0x666666, GFX_NONE, 0x000000,  /* (the core's own, before a theme:
+                                                   the host's tests') */
+    { THEME_FRAME_FLAT, THEME_FILL_SOLID, 0, THEME_BEVEL_RAISED, 0, 0, THEME_FACE_SANS },
+    0,
 };
 
 #define BAR_H     20                    /* the task bar's height */
@@ -236,9 +240,20 @@ static void copy_title(char *d, const char *s)
     d[i] = 0;
 }
 
+/* (2026-12-12, the theme overhaul) With effects on, a window's shadow and rounded corners reach past its frame:
+   every damage grows by that much, so a window's move, resize, raise or close draws its old shadow's place again
+   (GLOS's review: else shadows smear). */
+static s32 fx_margin(const struct wm *m)
+{
+    s32 k = (s32)m->look.style.shadow + (s32)m->look.style.corner;
+    return m->look.effects && k ? k + 1 : 0;
+}
+
 static void damage(struct wm *m, const struct gfx_rect *r)
 {
     struct gfx_rect all = { 0, 0, m->w, m->h }, c = *r;
+    s32 k = fx_margin(m);
+    c.x -= k, c.y -= k, c.w += 2 * k, c.h += 2 * k;
     if (gfx_rect_cut(&c, &all))
         gfx_region_add(&m->dirty, &c);
 }
@@ -553,6 +568,8 @@ static s32 tray_x(const struct wm *m, u32 k)
 
 static s32 more_x(const struct wm *m) { return tray_right(m) - (s32)(tray_shown(m) + 1) * TRAY_W + (TRAY_W - 16); }
 
+static void bevel(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 lt, u32 dk);
+
 static void bar_paint(struct wm *m)
 {
     const struct wm_look *l = &m->look;
@@ -565,6 +582,10 @@ static void bar_paint(struct wm *m)
     gfx_clip(s, 0);
     gfx_fill(s, 0, 0, s->w, s->h, l->bar);
     gfx_fill(s, 0, 0, s->w, 1, l->edge);
+    if (l->style.frame != THEME_FRAME_FLAT)     /* (a bevelled theme's bar: a light line under its edge) */
+        gfx_fill(s, 0, 1, s->w, 1, l->light);
+    if (l->style.frame != THEME_FRAME_FLAT)     /* (... and the Start menu's button raised, as its others are) */
+        bevel(s, 2, 3, bar_name(m) - 6, s->h - 5, l->light, l->shade);
     gfx_mono(s, 6, (BAR_H - 11) / 2 + 1, &ico_menu[0][0], ICON_W, 11, 2, l->bar_text, GFX_NONE);
     gfx_text(s, 6 + ICON_W + 5, ty, l->bold, MENU_TEXT, -1, l->bar_text);
     for (k = 0; (w = bar_entry(m, k, &bw, &count)); k++) {
@@ -588,7 +609,13 @@ static void bar_paint(struct wm *m)
         gfx_clip(s, &clip);
         if (front)
             gfx_fill(s, x, 3, bw - 2, s->h - 5, l->bar_on);
-        else
+        if (l->style.frame != THEME_FRAME_FLAT) {       /* (2026-12-12: a bevelled theme's buttons raised, the
+                                                   focus's sunk in) */
+            if (front)
+                bevel(s, x, 3, bw - 2, s->h - 5, l->shade, l->light);
+            else
+                bevel(s, x, 3, bw - 2, s->h - 5, l->light, flash && l->mark != GFX_NONE ? l->mark : l->shade);
+        } else if (!front)
             gfx_frame(s, x, 3, bw - 2, s->h - 5, flash && l->mark != GFX_NONE ? l->mark : l->edge);
         if (flash && !front && l->mark != GFX_NONE)
             ink = l->mark;                      /* it asks for attention: the mark's colour */
@@ -1337,13 +1364,30 @@ static int part_at(const struct wm *m, const struct wm_window *w, s32 x, s32 y)
     return WH_BORDER;
 }
 
+static s32 fx_corner(const struct wm *m, const struct wm_window *w);
+static s32 isqrt(s32 v);
+
+/* (2026-12-12, GLOS's review of the theme overhaul) A point in a frame's rounded-off corner (with effects on): it
+   shows what is beneath, and a press there is that's. Decided here once: the drawing's arc (draw_shaped). */
+static int cut_corner(const struct wm *m, const struct wm_window *w, s32 x, s32 y)
+{
+    s32 r = fx_corner(m, w), dx = x - w->frame.x, dy = y - w->frame.y, row, k;
+    if (!r || dx < 0 || dy < 0 || dx >= w->frame.w || dy >= w->frame.h)
+        return 0;
+    row = dy < r ? dy : w->frame.h - 1 - dy < r ? w->frame.h - 1 - dy : -1;
+    if (row < 0)
+        return 0;
+    k = r - isqrt(r * r - (r - row) * (r - row));
+    return dx < k || dx >= w->frame.w - k;
+}
+
 struct wm_window *wm_hit(const struct wm *m, s32 x, s32 y, int *part)
 {
     struct wm_window *w;
     for (w = m->top; w; w = w->below) {
         s32 g = wm_can(w, WH_SIZE) ? WM_GRAB : 0;
         if (shown(w) && x >= w->frame.x - g && y >= w->frame.y - g && x - w->frame.x < w->frame.w + g
-            && y - w->frame.y < w->frame.h + g)
+            && y - w->frame.y < w->frame.h + g && !cut_corner(m, w, x, y))
             break;
     }
     if (part)
@@ -1595,9 +1639,111 @@ void wm_screen(struct wm *m, s32 w, s32 h, const struct gfx_fmt *fmt)
     wm_damage_all(m);
 }
 
+/* (2026-12-12, the theme overhaul) A theme's frame sizes: every framed window framed again round its client area
+   where it is (those the manager places: placed again, as for a new screen); the boxes' side; all drawn again. */
+void wm_sizes(struct wm *m, s32 border, s32 title_h, s32 box)
+{
+    struct wm_window *v;
+    s32 ds = m->look.border - border, dt = 2 * m->look.border + m->look.title_h - (2 * border + title_h);
+    if (border < 1 || title_h < 8 || box < 4 || (!ds && !dt && m->look.box == box))
+        return;
+    m->look.box = box;
+    m->look.border = border, m->look.title_h = title_h;
+    for (v = m->bottom; v && (ds || dt); v = v->above) {
+        if (!framed(v) || ownmode(v))
+            continue;
+        if (v->flags & WF_PLACED) {
+            struct gfx_rect f;
+            place_frame(m, v, &f);
+            fit(m, v, &f);
+        } else {
+            set_frame(m, v, v->frame.x + ds, v->frame.y + dt);
+        }
+    }
+    bar_fit(m);
+    wm_damage_all(m);
+}
+
 /* ---- the composer */
 
 /* What of window w lies in the clip rectangle of the screen, drawn. */
+/* ---- (2026-12-12, the theme overhaul) drawing by the theme's style */
+
+static u32 mix(u32 a, u32 b, s32 n, s32 d)      /* a to b, n of d of the way */
+{
+    u32 out = 0, k;
+    if (d <= 0)
+        return a;
+    for (k = 0; k < 24; k += 8) {
+        s32 ca = (s32)(a >> k & 255), cb = (s32)(b >> k & 255);
+        out |= (u32)(ca + (cb - ca) * n / d) << k;
+    }
+    return out;
+}
+
+static void bevel(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 lt, u32 dk)   /* a ring: lt above and
+                                                   left, dk below and right (raised; the other way: sunken) */
+{
+    if (w < 2 || h < 2)
+        return;
+    gfx_fill(s, x, y, w - 1, 1, lt);
+    gfx_fill(s, x, y + 1, 1, h - 2, lt);
+    gfx_fill(s, x, y + h - 1, w, 1, dk);
+    gfx_fill(s, x + w - 1, y, 1, h - 1, dk);
+}
+
+/* A window's border, b rings of it inside its frame: flat, every ring the edge's colour; bevelled, raised twice
+   (the face above and left and the edge below and right outside, then light and shade), the face inside; ridged,
+   the edge, a raised ring and a sunken one, the face inside. A neon glow (synthwave's): the ring inside the edge in
+   its colour. */
+static void frame_rings(const struct wm_look *l, struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, s32 b)
+{
+    s32 i;
+    if (l->style.frame == THEME_FRAME_BEVEL)
+        bevel(s, x, y, w, h, l->ground, l->edge);
+    else
+        gfx_frame(s, x, y, w, h, l->edge);
+    for (i = 1; i < b; i++) {
+        s32 rx = x + i, ry = y + i, rw = w - 2 * i, rh = h - 2 * i;
+        if (i == 1 && l->glow != GFX_NONE)
+            gfx_frame(s, rx, ry, rw, rh, l->glow);
+        else if (l->style.frame == THEME_FRAME_FLAT)
+            gfx_frame(s, rx, ry, rw, rh, l->edge);
+        else if (i == 1)
+            bevel(s, rx, ry, rw, rh, l->light, l->shade);
+        else if (i == 2 && l->style.frame == THEME_FRAME_RIDGE)
+            bevel(s, rx, ry, rw, rh, l->shade, l->light);
+        else
+            gfx_frame(s, rx, ry, rw, rh, l->ground);
+    }
+}
+
+/* The title bar's ground: the focus's by the style (ribs, a gradient, scan lines), the others' plain. */
+static void title_fill(const struct wm_look *l, struct gfx_surface *s, const struct gfx_rect *r, int focus)
+{
+    s32 i;
+    u32 face = focus ? l->face : l->face_off;
+    if (!focus || l->style.fill == THEME_FILL_SOLID) {
+        gfx_fill(s, r->x, r->y, r->w, r->h, face);
+        return;
+    }
+    if (l->style.fill == THEME_FILL_GRADIENT) {
+        for (i = 0; i < r->h; i++)
+            gfx_fill(s, r->x, r->y + i, r->w, 1, mix(face, l->title2, i, r->h - 1));
+        return;
+    }
+    gfx_fill(s, r->x, r->y, r->w, r->h, face);
+    if (l->style.fill == THEME_FILL_SCANLINES) {
+        for (i = 1; i < r->h; i += 2)
+            gfx_fill(s, r->x, r->y + i, r->w, 1, l->title2);
+        return;
+    }
+    for (i = 3; i + 1 < r->h - 2; i += 2) {     /* ribs: a light line and a shade one, a pair every two rows */
+        gfx_fill(s, r->x + 3, r->y + i, r->w - 6, 1, l->light);
+        gfx_fill(s, r->x + 3, r->y + i + 1, r->w - 6, 1, l->title2);
+    }
+}
+
 static void draw_window(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
 {
     const struct wm_look *l = &m->look;
@@ -1607,20 +1753,33 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
 
     wm_client(m, w, &c);
     if (framed(w) && !(in.x >= c.x && in.y >= c.y && in.x + in.w <= c.x + c.w && in.y + in.h <= c.y + c.h)) {
-        s32 b = l->border, x = w->frame.x, y = w->frame.y, fw = w->frame.w, fh = w->frame.h, i;
-        for (i = 0; i < b; i++)
-            gfx_frame(scr, x + i, y + i, fw - 2 * i, fh - 2 * i, l->edge);
-        gfx_fill(scr, x + b, y + b + l->title_h, fw - 2 * b, b, l->edge);
+        s32 b = l->border, x = w->frame.x, y = w->frame.y, fw = w->frame.w, fh = w->frame.h;
+        frame_rings(l, scr, x, y, fw, fh, b);   /* (the theme's style: a line, a bevel, a ridge; a glow) */
+        if (l->style.frame == THEME_FRAME_FLAT || b < 2)
+            gfx_fill(scr, x + b, y + b + l->title_h, fw - 2 * b, b, l->edge);
+        else {                                  /* (between the title bar and the client area: the face, a line) */
+            gfx_fill(scr, x + b, y + b + l->title_h, fw - 2 * b, b, l->ground);
+            gfx_fill(scr, x + b, y + 2 * b + l->title_h - 1, fw - 2 * b, 1, l->shade);
+        }
         bar.x = x + b, bar.y = y + b, bar.w = fw - 2 * b, bar.h = l->title_h;
-        gfx_fill(scr, bar.x, bar.y, bar.w, bar.h, focus ? l->face : l->face_off);
+        title_fill(l, scr, &bar, focus);
         if (gfx_rect_cut(&bar, &keep)) {        /* its boxes and the title, inside the bar and what is being drawn */
             u32 ink = focus ? l->text : l->text_off, back = focus ? l->face : l->face_off;
             s32 o = (l->title_h - l->box) / 2, left = x + fw - b;
             struct gfx_rect r;
             gfx_clip(scr, &bar);
+            if (l->style.frame != THEME_FRAME_FLAT) {   /* (the boxes on plain ground, not on ribs or lines) */
+                struct gfx_rect k;
+                s32 kx = x + fw - b;
+                if (title_box(m, w, WH_MIN, &k) || title_box(m, w, WH_MAX, &k) || title_box(m, w, WH_CLOSE, &k))
+                    kx = k.x;
+                gfx_fill(scr, kx, bar.y, x + fw - b - kx, bar.h, back);
+            }
             if (title_box(m, w, WH_CLOSE, &r)) {        /* a box, the mark's colour in front, with a cross */
                 if (focus && l->mark != GFX_NONE)
                     gfx_fill(scr, r.x + o, r.y + o, l->box, l->box, l->mark);
+                if (l->style.frame != THEME_FRAME_FLAT)
+                    bevel(scr, r.x + o, r.y + o, l->box, l->box, l->light, l->shade);
                 gfx_frame(scr, r.x + o, r.y + o, l->box, l->box, ink);
                 gfx_mono(scr, r.x + o, r.y + o, &ico_cross[0][0], 10, 10, 2, ink, GFX_NONE);
                 left = r.x;
@@ -1646,9 +1805,17 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
                 s32 tx = x + b + 6, ty = y + b + (l->title_h - l->bold->height) / 2 + 1;
                 const struct gfx_font *f = focus ? l->bold : l->font;
                 gfx_clip(scr, &r);
+                if (l->style.centre) {          /* (centred in the bar, on a plate of plain ground over ribs) */
+                    s32 tw = gfx_text_width(f, w->title, -1) + (w->has_icon ? 20 : 0), cx = bar.x + (bar.w - tw) / 2;
+                    if (cx < tx)
+                        cx = tx;
+                    if (focus && l->style.fill == THEME_FILL_STRIPES)
+                        gfx_fill(scr, cx - 6, bar.y + 1, tw + 12, bar.h - 2, back);
+                    tx = cx;
+                }
                 if (w->has_icon) {
-                    draw_icon(scr, x + b + 2, y + b + (l->title_h - 16) / 2, w->icon);
-                    tx = x + b + 2 + 16 + 4;
+                    draw_icon(scr, tx - 4, y + b + (l->title_h - 16) / 2, w->icon);
+                    tx += 16;
                 }
                 tx = gfx_text(scr, tx, ty, f, w->title, -1, w->flags & WF_HUNG ? l->text_off : ink);
                 if (w->flags & WF_HUNG)         /* its owner isn't answering */
@@ -1665,6 +1832,69 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
         gfx_fill(scr, c.x + c.w, c.y, fx + fw - c.x - c.w, c.h, 0x000000);
     }
     gfx_blit(scr, c.x, c.y, w->has_ext ? &w->ext : &w->store, 0, 0, c.w, c.h);
+}
+
+/* (2026-12-12) Effects: a window's corners rounded and its shadow, for framed windows that aren't maximised,
+   snapped or full screen. Only the drawing: hit-testing stays on the frame's rectangle (a press in a cut-off corner
+   or on a shadow is the window's beneath: wm_hit never sees these). */
+static int fx_ok(const struct wm *m, const struct wm_window *w)     /* (effects on, and a window that has them) */
+{
+    return m->look.effects && framed(w) && !(w->flags & (WF_MAX | WF_SNAP_L | WF_SNAP_R));
+}
+
+static s32 fx_corner(const struct wm *m, const struct wm_window *w) { return fx_ok(m, w) ? m->look.style.corner : 0; }
+
+static s32 isqrt(s32 v)
+{
+    s32 r = 0;
+    while ((r + 1) * (r + 1) <= v)
+        r++;
+    return r;
+}
+
+/* The shadow: below and right of the frame, as deep as the style says, darkest by the window. */
+static void draw_shadow(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
+{
+    s32 sh = m->look.style.shadow, d, o;
+    const struct gfx_rect *f = &w->frame;
+    if (!sh || !fx_ok(m, w))
+        return;
+    o = sh / 2 + 1;                             /* (it starts a little in from the corners: light from above left) */
+    for (d = 0; d < sh; d++) {
+        u32 keep = (u32)(256 - 120 * (sh - d) / sh);
+        gfx_shade(scr, f->x + f->w + d, f->y + o + d, 1, f->h - o, keep, m->look.shadow);
+        gfx_shade(scr, f->x + o + d, f->y + f->h + d, f->w - o + 1, 1, keep, m->look.shadow);
+    }
+}
+
+/* A window drawn with its corners rounded: its top and bottom rows each clipped in by the arc, the rest whole. */
+static void draw_window(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w);
+static void draw_shaped(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
+{
+    s32 r = fx_corner(m, w), i;
+    struct gfx_rect keep = scr->clip, band;
+    const struct gfx_rect *f = &w->frame;
+    if (!r || f->h < 2 * r + 2 || f->w < 2 * r + 2) {
+        draw_window(m, scr, w);
+        return;
+    }
+    for (i = 0; i < r; i++) {
+        s32 k = r - isqrt(r * r - (r - i) * (r - i)), y;
+        for (y = 0; y < 2; y++) {
+            band.x = f->x + k, band.w = f->w - 2 * k, band.h = 1;
+            band.y = y ? f->y + f->h - 1 - i : f->y + i;
+            if (gfx_rect_cut(&band, &keep)) {
+                gfx_clip(scr, &band);
+                draw_window(m, scr, w);
+            }
+        }
+    }
+    band.x = f->x, band.y = f->y + r, band.w = f->w, band.h = f->h - 2 * r;
+    if (gfx_rect_cut(&band, &keep)) {
+        gfx_clip(scr, &band);
+        draw_window(m, scr, w);
+    }
+    gfx_clip(scr, &keep);
 }
 
 /* What is above every window: the outline (black outside, white inside: it
@@ -1705,6 +1935,27 @@ int wm_compose(struct wm *m, struct gfx_surface *scr)
     gfx_region_set(&m->dirty, 0);
     gfx_region_cut(&todo, &all);
     gfx_region_bounds(&todo, &bounds);
+    if (m->look.effects) {                      /* (2026-12-12) bottom up in each piece: shadows on what is beneath,
+                                                   corners showing it (the damage was grown for them: damage) */
+        for (i = 0; i < todo.n; i++) {
+            struct gfx_rect r = todo.r[i];
+            gfx_clip(scr, &r);
+            gfx_fill(scr, r.x, r.y, r.w, r.h, m->look.desk);
+            for (w = m->bottom; w; w = w->above) {
+                struct gfx_rect reach = w->frame;
+                if (!shown(w))
+                    continue;
+                reach.w += m->look.style.shadow, reach.h += m->look.style.shadow;
+                if (!gfx_rect_cut(&reach, &r))
+                    continue;
+                draw_shadow(m, scr, w);
+                draw_shaped(m, scr, w);
+            }
+            draw_pointer(m, scr);
+        }
+        gfx_clip(scr, &keep);
+        return 1;
+    }
     for (w = m->top; w && todo.n && !rough; w = w->below) {
         if (!shown(w))
             continue;

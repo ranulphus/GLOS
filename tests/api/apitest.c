@@ -711,8 +711,8 @@ static void settings(void)
         texts &= sec[0] && key[0] && label[0] && desc[0] && (unsigned)(desc + strlen(desc) + 1 - buf) == sc.length
                  && sc.kind >= GLOS_SK_CHOICE && sc.kind <= GLOS_SK_ENV && sc.when <= GLOS_SET_APP;
         if (!strcmp(sec, "desktop") && !strcmp(key, "theme"))
-            found += sc.kind == GLOS_SK_CHOICE && sc.when == GLOS_SET_NOW && !strcmp(choices, "slate|dark|contrast")
-                     && !strcmp(def, "slate") && strchr(label, '&') != 0;
+            found += sc.kind == GLOS_SK_CHOICE && sc.when == GLOS_SET_NOW && !strcmp(choices, "classic|terminal|synthwave|ninety-eight")
+                     && !strcmp(def, "classic") && strchr(label, '&') != 0;
         if (!strcmp(sec, "saver") && !strcmp(key, "wait"))
             found += sc.kind == GLOS_SK_NUMBER && sc.min == 1 && sc.max == 240 && !strcmp(choices, "off");
     }
@@ -731,10 +731,16 @@ static void settings(void)
           && glos_setting_watch("ninth", 1) == 0 && glos_setting_watch(0, 0) == 0, "r=%d e=%d", r, e);
 
     r = glos_theme(&th);
-    check("theme", r == 0 && !strcmp(th.name, "slate") && th.flags == 0 && th.roles == GLOS_ROLES
-          && th.colour[GLOS_ROLE_FACE] == 0xCCCCCC && th.colour[GLOS_ROLE_MARK] == 0xCC6633
-          && th.colour[GLOS_ROLE_TITLE] == 0x333333 && th.border == 1 && th.title == 18 && th.bar == 20 && th.text == 1,
-          "r=%d name=%s face=%06x title=%d", r, th.name, th.colour[GLOS_ROLE_FACE], th.title);
+    /* (2.27) Classic (the suite's, and a fresh GLOS's): its colours, sizes and style; effects out only */
+    check("theme", r == 0 && !strcmp(th.name, "classic") && th.flags == 0 && th.roles == GLOS_ROLES
+          && th.colour[GLOS_ROLE_FACE] == 0xCCCCCC && th.colour[GLOS_ROLE_MARK] == 0x336699
+          && th.colour[GLOS_ROLE_TITLE] == 0xCCCCCC && th.border == 3 && th.title == 20 && th.bar == 22 && th.text == 1
+          && th.frame == GLOS_FRAME_RIDGE && th.title_fill == GLOS_FILL_STRIPES && th.title_align == 1
+          && th.bevel == GLOS_BEVEL_SOFT && th.corner == 4 && th.shadow == 4 && th.face == GLOS_FACE_SANS
+          && (th.effects == 0 || th.effects == 1) && th.colour2[GLOS_ROLE2_LIGHT] == 0xFFFFFF
+          && th.colour2[GLOS_ROLE2_GLOW] == 0xFF000000u,
+          "r=%d name=%s face=%06x title=%d frame=%d fill=%d bevel=%d effects=%d", r, th.name, th.colour[GLOS_ROLE_FACE],
+          th.title, th.frame, th.title_fill, th.bevel, th.effects);
     memset(&tm, 0, sizeof tm);
     tm.size = sizeof tm;
     glos_time(&tm);

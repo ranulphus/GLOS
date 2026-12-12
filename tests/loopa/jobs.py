@@ -504,6 +504,27 @@ def native_args(name, args, own_shell=False, cwd=None):
         with open(os.path.join(work, "GLOS.CFG"), "w", newline="") as f:
             f.write(text)
         files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
+    # (2026-12-12, the theme overhaul: four themes, Classic a fresh GLOS's) Every run on one theme the host's
+    # pictures were made on too, Classic ([desktop] theme = classic in its GLOS.CFG, in its own [desktop] if it has
+    # one), so a later default changes no case; unless its GLOS.CFG says a theme; LOOPA_THEME=NAME runs them all on
+    # another (none: GLOS's default, as a user's PC has it).
+    theme = os.environ.get("LOOPA_THEME", "classic")
+    if theme != "none":
+        own = [f for f in files if "=" in f and f.split("=", 1)[1].upper() == "/TEST/GLOS.CFG"]
+        text = ""
+        if own:
+            src = own[0].split("=", 1)[0]
+            text = open(src if os.path.isabs(src) else os.path.join(ROOT, src), newline="").read()
+        if not re.search(r"(?im)^\s*theme\s*=", text):
+            files = [f for f in files if f not in own]
+            if re.search(r"(?im)^\s*\[desktop\]\s*$", text):
+                text = re.sub(r"(?im)^(\s*\[desktop\]\s*?)(\r?\n)", lambda m: m.group(1) + m.group(2)
+                              + "theme = %s\r\n" % theme, text, count=1)
+            else:
+                text = text + ("" if not text or text.endswith("\n") else "\r\n") + "[desktop]\r\ntheme = %s\r\n" % theme
+            with open(os.path.join(work, "GLOS.CFG"), "w", newline="") as f:
+                f.write(text)
+            files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
     with open(os.path.join(work, "AUTOEXEC.BAT"), "w", newline="") as f:
         # (C:\OUT: the harness's tools keep their files there, VECCHK's saved vectors for one; Loop A's own disk has it)
         f.write("@ECHO OFF\r\nSET PATH=C:\\HX;" + NATIVE_FREEDOS + "\r\nMD C:\\OUT\r\nIF EXIST C:\\RUN.BAT CALL C:\\RUN.BAT\r\n"
@@ -10977,15 +10998,15 @@ def api_set_case(profile, vcard, card):
         agent.ssh("glos key 0x1F")              # s: the app's own sets and unsets
         checks["app-sets"] = said("SET ok=1") and said("SET refused r=10 why=*")
         # A watched section's change, and one of a section it doesn't watch.
-        checks["theme-set"] = agent.ssh("glos config set desktop theme dark")[0] == 0
-        checks["theme-told"] = said("EV setting desktop theme") and said("EV theme dark flags=1 face=333333 desk=000033")
+        checks["theme-set"] = agent.ssh("glos config set desktop theme terminal")[0] == 0
+        checks["theme-told"] = said("EV setting desktop theme") and said("EV theme terminal flags=1 face=000000 desk=000000")
         # [desktop] colour (2026-11-26): the theme's desktop colour replaced, told as a theme change; refused if
         # not a colour; the theme's own again when unset.
         checks["colour-set"] = agent.ssh("glos config set desktop colour 204060")[0] == 0
-        checks["colour-told"] = said("EV setting desktop colour") and said("EV theme dark flags=1 face=333333 desk=204060")
+        checks["colour-told"] = said("EV setting desktop colour") and said("EV theme terminal flags=1 face=000000 desk=204060")
         checks["colour-bad"] = agent.ssh("glos config set desktop colour 20406")[0] != 0
         agent.ssh("glos config unset desktop colour")
-        checks["colour-back"] = said("EV theme dark flags=1 face=333333 desk=000033")
+        checks["colour-back"] = said("EV theme terminal flags=1 face=000000 desk=000000")
         agent.ssh("glos config set input pointer_speed 2")
         agent.ssh("glos config set desktop snap off")
         checks["snap-told"] = said("EV setting desktop snap")
@@ -10993,7 +11014,7 @@ def api_set_case(profile, vcard, card):
         agent.ssh("glos config unset input pointer_speed")
         agent.ssh("glos config unset desktop snap")
         agent.ssh("glos config unset desktop theme")
-        checks["theme-back"] = said("EV theme slate flags=0 face=cccccc desk=666666")
+        checks["theme-back"] = said("EV theme classic flags=0 face=cccccc desk=666699")
         checks["theme-bad"] = agent.ssh("glos config set desktop theme pink")[0] != 0
         agent.ssh("glos config set region clock 12")
         agent.ssh("glos config set region date dd/mm/yyyy")
@@ -11064,7 +11085,7 @@ def api_set_case(profile, vcard, card):
         if p:
             p.kill()
     text = agent.wait()
-    checks["drawn"] = "GLOS-DESK theme=dark" in text and "GLOS-DESK theme=slate" in text
+    checks["drawn"] = "GLOS-DESK theme=terminal" in text and "GLOS-DESK theme=classic" in text
     checks["saver-log"] = text.count("GLOS-IDLE saver on") == 4 and text.count("GLOS-IDLE saver off") == 4
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text
     bad = [k for k, v in checks.items() if not v]
@@ -17811,7 +17832,7 @@ CONFIG_SETS = [
     ("time", "sntp", "off", None), ("time", "server", "10.0.2.2:1123", None),
     ("time", "zone", "GMT0BST,M3.5.0/1,M10.5.0", None), ("time", "interval", "12", None), ("vnc", "enable", "on", None),
     ("desktop", "start", "NOTEPAD.EXE", None), ("desktop", "snap", "off", None),
-    ("desktop", "theme", "dark", "GLOS-DESK theme=dark"),
+    ("desktop", "theme", "terminal", "GLOS-DESK theme=terminal"),
     ("region", "date", "dd/mm/yyyy", None), ("region", "clock", "12", None), ("region", "decimal", "comma", None),
     ("region", "thousands", "point", None), ("region", "first_day", "sunday", None), ("region", "codepage", "850", None),
     ("saver", "wait", "240", None), ("saver", "power", "240", None),

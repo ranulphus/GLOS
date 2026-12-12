@@ -35,7 +35,7 @@ extern "C" {
 /* ---- the look: the theme's colours, by what they are for (toolkit 2, docs/v1/toolkit-2.md 5; API 2.0's THEME).
    gui_theme is the theme in force: read at gui_init and again when it changes (everything is then laid out and
    drawn again; an app that draws for itself is told by GLOS_EV_THEME through gui_on_event). Before gui_init, and
-   under a GLOS with no themes, it is Slate (PRD D7). Every widget and every app draws with these and never with
+   under a GLOS with no themes, it is Slate's colours (PRD D7; Slate itself went with the 2026-12-12 overhaul). Every widget and every app draws with these and never with
    a colour of its own: the built-in themes' colours are all of the 8-bit palette's cube, so a window is the same
    picture at every depth. */
 extern struct glos_theme gui_theme;
@@ -1253,6 +1253,8 @@ int gui_text_w(const struct gfx_font *f, const char *text);    /* ... its width 
 void gui_draw_focus(struct gfx_surface *s, const struct gfx_rect *r);  /* a dotted line inside r */
 void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed);   /* a button's */
 void gui_draw_field(struct gfx_surface *s, const struct gfx_rect *r, int enabled);     /* white, framed */
+void gui_draw_bevel(struct gfx_surface *s, const struct gfx_rect *r, unsigned lt, unsigned dk);     /* (2.27) a ring:
+                                           lt above and left, dk below and right (raised; the other way: sunk) */
 void gui_draw_icon(struct gfx_surface *s, int x, int y, const unsigned char *icon, int side);
 void gui_draw_icon_dim(struct gfx_surface *s, int x, int y, const unsigned char *icon, int side);       /* its shape,
                                            as what can't be used now */

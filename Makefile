@@ -342,7 +342,8 @@ host-test-run: build/host/libpdfbr32.a
 GUI_SRCS := $(wildcard sdk/gui/*.c)
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
 build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
-                    tests/host/glosshim.c kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h
+                    tests/host/glosshim.c kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
+                    $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h
 	@mkdir -p build/host
 	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/guitest-app.o tests/dos/guitest.c
 	$(Q)$(GUI_HOST) -o $@ build/host/guitest-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
@@ -356,6 +357,7 @@ APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's:
 APP_HOST_FLAGS := -Ithird_party/stb
 define app_host
 build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h tests/host/glosshim.c \
+                 $$(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h \
                  kernel/include/keymap.h $$(CFG_SRCS) $$(CP_SRCS) include/glos/config.h include/glos/tz.h sdk/config/assoc.c $$(APP_HOST_LIBS_$(1))
 	@mkdir -p build/host
 	$$(Q)$$(GUI_HOST) $$(APP_HOST_FLAGS) $$(APP_CFLAGS_$(1)) -Dmain=app_main -c -o build/host/$(1)-app.o apps/$(1)/$(1).c

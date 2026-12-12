@@ -214,6 +214,13 @@ static int theme(struct trapframe *tf)
         if (kcfg_get("desktop", "text", v, sizeof v) >= 0)
             q.text = same(v, "small") ? 0 : same(v, "large") ? 2 : 1;
     }
+    q.frame = t->style.frame, q.title_fill = t->style.fill, q.title_align = t->style.centre;       /* (2.27) */
+    q.bevel = t->style.bevel, q.corner = t->style.corner, q.shadow = t->style.shadow, q.face = t->style.face;
+    q.effects = desk_effects();
+    for (i = 0; i < 8; i++)
+        q.colour2[i] = i < THEME_ROLES2 ? t->colour2[i] : 0;
+    if (theme_desk != THEME_DESK_THEME)         /* ([desktop] colour: the desktop that colour alone, no gradient) */
+        q.colour2[GLOS_ROLE2_DESK2] = theme_desk_of(t);
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
 

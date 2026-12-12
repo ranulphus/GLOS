@@ -1,7 +1,7 @@
-# Themes (toolkit 2, step C1a): the gallery in the high-contrast theme ([desktop] theme = contrast), as
-# theme-dark.txt has it in the dark one.
-# Then toolkit 2's tabs (C10), each shot (the meters after their peaks have settled).
-config desktop theme contrast
+# Themes (2026-12-12, the owner's overhaul): the gallery in the Ninety-Eight theme ([desktop] theme =
+# ninety-eight): deep square bevels on grey. Then toolkit 2's tabs (C10), each shot (the meters after their peaks
+# have settled).
+config desktop theme ninety-eight
 run GUITEST.EXE gallery
 wait "GUITEST Gallery"
 key tab tab

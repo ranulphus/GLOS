@@ -52,11 +52,17 @@ struct glos_theme gui_theme = {
       [GLOS_ROLE_CODE_KEYWORD] = 0x0033CC, [GLOS_ROLE_CODE_STRING] = 0x006633, [GLOS_ROLE_CODE_COMMENT] = 0x666666,
       [GLOS_ROLE_CODE_NUMBER] = 0x993300, [GLOS_ROLE_CODE_TYPE] = 0x660099, [GLOS_ROLE_CODE_DIRECTIVE] = 0x996600,
       [GLOS_ROLE_ERROR] = 0xCC0000, [GLOS_ROLE_GOOD] = 0x006633 },
-    1, 18, 20, 14, 16, 1 };
+    1, 18, 20, 14, 16, 1,
+    GLOS_FRAME_FLAT, GLOS_FILL_SOLID, 0, GLOS_BEVEL_RAISED, 0, 0, GLOS_FACE_SANS, 0,      /* (2.27: slate's style) */
+    { 0xFFFFFF, 0x333333, 0x666666, 0xFF000000u, 0x000000 } };
 
 static void theme_read(void)
 {
     struct glos_theme t;
+    /* (2.27) what a GLOS before 2.27 doesn't say (it writes only the struct it knows): as GLOS has always drawn */
+    memset(&t, 0, sizeof t);
+    t.bevel = GLOS_BEVEL_RAISED;
+    t.colour2[GLOS_ROLE2_LIGHT] = 0xFFFFFF, t.colour2[GLOS_ROLE2_GLOW] = 0xFF000000u;
     if (glos_theme(&t) == 0 && t.roles >= GLOS_ROLES)
         gui_theme = t;
 }

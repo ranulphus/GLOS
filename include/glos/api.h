@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 26           /* (2.26: SECRETS's GRANTS and GRANT: the shared secrets' names and which programs
+#define GLOS_MINOR 27           /* (2.27: SETTINGS's THEME says how the theme draws: frames, the title bar's fill,
+                                   bevels, corners, shadows, the typeface, whether effects are on, and more roles
+                                   (colour2: GLOS_ROLE2_); new themes classic (a fresh GLOS's), terminal, synthwave;
+                                   2.26: SECRETS's GRANTS and GRANT: the shared secrets' names and which programs
                                    may use each, and a grant given or taken away with the user's yes in GLOS's
                                    own window, for GLOS's own programs (the Control Panel's Secrets page);
                                    2.25: SYS's STAT PRINTERS: the parallel ports' printers, their state and who
@@ -1905,7 +1908,8 @@ struct glos_setting_watch {
 
 struct glos_theme {
     unsigned size;
-    char name[16];              /* -> "slate", "dark", "contrast" ([desktop] theme) */
+    char name[16];              /* -> "classic", "terminal", "synthwave", "ninety-eight" ([desktop] theme; 2.27:
+                                   Slate, Dark and High contrast went with the owner's overhaul) */
     unsigned flags;             /* -> GLOS_THEME_ */
     unsigned roles;             /* -> how many colours follow that GLOS knows (GLOS_ROLES today) */
     unsigned colour[GLOS_ROLES];        /* -> by GLOS_ROLE_ */
@@ -1915,7 +1919,36 @@ struct glos_theme {
     int scroll;                 /* -> a scroll bar's width */
     int icon;                   /* -> a toolbar icon's side */
     int text;                   /* -> the UI font's size: 0 small, 1 normal, 2 large */
+    /* (2.27, the theme overhaul) How the theme draws, besides its colours: for the toolkit's widgets and an app's
+       own drawing. An app built for an older API has a smaller struct and is given only what it has room for. */
+    int frame;                  /* -> windows' borders: GLOS_FRAME_ */
+    int title_fill;             /* -> the active title bar: GLOS_FILL_ */
+    int title_align;            /* -> 0 left, 1 centred */
+    int bevel;                  /* -> widgets' edges: GLOS_BEVEL_ */
+    int corner, shadow;         /* -> windows' corners' radius and shadows' size, in pixels, where effects are on */
+    int face;                   /* -> the UI's typeface: GLOS_FACE_ */
+    int effects;                /* -> 1: rounded corners and shadows are drawn now ([desktop] effects, the screen's
+                                   depth, the PC). Out only: never taken from an app */
+    unsigned colour2[8];        /* -> more roles (the 32 GLOS_ROLE_ are all used): GLOS_ROLE2_ */
 };
+#define GLOS_FRAME_FLAT  0      /* a line */
+#define GLOS_FRAME_BEVEL 1      /* a line and a raised ring */
+#define GLOS_FRAME_RIDGE 2      /* a line, a raised ring and a sunken one */
+#define GLOS_FILL_SOLID     0
+#define GLOS_FILL_STRIPES   1   /* ribs: a light line and a shade one, the title on plain ground */
+#define GLOS_FILL_GRADIENT  2   /* from TITLE down to ROLE2_TITLE2 */
+#define GLOS_FILL_SCANLINES 3   /* every other line ROLE2_TITLE2 */
+#define GLOS_BEVEL_FLAT   0     /* widgets drawn flat, a line round them */
+#define GLOS_BEVEL_RAISED 1     /* a line and a shade along the bottom and right: GLOS's first look (Slate's) */
+#define GLOS_BEVEL_SOFT   2     /* raised, their corners rounded */
+#define GLOS_BEVEL_DEEP   3     /* two rings each way, square (light and dark outside, lighter and shade in) */
+#define GLOS_FACE_SANS 0
+#define GLOS_FACE_MONO 1        /* the UI in the mono face (lay out by measured widths) */
+#define GLOS_ROLE2_LIGHT  0     /* bevels' light edge */
+#define GLOS_ROLE2_TITLE2 1     /* the active title bar's second colour (its ribs' shade, a gradient's end, lines) */
+#define GLOS_ROLE2_DESK2  2     /* the desktop's second colour (a gradient's end) */
+#define GLOS_ROLE2_GLOW   3     /* a neon edge inside windows' borders: 0xFF000000 none */
+#define GLOS_ROLE2_SHADOW 4     /* shadows' */
 #define GLOS_THEME_DARK     1   /* light text on dark grounds */
 #define GLOS_THEME_CONTRAST 2   /* made for the strongest contrast */
 

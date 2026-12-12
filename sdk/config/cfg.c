@@ -205,8 +205,11 @@ const struct cfg_key cfg_schema[] = {
       "A window dragged to the screen's top fills it; dragged to a side, it fills that half" },
     { "desktop", "text", CFG_CHOICE, CFG_NOW, 0, 0, "small|normal|large", "normal", "Te&xt size",
       "The size of the text in windows, menus and dialogs: every program lays its windows out again" },
-    { "desktop", "theme", CFG_CHOICE, CFG_NOW, 0, 0, "slate|dark|contrast", "slate", "&Theme",
-      "The desktop's colours: Slate, a dark one, or one of the strongest contrast" },
+    { "desktop", "theme", CFG_CHOICE, CFG_NOW, 0, 0, "classic|terminal|synthwave|ninety-eight", "classic", "&Theme",
+      "The desktop's look: Classic (grey, ribbed title bars, bevels), Terminal (green on black), Synthwave (neon on "
+      "indigo) or Ninety-Eight (a teal desktop, deep bevels, blue title bars)" },
+    { "desktop", "effects", CFG_CHOICE, CFG_NOW, 0, 0, "auto|on|off", "auto", "&Effects",
+      "A theme's rounded corners and shadows: auto draws them with 16 or 32 bits of colour on a fast enough PC" },
     { "desktop", "wallpaper", CFG_PATH, CFG_NOW, 0, 119, 0, "", "&Wallpaper",
       "A picture for the desktop (PNG, JPEG, BMP, GIF or TGA); empty: the theme's colour" },
     { "desktop", "wallpaper_style", CFG_CHOICE, CFG_NOW, 0, 0, "fill|stretch|centre|tile", "fill", "Wallpaper st&yle",

@@ -250,6 +250,53 @@ static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rou
     free(scr.pix), free(ref.pix);
 }
 
+/* (2026-12-12, the theme overhaul; GLOS's review) With effects on, a window's rounded-off corner and its shadow show
+   what is beneath, and a press there is that's: hit-testing on the frame's rectangle less the cut-off corners. The
+   damage grows by the shadow and the corner; the shadow is drawn beside the frame, never on it. */
+static void effects(void)
+{
+    struct wm m;
+    struct wm_window *under, *top;
+    struct gfx_surface scr;
+    int part;
+    wm_init(&m, &host, 320, 240, &gfx_fmt565);
+    under = wm_create(&m, 0, 0, 300, 200, "Under", WF_FRAME, 0);
+    top = wm_create(&m, 40, 40, 100, 60, "Top", WF_FRAME, 0);
+    wm_show(&m, under, 1), wm_show(&m, top, 1);
+    m.look.style.corner = 4, m.look.style.shadow = 4;
+    CHECK(wm_hit(&m, top->frame.x, top->frame.y, &part) == top);          /* (effects off: the rectangle) */
+    m.look.effects = 1;
+    CHECK(wm_hit(&m, top->frame.x, top->frame.y, &part) == under);        /* the corner's first pixel: beneath */
+    CHECK(wm_hit(&m, top->frame.x + top->frame.w - 1, top->frame.y + top->frame.h - 1, &part) == under);
+    CHECK(wm_hit(&m, top->frame.x + 4, top->frame.y, &part) == top);      /* (past the arc: its own) */
+    CHECK(wm_hit(&m, top->frame.x, top->frame.y + 4, &part) == top);
+    CHECK(wm_hit(&m, top->frame.x + top->frame.w / 2, top->frame.y + 1, &part) == top);
+    /* its shadow: a resizable window's grab beside its frame first (a press there sizes it, as ever); past that,
+       and beside a fixed window, what is beneath */
+    CHECK(wm_hit(&m, top->frame.x + 20, top->frame.y + top->frame.h + 1, &part) == top && (part & WH_SIZE));
+    top->flags |= WF_FIXED;
+    CHECK(wm_hit(&m, top->frame.x + top->frame.w + 2, top->frame.y + 20, &part) == under);
+    CHECK(wm_hit(&m, top->frame.x + 20, top->frame.y + top->frame.h + 2, &part) == under);
+    top->flags &= ~WF_FIXED;
+    wm_state(&m, top, WS_MAX);                  /* (maximised: no corners) */
+    CHECK(wm_hit(&m, top->frame.x, top->frame.y, &part) == top);
+    wm_state(&m, top, WS_NORMAL);
+    {                                           /* composed, the shadow darkens beside the frame only */
+        struct gfx_rect all = { 0, 0, 320, 240 };
+        u32 base, shaded, inside;
+        screen_new(&scr, &gfx_fmt565, 320, 240);
+        wm_damage_all(&m);
+        wm_compose(&m, &scr);
+        base = gfx_get(&scr, top->frame.x + top->frame.w + 20, top->frame.y + 20);     /* (the window beneath) */
+        shaded = gfx_get(&scr, top->frame.x + top->frame.w, top->frame.y + 20);
+        inside = gfx_get(&scr, top->frame.x + top->frame.w - 1, top->frame.y + 20);
+        CHECK(shaded != base && inside != shaded);
+        (void)all;
+        free(scr.pix);
+    }
+    wm_destroy(&m, top), wm_destroy(&m, under);
+}
+
 static void places(void)
 {
     struct wm m;
@@ -826,6 +873,7 @@ int main(void)
     churn(&gfx_fmt888, "32", 1, 20000, 1);
     churn(&gfx_fmt565, "16", 0, 20000, 1);
     places();
+    effects();
     groups();
     embeds();
     cursor_masks(&gfx_fmt8, "8");

@@ -39,13 +39,20 @@ int main(void)
 {
     u32 t, r, i, seen;
 
-    CHECK(THEME_ROLES == GLOS_ROLES && themes_n == 3);
-    CHECK(theme_find("slate") == &themes[0] && theme_find("dark") == &themes[1] && theme_find("contrast") == &themes[2]);
-    CHECK(theme_find("slat") == 0 && theme_find("slates") == 0 && theme_find("") == 0);
-    CHECK(!(themes[0].flags & GLOS_THEME_DARK) && (themes[1].flags & GLOS_THEME_DARK) && (themes[2].flags & GLOS_THEME_CONTRAST));
+    /* (2026-12-12, the owner's overhaul) four: Classic (a fresh GLOS's), Terminal, Synthwave, Ninety-Eight; Slate,
+       Dark and High contrast gone */
+    CHECK(THEME_ROLES == GLOS_ROLES && themes_n == 4);
+    CHECK(theme_find("classic") == &themes[0] && theme_find("terminal") == &themes[1] && theme_find("synthwave") == &themes[2]
+          && theme_find("ninety-eight") == &themes[3] && theme_find(THEME_DEFAULT) == &themes[0]);
+    CHECK(theme_find("slate") == 0 && theme_find("dark") == 0 && theme_find("contrast") == 0);
+    CHECK(theme_find("classi") == 0 && theme_find("classics") == 0 && theme_find("") == 0);
+    /* (the owner, 2026-12-12) Terminal is the dark theme, Synthwave the high-contrast one (dark too) */
+    CHECK(!(themes[0].flags & GLOS_THEME_DARK) && themes[1].flags == GLOS_THEME_DARK
+          && themes[2].flags == (GLOS_THEME_DARK | GLOS_THEME_CONTRAST) && !(themes[3].flags & GLOS_THEME_DARK));
     for (t = 0; t < themes_n; t++) {
         const struct theme *th = &themes[t];
-        double least = t == 2 ? 7.0 : 3.0;      /* (3: WCAG's least for large text and a control's parts; 7: AAA) */
+        double least = th->flags & GLOS_THEME_CONTRAST ? 7.0 : 3.0;    /* (3: WCAG's least for large text and a
+                                                   control's parts; 7, AAA: the high-contrast theme's, Synthwave's) */
         CHECK(strlen(th->name) < 16);
         for (r = 0, seen = 0; r < GLOS_ROLES; r++) {            /* in the palette's cube: each part a multiple of 33h */
             u32 c = th->colour[r];
@@ -66,16 +73,36 @@ int main(void)
         /* What can't be used is still told from its ground, and from what can. */
         CHECK(contrast(th->colour[GLOS_ROLE_DIM], th->colour[GLOS_ROLE_FACE]) >= 1.5);
         CHECK(th->colour[GLOS_ROLE_DIM] != th->colour[GLOS_ROLE_FACE_TEXT]);
-        /* The window with the focus is told from the others. */
-        CHECK(th->colour[GLOS_ROLE_TITLE] != th->colour[GLOS_ROLE_TITLE_OFF]);
+        /* The window with the focus is told from the others: its title bar's colour, or its ribs (classic's) */
+        CHECK(th->colour[GLOS_ROLE_TITLE] != th->colour[GLOS_ROLE_TITLE_OFF] || th->style.fill == THEME_FILL_STRIPES);
+        /* (2026-12-12) the style's numbers in range; its second colours in the palette's cube too (or none) */
+        CHECK(th->style.frame <= THEME_FRAME_RIDGE && th->style.fill <= THEME_FILL_SCANLINES && th->style.centre <= 1
+              && th->style.bevel <= THEME_BEVEL_DEEP && th->style.corner <= 8 && th->style.shadow <= 8
+              && th->style.face <= THEME_FACE_MONO);
+        for (r = 0; r < THEME_ROLES2; r++) {
+            u32 c = th->colour2[r];
+            if (c != 0xFF000000u && (c >> 24 || (c >> 16 & 255) % 0x33 || (c >> 8 & 255) % 0x33 || (c & 255) % 0x33)) {
+                printf("FAIL theme %s second colour %u %06x is not in the palette\n", th->name, r, c);
+                fails++;
+            }
+        }
         CHECK(th->colour[GLOS_ROLE_BAR_ON] != th->colour[GLOS_ROLE_BAR]);
         CHECK(th->border >= 1 && th->title >= 12 && th->box < th->title && th->bar >= 12 && th->scroll >= 8 && th->icon >= 8);
         CHECK(th->text >= 0 && th->text <= 2);
     }
-    /* Slate is the look GLOS has had (kernel/wm/wm.c's default, glos/gui.h's colours). */
-    CHECK(themes[0].colour[GLOS_ROLE_FACE] == 0xCCCCCC && themes[0].colour[GLOS_ROLE_MARK] == 0xCC6633
-          && themes[0].colour[GLOS_ROLE_DESK] == 0x666666 && themes[0].colour[GLOS_ROLE_TITLE] == 0x333333
-          && themes[0].colour[GLOS_ROLE_TITLE_OFF] == 0x999999 && themes[0].title == 18 && themes[0].border == 1);
+    /* Each one's style, as the owner chose it (2026-12-12): Classic ridged, ribbed, centred, soft, rounded and shadowed;
+       Terminal flat, scan lines, mono; Synthwave a glow, a gradient, soft, rounded, shadowed; Ninety-Eight bevelled,
+       a gradient on the left, deep square bevels, no effects. */
+    CHECK(themes[0].style.frame == THEME_FRAME_RIDGE && themes[0].style.fill == THEME_FILL_STRIPES && themes[0].style.centre
+          && themes[0].style.bevel == THEME_BEVEL_SOFT && themes[0].style.corner && themes[0].style.shadow
+          && themes[0].border >= 3);
+    CHECK(themes[1].style.frame == THEME_FRAME_FLAT && themes[1].style.fill == THEME_FILL_SCANLINES
+          && themes[1].style.face == THEME_FACE_MONO && !themes[1].style.corner && !themes[1].style.shadow);
+    CHECK(themes[2].colour2[THEME_GLOW] != 0xFF000000u && themes[2].style.fill == THEME_FILL_GRADIENT
+          && themes[2].style.corner && themes[2].style.shadow && themes[2].border >= 2);
+    CHECK(themes[3].style.frame == THEME_FRAME_BEVEL && themes[3].style.fill == THEME_FILL_GRADIENT && !themes[3].style.centre
+          && themes[3].style.bevel == THEME_BEVEL_DEEP && !themes[3].style.corner && !themes[3].style.shadow
+          && themes[3].border >= 3 && themes[3].colour[GLOS_ROLE_DESK] == 0x006666);
 
     printf("theme_test: %d failures\n", fails);
     return fails != 0;

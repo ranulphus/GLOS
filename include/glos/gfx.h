@@ -92,6 +92,9 @@ unsigned gfx_get(const struct gfx_surface *s, int x, int y);    /* a pixel's own
 
 void gfx_fill(struct gfx_surface *s, int x, int y, int w, int h, unsigned rgb);
 void gfx_frame(struct gfx_surface *s, int x, int y, int w, int h, unsigned rgb);        /* an outline, a pixel wide */
+void gfx_shade(struct gfx_surface *s, int x, int y, int w, int h, unsigned keep, unsigned ink);    /* (2026-12-12)
+                                           darkened in place: keep 256ths of each part (8 bits: a checkerboard of
+                                           ink): shadows */
 void gfx_line(struct gfx_surface *s, int x0, int y0, int x1, int y1, unsigned rgb);     /* both ends drawn */
 
 /* Pixels from another surface of the same format (or the same surface: the

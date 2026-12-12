@@ -171,6 +171,8 @@ void gui_fonts_apply(void)
     for (i = 0; i < 3; i++)
         cur[i] = size == 1 ? *built[i] : other[size][i];
     gui_font = &cur[0], gui_bold = &cur[1], gui_mono = &cur[2];
+    if (gui_theme.face == GLOS_FACE_MONO)       /* (2.27: a theme's UI in the mono face: terminal's) */
+        gui_font = gui_bold = &cur[2];
     smooth();
 }
 

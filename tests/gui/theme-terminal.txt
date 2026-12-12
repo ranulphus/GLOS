@@ -1,8 +1,9 @@
-# Themes (toolkit 2, step C1a; docs/v1/toolkit-2.md 5): the gallery in the dark theme ([desktop] theme = dark).
+# Themes (toolkit 2, step C1a; docs/v1/toolkit-2.md 5): the gallery in the Terminal theme ([desktop] theme =
+# terminal; Dark until the 2026-12-12 overhaul): the mono face for everything, flat widgets.
 # Every widget draws by the theme's roles: text on a face and in a field, what is chosen in a list, a tree, a
 # menu and typed text, what can't be used, the focus's mark.
 # Then toolkit 2's tabs (C10), each shot (the meters after their peaks have settled).
-config desktop theme dark
+config desktop theme terminal
 run GUITEST.EXE gallery
 wait "GUITEST Gallery"
 key tab tab

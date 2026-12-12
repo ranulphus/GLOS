@@ -66,6 +66,7 @@ void services_changed(void) { snprintf(applied, sizeof applied, "services"); }
 void desk_quiet(int on) { snprintf(applied, sizeof applied, "quiet %d", on); }
 void desk_bar_place(int top, int hide) { snprintf(applied, sizeof applied, "bar %d %d", top, hide); }
 int desk_theme_set(const char *name) { snprintf(applied, sizeof applied, "theme %s", name); return 0; }
+void desk_effects_set(int mode) { snprintf(applied, sizeof applied, "effects %d", mode); }
 void desk_colour_set(u32 rgb) { snprintf(applied, sizeof applied, "colour %08x", rgb); }
 void desk_kick(void) { }
 void idle_config(void) { snprintf(applied, sizeof applied, "saver"); }

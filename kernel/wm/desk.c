@@ -43,6 +43,7 @@
 #include "theme.h"
 #include "timer.h"
 #include "vnc.h"
+#include "cpurate.h"
 
 void wm_demo(struct wm *m);
 
@@ -275,7 +276,8 @@ static void bar_text(struct wm *m)
 
 /* ---- the theme ([desktop] theme; kernel/wm/theme.c) */
 
-static const struct theme *theme_now = &themes[0], *theme_shown = &themes[0];
+static const struct theme *theme_now = &themes[0], *theme_shown;  /* (Classic until [desktop] theme says:
+                                                   THEME_DEFAULT, theme_test's; shown: what is drawn, none at first) */
 static u32 desk_shown = THEME_DESK_THEME;       /* the [desktop] colour the frames were last drawn with */
 
 const struct theme *desk_theme(void) { return theme_now; }
@@ -311,6 +313,37 @@ void desk_colour_set(u32 rgb)
     desk_kick();
 }
 
+/* (2026-12-12, the theme overhaul) [desktop] effects: 0 auto, 1 on, 2 off. Auto: on with a screen of 16 or 32 bits
+   and a CPU rating (cpurate.c, CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) of FX_RATING or more, a fast
+   Pentium III's (GLOS's review: a PII-233 is a P6 too; to be set from a Pentium II/III bench's sample of the
+   bottom-up compose); not yet rated, off. On by hand for anyone who likes them on a slow PC. Only a theme with
+   corners or a shadow has any. */
+#define FX_RATING 3
+static int fx_mode, fx_shown;
+
+int desk_effects(void) { return fx_shown; }
+
+void desk_effects_set(int mode)
+{
+    fx_mode = mode >= 0 && mode <= 2 ? mode : 0;
+    desk_kick();
+}
+
+static int fx_now(const struct wm *m)
+{
+    if (!m->look.style.corner && !m->look.style.shadow)
+        return 0;
+    if (fx_mode == 1)
+        return 1;
+    if (fx_mode != 0 || m->fmt.bpp < 16)
+        return 0;
+    {
+        struct cpu_rating c;
+        cpurate_get(&c);
+        return c.rating >= FX_RATING;
+    }
+}
+
 int desk_theme_set(const char *name)
 {
     const struct theme *t = theme_find(name);
@@ -329,6 +362,13 @@ static void theme_show(struct wm *m, const struct theme *t)
     l->desk = c.desk, l->edge = c.edge, l->face = c.face, l->text = c.text, l->face_off = c.face_off;
     l->text_off = c.text_off, l->mark = c.mark, l->bar = c.bar, l->bar_text = c.bar_text, l->bar_on = c.bar_on;
     l->bar_on_text = c.bar_on_text;
+    /* (2026-12-12, the theme overhaul) its style, its other colours, its typeface, its frame sizes */
+    l->ground = c.ground, l->light = c.light, l->shade = c.shade, l->title2 = c.title2, l->desk2 = c.desk2;
+    l->glow = c.glow;
+    l->shadow = c.shadow, l->style = c.style;
+    l->font = c.style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_ui;
+    l->bold = c.style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_bold;
+    wm_sizes(m, c.border, c.title, c.box);
 }
 
 static void desk_thread(void *arg)
@@ -371,6 +411,12 @@ static void desk_thread(void *arg)
             desk_shown = theme_desk;
             theme_show(m, theme_now);
             wm_bar_again(m);
+            repaint = 1;
+        }
+        if (m->look.effects != fx_now(m)) {     /* (effects on or off: the setting, a new screen's depth, a theme) */
+            m->look.effects = fx_shown = fx_now(m);
+            kprintf("GLOS-DESK effects=%s\n", m->look.effects ? "on" : "off");
+            wm_damage_all(m);
             repaint = 1;
         }
         /* The saver (kernel/wm/idle.c): a black screen in place of the windows, which are as they were under it;

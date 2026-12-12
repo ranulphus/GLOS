@@ -6,6 +6,7 @@
 #ifndef K_WM_H
 #define K_WM_H
 #include "gfx.h"
+#include "theme.h"
 
 #define WM_TITLE_MAX 64
 #define WM_TRAY 12                      /* icons in the task bar's tray at once */
@@ -105,6 +106,12 @@ struct wm_look {
     u32 mark;                           /* the focus's close box, filled (GFX_NONE: an outline, as the others') */
     u32 bar, bar_text, bar_on, bar_on_text;     /* the task bar; its button for the focus */
     const struct gfx_font *font, *bold;
+    /* (2026-12-12, the theme overhaul) the theme's style and its other colours: bevels' light and shade, the active
+       title bar's second colour (ribs, a gradient's end, scan lines), the desktop's second, a neon edge (GFX_NONE:
+       none), shadows'; effects: rounded corners and shadows drawn now ([desktop] effects, the screen, the PC) */
+    u32 ground, light, shade, title2, desk2, glow, shadow;
+    struct theme_style style;
+    int effects;
 };
 
 /* What the core needs from its host. */
@@ -220,6 +227,8 @@ s32 wm_step_fit(s32 v, s32 base, s32 step, s32 lo, s32 hi);
 void wm_bar(struct wm *m, int on);                      /* the task bar: made, or taken away */
 void wm_bar_text(struct wm *m, const char *clock, const char *note);
 int wm_bar_mark(const struct wm *m, s32 x, s32 y);     /* the Start menu's button at the task bar's start */
+void wm_sizes(struct wm *m, s32 border, s32 title_h, s32 box);  /* (2026-12-12) a theme's frame sizes: windows
+                                           framed again round their client areas (placed ones placed again) */
 s32 wm_bar_name(const struct wm *m);    /* (2026-12-12) its width: where the windows' buttons start */
 struct wm_window *wm_bar_hit(const struct wm *m, s32 x, s32 y); /* the window whose button is at a point of the bar */
 struct wm_window *wm_bar_entry_at(const struct wm *m, s32 x, s32 y, u32 *count, s32 *left);  /* ... the same, a group's

@@ -158,11 +158,45 @@ void gui_draw_focus(struct gfx_surface *s, const struct gfx_rect *r)
     }
 }
 
+/* (2.27) A ring: lt above and left, dk below and right. */
+void gui_draw_bevel(struct gfx_surface *s, const struct gfx_rect *r, unsigned lt, unsigned dk)
+{
+    if (r->w < 2 || r->h < 2)
+        return;
+    gfx_fill(s, r->x, r->y, r->w - 1, 1, lt);
+    gfx_fill(s, r->x, r->y + 1, 1, r->h - 2, lt);
+    gfx_fill(s, r->x, r->y + r->h - 1, r->w, 1, dk);
+    gfx_fill(s, r->x + r->w - 1, r->y, 1, r->h - 1, dk);
+}
+
 void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed)
 {
     gfx_fill(s, r->x + 1, r->y + 1, r->w - 2, r->h - 2, pressed ? GUI_DIM : face);
+    if (gui_theme.bevel == GLOS_BEVEL_SOFT && r->w > 4 && r->h > 4) {     /* (2.27) a light edge and a shade one,
+                                                   the outline's corners rounded off */
+        unsigned lt = gui_theme.colour2[GLOS_ROLE2_LIGHT];
+        gfx_fill(s, r->x + 1, r->y, r->w - 2, 1, GUI_LINE);
+        gfx_fill(s, r->x + 1, r->y + r->h - 1, r->w - 2, 1, GUI_LINE);
+        gfx_fill(s, r->x, r->y + 1, 1, r->h - 2, GUI_LINE);
+        gfx_fill(s, r->x + r->w - 1, r->y + 1, 1, r->h - 2, GUI_LINE);
+        gfx_fill(s, r->x + 1, r->y + 1, r->w - 3, 1, pressed ? GUI_SHADE : lt);
+        gfx_fill(s, r->x + 1, r->y + 2, 1, r->h - 4, pressed ? GUI_SHADE : lt);
+        gfx_fill(s, r->x + 2, r->y + r->h - 2, r->w - 3, 1, pressed ? lt : GUI_DIM);
+        gfx_fill(s, r->x + r->w - 2, r->y + 1, 1, r->h - 3, pressed ? lt : GUI_DIM);
+        return;
+    }
+    if (gui_theme.bevel == GLOS_BEVEL_DEEP && r->w > 4 && r->h > 4) {     /* (2.27) two rings: light and the line
+                                                   outside, lighter and shade inside; sunken when pressed */
+        unsigned lt = gui_theme.colour2[GLOS_ROLE2_LIGHT];
+        gui_draw_bevel(s, r, pressed ? GUI_LINE : lt, pressed ? lt : GUI_LINE);
+        {
+            struct gfx_rect in = { r->x + 1, r->y + 1, r->w - 2, r->h - 2 };
+            gui_draw_bevel(s, &in, pressed ? GUI_SHADE : face, pressed ? face : GUI_SHADE);
+        }
+        return;
+    }
     gui_frame(s, r, GUI_LINE);
-    if (!pressed) {                             /* (a shadow a pixel deep along the bottom and right) */
+    if (!pressed && gui_theme.bevel != GLOS_BEVEL_FLAT) {      /* (a shadow a pixel deep along the bottom and right) */
         gfx_fill(s, r->x + 1, r->y + r->h - 2, r->w - 2, 1, GUI_DIM);
         gfx_fill(s, r->x + r->w - 2, r->y + 1, 1, r->h - 2, GUI_DIM);
     }

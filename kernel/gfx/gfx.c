@@ -118,6 +118,44 @@ void gfx_fill(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 rgb)
         span(at(s, r.x, r.y + j), (u32)r.w, px, s->fmt.bpp);
 }
 
+/* (2026-12-12, the theme overhaul's shadows) What is there darkened in place: each part kept `keep` 256ths of
+   itself (16 and 32 bits: read, scaled, written by the CPU); at 8 bits, where there are no shades to scale, every
+   other pixel of a checkerboard set to `ink` instead. */
+void gfx_shade(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 keep, u32 ink)
+{
+    struct gfx_rect r = { x, y, w, h };
+    const struct gfx_fmt *f = &s->fmt;
+    s32 i, j;
+    if (!gfx_rect_cut(&r, &s->clip))
+        return;
+    cpu(s);
+    if (f->bpp == 8) {
+        u32 px = gfx_px(f, ink);
+        for (j = 0; j < r.h; j++)
+            for (i = (r.x + r.y + j) & 1; i < r.w; i += 2)
+                put(s, r.x + i, r.y + j, px);
+        return;
+    }
+    if (keep > 256)
+        keep = 256;
+    for (j = 0; j < r.h; j++) {
+        u8 *p = at(s, r.x, r.y + j);
+        for (i = 0; i < r.w; i++) {
+            u32 v = f->bpp == 16 ? (u32)(p[0] | p[1] << 8) : (u32)(p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24);
+            u32 rm = (1u << f->rsize) - 1, gm = (1u << f->gsize) - 1, bm = (1u << f->bsize) - 1;
+            u32 rv = (v >> f->rpos & rm) * keep >> 8, gv = (v >> f->gpos & gm) * keep >> 8, bv = (v >> f->bpos & bm) * keep >> 8;
+            v = rv << f->rpos | gv << f->gpos | bv << f->bpos;
+            if (f->bpp == 16) {
+                p[0] = (u8)v, p[1] = (u8)(v >> 8);
+                p += 2;
+            } else {
+                p[0] = (u8)v, p[1] = (u8)(v >> 8), p[2] = (u8)(v >> 16), p[3] = 0;
+                p += 4;
+            }
+        }
+    }
+}
+
 void gfx_frame(struct gfx_surface *s, s32 x, s32 y, s32 w, s32 h, u32 rgb)
 {
     if (w <= 0 || h <= 0)

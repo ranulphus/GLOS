@@ -1,0 +1,51 @@
+# Themes (toolkit 2, step C1a): the gallery in the Synthwave theme ([desktop] theme = synthwave; High contrast
+# until the 2026-12-12 overhaul): soft rounded bevels, as theme-terminal.txt has it in Terminal.
+# Then toolkit 2's tabs (C10), each shot (the meters after their peaks have settled).
+config desktop theme synthwave
+run GUITEST.EXE gallery
+wait "GUITEST Gallery"
+key tab tab
+key alt+i space
+shot buttons "GUITEST Gallery"
+key alt+f
+key right
+shot menu-edit ""
+key esc
+key ctrl+tab
+key tab
+type Hello, world
+key tab tab
+key ctrl+end
+type More text: typed.
+key shift+home
+shot text-typed "GUITEST Gallery"
+key ctrl+tab
+key tab
+type r
+key down
+key tab down right
+shot lists "GUITEST Gallery"
+key f1
+shot about "About GUITEST"
+key enter
+gone "About GUITEST"
+key ctrl+tab
+shot views "GUITEST Gallery"
+key ctrl+tab
+shot pickers "GUITEST Gallery"
+key ctrl+tab
+pause 2000
+shot meters "GUITEST Gallery"
+key ctrl+tab
+shot documents "GUITEST Gallery"
+key ctrl+tab
+shot picture "GUITEST Gallery"
+key ctrl+tab
+shot properties "GUITEST Gallery"
+key ctrl+tab
+shot terminal "GUITEST Gallery"
+key ctrl+tab
+shot chat "GUITEST Gallery"
+key alt+f4
+gone "GUITEST Gallery"
+expect GUI end

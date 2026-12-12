@@ -715,6 +715,8 @@ void kcfg_apply(const char *section, const char *key, const char *v)
         desk_bar_group(same(v, "always") ? WG_ALWAYS : same(v, "never") ? WG_NEVER : WG_AUTO);
     } else if (same(section, "desktop") && same(key, "theme")) {
         desk_theme_set(v);
+    } else if (same(section, "desktop") && same(key, "effects")) {
+        desk_effects_set(same(v, "on") ? 1 : same(v, "off") ? 2 : 0);
     } else if (same(section, "desktop") && same(key, "colour")) {
         unsigned rgb;
         desk_colour_set(cfg_colour(v, &rgb) == 0 ? rgb : THEME_DESK_THEME);

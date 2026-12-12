@@ -124,6 +124,8 @@ void deskin_double_click(u32 ms);       /* [input] double_click: the title bar's
 struct theme;
 const struct theme *desk_theme(void);   /* the theme in force (kernel/wm/theme.c) */
 int desk_theme_set(const char *name);   /* [desktop] theme: 0, or -1 no such theme */
+void desk_effects_set(int mode);        /* (2026-12-12) [desktop] effects: 0 auto, 1 on, 2 off */
+int desk_effects(void);                 /* ... 1: rounded corners and shadows drawn now (SETTINGS THEME's effects) */
 void desk_colour_set(u32 rgb);          /* [desktop] colour: 0x00RRGGBB, or THEME_DESK_THEME (theme.h) */
 void desk_bar_group(int how);           /* [desktop] group: the task bar's buttons by program (WG_) */
 void desk_quiet(int on);

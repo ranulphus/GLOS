@@ -55,7 +55,7 @@ int app_main(int argc, char **argv);
 #define HW_POPUP    8
 #define HW_DESKTOP  16
 #include "../../kernel/wm/theme.c"      /* the built-in themes, as the kernel has them (themes[], theme_find) */
-static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else GLOS_HOST_THEME's, or Slate */
+static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else GLOS_HOST_THEME's, or Classic */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND };
 struct hev {
@@ -1309,7 +1309,7 @@ int glos_theme(struct glos_theme *t)
         th = theme_find(v);                                             /* sets it before the app starts) */
     if (!th) {
         const char *e = getenv("GLOS_HOST_THEME");
-        th = e && theme_find(e) ? theme_find(e) : theme_find("slate");
+        th = e && theme_find(e) ? theme_find(e) : theme_find(THEME_DEFAULT);
     }
     memset(t, 0, sizeof *t);
     t->size = sizeof *t;
@@ -1322,6 +1322,11 @@ int glos_theme(struct glos_theme *t)
     t->text = th->text;
     if (config_get("desktop", "text", v, sizeof v) >= 0)        /* ([desktop] text: the UI's text size) */
         t->text = !strcmp(v, "small") ? 0 : !strcmp(v, "large") ? 2 : 1;
+    t->frame = th->style.frame, t->title_fill = th->style.fill, t->title_align = th->style.centre;     /* (2.27) */
+    t->bevel = th->style.bevel, t->corner = th->style.corner, t->shadow = th->style.shadow, t->face = th->style.face;
+    t->effects = 0;                             /* (the host draws no windows' corners or shadows) */
+    for (i = 0; i < 8; i++)
+        t->colour2[i] = i < THEME_ROLES2 ? th->colour2[i] : 0;
     return 0;
 }
 

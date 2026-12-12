@@ -94,7 +94,10 @@ It is built in phase C, after API 2.0 (phase B). The apps move to it in phases E
   the same time).
 - **8-bit desktops:** a theme's colours must be in the palette's cube there, as D7 has them today. A theme with
   others is shown with the nearest; the Control Panel warns.
-- **The built-in themes** (shell.md): Slate, a dark one and a high-contrast one.
+- **The built-in themes** (shell.md): Slate, a dark one and a high-contrast one. Since the owner's overhaul
+  (2026-12-12, API 2.27): Classic (a fresh GLOS's), Terminal, Synthwave and Ninety-Eight, each with a style besides
+  its colours (below, "Themes' styles"); Slate, Dark and High contrast went. Terminal is GLOS's dark theme
+  (GLOS_THEME_DARK), Synthwave its high-contrast one (GLOS_THEME_CONTRAST: every text 7:1 on its ground).
 
 ### 6. Fonts (grown)
 
@@ -904,3 +907,33 @@ widget now draws, and each such change is looked at before its goldens are made 
    plans say.
 2. **Resource files:** a text of nested blocks, like Delphi's DFM text form.
 3. **Built-in themes:** Slate, a dark theme and a high-contrast one, all within the 8-bit palette's cube.
+
+## Themes' styles (2026-12-12, the owner's overhaul; API 2.27)
+
+The owner asked for an aesthetic overhaul with looks to choose between in the Control Panel, and chose (2026-12-12):
+a style layer on the themes, four themes (Classic, in the spirit of the late-90s classics, GLOS's own drawing, the
+default; Terminal, a hacker's green on black; Synthwave, neon on indigo; Ninety-Eight, a late-90s office desktop,
+again GLOS's own), Slate, Dark and High contrast dropped, and effects automatic with a switch.
+
+- **A theme's style** (kernel/wm/theme.c, theme.h): the window's border (flat, bevelled, ridged), the active title
+  bar's fill (solid, ribs, a gradient, scan lines), its title centred or not, the widgets' bevel (flat, GLOS's first
+  raised look, soft and rounded, deep and square), windows' corners' radius and shadows' size, the UI's face (sans,
+  mono), and more roles: a bevel's light, the title bar's second colour, the desktop's second (a gradient), a neon
+  glow, shadows'. Each theme has its own frame sizes: a change frames every window again round its client area
+  (wm_sizes), the placed ones placed again.
+- **The window manager** (kernel/wm/wm.c) draws frames, title bars, their boxes and the task bar by it; with
+  effects on, windows' corners rounded and their shadows (gfx_shade: darkened in place at 16 and 32 bits, a
+  checkerboard at 8), composed bottom up in each piece of what changed, every damage grown by the shadow and the
+  corner (GLOS's review). Hit-testing is the frame's rectangle less its rounded-off corners (wm.c's cut_corner,
+  the drawing's own arc): a press in a cut-off corner, or on a shadow past a resizable window's grab (3 pixels
+  beside its frame, which still sizes it), is the window's beneath (wm_test's effects).
+- **The toolkit** draws its boxes by the bevel and its text in the theme's face; apps get the style from SETTINGS's
+  THEME (2.27's fields at the struct's end; an older GLOS's apps keep GLOS's first look). Files draws Synthwave's
+  desktop as a gradient.
+- **[desktop] effects** auto, on or off: auto draws corners and shadows with 16 or 32 bits of colour on a PC whose
+  CPU rating (CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) is 3 or more, a fast Pentium III's; not yet rated,
+  off (GLOS's review: a PII-233 is a P6 too; the line to be set from a Pentium II/III bench's sample of the
+  bottom-up compose). On by hand for anyone who likes them on a slower PC.
+- **Tests** run on Classic (Loop A's native runs set [desktop] theme = classic unless a case says, LOOPA_THEME
+  another; the host shim's default): theme-terminal, theme-synthwave, theme-ninety-eight and theme-change show the
+  gallery in each.

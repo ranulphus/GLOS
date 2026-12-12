@@ -32,8 +32,23 @@ int wall_load(int w, int h)
    the theme's colour. */
 void wall_draw(struct gfx_surface *s, int ox, int oy, int w, int h)
 {
-    if (wall && wall_w == w && wall_h == h)
+    unsigned a = GUI_ROLE(GLOS_ROLE_DESK), b = gui_theme.colour2[GLOS_ROLE2_DESK2];
+    int y, k;
+    if (wall && wall_w == w && wall_h == h) {
         gfx_image(s, ox, oy, wall, wall_w, wall_h, (unsigned)wall_w);
-    else
-        gfx_fill(s, ox, oy, w, h, GUI_ROLE(GLOS_ROLE_DESK));
+        return;
+    }
+    if (b == a || (b >> 24) || h < 2 || gui_theme.title_fill != GLOS_FILL_GRADIENT) {
+        gfx_fill(s, ox, oy, w, h, a);           /* (the theme's colour: a gradient only with a theme of gradients,
+                                                   synthwave's, 2.27; [desktop] colour makes DESK2 the same) */
+        return;
+    }
+    for (y = 0; y < h; y++) {                   /* from the desktop's colour at the top to DESK2 at the bottom */
+        unsigned c = 0;
+        for (k = 0; k < 24; k += 8) {
+            int ca = (int)(a >> k & 255), cb = (int)(b >> k & 255);
+            c |= (unsigned)(ca + (cb - ca) * y / (h - 1)) << k;
+        }
+        gfx_fill(s, ox, oy + y, w, 1, c);
+    }
 }
