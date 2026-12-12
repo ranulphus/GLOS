@@ -1,8 +1,9 @@
-; GLOS.EXE's resident stub (docs/supervisor.md §2.2): everything of GLOS
-; that must stay in conventional memory once the kernel runs. It is written
-; to run from any segment (all data through CS, no segment fixups), because
-; going resident copies it down to the paragraph after GLOS.EXE's PSP and
-; frees the rest of GLOS.EXE: the C code, its runtime and its data.
+; The loader's resident stub (docs/supervisor.md §2.2; GLOSLDR.SYS, built
+; with loader/main.c): everything of GLOS that must stay in conventional
+; memory once the kernel runs. It is written to run from any segment (all
+; data through CS, no segment fixups), because going resident copies it down
+; to the paragraph after the loader's PSP and gives the rest of the loader to
+; the kernel's DOS: the C code, its runtime and its data.
 ;
 ; Far procedures for the C code, before going resident:
 ;   unsigned long pm_enter(unsigned gdtr, unsigned long cr3, unsigned long src,
@@ -21,17 +22,17 @@
 ;       raises #UD there). LEAVE comes back through _pm_ret, in real mode.
 ;   void stub_resident(void)
 ;       does not return: copies the stub down, tells the kernel (RESIDENT),
-;       continues in the copy, shrinks GLOS.EXE's memory block to the PSP and
-;       the stub, installs the master environment the C code staged (as the
-;       shell), and from then on runs what the kernel says (NEXT): EXEC the
-;       program in stub_data, report how it ended, ask again; or, headless
-;       with nothing to run, halt until an interrupt and ask again. When the
-;       kernel leaves, _pm_ret ends here too: A20 and XMS as found, the
-;       GLOS-EXIT line on COM1, INT 21h 4Ch with the kernel's code (31h,
-;       the PSP kept, when a program hooked INT 2Fh over GLOS); as the
-;       shell, COMSPEC with the fallback tail instead, again and again.
-;       With realmode set there is no kernel at all: the same, without the
-;       kernel calls (the shell's fallback when GLOS can't start).
+;       continues in the copy, shrinks the loader's memory block to the PSP
+;       and the stub, installs the master environment the C code staged (as
+;       the shell), and from then on runs what the kernel says (NEXT): EXEC
+;       the program in stub_data, report how it ended, ask again; or, with
+;       nothing to run, halt until an interrupt and ask again. When the kernel
+;       leaves, _pm_ret ends here too: A20 as found, the GLOS-NATIVE and
+;       GLOS-EXIT lines on COM1, and the PC stopped, or with code 200 (glos
+;       restart) GLOS started again from its boot sector (native_end). There
+;       is no DOS under GLOS to go back to: GLOS.EXE's ways back to one (4Ch,
+;       31h with the PSP kept, COMMAND.COM as the shell's fallback) went with
+;       hosted mode's end, step 7c.
 ; Entry points for the kernel and programs (offsets in bootinfo):
 ;   _glos_xms_entry  the XMS entry under GLOS: five bytes for hooks, then the
 ;                    ARPL at _glos_bp_xms; the kernel serves the call and
@@ -55,25 +56,29 @@ GLOSSTUB segment para public 'STUB' use16
 stub_start:
 
 ; ---- what the C code fills in (struct stub_data, include/glos/bootinfo.h)
+; (Its fields and their offsets stay as they were: the kernel takes some by offsetof. Those marked unused have
+; been since hosted mode's end, step 7c: the loader leaves them 0 and the stub reads them no more.)
 _stub_data label byte
-sd_mode         db      0               ; 1: XMS mode
+sd_mode         db      0               ; unused since hosted mode's end (step 7c): was 1 in XMS mode
 sd_a20init      db      0               ; A20 was on when GLOS started
 sd_resident     db      0               ; set once resident: _pm_ret then exits
-sd_nxms         db      0
-sd_shell        db      0               ; GLOS is the DOS shell: it never ends
-sd_realmode     db      0               ; no kernel: EXEC path/tail again and again
+sd_nxms         db      0               ; unused since hosted mode's end (step 7c): XMS handles held
+sd_shell        db      0               ; 2: GLOS is the shell (every start but /ROUNDTRIP's)
+sd_realmode     db      0               ; unused since hosted mode's end (step 7c): was no kernel, EXEC path/tail again
 sd_extra        dw      0               ; paragraphs kept after the stub (the disk cache's block buffer)
-sd_xms          dd      0               ; the XMS driver's entry
-sd_handles      dw      4 dup (0)
+sd_xms          dd      0               ; unused since hosted mode's end (step 7c): the XMS driver's entry
+sd_handles      dw      4 dup (0)       ; unused since hosted mode's end (step 7c): XMS handles
 sd_env_src      dd      0               ; the master environment the C code staged
 sd_env_len      dw      0
 sd_env_paras    dw      0               ; 0: keep the environment we have
 sd_path         db      80 dup (0)      ; EXEC: the program, ASCIIZ
 sd_tail         db      128 dup (0)     ; EXEC: length, text, CR
-sd_comspec      db      80 dup (0)      ; the shell's fallback: COMSPEC ...
-sd_fbtail       db      64 dup (0)      ; ... with this tail
+sd_comspec      db      80 dup (0)      ; unused since hosted mode's end (step 7c) as the shell's fallback COMSPEC;
+                                        ; its last bytes are the kernel's (v86.c STUB_INT10 at 72, rmcall.c at 76)
+sd_fbtail       db      64 dup (0)      ; unused since hosted mode's end (step 7c): the fallback's tail
 sd_dregs        dw      9 dup (0)       ; NEXT 3: AX BX CX DX SI DI DS ES in, the same and FLAGS out
-sd_keep_psp     dw      0               ; leaving with INT 2Fh hooked over: the PSP stays, its 5Ch a JMP FAR
+sd_keep_psp     dw      0               ; unused since hosted mode's end (step 7c): the PSP kept (31h) at the way
+                                        ; back to DOS (the kernel's int2f_unhook may still set it)
 sd_vbe_list     dw      128 dup (0)     ; display modes M7: the VBE mode list a DPMI program is shown (the BIOS's
                                         ; numbers and GLOS's own), 0FFFFh at its end
 sd_boot_dl      db      0               ; a native start's disk (the BIOS's number) and its volume's first sector:
@@ -109,8 +114,6 @@ msg_exit        db      'GLOS-EXIT code=', 0
 msg_nend        db      'GLOS-NATIVE end mode=', 0
 msg_a20         db      ' a20=', 0
 msg_crlf        db      13, 10, 0
-msg_noshell     db      'GLOS-SHELL error=cannot-run', 13, 10
-                db      'GLOS is not running, and there is no DOS COMMAND.COM to go on with: restart the PC.', 13, 10, 0
 
 ; ---- pm_enter
 _pm_enter proc far
@@ -303,8 +306,6 @@ _stub_resident proc far
         xor     di, di
         mov     cx, offset _stub_end
         rep     movsb                   ; downwards: the source lies above its copy
-        cmp     cs:sd_realmode, 0
-        jne     moved
         mov     ax, GLOS_CALL_RESIDENT  ; from here, where the kernel knows the stub
         movzx   ebx, bx
         call    kcall
@@ -342,8 +343,6 @@ next:
         mov     cs:save_ss, ss
         mov     cs:save_sp, sp
         mov     cs:save_ds, ds
-        cmp     cs:sd_realmode, 0
-        jne     exec
         mov     ax, GLOS_CALL_NEXT
         call    kcall                   ; EAX = 1: EXEC sd_path with sd_tail
         cmp     eax, 3
@@ -470,13 +469,7 @@ _glos_detached label near
 cannot:
         movzx   ebx, ax
         or      ebx, 10000h
-        cmp     cs:sd_realmode, 0
-        je      next
-        mov     si, offset msg_noshell  ; no kernel and no COMMAND.COM: nothing more to do
-        call    puts
-halt:   sti
-        hlt
-        jmp     halt
+        jmp     next
 
 ; The master environment, as the shell: a block just above the stub, filled
 ; with what the C code staged in its (now free, still intact) data, and then
@@ -517,48 +510,24 @@ se_done:
         ret
 set_env endp
 
-; ---- the end: back in real mode, interrupts off, EAX = the kernel's code
+; ---- the end: back in real mode, interrupts off, EAX = the kernel's code. No DOS to go back to, and the
+; vectors GLOS's own DOS and its programs set are no one's now: interrupts stay off to the end (nothing after
+; needs them: COM1, INT 10h's teletype, the KBC's reset).
 stub_exit:
         mov     cs:exit_code, al
         mov     ax, cs
         mov     ds, ax
         mov     ss, ax
         mov     sp, offset stub_stack_top
-        cmp     sd_shell, 2             ; a native boot: no DOS to go back to, and the vectors GLOS's own DOS and
-        je      exit_quiet              ; its programs set are no one's now: interrupts stay off to the end
-        sti                             ; (nothing after needs them: COM1, INT 10h's teletype, the KBC's reset)
-exit_quiet:
         assume  ds:GLOSSTUB
-        cmp     sd_mode, 1
-        jne     raw_a20
-        mov     ah, 06h                 ; XMS: local A20 disable, then each block
-        call    dword ptr sd_xms
-        movzx   si, sd_nxms
-xms_next:
-        or      si, si
-        jz      report
-        dec     si
-        mov     bx, si
-        shl     bx, 1
-        push    si
-        mov     dx, sd_handles[bx]
-        push    dx
-        mov     ah, 0Dh                 ; unlock
-        call    dword ptr sd_xms
-        pop     dx
-        mov     ah, 0Ah                 ; free
-        call    dword ptr sd_xms
-        pop     si
-        jmp     xms_next
-raw_a20:
-        cmp     sd_a20init, 0
+        cmp     sd_a20init, 0           ; A20 as GLOS found it
         jne     report
         cli
         in      al, 92h                 ; fast A20 off, never the reset bit
         and     al, 0FCh
         out     92h, al
         call    a20_test
-        jz      a20_done
+        jz      report
         call    kbc_wait
         mov     al, 0D1h
         out     64h, al
@@ -566,15 +535,9 @@ raw_a20:
         mov     al, 0DDh
         out     60h, al
         call    kbc_wait
-a20_done:
-        cmp     sd_shell, 2
-        je      report
-        sti
 report:
-        cmp     sd_shell, 2             ; a native boot: the screen GLOS leaves, the BIOS's video mode (as VMODE
-        jne     report_exit             ; says it after GLOS.EXE under a DOS), first; the loader's C code that
-        mov     si, offset msg_nend     ; said it there never runs again once the stub is resident (2026-11-25)
-        call    puts
+        mov     si, offset msg_nend     ; the screen GLOS leaves, the BIOS's video mode, first (the loader's C code
+        call    puts                    ; never runs again once the stub is resident: 2026-11-25)
         push    es
         mov     ax, 40h
         mov     es, ax
@@ -583,7 +546,6 @@ report:
         call    puthex
         mov     si, offset msg_crlf
         call    puts
-report_exit:
         mov     si, offset msg_exit
         call    puts
         mov     al, exit_code
@@ -598,46 +560,6 @@ a20_put:
         call    putc
         mov     si, offset msg_crlf
         call    puts
-        cmp     sd_shell, 2             ; a native boot: nothing is under GLOS to go back to
-        je      native_end
-        cmp     sd_shell, 0
-        jne     shell_on
-        cmp     sd_keep_psp, 0          ; INT 2Fh hooked over GLOS: PSP:5Ch is a JMP FAR on down the
-        jne     keep_psp                ; chain now, and the hooker still calls it
-        mov     al, exit_code
-        mov     ah, 4Ch
-        int     21h
-keep_psp:                               ; so the PSP alone stays resident: its files closed (a TSR's stay
-        mov     bx, 5                   ; open), the environment and the stub given back
-close_next:
-        mov     ah, 3Eh
-        int     21h                     ; (a handle that isn't open: an error, nothing more)
-        inc     bx
-        cmp     bx, 20
-        jb      close_next
-        mov     es, psp_seg
-        xor     ax, ax
-        xchg    ax, es:[2Ch]
-        or      ax, ax
-        jz      env_done
-        mov     es, ax
-        mov     ah, 49h
-        int     21h
-env_done:
-        mov     ax, cs
-        mov     bx, psp_seg
-        add     bx, 10h
-        cmp     ax, bx
-        je      keep_now                ; the stub follows the PSP in its block: 31h gives it back
-        push    cs
-        pop     es
-        mov     ah, 49h                 ; a block of its own (the stub copied down through 48h): unused
-        int     21h                     ; from here to the 31h
-keep_now:
-        mov     dx, 10h                 ; 256 bytes, the PSP
-        mov     al, exit_code
-        mov     ah, 31h
-        int     21h
 ; A native boot's end (GLOSLDR.SYS started GLOS: docs/v1/native-dos.md): with code 200 (glos restart) GLOS
 ; starts again without the BIOS (the owner's choice, 2026-12-10: p4cuda's GRUB starts Ubuntu by default, so a reset
 ; never came back to GLOS): the kernel has put the vectors and the BIOS's data (0000h-04FFh) back as it found them
@@ -850,21 +772,6 @@ ns_halt:
         hlt
         jmp     ns_halt
 msg_stopped     db      13, 10, 'GLOS has stopped. It is safe to switch this PC off.', 13, 10, 0
-shell_on:                               ; the shell never ends: COMMAND.COM from now on
-        push    cs
-        pop     es
-        cld
-        mov     si, offset sd_comspec
-        mov     di, offset sd_path
-        mov     cx, 80
-        rep     movsb
-        mov     si, offset sd_fbtail
-        mov     di, offset sd_tail
-        mov     cx, 64
-        rep     movsb
-        mov     sd_realmode, 1
-        mov     ebx, 0FFFFFFFFh
-        jmp     next
         assume  ds:nothing
 
 ; ZF clear when A20 is on: 0000:0500 and FFFF:0510 are different bytes.

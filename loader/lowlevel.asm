@@ -1,4 +1,4 @@
-; GLOS.EXE: the transient parts of the loader that need 32-bit registers or
+; The loader's (GLOSLDR.SYS's) transient parts that need 32-bit registers or
 ; privileged instructions (Open Watcom wasm, small model, __cdecl). The mode
 ; switch and everything the kernel calls back into are in stub.asm.
 ;

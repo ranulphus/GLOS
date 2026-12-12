@@ -1,6 +1,9 @@
-/* GLOS boot contract, version 1 (docs/supervisor.md §2): what GLOS.EXE (16-bit,
- * Open Watcom) hands the kernel (32-bit, gcc). Every field is 32 bits or an
- * array of them, so both compilers lay it out the same way. */
+/* GLOS boot contract, version 1 (docs/supervisor.md §2): what the loader (GLOSLDR.SYS,
+ * 16-bit, Open Watcom) hands the kernel (32-bit, gcc). Every field is 32 bits or an
+ * array of them, so both compilers lay it out the same way. Fields GLOS.EXE alone
+ * filled (the loader's DOS build, gone at hosted mode's end, step 7c) are kept where
+ * they were, with the same version, and marked unused: the kernel refuses a version or
+ * size it doesn't know, and a new loader must still start the kept previous kernel. */
 #ifndef GLOS_BOOTINFO_H
 #define GLOS_BOOTINFO_H
 
@@ -28,8 +31,8 @@ typedef unsigned int   bi_u32;
 #define BI_MEM_FREE      1                      /* usable by GLOS */
 #define BI_MEM_RESERVED  2
 
-#define BI_MODE_RAW      0                      /* no XMS driver: GLOS owns extended memory */
-#define BI_MODE_XMS      1                      /* GLOS owns the XMS blocks it locked */
+#define BI_MODE_RAW      0                      /* no XMS driver: GLOS owns extended memory (the loader's, always) */
+#define BI_MODE_XMS      1                      /* GLOS owns the XMS blocks it locked (GLOS.EXE's; none since 7c) */
 
 /* Command-line flags. */
 #define BI_F_ROUNDTRIP   0x0001                 /* /ROUNDTRIP: tick for a second, report, return */
@@ -41,7 +44,7 @@ typedef unsigned int   bi_u32;
 #define BI_F_AGENT       0x0040                 /* headless: SSH commands run in DOS (no mode option, or /AGENT) */
 #define BI_F_DPMITRACE   0x0080                 /* /DPMITRACE: every INT 31h call and its result on COM1 */
 #define BI_F_DIRECT      0x0100                 /* /DIRECT: every session in direct mode (M4e: the gate's runs) */
-#define BI_F_OWNCMD      0x0800                 /* GLOS's own COMMAND.COM is beside GLOS.EXE (S4c) */
+#define BI_F_OWNCMD      0x0800                 /* GLOS's own COMMAND.COM is beside GLOS's files (S4c) */
 #define BI_F_NOCARD      0x0400                 /* [net] card = off: no network card is looked for */
 #define BI_F_VERBOSE     0x0200                 /* /VERBOSE: the kernel's log lines on the text screen too */
 #define BI_F_NATIVE      0x1000                 /* GLOSLDR.SYS started GLOS: no DOS in the system VM (native boot) */
@@ -136,14 +139,15 @@ struct bootinfo {
     bi_u32 vm_state_off;                        /* save_ss, save_sp, save_ds (words) there */
     bi_u32 bp_call_off;                         /* the ARPL of glos_call() */
     bi_u32 bp_xms_off;                          /* the ARPL of the XMS entry point (entry + 5) */
-    bi_u32 sda;                                 /* DOS's swappable data area (linear), 0 unknown */
+    bi_u32 sda;                                 /* DOS's swappable data area (linear), 0 unknown (the loader's 0: the
+                                                   kernel's own DOS sets it, vdos.c) */
     bi_u32 kill_off, kill_sp;                   /* _glos_kill and its stack's top, in the code segment */
-    bi_u32 xms_ver, xms_rev, xms_hma;           /* XMS mode: the driver's function 00h (AX, BX, DX) */
-    bi_u32 hma_used;                            /* XMS mode: the HMA was taken (DOS=HIGH) */
-    bi_u32 xms_table;                           /* XMS mode: INT 2Fh 4309h's handle table (linear), 0 none */
+    bi_u32 xms_ver, xms_rev, xms_hma;           /* unused since hosted mode's end (step 7c): XMS mode's 00h */
+    bi_u32 hma_used;                            /* unused since hosted mode's end (step 7c): XMS mode's HMA taken */
+    bi_u32 xms_table;                           /* unused since hosted mode's end (step 7c): XMS mode's handles */
     /* M3 */
-    bi_u32 indos;                               /* DOS's InDOS flag (linear) */
-    bi_u32 lol;                                 /* DOS's List of Lists (INT 21h 52h, linear), 0 unknown */
+    bi_u32 indos;                               /* DOS's InDOS flag (linear) (as sda: the kernel's own DOS's) */
+    bi_u32 lol;                                 /* DOS's List of Lists (INT 21h 52h, linear), 0 unknown (as sda) */
     bi_u32 font16, font14, font8, font8hi;      /* the video BIOS's 8x16, 8x14 and 8x8 (two halves) fonts */
     /* M4a: the DPMI host's real-mode side, in the stub's segment */
     bi_u32 bp_dpmi_off, bp_nest_off, bp_raw_off;        /* mode switch, nested-call return, raw switch */
@@ -156,8 +160,8 @@ struct bootinfo {
     /* M3: GLOS as the shell (BI_F_SHELL) */
     char comspec[80];                           /* COMMAND.COM, for batch files and the console (and the agent's) */
     char autoexec[80];                          /* run first through COMSPEC /C; empty: none */
-    char console[128];                          /* then, again and again, COMSPEC /C this; empty: COMSPEC */
-    /* M3: KEYS\ beside GLOS.EXE, read at start (the kernel has no files yet) */
+    char console[128];                          /* unused since hosted mode's end (step 7c): [shell] console */
+    /* M3: KEYS\ in GLOS's folder, read at start (the kernel has no files yet) */
     unsigned char seed[32];                     /* KEYS\SEED.BIN: entropy from the last run */
     bi_u32 seed_len;
     char hostkey[1024];                         /* KEYS\HOSTKEY: OpenSSH private key (ed25519, unencrypted) */
@@ -173,12 +177,12 @@ struct bootinfo {
     bi_u32 sb_irq, sb_dma8, sb_dma16;           /* M8: BLASTER's (or [sound] blaster's) I, D and H; FFh: not given */
     bi_u32 sound_rate;                          /* M8: [sound] rate = HZ (0: 22050) */
     bi_u32 sound_flags;                         /* M8: BI_SOUND_ */
-    char cfg_path[80];                          /* M9: GLOS.CFG (beside GLOS.EXE), which the kernel keeps and writes */
+    char cfg_path[80];                          /* M9: GLOS.CFG (in GLOS's folder), which the kernel keeps and writes */
     /* version 5: the disk cache (docs/disk-cache.md) */
     bi_u32 cache_mode;                          /* BI_CACHE_*: [cache] enabled, or /CACHE= */
     bi_u32 cache_size_mb;                       /* [cache] size: 0 auto */
     bi_u32 cache_paras;                         /* paragraphs kept after the resident stub: the block buffer */
-    bi_u32 smartdrv;                            /* 1 if SMARTDRV answered INT 2Fh 4A10h when GLOS started */
+    bi_u32 smartdrv;                            /* unused since hosted mode's end (step 7c): SMARTDRV was there */
     bi_u32 n_disks;
     struct bi_disk disks[BI_DISKS];             /* the BIOS's hard disks, 80h on, as INT 13h describes them */
     /* version 6: upper memory (docs/upper-memory.md) */
@@ -191,8 +195,8 @@ struct bootinfo {
     bi_u32 cable_com;                           /* 1 to 4: COM1 to COM4; 17 to 19: LPT1 to LPT3 (a parallel cable) */
     bi_u32 cable_baud;                          /* 0: 115200 */
     /* version 9 */
-    bi_u32 boot_drive;                          /* the drive DOS started from, as DOS says it (INT 21h 3305h): 1 A:,
-                                                   3 C:; 0: it doesn't say */
+    bi_u32 boot_drive;                          /* the drive GLOS started from: 1 A:, 3 C:; 0: not said (the letter of
+                                                   the loader's volume; GLOS.EXE's was DOS's INT 21h 3305h) */
     /* version 10 (phase F: the Devices page) */
     char dev_off[192];                          /* [devices] off as GLOS starts: the devices GLOS's drivers leave to
                                                    DOS (the network card's driver looks before the kernel has read
@@ -200,7 +204,7 @@ struct bootinfo {
     /* version 11: GLOS's own IDE driver (docs/v1/native-dos.md, N1c) */
     bi_u32 cache_driver;                        /* [cache] driver: 0 bios, 1 glos, 2 glos-read (its reads only) */
     /* version 12: a native boot's disk (docs/v1/native-dos.md, the BIOS's disks) */
-    bi_u32 boot_dl;                             /* the BIOS's number of the disk GLOSLDR.SYS came from; 0: GLOS.EXE's */
+    bi_u32 boot_dl;                             /* the BIOS's number of the disk GLOSLDR.SYS came from */
     bi_u32 boot_if;                             /* how the BIOS reaches it, where it says (INT 13h 48h, EDD 3.0's
                                                    interface type): BI_IF_* */
     /* version 13: ... and that disk as the BIOS describes it (spt 0 and no BI_DISK_PARAMS: not said). A BIOS may
@@ -249,23 +253,28 @@ struct bootinfo {
 #define BI_DISPLAY_NOACCEL 1u                   /* [display] accel = off: the CPU draws the desktop, on a Matrox card too */
 
 /* The resident stub's data (loader/stub.asm), at offset 0 of its segment.
-   Byte arrays and naturally aligned fields only: no compiler pads it. */
+   Byte arrays and naturally aligned fields only: no compiler pads it. The kernel
+   takes some fields by offsetof: those GLOS.EXE alone used stay where they were,
+   marked unused (step 7c), and the loader leaves them 0. */
 struct stub_data {
-    unsigned char mode, a20init, resident, nxms;        /* mode 1: XMS */
-    unsigned char shell, realmode;                      /* realmode: no kernel, EXEC path/tail forever */
+    unsigned char mode, a20init, resident, nxms;        /* mode, nxms: unused since hosted mode's end (step 7c) */
+    unsigned char shell, realmode;                      /* shell 2: GLOS is the shell; realmode: unused (step 7c) */
     unsigned short extra_paras;                 /* kept after the stub when it goes resident (the cache's buffer) */
-    bi_u32 xms;                                 /* far pointer: the XMS driver's entry */
-    unsigned short handles[4];
+    bi_u32 xms;                                 /* unused since hosted mode's end (step 7c): the XMS driver's entry */
+    unsigned short handles[4];                  /* unused since hosted mode's end (step 7c): XMS handles */
     bi_u32 env_src;                             /* far pointer: the master environment to install */
     unsigned short env_len, env_paras;          /* its bytes; the block to allocate (0: keep ours) */
     char path[80];                              /* EXEC: the program, ASCIIZ */
     unsigned char tail[128];                    /* EXEC: length, text, CR */
-    char comspec[80];                           /* the shell's fallback: COMSPEC ... */
-    unsigned char fbtail[64];                   /* ... with this tail (length, text, CR) */
+    char comspec[80];                           /* unused since hosted mode's end (step 7c) as the shell's fallback
+                                                   COMSPEC; its end the kernel's own (v86.c STUB_INT10 at 72,
+                                                   dpmi/rmcall.c at 76) */
+    unsigned char fbtail[64];                   /* unused since hosted mode's end (step 7c): the fallback's tail */
     unsigned short dregs[9];                    /* NEXT 3: INT 21h with AX BX CX DX SI DI DS ES; then
                                                    what came back, and FLAGS (the DOS server) */
-    unsigned short keep_psp;                    /* leaving: INT 2Fh hooked over, so the PSP stays (31h) with
-                                                   the pass-through at PSP:5Ch (kernel/vm/v86.c int2f_unhook) */
+    unsigned short keep_psp;                    /* unused since hosted mode's end (step 7c), the stub reads it no
+                                                   more: leaving to DOS with INT 2Fh hooked over, the PSP kept (31h)
+                                                   with the pass-through at PSP:5Ch (kernel/vm/v86.c int2f_unhook) */
     unsigned short vbe_list[128];               /* display modes M7: the VBE mode list (4F00h's VideoModePtr) a
                                                    DPMI program is shown, the BIOS's numbers and GLOS's own, 0FFFFh
                                                    at its end (kernel/gfx/display.c display_vbe) */

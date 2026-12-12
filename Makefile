@@ -1,8 +1,8 @@
 # GLOS (Graphics Library Operating System, for DOS). See PRD.md.
 #
 #   make                build/kernel/GLOSK.BIN (the kernel), build/ow/GLOSLDR.SYS (the loader GLOS's own boot code
-#                       starts, with no DOS) and build/glos/COMMAND.COM (build/ow/GLOS.EXE too, until the loader's
-#                       DOS build goes: hosted mode's end, docs/v1/native-dos.md)
+#                       starts, with no DOS) and build/glos/COMMAND.COM (no GLOS.EXE since hosted mode's end, step
+#                       7c: docs/v1/native-dos.md)
 #   make check-deps     RetroGPU's checkout is there (RETROGPU: its harness and HAL, built from its main)
 #   make host-test      kernel code's host tests (in the dev container)
 #   make ssh-test       the SSH layer on host sockets against OpenSSH's ssh (M3)
@@ -77,8 +77,8 @@ WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
 .PHONY: glosbench loopa-qemu-serial loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
-all: build/ow/GLOS.EXE build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS:
-                                                # in every install, for DISK n INSTALL p's upgrade)
+all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader with no DOS: in every
+                                                # install, for DISK n INSTALL p's upgrade)
 
 help:
 	@sed -n '3,/^[^#]/p' Makefile | grep '^#' | sed 's/^# //'
@@ -567,31 +567,9 @@ ssh-test: build/host/sshd build/host/sshc_test
 ssh-pq-test: build/host/sshd build/host/sshc_test
 	$(Q)tests/host/sshpq_test.sh build/host/sshd build/host/sshc_test
 
-# ---- GLOS.EXE: the 16-bit loader (Open Watcom, small model) ----------------
-LOADER_C   := loader/main.c
-LOADER_ASM := loader/lowlevel.asm loader/stub.asm
-build/ow/obj16/%.obj: loader/%.c include/glos/bootinfo.h include/glos/config.h build/build_id
-	@mkdir -p $(dir $@)
-	$(Q)echo "  WCC16   $<"
-	$(Q)$(WCC16) -bt=dos -ms -3 -os -zq -we -iinclude -dGLOS_BUILD="\"$(BUILD_ID)\"" -dINFL_FAR=far -fo=$@ $<
-build/ow/obj16/%.obj: loader/%.asm
-	@mkdir -p $(dir $@)
-	$(Q)echo "  WASM    $<"
-	$(Q)$(OWENV) $(OWBIN)/wasm -q -fo=$@ $<
-build/ow/obj16/cfg.obj build/ow/obj16/tz.obj: build/ow/obj16/%.obj: sdk/config/%.c include/glos/config.h include/glos/tz.h
-	@mkdir -p $(dir $@)
-	$(Q)echo "  WCC16   $<"
-	$(Q)$(WCC16) -bt=dos -ms -3 -os -zq -we -iinclude -fo=$@ $<
-build/ow/obj16/main.obj build/ow/obj16/inflate.obj: loader/inflate.h
-build/ow/GLOS.EXE: build/ow/obj16/main.obj build/ow/obj16/lowlevel.obj build/ow/obj16/stub.obj build/ow/obj16/cfg.obj \
-                   build/ow/obj16/tz.obj build/ow/obj16/inflate.obj
-	$(Q)echo "  WLINK   $@"
-	$(Q)$(WLINK) system dos option quiet option stack=4k option map=build/ow/GLOS.map name $@ \
-	  file build/ow/obj16/main.obj,build/ow/obj16/lowlevel.obj,build/ow/obj16/stub.obj,build/ow/obj16/cfg.obj \
-	  file build/ow/obj16/tz.obj,build/ow/obj16/inflate.obj
-
-# ---- GLOSLDR.SYS: the same loader with no DOS under it (-dNATIVE; docs/v1/native-dos.md, native boot): GLOS's
-# boot sector loads it at 0060:0000h; its first 512 bytes (loader/nprelude.S) run the .EXE after them in place.
+# ---- GLOSLDR.SYS: the 16-bit loader (Open Watcom, small model) with no DOS under it (docs/v1/native-dos.md, native
+# boot): GLOS's boot sector loads it at 0060:0000h; its first 512 bytes (loader/nprelude.S) run the .EXE after them
+# in place. (-dNATIVE: the loader's only build since GLOS.EXE, its DOS build, went at hosted mode's end, step 7c)
 NATIVE_OBJS := build/ow/native/nstart.obj build/ow/native/main.obj build/ow/native/nlib.obj build/ow/native/fatro.obj \
                build/ow/native/letters.obj \
                build/ow/native/lowlevel.obj build/ow/native/stub.obj build/ow/native/cfg.obj build/ow/native/tz.obj \
