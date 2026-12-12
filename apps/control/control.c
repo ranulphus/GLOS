@@ -142,6 +142,12 @@ static const char *const titles[] = { GUI_N("Display"), GUI_N("Input"), GUI_N("J
                                                 /* (cfg_sections' order: one for each, or a page's title is read
                                                    past the end, as [boot]'s was: the search crashed, 2026-11-25) */
 _Static_assert(sizeof titles / sizeof titles[0] == 22, "a title for each of cfg_sections");
+static const char *const page_icons[] = { "display", "keyboard", "joystick", "computer", "sound", "network",
+    "computer", "app-clock", "app-calendar", "drive", "computer", "desktop", "desktop", "display", "settings",
+    "app-terminal", "file", "file-program", "settings", "app-notepad", "key", "app-terminal" };
+                                                /* (2026-12-11) each page's icon in the list (the toolkit's colour
+                                                   icons: sdk/gui/icons/colour.list), in cfg_sections' order */
+_Static_assert(sizeof page_icons / sizeof page_icons[0] == 22, "an icon for each of cfg_sections");
 
 static char *dup(const char *s) { return s ? strcpy(malloc(strlen(s) + 1), s) : NULL; }
 
@@ -365,9 +371,14 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
         gui_size(c->w, 260, 56);
         gui_grow(c->w, 1);
     } else {
+        int padmap = !strcmp(k->section, "joystick") && !strcmp(k->key, "map");
         c->kind = W_FIELD;
         row = gui_row(form, k->label, &c->label);
-        c->w = gui_field(row, k->type == CFG_NUMBER ? 8 : k->max >= field_chars ? field_chars : (int)k->max + 1);
+        c->w = gui_field(row, k->type == CFG_NUMBER ? 8 : padmap ? 22 : k->max >= field_chars ? field_chars
+                                                                         : (int)k->max + 1);
+        if (padmap)
+            padmap_add(row, c->w);              /* (the words found by moving and pressing: padmap.c; the field
+                                                   narrower for its button) */
     }
     return c;
 }
@@ -950,6 +961,7 @@ int main(int argc, char **argv)
     for (s = 0; cfg_sections[s]; s++) {
         const char *sec = cfg_sections[s];
         page = gui_tab(tabs, GUI_T(titles[s]));
+        gui_tabs_icon(tabs, s, gui_icon(page_icons[s], 0));
         if (!strcmp(sec, "open")) {
             types_page = s;
             gui_label(page, GUI_T("Kinds of file, and the program the file manager opens each with:"));
@@ -1038,6 +1050,7 @@ int main(int argc, char **argv)
                  argv[0]);
     /* A last page that is not one of GLOS.CFG's: the secrets store (status.c). */
     status_add_secrets(gui_tab(tabs, GUI_T("Secrets")));
+    gui_tabs_icon(tabs, s, gui_icon("lock", 0));          /* (the page just added: after cfg_sections' own) */
     help = gui_label(box, "");
     when_label = gui_label(box, "");
     row = gui_hbox(box, 6, 0);

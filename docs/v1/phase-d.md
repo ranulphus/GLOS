@@ -213,7 +213,16 @@ Each step is a branch, its tests, the gate, and a merge; the order is the one be
   names at most, six folders deep; walked again when the menu comes up five minutes or more after the last walk
   ended), kept in memory, not in a file. Two letters or more typed list up to eight files whose names have them,
   each with its folder; Enter opens one as Files opens any file.
-- **Not yet:** the tiles' groups and sizes. ("Recently added": further down.)
+- **Tiles' groups and sizes** (2026-12-11, the owner's "finish the shell"): the toolkit's tiles (`gui_tiles`,
+  sdk/gui/tiles.c): groups under their names, tiles small (a cell, the big icon, the name its tooltip) or medium (two
+  cells by two, the big icon over the name), packed in rows as wide as the pane, a group's tiles in their order
+  with small ones filling in beside medium ones; the arrows go to the nearest tile that way, across groups; a tile
+  dragged moves before another, to a group's end, or below the last group (a new group, "Group N"). Files keeps
+  `group` lines and `pin` lines with a size in START.CFG (an old file's pins: one group, medium); a group left
+  empty goes. A pinned entry's page: its tile small or medium, earlier or later in its group, to a new group, its
+  group named (typed in the search field, a page of its own: a dialog would take the menu away). Tests: host
+  `start-tiles` (small, a new group named, dragged into a group and below the last, the keys across groups, kept
+  and read again); `start`'s drag on the new tiles. ("Recently added": further down.)
 - **Power's three rows** run `glos exit`, `glos restart` and `glos reboot` as lines of GLOS's own shell (a
   `GLOS_RUN_SHELL` job; a job's command would be run as a program). Exit GLOS was proven by hand on Loop A
   (2026-11-17: Files as the shell, Ctrl+Esc, Alt+P, Enter: Files is asked to end and says so, GLOS exits with
@@ -616,20 +625,27 @@ The steps:
 |---|---|---|
 | **D1** the task bar | Window and group menus, grouping, Alt+Tab's strip in the order of use, the calendar, the volume's slider, the bar at the top or hidden | (nothing: a group's windows are one app's, with one icon, so the group menu stays text) |
 | **D2** the tray | GLOS's own icons (volume, network, pads, a remote session), its notifications (a pad, the network, an app not answering, a scheduled run that failed, a disk nearly full: the shell's), the overflow, the held count | (nothing) |
-| **D3** the Start menu | Apps, pins and tiles, the most used, search (apps, settings, files by name), Power, tiles dragged | Tiles' groups and sizes |
+| **D3** the Start menu | Apps, pins and tiles, the most used, search (apps, settings, files by name), Power, tiles dragged; tiles' groups and sizes (2026-12-11) | (nothing) |
 | **D4** the wallpaper | A picture in four styles, drawn by the shell | (its chooser and preview are D5's, done) |
-| **D5** the Control Panel | The page list and search; the desktop's look and Choose...; the card and its own modes; the network, USB and pads as they are; places to try keys, mouse and sound; the clock set by hand or by the server, the time zone by place; the services' list and the startup programs'; USB as a tree; the pads' mapping; the Secrets page (the store's state, Unlock, the master password in GLOS's own dialog) | A page of its own for the pads' mapping (today: one line of eight words); the shared secrets' grants as a list; icons in the list |
+| **D5** the Control Panel | The page list and search; the desktop's look and Choose...; the card and its own modes; the network, USB and pads as they are; places to try keys, mouse and sound; the clock set by hand or by the server, the time zone by place; the services' list and the startup programs'; USB as a tree; the pads' mapping; the Secrets page (the store's state, Unlock, the master password in GLOS's own dialog) | The shared secrets' grants as a list (the pads' mapping by pressing, and icons in the list: done 2026-12-11) |
 | **D6** savers | The kernel runs a saver's program and falls back to the blank one; STARS, PIPES, TEXT, OBJECTS and MAZE (the five of the plan), on any card and at 8, 16 and 32 bits (DOS-GL 1.7); the Control Panel's preview; the text saver's word, the savers' speed and detail | (the pipes' joints and such: not planned); their speed measured where the software renderer draws them |
 | **D7** background apps | `[services] run`, started again when they end, `glos services`, refused if no app | A folder or a user for each |
 | **D8** the task manager | Monitor's Services page with Stop and Start; Switch To; the Windows page with Go To; each app's share of the processor | Sessions and streams; SYS's structures for NET, AUDIO and USB |
 
 ### What is left, and how each is meant to be done (2026-11-18)
 
-- **Tiles' groups and sizes** (D3): the pins' lines of START.CFG gain a group's name and a size; the tiles' area
-  lays out by group. Not begun.
+- **Tiles' groups and sizes** (D3): done 2026-12-11 (D3 above): the toolkit's `gui_tiles`, START.CFG's `group`
+  lines and pins' sizes.
 - **The pads' mapping** (D5): done as a setting (`[joystick] map`, eight words: docs/gamepad.md "Sources and
-  mapping"; the Joystick page's Mapping line, beside the pads' picture that shows what each does). A page that
-  asks "press the button for A1" is not written.
+  mapping"; the Joystick page's Mapping line, beside the pads' picture that shows what each does). **By
+  pressing** (2026-12-11, `apps/control/padmap.c`): the Mapping line's "By pressing..." (Alt+B) opens Map a Pad, which
+  asks for each part in turn (joystick A's stick right, then down; B's the same or Skip; the buttons A1, A2, B1,
+  B2, or Skip), reads the pads ten times a second (the axis furthest from where it rested, turned round if it went
+  the other way; the button newly down), waits for each to be let go, and puts the eight words in the field, which
+  the page's OK or Apply keeps. Tests: host `control-padmap` (the shim's pad: lx, -ly, skips, buttons 3 and 1).
+- **Icons in the Control Panel's list** (D5, 2026-12-11): the toolkit's tabs take an icon before a page's title
+  (`gui_tabs_icon`, kept with its page when it moves; strip and list styles); each page has one of the colour
+  set's (the Secrets page the lock).
 - **USB as a tree** (D5): done from SYS's USB text, which has each device's place (the root port, `.N` a hub's
   port more, `:N` another interface): the controller, the hubs and what is plugged into each, by kind and id,
   and under the tree the chosen one's address, speed, reports and errors. Made again only when what is plugged

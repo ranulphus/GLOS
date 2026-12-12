@@ -326,6 +326,9 @@ struct gui_widget *gui_tabs(struct gui_widget *parent);
 struct gui_widget *gui_tab(struct gui_widget *tabs, const char *title);        /* the page: a vbox */
 int gui_tabs_get(struct gui_widget *tabs);
 void gui_tabs_set(struct gui_widget *tabs, int page);
+void gui_tabs_icon(struct gui_widget *tabs, int page, const unsigned char *icon);    /* (2026-12-11) a GUI_ICON_W
+                                           colour icon (gui_icon's) before a page's title; NULL: none. It stays
+                                           with its page when the page moves */
 enum { GUI_TABS_ROWS, GUI_TABS_SCROLL, GUI_TABS_LIST };
 #define GUI_TABS_CLOSE 1                /* a close box on each title; its press, the middle button on a title or
                                            Ctrl+F4 in the pages: GUI_ON_CLOSE (the app removes the page if it agrees) */
@@ -584,6 +587,37 @@ const char *gui_node_text(struct gui_node *n);
 struct gui_node *gui_node_parent(struct gui_node *n);
 struct gui_node *gui_tree_child(struct gui_widget *w, struct gui_node *n, const char *text);     /* n's child by its
                                            text (n NULL: the top's), or NULL */
+
+/* ---- tiles (2026-12-11; sdk/gui/tiles.c; the Start menu's): an app's things as tiles in groups, each group under
+   its name; a small tile is a cell (its big icon: its name the tooltip), a medium one two cells by two (its big icon
+   over its name). As many cells across as fit; a group's tiles in the model's order, each at the first free place
+   after the one before (small ones fill in beside medium ones). The arrows go to the nearest tile that way, Home
+   and End to the first and last; Enter or a double press: GUI_ON_ACTIVATE; the current tile changed:
+   GUI_ON_SELECT. A tile dragged (with a move function) is let go before another, at a group's end, or below the
+   last group (a new one): the model's move says where; the app moves it and calls gui_tiles_changed. */
+#define GUI_TILE_SMALL  0
+#define GUI_TILE_MEDIUM 1
+struct gui_tile {
+    const char *text;
+    const unsigned char *icon, *big;    /* GUI_ICON_W and GUI_BIG_W pictures (NULL: none) */
+    int group;                          /* its group's number, 0 to the model's groups less 1 */
+    int size;                           /* GUI_TILE_ */
+    unsigned long id;                   /* the app's, not 0 (the current tile is kept by it across changes) */
+};
+struct gui_tiles_model {
+    int (*count)(void *ctx);
+    void (*tile)(void *ctx, int i, struct gui_tile *out);
+    int (*groups)(void *ctx);           /* (NULL: one) */
+    const char *(*group)(void *ctx, int g);     /* its name ("" or NULL: none shown) */
+    void (*move)(void *ctx, int i, int group, int at); /* (NULL: no dragging) tile i let go in group (groups(): a
+                                           new one), before that group's at-th other tile (their count: at its end) */
+    void *ctx;
+};
+struct gui_widget *gui_tiles(struct gui_widget *parent, const struct gui_tiles_model *m);
+void gui_tiles_changed(struct gui_widget *w);  /* the tiles or the groups changed: laid out again */
+int gui_tiles_get(struct gui_widget *w);       /* the current tile, or -1 */
+unsigned long gui_tiles_id(struct gui_widget *w);
+void gui_tiles_set(struct gui_widget *w, int i);       /* (no GUI_ON_SELECT) */
 
 /* ---- choosing one of a few */
 struct gui_widget *gui_choice(struct gui_widget *parent, int chars);   /* a button that drops a list down */

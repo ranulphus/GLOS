@@ -952,6 +952,8 @@ void gui_set_value(struct gui_widget *w, int value)
  * that scroll it (GUI_TABS_SCROLL), or are a list down the left (GUI_TABS_LIST). Each is laid out for the width
  * the tabs have, so a wider window takes fewer rows or scrolls less. */
 
+#define TABS_MAX 64                     /* titles placed (more are neither drawn nor clicked) */
+
 struct tabs {
     struct gui_widget w;
     int at;
@@ -963,18 +965,31 @@ struct tabs {
     int press, press_x, moving, target; /* a title held (-1: none), and, dragged along, where it would go */
     int out, drop_x, drop_y, dropped;   /* GUI_TABS_DRAG: held well out of the strip; where it was let go */
     struct gui_menu *menu;              /* GUI_TABS_MENU: every title, dropped from the strip's end */
+    struct { struct gui_widget *page; const unsigned char *icon; } icon[TABS_MAX];     /* (2026-12-11) pages'
+                                           icons (gui_tabs_icon), by the page: a moved page keeps its own */
 };
 
 #define TAB_H    (gui_font->height + 8)  /* (22 with the normal font) */
 #define TAB_LINE (TAB_H - 1)            /* GUI_TABS_LIST: a title's height in the list */
-#define TABS_MAX 64                     /* titles placed (more are neither drawn nor clicked) */
 #define CLOSE_W  14                     /* GUI_TABS_CLOSE: a title's close box */
 #define BTN_W    (TAB_H - 4)            /* the "+" and the list button at the strip's end */
+
+static const unsigned char *tab_icon(struct tabs *t, struct gui_widget *c)     /* its icon, or NULL */
+{
+    int i;
+    for (i = 0; i < TABS_MAX; i++)
+        if (t->icon[i].page == c)
+            return t->icon[i].icon;
+    return NULL;
+}
+
+#define ICON_ROOM (GUI_ICON_W + 4)      /* an icon before a title */
 
 static int tab_w(struct tabs *t, struct gui_widget *c)  /* (room for the title in bold too, as the chosen tab has it) */
 {
     int plain = gui_text_w(gui_font, gui_get_text(c)) + 16, bold = gui_text_w(gui_bold, gui_get_text(c)) + 10;
-    return (plain > bold ? plain : bold) + (t->flags & GUI_TABS_CLOSE && t->style != GUI_TABS_LIST ? CLOSE_W : 0);
+    return (plain > bold ? plain : bold) + (t->flags & GUI_TABS_CLOSE && t->style != GUI_TABS_LIST ? CLOSE_W : 0)
+           + (tab_icon(t, c) ? ICON_ROOM : 0);
 }
 
 static int extras(struct tabs *t)               /* the "+" and the list button's room at the strip's right end */
@@ -998,9 +1013,24 @@ static int tabs_arrows(struct tabs *t, int gw)
 
 /* Each title's place for tabs at gx, gy, gw wide and gh high, into r[] (w 0: not shown), and the room the titles
  * take: the strip's height above the page, or GUI_TABS_LIST's width beside it (with its scroll bar, if any). */
+static void icons_purge(struct tabs *t)  /* (a page gone: its icon forgotten, not a later page's at its address) */
+{
+    struct gui_widget *c;
+    int i;
+    for (i = 0; i < TABS_MAX; i++) {
+        if (!t->icon[i].page)
+            continue;
+        for (c = t->w.first; c && c != t->icon[i].page; c = c->next)
+            ;
+        if (!c)
+            t->icon[i].page = NULL;
+    }
+}
+
 static int tabs_geom(struct tabs *t, int gx, int gy, int gw, int gh, struct gfx_rect *r)
 {
     struct gui_widget *c;
+    icons_purge(t);
     int sw = gw - extras(t), i = 0, x = 0, row = 0, room = sw - tabs_arrows(t, gw), first = room < sw ? t->first : 0;
     int lw = 0, n = 0, fit;
     if (t->style == GUI_TABS_LIST) {
@@ -1129,8 +1159,16 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
                 gfx_fill(s, a.x, a.y, a.w, a.h, GUI_CHOSEN);
                 sel = a;
             }
-            gui_draw_text(s, a.x + 7, a.y + (a.h - gui_font->height) / 2, on ? gui_bold : gui_font, gui_get_text(c),
-                          on ? GUI_CHOSEN_TEXT : GUI_TEXT);
+            {
+                const unsigned char *ic = tab_icon(t, c);
+                int tx = a.x + 7;
+                if (ic) {
+                    gui_draw_icon(s, tx - 2, a.y + (a.h - GUI_ICON_W) / 2, ic, GUI_ICON_W);
+                    tx += ICON_ROOM - 2;
+                }
+                gui_draw_text(s, tx, a.y + (a.h - gui_font->height) / 2, on ? gui_bold : gui_font, gui_get_text(c),
+                              on ? GUI_CHOSEN_TEXT : GUI_TEXT);
+            }
         }
         if (gui_is_focus(w) && sel.w) {
             struct gfx_rect f = { sel.x + 1, sel.y + 1, sel.w - 2, sel.h - 2 };
@@ -1147,12 +1185,18 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
         n = i;
         gfx_fill(s, r[i].x, y, r[i].w, r[i].y + TAB_H - y, t->moving && i == t->press ? GUI_SHADE : GUI_FACE);
         gfx_frame(s, r[i].x, y, r[i].w, r[i].y + TAB_H - y, GUI_LINE);
-        if (r[i].w < tab_w(t, c))               /* (GUI_TABS_SCROLL's one title wider than the strip) */
-            gui_text_fit(s, r[i].x + 8, y + (r[i].y + TAB_H - y - gui_font->height) / 2, r[i].w - 12 - close,
-                         on ? gui_bold : gui_font, gui_get_text(c), GUI_TEXT);
-        else
-            gui_draw_text(s, r[i].x + 8, y + (r[i].y + TAB_H - y - gui_font->height) / 2, on ? gui_bold : gui_font,
-                          gui_get_text(c), GUI_TEXT);
+        {
+            const unsigned char *ic = tab_icon(t, c);
+            int tx = r[i].x + 8, iw = ic ? ICON_ROOM : 0;
+            if (ic)
+                gui_draw_icon(s, tx - 2, y + (r[i].y + TAB_H - y - GUI_ICON_W) / 2, ic, GUI_ICON_W);
+            if (r[i].w < tab_w(t, c))           /* (GUI_TABS_SCROLL's one title wider than the strip) */
+                gui_text_fit(s, tx + iw - (ic ? 2 : 0), y + (r[i].y + TAB_H - y - gui_font->height) / 2,
+                             r[i].w - 12 - close - iw, on ? gui_bold : gui_font, gui_get_text(c), GUI_TEXT);
+            else
+                gui_draw_text(s, tx + iw - (ic ? 2 : 0), y + (r[i].y + TAB_H - y - gui_font->height) / 2,
+                              on ? gui_bold : gui_font, gui_get_text(c), GUI_TEXT);
+        }
         if (close) {                            /* a small cross at the title's right */
             int bx = r[i].x + r[i].w - CLOSE_W + 1, by = y + (r[i].y + TAB_H - y) / 2 - 3;
             gfx_line(s, bx, by, bx + 6, by + 6, on ? GUI_TEXT : GUI_DIM);
@@ -1459,6 +1503,30 @@ void gui_tabs_flags(struct gui_widget *tabs, unsigned flags)
     gui_damage(tabs);
     if (tabs->win)
         gui_relayout(tabs->win);
+}
+
+void gui_tabs_icon(struct gui_widget *tabs, int page, const unsigned char *icon)
+{
+    struct tabs *t = (struct tabs *)tabs;
+    struct gui_widget *c = gui_tabs_page(tabs, page);
+    int i, free_at = -1;
+    if (!c)
+        return;
+    for (i = 0; i < TABS_MAX; i++) {
+        if (t->icon[i].page == c) {
+            t->icon[i].icon = icon;
+            if (!icon)
+                t->icon[i].page = NULL;
+            gui_relayout(tabs->win);
+            return;
+        }
+        if (!t->icon[i].page && free_at < 0)
+            free_at = i;
+    }
+    if (icon && free_at >= 0) {
+        t->icon[free_at].page = c, t->icon[free_at].icon = icon;
+        gui_relayout(tabs->win);
+    }
 }
 
 int gui_tabs_closing(struct gui_widget *tabs) { return ((struct tabs *)tabs)->closing; }

@@ -39,4 +39,7 @@ void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_wid
 void control_show_section(const char *section);
 void devices_poll(void);                /* read again every two seconds; the chosen one's lines each time */
 
+/* padmap.c: the Joystick page's "By pressing..." beside the Mapping field (its words found by moving and pressing) */
+void padmap_add(struct gui_widget *row, struct gui_widget *field);
+
 #endif

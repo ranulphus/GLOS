@@ -1,0 +1,47 @@
+#host-only (the host's made-up entries; the Start menu's own tiles: start.txt has the rest)
+# The Start menu's tiles in groups, small or medium (apps/files/start.c with the toolkit's gui_tiles; phase D, D3):
+# Notepad's page makes its tile small, then moves it to a new group ("Group 2"), whose name is typed in the
+# search field (its page of its own) as "Tools"; Esc back to the tiles. Terminal dragged into Tools (its empty
+# part, after Notepad); the Control Panel dragged below the last group: a new group, "Group 3". The tiles have the
+# keyboard (the press): Home, Down: the nearest tile below, across groups (Notepad's small one); Enter starts it.
+# Opened again: the groups, names and sizes as START.CFG kept them (read again each time).
+run FILES.EXE
+wait "Desktop"
+launch
+wait "Start"
+type note
+key down
+key alt+m
+key down down
+key enter
+shot tiles-small "Start"
+key down down down down down
+key enter
+shot tiles-grouped "Start"
+key down down down
+key enter
+type Tools
+key enter
+shot tiles-named "Start"
+key esc
+shot tiles-groups "Start"
+drag "Start" 333 70 330 240
+shot tiles-dragged "Start"
+drag "Start" 333 66 300 285
+shot tiles-new-group "Start"
+key home
+key down
+shot tiles-keys "Start"
+key enter
+gone "Start"
+launch
+wait "Start"
+shot tiles-kept "Start"
+key esc
+gone "Start"
+expect FILES start small Notepad
+expect FILES start grouped Group 2
+expect FILES start named Tools
+expect FILES start moved Terminal
+expect FILES start moved Control Panel
+expect FILES start run Notepad

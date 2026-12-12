@@ -1,0 +1,46 @@
+# The Joystick page's mapping found by moving and pressing (apps/control/padmap.c; phase D's D5, the owner's "finish
+# the shell", 2026-12-11): By pressing... opens Map a Pad; the stick right (lx), then up when asked down (-ly);
+# joystick B skipped; button 3 for A1, button 1 for A2; B1 and B2 skipped. OK puts the eight words in the Mapping
+# field (the pad driven by the script: the first pad, as Loop A's glos joy pad=0,... gives it; unplugged before the
+# last picture, which then is the same on both players, and so for the scripts after it in Loop A's boot).
+run CONTROL.EXE joystick
+wait "Control Panel"
+key alt+b
+wait "Map a Pad"
+shot padmap-start "Map a Pad"
+pad 100 0 0
+pause 300
+pad 0 0 0
+pause 300
+pad 0 -100 0
+pause 300
+pad 0 0 0
+pause 300
+key alt+s
+key alt+s
+pad 0 0 4
+pause 300
+pad 0 0 0
+pause 300
+pad 0 0 1
+pause 300
+pad 0 0 0
+pause 300
+key alt+s
+key alt+s
+shot padmap-done "Map a Pad"
+key enter
+gone "Map a Pad"
+pad off
+pause 300
+shot padmap-field "Control Panel"
+key esc
+expect CONTROL padmap A's X lx
+expect CONTROL padmap A's Y -ly
+expect CONTROL padmap B's X none
+expect CONTROL padmap B's Y none
+expect CONTROL padmap A1 3
+expect CONTROL padmap A2 1
+expect CONTROL padmap B1 none
+expect CONTROL padmap B2 none
+expect CONTROL padmap done lx -ly none none 3 1 none none
