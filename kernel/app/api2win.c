@@ -576,6 +576,7 @@ static int gpu(struct app *a, struct trapframe *tf)
     int r;
     if (a2_rd(tf, &g, sizeof g, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
+    memset(&g.vendor, 0, sizeof g - __builtin_offsetof(struct glos_gpu, vendor));        /* (2.28's: answers only; none yet) */
     if ((r = gpu_app_open(a, &g)) != 0)
         return a2_fail(tf, (u32)r);
     return a2_wr(tf, &g, sizeof g, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);

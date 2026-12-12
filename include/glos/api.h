@@ -188,6 +188,9 @@ struct glos_version {
                                    program has the screen too): there is somewhere for a window to be. The other
                                    bits say nothing of it: the mixer and the network are there with no desktop.
                                    An older GLOS never sets it. */
+#define GLOS_MACHINE_GPUWIN 32  /* (2.28) app-presented windows (docs/v1/glwin-api.md): a 16- or 32-bit desktop on a
+                                   card the HAL knows, its engine free for windowed GL, the program in the system VM.
+                                   DRAW_GPU's `gpuwin` is what counts for the app that opens the card */
 #define GLOS_HAS(v, fn) (((v)->functions[GLOS_FN_AREA(fn)][((fn) & 0xFFu) / 32] >> (((fn) & 0xFFu) % 32)) & 1u)
 
 /* INIT */
@@ -538,6 +541,9 @@ struct glos_ev_state {
 #define GLOS_DRAW_CACHE   GLOS_FN(GLOS_AREA_DRAW, 10)   /* struct glos_cache: how the CPU caches some of the
                                                            program's DOS memory, or a page of a video card's
                                                            (2.11); for any program (1.4's CACHE) */
+#define GLOS_DRAW_PRESENT_BEGIN GLOS_FN(GLOS_AREA_DRAW, 12) /* 2.28, struct glos_present_begin: the app's engine is to
+                                                           copy its frame into the screen (docs/v1/glwin-api.md) */
+#define GLOS_DRAW_PRESENT_END   GLOS_FN(GLOS_AREA_DRAW, 13) /* 2.28, struct glos_present_end: ... it has */
 
 /* A pixel format: bits a pixel, and where each colour's bits are in one (at 8 bits: GLOS's palette, the 6x6x6
    cube and greys of glos/gfx.h). */
@@ -693,6 +699,17 @@ struct glos_gpu {
     unsigned bpp;               /* the screen's bits a pixel */
     unsigned fb_phys, regs_phys;        /* the card's apertures (physical; to describe the chip, not to map) */
     unsigned option, subsys;    /* the chip's OPTION word and subsystem IDs */
+    /* 2.28 (a smaller `size` gets none of these, and DRAW_GPU only on a Matrox whose engine draws the desktop): */
+    unsigned vendor;            /* the chip's PCI vendor ID */
+    unsigned regs_bytes;        /* the size of the registers' range at `regs` (the Matrox: 16 KB) */
+    unsigned regs2, regs2_bytes;        /* a second register range (the family's other BAR), mapped as `regs`; or 0 */
+    unsigned regs2_phys;
+    unsigned surf_offset;       /* the screen: its offset in the card's memory (the display start; not mapped into
+                                   the app: its engine's copies reach it, never the CPU) */
+    unsigned surf_pitch;        /* ... bytes from one of its rows to the next */
+    int surf_w, surf_h;         /* ... its size in pixels */
+    struct glos_format surf_format;     /* ... its pixels (16: 565; 32: x8r8g8b8) */
+    unsigned gpuwin;            /* 1: DRAW_PRESENT_BEGIN/END are the app's to use (GLOS_MACHINE_GPUWIN) */
 };
 /* GLOS writes it; the app reads it before each piece of work with the engine: it clears `quiet`, then if `held`
    is 0 it calls GPU_LOCK, and if `lost` is not what it was the last time, someone else has had the engine since,
@@ -728,6 +745,40 @@ struct glos_winvram {
                                    window is composed with the rest, a copy, at the compositor's next turn */
 };
 #define GLOS_OWN_PIXELS 0xFFFFFFFFu
+
+/* 2.28: a window whose app presents its own frames, its engine copying them into the screen (docs/v1/glwin-api.md
+   has the rules). BEGIN, with the engine the app's and no drawing of its own in flight: the window's place, the
+   visible rectangles and the screen; GLOS then neither writes nor reads the screen until END, which comes within
+   100 ms (or the app is ended), and the app makes no other GLOS call before it (GLOS_E_REFUSED). OBSCURED or
+   GLOS_E_ROOM: no present is open (END is still called after OBSCURED, to name the front block). */
+struct glos_rect_xywh { int x, y, w, h; };
+struct glos_present_begin {
+    unsigned size;
+    glos_handle handle;         /* the window */
+    unsigned gen;               /* the window's generation the app last saw (0: none) -> its generation now */
+    unsigned flags;             /* -> GLOS_PRESENT_ */
+    int origin_x, origin_y;     /* -> the window's content's top left on the screen (it may be off the screen) */
+    unsigned rects;             /* where GLOS writes the visible rectangles (screen coordinates, clipped to the screen,
+                                   not overlapping, top to bottom): `room` of struct glos_rect_xywh, an offset in DS */
+    unsigned room;
+    unsigned n_rects;           /* -> how many there are (GLOS_E_ROOM: how many there would be) */
+    unsigned surf_offset, surf_pitch;   /* -> the screen now (as glos_gpu's; a mode set changes them) */
+    int surf_w, surf_h;
+    struct glos_format surf_format;
+};
+#define GLOS_PRESENT_AGAIN    1 /* the window's pixels on the screen were lost since the app's last present (GLOS
+                                   filled an expose from the front block, a move, a session): present all of it */
+#define GLOS_PRESENT_OBSCURED 2 /* nothing of the window shows: n_rects 0 and no present open */
+#define GLOS_PRESENT_SAME     4 /* `gen` was the window's now: the rectangles weren't written again */
+struct glos_present_end {
+    unsigned size;
+    glos_handle handle;
+    unsigned gen;               /* BEGIN's (another: GLOS_E_ARGUMENT, and the present stays open) */
+    unsigned front_offset;      /* the block with the frame just presented, in the screen's format at the window's
+                                   size: the window's pixels from now on (in place of DRAW_WINVRAM); ~0: unchanged */
+    unsigned front_pitch;
+    int x, y, w, h;             /* what changed, in the window's coordinates (w 0: all of it) */
+};
 
 /* ================================================================== INPUT (03h): keys, text, the mouse, pads */
 #define GLOS_INPUT_KEYS     GLOS_FN(GLOS_AREA_INPUT, 0) /* struct glos_keys: the keyboard as it is now */
