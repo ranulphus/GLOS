@@ -2593,6 +2593,59 @@ def cpurate_case(profile, card):
                                       + (" machine=%r" % envm[-300:] if "env-machine" in bad else "")), not bad
 
 
+def temp_case(profile, card):
+    """glos temp (kernel/drv/hwmon.c; CPU power management's first step, the owner's "Temps first, then ACPI",
+    2026-12-13): the CPU's and the board's temperatures, read when asked. Loop A's PCs have nothing to read: 86Box's
+    bf6 has the PIIX4E's SMBus with its memory's SPD alone on it (50h-57h, never looked at) and a W83977EF Super-I/O
+    (no monitor), its Pentium II no MSR 19Ch (CPUID 1 without the ACPI bit); the HOT-433A no SMBus, its 486 nothing.
+    So: glos temp says none and why (exit 0); GLOS-HWMON found=none as GLOS starts, the CPU's line readout=none; on
+    the bf6 the PIIX4's SMBus found by its PCI IDs at 00:07.3, and if the BIOS left its host on, the scan's six
+    addresses (2Ch-2Fh, 4Ch-4Dh) all unanswered, no timeout; on the 486 no SMBus line; on both no Super-I/O key
+    written (superio=skip: no LPC bridge known) and no port of an unidentified chip touched (no superio port= or
+    smbus NN: line); glos stat's JSON has "temp" ({}); glos devices no monitor; no warning, no panic."""
+    import json
+    tag = "%s-%s" % (profile, card)
+    name = "temp-" + tag
+    agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START temp", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    rc, out, stat, devs = -1, "", "", ""
+    try:
+        if agent.listening():
+            rc, out, _ = agent.ssh("glos temp")
+            out = out.replace("\r", "")
+            stat = agent.ssh("glos stat")[1]
+            devs = agent.ssh("glos devices")[1].replace("\r", "")
+        agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    log = text.replace("\r", "")
+    cpu = "Pentium II" if profile == "bf6" else "486"
+    try:
+        temp = json.loads(stat.strip().split("\n")[-1]).get("temp")
+    except ValueError:
+        temp = None
+    smb = re.search(r"GLOS-HWMON smbus=piix4 at=00:07\.3 io=([0-9a-f]{4}) host=(on|off)", log)
+    checks = {
+        "temp": rc == 0 and bool(re.match(r"none \(cpu: %s, .*; board: .*\)\n$" % re.escape(cpu), out)),
+        "found": "GLOS-HWMON found=none\n" in log and ('GLOS-HWMON cpu="%s" ' % cpu) in log
+                 and "readout=none" in log,
+        "smbus": (bool(smb) and (smb.group(2) == "off"
+                                 or "GLOS-HWMON smbus scanned=2c-2f,4c-4d answered=0\n" in log)) if profile == "bf6"
+                 else "GLOS-HWMON smbus=" not in log,
+        "no-probe": "GLOS-HWMON superio=skip " in log and "GLOS-HWMON superio port=" not in log
+                    and not re.search(r"GLOS-HWMON smbus [0-9a-f]{2}:", log) and "GLOS-HWMON smbus timeout" not in log,
+        "stat": temp == {},
+        "devices": bool(devs) and "driver=hwmon" not in devs,
+        "clean": "GLOS-PANIC" not in log and "GLOS-WARN" not in log and "GLOS-EXIT code=0" in log,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    lines = [l for l in log.split("\n") if "GLOS-HWMON" in l]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", " smbus=%s" % (smb.group(2) if smb else "-"),
+                               "" if not bad else " failed: " + " ".join(bad) + " temp=%r hwmon=%r stat=%r"
+                               % (out[-300:], lines[-8:], stat[-200:])), not bad
+
+
 def bootrescue_case(profile, card):
     """The native rescue's loader half (loader/main.c's read_next and read_starts, kernel/core/starts.c): on a PC whose
     GLOS folder has GLOSK.NEW, GLOSK.PRV (copies of the kernel) and a STARTS sector at count=2:
@@ -21938,6 +21991,9 @@ def main():
                             + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
             return 0 if all(r[1] for r in matrix(cpurate_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "temp":        # (SSH_ONLY=temp: glos temp, CPU power management's first step)
+            return 0 if all(r[1] for r in matrix(temp_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+                                                             if not a.profile or c[0] in a.profile], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "ping":        # (SSH_ONLY=ping: PING, TRACERT and traceroute)
             return 0 if all(r[1] for r in matrix(ping_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "keys":        # (SSH_ONLY=keys: a host key made at first start, passwords)
@@ -21968,6 +22024,7 @@ def main():
         if not os.environ.get("SSH_ONE") and not os.environ.get("SSH_ONLY"):
             res += matrix(reboot_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k"), ("bf6", "rtl8139c+:cplus")], a.jobs)
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(temp_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)  # (glos temp, 2026-12-13)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
