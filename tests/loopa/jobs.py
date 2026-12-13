@@ -10655,7 +10655,11 @@ def games_case(profile, vcard, card, desk):
     # Windowed, on GLOS.
     cfg = os.path.join(ROOT, "out", "games-%s.cfg" % tag)         # (not in the run's own directory: run.py empties it)
     with open(cfg, "w") as f:
-        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\nenv = DGL_COLOR_BITS=16\n")
+        extra = "".join("env = %s\n" % v for v in os.environ.get("GLWIN_ENV", "").split(",") if v)   # (as glwin_case's:
+        # e.g. GLWIN_ENV=DGL_GLWIN=present, DOS-GL's own present path in place of the compositor's, W1)
+        f.write("[program PRBOOMP.EXE]\nenv = DOOM_SERIAL=1\nenv = LFN=n\nenv = DGL_COLOR_BITS=16\n" + extra)
+        if extra:
+            f.write("[program FWHEEL.EXE]\n" + extra)
     agent = Agent("games-" + tag, profile, card, ["--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
         "--file", cfg + "=/TEST/GLOS.CFG", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
         "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK"] + doom_files + [
@@ -10705,6 +10709,9 @@ def games_case(profile, vcard, card, desk):
     checks["sb-stopped"] = hx_sbchk(text)
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_vecchk(text)
+    if "DGL_GLWIN=present" in os.environ.get("GLWIN_ENV", ""):     # (W1: the games took the present path)
+        checks["present"] = "GLOS-GPU gpuwin app=" in text
+        info += " gpuwin-claims=%d" % text.count("GLOS-GPU gpuwin app=")
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("games-" + tag, "PASS" if not bad else "FAIL", info,
                                "" if not bad else " failed: " + " ".join(bad)), not bad
