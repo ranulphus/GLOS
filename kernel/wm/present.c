@@ -95,9 +95,11 @@ struct surf {
     struct gfx_fmt fmt;
 };
 
-static int surf_now(struct surf *s)
+/* desk: the desktop's layout also while a session holds the screen (VERSION's GPUWIN, DRAW_GPU, a front's format:
+   a DOS program asks before its INIT, while its session still has the screen); 0: the screen now (BEGIN) */
+static int surf_now(struct surf *s, int desk)
 {
-    const struct gfx_surface *fb = display_fb();
+    const struct gfx_surface *fb = desk ? display_desktop_fb() : display_fb();
     const struct gfx_fmt *f;
     if (!(s->c = card()) || !fb)
         return 0;
@@ -285,7 +287,7 @@ int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)
 /* (interrupts off) Windowed GL for app a (NULL: a program that isn't an app) on the screen now. */
 static int gpuwin_locked(const struct app *a, int in_machine, struct surf *s)
 {
-    if (in_machine || (a && app_in_machine(a)) || (gpuwin_app && (!a || gpuwin_app != app_id(a))) || !surf_now(s))
+    if (in_machine || (a && app_in_machine(a)) || (gpuwin_app && (!a || gpuwin_app != app_id(a))) || !surf_now(s, 1))
         return 0;
     return !a || pstate_fmt_ok(&ps, app_id(a), s->fmt.bpp);
 }
@@ -306,7 +308,7 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
     int win;
     f = irq_save();
     win = gpuwin_locked(a, 0, &s);
-    if (win || surf_now(&s)) {
+    if (win || surf_now(&s, 1)) {
         g->vendor = s.c->vendor, g->regs_bytes = s.c->regs_bytes;
         g->regs2 = g->regs2_bytes = g->regs2_phys = 0;
         surf_put(&s, &g->surf_format, &g->surf_offset, &g->surf_pitch, &g->surf_w, &g->surf_h);
@@ -396,7 +398,7 @@ int present_begin(struct app *a, u32 win, struct glos_present_begin *q, present_
         desk_unlock_quiet();
         return GLOS_E_HANDLE;
     }
-    if (!surf_now(&s)) {
+    if (!surf_now(&s, 0)) {
         desk_unlock_quiet();
         return GLOS_E_NO_GPU;
     }
@@ -488,7 +490,7 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
     }
     if (!pw)
         return GLOS_E_MEMORY;
-    if (!pw->fmt && !surf_now(&s))
+    if (!pw->fmt && !surf_now(&s, 1))
         return GLOS_E_NO_GPU;                   /* (no front yet, and no screen windowed GL knows: no format) */
     bpp = pstate_fmt(pw, pw->fmt ? pw->fmt : s.fmt.bpp);
     if ((q->front_offset & 63) || (q->front_pitch & 63) || !c || !c->block(id, q->front_offset, 1)

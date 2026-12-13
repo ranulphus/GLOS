@@ -1332,6 +1332,11 @@ static int present_mode(void)
     int r, r2, r3, r4, r5, s, t, t2, cx, cy, n, fx = 0, fy = 0, fw = 0, fh = 0;
     char line[64];
 
+    memset(&v, 0, sizeof v);                    /* (before INIT, as DOS-GL asks: the program's session still has
+                                                   the screen, and GPUWIN is the desktop's all the same) */
+    v.size = sizeof v;
+    r = glos_version(&v);
+    check("present-preinit", r == 0 && (v.machine & GLOS_MACHINE_GPUWIN), "r=%d machine=%x", r, v.machine);
     if (glos_init("API test", "apitest", "Tests") != 0)
         return 98;
     memset(&v, 0, sizeof v);

@@ -30,6 +30,7 @@ void display_vm_turn(void);                     /* the VM thread, at the stub's 
 void display_session(int begin);                /* the VM thread: a session takes the screen (text mode), or has
                                                    ended (the desktop's mode again, and its picture) */
 struct gfx_surface *display_fb(void);           /* the screen, or NULL while it isn't the desktop's */
+struct gfx_surface *display_desktop_fb(void);   /* (2.28) the desktop's, also while a session holds the screen */
 void display_painter(void (*paint)(struct gfx_surface *fb));    /* who draws the whole screen when it comes (back) */
 u32 display_stat(char *buf, u32 max);
 /* (M10) display_text's cols for the monitor's native size in characters of 8x16 (rows then ignored). */

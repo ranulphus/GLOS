@@ -1934,6 +1934,10 @@ void display_painter(void (*paint)(struct gfx_surface *fb)) { d.paint = d.home =
 /* The screen, while the desktop draws on it: not a session's, not the test card's. */
 struct gfx_surface *display_fb(void) { return d.on && !d.held && d.paint != gfx_testcard ? &d.fb : 0; }
 
+/* (2.28) The desktop's screen as it is laid out, also while a session holds the card (what VERSION's GPUWIN and
+   DRAW_GPU describe, as GPU and GLWIN are the desktop's even under a session): NULL without a desktop. */
+struct gfx_surface *display_desktop_fb(void) { return d.on && d.paint != gfx_testcard ? &d.fb : 0; }
+
 void display_sync(void) { mga_display_sync(); }
 
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask) { mga_cursor_image(and_mask, xor_mask); }
