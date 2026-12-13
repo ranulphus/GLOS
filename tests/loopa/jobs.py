@@ -1117,8 +1117,10 @@ def cache(profile, boot):
     DOS (Loop A's own, the reference) and under GLOS with the cache off, on and verifying, taken through its modes
     live in one boot by the shell's CONFIG SET: every run right, the same digest of what each call returned, no
     mismatch; again with a 1 MB cache (evictions); the cache filled, then LAZYCHK (DPMI memory touched page by
-    page) and XMSBIG (XMS's largest block, a run) get their memory back from it; a direct-mode session (its ports
-    untrapped) bypasses it and drops it at its end; in agent mode glos cache, glos stat and glos mem, and the mode
+    page) and XMSBIG (XMS's largest block, a run) get their memory back from it; a direct-mode session keeps it
+    (DSKTORT's reads and writes right through it, its misses the BIOS's) and drops it at its end (DSKTORT without its
+    port writes there: unseen in direct mode until the end, by design, which cachedirect checks); in agent mode glos
+    cache, glos stat and glos mem, and the mode
     changed live by glos config. (Hosted mode's alone, gone with it in step 7b: P7's MEM /C beside DOS's, and
     [cache] driver = glos beside the BIOS's disk path.)"""
     import json
@@ -1180,15 +1182,19 @@ def cache(profile, boot):
         and int(m.group(1)) > 32768 and bool(x) and x.group(3) == "ok" and x.group(4) == "ok" \
         and bool(e3) and int(e3.group(1)) > 0 and "GLOS-PANIC" not in s3
 
-    # A direct-mode session: the cache stands aside, and drops everything when it ends.
+    # A direct-mode session: the cache kept (hits served, misses and writes the BIOS's), every block dropped when it
+    # ends. DSKTORT without its port writes here: a direct-mode program's are unseen until the session's end, by
+    # design (cache.c's cache_direct; cachedirect proves the end's drop lets them through), and its model would
+    # find the blocks kept before them (2026-12-13: until then the cache stood aside in direct mode).
     dcfg = batfile("cache-direct-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on",
                                                       "[program DSKTORT.EXE]", "direct = 1"])
     st4, s4 = run("cache-direct-" + tag, common + ["--file", dcfg + "=/TEST/GLOS.CFG",
-        "--cmd", g + "/RUN " + ("C:\\TEST\\DSKTORT.EXE 81 3 %d 170" % (ops // 4)) + " > C:\\OUT\\D.TXT",
+        "--cmd", g + "/RUN " + ("C:\\TEST\\DSKTORT.EXE 81 3 %d" % (ops // 4)) + " > C:\\OUT\\D.TXT",
         "--cmd", "SERSAY HX-DONE 0"])
     d = tort(files("cache-direct-" + tag).get("D.TXT", ""))
-    checks["direct"] = st4 == "PASS" and bool(d) and d[6] == "1" and "GLOS-CACHE drop reason=direct" in s4 \
-        and "GLOS-CACHE start mode=on" in s4
+    checks["direct"] = st4 == "PASS" and bool(d) and d[6] == "1" and d[4] == "ok" \
+        and "GLOS-CACHE drop reason=direct" in s4 and "GLOS-CACHE start mode=on" in s4 \
+        and "GLOS-CACHE direct keep=1 misses=bios" in s4
 
     # Agent mode: the commands, and the mode changed live.
     acfg = batfile("cache-agent-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on", "[time]",
@@ -1248,6 +1254,110 @@ def cache(profile, boot):
     return "  %-22s %s digest=%s ops=%d%s" % ("cache-" + tag, "PASS" if not bad else "FAIL",
                                              r["ON"][5] if r.get("ON") else "-", ops,
                                              "" if not bad else " failed: " + " ".join(bad)), not bad
+
+def cachedirect(profile, boot):
+    """The disk cache in a direct-mode session (2026-12-13: it stood aside there until then, and Quake 3's and
+    RTCW's loads crawled on p4cuda), with [cache] driver = glos, so that what goes to the BIOS shows. In agent mode:
+    glos config set cache driver glos (live: natively a GLOS.CFG's driver = glos meets the first INT 13h, C:'s
+    mount, before the stub's block buffer is there, and stays the BIOS's, why=no-buffer), DCACHE /PREP writes
+    pattern A on the scratch disk by INT 13h outside the session (GLOS's IDE driver's writes: ide_calls), glos
+    cache drop, then glos run --direct DCACHE (tests/dos/dcache.c), its counters by SYS STAT:
+      - a 2 MB file (made here, its CRC-32s the host's) read twice through DOS, whole and by 256 seeks: the
+        kernel's own file system's reads, through the cache (kdrive); the second pass all hits;
+      - raw sectors read twice by INT 13h (0300h and the V86 trap in turn): the first pass's misses the BIOS's
+        (calls, no ide_calls), the second's hits (no calls at all), pattern A both times;
+      - a write by INT 13h read back (LBA and CHS): the new data;
+      - a sector read by INT 13h, written by the program through the IDE ports (IOPL 3: unseen), and read again
+        by INT 13h in the session: what it gives is said, not judged, "stale" by design (cache.c's
+        cache_direct: a direct-mode program that writes the disk by the ports and reads the same sectors back in
+        the same session is given what they held before until the session ends); garbage ("other") fails;
+    GLOS-CACHE direct keep=1 misses=bios at its start and drop reason=direct at its end; then DCACHE /CHECK after
+    the session: the INT 13h write on the disk, and the port-written sector new (the end's drop let it through)."""
+    import json
+    import random
+    import zlib
+    tag = "%s-%s" % (profile, boot)
+    lba = 1000
+    data = random.Random(1213).randbytes(2 << 20)
+    path = os.path.join(ROOT, "out", "bat", "cachedirect-" + tag, "DCACHE.DAT")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(data)
+    seed, seek = 12345, 0
+    for _ in range(256):
+        seed = (seed * 1103515245 + 12345) & 0xFFFFFFFF
+        off = ((seed >> 8) % (len(data) - 4096)) & ~511
+        seek = zlib.crc32(data[off:off + 4096], seek)
+    want = (zlib.crc32(data), seek, len(data))
+    cfg = batfile("cachedirect-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on",
+                                                    "[time]", "sntp = off"])
+    agent = Agent("cachedirect-" + tag, profile, "ne2kpci" if profile == "bf6" else "ne2k", [
+        "--boot-cfg", boot, "--scratch-hdd", "64", "--file", cfg + "=/TEST/GLOS.CFG",
+        "--file", "build/dj/DCACHE.EXE=/TEST/DCACHE.EXE", "--file", path + "=/TEST/DCACHE.DAT",
+        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
+    checks, pio, out = {}, "-", ""
+
+    def js():
+        rc, o, _ = agent.ssh("glos cache")
+        try:
+            return json.loads(o) if rc == 0 else {}
+        except ValueError:
+            return {}
+
+    def line(text, kind, n=None):
+        """DCACHE's line of a kind (and pass): its key=value pairs."""
+        for l in text.replace("\r", "").splitlines():
+            if l.startswith("DCACHE %s " % kind) and (n is None or " pass=%d " % n in l):
+                return dict(kv.split("=", 1) for kv in l.split()[2:] if "=" in kv)
+        return {}
+    try:
+        if agent.listening():
+            rcd, _, _ = agent.ssh("glos config set cache driver glos")     # (taken up at the next INT 13h: PREP's)
+            rc, prep, _ = agent.ssh("glos run C:\\TEST\\DCACHE.EXE /PREP 81 %d" % lba, timeout=600)
+            j0 = js()
+            checks["prep"] = rc == 0 and "DCACHE prep ok=1" in prep
+            checks["driver"] = rcd == 0 and "GLOS-IDE dl=81 driver=glos" in agent.log() and j0.get("ide_calls", 0) > 0
+            agent.ssh("glos cache drop")
+            n_drop = agent.log().count("GLOS-CACHE drop reason=direct")
+            rc, out, _ = agent.ssh("glos run --direct C:\\TEST\\DCACHE.EXE C:\\TEST\\DCACHE.DAT 81 %d 170" % lba,
+                                   timeout=1200)
+            j1 = js()
+            rc2, after, _ = agent.ssh("glos run C:\\TEST\\DCACHE.EXE /CHECK 81 %d" % lba, timeout=600)
+            log = agent.log()
+            f1, f2 = line(out, "file", 1), line(out, "file", 2)
+            r1, r2 = line(out, "raw", 1), line(out, "raw", 2)
+            num = lambda d, k: int(d.get(k, "-1")) if d.get(k, "-1").isdigit() else -1
+            checks["ran"] = rc == 0 and "DCACHE end ok=1" in out
+            checks["file-data"] = all(f and (int(f.get("crc", "0"), 16), int(f.get("seek", "0"), 16),
+                                             num(f, "bytes")) == want for f in (f1, f2))
+            checks["file-direct"] = f1.get("direct") == "1" and f2.get("direct") == "1"
+            checks["file-hits"] = num(f1, "misses") > 0 and num(f2, "hits") > 0 and num(f2, "misses") == 0
+            checks["raw-bios"] = r1.get("ok") == "1" and num(r1, "misses") > 0 and num(r1, "calls") > 0 \
+                and num(r1, "ide") == 0
+            # (hits and misses count the kernel's file system's too, which may write a job's output meanwhile:
+            # the BIOS's calls are the INT 13h path's alone, and none)
+            checks["raw-hits"] = r2.get("ok") == "1" and num(r2, "hits") >= 8 and num(r2, "calls") == 0 \
+                and num(r2, "ide") == 0 and r1.get("crc") == r2.get("crc")
+            checks["write"] = "DCACHE write ok=1" in out
+            p = line(out, "pio")
+            pio = p.get("after", "-")
+            checks["pio"] = p.get("wrote") == "1" and p.get("before") == "ok" and pio in ("stale", "new")
+            checks["log"] = "GLOS-CACHE direct keep=1 misses=bios" in log \
+                and log.count("GLOS-CACHE drop reason=direct") == n_drop + 1
+            checks["after"] = j1.get("mode") == "on" and j1.get("direct") == 0 and rc2 == 0 \
+                and "DCACHE check write=ok raw=ok pio=new" in after
+            if not all(checks.values()):
+                print("    cachedirect-%s: %r | %r" % (tag, out[-1500:], after[-300:]), flush=True)
+        agent.ssh("glos exit")
+    except (subprocess.TimeoutExpired, KeyError, ValueError):
+        checks["agent"] = False
+    text = agent.wait()
+    checks["clean"] = "GLOS-EXIT code=0" in text and "GLOS-PANIC" not in text and bool(checks)
+    bad = [k for k, v in checks.items() if not v]
+    r2 = line(out, "raw", 2)
+    return "  %-22s %s pio-in-session=%s raw2=hits:%s,calls:%s%s" % (
+        "cachedirect-" + tag, "PASS" if not bad else "FAIL", pio, r2.get("hits", "-"), r2.get("calls", "-"),
+        "" if not bad else " failed: " + " ".join(bad)), not bad
+
 
 NET_CASES = [("bf6", "ne2kpci"), ("bf6", "ne2k"), ("486dx2", "ne2k"), ("486dx2", "ne2kpci"), ("486dx4", "ne2kpci"),
              ("bf6", "rtl8139c+"), ("bf6", "i82557"), ("bf6", "i82558"), ("486dx2", "rtl8139c+"), ("486dx4", "i82557"),
@@ -22152,7 +22262,10 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "cache":                      # (the bf6 and the 486)
         cc = combos if (a.profile or a.boot) else [("bf6", "default"), ("486dx2", "default")]
-        return 0 if all(r[1] for r in matrix(cache, cc, a.jobs)) else 1
+        only = os.environ.get("CACHE_ONLY", "")     # (CACHE_ONLY=direct: cachedirect alone; =tort: cache alone)
+        res = matrix(cache, cc, a.jobs) if only != "direct" else []
+        res += matrix(cachedirect, cc, a.jobs) if only != "tort" else []
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "sched":
         return 0 if all(r[1] for r in matrix(lambda p, b: m2(p, b, True), combos, a.jobs)) else 1
     if a.suite == "hostile":

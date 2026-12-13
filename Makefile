@@ -891,7 +891,7 @@ loopa-cdrom: all native-loader dos-tests build/dj/DISKRD.EXE check-deps
 loopa-thr: all dos-tests build/dj/THRTEST.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py thr -j $(JOBS)
 # The disk cache (docs/disk-cache.md C3): needs MGA-Glide's run.py --scratch-hdd.
-loopa-cache: all dos-tests build/dj/DSKTORT.EXE build/dj/DISKRD.EXE build/dj/LAZYCHK.EXE check-deps
+loopa-cache: all dos-tests build/dj/DSKTORT.EXE build/dj/DISKRD.EXE build/dj/LAZYCHK.EXE build/dj/DCACHE.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py cache -j $(JOBS)
 loopa-net: all check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py net -j $(JOBS)
@@ -1712,6 +1712,11 @@ build/dj/DSKTORT.EXE: tests/dos/dsktort.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+# DCACHE (tests/dos/dcache.c): the disk cache in a direct-mode session (jobs.py's cache suite, cachedirect).
+build/dj/DCACHE.EXE: tests/dos/dcache.c include/glos/api.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -Iinclude -o $@ $<
 # CRASHME (tests/dos/crashme.c): a fault with no handler, for the crash report (M4b).
 build/dj/CRASHME.EXE: tests/dos/crashme.c
 	@mkdir -p $(dir $@)
