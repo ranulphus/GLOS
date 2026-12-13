@@ -725,6 +725,21 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
   and guards, paged out before a program takes the whole card) as backing stores.
 - **Intel GMA 900/950 laptops (DOS-GL's plan, approved 2026-12-11):** GLOS's parts: a page list whose physical pages
   outlive a machine, and the integrated graphics as a machine's card.
+- **The toolkit on a par with WinForms (the owner, 2026-12-14):** compared area by area, the toolkit (include/glos/gui.h)
+  and the API cover most of it (and more: docking, the terminal, the wizard, the property grid, the form designer);
+  the owner chose five gaps to close, the Desktop session's to plan:
+  1. **Rich text editing** (a RichTextBox: the rich view made editable: styles, fonts, colours, lists, links, images;
+     its own document format, with RTF and HTML in and out where it fits).
+  2. **An editable data grid** (DataGridView): cells of each column's kind (text, number, check, choice, date),
+     editing in place, adding and deleting rows, sorting, frozen columns, a virtual mode for large data.
+  3. **Input masks and validation** (MaskedTextBox, ErrorProvider): a field's mask (digits, letters, literals), and
+     a widget's error shown beside it with its reason, checked when the focus leaves or the form is accepted.
+  4. **Data binding:** a widget bound to a value (and a list or grid to a collection) so that each follows the
+     other, with formatting and validation in between: apps stop wiring values by hand.
+  5. **MDI:** windows inside a parent's client area (on WIN's EMBED, 2.23): their own frames, moved and sized inside
+     it, minimised to its bottom edge, maximised into its title, and the Window menu (Cascade, Tile, Arrange,
+     the list), Ctrl+F6 and Ctrl+Tab between them.
+  Not window opacity (the owner's).
 - **CPU power management (the owner, 2026-12-13: "Temps first, then ACPI"):** the benches' CPUs run hot while GLOS
   idles. GLOS halts the CPU when nothing is ready (the idle thread's HLT: C1), and that is all: no ACPI, so no
   deeper idle states, no clock and voltage stepping (the Pentium 4s and the Athlon 64 run at full clock and voltage
