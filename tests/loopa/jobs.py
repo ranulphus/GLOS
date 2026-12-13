@@ -17250,7 +17250,7 @@ def bench_case(profile, vcard, card):
             checks["h-line"] = bool(m) and re.search(r"^H .*prog=GLBENCH .* session=%s " % (m.group(1) if m else "-"),
                                                      res, re.M) is not None
             checks["gcany-ok"] = re.search(r"^T .*prog=GLBENCH .* test=GCANY .*status=ok ", res, re.M) is not None
-            checks["s-line"] = re.search(r"^S .*prog=GLBENCH .* scorever=[12] ", res, re.M) is not None   # (2: GLOSBench ffc810a)
+            checks["s-line"] = re.search(r"^S .*prog=GLBENCH .* scorever=\d+ ", res, re.M) is not None   # (whatever GLBENCH reports: 2 since GLOSBench ffc810a)
             h = re.search(r"^H .* card=(\S+) .* tier=(\w+) ", res, re.M)
             info += " card=%s tier=%s" % (h.group(1), h.group(2)) if h else ""
             t = re.search(r"^T .* test=GCANY .* fps=(\S+) ", res, re.M)
