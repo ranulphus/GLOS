@@ -1980,8 +1980,8 @@ static void draw_shadow(const struct wm *m, struct gfx_surface *scr, const struc
 }
 
 /* A window drawn with its corners rounded: its top and bottom rows each clipped in by the arc, the rest whole. */
-static void draw_window(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w);
-static void draw_shaped(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
+static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_window *w);
+static void draw_shaped(const struct wm *m, struct gfx_surface *scr, struct wm_window *w)
 {
     s32 r = fx_corner(m, w), i;
     struct gfx_rect keep = scr->clip, band;

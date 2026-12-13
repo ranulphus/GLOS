@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 27           /* (2.27: SETTINGS's THEME says how the theme draws: frames, the title bar's fill,
+#define GLOS_MINOR 28           /* (2.28: windowed GL on the app's own engine: DRAW_PRESENT_BEGIN and _END, VERSION's
+                                   GLOS_MACHINE_GPUWIN, DRAW_GPU's new fields and gpuwin ask, GPU_UNLOCK's
+                                   GLOS_GPU_RELEASE (docs/v1/glwin-api.md);
+                                   2.27: SETTINGS's THEME says how the theme draws: frames, the title bar's fill,
                                    bevels, corners, shadows, the typeface, whether effects are on, and more roles
                                    (colour2: GLOS_ROLE2_); new themes classic (a fresh GLOS's), terminal, synthwave;
                                    2.26: SECRETS's GRANTS and GRANT: the shared secrets' names and which programs
