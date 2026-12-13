@@ -725,6 +725,20 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
   and guards, paged out before a program takes the whole card) as backing stores.
 - **Intel GMA 900/950 laptops (DOS-GL's plan, approved 2026-12-11):** GLOS's parts: a page list whose physical pages
   outlive a machine, and the integrated graphics as a machine's card.
+- **CPU power management (the owner, 2026-12-13: "Temps first, then ACPI"):** the benches' CPUs run hot while GLOS
+  idles. GLOS halts the CPU when nothing is ready (the idle thread's HLT: C1), and that is all: no ACPI, so no
+  deeper idle states, no clock and voltage stepping (the Pentium 4s and the Athlon 64 run at full clock and voltage
+  throughout), no thermal zones and no soft power-off. In order:
+  1. **`glos temp`:** each CPU's temperature, to measure before and after: the Pentium M's and Core's own readout
+     (MSR 19Ch), the Athlon 64's diode (its northbridge, function 3), and the board's hardware monitor for the
+     Pentium 4 and older (Winbond W83781D/W83627, ITE IT87, LM78: at 290h or over SMBus), plus the Device Manager
+     and the Control Panel.
+  2. **C1E and the halt's own savings** where the CPU has them (MSR bits a BIOS may leave off without an ACPI
+     system).
+  3. **Minimal ACPI:** the tables (RSDP, FADT, MADT), C2/C3 by the FADT's registers, the PM timer, and soft
+     power-off (`\_S5` found in the DSDT without a full AML interpreter): SHUTDOWN turns the PC off.
+  4. **Clock and voltage stepping** (SpeedStep, PowerNow!, Cool'n'Quiet), with values only from ACPI's `_PSS` or the
+     BIOS's own tables: its own plan, after 3.
 
 ## Testing, throughout: three tiers
 
