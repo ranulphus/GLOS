@@ -1025,12 +1025,13 @@ loopa-qemu-sse: all build/dj/SSETEST.EXE
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
 # DRAW's CACHE for a machine's own DOS memory (tools/qemu/cachetest.py, N6g.6c 2026-12-12): APITEST machine's m-cache
-# in QEMU with KVM, on a Pentium III (the PAT's write-combining) and a Pentium II (no PAT: GLOS_E_FUNCTION).
+# in QEMU with KVM, on a Pentium III (the PAT's write-combining), a Pentium II without its PAT (the fixed ranges,
+# on frames the system VM lends) and a 486 (neither: GLOS_E_FUNCTION).
 loopa-qemu-cache: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
 	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
-	$(Q)r=0; for c in pentium3 pentium2; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
+	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
