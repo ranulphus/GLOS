@@ -622,3 +622,13 @@ step):
 To be built after GLOS's VRAM manager and DRAW_GPU-on-every-card land (W steps), so that it is one change for every
 card, not a Matrox-only one first (GLOS agreed, 2026-12-12, with both findings: the #PF path's app by
 ndm_app(dctx->machine), and the full-screen exclusion).
+
+### N6g.6c in Loop A (devserver, 2026-12-13, n6g6c 2a9f3869)
+
+api 44/44, ndos 50/50, console 2/2. DOS-GL's conformance programs in machines on bf6 (Pentium II, no PAT), from
+their DGL-WARP lines: G400 and G450 `ring=3/256K wc=1 agp=1x`, as in the system VM (before: `ring=1 wc=-2 agp=0x`);
+the rings on lent frames (`GLOS-MTRR fixed-wc owner=machine-N ... bytes=40000 units=20000-5ffff`), the bridge's AGP
+command lent (`GLOS-NDOS agp ... bridge=00000301 was=00000000`) and DOS-GL's own agp_disable ending it
+(`bridge=00000000`); G200 `ring=1 wc=0 agp=0x` (DOS-GL keeps PCI's rings there by its own rule). APITEST machine's
+held range given back at glos exit's kill (`fixed-wc off`, the block left as GLOS left). The memory type itself and
+the speed: bench A, the owner's OK first.
