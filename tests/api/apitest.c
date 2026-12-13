@@ -3836,6 +3836,15 @@ static int machine_mode(int hold)
         check("m-post", glos_post(7, 1, 2, 3) == 0, 0);
         n = glos_event(ev, sizeof ev, 500, 0);
         check("m-event", n > 0, "n=%d", n);
+        glos_post(10, 0, 0, 0);                 /* (2026-12-13: a wait for WIN's events with a CORE one queued ends when
+                                                   its time is up, in a machine too, its timer's interrupts let through
+                                                   meanwhile: it went round for ever, smoke's APITEST) */
+        t0 = glos_ticks();
+        n = glos_event(ev, sizeof ev, 150, 1u << GLOS_AREA_WIN);
+        t1 = glos_ticks();
+        check("m-event-wait-other", n == 0 && t1 - t0 < 1000, "n=%d ms=%lu", n, t1 - t0);
+        n = glos_event(ev, sizeof ev, 0, 0);
+        check("m-event-wait-kept", n > 0 && ((struct glos_ev_post *)ev)->code == 10, "n=%d", n);
         t0 = _farpeekl(_dos_ds, 0x46C);
         r = glos_sleep(500);
         t1 = _farpeekl(_dos_ds, 0x46C);

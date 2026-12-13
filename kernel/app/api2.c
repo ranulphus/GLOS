@@ -561,11 +561,13 @@ static int event_call(struct app *a, struct trapframe *tf)
 {
     struct glos_wait w;
     u8 ev[GLOS_EV_MAX];
-    u32 size, need = 0, ms, left;
+    u32 size, need = 0, ms, left, until = 0, wake;
     int r;
     if (a2_rd(tf, &w, sizeof w, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     ms = a2_wait_ms(tf, w.ms);
+    if (ms && ms != GLOS_FOREVER)
+        until = timer_ticks() + ticks_of(ms);   /* (one end for the whole wait: going round never moves it) */
     for (;;) {
         r = take(a, w.areas, ev, w.room, &need);
         if (r)
@@ -574,18 +576,23 @@ static int event_call(struct app *a, struct trapframe *tf)
             w.length = 0;
             return a2_wr(tf, &w, sizeof w, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
         }
-        left = app_sleep(a, ms == GLOS_FOREVER ? 0x7FFFFFFFu : ticks_of(ms));
+        wake = a->wake;
+        left = ms == GLOS_FOREVER ? 0x7FFFFFFFu : (s32)(until - timer_ticks()) > 0 ? until - timer_ticks() : 0;
+        if (left)
+            left = app_sleep(a, left);
         if (!left) {
             ms = 0;                             /* (it has waited that long: one more look) */
             continue;
         }
-        if (a->v2->qt != a->v2->qh) {           /* (woken by an event: the rest of the wait, not all of it again. An
-                                                   event of an area not asked for stays queued: going round with
-                                                   the whole wait each time, the wait never ended, and an app that
-                                                   asks for SYS alone hung once the clipboard changed, EDIT's own
-                                                   copy telling it so, 2026-11-28) */
-            if (ms != GLOS_FOREVER)
-                ms = ms_of(left);
+        if (a->wake != wake) {                  /* (woken by an event posted: the rest of the same wait, not all of it
+                                                   again. An event of an area not asked for stays queued: going round
+                                                   with the whole wait each time, the wait never ended, and an app that
+                                                   asks for SYS alone hung once the clipboard changed, EDIT's own copy
+                                                   telling it so, 2026-11-28. Not "anything queued": a machine's app
+                                                   woken for its timer's interrupt with such an event queued went
+                                                   round at once, the interrupt never let through and the remaining
+                                                   time rounded up each time, for ever: smoke's APITEST in a machine,
+                                                   2026-12-13) */
             continue;
         }
         if (a->kill)

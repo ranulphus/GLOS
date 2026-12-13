@@ -193,7 +193,11 @@ class Profile:
         return ok, "" if ok else "set=%d refused=%s cleared=%d allowed=%s" % (rc, refused, rc2, allowed)
 
     def s_apitest(self):
-        """API 2.0's conformance (api's APITEST), its cases as an app started over SSH."""
+        """API 2.0's conformance (api's APITEST), its cases as an app started over SSH: the system VM's app model, as
+        the api suite runs it (jobs.py's pin_sysvm), not in a machine of its own as GLOS apps are by default since
+        307cec96 (APITEST machine is that side's, the api suite's apimach; 2026-12-13: here it ran in a machine,
+        and its system-VM cases failed or hung)."""
+        self.ssh("glos config set program:APITEST.EXE machine 0", timeout=120)
         mark = len(self.agent.log())
         rc, o, e = self.ssh("C:\\TEST\\APITEST.EXE", timeout=900)
         serial = self.agent.log()[mark:]
