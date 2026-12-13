@@ -325,15 +325,22 @@ static void ne_service(struct nic *n)
     }
 }
 
-/* An ISA card's IRQ: have it interrupt (remote DMA complete) with every line
-   masked, and see which request appears. */
-static int isa_irq(void)
+/* An ISA card's IRQ: have it interrupt (remote DMA complete) with every line masked, and see which request
+   appears. The card's own interrupts are off and its status clear before the first look: setup() leaves a received
+   packet's interrupt on, and a packet that came in first (after a warm restart the network is busy: Loop A's SSH
+   asking again, 2026-12-13's idle case on the 486) held the line high already, so no request appeared and the card
+   was refused. A miss is said, with what the 8259s showed, and tried again. */
+static int isa_irq_once(u16 *was, u16 *now)
 {
     u8 before[2], after[2];
     u16 saved = (u16)(inb(0x21) | (inb(0xA1) << 8));
     int i;
     outb(0x21, 0xFF);
     outb(0xA1, 0xFF);
+    wr(IMR, 0);                                 /* (the card's line low: nothing of its own pending) */
+    wr(ISR, 0xFF);
+    for (i = 0; i < 1000; i++)
+        (void)inb(0x80);                        /* (about a millisecond: the line settles) */
     outb(0x20, 0x0A);
     outb(0xA0, 0x0A);
     before[0] = inb(0x20);
@@ -353,9 +360,23 @@ static int isa_irq(void)
     wr(IMR, ISR_PRX | ISR_PTX | ISR_RXE | ISR_TXE | ISR_OVW);    /* as setup() left it */
     outb(0x21, (u8)saved);
     outb(0xA1, (u8)(saved >> 8));
+    *was = (u16)(before[0] | before[1] << 8);
+    *now = (u16)(after[0] | after[1] << 8);
     for (i = 0; i < 16; i++)
         if (i != 2 && !(before[i >> 3] & (1u << (i & 7))) && (after[i >> 3] & (1u << (i & 7))))
             return i;
+    return -1;
+}
+
+static int isa_irq(void)
+{
+    u16 was, now;
+    int tries, irq;
+    for (tries = 1; tries <= 3; tries++) {
+        if ((irq = isa_irq_once(&was, &now)) >= 0)
+            return irq;
+        kprintf("GLOS-NET irq-probe miss try=%d irr-before=%04x irr-after=%04x\n", tries, was, now);
+    }
     return -1;
 }
 
