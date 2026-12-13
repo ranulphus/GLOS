@@ -122,6 +122,7 @@ const char *pmc_stop(u32 cpuid_edx)
 /* ---- glos pmc prof (pmc.h) */
 struct prof_bucket { u64 cyc; u32 n; };
 static struct prof_bucket prof_vec[3][256], prof_slot[PS_N];
+static struct prof_bucket prof_port[2][0x401];  /* (in, out; 400h: every port above 3FFh) */
 static const char *const slot_name[PS_N] = { "cmos-c", "sched_tick", "sched_watch", "tick_hook", "rtc_tick",
     "vkbc_tick", "int15_tick", "joy_tick", "agent_vm_tick", "midi_tick", "mixer_tick", "softfm", "vm_lines_tick", "app_tick",
     "vm_kick", "watchdog", "vm_user_entry", "eoi", "kprintf_pump", "sched_trap_exit", "back_to_user", "espfix", "dr-kill_window",
@@ -146,6 +147,14 @@ void prof_vec_add(u32 origin, u32 vec, u64 cycles)
     prof_vec[origin][vec & 255].n++;
 }
 
+void prof_port_add(u32 port, int out, u64 cycles)
+{
+    struct prof_bucket *b = &prof_port[out != 0][port < 0x400 ? port : 0x400];
+
+    b->cyc += cycles;
+    b->n++;
+}
+
 void prof_slot_add(u32 slot, u64 cycles)
 {
     prof_slot[slot].cyc += cycles;
@@ -159,6 +168,7 @@ const char *prof_ctl(u32 cpuid_edx, int on)
     prof_on = 0;
     memset(prof_vec, 0, sizeof prof_vec);
     memset(prof_slot, 0, sizeof prof_slot);
+    memset(prof_port, 0, sizeof prof_port);
     prof_since = prof_tsc();
     prof_until = 0;
     sched_prof_reset();
@@ -202,6 +212,17 @@ u32 prof_dump(char *out, u32 room, u32 *at)
         n += hex64(out + n, room - n, prof_slot[i].cyc);
         n += (u32)ksnprintf(out + n, room - n, "\n");
         *at = 3 * 256 + i + 2;
+        return n;
+    }
+    for (i = *at - 1 >= 3 * 256 + PS_N ? (*at - 1) - 3 * 256 - PS_N : 0; i < 2 * 0x401; i++) {
+        struct prof_bucket *b = &prof_port[i / 0x401][i % 0x401];
+
+        if (!b->n)
+            continue;
+        n = (u32)ksnprintf(out, room, "GLOS-PROF port=%03x way=%s n=%u cyc=", i % 0x401, i / 0x401 ? "out" : "in", b->n);
+        n += hex64(out + n, room - n, b->cyc);
+        n += (u32)ksnprintf(out + n, room - n, "\n");
+        *at = 3 * 256 + PS_N + i + 2;
         return n;
     }
     return 0;

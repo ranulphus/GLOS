@@ -14,6 +14,7 @@ extern volatile u32 prof_on;
 u64 prof_tsc(void);
 void prof_vec_add(u32 origin, u32 vec, u64 cycles);    /* origin: 0 the kernel, 1 V86, 2 protected-mode user */
 void prof_slot_add(u32 slot, u64 cycles);
+void prof_port_add(u32 port, int out, u64 cycles);     /* a machine's port I/O, by port (0-3FFh; above: 400h) and way */
 const char *prof_ctl(u32 cpuid_edx, int on);
 u32 prof_dump(char *out, u32 room, u32 *at);            /* the next line from *at (0 to start); 0 when done */
 enum { PS_CMOS, PS_STICK, PS_SWATCH, PS_HOOK, PS_RTC, PS_VKBC, PS_INT15, PS_JOY, PS_AGENT, PS_MIDI, PS_MIXER,

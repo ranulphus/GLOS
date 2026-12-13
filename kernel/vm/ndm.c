@@ -25,6 +25,7 @@
 #include "kmutex.h"
 #include "kprintf.h"
 #include "mm.h"
+#include "pmc.h"
 #include "kcfg.h"
 #include "keymap.h"
 #include "glos/region.h"
@@ -5430,7 +5431,38 @@ static int card_port(struct ndm *m, u32 port, u32 width)
     return 0;
 }
 
+static u32 port_in_(struct ndm *m, u32 port, u32 width);
+static void port_out_(struct ndm *m, u32 port, u32 v, u32 width);
+
+/* (glos pmc prof: each port's traps and their cycles, by port and way, 2026-12-13: what a machine's program pays
+   for its port I/O beside the system VM's, the PIT's reads first) */
 static u32 port_in(struct ndm *m, u32 port, u32 width)
+{
+    u64 t;
+    u32 v;
+
+    if (!prof_on)
+        return port_in_(m, port, width);
+    t = prof_tsc();
+    v = port_in_(m, port, width);
+    prof_port_add(port, 0, prof_tsc() - t);
+    return v;
+}
+
+static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
+{
+    u64 t;
+
+    if (!prof_on) {
+        port_out_(m, port, v, width);
+        return;
+    }
+    t = prof_tsc();
+    port_out_(m, port, v, width);
+    prof_port_add(port, 1, prof_tsc() - t);
+}
+
+static u32 port_in_(struct ndm *m, u32 port, u32 width)
 {
     u32 v = 0, i;
 
@@ -5448,7 +5480,7 @@ static u32 port_in(struct ndm *m, u32 port, u32 width)
     return v;
 }
 
-static void port_out(struct ndm *m, u32 port, u32 v, u32 width)
+static void port_out_(struct ndm *m, u32 port, u32 v, u32 width)
 {
     u32 i;
 
