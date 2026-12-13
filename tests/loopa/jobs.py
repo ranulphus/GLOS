@@ -14364,8 +14364,6 @@ def ndos_print_case(profile, card):
     import glob
     tag = "%s-%s" % (profile, card)
     name = "ndprint-" + tag
-    if not NATIVE:
-        return "  %-22s PASS skipped: a native boot's machines (LOOPA_NATIVE=1)" % name, True
     if not lpt_runpy():
         return "  %-22s SKIP RetroGPU's run.py has no --lpt1 (LOOPA_RUNPY)" % name, True
     cfg = batfile("ndprint-%s/GLOS.CFG" % tag, ["; jobs.py ndos, printing", "[program PRNTEST.EXE]", "machine = 1",
