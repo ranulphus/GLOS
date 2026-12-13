@@ -4388,6 +4388,31 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 kfree(b);
             ssh_chan_exit(ch, b ? 0 : 1);
         }
+    } else if (!strcmp(cmd, "glos desk bench") || !strncmp(cmd, "glos desk bench ", 16)) {
+        /* glos desk bench [N] (2026-12-13): the whole desktop drawn N times (20) with effects off and on, timed */
+        const char *q = cmd + 15;
+        int n = 20, r;
+        struct desk_bench b;
+        if (*q == ' ') {
+            q++;
+            if (number(&q, &n) != 0 || *q)
+                n = -1;
+        }
+        r = desk_bench(n, &b);
+        if (r == -1) {
+            say(ch, 1, "glos desk bench: N is 1 to 1000\n");
+        } else if (r) {
+            say(ch, 1, "glos desk bench: the screen isn't the desktop's now\n");
+        } else {
+            char t[200];
+            u32 k = (u32)ksnprintf(t, sizeof t, "desk bench %dx%dx%d frames=%d off=%u.%03ums on=%u.%03ums (+%d%%) "
+                                   "rating=%d effects=%s shown=%s\n", b.w, b.h, b.bpp, b.frames,
+                                   b.us[0] / 1000, b.us[0] % 1000, b.us[1] / 1000, b.us[1] % 1000,
+                                   b.us[0] ? ((int)b.us[1] - (int)b.us[0]) * 100 / (int)b.us[0] : 0, b.rating,
+                                   b.mode == 1 ? "on" : b.mode == 2 ? "off" : "auto", b.effects ? "on" : "off");
+            ssh_chan_write(ch, 0, (const uint8_t *)t, k);
+        }
+        ssh_chan_exit(ch, r ? 1 : 0);
     } else if (!strncmp(cmd, "glos kill ", 10)) {
         const char *q = cmd + 10;
         int seq;

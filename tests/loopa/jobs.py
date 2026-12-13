@@ -507,21 +507,28 @@ def native_args(name, args, own_shell=False, cwd=None):
     # (2026-12-12, the theme overhaul: four themes, Classic a fresh GLOS's) Every run on one theme the host's
     # pictures were made on too, Classic ([desktop] theme = classic in its GLOS.CFG, in its own [desktop] if it has
     # one), so a later default changes no case; unless its GLOS.CFG says a theme; LOOPA_THEME=NAME runs them all on
-    # another (none: GLOS's default, as a user's PC has it).
-    theme = os.environ.get("LOOPA_THEME", "classic")
-    if theme != "none":
+    # another (none: GLOS's default, as a user's PC has it). (2026-12-13) Effects are left at GLOS's own, auto,
+    # as the host's pictures show the Control Panel's Desktop page: auto draws them only where CPURATE has rated the
+    # PC (1 or more since bench A's sample), and no run has CPURATE.EXE but the ssh suite's cpurate case, which takes
+    # no pictures. A case that adds CPURATE.EXE and takes pictures sets LOOPA_EFFECTS=off (or its own GLOS.CFG):
+    # writing off for every run put the Desktop page's choice on Off where the pictures have Automatic (the first
+    # gate of the change, native-3's control cases).
+    pins = [(k, v) for k, v in (("theme", os.environ.get("LOOPA_THEME", "classic")),
+                                ("effects", os.environ.get("LOOPA_EFFECTS", "none"))) if v != "none"]
+    if pins:
         own = [f for f in files if "=" in f and f.split("=", 1)[1].upper() == "/TEST/GLOS.CFG"]
         text = ""
         if own:
             src = own[0].split("=", 1)[0]
             text = open(src if os.path.isabs(src) else os.path.join(ROOT, src), newline="").read()
-        if not re.search(r"(?im)^\s*theme\s*=", text):
+        add = "".join("%s = %s\r\n" % (k, v) for k, v in pins if not re.search(r"(?im)^\s*%s\s*=" % k, text))
+        if add:
             files = [f for f in files if f not in own]
             if re.search(r"(?im)^\s*\[desktop\]\s*$", text):
-                text = re.sub(r"(?im)^(\s*\[desktop\]\s*?)(\r?\n)", lambda m: m.group(1) + m.group(2)
-                              + "theme = %s\r\n" % theme, text, count=1)
+                text = re.sub(r"(?im)^(\s*\[desktop\]\s*?)(\r?\n)", lambda m: m.group(1) + m.group(2) + add, text,
+                              count=1)
             else:
-                text = text + ("" if not text or text.endswith("\n") else "\r\n") + "[desktop]\r\ntheme = %s\r\n" % theme
+                text = text + ("" if not text or text.endswith("\n") else "\r\n") + "[desktop]\r\n" + add
             with open(os.path.join(work, "GLOS.CFG"), "w", newline="") as f:
                 f.write(text)
             files = files + [os.path.join(work, "GLOS.CFG") + "=/TEST/GLOS.CFG"]
@@ -8545,6 +8552,14 @@ def desk_case(profile, vcard, card):
             checks["vram-some"] = bool(v) and int(v.group(1)) == 2 \
                 and same("vram-some", golden(32, line), "the desktop from VRAM and memory")
             agent.ssh("glos display vram 0")
+        # (2026-12-13) glos desk bench: the desktop drawn whole, effects off and on, timed; a frame each way, and the
+        # pictures as they were after it (the effects put back)
+        rc, said = agent.ssh("glos desk bench 5")[:2]
+        fb = re.search(r"^desk bench (\d+)x(\d+)x(\d+) frames=5 off=(\d+)\.(\d+)ms on=(\d+)\.(\d+)ms \([+-]\d+%\) "
+                       r"rating=\d+ effects=(auto|on|off) shown=(on|off)$", said.strip())
+        checks["bench"] = rc == 0 and bool(fb) and (int(fb.group(4)), int(fb.group(5))) != (0, 0)
+        info += " bench=%s" % (said.strip()[11:] if fb else said.strip()[:80])
+        checks["bench-n"] = agent.ssh("glos desk bench 0")[0] != 0
         checks["clear"] = agent.ssh("glos desk clear")[0] == 0
         time.sleep(2)
         bare = shot("bare")

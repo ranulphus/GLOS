@@ -117,6 +117,13 @@ int desk_win_mouse(u32 id, s32 x, s32 y, u32 buttons, u32 button, int down, u32 
 #define DESK_E_REFUSED 19               /* (the API's GLOS_E_REFUSED) */
 #define DESK_EV_STATE 100               /* (to app_event, for API 2.0's apps alone) a window's state changed: key WS_ */
 int desk_demo(int on);                  /* glos desk demo|clear: wm/demo.c's windows; -1: no memory */
+struct desk_bench {                     /* (2026-12-13) glos desk bench's answer */
+    int w, h, bpp, frames;              /* the screen; frames of each */
+    u32 us[2];                          /* a frame's time: effects off, on */
+    int rating, effects, mode;          /* the CPU's rating; effects shown; [desktop] effects (0 auto, 1 on, 2 off) */
+};
+int desk_bench(int n, struct desk_bench *b);    /* the desktop drawn whole n times each way; -1 n, -2 not the
+                                           desktop on the screen */
 u32 desk_stat(char *buf, u32 max);      /* glos desk: its windows, a line each */
 
 void deskin_pointer_speed(int speed);   /* [input] pointer_speed (M9) */

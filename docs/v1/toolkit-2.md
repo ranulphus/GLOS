@@ -934,9 +934,14 @@ again GLOS's own), Slate, Dark and High contrast dropped, and effects automatic 
   THEME (2.27's fields at the struct's end; an older GLOS's apps keep GLOS's first look). Files draws Synthwave's
   desktop as a gradient.
 - **[desktop] effects** auto, on or off: auto draws corners and shadows with 16 or 32 bits of colour on a PC whose
-  CPU rating (CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) is 3 or more, a fast Pentium III's; not yet rated,
-  off (GLOS's review: a PII-233 is a P6 too; the line to be set from a Pentium II/III bench's sample of the
-  bottom-up compose). On by hand for anyone who likes them on a slower PC.
+  CPU rating (CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) is 1 or more; not rated (no CPURATE.EXE, or a 486's
+  0), off. On by hand for anyone who likes them on a slower PC. The line is bench A's sample (2026-12-13,
+  `glos desk bench`, a Pentium II 300 with a G400, rated 1): the whole screen drawn with effects off and on took
+  0.73 and 4.3 ms at 640x480x16, 2.29 and 6.2 ms at 1024x768x32. Effects cost a fixed ~4 ms of the CPU's, far
+  inside a 60 Hz frame on the slowest PC that rates at all (the first guess, 3, left them off up to a fast P4).
+- **`glos desk bench [N]`** (2026-12-13): the whole desktop drawn N times (20) with effects off, then on, timed by
+  the tick; `desk bench WxHxBITS frames=N off=T on=T (+P%) rating=R effects=auto|on|off shown=on|off`. Refused
+  (exit 1) while the screen isn't the desktop's. Loop A's desk case checks it.
 - **Tests** run on Classic (Loop A's native runs set [desktop] theme = classic unless a case says, LOOPA_THEME
   another; the host shim's default): theme-terminal, theme-synthwave, theme-ninety-eight and theme-change show the
   gallery in each.

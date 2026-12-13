@@ -349,11 +349,15 @@ void desk_colour_set(u32 rgb)
 }
 
 /* (2026-12-12, the theme overhaul) [desktop] effects: 0 auto, 1 on, 2 off. Auto: on with a screen of 16 or 32 bits
-   and a CPU rating (cpurate.c, CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) of FX_RATING or more, a fast
-   Pentium III's (GLOS's review: a PII-233 is a P6 too; to be set from a Pentium II/III bench's sample of the
-   bottom-up compose); not yet rated, off. On by hand for anyone who likes them on a slow PC. Only a theme with
-   corners or a shadow has any. */
-#define FX_RATING 3
+   and a CPU rating (cpurate.c, CPURATE's: the owner's Ryzen 9 100, a P4 3.06 10) of FX_RATING or more; not rated
+   (no CPURATE.EXE, or a 486's 0, which cpurate.c takes for none), off. On by hand for anyone who likes them on a
+   slower PC. Only a theme with corners or a shadow has any.
+   FX_RATING from bench A's sample (2026-12-13, glos desk bench: a Pentium II 300 with a G400, CPURATE 1, four
+   windows, the whole screen drawn): effects off/on 0.73/4.3 ms a frame at 640x480x16, 1.22/5.0 at 640x480x32,
+   1.22/4.9 at 1024x768x16, 2.29/6.2 at 1024x768x32. They cost a fixed ~4 ms of the CPU's, far inside a 60 Hz
+   frame (16.7) on the slowest PC that rates at all; 3 (a fast Pentium III's, the first guess) left them off up
+   to a fast Pentium 4. */
+#define FX_RATING 1
 static int fx_mode, fx_shown;
 
 int desk_effects(void) { return fx_shown; }
@@ -538,6 +542,52 @@ void desk_note(const char *text)
         note[i] = text[i];
     note[i] = 0;
     desk_kick();
+}
+
+/* (2026-12-13) glos desk bench [N]: the whole desktop drawn N times with effects off, then N times on (the theme's
+   corners and shadows, whatever the setting), as the composer draws it (into the screen, then presented); the time
+   of a frame of each, by the tick (976 us: N frames together; no TSC needed, the 486 has none). The evidence for
+   [desktop] effects = auto's threshold (FX_RATING). Refused while the screen isn't the desktop's (a full-screen
+   program on the card, a mode of its own, a session's). The effects as they were after it. */
+int desk_bench(int n, struct desk_bench *b)
+{
+    struct gfx_surface *fb;
+    struct wm *m;
+    struct gfx_region whole;
+    struct cpu_rating c;
+    int pass, i, keep;
+    if (n < 1 || n > 1000)
+        return -1;
+    m = desk_lock();
+    fb = display_fb();
+    if (!fb || display_app_busy() || wm_scanout(m) || scan_left) {
+        desk_unlock();
+        return -2;
+    }
+    keep = m->look.effects;
+    whole.n = 1;
+    whole.r[0].x = whole.r[0].y = 0, whole.r[0].w = fb->w, whole.r[0].h = fb->h;
+    for (pass = 0; pass < 2; pass++) {
+        u32 t;
+        m->look.effects = pass;
+        wm_damage_all(m);                       /* (a first frame not counted: the caches warm) */
+        wm_compose(m, fb);
+        t = timer_ticks();
+        for (i = 0; i < n; i++) {
+            wm_damage_all(m);
+            wm_compose(m, fb);
+            display_present(&whole);
+        }
+        t = timer_ticks() - t;
+        b->us[pass] = t * 15625u / 16u / (u32)n;    /* (ticks of 1/1024 s in us: in 32 bits up to 4 minutes) */
+    }
+    m->look.effects = keep;
+    wm_damage_all(m);
+    cpurate_get(&c);
+    b->w = fb->w, b->h = fb->h, b->bpp = (int)m->fmt.bpp, b->frames = n;
+    b->rating = (int)c.rating, b->effects = keep, b->mode = fx_mode;
+    desk_unlock();
+    return 0;
 }
 
 int desk_demo(int on)
