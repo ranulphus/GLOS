@@ -16,6 +16,7 @@
 #include "lzh.h"
 #include "deflate.h"
 #include "../../loader/inflate.h"
+#include "glos/devnames.h"            /* (DOS's device names: one list with GLOS's DOS) */
 
 enum { K_ZIP, K_TAR, K_GZ, K_TGZ, K_LZH, K_ARJ, K_7Z, K_IMG };
 #define BUF 4096u
@@ -1680,10 +1681,15 @@ static int extract(struct arc *a, unsigned i, int (*data)(void *ctx, const void 
 
 /* ---- names for a DOS disc */
 
+/* (2026-12-13, GLOS's review of the SFTP pane) Every name a DOS treats as a device, in any folder and with any
+   extension: GLOS's DOS's own (include/glos/devnames.h, the list kernel/ndos/dos21.c answers to: EMMXXXX0 was
+   missing here, so a fetched emmxxxx0.txt went to NUL) and other DOSes' (COM and LPT to 9, CLOCK$, CONFIG$,
+   XMSXXXX0). A name fetched from another computer, an archive or the web that is one gets a '_'. */
+#define DEV_NAME(name, kind) name,
+#define DEV_ELSE(name) name,
 void arc_dos_part(const char *part, unsigned len, unsigned n, char *out)
 {
-    static const char *const devices[] = { "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2",
-                                           "LPT3", "CLOCK$" };
+    static const char *const devices[] = { GLOS_DOS_DEVICES(DEV_NAME) GLOS_DOS_DEVICES_ELSEWHERE(DEV_ELSE) };
     char base[9], ext[4], num[12];
     unsigned i, b = 0, x = 0, dot = len, k;
     while (len && (*part == '.' || *part == ' '))       /* (".profile" is PROFILE) */

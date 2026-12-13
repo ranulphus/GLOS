@@ -321,6 +321,23 @@ int main(int argc, char **argv)
         CHECK(!strcmp(out, "~1234567.XYZ"), "... and higher: %s", out);
         arc_dos_part("...", 3, 0, out);
         CHECK(!strcmp(out, "_"), "a part of dots: %s", out);
+        {   /* (2026-12-13) names from another computer that DOS would take for its devices, or for a path: each
+               made a file's (GLOS's review of the SFTP pane: PRN.TXT would have gone to the printer) */
+            static const struct { const char *in, *want; } t[] = {
+                { "PRN.TXT", "PRN_.TXT" }, { "con", "CON_" }, { "con.c", "CON_.C" }, { "aux.h", "AUX_.H" },
+                { "NUL", "NUL_" }, { "clock$", "CLOCK$_" }, { "config$.sys", "CONFIG$_.SYS" }, { "COM1", "COM1_" },
+                { "com9.log", "COM9_.LOG" }, { "lpt1", "LPT1_" }, { "Lpt9.Txt", "LPT9_.TXT" },
+                { "emmxxxx0", "EMMXXXX_" }, { "XMSXXXX0.dat", "XMSXXXX_.DAT" }, { "COM10", "COM10" },
+                { "PRNT.TXT", "PRNT.TXT" }, { "..", "_" }, { "a/b\\c:d", "A_B_C_D" }, { "x\001y\177", "X_Y_" },
+                { "name. . .", "NAME" }, { "  .hidden", "HIDDEN" }, { "trail .txt ", "TRAIL.TXT" },
+                { "a long name.text", "ALONGNAM.TEX" },
+            };
+            unsigned i;
+            for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+                arc_dos_part(t[i].in, (unsigned)strlen(t[i].in), 0, out);
+                CHECK(!strcmp(out, t[i].want), "\"%s\" made \"%s\", wanted \"%s\"", t[i].in, out, t[i].want);
+            }
+        }
     }
 
     /* Names. */

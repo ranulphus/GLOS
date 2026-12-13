@@ -241,9 +241,9 @@ host-test-run: build/host/libpdfbr32.a
 	  apps/shared/deflate.c loader/inflate.c \
 	  && build/host/deflate_test `python3 tests/host/deflate_cases.py make build/host/deflate` \
 	  && python3 tests/host/deflate_cases.py check build/host/deflate
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/arc_test tests/host/arc_test.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -o build/host/arc_test tests/host/arc_test.c \
 	  $(ARC_SRCS) && build/host/arc_test `python3 tests/host/arc_cases.py build/host/arc`
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/arcw_test tests/host/arcw_test.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -Iinclude -o build/host/arcw_test tests/host/arcw_test.c \
 	  $(ARC_SRCS) && build/host/arcw_test build/host/arc && python3 tests/host/arcw_check.py build/host/arc
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/wave_test tests/host/wave_test.c apps/shared/wave.c \
 	  && build/host/wave_test `python3 tests/host/wave_cases.py build/host/wave` \

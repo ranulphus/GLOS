@@ -10,6 +10,7 @@
 #include "names.h"
 #include "psp.h"
 #include "glos/cp.h"
+#include "glos/devnames.h"
 
 #define CF      0x0001u
 #define ZF      0x0040u
@@ -130,11 +131,11 @@ static int fs_err(int r, int nf)
 
 static int dev_name(const struct dos_m *m, const char *path)
 {
+#define DEV_ONE(name, kind) { name, DOS_DEV_##kind },
     static const struct { const char *n; int dev; } devs[] = {
-        { "CON", DOS_DEV_CON }, { "NUL", DOS_DEV_NUL }, { "AUX", DOS_DEV_AUX }, { "COM1", DOS_DEV_AUX },
-        { "PRN", DOS_DEV_PRN }, { "LPT1", DOS_DEV_PRN }, { "LPT2", DOS_DEV_LPT2 }, { "LPT3", DOS_DEV_LPT3 },
-        { "EMMXXXX0", DOS_DEV_NUL },
+        GLOS_DOS_DEVICES(DEV_ONE)       /* (include/glos/devnames.h: fetched files' names are kept off them too) */
     };
+#undef DEV_ONE
     const char *b = path, *p;
     char base[9];
     unsigned i, k;
