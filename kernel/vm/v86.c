@@ -346,6 +346,7 @@ void vm_direct(int on)
         kprintf("GLOS-SESSION direct-end imr=%u rtc=%u\n", direct_imr, direct_rtc);
     }
     vm.direct = (u8)on;
+    vm_int16_route();                           /* (#87: a direct session's INT 16h the BIOS's, redirected) */
     vm.pic.auto_eoi = (u8)on;
     cache_direct(on);                           /* (its protected-mode code reaches the IDE ports untrapped) */
     vkbc_direct(on);
@@ -1546,6 +1547,42 @@ void vm_int10_hook(int on)
     }
 }
 
+/* (#87, 2026-12-13, the power-management plan: an idling DOS program's CPU let rest) An empty INT 16h AH=01h/11h
+   (the BIOS's buffer empty: 41Ah = 41Ch): after IDLE_POLLS of them within one of the timer's ticks, a program idling
+   on the keyboard, the VM waits for the next tick or anything for it (vm_idle), so that GLOS's idle thread halts the
+   CPU meanwhile; then the BIOS answers as ever. A key, or a new tick, begins the count again. The VM's own thread
+   alone; not in a direct-mode session (its INT 16h is the BIOS's, redirected: vm_int16_route). A game's few looks a
+   frame never reach it (a machine's the same rule: ndm.c's KB_POLLS, #86). */
+#define IDLE_POLLS 8u
+
+static void idle_poll(struct trapframe *tf)
+{
+    static u32 tick, polls;
+    u32 ah = (tf->eax >> 8) & 0xFF, now;
+
+    if ((ah != 0x01 && ah != 0x11) || vm.direct || current != vm.thread)
+        return;
+    if (vm_rd16(0x41A) != vm_rd16(0x41C)) {
+        polls = 0;
+        return;
+    }
+    now = timer_ticks();
+    if (now != tick)
+        tick = now, polls = 0;
+    if (++polls >= IDLE_POLLS)
+        vm_idle(now + 1);
+}
+
+/* (#87) INT 16h's way with VME, decided here alone: trapped, so that a program idling on AH=01h/11h reaches GLOS's
+   idle (idle_poll) and a console job's key waits are served (key_wait, agent.c); straight through the IVT
+   (redirected) only in a direct-mode session with no console job, its INT 16h the BIOS's at full speed (at IOPL 3 a
+   trapped one would also take the IDT's gate). Called at the VM's start, by vm_direct and by agent_vm_traps. */
+void vm_int16_route(void)
+{
+    if (vm.vme)
+        cpu_int_redirect(0x16, vm.direct && !agent_vm_console_job());
+}
+
 static int key_wait(struct trapframe *tf, u32 at)
 {
     u32 ah = (tf->eax >> 8) & 0xFF;
@@ -1620,6 +1657,7 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
     case 0x16:
         if (key_wait(tf, at))
             return;
+        idle_poll(tf);                          /* (#87) */
         break;
     case 0x28:                                  /* DOS idle, waiting for console input (functions 01h-0Ch): an */
         if (agent_vm_console())                 /* app's calls above 0Ch are made meanwhile (M9, console jobs) */
@@ -2021,6 +2059,7 @@ void vm_start(struct bootinfo *bi)
             cpu_int_redirect(i, 1);
         for (i = 0; i < ARRAY_SIZE(trapped_ints); i++)
             cpu_int_redirect(trapped_ints[i], 0);
+        vm_int16_route();                       /* (#87: INT 16h trapped, the idle rule's) */
         cpu_set_cr4(1, 0);
     }
 

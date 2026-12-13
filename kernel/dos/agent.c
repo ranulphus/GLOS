@@ -1413,7 +1413,8 @@ void agent_vm_traps(void)
     if (!vm.vme)
         return;
     cpu_int_redirect(0x29, !running);
-    cpu_int_redirect(0x16, !(running && running->console));
+    vm_int16_route();                           /* (#87: INT 16h's bit decided there, the console job's need with
+                                                   the idle rule's) */
     cpu_int_redirect(0x28, !(running && running->console));
 }
 
@@ -1674,6 +1675,7 @@ int agent_vm_int29(const struct trapframe *tf)
 /* ---- console jobs (M9; the VM thread's) */
 
 int agent_vm_console(void) { return running && running->console && !running->full && !running->app; }
+int agent_vm_console_job(void) { return running && running->console; }  /* (#87: vm_int16_route's) */
 
 static void tell(struct agent_job *j);
 

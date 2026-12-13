@@ -679,6 +679,7 @@ $(eval $(call dos_test,EMSTEST,emstest))
 $(eval $(call dos_test,RUNOUT,runout))
 $(eval $(call dos_test,SESSTEST,sesstest))
 $(eval $(call dos_test,TIMECHK,timechk))
+$(eval $(call dos_test,POLL16,poll16))
 $(eval $(call dos_test,SHOTTEST,shottest))
 $(eval $(call dos_test,TYPEIN,typein))
 $(eval $(call dos_test,I2FTSR,i2ftsr))
@@ -726,7 +727,7 @@ build/ow/dos/DPMI16.EXE: tests/dos/dpmi16/dpmi16.c tests/dos/dpmi16/dpmi16a.asm
 	$(Q)$(WLINK) system dos option quiet option stack=4k name $@ \
 	  file build/ow/dos/obj/dpmi16.obj,build/ow/dos/obj/dpmi16a.obj
 DOS_TESTS := build/ow/dos/PCILIST.EXE build/ow/dos/SERTEST.EXE build/ow/dos/SERECHO.EXE build/ow/dos/PRNTEST.EXE build/ow/dos/HOSTILE.EXE build/ow/dos/XMSTEST.EXE build/ow/dos/XMSBIG.EXE build/ow/dos/ECHOARGS.EXE build/ow/dos/DPMIMINI.COM \
-             build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE \
+             build/ow/dos/RUNOUT.EXE build/ow/dos/DPMI16.EXE build/ow/dos/SESSTEST.EXE build/ow/dos/TIMECHK.EXE build/ow/dos/POLL16.EXE \
              build/ow/dos/SHOTTEST.EXE build/ow/dos/TYPEIN.EXE build/ow/dos/CONIN.EXE build/ow/dos/MOUSEHND.EXE build/ow/dos/CDTEST.EXE build/ow/dos/EMSTEST.EXE build/ow/dos/HOLDOPEN.EXE build/ow/dos/FCOPY.EXE build/ow/dos/SHAREDOS.EXE build/ow/dos/CLOCKCHK.EXE build/ow/dos/SBTEST.EXE \
              build/ow/dos/I2FTSR.EXE build/ow/dos/STUBTSR.EXE build/ow/dos/UMBRD.EXE build/ow/dos/FMTEST.EXE \
              build/ow/dos/JOYTEST.EXE build/ow/dos/SCRTEXT.EXE build/ow/dos/NDOSTEST.EXE build/ow/dos/DOSDIFF.EXE build/ow/dos/CONTEST.EXE build/ow/dos/SHARETST.EXE build/ow/dos/TIMERTST.EXE build/ow/dos/KBDTEST.EXE build/ow/dos/MOUSTST.EXE build/ow/dos/SCRDRAW.EXE build/ow/dos/GFXTEST.EXE

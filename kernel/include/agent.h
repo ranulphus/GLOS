@@ -82,6 +82,7 @@ struct agent_exec {
 int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x);  /* 1 EXEC, 0 wait, -1 leave, 3 the
                                                    DOS call in x->dos (its answer comes back as result FFFFFFFEh) */
 int agent_vm_console(void);                     /* a console job's program runs, in its window still */
+int agent_vm_console_job(void);                 /* (#87) a console job runs (full-screen or not) */
 void agent_vm_console_full(void);               /* ... and wants the screen: it is a session now */
 void agent_vm_console_char(u8 c);               /* its BIOS teletype output */
 int agent_vm_wake_pending(void);                /* a job or an exit is waiting for the halted stub */

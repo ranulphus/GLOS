@@ -21042,6 +21042,43 @@ def config_case(profile, vcard, card):
 # ---- programs started by apps, console jobs, the shell's events, stats, watches (M9 step C)
 
 CONSOLE_CASES = [("bf6", "g200", "ne2kpci", 16), ("486dx2", "vbe", "ne2k", 8)]
+POLL16_CASES = [("bf6", "ne2kpci"), ("486dx2", "ne2k")]
+
+
+def poll16_case(profile, card):
+    """(#87, 2026-12-13, the power-management plan) A program idling on the keyboard (POLL16: INT 16h AH=01h, no key,
+    again and again for 3 s of the BIOS's clock) in the system VM: after 8 empty looks in one of GLOS's ticks the VM
+    waits for the next (v86.c's idle_poll), so it makes about 8 a millisecond (at most 40,000 in 3 s; without the rule
+    a real-mode loop makes hundreds of thousands, VME's redirection or not), and the 3 s still pass as 3 s. Then in a
+    machine (glos ndos run), its own rule (ndm.c's KB_POLLS, #86): said, not judged here."""
+    name = "poll16-" + profile
+    exe = os.path.join(ROOT, "build/ow/dos/POLL16.EXE")
+    agent = Agent(name, profile, card, ["--file", exe + "=/TEST/POLL16.EXE", "--cmd", "SERSAY HX-START poll16",
+                                        "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=600)
+    sysvm = machine = None
+    try:
+        if agent.listening():
+            pin_sysvm(agent, "POLL16.EXE")
+            rc, o, _ = agent.ssh("C:\\TEST\\POLL16.EXE 3", timeout=120)
+            m = re.search(r"HX-POLL16 polls=(\d+) ticks=(\d+)", o)
+            sysvm = (int(m.group(1)), int(m.group(2))) if m else None
+            rc, o, _ = agent.ssh("glos ndos run C:\\TEST\\POLL16.EXE 3", timeout=120)
+            m = re.search(r"HX-POLL16 polls=(\d+) ticks=(\d+)", o)
+            machine = (int(m.group(1)), int(m.group(2))) if m else None
+            agent.ssh("glos exit", timeout=120)
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "exe": os.path.exists(exe),
+        "sysvm-ran": bool(sysvm) and sysvm[1] >= 54,
+        "sysvm-idle": bool(sysvm) and 500 <= sysvm[0] <= 40000,
+        "no-panic": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s sysvm=%s machine=%s" % (name, "FAIL " + ",".join(bad) if bad else "PASS",
+                                              "%d/%d" % sysvm if sysvm else "?", "%d/%d" % machine if machine else "?"), \
+        not bad
 
 
 def console_case(profile, vcard, card, bits):
@@ -21902,7 +21939,9 @@ def main():
         return 0 if all(r[1] for r in matrix(control_case, cases, a.jobs)) else 1
     if a.suite == "console":
         cases = [c for c in CONSOLE_CASES if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(console_case, cases, a.jobs)) else 1
+        res = matrix(console_case, cases, a.jobs)
+        res += matrix(poll16_case, [c for c in POLL16_CASES if not a.profile or c[0] in a.profile], a.jobs)    # (#87)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "native":
         cases = [c for c in NATIVE_CASES if not a.profile or c[0] in a.profile]
         if os.environ.get("GUI_ONLY"):
