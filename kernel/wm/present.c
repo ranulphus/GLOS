@@ -299,13 +299,11 @@ int present_gpuwin(const struct app *a, int in_machine)
     return r;
 }
 
-void present_gpu(struct app *a, struct glos_gpu *g, u32 size)
+void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
 {
     struct surf s;
-    u32 want = size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g->gpuwin ? g->gpuwin : 0, f;
+    u32 f;
     int win;
-    memset(&g->vendor, 0, sizeof *g - __builtin_offsetof(struct glos_gpu, vendor));    /* (answers only, but
-                                                   gpuwin's ask, read above: nothing of the app's echoed) */
     f = irq_save();
     win = gpuwin_locked(a, 0, &s);
     if (win || surf_now(&s)) {

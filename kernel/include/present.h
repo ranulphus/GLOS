@@ -46,7 +46,7 @@ void present_settled(void);                     /* the engine was reset at a han
    app's across both (gpu.c's held and lost don't move). */
 int present_gpuwin(const struct app *a, int in_machine);       /* GLOS_MACHINE_GPUWIN for this program (a: NULL
                                                    for one that isn't an app) */
-void present_gpu(struct app *a, struct glos_gpu *g, u32 size);  /* DRAW_GPU's 2.28 answer (size: the caller's) */
+void present_gpu(struct app *a, struct glos_gpu *g, u32 want);  /* DRAW_GPU's 2.28 answer (want: its gpuwin ask) */
 void present_gpu_release(struct app *a);        /* its DRAW_GPU hold let go (GLOS_GPU_RELEASE): the card for
                                                    windowed GL free, its windows' records and fronts forgotten */
 typedef int (*present_put)(void *ctx, const struct glos_present_begin *q, const struct pstate_rect *r, u32 n);

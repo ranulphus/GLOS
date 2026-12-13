@@ -576,11 +576,14 @@ static int gpu(struct app *a, struct trapframe *tf)
     struct glos_gpu g;
     u32 size;
     int r;
+    u32 want;
     if (a2_rd(tf, &g, sizeof g, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
+    want = size >= __builtin_offsetof(struct glos_gpu, gpuwin) + sizeof g.gpuwin ? g.gpuwin : 0;    /* (2.28's ask,
+                                                   read before gpu_app_open fills the structure afresh) */
     if ((r = gpu_app_open(a, &g)) != 0)
         return a2_fail(tf, (u32)r);
-    present_gpu(a, &g, size);                   /* (2.28: the screen, and the card for windowed GL: gpuwin) */
+    present_gpu(a, &g, want);                   /* (2.28: the screen, and the card for windowed GL: gpuwin) */
     return a2_wr(tf, &g, sizeof g, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
 

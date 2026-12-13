@@ -10317,7 +10317,7 @@ def glwin_case(profile, vcard, card, desk):
     if os.environ.get("GLWIN_ENV"):
         cfg = os.path.join(ROOT, "out", "glwin-%s.cfg" % tag)    # (not in the run's own directory: run.py empties it)
         with open(cfg, "w") as f:
-            for e in [t for t in tests] + ["TEXCUBE.EXE"]:
+            for e in ["T??.EXE", "TEXCUBE.EXE"]:     # (one wildcard section: GLOS.CFG keeps 16 profiles)
                 f.write("[program %s]\n" % e + "".join("env = %s\n" % v for v in os.environ["GLWIN_ENV"].split(",")))
         env_cfg = ["--file", cfg + "=/TEST/GLOS.CFG"]
         print("    %s windowed with %s" % (tag, os.environ["GLWIN_ENV"]))
