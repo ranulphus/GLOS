@@ -164,6 +164,7 @@ int bench_parse_line(const char *line, struct bench_run *r)
         return 1;
     r->have_s = 1;
     r->score = num(line, "score");
+    r->scorever = (int)num(line, "scorever");
     bench_field(line, "status", r->s_status, sizeof r->s_status);
     bench_field(line, "missing", r->missing, sizeof r->missing);
     if (bench_field(line, "scenes", v, sizeof v))

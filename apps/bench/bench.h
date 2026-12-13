@@ -49,6 +49,7 @@ struct bench_run {
     int colour, samples, aniso;
     int have_s;
     double score;                       /* 0: none (the S line gave none) */
+    int scorever;                       /* the S line's scorever (GLBENCH's scoring's version): 0 unknown */
     char s_status[16], missing[128];
     int scenes_ok, scenes_n;
     struct bench_t t[BENCH_TESTS];

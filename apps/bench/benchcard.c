@@ -179,7 +179,7 @@ static int card_layout(struct gfx_surface *s, int ox, int oy)
     text(s, ox + PAD, y + 6, gui_bold, GUI_T("GLOS Bench score"), GUI_FIELD_TEXT);
     what_ran(r, t, sizeof t);
     text(s, ox + BAR_X, y + 2, big_font(), t, verdict == BENCH_OK && r->score > 0 ? GUI_MARK : GUI_FIELD_TEXT);
-    if (verdict == BENCH_OK && r->score <= 0) {         /* (why not: GLBENCH's rule, its scorever 1) */
+    if (verdict == BENCH_OK && r->score <= 0) {         /* (why not: GLBENCH's rule, as its scorever 1 and 2 have it) */
         int tw = gui_text_w(big_font(), t) + 8;
         snprintf(u, sizeof u, GUI_T("it needs all %d scenes: %d ran"), r->scenes_n, r->scenes_ok);
         fit(s, ox + BAR_X + tw, y + 6, CARD_W - BAR_X - PAD - tw, gui_font, u, GUI_DIM);
@@ -327,6 +327,8 @@ static int cmp_layout(struct gfx_surface *s, int ox, int oy)
 {
     const struct bench_run *a = ca, *b = cb;
     int y = oy + PAD, h = row_h(), sub = h - 4, i, k, fam = -3;
+    int apart = a && b && a->scorever && b->scorever && a->scorever != b->scorever;     /* (GLOSBench ffc810a's
+                                                   scorever 2, 2026-12-13: every score changed with Canyon's fixes) */
     char t[200], u[100], p[16];
     for (k = 0; k < 2; k++) {                   /* the two runs named, each with its colour */
         const struct bench_run *r = k ? b : a;
@@ -348,9 +350,20 @@ static int cmp_layout(struct gfx_surface *s, int ox, int oy)
         fill(s, ox + BAR_X, y + k * sub + 3, 10, gui_font->height - 7, k ? SECOND_RGB : GUI_MARK);
         text(s, ox + BAR_X + 16, y + k * sub, gui_bold, r ? what_ran(r, t, sizeof t) : "-", GUI_FIELD_TEXT);
     }
-    percent(p, sizeof p, a ? a->score : 0, b ? b->score : 0);
-    text(s, ox + CARD_W - PAD - gui_text_w(gui_bold, p), y + sub / 2, gui_bold, p, GUI_FIELD_TEXT);
-    y += 2 * sub + 6;
+    if (apart) {                                /* (GLBENCH's scoring changed between them: no figure against the
+                                                   other, the scores and the game scenes' frames alike) */
+        snprintf(p, sizeof p, "-");
+        text(s, ox + CARD_W - PAD - gui_text_w(gui_bold, p), y + sub / 2, gui_bold, p, GUI_DIM);
+        y += 2 * sub + 2;
+        snprintf(t, sizeof t, GUI_T("Not comparable: one score is GLOS Bench %d's, the other GLOS Bench %d's."),
+                 a->scorever, b->scorever);
+        fit(s, ox + PAD, y, CARD_W - 2 * PAD, gui_font, t, GUI_DIM);
+        y += h + 4;
+    } else {
+        percent(p, sizeof p, a ? a->score : 0, b ? b->score : 0);
+        text(s, ox + CARD_W - PAD - gui_text_w(gui_bold, p), y + sub / 2, gui_bold, p, GUI_FIELD_TEXT);
+        y += 2 * sub + 6;
+    }
     for (i = 0; i < bench_ndefs; i++) {
         const struct bench_def *d = &bench_defs[i];
         const struct bench_t *ta = a ? bench_find(a, d->id) : NULL, *tb = b ? bench_find(b, d->id) : NULL;
@@ -369,7 +382,10 @@ static int cmp_layout(struct gfx_surface *s, int ox, int oy)
         fit(s, ox + NAME_X, y + sub / 2, BAR_X - NAME_X - 6, gui_font, GUI_T(d->title), GUI_FIELD_TEXT);
         half(s, ox + BAR_X, y, ta, d->unit, max, GUI_MARK);
         half(s, ox + BAR_X, y + sub, tb, d->unit, max, SECOND_RGB);
-        percent(p, sizeof p, ok_value(ta), ok_value(tb));
+        if (apart && f == -2)
+            snprintf(p, sizeof p, "-");
+        else
+            percent(p, sizeof p, ok_value(ta), ok_value(tb));
         text(s, ox + CARD_W - PAD - gui_text_w(gui_font, p), y + sub / 2, gui_font, p,
              strcmp(p, "-") ? GUI_FIELD_TEXT : GUI_DIM);
         y += 2 * sub + 4;

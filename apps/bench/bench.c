@@ -17,7 +17,8 @@
  * session has the PC: the app reads what the run came to when it has ended (and, should it be given time while
  * the run goes on, as it goes).
  *
- * The score is GLBENCH's own (its S line, scorever 1): the app shows it and makes none of its own.
+ * The score is GLBENCH's own (its S line, with its scorever): the app shows it and makes none of its own; Compare
+ * shows no difference between two runs of different scorevers (GLOSBench ffc810a's scorever 2, 2026-12-13).
  *
  *   BENCH [-dir FOLDER] [-run default|high|smoke [-quit]]
  *

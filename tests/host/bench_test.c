@@ -76,7 +76,7 @@ int main(void)
     CHECK(!bench_parse_line("T run=1 prog=BENCHGL tag=G mode=320x240 test=G1ARNA status=ok", &r));
     CHECK(!bench_parse_line("GB-WARN nothing of ours", &r));
     CHECK(!strcmp(r.tier, "sw") && !strcmp(r.tier_card, "dx9") && !strcmp(r.mode, "320x240") && r.nt == 1
-          && r.score == 0 && r.scenes_ok == 1);
+          && r.score == 0 && r.scenes_ok == 1 && r.scorever == 1);
     bench_caps_text(r.caps, s, sizeof s);
     CHECK(!strcmp(s, "8 texture units, vertex buffers, 16x anisotropic"));
     CHECK(verdict(&r) == BENCH_OK);
