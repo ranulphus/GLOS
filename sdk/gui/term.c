@@ -254,6 +254,16 @@ void gui_term_feed(struct gui_widget *w, const void *data, int n)
         vt->title_set = 0;
         gui_send(w, GUI_ON_CHANGE);
     }
+    if (vt->ssh_set) {                          /* (2026-12-13) SSH.EXE's word: the app checks it */
+        vt->ssh_set = 0;
+        if (t->cb.ssh && !t->ended)
+            t->cb.ssh(w, vt->ssh);
+    }
+    if (vt->folder_set) {                       /* (2026-12-13) the shell's folder (OSC 7) */
+        vt->folder_set = 0;
+        if (t->cb.folder && !t->ended)
+            t->cb.folder(w, vt->folder);
+    }
     if (vt->gfx_set) {                          /* (N6e) GLOS's machine's program in a graphics mode, or out */
         int set = vt->gfx_set;
         vt->gfx_set = 0;

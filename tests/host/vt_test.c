@@ -126,6 +126,37 @@ int main(void)
     CHECK(t.reply_n == 6 + 7 && !memcmp(t.reply, "\033[3;4R\033[?1;2c", 13), "DSR and DA: %.*s", t.reply_n, t.reply);
     feed("\033]0;the title\007\033]2;another\033\\x");
     CHECK(!strcmp(t.title, "another") && t.title_set, "OSC titles: %s", t.title);
+    {   /* (2026-12-13, the SFTP pane) OSC 7, the shell's folder: a path only, decoded, absolute, short; and
+           SSH.EXE's word (OSC 7801;ssh and ssh-end) kept as sent for the app to check, whoever printed it */
+        char big[900];
+        t.folder_set = 0;
+        feed("\033]7;file://evil.example/home/ross/My%20Files\007");
+        CHECK(t.folder_set && !strcmp(t.folder, "/home/ross/My Files"), "OSC 7: %s", t.folder);
+        t.folder_set = 0;
+        feed("\033]7;file:///tmp\033\\");
+        CHECK(t.folder_set && !strcmp(t.folder, "/tmp"), "OSC 7 with no host, ESC \\: %s", t.folder);
+        t.folder_set = 0;
+        feed("\033]7;file://h/a%00b\007\033]7;file://h\007\033]7;relative/x\007\033]7;file://h/a%zzb\007"
+             "\033]7;file://h/a%0Ab\007");
+        CHECK(!t.folder_set && !strcmp(t.folder, "/tmp"), "OSC 7 refused (NUL, no path, relative, bad escape, a "
+              "control): %d %s", t.folder_set, t.folder);
+        memset(big, 'a', sizeof big), memcpy(big, "\033]7;file://h/", strlen("\033]7;file://h/")), big[sizeof big - 2] = 7, big[sizeof big - 1] = 0;
+        feed(big);
+        CHECK(!t.folder_set, "OSC 7 longer than the terminal takes: ignored, not cut short");
+        memset(big, 'b', 600), memcpy(big, "\033]7;file://h/", strlen("\033]7;file://h/")), big[600] = 7, big[601] = 0;
+        feed(big);
+        CHECK(!t.folder_set, "OSC 7 with a path over 512 bytes: ignored");
+        t.ssh_set = 0;
+        feed("\033]7801;ssh;c=5;host=pc.example;port=22;user=ross;key=;hostkey=SHA256:abc;mac=00ff\007");
+        CHECK(t.ssh_set && !strcmp(t.ssh, "ssh;c=5;host=pc.example;port=22;user=ross;key=;hostkey=SHA256:abc;mac=00ff"),
+              "OSC 7801;ssh kept as sent: %s", t.ssh);
+        t.ssh_set = 0;
+        feed("\033]7801;ssh-end;c=6;mac=11\033\\");
+        CHECK(t.ssh_set && !strcmp(t.ssh, "ssh-end;c=6;mac=11"), "OSC 7801;ssh-end: %s", t.ssh);
+        t.ssh_set = 0;
+        feed("\033]7801;sshx;c=1\007\033]7801;gfx;id=0\007");
+        CHECK(!t.ssh_set, "another 7801 is no SSH word");
+    }
     feed("\033P+q544e\033\\y");                 /* (a DCS read and skipped) */
     vt_dump(&t, got, sizeof got);
     CHECK(strstr(got, "xy") != NULL, "DCS skipped: %s", got);

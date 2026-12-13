@@ -549,7 +549,7 @@ static void rom_back(struct tab *t)
    session at it. NULL if there are eight, or GLOS has no more. */
 static struct tab *tab_new(int lines)
 {
-    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want, term_gfx };
+    static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want, term_gfx, NULL, NULL };
     struct tab *t;
     char name[32];
     if (ntabs == TABS)

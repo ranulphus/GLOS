@@ -649,10 +649,54 @@ static void osc_7801(struct vt *t, const char *s)
         t->gfx_set = 1, t->machine = 1;
 }
 
+/* (2026-12-13) OSC 7: file://HOST/PATH, the shell's folder. HOST is not used (the SFTP pane's computer is the
+   session's, never one this names); PATH's %XX decoded; kept only if absolute, with no NUL, 512 bytes at most. */
+static void osc_7(struct vt *t, const char *s)
+{
+    char out[sizeof t->folder];
+    unsigned n = 0;
+    if (strncmp(s, "file://", 7))
+        return;
+    s += 7;
+    while (*s && *s != '/')                     /* (the host) */
+        s++;
+    if (*s != '/')
+        return;
+    for (; *s; s++) {
+        int c = (unsigned char)*s;
+        if (c == '%') {
+            int h = s[1], l = h ? s[2] : 0;
+            int hv = h >= '0' && h <= '9' ? h - '0' : (h | 32) >= 'a' && (h | 32) <= 'f' ? (h | 32) - 'a' + 10 : -1;
+            int lv = l >= '0' && l <= '9' ? l - '0' : (l | 32) >= 'a' && (l | 32) <= 'f' ? (l | 32) - 'a' + 10 : -1;
+            if (hv < 0 || lv < 0)
+                return;                         /* (a broken escape: the whole of it ignored) */
+            c = hv * 16 + lv, s += 2;
+            if (!c)
+                return;                         /* (a NUL in a path: never) */
+        }
+        if (c < 0x20 || c == 0x7F || n >= sizeof out - 1)
+            return;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    memcpy(t->folder, out, n + 1);
+    t->folder_set = 1;
+}
+
 static void osc_done(struct vt *t)
 {
     t->osc[t->osc_n] = 0;
-    if ((t->osc[0] == '0' || t->osc[0] == '2') && t->osc[1] == ';') {
+    if (t->osc_over) {                          /* (longer than any it takes: none of it is used) */
+        t->state = S_GROUND;
+        return;
+    }
+    if (!strncmp(t->osc, "7;", 2)) {
+        osc_7(t, t->osc + 2);
+    } else if ((!strncmp(t->osc, "7801;ssh;", 9) || !strncmp(t->osc, "7801;ssh-end;", 13))
+               && t->osc_n - 5 < (int)sizeof t->ssh) {
+        memcpy(t->ssh, t->osc + 5, (size_t)(t->osc_n - 5 + 1));   /* (the app checks it: the Terminal's tab secret) */
+        t->ssh_set = 1;
+    } else if ((t->osc[0] == '0' || t->osc[0] == '2') && t->osc[1] == ';') {
         snprintf(t->title, sizeof t->title, "%s", t->osc + 2);
         t->title_set = 1;
     } else if (!strncmp(t->osc, "7801;", 5)) {
@@ -683,7 +727,7 @@ static void byte(struct vt *t, unsigned char b)
             t->state = S_CSI;
         } else if (b == ']') {
             t->state = S_OSC;
-            t->osc_n = 0;
+            t->osc_n = 0, t->osc_over = 0;
         } else if (b == 'P' || b == '^' || b == '_' || b == 'X') {
             t->state = S_STR;                   /* (DCS, PM, APC, SOS: read to their ST) */
         } else if (b == '(' || b == ')') {
@@ -749,6 +793,8 @@ static void byte(struct vt *t, unsigned char b)
             t->state = S_OSC_ESC;
         else if (t->osc_n < (int)sizeof t->osc - 1)
             t->osc[t->osc_n++] = (char)b;
+        else
+            t->osc_over = 1;
         return;
     case S_OSC_ESC:
         osc_done(t);                            /* (ESC \ ends it; anything else after ESC does too) */

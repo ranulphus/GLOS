@@ -89,12 +89,15 @@ with a divider to move.
   program, TELNET.EXE or SERIAL.EXE relaying a far side), so the announcement is signed. The Terminal makes a
   random secret for each tab (16 bytes) and starts the tab's shell with it in the environment (GLOS_TERM_KEY):
   SSH.EXE signs each announcement with it, M = HMAC-SHA256(key, the fields as sent before ";mac="), cut to 16
-  bytes in hex, and C is its glos_ticks() (rising for the life of the tab). The terminal accepts an announcement
+  bytes in hex, and C is a count that only rises (64 bits: the clock's ticks since the start widened past their
+  wrap, so a tab open for weeks is safe). The terminal accepts an announcement
   only with a right M and a C above the last it accepted: a forged one has no key, a replayed one (from
   anywhere it could have been kept) an old C. The secret never leaves the PC (SSH.EXE forwards no environment)
   and is never printed; the session log (sesslog) drops OSC 7801 so no file holds a signed one either.
-  Needs: the job API's shell start with variables of the caller's (GLOS's part; the start that has none, as now,
-  stays); gui_term_secret() gives the widget the key.
+  Needs: the job API's shell start with variables of the caller's (API 2.29; the start that has none, as now,
+  stays). The terminal widget only hands the announcement up (gui_term_cb's ssh); the Terminal checks it
+  (BearSSL's HMAC, compared in constant time; the count 64 bits wide, so no wrap), keeping the toolkit free of
+  keys and hashes.
 - **SSH.EXE still drops every OSC 7801 in the remote's stream** (split across reads too), so the far side can't
   even try.
 - **The host the session verified:** the announcement's hostkey is the key SSH.EXE checked. The pane's connection
@@ -130,9 +133,10 @@ with a divider to move.
 **Steps:**
 1. GLOS: the job API's shell start with variables (a minor API bump). Mine: the safe-name function (shared by
    Files' downloads and the pane) with host tests of every device name and case.
-2. vt.c: OSC 7801;ssh and ssh-end checked (HMAC, the rising C), OSC 7 kept per screen; gui_term_secret(),
-   gui_term_remote(), gui_term_folder(); sesslog drops OSC 7801; host tests (forged, replayed, a wrong key, split,
-   percent-escapes, relative and over-long paths).
+2. vt.c: OSC 7801;ssh and ssh-end handed up as sent (gui_term_cb's ssh), OSC 7's path (gui_term_cb's folder);
+   an OSC longer than the terminal takes ignored whole, never cut short; sesslog drops OSC 7801; host tests
+   (percent-escapes, relative, NUL, control and over-long paths, ssh and ssh-end kept, another 7801 not).
+   The Terminal's check (HMAC, the rising C, forged, replayed, a wrong key) is tested in step 5.
 3. SSH.EXE: the signed announcement and ssh-end (the key from GLOS_TERM_KEY; none: no announcement), the host
    key's fingerprint; OSC 7801 filtered out of the remote's stream; host tests of the filter.
 4. rpane.c: the pane component, the host key pinned; the host shim's remote.c over a local folder for GUI scripts.

@@ -36,13 +36,21 @@ struct vt {
     unsigned char tabs[VT_COLS_MAX];
     /* the parser */
     int state, priv, inter, np, param[16], have_param;
-    char osc[128];
-    int osc_n;
+    char osc[768];                      /* (2026-12-13: 768 for OSC 7's paths and SSH.EXE's announcement) */
+    int osc_n, osc_over;                /* osc_over: it was longer than that (ignored whole, never cut short) */
     unsigned u8, u8_left;               /* a UTF-8 sequence being read */
     unsigned last_ch;                   /* REP's */
     /* for the terminal */
     char title[128];
     int title_set;                      /* the title changed (cleared by the terminal) */
+    /* (2026-12-13, the SFTP pane) GLOS's SSH.EXE's word (ESC ] 7801 ; ssh ; ... or ; ssh-end ; ...): what follows
+       "7801;", as sent, for the app to check (its MAC is the Terminal's to verify, by the tab's secret); and the
+       shell's folder (OSC 7: file://HOST/PATH), PATH decoded, HOST dropped: absolute, no NUL, 512 bytes at most,
+       else not kept. *_set: new (cleared by the terminal). */
+    char ssh[400];
+    int ssh_set;
+    char folder[513];
+    int folder_set;
     /* (N6c) a size the program asked for, xterm's way: CSI 8;rows;cols t (characters; 0: as they are) and CSI
        4;height;width t (its screen's pixels: a DOS program's text mode, GLOS's machines say which font). want_set:
        bit 0 the characters, bit 1 the pixels (cleared by the terminal) */
