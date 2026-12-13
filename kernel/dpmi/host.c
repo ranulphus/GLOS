@@ -925,7 +925,19 @@ static void trampoline(struct trapframe *tf, u32 off)
 int dpmi_gp_fast(struct trapframe *tf)
 {
     u32 lin;
-    u8 op;
+    u8 op, b[2];
+    if (!tf->err && dctx && mach() && (tf->cs & 0xFFFF) != SEL_TRAMP && !(tf->eflags & 0x100) && !app_cur()) {
+        /* (#86, 2026-12-13) a machine's DPMI client: its CLI and STI, and its PIT's count read and latch (uclock's
+           three traps: 790,000 in Fifth Wheel's 600 frames in a machine, 85% of what it paid there), at once
+           (ndm_gp_fast). 32-bit code segments only; anything else the general way. */
+        if (!(cpu_desc_hi(tf->cs) & (1u << 22)) || sel_lin((u16)tf->cs, tf->eip, 1, &lin) != 0
+            || ucopy(b, (const void *)lin, 1))
+            return 0;
+        if ((b[0] == 0xE4 || b[0] == 0xE6)
+            && (sel_lin((u16)tf->cs, tf->eip, 2, &lin) != 0 || ucopy(b, (const void *)lin, 2)))
+            return 0;
+        return ndm_gp_fast(tf, b);
+    }
     if (tf->err || !dctx || current != vm.thread || (tf->cs & 0xFFFF) == SEL_TRAMP || vm.direct || vm.kill_req
         || (tf->eflags & 0x100) || app_cur() || mach() || vm_work_due())
         return 0;

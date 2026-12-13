@@ -123,6 +123,21 @@ const char *pmc_stop(u32 cpuid_edx)
 struct prof_bucket { u64 cyc; u32 n; };
 static struct prof_bucket prof_vec[3][256], prof_slot[PS_N];
 static struct prof_bucket prof_port[2][0x401];  /* (in, out; 400h: every port above 3FFh) */
+static const u8 int_vecs[] = { 0x10, 0x13, 0x15, 0x16, 0x1A, 0x21, 0x2F, 0x33, 0x08, 0x1C, 0x28, 0x4B, 0x67 };
+#define INT_VN (sizeof int_vecs)            /* (and one more: every other vector, AH its number's) */
+static struct prof_bucket prof_int[INT_VN + 1][256];
+
+void prof_int_add(u32 vec, u32 ah, u64 cycles)
+{
+    u32 i;
+
+    for (i = 0; i < INT_VN && int_vecs[i] != (u8)vec; i++)
+        ;
+    if (i == INT_VN)
+        ah = vec & 0xFF;
+    prof_int[i][ah & 0xFF].cyc += cycles;
+    prof_int[i][ah & 0xFF].n++;
+}
 static const char *const slot_name[PS_N] = { "cmos-c", "sched_tick", "sched_watch", "tick_hook", "rtc_tick",
     "vkbc_tick", "int15_tick", "joy_tick", "agent_vm_tick", "midi_tick", "mixer_tick", "softfm", "vm_lines_tick", "app_tick",
     "vm_kick", "watchdog", "vm_user_entry", "eoi", "kprintf_pump", "sched_trap_exit", "back_to_user", "espfix", "dr-kill_window",
@@ -169,6 +184,7 @@ const char *prof_ctl(u32 cpuid_edx, int on)
     memset(prof_vec, 0, sizeof prof_vec);
     memset(prof_slot, 0, sizeof prof_slot);
     memset(prof_port, 0, sizeof prof_port);
+    memset(prof_int, 0, sizeof prof_int);
     prof_since = prof_tsc();
     prof_until = 0;
     sched_prof_reset();
@@ -224,6 +240,24 @@ u32 prof_dump(char *out, u32 room, u32 *at)
         n += (u32)ksnprintf(out + n, room - n, "\n");
         *at = 3 * 256 + PS_N + i + 2;
         return n;
+    }
+    {
+        u32 base = 3 * 256 + PS_N + 2 * 0x401, nb = (INT_VN + 1) * 256;
+
+        for (i = *at - 1 >= base ? (*at - 1) - base : 0; i < nb; i++) {
+            struct prof_bucket *b = &prof_int[i / 256][i % 256];
+
+            if (!b->n)
+                continue;
+            if (i / 256 < INT_VN)
+                n = (u32)ksnprintf(out, room, "GLOS-PROF int=%02x ah=%02x n=%u cyc=", int_vecs[i / 256], i % 256, b->n);
+            else
+                n = (u32)ksnprintf(out, room, "GLOS-PROF int=%02x n=%u cyc=", i % 256, b->n);
+            n += hex64(out + n, room - n, b->cyc);
+            n += (u32)ksnprintf(out + n, room - n, "\n");
+            *at = base + i + 2;
+            return n;
+        }
     }
     return 0;
 }

@@ -120,6 +120,7 @@
 void vm_enter(struct trapframe *tf) __attribute__((noreturn));
 
 #define LENT_PAGES 64u                  /* (N6g.6c) a lent WC range at most: DOS-GL's rings, 256 KB */
+#define KB_POLLS 8u                     /* (#86) INT 16h AH=1's empty answers in one tick before its slice is given up */
 
 struct ndm {
     u32 space;
@@ -171,6 +172,7 @@ struct ndm {
     char *pre;                          /* (N6g.4) its AUTOEXECs' CALLs, for its first COMMAND.COM (ch.pre); 0 none */
     u32 vds_kept;                       /* (its end: frames of regions still locked, kept) */
     u32 wc_lin, wc_bytes;               /* (N6g.6c) its DOS memory made write-combining (ndm_cache): 0 bytes, none */
+    u32 kb_poll_tick, kb_polls;         /* (#86) INT 16h AH=1's empty answers in the timer's tick kb_poll_tick */
     u32 agp_bridge, agp_card;           /* (N6g.6c) its AGP commands, the bridge's and its card's, put back on its
                                            return (agp_again) */
     u16 lent_seg;                       /* (N6g.6c, no PAT) its WC range on frames the system VM lent: that DOS block
@@ -1444,11 +1446,22 @@ static void keyboard(struct ndm *m, struct trapframe *tf)
     case 0x01:
     case 0x11:
         if ((k = dos_key_peek(&m->dos)) < 0) {
-            tf->eflags |= EFL_ZF;               /* (none: and its time slice given up) */
-            sti();
-            thread_sleep_until(timer_ticks() + 1);
-            cli();
+            u32 now = timer_ticks();
+
+            tf->eflags |= EFL_ZF;               /* (none; its time slice given up when it polls hard: KB_POLLS empty
+                                                   answers within one of the timer's ticks, a program idling on INT 16h
+                                                   AH=1. Not at each look: a game's few looks a frame each slept to the
+                                                   next tick, ~2.5 ms a frame, most of Fifth Wheel's 13-17% in a machine
+                                                   on bench A, #86, 2026-12-13) */
+            if (now != m->kb_poll_tick)
+                m->kb_poll_tick = now, m->kb_polls = 0;
+            if (++m->kb_polls >= KB_POLLS) {
+                sti();
+                thread_sleep_until(now + 1);
+                cli();
+            }
         } else {
+            m->kb_polls = 0;                    /* (a key: the count begins again, GLOS's review) */
             tf->eflags &= ~EFL_ZF;
             LO16(tf->eax, (u32)k);
         }
@@ -1621,7 +1634,25 @@ static void clock_int(struct ndm *m, struct trapframe *tf)
     unanswered(m, tf, 0x1A);
 }
 
+static void answer_(struct ndm *m, struct trapframe *tf, u32 n);
+
+/* (glos pmc prof, #86) each service call of its stub's (INT n answered here) by vector and AH, with its cycles: what
+   a machine's program pays for its DOS's and BIOS's calls beside the system VM's */
 static void answer(struct ndm *m, struct trapframe *tf, u32 n)
+{
+    u64 t;
+    u32 ah = (tf->eax >> 8) & 0xFF;
+
+    if (!prof_on) {
+        answer_(m, tf, n);
+        return;
+    }
+    t = prof_tsc();
+    answer_(m, tf, n);
+    prof_int_add(n, ah, prof_tsc() - t);
+}
+
+static void answer_(struct ndm *m, struct trapframe *tf, u32 n)
 {
     char c;
 
@@ -5794,6 +5825,57 @@ static void turn(struct ndm *m)
     }
     kb_feed(m);
     com_tick(m);
+}
+
+/* (#86, 2026-12-13) Its DPMI client's cheap #GPs, straight from trap_dispatch (host.c's dpmi_gp_fast has the bytes,
+   b[1] only for E4h/E6h): CLI; STI with nothing waiting on its PIC (else the general way, which delivers it); its
+   PIT's count read, IN AL,40h or IN AL,DX with DX 40h; channel 0's latch, OUT 43h,AL or OUT DX,AL with AL's top
+   nibble clear. As in8's and out8's ways for those ports (nothing before their switch answers 40h or 43h). An
+   interrupt that falls due meanwhile is delivered at its next general entry (the scheduler's tick's at the latest),
+   as the system VM's fast path has it. 1 done, 0 the general way. */
+int ndm_gp_fast(struct trapframe *tf, const u8 *b)
+{
+    struct ndm *m = machine();
+    u32 port, v;
+
+    if (!m || m->stop || !m->dpmi)
+        return 0;
+    switch (b[0]) {
+    case 0xFA:
+        current->vif = 0;
+        tf->eip += 1;
+        return 1;
+    case 0xFB:
+        if (vpic_pending(&m->pic))
+            return 0;
+        current->vif = 1;
+        tf->eip += 1;
+        return 1;
+    case 0xE4:
+    case 0xEC:
+        port = b[0] == 0xE4 ? b[1] : (tf->edx & 0xFFFF);
+        if (port != 0x40)
+            return 0;
+        pit_fine(m);
+        tf->eax = (tf->eax & ~0xFFu) | vpit_read(&m->pit);
+        tf->eip += b[0] == 0xE4 ? 2u : 1u;
+        if (prof_on)
+            prof_port_add(port, 0, 0);
+        return 1;
+    case 0xE6:
+    case 0xEE:
+        port = b[0] == 0xE6 ? b[1] : (tf->edx & 0xFFFF);
+        v = tf->eax & 0xFF;
+        if (port != 0x43 || (v & 0xF0))
+            return 0;
+        pit_fine(m);
+        vpit_control(&m->pit, (u8)v);
+        tf->eip += b[0] == 0xE6 ? 2u : 1u;
+        if (prof_on)
+            prof_port_add(port, 1, 0);
+        return 1;
+    }
+    return 0;
 }
 
 /* Back into its V86 code: an interrupt its PIC has for it, while its IF is on, to its DPMI client's protected-mode
