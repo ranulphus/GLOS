@@ -11947,6 +11947,7 @@ def api_present_case(profile, vcard, card, bits):
     checks, info = {"listen": agent.listening()}, ""
     try:
         checks["on"] = agent.ssh("glos display on 640x480x%d" % bits)[0] == 0
+        checks["pin"] = pin_sysvm(agent, "APITEST.EXE")     # (GPUWIN is the system VM's apps' until N6g.6c part 5)
         checks["run"] = agent.ssh("C:\\TEST\\APITEST.EXE present", timeout=600)[0] == 0
         agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
