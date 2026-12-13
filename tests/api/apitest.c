@@ -2561,6 +2561,29 @@ static int job_mode(void)
     check("shell-line", j && r && !strncmp(out, "from the shell\n", 15) && strstr(err, "File not found") && st.state == GLOS_JS_DONE
           && st.code == 1, "j=%x err=%d r=%d state=%u code=%u out=%s err=%s", j, glos_error(), r, st.state, st.code, out, err);
     glos_close(j);
+    /* (2.29) A shell with its starter's variables (RUN's env): set after the shell's own, one it has already
+       (PATH) in its place; a name with no '=', an empty name, a control character, 512 bytes: refused. */
+    {
+        static char big[600];
+        const char *bad[4];
+        unsigned b;
+        out[0] = err[0] = 0;
+        j = glos_job_shell_env("echo [%GLOSTST%] [%PATH%]", 0, 0, 0, 0, "GLOSTST=two words\0PATH=C:\\X\0");
+        r = job_take(j, out, sizeof out, err, sizeof err, 0, 60000, &st);
+        no_cr(out);
+        check("shell-env", j && r && !strcmp(out, "[two words] [C:\\X]\n") && st.code == 0, "j=%x err=%d r=%d code=%u "
+              "out=%s", j, glos_error(), r, st.code, out);
+        glos_close(j);
+        memset(big, 'A', sizeof big - 2), memcpy(big, "BIG=", 4), big[sizeof big - 2] = big[sizeof big - 1] = 0;
+        bad[0] = "NOEQUALS\0", bad[1] = "=VALUE\0", bad[2] = "A=line\nfeed\0", bad[3] = big;
+        for (b = 0, n = 0; b < 4; b++) {        /* (each refused at once: its error read before the next call) */
+            glos_handle h = glos_job_shell_env("echo x", 0, 0, 0, 0, bad[b]);
+            n += h == 0 && glos_error() == GLOS_E_ARGUMENT;
+            if (h)
+                glos_close(h);
+        }
+        check("shell-env-refused", n == 4, "%d of 4 refused", n);
+    }
     out[0] = 0;
     j = glos_job_shell(0, 80, 25);
     r = job_take(j, out, sizeof out, 0, 0, ">", 60000, &st);

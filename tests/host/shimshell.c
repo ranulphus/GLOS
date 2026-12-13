@@ -209,10 +209,17 @@ static const struct sh_host host = {
 
 /* ---- JOB's calls for it (the rest of JOB is glosshim.c's: nothing runs) */
 
+static const char *start_env;    /* (2.29) glos_job_shell_env's variables, set after the shell's own */
+
 glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, unsigned rows)
 {
-    static const char *const env[] = { "PATH=C:\\GLOS", "COMSPEC=C:\\COMMAND.COM", 0 };
+    static const char *env[16] = { "PATH=C:\\GLOS", "COMSPEC=C:\\COMMAND.COM", 0 };
+    unsigned n = 2;
+    const char *e;
     (void)rows;
+    for (e = start_env; e && *e && n < sizeof env / sizeof env[0] - 1; e += strlen(e) + 1)
+        env[n++] = e;
+    env[n] = 0;
     if (open_ || line)
         return 0;
     open_ = 1;
@@ -231,6 +238,17 @@ glos_handle glos_job_shell_in(const char *line, const char *dir, unsigned cols, 
 glos_handle glos_job_shell_full(const char *line, const char *dir, unsigned cols, unsigned rows)
 {
     return glos_job_shell_in(line, dir, cols, rows);    /* (2.20's TERM -full: no machines here) */
+}
+
+glos_handle glos_job_shell_env(const char *line, const char *dir, unsigned cols, unsigned rows, int full,
+                               const char *env)
+{
+    glos_handle h;
+    (void)full;
+    start_env = env;                            /* (2.29: as GLOS sets them: after the shell's own) */
+    h = glos_job_shell_in(line, dir, cols, rows);
+    start_env = 0;
+    return h;
 }
 
 int glos_job_write(glos_handle job, const void *data, unsigned length)

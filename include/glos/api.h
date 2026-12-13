@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 28           /* (2.28: windowed GL on the app's own engine: DRAW_PRESENT_BEGIN and _END, VERSION's
+#define GLOS_MINOR 29           /* (2.29: JOB's RUN of a shell (GLOS_RUN_SHELL) takes env, its starter's variables
+                                   set after the shell's own (the Terminal's tab secret for its SFTP pane);
+                                   2.28: windowed GL on the app's own engine: DRAW_PRESENT_BEGIN and _END, VERSION's
                                    GLOS_MACHINE_GPUWIN, DRAW_GPU's new fields and gpuwin ask, GPU_UNLOCK's
                                    GLOS_GPU_RELEASE (docs/v1/glwin-api.md);
                                    2.27: SETTINGS's THEME says how the theme draws: frames, the title bar's fill,
@@ -950,7 +952,9 @@ struct glos_job_run {
                                    DJGPP program looks); or a line for COMMAND.COM (a batch file, an internal
                                    command), 126 at most */
     unsigned dir;               /* text: the drive and folder it starts in, at most 79 bytes (0: the system's) */
-    unsigned env;               /* NAME=VALUE strings, a NUL after each and one more: added to its environment, at
+    unsigned env;               /* NAME=VALUE strings, a NUL after each and one more: added to its environment (2.29:
+                                   a shell's too, GLOS_RUN_SHELL: set after the shell's own, one of a name it has in
+                                   its place; each with a name and no control character, else GLOS_E_ARGUMENT), at
                                    most 511 bytes (0: none) */
     unsigned how;               /* GLOS_RUN_ */
     unsigned flags;             /* GLOS_RUNF_ */

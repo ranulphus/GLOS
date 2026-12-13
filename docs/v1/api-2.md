@@ -576,6 +576,16 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   sec-grant-bad and sec-grant (API_ONLY=sec: listed for GLOS's own, refused to another's, bad names, no desktop;
   GLOS's window: Esc no, Enter yes, allow then deny, logged), GUI scripts control-grants (host) and
   control-secrets (Loop A: allowed and taken away through GLOS's window).
+- **2.29 (2026-12-13): JOB's RUN of a shell takes env.** RUN's `env` (NAME=VALUE strings, a NUL after each and
+  one more, 511 bytes at most) was a program's alone; a shell (GLOS_RUN_SHELL) refused it. Now a shell's session
+  has them, set after its own (DOS's master environment, TZ, GLOSCP, BLASTER): one of a name it has already in its
+  place, the others after; its programs inherit them. Each string must have a name (no '=' in it, not empty) and
+  no control character, and the block end within 511 bytes, else GLOS_E_ARGUMENT, nothing started. No new
+  function: libglos's `glos_job_shell_env(line, dir, cols, rows, full, env)` fills it. Found by the Terminal's
+  SFTP pane (docs/v1/apps/term.md): each tab's secret (GLOS_TERM_KEY) reaches SSH.EXE in that tab's environment,
+  never typed or shown, so SSH.EXE's word to the terminal can be signed. GLOS's review set its shape. Tests:
+  APITEST's shell-env (a variable and one in PATH's place) and shell-env-refused (no '=', an empty name, a
+  control character, 512 bytes).
 
 ### 0Ch SETTINGS
 

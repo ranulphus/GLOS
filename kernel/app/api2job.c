@@ -76,28 +76,55 @@ static void shjob_kick(void *arg)
 }
 
 static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size, const char *line,
-                     const char *dir, int full);
+                     const char *dir, int full, const char *env);
+
+/* (2.29) A shell's variables from its starter (RUN's env): NAME=VALUE strings to their double NUL, at most 511
+   bytes, read into out; each with a name (no '=' in it, not empty) and no control character. 0, or -1. */
+static int env_in(struct trapframe *tf, u32 at, char *out, u32 room)
+{
+    u32 i, from = 0;
+    for (i = 0; i < room - 1; i++) {
+        if (user_rd((u16)tf->ds, at + i, &out[i], 1) != 0)
+            return -1;
+        if (!out[i]) {
+            const char *eq;
+            if (i == from)                      /* (the NUL after the last: the end) */
+                return i ? 0 : -1;
+            eq = memchr(out + from, '=', i - from);
+            if (!eq || eq == out + from)
+                return -1;
+            from = i + 1;
+        } else if ((u8)out[i] < 0x20 || (u8)out[i] == 0x7F) {
+            return -1;
+        }
+    }
+    return -1;                                  /* (past 511 bytes) */
+}
 
 static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size)
 {
     static char line[512];                      /* (the shell's longest line; no wait while it is used) */
+    static char env[512];                       /* (2.29: its starter's variables; the same) */
     char dir[80] = "";
     int has;
-    if ((q->flags & ~(u32)GLOS_RUNF_FULL_START) || q->env || q->profile || q->in || q->out || q->err || q->cols > 500
+    if ((q->flags & ~(u32)GLOS_RUNF_FULL_START) || q->profile || q->in || q->out || q->err || q->cols > 500
         || q->rows > 200
         || !q->cols != !q->rows)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q->env && env_in(tf, q->env, env, sizeof env) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     has = q->command ? a2_text_in(tf, q->command, line, sizeof line) : 0;
     if (has < 0 || (!has && !q->cols))          /* (a login is at a terminal) */
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (q->dir && a2_text_in(tf, q->dir, dir, sizeof dir) <= 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    return shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0);
+    return shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0,
+                     q->env ? env : 0);
 }
 
 /* A session as a's job, its handle written back in q (RUN's answer). */
 static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size, const char *line,
-                     const char *dir, int full)
+                     const char *dir, int full, const char *env)
 {
     struct shjob *j;
     u32 i, f;
@@ -115,7 +142,7 @@ static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q
     j->t0 = timer_ticks();
     f = irq_save();                             /* (j->s set before its thread's first kick: shsess_app's own
                                                    irq_save keeps interrupts off to here) */
-    j->s = shsess_app(q->cols, q->rows, line, dir, full, shjob_kick, j);
+    j->s = shsess_app(q->cols, q->rows, line, dir, full, env, shjob_kick, j);
     irq_restore(f);
     f = irq_save();                             /* (the desktop's thread looks handles up for its events) */
     q->handle = j->s ? handle_new(&a->v2->h, GLOS_HK_JOB, (void *)(SH_OBJ | i)) : 0;
@@ -291,7 +318,7 @@ static int deskjob_start(const char *cmd, const char *dir)
     memcpy(j->name, b, n);
     j->t0 = timer_ticks();
     f = irq_save();                             /* (j->s set before its thread's first kick) */
-    j->s = shsess_app(0, 0, cmd, dir, 0, deskjob_kick, j);
+    j->s = shsess_app(0, 0, cmd, dir, 0, 0, deskjob_kick, j);
     irq_restore(f);
     if (!j->s) {
         kfree(j);

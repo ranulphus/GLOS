@@ -111,6 +111,9 @@ struct shsess {
     void *via;                          /* a COMMAND.COM of GLOS's is this session's (cmdcom.c; S4c): it makes its
                                            DOS calls, starts its programs, and writes what it writes */
     char *cmd_env;                      /* ... and this was its environment: the shell's variables to start with */
+    char *app_env;                      /* (2.29) the starting app's variables (JOB's RUN env: NAME=VALUE strings,
+                                           a NUL after each and one more), set after the shell's own (the Terminal's
+                                           tab secret, GLOS_TERM_KEY) */
     u32 cmd_xfer;                       /* ... its own buffer for the DOS calls, in bytes (dos.c) */
     u8 cmd_dry;                         /* ... its standard input is a file at its end: no more keys */
     u8 boot;                            /* the session that runs AUTOEXEC.BAT (S4d): at the file's end its variables
@@ -2781,6 +2784,20 @@ static void session(void *arg)
             }
         }
     }
+    if (s->app_env) {                           /* (2.29) the starting app's variables: one of a name it has
+                                                   already in its place, the others after */
+        const char *e;
+        u32 i;
+        for (e = s->app_env; *e; e += strlen(e) + 1) {
+            u32 len = (u32)(strchr(e, '=') - e) + 1;
+            for (i = 0; i < n && strncmp(env[i], e, len); i++)
+                ;
+            if (i < n)
+                env[i] = e;
+            else if (n < SH_VARS)
+                env[n++] = e;
+        }
+    }
     env[n] = 0;
     hold(s);
     ed_init(&s->ed, ed_put, s, (int)s->cols);
@@ -2998,6 +3015,8 @@ static void release(struct shsess *s)
         kfree(s->line);
     if (s->cmd_env)
         kfree(s->cmd_env);
+    if (s->app_env)
+        kfree(s->app_env);
     if (s->pre)
         kfree(s->pre);
     kfree(s);
@@ -3026,6 +3045,7 @@ struct shsess *shsess_new(u32 cols, u32 rows, void (*kick)(void *), void *arg) {
 static u8 make_local;                   /* (the next session made is the PC's own: lcon's thread alone asks) */
 static u8 make_boot;
 static u8 make_full;                            /* (N6g.5 part two) shsess_app's full */
+static const char *make_env;                    /* (2.29) shsess_app's env */
 
 /* The session that runs AUTOEXEC.BAT as DOS's shell (S4d): the PC's own (cols, rows), or with no terminal
    (cols 0: the screen is not a text screen of ours); the line is the file's path. */
@@ -3070,14 +3090,15 @@ void shsess_redraw(struct shsess *s)
     irq_restore(f);
 }
 
-struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, int full, void (*kick)(void *),
-                          void *arg)
+struct shsess *shsess_app(u32 cols, u32 rows, const char *line, const char *dir, int full, const char *env,
+                          void (*kick)(void *), void *arg)
 {
     struct shsess *s;
-    u32 f = irq_save();                         /* (make_full is make()'s alone while it runs) */
+    u32 f = irq_save();                         /* (make_full and make_env are make()'s alone while it runs) */
     make_full = (u8)(full != 0);
+    make_env = env;
     s = make(cols, rows, line, dir, kick, arg);
-    make_full = 0;
+    make_full = 0, make_env = 0;
     irq_restore(f);
     return s;
 }
@@ -3214,6 +3235,13 @@ static struct shsess *make(u32 cols, u32 rows, const char *line, const char *dir
     s->local = make_local;
     s->boot = make_boot;
     s->full_start = make_full;
+    if (make_env && *make_env) {                /* (2.29: its starter's variables, kept until the session starts) */
+        u32 k = 0;
+        while (make_env[k] || make_env[k + 1])
+            k++;
+        if ((s->app_env = kmalloc(k + 2)) != 0)
+            memcpy(s->app_env, make_env, k + 2);
+    }
     s->cols = cols ? cols : 80, s->rows = rows ? rows : 24;
     s->page = kcfg_region()->codepage ? kcfg_region()->codepage : 437;
     if (!thread_create_sized("shell", PRIO_NORMAL, session, s, SHELL_STACK)) {
