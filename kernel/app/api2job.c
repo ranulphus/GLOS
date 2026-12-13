@@ -79,7 +79,8 @@ static int shjob_new(struct app *a, struct trapframe *tf, struct glos_job_run *q
                      const char *dir, int full, const char *env);
 
 /* (2.29) A shell's variables from its starter (RUN's env): NAME=VALUE strings to their double NUL, at most 511
-   bytes, read into out; each with a name (no '=' in it, not empty) and no control character. 0, or -1. */
+   bytes, read into out; each with a name (no '=' in it, not empty) and no control character; a lone NUL, none
+   (GLOS's review: a block built in a loop may have nothing in it). 0, or -1. */
 static int env_in(struct trapframe *tf, u32 at, char *out, u32 room)
 {
     u32 i, from = 0;
@@ -88,8 +89,8 @@ static int env_in(struct trapframe *tf, u32 at, char *out, u32 room)
             return -1;
         if (!out[i]) {
             const char *eq;
-            if (i == from)                      /* (the NUL after the last: the end) */
-                return i ? 0 : -1;
+            if (i == from)                      /* (the NUL after the last, or a lone one: the end) */
+                return 0;
             eq = memchr(out + from, '=', i - from);
             if (!eq || eq == out + from)
                 return -1;
@@ -104,22 +105,32 @@ static int env_in(struct trapframe *tf, u32 at, char *out, u32 room)
 static int run_shell(struct app *a, struct trapframe *tf, struct glos_job_run *q, u32 size)
 {
     static char line[512];                      /* (the shell's longest line; no wait while it is used) */
-    static char env[512];                       /* (2.29: its starter's variables; the same) */
-    char dir[80] = "";
-    int has;
+    char dir[80] = "", *env = 0;                /* (env, 2.29: kmalloc'd, not static, and not on a kernel thread's
+                                                   16 KB stack: GLOS's review) */
+    int has, r;
     if ((q->flags & ~(u32)GLOS_RUNF_FULL_START) || q->profile || q->in || q->out || q->err || q->cols > 500
         || q->rows > 200
         || !q->cols != !q->rows)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (q->env && env_in(tf, q->env, env, sizeof env) != 0)
-        return a2_fail(tf, GLOS_E_ARGUMENT);
+    if (q->env) {
+        if (!(env = kmalloc(512)))
+            return a2_fail(tf, GLOS_E_MEMORY);
+        if (env_in(tf, q->env, env, 512) != 0) {
+            kfree(env);
+            return a2_fail(tf, GLOS_E_ARGUMENT);
+        }
+    }
     has = q->command ? a2_text_in(tf, q->command, line, sizeof line) : 0;
-    if (has < 0 || (!has && !q->cols))          /* (a login is at a terminal) */
+    if (has < 0 || (!has && !q->cols) || (q->dir && a2_text_in(tf, q->dir, dir, sizeof dir) <= 0)) {
+        if (env)                                /* (a login is at a terminal) */
+            kfree(env);
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (q->dir && a2_text_in(tf, q->dir, dir, sizeof dir) <= 0)
-        return a2_fail(tf, GLOS_E_ARGUMENT);
-    return shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0,
-                     q->env ? env : 0);
+    }
+    r = shjob_new(a, tf, q, size, has ? line : 0, dir[0] ? dir : 0, (q->flags & GLOS_RUNF_FULL_START) != 0,
+                  env && env[0] ? env : 0);     /* (the session keeps its own copy: shsess.c's make) */
+    if (env)
+        kfree(env);
+    return r;
 }
 
 /* A session as a's job, its handle written back in q (RUN's answer). */

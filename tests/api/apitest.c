@@ -2583,6 +2583,11 @@ static int job_mode(void)
                 glos_close(h);
         }
         check("shell-env-refused", n == 4, "%d of 4 refused", n);
+        j = glos_job_shell_env("echo [%GLOSTST%]", 0, 0, 0, 0, "");     /* (a lone NUL: no variables, started) */
+        r = job_take(j, out, sizeof out, err, sizeof err, 0, 60000, &st);
+        no_cr(out);
+        check("shell-env-empty", j && r && !strcmp(out, "[]\n") && st.code == 0, "j=%x err=%d out=%s", j, glos_error(), out);
+        glos_close(j);
     }
     out[0] = 0;
     j = glos_job_shell(0, 80, 25);

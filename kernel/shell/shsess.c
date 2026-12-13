@@ -2796,6 +2796,8 @@ static void session(void *arg)
                 env[i] = e;
             else if (n < SH_VARS)
                 env[n++] = e;
+            else                                /* (GLOS's review: never dropped unseen; the Terminal's pane then */
+                kprintf("GLOS-SHELL env-dropped name=%.*s full=%u\n", (int)len - 1, e, SH_VARS);   /* fails safe) */
         }
     }
     env[n] = 0;
@@ -2803,6 +2805,21 @@ static void session(void *arg)
     ed_init(&s->ed, ed_put, s, (int)s->cols);
     s->starting = 1;
     sh_start(&s->sh, &s->host, env);
+    if (s->app_env) {                           /* (2.29) the starter's variables count as this shell's own changes:
+                                                   every program it starts has them, a machine's too when the whole
+                                                   environment is too big for one (whole_env: the changed alone) */
+        const char *e;
+        int i;
+        for (e = s->app_env; *e; e += strlen(e) + 1) {
+            u32 len = (u32)(strchr(e, '=') - e) + 1;
+            for (i = 0; i < s->sh.nvars && strncmp(s->sh.vars[i], e, len); i++)
+                ;
+            if (i < s->sh.nvars)
+                s->sh.changed[i] = 1;
+            else
+                kprintf("GLOS-SHELL env-dropped name=%.*s\n", (int)len - 1, e);
+        }
+    }
     {
         static u32 ids;                         /* (its pipes' temporary files: not another session's) */
         u32 f = irq_save();
