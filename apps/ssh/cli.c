@@ -18,6 +18,8 @@
 #include <glos/glos.h>
 
 #include "cli.h"
+#include "../shared/sesslog.h"
+#include "../shared/oscfilt.h"
 
 static int have_term, gone, resumed, exit_code, hidden, asking, esc;
 static unsigned cols = 80, rows = 24;
@@ -46,6 +48,42 @@ static void put(const char *d, int n)
 }
 
 void term_raw(const char *d, int n) { put(d, n); }
+
+/* (2026-12-13, the Terminal's SFTP pane) What the far side sends, on its way to the session's log and the screen
+   alike: OSC 7801, GLOS's own word to its terminal, taken out first (oscfilt.h), so no other computer, and no file
+   it shows, can speak as SSH.EXE does (docs/v1/apps/term.md). raw: its bytes as they are (a pty, Telnet, a COM
+   port); else term_write's line ends. */
+static struct oscfilt far;
+static int far_on;
+
+void cli_remote(const void *d, int n, int raw)
+{
+    const char *p = d;
+    char out[2048 + 8];
+    if (!far_on)
+        oscfilt_init(&far), far_on = 1;
+    while (n > 0) {
+        int m = n > 2048 ? 2048 : n, k = oscfilt_run(&far, p, m, out);
+        if (k) {
+            sesslog_write(out, k);
+            if (raw)
+                term_raw(out, k);
+            else
+                term_write(out, k);
+        }
+        p += m, n -= m;
+    }
+}
+
+void cli_remote_flush(void)             /* (the far side quiet: an ESC held back given up) */
+{
+    char out[8];
+    int k = far_on ? oscfilt_flush(&far, out) : 0;
+    if (k) {
+        sesslog_write(out, k);
+        term_raw(out, k);
+    }
+}
 
 void term_write(const char *s, int n)           /* (a line feed alone gets its carriage return) */
 {

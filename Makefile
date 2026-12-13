@@ -1383,12 +1383,14 @@ loopa-sshc: $(SSH_EXES)                # (here, after SSH_EXES is set: a rule's 
 # built twice: a computer's port, or a COM port.
 define telnet_exe
 build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/telnetc.c apps/ssh/cli.h apps/shared/telnet.c apps/shared/telnet.h \
+    apps/shared/oscfilt.c apps/shared/oscfilt.h \
     apps/shared/sessions.c apps/shared/sessions.h apps/shared/sesslog.c apps/shared/sesslog.h build/sdk/libglos.a \
     tools/glosmark.py
 	@mkdir -p build/apps
 	$$(Q)echo "  DJCC    apps/ssh ($(1))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
 	  apps/ssh/cli.c apps/ssh/telnetc.c apps/shared/telnet.c apps/shared/sessions.c apps/shared/sesslog.c \
+	  apps/shared/oscfilt.c \
 	  build/sdk/libglos.a
 	$$(Q)python3 tools/glosmark.py $$@     # (#84: GLOS_INIT_TERMINAL in a machine: the
 	# terminal of the session that started its machine)
@@ -1397,11 +1399,13 @@ $(eval $(call telnet_exe,TELNET,3))
 $(eval $(call telnet_exe,SERIAL,4))
 define ssh_exe
 build/apps/$(1).EXE: apps/ssh/cli.c apps/ssh/ssh.c apps/ssh/cli.h apps/shared/sessions.c apps/shared/sessions.h \
-    apps/shared/sesslog.c apps/shared/sesslog.h build/sdk/libsshc.a build/sdk/libglos.a tools/glosmark.py
+    apps/shared/sesslog.c apps/shared/sesslog.h apps/shared/oscfilt.c apps/shared/oscfilt.h build/sdk/libsshc.a \
+    build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/apps
 	$$(Q)echo "  DJCC    apps/ssh ($(1))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -DCLI_WHICH=$(2) -Iinclude -o $$@ \
-	  apps/ssh/cli.c apps/ssh/ssh.c apps/shared/sessions.c apps/shared/sesslog.c build/sdk/libsshc.a build/sdk/libglos.a
+	  apps/ssh/cli.c apps/ssh/ssh.c apps/shared/sessions.c apps/shared/sesslog.c apps/shared/oscfilt.c \
+	  build/sdk/libsshc.a build/sdk/libglos.a
 	$$(Q)python3 tools/glosmark.py $$@     # (#84: GLOS_INIT_TERMINAL in a machine: the
 	# terminal of the session that started its machine)
 endef

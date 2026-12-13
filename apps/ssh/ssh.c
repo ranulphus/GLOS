@@ -157,8 +157,10 @@ static int net_read(unsigned wait_ms)
         first = 0;
         if (k < 0 || (k == 0 && st == GLOS_NETS_CLOSED))
             return -1;
-        if (k == 0)
+        if (k == 0) {
+            cli_remote_flush();                 /* (quiet: an ESC held back by the OSC 7801 filter given up) */
             return 0;
+        }
         s.last_io = glos_ticks();
         if (sshc_input(s.c, buf, (uint32_t)k) != 0)
             return -1;
@@ -235,14 +237,13 @@ static void on_data(struct sshc_chan *ch, int stream, const uint8_t *d, uint32_t
         sftpc_input(s.sf, d, n);
         return;
     }
-    sesslog_write(d, (int)n);                   /* (the session's log, if it has one) */
-    if (s.screen) {                             /* (a pty: the terminal has the bytes as they are) */
-        term_raw((const char *)d, (int)n);
+    if (s.screen) {                             /* (a pty: the terminal has the bytes as they are, OSC 7801 out; */
+        cli_remote(d, (int)n, 1);               /* the session's log, if it has one, the same: cli.c) */
         return;
     }
     if (stream)
         term_attr(T_ERROR);
-    term_write((const char *)d, (int)n);
+    cli_remote(d, (int)n, 0);
     term_attr(T_NORMAL);
 }
 

@@ -147,15 +147,12 @@ static void far_text(void *ctx, const unsigned char *d, int n) /* the far side's
             out[k++] = (char)(0xE0 | u >> 12), out[k++] = (char)(0x80 | (u >> 6 & 0x3F)), out[k++] = (char)(0x80 | (u & 0x3F));
         }
         if (k > (int)sizeof out - 4) {
-            term_raw(out, k);
-            sesslog_write(out, k);
+            cli_remote(out, k, 1);              /* (2026-12-13: OSC 7801 out, to the screen and the log: cli.c) */
             k = 0;
         }
     }
-    if (k) {
-        term_raw(out, k);
-        sesslog_write(out, k);
-    }
+    if (k)
+        cli_remote(out, k, 1);
 }
 
 static void mode_now(void)              /* a line at a time, or every key: as the far side echoes or not */
@@ -187,6 +184,7 @@ void ssh_poll(void)
             term_printf("\r\nConnection to %s closed%s.\r\n", s.host, k < 0 || st == GLOS_NETS_FAILED ? " (it broke)" : "");
             finish(k < 0 || st == GLOS_NETS_FAILED ? 255 : 0);
         }
+        cli_remote_flush();                     /* (quiet: an ESC held back given up) */
         return;
     }
 }

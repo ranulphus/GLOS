@@ -7,7 +7,9 @@ enum { T_NORMAL, T_PROMPT, T_ERROR, T_INPUT };  /* how text is written */
 /* cli.c */
 void term_attr(int a);
 void term_write(const char *s, int n);          /* UTF-8; n -1: to the NUL. A line feed alone gets its carriage return */
-void term_raw(const char *d, int n);            /* bytes for the terminal as they are (a session's) */
+void term_raw(const char *d, int n);
+void cli_remote(const void *d, int n, int raw);  /* (2026-12-13) the far side's bytes: OSC 7801 out, to log and screen */
+void cli_remote_flush(void);            /* ... an ESC held back given up (the far side quiet) */            /* bytes for the terminal as they are (a session's) */
 void term_print(const char *s);
 void term_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void term_title(const char *t);
