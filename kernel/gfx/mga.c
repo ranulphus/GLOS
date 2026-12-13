@@ -764,11 +764,12 @@ int mga_handover(int kernel, int reset)
 /* ---- app-presented windows (API 2.28; kernel/wm/present.c): the Matrox's part */
 
 static int pc_up(void) { return m.up; }
+static int pc_desk(void) { return m.desk; }
 static void pc_surface(u32 *offset) { *offset = m.screen.color_off; }
 static u32 pc_taken(void) { return m.ups; }
 static int pc_block(u32 app, u32 off, u32 len) { return mga_app_block(app, off, len, 0, 0); }
 
-const struct present_card mga_present_card = { pc_up, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000 };
+const struct present_card mga_present_card = { pc_up, pc_desk, pc_surface, pc_taken, pc_block, mga_vram_ptr, 0x102B, 0x4000 };
 
 /* ---- the desktop's windows' pixels (step E) */
 

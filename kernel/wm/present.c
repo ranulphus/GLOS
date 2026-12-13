@@ -77,11 +77,13 @@ static struct present_front fronts[PSTATE_WINDOWS];
 
 static const struct present_card *const cards[] = { &mga_present_card };     /* (the cards with a part so far) */
 
-static const struct present_card *card(void)
+/* desk: the desktop's card, also while a session holds the screen (what GPUWIN offers, END's checks); 0: the card
+   the desktop is on now (the CPU's fills from a front block, BEGIN) */
+static const struct present_card *card(int desk)
 {
     u32 i;
     for (i = 0; i < ARRAY_SIZE(cards); i++)
-        if (cards[i]->up())
+        if (desk ? cards[i]->desk() : cards[i]->up())
             return cards[i];
     return 0;
 }
@@ -101,7 +103,7 @@ static int surf_now(struct surf *s, int desk)
 {
     const struct gfx_surface *fb = desk ? display_desktop_fb() : display_fb();
     const struct gfx_fmt *f;
-    if (!(s->c = card()) || !fb)
+    if (!(s->c = card(desk)) || !fb)
         return 0;
     f = &fb->fmt;
     if (!(f->bpp == 16 && f->rpos == 11 && f->rsize == 5 && f->gpos == 5 && f->gsize == 6 && f->bpos == 0 && f->bsize == 5)
@@ -168,7 +170,7 @@ static int front_fits(const struct present_card *c, u32 app, u32 off, u32 pitch,
 
 void *present_front_ptr(u32 app, u32 off, u32 pitch, s32 w, s32 h, u32 bpp)
 {
-    const struct present_card *c = card();
+    const struct present_card *c = card(0);
     return front_fits(c, app, off, pitch, w, h, bpp) ? c->ptr(off) : 0;
 }
 
@@ -287,9 +289,17 @@ int present_holds(const struct app *a) { return a && pstate_holds(&ps, app_id(a)
 /* (interrupts off) Windowed GL for app a (NULL: a program that isn't an app) on the screen now. */
 static int gpuwin_locked(const struct app *a, int in_machine, struct surf *s)
 {
-    if (in_machine || (a && app_in_machine(a)) || (gpuwin_app && (!a || gpuwin_app != app_id(a))) || !surf_now(s, 1))
-        return 0;
-    return !a || pstate_fmt_ok(&ps, app_id(a), s->fmt.bpp);
+    static const char *said;                    /* (the last reason given: a line when it changes, not each ask) */
+    const struct gfx_surface *fb = display_desktop_fb();
+    const char *why = in_machine || (a && app_in_machine(a)) ? "machine"
+                    : gpuwin_app && (!a || gpuwin_app != app_id(a)) ? "held"
+                    : !card(1) ? "no-card" : !fb ? "no-desktop" : !surf_now(s, 1) ? "format"
+                    : a && !pstate_fmt_ok(&ps, app_id(a), s->fmt.bpp) ? "front-format" : 0;
+    if (why && why != said)
+        kprintf("GLOS-GPU gpuwin-off why=%s app=%u held=%u bpp=%u\n", why, a ? app_id(a) : 0, gpuwin_app,
+                fb ? fb->fmt.bpp : 0);
+    said = why;
+    return !why;
 }
 
 int present_gpuwin(const struct app *a, int in_machine)
@@ -503,7 +513,7 @@ static int end_outside(struct app *a, u32 win, const struct glos_present_end *q,
 
 int present_end(struct app *a, u32 win, const struct glos_present_end *q)
 {
-    const struct present_card *c = card();
+    const struct present_card *c = card(1);
     u32 f = irq_save(), id = app_id(a), i, how;
     struct pstate_win *pw;
     struct gfx_region dmg;

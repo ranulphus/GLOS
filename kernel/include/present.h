@@ -19,6 +19,7 @@ struct pstate_rect;
 /* ---- a card's part */
 struct present_card {
     int (*up)(void);                            /* the desktop is on the card now, its engine the GPU lock's: 1 */
+    int (*desk)(void);                          /* the desktop's card, also while a session holds it: 1 */
     void (*surface)(u32 *offset);               /* where the screen begins in the card's memory */
     u32 (*taken)(void);                         /* a count: the card taken (a session, a mode set) and given back */
     int (*block)(u32 app, u32 off, u32 len);    /* [off, off + len) lies in one block of the app's: 1 */
