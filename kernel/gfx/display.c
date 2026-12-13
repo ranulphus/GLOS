@@ -1537,10 +1537,14 @@ static void sis_settle(void)
    and 1Eh as found after it (display_card_unblank). Region 0 (BAR0) alone, its control registers: never 0x2000-0x2FFF
    (a read takes a word from the output FIFO), nothing from 0x8000 up, no MemConfig, no PLL (20h-22h are write-only
    in effect: the BIOS's mode set sets the VGA's clock). Only when the card is found changed: after a clean close
-   (DOS-GL's own restore) nothing is written. */
+   (DOS-GL's own restore) nothing is written. The memory clock (DOS-GL's DGL_PM2_MCLK=83, 2026-12-13: the TVP4020's
+   MCLK PLL raised from TI's power-on 50.11 MHz to 82.93, with slower SGRAM timings in MemConfig) is put back when
+   MemConfig isn't as found at the start: the PLL to its power-on values (indexed 30h = 1Ch, 32h = 0Ah, 31h = 02h,
+   then 33h bit 4, its lock, waited for 100 ms at most), BootAddress (1080h) = 20h, then MemConfig (10C0h) as found:
+   DOS-GL's order. A stuck engine's exit had left it raised (bench E, 2026-12-13). */
 static struct {
     u8 taken, unblank, d1e, d18, d19, d06, sr05, gr09;
-    u32 cc, vclk, ap1, ap2, bypass, vc;
+    u32 cc, vclk, ap1, ap2, bypass, vc, memcfg;
 } pm2;
 static volatile u32 *pm2_r0;
 
@@ -1589,21 +1593,35 @@ static void pm2_snapshot(void)
         return;
     }
     pm2.vclk = pm2_rd(0x0040), pm2.ap1 = pm2_rd(0x0050), pm2.ap2 = pm2_rd(0x0058);
-    pm2.bypass = pm2_rd(0x1100), pm2.vc = pm2_rd(0x3058);
+    pm2.bypass = pm2_rd(0x1100), pm2.vc = pm2_rd(0x3058), pm2.memcfg = pm2_rd(0x10C0);
     pm2.d1e = pm2_dac_rd(0x1E), pm2.d18 = pm2_dac_rd(0x18), pm2.d19 = pm2_dac_rd(0x19), pm2.d06 = pm2_dac_rd(0x06);
     pm2.sr05 = sr_get(0x05), pm2.gr09 = gr_get(0x09);
     pm2.taken = 1;
     kprintf("GLOS-DISPLAY permedia2 snapshot chipconfig=%08x vclk=%08x vc=%08x ap=%08x,%08x bypass=%08x dac=%02x,%02x,%02x,%02x "
-            "sr05=%02x gr09=%02x\n", pm2.cc, pm2.vclk, pm2.vc, pm2.ap1, pm2.ap2, pm2.bypass, pm2.d1e, pm2.d18, pm2.d19,
-            pm2.d06, pm2.sr05, pm2.gr09);
+            "sr05=%02x gr09=%02x memconfig=%08x\n", pm2.cc, pm2.vclk, pm2.vc, pm2.ap1, pm2.ap2, pm2.bypass, pm2.d1e, pm2.d18,
+            pm2.d19, pm2.d06, pm2.sr05, pm2.gr09, pm2.memcfg);
+}
+
+static void pm2_mclk_back(u32 memcfg)            /* (the memory clock as at power-on, MemConfig as found) */
+{
+    u32 n, until, locked = 0;
+    pm2_dac_wr(0x30, 0x1C), pm2_dac_wr(0x32, 0x0A), pm2_dac_wr(0x31, 0x02);
+    until = timer_ticks() + 103;                /* (its lock: 100 ms at most; the count bounds it too, should the
+                                                   clock not run here) */
+    for (n = 0; n < 200000 && !(locked = (pm2_dac_rd(0x33) & 0x10) != 0) && (s32)(timer_ticks() - until) < 0; n++) ;
+    pm2_wr(0x1080, 0x20);
+    pm2_wr(0x10C0, pm2.memcfg);
+    kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%u\n", memcfg, pm2.memcfg, locked);
 }
 
 static void pm2_settle(void)
 {
-    u32 cc, vc, vclk;
+    u32 cc, vc, vclk, memcfg;
     if (!pm2.taken)
         return;
-    cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040);
+    cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040), memcfg = pm2_rd(0x10C0);
+    if (memcfg != pm2.memcfg)                   /* (its memory clock raised and not put back: first, whatever else) */
+        pm2_mclk_back(memcfg);
     if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
         return;                                 /* (as found: the program's own close restored it) */
     pm2_dac_wr(0x1E, (u8)(pm2_dac_rd(0x1E) | 1));      /* blank, across the hand-over */
