@@ -233,6 +233,8 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/keymap_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Isdk/gui -o build/host/vt_test tests/host/vt_test.c sdk/gui/vt.c \
 	  && build/host/vt_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/oscfilt_test tests/host/oscfilt_test.c \
+	  apps/shared/oscfilt.c && build/host/oscfilt_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/inflate_test tests/host/inflate_test.c loader/inflate.c \
 	  && build/host/inflate_test `python3 tests/host/inflate_cases.py build/host/inflate build/kernel/GLOSK.BIN`
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pciids_test tests/host/pciids_test.c apps/shared/pciids.c \
