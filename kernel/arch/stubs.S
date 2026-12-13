@@ -230,6 +230,20 @@ try_wr8:
         movl    $0, fixup_eip
         xorl    %eax, %eax
         ret
+
+/* u32 try_rdmsr(u32 msr, u32 v[2]): the same for an MSR (#GP for one the CPU hasn't): v[0] its low half, v[1] its
+   high half. */
+        .globl  try_rdmsr
+try_rdmsr:
+        movl    4(%esp), %ecx
+        movl    $8f, fixup_eip
+        rdmsr
+        movl    $0, fixup_eip
+        movl    8(%esp), %ecx
+        movl    %eax, (%ecx)
+        movl    %edx, 4(%ecx)
+        xorl    %eax, %eax
+        ret
 8:      movl    fixup_vec, %eax
         incl    %eax
         ret

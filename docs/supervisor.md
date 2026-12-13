@@ -1748,7 +1748,7 @@ place where nothing else is in DOS by construction.
   the connection idle longest with no channel (30 s at least) gives way (docs/v1/cli.md).
 - **Limits:** 60 s to log in; 20 authentication attempts per connection.
 - **Built-in commands:** `glos ver`, `glos echo …`, `glos run …` (M4e, §17.3), `glos shot`, `glos key`,
-  `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos tick` (M4e:
+  `glos type`, `glos mouse`, `glos log`, `glos stat`, `glos ps`, `glos mem`, `glos net`, `glos temp`, `glos tick` (M4e:
   `ticks=N hz=1024`, the kernel's clock, for the gate's probe), `glos kill`, `glos gdb`, `glos exit`,
   `glos restart`, `glos reboot`;
   anything else starting `glos` gives status 127.
@@ -1905,10 +1905,12 @@ and GLOS's:
   | `net` | `card`, `ip`, `rx`, `tx` (frames), `rx_errors`, `overruns`; `null` without a card |
   | `session` | `n`, `program`, `direct`, `mode` (the BIOS video mode), `ticks` it has run; `null` at the prompt |
   | `dpmi` | the client in front: `bits`, `psp`, `held_kb`, `unbacked_kb` (reserved, not yet touched), `cap_kb` (its profile's limit, 0 none); `null` without one |
+  | `temp` | the cheap temperatures, in degrees C: `cpu0`, `cpu1` (the CPU's own readout), and a Super-I/O monitor's by its chip's name (an array, `null` for an input with nothing on it); `{}` when there are none (`glos temp` has them all: docs/devices.md) |
 
   The DOS and GPU locks' wait and hold times (PRD §7.2) come with those locks, in M6.
 - `glos mem`: total and free memory, the kernel's image and heap, and the DPMI client's as above.
 - `glos net`: the card (name, I/O base, IRQ, MAC), the address DHCP gave, and the frame counters.
+- `glos temp`: the CPU's and the board's temperatures, read now, a line a sensor saying where from (docs/devices.md).
 
 ### 17.10 Programs started by apps, and console jobs (M9)
 

@@ -94,6 +94,7 @@ u32 try_rd_cr4(u32 *v);
 u32 try_wr_cr4(u32 v);
 u32 try_rd32(u32 addr, u32 *v);
 u32 try_wr8(u32 addr, u32 v);
+u32 try_rdmsr(u32 msr, u32 v[2]);       /* an MSR read: 0, or 1 + the fault's vector (#GP: no such MSR) */
 u32 ucopy(void *dst, const void *src, u32 n);   /* 0, or 1 + the vector of a fault */
 u32 nest_enter(struct trapframe *f, u32 *save);
 void nest_leave(u32 saved_esp, u32 value) __attribute__((noreturn));

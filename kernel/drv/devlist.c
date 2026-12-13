@@ -8,7 +8,7 @@
  *      [io=XXXX-XXXX,...] [mem=XXXXXXXX-XXXXXXXX,...]
  *
  * ID: a PCI function's place (00:03.0), a USB device's (usb0:1.2: its controller, then its place as glos usb
- * says it), an ISA Plug and Play logical device's (pnp1.0: its card's number, then the device's), or a name (com1, lpt1, kbd, ps2mouse, fdc, game, pic, pit, rtc, dma, sb16, crystal, ne2000, vsb).
+ * says it), an ISA Plug and Play logical device's (pnp1.0: its card's number, then the device's), or a name (com1, lpt1, kbd, ps2mouse, fdc, game, pic, pit, rtc, dma, sb16, crystal, ne2000, vsb; a hardware monitor's chip by its own: w83627hf, lm85, it8712f, and hwmon for them all when [devices] off names it).
  * KIND: display, net, sound, usb, usbdev, storage, port, input, system, bridge, virtual, other. STATE: on (one
  * of GLOS's drivers has it), off (its driver left it to DOS: [devices] off, or the setting why names), refused
  * (its driver could not have it: why), dos (GLOS has no driver for it: DOS's drivers and programs use it as the
@@ -20,6 +20,7 @@
 #include "devlist.h"
 #include "display.h"
 #include "gpu.h"
+#include "hwmon.h"
 #include "kcfg.h"
 #include "kprintf.h"
 #include "mm.h"
@@ -294,14 +295,16 @@ static void pci_lines(struct out *o, char *tmp, u32 tmp_room)
     }
 }
 
-/* A note's device that is not a PCI function: an ISA card (the Sound Blaster 16, a Crystal chip, an NE2000). */
+/* A note's device that is not a PCI function: an ISA card (the Sound Blaster 16, a Crystal chip, an NE2000), or a
+   hardware monitor's chip (hwmon.c: on the SMBus, or a Super-I/O's; its temperatures under it, read now). */
 static void isa_lines(struct out *o, char *tmp, u32 tmp_room)
 {
     int i;
     u32 x;
     for (i = 0; i < nnotes; i++) {
         const struct note *n = &notes[i];
-        const char *kind = same(n->id, "ne2000") ? "net" : "sound";
+        int hwmon = same(n->driver, "hwmon");
+        const char *kind = hwmon ? "system" : same(n->id, "ne2000") ? "net" : "sound";
         if (n->id[2] == ':')                    /* (a PCI function's: written above) */
             continue;
         put(o, "%s kind=%s state=%s driver=%s", n->id, kind,
@@ -310,8 +313,13 @@ static void isa_lines(struct out *o, char *tmp, u32 tmp_room)
             put(o, " why=%s", n->why);
         if (listed(n->id))
             put(o, " listed=1");
-        put(o, " can=1%s%s\n", n->res[0] ? " " : "", n->res);
-        if (n->state == DEVS_ON && !same(kind, "net")) {
+        put(o, " can=1%s%s%s\n", hwmon ? " name=Hardware_monitor" : "", n->res[0] ? " " : "", n->res);
+        if (hwmon) {
+            if (n->state == DEVS_ON) {
+                x = hwmon_detail(n->id, tmp, tmp_room);
+                details(o, tmp, x, 0);
+            }
+        } else if (n->state == DEVS_ON && !same(kind, "net")) {
             x = mixer_stat(tmp, tmp_room);
             details(o, tmp, x, "blaster virtual");
         } else if (n->state == DEVS_ON) {

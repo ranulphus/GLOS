@@ -44,6 +44,16 @@ void pci_write32(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)
     irq_on(f);
 }
 
+/* One byte of a register (F3xE4's select bits: kernel/drv/hwmon.c, whose other bytes hold a bit a write of 1 to
+   which would trip the CPU off). */
+void pci_write8(u32 bus, u32 dev, u32 fn, u32 reg, u8 v)
+{
+    u32 f = irq_off();
+    outl(0xCF8, addr(bus, dev, fn, reg));
+    outb((u16)(0xCFC + (reg & 3)), v);
+    irq_on(f);
+}
+
 /* A BAR's size, by the all-ones write, with interrupts off (nothing of GLOS's or DOS's runs meanwhile; a BIOS's
    SMI could, for a moment, as under any system that sizes them). The upper half of a 64-bit BAR: 0. */
 static u32 size_of(u32 bus, u32 dev, u32 fn, u32 reg, u32 v)

@@ -744,10 +744,12 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
   idles. GLOS halts the CPU when nothing is ready (the idle thread's HLT: C1), and that is all: no ACPI, so no
   deeper idle states, no clock and voltage stepping (the Pentium 4s and the Athlon 64 run at full clock and voltage
   throughout), no thermal zones and no soft power-off. In order:
-  1. **`glos temp`:** each CPU's temperature, to measure before and after: the Pentium M's and Core's own readout
-     (MSR 19Ch), the Athlon 64's diode (its northbridge, function 3), and the board's hardware monitor for the
-     Pentium 4 and older (Winbond W83781D/W83627, ITE IT87, LM78: at 290h or over SMBus), plus the Device Manager
-     and the Control Panel.
+  1. **`glos temp`:** each CPU's temperature, to measure before and after: the Core's own readout (MSR 19Ch; a
+     Pentium M and a Pentium 4 have only the thermal monitor's state there), the Athlon 64's sensor (its
+     northbridge, function 3), and the board's hardware monitor for the rest (Winbond W83781D/W83627, ITE IT87,
+     LM78 and kin: over the SMBus, or at the base a Super-I/O's configuration gives, never probed blind at 290h),
+     plus the Device Manager and the Control Panel. Built on branch glostemp (2026-12-13; docs/devices.md): the
+     command, `glos stat`'s `temp`, the Devices page's chips; the Control Panel's page still to do.
   2. **C1E and the halt's own savings** where the CPU has them (MSR bits a BIOS may leave off without an ACPI
      system).
   3. **Minimal ACPI:** the tables (RSDP, FADT, MADT), C2/C3 by the FADT's registers, the PM timer, and soft

@@ -27,6 +27,7 @@ struct pci_dev {
 
 u32 pci_read32(u32 bus, u32 dev, u32 fn, u32 reg);
 void pci_write32(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);
+void pci_write8(u32 bus, u32 dev, u32 fn, u32 reg, u8 v);       /* one byte of a register, the rest untouched */
 int pci_scan(void);                     /* the number of functions found */
 void pci_share_test(void);              /* /SHAREIRQ: the first sound card's line made the first network card's */
 struct pci_dev *pci_find(u16 vendor, u16 device, int nth);

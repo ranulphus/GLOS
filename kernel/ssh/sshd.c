@@ -44,6 +44,7 @@
 #include "mode/timing.h"
 #include "io.h"
 #include "idle.h"
+#include "hwmon.h"
 #include "joy.h"
 #include "pnpbus.h"
 #include "usb.h"
@@ -3253,6 +3254,8 @@ static u32 stat_line(char *b, u32 max)
     n += dpmi_stat(b + n, max - n);
     n += (u32)ksnprintf(b + n, max - n, ",\"apps\":");
     n += app_stat(b + n, max - n);
+    n += (u32)ksnprintf(b + n, max > n ? max - n : 0, ",\"temp\":");    /* (the CPU's and a Super-I/O's: no SMBus) */
+    n += hwmon_json(b + n, max > n ? max - n : 0);
     n += (u32)ksnprintf(b + n, max > n ? max - n : 0, "}\n");
     return n < max ? n : max;
 }
@@ -4273,6 +4276,16 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             say(ch, 0, b);
         }
         ssh_chan_exit(ch, 0);
+    } else if (!strcmp(cmd, "glos temp")) {
+        /* glos temp: the CPU's and the board's temperatures, read now, a line a sensor saying where from; "none"
+           and why when nothing can be read (kernel/drv/hwmon.c: CPU power management's first step) */
+        char *b = kmalloc(1024);
+        if (b)
+            ssh_chan_write(ch, 0, (const uint8_t *)b, hwmon_text(b, 1024));
+        else
+            say(ch, 1, "glos temp: no memory\n");
+        kfree(b);
+        ssh_chan_exit(ch, b ? 0 : 1);
     } else if (!strcmp(cmd, "glos usb")) {
         /* glos usb: GLOS's USB controllers and the devices on them (kernel/drv/uhci.c, docs/gamepad.md) */
         char b[1024];
@@ -4555,7 +4568,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         }
     } else {
         say(ch, 1, "glos: no such command (glos ver, echo, run, shot, key, type, mouse, log, stat, ps, mem, net, tick, "
-                   "joy, usb, pci, pnp, devices, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
+                   "joy, usb, pci, pnp, devices, temp, mtrr, services, kill, ssh, crypto, gdb, exit, restart, reboot)\n");
         ssh_chan_exit(ch, 127);
     }
     return 0;

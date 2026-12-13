@@ -302,3 +302,60 @@ nc6000 and the T42 on real silicon.
   82559ER), RTL8139, PCnet, NE2000 and e1000 in QEMU (it waits for the host key a new image makes at its first start
   now). The Rhine on the P3, when it is free.
 
+
+## Temperatures: `glos temp` (CPU power management's first step, 2026-12-13)
+
+The owner's order for power management (docs/v1-route.md) starts with measuring: `glos temp` reads the CPU's and
+the board's temperature sensors when asked (no thread polls them), a line a sensor, each saying where its figure
+came from; `none (...)` and why when there is nothing to read. `glos stat`'s `temp` has the cheap ones (the CPU's,
+a Super-I/O monitor's: no SMBus transfers, which take milliseconds a byte). Found once as GLOS starts
+(`kernel/drv/hwmon.c`), logged as `GLOS-HWMON ...` lines ending `GLOS-HWMON found=...` (or `none`); the chips'
+registers and what they mean are `kernel/drv/hwmchip.c`'s, tested on the host with the data sheets' values
+(`tests/host/hwmon_test.c`). A monitor chip found is a device of its own in the Devices page (`kind=system
+driver=hwmon`, its temperatures under it); `[devices] off = hwmon` leaves the board's monitors alone, nothing looked
+for, and a chip's own name there that chip.
+
+In order of safety:
+
+1. **The CPU's own, no probing.** Intel: MSR 19Ch (IA32_THERM_STATUS), only where CPUID 1's EDX bit 22 says the
+   CPU has it, and through `try_rdmsr` (a #GP is a failed read). With a digital readout (CPUID 06h EAX bit 0: a
+   Core Duo, Core 2 and later) its degrees below TjMax: TjMax from MSR 1A2h on the Core i's and later, else 100 C
+   by the model (Intel's for the Core Duo and the Core 2's mobile parts; a Core 2 desktop part's may be 85 or 90,
+   and the line says "assumed"). Without one (a Pentium 4, a Pentium M: their diodes are for a board's sensor) the
+   thermal monitor's state alone, bits 0 and 1 (`ok`, `hot now`, `was hot`), and TM1's enable from MSR 1A0h. AMD's
+   family 0Fh, revisions F and G (BKDG 32559; the revision guide 33610 for which models): the northbridge's
+   function 3 (00:18.3, 1022:1103), F3xE4's CurTmp (revision F bits 23:16, G bits 23:14 in quarters), 49 below
+   zero at 0, and Tcontrol (minus TjOffset * 2) where it differs. A dual core's two sensors by its select bits (bit
+   2: 1 is CPU0's on these revisions; bit 6 sensor 0), written a byte at a time and put back: the register's bit
+   31 trips the CPU off if a 1 is written there. Revisions before F have no CurTmp in their BKDG (26094): none.
+   Pentium IIs and IIIs, K6s and K7s have nothing software can read.
+2. **The board's monitor over the SMBus.** The host of an Intel PIIX4 (function 3), an ICH (class 0C05h) or a VIA
+   VT82C596/686/8231/8233/8235/8237, only if the BIOS left it on. Byte reads alone ("read byte data"), at 2Ch-2Fh
+   and 4Ch-4Dh, and at a Winbond's LM75-like sub-addresses once its register 4Ah has named them: no quick
+   commands, nothing written to a device. Each address's first read is register 00h (an index with bits 7:5
+   clear), and nobody answering ends it there. A chip is told by its maker's and its chip's ID registers before
+   anything else is read; one that matches nothing known is logged and left alone. An ICH's INUSE_STS semaphore is
+   taken for each batch; a host found busy is left to whoever has it; two time-outs and it is never used again.
+   Known: Winbond W83781D, W83782D, W83783S, W83627HF; Asus AS99127F; National LM78/LM79, LM85, LM87, LM90, LM86,
+   LM89/LM99; Analog Devices ADM9240, ADM1027/ADT746x, ADM1032, ADT7461; Dallas DS1780; SMSC EMC6D10x; Genesys
+   GL518SM. LM75s alone have no ID registers: not read.
+3. **A Super-I/O's monitor**, only where the south bridge is known to send 2Eh and 4Eh to the LPC bus: an ICH's
+   LPC_EN says so (bits 12 and 13; E6h up to the ICH5, 82h from the ICH6), VIA's LPC bridges send there what
+   nothing of theirs claims. Elsewhere (PIIX4 and ISA boards) those ports could be anything's (the PIC's aliases on
+   a 486), and nothing is written; nor on a laptop's mobile ICH (the T42's and the nc6000's ICH4-M): its
+   temperatures are its embedded controller's, and 4Eh is the range Intel gives a microcontroller. The key goes to the index port (Winbond 87h 87h; ITE 87h 01h 55h 55h, or AAh last
+   at 4Eh), then IDs 20h and 21h are read; a chip not known gets AAh (Winbond's and SMSC's way out, an index to
+   the rest) and nothing more. A known one: its monitor's logical device selected (07h, set back after), its
+   activation (30h) and base (60h, 61h) read, and out. A monitor the BIOS left off stays off. Its vendor ID through
+   base+5 and base+6 before anything else; a Winbond's banks 1 and 2 chosen for a moment (4Eh) and set back. No
+   blind ISA probing: the classic 290h is read only where a Super-I/O's configuration says the monitor is there.
+   Known: Winbond W83627HF, THF, EHF/EHG, DHG, DHG-P, W83637HF, W83687THF, W83697HF, W83667HG; ITE IT8705F,
+   IT8712F, IT8716F, IT8718F, IT8720F, IT8721F, IT8726F, IT8728F.
+
+Loop A has nothing to read (`temp_case` in the ssh suite, `SSH_ONLY=temp`): 86Box's bf6 has the PIIX4E's SMBus
+with only its memory's SPD on it and a W83977EF Super-I/O, which has no monitor, and its Pentium II no MSR 19Ch;
+the HOT-433A no SMBus and a 486. The case checks that both say `none`, that the bf6's SMBus is found by its PCI IDs
+and its six addresses go unanswered, that no Super-I/O key is written and no unidentified chip's port touched, and
+that nothing warns. 86Box's boards with monitors (an AS99127F or W83781D on Asus, Abit and Supermicro Slot 1
+boards, the GL518SM on the AX6BC; a VT82C686's own sensors, which GLOS doesn't read yet) would need a profile of
+RetroGPU's harness.
