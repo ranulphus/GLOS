@@ -233,8 +233,34 @@ that.
   - set features: EFh;
   - read native max: F8h, 27h;
   - packet and device reset (ATAPI only, never a hard disk's): A0h, 08h.
-- **Not seen:** protected-mode code in a direct-mode session (IOPL 3). The cache is bypassed for that session
-  (calls pass through), and every block is dropped when it ends (`reason=direct`).
+- **Not seen:** protected-mode code in a direct-mode session (IOPL 3). The watch is off for that session, and every
+  block is dropped when it ends (`reason=direct`): see Direct mode below.
+
+### Direct mode
+
+A direct-mode session (`glos run --direct`, a profile's `direct = 1`, the loader's `/DIRECT`; supervisor.md §9.7)
+keeps the cache (2026-12-13, the owner's; until then it stood aside for the session, and on p4cuda Quake 3's and
+RTCW's loads crawled: each seek around a 480 MB PAK walked its FAT chain, every sector a fresh 13 ms read).
+
+- **Reads:** hits are served from memory; an INT 13h's misses are read through the BIOS, never GLOS's IDE driver
+  (`[cache] driver = glos` aside for the session: the program may drive the ports itself, and GLOS's driver must
+  not race it), and what is read is kept.
+- **Writes** through INT 13h go to the BIOS, the range forgotten before and kept after, as for any BIOS write.
+- **The calls GLOS's driver answers** for its drives (08h, 15h, 41h, 48h, verifies, resets) are the BIOS's, as
+  before; a change of `driver` is taken up at the first INT 13h after the session.
+- **The kernel's own file system** (a native boot's volumes on an IDE disk GLOS drives, vdos.c: natively, a
+  program's file reads, FAT sectors and all) goes through the cache as outside a session: hits served, misses read
+  by GLOS's IDE driver, as they were with the cache bypassed (those volumes have no BIOS path), writes forgetting
+  their range first. Hits make no command at all, so the session sees fewer of GLOS's commands than before.
+- **The trade:** the port watch is off (the program's protected-mode code reaches the ports untrapped anyway), so a
+  program that writes the disk by the ports and reads the same sectors back, by INT 13h or through DOS, in the
+  same session is given what they held before until the session ends. The end's drop (`reason=direct`) is the net
+  for everything it wrote so.
+- **Log:** `GLOS-CACHE direct keep=1 misses=bios` at the session's start (keep=0 in count mode); `glos cache`'s
+  `direct` is 1 meanwhile, and its counters (`hits`, `calls`, `ide_calls`) move as anywhere.
+- **Tests:** jobs.py's cache suite: `cache` runs DSKTORT in a direct-mode session (without its port writes) and
+  `cachedirect` (tests/dos/dcache.c) proves the hits, the BIOS's misses, a write read back, and the end's drop
+  letting a port-written sector through (`CACHE_ONLY=direct` runs it alone).
 
 ### Another cache
 
@@ -259,9 +285,10 @@ through it, so the two stay coherent.
     01h the last status, verifies by the drive's READ VERIFY; formatting, long reads and writes and what the
     cache can't decode still go to the BIOS. Taken up at the next INT 13h. A trial until the rest of N1c.
 - **Commands** (kernel/ssh/sshd.c):
-  - `glos cache`: one JSON line, in the form of `glos stat`: `{"mode":"on","kb":..,"blocks":..,"protected":..,
-    "hits":..,"misses":..,"hit_sectors":..,"miss_sectors":..,"write_sectors":..,"drops":..,"reclaims":..,
-    "mismatches":..,"drives":[{"dl":128,"sectors":..,"lba":1}]}`;
+  - `glos cache`: one JSON line, in the form of `glos stat`: `{"mode":"on","direct":0,"kb":..,"blocks":..,
+    "protected":..,"hits":..,"misses":..,"hit_sectors":..,"miss_sectors":..,"write_sectors":..,"drops":..,
+    "reclaims":..,"mismatches":..,"calls":..,"ide_calls":..,"drives":[{"dl":128,"sectors":..,"lba":1}]}`
+    (`calls`: the BIOS and IDE calls the cache made for INT 13h; `ide_calls`: GLOS's IDE driver's of them);
   - `glos cache drop`, for cold timings without a reboot;
   - `glos cache lbas`: count mode's summary (`sectors= distinct= reread= lost=`; reread is what a perfect cache
     would have served), then up to 200 of the most-read sectors as `dl lba reads` lines.
@@ -269,6 +296,7 @@ through it, so the two stay coherent.
   - `GLOS-CACHE start mode= drives=80:lba:SECTORS kb_max= ports=1f7,177`;
   - `GLOS-CACHE off reason=controller|no-disk|memory` (`smartdrv` until hosted mode's end);
   - `GLOS-CACHE drop reason=port|direct|format|write-error|ended|command blocks=`;
+  - `GLOS-CACHE direct keep=1 misses=bios` when a direct-mode session starts;
   - `GLOS-CACHE mismatch dl= lba=`;
   - `GLOS-IDE dev= chan=1f0/3f6 master|slave ata|atapi sectors= hi= mult= lba= lba48= model=""` for each device
     found, `GLOS-IDE dl= driver=glos model= mult=` or `driver=bios why=no-buffer|bios-error|no-match|ambiguous`
@@ -327,7 +355,7 @@ Each step ends with its tests passing. Development in `~/wt-glos-m5` (branch `ca
   - **Memory:** with the cache full, a DJGPP program allocates all that 0500h offers and touches every page, and
     XMSTEST takes the largest XMS block; both succeed and the cache shrinks.
   - **Errors:** reads past a disk's end return the BIOS's own error, the same with the cache on and off.
-  - A direct-mode session leaves the cache dropped.
+  - A direct-mode session leaves the cache dropped (and, since 2026-12-13, uses it meanwhile: Direct mode).
   - `glos exit`: VECCHK clean.
   - The whole GLOS regression with the cache on and with it off, on bf6 and 486dx2, raw and HIMEMX boots.
   - The MS-DOS 7.1 copy: DISKRD and the game set in verify mode.

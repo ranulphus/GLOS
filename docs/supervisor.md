@@ -686,8 +686,11 @@ mode set, so it knows when the BIOS is busy (§17.2).
   nothing is free; `pmm_alloc_run`, `dma_alloc` and XMS take the lowest window of free and cache frames
   (`pmm_window`). `mm_avail_frames()` (free plus the cache's) is what XMS, 0500h, lazy pages and the statistics
   count.
-- **A direct-mode session** (§9.7) bypasses the cache, whose port watch it can't feel, and everything is dropped
-  when it ends.
+- **A direct-mode session** (§9.7) can't be felt by the port watch, which is off for it, and everything is dropped
+  when it ends. Meanwhile the cache is used (2026-12-13): hits served, an INT 13h's misses and writes the BIOS's,
+  never GLOS's IDE driver's, the kernel's own file system's as ever; a program that writes the disk by the ports
+  and reads the sectors back in the same session gets what they held before until it ends (disk-cache.md, Direct
+  mode).
 
 ## 10. Virtual devices
 
@@ -707,7 +710,7 @@ mode set, so it knows when the BIOS is busy (§17.2).
 | 2F8h–2FFh (COM2) | Owned by the gdb stub when `/GDB` is given, otherwise passed through | Same | |
 | GLOS-owned NIC | Trapped; reads return FFh, writes dropped; its PCI function reads as absent | Trapped | One card, the first found of: an RTL8139 (M5), an Intel 8255x (M5), a VIA Rhine (2026-11-14), an NE2000 (M3: the RTL8029 on PCI, or ISA at 300h, 280h, 320h, 340h, 360h). Its IRQ is the kernel's: the VM never sees it. Refused (`GLOS-NET refuse`) under a packet driver, or on a PCI IRQ line another function shares unless that function can be made quiet (docs/devices.md: a UHCI or OHCI controller nobody drives, say). See "The network cards" below. |
 | 3F8h (COM1 data) | Trapped for output, passed through | Same | M3: tells the kernel when a program is part-way through a line, so the kernel's lines wait for it (§18) |
-| 1F7h, 177h (IDE command registers; a native-mode controller's BAR+7) | Trapped while the disk cache is on (§9.8), except during its own BIOS calls; passed through | Trapped (a direct-mode session's protected-mode code isn't: the cache stands aside) | A command that may write a disk, from anything but the cache's own calls, drops every block (`GLOS-CACHE drop reason=port`); count mode logs it. Reads (status polling) pass through. |
+| 1F7h, 177h (IDE command registers; a native-mode controller's BAR+7) | Trapped while the disk cache is on (§9.8), except during its own BIOS calls; passed through | Trapped (a direct-mode session's protected-mode code isn't: the watch is off, every block dropped at its end) | A command that may write a disk, from anything but the cache's own calls, drops every block (`GLOS-CACHE drop reason=port`); count mode logs it. Reads (status polling) pass through. |
 | GLOS-owned UHCI (USB) | Trapped; reads return FFh, writes dropped; its PCI function reads as absent | Trapped | Each UHCI once GLOS.CFG is read (`[usb] enabled`, D74): taken from the BIOS, polled with no interrupt (`kernel/drv/uhci.c`). Its devices: hubs; boot keyboards and mice, as PS/2 ones (`vkbc_key`, `vkbc_mouse`; GLOS's own key repeat); HID and Xbox pads, to the game port. Given back stopped and reset at `glos exit` |
 | 201h (game port) | Passed through; trapped while a joystick source is on (`glos joy`, a USB pad): GLOS's virtual game port, `kernel/vm/vjoy.c` | Same | The one-shots timed from the write: the TSC, else PIT channel 0 (latched only in the program's own trapped access, while it is mode 2, count FFFFh and IRQ 0 comes at 18.2 a second), else counted reads. INT 15h AH=84h answered too, in V86 and through a client's 0300h. A direct-mode session's protected-mode code reads the PC's own (docs/gamepad.md, D74) |
 | VGA 3B0h–3DFh, SB, GUS, DMA 00h–0Fh/80h–8Fh/C0h–DFh, F0h | Passed through | Passed through | Live 8237 count reads, GUS GF1/CODEC, UniVBE chipset probes and the IRQ13 acknowledge at F0h all need real hardware [census] |

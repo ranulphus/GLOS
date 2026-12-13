@@ -17,9 +17,18 @@
  *
  * Nothing else may write a cached disk behind the cache's back: the IDE
  * command registers are trapped outside its own calls, and a command that
- * may write drops everything; a direct-mode session (its protected-mode
- * code at IOPL 3 reaches the ports untrapped) bypasses the cache and drops
- * everything when it ends.
+ * may write drops everything. A direct-mode session's protected-mode code
+ * (IOPL 3) reaches the ports untrapped, so the watch is off then and every
+ * block is dropped when the session ends; meanwhile the cache stays in use
+ * (2026-12-13, the owner's: Quake 3 and RTCW crawled at their loads with it
+ * bypassed, every FAT sector of a seek a fresh read). Hits are served; misses
+ * and writes are the BIOS's, never GLOS's IDE driver's, which must not race a
+ * program that may drive the ports itself; the calls the driver answers for
+ * its drives (answer_other) are the BIOS's too, and no driver change is taken
+ * up; the kernel's own file system's reads and writes go through it as ever
+ * (kdrive). What such a program writes by the ports is seen only at the
+ * session's end: until then its reads of those sectors, by INT 13h or through
+ * DOS, may be served what was there before (cache_direct).
  *
  * Memory: frames from the top (pmm_alloc_high), given back the moment
  * anything else needs one (cache_reclaim, from kernel/mm/vmm.c). Its tables
@@ -101,6 +110,7 @@ static struct {
     struct hent *hist;                          /* count mode */
     u8 *vbuf;                                   /* verify mode: the cache's answer, to compare */
     u32 hits, misses, hit_sectors, miss_sectors, write_sectors, fills, drops, reclaims, mismatches, calls;
+    u32 ide_calls;                              /* (of calls) GLOS's IDE driver's */
     u32 hist_sectors, hist_distinct, hist_lost;
 } c;
 
@@ -183,6 +193,10 @@ static u32 new_block(u32 key)
 
 static u8 bits(u32 first, u32 n) { return (u8)(((1u << n) - 1) << first); }
 
+/* Drive d's reads and writes go to GLOS's IDE driver: it has the drive, and no direct-mode session is on (whose
+   program may drive the ports itself: the BIOS's then, as before the switch). */
+static int glos_io(const struct drive *d) { return d->ide && !c.direct; }
+
 /* Sectors [lba, lba + n) of drive di from src into the cache, unless everything was dropped since gen. */
 static void keep_p(u32 di, u32 lba, u32 n, const u8 *src, u32 gen)
 {
@@ -192,7 +206,7 @@ static void keep_p(u32 di, u32 lba, u32 n, const u8 *src, u32 gen)
         if (k > n)
             k = n;
         fl = irq_save();
-        if (gen == c.gen && (c.mode == BI_CACHE_ON || c.mode == BI_CACHE_VERIFY) && !c.direct) {
+        if (gen == c.gen && (c.mode == BI_CACHE_ON || c.mode == BI_CACHE_VERIFY)) {
             if ((f = cs_find(&c.s, CS_KEY(di, lba))) == CS_NIL)
                 f = new_block(CS_KEY(di, lba));
             if (f != CS_NIL) {
@@ -299,12 +313,20 @@ static int give(u32 di, u32 lba, u32 n, u32 dst, int promote) { return give_p(di
 /* ---- the kernel's own file system (a native boot's volumes, kernel/vm/vdos.c): sectors of BIOS drive dl on IDE
    disk dev read and written through the cache, from the VM's thread as every use of the cache is. A read takes
    what is here and reads the rest from the disk, kept; a write goes to the disk and what was written is kept
-   (the cache writes through). 0, or kernel/drv/ata.c's error. */
+   (the cache writes through). 0, or kernel/drv/ata.c's error.
+   In a direct-mode session too (2026-12-13): these sectors are those of a volume GLOS's IDE driver has (vdos.c's
+   rw_here; a volume on the BIOS's calls comes through cache_int13 instead), so their misses are ata_read's
+   whether the cache is used or not, as they were with it bypassed; they have no BIOS path (vdos.c gives the BIOS
+   calls' buffer back when C: is the driver's). The cache adds hits, which make no command at all, and keeping;
+   a write forgets its range first, so the INT 13h path never serves what the file system has written over.
+   (Natively a program's file reads, FAT sectors and all, come this way: Quake 3's seeks around its PAK files on
+   p4cuda's IDE disk were ata_read's 13 ms each with it bypassed.) The calls stay on the VM's thread in direct
+   mode: cache_trapping() is 0, so other threads' disk work is posted there (vdos.c, cdrom.c). */
 static struct drive *kdrive(u32 dl)
 {
     u32 i;
 
-    if (c.ready && (c.mode == BI_CACHE_ON || c.mode == BI_CACHE_VERIFY) && !c.direct)
+    if (c.ready && (c.mode == BI_CACHE_ON || c.mode == BI_CACHE_VERIFY))
         for (i = 0; i < c.nd; i++)
             if (c.d[i].dl == dl)
                 return &c.d[i];
@@ -478,6 +500,7 @@ static u32 ide_io(struct drive *d, u32 lba, u32 n, u32 dst, u32 *got, int writin
 
     *got = (u32)done;
     c.calls++;
+    c.ide_calls++;
     if (!r)
         return 0;
     kprintf("GLOS-IDE error dl=%02x lba=%u n=%u %s r=%d status=%02x err=%02x\n", d->dl, lba, n,
@@ -489,7 +512,7 @@ static u32 read_to(const struct call *k, const struct req *q, const struct rmreg
 {
     struct rmregs r;
     u32 e, seg, off, cx, dh;
-    if (q->d->ide)
+    if (glos_io(q->d))
         return ide_io(q->d, lba, n, dst, got, 0);
     memset(&r, 0, sizeof r);
     seg_off(dst, &seg, &off);
@@ -526,7 +549,7 @@ static u32 fill(const struct call *k, struct drive *d, u32 blk, u32 gen)
 {
     struct rmregs r;
     u32 n = d->sectors - blk < 8 ? d->sectors - blk : 8, e, cx, dh, dap = c.buf + 4096, got;
-    if (d->ide) {
+    if (glos_io(d)) {
         e = ide_io(d, blk, n, c.buf, &got, 0);
         if (e)
             return e;
@@ -799,6 +822,7 @@ static int verify(struct drive *d, struct rmregs *cr)
         return 0;
     r = ata_verify(d->ide, lba, 0, n, &done);
     c.calls++;
+    c.ide_calls++;
     if (r) {
         e = ide_bios_error(d->ide, r);
         kprintf("GLOS-IDE error dl=%02x lba=%u n=%u verify r=%d status=%02x err=%02x\n", d->dl, lba, n, r,
@@ -947,7 +971,7 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
 {
     struct call k;
     struct req q;
-    u32 e, done, gen = c.gen, mode = c.direct ? BI_CACHE_OFF : c.mode, k_ah, k_al;
+    u32 e, done, gen = c.gen, mode = c.mode, k_ah, k_al;    /* (in direct mode too: glos_io, cache_direct) */
 
     if (!c.trapped || c.inside || current != vm.thread)
         return 0;
@@ -957,15 +981,16 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
         kprintf("GLOS-CACHE mode=%s\n", mode_name[c.mode]);
         if (!c.trapped)
             return 0;
-        gen = c.gen, mode = c.direct ? BI_CACHE_OFF : c.mode;
+        gen = c.gen, mode = c.mode;
     }
     k.from = from, k.kind = kind, k.cs = cr->cs, k.ip = cr->ip, k.ss = cr->ss, k.sp = cr->sp, k.flags = cr->flags;
-    if (c.want_driver != c.driver)
+    if (c.want_driver != c.driver && !c.direct)        /* (not in direct mode: its own reads and the BIOS's calls
+                                                   then; taken up at the first INT 13h after the session) */
         set_driver(&k, c.want_driver);
     k_ah = (cr->eax >> 8) & 0xFF, k_al = cr->eax & 0xFF;  /* (the call as asked: a verify's AL is learnt from the BIOS) */
     if (mode != BI_CACHE_OFF && !decode(cr, &q)) {     /* GLOS's driver: the BIOS kept away from its drives */
         struct drive *d = drive(cr->edx & 0xFF);
-        if (d && d->ide && d->rec && answer_other(d, cr))
+        if (d && glos_io(d) && d->rec && answer_other(d, cr))   /* (direct mode: the BIOS's, as ever) */
             return 1;
     }
     if (!decode(cr, &q) || mode == BI_CACHE_OFF) {
@@ -990,7 +1015,7 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
     }
     if (q.ah == 0x03 || q.ah == 0x43) {         /* a write: the range goes first, comes back once written */
         forget(q.d->idx, q.lba, q.n);
-        if (q.d->ide && c.driver == 1 && (q.dap || q.d->wal_known)) {
+        if (glos_io(q.d) && c.driver == 1 && (q.dap || q.d->wal_known)) {
             e = ide_io(q.d, q.lba, q.n, q.buf, &done, 1);
             if (!e) {
                 keep(q.d->idx, q.lba, q.n, q.buf, gen);
@@ -1146,17 +1171,30 @@ static void set_mode(u32 m)
         drop_all();                             /* (writes went by unseen while it was off) */
     c.mode = (u8)m;
     trap13(m != BI_CACHE_OFF);
-    watch(m != BI_CACHE_OFF);                   /* (count mode: logged, not dropped) */
+    watch(m != BI_CACHE_OFF && !c.direct);      /* (count mode: logged, not dropped; a direct-mode session: none,
+                                                   whatever the mode becomes during it) */
     irq_restore(f);
 }
 
+/* A direct-mode session begins or ends (v86.c's vm_direct). Its program's protected-mode code runs at IOPL 3 and
+   reaches the IDE ports untrapped, so the port watch is off for the session and every block is dropped at its end:
+   the net for whatever it wrote by the ports. Meanwhile the cache stays in use (2026-12-13, the owner's): hits
+   served, misses and writes the BIOS's (glos_io), the kernel's own file system's reads and writes through it as
+   ever (kdrive). The trade, written down: a direct-mode program that writes the disk by the ports and reads the
+   same sectors back, by INT 13h or through DOS, in the same session is given what they held before, until the
+   session ends. (Before, the cache was bypassed for the session, and Quake 3's and RTCW's loads crawled: every
+   FAT sector of a seek a fresh read.) c.direct is kept with the cache off too: turned on during the session, the
+   cache finds it so (no watch, no driver of GLOS's), and its end drops what was kept. */
 void cache_direct(int on)
 {
-    if (!c.trapped || on == c.direct)
+    if (on == c.direct)
         return;
     c.direct = (u8)on;
+    if (!c.trapped)                             /* (off, or turned off during the session: set_mode dropped all) */
+        return;
     if (on) {
         watch(0);
+        kprintf("GLOS-CACHE direct keep=%u misses=bios\n", c.mode == BI_CACHE_ON || c.mode == BI_CACHE_VERIFY);
     } else {
         cache_drop("direct");
         watch(c.mode != BI_CACHE_OFF);
@@ -1261,12 +1299,12 @@ u32 cache_stat(char *b, u32 max)
     u32 n, i;
     n = (u32)ksnprintf(b, max, "{\"mode\":\"%s\",\"direct\":%u,\"kb\":%u,\"blocks\":%u,\"protected\":%u,\"hits\":%u,"
                        "\"misses\":%u,\"hit_sectors\":%u,\"miss_sectors\":%u,\"write_sectors\":%u,\"fills\":%u,"
-                       "\"drops\":%u,\"reclaims\":%u,\"mismatches\":%u,\"calls\":%u,\"buffer\":%u,"
+                       "\"drops\":%u,\"reclaims\":%u,\"mismatches\":%u,\"calls\":%u,\"ide_calls\":%u,\"buffer\":%u,"
                        "\"count\":{\"sectors\":%u,\"distinct\":%u,\"lost\":%u},\"drives\":[",
                        mode_name[c.mode], c.direct, c.frames * 4, c.ready ? cs_blocks(&c.s) : 0,
                        c.ready ? c.s.n[1] : 0, c.hits, c.misses, c.hit_sectors, c.miss_sectors, c.write_sectors,
-                       c.fills, c.drops, c.reclaims, c.mismatches, c.calls, c.buf ? 4096 : 0, c.hist_sectors,
-                       c.hist_distinct, c.hist_lost);
+                       c.fills, c.drops, c.reclaims, c.mismatches, c.calls, c.ide_calls, c.buf ? 4096 : 0,
+                       c.hist_sectors, c.hist_distinct, c.hist_lost);
     for (i = 0; i < c.nd && n < max; i++)
         n += (u32)ksnprintf(b + n, max - n, "%s{\"dl\":%u,\"sectors\":%u,\"lba\":%u,\"fill\":%u}", i ? "," : "",
                             c.d[i].dl, c.d[i].sectors, c.d[i].edd, !c.d[i].nofill);

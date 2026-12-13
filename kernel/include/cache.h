@@ -12,12 +12,15 @@ void cache_resident(u32 buf_lin);       /* the stub has gone resident: its block
 int cache_int13(struct trapframe *from, struct rmregs *r, int kind);
                                         /* an INT 13h (V86: from 0, RM_INT; protected mode: rm_call's): 1 if the
                                            cache made it and r holds what it returns */
-int cache_trapping(void);               /* every INT 13h is the cache's to make (on, verify, count; not direct) */
+int cache_trapping(void);               /* every INT 13h is the cache's to make and nobody else drives the IDE
+                                           ports (on, verify, count; not in direct mode, whose program may: other
+                                           threads' disk work goes to the VM's thread then) */
 u32 cache_last_cmd(u32 *at);             /* (diagnostics) the last command the port watch saw, 0 none */
 int cache_busy(void);                   /* inside the BIOS for an INT 13h the cache makes: no kill, no posted work */
 void cache_nest_ended(int depth);       /* rm_nest_end: the nested calls from depth on are gone */
 void cache_port_out(u16 port, u8 v);    /* a write to a trapped port (vdev.c): a watched IDE command register? */
-void cache_direct(int on);              /* a direct-mode session starts (bypass) or ends (everything dropped) */
+void cache_direct(int on);              /* a direct-mode session starts (no port watch; misses and writes the
+                                           BIOS's) or ends (everything dropped) */
 void cache_apply(const char *key, const char *v);      /* [cache] enabled or size changed (config.c) */
 void cache_drop(const char *why);       /* every block */
 void cache_forget(u32 dl, u32 lba, u32 n);      /* BIOS drive dl's sectors [lba, lba + n) dropped: written past it */
