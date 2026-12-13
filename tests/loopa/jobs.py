@@ -10310,8 +10310,18 @@ def glwin_case(profile, vcard, card, desk):
     dos_log = open(os.path.join(ROOT, "out", name, "serial.log"), "rb").read().decode("latin-1") \
         if os.path.exists(os.path.join(ROOT, "out", name, "serial.log")) else ""
     checks["dos-ran"] = dos_log.count("HX-DONE 0") == len(tests) + 1
-    # Windowed, on GLOS's desktop.
-    agent = Agent("glwin-" + tag, profile, card, ["--card", vcard] + files + [
+    # Windowed, on GLOS's desktop. GLWIN_ENV (e.g. GLWIN_ENV=DGL_GLWIN=present: DOS-GL's own present path,
+    # docs/v1/glwin-api.md, in place of the compositor's): an environment for every windowed program, by GLOS.CFG's
+    # program profiles.
+    env_cfg = []
+    if os.environ.get("GLWIN_ENV"):
+        cfg = os.path.join(ROOT, "out", "glwin-%s.cfg" % tag)    # (not in the run's own directory: run.py empties it)
+        with open(cfg, "w") as f:
+            for e in [t for t in tests] + ["TEXCUBE.EXE"]:
+                f.write("[program %s]\n" % e + "".join("env = %s\n" % v for v in os.environ["GLWIN_ENV"].split(",")))
+        env_cfg = ["--file", cfg + "=/TEST/GLOS.CFG"]
+        print("    %s windowed with %s" % (tag, os.environ["GLWIN_ENV"]))
+    agent = Agent("glwin-" + tag, profile, card, ["--card", vcard] + env_cfg + files + [
         "--file", texcube + "=/TEST/TEXCUBE.EXE", "--cmd", "SERSAY HX-START glwin", "--cmd", "VECCHK save", "--cmd", "C:\\TEST\\GLOS.EXE",
         "--cmd", "VECCHK check", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"], timeout=3600)
     checks["listen"] = agent.listening()
@@ -10331,6 +10341,9 @@ def glwin_case(profile, vcard, card, desk):
         gpu = agent.ssh("glos display")[1]
         m = re.search(r"gpu owner=\S+ turns=(\d+)", gpu)
         checks["turns"] = bool(m) and int(m.group(1)) > len(tests)
+        if "DGL_GLWIN=present" in os.environ.get("GLWIN_ENV", ""):     # (the present path taken: the card claimed)
+            checks["present"] = "GLOS-GPU gpuwin app=" in agent.log()
+            info += " gpuwin-claims=%d" % agent.log().count("GLOS-GPU gpuwin app=")
         # A forced GL hang (the exit's fourth check): TEXCUBE begins a frame and never finishes it; the desktop
         # wants the engine (glos shot), the watchdog ends the program and resets the engine, and GL draws right
         # again after.
