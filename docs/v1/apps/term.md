@@ -71,6 +71,54 @@
 - **The IDE's output pane:** Term's text grid and its VT as a toolkit widget (`toolkit-2.md`), so the IDE, and any
   app, can host a shell or show a build's output.
 
+## The SFTP pane (plan, 2026-12-13)
+
+**The owner's choices (2026-12-13):** it never opens by itself: a tickbox in a saved connection's form ("Also open
+the SFTP file explorer", off unless ticked) opens it with the tab, and View's Files pane (Ctrl+Shift+E) and a
+toolbar button open it on any SSH tab afterwards; it follows the remote shell's folder where the host says it (OSC
+7), else it starts at the login's home and is browsed by hand; it sits on the tab's left, shown or hidden per tab,
+with a divider to move.
+
+**How the Terminal knows where a tab is connected:**
+- A saved connection's tab: its host, user, port and key, as now.
+- `ssh user@host` typed in a tab: SSH.EXE (GLOS's own) says where it logged in, once, after the login and before
+  the remote's first byte: `ESC ] 7801 ; ssh ; host=H ; port=P ; user=U ; key=K BEL`; `ESC ] 7801 ; ssh-end BEL`
+  when it ends. The terminal (vt.c) keeps it as the tab's remote; gui_term_remote() hands it to the app.
+- **The announcement can't be forged from the far side:** SSH.EXE drops every OSC 7801 in the remote's output
+  (the remote's and a `cat`ed file's alike), so only SSH.EXE's own reaches the terminal. Without that, a host
+  could point the pane at another computer and have the user's password typed there.
+- OSC 7 (`ESC ] 7 ; file://HOST/PATH BEL`, bash's and zsh's prompt hooks, vte.sh): only PATH is used, and only
+  while the tab has an announced or saved remote; HOST is ignored (the pane's computer is the session's, never
+  the one OSC 7 names). Percent-escapes decoded; a PATH that isn't absolute is ignored.
+- A tab with no known remote (a typed `ssh` from an older SSH.EXE, Telnet, a shell): the menu item asks for a
+  host, user and port (the tab's title, where it looks like user@host, filled in).
+
+**The pane (apps/shared/rpane.c, a component of its own; Files keeps its richer views):**
+- Its own SFTP connection (apps/shared/remote.c) on a thread of its own: the session's key, else the default
+  key; a host met first asks for its fingerprint, a refused key asks for a password (dialogs on the Terminal's
+  window); nothing typed is kept. Closed with the pane or the tab.
+- A list (name, size, date, the type's icon), the path above it (typed or clicked), Up, Home, Refresh; a double
+  click opens a folder.
+- Drag files out of it to Files, the desktop or another app: downloaded to GLOS's temporary folder, then handed
+  on (DND's file kind); drop files on it from Files: uploaded into the folder shown. Upload... and Download...
+  buttons with the toolkit's file dialogs as well; a progress line with Cancel; a name that exists asks to
+  replace, keep both, or skip.
+- The context menu: Download, Rename, Delete (a folder: only empty, remote.c's rule, said so), New folder, Copy
+  path (the remote path, for typing into the shell).
+- Follows OSC 7's folder unless the user has browsed elsewhere since the last one; Home goes back to following.
+
+**Steps:**
+1. vt.c: OSC 7801;ssh and OSC 7 kept per screen; gui_term_remote() and gui_term_folder(); host tests (forged and
+   real sequences, percent-escapes, relative paths ignored).
+2. SSH.EXE: the announcement after login, ssh-end at the end; OSC 7801 filtered out of the remote's stream (a
+   sequence split across reads included); host tests of the filter.
+3. rpane.c: the pane component; the host shim's remote.c over a local folder for GUI scripts.
+4. Terminal: the pane per tab on the left with the divider; View > Files pane (Ctrl+Shift+E), the toolbar
+   button; the saved connection's tickbox (`sftp` field in the session record); follow OSC 7.
+5. Tests: host GUI scripts (term-sftp: open from the menu and from the tickbox, list, upload, download, rename,
+   delete, follow); Loop A: loopa-sshc's real SSH server (open the pane on a typed `ssh`, upload, download, the
+   follow with a shell that sends OSC 7).
+
 ## From toolkit 2
 
 - **Tabs and panes:** tabs that close and reorder; splitters.
