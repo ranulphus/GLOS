@@ -144,4 +144,6 @@ int ndm_frame(u32 id, u32 since, void *dst, u32 room, struct vga_state *st);
 struct trapframe;
 int ndm_gp_fast(struct trapframe *tf, const u8 *b);    /* (#86) its DPMI client's CLI, STI, PIT read and latch at once:
                                                    1 done, 0 the general way */
+int ndm_ending_wait(void);                      /* (#89) GLOS leaving: 1 while a stopped machine's end isn't done
+                                                   yet (bounded, then said and 0) */
 #endif

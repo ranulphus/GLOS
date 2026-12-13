@@ -1304,6 +1304,11 @@ static void vm_agent_next(struct trapframe *tf, u32 result)
         app_exit_turn();
         r = 0;
     }
+    if (r < 0 && ndm_ending_wait()) {           /* (#89) then the machines they ended, their own ends done (lent
+                                                   ranges, VDS locks, the app's end): asked again a little later */
+        vm_idle(timer_ticks() + 8);
+        r = 0;
+    }
     if (r < 0) {
         vm_go(tf, agent_exit_code());           /* (glos restart: AGENT_RESTART, the stub's soft restart) */
         return;

@@ -148,6 +148,7 @@ struct ndm {
     signed char com_real;               /* (U9) its port (0-3) on the PC's own of that number, -1 none */
     signed char com_usb;                /* (U9 part 2) ... that port a USB adapter's: its line (1-4), 0 the PC's UART */
     volatile int done;
+    volatile int ending;                        /* (#89) its end() begun (killed or by itself): GLOS leaving waits */
     int code, gone;
     void (*kick)(void *ctx);
     void *kick_ctx;
@@ -1183,6 +1184,39 @@ u32 ndm_jobs(char *buf, u32 room)
     return n;
 }
 
+/* (#89, 2026-12-13) GLOS leaving (glos exit, restart): a machine stopped (its app killed by the exit) or ending by
+   itself whose thread hasn't finished its end yet: its lent WC range, its VDS locks, its app's end and GLOS-APP end are given back
+   there, and GLOS left before them (APITEST machine's held range; THRTEST spin's app's end line, the gate's thrm on
+   the 486). 1 while one is still ending and ENDING_WAIT hasn't passed since the first look; then each left said, 0. */
+#define ENDING_WAIT (2u * 1024u)                /* (two seconds of the timer's) */
+
+int ndm_ending_wait(void)
+{
+    static u32 since;
+    u32 f = irq_save(), n = 0;
+    struct ndm *m;
+
+    for (m = machines; m; m = m->next)
+        n += (m->stop || m->ending) && !m->done;
+    irq_restore(f);
+    if (!n) {
+        since = 0;
+        return 0;
+    }
+    if (!since)
+        since = timer_ticks() | 1;
+    if (timer_ticks() - since < ENDING_WAIT)
+        return 1;
+    f = irq_save();
+    for (m = machines; m; m = m->next)
+        if ((m->stop || m->ending) && !m->done)
+            kprintf("GLOS-NDOS leave-unended id=%u prog=%s (its end not done in %u ms: GLOS leaves)\n", m->id, m->name,
+                    ENDING_WAIT * 1000u / 1024u);
+    irq_restore(f);
+    since = 0;
+    return 0;
+}
+
 /* A machine with a job number runs (glos reboot is refused, as for the system VM's jobs: agent_busy) */
 int ndm_busy(void)
 {
@@ -1241,6 +1275,7 @@ int ndm_kill_one(void)
 
 static void end(struct ndm *m, int code, const char *why)
 {
+    m->ending = 1;
     kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
             m->unanswered, m->lost, m->id, m->sb_irqs);
     gdbp_thread_end(current, 0);                /* (N6g.5: glos gdb's program in this machine has gone; 0, as the
