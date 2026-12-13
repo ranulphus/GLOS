@@ -79,45 +79,69 @@ toolbar button open it on any SSH tab afterwards; it follows the remote shell's 
 7), else it starts at the login's home and is browsed by hand; it sits on the tab's left, shown or hidden per tab,
 with a divider to move.
 
-**How the Terminal knows where a tab is connected:**
+**How the Terminal knows where a tab is connected (GLOS's review, 2026-12-13):**
 - A saved connection's tab: its host, user, port and key, as now.
 - `ssh user@host` typed in a tab: SSH.EXE (GLOS's own) says where it logged in, once, after the login and before
-  the remote's first byte: `ESC ] 7801 ; ssh ; host=H ; port=P ; user=U ; key=K BEL`; `ESC ] 7801 ; ssh-end BEL`
-  when it ends. The terminal (vt.c) keeps it as the tab's remote; gui_term_remote() hands it to the app.
-- **The announcement can't be forged from the far side:** SSH.EXE drops every OSC 7801 in the remote's output
-  (the remote's and a `cat`ed file's alike), so only SSH.EXE's own reaches the terminal. Without that, a host
-  could point the pane at another computer and have the user's password typed there.
+  the remote's first byte, and again when it ends:
+  `ESC ] 7801 ; ssh ; c=C ; host=H ; port=P ; user=U ; key=K ; hostkey=SHA256:F ; mac=M BEL` and
+  `ESC ] 7801 ; ssh-end ; c=C ; mac=M BEL`.
+- **Only SSH.EXE can say it:** SSH.EXE isn't the only writer into a tab (`TYPE` of a downloaded file, a DOS
+  program, TELNET.EXE or SERIAL.EXE relaying a far side), so the announcement is signed. The Terminal makes a
+  random secret for each tab (16 bytes) and starts the tab's shell with it in the environment (GLOS_TERM_KEY):
+  SSH.EXE signs each announcement with it, M = HMAC-SHA256(key, the fields as sent before ";mac="), cut to 16
+  bytes in hex, and C is its glos_ticks() (rising for the life of the tab). The terminal accepts an announcement
+  only with a right M and a C above the last it accepted: a forged one has no key, a replayed one (from
+  anywhere it could have been kept) an old C. The secret never leaves the PC (SSH.EXE forwards no environment)
+  and is never printed; the session log (sesslog) drops OSC 7801 so no file holds a signed one either.
+  Needs: the job API's shell start with variables of the caller's (GLOS's part; the start that has none, as now,
+  stays); gui_term_secret() gives the widget the key.
+- **SSH.EXE still drops every OSC 7801 in the remote's stream** (split across reads too), so the far side can't
+  even try.
+- **The host the session verified:** the announcement's hostkey is the key SSH.EXE checked. The pane's connection
+  must meet the same key, else it refuses ("this isn't the computer the session is connected to") and never
+  offers the first-meeting question there. The known hosts are SSH.EXE's (one KNOWNHST.TXT).
 - OSC 7 (`ESC ] 7 ; file://HOST/PATH BEL`, bash's and zsh's prompt hooks, vte.sh): only PATH is used, and only
-  while the tab has an announced or saved remote; HOST is ignored (the pane's computer is the session's, never
-  the one OSC 7 names). Percent-escapes decoded; a PATH that isn't absolute is ignored.
-- A tab with no known remote (a typed `ssh` from an older SSH.EXE, Telnet, a shell): the menu item asks for a
-  host, user and port (the tab's title, where it looks like user@host, filled in).
+  while the tab has an accepted remote; HOST is ignored. Percent-escapes decoded; a decoded NUL, a PATH that isn't
+  absolute, or one over 512 bytes is ignored. OSC 7 only moves the list: nothing is downloaded or opened by it.
+- A tab with no accepted remote (Telnet, a shell, an older SSH.EXE): the menu item asks for a host, user and port
+  (the tab's title, where it looks like user@host, filled in); that connection is the user's own choice, so the
+  first-meeting question is asked as anywhere else.
 
 **The pane (apps/shared/rpane.c, a component of its own; Files keeps its richer views):**
 - Its own SFTP connection (apps/shared/remote.c) on a thread of its own: the session's key, else the default
-  key; a host met first asks for its fingerprint, a refused key asks for a password (dialogs on the Terminal's
-  window); nothing typed is kept. Closed with the pane or the tab.
+  key; a refused key asks for a password or a key's passphrase, the dialog naming the user, the host, the port
+  and the host key's fingerprint, "for the Files pane of this tab" (dialogs on the Terminal's window); nothing
+  typed is kept. Closed with the pane or the tab.
+- **Names from the far side made safe before they touch this PC's disks** (shared with Files' SFTP downloads,
+  which have the same trap): DOS's devices (CON, PRN, AUX, NUL, CLOCK$, COM1-9, LPT1-9, with any extension:
+  PRN.TXT writes to the printer), path separators (/ \ :), "..", control characters, trailing dots and spaces,
+  and names too long for an 8.3 volume, each mapped to a safe name; the user is told what it was saved as. The
+  same for files dragged out (the temporary folder).
 - A list (name, size, date, the type's icon), the path above it (typed or clicked), Up, Home, Refresh; a double
   click opens a folder.
 - Drag files out of it to Files, the desktop or another app: downloaded to GLOS's temporary folder, then handed
   on (DND's file kind); drop files on it from Files: uploaded into the folder shown. Upload... and Download...
   buttons with the toolkit's file dialogs as well; a progress line with Cancel; a name that exists asks to
   replace, keep both, or skip.
-- The context menu: Download, Rename, Delete (a folder: only empty, remote.c's rule, said so), New folder, Copy
-  path (the remote path, for typing into the shell).
+- The context menu: Download, Rename, Delete (asks first; a folder: only an empty one, said so), New folder,
+  Copy path (the remote path, for typing into the shell).
 - Follows OSC 7's folder unless the user has browsed elsewhere since the last one; Home goes back to following.
 
 **Steps:**
-1. vt.c: OSC 7801;ssh and OSC 7 kept per screen; gui_term_remote() and gui_term_folder(); host tests (forged and
-   real sequences, percent-escapes, relative paths ignored).
-2. SSH.EXE: the announcement after login, ssh-end at the end; OSC 7801 filtered out of the remote's stream (a
-   sequence split across reads included); host tests of the filter.
-3. rpane.c: the pane component; the host shim's remote.c over a local folder for GUI scripts.
-4. Terminal: the pane per tab on the left with the divider; View > Files pane (Ctrl+Shift+E), the toolbar
-   button; the saved connection's tickbox (`sftp` field in the session record); follow OSC 7.
-5. Tests: host GUI scripts (term-sftp: open from the menu and from the tickbox, list, upload, download, rename,
-   delete, follow); Loop A: loopa-sshc's real SSH server (open the pane on a typed `ssh`, upload, download, the
-   follow with a shell that sends OSC 7).
+1. GLOS: the job API's shell start with variables (a minor API bump). Mine: the safe-name function (shared by
+   Files' downloads and the pane) with host tests of every device name and case.
+2. vt.c: OSC 7801;ssh and ssh-end checked (HMAC, the rising C), OSC 7 kept per screen; gui_term_secret(),
+   gui_term_remote(), gui_term_folder(); sesslog drops OSC 7801; host tests (forged, replayed, a wrong key, split,
+   percent-escapes, relative and over-long paths).
+3. SSH.EXE: the signed announcement and ssh-end (the key from GLOS_TERM_KEY; none: no announcement), the host
+   key's fingerprint; OSC 7801 filtered out of the remote's stream; host tests of the filter.
+4. rpane.c: the pane component, the host key pinned; the host shim's remote.c over a local folder for GUI scripts.
+5. Terminal: each tab's secret and its shell started with it; the pane per tab on the left with the divider; View
+   > Files pane (Ctrl+Shift+E), the toolbar button; the saved connection's tickbox (`sftp` in the session
+   record); follow OSC 7.
+6. Tests: host GUI scripts (term-sftp: from the menu and from the tickbox, list, upload, download, a device name
+   renamed, rename, delete asked, follow); Loop A: loopa-sshc's real SSH server (the pane on a typed `ssh`, a
+   forged announcement from `cat` ignored, a host key that differs refused, upload, download, the follow).
 
 ## From toolkit 2
 
