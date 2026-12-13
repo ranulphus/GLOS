@@ -487,9 +487,26 @@ int mtrr_vga_state(void) { return vga_on; }
 
 void mtrr_leave(void)                           /* GLOS is leaving: the CPU as it was found */
 {
-    if (pat_on) {
+    int u, n = 0;
+
+    for (u = 0; u < UNITS; u++)                 /* (the fixed ranges, whoever had them: a machine killed by glos exit
+                                                   whose own end hadn't run yet left its lent rings' units WC for
+                                                   what runs after GLOS, N6g.6c, 2026-12-13) */
+        if (cur_type[u] != boot_type[u] || owner[u]) {
+            cur_type[u] = boot_type[u];
+            owner[u] = 0;
+            n++;
+        }
+    if (n && usable) {
+        write_fixed();
+        kprintf("GLOS-MTRR leave fixed units=%d as at boot\n", n);
+    }
+    if (pat_on) {                               /* (IA32_PAT as read at start: a soft restart, glos restart's 200,
+                                                   doesn't reset the CPU, and the BIOS's calls and the next loader
+                                                   start from the machine's own state) */
         pat_write(pat_boot);
         pat_on = 0;
+        kprintf("GLOS-PAT leave entry1 as at boot (%x%08x)\n", (u32)(pat_boot >> 32), (u32)pat_boot);
     }
     if (wc_reg >= 0)
         mtrr_wc(0, 0, 0);

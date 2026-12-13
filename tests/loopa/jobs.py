@@ -951,8 +951,9 @@ def wc_end_ok(text):
     if m.group(1) != "0":
         return "GLOS-MTRR fixed-wc owner=" not in text.split("HX-APITEST hold app=")[-1]
     after = text.split("HX-APITEST hold app=")[-1]
-    return bool(re.search(r"GLOS-MTRR fixed-wc off owner=machine-\d+|GLOS-NDM wc off machine=\d+", after)) \
-        and "not given back" not in after
+    return bool(re.search(r"GLOS-MTRR fixed-wc off owner=machine-\d+|GLOS-NDM wc off machine=\d+"
+                          r"|GLOS-MTRR leave fixed units=[1-9]", after)) and "not given back" not in after
+    # (GLOS leaving first, the machine's own end not yet run: mtrr_leave puts the units back, 2026-12-13)
 
 
 def api_machine_case(profile, card):
