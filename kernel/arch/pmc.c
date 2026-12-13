@@ -17,6 +17,7 @@
 #include "arch.h"
 #include "io.h"
 #include "kprintf.h"
+#include "mm.h"
 #include "pmc.h"
 #include "sched.h"
 
@@ -121,11 +122,21 @@ const char *pmc_stop(u32 cpuid_edx)
 
 /* ---- glos pmc prof (pmc.h) */
 struct prof_bucket { u64 cyc; u32 n; };
-static struct prof_bucket prof_vec[3][256], prof_slot[PS_N];
-static struct prof_bucket prof_port[2][0x401];  /* (in, out; 400h: every port above 3FFh) */
+/* The buckets, ~80 KB, taken from the heap the first time profiling is turned on and kept: in the kernel's image
+   they took 20 of its 768 pages (docs: the image's one page table; 2026-12-14, 771 pages with windowed GL on top).
+   Every adder runs only while prof_on, which is set only once they exist. */
 static const u8 int_vecs[] = { 0x10, 0x13, 0x15, 0x16, 0x1A, 0x21, 0x2F, 0x33, 0x08, 0x1C, 0x28, 0x4B, 0x67 };
 #define INT_VN (sizeof int_vecs)            /* (and one more: every other vector, AH its number's) */
-static struct prof_bucket prof_int[INT_VN + 1][256];
+struct prof_tables {
+    struct prof_bucket vec[3][256], slot[PS_N];
+    struct prof_bucket port[2][0x401];          /* (in, out; 400h: every port above 3FFh) */
+    struct prof_bucket intr[INT_VN + 1][256];
+};
+static struct prof_tables *pt;
+#define prof_vec  (pt->vec)
+#define prof_slot (pt->slot)
+#define prof_port (pt->port)
+#define prof_int  (pt->intr)
 
 void prof_int_add(u32 vec, u32 ah, u64 cycles)
 {
@@ -181,10 +192,10 @@ const char *prof_ctl(u32 cpuid_edx, int on)
     if (!(cpuid_edx & (1u << 4)))
         return "no time-stamp counter";
     prof_on = 0;
-    memset(prof_vec, 0, sizeof prof_vec);
-    memset(prof_slot, 0, sizeof prof_slot);
-    memset(prof_port, 0, sizeof prof_port);
-    memset(prof_int, 0, sizeof prof_int);
+    if (!pt && on && !(pt = kmalloc(sizeof *pt)))
+        return "no memory for its tables";
+    if (pt)
+        memset(pt, 0, sizeof *pt);
     prof_since = prof_tsc();
     prof_until = 0;
     sched_prof_reset();
@@ -210,6 +221,8 @@ u32 prof_dump(char *out, u32 room, u32 *at)
         *at = 1;
         return n;
     }
+    if (!pt)                                    /* (never turned on: the header alone) */
+        return 0;
     for (i = *at - 1; i < 3 * 256; i++) {
         struct prof_bucket *b = &prof_vec[i / 256][i % 256];
         if (!b->n)
