@@ -632,3 +632,21 @@ command lent (`GLOS-NDOS agp ... bridge=00000301 was=00000000`) and DOS-GL's own
 (`bridge=00000000`); G200 `ring=1 wc=0 agp=0x` (DOS-GL keeps PCI's rings there by its own rule). APITEST machine's
 held range given back at glos exit's kill (`fixed-wc off`, the block left as GLOS left). The memory type itself and
 the speed: bench A, the owner's OK first.
+
+### N6g.6c on bench A (2026-12-13, the owner's OK; DOS-GL's tier, frozen binaries)
+
+n6g6c 41a1c19c's kernel on the IBM 300PL (its CPU reports a PAT, so machines take the PAT way there). Every job of
+both halves `ring=3/256K wc=1 agp=1x`, its placement checked:
+
+| fps | system VM | machine | |
+|---|---|---|---|
+| GLQuake | 56.85 / 56.96 | 55.71 / 55.72 | -2.1% (12-09: -3.4%) |
+| FW1 | 67.04 / 67.14 | 55.37 / 55.42 | -17.4% (12-09: -18.7%) |
+| FW1H | 41.12 / 41.06 | 35.53 / 35.54 | -13.5% (12-09: -15.2%) |
+| conformance 16 | 64/64 | 64/64 | |
+
+N6g.6c does what it was for (a machine's DOS-GL has the system VM's rings and AGP) but gives back only ~1.3 points:
+the rings were not what Fifth Wheel's 13-17% cost. Next (#86, with DOS-GL): the traps by cause, FW1 in a machine
+against the system VM (glos pmc prof, a port histogram added); DOS-GL's suspect is SDL3's DOS timer (uclock's PIT
+reads on every tick query, DelayNS's uclock and delay() loop under SDL's dummy audio thread) and DOS-GL's own
+sys_time_us.
