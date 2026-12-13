@@ -2941,13 +2941,96 @@ def softrestart_case(profile, card):
         checks["timeout"] = False
     text = agent.wait()
     checks["soft"] = "GLOS-BOOT restart=soft" in text and re.search(r"GLOS-VM leave code=200 .* soft=1", text) is not None
-    checks["soft-read"] = "GLOS-SOFT boot sector read" in text and "GLOS-SOFT the boot sector could not" not in text
+    checks["soft-read"] = "GLOS-SOFT boot sector read" in text and "GLOS-SOFT no boot sector" not in text
     checks["two-starts"] = text.count("GLOS-BOOT step=start") == 2 and "GLOS-REBOOT" not in text
+    checks["soft-yes"] = text.count("GLOS-BOOT soft-restart=yes") == 2 and "soft-restart=no" not in text  # (GLOS's own
+                                                # boot code in the volume's first sector, as the loader found it)
     checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s" % ("ssh-" + tag, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
                              + " %r" % out[-200:]), not bad
+
+
+def foreign_boot(img):
+    r"""A native disk made to start GLOS as another boot manager would (softno_case, softgui_case; GRUB on the
+    benches, 2026-12-13): its volume's first sector GLOS's own boot code for a FreeDOS volume (DISK n BOOT's, and
+    tools/ndos/mkvol.c's with MKVOL_BOOT), which loads KERNEL.SYS whole at 0060:0000h as GRUB's freedos command
+    does: "KERNEL  SYS" in it where GLOSLDR.SYS's name was (FAT32's copy at 6 too), and \GLOSLDR.SYS renamed
+    \KERNEL.SYS, so that GLOS starts only by that sector. The loader then finds it not GLOS's boot code (GLOS-BOOT
+    soft-restart=no why=boot-sector)."""
+    import struct
+    with open(img, "r+b") as f:
+        start = struct.unpack_from("<I", f.read(512), 446 + 8)[0]     # (the first partition's: GLOS's volume)
+        for at in (0, 6):
+            f.seek((start + at) * 512)
+            s = f.read(512)
+            if s[510:512] != b"\x55\xaa" or s.count(b"GLOSLDR SYS") != 1:
+                if at == 0:
+                    raise RuntimeError("foreign_boot: no GLOS boot sector at %d" % start)
+                continue
+            f.seek((start + at) * 512)
+            f.write(s.replace(b"GLOSLDR SYS", b"KERNEL  SYS"))
+    r = subprocess.run(in_dev(["sh", "-c", "MTOOLS_SKIP_CHECK=1 mren -i '%s@@%d' ::GLOSLDR.SYS ::KERNEL.SYS"
+                               % (img, start * 512)]), cwd=ROOT, capture_output=True)
+    if r.returncode != 0:
+        raise RuntimeError("foreign_boot: mren: " + r.stderr.decode("latin-1")[-200:])
+
+
+def softno_case(profile, card):
+    """glos restart where GLOS wasn't started by its own boot code (2026-12-13: GRUB starts GLOS on the benches;
+    p4cuda's soft restart came back to GRUB's menu, bench E's stopped at "NTLDR is missing"): the disk's volume
+    starts GLOS by a FreeDOS-style boot sector (foreign_boot). The loader says soft-restart=no; glos restart and
+    the shell's RESTART are refused with the reason, exit code 1, GLOS left running (answering, no leave); then
+    glos restart --stub (/SELFTEST's: GLOS leaves with 200 regardless) shows the stub's own guard: no jump into the
+    sector ("code FF"), the BIOS's reset instead, and GLOS started again from the BIOS's start; glos exit ends
+    it."""
+    import time
+    tag = "softno-%s-%s" % (profile, card)
+    name = "ssh-" + tag
+    NATIVE_IMG_HOOK[name + os.environ.get("LOOPA_SUFFIX", "")] = foreign_boot    # (the run's name, as run() makes
+    agent = Agent(name, profile, card, ["--cmd", "SERSAY HX-START softno",        # it)
+                                        "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=900)
+    checks = {"listen": agent.listening()}
+    said = []
+    try:
+        checks["said-no"] = re.search(r"GLOS-BOOT soft-restart=no why=boot-sector first=[0-9a-f]{6}\b",
+                                      agent.log()) is not None
+        for cmd, key in (("glos restart", "refused"), ("RESTART", "shell-refused")):
+            rc, out, err = agent.ssh(cmd)
+            said.append("%s: %d %r" % (cmd, rc, (out + err)[-200:]))
+            checks[key] = rc == 1 and (
+                "a soft restart isn't possible on this PC: GLOS wasn't started from its own boot code (another boot "
+                "manager starts it). `glos reboot` restarts the PC." in (out + err))
+        time.sleep(2)
+        rc, ver, _ = agent.ssh("glos ver")
+        checks["runs-on"] = rc == 0 and ver.startswith("GLOS ") and "GLOS-VM leave" not in agent.log()
+        checks["stub-asked"] = agent.ssh("glos restart --stub")[0] == 0
+        t0 = time.time()
+        while time.time() - t0 < 400 and agent.log().count("GLOS-SSH listen") < 2:
+            time.sleep(1)
+        while time.time() - t0 < 400 and agent.log().count("GLOS-NET dhcp") < 2:
+            time.sleep(1)
+        rc, ver, _ = agent.ssh("glos ver")
+        checks["again"] = rc == 0 and ver.startswith("GLOS ")
+        while time.time() - t0 < 400 and said_lines(agent.log(), "HX-START softno") < 2:
+            time.sleep(1)
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["refusals"] = text.count("GLOS-BOOT restart=refused why=boot-sector") == 2
+    checks["stub-guard"] = ("GLOS-SOFT no boot sector of GLOS's: code FF" in text and re.search(
+        r"GLOS-VM leave code=200 .* soft=1", text) is not None and "GLOS-SOFT boot sector read" not in text
+        and "GLOS-BOOT restart=soft" not in text)
+    checks["two-starts"] = (text.count("GLOS-BOOT step=start") == 2 and text.count("GLOS-BOOT soft-restart=no") == 2
+                            and "soft-restart=yes" not in text)
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
+    checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)
+                             + " " + "; ".join(said)), not bad
 
 
 def sftpconc_case(profile, card, bios):
@@ -21449,6 +21532,34 @@ def defrag_gui_case(profile, vcard, card, bits):
     return line, ok and not bad
 
 
+# The Start menu's Restart GLOS where GLOS wasn't started by its own boot code (2026-12-13): natively, a run of its
+# own (its disk: foreign_boot), with DEFRAG's
+SOFTGUI_CASES = [("bf6", "g200", "ne2kpci", 16)]
+
+
+def softgui_case(profile, vcard, card, bits):
+    """The Start menu's Restart GLOS (apps/files/start.c; tests/gui/start-power.txt) on a disk whose volume starts
+    GLOS by another boot code than its own (foreign_boot: GRUB's way on the benches): GLOS refuses the soft restart
+    (GLOS-BOOT restart=refused), the Start menu says why in a message, GLOS runs on (no leave with 200) and the
+    shell ends."""
+    tag = "softgui-%s-%s-%d" % (profile, vcard, bits)
+    only = os.environ.get("NATIVE_ONLY")
+    if only and "start-power" not in only.split(","):
+        return "  %-22s PASS (not in NATIVE_ONLY)" % tag, True
+    NATIVE_IMG_HOOK[tag + os.environ.get("LOOPA_SUFFIX", "")] = foreign_boot
+    line, ok = gui_case(profile, vcard, card, bits, scripts=["start-power.txt"], tag_prefix="softgui",
+                        files=["build/apps/FILES.EXE=/TEST/FILES.EXE"])
+    path = os.path.join(ROOT, "out", tag + os.environ.get("LOOPA_SUFFIX", ""), "serial.log")
+    text = open(path, encoding="latin-1").read() if os.path.exists(path) else ""
+    checks = {"soft-no": "GLOS-BOOT soft-restart=no why=boot-sector" in text,
+              "refused": text.count("GLOS-BOOT restart=refused why=boot-sector") == 1,
+              "runs-on": "GLOS-VM leave code=200" not in text and text.count("GLOS-BOOT step=start") == 1}
+    bad = [k for k, v in checks.items() if not v]
+    if bad:
+        line = line.replace(" PASS", " FAIL", 1) + " softgui: " + " ".join(bad)
+    return line, ok and not bad
+
+
 # ---- the Control Panel (M9 step G): every setting the schema has, changed by keys alone
 
 CONTROL_CASES = [("bf6", "g200", "ne2kpci")]
@@ -21801,9 +21912,10 @@ def main():
                 else 1
         if os.environ.get("SSH_ONLY") == "longline":    # (SSH_ONLY=longline: a batch file's line past 126 characters)
             return 0 if all(r[1] for r in matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)) else 1
-        if os.environ.get("SSH_ONLY") == "softrestart":     # (SSH_ONLY=softrestart: a native glos restart)
-            return 0 if all(r[1] for r in matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")],
-                                                 a.jobs)) else 1
+        if os.environ.get("SSH_ONLY") == "softrestart":     # (SSH_ONLY=softrestart: a native glos restart, and
+            return 0 if all(r[1] for r in matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")],  # its
+                                                 a.jobs) + matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+                                                # refusal where GLOS wasn't started by its own boot code)
         if os.environ.get("SSH_ONLY") == "sshfull":     # (SSH_ONLY=sshfull: every slot held by idle masters)
             return 0 if all(r[1] for r in matrix(sshfull_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) \
                 else 1
@@ -21858,6 +21970,7 @@ def main():
             res += matrix(cpurate_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(longline_case, [("bf6", "ne2kpci")], a.jobs)    # (a batch file's 240-character line)
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
+            res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
@@ -22009,8 +22122,11 @@ def main():
         res = matrix(native_case, cases, a.jobs)
         dcases = [c for c in DEFRAG_GUI_CASES if (not a.profile or c[0] in a.profile)
                   and (not os.environ.get("GUI_ONLY") or c[1] in os.environ["GUI_ONLY"].split(","))]
+        scases = [c for c in SOFTGUI_CASES if (not a.profile or c[0] in a.profile)
+                  and (not os.environ.get("GUI_ONLY") or c[1] in os.environ["GUI_ONLY"].split(","))]
         if last:                                # (with the last part, when the parts are suites of their own)
             res += matrix(defrag_gui_case, dcases, a.jobs)  # (DEFRAG's window: natively, its own run)
+            res += matrix(softgui_case, scases, a.jobs)     # (Restart GLOS refused: its own run, its own disk)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "gui":
         cases = [c for c in GUI_CASES if not a.profile or c[0] in a.profile]

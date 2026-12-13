@@ -1004,7 +1004,8 @@ thread), so nothing here makes two machines' calls run at once; that is N6's.
   with a DOS on the same volume tell the two apart), then the desktop or the prompt.
 - At the end, `glos exit` (SHUTDOWN) stops the PC ("GLOS has stopped. It is safe to switch this PC off."),
   `glos restart` starts GLOS again from its boot sector without the BIOS's reset
-  ([a soft restart](#a-soft-restart-2026-12-10)), and `glos reboot` resets the PC. Nothing returns to a DOS.
+  ([a soft restart](#a-soft-restart-2026-12-10): only where that sector is GLOS's own boot code, refused where
+  another boot manager starts GLOS), and `glos reboot` resets the PC. Nothing returns to a DOS.
 
 The design, as written before it was built (2026-11-20):
 
@@ -1119,8 +1120,28 @@ GRUB starts Ubuntu by default, so a reset never came back to GLOS); `glos reboot
   disk, as the BIOS would. GLOS's boot sector then loads `GLOSLDR.SYS` and the start goes as any other: its menu,
   the start count, BOOTNEXT. A read that fails, or no boot sector there: the reset, as before.
 - The loader says `GLOS-BOOT restart=soft` for it; `GLOS-VM leave code=200 ... soft=1` before it.
-- Loop A: the ssh suite's `softrestart` (bf6 and the 486DX2): restarted, up again, answering, both lines said,
-  no reset. Every multi-stage native case (N7's `glos restart` between stages) goes this way now too.
+- **Only from GLOS's own boot code (2026-12-13).** On the benches GRUB starts GLOS, and the volume's first sector
+  wasn't GLOS's: p4cuda's soft restart came back to GRUB's menu, and bench E's stopped at "NTLDR is missing.
+  Press a key" (its volume's first sector, at 63, GRUB's `boot.img`, EB 63 90), which looked like a hang. So the
+  loader reads that sector once as it starts and looks for GLOS's boot code in it (the 55AAh signature, and
+  `GLOSLDR SYS`, the name of the file it loads): `GLOS-BOOT soft-restart=yes`, or `soft-restart=no
+  why=boot-sector first=eb6390` (its first three bytes; `why=read`: it couldn't be read). Where it isn't GLOS's,
+  bootinfo's `BI_F_NOSOFT` is set and the stub's copy of the sector's number is FFFFFFFFh: the kernel refuses
+  `glos restart` (the shell's RESTART, the Start menu's Restart GLOS) before anything stops, exit code 1, "a soft
+  restart isn't possible on this PC: GLOS wasn't started from its own boot code (another boot manager starts
+  it). `glos reboot` restarts the PC." (`GLOS-BOOT restart=refused why=boot-sector`), and GLOS runs on; the Start
+  menu shows that in a message. Whatever else leaves with 200 there, the stub never jumps into that sector: it
+  says `GLOS-SOFT no boot sector of GLOS's: code FF` and resets the PC through the BIOS, as after a read that
+  fails (6 bytes more of the stub: 4,010, still 251 paragraphs).
+- Loop A: the ssh suite's `softrestart` (bf6 and the 486DX2): restarted, up again, answering, both lines said
+  (and `soft-restart=yes`), no reset. Every multi-stage native case (N7's `glos restart` between stages) goes this
+  way now too. Its `softno` case (bf6, in `SSH_ONLY=softrestart` too) starts GLOS from a FreeDOS-style boot sector
+  instead, GLOS's own code for a FreeDOS volume (`DISK n BOOT`'s, naming `KERNEL  SYS`) with `GLOSLDR.SYS` renamed
+  `KERNEL.SYS`, as another boot manager would: `soft-restart=no`, `glos restart` and RESTART refused with GLOS
+  still answering, `glos restart --stub` (a /SELFTEST command: GLOS leaves with 200 regardless) shows the stub's
+  guard and reset, GLOS comes back from the BIOS's start, and `glos exit` ends it. The native suite's `softgui`
+  (bf6, G200, with DEFRAG's run; `NATIVE_ONLY=start-power`) does the Start menu's Restart GLOS on the same kind of
+  disk: its message, then the shell's end.
 
 ### Names: nothing DOS or Windows owns
 

@@ -566,7 +566,9 @@ a20_put:
 ; and given the drives' interrupts back; here the timer at 18.2 Hz again, text mode, GLOS's boot sector read from
 ; the volume's first sector by INT 13h to 0000:7C00h, 0040:00F0h marked "GLSR" for the loader (GLOS-BOOT
 ; restart=soft), and the sector started as the BIOS starts one (DL the disk). A read that fails, or no boot sector:
-; the keyboard controller's reset, as before. Otherwise (glos exit) it says so on the screen and stops.
+; the keyboard controller's reset, as before; so too where the loader found that sector not GLOS's boot code
+; (sd_boot_lba FFFFFFFFh, GLOS-BOOT soft-restart=no: another boot manager's, GRUB's on the benches, 2026-12-13,
+; which the kernel's glos restart refuses; never jumped into). Otherwise (glos exit) it says so and stops.
 native_end:
         cmp     exit_code, 200
         jne     native_stop
@@ -583,6 +585,9 @@ native_end:
         sti
         mov     ax, 0003h               ; text mode, by the BIOS (its vectors are its own again)
         int     10h
+        mov     byte ptr soft_err, 0FFh          ; (no sector of GLOS's to start: "code FF")
+        cmp     dword ptr sd_boot_lba, -1
+        je      soft_fail
         mov     si, offset msg_soft
         call    sputs
         mov     dl, sd_boot_dl
@@ -747,7 +752,8 @@ soft_try        db      0
 soft_err        db      0
 msg_soft        db      'GLOS restarts: its own start, without the BIOS', 13, 10, 0
 msg_soft_ok     db      'GLOS-SOFT boot sector read', 13, 10, 0
-msg_soft_bad    db      13, 10, 'GLOS-SOFT the boot sector could not be read: code ', 0
+msg_soft_bad    db      13, 10, 'GLOS-SOFT no boot sector of GLOS''s: code ', 0 ; (an INT 13h error; AA: no boot
+                                        ; sector there; FF: not GLOS's boot code, as the loader found it)
 msg_soft_reset  db      13, 10, 'The PC restarts through the BIOS instead.', 13, 10, 0
 soft_dap        db      16 dup (0)      ; (INT 13h 42h's packet)
 soft_hard:

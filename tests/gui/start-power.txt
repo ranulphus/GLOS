@@ -1,0 +1,24 @@
+#loopa-run-only #ndos-only (Restart GLOS refused: softgui_case's run, on a disk that starts GLOS by another boot code)
+# The Start menu's Restart GLOS (apps/files/start.c; files.c's files_shell) where GLOS wasn't started by its own boot
+# code (the case's disk: a FreeDOS-style boot sector starts GLOSLDR.SYS as KERNEL.SYS, as another boot manager would;
+# docs/v1/native-dos.md, a soft restart): GLOS refuses the soft restart and the Start menu says why, in the shell's
+# words, in a message under the row's name, rather than nothing happening; Enter takes it away; GLOS runs on and the
+# shell ends.
+run FILES.EXE
+wait "Desktop"
+launch
+wait "Start"
+key alt+p
+key home
+key down
+key enter
+gone "Start"
+wait "Restart GLOS"
+key enter
+gone "Restart GLOS"
+key alt+f4
+gone "Desktop"
+expect FILES start power restart
+expect FILES shell glos restart
+expect FILES power-refused a soft restart isn't possible on this PC: GLOS wasn't started from its own boot code (another boot manager starts it). `glos reboot` restarts the PC.
+expect FILES end 

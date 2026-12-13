@@ -2061,6 +2061,28 @@ static void native_boot_disk(void)
     }
 }
 
+/* A soft restart (glos restart) reads the volume's first sector again and jumps to it (stub.asm native_end): only
+   where that sector is GLOS's own boot code, the one that loads GLOSLDR.SYS. Where another boot manager starts GLOS
+   it is not (2026-12-13: p4cuda's soft restart came back to GRUB's menu; bench E's stopped at "NTLDR is missing.
+   Press a key", its volume's first sector, at 63, GRUB's boot.img, EB 63 90). Then BI_F_NOSOFT, for the kernel to
+   refuse glos restart, and the stub's copy of the sector's number FFFFFFFFh, so that the stub never jumps there.
+   Looked at once, as the loader starts (again after each soft restart). */
+static void soft_check(void)
+{
+    static unsigned char bs[512];
+    int read = native_sector(bi.boot_lba, bs) == 0;
+
+    if (read && bs[510] == 0x55 && bs[511] == 0xAA && loads(bs, "GLOSLDR SYS")) {
+        say("GLOS-BOOT soft-restart=yes");
+        return;
+    }
+    bi.flags |= BI_F_NOSOFT;
+    *(unsigned long *)stub_data.boot_lba = 0xFFFFFFFFUL;
+    if (!read)
+        memset(bs, 0, 3);
+    say("GLOS-BOOT soft-restart=no why=%s first=%02x%02x%02x", read ? "boot-sector" : "read", bs[0], bs[1], bs[2]);
+}
+
 /* GLOSLDR.SYS's (nstart.asm calls it): GLOS's files in \GLOS on the volume it started from (or the command line's
    folder). self is GLOSLDR.SYS's path there, C:\GLOS\GLOSLDR.SYS: the folder logic (kernel_path, read_key_file,
    read_boot, read_cfg) takes GLOS's folder from it, everything before its last backslash. */
@@ -2107,6 +2129,7 @@ void __cdecl native_main(void)
     stub_data.bios_imr[0] = bios_imr[0];                /* (... with the BIOS's masks, read as the loader began) */
     stub_data.bios_imr[1] = bios_imr[1];
     *(unsigned long *)stub_data.boot_lba = bi.boot_lba;
+    soft_check();
     native_boot_disk();
     bi.boot_if = native_if();
     say("GLOS-BOOT step=disk dl=%02x if=%lu chs=%lu/%lu/%lu sectors=%lu flags=%lx volume=%lu", native_disk, bi.boot_if,

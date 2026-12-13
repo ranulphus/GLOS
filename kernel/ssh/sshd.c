@@ -4520,11 +4520,30 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
         } else {
             ssh_chan_exit(ch, 0);
         }
+    } else if (!strcmp(cmd, "glos restart --stub")) {  /* (the suites': GLOS leaves with 200 where glos restart is
+                                                   refused too, BI_F_NOSOFT, for the stub's own guard to be seen: no
+                                                   jump into that sector, the BIOS's reset instead. /SELFTEST alone) */
+        if (!(vm.bi->flags & BI_F_SELFTEST)) {
+            say(ch, 1, "glos restart --stub: only under GLOS /SELFTEST\n");
+            ssh_chan_exit(ch, 2);
+        } else {
+            ssh_chan_exit(ch, 0);
+            agent_exit(1024, AGENT_RESTART);
+        }
     } else if (!strcmp(cmd, "glos exit") || !strcmp(cmd, "glos restart")) {
-        if (!strcmp(cmd, "glos restart")) {
+        if (!strcmp(cmd, "glos restart") && (vm.bi->flags & BI_F_NOSOFT)) {
+            /* (the volume's first sector isn't GLOS's boot code, as the loader found it: another boot manager's,
+               GRUB's on the benches, 2026-12-13, where p4cuda's soft restart came back to GRUB's menu and bench
+               E's to "NTLDR is missing". Refused, GLOS left running; the shell's RESTART and the Start menu's
+               Restart GLOS come here too) */
+            kprintf("GLOS-BOOT restart=refused why=boot-sector\n");
+            say(ch, 1, "a soft restart isn't possible on this PC: GLOS wasn't started from its own boot code (another "
+                       "boot manager starts it). `glos reboot` restarts the PC.\n");
+            ssh_chan_exit(ch, 1);
+        } else if (!strcmp(cmd, "glos restart")) {
             /* GLOS leaves with 200 and the stub starts GLOS's own boot sector again, without the BIOS
                (loader/stub.asm native_end; glos reboot is the reset): a PC whose boot manager starts another
-               system by default comes back to GLOS */
+               system by default comes back to GLOS. Only where that sector is GLOS's (BI_F_NOSOFT above) */
             say(ch, 0, "GLOS restarts (its own start, without the BIOS's).\n");
             ssh_chan_exit(ch, 0);
             agent_exit(1024, AGENT_RESTART);    /* (a second for the reply: p4cuda's, 2026-12-10, never came in

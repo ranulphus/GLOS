@@ -519,7 +519,10 @@ As designed above, with these particulars:
   `[shell] envsize` (or `/E:`); what does not fit is left out and said.
 - **`glos restart`** starts GLOS again from its own boot sector, without the PC's reset (the soft restart,
   [native-dos.md](native-dos.md#a-soft-restart-2026-12-10)): nothing `AUTOEXEC.BAT` loaded is loaded twice, as
-  the start is a new one. `glos exit` (SHUTDOWN) stops the PC: there is no DOS to go back to.
+  the start is a new one. It needs GLOS's own boot code in its volume's first sector: where another boot manager
+  starts GLOS (GRUB's), `glos restart` and RESTART are refused, exit code 1, and GLOS runs on ("a soft restart
+  isn't possible on this PC ..."; `glos reboot` restarts the PC instead). `glos exit` (SHUTDOWN) stops the PC:
+  there is no DOS to go back to.
 - **If GLOS cannot start:** the loader says why (`GLOS-REFUSE reason=`) and the PC stops; after two starts that
   never came up it starts the kept GLOSK.PRV ([native-dos.md](native-dos.md), the native rescue).
 - **The setup floppy and `install.py --new-disk`:** no DOS on them since #67: GLOS's boot sector starts

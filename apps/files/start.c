@@ -804,7 +804,9 @@ static void act(int r)
         case A_REBOOT:
             say("power", w->idx == A_EXIT ? "exit" : w->idx == A_RESTART ? "restart" : "reboot");
             hide();
-            files_shell(w->idx == A_EXIT ? "glos exit" : w->idx == A_RESTART ? "glos restart" : "glos reboot");
+            files_shell(w->idx == A_EXIT ? "glos exit" : w->idx == A_RESTART ? "glos restart" : "glos reboot",
+                        w->idx == A_EXIT ? GUI_T("Exit GLOS") : w->idx == A_RESTART ? GUI_T("Restart GLOS")
+                                         : GUI_T("Restart the PC"));
             return;
         }
         state_save();

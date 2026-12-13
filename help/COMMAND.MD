@@ -41,7 +41,8 @@ and `ECHO OFF` work as in DOS. Ctrl+C asks whether to stop it.
 
 - **EXIT** ends this command line (a Terminal tab).
 - **SHUTDOWN** ends GLOS. When the screen says so, the PC can be switched off.
-- **RESTART** starts GLOS again without restarting the PC.
+- **RESTART** starts GLOS again without restarting the PC. It needs GLOS's own start on the disk: where another
+  boot manager starts GLOS (GRUB, say), RESTART says it isn't possible and GLOS runs on; REBOOT restarts the PC.
 - **REBOOT** restarts the PC.
 
 ## Starting GLOS
