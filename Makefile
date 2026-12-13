@@ -342,7 +342,7 @@ host-test-run: build/host/libpdfbr32.a
 GUI_SRCS := $(wildcard sdk/gui/*.c)
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
 build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
-                    tests/host/glosshim.c kernel/include/keymap.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
+                    tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
                     $(LIBGLOS_GFX) kernel/wm/theme.c kernel/include/theme.h
 	@mkdir -p build/host
 	$(Q)$(GUI_HOST) -Dmain=app_main -c -o build/host/guitest-app.o tests/dos/guitest.c

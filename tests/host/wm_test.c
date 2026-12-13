@@ -128,8 +128,12 @@ static void list_check(const struct wm *m)
 }
 
 /* Random things done to up to 12 windows; framed: with frames, the bar and
-   the pointer, and judged against a fresh composition instead of the model. */
-static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rounds, int dev)
+   the pointer, and judged against a fresh composition instead of the model.
+   theme (2026-12-13): in that built-in theme (its frame, title bar, bevels; fx: with its corners and shadows), not
+   the window manager's own look, so that a part drawn again is drawn as the whole would be (Classic's centred
+   title was centred in the part being drawn, a second title at the left on Loop A's desktops). */
+static void churn_in(const struct gfx_fmt *f, const char *name, int framed, u32 rounds, int dev, const char *theme,
+                     int fx)
 {
     struct gfx_surface scr, ref;
     struct wm m, *mp = &m;
@@ -143,6 +147,12 @@ static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rou
     if (dev)
         scr.dev = &qdev;
     wm_init(mp, &host, SW, SH, f);
+    if (theme) {
+        struct theme_look c;
+        theme_look(theme_find(theme), &c);
+        wm_theme(mp, &c);
+        mp->look.effects = fx;
+    }
     if (framed)
         wm_bar(mp, 1);
     for (n = 0; n < rounds && bad < 5; n++) {
@@ -229,8 +239,9 @@ static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rou
             for (y = 0; y < SH; y++)
                 for (x = 0; x < SW; x++)
                     if (gfx_get(&scr, x, y) != gfx_get(&ref, x, y)) {
-                        printf("FAIL wm %s%s%s: after %u things (the last: %u on window %u) pixel %d,%d is %x, should be %x\n",
-                               name, framed ? " framed" : "", dev ? " engine" : "", n + 1, op, k, x, y, gfx_get(&scr, x, y), gfx_get(&ref, x, y));
+                        printf("FAIL wm %s%s%s%s%s%s: after %u things (the last: %u on window %u) pixel %d,%d is %x, should be %x\n",
+                               name, framed ? " framed" : "", dev ? " engine" : "", theme ? " " : "", theme ? theme : "",
+                               fx ? " effects" : "", n + 1, op, k, x, y, gfx_get(&scr, x, y), gfx_get(&ref, x, y));
                         y = SH;
                         break;
                     }
@@ -253,6 +264,11 @@ static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rou
 /* (2026-12-12, the theme overhaul; GLOS's review) With effects on, a window's rounded-off corner and its shadow show
    what is beneath, and a press there is that's: hit-testing on the frame's rectangle less the cut-off corners. The
    damage grows by the shadow and the corner; the shadow is drawn beside the frame, never on it. */
+static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rounds, int dev)
+{
+    churn_in(f, name, framed, rounds, dev, 0, 0);
+}
+
 static void effects(void)
 {
     struct wm m;
@@ -878,6 +894,14 @@ int main(void)
     churn(&gfx_fmt565, "16", 1, 20000, 1);
     churn(&gfx_fmt888, "32", 1, 20000, 1);
     churn(&gfx_fmt565, "16", 0, 20000, 1);
+    {                                           /* (2026-12-13) framed, in each built-in theme, with and without effects */
+        unsigned t;
+        for (t = 0; t < themes_n; t++) {
+            churn_in(&gfx_fmt565, "16", 1, 6000, 0, themes[t].name, 0);
+            churn_in(&gfx_fmt888, "32", 1, 6000, t & 1, themes[t].name, 1);
+        }
+        churn_in(&gfx_fmt8, "8", 1, 6000, 0, THEME_DEFAULT, 0);
+    }
     places();
     effects();
     groups();

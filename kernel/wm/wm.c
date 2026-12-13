@@ -24,6 +24,7 @@
  * The task bar is a window of the manager's own along the bottom: GLOS's
  * name, a button for every framed window, a note and the clock. */
 #include "wm.h"
+#include "wmmenu.h"
 
 
 /* "Slate" (PRD Q5, the owner's choice of four): dark title bars and a dark
@@ -44,7 +45,6 @@ const struct wm_look wm_look_default = {
 };
 
 #define BAR_H     20                    /* the task bar's height */
-#define MENU_TEXT "Menu"                /* (the owner, 2026-12-12) the Start menu's button: its icon and this */
 #define BAR_NAME  bar_name(m)           /* its buttons start here, after the Start menu's button */
 struct wm;
 static s32 bar_name(const struct wm *m);
@@ -550,7 +550,7 @@ static s32 tray_right(const struct wm *m)
    a gap), as wide as the word is in the font of the moment. */
 static s32 bar_name(const struct wm *m)
 {
-    return 6 + ICON_W + 5 + (m->look.bold ? gfx_text_width(m->look.bold, MENU_TEXT, -1) : 30) + 10;
+    return wm_menu_w(m->look.bold);             /* (wmmenu.h: the host's shim measures it alike) */
 }
 
 s32 wm_bar_name(const struct wm *m) { return bar_name(m); }
@@ -587,7 +587,7 @@ static void bar_paint(struct wm *m)
     if (l->style.frame != THEME_FRAME_FLAT)     /* (... and the Start menu's button raised, as its others are) */
         bevel(s, 2, 3, bar_name(m) - 6, s->h - 5, l->light, l->shade);
     gfx_mono(s, 6, (BAR_H - 11) / 2 + 1, &ico_menu[0][0], ICON_W, 11, 2, l->bar_text, GFX_NONE);
-    gfx_text(s, 6 + ICON_W + 5, ty, l->bold, MENU_TEXT, -1, l->bar_text);
+    gfx_text(s, 6 + WM_MENU_ICON_W + 5, ty, l->bold, WM_MENU_TEXT, -1, l->bar_text);
     for (k = 0; (w = bar_entry(m, k, &bw, &count)); k++) {
         struct wm_window *v;
         int front = w == m->focus, flash = w->flash;
@@ -1762,7 +1762,7 @@ static void title_fill(const struct wm_look *l, struct gfx_surface *s, const str
 static void draw_window(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
 {
     const struct wm_look *l = &m->look;
-    struct gfx_rect c, in = scr->clip, bar, keep = scr->clip;
+    struct gfx_rect c, in = scr->clip, bar, whole, keep = scr->clip;
     int focus = w == m->focus || (m->focus && (m->focus->flags & WF_EMBED) && m->focus->parent == w->id);   /* (or a
                                                    window shown inside it has it) */
 
@@ -1777,6 +1777,7 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
             gfx_fill(scr, x + b, y + 2 * b + l->title_h - 1, fw - 2 * b, 1, l->shade);
         }
         bar.x = x + b, bar.y = y + b, bar.w = fw - 2 * b, bar.h = l->title_h;
+        whole = bar;                            /* (the whole bar: bar is cut next to what is being drawn) */
         title_fill(l, scr, &bar, focus);
         if (gfx_rect_cut(&bar, &keep)) {        /* its boxes and the title, inside the bar and what is being drawn */
             u32 ink = focus ? l->text : l->text_off, back = focus ? l->face : l->face_off;
@@ -1820,12 +1821,15 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, const struc
                 s32 tx = x + b + 6, ty = y + b + (l->title_h - l->bold->height) / 2 + 1;
                 const struct gfx_font *f = focus ? l->bold : l->font;
                 gfx_clip(scr, &r);
-                if (l->style.centre) {          /* (centred in the bar, on a plate of plain ground over ribs) */
-                    s32 tw = gfx_text_width(f, w->title, -1) + (w->has_icon ? 20 : 0), cx = bar.x + (bar.w - tw) / 2;
+                if (l->style.centre) {          /* (centred in the whole bar, on a plate of plain ground over ribs:
+                                                   not in the part being drawn, which put a second title at the left
+                                                   where only part of a bar was drawn again, 2026-12-13) */
+                    s32 tw = gfx_text_width(f, w->title, -1) + (w->has_icon ? 20 : 0);
+                    s32 cx = whole.x + (whole.w - tw) / 2;
                     if (cx < tx)
                         cx = tx;
                     if (focus && l->style.fill == THEME_FILL_STRIPES)
-                        gfx_fill(scr, cx - 6, bar.y + 1, tw + 12, bar.h - 2, back);
+                        gfx_fill(scr, cx - 6, whole.y + 1, tw + 12, whole.h - 2, back);
                     tx = cx;
                 }
                 if (w->has_icon) {

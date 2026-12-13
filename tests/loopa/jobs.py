@@ -8302,8 +8302,9 @@ def desk_case(profile, vcard, card):
         checks["clear"] = agent.ssh("glos desk clear")[0] == 0
         time.sleep(2)
         bare = shot("bare")
+        ground = golden(32, line)[2][:3]        # (the theme's desk colour, as the host drew it at 0,0: 2026-12-13,
         checks["bare"] = bool(bare) and bare[:2] == (640, 480) and bare[2][:3] * 640 == bare[2][:640 * 3] \
-            and bare[2][:3] == bytes((0x66, 0x66, 0x66))
+            and bare[2][:3] == ground           # not the old built-in look's 0x666666)
         checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False

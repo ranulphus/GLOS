@@ -55,7 +55,9 @@ int app_main(int argc, char **argv);
 #define HW_POPUP    8
 #define HW_DESKTOP  16
 #include "../../kernel/wm/theme.c"      /* the built-in themes, as the kernel has them (themes[], theme_find) */
+#include "wmmenu.h"                     /* the task bar's Menu button, measured as the kernel does */
 static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else GLOS_HOST_THEME's, or Classic */
+static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND };
 struct hev {
@@ -1259,18 +1261,23 @@ int glos_embed(glos_handle w, unsigned window, int x, int y, int cw, int ch)
     return GLOS_E_REFUSED;
 }
 
-/* The shell's parts (SHELL's POINT), as GLOS lays them out on this screen: a task bar 20 high along the bottom,
-   the Start button at its left, the tray and the clock at its right. */
+/* The shell's parts (SHELL's POINT), as GLOS lays them out on this screen: the theme's task bar along the bottom,
+   the Menu button at its left (as wide as wm.c makes it: wmmenu.h, in the theme's bold font), the tray and the
+   clock at its right. */
 int glos_point(unsigned what, struct glos_point *out)
 {
-    int y = H.sh - 20;
+    const struct theme *th = theme_now();
+    int bh = th->bar, y = H.sh - bh;
     memset(out, 0, sizeof *out);
     out->size = sizeof *out, out->what = what;
     switch (what) {
-    case GLOS_POINT_START: out->x = 0, out->y = y, out->w = 62, out->h = 20; break;      /* (kernel/wm/wm.c BAR_NAME) */
-    case GLOS_POINT_BAR: out->x = 0, out->y = y, out->w = H.sw, out->h = 20; break;
-    case GLOS_POINT_TRAY: out->x = H.sw - 84, out->y = y, out->w = 40, out->h = 20; break;
-    case GLOS_POINT_CLOCK: out->x = H.sw - 44, out->y = y, out->w = 44, out->h = 20; break;
+    case GLOS_POINT_START:
+        out->x = 0, out->y = y, out->h = bh;
+        out->w = wm_menu_w(th->style.face == THEME_FACE_MONO ? &gfx_font_mono : &gfx_font_bold);
+        break;
+    case GLOS_POINT_BAR: out->x = 0, out->y = y, out->w = H.sw, out->h = bh; break;
+    case GLOS_POINT_TRAY: out->x = H.sw - 84, out->y = y, out->w = 40, out->h = bh; break;
+    case GLOS_POINT_CLOCK: out->x = H.sw - 44, out->y = y, out->w = 44, out->h = bh; break;
     case GLOS_POINT_WORK: out->x = 0, out->y = 0, out->w = H.sw, out->h = y; break;
     default: return GLOS_E_ARGUMENT;
     }
@@ -1297,20 +1304,27 @@ int glos_region(struct glos_region *g)
     return 0;
 }
 
-/* The theme: the kernel's built-in ones (kernel/wm/theme.c); the one a script's `theme NAME` put in force while
-   the app runs, else [desktop] theme's (a script's `config desktop theme NAME`), else GLOS_HOST_THEME's, else
-   Slate. */
-int glos_theme(struct glos_theme *t)
+/* The theme in force: the kernel's built-in ones (kernel/wm/theme.c); the one a script's `theme NAME` put in force
+   while the app runs, else [desktop] theme's (a script's `config desktop theme NAME`), else GLOS_HOST_THEME's, else
+   Classic. */
+static const struct theme *theme_now(void)
 {
     const struct theme *th = shim_theme;
     char v[32];
-    int i;
     if (!th && config_get("desktop", "theme", v, sizeof v) >= 0)       /* ([desktop] theme, as a script's `config` */
         th = theme_find(v);                                             /* sets it before the app starts) */
     if (!th) {
         const char *e = getenv("GLOS_HOST_THEME");
         th = e && theme_find(e) ? theme_find(e) : theme_find(THEME_DEFAULT);
     }
+    return th;
+}
+
+int glos_theme(struct glos_theme *t)
+{
+    const struct theme *th = theme_now();
+    char v[32];
+    int i;
     memset(t, 0, sizeof *t);
     t->size = sizeof *t;
     strncpy(t->name, th->name, sizeof t->name - 1);
