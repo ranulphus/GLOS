@@ -13,8 +13,17 @@ the tree), and runs mkshlib.py on it:
     it: gui_split_gone (branch sftppane2) by --append-exports, appended last, the list's old lines unchanged; two
     ints at gui_window's end (branch sizegrip) by --write-abi;
   - --write-abi refuses gui_file_opts grown and leaves abi.txt as it was;
+  - a field that takes the front of gui_widget's spare words is taken by --write-abi; one at their end is refused;
   - with the tree's objects built and fresh (build/sdk/libgui.a, libglos.a: copied with their sources, their times
     kept), an import the toolkit calls taken out of the list fails --check until --append-imports puts it back.
+Step S1's (the library's link, with the objects make shlib built, by tools/mkshlib.py --link on copies):
+  - the tree's GUI.COF has 1.0's slots and variables at 1.0's places (PLACES_1_0, never changed);
+  - an import after 1.0 with libc's fallback links: the library's minor is 1.1, its fallback table has libc.a's copy
+    of the function past 1.0's imports;
+  - --link refuses: a fallback that reads the C library's state (strtod: errno); an import taken out of the list (an
+    undefined symbol); a constructor; a member of an archive other than libgcc's (the C library's);
+  - GUITEST links with build/sdk/libguis.a in place of libgui.a: its toolkit calls and variables at the library's
+    absolute addresses, gui_init the stub's own, no object of the toolkit's linked.
 The tree itself is checked by `tools/mkshlib.py --check`, run before this."""
 import glob
 import os
@@ -26,6 +35,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 MKSHLIB = os.path.join(ROOT, "tools", "mkshlib.py")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import mkshlib  # noqa: E402  (S1's cases: its COFF reader, nm and DJGPP's tools)
 GUI_FILES = ("exports.list", "imports.list", "abi.c", "abi.txt")
 failures = 0
 
@@ -188,6 +199,21 @@ def main():
         print("shlib_test: grip --write-abi: " + out[-1])
     passes("grip written", root, nb)
 
+    # (gui_widget's spare words, plan 5.4: a new field takes the front of them; not their end)
+    spare = "    unsigned spare[8];"
+    root = tree(work, "spare")
+    edit(root, "include/glos/gui.h", spare, "    int later;\n    unsigned spare[7];")
+    refused("spare", root, r"abi\.txt: gui_widget's later took 4 bytes of its spare words: run tools/mkshlib\.py "
+                           r"--write-abi", nb)
+    rc, out = run(root, "--write-abi")
+    if rc != 0:
+        bad("spare --write-abi", "refused (exit %d)" % rc, out)
+    passes("spare written", root, nb)
+    root = tree(work, "spare-end")
+    edit(root, "include/glos/gui.h", spare, "    unsigned spare[7];\n    int later;")
+    refused("spare-end", root, r"abi\.txt: gui_widget\.(spare is at 104, 28 bytes; abi\.txt has 104, 32|later is new "
+                               r"at 132, inside)", nb)
+
     # (the toolkit's last import taken out of the list: the objects still call it)
     rc, out = run(ROOT, "--check", nb)
     skip = [l.split("objects: ")[1] for l in out if "objects: " in l and "not compared" in l]
@@ -206,8 +232,157 @@ def main():
             print("shlib_test: objects --append-imports: " + out[-2].split("imports.list: ")[1])
         passes("objects appended", root, nb)
 
+    link_cases(work)
     print("shlib_test: %d failures" % failures)
     return 1 if failures else 0
+
+
+# ---- step S1: the library's link and the stub, on copies, with the tree's objects as make shlib built them
+
+
+def link_inputs():
+    """the toolkit's objects the tree's own link took (build/sdk/GUI.map's LOAD lines, less what --link makes)"""
+    path = os.path.join(ROOT, "build/sdk/GUI.map")
+    if not os.path.exists(path):
+        return None
+    out = []
+    for line in open(path, errors="replace"):
+        f = line.split(None, 1)
+        if f and f[0] == "LOAD" and f[1].strip().endswith(".o") and not re.search(r"/(jtab|imps)\.o$|/fb/", f[1]):
+            out.append(f[1].strip())
+    return out
+
+
+def lib_tree(work, case):
+    root = tree(work, case)
+    shutil.copy(os.path.join(ROOT, "sdk/gui/shlib.ld"), os.path.join(root, "sdk/gui/shlib.ld"))
+    return root
+
+
+def link(root, objs, *more):
+    gen, shl = os.path.join(root, "build/sdk/shlib"), os.path.join(root, "build/sdk/GUI.SHL")
+    os.makedirs(gen, exist_ok=True)
+    return ("--out", gen, "--shl", shl) + tuple(objs) + more
+
+
+def word(data, secs, addr):
+    for vaddr, size, ptr in secs.values():
+        if vaddr <= addr < vaddr + size and ptr:
+            return int.from_bytes(data[ptr + addr - vaddr:ptr + addr - vaddr + 4], "little")
+    return None
+
+
+# 1.0's places, as every app built with the stub has them: never changed (a slot or a variable that moved would be
+# another function or another variable under each of them; the lists only grow, and VAR_ROOM's rooms stay)
+PLACES_1_0 = {
+    "___gui_slot_lib_start": 0x7F401000, "___gui_slot_gui_init": 0x7F401008, "___gui_slot_gui_window": 0x7F401010,
+    "___gui_slot_cp_utf8_next": 0x7F401F38,
+    "_gfx_fmt8": 0x7F400000, "_gfx_fmt565": 0x7F400020, "_gfx_fmt555": 0x7F400040, "_gfx_fmt888": 0x7F400060,
+    "_gfx_palette": 0x7F400080, "_gfx_font_ui": 0x7F400380, "_gfx_font_bold": 0x7F4003C0,
+    "_gfx_font_mono": 0x7F400400,
+    "_gui_theme": 0x7F600000, "_gui_font": 0x7F600400, "_gui_bold": 0x7F600420, "_gui_mono": 0x7F600440,
+}
+
+
+def link_cases(work):
+    dj = mkshlib.Djgpp(os.environ.get("DJGPP_PREFIX") or os.path.expanduser("~/.local/opt/djgpp-gcc1220"))
+    objs = link_inputs()
+    if not objs:
+        bad("link", "no build/sdk/GUI.map: make shlib first", [])
+        return
+
+    syms = mkshlib.link_symbols(dj, os.path.join(ROOT, "build/sdk/GUI.COF"))
+    moved = ["%s at %s, not %08x" % (n[1:], "%08x" % syms[n][1] if n in syms else "nowhere", v)
+             for n, v in sorted(PLACES_1_0.items()) if syms.get(n, (None, None))[1] != v]
+    if moved:
+        bad("places", "1.0's places moved: " + "; ".join(moved), [])
+    else:
+        print("shlib_test: places: 1.0's %d slots and variables where they were" % len(PLACES_1_0))
+
+    # (an import after 1.0 with the C library's own function as its fallback: in the table past 1.0's, a copy)
+    root = lib_tree(work, "fallback")
+    with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
+        f.write("strnlen                 1.1     libc\n")
+    rc, out = run(root, "--link", *link(root, objs))
+    shl, cof = os.path.join(root, "build/sdk/GUI.SHL"), os.path.join(root, "build/sdk/GUI.COF")
+    if rc != 0:
+        bad("fallback", "--link refused it (exit %d)" % rc, out)
+    else:
+        data, secs = mkshlib.coff(cof)
+        syms = mkshlib.link_symbols(dj, cof)
+        head = open(shl, "rb").read(64)
+        table, fb = syms.get("___gui_imp_fallback", (0, None))[1], syms.get("___gui_fb_strnlen", (0, None))[1]
+        got = [word(data, secs, table + 4 * i) for i in (0, 98, 99)] if table else []
+        if head[16:20] != bytes([1, 0, 1, 0]) or head[40:44] != (100).to_bytes(4, "little") or fb is None or \
+                got != [0, 0, fb]:
+            bad("fallback", "GUI.SHL %r, fallbacks %r, __gui_fb_strnlen %r" % (head[16:20], got, fb), out)
+        else:
+            print("shlib_test: fallback: 1.1, 100 imports, strnlen's fallback libc.a's copy at %08x" % fb)
+
+    root = lib_tree(work, "fallback-state")
+    with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
+        f.write("strtod                  1.1     libc\n")
+    refused("fallback-state", root, r"imports\.list:\d+: strtod's fallback \(libc\.a's strtod\.o\) calls or reads "
+                                    r".*\berrno\b", *link(root, objs), cmd="--link")
+
+    root = lib_tree(work, "undefined")
+    edit(root, "sdk/gui/imports.list", "strlen                  1.0\n", "")
+    refused("undefined", root, r"the link: strlen is undefined: neither the toolkit's nor an import", *link(root, objs),
+            cmd="--link")
+
+    root = lib_tree(work, "ctor")
+    src, obj = os.path.join(root, "ctor.c"), os.path.join(root, "ctor.o")
+    with open(src, "w") as f:
+        f.write("int ctor_ran;\n__attribute__((constructor)) static void start(void) { ctor_ran = 1; }\n")
+    dj.run("gcc", ["-O2", "-c", "-o", obj, src], "ctor.c")
+    refused("ctor", root, r"the link: .*a constructor or destructor in the toolkit", *link(root, objs, obj),
+            cmd="--link")
+
+    root = lib_tree(work, "libc")
+    src, obj = os.path.join(root, "uses.c"), os.path.join(root, "uses.o")
+    with open(src, "w") as f:
+        f.write("#include <string.h>\nsize_t uses(const char *s) { return strnlen(s, 8); }\n")
+    dj.run("gcc", ["-O2", "-c", "-o", obj, src], "uses.c")
+    # (libc.a's strnlen.o alone in an archive: the whole libc.a before the import stubs would also answer the
+    # toolkit's malloc and the rest, and bring its start and main with them, undefined)
+    arc = os.path.join(root, "libc.a")
+    p = subprocess.run([dj.tool("ar"), "p", dj.lib("libc.a"), "strnlen.o"], env=dj.env, capture_output=True)
+    open(os.path.join(root, "strnlen.o"), "wb").write(p.stdout)
+    dj.run("ar", ["rcs", arc, os.path.join(root, "strnlen.o")], "libc.a")
+    refused("libc", root, r"GUI\.map: strnlen\.o of \S*libc\.a linked: nothing of the C library",
+            *link(root, objs, obj, arc), cmd="--link")
+
+    # (a program linked with the stub in place of libgui.a: GUITEST, as S3's GUITESTS.EXE will be)
+    exe = os.path.join(work, "GUITESTS.EXE")
+    mp = os.path.join(work, "guitests.map")
+    p = subprocess.run([dj.tool("gcc"), "-O2", "-Wall", "-Werror", "-I" + os.path.join(ROOT, "include"), "-o", exe,
+                        os.path.join(ROOT, "tests/dos/guitest.c"), os.path.join(ROOT, "build/sdk/libguis.a"),
+                        os.path.join(ROOT, "build/sdk/libglos.a"), "-lm", "@" + os.path.join(ROOT,
+                                                                                          "build/sdk/gloswrap.opt"),
+                        "-Wl,-Map," + mp], env=dj.env, capture_output=True, text=True, cwd=ROOT)
+    if p.returncode:
+        bad("stub", "GUITEST didn't link with libguis.a", p.stderr.splitlines()[:10])
+        return
+    lib = mkshlib.link_symbols(dj, os.path.join(ROOT, "build/sdk/GUI.COF"))
+    app = mkshlib.link_symbols(dj, exe)
+    wrong = []
+    for name, want in (("_gui_window", lib["___gui_slot_gui_window"]), ("_gui_theme", lib["_gui_theme"]),
+                       ("_gfx_fill", lib["___gui_slot_gfx_fill"]), ("_gfx_font_ui", lib["_gfx_font_ui"]),
+                       ("___gui_slot_gui_init", lib["___gui_slot_gui_init"])):
+        if app.get(name, (None, None)) != ("A", want[1]):
+            wrong.append("%s is %r, not the library's %08x" % (name[1:], app.get(name), want[1]))
+    if app.get("_gui_init", ("?",))[0] != "T":
+        wrong.append("gui_init isn't the stub's own function")
+    members = mkshlib.map_members(mp)
+    toolkit = ["%s(%s)" % (os.path.basename(a), m) for a, m in members if os.path.basename(a) == "libgui.a" or
+               re.fullmatch(r"(gfx_\w+|cp|cp_tables)\.o", m)]
+    if toolkit:
+        wrong.append("the toolkit's own objects linked: " + ", ".join(toolkit))
+    if wrong:
+        bad("stub", "GUITEST with libguis.a: " + "; ".join(wrong), [])
+    else:
+        print("shlib_test: stub: GUITEST links with libguis.a (%d bytes; libglos.a's %s), its calls at the slots"
+              % (os.path.getsize(exe), " ".join(m for a, m in members if os.path.basename(a) == "libglos.a")))
 
 
 if __name__ == "__main__":

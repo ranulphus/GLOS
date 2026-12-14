@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The shared toolkit's committed lists and their checks (docs/v1/shared-toolkit-plan.md 4, 5.2-5.4 and 7; step S0).
+"""The shared toolkit's committed lists and their checks (docs/v1/shared-toolkit-plan.md 4, 5.2-5.4 and 7; step S0),
+and the library itself, GUI.SHL, and its stub's tables (2.1, 3.2, 4.3, 5.2 and 7; step S1).
 
   mkshlib.py --check            the tree against sdk/gui/exports.list, imports.list and abi.txt: a line for each
                                 problem, exit 1 if there is one
@@ -9,7 +10,19 @@
                                 build/sdk/libgui.a and libglos.a's gfx and cp members; `make apps` first)
   mkshlib.py --write-abi        abi.txt made again from abi.c, when the change keeps 5.4's rules (new fields at the
                                 end of a grow-at-end structure, a field renamed in place, a new structure, a stricter
-                                rule); refused, abi.txt unchanged, when not
+                                rule, a field taking the front of a structure's spare words); refused, abi.txt
+                                unchanged, when not
+  mkshlib.py --generate         the library's generated files, from the lists and include/glos/shlib.h, into --out
+                                (only those that change): layout.ld, ro.ld, rw.ld (sdk/gui/shlib.ld's fragments: the
+                                window, the exported variables' places), jtab.s (the jump table: slot 0
+                                __gui_lib_start, then exports.list's functions, 8 bytes each), imps.s (the import
+                                stubs, `jmp *slot`, the slots, the fallbacks' table, the counts), abs.s (the stub's
+                                absolute symbols) and guishl.h (the stub's import list and minor)
+  mkshlib.py --link OBJECT...   the library linked from the toolkit's objects (built with -fdata-sections; make
+                                shlib) by sdk/gui/shlib.ld with what --generate makes, the fallbacks and libgcc, into
+                                --shl's .COF (with its .map); the link checked as --check does; then packed into
+                                --shl (GUI.SHL: include/glos/shlib.h's header, then the code and initialised data),
+                                its sizes printed. Refused, and neither file left, on any problem
 
 Options:
   --root DIR         the tree (default: this script's)
@@ -22,6 +35,8 @@ Options:
   --base-dir DIR     ... with DIR/exports.list and DIR/imports.list instead
   --no-base          ... with nothing
   --work DIR         scratch files (default ROOT/build/shlib)
+  --out DIR          (--generate, --link) the generated files (default ROOT/build/sdk/shlib)
+  --shl FILE         (--link) the library (default ROOT/build/sdk/GUI.SHL; FILE's .COF and .map beside it)
 
 What --check holds the tree to:
   exports  every function gui.h, gfx.h and cp.h declare (gcc -aux-info) and every variable they declare extern is
@@ -39,15 +54,26 @@ What --check holds the tree to:
              frozen                           size and layout as they are (more is a new structure, its size
                                               first, and a new function)
              opaque                           declared, never defined
+           A structure's spare words (a member named spare, at its end: gui_widget's) are taken from their front,
+           the array as much shorter, its end where it was.
+  link     (build/sdk/GUI.COF and GUI.map, when there and newer than the lists, shlib.ld and shlib.h) nothing
+           undefined; no .ctors or .dtors; no member of any archive but libgcc's (the C library's functions are
+           imports; a fallback is a renamed copy, not a member); code at GLOS_MOD_AT, data at GLOS_MOD_DATA_AT with
+           the bss right after it, each part within GLOS_MOD_PART; every slot a jump to its export; every exported
+           variable at its place; the import table after the read-write exports
   Not this tool's to do: loosening a structure's rule (a decision: abi.c and abi.txt changed by hand), and taking
   an export out (plan 5.2: its slot stays, a function doing what the old one did; the list has no mark for such a
   slot yet, so --check refuses it)."""
 import argparse
 import glob
+import hashlib
 import os
 import re
+import shutil
+import struct
 import subprocess
 import sys
+import zlib
 
 HEADERS = ("gui.h", "gfx.h", "cp.h")        # the exports' headers, in exports.list's order
 # Declared in those headers, not the library's (plan 5.2):
@@ -419,10 +445,13 @@ def objects(dj, root, rep):
     return defs, undef
 
 
+NOT_LIBGUI = ("abi.c", "shlib.c", "stub.c")  # sdk/gui's files that aren't libgui.a's (the Makefile's GUI_SRCS)
+
+
 def sources(root, paths):
     for p in paths:
         for f in sorted(glob.glob(os.path.join(root, p))):
-            if not f.endswith(os.path.join("sdk", "gui", "abi.c")):
+            if not any(f.endswith(os.path.join("sdk", "gui", n)) for n in NOT_LIBGUI):
                 yield f
 
 
@@ -433,11 +462,13 @@ class Struct:
         self.name, self.kind, self.size, self.members = name, kind, size, members    # members: [(name, off, size)]
 
 
-def abi_from_dwarf(dj, root, work):
-    """[Struct] of abi.c, in its order, from the DWARF DJGPP's gcc -g writes into its COFF object"""
-    obj = os.path.join(work, "abi.o")
-    dj.run("gcc", ["-I" + os.path.join(root, "include"), "-g", "-O0", "-c", "-o", obj,
-                   os.path.join(root, "sdk/gui/abi.c")], "sdk/gui/abi.c")
+def abi_from_dwarf(dj, root, work, src=None, obj="abi.o"):
+    """[Struct] of abi.c (or src, its variables named as abi.c's), in its order, from the DWARF DJGPP's gcc -g writes
+    into its COFF object"""
+    src = src or os.path.join(root, "sdk/gui/abi.c")
+    obj = os.path.join(work, obj)
+    dj.run("gcc", ["-I" + os.path.join(root, "include"), "-g", "-O0", "-c", "-o", obj, src],
+           os.path.relpath(src, root))
     text = dj.run("objdump", ["--dwarf=info", obj], "abi.o's DWARF")
     dies, parents, cur, ptr = {}, {}, None, 4
     for line in text.splitlines():
@@ -622,6 +653,26 @@ def compare_abi(old, new, embedded, root):
     return out
 
 
+SPARE = "spare"                 # a structure's spare words at its end (gui_widget's eight, plan 5.4)
+
+
+def spare_taken(o, oldm, newm, added):
+    """([names], bytes) of the new fields that took the front of a grow-at-end structure's spare words (the spare
+    array as much shorter, its end where it was; or gone, the new fields within its room), or None"""
+    if o.kind == "frozen" or SPARE not in oldm:
+        return None
+    so, ss = oldm[SPARE]
+    if SPARE in newm:
+        no, ns = newm[SPARE]
+        if no <= so or no + ns != so + ss:
+            return None
+        hi = no
+    else:
+        hi = so + ss
+    took = [m for m in added if so <= m[1] and m[1] + m[2] <= hi]
+    return ([m[0] for m in took], hi - so) if took else None
+
+
 def compare_struct(o, s):
     out = []
     rule = "fields keep their offsets, new ones only at the end" if o.kind != "frozen" else \
@@ -629,8 +680,15 @@ def compare_struct(o, s):
     newm = {n: (off, sz) for n, off, sz in s.members}
     oldm = {n: (off, sz) for n, off, sz in o.members}
     added = [m for m in s.members if m[0] not in oldm]
+    spare = spare_taken(o, oldm, newm, added)
+    if spare:
+        added = [m for m in added if m[0] not in spare[0]]
+        out.append((True, "%s's %s took %d bytes of its spare words: run tools/mkshlib.py --write-abi" % (
+            s.name, ", ".join(spare[0]), spare[1])))
     renamed = set()
     for n, off, sz in o.members:
+        if spare and n == SPARE:
+            continue
         if n in newm:
             if newm[n] != (off, sz):
                 out.append((False, "%s.%s is at %d, %d bytes; abi.txt has %d, %d bytes: %s is %s, %s (plan 5.4)" % (
@@ -663,6 +721,456 @@ def compare_struct(o, s):
         else:
             out.append((True, "%s %s: %s allows it; run tools/mkshlib.py --write-abi" % (s.name, what, o.kind)))
     return out
+
+
+# ---- the library (step S1): its layout, the generated files, the link and GUI.SHL (plan 2.1, 3.2, 4.3, 5.2, 7)
+
+SHL_NAME = "GUI"
+RO_EXPORTS_ROOM = 0x1000        # the code's first 4 KB: the read-only exports; the jump table after (plan 2.1)
+RW_EXPORTS_ROOM = 0x800         # the data's first 2 KB: the read-write exports; the import table after
+SLOT = 8                        # a jump table slot: jmp rel32, then three int3
+PLACE_ALIGN = 32                # each exported variable's place
+SLOT0 = "lib_start"             # slot 0: the library's own start, __gui_lib_start (plan 4.3); exports.list's from 1
+# The bytes kept for each exported variable at its place. A variable's place is the end of the room of the one
+# before it in exports.list (of its part), aligned to PLACE_ALIGN; the first's is its part's start. So a value here
+# is NEVER changed once its variable is listed: every later variable would move, under every app built before.
+# A grow-at-end structure has room to grow (gui_theme 1 KB, plan 5.2; a font twice its 32 bytes), the rest their
+# size. A new exported variable gets its room here, appended.
+VAR_ROOM = {
+    "gui_theme": 1024, "gui_font": 4, "gui_bold": 4, "gui_mono": 4,
+    "gfx_fmt8": 8, "gfx_fmt565": 8, "gfx_fmt555": 8, "gfx_fmt888": 8, "gfx_palette": 768,
+    "gfx_font_ui": 64, "gfx_font_bold": 64, "gfx_font_mono": 64,
+}
+# What the header (include/glos/shlib.h's struct glos_shl_header) has to say; its other fields are written 0.
+HEADER_FIELDS = ("magic", "name", "major", "minor", "at", "code", "data", "bss", "exports", "imports", "stamp", "crc")
+GENERATED = ("layout.ld", "ro.ld", "rw.ld", "jtab.s", "imps.s", "abs.s", "guishl.h")
+
+
+def shl_constants(dj, root):
+    """include/glos/shlib.h's numbers and strings: {name: int or bytes} of its #defines (DJGPP's cpp: gcc -dM)"""
+    out = dj.run("gcc", ["-I" + os.path.join(root, "include"), "-dM", "-E", "-x", "c",
+                         os.path.join(root, "include/glos/shlib.h")], "include/glos/shlib.h")
+    raw = {}
+    for line in out.splitlines():
+        m = re.match(r"#define (GLOS_\w+) (.+)$", line)
+        if m:
+            raw[m.group(1)] = m.group(2).strip()
+
+    def value(name, depth=0):
+        expr = raw.get(name)
+        if expr is None or depth > 8:
+            raise Stop("include/glos/shlib.h: no %s" % name)
+        if expr.startswith('"'):
+            return expr[1:-1].encode().decode("unicode_escape").encode("latin-1")
+        expr = re.sub(r"\b(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\b", r"\1", expr)
+        expr = re.sub(r"\b[A-Za-z_]\w*\b", lambda m: "(%d)" % value(m.group(0), depth + 1), expr)
+        if not re.fullmatch(r"[\s0-9a-fA-FxX()+*/<>|&-]+", expr):
+            raise Stop("include/glos/shlib.h: can't read %s (%s)" % (name, raw[name]))
+        return int(eval(expr.replace("/", "//"), {"__builtins__": {}}))
+
+    return {n: value(n) for n in raw}
+
+
+def shl_header(dj, root, work):
+    """include/glos/shlib.h's struct glos_shl_header: (size, {member: (offset, size)}), from its DWARF"""
+    src = os.path.join(work, "shlhdr.c")
+    with open(src, "w") as f:
+        f.write('#include "glos/shlib.h"\nstruct glos_shl_header abi__frozen__glos_shl_header;\n')
+    structs, _ = abi_from_dwarf(dj, root, work, src, "shlhdr.o")
+    h = structs[0]
+    return h.size, {n: (off, sz) for n, off, sz in h.members}
+
+
+class Layout:
+    """where everything of the library is: from exports.list, imports.list and shlib.h's window"""
+
+    def __init__(self, exports, imports, mac):
+        self.at, self.data_at, self.part = mac["GLOS_MOD_AT"], mac["GLOS_MOD_DATA_AT"], mac["GLOS_MOD_PART"]
+        self.minor = latest(exports, imports)
+        self.jtab = self.at + RO_EXPORTS_ROOM
+        self.slots = [SLOT0] + [e.name for e in exports if e.kind == "function"]
+        self.imports = imports
+        self.vars = []                      # (name, kind, address, room)
+        for kind, start, room in (("variable ro", self.at, RO_EXPORTS_ROOM),
+                                  ("variable rw", self.data_at, RW_EXPORTS_ROOM)):
+            place = 0
+            for e in exports:
+                if e.kind != kind:
+                    continue
+                if e.name not in VAR_ROOM:
+                    raise Stop("exports.list:%d: %s has no room in tools/mkshlib.py's VAR_ROOM: give it one there "
+                               "(the bytes kept for it at its place, never changed after)" % (e.no, e.name))
+                place = (place + PLACE_ALIGN - 1) // PLACE_ALIGN * PLACE_ALIGN
+                if place + VAR_ROOM[e.name] > room:
+                    raise Stop("exports.list:%d: %s doesn't fit the %d bytes kept for the %s exports (plan 2.1)"
+                               % (e.no, e.name, room, kind.split()[1]))
+                self.vars.append((e.name, kind, start + place, VAR_ROOM[e.name]))
+                place += VAR_ROOM[e.name]
+
+    def slot(self, i):
+        return self.jtab + SLOT * i
+
+
+def layout(dj, root, rep=None):
+    rep = rep or Report()
+    exports = read_list(os.path.join(root, "sdk/gui/exports.list"), False, rep, "exports.list")
+    imports = read_list(os.path.join(root, "sdk/gui/imports.list"), True, rep, "imports.list")
+    if exports is None or imports is None or rep.problems:
+        raise Stop("sdk/gui/exports.list and imports.list must be there and readable (tools/mkshlib.py --check)")
+    return Layout(exports, imports, shl_constants(dj, root))
+
+
+def generated(lay):
+    """{file: text} of the generated files (GENERATED): the link's fragments, its tables, and the stub's"""
+    head = "made by tools/mkshlib.py --generate from sdk/gui/exports.list, imports.list, include/glos/shlib.h"
+    ro = [v for v in lay.vars if v[1] == "variable ro"]
+    rw = [v for v in lay.vars if v[1] == "variable rw"]
+    out = {}
+    out["layout.ld"] = ("/* %s */\n__gui_at = 0x%08x;\n__gui_data_at = 0x%08x;\n" % (head, lay.at, lay.data_at))
+    for f, base, vs, room, secs in (("ro.ld", "__gui_ro", ro, RO_EXPORTS_ROOM, (".rodata",)),
+                                    ("rw.ld", "__gui_rw", rw, RW_EXPORTS_ROOM, (".data", ".bss"))):
+        start = lay.at if base == "__gui_ro" else lay.data_at
+        t = "/* %s */\n/* the %s exports at their places (VAR_ROOM), then the room kept for them */\n%s = .;\n" % (
+            head, "read-only" if base == "__gui_ro" else "read-write", base)
+        for name, _, addr, _ in vs:
+            t += ". = %s + 0x%04x; *(%s)\n" % (base, addr - start, " ".join("%s.%s" % (s, name) for s in secs))
+        t += ". = %s + 0x%04x;\n" % (base, room)
+        out[f] = t
+    t = ["# %s\n# GUI.SHL's jump table (plan 5.2): slot 0 the library's start, then exports.list's functions, in its order;"
+         "\n# %d bytes a slot: jmp rel32, int3 to fill.\n\t.section .gui_jtab,\"x\"\n" % (head, SLOT)]
+    for i, name in enumerate(lay.slots):
+        target = "__gui_lib_start" if i == 0 else name
+        t.append("\t.globl ___gui_slot_%s\n___gui_slot_%s:\n\tjmp _%s\n\t.balign %d, 0xcc\n" % (name, name, target,
+                                                                                            SLOT))
+    out["jtab.s"] = "".join(t)
+    t = ["# %s\n# The imports (plan 4.3): each a stub that jumps through its slot; the slots in the read-write part (each "
+         "app's own),\n# filled by __gui_lib_start (sdk/gui/shlib.c) from the app's table, past the app's count from "
+         "the fallbacks.\n\t.text\n" % head]
+    for e in lay.imports:
+        t.append("\t.globl _%s\n_%s:\n\tjmp *___imp_%s\n" % (e.name, e.name, e.name))
+    t.append("\t.p2align 2\n\t.globl ___gui_imp_fallback\n___gui_imp_fallback:\n")
+    for e in lay.imports:
+        t.append("\t.long %s\t# %s %s%s\n" % ("___gui_fb_" + e.name if e.fallback else "0", e.name,
+                                              minor_text(e.minor), " " + e.fallback if e.fallback else ""))
+    t.append("\t.globl ___gui_imp_count\n___gui_imp_count:\n\t.long %d\n" % len(lay.imports))
+    t.append("\t.globl ___gui_lib_minor\n___gui_lib_minor:\n\t.long %d\n" % lay.minor[1])
+    t.append("\t.section .gui_imp,\"w\"\n\t.p2align 2\n\t.globl ___gui_imp\n___gui_imp:\n")
+    for e in lay.imports:
+        t.append("___imp_%s:\n\t.long 0\n" % e.name)
+    out["imps.s"] = "".join(t)
+    t = ["# %s\n# The stub's symbols (build/sdk/libguis.a, plan 5.2): each export at its absolute address in GUI.SHL's "
+         "window,\n# a function at its slot, a variable at its place; gui_init's slot by another name (the stub's "
+         "own gui_init calls it).\n" % head]
+    for i, name in enumerate(lay.slots):
+        sym = "___gui_slot_" + name if i == 0 or name == "gui_init" else "_" + name
+        t.append("\t.globl %s\n%s = 0x%08x\n" % (sym, sym, lay.slot(i)))
+    for name, _, addr, _ in lay.vars:
+        t.append("\t.globl _%s\n_%s = 0x%08x\n" % (name, name, addr))
+    out["abs.s"] = "".join(t)
+    t = ["/* %s */\n#define GUI_SHL_NAME \"%s\"\n#define GUI_SHL_MAJOR %d\n#define GUI_SHL_MINOR %d   /* the lists' "
+         "latest: what an app built now needs */\n#define GUI_SHL_SLOTS %d\n#define GUI_SHL_IMPORTS %d\n"
+         "#define GUI_SHL_IMPORT_LIST(X) \\\n" % (head, SHL_NAME, lay.minor[0], lay.minor[1], len(lay.slots),
+                                                 len(lay.imports))]
+    t += ["    X(%s) \\\n" % e.name for e in lay.imports]
+    out["guishl.h"] = "".join(t) + "\n"
+    return out
+
+
+def write_generated(lay, gen):
+    os.makedirs(gen, exist_ok=True)
+    changed = 0
+    for name, text in generated(lay).items():
+        path = os.path.join(gen, name)
+        if os.path.exists(path) and open(path).read() == text:
+            continue
+        with open(path, "w") as f:
+            f.write(text)
+        changed += 1
+    return changed
+
+
+def coff(path):
+    """(bytes, {name: (vaddr, size, file offset)}) of a COFF file's sections"""
+    data = open(path, "rb").read()
+    if len(data) < 20:
+        raise Stop("%s: not a COFF file" % path)
+    magic, nscns, _, symptr, nsyms, opthdr, _ = struct.unpack_from("<HHIIIHH", data, 0)
+    if magic != 0x14C:
+        raise Stop("%s: not an i386 COFF file (magic %04x)" % (path, magic))
+    secs = {}
+    for i in range(nscns):
+        name, _, vaddr, size, scnptr = struct.unpack_from("<8sIIII", data, 20 + opthdr + 40 * i)
+        name = name.rstrip(b"\0").decode("latin-1")
+        if name.startswith("/"):                # (a long name: in the string table after the symbols)
+            strtab = symptr + 18 * nsyms
+            start = strtab + int(name[1:])
+            name = data[start:data.index(b"\0", start)].decode("latin-1")
+        secs[name] = (vaddr, size, scnptr)
+    return data, secs
+
+
+def link_symbols(dj, path):
+    """{name: (nm type, value)} of a linked file's symbols, assembler names (with their _)"""
+    out = {}
+    for line in dj.run("nm", ["-P", path], os.path.basename(path)).splitlines():
+        f = line.split()
+        if len(f) >= 3:
+            out.setdefault(f[0], (f[1], int(f[2], 16)))
+        elif len(f) == 2:
+            out.setdefault(f[0], (f[1], None))
+    return out
+
+
+def map_members(mapfile):
+    """[(archive, member)] the link's map says it took from archives"""
+    out, on = [], False
+    for line in open(mapfile, errors="replace"):
+        if line.startswith("Archive member included"):
+            on = True
+            continue
+        if on and line.strip() and not line[0].isspace():
+            m = re.match(r"(\S+?)\(([^()]+)\)\s*$", line.strip()) or re.match(r"(\S+?)\(([^()]+)\)", line.strip())
+            if not m:
+                break
+            out.append((m.group(1), m.group(2)))
+        elif on and (line.startswith("Discarded") or line.startswith("Memory") or line.startswith("Linker")):
+            break
+    return out
+
+
+def check_link(dj, root, lay, cof, mapfile, rep):
+    """GUI.COF (and its map) held to the plan: nothing undefined, no constructor, nothing of libc.a (fallbacks are
+    copies, not members), the window's parts where shlib.h has them and within 2 MB each, every slot a jump to its
+    export, every variable at its place. (text, data, bss) sizes"""
+    data, secs = coff(cof)
+    syms = link_symbols(dj, cof)
+    for n, (t, _) in sorted(syms.items()):
+        if t == "U":
+            rep.fail("GUI.COF: %s is undefined: neither the toolkit's nor an import (imports.list)" % n)
+    for n in secs:
+        if re.match(r"\.(c|d)tors?\b", n):
+            rep.fail("GUI.COF: a %s section: the toolkit has no constructor or destructor (plan 3.2)" % n)
+    alloc = [n for n in secs if not n.startswith(".debug") and n not in (".stab", ".stabstr")]
+    if sorted(alloc) != [".bss", ".data", ".text"]:
+        rep.fail("GUI.COF: sections %s: .text, .data and .bss only (sdk/gui/shlib.ld)" % ", ".join(sorted(alloc)))
+        return None
+    for archive, member in map_members(mapfile):
+        if os.path.basename(archive) != "libgcc.a":
+            rep.fail("GUI.map: %s of %s linked: nothing of the C library or another archive but libgcc's (plan 4.3: an "
+                     "import, or a fallback)" % (member, os.path.relpath(archive, root) if archive.startswith(root)
+                                                  else archive))
+    (tv, ts, tp), (dv, ds, _), (bv, bs, _) = secs[".text"], secs[".data"], secs[".bss"]
+    if tv != lay.at or dv != lay.data_at:
+        rep.fail("GUI.COF: code at %08x and data at %08x, not GLOS_MOD_AT %08x and GLOS_MOD_DATA_AT %08x" % (
+            tv, dv, lay.at, lay.data_at))
+    if bv != dv + ds:
+        rep.fail("GUI.COF: .bss at %08x, not right after the data (%08x)" % (bv, dv + ds))
+    if ts > lay.part or ds + bs > lay.part:
+        rep.fail("GUI.COF: code %d bytes, data and bss %d: more than a part's %d (plan 2.1)" % (ts, ds + bs, lay.part))
+    text = data[tp:tp + ts]
+    for i, name in enumerate(lay.slots):
+        target = "___gui_lib_start" if i == 0 else "_" + name
+        at = lay.slot(i) - tv
+        want = syms.get(target, (None, None))[1]
+        if at + SLOT > len(text) or text[at] != 0xE9:
+            rep.fail("GUI.COF: slot %d (%s) at %08x is not a jump" % (i, name, lay.slot(i)))
+            continue
+        got = (lay.slot(i) + 5 + struct.unpack_from("<i", text, at + 1)[0]) & 0xFFFFFFFF
+        if want is None or got != want:
+            rep.fail("GUI.COF: slot %d (%s) jumps to %08x, not %s (%s)" % (
+                i, name, got, target[1:], "undefined" if want is None else "%08x" % want))
+    for name, kind, addr, room in lay.vars:
+        t, v = syms.get("_" + name, (None, None))
+        if v != addr:
+            rep.fail("GUI.COF: %s (%s) is at %s, not its place %08x: its definition's section isn't %s.%s "
+                     "(-fdata-sections) or another takes the room" % (
+                         name, kind, "nowhere" if v is None else "%08x" % v, addr,
+                         ".rodata" if kind == "variable ro" else ".data", name))
+    imp = syms.get("___gui_imp", (None, None))[1]
+    if imp is None or not dv + RW_EXPORTS_ROOM <= imp < dv + ds:
+        rep.fail("GUI.COF: the import table (__gui_imp) isn't in the data after the read-write exports")
+    return ts, ds, bs
+
+
+def pack(dj, root, work, lay, cof, out):
+    """GUI.SHL from GUI.COF: shlib.h's header, then the code and the initialised data. The header's fields"""
+    data, secs = coff(cof)
+    (_, ts, tp), (_, ds, dp), (_, bs, _) = secs[".text"], secs[".data"], secs[".bss"]
+    payload = data[tp:tp + ts] + data[dp:dp + ds]
+    if len(payload) != ts + ds:
+        raise Stop("GUI.COF: its code or data is cut short")
+    mac = shl_constants(dj, root)
+    hsize, members = shl_header(dj, root, work)
+    if hsize != mac["GLOS_SHL_HEADER"]:
+        raise Stop("include/glos/shlib.h: struct glos_shl_header is %d bytes, GLOS_SHL_HEADER %d" % (
+            hsize, mac["GLOS_SHL_HEADER"]))
+    stamp = int.from_bytes(hashlib.sha1(SHL_NAME.encode() + bytes(lay.minor) + payload).digest()[:4], "little") or 1
+    fields = {"magic": mac["GLOS_SHL_MAGIC"], "name": SHL_NAME.encode(), "major": lay.minor[0],
+              "minor": lay.minor[1], "at": lay.at, "code": ts, "data": ds, "bss": bs, "exports": len(lay.slots),
+              "imports": len(lay.imports), "stamp": stamp, "crc": zlib.crc32(payload) & 0xFFFFFFFF}
+    head = bytearray(hsize)
+    for n in HEADER_FIELDS:
+        if n not in members:
+            raise Stop("include/glos/shlib.h: struct glos_shl_header has no %s" % n)
+        off, sz = members[n]
+        v = fields[n]
+        if isinstance(v, bytes):
+            if len(v) > sz:
+                raise Stop("GUI.SHL's %s '%s' is longer than its %d bytes" % (n, v.decode(), sz))
+            head[off:off + len(v)] = v
+        else:
+            head[off:off + sz] = v.to_bytes(sz, "little")
+    tmp = out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(bytes(head) + payload)
+    os.replace(tmp, out)
+    return fields
+
+
+def fallbacks(dj, root, lay, gen, exported, rep):
+    """the fallbacks' objects (plan 4.3), in gen/fb: each import after 1.0 has one, a copy of the member of libc.a or
+    libglos.a that defines it with every global it defines renamed __gui_fb_NAME, so that it meets neither the import
+    stubs nor another copy. A copy of the C library's may hold none of its state (data) and call nothing but imports,
+    libgcc's and the toolkit's"""
+    fb = os.path.join(gen, "fb")
+    shutil.rmtree(fb, ignore_errors=True)
+    wanted = [e for e in lay.imports if e.fallback]
+    if not wanted:
+        return []
+    os.makedirs(fb)
+    imported = {"_" + e.name for e in lay.imports}
+    libgcc = {"_" + n for n, t in dj.symbols(dj.lib("libgcc.a")).items() if defined(t)}
+    made, out = {}, []
+    for e in wanted:
+        archive = dj.lib("libc.a") if e.fallback == "libc" else os.path.join(root, "build/sdk/libglos.a")
+        members = {}
+        for line in dj.run("nm", ["-A", "-P", archive], os.path.basename(archive)).splitlines():
+            m = re.match(r".*?\[(.*)\]: (\S+) (\S)", line)
+            if m:
+                members.setdefault(m.group(1), {})[m.group(2)] = m.group(3)
+        member = next((mb for mb, ss in members.items() if ss.get("_" + e.name, "U") in "TD"
+                       and ss.get("_" + e.name) != "U"), None)
+        if member is None:
+            rep.fail("imports.list:%d: %s's fallback is %s, but %s defines no %s" % (e.no, e.name, e.fallback,
+                                                                                    os.path.basename(archive), e.name))
+            continue
+        key = (archive, member)
+        if key in made:
+            continue
+        ss = members[member]
+        if e.fallback == "libc":
+            state = sorted(n for n, t in ss.items() if t in "DdBbCc" and not n.startswith("."))
+            if state:
+                rep.fail("imports.list:%d: %s's fallback (libc.a's %s) has the C library's state: %s" % (
+                    e.no, e.name, member, ", ".join(state)))
+                continue
+        glob_defs = sorted(n for n, t in ss.items() if t.isupper() and t != "U")
+        calls = sorted(n for n, t in ss.items() if t == "U" and n not in imported and n not in libgcc and
+                       n[1:] not in exported and n not in glob_defs)
+        if calls:
+            rep.fail("imports.list:%d: %s's fallback (%s's %s) calls or reads %s: neither imports, libgcc's nor the "
+                     "toolkit's (the C library's state stays the app's, plan 4.3)" % (
+                         e.no, e.name, os.path.basename(archive), member, ", ".join(c[1:] for c in calls)))
+            continue
+        obj = os.path.join(fb, "%s_%s" % (e.fallback, member))
+        p = subprocess.run([dj.tool("ar"), "p", archive, member], env=dj.env, capture_output=True)
+        if p.returncode:
+            raise Stop("%s: can't take %s out" % (archive, member))
+        open(obj, "wb").write(p.stdout)
+        ren = []
+        for n in glob_defs:
+            ren += ["--redefine-sym", "%s=___gui_fb_%s" % (n, n[1:])]
+        dj.run("objcopy", ren + [obj], "the fallback " + member)
+        made[key] = obj
+        out.append(obj)
+    return out
+
+
+def cmd_generate(args, dj, root, work):
+    lay = layout(dj, root)
+    gen = os.path.abspath(args.out or os.path.join(root, "build/sdk/shlib"))
+    n = write_generated(lay, gen)
+    print("mkshlib --generate: %s: %d of %d files written (%d slots, %d variables, %d imports; %d.%d)" % (
+        os.path.relpath(gen, root), n, len(GENERATED), len(lay.slots), len(lay.vars), len(lay.imports),
+        lay.minor[0], lay.minor[1]))
+    return 0
+
+
+def cmd_link(args, dj, root, work):
+    rep = Report()
+    lay = layout(dj, root)
+    shl = os.path.abspath(args.shl or os.path.join(root, "build/sdk/GUI.SHL"))
+    base = os.path.splitext(shl)[0]
+    cof, mapfile = base + ".COF", base + ".map"
+    gen = os.path.abspath(args.out or os.path.join(root, "build/sdk/shlib"))
+    write_generated(lay, gen)
+    if not args.objects:
+        raise Stop("--link: the toolkit's objects (built with -fdata-sections) are named after it")
+    objs = []
+    for s in ("jtab", "imps"):
+        o = os.path.join(gen, s + ".o")
+        dj.run("gcc", ["-c", "-o", o, os.path.join(gen, s + ".s")], s + ".s")
+        objs.append(o)
+    exported = {e for e in lay.slots[1:]} | {v[0] for v in lay.vars}
+    objs += fallbacks(dj, root, lay, gen, exported, rep)
+    for f in (shl, cof, mapfile):
+        if os.path.exists(f):
+            os.remove(f)
+    if rep.problems:
+        print("mkshlib --link: %d problem%s, no %s" % (rep.problems, "" if rep.problems == 1 else "s",
+                                                       os.path.basename(shl)))
+        return 1
+    p = subprocess.run([dj.tool("ld"), "-L", gen, "-T", os.path.join(root, "sdk/gui/shlib.ld"), "-Map", mapfile,
+                        "-o", cof] + [os.path.abspath(o) for o in args.objects] + objs + [dj.lib("libgcc.a")],
+                       env=dj.env, capture_output=True, text=True)
+    if p.returncode:
+        undef = sorted(set(re.findall(r"undefined reference to `_?([^']+)'", p.stderr)))
+        for n in undef:
+            rep.fail("the link: %s is undefined: neither the toolkit's nor an import (imports.list)" % n)
+        if not undef:
+            for line in p.stderr.splitlines()[:8]:
+                rep.fail("the link: " + line.strip().replace(dj.tool("ld") + ": ", ""))
+        for f in (cof, mapfile):
+            if os.path.exists(f):
+                os.remove(f)
+        print("mkshlib --link: the link failed, no %s" % os.path.basename(shl))
+        return 1
+    sizes = check_link(dj, root, lay, cof, mapfile, rep)
+    if rep.problems or not sizes:
+        os.remove(cof)
+        print("mkshlib --link: %d problem%s in the link, no %s" % (rep.problems, "" if rep.problems == 1 else "s",
+                                                                    os.path.basename(shl)))
+        return 1
+    h = pack(dj, root, work, lay, cof, shl)
+    print("mkshlib --link: %s %d.%d: code %d, data %d, bss %d; payload %d, file %d bytes; %d slots, %d imports, "
+          "stamp %08x" % (os.path.relpath(shl, root), h["major"], h["minor"], h["code"], h["data"], h["bss"],
+                          h["code"] + h["data"], os.path.getsize(shl), h["exports"], h["imports"], h["stamp"]))
+    return 0
+
+
+def check_built(dj, root, rep):
+    """--check's part for the built library: build/sdk/GUI.COF and GUI.map, when there and newer than what makes
+    them"""
+    cof, mapfile = os.path.join(root, "build/sdk/GUI.COF"), os.path.join(root, "build/sdk/GUI.map")
+    if not os.path.exists(cof) or not os.path.exists(mapfile):
+        rep.note("link: no build/sdk/GUI.COF (make shlib): the library's link not checked")
+        return
+    makers = [os.path.join(root, p) for p in ("sdk/gui/exports.list", "sdk/gui/imports.list", "sdk/gui/shlib.ld",
+                                              "include/glos/shlib.h")]
+    newer = [p for p in makers if os.path.exists(p) and os.path.getmtime(p) > os.path.getmtime(cof)]
+    if newer:
+        rep.note("link: build/sdk/GUI.COF is older than %s (make shlib): the library's link not checked"
+                 % os.path.relpath(newer[0], root))
+        return
+    try:
+        lay = layout(dj, root)
+    except Stop as e:
+        rep.note("link: %s: the library's link not checked" % e)
+        return
+    sizes = check_link(dj, root, lay, cof, mapfile, rep)
+    if sizes:
+        rep.note("link: build/sdk/GUI.COF: code %d, data %d, bss %d bytes; %d slots, %d imports" % (
+            sizes + (len(lay.slots), len(lay.imports))))
 
 
 # ---- the commands
@@ -727,6 +1235,10 @@ def cmd_check(args, dj, root, work):
                 rep.fail("abi.txt: " + msg)
     except Stop as e:
         rep.fail(str(e))
+    try:
+        check_built(dj, root, rep)
+    except Stop as e:
+        rep.fail(str(e))
     if rep.problems:
         print("mkshlib --check: %d problem%s" % (rep.problems, "" if rep.problems == 1 else "s"))
         return 1
@@ -749,9 +1261,10 @@ def appended_minor(args, *lists):
 
 HEADER_EXPORTS = """\
 # The shared toolkit's exports (docs/v1/shared-toolkit-plan.md 5.2): one line an export, its kind and the minor it
-# came in. APPEND ONLY: an export's place is its slot (functions: 8 bytes each in the jump table at the library's
-# start, in this order) or its variable's place (rw ones at the start of the data, ro ones at the start of the
-# code, each in this order). Made from include/glos/gui.h, gfx.h and cp.h (gcc -aux-info) by
+# came in. APPEND ONLY: an export's place is its slot (functions: 8 bytes each in the jump table, after the code's
+# first 4 KB; slot 0 is the library's own start, this list's functions from slot 1, in this order) or its variable's
+# place (rw ones from the start of the data, ro ones from the start of the code, each in this order, with the room
+# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h and cp.h (gcc -aux-info) by
 # tools/mkshlib.py --append-exports, which appends what is new; tools/mkshlib.py --check holds the tree to it.
 # NAME                          KIND        MINOR
 """
@@ -846,11 +1359,14 @@ def cmd_write_abi(args, dj, root, work):
 
 
 def main():
-    ap = argparse.ArgumentParser(usage="mkshlib.py --check | --append-exports | --append-imports | --write-abi "
-                                       "[options]  (see the file's head)")
+    ap = argparse.ArgumentParser(usage="mkshlib.py --check | --append-exports | --append-imports | --write-abi | "
+                                       "--generate | --link OBJECT... [options]  (see the file's head)")
     cmd = ap.add_mutually_exclusive_group(required=True)
-    for c in ("check", "append-exports", "append-imports", "write-abi"):
+    for c in ("check", "append-exports", "append-imports", "write-abi", "generate", "link"):
         cmd.add_argument("--" + c, dest="cmd", action="store_const", const=c)
+    ap.add_argument("objects", nargs="*")
+    ap.add_argument("--out")
+    ap.add_argument("--shl")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--djgpp", default=os.environ.get("DJGPP_PREFIX") or os.path.expanduser(
         "~/.local/opt/djgpp-gcc1220"))
@@ -866,8 +1382,11 @@ def main():
     os.makedirs(work, exist_ok=True)
     try:
         dj = Djgpp(args.djgpp)
+        if args.objects and args.cmd != "link":
+            raise Stop("objects are --link's alone")
         return {"check": cmd_check, "append-exports": cmd_append_exports, "append-imports": cmd_append_imports,
-                "write-abi": cmd_write_abi}[args.cmd](args, dj, root, work)
+                "write-abi": cmd_write_abi, "generate": cmd_generate, "link": cmd_link}[args.cmd](args, dj, root,
+                                                                                                    work)
     except Stop as e:
         print("mkshlib: FAIL " + str(e))
         return 1

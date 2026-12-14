@@ -76,9 +76,10 @@ OWENV  := env WATCOM=$(WATCOM) INCLUDE=$(WATCOM)/h PATH=$(OWBIN):$(PATH)
 WCC16  := $(OWENV) $(OWBIN)/wcc
 WLINK  := $(OWENV) $(OWBIN)/wlink
 
-.PHONY: glosbench loopa-qemu-serial loopa-qemu-cache loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
+.PHONY: shlib glosbench loopa-qemu-serial loopa-qemu-cache loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader, GLOS's only start: in
                                                 # every install)
+all: shlib                                      # (the shared toolkit, built and checked; no app uses it yet)
 
 help:
 	@sed -n '3,/^[^#]/p' Makefile | grep '^#' | sed 's/^# //'
@@ -341,16 +342,22 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/paint_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/bench_test tests/host/bench_test.c apps/bench/benchrec.c -lm \
 	  && build/host/bench_test
-	@# The shared toolkit's lists and structures (sdk/gui/exports.list, imports.list, abi.txt; docs/v1/shared-toolkit-plan.md
-	@# 5.2-5.4, step S0): the tree held to them (with DJGPP's gcc and nm; the imports against build/sdk's objects when
-	@# they are built and fresh), then the check's own cases on copies (tests/host/shlib).
+	@# The shared toolkit (docs/v1/shared-toolkit-plan.md; steps S0, S1): the library and the stub built (make shlib, with
+	@# DJGPP's tools); the tree held to its lists and structures (sdk/gui/exports.list, imports.list, abi.txt; the imports
+	@# against build/sdk's objects when they are built and fresh) and the library's link to the plan; the check's own
+	@# cases on copies (tests/host/shlib: the lists', the link's, the stub's); GUI.SHL's header read with
+	@# include/glos/shlib.h and doctored copies refused, its sizes printed (tests/host/shlib_test.c).
+	@$(MAKE) -s shlib
 	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
+	  && build/host/shlib_test build/sdk/GUI.SHL
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
 # (tests/gui/NAME.txt) run at 8, 16 and 32 bits, its shots written to build/host/gui/ (the goldens Loop A's
 # gui suites compare with). `make gui-goldens` (in the dev container).
-# (sdk/gui/abi.c isn't the toolkit's: the structures' layouts for tools/mkshlib.py, docs/v1/shared-toolkit-plan.md 5.4)
-GUI_SRCS := $(filter-out sdk/gui/abi.c,$(wildcard sdk/gui/*.c))
+# (sdk/gui/abi.c isn't the toolkit's: the structures' layouts for tools/mkshlib.py, docs/v1/shared-toolkit-plan.md 5.4;
+# shlib.c and stub.c are the shared toolkit's, DJGPP's alone: plan 7, make shlib)
+GUI_SRCS := $(filter-out sdk/gui/abi.c sdk/gui/shlib.c sdk/gui/stub.c,$(wildcard sdk/gui/*.c))
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
 build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
                     tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \
@@ -1550,6 +1557,50 @@ build/sdk/libgui.a: $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos
 	    $(DJCC) -O2 -Wall -Werror -Iinclude -c -o build/sdk/gui/$$(basename $$f .c).o $$f || exit 1; \
 	  done
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ build/sdk/gui/*.o
+# The shared toolkit (docs/v1/shared-toolkit-plan.md 3.2 and 7; step S1). build/sdk/GUI.SHL, the library GLOS maps
+# into apps (its header, include/glos/shlib.h, then its code and initialised data), and build/sdk/GUI.COF, the same
+# link with its symbols (gdb's add-symbol-file, symcrash.py); build/sdk/libguis.a, the stub an app links in place of
+# libgui.a (abs.o: each export's absolute address; stub.o: the import table, the constructor that maps and binds,
+# gui_init). The library's objects: libgui.a's sources and libglos's drawing and code pages compiled as for those, with
+# -fdata-sections (each exported variable a section of its own, which sdk/gui/shlib.ld puts at its place), and
+# sdk/gui/shlib.c. tools/mkshlib.py generates the tables and the link's fragments from sdk/gui/exports.list and
+# imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; no app links the
+# stub yet (S3).
+SHLIB_DIR := build/sdk/shlib
+SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
+              $(foreach f,$(LIBGLOS_GFX),$(SHLIB_DIR)/gfx/$(basename $(notdir $(f))).o) \
+              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS)) $(SHLIB_DIR)/shlib.o
+shlib: build/sdk/GUI.SHL build/sdk/libguis.a
+$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
+$(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
+$(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
+$(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
+# (the library's start runs before its imports are there: nothing in it may become a call of memcpy)
+$(SHLIB_DIR)/shlib.o: sdk/gui/shlib.c
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -ffreestanding -fno-tree-loop-distribute-patterns -Iinclude -c -o $@ $<
+$(SHLIB_DIR)/gen.stamp: sdk/gui/exports.list sdk/gui/imports.list include/glos/shlib.h tools/mkshlib.py
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/mkshlib.py --generate --out $(SHLIB_DIR) > /dev/null
+	$(Q)touch $@
+build/sdk/GUI.SHL: $(SHLIB_OBJS) $(SHLIB_DIR)/gen.stamp sdk/gui/shlib.ld build/sdk/libglos.a   # (libglos: fallbacks)
+	$(Q)python3 tools/mkshlib.py --link --out $(SHLIB_DIR) --shl $@ $(SHLIB_OBJS)
+build/sdk/GUI.COF: build/sdk/GUI.SHL ;
+build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp include/glos/gui.h include/glos/glos.h include/glos/api.h \
+                     include/glos/gfx.h include/glos/shlib.h
+	$(Q)echo "  DJCC    sdk/gui/stub.c"
+	$(Q)$(DJCC) -c -o $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/abs.s
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -Iinclude -I$(SHLIB_DIR) -c -o $(SHLIB_DIR)/stub.o sdk/gui/stub.c
+	$(Q)rm -f $@
+	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/stub.o
 build/dj/PMVGA.EXE: tests/dos/pmvga.c
 	@mkdir -p build/dj
 	$(Q)echo "  DJCC    $<"
