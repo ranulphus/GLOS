@@ -47,6 +47,7 @@
 #include "cli.h"
 #include "../shared/sessions.h"
 #include "../shared/sesslog.h"
+#include "../shared/termsig.h"
 
 enum { S_OFF, S_CONNECTED, S_ASK_HOST, S_ASK_PASSWORD, S_LOGGING_IN, S_OPENING, S_RUNNING, S_SFTP };
 #define NFWD 4                          /* -L's */
@@ -359,9 +360,51 @@ static void tunnels_end(void)
 
 /* ---- the session's stages */
 
+/* (2026-12-14, the Terminal's SFTP pane) SSH.EXE's word to the Terminal its tab is in: where it logged in, or that
+   that session ended (docs/v1/apps/term.md, apps/shared/termsig.h). Only an interactive session's, only with the
+   tab's secret in GLOS_TERM_KEY, signed with it; straight to the terminal (term_raw: not the far side's filtered
+   stream, and not the session's log). A field that would break the word (';', a control character) says none. */
+static char said[17];                   /* the nonce of the word said, "" if none */
+
+static int word_ok(const char *v)
+{
+    for (; *v; v++)
+        if (*v == ';' || (unsigned char)*v < 0x20 || *v == 0x7F)
+            return 0;
+    return 1;
+}
+
+static void tell_terminal(int end)
+{
+    const char *key = getenv("GLOS_TERM_KEY");
+    unsigned char r[8];
+    char n[17], fields[640], mac[TERMSIG_MAC_HEX + 1], word[700];
+    unsigned i;
+    if (!key || (end && !said[0]) || glos_random(r, sizeof r) != 0)
+        return;
+    for (i = 0; i < 8; i++)
+        sprintf(n + 2 * i, "%02x", r[i]);
+    if (end)
+        snprintf(fields, sizeof fields, "ssh-end;n=%s;of=%s", n, said);
+    else if (word_ok(s.host) && word_ok(s.user) && word_ok(s.keyfile) && word_ok(s.fp))
+        snprintf(fields, sizeof fields, "ssh;n=%s;host=%s;port=%u;user=%s;key=%s;hostkey=%s", n, s.host,
+                 (unsigned)(s.port ? s.port : 22), s.user, s.keyfile, s.fp);
+    else
+        return;
+    if (termsig_mac(key, fields, mac) != 0)
+        return;
+    snprintf(word, sizeof word, "\033]7801;%s;mac=%s\007", fields, mac);
+    term_raw(word, (int)strlen(word));
+    if (end)
+        said[0] = 0;
+    else
+        memcpy(said, n, sizeof said);
+}
+
 static void finish(int code)
 {
     if (s.screen) {
+        tell_terminal(1);                       /* (the word that it ended, if one was said) */
         s.screen = 0;
     }
     tunnels_end();
@@ -473,6 +516,8 @@ static void step(void)
             term_printf("ssh: %s: %s refused\r\n", s.host, s.sftp ? "the sftp subsystem" : "the session");
             finish(255);
         } else if (sshc_chan_ok(s.ch) == 1) {
+            if (s.screen)                       /* (logged in, its shell open: the Terminal told where) */
+                tell_terminal(0);
             if (s.sftp) {
                 s.sf = sftpc_new(s.ch, pump, NULL);
                 if (!s.sf || sftpc_start(s.sf, 15000) != 0 || sftpc_realpath(s.sf, ".", s.rcwd, sizeof s.rcwd) != 0) {
