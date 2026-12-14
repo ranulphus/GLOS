@@ -120,7 +120,7 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:ke
               ohci_test:kernel/drv/ohcitd.c ehci_test:kernel/drv/ehcitd.c ems_test:kernel/vm/ems.c vds_test:kernel/vm/vds.c usbser_test:kernel/drv/usbser.c line_test:kernel/drv/lineassign.c \
               cdda_test:kernel/drv/cdda.c cue_test:kernel/drv/cue.c \
               pcialloc_test:kernel/drv/pcialloc.c kslots_test:kernel/mm/kslots.c pstate_test:kernel/wm/pstate.c \
-              hwmon_test:kernel/drv/hwmchip.c mask_test:sdk/config/mask.c
+               hwmon_test:kernel/drv/hwmchip.c mask_test:sdk/config/mask.c shlib_kernel_test:kernel/lib/png.c
 host-test:
 	$(Q)$(DEV) $(MAKE) -s host-test-run
 # N1a's FAT reader against mkfs.fat's, mtools' and fat_format's volumes (docs/v1/native-dos.md): fat-test alone.

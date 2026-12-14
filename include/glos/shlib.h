@@ -5,7 +5,7 @@
  * (kernel/dpmi/shlib.c, MODULES' MAP). Little-endian, as everything GLOS runs on:
  *
  *   offset 0   "GLOSSL1\n"
- *          8   its name, 8 bytes, NUL-padded ("GUI"; an 8-letter name fills them)
+ *          8   its name, 8 bytes, NUL-padded, in capitals ("GUI"; an 8-letter name fills them)
  *          16  major, minor: two 16-bit words
  *          20  at: the segment offset it was linked for, GLOS_MOD_AT
  *          24  code: the read-only part's bytes (its exports, the jump table, code and constants)
@@ -62,5 +62,26 @@ _Static_assert(__builtin_offsetof(struct glos_shl_header, exports) == 36, "shl e
 _Static_assert(__builtin_offsetof(struct glos_shl_header, imports) == 40, "shl imports at 40");
 _Static_assert(__builtin_offsetof(struct glos_shl_header, stamp) == 44, "shl stamp at 44");
 _Static_assert(__builtin_offsetof(struct glos_shl_header, crc) == 48, "shl crc at 48");
+
+/* The header of a file of `bytes` bytes, as the kernel takes it (kernel/dpmi/shlib.c; tests/host/shlib_test.c):
+   0 if it can be mapped, its CRC aside (checked as the payload is read), or a word for why not. The name and the
+   version are the caller's to compare. */
+static inline const char *glos_shl_check(const struct glos_shl_header *h, unsigned bytes)
+{
+    unsigned i;
+
+    for (i = 0; i < GLOS_SHL_MAGIC_LEN; i++)
+        if (h->magic[i] != GLOS_SHL_MAGIC[i])
+            return "magic";
+    if (h->at != GLOS_MOD_AT)
+        return "at";
+    if (!h->code || h->code > GLOS_MOD_PART)
+        return "code";
+    if (h->data > GLOS_MOD_PART || h->bss > GLOS_MOD_PART - h->data)
+        return "data";
+    if (bytes < GLOS_SHL_HEADER || bytes - GLOS_SHL_HEADER != h->code + h->data)
+        return "size";
+    return 0;
+}
 
 #endif

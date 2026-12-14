@@ -9,8 +9,9 @@
 
 static u32 crc_table[256];
 
-static u32 crc(u32 c, const u8 *p, u32 n)
+u32 png_crc32(u32 c, const void *v, u32 n)
 {
+    const u8 *p = v;
     u32 i, k, t;
     if (!crc_table[1])
         for (i = 0; i < 256; i++) {
@@ -38,7 +39,7 @@ static u8 *chunk(u8 *p, const char *type, u32 n)
 {
     be32(p, n);
     memcpy(p + 4, type, 4);
-    be32(p + 8 + n, crc(0, p + 4, n + 4));
+    be32(p + 8 + n, png_crc32(0, p + 4, n + 4));
     return p + 12 + n;
 }
 

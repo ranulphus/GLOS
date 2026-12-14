@@ -14,6 +14,10 @@ struct png {
 #define PNG_BLOCK    65535u             /* the scanline bytes one png_rows() takes at most */
 #define PNG_ROWS_MAX(bytes) ((bytes) + 35)      /* its output: IDAT with the stream's head and tail, IEND */
 
+/* zlib's CRC-32 (the chunks'; also GUI.SHL's payload, kernel/dpmi/shlib.c): crc 0 to begin, the last result to go
+   on with the next bytes. */
+u32 png_crc32(u32 crc, const void *p, u32 n);
+
 /* The head of a w x h picture into out: its length. depth 4 or 8: indexed
    colour, `colours` palette entries in rgb; 24: RGB. */
 u32 png_begin(struct png *p, u32 w, u32 h, int depth, const u8 (*rgb)[3], u32 colours, u8 *out);
