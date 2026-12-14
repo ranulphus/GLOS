@@ -37,7 +37,8 @@ struct remote {
     unsigned port;
     uint8_t host_pk[32];
     char fp[56];
-    int host_new, changed, closed;
+    char pin[56];                       /* (2026-12-14) the key it must have ("SHA256:..."), or "" (remote_open_pinned) */
+    int host_new, changed, closed, pinned_off;
 };
 
 /* ---- the network */
@@ -85,6 +86,11 @@ static int on_hostkey(void *io, const uint8_t pk[32], const char *fp)
     int k = sshc_known(r->known, r->host, r->port, pk);
     memcpy(r->host_pk, pk, 32);
     snprintf(r->fp, sizeof r->fp, "%s", fp);
+    if (r->pin[0] && strcmp(fp, r->pin)) {     /* (2026-12-14: not the computer the session checked: refused before
+                                                   any login, so no password ever goes to it) */
+        r->pinned_off = 1;
+        return -1;
+    }
     if (k == -1) {
         r->changed = 1;
         return -1;
@@ -119,8 +125,28 @@ static int settle(struct remote *r, int while_in)
     return sshc_state(r->c) == while_in || sshc_state(r->c) == SSHC_DEAD ? -1 : 0;
 }
 
+static struct remote *open_pinned(const char *host, unsigned port, const char *user, const char *dir,
+                                  const char *key_file, const char *pin, const struct remote_ui *ui, void *ctx, int *err,
+                                  char *why, unsigned room);
+
 struct remote *remote_open(const char *host, unsigned port, const char *user, const char *dir, const char *key_file,
                            const struct remote_ui *ui, void *ctx, int *err, char *why, unsigned room)
+{
+    return open_pinned(host, port, user, dir, key_file, NULL, ui, ctx, err, why, room);
+}
+
+struct remote *remote_open_pinned(const char *host, unsigned port, const char *user, const char *dir,
+                                  const char *key_file, const char *pin, const struct remote_ui *ui, void *ctx,
+                                  int *err, char *why, unsigned room)
+{
+    return open_pinned(host, port, user, dir, key_file, pin, ui, ctx, err, why, room);
+}
+
+const char *remote_fingerprint(const struct remote *r) { return r->fp; }
+
+static struct remote *open_pinned(const char *host, unsigned port, const char *user, const char *dir,
+                                  const char *key_file, const char *pin, const struct remote_ui *ui, void *ctx, int *err,
+                                  char *why, unsigned room)
 {
     struct remote *r = calloc(1, sizeof *r);
     uint8_t sk[64], pk[32];
@@ -136,6 +162,7 @@ struct remote *remote_open(const char *host, unsigned port, const char *user, co
     if (!r)
         return NULL;
     snprintf(r->host, sizeof r->host, "%s", host);
+    snprintf(r->pin, sizeof r->pin, "%s", pin ? pin : "");
     r->port = port ? port : 22;
     snprintf(r->known, sizeof r->known, "%s\\KNOWNHST.TXT", dir);
     if (key_file && key_file[0])
@@ -164,16 +191,19 @@ struct remote *remote_open(const char *host, unsigned port, const char *user, co
         goto bad;
     *err = REMOTE_E_CONNECT;
     if (settle(r, SSHC_KEX) != 0 || sshc_state(r->c) != SSHC_AUTH) {
-        *err = r->changed ? REMOTE_E_HOSTKEY : REMOTE_E_CONNECT;
+        *err = r->changed || r->pinned_off ? REMOTE_E_HOSTKEY : REMOTE_E_CONNECT;
         if (why) {
-            if (r->changed)
+            if (r->pinned_off)
+                snprintf(why, room, "its key (%s) is not the one the session in this tab checked (%s): this isn't the "
+                         "computer the session is connected to", r->fp, r->pin);
+            else if (r->changed)
                 snprintf(why, room, "its key (%s) is not the one this PC knows it by: refused", r->fp);
             else
                 snprintf(why, room, "%s", sshc_why(r->c)[0] ? sshc_why(r->c) : "it did not answer as an SSH server");
         }
         goto bad;
     }
-    if (r->host_new) {
+    if (r->host_new && !r->pin[0]) {            /* (pinned: the key is the one the session checked; never asked) */
         *err = REMOTE_E_HOSTKEY;
         if (!ui || !ui->new_host || !ui->new_host(ctx, host, r->fp)) {
             if (why)

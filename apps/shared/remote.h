@@ -33,6 +33,13 @@ struct remote;
    where it gave some). */
 struct remote *remote_open(const char *host, unsigned port, const char *user, const char *dir, const char *key_file,
                            const struct remote_ui *ui, void *ctx, int *err, char *why, unsigned room);
+/* (2026-12-14, the Terminal's SFTP pane) ... the host's key pinned: pin ("SHA256:...", the key the tab's SSH session
+   checked) must be the one it has, else REMOTE_E_HOSTKEY before any login (no password goes to another computer),
+   and a host this PC hasn't met is never asked about (its key is the session's). pin NULL or "": remote_open's. */
+struct remote *remote_open_pinned(const char *host, unsigned port, const char *user, const char *dir,
+                                  const char *key_file, const char *pin, const struct remote_ui *ui, void *ctx,
+                                  int *err, char *why, unsigned room);
+const char *remote_fingerprint(const struct remote *r);  /* the key it met ("SHA256:...") */
 void remote_close(struct remote *r);
 const char *remote_home(const struct remote *r);        /* where a login begins ("/home/ross"), "/" if not told */
 const char *remote_why(const struct remote *r);         /* the last failure, in the other side's words */
