@@ -1,0 +1,26 @@
+#host-only (the host's made-up PCI functions and parallel ports: Loop A's are its PC's own, and monitor.txt masks them)
+# Monitor's Devices page (apps/monitor; docs/v1/apps/task-manager.md): the PCI functions under their kinds, each
+# with its IDs, its interrupt and who keeps it (GLOS, DOS, quiet: SYS's STAT PCI), and the parallel ports with
+# their printers' state (STAT PRINTERS: the shim's LPT1 ready, LPT2 out of paper). The one chosen in words under
+# the tree: a kind, a function GLOS keeps, the quiet sound card, a port.
+run MONITOR.EXE
+wait "Monitor"
+printers 2
+key ctrl+shift+tab
+pause 1000
+shot devices "Monitor" 0 342 560 18
+key tab
+key down
+shot device-kind "Monitor" 0 342 560 18
+key down
+shot device-vga "Monitor" 0 342 560 18
+key down down down
+shot device-quiet "Monitor" 0 342 560 18
+key end
+shot device-port "Monitor" 0 342 560 18
+key alt+f4
+gone "Monitor"
+expect MONITOR has class Display
+expect MONITOR has class Bridges
+expect MONITOR devices pci=9 ports=2
+expect MONITOR end

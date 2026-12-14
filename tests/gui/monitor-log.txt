@@ -1,0 +1,48 @@
+#host-only (`log`: lines added to the host's made-up log; Loop A's log is its PC's own, and monitor.txt masks it)
+# Monitor's Log page (apps/monitor; docs/v1/apps/task-manager.md): GLOS's log, followed (SYS's LOG with follow:
+# GLOS_EV_LOG) while the page shows, a line added shown at once; lines added while another page shows, shown when
+# it is back. The warnings alone (WARN), then the lines with a word (usb); Copy; Find.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab ctrl+tab ctrl+tab
+pause 500
+shot log "Monitor" 0 342 560 18
+log GLOS-WARN mga-reset when=idle resets=1
+pause 500
+shot log-followed "Monitor" 0 342 560 18
+key ctrl+tab
+log GLOS-NET link up speed=100
+log GLOS-USB port=1 addr=5 is=keyboard
+key ctrl+shift+tab
+pause 500
+shot log-back "Monitor" 0 342 560 18
+key alt+h
+key down
+pause 500
+shot log-warnings "Monitor" 0 342 560 18
+key alt+l
+type usb
+pause 500
+shot log-usb "Monitor" 0 342 560 18
+key alt+h
+key up
+pause 500
+key alt+c
+key alt+f
+wait "Find"
+type addr=
+key enter
+pause 500
+shot log-find "Monitor" 0 342 560 18
+key esc
+gone "Find"
+key alt+f4
+gone "Monitor"
+expect MONITOR log 10 of 10
+expect MONITOR log 12 of 12
+expect MONITOR log 3 of 12
+expect MONITOR log 1 of 12
+expect MONITOR log 4 of 12
+expect MONITOR copied 4 lines
+expect MONITOR find addr= found
+expect MONITOR end

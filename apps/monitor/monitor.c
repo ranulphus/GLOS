@@ -1,32 +1,42 @@
-/* MONITOR: what GLOS is doing (PRD §10.6; docs/milestones-m9.md step G),
- * from SYS's STAT and PROGRAMS, again every second:
+/* MONITOR: what GLOS is doing (PRD §10.6; docs/milestones-m9.md step G), from SYS's STAT and PROGRAMS, again every
+ * second; growing into the task manager of docs/v1/apps/task-manager.md (its "As built" says how far):
  *
- *   Programs      the apps and the jobs: the processor's share each has now
- *                 (over the last look's second) and the
- *                 time each has had, its memory and windows; End ends one
- *                 (SYS's KILL); Switch To puts its window in front, with the
- *                 keyboard. Ctrl+Alt+Del's task list (MONITOR -tasks).
- *   Performance   the processor's use over the last minute, memory, the
- *                 network's frames
+ *   Programs      the apps and the jobs: the processor's share each has now (over the last look's second) and the
+ *                 time each has had, its memory and windows, sorted by any column (its head pressed, again: the
+ *                 other way); End ends one (SYS's KILL); Switch To puts its window in front, with the keyboard
+ *                 (Enter too); Details shows its figures. The three are a row's context menu as well.
+ *                 Ctrl+Alt+Del's task list (MONITOR -tasks).
+ *   Performance   the processor's use and the network's frames in and out, over the last minute (a point a
+ *                 second) or the last hour (a point each ten seconds); memory in its parts: GLOS's own image, its
+ *                 heap, the programs', the disk cache's (given back the moment anything needs it), free
  *   System        GLOS, the machine, the screen, the sound, the network
- *   Log           GLOS's log's last lines
- *   Services      the background apps ([services] run): each one's state and
- *                 how often it was started again; Stop and Start (the shell's
- *                 SERVICES, run for it)
- *   Windows       the apps' windows, front to back: each one's program, its
- *                 state and size; Go To puts one in front, with the keyboard
+ *   Log           GLOS's log, followed as it grows: every line or the warnings, those with a word; Find, Copy
+ *                 (monlog.c)
+ *   Services      the background apps ([services] run): each one's state and how often it was started again; Stop
+ *                 and Start (the shell's SERVICES, run for it)
+ *   Windows       the apps' windows, front to back: each one's program, its state and size; Go To puts one in
+ *                 front, with the keyboard
+ *   Startup       the programs started with the desktop ([desktop] start), each ticked or not (monstart.c)
+ *   Devices       the PCI functions and who keeps each, the parallel ports and their printers (mondev.c)
  *
  * "MONITOR ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <glos/gui.h>
+#include "monitor.h"
 
-#define SAMPLES 60
+#define SAMPLES 60                      /* the last minute: a point a second */
+#define HOUR_POINTS 360                 /* the last hour: a point ... */
+#define HOUR_STEP 10000                 /* ... each ten seconds */
+
+enum { T_PROGRAMS, T_PERFORMANCE, T_SYSTEM, T_LOG, T_SERVICES, T_WINDOWS, T_STARTUP, T_DEVICES };
+enum { C_SWITCH = 1, C_END, C_DETAILS };        /* (a program's context menu: the window's commands) */
 
 static struct gui_window *win;
-static struct gui_widget *tabs, *list, *graph, *mem_bar, *mem_text, *net_text, *log_ed, *status;
+static struct gui_widget *tabs, *list, *status;
+static struct gui_menu *prog_menu;
+static struct gui_widget *cpu_graph[2], *net_graph[2], *mem_view, *mem_text, *net_text;  /* (the minute's, the hour's) */
 static struct gui_widget *sysval[12];
 static struct gui_widget *svc_list, *svc_note;
 static char svc_name[16][16];                   /* the services listed, by row */
@@ -39,7 +49,10 @@ static struct glos_sys_system sys, last;
 static struct glos_sys_memory mem;
 static struct glos_version ver;
 static int have_last;
+static struct { unsigned at, busy, idle, rx, tx; int have; } hour0;    /* where the hour's point being gathered began */
 static struct glos_program progs[96];
+static unsigned shares[96];                     /* each program's share of the processor now (its place in progs) */
+static unsigned nprogs;                         /* (how many progs has) */
 static int napps;
 static char seen[32][16];                       /* the programs it has said it saw (stdout, for the suite) */
 static int nseen;
@@ -56,6 +69,35 @@ static void line_text(char *b, size_t room, unsigned kb)
         snprintf(b, room, GUI_T("%u KB"), kb);
 }
 
+/* ---- Programs */
+
+static const char *state_text(const struct glos_program *a)
+{
+    return a->kind == GLOS_PROG_JOB ? GUI_T(job_states[a->state < 5 ? a->state : 4])
+                                    : a->state ? GUI_T("Paused") : GUI_T("Running");
+}
+
+/* The list's order: by a column's figures (a head pressed; the toolkit sorts the rows by this), else GLOS's own
+   (col -1). Rows that are the same by the column keep GLOS's order. */
+static int by_column(struct gui_widget *w, int ra, int rb, int col)
+{
+    size_t ia = (size_t)gui_list_user(w, ra), ib = (size_t)gui_list_user(w, rb);
+    const struct glos_program *a = &progs[ia], *b = &progs[ib];
+    unsigned x, y;
+    switch (col) {
+    case 0: return strcmp(a->name, b->name);
+    case 1: x = a->kind, y = b->kind; break;
+    case 2: x = a->id, y = b->id; break;
+    case 3: x = shares[ia], y = shares[ib]; break;
+    case 4: x = a->busy_ms, y = b->busy_ms; break;
+    case 5: x = a->mem_kb, y = b->mem_kb; break;
+    case 6: x = a->windows, y = b->windows; break;
+    case 7: return strcmp(state_text(a), state_text(b));
+    default: x = (unsigned)ia, y = (unsigned)ib; break;
+    }
+    return (x > y) - (x < y);
+}
+
 /* What each app had of the processor at the last look, for its share since (a look within half a second of the
    last one, a tab's change, shows the shares again as they were). */
 static struct { unsigned id, busy, share; } was[96];
@@ -64,19 +106,25 @@ static unsigned was_at;
 
 static void fill_programs(void)
 {
-    int o, keep = gui_list_get(list), r, k;
-    unsigned n = 0, now = glos_ticks(), dt = now - was_at;
+    int o, r = gui_list_get(list), k;
+    unsigned n = 0, now = glos_ticks(), dt = now - was_at, keep_kind = 2, keep_id = 0;
     int again = was_at && dt < 500;
+    if (r >= 0) {                               /* (the one chosen stays chosen, wherever it is now) */
+        keep_kind = progs[(size_t)gui_list_user(list, r)].kind;
+        keep_id = progs[(size_t)gui_list_user(list, r)].id;
+    }
     r = glos_programs(progs, sizeof progs, &n);
     if (r != 0 && r != GLOS_E_ROOM)
         n = 0;
+    nprogs = n < 96 ? n : 96;
     gui_list_clear(list);
     napps = 0;
     for (o = 0; o < (int)n; o++) {
         const struct glos_program *a = &progs[o];
-        char id[12], use[8], cpu[16], mem[16], wins[8], state[16];
+        char id[12], use[8], cpu[16], mem_t[16], wins[8], state[16];
         const char *cells[8];
         unsigned share = 0;
+        shares[o] = 0;
         if (a->kind == GLOS_PROG_JOB && a->state == GLOS_JS_APP)
             continue;                           /* (a job whose program is an app: the app's row is it) */
         use[0] = 0;
@@ -92,36 +140,287 @@ static void fill_programs(void)
         }
         snprintf(id, sizeof id, "%u", a->id);
         snprintf(cpu, sizeof cpu, "%u.%u s", a->busy_ms / 1000, a->busy_ms % 1000 / 100);
-        line_text(mem, sizeof mem, a->mem_kb);
+        line_text(mem_t, sizeof mem_t, a->mem_kb);
         snprintf(wins, sizeof wins, "%u", a->windows);
-        snprintf(state, sizeof state, "%s", a->kind == GLOS_PROG_JOB ? GUI_T(job_states[a->state < 5 ? a->state : 4])
-                                            : a->state ? GUI_T("Paused") : GUI_T("Running"));
+        snprintf(state, sizeof state, "%s", state_text(a));
         cells[0] = a->name, cells[1] = GUI_T(kinds[a->kind == GLOS_PROG_JOB]), cells[2] = id, cells[3] = use;
-        cells[4] = cpu, cells[5] = mem, cells[6] = wins, cells[7] = state;
+        cells[4] = cpu, cells[5] = mem_t, cells[6] = wins, cells[7] = state;
         gui_list_add(list, cells, NULL, (void *)(size_t)o);
         napps++;
-        progs[o].by = share;                    /* (kept for the next look, below: `by` is not shown) */
-        {
-            int k;
-            for (k = 0; k < nseen && strcmp(seen[k], a->name); k++)
-                ;
-            if (k == nseen && nseen < 32) {
-                snprintf(seen[nseen++], sizeof *seen, "%s", a->name);
-                printf("MONITOR has %s\n", a->name);
-                fflush(stdout);
-            }
+        shares[o] = share;
+        for (k = 0; k < nseen && strcmp(seen[k], a->name); k++)
+            ;
+        if (k == nseen && nseen < 32) {
+            snprintf(seen[nseen++], sizeof *seen, "%s", a->name);
+            printf("MONITOR has %s\n", a->name);
+            fflush(stdout);
         }
     }
-    if (keep >= 0 && keep < napps)
-        gui_list_set(list, keep);
+    gui_list_resort(list);                      /* (by the column chosen, if one is) */
+    for (r = 0; r < napps; r++)
+        if (progs[(size_t)gui_list_user(list, r)].kind == keep_kind && progs[(size_t)gui_list_user(list, r)].id == keep_id)
+            gui_list_set(list, r);
     if (!again) {                               /* what each has had by now, for the next look */
         nwas = 0;
         for (o = 0; o < (int)n && nwas < 96; o++)
             if (progs[o].kind != GLOS_PROG_JOB)
-                was[nwas].id = progs[o].id, was[nwas].busy = progs[o].busy_ms, was[nwas++].share = progs[o].by;
+                was[nwas].id = progs[o].id, was[nwas].busy = progs[o].busy_ms, was[nwas++].share = shares[o];
         was_at = now ? now : 1;
     }
 }
+
+/* The program chosen in the list (a copy: the list is filled again while a question is up): 0, or -1 if none. */
+static int chosen_program(struct glos_program *a, unsigned *share)
+{
+    int r = gui_list_get(list);
+    if (r < 0)
+        return -1;
+    *a = progs[(size_t)gui_list_user(list, r)];
+    if (share)
+        *share = shares[(size_t)gui_list_user(list, r)];
+    return 0;
+}
+
+static void end_task(struct gui_widget *w, int what)
+{
+    struct glos_program a;
+    char q[120];
+    (void)w, (void)what;
+    if (chosen_program(&a, NULL) != 0)
+        return;
+    snprintf(q, sizeof q, GUI_T("End %s? What it hasn't saved is lost."), a.name);
+    if (gui_message(win, GUI_T("End Program"), q, GUI_MB_YESNO) != GUI_YES)
+        return;
+    if (glos_sys_kill(a.kind == GLOS_PROG_JOB ? GLOS_KILL_JOB : GLOS_KILL_APP, a.id) != 0)
+        gui_message(win, GUI_T("End Program"), GUI_T("It couldn't be ended."), GUI_MB_OK);
+    else
+        printf("MONITOR ended %s\n", a.name);
+    fflush(stdout);
+    fill_programs();
+}
+
+/* Switch To: the chosen program's window (its first, front to back) in front, with the keyboard. */
+static void switch_to(struct gui_widget *w, int what)
+{
+    static struct glos_win_info wins[8];
+    struct glos_program a;
+    unsigned n = 0;
+    char t[96];
+    (void)w, (void)what;
+    if (chosen_program(&a, NULL) != 0)
+        return;
+    memset(wins, 0, sizeof wins);
+    if (a.kind == GLOS_PROG_JOB || (glos_windows(a.id, wins, 8, &n) != 0 && glos_error() != GLOS_E_ROOM) || !n) {
+        snprintf(t, sizeof t, GUI_T("%s has no window to switch to."), a.name);
+        gui_set_text(status, t);
+        return;
+    }
+    if (glos_focus_id(wins[0].id) != 0) {
+        gui_message(win, GUI_T("Switch To"), GUI_T("GLOS couldn't bring its window forward."), GUI_MB_OK);
+        return;
+    }
+    printf("MONITOR switched %s\n", a.name);
+    fflush(stdout);
+}
+
+static void details_ok(struct gui_widget *w, int what)
+{
+    (void)what;
+    gui_end_modal(w->win, GUI_OK);
+}
+
+/* Details: the chosen program's figures, as they were when asked for, in a dialog of their own. */
+static void details(struct gui_widget *w, int what)
+{
+    static struct glos_win_info wins[4];
+    struct glos_program a;
+    struct gui_window *d;
+    struct gui_widget *box, *form, *row;
+    unsigned share = 0, n = 0, i;
+    char t[10][80], by[24];
+    const char *labels[10];
+    int k = 0;
+    (void)w, (void)what;
+    if (chosen_program(&a, &share) != 0)
+        return;
+    snprintf(by, sizeof by, "%s", a.by ? "" : GUI_T("GLOS itself"));
+    for (i = 0; a.by && i < nprogs; i++)
+        if (progs[i].kind == GLOS_PROG_APP && progs[i].id == a.by)
+            snprintf(by, sizeof by, "%s", progs[i].name);
+    if (a.by && !by[0])
+        snprintf(by, sizeof by, GUI_T("app %u (ended)"), a.by);
+    labels[k] = GUI_T("Program:"), snprintf(t[k++], 80, "%s", a.name);
+    labels[k] = GUI_T("Kind:"), snprintf(t[k++], 80, "%s", a.kind == GLOS_PROG_JOB ? GUI_T("a job (a DOS program)")
+                                                                                  : GUI_T("an app"));
+    labels[k] = a.kind == GLOS_PROG_JOB ? GUI_T("Job:") : GUI_T("Id:"), snprintf(t[k++], 80, "%u", a.id);
+    labels[k] = GUI_T("Started by:"), snprintf(t[k++], 80, "%s", by);
+    if (a.kind != GLOS_PROG_JOB && a.job)
+        labels[k] = GUI_T("Began as:"), snprintf(t[k++], 80, GUI_T("job %u"), a.job);
+    labels[k] = GUI_T("State:"), snprintf(t[k++], 80, "%s", state_text(&a));
+    if (a.kind != GLOS_PROG_JOB) {
+        char m[16];
+        labels[k] = GUI_T("Processor:"), snprintf(t[k++], 80, GUI_T("%u.%u s in all, %u%% now"), a.busy_ms / 1000,
+                                                    a.busy_ms % 1000 / 100, share);
+        line_text(m, sizeof m, a.mem_kb);
+        labels[k] = GUI_T("Memory:"), snprintf(t[k++], 80, "%s", m);
+        memset(wins, 0, sizeof wins);
+        if (glos_windows(a.id, wins, 4, &n) != 0 && glos_error() != GLOS_E_ROOM)
+            n = 0;
+        labels[k] = GUI_T("Windows:"), snprintf(t[k++], 80, "%u", a.windows);
+    }
+    d = gui_window(GUI_T("Program Details"), 300, 200, GUI_W_DIALOG);
+    d->owner = win;
+    box = gui_vbox(d->root, 8, 10);
+    form = gui_form(box);
+    for (i = 0; i < (unsigned)k; i++)
+        gui_label(gui_row(form, labels[i], NULL), t[i]);
+    for (i = 0; i < n && i < 4; i++)            /* (its windows' titles, front to back) */
+        gui_label(gui_row(form, "", NULL), wins[i].title);
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("OK"), details_ok, 0)->flags |= GUI_DEFAULT | GUI_CANCEL;
+    printf("MONITOR details %s\n", a.name);
+    fflush(stdout);
+    gui_modal(d);
+}
+
+/* A program's context menu (the right button on its row, the Menu key): Switch To for an app alone. Enter, or a
+   double click: Switch To. */
+static void list_on(struct gui_widget *w, int what)
+{
+    struct glos_program a;
+    int ok = chosen_program(&a, NULL) == 0;
+    (void)w;
+    if (what == GUI_ON_CONTEXT) {
+        gui_menu_enable(prog_menu, C_SWITCH, ok && a.kind != GLOS_PROG_JOB);
+        gui_menu_enable(prog_menu, C_END, ok);
+        gui_menu_enable(prog_menu, C_DETAILS, ok);
+    } else if (what == GUI_ON_ACTIVATE) {
+        switch_to(NULL, 0);
+    }
+}
+
+static void command(struct gui_window *w, int id)
+{
+    (void)w;
+    if (id == C_SWITCH)
+        switch_to(NULL, 0);
+    else if (id == C_END)
+        end_task(NULL, 0);
+    else if (id == C_DETAILS)
+        details(NULL, 0);
+}
+
+/* ---- Performance */
+
+static int per_second(unsigned d, unsigned ms)
+{
+    return ms ? (int)(((unsigned long long)d * 1000 + ms / 2) / ms) : (int)d;
+}
+
+/* The hour's graphs: a point once ten seconds have passed since the last, the processor's use and the frames a
+   second over those seconds. */
+static void hour_point(void)
+{
+    unsigned dt = sys.uptime_ms - hour0.at;
+    if (hour0.have && dt < HOUR_STEP)
+        return;
+    if (hour0.have) {
+        unsigned b = sys.busy_ms - hour0.busy, i = sys.idle_ms - hour0.idle;
+        int pct = b + i ? (int)((unsigned long long)b * 100 / (b + i)) : 0, fr[2];
+        fr[0] = per_second(sys.net_rx - hour0.rx, dt), fr[1] = per_second(sys.net_tx - hour0.tx, dt);
+        gui_graph_add(cpu_graph[1], &pct);
+        gui_graph_add(net_graph[1], fr);
+    }
+    hour0.at = sys.uptime_ms, hour0.busy = sys.busy_ms, hour0.idle = sys.idle_ms;
+    hour0.rx = sys.net_rx, hour0.tx = sys.net_tx, hour0.have = 1;
+}
+
+static void span_changed(struct gui_widget *w, int what)
+{
+    int h = gui_value(w) == 1, k;
+    if (what != GUI_ON_SELECT)
+        return;
+    for (k = 0; k < 2; k++) {
+        gui_visible(cpu_graph[k], k == h);
+        gui_visible(net_graph[k], k == h);
+    }
+    printf("MONITOR span %s\n", h ? "hour" : "minute");
+    fflush(stdout);
+}
+
+/* Memory in its parts: GLOS's image, its heap, the programs' (the rest of what is used), the disk cache's (of what
+   is free: it gives its own back) and the free. */
+static const struct { const char *name; unsigned rgb; } parts[5] = {
+    { GUI_N("Kernel"), 0x9030B0u }, { GUI_N("Heap"), 0xD04020u }, { GUI_N("Programs"), 0x2060D0u },
+    { GUI_N("Cache"), 0x20A040u }, { GUI_N("Free"), GFX_NONE } };
+
+static void mem_parts(unsigned kb[5])
+{
+    unsigned used = mem.total_kb > mem.free_kb ? mem.total_kb - mem.free_kb : 0, own = mem.kernel_kb + mem.heap_kb;
+    kb[0] = mem.kernel_kb, kb[1] = mem.heap_kb;
+    kb[2] = used > own ? used - own : 0;
+    kb[3] = mem.cache_kb < mem.free_kb ? mem.cache_kb : mem.free_kb;
+    kb[4] = mem.free_kb - kb[3];
+}
+
+/* Under the bar, each part named with its size, as many to a line as fit the width w from x0 (drawn when s isn't
+   NULL): the lines they take. */
+static int mem_names(struct gfx_surface *s, int x0, int y, int w)
+{
+    struct gfx_rect sw;
+    unsigned kb[5];
+    int k, lx = x0, lines = 1;
+    char t[48], v[16];
+    mem_parts(kb);
+    for (k = 0; k < 5; k++) {
+        int iw;
+        line_text(v, sizeof v, kb[k]);
+        snprintf(t, sizeof t, "%s %s", GUI_T(parts[k].name), v);
+        iw = 11 + gui_text_w(gui_font, t);
+        if (lx > x0 && lx + iw > x0 + w)        /* (the large text, a narrow window: the rest on another line) */
+            lx = x0, y += gui_font->height, lines++;
+        if (s) {
+            sw.x = lx, sw.y = y + (gui_font->height - 8) / 2, sw.w = 8, sw.h = 8;
+            if (parts[k].rgb != GFX_NONE)
+                gfx_fill(s, sw.x, sw.y, sw.w, sw.h, parts[k].rgb);
+            else
+                gui_draw_field(s, &sw, 1);
+            gfx_text(s, lx + 11, y, gui_font, t, -1, GUI_TEXT);
+        }
+        lx += iw + 14;
+    }
+    return lines;
+}
+
+/* A bar of the parts, each in its colour (the free one the bar's own ground), and their names under it. */
+static void mem_draw(struct gui_widget *w, struct gfx_surface *s)
+{
+    struct gfx_rect bar = w->r;
+    unsigned kb[5], all;
+    int k, x;
+    mem_parts(kb);
+    all = kb[0] + kb[1] + kb[2] + kb[3] + kb[4];
+    bar.h = 14;
+    gui_draw_field(s, &bar, 1);
+    for (k = 0, x = bar.x + 1; k < 4 && all; k++) {
+        int wk = (int)((unsigned long long)kb[k] * (unsigned)(bar.w - 2) / all);
+        gfx_fill(s, x, bar.y + 1, wk, bar.h - 2, parts[k].rgb);
+        x += wk;
+    }
+    mem_names(s, w->r.x, bar.y + bar.h + 3, w->r.w);
+}
+
+/* The bar's height and its names' lines, for the width it has now (a look each second: a theme's text, the window
+   sized). */
+static void mem_height(void)
+{
+    int h = 14 + 3 + mem_names(NULL, 0, 0, mem_view->r.w > 0 ? mem_view->r.w : 10000) * gui_font->height;
+    if (mem_view->ph != h)
+        gui_size(mem_view, 0, h);
+}
+
+/* ---- System */
 
 static void fill_system(void)
 {
@@ -169,100 +468,39 @@ static void sample(void *arg)
         || glos_sys_stat(GLOS_STAT_MEMORY, &mem, sizeof mem, 0, 0) != 0)
         return;
     if (have_last) {
-        unsigned b = sys.busy_ms - last.busy_ms, i = sys.idle_ms - last.idle_ms;
-        int pct = b + i ? (int)(b * 100 / (b + i)) : 0;
-        gui_graph_add(graph, &pct);
+        unsigned b = sys.busy_ms - last.busy_ms, i = sys.idle_ms - last.idle_ms, dt = sys.uptime_ms - last.uptime_ms;
+        int pct = b + i ? (int)(b * 100 / (b + i)) : 0, fr[2];
+        fr[0] = per_second(sys.net_rx - last.net_rx, dt), fr[1] = per_second(sys.net_tx - last.net_tx, dt);
+        gui_graph_add(cpu_graph[0], &pct);
+        gui_graph_add(net_graph[0], fr);
         snprintf(t, sizeof t, GUI_T("Processor %d%%   Memory %u KB of %u KB used"), pct, mem.total_kb - mem.free_kb,
                  mem.total_kb);
         gui_set_text(status, t);
-        snprintf(t, sizeof t, GUI_T("%u frames in, %u out a second"), sys.net_rx - last.net_rx,
-                 sys.net_tx - last.net_tx);
+        snprintf(t, sizeof t, GUI_T("%d frames in, %d out a second"), fr[0], fr[1]);
         gui_set_text(net_text, t);
     }
+    hour_point();
     last = sys;
     have_last = 1;
-    gui_progress_set(mem_bar, (int)((mem.total_kb - mem.free_kb) / 64), (int)(mem.total_kb / 64 ? mem.total_kb / 64 : 1));
     {
         char used[16], all[16];
         line_text(used, sizeof used, mem.total_kb - mem.free_kb);
         line_text(all, sizeof all, mem.total_kb);
-        snprintf(t, sizeof t, GUI_T("%s of %s"), used, all);
+        snprintf(t, sizeof t, GUI_T("%s of %s used"), used, all);
         gui_set_text(mem_text, t);
     }
+    gui_damage(mem_view);
+    mem_height();
     fill_system();
-    if (gui_tabs_get(tabs) == 0)
-        fill_programs();
-    if (gui_tabs_get(tabs) == 4)
-        fill_services();
-    if (gui_tabs_get(tabs) == 5)
-        fill_windows();
+    switch (gui_tabs_get(tabs)) {
+    case T_PROGRAMS: fill_programs(); break;
+    case T_SERVICES: fill_services(); break;
+    case T_WINDOWS: fill_windows(); break;
+    case T_DEVICES: devices_poll(0); break;
+    }
 }
 
-static void end_task(struct gui_widget *w, int what)
-{
-    int r = gui_list_get(list);
-    struct glos_program a;                      /* (a copy: the list is filled again while the question is up) */
-    char q[120];
-    (void)w, (void)what;
-    if (r < 0)
-        return;
-    a = progs[(size_t)gui_list_user(list, r)];
-    snprintf(q, sizeof q, GUI_T("End %s? What it hasn't saved is lost."), a.name);
-    if (gui_message(win, GUI_T("End Program"), q, GUI_MB_YESNO) != GUI_YES)
-        return;
-    if (glos_sys_kill(a.kind == GLOS_PROG_JOB ? GLOS_KILL_JOB : GLOS_KILL_APP, a.id) != 0)
-        gui_message(win, GUI_T("End Program"), GUI_T("It couldn't be ended."), GUI_MB_OK);
-    else
-        printf("MONITOR ended %s\n", a.name);
-    fflush(stdout);
-    fill_programs();
-}
-
-/* Switch To: the chosen program's window (its first, front to back) in front, with the keyboard. */
-static void switch_to(struct gui_widget *w, int what)
-{
-    static struct glos_win_info wins[8];
-    struct glos_program a;
-    unsigned n = 0;
-    int r = gui_list_get(list);
-    char t[96];
-    (void)w, (void)what;
-    if (r < 0)
-        return;
-    a = progs[(size_t)gui_list_user(list, r)];
-    memset(wins, 0, sizeof wins);
-    if (a.kind == GLOS_PROG_JOB || (glos_windows(a.id, wins, 8, &n) != 0 && glos_error() != GLOS_E_ROOM) || !n) {
-        snprintf(t, sizeof t, GUI_T("%s has no window to switch to."), a.name);
-        gui_set_text(status, t);
-        return;
-    }
-    if (glos_focus_id(wins[0].id) != 0) {
-        gui_message(win, GUI_T("Switch To"), GUI_T("GLOS couldn't bring its window forward."), GUI_MB_OK);
-        return;
-    }
-    printf("MONITOR switched %s\n", a.name);
-    fflush(stdout);
-}
-
-static void refresh_log(struct gui_widget *w, int what)
-{
-    static char buf[8192];                      /* the log's last lines: read to its end, the newest kept */
-    unsigned pos = 0, next = 0, have = 0;
-    int n;
-    (void)w, (void)what;
-    while ((n = glos_sys_log(pos, buf + have, sizeof buf - have, &next, 0)) > 0) {
-        have += (unsigned)n;
-        pos = next;
-        if (have == sizeof buf) {               /* full: the older half goes, from a line's start */
-            char *p = memchr(buf + sizeof buf / 2, '\n', sizeof buf / 2);
-            unsigned cut = p ? (unsigned)(p + 1 - buf) : sizeof buf / 2;
-            memmove(buf, buf + cut, have - cut);
-            have -= cut;
-        }
-    }
-    gui_editor_set(log_ed, buf, have);
-    gui_editor_command(log_ed, GUI_CMD_END);
-}
+/* ---- Services */
 
 /* The background apps, from glos services' lines (SYS's STAT):
    service NAME running|waiting|stopped|refused seq=N restarts=N code=N "command line" */
@@ -325,6 +563,8 @@ static void svc_ask(struct gui_widget *w, int what)
     fflush(stdout);
 }
 
+/* ---- Windows */
+
 /* The Windows page: the apps' ordinary windows that are shown or minimised, front to back, each its program's
    name (PROGRAMS'), how it is shown and its client area's size. */
 static void fill_windows(void)
@@ -379,17 +619,28 @@ static void win_go(struct gui_widget *w, int what)
     fflush(stdout);
 }
 
+/* ---- the window */
+
 static void tab_changed(struct gui_widget *w, int what)
 {
     (void)what;
-    if (gui_tabs_get(w) == 0)
-        fill_programs();
-    if (gui_tabs_get(w) == 3)
-        refresh_log(NULL, 0);
-    if (gui_tabs_get(w) == 4)
-        fill_services();
-    if (gui_tabs_get(w) == 5)
-        fill_windows();
+    switch (gui_tabs_get(w)) {
+    case T_PROGRAMS: fill_programs(); break;
+    case T_LOG: log_shown(); break;
+    case T_SERVICES: fill_services(); break;
+    case T_WINDOWS: fill_windows(); break;
+    case T_STARTUP: startup_fill(); break;
+    case T_DEVICES: devices_poll(1); break;
+    }
+}
+
+/* GLOS's events that are not the window's: the log's; the theme's (the memory's names in its text). */
+static void events(const struct glos_ev *ev)
+{
+    if (ev->kind == GLOS_EV_LOG)
+        log_event(gui_tabs_get(tabs) == T_LOG);
+    else if (ev->kind == GLOS_EV_THEME)
+        mem_height();
 }
 
 int main(int argc, char **argv)
@@ -404,8 +655,8 @@ int main(int argc, char **argv)
     static const int svc_widths[4] = { 96, 120, 84, 160 };
     static const char *const win_heads[4] = { GUI_N("Window"), GUI_N("Program"), GUI_N("State"), GUI_N("Size") };
     static const int win_widths[4] = { 190, 100, 84, 86 };
-    struct gui_widget *page, *row, *form, *box;
-    int i;
+    struct gui_widget *page, *row, *form, *box, *col, *span;
+    int i, k;
     if (gui_init(argc, argv) != 0) {
         printf("MONITOR no GLOS\n");
         return 1;
@@ -413,8 +664,9 @@ int main(int argc, char **argv)
     memset(&ver, 0, sizeof ver);
     ver.size = sizeof ver;
     glos_version(&ver);
-    win = gui_window(GUI_T("Monitor"), 500, 330, 0);
+    win = gui_window(GUI_T("Monitor"), 560, 360, 0);   /* (eight pages' titles in a row) */
     gui_window_icon(win, "app-monitor");
+    win->on_command = command;
     tabs = gui_tabs(gui_vbox(win->root, -1, 6));
     gui_grow(tabs, 1);
     gui_grow(tabs->parent, 1);
@@ -422,36 +674,62 @@ int main(int argc, char **argv)
 
     page = gui_tab(tabs, GUI_T("Programs"));
     list = gui_list(page, 8, heads, widths);
+    gui_list_sort(list, -1, by_column);        /* (GLOS's order until a head is pressed) */
+    gui_on(list, list_on, 0);
+    if ((prog_menu = gui_menu_new()) != NULL) {
+        gui_menu_item(prog_menu, GUI_T("S&witch To"), C_SWITCH, NULL);
+        gui_menu_item(prog_menu, GUI_T("&End Program"), C_END, NULL);
+        gui_menu_sep(prog_menu);
+        gui_menu_item(prog_menu, GUI_T("&Details"), C_DETAILS, NULL);
+        gui_context(list, prog_menu);
+    }
     row = gui_hbox(page, -1, 0);
     gui_space(row, 0, 0);
+    gui_button(row, GUI_T("&Details"), details, 0);
     gui_button(row, GUI_T("S&witch To"), switch_to, 0);
     gui_button(row, GUI_T("&End Program"), end_task, 0);
 
     page = gui_tab(tabs, GUI_T("Performance"));
-    gui_label(page, GUI_T("Processor's use, the last minute:"));
-    graph = gui_graph(page, 1, SAMPLES);       /* (toolkit 2: the last minute's samples as a line) */
-    gui_graph_series(graph, 0, GUI_T("Processor"), 0x20A040u);
-    gui_graph_range(graph, 0, 100);
-    gui_size(graph, 0, 100);
-    gui_grow(graph, 1);
+    row = gui_hbox(page, 6, 0);
+    gui_label(row, GUI_T("S&how:"));
+    span = gui_choice(row, 12);
+    gui_choice_add(span, GUI_T("The last minute"));
+    gui_choice_add(span, GUI_T("The last hour"));
+    gui_set_value(span, 0);
+    gui_on(span, span_changed, 0);
+    row = gui_hbox(page, 8, 0);
+    gui_grow(row, 1);
+    for (k = 0; k < 2; k++) {                   /* (the processor's graphs, then the network's) */
+        col = gui_vbox(row, 2, 0);
+        gui_grow(col, 1);
+        gui_label(col, k ? GUI_T("Network frames a second:") : GUI_T("Processor's use:"));
+        for (i = 0; i < 2; i++) {
+            struct gui_widget *g = gui_graph(col, k ? 2 : 1, i ? HOUR_POINTS : SAMPLES);
+            if (k) {
+                gui_graph_series(g, 0, GUI_T("In"), GFX_NONE);
+                gui_graph_series(g, 1, GUI_T("Out"), GFX_NONE);
+                net_graph[i] = g;
+            } else {
+                gui_graph_series(g, 0, GUI_T("Processor"), 0x20A040u);
+                gui_graph_range(g, 0, 100);
+                cpu_graph[i] = g;
+            }
+            gui_size(g, 0, 80);
+            gui_grow(g, 1);
+            gui_visible(g, !i);
+        }
+    }
     form = gui_form(page);
-    row = gui_row(form, GUI_T("Memory:"), NULL);
-    mem_bar = gui_progress(row, 100);
-    mem_text = gui_label(row, "");
-    gui_grow(mem_text, 1);
-    net_text = gui_label(gui_row(form, GUI_T("Network:"), NULL), "");
+    mem_text = gui_label(gui_row(form, GUI_T("Memory:"), NULL), "");
+    mem_view = gui_canvas(page, 200, 0, mem_draw, NULL);
+    net_text = gui_label(gui_row(gui_form(page), GUI_T("Network:"), NULL), "");
 
     page = gui_tab(tabs, GUI_T("System"));
     form = gui_form(page);
     for (i = 0; i < 11; i++)
         sysval[i] = gui_label(gui_row(form, GUI_T(labels[i]), NULL), "");
 
-    page = gui_tab(tabs, GUI_T("Log"));
-    log_ed = gui_editor(page);
-    gui_editor_font(log_ed, gui_mono);
-    box = gui_hbox(page, -1, 0);
-    gui_space(box, 0, 0);
-    gui_button(box, GUI_T("&Refresh"), refresh_log, 0);
+    log_page(win, gui_tab(tabs, GUI_T("Log")));
 
     page = gui_tab(tabs, GUI_T("Services"));
     svc_list = gui_list(page, 4, svc_heads, svc_widths);
@@ -469,7 +747,11 @@ int main(int argc, char **argv)
     gui_space(box, 0, 0);
     gui_button(box, GUI_T("&Go To"), win_go, 0);
 
+    startup_page(win, gui_tab(tabs, GUI_T("Startup")));
+    devices_page(gui_tab(tabs, GUI_T("Devices")));
+
     status = gui_status(win);
+    gui_on_event(events);
     if (argc > 1 && !strcmp(argv[1], "-tasks"))
         gui_title(win, GUI_T("Monitor: Programs"));
     sample(NULL);

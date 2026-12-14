@@ -1,0 +1,28 @@
+# Monitor's Startup page (apps/monitor; docs/v1/apps/task-manager.md): the programs started with the desktop
+# ([desktop] start, set for this script), each ticked. One unticked is taken out of the setting at once (SETTINGS'
+# SET), ticked again it goes back in its place; unticked, it stays listed (off) when the page is shown again, the
+# setting having no word for a program that is off.
+config desktop start NOTEPAD.EXE CALC.EXE C:\TOOLS\CLOCK.EXE
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+shift+tab ctrl+shift+tab
+pause 500
+shot startup "Monitor" 0 342 560 18
+key tab tab space
+pause 500
+shot startup-off "Monitor" 0 342 560 18
+key space
+key space
+key ctrl+tab ctrl+shift+tab
+pause 500
+shot startup-kept "Monitor" 0 342 560 18
+key alt+f4
+gone "Monitor"
+expect MONITOR start has NOTEPAD.EXE
+expect MONITOR start has CALC.EXE
+expect MONITOR start has C:\TOOLS\CLOCK.EXE
+expect MONITOR start off CALC.EXE
+expect MONITOR start = NOTEPAD.EXE C:\TOOLS\CLOCK.EXE
+expect MONITOR start on CALC.EXE
+expect MONITOR start = NOTEPAD.EXE CALC.EXE C:\TOOLS\CLOCK.EXE
+expect MONITOR end

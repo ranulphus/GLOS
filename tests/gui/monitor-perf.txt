@@ -1,0 +1,45 @@
+#host-only (the host's made-up figures, shown whole; Loop A's are its PC's own: monitor.txt masks them)
+# Monitor's Performance page (apps/monitor; docs/v1/apps/task-manager.md): the processor's use and the network's
+# frames in and out over the last minute, memory in its parts (the kernel, its heap, the programs', the disk
+# cache's, free); then over the last hour, a point each ten seconds; then in the large text (the memory's bar and
+# names as high as the text).
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+shot perf-minute "Monitor"
+key tab
+key down
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+shot perf-hour "Monitor"
+key up
+text large
+pause 1500
+shot perf-large "Monitor"
+text normal
+pause 500
+key alt+f4
+gone "Monitor"
+expect MONITOR span hour
+expect MONITOR span minute
+expect MONITOR end
