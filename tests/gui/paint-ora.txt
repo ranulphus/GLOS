@@ -1,0 +1,55 @@
+# Paint's layered pictures (apps/paint; phase F, docs/v1/apps/paint.md): three layers (a red rectangle on the
+# background; a blue ellipse in multiply at half opacity; a black line on a third, hidden) saved as OpenRaster
+# (.ORA: PNG pieces in a ZIP), a new picture made, the ORA opened: the same three layers, as they were (the list
+# says which is hidden and which multiplies; the toolbar is masked, Undo being grey after a file is opened).
+run PAINT.EXE
+wait "Untitled - Paint"
+click "Untitled - Paint" 192 366
+click "Untitled - Paint" 192 366 right
+key alt+t
+key d
+key r
+drag "Untitled - Paint" 80 99 200 199
+key ctrl+shift+n
+click "Untitled - Paint" 352 366
+key o
+drag "Untitled - Paint" 140 139 300 259
+key f4
+wait "Layer Properties"
+key alt+b
+key down
+key alt+o
+quick home shift+end
+type 50\n
+gone "Layer Properties"
+said PAINT layer properties 2 of 2 Layer 2 multiply 50%
+key ctrl+shift+n
+click "Untitled - Paint" 112 366
+key l
+drag "Untitled - Paint" 70 289 370 89
+key alt+l
+key s
+said PAINT layer shown 3 of 3
+key alt+f
+key a
+wait "Save As"
+type C:\\OUT\\LAYERS.ORA\n
+wait "LAYERS.ORA - Paint"
+said PAINT saved C:\OUT\LAYERS.ORA 320x240 layers 3
+key p
+shot saved "LAYERS.ORA - Paint" 0 20 560 26
+key ctrl+n
+wait "New Picture"
+key enter
+wait "Untitled - Paint"
+key ctrl+o
+wait "Open"
+type C:\\OUT\\LAYERS.ORA\n
+wait "LAYERS.ORA - Paint"
+key p
+shot opened "LAYERS.ORA - Paint" 0 20 560 26
+same saved opened
+key alt+f4
+expect PAINT saved C:\OUT\LAYERS.ORA 320x240 layers 3
+expect PAINT open C:\OUT\LAYERS.ORA 320x240 ORA layers 3
+expect PAINT end

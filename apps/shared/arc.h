@@ -89,6 +89,10 @@ int arcw_folder(struct arcw *w, const char *name, unsigned date, unsigned time);
 int arcw_begin(struct arcw *w, const char *name, unsigned date, unsigned time);
 int arcw_data(struct arcw *w, const void *p, unsigned n);
 int arcw_end(struct arcw *w);
+int arcw_store(struct arcw *w, const char *name, const void *p, unsigned n, unsigned date, unsigned time);
+                                        /* (2026-12-14) a whole file at once, stored as it is (not packed: what is
+                                           packed already, a PNG; or what must be read first as it is, an
+                                           OpenRaster's mimetype) */
 int arcw_close(struct arcw *w, int keep);   /* keep 0: given up, the disc as it was. What became of it. */
 
 /* Entries taken out of a ZIP: the archive is written again beside itself without those drop says 1 for (by the

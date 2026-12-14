@@ -23,4 +23,8 @@ int pic_can_write(const char *name);            /* by its name's end: a kind pic
    pic_write says; -2 also for a kind that has no 8 bits here (PNG, JPEG). */
 int pic_write8(const char *path, const unsigned char *idx, int w, int h, const unsigned *pal, int n);
 int pic_can_write8(const char *name);           /* by its name's end: PCX or BMP */
+/* (phase F, Paint's layered pictures) PNG in memory with its alpha: pixels AARRGGBBh. pic_png_argb: the PNG's bytes
+   (malloc'd, *len of them), or NULL; pic_decode_argb: a picture's pixels with their alpha (malloc'd), or NULL. */
+unsigned char *pic_png_argb(const unsigned *px, int w, int h, int *len);
+unsigned *pic_decode_argb(const unsigned char *d, size_t n, int *pw, int *ph);
 #endif

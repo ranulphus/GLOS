@@ -1993,13 +1993,14 @@ bad:
 }
 
 /* An entry's two headers: the one before its bytes written (its sizes and check are put in at its end), and
-   the directory's kept. */
-static int w_entry(struct arcw *w, const char *name, int dir, unsigned date, unsigned time)
+   the directory's kept. kind: 0 a file deflated, 1 a folder, 2 a file stored as it is. */
+static int w_entry(struct arcw *w, const char *name, int kind, unsigned date, unsigned time)
 {
     unsigned char h[46];
     size_t nlen = strlen(name);
     long at;
-    unsigned method = dir ? 0 : 8;
+    unsigned method = kind ? 0 : 8;
+    int dir = kind == 1;
     if (w->err)
         return w->err;
     if (w->open)
@@ -2069,6 +2070,33 @@ int arcw_begin(struct arcw *w, const char *name, unsigned date, unsigned time)
     return ARC_OK;
 }
 
+/* The sizes and the check of the entry just written, put in its header (gone back to) and the directory's. */
+static int w_sizes(struct arcw *w)
+{
+    unsigned char h[12];
+    long end;
+    wr32(h, w->crc), wr32(h + 4, w->packed), wr32(h + 8, w->size);
+    if ((end = ftell(w->f)) < 0 || fseek(w->f, (long)(w->head_at + 14), SEEK_SET) != 0)
+        return w_fail(w, ARC_E_OPEN);
+    w_write(w, h, 12);
+    if (fseek(w->f, end, SEEK_SET) != 0)
+        return w_fail(w, ARC_E_OPEN);
+    memcpy(w->cd + w->cd_entry + 16, h, 12);
+    return w->err;
+}
+
+int arcw_store(struct arcw *w, const char *name, const void *p, unsigned n, unsigned date, unsigned time)
+{
+    if (w->open)
+        return w_fail(w, ARC_E_DAMAGED);
+    if (w_entry(w, name, 2, date, time) != 0)
+        return w->err;
+    w->crc = arc_crc32(0, p, n), w->size = w->packed = n;
+    if (w_write(w, p, n) != 0)
+        return w->err;
+    return w_sizes(w);
+}
+
 int arcw_data(struct arcw *w, const void *p, unsigned n)
 {
     int r;
@@ -2087,8 +2115,6 @@ int arcw_data(struct arcw *w, const void *p, unsigned n)
 
 int arcw_end(struct arcw *w)
 {
-    unsigned char h[12];
-    long end;
     int r;
     if (w->err)
         return w->err;
@@ -2097,14 +2123,7 @@ int arcw_end(struct arcw *w)
     w->open = 0;
     if ((r = deflate_end(w->d)) != 0)
         return w_fail(w, r);
-    wr32(h, w->crc), wr32(h + 4, w->packed), wr32(h + 8, w->size);
-    if ((end = ftell(w->f)) < 0 || fseek(w->f, (long)(w->head_at + 14), SEEK_SET) != 0)
-        return w_fail(w, ARC_E_OPEN);
-    w_write(w, h, 12);
-    if (fseek(w->f, end, SEEK_SET) != 0)
-        return w_fail(w, ARC_E_OPEN);
-    memcpy(w->cd + w->cd_entry + 16, h, 12);
-    return w->err;
+    return w_sizes(w);
 }
 
 int arcw_close(struct arcw *w, int keep)

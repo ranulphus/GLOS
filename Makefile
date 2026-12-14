@@ -345,6 +345,9 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/lex_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/paint_test tests/host/paint_test.c apps/paint/paintdoc.c \
 	  && build/host/paint_test
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Iinclude -Ithird_party/stb \
+	  -o build/host/paint_ora_test tests/host/paint_ora_test.c apps/paint/paintora.c apps/paint/paintdoc.c apps/shared/picfile.c \
+	  $(ARC_SRCS) -lm && build/host/paint_ora_test build/host
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/bench_test tests/host/bench_test.c apps/bench/benchrec.c -lm \
 	  && build/host/bench_test
 	@# The shared toolkit (docs/v1/shared-toolkit-plan.md; steps S0, S1): the library and the stub built (make shlib, with
@@ -411,9 +414,9 @@ APP_HOST_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c ap
 APP_LIBS_files := $(ARC_SRCS) apps/shared/picfile.c apps/shared/thumbs.c apps/shared/remote.c apps/shared/sessions.c \
     build/sdk/libsshc.a
 APP_HOST_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
-APP_HOST_LIBS_paint := apps/shared/picfile.c
+APP_HOST_LIBS_paint := apps/shared/picfile.c $(ARC_SRCS)     # (its layered pictures: OpenRaster's ZIPs)
 APP_LIBS_images := apps/shared/picfile.c apps/shared/thumbs.c
-APP_LIBS_paint := apps/shared/picfile.c
+APP_LIBS_paint := apps/shared/picfile.c $(ARC_SRCS)
 # Sound in memory and WAV files (the Sound Recorder's takes, phase F).
 APP_HOST_LIBS_recorder := apps/shared/wave.c
 APP_LIBS_recorder := apps/shared/wave.c

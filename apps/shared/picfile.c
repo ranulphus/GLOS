@@ -166,6 +166,37 @@ unsigned *pic_decode(const unsigned char *d, size_t n, const char *path, int *pw
     return px;
 }
 
+unsigned *pic_decode_argb(const unsigned char *d, size_t n, int *pw, int *ph)
+{
+    int w = 0, h = 0, comp;
+    unsigned char *rgba = stbi_load_from_memory(d, (int)n, &w, &h, &comp, 4);
+    unsigned *px;
+    size_t i, all;
+    if (!rgba)
+        return NULL;
+    all = (size_t)w * (size_t)h;
+    if ((px = malloc(all * sizeof *px)) != NULL)
+        for (i = 0; i < all; i++)
+            px[i] = (unsigned)rgba[i * 4 + 3] << 24 | (unsigned)rgba[i * 4] << 16 | (unsigned)rgba[i * 4 + 1] << 8 | rgba[i * 4 + 2];
+    stbi_image_free(rgba);
+    *pw = w, *ph = h;
+    return px;
+}
+
+unsigned char *pic_png_argb(const unsigned *px, int w, int h, int *len)
+{
+    unsigned char *rgba = malloc((size_t)w * (size_t)h * 4), *png;
+    size_t i, all = (size_t)w * (size_t)h;
+    if (!rgba)
+        return NULL;
+    for (i = 0; i < all; i++)
+        rgba[i * 4] = (unsigned char)(px[i] >> 16), rgba[i * 4 + 1] = (unsigned char)(px[i] >> 8),
+        rgba[i * 4 + 2] = (unsigned char)px[i], rgba[i * 4 + 3] = (unsigned char)(px[i] >> 24);
+    png = stbi_write_png_to_mem(rgba, w * 4, w, h, 4, len);
+    free(rgba);
+    return png;
+}
+
 int pic_info(const unsigned char *d, size_t n, int *pw, int *ph)
 {
     int comp;

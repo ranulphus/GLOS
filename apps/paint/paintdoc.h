@@ -88,7 +88,8 @@ int pd_layer_merge(struct pd_doc *d);
 void pd_layer_set(struct pd_doc *d, int i, int visible, int opacity);  /* shown or not; 0 to 255 (-1: as it is) */
 void pd_layer_mode(struct pd_doc *d, int i, int mode);                  /* PD_NORMAL ... */
 const char *pd_mode_name(int mode);     /* "normal", "multiply" ... (what the app's lines say) */
-/* The picture as it shows, over a plain ground and not the chequered one (to save it): out is w by h pixels. */
+/* The picture as it shows, over a plain ground and not the chequered one (to save it): out is w by h pixels
+   (paper PD_NONE: no ground, AARRGGBBh as the layers make it, what is clear clear). */
 void pd_render(const struct pd_doc *d, unsigned *out, unsigned paper);
 
 /* The whole picture (every layer) turned a quarter right (PD_RIGHT) or left, or flipped across or over. 0, or

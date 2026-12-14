@@ -191,7 +191,10 @@ void pd_flatten(struct pd_doc *d, int x0, int y0, int x1, int y1)
     compose(d, d->flat, x0, y0, x1, y1, 0, 0);
 }
 
-void pd_render(const struct pd_doc *d, unsigned *out, unsigned paper) { compose(d, out, 0, 0, d->w, d->h, 1, paper); }
+void pd_render(const struct pd_doc *d, unsigned *out, unsigned paper)
+{
+    compose(d, out, 0, 0, d->w, d->h, paper == PD_NONE ? 2 : 1, paper);
+}
 
 unsigned pd_get(const struct pd_doc *d, int x, int y)
 {

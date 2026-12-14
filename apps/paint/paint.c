@@ -19,8 +19,10 @@
 
 #include <glos/gui.h>
 
+#include "../shared/arc.h"
 #include "../shared/picfile.h"
 #include "paintdoc.h"
+#include "paintora.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
        C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL,
@@ -1089,6 +1091,20 @@ static void adopt(struct pd_doc *d, const char *p)
 
 static int save_to(const char *p)
 {
+    if (ora_is(p)) {                            /* Paint's own layered pictures: OpenRaster, the layers as they are */
+        int r = ora_save(p, doc);
+        if (r != 0) {
+            gui_message(win, GUI_T("Paint"), r == -3 ? GUI_T("There isn't the memory to save this picture.")
+                                                     : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
+            return 0;
+        }
+        snprintf(path, sizeof path, "%s", p);
+        dirty = 0;
+        retitle();
+        printf("PAINT saved %s %dx%d layers %d\n", p, doc->w, doc->h, doc->n);
+        fflush(stdout);
+        return 1;
+    }
     unsigned *out;
     unsigned char *idx = doc->npal && pic_can_write8(p) ? pd_indices(doc, 0xFFFFFF) : NULL;
     int r = -3, eight = idx != NULL;
@@ -1101,7 +1117,7 @@ static int save_to(const char *p)
         free(out);
     }
     if (r != 0) {
-        gui_message(win, GUI_T("Paint"), r == -2 ? GUI_T("Paint saves PNG, BMP, PCX and JPG pictures: give the name one of those ends.")
+        gui_message(win, GUI_T("Paint"), r == -2 ? GUI_T("Paint saves PNG, BMP, PCX, JPG and ORA (its layers kept) pictures: give the name one of those ends.")
                                          : r == -3 ? GUI_T("There isn't the memory to save this picture.")
                                                    : GUI_T("The picture couldn't be written there."), GUI_MB_OK);
         return 0;
@@ -1114,14 +1130,14 @@ static int save_to(const char *p)
     return 1;
 }
 
-static const char *const filters[] = { GUI_N("Pictures|*.PNG;*.JPG;*.BMP;*.GIF;*.TGA;*.PNM;*.PPM;*.PGM;*.PCX"),
+static const char *const filters[] = { GUI_N("Pictures|*.PNG;*.JPG;*.BMP;*.GIF;*.TGA;*.PNM;*.PPM;*.PGM;*.PCX;*.ORA"),
                                        GUI_N("All files|*.*"), NULL };
 static const char *const save_filters[] = { GUI_N("PNG|*.PNG"), GUI_N("BMP|*.BMP"), GUI_N("JPEG|*.JPG"),
-                                            GUI_N("PCX|*.PCX"), NULL };
+                                            GUI_N("PCX|*.PCX"), GUI_N("OpenRaster, with its layers|*.ORA"), NULL };
 
 static int save_as(void)
 {
-    static const char *const ends[] = { ".PNG", ".BMP", ".JPG", ".PCX" };
+    static const char *const ends[] = { ".PNG", ".BMP", ".JPG", ".PCX", ".ORA" };
     struct gui_file_opts o;
     char p[260];
     memset(&o, 0, sizeof o);
@@ -1130,13 +1146,13 @@ static int save_as(void)
     if (!gui_file_dialog_ex(win, GUI_T("Save As"), 1, p, sizeof p, &o))
         return 0;
     if (!pic_ext(gui_path_name(p))[0] && strlen(p) + 5 < sizeof p)     /* (no end: the kind chosen's) */
-        strcat(p, ends[o.filter >= 0 && o.filter < 4 ? o.filter : 0]);
+        strcat(p, ends[o.filter >= 0 && o.filter < 5 ? o.filter : 0]);
     return save_to(p);
 }
 
 static int save(void)
 {
-    return path[0] && pic_can_write(path) ? save_to(path) : save_as();
+    return path[0] && (pic_can_write(path) || ora_is(path)) ? save_to(path) : save_as();
 }
 
 /* Changes not saved, before the picture goes: saved, let go (1), or the going called off (0). */
@@ -1160,6 +1176,21 @@ static int open_file(const char *p)
     size_t len = 0;
     int w = 0, h = 0;
     char kind[8], t[300], name[128];
+    if (ora_is(p)) {                            /* (Paint's own: its layers) */
+        int err = 0;
+        if (!(n = ora_load(p, &err))) {
+            snprintf(t, sizeof t, err == -2 ? GUI_T("%s has more layers than Paint takes (16), or is too large.")
+                                  : err == -3 ? GUI_T("There isn't the memory to open %s.")
+                                              : GUI_T("%s isn't a picture Paint can open."),
+                     gui_dos_text(gui_path_name(p), name, sizeof name));
+            gui_message(win, GUI_T("Paint"), t, GUI_MB_OK);
+            return 0;
+        }
+        adopt(n, p);
+        printf("PAINT open %s %dx%d ORA layers %d\n", p, doc->w, doc->h, doc->n);
+        fflush(stdout);
+        return 1;
+    }
     if (!(d = pic_read_all(p, &len))) {
         gui_message(win, GUI_T("Paint"), GUI_T("The file isn't there."), GUI_MB_OK);
         return 0;
@@ -1389,6 +1420,7 @@ int main(int argc, char **argv)
     win->on_close = closing;
     win->on_resize = resized;
     undo = gui_undo_new(8u << 20);
+    arc_files(gui_fopen, gui_unlink, gui_rename);       /* (the toolkit's: they know DOS's paths on the host too) */
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&File"));
     gui_menu_item(m, GUI_T("&New..."), C_NEW, GUI_T("Ctrl+N"));

@@ -276,6 +276,26 @@ int main(int argc, char **argv)
     CHECK(r == 0 && arcw_close(w, 1) == 0, "w-new.zip added to again: %d", r);
     verify("w-new.zip", 0, 10);
 
+    /* Files stored as they are (arcw_store: an OpenRaster's mimetype first, then what is packed already) among
+       packed ones. */
+    w = arcw_open(in_dir("w-stored.zip"), 0, 1, &err);
+    nputs = 0;
+    r = w ? arcw_store(w, "mimetype", "image/openraster", 16, 0, 0) : -1;
+    r |= w ? add(w, "stack.xml", TEXT, 700, 11) : -1;
+    p = malloc(3000);
+    for (n = 0; p && n < 3000; n++)
+        p[n] = (unsigned char)RND();
+    r |= w && p ? arcw_store(w, "data/layer0.png", p, 3000, 0, 0) : -1;
+    free(p);
+    CHECK(r == 0 && arcw_close(w, 1) == 0, "w-stored.zip: %d", r);
+    verify("w-stored.zip", 0, 3);
+    {
+        struct arc *a = arc_open(in_dir("w-stored.zip"), &err);
+        CHECK(a && arc_count(a) == 3 && !strcmp(arc_at(a, 0)->name, "mimetype") && arc_at(a, 0)->packed == 16
+              && arc_at(a, 2)->packed == 3000, "w-stored.zip: stored entries as they are");
+        arc_close(a);
+    }
+
     /* Added to one that is not there: a new one. An empty one: read as an archive of nothing. */
     remove(in_dir("w-fresh.zip"));
     w = arcw_open(in_dir("w-fresh.zip"), 1, 2, &err);
