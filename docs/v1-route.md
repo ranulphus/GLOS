@@ -747,6 +747,16 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
      were already on a par: GUI_ON_*, gui_timer and gui_idle, gui_task_start and gui_task_post, THREAD's locks
      and signals.)
   Not window opacity (the owner's).
+- **The built-in apps refreshed with the toolkit's new features (the owner, 2026-12-14):** each feature lands with at
+  least one app using it, so it is proven in use and shows what GLOS can do:
+  - **existing apps:** Paint, the PDF Viewer and Images as MDI (several documents at once); the Control Panel's pages
+    bound to SETTINGS (data binding) with masked, validated fields (addresses, ports, dates), as SSH's and Chat's
+    connection forms and SETUP; Files' details view edited in place (the grid); the Player, My Library, the
+    Calculator, the welcome tour and About boxes with per-control styles (picture buttons, background art, skins);
+  - **Write**, a new app: a word processor on the rich text editing (WordPad's role);
+  - **Controls**, a new app: every widget and style on show, the SDK's living reference and a screen-golden test of
+    the whole toolkit.
+  The Desktop session's, after the toolkit items they use.
 - **CPU power management (the owner, 2026-12-13: "Temps first, then ACPI"):** the benches' CPUs run hot while GLOS
   idles. GLOS halts the CPU when nothing is ready (the idle thread's HLT: C1), and that is all: no ACPI, so no
   deeper idle states, no clock and voltage stepping (the Pentium 4s and the Athlon 64 run at full clock and voltage
