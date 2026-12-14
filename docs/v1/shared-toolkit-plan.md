@@ -668,3 +668,19 @@ fault. That is already so for every threaded app and every app with near pointer
 - **PIC, absolute symbols, the prototype library:** DJGPP gcc 12.2 and binutils in `~/.local/opt/djgpp-gcc1220`.
 - **The kernel:** `size build/kernel/glosk.elf` of a tree at 2b341360.
 - **DJGPP's sources:** djlsr205.zip, as `~/.cache/mga-glide/dl` has it.
+
+## Review (2026-12-14)
+
+- **CR0.WP set, not only user_wr's refusal.** The plan keeps the kernel's writes out of the shared code by making
+  user_wr() refuse them, but the kernel runs with CR0.WP clear and some of its paths write to a client's buffer by
+  its linear address directly (DOS and DPMI services, file reads, the API's results). A program that hands GLOS a
+  buffer inside the library's code would then write into every app's toolkit. GLOS refuses anything below a 486
+  (loader/main.c: cpu_is486), and every 486 has CR0.WP: set it at the kernel's start, so the CPU enforces the
+  shared pages' read-only bit against the kernel too, and give kernel-mode faults at user addresses a fixup (the
+  call fails with GLOS_E_ARGUMENT or DOS's access-denied, never a panic). Step S2 audits that no kernel path means
+  to write a read-only user page (copy-on-write isn't used today). gdb's breakpoints use a private copy of the page,
+  as the plan says.
+- **Two savings that don't wait for the shared library** (section 12's seventh question): stripping the installed
+  programs (6.6 MB of 27.5 MB on disk; the crash reports' symbols come from a .SYM beside the build, not the
+  installed EXE), and colour.c's 64 KB square allocated only while the colour dialog is open (64 KB in every
+  running app today). Both can be done now, on their own.
