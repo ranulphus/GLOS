@@ -939,6 +939,17 @@ again GLOS's own), Slate, Dark and High contrast dropped, and effects automatic 
   `glos desk bench`, a Pentium II 300 with a G400, rated 1): the whole screen drawn with effects off and on took
   0.73 and 4.3 ms at 640x480x16, 2.29 and 6.2 ms at 1024x768x32. Effects cost a fixed ~4 ms of the CPU's, far
   inside a 60 Hz frame on the slowest PC that rates at all (the first guess, 3, left them off up to a fast P4).
+- **Tool windows and fixed ones (2026-12-14, the owner's):** a tool window (GLOS_WK_TOOL: a palette, a floating
+  panel, the toolkit's GUI_W_TOOL) has a slim frame in every theme: a line round it, a title bar of 13 pixels (the
+  small font, DejaVu Sans at 9, and a row; 18 or 20 for an ordinary window), the title in that font, a close box
+  alone (no maximise, no minimise), half the theme's corners and shadow. A title with a character past Latin-1 is
+  drawn in the UI font, clipped by the bar, never as missing glyphs. A window whose size isn't the user's (WF_FIXED)
+  has half the theme's border: Ninety-Eight 2, Synthwave 1; Classic and Terminal's line stays a line, so there a
+  fixed window looks as a resizable one does. What is pressed to resize is still the border and 3 pixels outside it
+  (4 pixels with a line); a fixed window has none. Apps give the client area's size, as before: no API change.
+  `glos desk` says each framed window's own frame on a line of its own after the windows (`frame ID BORDER,TITLE`),
+  which Loop A's GUI driver prefers to the header's. The small font is compiled into the kernel (4.3 KB, ASCII and
+  Latin-1 only, `make fonts`): tool frames draw the same on every PC, FONTS.DAT or none.
 - **`glos desk bench [N]`** (2026-12-13): the whole desktop drawn N times (20) with effects off, then on, timed by
   the tick; `desk bench WxHxBITS frames=N off=T on=T (+P%) rating=R effects=auto|on|off shown=on|off`. Refused
   (exit 1) while the screen isn't the desktop's. Loop A's desk case checks it.

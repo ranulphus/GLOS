@@ -38,6 +38,7 @@ const struct wm_look wm_look_default = {
     0xCC6633,
     0x333333, 0xFFFFFF, 0xCC6633, 0xFFFFFF,
     &gfx_font_ui, &gfx_font_bold,
+    &gfx_font_small, 13,                /* (2026-12-14: a tool window's title: 9 px, 12 rows, and a row) */
     0xCCCCCC, 0xFFFFFF, 0x666666, 0x333333, 0x666666, GFX_NONE, 0x000000,  /* (the core's own, before a theme:
                                                    the host's tests') */
     { THEME_FRAME_FLAT, THEME_FILL_SOLID, 0, THEME_BEVEL_RAISED, 0, 0, THEME_FACE_SANS },
@@ -270,12 +271,52 @@ void wm_damage_all(struct wm *m)
    area, border. */
 static int framed(const struct wm_window *w) { return (w->flags & (WF_FRAME | WF_FULL)) == WF_FRAME; }
 
-static s32 top_h(const struct wm *m, const struct wm_window *w)
+/* (2026-12-14) A tool window's title: the small font (ASCII and Latin-1), or, with a character past it, the UI font,
+   clipped by its bar rather than drawn as missing glyphs. */
+static const struct gfx_font *tool_font(const struct wm_look *l, const char *title)
 {
-    return framed(w) ? 2 * m->look.border + m->look.title_h : 0;
+    const unsigned char *p;
+    if (!l->small)
+        return l->font;
+    for (p = (const unsigned char *)title; *p; p++)
+        if (*p >= 0xC4)                         /* (UTF-8 past U+00FF: a lead byte of C4h or more) */
+            return l->font;
+    return l->small;
 }
 
-static s32 side(const struct wm *m, const struct wm_window *w) { return framed(w) ? m->look.border : 0; }
+/* (2026-12-14, the owner's) A window's frame in a look: its border, its title bar's height, its boxes' side. A tool
+   window's is slim in every theme: a line, a bar of the small font's height and a row, its close box as tall as
+   the bar allows (the box it is pressed in is the bar's square, 13 by 13: GLOS's 10 at least). A window whose size
+   isn't the user's has half the theme's border (Ninety-Eight 2, Synthwave 1; a line stays a line). What is pressed
+   to resize is still the border and WM_GRAB outside it (part_at), 4 pixels with a line's border. */
+static void frame_sizes(const struct wm_look *l, const struct wm_window *w, s32 *b, s32 *th, s32 *bx)
+{
+    if (w->flags & WF_TOOL) {
+        *b = 1, *th = l->tool_title;
+        *bx = l->box < l->tool_title - 4 ? l->box : l->tool_title - 4;
+    } else {
+        *b = (w->flags & WF_FIXED) && l->border > 1 ? l->border / 2 : l->border;
+        *th = l->title_h, *bx = l->box;
+    }
+}
+
+static s32 top_h(const struct wm *m, const struct wm_window *w)
+{
+    s32 b, th, bx;
+    if (!framed(w))
+        return 0;
+    frame_sizes(&m->look, w, &b, &th, &bx);
+    return 2 * b + th;
+}
+
+static s32 side(const struct wm *m, const struct wm_window *w)
+{
+    s32 b, th, bx;
+    if (!framed(w))
+        return 0;
+    frame_sizes(&m->look, w, &b, &th, &bx);
+    return b;
+}
 
 int wm_can(const struct wm_window *w, int part)
 {
@@ -284,7 +325,7 @@ int wm_can(const struct wm_window *w, int part)
     if (part == WH_SIZE)
         return !(w->flags & (WF_FIXED | WF_MAX));
     if (part == WH_MAX)
-        return !(w->flags & WF_FIXED);
+        return !(w->flags & (WF_FIXED | WF_TOOL));     /* (a tool window: a close box alone) */
     if (part == WH_MIN)
         return !(w->flags & WF_NOMIN);
     return 0;
@@ -294,10 +335,12 @@ int wm_can(const struct wm_window *w, int part)
    height. 0 if the window hasn't that one. */
 static int title_box(const struct wm *m, const struct wm_window *w, int part, struct gfx_rect *r)
 {
-    s32 cell = m->look.title_h, x = w->frame.x + w->frame.w - m->look.border - cell;
+    s32 b, cell, bx, x;
     if (!framed(w))
         return 0;
-    r->y = w->frame.y + m->look.border;
+    frame_sizes(&m->look, w, &b, &cell, &bx);
+    x = w->frame.x + w->frame.w - b - cell;
+    r->y = w->frame.y + b;
     r->w = r->h = cell;
     r->x = x;
     if (part == WH_CLOSE)
@@ -1330,8 +1373,7 @@ void wm_damage(struct wm *m, struct wm_window *w, const struct gfx_rect *r)
 
 static int part_at(const struct wm *m, const struct wm_window *w, s32 x, s32 y)
 {
-    const struct wm_look *l = &m->look;
-    s32 fx = w->frame.x, fy = w->frame.y, fw = w->frame.w, fh = w->frame.h, b = l->border;
+    s32 fx = w->frame.x, fy = w->frame.y, fw = w->frame.w, fh = w->frame.h, b = side(m, w);
     struct gfx_rect c, box;
     if (ownmode(w)) {                           /* (the black round its pixels is nothing's) */
         wm_client(m, w, &c);
@@ -1706,13 +1748,20 @@ void wm_screen(struct wm *m, s32 w, s32 h, const struct gfx_fmt *fmt)
 void wm_sizes(struct wm *m, s32 border, s32 title_h, s32 box)
 {
     struct wm_window *v;
-    s32 ds = m->look.border - border, dt = 2 * m->look.border + m->look.title_h - (2 * border + title_h);
-    if (border < 1 || title_h < 8 || box < 4 || (!ds && !dt && m->look.box == box))
+    struct wm_look old = m->look;
+    if (border < 1 || title_h < 8 || box < 4 || (m->look.border == border && m->look.title_h == title_h
+                                                 && m->look.box == box))
         return;
     m->look.box = box;
     m->look.border = border, m->look.title_h = title_h;
-    for (v = m->bottom; v && (ds || dt); v = v->above) {
+    for (v = m->bottom; v; v = v->above) {      /* (each by its own frame's change: a tool window's is none) */
+        s32 ob, oth, obx, nb, nth, nbx, ds, dt;
         if (!framed(v) || ownmode(v))
+            continue;
+        frame_sizes(&old, v, &ob, &oth, &obx);
+        frame_sizes(&m->look, v, &nb, &nth, &nbx);
+        ds = ob - nb, dt = 2 * ob + oth - (2 * nb + nth);
+        if (!ds && !dt)
             continue;
         if (v->flags & WF_PLACED) {
             struct gfx_rect f;
@@ -1853,20 +1902,22 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_w
 
     wm_client(m, w, &c);
     if (framed(w) && !(in.x >= c.x && in.y >= c.y && in.x + in.w <= c.x + c.w && in.y + in.h <= c.y + c.h)) {
-        s32 b = l->border, x = w->frame.x, y = w->frame.y, fw = w->frame.w, fh = w->frame.h;
+        s32 b, th, bx, x = w->frame.x, y = w->frame.y, fw = w->frame.w, fh = w->frame.h;
+        const struct gfx_font *tf = w->flags & WF_TOOL ? tool_font(l, w->title) : 0;   /* (a tool window's title) */
+        frame_sizes(l, w, &b, &th, &bx);
         frame_rings(l, scr, x, y, fw, fh, b);   /* (the theme's style: a line, a bevel, a ridge; a glow) */
         if (l->style.frame == THEME_FRAME_FLAT || b < 2)
-            gfx_fill(scr, x + b, y + b + l->title_h, fw - 2 * b, b, l->edge);
+            gfx_fill(scr, x + b, y + b + th, fw - 2 * b, b, l->edge);
         else {                                  /* (between the title bar and the client area: the face, a line) */
-            gfx_fill(scr, x + b, y + b + l->title_h, fw - 2 * b, b, l->ground);
-            gfx_fill(scr, x + b, y + 2 * b + l->title_h - 1, fw - 2 * b, 1, l->shade);
+            gfx_fill(scr, x + b, y + b + th, fw - 2 * b, b, l->ground);
+            gfx_fill(scr, x + b, y + 2 * b + th - 1, fw - 2 * b, 1, l->shade);
         }
-        bar.x = x + b, bar.y = y + b, bar.w = fw - 2 * b, bar.h = l->title_h;
+        bar.x = x + b, bar.y = y + b, bar.w = fw - 2 * b, bar.h = th;
         whole = bar;                            /* (the whole bar: bar is cut next to what is being drawn) */
         title_fill(l, scr, &bar, focus);
         if (gfx_rect_cut(&bar, &keep)) {        /* its boxes and the title, inside the bar and what is being drawn */
             u32 ink = focus ? l->text : l->text_off, back = focus ? l->face : l->face_off;
-            s32 o = (l->title_h - l->box) / 2, left = x + fw - b;
+            s32 o = (th - bx) / 2, left = x + fw - b;
             struct gfx_rect r;
             gfx_clip(scr, &bar);
             if (l->style.frame != THEME_FRAME_FLAT) {   /* (the boxes on plain ground, not on ribs or lines) */
@@ -1878,38 +1929,38 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_w
             }
             if (title_box(m, w, WH_CLOSE, &r)) {        /* a box, the mark's colour in front, with a cross */
                 if (focus && l->mark != GFX_NONE)
-                    gfx_fill(scr, r.x + o, r.y + o, l->box, l->box, l->mark);
+                    gfx_fill(scr, r.x + o, r.y + o, bx, bx, l->mark);
                 if (l->style.frame != THEME_FRAME_FLAT)
-                    bevel(scr, r.x + o, r.y + o, l->box, l->box, l->light, l->shade);
-                gfx_frame(scr, r.x + o, r.y + o, l->box, l->box, ink);
+                    bevel(scr, r.x + o, r.y + o, bx, bx, l->light, l->shade);
+                gfx_frame(scr, r.x + o, r.y + o, bx, bx, ink);
                 gfx_mono(scr, r.x + o, r.y + o, &ico_cross[0][0], 10, 10, 2, ink, GFX_NONE);
                 left = r.x;
             }
             if (title_box(m, w, WH_MAX, &r)) {
                 if (w->flags & WF_MAX) {                /* restore: one box in front of another */
-                    gfx_frame(scr, r.x + o + 3, r.y + o, l->box - 3, l->box - 3, ink);
-                    gfx_fill(scr, r.x + o, r.y + o + 3, l->box - 3, l->box - 3, back);
-                    gfx_frame(scr, r.x + o, r.y + o + 3, l->box - 3, l->box - 3, ink);
+                    gfx_frame(scr, r.x + o + 3, r.y + o, bx - 3, bx - 3, ink);
+                    gfx_fill(scr, r.x + o, r.y + o + 3, bx - 3, bx - 3, back);
+                    gfx_frame(scr, r.x + o, r.y + o + 3, bx - 3, bx - 3, ink);
                 } else {                                /* maximise: a box with a title bar of its own */
-                    gfx_frame(scr, r.x + o, r.y + o, l->box, l->box, ink);
-                    gfx_fill(scr, r.x + o, r.y + o + 1, l->box, 1, ink);
+                    gfx_frame(scr, r.x + o, r.y + o, bx, bx, ink);
+                    gfx_fill(scr, r.x + o, r.y + o + 1, bx, 1, ink);
                 }
                 left = r.x;
             }
             if (title_box(m, w, WH_MIN, &r)) {          /* minimise: a line along the bottom */
-                gfx_fill(scr, r.x + o, r.y + o + l->box - 2, l->box, 2, ink);
+                gfx_fill(scr, r.x + o, r.y + o + bx - 2, bx, 2, ink);
                 left = r.x;
             }
             r = bar;
             r.x = x + b, r.w = left - r.x - 2;
             if (r.w > 0 && gfx_rect_cut(&r, &bar)) {
-                s32 tx = x + b + 6, ty = y + b + (l->title_h - l->bold->height) / 2 + 1;
-                const struct gfx_font *f = focus ? l->bold : l->font;
+                const struct gfx_font *f = tf ? tf : focus ? l->bold : l->font;
+                s32 tx = x + b + (tf ? 3 : 6), ty = y + b + (th - (tf ? tf->height : l->bold->height)) / 2 + (tf ? 0 : 1);
                 gfx_clip(scr, &r);
                 if (l->style.centre) {          /* (centred in the whole bar, on a plate of plain ground over ribs:
                                                    not in the part being drawn, which put a second title at the left
                                                    where only part of a bar was drawn again, 2026-12-13) */
-                    s32 tw = gfx_text_width(f, w->title, -1) + (w->has_icon ? 20 : 0);
+                    s32 tw = gfx_text_width(f, w->title, -1) + (w->has_icon && !tf ? 20 : 0);
                     s32 cx = whole.x + (whole.w - tw) / 2;
                     if (cx < tx)
                         cx = tx;
@@ -1917,8 +1968,8 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_w
                         gfx_fill(scr, cx - 6, whole.y + 1, tw + 12, whole.h - 2, back);
                     tx = cx;
                 }
-                if (w->has_icon) {
-                    draw_icon(scr, tx - 4, y + b + (l->title_h - 16) / 2, w->icon);
+                if (w->has_icon && !tf) {               /* (no icon in a tool window's slim bar) */
+                    draw_icon(scr, tx - 4, y + b + (th - 16) / 2, w->icon);
                     tx += 16;
                 }
                 tx = gfx_text(scr, tx, ty, f, w->title, -1, w->flags & WF_HUNG ? l->text_off : ink);
@@ -1954,7 +2005,10 @@ static int fx_ok(const struct wm *m, const struct wm_window *w)     /* (effects 
     return m->look.effects && framed(w) && !(w->flags & (WF_MAX | WF_SNAP_L | WF_SNAP_R));
 }
 
-static s32 fx_corner(const struct wm *m, const struct wm_window *w) { return fx_ok(m, w) ? m->look.style.corner : 0; }
+static s32 fx_corner(const struct wm *m, const struct wm_window *w)   /* (a tool window's: half) */
+{
+    return fx_ok(m, w) ? (w->flags & WF_TOOL ? m->look.style.corner / 2 : m->look.style.corner) : 0;
+}
 
 static s32 isqrt(s32 v)
 {
@@ -1967,7 +2021,7 @@ static s32 isqrt(s32 v)
 /* The shadow: below and right of the frame, as deep as the style says, darkest by the window. */
 static void draw_shadow(const struct wm *m, struct gfx_surface *scr, const struct wm_window *w)
 {
-    s32 sh = m->look.style.shadow, d, o;
+    s32 sh = w->flags & WF_TOOL ? m->look.style.shadow / 2 : m->look.style.shadow, d, o;
     const struct gfx_rect *f = &w->frame;
     if (!sh || !fx_ok(m, w))
         return;

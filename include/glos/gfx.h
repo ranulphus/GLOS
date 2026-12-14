@@ -166,6 +166,8 @@ void gfx_region_bounds(const struct gfx_region *g, struct gfx_rect *out);
 
 /* ---- the fonts everything on the desktop is written in (their data: kernel/gfx/fonts) */
 extern const struct gfx_font gfx_font_ui, gfx_font_bold, gfx_font_mono;
+extern const struct gfx_font gfx_font_small;    /* (2026-12-14) DejaVu Sans at 9 pixels, ASCII and Latin-1 alone: the
+                                                   window manager's tool windows' titles */
 
 #ifdef __cplusplus
 }

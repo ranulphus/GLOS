@@ -192,7 +192,7 @@ def main():
         out.write("\n};\n\n")
     out.write('const struct gfx_font gfx_font_%s = {\n    "%s %s %d", %d, %d, 0x%X, %d, glyphs, bits, %d%s\n};\n'
               % (a.name, family, style, a.pixels, height, ascent, a.first, a.last - a.first + 1, len(table) - 1,
-                 ", more, %d" % len(more) if more else ""))
+                 ", more, %d" % len(more) if more else ", 0, 0"))   # (2026-12-14: none, said: no missing initializer
 
 
 if __name__ == "__main__":

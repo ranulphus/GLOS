@@ -634,6 +634,16 @@ u32 desk_stat(char *buf, u32 max)
                             : !(w->flags & WF_FRAME) ? " bare" : w->flags & WF_HUNG ? " hung" : w->flags & WF_FULL ? " full"
                             : w->owner ? " app" : "", w->frame.x,
                             w->frame.y, w->store.w, w->store.h, w->title);
+    for (w = m->top; w && n < max; w = w->below) {   /* (2026-12-14) each framed window's own frame, a line of its
+                                                   own (the window lines end with their titles): a tool window's
+                                                   slim one, a fixed one's thinner border */
+        struct gfx_rect c;
+        if (!(w->flags & WF_FRAME) || (w->flags & WF_FULL))
+            continue;
+        wm_client(m, w, &c);
+        n += (u32)ksnprintf(buf + n, max - n, "frame %u %d,%d\n", w->id, c.x - w->frame.x,
+                            c.y - w->frame.y - (c.x - w->frame.x) * 2);
+    }
     if (n < max)
         n += deskshell_list(m, buf + n, max - n);       /* (and the tray's icons: phase D) */
     desk_unlock();

@@ -159,7 +159,8 @@ static void churn_in(const struct gfx_fmt *f, const char *name, int framed, u32 
         u32 k = rnd() % 12, op = rnd() % 14;
         struct wm_window *w = win[k];
         if (!w) {
-            u32 flags = framed ? (rnd() & 1 ? WF_FRAME : 0) | (rnd() % 4 ? 0 : WF_FIXED) | (rnd() % 9 ? 0 : WF_TOPMOST) : 0;
+            u32 flags = framed ? (rnd() & 1 ? WF_FRAME : 0) | (rnd() % 4 ? 0 : WF_FIXED) | (rnd() % 9 ? 0 : WF_TOPMOST)
+                                 | (rnd() % 5 ? 0 : WF_TOOL) : 0;     /* (2026-12-14: tool windows' slim frames) */
             w = win[k] = wm_create(mp, rin(-30, SW - 10), rin(-30, SH - 10), rin(1, 90), rin(1, 70), "A window", flags, 0);
             CHECK(w != 0);
             gfx_fill(&w->store, 0, 0, w->store.w, w->store.h, rnd() & 0xFFFFFF);
@@ -267,6 +268,73 @@ static void churn_in(const struct gfx_fmt *f, const char *name, int framed, u32 
 static void churn(const struct gfx_fmt *f, const char *name, int framed, u32 rounds, int dev)
 {
     churn_in(f, name, framed, rounds, dev, 0, 0);
+}
+
+/* (2026-12-14, the owner's) A tool window's slim frame and a fixed window's thinner border, in each theme: the
+   client where the frame says, the close box alone, a press on the bar's left its title, the border and WM_GRAB
+   outside it a resize (4 pixels with a line), a fixed one never. */
+static void tool_frames(void)
+{
+    unsigned t;
+    for (t = 0; t < themes_n; t++) {
+        struct wm m;
+        struct theme_look c;
+        struct wm_window *tool, *fixed;
+        struct gfx_rect cl, box;
+        int part;
+        wm_init(&m, &host, 640, 480, &gfx_fmt565);
+        theme_look(&themes[t], &c);
+        wm_theme(&m, &c);
+        tool = wm_create(&m, 100, 100, 120, 80, "Palette", WF_FRAME | WF_TOOL | WF_NOBAR | WF_NOMIN, 0);
+        fixed = wm_create(&m, 300, 100, 120, 80, "Fixed", WF_FRAME | WF_FIXED, 0);
+        wm_show(&m, tool, 1), wm_show(&m, fixed, 1);
+        wm_client(&m, tool, &cl);
+        CHECK(cl.x - tool->frame.x == 1 && cl.y - tool->frame.y == 2 + m.look.tool_title && m.look.tool_title == 13);
+        CHECK(wm_hit(&m, tool->frame.x + tool->frame.w - 3, tool->frame.y + 4, &part) == tool && part == WH_CLOSE);
+        CHECK(wm_hit(&m, tool->frame.x + tool->frame.w - 3 - 13, tool->frame.y + 4, &part) == tool && part == WH_TITLE);
+        CHECK(!wm_can(tool, WH_MAX) && !wm_can(tool, WH_MIN));
+        CHECK(wm_hit(&m, tool->frame.x - 3, tool->frame.y + 40, &part) == tool && (part & WH_SIZE));
+        wm_client(&m, fixed, &cl);
+        CHECK(cl.x - fixed->frame.x == (themes[t].border > 1 ? themes[t].border / 2 : themes[t].border));
+        CHECK(wm_hit(&m, fixed->frame.x - 2, fixed->frame.y + 40, &part) != fixed || !(part & WH_SIZE));
+        (void)box;
+        {   /* a picture of the three in this theme (build/host/wm-tool-NAME.png, to look at: not compared) */
+            struct gfx_surface scr;
+            struct wm_window *plain = wm_create(&m, 40, 220, 160, 90, "Ordinary", WF_FRAME, 0);
+            u32 row = 1 + 480 * 3, n;
+            u8 *rgb = malloc(row * 340), *out = malloc(PNG_ROWS_MAX(PNG_BLOCK) + PNG_HEAD_MAX);
+            struct png png;
+            char path[80];
+            FILE *fp;
+            s32 x, y;
+            wm_show(&m, plain, 1);
+            wm_move(&m, tool, 230, 230), wm_move(&m, fixed, 40, 30);
+            screen_new(&scr, &gfx_fmt565, 640, 480);
+            wm_compose(&m, &scr);
+            for (y = 0; y < 340; y++) {
+                rgb[(u32)y * row] = 0;
+                for (x = 0; x < 480; x++) {
+                    u32 cc = gfx_rgb(&gfx_fmt565, gfx_get(&scr, x, y));
+                    u8 *q = rgb + (u32)y * row + 1 + (u32)x * 3;
+                    q[0] = (u8)(cc >> 16), q[1] = (u8)(cc >> 8), q[2] = (u8)cc;
+                }
+            }
+            snprintf(path, sizeof path, "build/host/wm-tool-%s.png", themes[t].name);
+            if ((fp = fopen(path, "wb"))) {
+                n = png_begin(&png, 480, 340, 24, 0, 0, out);
+                fwrite(out, 1, n, fp);
+                for (y = 0; y < 340; y += (s32)(PNG_BLOCK / row)) {    /* (PNG_BLOCK's bytes a call) */
+                    s32 k = 340 - y < (s32)(PNG_BLOCK / row) ? 340 - y : (s32)(PNG_BLOCK / row);
+                    n = png_rows(&png, rgb + (u32)y * row, (u32)k, out);
+                    fwrite(out, 1, n, fp);
+                }
+                fclose(fp);
+            }
+            free(rgb), free(out), free(scr.pix);
+            wm_destroy(&m, plain);
+        }
+        wm_destroy(&m, fixed), wm_destroy(&m, tool);
+    }
 }
 
 static void effects(void)
@@ -904,6 +972,7 @@ int main(void)
     }
     places();
     effects();
+    tool_frames();
     groups();
     embeds();
     cursor_masks(&gfx_fmt8, "8");

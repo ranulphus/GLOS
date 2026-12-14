@@ -182,6 +182,8 @@ static int create(struct app *a, struct trapframe *tf)
             n.wf |= WF_FRAME;
         if (q.kind == GLOS_WK_DIALOG || q.kind == GLOS_WK_TOOL)
             n.wf |= WF_NOBAR | WF_NOMIN;
+        if (q.kind == GLOS_WK_TOOL)             /* (2026-12-14, the owner's: a slim frame, a close box alone) */
+            n.wf |= WF_TOOL;
     }
     if (q.flags & GLOS_WF_MODAL) {              /* (a dialog with an owner) */
         if (q.kind != GLOS_WK_DIALOG || !q.owner)

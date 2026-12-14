@@ -538,6 +538,8 @@ fonts:
 	  --smooth build/fonts/bold.aa > kernel/gfx/fonts/bold.c
 	$(Q)python3 tools/mkfont.py $(FONT_DIR)/DejaVuSansMono.ttf 11 mono --last 0x17F --ranges $(FONT_TEXT),$(FONT_437) \
 	  --smooth build/fonts/mono.aa > kernel/gfx/fonts/mono.c
+	$(Q)python3 tools/mkfont.py $(FONT_DIR)/DejaVuSans.ttf 9 small --last 0xFF > kernel/gfx/fonts/small.c   # (2026-12-14:
+	# the tool windows' titles; ASCII and Latin-1 alone, 4.3 KB of the kernel's image)
 	$(Q)for z in "0 9" "2 14"; do set -- $$z; \
 	  python3 tools/mkfont.py $(FONT_DIR)/DejaVuSans.ttf $$2 ui --last 0x17F --ranges $(FONT_TEXT),$(FONT_SIGNS) \
 	    --smooth build/fonts/ui$$1.aa --chunk build/fonts/ui$$1.fn --size $$1 || exit 1; \
@@ -741,7 +743,7 @@ dos-tests: $(DOS_TESTS)
 WM_SRCS := kernel/wm/wm.c kernel/wm/demo.c
 GFX_SRCS := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/region.c kernel/gfx/testcard.c \
             kernel/gfx/convert.c \
-            kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c
+            kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c kernel/gfx/fonts/small.c
 
 # ---- GLOSK.BIN: the kernel (host gcc -m32, linked at C0100000h) -------------
 KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protector \
@@ -1201,7 +1203,7 @@ build/dj/GDBME.EXE: tests/dos/gdbme.c
 # library (the kernel's own code, kernel/gfx, built for the program), the settings' schema, time zones and code
 # pages (sdk/config), and sockets (glos/net.h). And APITEST, the API's conformance suite (tests/api, make loopa-api).
 LIBGLOS_GFX := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/region.c \
-               kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c
+               kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c kernel/gfx/fonts/small.c
 LIBGLOS_SRCS := sdk/libglos/glos.c sdk/libglos/glosthr.c sdk/libglos/gloswrap.c sdk/libglos/socket.c
 LIBGLOS_CFG := sdk/config/cfg.c sdk/config/tz.c sdk/config/cp.c sdk/config/cp_tables.c sdk/config/assoc.c  # (assoc: 2026-12-11, apps' glos/assoc.h)
 LIBGLOS_VGA := sdk/vga/vgapix.c          # (N6e: a machine's picture made RGB, the kernel's own code: the Terminal's)

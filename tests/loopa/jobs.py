@@ -17837,12 +17837,15 @@ class GuiDriver:
              "win": []}
         f = re.search(r" frame=(\d+),(\d+)", text)  # (2026-12-12: the theme's border and title bar; GLOS's own
         bd, th = (int(f.group(1)), int(f.group(2))) if f else (1, 18)  # 1 and 18 before themes had sizes of their own)
+        own = {int(g.group(1)): (int(g.group(2)), int(g.group(3)))   # (2026-12-14: a window's own frame, where it
+               for g in re.finditer(r"^frame (\d+) (\d+),(\d+)$", text, re.M)}   # has one: a tool window's, a fixed one's)
         for w in re.finditer(r'^window (\d+) (\w+)(?: (\w+))? at (-?\d+),(-?\d+) (\d+)x(\d+) "(.*)"$', text, re.M):
             kind = w.group(3) or ""
             fx, fy = int(w.group(4)), int(w.group(5))
             framed = kind not in ("popup", "bare", "bar", "desktop", "full")   # (full: full screen, no frame drawn)
+            wb, wt = own.get(int(w.group(1)), (bd, th))
             d["win"].append({"id": int(w.group(1)), "shown": w.group(2) == "shown", "kind": kind, "title": w.group(8),
-                             "x": fx + (bd if framed else 0), "y": fy + (2 * bd + th if framed else 0),
+                             "x": fx + (wb if framed else 0), "y": fy + (2 * wb + wt if framed else 0),
                              "w": int(w.group(6)), "h": int(w.group(7))})
         return d
 

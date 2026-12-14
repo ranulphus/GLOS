@@ -33,6 +33,8 @@
 #define WF_HUNG    0x10000              /* its owner isn't taking its events (the kernel's side says) */
 #define WF_EMBED   0x20000              /* shown inside its parent's client area (wm_embed): bare, with no button of
                                            its own, where and as large as its parent has it */
+#define WF_TOOL    0x80000              /* (2026-12-14, the owner's) a tool window (GLOS_WK_TOOL: a palette, a floating
+                                           panel): a slim frame in every theme, a close box alone */
 #define WF_OWNMODE 0x40000              /* full screen it keeps its client area's size (a game's 640 by 480 on a
                                            larger desktop): in the middle of the screen, black round it. The
                                            kernel's side may show it in a screen mode of that size instead
@@ -109,6 +111,9 @@ struct wm_look {
     u32 mark;                           /* the focus's close box, filled (GFX_NONE: an outline, as the others') */
     u32 bar, bar_text, bar_on, bar_on_text;     /* the task bar; its button for the focus */
     const struct gfx_font *font, *bold;
+    const struct gfx_font *small;       /* (2026-12-14) a tool window's title (gfx_font_small, 9 px); tool_title: its
+                                           bar's height (the small font's, and a row) */
+    s32 tool_title;
     /* (2026-12-12, the theme overhaul) the theme's style and its other colours: bevels' light and shade, the active
        title bar's second colour (ribs, a gradient's end, scan lines), the desktop's second, a neon edge (GFX_NONE:
        none), shadows'; effects: rounded corners and shadows drawn now ([desktop] effects, the screen, the PC) */
