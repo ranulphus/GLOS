@@ -112,3 +112,66 @@
 ## Open points
 
 - **Tablets:** none planned; a serial or USB tablet would be a later device class.
+
+## As built (2026-12-14)
+
+Paint is `apps/paint`: `paint.c` the window, `paintdoc.c` the picture and everything done to it (host-tested by
+itself: `tests/host/paint_test.c`), `paintora.c` its layered files. Phase E built its first part (`docs/v1/phase-e.md`):
+pencil, brush, eraser, line, rectangle, ellipse, fill, picker, rectangle select, text; layers (add, duplicate,
+delete, up, down, merge down, shown, opacity); invert, black and white, sepia, brightness and contrast; blur,
+sharpen, emboss, find edges, pixelate; turn and flip, resize, canvas size, crop; undo and redo; PNG, BMP, PCX and
+JPEG out. Phase F added the rest of this plan's editor:
+
+- **Blend modes:** normal, multiply, additive, screen, overlay, difference, lighten, darken. The layers are put
+  together from clear (W3C's compositing) and then onto the chequered ground or the paper, so the ground is no
+  layer to blend with; Merge Down merges in the top layer's mode. Layers' **Properties** (F4, or Enter or a double
+  click in the list): name, blend mode, opacity, shown; the list says a mode other than normal.
+- **Adjustments:** Hue and Saturation (Ctrl+Shift+U), Levels (Ctrl+L: black, white, gamma), Posterize
+  (Ctrl+Shift+P), Auto Level (Ctrl+Shift+L: each channel stretched, a two-hundredth left out at each end) and
+  Curves (Ctrl+M: up to 16 points, a smooth curve through them; worked by the mouse or the keys, as its dialog
+  says). Values are asked in a dialog of spins that keeps them for the next time.
+- **Effects** (in Paint.NET's groups; the five of phase E keep their letters): Gaussian Blur (three box blurs:
+  as quick at a radius of 100 as of 1), Motion Blur, Zoom Blur, Add Noise (the same noise each time for the same
+  picture), Reduce Noise and Median (a sliding count of each channel's values), Oil Painting, Pencil Sketch, Twist,
+  Tile Reflection, Relief.
+- **Whole numbers:** every effect and adjustment is worked in whole numbers (a sine table, integer square roots,
+  fixed-point log2 and 2^x for the gamma), so the host's goldens and GLOS's pictures are one picture.
+- **DOS-era pictures:** Image's **Reduce Colours** flattens the picture and reduces it to 256 or 16 colours: the
+  best for it (median cut on five bits a channel, a box's colour the mean of its exact colours, so a picture of
+  few colours keeps them), the VGA's own as its BIOS sets them (EGA's 16 for 16), or a palette file's (JASC's or
+  RIFF's .PAL, or an 8-bit PCX's 256); dithered (Floyd and Steinberg's) or not. The palette is then the picture's:
+  saved as PCX or BMP it is written as 8 bits while every pixel is one of its colours (24 bits once drawn on in
+  another), and an 8-bit PCX opened keeps its palette so. Image's **Flatten** (Ctrl+Shift+F) merges the layers,
+  keeping what is clear.
+- **Tools:** Gradient (G: from the button's colour to the other; Tools' Radial Gradient for one out from a point),
+  Magic Wand (W), Ellipse Select (Shift+S), Rounded Rectangle (Shift+R: corners of 10 pixels; outline, fill or
+  both). The Fill and the Magic Wand take a tolerance (the tip's spin is the tolerance for those two, per cent;
+  [ and ] by five) and Tools' Global Flood Mode (all the pixels alike, touching or not).
+- **The selection** is a rectangle or a shape in it (the ellipse's, the wand's), marked by dashes along its edges;
+  every tool, adjustment and effect, Cut and Copy change or take only what is selected (the rectangle's was not
+  kept to before), and Crop to Selection of a shape leaves what is outside it clear.
+- **Layered files:** OpenRaster (.ORA), opened and saved, so that layers survive: the mimetype first and stored,
+  `stack.xml` (each layer's name, opacity, visibility and blend mode as SVG names it), `data/layerN.png` with
+  alpha, `mergedimage.png` and `Thumbnails/thumbnail.png`; layers at places, groups (read as their layers) and
+  modes Paint has not (normal) are read from other programs' files. The ZIP is `apps/shared/arc.c`'s
+  (`arcw_store`, new, writes a file stored as it is); the PNGs `picfile.c`'s.
+- **History:** View's **History** (F6), a panel under the layers: every step, the undone greyed; a row chosen
+  undoes or redoes to it (the toolkit's `gui_undo_list`). Hidden at first.
+- **Toolkit:** `gui_image_view_mask` (a selection of any shape on the image view); four glyphs (gradient, wand,
+  select-ellipse, rounded-rect).
+- **Size:** PAINT.EXE was 702 KB before phase F's part and is 855 KB after it, most of that (some 120 KB) the
+  archive code OpenRaster's ZIPs bring, as Files has it.
+- **Tests:** `paint_test` (each new function on small pictures, exact pixels or tolerances), `paint_ora_test`
+  (layers saved and read back pixel for pixel, the ZIP's form, another program's file), `arcw_test` (stored
+  entries); GUI scripts `paint-blend`, `paint-adjust`, `paint-curves`, `paint-effects2`, `paint-reduce`,
+  `paint-tools`, `paint-ora`, `paint-history`, at 8, 16 and 32 bits on the host. Their Loop A runs are owed.
+
+**Left for later:**
+
+- **Set aside for now (the owner's list):** pictures kept as tiles (a layer is one block, at most 4,096 pixels a
+  side) and the history spilled to disk; the clone stamp; the lasso; the curve tool; text from font files; the
+  viewer's part (full screen, slideshow, lossless turns of a JPEG, a picture's details, the filmstrip: Images').
+- **The rest of the plan not built:** moving a selection or its pixels; the brush's hardness and antialiasing;
+  recolour; the ink effect; bicubic resizing; JPEG's quality asked; paste as a new picture; previews in the
+  dialogs; effects and saving on a thread with progress; MMX inner loops; 16 colours as 4-bit files (they are
+  written as 8 bits); a palette saved to a file; the Loop A smoke and the P4 and 486 timings.

@@ -658,7 +658,9 @@ Each part with GUITEST pages and scripts that drive the dialogs by keys alone, o
   document takes the app's shape for its tool (`gui_cview_cursor`, GLOS's window cursor: the toolkit's first use
   of it). `gui_image_view` is a canvas view of a picture (kept, not copied), fitted (never enlarged) and centred,
   panned by the left button; 0 fits it, 1 shows it at its size; a smaller picture is averaged once for its scale,
-  a larger one has its pixels repeated row by row.
+  a larger one has its pixels repeated row by row. A selection is marked on it by dashes: a rectangle
+  (`gui_image_view_mark`) or, since 2026-12-14 (Paint's ellipse select and magic wand), a shape of any kind
+  (`gui_image_view_mask`: a byte a pixel in its rectangle, the app's), dashed along its edges.
 - **Owed from C8d:** the pointer's place marked on the rulers; smoothing when enlarging; a picture's own alpha.
 - **Test** `cview` (the picture fitted, at its size, larger; presses in units at 100% and 150%; a drag let go
   outside the view), host and Loop A.
