@@ -727,7 +727,7 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
   outlive a machine, and the integrated graphics as a machine's card.
 - **The toolkit on a par with WinForms (the owner, 2026-12-14):** compared area by area, the toolkit (include/glos/gui.h)
   and the API cover most of it (and more: docking, the terminal, the wizard, the property grid, the form designer);
-  the owner chose five gaps to close, the Desktop session's to plan:
+  the owner chose six gaps to close, the Desktop session's to plan:
   1. **Rich text editing** (a RichTextBox: the rich view made editable: styles, fonts, colours, lists, links, images;
      its own document format, with RTF and HTML in and out where it fits).
   2. **An editable data grid** (DataGridView): cells of each column's kind (text, number, check, choice, date),
@@ -739,6 +739,13 @@ RetroGPU) and the sharing of it GLOS's, as windowed GL is today.
   5. **MDI:** windows inside a parent's client area (on WIN's EMBED, 2.23): their own frames, moved and sized inside
      it, minimised to its bottom edge, maximised into its title, and the Window menu (Cascade, Tile, Arrange,
      the list), Ctrl+F6 and Ctrl+Tab between them.
+  6. **A per-control style layer (the owner, 2026-12-14):** over the theme, set per widget where an app wants it,
+     the theme's wherever it doesn't: a control's font and colours; background images on panels and forms (tiled,
+     stretched, centred, zoomed); transparent backgrounds (the parent drawn beneath); border styles (none,
+     single, 3D, the theme's); button variants (flat, pop-up, picture, image beside the text, shapes); padding
+     and margins; owner-drawn items in lists, combo boxes, tabs and menus. (Events, timers and background work
+     were already on a par: GUI_ON_*, gui_timer and gui_idle, gui_task_start and gui_task_post, THREAD's locks
+     and signals.)
   Not window opacity (the owner's).
 - **CPU power management (the owner, 2026-12-13: "Temps first, then ACPI"):** the benches' CPUs run hot while GLOS
   idles. GLOS halts the CPU when nothing is ready (the idle thread's HLT: C1), and that is all: no ACPI, so no
