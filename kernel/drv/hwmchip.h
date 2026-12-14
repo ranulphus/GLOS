@@ -52,6 +52,7 @@ u32 hwm_winbond_subs(const struct hwm_chip *c, int reg4a, u8 sub[2]);
    untouched). */
 const struct hwm_chip *hwm_sio_chip(int key, int id20, int id21);
 /* A Super-I/O's monitor, through its own ports: 1 if its vendor ID is its maker's (read, never written). */
+int hwm_it87_typed(const struct hwm_chip *c);
 int hwm_isa_confirm(const struct hwm_chip *c, hwm_rd rd, void *ctx);
 
 /* The chip's temperatures now, in thousandths of a degree C (HWM_NONE: not read). addr: its SMBus address, or 0

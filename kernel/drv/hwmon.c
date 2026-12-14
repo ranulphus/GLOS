@@ -525,6 +525,8 @@ static void sio_scan(void)
                 kprintf("GLOS-HWMON superio %s: its monitor's vendor ID isn't its maker's (left alone)\n", c->name);
                 break;
             }
+            if (hwm_it87_typed(c))
+                kprintf("GLOS-HWMON superio %s types=%02x\n", c->name, isa_rd(&b, 0, 0x51) & 0xFF);
             board_add(c, 0, (u8)ports[k], base);
             break;                      /* (one chip a port) */
         }
@@ -618,7 +620,8 @@ static void board_line(struct out *o, struct board *b)
     } else {
         for (k = 0; k < n; k++) {
             put(o, "%s%s ", k ? ", " : "", b->c->label[k]);
-            put_t(o, t[k], " C");
+            put_t(o, t[k], t[k] < 0 ? " C (nothing wired?)" : " C");  /* (no PC's board is below 0 C in a room: an
+                input set up with no sensor on it, as p4cuda's IT8712F's temp1 -55 and temp2 -2 with 51h 1Ch) */
         }
     }
     put(o, " (%s, ", b->c->full);

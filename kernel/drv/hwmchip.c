@@ -10,7 +10,9 @@
  *     88h, W83627DHG A0h, W83627DHG-P B0h, W83667HG A5h/B3h at register 20h): the monitor is logical device 0Bh;
  *     its registers as the W83781D's through its ports base+5 (index) and base+6 (data).
  *   ITE IT8705F-IT8728F (register 20h 87h, 21h the model): the environment controller is logical device 04h; its
- *     vendor ID 58h is 90h; TMPIN1-3 at 29h-2Bh, whole degrees.
+ *     vendor ID 58h is 90h; TMPIN1-3 at 29h-2Bh, whole degrees; 51h the inputs' sensor types (bits 2:0 a diode
+ *     at TMPIN1-3, bits 5:3 a thermistor; neither: the input is off and reads whatever its pin floats to). From
+ *     the IT8718F on, PECI can feed an input with both bits clear, so 51h is heeded on the three before it only.
  *   National LM78/LM79: the address register 48h, configuration 40h (bit 7 INITIALIZATION: 0), chip ID 49h (LM78
  *     00h or 20h, LM78-J 40h, LM79 C0h or C1h), the temperature 27h.
  *   Genesys GL518SM: chip ID 00h 80h, revision 01h 00h or 80h; the temperature 04h, 119 counts at 0 C.
@@ -95,6 +97,12 @@ static const struct hwm_chip sio_ite[] = {
     { "it8726f", "ITE IT8726F", HWF_IT87, 3, T3(0x29, 0x2A, 0x2B), T3("temp1", "temp2", "temp3"), 0x04, HWK_ITE },
     { "it8728f", "ITE IT8728F", HWF_IT87, 3, T3(0x29, 0x2A, 0x2B), T3("temp1", "temp2", "temp3"), 0x04, HWK_ITE },
 };
+/* 1 for the ITE chips whose 51h says which inputs are on: those without PECI (IT8705F, IT8712F, IT8716F). */
+int hwm_it87_typed(const struct hwm_chip *c)
+{
+    return c == &sio_ite[0] || c == &sio_ite[1] || c == &sio_ite[2];
+}
+
 static const u8 sio_ite_id[] = { 0x05, 0x12, 0x16, 0x18, 0x20, 0x21, 0x26, 0x28 };
 
 const struct hwm_chip *hwm_smbus_chip(hwm_rd rd, void *ctx, u8 addr, const char **why)
@@ -303,7 +311,13 @@ u32 hwm_chip_temps(const struct hwm_chip *c, hwm_rd rd, void *ctx, u8 addr, s32 
             t[1] += ((lo >> 5) & 7) * 125;
         break;
     }
-    default:                                    /* LM78, IT87 and the 3Eh family: whole degrees */
+    case HWF_IT87: {                            /* (an input off reads whatever its pin floats to) */
+        int type = hwm_it87_typed(c) ? rd(ctx, addr, 0x51) : -1;
+        for (k = 0; k < n; k++)
+            t[k] = type >= 0 && !(type & (0x09 << k)) ? HWM_NONE : s8deg(rd(ctx, addr, c->reg[k]));
+        break;
+    }
+    default:                                    /* LM78 and the 3Eh family: whole degrees */
         for (k = 0; k < n; k++)
             t[k] = s8deg(rd(ctx, addr, c->reg[k]));
         break;

@@ -367,8 +367,29 @@ static void superio(void)
     d->reg[0][0x29] = 0x28;
     d->reg[0][0x2A] = 0x7F;
     d->reg[0][0x2B] = 0x80;
+    d->reg[0][0x51] = 0x3F;
     check(hwm_isa_confirm(c, rd, 0), "IT8712F's vendor ID 90h");
     check(hwm_chip_temps(c, rd, 0, 0, t) == 3 && same_t(t, 40000, HWM_NONE, HWM_NONE), "IT8712F: 40, none, none");
+    /* 51h: inputs with neither the diode nor the thermistor bit are off */
+    d->reg[0][0x29] = 0xC9;
+    d->reg[0][0x2A] = 0xFE;
+    d->reg[0][0x2B] = 0x2D;
+    d->reg[0][0x51] = 0x20;
+    check(hwm_chip_temps(c, rd, 0, 0, t) == 3 && same_t(t, HWM_NONE, HWM_NONE, 45000),
+          "IT8712F, 51h 20h (TMPIN3 a thermistor): none, none, 45");
+    d->reg[0][0x51] = 0x04;
+    check(hwm_chip_temps(c, rd, 0, 0, t) == 3 && same_t(t, HWM_NONE, HWM_NONE, 45000),
+          "IT8712F, 51h 04h (TMPIN3 a diode): none, none, 45");
+    d->reg[0][0x51] = 0x09;
+    check(hwm_chip_temps(c, rd, 0, 0, t) == 3 && same_t(t, -55000, HWM_NONE, HWM_NONE),
+          "IT8712F, 51h 09h (TMPIN1 both): -55, none, none");
+    check(hwm_chip_temps(hwm_sio_chip(HWK_ITE, 0x87, 0x18), rd, 0, 0, t) == 3 && same_t(t, -55000, -2000, 45000),
+          "IT8718F (PECI): 51h not heeded");
+    check(hwm_it87_typed(hwm_sio_chip(HWK_ITE, 0x87, 0x16)) && !hwm_it87_typed(hwm_sio_chip(HWK_ITE, 0x87, 0x18)),
+          "51h heeded on the IT8716F, not the IT8718F");
+    d->reg[0][0x29] = 0x28;
+    d->reg[0][0x2A] = 0x7F;
+    d->reg[0][0x2B] = 0x80;
     d->reg[0][0x58] = 0x00;
     check(!hwm_isa_confirm(c, rd, 0), "IT8712F's vendor ID not 90h");
 }
