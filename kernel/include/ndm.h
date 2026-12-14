@@ -146,7 +146,9 @@ int ndm_gp_fast(struct trapframe *tf, const u8 *b);    /* (#86) its DPMI client'
                                                    1 done, 0 the general way */
 int ndm_agp_sysvm(u32 addr, u32 port, u32 v, int w);     /* (W1b) the system VM's write to an AGP command (the
                                                    bridge's or the card's): 1 done here (written or refused), 0 not one */
-void ndm_agp_sysvm_drop(void);                  /* (W1b) an owned window's end, its engine idle: the system VM's AGP put
+void ndm_agp_sysvm_drop(void);
+void ndm_agp_sysvm_session_end(u32 n);          /* (W1b) a system-VM session's end, its card settled: its own open
+                                                   AGP record dropped */                  /* (W1b) an owned window's end, its engine idle: the system VM's AGP put
                                                    back as before its first write; a no-op with nothing recorded */
 int ndm_ending_wait(void);                      /* (#89) GLOS leaving: 1 while a stopped machine's end isn't done
                                                    yet (bounded, then said and 0) */

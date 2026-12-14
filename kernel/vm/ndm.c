@@ -4831,6 +4831,7 @@ static u8 agp_cbus, agp_cdev, agp_cfn;
    own write leaves the bridge's AGP off (DOS-GL's agp_disable), or at ndm_agp_sysvm_drop (an owned window's end). */
 static u8 agp_sv, agp_sv_said, agp_sv_ccap = 0xFF;      /* (the card's AGP capability: FFh not looked for yet) */
 static u32 agp_sv_bridge0, agp_sv_card0;
+static u32 agp_sv_ses;                  /* (the system VM's session that opened the record: session_n, 0 none) */
 
 static u8 agp_cap_of(u32 bus, u32 dev, u32 fn)
 {
@@ -4969,16 +4970,31 @@ int ndm_agp_sysvm(u32 addr, u32 port, u32 v, int w)
     else
         outb((u16)port, (u8)v);
     if (pci_read32(0, 0, 0, (u32)agp_cap + 8) & 0x100u) {
-        if (!agp_sv)
-            kprintf("GLOS-AGP system-vm on bridge=%08x was=%08x card-was=%08x\n",
-                    pci_read32(0, 0, 0, (u32)agp_cap + 8), agp_sv_bridge0, agp_sv_card0);
+        if (!agp_sv) {
+            agp_sv_ses = session_n();
+            kprintf("GLOS-AGP system-vm on bridge=%08x was=%08x card-was=%08x session=%u\n",
+                    pci_read32(0, 0, 0, (u32)agp_cap + 8), agp_sv_bridge0, agp_sv_card0, agp_sv_ses);
+        }
         agp_sv = 1;
     } else if (agp_sv) {
         agp_sv = 0;                             /* (its own agp_disable) */
         kprintf("GLOS-AGP system-vm off\n");
     }
     agp_sv_said = 0;
+    outl(0xCF8, addr);                          /* (the program's address as it left it: GLOS's review; vdev.c writes
+                                                   it again before each data access anyway) */
     return 1;
+}
+
+/* (GLOS's review, 2026-12-14) A system-VM session's end, its card settled (session.c, after display_card_settle):
+   the AGP record its own program opened and left open - full-screen DOS-GL that crashed, or never turned AGP off -
+   dropped as an owned window's is. One another session or an app outside sessions opened is not this one's. */
+void ndm_agp_sysvm_session_end(u32 n)
+{
+    if (!agp_sv || !n || agp_sv_ses != n)
+        return;
+    kprintf("GLOS-AGP system-vm left-on session=%u: put back\n", n);
+    ndm_agp_sysvm_drop();
 }
 
 /* (W1b) An owned window's end (present.c's queued drop, on a thread, after gpu.c's handover settled the engine: the

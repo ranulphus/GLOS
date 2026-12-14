@@ -9,6 +9,7 @@ void session_kill(u8 mode, u8 leds);            /* after a kill's (or abort's) s
 void session_exit_code(void);                   /* INT 21h 4Dh from V86 code */
 void session_stub_next(void);                   /* the loader's resident stub's NEXT */
 int session_active(void);
+u32 session_n(void);                            /* (the running session's number: 0 none) */
 const char *session_prog(void);                 /* the session's program's file name */
 const u32 *session_ivt(void);                   /* the real-mode vectors as the session found them */
 int session_exclusive(void);                    /* glos run --exclusive: it stays a session (app.c) */

@@ -53,6 +53,7 @@
 #include "mm.h"
 #include "vsbdev.h"
 #include "session.h"
+#include "ndm.h"
 #include "shot.h"
 #include "timer.h"
 #include "vdos.h"
@@ -459,6 +460,7 @@ static void end(const char *why)
     display_card_settle();                      /* (a Radeon's engine looked at even with no mode to set: a program
                                                    that set text mode itself could leave it stuck for the next one,
                                                    the P3 at 20:55, 2026-11-25) */
+    ndm_agp_sysvm_session_end(ses.n);           /* (its program's AGP, left on: put back now the engine is quiet) */
     remode = remode_to(ses.mode);               /* the mode it began in, and so the palette */
     vsbdev_session_end();                       /* (the virtual Sound Blaster: silent, as after a reset) */
     midi_session_end();                         /* (and soft FM, where its program had it: SF3) */
@@ -969,6 +971,8 @@ void session_stub_next(void)
 }
 
 int session_active(void) { return ses.active; }
+
+u32 session_n(void) { return ses.active ? ses.n : 0; }      /* (the running session's number: 0 none) */
 
 const char *session_prog(void) { return ses.prog; }
 

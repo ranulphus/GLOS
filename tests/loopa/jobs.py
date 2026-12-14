@@ -21297,6 +21297,64 @@ def poll16_case(profile, card):
         not bad
 
 
+AGPSYS_CASES = [("bf6", "g400", "ne2kpci")]
+
+
+def agpsys_case(profile, card, net):
+    """(W1b, 2026-12-14) The system VM's AGP, recorded (ndm.c's ndm_agp_sysvm, from vdev.c's PCI data port), with
+    AGPPOKE (tests/dos/agppoke.c), which writes the host bridge's AGP command as DOS-GL's agp_enable does. Twice
+    uploaded: AGPSV.EXE pinned to the system VM, AGPPOKE.EXE in a machine (the default for DOS programs).
+    1. The system VM turns AGP on and leaves it on at its exit (a crash's leaving): recorded (GLOS-AGP system-vm on
+       ... session=N), and its session's end puts the bridge back (left-on, dropped; read back off).
+    2. A machine full-screen (mode 12h) holds AGP (lent: GLOS-NDOS agp ... bridge=00000301): the system VM's write
+       to it is refused (GLOS-AGP system-vm refused: machine N has it), not recorded, and the machine's own off
+       ends it (bridge=00000000). bf6 only: the 486s have no AGP."""
+    name = "agpsys-%s-%s" % (profile, card)
+    exe = os.path.join(ROOT, "build/ow/dos/AGPPOKE.EXE")
+    agent = Agent(name, profile, net, ["--card", card, "--file", exe + "=/TEST/AGPPOKE.EXE",
+                                       "--file", exe + "=/TEST/AGPSV.EXE", "--cmd", "SERSAY HX-START agpsys",
+                                       "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    checks, info = {"exe": os.path.exists(exe)}, []
+    try:
+        checks["listen"] = agent.listening()
+        if checks["listen"]:
+            agent.ssh("glos config set program:AGPSV.EXE machine 0")
+            agent.ssh("glos config set program:AGPPOKE.EXE machine 1")
+            m0 = len(agent.log())
+            o1 = agent.ssh("C:\\TEST\\AGPSV.EXE on", timeout=120)[1]
+            o2 = agent.ssh("C:\\TEST\\AGPSV.EXE read", timeout=120)[1]
+            t1 = agent.log()[m0:]
+            checks["sv-on"] = "after=00000301" in o1
+            checks["sv-recorded"] = re.search(r"GLOS-AGP system-vm on bridge=00000301 was=00000000 \S+ session=[1-9]",
+                                              t1) is not None
+            checks["sv-dropped"] = "GLOS-AGP system-vm left-on session=" in t1 and "GLOS-AGP system-vm dropped" in t1
+            checks["sv-put-back"] = re.search(r"HX-AGPPOKE read cap=\w+ before=00000000", o2) is not None
+            m1 = len(agent.log())
+            hold = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\AGPPOKE.EXE hold 15"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            t0 = time.time()
+            while time.time() - t0 < 90 and not re.search(r"GLOS-NDOS agp prog=\S+ id=\d+ bridge=00000301",
+                                                          agent.log()[m1:]):
+                time.sleep(1)
+            o3 = agent.ssh("C:\\TEST\\AGPSV.EXE on", timeout=120)[1]   # (refused: the machine's own value read back)
+            hold.communicate(timeout=300)
+            o4 = agent.ssh("C:\\TEST\\AGPSV.EXE read", timeout=120)[1]
+            t2 = agent.log()[m1:]
+            checks["machine-lent"] = re.search(r"GLOS-NDOS agp prog=\S+ id=\d+ bridge=00000301", t2) is not None
+            checks["sv-refused"] = "GLOS-AGP system-vm refused: machine" in t2
+            checks["sv-not-recorded"] = "GLOS-AGP system-vm on" not in t2
+            checks["machine-off"] = re.search(r"GLOS-NDOS agp prog=\S+ id=\d+ bridge=00000000", t2) is not None
+            checks["off-after"] = re.search(r"HX-AGPPOKE read cap=\w+ before=00000000", o4) is not None
+            info.append("refused-read=%s" % (re.search(r"after=(\w+)", o3).group(1) if "after=" in o3 else "?"))
+            agent.ssh("glos exit", timeout=120)
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    text = agent.wait()
+    checks["no-panic"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s %s" % (name, "FAIL " + ",".join(bad) if bad else "PASS", " ".join(info)), not bad
+
+
 def console_case(profile, vcard, card, bits):
     """Programs an app starts (GLOS_FN_RUN, GLOS_FN_JOB; tests/dos/runtest.c, conin.c, pmvga.c): a console job's
     output by every way DOS and the BIOS write it, its exit code, keys typed into it three ways (a DOS line, INT
@@ -22191,6 +22249,7 @@ def main():
         cases = [c for c in CONSOLE_CASES if not a.profile or c[0] in a.profile]
         res = matrix(console_case, cases, a.jobs)
         res += matrix(poll16_case, [c for c in POLL16_CASES if not a.profile or c[0] in a.profile], a.jobs)    # (#87)
+        res += matrix(agpsys_case, [c for c in AGPSYS_CASES if not a.profile or c[0] in a.profile], a.jobs)    # (W1b)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "native":
         cases = [c for c in NATIVE_CASES if not a.profile or c[0] in a.profile]
