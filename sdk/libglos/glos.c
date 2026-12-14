@@ -869,7 +869,7 @@ int glos_help(const char *page)
 
 int glos_open(const char *path, const char *with, const char *verb)
 {
-    struct glos_open q = { sizeof q, (unsigned)path, (unsigned)with, (unsigned)verb, 0 };
+    struct glos_open q = { sizeof q, (unsigned)path, (unsigned)with, (unsigned)verb, 0, 0 };
     int r = raw(GLOS_SHELL_OPEN, &q, 0);
     if (r)
         last_error = r;

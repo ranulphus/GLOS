@@ -420,7 +420,20 @@ static int open_call(struct app *a, struct trapframe *tf)
     }
     if (assoc_command(prog, path, dir, cmd, sizeof cmd) < 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if ((e = start(cmd, &q.job)) != 0)
+    q.window = 0;
+    if (file && !q.verb && !strchr(prog, ' ') && size >= offsetof(struct glos_open, window) + sizeof q.window) {
+        char exe[224];                          /* (2.31) the program alone with the file: a running copy of it that
+                                                   takes documents is handed it (GLOS_PROP_WIN_OPENS); only an asker
+                                                   with room for `window` (job 0 then means it) */
+        for (i = 0; cmd[i] && cmd[i] != ' ' && i < (int)sizeof exe - 1; i++)
+            exe[i] = cmd[i];
+        exe[i] = 0;
+        if (api2_win_handoff(exe, path, "open", &q.window) != 0)
+            q.window = 0;
+    }
+    if (q.window)
+        q.job = 0;
+    else if ((e = start(cmd, &q.job)) != 0)
         return a2_fail(tf, (u32)e);
     if (file) {                                 /* a document: among the recent ones, with the program that has it */
         const char *b = prog;

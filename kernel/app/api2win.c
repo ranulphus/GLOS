@@ -7,6 +7,7 @@
  * are given the API's form here, the window's handle found by its number. That
  * happens on the desktop's thread, so the app's table of handles changes
  * with interrupts off where a window's handle is made or closed. */
+#include <string.h>
 #include "api2int.h"
 #include "display.h"
 #include "desk.h"
@@ -153,6 +154,57 @@ void api2_event_1x(struct app *a, const struct kevent *e)
         return;
     }
     a2_post(a, &u.ev, merge);
+}
+
+/* (2.31) A file handed to a running copy of its program (SHELL's OPEN, api2shell.c): the first app of that program
+   (its file's full path, any case) with a window that takes documents (GLOS_PROP_WIN_OPENS) is posted GLOS_EV_OPEN
+   at that window, which is brought to the front. 0 and the window's id, or -1: none takes it (a copy is started). */
+struct handoff {
+    const char *prog;
+    struct glos_ev_open ev;
+    u32 window;
+};
+
+static int same_path(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+        if ((*a >= 'a' && *a <= 'z' ? *a - 32 : *a) != (*b >= 'a' && *b <= 'z' ? *b - 32 : *b))
+            return 0;
+    return !*a && !*b;
+}
+
+static void handoff_one(struct app *a, void *arg)  /* (app_each's: interrupts off) */
+{
+    struct handoff *h = arg;
+    char full[96];
+    u32 hd;
+    if (h->window || !a->v2 || !a->v2->opens || a->kill || !a->ctx)
+        return;
+    ksnprintf(full, sizeof full, "%s\\%s", a->folder, a->prog);
+    if (!same_path(full, h->prog) || !(hd = win_handle(a, a->v2->opens)))
+        return;                                 /* (another program's, or its window has gone) */
+    h->ev.ev.handle = hd;
+    if (a2_post(a, &h->ev.ev, 0) == 0)
+        h->window = a->v2->opens;
+}
+
+int api2_win_handoff(const char *prog, const char *path, const char *verb, u32 *window)
+{
+    struct handoff h;
+    memset(&h, 0, sizeof h);
+    if (strlen(path) >= sizeof h.ev.path)
+        return -1;
+    h.prog = prog;
+    h.ev.ev.size = sizeof h.ev, h.ev.ev.kind = GLOS_EV_OPEN;
+    strncpy(h.ev.verb, verb, sizeof h.ev.verb - 1);
+    memcpy(h.ev.path, path, strlen(path) + 1);
+    app_each(handoff_one, &h);
+    if (!h.window)
+        return -1;
+    desk_win_focus_id(h.window);                /* (in front, and back from minimised) */
+    kprintf("GLOS-SHELL handoff prog=%s window=%u path=%s\n", prog, h.window, path);
+    *window = h.window;
+    return 0;
 }
 
 /* ---- WIN */
@@ -460,6 +512,28 @@ static int w_help_get(struct app *a, void *o, s32 *v, char *x, u32 *l)
 W_LIMIT(w_minw_set, 0) W_LIMIT(w_minh_set, 1) W_LIMIT(w_maxw_set, 2) W_LIMIT(w_maxh_set, 3)
 W_LIMIT(w_stepw_set, 4) W_LIMIT(w_steph_set, 5) W_LIMIT(w_basew_set, 6) W_LIMIT(w_baseh_set, 7)
 
+/* (2.31) OPENS: the window that takes documents while the app runs (api2_win_handoff) */
+static int w_opens_get(struct app *a, void *o, s32 *v, char *x, u32 *l)
+{
+    struct desk_info d;
+    (void)x; (void)l;
+    if (desk_win_info(a, (u32)o, &d) != 0)
+        return GLOS_E_HANDLE;
+    *v = a->v2->opens == (u32)o;
+    return 0;
+}
+static int w_opens_set(struct app *a, void *o, s32 v, const char *x, u32 l)
+{
+    struct desk_info d;
+    (void)x; (void)l;
+    if (desk_win_info(a, (u32)o, &d) != 0)
+        return GLOS_E_HANDLE;
+    if (v)
+        a->v2->opens = (u32)o;
+    else if (a->v2->opens == (u32)o)
+        a->v2->opens = 0;
+    return 0;
+}
 static int w_cursor_set(struct app *a, void *o, s32 v, const char *x, u32 l)
 {
     (void)x; (void)l;
@@ -491,6 +565,7 @@ const struct propdef api2_win_props[] = {
     { GLOS_PROP_WIN_STEP_H, P_NUM, w_steph_get, w_steph_set },
     { GLOS_PROP_WIN_BASE_W, P_NUM, w_basew_get, w_basew_set },
     { GLOS_PROP_WIN_BASE_H, P_NUM, w_baseh_get, w_baseh_set },
+    { GLOS_PROP_WIN_OPENS, P_NUM, w_opens_get, w_opens_set },
 };
 const u32 api2_win_nprops = ARRAY_SIZE(api2_win_props);
 

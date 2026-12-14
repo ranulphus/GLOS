@@ -54,7 +54,8 @@ struct glos_theme gui_theme = {
       [GLOS_ROLE_ERROR] = 0xCC0000, [GLOS_ROLE_GOOD] = 0x006633 },
     1, 18, 20, 14, 16, 1,
     GLOS_FRAME_FLAT, GLOS_FILL_SOLID, 0, GLOS_BEVEL_RAISED, 0, 0, GLOS_FACE_SANS, 0,      /* (2.27: slate's style) */
-    { 0xFFFFFF, 0x333333, 0x666666, 0xFF000000u, 0x000000 } };
+    { 0xFFFFFF, 0x333333, 0x666666, 0xFF000000u, 0x000000 },
+    10 };                                       /* (2.31: a title bar box's side) */
 
 static void theme_read(void)
 {

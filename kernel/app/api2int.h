@@ -47,6 +47,7 @@ struct api2 {
     char name[32];                      /* INIT's */
     char help[32];
     char category[32];
+    u32 opens;                          /* (2.31) its window that takes documents (GLOS_PROP_WIN_OPENS): the desk's id */
 };
 
 /* A property of a kind of handle. */
@@ -174,6 +175,8 @@ void api2_settings_init(void);                                  /* (once: change
 /* api2in.c */
 int api2_input(struct app *a, struct trapframe *tf, u32 n);     /* INPUT's calls */
 void api2_input_init(void);                                     /* (once: the pads' news comes from now on) */
+int api2_win_handoff(const char *prog, const char *path, const char *verb, u32 *window);  /* (2.31) a file to a
+                                                running copy of prog (GLOS_PROP_WIN_OPENS): 0, or -1 (none) */
 int api2_win_close(struct app *a, u32 id);                      /* CLOSE of a window's handle */
 
 #endif

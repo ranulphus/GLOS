@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 30           /* (2.30: DRAW_GPU's `engine`: GLOS_GPU_ENGINE_OWNED, the engine left to a windowed GL
+#define GLOS_MINOR 31           /* (2.31: a file handed to a running app: GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's
+                                   `window`; THEME's `box`, a title bar box's side (the toolkit's MDI frames);
+                                   2.30: DRAW_GPU's `engine`: GLOS_GPU_ENGINE_OWNED, the engine left to a windowed GL
                                    app across its calls, its ring and WARPs settled before it's taken (W1b);
                                    2.29: JOB's RUN of a shell (GLOS_RUN_SHELL) takes env, its starter's variables
                                    set after the shell's own (the Terminal's tab secret for its SFTP pane);
@@ -497,6 +499,11 @@ struct glos_win_drag {
 #define GLOS_PROP_WIN_STEP_H   GLOS_PROP(GLOS_HK_WINDOW, 21)
 #define GLOS_PROP_WIN_BASE_W   GLOS_PROP(GLOS_HK_WINDOW, 22) /* 0 to 4096 */
 #define GLOS_PROP_WIN_BASE_H   GLOS_PROP(GLOS_HK_WINDOW, 23)
+#define GLOS_PROP_WIN_OPENS    GLOS_PROP(GLOS_HK_WINDOW, 24) /* (2.31) 1: the app takes documents while it runs, at
+                                   this window: SHELL's OPEN of a file with its program (the program alone, no
+                                   arguments of its own) hands the file to it (GLOS_EV_OPEN, the window brought to
+                                   the front) rather than starting another copy. One window of an app has it: the
+                                   last set. 0 again (or the window's end): copies are started as before */
 
 /* The pointer's shapes. */
 #define GLOS_CURSOR_ARROW  0
@@ -524,6 +531,8 @@ struct glos_cursor {
                                                            are elsewhere (DRAW's PIXELS) and to be drawn again */
 #define GLOS_EV_STATE  GLOS_EV(GLOS_AREA_WIN, 3)        /* struct glos_ev_state: its state changed */
 #define GLOS_EV_CLOSE  GLOS_EV(GLOS_AREA_WIN, 4)        /* (the header alone) the user asked for it to be closed */
+#define GLOS_EV_OPEN   GLOS_EV(GLOS_AREA_WIN, 5)        /* (2.31) struct glos_ev_open: a file handed to the app, at
+                                                           its window that has GLOS_PROP_WIN_OPENS */
 struct glos_ev_focus {
     struct glos_ev ev;
     unsigned got;               /* 1 got, 0 lost */
@@ -535,6 +544,11 @@ struct glos_ev_size {
 struct glos_ev_state {
     struct glos_ev ev;
     unsigned state;             /* GLOS_WS_ */
+};
+struct glos_ev_open {
+    struct glos_ev ev;
+    char verb[16];              /* what is asked: "open" (2.31's only) */
+    char path[200];             /* the file, its full path (as SHELL's OPEN was given it; at most 199 bytes) */
 };
 
 /* ================================================================== DRAW (02h): pixels and the screen */
@@ -1960,6 +1974,7 @@ struct glos_theme {
     int effects;                /* -> 1: rounded corners and shadows are drawn now ([desktop] effects, the screen's
                                    depth, the PC). Out only: never taken from an app */
     unsigned colour2[8];        /* -> more roles (the 32 GLOS_ROLE_ are all used): GLOS_ROLE2_ */
+    int box;                    /* -> (2.31) a title bar box's side (close, maximise, minimise), in pixels */
 };
 #define GLOS_FRAME_FLAT  0      /* a line */
 #define GLOS_FRAME_BEVEL 1      /* a line and a raised ring */
@@ -2136,7 +2151,9 @@ struct glos_open {
     unsigned with;              /* "open with": a program to open it with (0: the one its kind has: [open]'s, or
                                    (2.24) GLOS's own app for the kind where [open] sets none) */
     unsigned verb;              /* a verb's label ("Add to ZIP": `with` is then the program whose verb it is) */
-    unsigned job;               /* -> the job's number (for JOB's calls) */
+    unsigned job;               /* -> the job's number (for JOB's calls); 0 when the file was handed over */
+    unsigned window;            /* -> (2.31) the window the file was handed to (a running copy's that has
+                                   GLOS_PROP_WIN_OPENS: WIN's ID of it), or 0: a program was started */
 };
 
 struct glos_assoc {

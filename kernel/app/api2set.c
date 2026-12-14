@@ -217,6 +217,7 @@ static int theme(struct trapframe *tf)
     q.frame = t->style.frame, q.title_fill = t->style.fill, q.title_align = t->style.centre;       /* (2.27) */
     q.bevel = t->style.bevel, q.corner = t->style.corner, q.shadow = t->style.shadow, q.face = t->style.face;
     q.effects = desk_effects();
+    q.box = t->box;                             /* (2.31) */
     for (i = 0; i < 8; i++)
         q.colour2[i] = i < THEME_ROLES2 ? t->colour2[i] : 0;
     if (theme_desk != THEME_DESK_THEME)         /* ([desktop] colour: the desktop that colour alone, no gradient) */

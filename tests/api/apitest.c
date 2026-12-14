@@ -742,7 +742,7 @@ static void settings(void)
           && th.frame == GLOS_FRAME_RIDGE && th.title_fill == GLOS_FILL_STRIPES && th.title_align == 1
           && th.bevel == GLOS_BEVEL_SOFT && th.corner == 4 && th.shadow == 4 && th.face == GLOS_FACE_SANS
           && (th.effects == 0 || th.effects == 1) && th.colour2[GLOS_ROLE2_LIGHT] == 0xFFFFFF
-          && th.colour2[GLOS_ROLE2_GLOW] == 0xFF000000u,
+          && th.colour2[GLOS_ROLE2_GLOW] == 0xFF000000u && th.box == 10,       /* (2.31: box) */
           "r=%d name=%s face=%06x title=%d frame=%d fill=%d bevel=%d effects=%d", r, th.name, th.colour[GLOS_ROLE_FACE],
           th.title, th.frame, th.title_fill, th.bevel, th.effects);
     memset(&tm, 0, sizeof tm);
@@ -2117,6 +2117,35 @@ static int store_mode(void)
     e = glos_assoc_get(".ZZT", buf, sizeof buf);
     ok &= r == 0 && e == 0 && !buf[0] && glos_open(hp("%s\\OPENME.ZZT"), 0, 0) == -1 && glos_error() == GLOS_E_NOT_FOUND;
     check("open-refused", ok, "r=%d e=%d err=%d program=%s", r, e, glos_error(), buf);
+    {   /* (2.31) A file handed to a running copy of its program: this app's own window takes documents
+           (GLOS_PROP_WIN_OPENS), so OPEN with this program posts it GLOS_EV_OPEN there rather than starting another
+           APITEST; with OPENS off again (or an asker built for 2.30, its struct without `window`) one is started. */
+        static unsigned char evb[GLOS_EV_MAX];
+        struct glos_ev_open *eo = (struct glos_ev_open *)evb;
+        struct glos_open q;
+        char self[200], doc[200];
+        glos_handle ow = glos_window("APITEST opens", 60, 60, 120, 60, GLOS_WK_NORMAL, 0, 0);
+        int v0 = -1, v1 = -1, v2 = -1, n = 0, id = 0;
+        snprintf(self, sizeof self, "%s", hp("%s\\APITEST.EXE"));
+        snprintf(doc, sizeof doc, "%s", hp("%s\\OPENME.ZZT"));
+        glos_show(ow, GLOS_WS_NORMAL);
+        glos_get(ow, GLOS_PROP_WIN_ID, &id);
+        glos_get(ow, GLOS_PROP_WIN_OPENS, &v0);
+        glos_set(ow, GLOS_PROP_WIN_OPENS, 1);
+        glos_get(ow, GLOS_PROP_WIN_OPENS, &v1);
+        memset(&q, 0, sizeof q);
+        q.size = sizeof q, q.path = (unsigned)doc, q.with = (unsigned)self, q.job = 99;
+        r = glos_call(GLOS_SHELL_OPEN, &q);
+        if (r == 0)
+            n = await(GLOS_EV_OPEN, ow, evb, 5000);
+        glos_set(ow, GLOS_PROP_WIN_OPENS, 0);
+        glos_get(ow, GLOS_PROP_WIN_OPENS, &v2);
+        check("open-handoff", r == 0 && v0 == 0 && v1 == 1 && v2 == 0 && q.job == 0 && q.window == (unsigned)id && id > 0
+              && n == (int)sizeof *eo && !strcmp(eo->verb, "open") && !strcmp(eo->path, doc),
+              "r=%d opens=%d,%d,%d job=%u window=%u id=%d n=%d verb=%s path=%s", r, v0, v1, v2, q.job, q.window, id, n,
+              n > 0 ? eo->verb : "", n > 0 ? eo->path : "");
+        glos_close(ow);
+    }
     remove(hp("%s\\OPENME.ZZT"));
 
     /* The verbs taken away again: the profile is as it was. */
