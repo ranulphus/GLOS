@@ -1185,9 +1185,9 @@ menu). Left out until their steps: templates and checks (V2, V3), the grid's edi
 (M2), styles (S1-S4), owner-drawing (S5), the rich-text editor (R4). Not shown although the toolkit has them: the
 preview surface (`gui_preview`, another program's window: a page of its own when a program worth embedding ships
 with it) and the undo history's list (`gui_undo_list`, with the app's own undo: a later page with an editor's
-history). 1,528 lines of C (the plan's 2,500 were for every page); CONTROLS.EXE 850,478 bytes as built, 649,216
-shipped (CALC.EXE 619,378 and 444,416); its own code and read-only data 68,688 bytes (the snippets 43,362 of them:
-the pages' code as text) and 104,656 of bss (the pictures' pixels, most of it).
+history). 1,528 lines of C (the plan's 2,500 were for every page); CONTROLS.EXE 851,059 bytes as built, 649,728
+shipped (CALC.EXE 619,378 and 444,416); its own code and read-only data 69,176 bytes (the snippets 43,853 of them:
+979 lines of the pages' code as text) and 104,656 of bss (the pictures' pixels, most of it).
 
 - **The page:** a split, the widgets over the grid and the code (the second pane 146 pixels high, kept as the
   window grows), the grid and the code side by side in a second split; "Properties of" (a choice) says which widget
@@ -1211,7 +1211,7 @@ gone with its bar too); the window laid out at once (a page's places, and what i
 scrolling area round it scrolled to it, the innermost first (`gui_scroll_show`, basic.c, gui_scroll_reveal's code
 now shared); then the keyboard to w, or to the first widget inside it that takes it. The tabs say GUI_ON_SELECT and
 the split GUI_ON_CHANGE, as when the user does it. 1, or 0 when the app's own hiding (gui_visible, a docked pane put
-away) still hides it, the focus left. The Control Panel's `show_val` calls it (its page chosen, the Display and
+away) still hides it: nothing scrolled for it (its place is an old one), the focus left. The Control Panel's `show_val` calls it (its page chosen, the Display and
 Programs pages scrolled, the focus given: by hand before, and its focus scrolled before the page was laid out); a
 refused kind of file reveals the File Types page's list.
 
