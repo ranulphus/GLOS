@@ -671,17 +671,48 @@ GUI_ON_CHANGE on the bound widget is told as now, after the value.
 - **GLOS can't hand a file to a running copy of an app:** Images' Edit in Paint starts another PAINT.EXE each time
   (images.c:723-733).
 
-### Design: the toolkit's side
+### Design: children drawn by the toolkit (GLOS's review, 2026-12-14)
 
-- **An MDI child is a `gui_window`** with the new flag GUI_W_CHILD (64): a GLOS window of the app's own,
-  embedded framed (below) in its parent's MDI area. It has its own widgets, focus and damage, as any window.
-- **`gui_window` grows at its end** by one pointer, `mdi`, the toolkit's (toolkit's).
+The first draft made each child a GLOS window embedded framed, with a 2.31 list for the window manager (framed
+EMBED, the area's properties, a placing event, order and activity among siblings, a child's own windows, CAPTURE
+of children, the shim's EMBED). GLOS's review weighed that at 1,200 to 1,500 lines in kernel/wm with its tests,
+three to five pages of kernel image when 755 of 768 are used, and a whole window's pixels per child (6 MB for a
+maximised one at 1024 by 768 in 32 bits). Nothing in this plan needs a child to be a GLOS window (another
+program's window, framed in a host): so **children are the toolkit's own, drawn into the parent's surface.**
+
+- **What follows from that:** GLOS's shots and CAPTURE show the children as drawn, with nothing more; the host's
+  pictures match GLOS's with no change to the shim; there is no limit of 16; Alt+F4 closes the window (the
+  children aren't windows); the Task Manager and Alt+Tab never see a child.
+- **What the toolkit does instead:** the frames' and boxes' hit-testing, moving and sizing inside the area, the
+  children's order and which title is active, and clipping to the area. It does each of these already for dock
+  panes, splitters and pop-ups.
+- **The frames are the window manager's own:** its frame drawing moves out of wm.c into `kernel/wm/frame.c` (the
+  GLOS session's), linked into the toolkit (libgui.a and GUI.SHL) as the shim links kernel/wm/theme.c today. So a
+  child's frame is exactly a window's in every theme, at its size and state. Effects' rounded corners and
+  shadows are not drawn for children: they would fall on the parent's own ground.
+
+**A child, inside:**
+- **It is a `gui_window`** with the new flag GUI_W_CHILD (64), so an app builds its widgets in it as in any
+  window: its own widgets, focus, damage and back buffer, the size of its client area.
+- **It has no GLOS window** (`id` 0). Where core.c would talk to GLOS for a window, a child's calls go to its
+  area instead: its present damages the area where it shows; its pointer shape, its drag (`glos_drag`: the
+  toolkit's own move or size) and its title (the frame's, and the parent's when maximised) are the area's to do.
+- **`gui_window` grows at its end** by one pointer, `mdi` (toolkit's).
+- **The area** draws, inside each damaged piece: its ground (the theme's SHADE, or a picture: item 6), then the
+  children from the back, each its frame (frame.c) and its back buffer copied in, clipped to the area.
+- **The pointer:** the area hit-tests the children from the front: a frame's part (title, border, boxes) is the
+  area's to act on; the client area's events go to the child's widgets, in the child's coordinates, as GLOS
+  gives a window's.
+- **Moving and sizing:** live, as the window manager does it, with the theme's frame sizes; a child keeps at least
+  its title bar inside the area so it can always be taken back; the area's ground and the children beneath are
+  drawn again from their back buffers (no child redraws its widgets to be uncovered).
+- **The keyboard** is the parent's window's: the toolkit gives it to the active child's focus.
 
 **Calls (all new functions):**
 
 | Call | What |
 |---|---|
-| `gui_mdi(parent)` | the MDI area: a widget in the parent's layout (between the toolbar and the status bar, beside any dock panes) where children live; it draws the area's ground (the theme's SHADE, or a picture: item 6) |
+| `gui_mdi(parent)` | the MDI area: a widget in the parent's layout (between the toolbar and the status bar, beside any dock panes) where children live |
 | `gui_mdi_child(area, title, w, h)` | a child (hidden until `gui_show`), cascaded below the last |
 | `gui_mdi_active(area)`, `gui_mdi_activate(child)` | the active child |
 | `gui_mdi_arrange(area, how)` | GUI_MDI_CASCADE, _TILE_ACROSS, _TILE_DOWN, _ICONS |
@@ -706,6 +737,8 @@ GUI_ON_CHANGE on the bound widget is told as now, after the value.
   - Ctrl+F4 closes the active child after a tab page's close (core.c's Ctrl+F4) has passed.
 - **A key a child's widgets don't take** goes to the parent's commands and menu bar: Alt with a letter, F10,
   shortcuts. A child has no menu bar of its own; the parent's menus act on the active child.
+- **Alt+F4** is the window's: it closes the parent (after `gui_mdi_close_all`'s questions, as the app's on_close
+  asks them).
 
 **States:**
 - **Maximised:** the active child fills the area with no frame. Its title is joined to the parent's ("Paint -
@@ -715,75 +748,41 @@ GUI_ON_CHANGE on the bound widget is told as now, after the value.
 - **Minimised:** a child is its title bar alone, placed by the toolkit along the area's bottom, left to right.
   Arrange Icons packs them again.
 
-**On an older GLOS** (no framed EMBED): children are ordinary windows owned by the parent. The Window menu and the
-keys still work. Only an app linked statically meets this: the shared library ships with the kernel.
+**Memory:** the parent's surface, and each child's back buffer at its client size (a maximised child's: the
+area's). A child minimised keeps its buffer (it is shown again at once); `gui_mdi_close_all` and a child's close
+free it.
 
-### Design: what the kernel and the window manager must add (2.31; the GLOS session's)
+**On any GLOS:** nothing here needs a newer kernel than frame.c's toolkit copy, so MDI works on every GLOS that
+runs the toolkit.
 
-1. **EMBED framed.** `struct glos_win_embed` gains `flags` and `state` at its end (read by its size).
-   - GLOS_EMBED_FRAMED: the window has the theme's frame and title bar, with its icon and its minimise,
-     maximise/restore and close boxes, drawn by the WM inside the host's client area. The rectangle given is the
-     frame's.
-   - `state`: GLOS_WS_NORMAL, _MIN (the title bar alone, the boxes restore, maximise and close) or _MAX (no frame,
-     the rectangle the client area).
-   - EMBED's refusal of minimised and maximised windows doesn't apply to framed ones. EMBED without the flag is as
-     today.
-2. **The host's area.** New window properties GLOS_PROP_WIN_AREA_X, _Y, _W, _H (24-27) on the host: the part of its
-   client area where framed children live. Default: all of it. The toolkit sets it as its layout puts the MDI
-   area.
-3. **Clipped, not squeezed.** A framed child keeps its size: what lies outside the area is clipped, in drawing,
-   in hit-testing and in the pointer's events. Today `wm_embed_where` squeezes the rectangle in; that stays for
-   unframed EMBED.
-4. **Moved and sized by the user** inside the area, by its title bar and its border, as any window. Kept with at
-   least its title bar's height inside, so it can always be taken back.
-   - A new event, **GLOS_EV_PLACE** (WIN, 5: `struct glos_ev_place { ev; x, y, w, h; }`, in the host's client
-     coordinates), follows a move or a size. GLOS_EV_SIZE comes as for any change of size.
-5. **The boxes ask; the app decides.** A press on a framed child's minimise, maximise or restore box doesn't change
-   its state. GLOS_EV_STATE comes with the state asked, and the toolkit's EMBED makes it so, with the place the
-   toolkit chooses. The close box sends GLOS_EV_CLOSE, as for any window. So all the geometry is the toolkit's,
-   and the WM draws and tracks.
-6. **Order and activity among the host's children:**
-   - a press on a child, or WIN's FOCUS, puts it in front of its siblings: still in front of the host, and behind
-     the host's dialogs and pop-ups;
-   - one child of a host is drawn active (the theme's TITLE) while the host's family has the keyboard; the others
-     are drawn with TITLE_OFF;
-   - the host's frame stays active (wm.c:1900 already);
-   - ENUM gives children in that order with a new flag, GLOS_WF_CHILD (0x200), so the Task Manager and Alt+Tab
-     leave them out. Children have no task bar button already (WF_NOBAR).
-7. **A framed child may have windows of its own:** its dialogs, menus, drop-downs and tooltips (wm_embed's
-   refusal, wm.c:1199-1201, stays for unframed EMBED). They are in front of the whole host family. A modal dialog
-   of a child makes the whole family deaf (GLOS_WF_MODAL's owner taken up to the host).
-8. **Alt+F4** with the keyboard in a framed child closes the host (sends the host GLOS_EV_CLOSE), as Windows does.
-   Ctrl+F4, Ctrl+F6 and Ctrl+Tab are the app's: the WM takes none of them.
-9. **No limit of 16:** `deskapp_embeds` fits every embedded window (a list, not `ids[16]`). At least 64 on the
-   desktop.
-10. **CAPTURE_PIXELS of a host** has its framed children drawn in, with their frames, as the screen shows them.
-    Then `glos shot` of Paint shows its pictures, and Loop A's shots of an MDI window compare with the host's
-    goldens.
-11. **The frame's drawing moves out of wm.c into `kernel/wm/frame.c`,** so the host shim links it (as it links
-    kernel/wm/theme.c now) and draws the same frames for (10) on the host.
-12. **The host shim** (tests/host/glosshim.c): EMBED of the app's own windows accepted (today it refuses:
-    glosshim.c:1258), framed children composed into the host's `shot` by frame.c, and the boxes and frame
-    dragged by a script (new shim commands `childdrag "TITLE" DX DY` and `childbox "TITLE" min|max|close`; Loop A
-    has the same by `glos` over SSH).
-13. **How an app tells a GLOS with framed EMBED** (VERSION's minor, or a feature bit) is the GLOS session's choice;
-    the toolkit asks it once at `gui_init`.
+### Design: what the kernel and the window manager add (the GLOS session's)
 
-Size: the GLOS session's to estimate. Mine is 800 to 1,200 lines in kernel/wm (frames inside a host, clipping,
-the area, order and activity among siblings, the event), plus wm_test's cases.
+1. **`kernel/wm/frame.c`:** the frame's drawing and its parts' hit-testing out of wm.c, unchanged in what the
+   window manager draws, with entry points the toolkit can call: the frame's sizes for a look and a window's kind,
+   the frame drawn into a surface (title, icon, active or not, the boxes a window has, pressed or not), and the
+   part at a point. Its look comes from what both sides have: the kernel's theme, and the toolkit's `gui_theme`
+   (GLOS_THEME's) with the theme's style; the shim links it as it links theme.c. wm_test checks the window
+   manager's frames are drawn as before, pixel for pixel.
+2. **The hand-off (5.6).**
 
-### 5.6 Handing a file to a running copy (2.31; the GLOS session's, if the owner wants it now)
+That is the whole of the kernel's part of MDI.
+
+### 5.6 Handing a file to a running copy (2.31; the GLOS session's; the owner's decision 3: in this work)
 
 Without this, MDI is reached only from each app's own File > Open: Files' Open and Images' Edit in Paint start
 another copy every time.
 
-The proposal:
-- an app says it takes documents while it runs (a new SHELL call, or a property of its first window);
-- SHELL's OPEN, and an app's JOB RUN of the same program with one file, then post the running copy a new event
-  (GLOS_EV_OPEN: the path and the verb) and bring its window to the front, instead of starting another;
-- Images' Edit in Paint uses SHELL's OPEN with the verb `edit`, not JOB RUN.
+The shape (GLOS's, 2026-12-14):
+- **A window property, GLOS_PROP_WIN_OPENS,** on the app's first window: "send me documents".
+- **SHELL's OPEN, and JOB's RUN of that program with exactly one file argument,** look for a running app of the
+  same path with OPENS set. If there is one, they post it **GLOS_EV_OPEN** `{ path[260], verb[16] }` and bring its
+  window to the front; otherwise they start a copy, as now.
+- An app still starting (OPENS not yet set) gets a second copy: accepted.
+- Images' Edit in Paint uses SHELL's OPEN with the verb `edit`, not JOB's RUN.
+- About 150 lines in the kernel, with APITEST's cases.
 
-The exact form is the GLOS session's. The toolkit side is one function, `gui_on_open(fn)` (new function).
+The toolkit's side is one new function, `gui_on_open(fn)`: it sets the property on the app's first window and
+hands the event to `fn` (the path and the verb). Paint, the PDF Viewer and Images open the file as a new child.
 
 ### The landing apps: what each gains
 
@@ -817,8 +816,8 @@ when the app starts with no file, as Notepad's session is.
 
 ### Tests
 
-- **Kernel (the GLOS session's):** wm_test's cases for framed children: frames inside the host, clipping at the
-  area's edges, hit-tests, the boxes' asking, order, the active one, a child's dialog, Alt+F4, 64 children.
+- **Kernel (the GLOS session's):** wm_test's pictures of every theme's frames unchanged after frame.c's split;
+  APITEST's cases for the hand-off (5.6).
 - **GUI scripts:**
   - `controls-mdi.txt`: children made, Cascade, Tile both ways, minimised and arranged, maximised (the joined
     title and the menu bar's boxes), Ctrl+F6, Ctrl+Tab, Ctrl+F4, the Window menu's list, `expect` lines of the
@@ -827,20 +826,23 @@ when the app starts with no file, as Notepad's session is.
   - `pdf-mdi.txt` and `images-mdi.txt`: two files tiled, each its own page and zoom;
   - paint.txt, pdf.txt and images.txt unchanged with one document (the child maximised at the start, so the
     window is the same picture: a choice of step M3 to keep the goldens).
-- **Loop A:** the same scripts natively (the WM's frames compared by the CAPTURE of item 10), and a drag of a
-  child's title by `glos` over SSH.
+- **Loop A:** the same scripts natively (the children are the app's own pixels, so its shots compare with the
+  host's as any window's do), a drag of a child's title by `glos mouse` over SSH, and the hand-off: Files' Open
+  of a second picture goes to the running Paint as a new child.
 
 ### Cost and risks
 
-- **Cost:** the toolkit about 1,300 lines (16 KB). Paint about 400 changed, the PDF Viewer about 600, Images about
-  300. The kernel's above.
+- **Cost:** the toolkit about 1,800 lines (22 KB): the area's own hit-testing, moving, sizing, order and clipping
+  are its now. Paint about 400 changed, the PDF Viewer about 600, Images about 300. The kernel: frame.c's split
+  and the hand-off's 150 lines.
 - **Risks:**
-  - **Memory per child:** each is a GLOS window with its pixels, plus the toolkit's back buffer, both the child's
-    size. A maximised child at 1024x768x32 is 6 MB. The toolkit frees a minimised child's back buffer, and the WM
-    may drop a minimised child's pixels (it draws only the title bar).
+  - **Memory per child:** its back buffer at its client size (a maximised child at 1024x768x32: 3 MB), and no
+    GLOS window's pixels: half the first draft's.
+  - **Core.c's paths that assume a GLOS window** (`win->id`: present, pointer, drag, title, focus) must each take
+    the child's way; M2 lists and tests every one (a child with each widget class in controls-mdi.txt).
   - **Three apps' statics into structures** is the larger change; done app by app (M3-M5), each with its scripts
     green with one document first.
-  - **The WM's frames on the host and in Loop A must be the same pixels:** one frame.c for both (item 11).
+  - **The frames must be the window manager's pixels:** one frame.c for the kernel, the toolkit and the shim.
 
 ## 6. A per-control style layer
 
@@ -975,6 +977,26 @@ follows, and an override by role follows too.
 
 `gui_label_style` and the other old setters stay and keep their meaning. Inside the toolkit they become styles.
 
+### Conditions (GLOS's review, 2026-12-14)
+
+1. **What a scope writes, it restores, as a stack.** Each scope saves only the fields it overrides (and the fonts'
+   `cur[]`) in a stack of fixed depth, deep enough for nesting; it restores them in reverse. A scope past the
+   depth gets the base look, and the toolkit logs it once.
+2. **The base look, exactly, at every boundary an app sees:** `gui_send` (the `on` functions), `gui_step` and
+   `gui_modal`, as above. **Owner-draw callbacks** (`gui_item`'s) and **canvases' draw callbacks** (an app drawing
+   a widget's content) see the **styled** look: drawing the widget as styled is their point. Documented in
+   toolkit-2.md with the style's functions.
+3. **Threads.** `gui_theme` may be swapped by a scope, so it is read only on the window's thread; a new function,
+   `gui_theme_base()`, gives the base theme to code on other threads (a picture drawn off-screen by a task). A
+   scope is entered only on the window's thread, under the toolkit's lock (`gui_libc_hook`'s, as drawing is
+   today).
+4. **A shared style changed:** styles are counted (`gui_style_ref`, `gui_style_unref`); changing one bumps a
+   generation number. `draw_tree` and `gui_measure` compare a styled widget's generation with its style's and
+   measure and draw it again when they differ, so every widget using it follows.
+5. **The cost:** an unstyled tree pays one test per widget (`ext` NULL), no more. Measured: Files' browser on a
+   large folder, drawn whole and scrolled, before and after S1, on the host and in Loop A (`glos desk bench`'s
+   way of timing), recorded in this plan.
+
 ### The landing apps: what each gains
 
 **The Calculator:**
@@ -1081,7 +1103,7 @@ unit tests; "Loop A" its cases. Steps that change existing pictures say so.
 | Step | What | Tests |
 |---|---|---|
 | **P1** | Controls with today's widgets (every page but the new items'), the snippets' build; `ext` in `gui_widget`; `gui_reveal` | controls-*.txt for today's pages; Loop A: CONTROLS in NATIVE_APPS |
-| **P2** | This plan's 2.31 list (5's 1-13; 5.6 if chosen) handed to the GLOS session, to build while S-G-B go on | (the GLOS session's) |
+| **P2** | frame.c's split (5's kernel part 1) and the hand-off (5.6) handed to the GLOS session, to build while S-G-B go on | (the GLOS session's) |
 | **S1** | Styles: objects, scopes, colours and fonts by step; the base kept in `gui_step`, `gui_modal`, `gui_send` | scope counting; controls-styles.txt (colours, fonts); every golden unchanged |
 | **S2** | Borders, padding, margins, transparency | controls-styles.txt grows |
 | **S3** | Background pictures (wallmake.h into sdk/gui; Files and the Control Panel moved onto it) | controls-styles.txt; wall*.txt and control-find.txt unchanged |
@@ -1104,12 +1126,12 @@ unit tests; "Loop A" its cases. Steps that change existing pictures say so.
 | **B2** | SETTINGS binding (schema, watch, refusals) | bind_test.c; controls-binding.txt (a setting) |
 | **B3** | Collections: grids, items, the current element | controls-binding.txt (master-detail) |
 | **B4** | Control Panel on bindings, its polls gone; Sessions and Chat bound | control*.txt unchanged in what they show; control-apply.txt; Loop A's sweep |
-| **M1** | (GLOS) 2.31's framed EMBED, the area, the event, frame.c, CAPTURE, the shim | wm_test (the GLOS session's) |
+| **M1** | (GLOS) kernel/wm/frame.c: the frame's drawing and hit-testing, callable by the toolkit and the shim | wm_test unchanged pictures (the GLOS session's) |
 | **M2** | The toolkit's MDI: area, children, keys, states, the Window menu, save and load | controls-mdi.txt |
 | **M3** | Paint as MDI (one picture maximised at the start: today's goldens kept) | paint*.txt unchanged; paint-mdi.txt |
 | **M4** | PDF Viewer as MDI | pdf*.txt unchanged; pdf-mdi.txt |
 | **M5** | Images as MDI | images*.txt unchanged; images-mdi.txt |
-| **M6** | (if chosen) the hand-off: Files' Open and Edit in Paint into the running copy | images-edit.txt changed; Loop A |
+| **M6** | The hand-off (5.6, 2.31, the GLOS session's kernel part; `gui_on_open`): Files' Open and Edit in Paint into the running copy | images-edit.txt changed; APITEST; Loop A |
 | **R1** | Scaled fonts (ttf.c moved into sdk/gui; the PDF Viewer onto it) | rtext_test.c's fonts; pdf*.txt unchanged |
 | **R2** | `gui_rtext`: the document, runs, undo, GRT | rtext_test.c |
 | **R3** | rich.c's split, incremental layout (measured on the 486 bench first) | rich.txt, help*.txt, web*.txt, chat*.txt unchanged |
