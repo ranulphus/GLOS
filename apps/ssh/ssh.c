@@ -537,6 +537,7 @@ static void step(void)
         if (!s.ch && !s.no_shell) {
             int code = s.status >= 0 ? s.status : 255;
             if (s.screen) {
+                        tell_terminal(1);       /* (the session's end, to the Terminal, before the screen is done) */
                         s.screen = 0;
                     }
             if (!s.cmd[0])

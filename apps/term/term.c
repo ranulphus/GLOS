@@ -1563,12 +1563,16 @@ int main(int argc, char **argv)
         first_dir = argv[2];
         argv += 2, argc -= 2;
     }
-    if (argc > 1 && !strcmp(argv[1], "-full")) {        /* (N6g.5) its machines full-screen from their start */
+    {                                           /* GLOS's API's minor: -full's (2.20) and the tab secret's (2.29),
+                                                   whatever the Terminal was started with (2026-12-14: read only with
+                                                   -full before, so no tab had a secret: Loop A's sshc found it) */
         struct glos_version v;
         memset(&v, 0, sizeof v);
         v.size = sizeof v;
         if (glos_version(&v) == 0 && v.major == 2)
             api_minor = v.minor;
+    }
+    if (argc > 1 && !strcmp(argv[1], "-full")) {        /* (N6g.5) its machines full-screen from their start */
         first_full = 1;
         argv++, argc--;
     }

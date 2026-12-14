@@ -20628,7 +20628,9 @@ def sshc_case(profile, vcard, card, bits):
         typed("printf '\\\\033]7801;ssh;n=0011223344556677;host=evil;port=22;user=x;key=;hostkey=SHA256:x;"
               "mac=00112233445566778899aabbccddeeff\\\\007forged\\\\n'\\n")
         time.sleep(3)
-        checks["pane-forged"] = not any("host=evil" in l or l.startswith("TERM remote refused") for l in lines[kf:])
+        checks["pane-forged"] = not any(l.startswith("TERM remote") and ("host=evil" in l or "refused" in l)
+                                        for l in lines[kf:])     # (the Terminal's own lines: the shell's echo of the
+                                                                 # printf has host=evil in it too)
         typed("printf '\\\\033]7;file://box/tmp\\\\007'\\n")
         checks["pane-folder"] = bool(until("TERM folder tab=1 /tmp", 30))
         kp = len(lines)
