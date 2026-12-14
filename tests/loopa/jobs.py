@@ -10829,11 +10829,13 @@ def games_case(profile, vcard, card, desk):
     # (DGL_COLOR_BITS=16): PrBoom-plus asks for 32 (its own default, honoured since RetroGPU 69ff125), which a Matrox
     # gives full-screen since 177dcfb, while in a window on GLOS's 16-bit desktop it gets 16, so the frames differed
     # (gate 73, 2026-11-29; DOSBench pins its PrBoom runs the same way, DOS-GL's 8930eeb).
+    genv = os.environ.get("GLWIN_ENV", "")      # (W1b: an owned window's triangles are the WARP's, so the
+    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv     # reference's too: glwin_case)
     name = "games-dos-" + tag
     run(name, ["--machine", profile, "--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
                "--timeout", "3600", "--idle", "300", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
                "--file", os.path.join(g, "WORLD.PAK") + "=/TEST/WORLD.PAK", "--pre", "SET DOOM_SERIAL=1",
-               "--pre", "SET LFN=n", "--pre", "SET DGL_WARP=0", "--pre", "SET DGL_COLOR_BITS=16"] + doom_files
+               "--pre", "SET LFN=n"] + ([] if owned else ["--pre", "SET DGL_WARP=0"]) + ["--pre", "SET DGL_COLOR_BITS=16"] + doom_files
         + ["--cmd", "SERSAY HX-START games"]
         + (["--cmd", "C:\\TEST\\FWHEEL.EXE " + fw_args] if fw_on else []) + (["--cmd", doom] if doom_on else [])
         + ["--cmd", "SERSAY HX-DONE 0"])
