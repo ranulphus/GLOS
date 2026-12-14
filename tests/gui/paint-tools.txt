@@ -41,9 +41,9 @@ key alt+t
 key m
 key f
 key ] ] ] ]
-shot tolerance "Untitled - Paint" 0 340 560 60
+shot tolerance "Untitled - Paint"
 click "Untitled - Paint" 70 89
-said PAINT global 1
+said PAINT fill 46788 0000FF
 key shift+s
 drag "Untitled - Paint" 100 119 300 279
 key alt+i
