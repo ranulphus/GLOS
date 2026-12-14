@@ -20619,9 +20619,31 @@ def sshc_case(profile, vcard, card, bits):
         checks["top"] = bool(k3)
         typed("q")
         time.sleep(2)
+        # (2026-12-14) The Files pane (docs/v1/apps/term.md, "The SFTP pane"): SSH.EXE told the Terminal where it
+        # logged in, signed with the tab's secret; a word the far side prints is taken out on its way (oscfilt) and
+        # never reaches the Terminal; OSC 7's folder is the tab's; Ctrl+Shift+E shows the pane, connected there with
+        # the session's key, pinned to the host key SSH.EXE checked, listing the folder it follows.
+        checks["pane-word"] = bool(until("TERM remote tab=1 host=10.0.2.2 port=%d user=glos hostkey=SHA256:" % p1, 30))
+        kf = len(lines)                         # (the forged word: never even refused, as it never comes)
+        typed("printf '\\\\033]7801;ssh;n=0011223344556677;host=evil;port=22;user=x;key=;hostkey=SHA256:x;"
+              "mac=00112233445566778899aabbccddeeff\\\\007forged\\\\n'\\n")
+        time.sleep(3)
+        checks["pane-forged"] = not any("host=evil" in l or l.startswith("TERM remote refused") for l in lines[kf:])
+        typed("printf '\\\\033]7;file://box/tmp\\\\007'\\n")
+        checks["pane-folder"] = bool(until("TERM folder tab=1 /tmp", 30))
+        kp = len(lines)
+        agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))
+        checks["pane-shown"] = bool(until("TERM pane tab=1 shown", 30, kp))
+        checks["pane-list"] = bool(until("RPANE /tmp:", 120, kp)) \
+            and not any(l.startswith("RPANE password") or l.startswith("RPANE Not connected") for l in lines[kp:])
+        if not checks["pane-list"]:
+            notes.append("pane: %s" % " | ".join(l for l in lines[kp:] if l.startswith(("RPANE", "TERM pane")))[:300])
+        agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))
+        checks["pane-hidden"] = bool(until("TERM pane tab=1 hidden", 30, kp))
         typed("exit\\n")
         k = screen(both(has("Connection to 10.0.2.2 closed."), last(prompt)), start=k3 or k)
         checks["session"] = bool(k)
+        checks["pane-end"] = bool(until("TERM remote end tab=1", 30, kp))
         got = srv.run("cat notes.txt")
         checks["vi"] = got == "hello from GLOS vi\n"
         if not checks["vi"]:
