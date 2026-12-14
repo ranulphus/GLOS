@@ -1,0 +1,18 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Canvas and pictures page. A press on the canvas puts
+# its dot there (the app's event); then by keys: Tab to the canvas view, + zooms it (GUI_ON_CHANGE), Right
+# scrolls it; Tab to the picture view, 1 shows the picture at its size.
+run CONTROLS.EXE canvas -today 20261214
+wait "Controls"
+shot start "Controls"
+click "Controls" 240 90
+said CONTROLS Canvas clicked 50,29
+key tab
+type +
+said CONTROLS CanvasView changed 67%
+key right right
+key tab 1
+shot keys "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Canvas clicked 50,29
+expect CONTROLS end

@@ -1,0 +1,21 @@
+# The Control Panel's refused value shown where it is (gui_reveal; docs/v1/toolkit-parity-plan.md, shared ground,
+# P1): the Display page's engine watchdog typed too small (Alt+W), the next page shown (Ctrl+Tab); Apply (Alt+P) is
+# refused, and once the message is gone the Display page is back with the watchdog's field in view and the keyboard
+# (by hand in the Control Panel before, its focus scrolled before the page was laid out); nothing was set. The
+# card's lines masked, as control.txt's: they are the machine's.
+run CONTROL.EXE
+wait "Control Panel"
+key alt+w ctrl+a
+type 5
+key ctrl+tab
+shot other "Control Panel"
+key alt+p
+wait "Not Applied"
+key enter
+gone "Not Applied"
+shot revealed "Control Panel" 150 297 420 14 150 321 265 14
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL refused [display] gpu_watchdog: a number from 50-60000 (or off)
+expect CONTROL end

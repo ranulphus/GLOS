@@ -1,0 +1,17 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Meters and graphs page: the level meters (across,
+# upright) and the graph as set, shot; then Animate (Alt+A) feeds them every tenth of a second for a second, and is
+# ticked off again (the pictures then depend on the clock: not shot).
+run CONTROLS.EXE meters -today 20261214
+wait "Controls"
+pause 2000
+shot start "Controls"
+key alt+a
+said CONTROLS Animate changed on
+pause 1000
+key alt+a
+said CONTROLS Animate changed off
+key alt+f4
+gone "Controls"
+expect CONTROLS Animate changed on
+expect CONTROLS Animate changed off
+expect CONTROLS end

@@ -1,0 +1,42 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7 and its shared ground, P1): Find a widget (Ctrl+F) by its name,
+# shown by gui_reveal. The Numbers page's split folded over its widgets (Alt+O, Shift+Tab to the bar, Home); on to
+# the next page (Ctrl+Tab); Ctrl+F, "Time field", Enter: the Numbers page chosen again, its split unfolded and the
+# time field given the keyboard (Up steps its hour). Then "Styled" on the Buttons page, which scrolls: scrolled down
+# to the label (a label takes no keyboard: the find field keeps it). The label's Visible unticked in the grid, and
+# found again: hidden by the app, so left so.
+run CONTROLS.EXE numbers -today 20261214
+wait "Controls"
+key alt+o shift+tab home
+said CONTROLS layout numbers folded=1
+shot folded "Controls"
+key ctrl+tab
+said CONTROLS page lists
+key ctrl+f
+type Time field
+key enter
+said CONTROLS found TimeField on numbers
+key up
+said CONTROLS TimeField changed 150500
+shot revealed "Controls"
+key ctrl+f ctrl+a
+type Styled
+key enter
+said CONTROLS found StyledLabel on buttons
+shot scrolled "Controls"
+key alt+o tab down down down down down down down down space
+said CONTROLS set StyledLabel Visible=false
+key ctrl+f ctrl+a
+type Styled
+key enter
+said CONTROLS found hidden StyledLabel
+shot hidden "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS layout numbers folded=1
+expect CONTROLS page numbers
+expect CONTROLS layout numbers folded=0
+expect CONTROLS found TimeField on numbers
+expect CONTROLS TimeField changed 150500
+expect CONTROLS found StyledLabel on buttons
+expect CONTROLS found hidden StyledLabel
+expect CONTROLS end

@@ -1,0 +1,36 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 7, step P1): the Buttons and checks page, by keys. Alt and
+# a letter presses a button, ticks a box, chooses a radio button; Enter presses the default button; then the
+# property grid: "Properties of" (Alt+O) steps to the default button, its Text edited in the grid (the button's
+# label changes at once), its Default unticked; Copy Code (Alt+Y) puts the page's code on the clipboard.
+run CONTROLS.EXE buttons -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+p
+said CONTROLS Button clicked
+key alt+i alt+b alt+m
+said CONTROLS Medium changed on
+key enter
+said CONTROLS DefaultButton clicked
+shot keys "Controls"
+key alt+o down
+said CONTROLS chose buttons DefaultButton
+key tab down enter
+type Push
+key enter
+said CONTROLS set DefaultButton Text=Push
+key down space
+said CONTROLS set DefaultButton Default=false
+shot grid "Controls"
+key alt+y
+said CONTROLS copied buttons
+key alt+f4
+gone "Controls"
+expect CONTROLS start pages=15 widgets=68
+expect CONTROLS Button clicked
+expect CONTROLS Italic changed on
+expect CONTROLS CheckBox changed off
+expect CONTROLS Medium changed on
+expect CONTROLS DefaultButton clicked
+expect CONTROLS set DefaultButton Text=Push
+expect CONTROLS set DefaultButton Default=false
+expect CONTROLS end

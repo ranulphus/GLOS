@@ -1,0 +1,22 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Calendar and colours page, by keys (today fixed at
+# 14 December 2026; the 1st and the 15th marked bold). Tab into the calendar: Shift+Right twice chooses three days;
+# Page Down a month on; the palette's swatch moved and taken (Alt+S, Right, Space); the colour button's dialog
+# opened (Alt+C, Space) and left by Esc.
+run CONTROLS.EXE calendar -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab shift+right shift+right
+said CONTROLS Calendar changed 20261214-20261216
+key pgdn
+shot january "Controls"
+key alt+s right space
+shot swatch "Controls"
+key alt+c space
+wait "Colour"
+shot dialog "Colour"
+key esc
+gone "Colour"
+key alt+f4
+gone "Controls"
+expect CONTROLS Calendar changed 20261214-20261216
+expect CONTROLS end

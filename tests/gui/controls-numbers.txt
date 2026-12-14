@@ -1,0 +1,32 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Numbers, dates and times page, by keys. The spin box
+# stepped up twice; the sliders moved (one shows its value as minutes and seconds); the date's day and the time's
+# hour stepped; the upright slider raised by Up. Then the slider chosen in "Properties of" and its Max typed in
+# the grid: its value beside it stays, its mark spacing as it was.
+run CONTROLS.EXE numbers -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+c up up
+said CONTROLS SpinBox changed 9
+key alt+u right
+said CONTROLS Slider changed 204
+key alt+l end
+said CONTROLS SliderOfTimes changed 300
+key alt+a right right up
+said CONTROLS DateField changed 20261215
+key alt+i up
+said CONTROLS TimeField changed 150500
+key tab up
+said CONTROLS UprightSlider changed 75
+shot keys "Controls"
+key alt+o down
+said CONTROLS chose numbers Slider
+key tab down down enter
+type 512
+key enter
+said CONTROLS set Slider Max=512
+shot grid "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS SpinBox changed 9
+expect CONTROLS set Slider Max=512
+expect CONTROLS end

@@ -1,0 +1,17 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Terminal page, by keys. Tab into the terminal and
+# type a line: the app (as a program would) echoes each key and answers Enter with a new prompt; Backspace takes a
+# letter back.
+run CONTROLS.EXE terminal -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab
+type dirx
+key backspace
+key enter
+type echo hello
+said CONTROLS Terminal changed typed
+shot typed "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Terminal changed typed
+expect CONTROLS end

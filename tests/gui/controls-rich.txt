@@ -1,0 +1,15 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Rich text page, by keys. Tab into the rich-text view
+# and on to its link, Enter: the app is told which link; the view's text chosen whole (Ctrl+A); the chat view
+# beside it.
+run CONTROLS.EXE rich -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab tab
+key enter
+said CONTROLS RichTextView activated https://example.org/
+key ctrl+a
+shot chosen "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS RichTextView activated https://example.org/
+expect CONTROLS end

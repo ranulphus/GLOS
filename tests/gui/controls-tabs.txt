@@ -1,0 +1,24 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Tabs and panes page, by keys. The tabs (close boxes,
+# moving, a "+"): Tab into them, Ctrl+Tab to the next page, Ctrl+F4 closes it (the app removes it); the
+# splitter's bar, the next in Tab's order: Home folds the first pane, Home again unfolds it and Right moves the bar;
+# the docking panes beside and under their centre.
+run CONTROLS.EXE tabs -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab ctrl+tab
+said CONTROLS Tabs selected 1
+key ctrl+f4
+said CONTROLS Tabs closing 1
+key tab home
+said CONTROLS Splitter changed at=90 folded=1
+shot folded "Controls"
+key home right
+said CONTROLS Splitter changed at=98 folded=0
+shot moved "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Tabs selected 1
+expect CONTROLS Tabs closing 1
+expect CONTROLS Splitter changed at=90 folded=1
+expect CONTROLS Splitter changed at=98 folded=0
+expect CONTROLS end

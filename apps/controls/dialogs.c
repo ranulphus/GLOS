@@ -49,8 +49,8 @@ static void work(struct gui_task *t, void *arg)         /* on a worker's thread:
 {
     int i;
     (void)arg;
-    for (i = 0; i < 20 && !gui_task_cancelled(t); i++) {
-        gui_task_progress(t, i, 20, GUI_T("Counting to twenty"));
+    for (i = 0; i < 40 && !gui_task_cancelled(t); i++) {
+        gui_task_progress(t, i, 40, GUI_T("Counting to forty"));
         glos_sleep(100);
     }
 }

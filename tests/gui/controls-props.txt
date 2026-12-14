@@ -1,0 +1,40 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Property grid page, by keys: a property of each kind.
+# The name edited in the field put over it; the size typed and stepped by Up; Bold ticked off; the shape stepped;
+# the colour by its dialog (a hex typed); the font's dialog left by Esc; the Look group closed and opened.
+run CONTROLS.EXE props -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab down enter
+type Hello
+key enter
+said CONTROLS PropertyGrid changed 0 Hello
+key down
+type 20
+key up enter
+said CONTROLS PropertyGrid changed 1 21
+key down space
+said CONTROLS PropertyGrid changed 2 0
+key down down space
+said CONTROLS PropertyGrid changed 3 2
+key down enter
+wait "Colour"
+key alt+x
+key ctrl+a
+type #FF8000
+key tab enter
+gone "Colour"
+said CONTROLS PropertyGrid changed 4 FF8000
+key down enter
+wait "Font"
+key esc
+gone "Font"
+key up up up left
+shot closed "Controls"
+key right
+shot keys "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS PropertyGrid changed 0 Hello
+expect CONTROLS PropertyGrid changed 1 21
+expect CONTROLS PropertyGrid changed 4 FF8000
+expect CONTROLS end

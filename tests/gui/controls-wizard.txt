@@ -1,0 +1,29 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Wizard page, by keys. Tab to its Next, Enter: the
+# name's page, where Next waits for a name (Alt+N does nothing); a name typed, Alt+N: the last page, where Next is
+# Finish; Enter finishes (the app told, and back to the start); Next again, then Esc: Cancel.
+run CONTROLS.EXE wizard -today 20261214
+wait "Controls"
+shot start "Controls"
+key tab tab enter
+said CONTROLS Wizard changed 1
+key alt+n
+shot name "Controls"
+key alt+m
+type Ada
+key alt+n
+said CONTROLS Wizard changed 2
+shot last "Controls"
+key enter
+said CONTROLS Wizard activated 2
+key enter
+said CONTROLS Wizard changed 1
+key esc
+said CONTROLS Wizard closing 1
+shot cancelled "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Wizard changed 1
+expect CONTROLS Wizard changed 2
+expect CONTROLS Wizard activated 2
+expect CONTROLS Wizard closing 1
+expect CONTROLS end

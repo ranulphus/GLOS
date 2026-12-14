@@ -1,0 +1,99 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Dialogs page, each standard dialog from its button by
+# keys, and what it gave shown under them. A message (Enter); a question (Alt+N: No); a message with a check box
+# (Alt+D, Enter); a question to answer (a name typed); a password (stars); Open, Save As, a folder, a font and a
+# colour, each left by Esc; Find, modeless (Enter finds "fox" in the page's sentence, Esc closes it); Print, left
+# by Esc; About (Enter); a tour of two steps (Enter, Enter); background work with its dialog, left to finish. (Open's
+# and Print's dialogs aren't shot: their folders and printers are the machine's.)
+run CONTROLS.EXE dialogs -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+m
+wait "A Message"
+shot message "A Message"
+key enter
+gone "A Message"
+said CONTROLS Message clicked ok
+key alt+q
+wait "A Question"
+key alt+n
+gone "A Question"
+said CONTROLS Question clicked no
+key alt+c
+wait "With a Check Box"
+key alt+d enter
+gone "With a Check Box"
+said CONTROLS Check clicked yes, don't ask 1
+key alt+a
+wait "A Question to Answer"
+key ctrl+a
+type Ada\n
+gone "A Question to Answer"
+said CONTROLS Ask clicked Ada
+key alt+p
+wait "A Password"
+type secret
+shot password "A Password"
+key enter
+gone "A Password"
+said CONTROLS Password clicked 6 characters
+key alt+e
+wait "Open"
+key esc
+gone "Open"
+said CONTROLS Open clicked cancelled
+key alt+s
+wait "Save As"
+key esc
+gone "Save As"
+said CONTROLS SaveAs clicked cancelled
+key alt+l
+wait "Choose a Folder"
+key esc
+gone "Choose a Folder"
+said CONTROLS Folder clicked cancelled
+key alt+n
+wait "Font"
+key esc
+gone "Font"
+said CONTROLS Font clicked cancelled
+key alt+u
+wait "Colour"
+key esc
+gone "Colour"
+said CONTROLS ColourDialog clicked cancelled
+key alt+d
+said CONTROLS Find clicked find shown
+shot find "Find"
+key enter
+shot found "Find"
+key esc
+gone "Find"
+key alt+i
+wait "Print"
+key esc
+gone "Print"
+said CONTROLS Print clicked cancelled
+key alt+b
+wait "About An App"
+key enter
+gone "About An App"
+said CONTROLS About clicked about closed
+key alt+t
+said CONTROLS Tour clicked tour shown
+key enter enter
+said CONTROLS tour finished
+key alt+w
+wait "Working"
+gone "Working"
+said CONTROLS Work clicked work done
+shot done "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Message clicked ok
+expect CONTROLS Question clicked no
+expect CONTROLS Ask clicked Ada
+expect CONTROLS Password clicked 6 characters
+expect CONTROLS Open clicked cancelled
+expect CONTROLS tour finished
+expect CONTROLS Work clicked work done
+expect CONTROLS end

@@ -1,0 +1,25 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Lists and trees page. The list's Size head pressed
+# (sorted by size, as numbers: the app's comparison); then by keys: the list (the press gave it the keyboard),
+# Down twice; the tree's GAMES folder reached and opened by Right (its `on` told first: its children made then);
+# the virtual list's last row of a thousand by End; the tiles stepped by Right.
+run CONTROLS.EXE lists -today 20261214
+wait "Controls"
+shot start "Controls"
+click "Controls" 320 72
+shot sorted "Controls"
+key down down
+said CONTROLS List selected 1
+key tab down down down right
+said CONTROLS Tree changed GAMES
+key tab end
+said CONTROLS VirtualList selected 999
+key tab right
+said CONTROLS Tiles selected Terminal
+shot keys "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS List selected 1
+expect CONTROLS Tree changed GAMES
+expect CONTROLS VirtualList selected 999
+expect CONTROLS Tiles selected Terminal
+expect CONTROLS end

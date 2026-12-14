@@ -1,0 +1,33 @@
+# Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Text fields page, by keys. A name typed over the
+# field's text (Alt+N, Ctrl+A); a town typed in the combo box, its list dropped and Enter; the choice stepped;
+# the editor added to at its end; then the password field chosen in "Properties of" and its Mask unticked in
+# the grid: the field shows its text.
+run CONTROLS.EXE text -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+n ctrl+a
+type Ada
+said CONTROLS Field changed Ada
+key alt+t
+type Yo
+key down enter
+key enter
+said CONTROLS ComboBox activated York
+key alt+k down
+said CONTROLS Choice selected list
+key alt+e ctrl+end
+type More text.
+said CONTROLS Editor changed 182 bytes
+shot typed "Controls"
+key alt+o down
+said CONTROLS chose text PasswordField
+key tab down down down space
+said CONTROLS set PasswordField Mask=false
+shot unmasked "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS Field changed Ada
+expect CONTROLS ComboBox activated York
+expect CONTROLS Choice selected list
+expect CONTROLS set PasswordField Mask=false
+expect CONTROLS end
