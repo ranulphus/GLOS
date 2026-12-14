@@ -1,0 +1,72 @@
+# Layer blend modes in Paint (apps/paint; phase F, docs/v1/apps/paint.md): a red rectangle on the background and a
+# blue one across it on a new layer (both colours from the palette, shapes filled); Layer Properties (F4) sets the
+# top layer's blend mode by the keyboard: multiply (blue on red is black), screen (magenta), and difference at half
+# opacity with the layer renamed; each is a step, and all three undone leave the picture as it was (the toolbar is
+# masked: Redo is not grey then). The layer merged down in difference: one layer, as it showed.
+run PAINT.EXE
+wait "Untitled - Paint"
+click "Untitled - Paint" 192 366
+click "Untitled - Paint" 192 366 right
+key alt+t
+key d
+key r
+drag "Untitled - Paint" 80 99 200 199
+key ctrl+shift+n
+click "Untitled - Paint" 352 366
+click "Untitled - Paint" 352 366 right
+drag "Untitled - Paint" 140 139 260 239
+said PAINT drew rectangle 80,60 200,160 0000FF
+shot normal "Untitled - Paint" 0 20 560 26
+key f4
+wait "Layer Properties"
+shot dialog "Layer Properties"
+key alt+b
+key down
+key enter
+gone "Layer Properties"
+said PAINT layer properties 2 of 2 Layer 2 multiply 100%
+shot multiply "Untitled - Paint"
+key f4
+wait "Layer Properties"
+key alt+b
+key down down
+key enter
+gone "Layer Properties"
+said PAINT layer properties 2 of 2 Layer 2 screen 100%
+shot screen "Untitled - Paint"
+key f4
+wait "Layer Properties"
+quick home shift+end
+type Blue
+key alt+b
+key down down
+key alt+o
+quick home shift+end
+type 50\n
+gone "Layer Properties"
+said PAINT layer properties 2 of 2 Blue difference 50%
+shot difference "Untitled - Paint"
+key ctrl+z
+key ctrl+z
+key ctrl+z
+said PAINT size 320x240 layers 2
+said PAINT size 320x240 layers 2
+said PAINT size 320x240 layers 2
+shot unblended "Untitled - Paint" 0 20 560 26
+same normal unblended
+key ctrl+y
+key ctrl+y
+key ctrl+y
+key alt+l
+key m
+said PAINT layer merge 1 of 1
+shot merged "Untitled - Paint"
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT layer add 2 of 2
+expect PAINT layer properties 2 of 2 Layer 2 multiply 100%
+expect PAINT layer properties 2 of 2 Layer 2 screen 100%
+expect PAINT layer properties 2 of 2 Blue difference 50%
+expect PAINT layer merge 1 of 1
+expect PAINT end

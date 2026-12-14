@@ -93,8 +93,53 @@ static void touch(struct pd_doc *d, int x0, int y0, int x1, int y1)     /* (x1, 
         d->y1 = y1;
 }
 
-/* What shows: the layers one over another, on a chequered ground where all are clear (or on `paper`, plain,
-   for pd_render). */
+/* One channel of a layer's colour (s) blended with what is under it (b), in the layer's mode. */
+static unsigned blend1(int mode, unsigned b, unsigned s)
+{
+    switch (mode) {
+    case PD_MULTIPLY: return (b * s + 127) / 255;
+    case PD_ADDITIVE: return b + s > 255 ? 255 : b + s;
+    case PD_SCREEN: return 255 - ((255 - b) * (255 - s) + 127) / 255;
+    case PD_OVERLAY: return b < 128 ? (2 * b * s + 127) / 255 : 255 - (2 * (255 - b) * (255 - s) + 127) / 255;
+    case PD_DIFFERENCE: return b > s ? b - s : s - b;
+    case PD_LIGHTEN: return b > s ? b : s;
+    case PD_DARKEN: return b < s ? b : s;
+    }
+    return s;
+}
+
+/* A layer's pixel p (its alpha a, the layer's opacity taken in) put onto q, what is under it (AARRGGBBh), in a
+   mode: what they make together (W3C's compositing: where q is partly clear, the blend counts by as much as q
+   is there, and the result is one over the other). */
+static unsigned over(unsigned q, unsigned p, unsigned a, int mode)
+{
+    unsigned qa = q >> 24, oa, out = 0;
+    int k;
+    if (!a)
+        return q;
+    if (!qa)                                    /* (nothing under it: as it is) */
+        return a << 24 | (p & 0xFFFFFFu);
+    if (qa == 255) {                            /* (the usual: onto something opaque) */
+        for (k = 0; k < 24; k += 8) {
+            unsigned pc = p >> k & 255, qc = q >> k & 255;
+            if (mode)
+                pc = blend1(mode, qc, pc);
+            out |= (a == 255 ? pc : (pc * a + qc * (255 - a)) / 255) << k;
+        }
+        return 0xFF000000u | out;
+    }
+    oa = a + qa * (255 - a) / 255;              /* the one over the other: its alpha, then each colour by the two's */
+    for (k = 0; k < 24; k += 8) {
+        unsigned pc = p >> k & 255, qc = q >> k & 255;
+        if (mode)
+            pc = ((255 - qa) * pc + qa * blend1(mode, qc, pc)) / 255;
+        out |= ((pc * a * 255 + qc * qa * (255 - a)) / (oa * 255)) << k;
+    }
+    return oa << 24 | out;
+}
+
+/* What shows: the layers one over another, each in its mode, and then on a chequered ground where they are not
+   all opaque (or on `paper`, plain, for pd_render). */
 static void compose(const struct pd_doc *d, unsigned *to, int x0, int y0, int x1, int y1, int plain, unsigned paper)
 {
     int x, y, i;
@@ -107,23 +152,22 @@ static void compose(const struct pd_doc *d, unsigned *to, int x0, int y0, int x1
             continue;
         }
         for (x = x0; x < x1; x++) {
-            unsigned r, g, b, c = plain ? paper : ((x >> 3) + (y >> 3)) & 1 ? 0xC0C0C0u : 0xFFFFFFu;
-            r = c >> 16 & 255, g = c >> 8 & 255, b = c & 255;
+            unsigned q = 0, a, c;
             for (i = 0; i < d->n; i++) {
-                unsigned p, a;
+                unsigned p;
                 if (!d->layer[i].visible)
                     continue;
                 p = d->layer[i].px[(size_t)y * d->w + x];
-                a = (p >> 24) * d->layer[i].opacity / 255;
-                if (a == 255) {
-                    r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
-                } else if (a) {
-                    r = ((p >> 16 & 255) * a + r * (255 - a)) / 255;
-                    g = ((p >> 8 & 255) * a + g * (255 - a)) / 255;
-                    b = ((p & 255) * a + b * (255 - a)) / 255;
-                }
+                q = over(q, p, (p >> 24) * d->layer[i].opacity / 255, d->layer[i].mode);
             }
-            out[x] = r << 16 | g << 8 | b;
+            if ((a = q >> 24) == 255) {
+                out[x] = q & 0xFFFFFFu;
+                continue;
+            }
+            c = plain ? paper : ((x >> 3) + (y >> 3)) & 1 ? 0xC0C0C0u : 0xFFFFFFu;
+            out[x] = ((q >> 16 & 255) * a + (c >> 16 & 255) * (255 - a)) / 255 << 16
+                   | ((q >> 8 & 255) * a + (c >> 8 & 255) * (255 - a)) / 255 << 8
+                   | ((q & 255) * a + (c & 255) * (255 - a)) / 255;
         }
     }
 }
@@ -847,6 +891,7 @@ int pd_layer_copy(struct pd_doc *d)
         return -1;
     memcpy(d->layer[d->cur].px, d->layer[from].px, (size_t)d->w * (size_t)d->h * sizeof(unsigned));
     d->layer[d->cur].visible = d->layer[from].visible, d->layer[d->cur].opacity = d->layer[from].opacity;
+    d->layer[d->cur].mode = d->layer[from].mode;
     all_again(d);
     return 0;
 }
@@ -886,22 +931,8 @@ int pd_layer_merge(struct pd_doc *d)
     if (d->cur < 1)
         return -1;
     low = top - 1;
-    for (i = 0; top->visible && i < all; i++) { /* (one not shown adds nothing: it only goes) */
-        unsigned p = top->px[i], q = low->px[i], a = (p >> 24) * top->opacity / 255, qa = q >> 24, oa, k;
-        unsigned out = 0;
-        if (!a)
-            continue;
-        if (a == 255 || !qa) {
-            low->px[i] = a << 24 | (p & 0xFFFFFFu);
-            continue;
-        }
-        oa = a + qa * (255 - a) / 255;         /* the one over the other: its alpha, then each colour by the two's */
-        for (k = 0; k < 24; k += 8) {
-            unsigned pc = p >> k & 255, qc = q >> k & 255;
-            out |= ((pc * a * 255 + qc * qa * (255 - a)) / (oa * 255)) << k;
-        }
-        low->px[i] = oa << 24 | out;
-    }
+    for (i = 0; top->visible && i < all; i++)   /* (one not shown adds nothing: it only goes) */
+        low->px[i] = over(low->px[i], top->px[i], (top->px[i] >> 24) * top->opacity / 255, top->mode);
     return pd_layer_delete(d) == 0 ? 0 : -1;
 }
 
@@ -914,6 +945,21 @@ void pd_layer_set(struct pd_doc *d, int i, int visible, int opacity)
     if (opacity >= 0)
         d->layer[i].opacity = (unsigned char)(opacity > 255 ? 255 : opacity);
     all_again(d);
+}
+
+void pd_layer_mode(struct pd_doc *d, int i, int mode)
+{
+    if (i < 0 || i >= d->n || mode < 0 || mode >= PD_MODES)
+        return;
+    d->layer[i].mode = (unsigned char)mode;
+    all_again(d);
+}
+
+const char *pd_mode_name(int mode)
+{
+    static const char *const names[PD_MODES] = { "normal", "multiply", "additive", "screen", "overlay", "difference",
+                                                 "lighten", "darken" };
+    return mode >= 0 && mode < PD_MODES ? names[mode] : "?";
 }
 
 /* ---- steps to undo */

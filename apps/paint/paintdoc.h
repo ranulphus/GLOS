@@ -2,18 +2,26 @@
    against pictures written out as text (tests/host/paint_test.c).
 
    A picture is layers, the bottom one first; a layer's pixels are AARRGGBBh (FFh: opaque). What shows is the
-   layers one over another on a chequered ground, kept as `flat` (00RRGGBBh, for the toolkit's image view) and
-   made again for the part a tool has changed (pd_flatten). The tools draw on the current layer. */
+   layers one over another, each blended onto what is under it in its own way (its mode), and all of that on a
+   chequered ground, kept as `flat` (00RRGGBBh, for the toolkit's image view) and made again for the part a tool
+   has changed (pd_flatten). The tools draw on the current layer. */
 #ifndef PAINTDOC_H
 #define PAINTDOC_H
 
 #define PD_LAYERS 16
 #define PD_MAX 4096                     /* a side's most pixels */
 
+/* How a layer's colours are put onto the layers under it (Paint.NET's blend modes, and OpenRaster's): normal (over
+   them), multiply (darker: white changes nothing), additive (the two added), screen (lighter: black changes
+   nothing), overlay (multiply where what is under it is dark, screen where it is light), difference, lighten (the
+   lighter of the two, each channel), darken (the darker). Where nothing is under it, a layer is as it is. */
+enum { PD_NORMAL, PD_MULTIPLY, PD_ADDITIVE, PD_SCREEN, PD_OVERLAY, PD_DIFFERENCE, PD_LIGHTEN, PD_DARKEN, PD_MODES };
+
 struct pd_layer {
     unsigned *px;
     char name[24];
     unsigned char visible, opacity;     /* opacity: 255 all of it */
+    unsigned char mode;                 /* PD_NORMAL ... */
 };
 
 struct pd_doc {
@@ -47,13 +55,16 @@ unsigned pd_get(const struct pd_doc *d, int x, int y);  /* what shows there (00R
 
 /* Layers. A new one is clear, over the current one, and current; a copy likewise. Delete takes the current one
    away (not the only one). Move changes it over with the one above (up) or under it. Merge puts the current one
-   down onto the one under it, as it shows, and takes it away. 0, or -1 with nothing changed. */
+   down onto the one under it, as it shows (its opacity and its mode), and takes it away. 0, or -1 with nothing
+   changed. */
 int pd_layer_add(struct pd_doc *d);
 int pd_layer_copy(struct pd_doc *d);
 int pd_layer_delete(struct pd_doc *d);
 int pd_layer_move(struct pd_doc *d, int up);
 int pd_layer_merge(struct pd_doc *d);
 void pd_layer_set(struct pd_doc *d, int i, int visible, int opacity);  /* shown or not; 0 to 255 (-1: as it is) */
+void pd_layer_mode(struct pd_doc *d, int i, int mode);                  /* PD_NORMAL ... */
+const char *pd_mode_name(int mode);     /* "normal", "multiply" ... (what the app's lines say) */
 /* The picture as it shows, over a plain ground and not the chequered one (to save it): out is w by h pixels. */
 void pd_render(const struct pd_doc *d, unsigned *out, unsigned paper);
 

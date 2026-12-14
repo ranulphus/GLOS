@@ -21,7 +21,7 @@
 #include "paintdoc.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
-       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LOPACITY,
+       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT, PD_GREY, PD_SEPIA, PD_BRIGHT */
        C_EFFECT = 70,                   /* + PD_BLUR, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE */
@@ -208,7 +208,12 @@ static void select_rect(int ax, int ay, int bx, int by)         /* two corners, 
     gui_image_view_mark(view, sel.x, sel.y, sel.w, sel.h);
 }
 
-/* The layers' list beside the picture: the top one first, the current one chosen; one not shown says so. */
+static const char *const mode_names[PD_MODES] = { GUI_N("Normal"), GUI_N("Multiply"), GUI_N("Additive"),
+                                                  GUI_N("Screen"), GUI_N("Overlay"), GUI_N("Difference"),
+                                                  GUI_N("Lighten"), GUI_N("Darken") };
+
+/* The layers' list beside the picture: the top one first, the current one chosen; one not shown says so, and one
+   in a blend mode other than normal says which. */
 static void layers_fill(void)
 {
     int i;
@@ -218,6 +223,8 @@ static void layers_fill(void)
         char t[48];
         const char *cells[1];
         snprintf(t, sizeof t, doc->layer[i].visible ? "%s" : GUI_T("%s (hidden)"), doc->layer[i].name);
+        if (doc->layer[i].mode)                 /* (a blend mode other than normal: said, as the hidden are) */
+            snprintf(t + strlen(t), sizeof t - strlen(t), " (%s)", GUI_T(mode_names[doc->layer[i].mode]));
         cells[0] = t;
         gui_list_add(layers, cells, NULL, NULL);
     }
@@ -229,6 +236,10 @@ static void layers_fill(void)
 static void layers_on(struct gui_widget *w, int what)
 {
     int r = gui_list_get(w);
+    if (what == GUI_ON_ACTIVATE && !filling && !drag.on) {     /* (Enter, a double click: the layer's properties) */
+        gui_post_command(win, C_LPROPS);
+        return;
+    }
     if (what != GUI_ON_SELECT || filling || drag.on || r < 0 || r >= doc->n)
         return;
     doc->cur = doc->n - 1 - r;
@@ -415,42 +426,54 @@ static void effect(int kind)
     commit(GUI_T(names[kind]), before);
 }
 
-/* A layer's command (Layers' menu): the picture before is kept whole for undo, as for a resize. */
+/* A layer's command (Layers' menu): the picture before is kept whole for undo, as for a resize. Layer Properties
+   asks for the current layer's name, whether it is shown, its opacity and its blend mode (paintdoc.h). */
 static struct {
-    struct gui_widget *spin;
-    int v;
+    struct gui_widget *name, *shown, *spin, *mode;
+    char vname[24];
+    int vshown, v, vmode;
 } op;
 
-static void opacity_button(struct gui_widget *b, int what)
+static void props_button(struct gui_widget *b, int what)
 {
     (void)what;
-    op.v = gui_value(op.spin);                  /* (read while the dialog is there) */
+    snprintf(op.vname, sizeof op.vname, "%s", gui_get_text(op.name));  /* (read while the dialog is there) */
+    op.vshown = gui_checked(op.shown), op.v = gui_value(op.spin), op.vmode = gui_value(op.mode);
     gui_end_modal(b->win, b->id);
 }
 
-static int opacity_ask(void)                    /* per cent, or -1: cancelled */
+static int props_ask(void)                      /* 1: OK */
 {
-    struct gui_window *d = gui_window(GUI_T("Layer Opacity"), 220, 0, GUI_W_DIALOG);
+    struct gui_window *d = gui_window(GUI_T("Layer Properties"), 260, 0, GUI_W_DIALOG);
     struct gui_widget *box = gui_vbox(d->root, 6, 8), *form = gui_form(box), *row;
+    const struct pd_layer *l = &doc->layer[doc->cur];
+    int i;
     d->owner = win;
-    op.spin = gui_spin(gui_row(form, GUI_T("&Opacity (per cent):"), NULL), 0, 100,
-                       (doc->layer[doc->cur].opacity * 100 + 127) / 255);
+    op.name = gui_field(gui_row(form, GUI_T("&Name:"), NULL), 20);
+    gui_set_text(op.name, l->name);
+    op.mode = gui_choice(gui_row(form, GUI_T("&Blend mode:"), NULL), 12);
+    for (i = 0; i < PD_MODES; i++)
+        gui_choice_add(op.mode, GUI_T(mode_names[i]));
+    gui_set_value(op.mode, l->mode);
+    op.spin = gui_spin(gui_row(form, GUI_T("&Opacity (per cent):"), NULL), 0, 100, (l->opacity * 100 + 127) / 255);
+    op.shown = gui_check(box, GUI_T("&Shown"), l->visible);
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
-    gui_button(row, GUI_T("OK"), opacity_button, 1)->flags |= GUI_DEFAULT;
-    gui_button(row, GUI_T("Cancel"), opacity_button, 0)->flags |= GUI_CANCEL;
-    return gui_modal(d) == 1 ? op.v : -1;       /* (which closes it) */
+    gui_button(row, GUI_T("OK"), props_button, 1)->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Cancel"), props_button, 0)->flags |= GUI_CANCEL;
+    gui_focus(op.name);
+    return gui_modal(d) == 1;                   /* (which closes it) */
 }
 
 static void layer_command(int id)
 {
     static const char *const names[] = { GUI_N("New Layer"), GUI_N("Duplicate Layer"), GUI_N("Delete Layer"),
                                          GUI_N("Move Layer Up"), GUI_N("Move Layer Down"), GUI_N("Merge Down"),
-                                         GUI_N("Show Layer"), GUI_N("Layer Opacity") };
-    static const char *const words[] = { "add", "copy", "delete", "up", "down", "merge", "shown", "opacity" };
+                                         GUI_N("Show Layer"), GUI_N("Layer Properties") };
+    static const char *const words[] = { "add", "copy", "delete", "up", "down", "merge", "shown", "properties" };
     struct pd_kept *k;
-    int r = 0, pct = 0;
-    if (id == C_LOPACITY && (pct = opacity_ask()) < 0)
+    int r = 0;
+    if (id == C_LPROPS && !props_ask())
         return;
     if (!(k = pd_keep(doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
@@ -464,7 +487,12 @@ static void layer_command(int id)
     case C_LDOWN: r = pd_layer_move(doc, 0); break;
     case C_LMERGE: r = pd_layer_merge(doc); break;
     case C_LSHOWN: pd_layer_set(doc, doc->cur, !doc->layer[doc->cur].visible, -1); break;
-    case C_LOPACITY: pd_layer_set(doc, doc->cur, -1, (pct * 255 + 50) / 100); break;
+    case C_LPROPS:
+        if (op.vname[0])
+            snprintf(doc->layer[doc->cur].name, sizeof doc->layer[0].name, "%s", op.vname);
+        pd_layer_mode(doc, doc->cur, op.vmode);
+        pd_layer_set(doc, doc->cur, op.vshown, (op.v * 255 + 50) / 100);
+        break;
     }
     if (r != 0) {                               /* (the only layer deleted, the top one moved up: nothing done) */
         pd_kept_free(k);
@@ -473,7 +501,11 @@ static void layer_command(int id)
     layers_fill();
     gui_damage(view);
     dirty = 1;
-    printf("PAINT layer %s %d of %d\n", words[id - C_LADD], doc->cur + 1, doc->n);
+    printf("PAINT layer %s %d of %d", words[id - C_LADD], doc->cur + 1, doc->n);
+    if (id == C_LPROPS)
+        printf(" %s %s %d%%%s", doc->layer[doc->cur].name, pd_mode_name(doc->layer[doc->cur].mode),
+               (doc->layer[doc->cur].opacity * 100 + 127) / 255, doc->layer[doc->cur].visible ? "" : " hidden");
+    printf("\n");
     fflush(stdout);
     gui_undo_push(undo, GUI_T(names[id - C_LADD]), kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
 }
@@ -934,7 +966,7 @@ static void command(struct gui_window *w, int id)
         turn(id - C_TURN);
         return;
     }
-    if (id >= C_LADD && id <= C_LOPACITY) {
+    if (id >= C_LADD && id <= C_LPROPS) {
         layer_command(id);
         return;
     }
@@ -1113,7 +1145,7 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Merge Down"), C_LMERGE, NULL);
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Shown"), C_LSHOWN, NULL);
-    gui_menu_item(m, GUI_T("&Opacity..."), C_LOPACITY, NULL);
+    gui_menu_item(m, GUI_T("&Properties..."), C_LPROPS, GUI_T("F4"));
     m = gui_menu(bar, GUI_T("&Tools"));
     for (i = 0; i < T_COUNT; i++)
         gui_menu_item(m, GUI_T(tools[i].text), C_TOOL + i, NULL);

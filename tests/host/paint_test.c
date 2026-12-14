@@ -455,6 +455,36 @@ int main(void)
         pd_free(d);
     }
 
+    {                                           /* blend modes: a layer's colour onto the one under it */
+        static const unsigned want[PD_MODES] = { 0x40C0FF, 0x203020, 0xC0FFFF, 0xA0D0FF, 0x416040, 0x4080DF,
+                                                 0x80C0FF, 0x404020 };
+        int m;
+        d = pd_new(2, 1, 0x804020);
+        pd_layer_add(d);
+        pd_dot(d, 0, 0, 0x40C0FF, 1);
+        pd_dot(d, 1, 0, 0x40C0FF, 1);
+        for (m = 0; m < PD_MODES; m++) {
+            char name[40];
+            pd_layer_mode(d, 1, m);
+            snprintf(name, sizeof name, "mode %s", pd_mode_name(m));
+            is(name, (long)pd_get(d, 0, 0), (long)want[m]);
+        }
+        is("a mode's name", strcmp(pd_mode_name(PD_OVERLAY), "overlay"), 0);
+        pd_layer_mode(d, 1, PD_MULTIPLY);
+        pd_layer_set(d, 1, 1, 128);
+        is("multiply, half of it", (long)pd_get(d, 0, 0), 0x4F3720);
+        d->layer[0].px[1] = 0;                  /* nothing under it: the layer as it is, whatever its mode */
+        pd_layer_set(d, 1, 1, 255);
+        is("multiply onto nothing", (long)pd_get(d, 1, 0), 0x40C0FF);
+        is("a copy keeps the mode", pd_layer_copy(d) == 0 && d->layer[2].mode == PD_MULTIPLY, 1);
+        pd_layer_delete(d);
+        is("merged down, as it showed", pd_layer_merge(d), 0);
+        is("multiplied in", (long)pd_get(d, 0, 0), 0x203020);
+        is("and where nothing was under it", (long)d->layer[0].px[1], (long)0xFF40C0FFu);
+        is("the bottom one's mode stays", d->layer[0].mode, PD_NORMAL);
+        pd_free(d);
+    }
+
     {                                           /* a part of the picture: copied, pasted as a layer, cut down to */
         unsigned *part;
         int w = 2, h = 2;
