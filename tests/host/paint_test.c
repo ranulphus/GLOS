@@ -734,6 +734,89 @@ int main(void)
         pd_free(d);
     }
 
+    {                                           /* DOS-era: palettes, and the picture reduced to one */
+        unsigned pal[256], two[2] = { 0x000000, 0xFFFFFF };
+        struct pd_doc *e;
+        unsigned char *idx, file[128 + 769];
+        int n, i, white;
+        is("the VGA's colours", pd_palette_vga(pal, 256), 256);
+        is("EGA's red", (long)pal[4], 0xAA0000);
+        is("EGA's brown", (long)pal[6], 0xAA5500);
+        is("a grey", (long)pal[23], 0x616161);
+        is("the first ring: blue", (long)pal[32], 0x0000FF);
+        is("red", (long)pal[40], 0xFF0000);
+        is("yellow", (long)pal[44], 0xFFFF00);
+        is("a dark ring's blue", (long)pal[104], 0x000071);
+        is("the last eight black", (long)(pal[248] | pal[255]), 0);
+        is("EGA's sixteen", pd_palette_vga(pal, 16), 16);
+        d = pd_new(4, 1, 0x101010);             /* the best palette: four colours kept exactly; two, dark and light */
+        pd_dot(d, 1, 0, 0x202020, 1);
+        pd_dot(d, 2, 0, 0xE0E0E0, 1);
+        pd_dot(d, 3, 0, 0xF8F0E8, 1);
+        n = pd_palette_optimal(d, 256, pal);
+        is("four colours, four in the palette", n, 4);
+        for (white = 0, i = 0; i < n; i++)
+            white += pal[i] == 0x101010 || pal[i] == 0x202020 || pal[i] == 0xE0E0E0 || pal[i] == 0xF8F0E8;
+        is("each exactly", white, 4);
+        n = pd_palette_optimal(d, 2, pal);
+        is("asked for two", n, 2);
+        {                                       /* (two colours, one far commoner: each its own, no empty half) */
+            struct pd_doc *f = pd_new(4, 1, 0xCCDDEE);
+            unsigned two2[2];
+            pd_dot(f, 3, 0, 0x112233, 1);
+            is("an uneven two", pd_palette_optimal(f, 2, two2), 2);
+            is("each as it is", (two2[0] == 0x112233 && two2[1] == 0xCCDDEE) || (two2[1] == 0x112233 && two2[0] == 0xCCDDEE), 1);
+            pd_free(f);
+        }
+        is("one dark, one light", (pal[0] < 0x404040 && pal[1] > 0xC0C0C0) || (pal[1] < 0x404040 && pal[0] > 0xC0C0C0), 1);
+        is("reduced to them", pd_reduce(d, pal, n, 0), 0);
+        is("the dark ones alike", at(d, 0, 0) == at(d, 1, 0), 1);
+        is("the light ones alike", at(d, 2, 0) == at(d, 3, 0), 1);
+        is("the picture's palette now", d->npal, 2);
+        idx = pd_indices(d, PAPER);
+        is("its places", idx && idx[0] == idx[1] && idx[2] == idx[3] && idx[0] != idx[2], 1);
+        free(idx);
+        pd_dot(d, 0, 0, RED, 1);                /* (a colour drawn since that is not the palette's: no places) */
+        is("drawn on: no places", pd_indices(d, PAPER) == NULL, 1);
+        pd_free(d);
+        d = pd_new(16, 16, 0x808080);           /* grey to black and white: all white; dithered, half and half */
+        e = pd_new(16, 16, 0x808080);
+        pd_reduce(d, two, 2, 0);
+        is("nearest: white", (long)at(d, 7, 7), 0xFFFFFF);
+        pd_reduce(e, two, 2, 1);
+        for (white = 0, n = 0, i = 0; i < 256; i++) {
+            white += (e->layer[0].px[i] & 0xFFFFFF) == 0xFFFFFF;
+            n += (e->layer[0].px[i] & 0xFFFFFF) == 0;
+        }
+        is("dithered: only the two", white + n, 256);
+        is("dithered: half white", white >= 120 && white <= 136, 1);
+        pd_free(e);
+        pd_free(d);
+        d = pd_new(2, 1, PAPER);                /* flattened: the layers as they show, one opaque layer */
+        pd_layer_add(d);
+        pd_dot(d, 0, 0, INK, 1);
+        pd_layer_set(d, 1, 1, 128);
+        is("flattened", pd_flatten_all(d, PAPER), 0);
+        is("one layer", d->n * 10 + d->cur, 10);
+        is("as it showed", (long)d->layer[0].px[0], (long)0xFF7F7F7Fu);
+        pd_free(d);
+        {                                       /* palette files: JASC's, RIFF's, an 8-bit PCX's */
+            static const char jasc[] = "JASC-PAL\r\n0100\r\n3\r\n255 0 0\r\n0 255 0\r\n0 0 255\r\n";
+            static const unsigned char riff[] = { 'R', 'I', 'F', 'F', 16, 0, 0, 0, 'P', 'A', 'L', ' ', 'd', 'a', 't',
+                                                  'a', 12, 0, 0, 0, 0, 3, 2, 0, 1, 2, 3, 0, 250, 251, 252, 0 };
+            is("JASC", pd_palette_read((const unsigned char *)jasc, sizeof jasc - 1, pal), 3);
+            is("JASC's colours", pal[0] == 0xFF0000 && pal[1] == 0x00FF00 && pal[2] == 0x0000FF, 1);
+            is("RIFF", pd_palette_read(riff, sizeof riff, pal), 2);
+            is("RIFF's colours", pal[0] == 0x010203 && pal[1] == 0xFAFBFC, 1);
+            memset(file, 0, sizeof file);
+            file[0] = 0x0A, file[3] = 8, file[65] = 1, file[128] = 0x0C;
+            file[129 + 5 * 3] = 0x12, file[129 + 5 * 3 + 2] = 0x34;
+            is("a PCX's", pd_palette_read(file, sizeof file, pal), 256);
+            is("its sixth colour", (long)pal[5], 0x120034);
+            is("none of those", pd_palette_read((const unsigned char *)"GIF89a", 6, pal), 0);
+        }
+    }
+
     is("too large is refused", pd_new(PD_MAX + 1, 1, PAPER) == NULL, 1);
     is("nothing is refused", pd_new(0, 4, PAPER) == NULL, 1);
 

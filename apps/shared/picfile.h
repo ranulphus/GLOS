@@ -18,4 +18,9 @@ unsigned *pic_decode(const unsigned char *d, size_t n, const char *path, int *pw
    file can't be written; -2 no such kind; -3 no memory. */
 int pic_write(const char *path, const unsigned *px, int w, int h, int quality);
 int pic_can_write(const char *name);            /* by its name's end: a kind pic_write writes */
+/* (phase F, Paint's DOS-era pictures) A picture of palette places written as 8 bits: an 8-bit PCX (its 256 colours
+   at its end) or BMP, as the name's end says. idx: w by h places in pal, which has n colours (at most 256). As
+   pic_write says; -2 also for a kind that has no 8 bits here (PNG, JPEG). */
+int pic_write8(const char *path, const unsigned char *idx, int w, int h, const unsigned *pal, int n);
+int pic_can_write8(const char *name);           /* by its name's end: PCX or BMP */
 #endif

@@ -1,0 +1,88 @@
+# DOS-era pictures in Paint (apps/paint; phase F, docs/v1/apps/paint.md): Image's Reduce Colours on a picture
+# opened: to the VGA's own 16 colours, dithered, saved as an 8-bit PCX and opened again (the same picture, and
+# Paint says it is 8 bits); the picture opened afresh reduced to the 256 best for it, not dithered, saved as an
+# 8-bit BMP and opened again; and once more to an 8-bit PCX's own palette (G.PCX's, chosen in the file dialog).
+# The toolbar is masked where shots are compared (Undo is grey after a file is opened).
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+key alt+i
+key d
+wait "Reduce Colours"
+key down
+key alt+p
+key down
+shot reduce-ask "Reduce Colours"
+key enter
+gone "Reduce Colours"
+said PAINT reduced 16 vga dithered
+key alt+f
+key a
+wait "Save As"
+type C:\\OUT\\R16.PCX\n
+wait "R16.PCX - Paint"
+said PAINT saved C:\OUT\R16.PCX 160x120 8-bit
+key p
+shot saved16 "R16.PCX - Paint" 0 20 560 26
+key ctrl+n
+wait "New Picture"
+key enter
+wait "Untitled - Paint"
+key ctrl+o
+wait "Open"
+type C:\\OUT\\R16.PCX\n
+wait "R16.PCX - Paint"
+key p
+shot opened16 "R16.PCX - Paint" 0 20 560 26
+same saved16 opened16
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\A.PNG\n
+wait "A.PNG - Paint"
+key alt+i
+key d
+wait "Reduce Colours"
+key up
+key alt+p
+key up
+key alt+d
+key enter
+gone "Reduce Colours"
+said PAINT reduced 256 optimal plain
+key alt+f
+key a
+wait "Save As"
+type C:\\OUT\\R256.BMP\n
+wait "R256.BMP - Paint"
+said PAINT saved C:\OUT\R256.BMP 160x120 8-bit
+key p
+shot saved256 "R256.BMP - Paint" 0 20 560 26
+key ctrl+o
+wait "Open"
+type C:\\OUT\\R256.BMP\n
+wait "R256.BMP - Paint"
+key p
+shot opened256 "R256.BMP - Paint" 0 20 560 26
+same saved256 opened256
+key alt+i
+key d
+wait "Reduce Colours"
+key alt+p
+key down down
+key alt+d
+key enter
+wait "Palette"
+type C:\\GUI\\IMG\\G.PCX\n
+gone "Palette"
+said PAINT reduced 256 file dithered
+shot filepal "R256.BMP - Paint"
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT reduced 16 vga dithered
+expect PAINT saved C:\OUT\R16.PCX 160x120 8-bit
+expect PAINT open C:\OUT\R16.PCX 160x120 PCX 8-bit
+expect PAINT reduced 256 optimal plain
+expect PAINT saved C:\OUT\R256.BMP 160x120 8-bit
+expect PAINT open C:\OUT\R256.BMP 160x120 BMP
+expect PAINT reduced 256 file dithered
+expect PAINT end

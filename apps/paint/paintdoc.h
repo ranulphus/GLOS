@@ -29,6 +29,8 @@ struct pd_doc {
     struct pd_layer layer[PD_LAYERS];
     unsigned *flat;
     int x0, y0, x1, y1;                 /* what the tools have changed since pd_clean: x0 <= x < x1; none: x1 <= x0 */
+    int npal;                           /* the palette it was last reduced to (pd_reduce): so many colours (0: none) */
+    unsigned pal[256];
 };
 
 struct pd_doc *pd_new(int w, int h, unsigned paper);    /* one layer of that colour (00RRGGBBh); NULL: no memory */
@@ -112,6 +114,28 @@ enum { PD_BLUR = 1, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE, PD_GAUSSIAN, P
 int pd_effect(struct pd_doc *d, int kind, int amount, int x, int y, int w, int h);
 int pd_effect_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h);
 
+/* DOS-era pictures (phase F): the picture reduced to a palette of 256 colours or fewer, for VGA work and DOS
+   games, and saved as 8 bits where the kind of file allows it.
+   pd_flatten_all: every layer merged into one as the picture shows (what is clear: paper, 00RRGGBBh; PD_NONE:
+   clear stays clear). 0, or -1.
+   pd_palette_optimal: the current layer's colours as at most n (median cut: the colours, five bits of each
+   channel, split again and again at the middle of the widest part; each part its colours' mean): how many.
+   pd_palette_vga: the VGA's own 256 colours as its BIOS sets them (EGA's 16, 16 greys, nine rings of 24 hues,
+   8 black); n 16: EGA's 16 alone.
+   pd_palette_read: a palette file's colours (JASC's text PAL, RIFF's PAL, or an 8-bit PCX's own 256): how many,
+   or 0 if it is none of those.
+   pd_reduce: each pixel of the current layer (what is clear stays clear) the nearest colour of pal, dithered
+   (Floyd and Steinberg's: what each pixel is off by shared out over the pixels after it) or not; pal is then the
+   picture's (d->pal). 0, or -1 (no memory).
+   pd_indices: the picture as it shows, each pixel its colour's place in d->pal (malloc'd, w by h bytes), or NULL
+   if a pixel is not one of them (drawn on since) or there is no palette. */
+int pd_flatten_all(struct pd_doc *d, unsigned paper);
+int pd_palette_optimal(const struct pd_doc *d, int n, unsigned *pal);
+int pd_palette_vga(unsigned *pal, int n);
+int pd_palette_read(const unsigned char *data, unsigned long len, unsigned *pal);
+int pd_reduce(struct pd_doc *d, const unsigned *pal, int n, int dither);
+unsigned char *pd_indices(const struct pd_doc *d, unsigned paper);
+
 /* The whole picture another size. pd_resize: every layer scaled (smooth: each new pixel from the four old ones
    round where it falls; else from the nearest). pd_canvas: the picture as it is on a canvas nw by nh, at the
    place ax, ay say (0 the left or top, 1 the middle, 2 the right or bottom): what falls outside is cut off,
@@ -132,6 +156,8 @@ int pd_paste(struct pd_doc *d, const unsigned *px, int w, int h, int x, int y);
 struct pd_kept {
     int w, h, n, cur;
     struct pd_layer layer[PD_LAYERS];
+    int npal;
+    unsigned pal[256];
 };
 struct pd_kept *pd_keep(const struct pd_doc *d);
 int pd_swap(struct pd_doc *d, struct pd_kept *k);       /* 0, or -1 (no memory for what shows: nothing changed) */

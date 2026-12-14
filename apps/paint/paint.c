@@ -21,7 +21,7 @@
 #include "paintdoc.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
-       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS,
+       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
@@ -660,6 +660,119 @@ static void resize(int canvas)
                   NULL, 0);
 }
 
+/* ---- DOS-era pictures (Image's Flatten and Reduce Colours, phase F): the layers merged into one; the picture
+   reduced to a palette of 256 or 16 colours (the best for it, the VGA's own, or a palette file's: JASC's or RIFF's
+   PAL, or an 8-bit PCX's own colours), dithered or not, which saving as PCX or BMP then writes as 8 bits. Each is
+   one step, the picture before kept whole. */
+
+static void whole_step(const char *name, struct pd_kept *k)     /* the picture changed all over: shown, a step */
+{
+    deselect();
+    gui_image_view_set(view, doc->flat, doc->w, doc->h, doc->w);
+    layers_fill();
+    status_parts();
+    gui_damage(view);
+    dirty = 1;
+    gui_undo_push(undo, name, kept_swap, kept_swap, k, pd_kept_bytes(k), kept_drop, NULL, 0);
+}
+
+static void flatten(void)
+{
+    struct pd_kept *k;
+    if (doc->n < 2)
+        return;
+    if (!(k = pd_keep(doc)) || pd_flatten_all(doc, PD_NONE) != 0) {
+        pd_kept_free(k);
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
+        return;
+    }
+    printf("PAINT flattened\n");
+    fflush(stdout);
+    whole_step(GUI_T("Flatten"), k);
+}
+
+static struct {
+    struct gui_widget *count, *from, *dither;
+    int vcount, vfrom, vdither;
+} rc = { NULL, NULL, NULL, 0, 0, 1 };
+
+static void reduce_button(struct gui_widget *b, int what)
+{
+    (void)what;
+    if (b->id == 1)                             /* (read while the dialog is there: gui_modal closes it) */
+        rc.vcount = gui_value(rc.count), rc.vfrom = gui_value(rc.from), rc.vdither = gui_checked(rc.dither);
+    gui_end_modal(b->win, b->id);
+}
+
+static void reduce(void)
+{
+    static const char *const words[] = { "optimal", "vga", "file" };
+    static const struct gui_file_opts none;
+    static const char *const pal_filters[] = { GUI_N("Palettes and 8-bit PCX pictures|*.PAL;*.PCX"),
+                                               GUI_N("All files|*.*"), NULL };
+    static char pal_path[260];
+    struct gui_window *d = gui_window(GUI_T("Reduce Colours"), 280, 0, GUI_W_DIALOG);
+    struct gui_widget *box = gui_vbox(d->root, 6, 8), *form = gui_form(box), *row;
+    struct pd_kept *k;
+    unsigned pal[256];
+    int n = 0, want;
+    d->owner = win;
+    rc.count = gui_choice(gui_row(form, GUI_T("&Colours:"), NULL), 6);
+    gui_choice_add(rc.count, GUI_T("256"));
+    gui_choice_add(rc.count, GUI_T("16"));
+    gui_set_value(rc.count, rc.vcount);
+    rc.from = gui_choice(gui_row(form, GUI_T("&Palette:"), NULL), 16);
+    gui_choice_add(rc.from, GUI_T("Best for the picture"));
+    gui_choice_add(rc.from, GUI_T("The VGA's own"));
+    gui_choice_add(rc.from, GUI_T("From a file..."));
+    gui_set_value(rc.from, rc.vfrom);
+    rc.dither = gui_check(box, GUI_T("&Dithered (Floyd-Steinberg)"), rc.vdither);
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("OK"), reduce_button, 1)->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Cancel"), reduce_button, 0)->flags |= GUI_CANCEL;
+    if (gui_modal(d) != 1)                      /* (which closes it) */
+        return;
+    want = rc.vcount ? 16 : 256;
+    if (rc.vfrom == 2) {                        /* a palette file's */
+        struct gui_file_opts o = none;
+        unsigned char *data;
+        size_t len = 0;
+        o.filters = pal_filters;
+        if (!pal_path[0])
+            snprintf(pal_path, sizeof pal_path, "%s", path[0] ? path : glos_boot_root());
+        if (!gui_file_dialog_ex(win, GUI_T("Palette"), 0, pal_path, sizeof pal_path, &o))
+            return;
+        data = pic_read_all(pal_path, &len);
+        n = data ? pd_palette_read(data, len, pal) : 0;
+        free(data);
+        if (!n) {
+            gui_message(win, GUI_T("Paint"), GUI_T("That is no palette Paint knows: a JASC or RIFF palette (.PAL), or an 8-bit PCX picture."),
+                        GUI_MB_OK);
+            return;
+        }
+        n = n < want ? n : want;
+    }
+    if (!(k = pd_keep(doc)) || pd_flatten_all(doc, 0xFFFFFF) != 0) {
+        pd_kept_free(k);
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
+        return;
+    }
+    if (rc.vfrom == 0)
+        n = pd_palette_optimal(doc, want, pal);
+    else if (rc.vfrom == 1)
+        n = pd_palette_vga(pal, want);
+    if (pd_reduce(doc, pal, n, rc.vdither) != 0) {
+        pd_swap(doc, k);                        /* (the flattening undone: nothing changed) */
+        pd_kept_free(k);
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
+        return;
+    }
+    printf("PAINT reduced %d %s %s\n", n, words[rc.vfrom], rc.vdither ? "dithered" : "plain");
+    fflush(stdout);
+    whole_step(GUI_T("Reduce Colours"), k);
+}
+
 /* ---- the tools */
 
 static void choose(int t)
@@ -907,10 +1020,14 @@ static void adopt(struct pd_doc *d, const char *p)
 
 static int save_to(const char *p)
 {
-    unsigned *out = malloc((size_t)doc->w * (size_t)doc->h * sizeof *out);
-    int r = -3;
-    if (out) {                                  /* as it shows, what is clear white: not the chequered ground */
-        pd_render(doc, out, 0xFFFFFF);
+    unsigned *out;
+    unsigned char *idx = doc->npal && pic_can_write8(p) ? pd_indices(doc, 0xFFFFFF) : NULL;
+    int r = -3, eight = idx != NULL;
+    if (idx) {                                  /* (reduced to a palette and not drawn on since: 8 bits, PCX or BMP) */
+        r = pic_write8(p, idx, doc->w, doc->h, doc->pal, doc->npal);
+        free(idx);
+    } else if ((out = malloc((size_t)doc->w * (size_t)doc->h * sizeof *out)) != NULL) {
+        pd_render(doc, out, 0xFFFFFF);          /* as it shows, what is clear white: not the chequered ground */
         r = pic_write(p, out, doc->w, doc->h, 0);
         free(out);
     }
@@ -923,7 +1040,7 @@ static int save_to(const char *p)
     snprintf(path, sizeof path, "%s", p);
     dirty = 0;
     retitle();
-    printf("PAINT saved %s %dx%d\n", p, doc->w, doc->h);
+    printf("PAINT saved %s %dx%d%s\n", p, doc->w, doc->h, eight ? " 8-bit" : "");
     fflush(stdout);
     return 1;
 }
@@ -979,15 +1096,18 @@ static int open_file(const char *p)
         return 0;
     }
     px = pic_decode(d, len, p, &w, &h, kind, sizeof kind, 0xFFFFFF);
-    free(d);
     if (!px || w > PD_MAX || h > PD_MAX || !(n = pd_from(px, w, h))) {
         free(px);
+        free(d);
         snprintf(t, sizeof t, GUI_T("%s isn't a picture Paint can open."), gui_dos_text(gui_path_name(p), name, sizeof name));
         gui_message(win, GUI_T("Paint"), t, GUI_MB_OK);
         return 0;
     }
+    if (!strcmp(kind, "PCX"))                   /* (an 8-bit PCX's palette is the picture's: saved so again) */
+        n->npal = pd_palette_read(d, len, n->pal) == 256 ? 256 : 0;
+    free(d);
     adopt(n, p);
-    printf("PAINT open %s %dx%d %s\n", p, w, h, kind);
+    printf("PAINT open %s %dx%d %s%s\n", p, w, h, kind, doc->npal ? " 8-bit" : "");
     fflush(stdout);
     return 1;
 }
@@ -1094,6 +1214,8 @@ static void command(struct gui_window *w, int id)
     case C_ACTUAL: gui_cview_zoom(view, 100); break;
     case C_FIT: gui_cview_zoom(view, 0); break;
     case C_RESIZE: resize(0); break;
+    case C_FLATTEN: flatten(); break;
+    case C_REDUCE: reduce(); break;
     case C_CANVAS: resize(1); break;
     case C_FILLED:
         filled = !filled;
@@ -1212,6 +1334,9 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Re&size..."), C_RESIZE, NULL);
     gui_menu_item(m, GUI_T("&Canvas Size..."), C_CANVAS, NULL);
     gui_menu_item(m, GUI_T("Cro&p to Selection"), C_CROP, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("&Flatten"), C_FLATTEN, GUI_T("Ctrl+Shift+F"));
+    gui_menu_item(m, GUI_T("Re&duce Colours..."), C_REDUCE, NULL);
     m = gui_menu(bar, GUI_T("&Adjustments"));
     gui_menu_item(m, GUI_T("&Invert"), C_ADJUST + PD_INVERT, GUI_T("Ctrl+I"));
     gui_menu_item(m, GUI_T("Black and &White"), C_ADJUST + PD_GREY, NULL);

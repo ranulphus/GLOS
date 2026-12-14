@@ -236,6 +236,89 @@ static int pcx_write(FILE **f, const unsigned char *rgb, int w, int h)
 
 int pic_can_write(const char *name) { return kind_of(name) != 0; }
 
+int pic_can_write8(const char *name) { return kind_of(name) == 2 || kind_of(name) == 4; }
+
+/* PCX, 8 bits: one plane of palette places, run-length coded as the 24 bits' are, then 0Ch and the palette's 256
+   colours. BMP, 8 bits: its two headers, the colours (blue, green, red, 0), the rows from the bottom up, each
+   made a multiple of four bytes. */
+int pic_write8(const char *path, const unsigned char *idx, int w, int h, const unsigned *pal, int n)
+{
+    int kind = kind_of(path), bpl = kind == 4 ? (w + 1) & ~1 : (w + 3) & ~3, x, y, i, ok = 1;
+    unsigned char *line, head[128];
+    FILE *f;
+    if (kind != 2 && kind != 4)
+        return -2;
+    if (n < 1 || n > 256 || !(line = malloc((size_t)bpl * 2 + 2)))
+        return -3;
+    if (!(f = gui_fopen(path, "wb"))) {
+        free(line);
+        return -1;
+    }
+    memset(head, 0, sizeof head);
+    if (kind == 4) {
+        head[0] = 0x0A, head[1] = 5, head[2] = 1, head[3] = 8;
+        head[8] = (unsigned char)(w - 1), head[9] = (unsigned char)((w - 1) >> 8);
+        head[10] = (unsigned char)(h - 1), head[11] = (unsigned char)((h - 1) >> 8);
+        head[12] = 72, head[14] = 72;
+        head[65] = 1;
+        head[66] = (unsigned char)bpl, head[67] = (unsigned char)(bpl >> 8);
+        head[68] = 1;
+        put(&f, head, 128);
+        for (y = 0; y < h && f; y++) {
+            const unsigned char *row = idx + (size_t)y * w;
+            int k = 0;
+            for (x = 0; x < bpl;) {
+                unsigned char c = x < w ? row[x] : 0;
+                int run = 1;
+                while (run < 63 && x + run < bpl && (x + run < w ? row[x + run] : 0) == c)
+                    run++;
+                if (run > 1 || (c & 0xC0) == 0xC0)
+                    line[k++] = (unsigned char)(0xC0 | run);
+                line[k++] = c;
+                x += run;
+            }
+            put(&f, line, k);
+        }
+        line[0] = 0x0C;
+        put(&f, line, 1);
+        for (i = 0; i < 256 && f; i++) {
+            unsigned c = i < n ? pal[i] : 0;
+            head[0] = (unsigned char)(c >> 16), head[1] = (unsigned char)(c >> 8), head[2] = (unsigned char)c;
+            put(&f, head, 3);
+        }
+    } else {
+        unsigned long data = 14 + 40 + (unsigned long)n * 4, size = data + (unsigned long)bpl * h;
+        static const int at[] = { 2, 10, 14, 18, 22, 26, 34, 46 };      /* (where the header's numbers go) */
+        unsigned long v[8];
+        v[0] = size, v[1] = data, v[2] = 40, v[3] = (unsigned long)w, v[4] = (unsigned long)h, v[5] = 1 | 8ul << 16;
+        v[6] = (unsigned long)bpl * h, v[7] = (unsigned long)n;
+        head[0] = 'B', head[1] = 'M';
+        for (i = 0; i < 8; i++)
+            head[at[i]] = (unsigned char)v[i], head[at[i] + 1] = (unsigned char)(v[i] >> 8),
+            head[at[i] + 2] = (unsigned char)(v[i] >> 16), head[at[i] + 3] = (unsigned char)(v[i] >> 24);
+        head[38] = head[42] = 0x13, head[39] = head[43] = 0x0B;  /* (2835 dots a metre: 72 an inch) */
+        put(&f, head, 54);
+        for (i = 0; i < n && f; i++) {
+            unsigned char q[4];
+            q[0] = (unsigned char)pal[i], q[1] = (unsigned char)(pal[i] >> 8), q[2] = (unsigned char)(pal[i] >> 16), q[3] = 0;
+            put(&f, q, 4);
+        }
+        memset(line, 0, (size_t)bpl);
+        for (y = h - 1; y >= 0 && f; y--) {
+            memcpy(line, idx + (size_t)y * w, (size_t)w);
+            put(&f, line, bpl);
+        }
+    }
+    free(line);
+    if (!f || fclose(f) != 0)
+        ok = 0;
+    if (!ok) {
+        gui_unlink(path);
+        return -1;
+    }
+    return 0;
+}
+
 int pic_write(const char *path, const unsigned *px, int w, int h, int quality)
 {
     int kind = kind_of(path), ok = 0;

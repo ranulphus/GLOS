@@ -160,6 +160,10 @@ static void compose(const struct pd_doc *d, unsigned *to, int x0, int y0, int x1
                 p = d->layer[i].px[(size_t)y * d->w + x];
                 q = over(q, p, (p >> 24) * d->layer[i].opacity / 255, d->layer[i].mode);
             }
+            if (plain == 2) {                   /* (as the layers make it, clear and all: pd_flatten_all's) */
+                out[x] = q;
+                continue;
+            }
             if ((a = q >> 24) == 255) {
                 out[x] = q & 0xFFFFFFu;
                 continue;
@@ -694,6 +698,295 @@ void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w,
         }
     }
     touch(d, x, y, x + w, y + h);
+}
+
+/* ---- DOS-era pictures: palettes, the picture reduced to one */
+
+static void all_again(struct pd_doc *d);
+
+int pd_flatten_all(struct pd_doc *d, unsigned paper)
+{
+    unsigned *one = malloc((size_t)d->w * (size_t)d->h * sizeof *one);
+    size_t i, all = (size_t)d->w * (size_t)d->h;
+    int k;
+    if (!one)
+        return -1;
+    compose(d, one, 0, 0, d->w, d->h, paper == PD_NONE ? 2 : 1, paper);
+    for (i = 0; paper != PD_NONE && i < all; i++)
+        one[i] |= 0xFF000000u;
+    for (k = 0; k < d->n; k++)
+        free(d->layer[k].px);
+    memset(&d->layer[1], 0, sizeof d->layer[0] * (PD_LAYERS - 1));
+    d->layer[0].px = one;
+    d->layer[0].visible = 1, d->layer[0].opacity = 255, d->layer[0].mode = PD_NORMAL;
+    if (d->n > 1)
+        strcpy(d->layer[0].name, "Background");
+    d->n = 1, d->cur = 0;
+    all_again(d);
+    return 0;
+}
+
+int pd_palette_vga(unsigned *pal, int n)
+{
+    static const unsigned ega[16] = { 0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
+                                      0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF };
+    static const unsigned char grey[16] = { 0, 5, 8, 11, 14, 17, 20, 24, 28, 32, 36, 40, 45, 50, 56, 63 };
+    static const unsigned char lv[9][5] = {     /* (the rings' levels, six bits: as the BIOS has them) */
+        { 0, 16, 31, 47, 63 }, { 31, 39, 47, 55, 63 }, { 45, 49, 54, 58, 63 },
+        { 0, 7, 14, 21, 28 }, { 14, 17, 21, 24, 28 }, { 20, 22, 24, 26, 28 },
+        { 0, 4, 8, 12, 16 }, { 8, 10, 12, 14, 16 }, { 11, 12, 13, 15, 16 } };
+    static const unsigned char hue[24][3] = {   /* (blue to magenta, red, yellow, green, cyan: steps of a ring) */
+        { 0, 0, 4 }, { 1, 0, 4 }, { 2, 0, 4 }, { 3, 0, 4 }, { 4, 0, 4 }, { 4, 0, 3 }, { 4, 0, 2 }, { 4, 0, 1 },
+        { 4, 0, 0 }, { 4, 1, 0 }, { 4, 2, 0 }, { 4, 3, 0 }, { 4, 4, 0 }, { 3, 4, 0 }, { 2, 4, 0 }, { 1, 4, 0 },
+        { 0, 4, 0 }, { 0, 4, 1 }, { 0, 4, 2 }, { 0, 4, 3 }, { 0, 4, 4 }, { 0, 3, 4 }, { 0, 2, 4 }, { 0, 1, 4 } };
+    int i, r, h, c;
+#define SIX(v) ((unsigned)(v) << 2 | (unsigned)(v) >> 4)        /* (six bits to eight, as the DAC shows them) */
+    for (i = 0; i < 16; i++)
+        pal[i] = ega[i];
+    if (n <= 16)
+        return 16;
+    for (i = 0; i < 16; i++)
+        pal[16 + i] = SIX(grey[i]) * 0x010101u;
+    for (r = 0; r < 9; r++)
+        for (h = 0; h < 24; h++) {
+            unsigned rgb = 0;
+            for (c = 0; c < 3; c++)
+                rgb |= SIX(lv[r][hue[h][c]]) << (16 - 8 * c);
+            pal[32 + r * 24 + h] = rgb;
+        }
+#undef SIX
+    for (i = 248; i < 256; i++)
+        pal[i] = 0;
+    return 256;
+}
+
+/* Median cut. A colour is counted in its box of five bits a channel, with its exact channels added up there (so
+   that a picture of few colours keeps them exactly); the boxes in use are split. */
+struct bin {
+    unsigned long n, r, g, b;
+    unsigned short key;                 /* 5:5:5 */
+};
+
+static int bin_axis;
+static int bin_cmp(const void *a, const void *b)
+{
+    const struct bin *x = a, *y = b;
+    int sh = 10 - 5 * bin_axis, ka = x->key >> sh & 31, kb = y->key >> sh & 31;
+    return ka != kb ? ka - kb : (int)x->key - (int)y->key;
+}
+
+int pd_palette_optimal(const struct pd_doc *d, int n, unsigned *pal)
+{
+    struct bin *all = calloc(32768, sizeof *all), *used;
+    struct box {
+        int from, to;                   /* bins [from, to) */
+    } box[256];
+    const unsigned *px = d->layer[d->cur].px;
+    size_t i, count = (size_t)d->w * (size_t)d->h;
+    int nb = 0, nbox = 1, k;
+    if (!all)
+        return 0;
+    n = n < 1 ? 1 : n > 256 ? 256 : n;
+    for (i = 0; i < count; i++) {
+        unsigned p = px[i], key;
+        if (!(p >> 24))
+            continue;
+        key = (p >> 19 & 31) << 10 | (p >> 11 & 31) << 5 | (p >> 3 & 31);
+        all[key].n++, all[key].r += p >> 16 & 255, all[key].g += p >> 8 & 255, all[key].b += p & 255;
+        all[key].key = (unsigned short)key;
+    }
+    used = all;                                 /* (the bins in use, packed to the front) */
+    for (k = 0; k < 32768; k++)
+        if (all[k].n)
+            used[nb++] = all[k];
+    if (!nb) {
+        free(all);
+        pal[0] = 0;
+        return 1;
+    }
+    box[0].from = 0, box[0].to = nb;
+    while (nbox < n) {                          /* the box widest along a channel (and holding more than a bin) split */
+        int best = -1, bw = -1, axis = 0, b;
+        for (b = 0; b < nbox; b++) {
+            int lo[3] = { 31, 31, 31 }, hi[3] = { 0, 0, 0 }, a, j;
+            if (box[b].to - box[b].from < 2)
+                continue;
+            for (j = box[b].from; j < box[b].to; j++)
+                for (a = 0; a < 3; a++) {
+                    int v = used[j].key >> (10 - 5 * a) & 31;
+                    lo[a] = v < lo[a] ? v : lo[a], hi[a] = v > hi[a] ? v : hi[a];
+                }
+            for (a = 0; a < 3; a++)
+                if (hi[a] - lo[a] > bw)
+                    bw = hi[a] - lo[a], best = b, axis = a;
+        }
+        if (best < 0)
+            break;
+        {                                       /* at the median of its pixels along that channel */
+            unsigned long total = 0, half = 0;
+            int j, at;
+            bin_axis = axis;
+            qsort(used + box[best].from, (size_t)(box[best].to - box[best].from), sizeof *used, bin_cmp);
+            for (j = box[best].from; j < box[best].to; j++)
+                total += used[j].n;
+            for (at = box[best].from; at < box[best].to - 2 && (half += used[at].n) < (total + 1) / 2; at++)
+                ;
+            at++;                               /* (the first bin of the second half; each half has one at least) */
+            box[nbox].from = at, box[nbox].to = box[best].to;
+            box[best].to = at;
+            nbox++;
+        }
+    }
+    for (k = 0; k < nbox; k++) {
+        unsigned long t = 0, r = 0, g = 0, b = 0;
+        int j;
+        for (j = box[k].from; j < box[k].to; j++)
+            t += used[j].n, r += used[j].r, g += used[j].g, b += used[j].b;
+        pal[k] = (unsigned)((r + t / 2) / t) << 16 | (unsigned)((g + t / 2) / t) << 8 | (unsigned)((b + t / 2) / t);
+    }
+    free(all);
+    return nbox;
+}
+
+int pd_palette_read(const unsigned char *data, unsigned long len, unsigned *pal)
+{
+    unsigned long i;
+    int n = 0;
+    if (len >= 8 && !memcmp(data, "JASC-PAL", 8)) {     /* text: JASC-PAL, 0100, the count, then a line "r g b" each */
+        int line = 0, want = 256;
+        for (i = 0; i < len && n < want; line++) {
+            int v[3], got = 0;
+            for (; got < 3 && line >= 2; got++) {               /* (up to three numbers on the line) */
+                while (i < len && (data[i] == ' ' || data[i] == '\t'))
+                    i++;
+                if (i >= len || data[i] < '0' || data[i] > '9')
+                    break;
+                for (v[got] = 0; i < len && data[i] >= '0' && data[i] <= '9'; i++)
+                    v[got] = v[got] * 10 + (data[i] - '0');
+            }
+            if (line == 2 && got >= 1)
+                want = v[0] < 1 ? 0 : v[0] > 256 ? 256 : v[0];
+            else if (line > 2 && got == 3)
+                pal[n++] = clamp8(v[0]) << 16 | clamp8(v[1]) << 8 | clamp8(v[2]);
+            while (i < len && data[i] != '\n')
+                i++;
+            i++;
+        }
+        return n;
+    }
+    if (len >= 24 && !memcmp(data, "RIFF", 4) && !memcmp(data + 8, "PAL data", 8)) {    /* RIFF: version, count,
+                                                                                          then r g b flags */
+        unsigned count = data[22] | (unsigned)data[23] << 8;
+        for (i = 0; i < count && n < 256 && 24 + i * 4 + 3 <= len; i++)
+            pal[n++] = (unsigned)data[24 + i * 4] << 16 | (unsigned)data[25 + i * 4] << 8 | data[26 + i * 4];
+        return n;
+    }
+    if (len >= 128 + 769 && data[0] == 0x0A && data[3] == 8 && data[65] == 1 && data[len - 769] == 0x0C) {
+        for (i = 0; i < 256; i++)               /* an 8-bit PCX: its 256 colours at its end */
+            pal[i] = (unsigned)data[len - 768 + i * 3] << 16 | (unsigned)data[len - 767 + i * 3] << 8 | data[len - 766 + i * 3];
+        return 256;
+    }
+    return 0;
+}
+
+/* The nearest of a palette's colours (by the squares of the channels' differences; the first of those as near),
+   remembered by the colour in a small table: pictures have runs of a colour, and few colours. */
+struct nearest {
+    const unsigned *pal;
+    int n;
+    unsigned key[4096];
+    unsigned char idx[4096];
+};
+
+static int nearest_of(struct nearest *t, unsigned rgb)
+{
+    unsigned h = (rgb * 2654435761u) >> 20;
+    int i, best = 0;
+    long bd = -1;
+    if (t->key[h] == rgb)
+        return t->idx[h];
+    for (i = 0; i < t->n; i++) {
+        long dr = (long)(rgb >> 16 & 255) - (long)(t->pal[i] >> 16 & 255), dg = (long)(rgb >> 8 & 255) - (long)(t->pal[i] >> 8 & 255);
+        long db = (long)(rgb & 255) - (long)(t->pal[i] & 255), dist = dr * dr + dg * dg + db * db;
+        if (bd < 0 || dist < bd)
+            bd = dist, best = i;
+    }
+    t->key[h] = rgb, t->idx[h] = (unsigned char)best;
+    return best;
+}
+
+int pd_reduce(struct pd_doc *d, const unsigned *pal, int n, int dither)
+{
+    struct nearest *t = malloc(sizeof *t);
+    int *err = dither ? calloc((size_t)(d->w + 2) * 6, sizeof *err) : NULL, x, y, k;
+    unsigned *px = d->layer[d->cur].px;
+    if (!t || (dither && !err) || n < 1 || n > 256) {
+        free(t), free(err);
+        return -1;
+    }
+    t->pal = pal, t->n = n;
+    memset(t->key, 0xFF, sizeof t->key);        /* (no colour is FFFFFFFFh: empty) */
+    for (y = 0; y < d->h; y++) {
+        int *cur = err ? err + (size_t)(y & 1) * (d->w + 2) * 3 : NULL, *nxt = err ? err + (size_t)(~y & 1) * (d->w + 2) * 3 : NULL;
+        if (nxt)
+            memset(nxt, 0, (size_t)(d->w + 2) * 3 * sizeof *nxt);
+        for (x = 0; x < d->w; x++) {
+            unsigned *p = px + (size_t)y * d->w + x, want = *p & 0xFFFFFFu, got;
+            int e[3];
+            if (!(*p >> 24))
+                continue;
+            if (cur) {                          /* (the errors kept in sixteenths) */
+                want = 0;
+                for (k = 0; k < 3; k++)
+                    want |= clamp8((int)(*p >> (16 - 8 * k) & 255) + ((cur[(x + 1) * 3 + k] + 8) >> 4)) << (16 - 8 * k);
+            }
+            got = pal[nearest_of(t, want)];
+            *p = (*p & 0xFF000000u) | got;
+            if (!cur)
+                continue;
+            for (k = 0; k < 3; k++) {
+                e[k] = (int)(want >> (16 - 8 * k) & 255) - (int)(got >> (16 - 8 * k) & 255);
+                cur[(x + 2) * 3 + k] += e[k] * 7;
+                nxt[x * 3 + k] += e[k] * 3;
+                nxt[(x + 1) * 3 + k] += e[k] * 5;
+                nxt[(x + 2) * 3 + k] += e[k];
+            }
+        }
+    }
+    free(t), free(err);
+    memcpy(d->pal, pal, (size_t)n * sizeof *pal);
+    d->npal = n;
+    all_again(d);
+    return 0;
+}
+
+unsigned char *pd_indices(const struct pd_doc *d, unsigned paper)
+{
+    struct nearest *t;
+    unsigned *shown;
+    unsigned char *out;
+    size_t i, all = (size_t)d->w * (size_t)d->h;
+    if (!d->npal || !(t = malloc(sizeof *t)))
+        return NULL;
+    shown = malloc(all * sizeof *shown), out = malloc(all);
+    if (!shown || !out) {
+        free(t), free(shown), free(out);
+        return NULL;
+    }
+    compose(d, shown, 0, 0, d->w, d->h, 1, paper);
+    t->pal = d->pal, t->n = d->npal;
+    memset(t->key, 0xFF, sizeof t->key);
+    for (i = 0; i < all; i++) {
+        int k = nearest_of(t, shown[i] & 0xFFFFFFu);
+        if (d->pal[k] != (shown[i] & 0xFFFFFFu)) {      /* (not one of the palette's: no 8-bit picture of it) */
+            free(out);
+            out = NULL;
+            break;
+        }
+        out[i] = (unsigned char)k;
+    }
+    free(t), free(shown);
+    return out;
 }
 
 /* ---- the whole picture another size */
@@ -1290,6 +1583,8 @@ struct pd_kept *pd_keep(const struct pd_doc *d)
     if (!k)
         return NULL;
     k->w = d->w, k->h = d->h, k->cur = d->cur;
+    k->npal = d->npal;
+    memcpy(k->pal, d->pal, sizeof k->pal);
     for (i = 0; i < d->n; i++) {
         k->layer[i] = d->layer[i];
         if (!(k->layer[i].px = malloc(all))) {
@@ -1315,6 +1610,13 @@ int pd_swap(struct pd_doc *d, struct pd_kept *k)
     d->flat = flat;
     d->w = k->w, d->h = k->h, d->n = k->n, d->cur = k->cur;
     k->w = w, k->h = h, k->n = n, k->cur = cur;
+    {                                           /* (and the palettes changed over) */
+        unsigned pal[256];
+        int np = d->npal;
+        memcpy(pal, d->pal, sizeof pal);
+        memcpy(d->pal, k->pal, sizeof pal), d->npal = k->npal;
+        memcpy(k->pal, pal, sizeof pal), k->npal = np;
+    }
     pd_flatten(d, 0, 0, d->w, d->h);
     pd_clean(d);
     return 0;
