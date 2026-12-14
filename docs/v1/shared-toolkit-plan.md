@@ -669,6 +669,13 @@ fault. That is already so for every threaded app and every app with near pointer
 - **The kernel:** `size build/kernel/glosk.elf` of a tree at 2b341360.
 - **DJGPP's sources:** djlsr205.zip, as `~/.cache/mga-glide/dl` has it.
 
+## The owner's approval (2026-12-14)
+
+Approved as recommended, with the answers section 12 recommends (GUI.SHL in GLOS's folder; loaded at the first
+app's start; gfx and cp in the library; every shared-toolkit app linked with the C library lock; the version an app
+needs from its SDK's minor; HVCRAFT left static), and the two savings that don't wait (stripped installed programs;
+colour.c's square on demand) to be done now.
+
 ## Review (2026-12-14)
 
 - **CR0.WP set, not only user_wr's refusal.** The plan keeps the kernel's writes out of the shared code by making
