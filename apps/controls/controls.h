@@ -1,0 +1,41 @@
+/* Controls (CONTROLS.EXE): what controls.c gives the pages (basic.c, lists.c, views.c, dialogs.c). The app:
+ * docs/v1/toolkit-parity-plan.md 7, docs/v1/apps/controls.md. */
+#ifndef CONTROLS_H
+#define CONTROLS_H
+#include <glos/gui.h>
+
+extern struct gui_window *controls_win;
+extern int controls_today;              /* the calendar's today (yyyymmdd): -today's, else 0 (the machine's) */
+
+/* A page of its own down the window's left: its live widgets in the box returned (in a scrolling area if
+   `scrolls`), over a property grid and the page's code. `key` names its snippet (its sources' marks) and the command
+   line's page; `icon` is a colour icon's name (gui_icon). */
+struct gui_widget *page_new(const char *key, const char *title, const char *icon, int scrolls);
+/* w one of the page's widgets on show: named after its title (gui_set_name: the grid's Name), in the page's
+   "Properties of" list and found by the window's Find. w itself is returned. */
+struct gui_widget *page_add(struct gui_widget *w, const char *title);
+/* A widget told the app something (its `on`'s what): said on the status bar, and as a line for the scripts,
+   "CONTROLS Name what[ detail]". */
+void page_told(struct gui_widget *w, int what, const char *detail);
+void controls_say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern void (*controls_command)(int id);        /* the window's commands of 100 and more (a page's menus) */
+void controls_status(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+/* The pages, in the order they are listed. */
+void page_buttons(void);                /* basic.c */
+void page_text(void);
+void page_numbers(void);
+void page_lists(void);                  /* lists.c */
+void page_tabs(void);
+void page_rich(void);                   /* views.c */
+void page_code(void);
+void page_terminal(void);
+void page_canvas(void);
+void page_meters(void);
+void page_calendar(void);
+void page_props(void);
+void page_wizard(void);
+void page_dialogs(void);                /* dialogs.c */
+void page_menus(void);
+
+#endif

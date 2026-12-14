@@ -373,7 +373,8 @@ build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glo
 	$(Q)$(GUI_HOST) -o $@ build/host/guitest-app.o tests/host/glosshim.c $(GUI_SRCS) $(LIBGLOS_GFX) kernel/lib/png.c \
 	  $(CFG_SRCS) $(CP_SRCS)
 # The native apps (apps/NAME/NAME.c, M9): on the host for their goldens, as GUITEST.
-APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench
+APPS := notepad calc images term files monitor control paint mixer recorder player studio pdf games chat web disks help ski bench \
+        controls
 APP_MARK_term := --system               # (N6g.6b: the Terminal the system VM's: its ROM fonts (the VGA BIOS's),
                                         # its machines' screens; GLOS's machines run what it starts)
 # (TERM is a terminal alone since S2c: the shell is the kernel's, a session opened as a job. On the host the
@@ -512,6 +513,18 @@ build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
 build/apps/USBIDS.DAT: apps/control/usbids/USBIDS.DAT
 	@mkdir -p build/apps
 	$(Q)cp $< $@
+# Controls (docs/v1/toolkit-parity-plan.md 7, step P1): every widget on show, with the code that made its page, cut out
+# of its sources at build time between their marks by tools/mksnips.py (so the reference can't drift from what runs);
+# its Dialogs page's background work has a thread, so the C library's lock and the map's check, as Notepad's.
+CONTROLS_SRCS := $(wildcard apps/controls/*.c)
+build/controls/snips.h: $(CONTROLS_SRCS) tools/mksnips.py
+	@mkdir -p build/controls
+	$(Q)python3 tools/mksnips.py $@ $(CONTROLS_SRCS) > /dev/null
+build/host/controls build/apps/CONTROLS.EXE: build/controls/snips.h
+APP_CFLAGS_controls := -Ibuild/controls
+APP_DEPS_controls := build/sdk/gloswrap.opt tools/wrapcheck.py
+APP_LINK_controls := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/CONTROLS.map -Wl,--cref
+APP_AFTER_controls := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/CONTROLS.map
 build/apps/PDFFONTS.DAT: $(wildcard apps/pdf/fonts/*.TTF) tools/mkpdffonts.py
 	@mkdir -p build/apps
 	$(Q)python3 tools/mkpdffonts.py --pack apps/pdf/fonts $@
