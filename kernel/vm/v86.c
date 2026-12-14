@@ -1530,6 +1530,7 @@ static int int13(struct trapframe *tf, u32 next)
    own would be (soft_int), or goes on to the handler the vector had. */
 #define STUB_INT10 ((u32)__builtin_offsetof(struct stub_data, comspec) + 72)
 static u32 int10_old;                           /* the vector as it was; 0: not hooked */
+static u32 int10_was;                           /* ... the last one it was (kept when unhooked: soft_int's guard) */
 
 void vm_int10_hook(int on)
 {
@@ -1542,7 +1543,7 @@ void vm_int10_hook(int on)
         vm_wr8(sd + STUB_INT10, 0xCD);
         vm_wr8(sd + STUB_INT10 + 1, 0x10);
         vm_wr8(sd + STUB_INT10 + 2, 0xCF);
-        int10_old = vm_rd32(0x40);
+        int10_old = int10_was = vm_rd32(0x40);
         for (i = 0; i < 4; i++)
             vm_wr8(0x40 + i, (u8)(ours >> (8 * i)));
     } else if (!on && int10_old) {
@@ -1684,6 +1685,28 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
             tf->eflags &= ~(FL_TF | FL_AC);
             tf->cs = int10_old >> 16;
             tf->eip = int10_old & 0xFFFF;
+            return;
+        }
+        if ((tf->cs & 0xFFFF) == vm.loader_cs && ((next - 2) & 0xFFFF) == STUB_INT10) {
+            /* (2026-12-14, bench A) The stub's own INT 10h with no console job's hook armed: reached through a
+               vector that still points here (one of GLOS's taken for a program's), reflected through the vector
+               it would come back here for ever, its frames down the stack over DOS's low memory (TERM's first
+               ROM-font call: the system VM spinning, then "no low memory"). On to the BIOS's as it was, or none. */
+            static u8 said;
+            if (!said++)
+                kprintf("GLOS-WARN int10-loop psp=%04x ax=%04x: the stub's INT 10h unhooked, on to %08x\n",
+                        vm_current_psp(), ax, int10_was);
+            if (!int10_was || int10_was == ((u32)vm.loader_cs << 16 | STUB_INT10)) {
+                tf->eip = next;                 /* (nothing to go on to: its IRET returns, the call unanswered) */
+                return;
+            }
+            push16(tf, flags_image(tf));
+            push16(tf, tf->cs);
+            push16(tf, next);
+            current->vif = 0;
+            tf->eflags &= ~(FL_TF | FL_AC);
+            tf->cs = int10_was >> 16;
+            tf->eip = int10_was & 0xFFFF;
             return;
         }
         break;

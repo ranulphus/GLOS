@@ -594,7 +594,10 @@ void app_detach(struct trapframe *tf)
     a->dta = vm_rd32(vm.sda + 0x0C);
     for (v = 0; v < 256; v++) {                 /* its vectors out of the table: as its session found it */
         u32 cur = vm_rd32(v * 4);
-        if (cur != sivt[v]) {
+        if (cur != sivt[v] && (cur >> 16) != vm.loader_cs) {   /* (one into the stub is GLOS's own, never a
+                                                   program's: a console job's INT 10h hook, armed after its session
+                                                   noted the vectors, taken for TERM's own on bench A, 2026-12-14,
+                                                   came back at its first call with the hook gone: v86.c's loop) */
             a->ivt[v] = cur;
             a->ivt_mine[v >> 3] |= (u8)(1u << (v & 7));
             wr32(v * 4, sivt[v]);
