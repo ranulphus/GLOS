@@ -1094,11 +1094,11 @@ int gui_reveal(struct gui_widget *w)
     }
     if (win->relayout && win->root)             /* (the pages' and panes' places, and what is hidden, are the layout's) */
         layout_window(win);
+    if (!gui_visible_in(w))                     /* (before scrolling: a hidden widget's place is an old one) */
+        return 0;
     for (p = w->parent; p; p = p->parent)
         if (gui_scroll_show(p, w))
             layout_window(win);
-    if (!gui_visible_in(w))
-        return 0;
     if (w->cls->flags & GUI_C_FOCUS)            /* (w, if it takes the keyboard, out of Tab's order or not; else the
                                                    first inside it that does, in Tab's order) */
         list[n++] = w;

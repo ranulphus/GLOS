@@ -3,8 +3,8 @@
  * of a scrolling area taller than its room, revealed while the first page shows and another field has the keyboard:
  * the page chosen (the tabs' GUI_ON_SELECT told), the pane unfolded (the split's GUI_ON_CHANGE), the area scrolled
  * to it, the keyboard given it. Then a group revealed gives the first field in it the keyboard; a field the app hid
- * is left hidden (0, the keyboard kept where it was); a widget in another page's group, revealed, has its page
- * chosen again. Last, gui_widget's ext: NULL until wanted, made once, the same again, gone with its widget. */
+ * is left hidden (0, the keyboard kept where it was, and no scrolling area scrolled for it); a widget in another
+ * page's group, revealed, has its page chosen again. Last, gui_widget's ext: NULL until wanted, made once, the same again, gone with its widget. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,6 +85,15 @@ int main(void)
     CHECK(r == 0, "hidden: %d", r);
     CHECK(win->focus == g1, "hidden: the focus moved");
     CHECK(hid->flags & GUI_HIDDEN, "hidden: shown");
+    {                                                   /* ... and nothing is scrolled for it: a field hidden at the
+                                                           foot of the scrolling area, revealed from its top */
+        struct gui_widget *top = scroll->first->first, *foot = target;
+        gui_reveal(top);
+        gui_visible(foot, 0);
+        r = gui_reveal(foot);
+        CHECK(r == 0 && inside(top, scroll), "hidden in the area: %d, the area scrolled", r);
+        gui_visible(foot, 1);
+    }
 
     gui_reveal(target);                                 /* back to the second page, then g2 on the first */
     r = gui_reveal(g2);

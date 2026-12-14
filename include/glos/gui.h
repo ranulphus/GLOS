@@ -279,8 +279,8 @@ void gui_focus(struct gui_widget *w);
    tabs holding it chosen (each, where tabs hold tabs), a split folded over it unfolded, each scrolling area round it
    scrolled to it, then the focus to w (or, if it takes none, to the first widget inside it that does, in Tab's
    order). The tabs tell GUI_ON_SELECT and the split GUI_ON_CHANGE, as when the user does it. 1: it shows now; 0:
-   something of the app's still hides it (gui_visible off on it or round it, a docked pane put away), and the focus
-   stays where it was. For a field a check refused, a setting found by its name. */
+   something of the app's still hides it (gui_visible off on it or round it, a docked pane put away): nothing is
+   scrolled for it, and the focus stays where it was. For a field a check refused, a setting found by its name. */
 int gui_reveal(struct gui_widget *w);
 void gui_enable(struct gui_widget *w, int on);
 void gui_visible(struct gui_widget *w, int on);
