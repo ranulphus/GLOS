@@ -10,8 +10,8 @@ the tree), and runs mkshlib.py on it:
     (against the tree's list as the base); a field of gui_widget moved; gui_file_opts grown; an import of errno;
     an import added after 1.0 with no fallback;
   - the changes on their way (2026-12-14) fail --check until the update command, which takes them, and pass after
-    it: gui_split_gone (branch sftppane2) by --append-exports, appended last, the list's old lines unchanged; two
-    ints at gui_window's end (branch sizegrip) by --write-abi;
+    it: a new public function by --append-exports, appended last, the list's old lines unchanged; two ints at
+    gui_window's end by --write-abi;
   - --write-abi refuses gui_file_opts grown and leaves abi.txt as it was;
   - a field that takes the front of gui_widget's spare words is taken by --write-abi; one at their end is refused;
   - with the tree's objects built and fresh (build/sdk/libgui.a, libglos.a: copied with their sources, their times
@@ -64,6 +64,12 @@ def tree(work, case, objects=False):
     for f in GUI_FILES:
         shutil.copy(os.path.join(ROOT, "sdk", "gui", f), os.path.join(root, "sdk", "gui", f))
     return root
+
+
+def import_count(root):
+    """the imports ROOT's imports.list has (the table's length a link of it gives)"""
+    return sum(1 for line in open(os.path.join(root, "sdk/gui/imports.list"))
+               if line.strip() and not line.lstrip().startswith("#"))
 
 
 def edit(root, rel, old, new, count=1):
@@ -168,40 +174,39 @@ def main():
     edit(root, "sdk/gui/imports.list", "strtod                  1.1\n", "strtod                  1.1 libc\n")
     passes("nofallback, libc's named", root, nb)
 
-    # (sftppane2's line, as it is there)
-    root = tree(work, "split_gone")
-    edit(root, "include/glos/gui.h", "void gui_split_fold(struct gui_widget *split, int which);      /* fold pane 1 "
-         "or 2 away (0: neither) */\n", "void gui_split_fold(struct gui_widget *split, int which);      /* fold pane "
-         "1 or 2 away (0: neither) */\nvoid gui_split_gone(struct gui_widget *split, int which);      /* (2026-12-14:"
-         " an app's too) pane 1 or 2 folded away\n                                           with the bar, so nothing "
-         "of it shows or takes room (0: both back) */\n")
-    refused("split_gone", root, r"exports\.list: gui_split_gone, a function \(gui\.h:\d+\), is not in the list: run "
-                                r"tools/mkshlib\.py --append-exports", nb)
+    # A new public function (as gui_split_gone came, 2026-12-14): refused until --append-exports appends it alone,
+    # last, the list's old lines unchanged. (Made at the header's end, so the case needs no line of today's gui.h.)
+    root = tree(work, "newfn")
+    path = os.path.join(root, "include/glos/gui.h")
+    text = open(path).read()
+    at = text.rindex("#ifdef __cplusplus")
+    open(path, "w").write(text[:at] + "void gui_shlib_test_new(struct gui_widget *w);\n" + text[at:])
+    refused("newfn", root, r"exports\.list: gui_shlib_test_new, a function \(gui\.h:\d+\), is not in the list: run "
+                           r"tools/mkshlib\.py --append-exports", nb)
     rc, out = run(root, "--append-exports")
-    added = lists_start_with("split_gone --append-exports", root, "exports.list")
-    if rc != 0 or added is None or added.split() != ["gui_split_gone", "function", "1.0"]:
-        bad("split_gone --append-exports", "should have appended gui_split_gone alone (exit %d, %r)" % (rc, added),
+    added = lists_start_with("newfn --append-exports", root, "exports.list")
+    if rc != 0 or added is None or added.split() != ["gui_shlib_test_new", "function", "1.0"]:
+        bad("newfn --append-exports", "should have appended gui_shlib_test_new alone (exit %d, %r)" % (rc, added),
             out)
     else:
-        print("shlib_test: split_gone --append-exports: appended " + " ".join(added.split()))
-    passes("split_gone appended", root, "--base-dir", os.path.join(ROOT, "sdk", "gui"))
+        print("shlib_test: newfn --append-exports: appended " + " ".join(added.split()))
+    passes("newfn appended", root, "--base-dir", os.path.join(ROOT, "sdk", "gui"))
 
-    # (sizegrip's lines, as they are there)
-    root = tree(work, "grip")
-    edit(root, "include/glos/gui.h", "    int steps[4];                       /* (2.18) gui_window_steps': base_w, "
-         "base_h, step_w, step_h */\n};\n", "    int steps[4];                       /* (2.18) gui_window_steps': "
-         "base_w, base_h, step_w, step_h */\n    int grip;                           /* (2026-12-14) its size grip is "
-         "drawn: resizable, and as the user left it\n                                           (not maximised, "
-         "snapped to a half or full screen) */\n    int grip_ptr;                       /* (the pointer's shape is "
-         "the grip's) */\n};\n")
-    refused("grip", root, r"abi\.txt: gui_window grew from 1148 to 1156 bytes, grip at 1148, grip_ptr at 1152 at its "
-                          r"end: grow-at-end allows it; run tools/mkshlib\.py --write-abi", nb)
+    # Two ints at gui_window's end (as the size grip's came, 2026-12-14): refused until --write-abi, which grow-at-end
+    # allows. (Put before the struct's own end, wherever that is today.)
+    root = tree(work, "grow")
+    path = os.path.join(root, "include/glos/gui.h")
+    text = open(path).read()
+    at = text.index("\n};\n", text.index("struct gui_window {"))
+    open(path, "w").write(text[:at] + "\n    int shlib_test_a;\n    int shlib_test_b;" + text[at:])
+    refused("grow", root, r"abi\.txt: gui_window grew from (\d+) to \d+ bytes, shlib_test_a at \1, shlib_test_b at \d+ "
+                          r"at its end: grow-at-end allows it; run tools/mkshlib\.py --write-abi", nb)
     rc, out = run(root, "--write-abi")
     if rc != 0:
-        bad("grip --write-abi", "refused (exit %d)" % rc, out)
+        bad("grow --write-abi", "refused (exit %d)" % rc, out)
     else:
-        print("shlib_test: grip --write-abi: " + out[-1])
-    passes("grip written", root, nb)
+        print("shlib_test: grow --write-abi: " + out[-1])
+    passes("grow written", root, nb)
 
     # (gui_widget's spare words, plan 5.4: a new field takes the front of them; not their end)
     spare = "    unsigned spare[8];"
@@ -329,10 +334,12 @@ def link_cases(work):
         table, fb = syms.get("___gui_imp_fallback", (0, None))[1], syms.get("___gui_fb_strnlen", (0, None))[1]
         n = int.from_bytes(head[40:44], "little")
         got = [word(data, secs, table + 4 * i) for i in (0, n - 2, n - 1)] if table else []
-        if head[16:20] != bytes([1, 0, 1, 0]) or n != 101 or fb is None or got != [0, 0, fb]:
-            bad("fallback", "GUI.SHL %r, fallbacks %r, __gui_fb_strnlen %r" % (head[16:20], got, fb), out)
+        want = import_count(root)
+        if head[16:20] != bytes([1, 0, 1, 0]) or n != want or fb is None or got != [0, 0, fb]:
+            bad("fallback", "GUI.SHL %r with %d imports (the list %d), fallbacks %r, __gui_fb_strnlen %r"
+                % (head[16:20], n, want, got, fb), out)
         else:
-            print("shlib_test: fallback: 1.1, 101 imports, strnlen's fallback libc.a's copy at %08x" % fb)
+            print("shlib_test: fallback: 1.1, %d imports, strnlen's fallback libc.a's copy at %08x" % (n, fb))
 
     # (an import after 1.0 with libglos's fallback: the library's own code over glos_call, the reserved import)
     root = lib_tree(work, "fallback-libglos")
@@ -362,10 +369,11 @@ def link_cases(work):
                                  "--stop-address=0x%x" % ((val["___gui_fb_glos_notify"] or 0) + 0x80), cof], "objdump")
         calls = re.findall(r"call\s+([0-9a-f]+) <(\w+)>", dis)
         wrong = []
-        if head[16:20] != bytes([1, 0, 1, 0]) or n != 101:
-            wrong.append("GUI.SHL is %d.%d with %d imports, not 1.1 with 101" % (head[16], head[18], n))
+        if head[16:20] != bytes([1, 0, 1, 0]) or n != import_count(root):
+            wrong.append("GUI.SHL is %d.%d with %d imports, not 1.1 with %d" % (head[16], head[18], n,
+                                                                          import_count(root)))
         if got != [0, val["___gui_fb_glos_notify"]]:
-            wrong.append("the fallbacks' table ends %r, not glos_call's 0 and __gui_fb_glos_notify's %r" % (
+            wrong.append("the fallbacks' table ends %r, not the last 1.0 import's 0 and __gui_fb_glos_notify's %r" % (
                 got, val["___gui_fb_glos_notify"]))
         if stub is None or stub & 0xFFFF != 0x25FF or word(data, secs, val["_glos_call"] + 2) != val["___imp_glos_call"]:
             wrong.append("glos_call in the library isn't `jmp *___imp_glos_call`")
@@ -374,9 +382,9 @@ def link_cases(work):
         if wrong:
             bad("fallback-libglos", "; ".join(wrong), out)
         else:
-            print("shlib_test: fallback-libglos: 1.1, 101 imports, glos_notify's fallback __gui_fb_glos_notify at %08x "
+            print("shlib_test: fallback-libglos: 1.1, %d imports, glos_notify's fallback __gui_fb_glos_notify at %08x "
                   "(the library's own), its call to glos_call's import stub (jmp *%08x, the app's slot)"
-                  % (val["___gui_fb_glos_notify"], val["___imp_glos_call"]))
+                  % (n, val["___gui_fb_glos_notify"], val["___imp_glos_call"]))
 
     root = lib_tree(work, "fallback-state")
     with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
