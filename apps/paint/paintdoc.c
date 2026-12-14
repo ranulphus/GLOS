@@ -717,16 +717,362 @@ static unsigned near_px(const struct pd_doc *d, const unsigned *src, int nx, int
     return p >> 24 ? p : own;
 }
 
+/* ---- the further effects (phase F): fixed-point turns and roots, the same on every machine */
+
+static const short sine[257] = {        /* a quarter of the sine, in 16384ths, at 1024ths of a turn */
+    0, 101, 201, 302, 402, 503, 603, 704, 804, 904, 1005, 1105, 1205, 1306, 1406, 1506, 1606, 1706, 1806, 1906,
+    2006, 2105, 2205, 2305, 2404, 2503, 2603, 2702, 2801, 2900, 2999, 3098, 3196, 3295, 3393, 3492, 3590, 3688,
+    3786, 3883, 3981, 4078, 4176, 4273, 4370, 4467, 4563, 4660, 4756, 4852, 4948, 5044, 5139, 5235, 5330, 5425,
+    5520, 5614, 5708, 5803, 5897, 5990, 6084, 6177, 6270, 6363, 6455, 6547, 6639, 6731, 6823, 6914, 7005, 7096,
+    7186, 7276, 7366, 7456, 7545, 7635, 7723, 7812, 7900, 7988, 8076, 8163, 8250, 8337, 8423, 8509, 8595, 8680,
+    8765, 8850, 8935, 9019, 9102, 9186, 9269, 9352, 9434, 9516, 9598, 9679, 9760, 9841, 9921, 10001, 10080, 10159,
+    10238, 10316, 10394, 10471, 10549, 10625, 10702, 10778, 10853, 10928, 11003, 11077, 11151, 11224, 11297, 11370,
+    11442, 11514, 11585, 11656, 11727, 11797, 11866, 11935, 12004, 12072, 12140, 12207, 12274, 12340, 12406, 12472,
+    12537, 12601, 12665, 12729, 12792, 12854, 12916, 12978, 13039, 13100, 13160, 13219, 13279, 13337, 13395, 13453,
+    13510, 13567, 13623, 13678, 13733, 13788, 13842, 13896, 13949, 14001, 14053, 14104, 14155, 14206, 14256, 14305,
+    14354, 14402, 14449, 14497, 14543, 14589, 14635, 14680, 14724, 14768, 14811, 14854, 14896, 14937, 14978, 15019,
+    15059, 15098, 15137, 15175, 15213, 15250, 15286, 15322, 15357, 15392, 15426, 15460, 15493, 15525, 15557, 15588,
+    15619, 15649, 15679, 15707, 15736, 15763, 15791, 15817, 15843, 15868, 15893, 15917, 15941, 15964, 15986, 16008,
+    16029, 16049, 16069, 16088, 16107, 16125, 16143, 16160, 16176, 16192, 16207, 16221, 16235, 16248, 16261, 16273,
+    16284, 16295, 16305, 16315, 16324, 16332, 16340, 16347, 16353, 16359, 16364, 16369, 16373, 16376, 16379, 16381,
+    16383, 16384, 16384 };
+
+static int fsin(int t)                  /* t in 1024ths of a turn: the sine in 16384ths */
+{
+    t &= 1023;
+    return t < 256 ? sine[t] : t < 512 ? sine[512 - t] : t < 768 ? -sine[t - 512] : -sine[1024 - t];
+}
+
+static int fcos(int t) { return fsin(t + 256); }
+
+static int deg1024(int degrees) { return (int)(((long)degrees * 1024 + (degrees < 0 ? -180 : 180)) / 360); }
+
+static unsigned isqrt(unsigned long long v)
+{
+    unsigned long long r = 0, bit = 1ull << 62;
+    while (bit > v)
+        bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) {
+            v -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (unsigned)r;
+}
+
+static unsigned grey_of(unsigned p) { return (77 * (p >> 16 & 255) + 150 * (p >> 8 & 255) + 29 * (p & 255) + 128) >> 8; }
+
+/* The pixel at (sx, sy) of the copy, the nearest one in the picture if that is outside it. */
+static unsigned at_edge(const struct pd_doc *d, const unsigned *src, int sx, int sy)
+{
+    sx = sx < 0 ? 0 : sx >= d->w ? d->w - 1 : sx;
+    sy = sy < 0 ? 0 : sy >= d->h ? d->h - 1 : sy;
+    return src[(size_t)sy * d->w + sx];
+}
+
+/* The box blur three times over (as near a gaussian as is wanted), on one channel's plane w by h; `ok` says which
+   pixels count (clear ones do not, and keep their value). r: how far the three reach together (their half widths
+   r/3, (r+1)/3 and (r+2)/3); each across, then down. line: room for max(w, h). */
+static void boxes(unsigned char *plane, const unsigned char *ok, int w, int h, int r, unsigned char *line)
+{
+    int pass, dir, i, j;
+    for (pass = 0; pass < 3; pass++) {
+        int hw = (r + pass) / 3;
+        if (!hw)
+            continue;
+        for (dir = 0; dir < 2; dir++) {
+            int len = dir ? h : w, lines = dir ? w : h, step = dir ? w : 1, next = dir ? 1 : w;
+            for (j = 0; j < lines; j++) {
+                unsigned char *v = plane + (size_t)j * next;
+                const unsigned char *o = ok + (size_t)j * next;
+                long sum = 0;
+                int cnt = 0;
+                for (i = 0; i < hw && i < len; i++)
+                    if (o[(size_t)i * step])
+                        sum += v[(size_t)i * step], cnt++;
+                for (i = 0; i < len; i++) {     /* the window from i - hw to i + hw, moved along */
+                    int in = i + hw, out = i - hw - 1;
+                    if (in < len && o[(size_t)in * step])
+                        sum += v[(size_t)in * step], cnt++;
+                    if (out >= 0 && o[(size_t)out * step])
+                        sum -= v[(size_t)out * step], cnt--;
+                    line[i] = cnt ? (unsigned char)((sum * 2 + cnt) / (2 * cnt)) : v[(size_t)i * step];
+                }
+                for (i = 0; i < len; i++)
+                    if (o[(size_t)i * step])
+                        v[(size_t)i * step] = line[i];
+            }
+        }
+    }
+}
+
+/* Gaussian blur (each channel in turn) and pencil sketch (the grey, inverted, blurred and dodged): the rectangle
+   and as far round it as the blur reaches. */
+static int blurred(struct pd_doc *d, const unsigned *src, int sketch, int r, int x, int y, int w, int h)
+{
+    int ex0 = x - r < 0 ? 0 : x - r, ey0 = y - r < 0 ? 0 : y - r;
+    int ex1 = x + w + r > d->w ? d->w : x + w + r, ey1 = y + h + r > d->h ? d->h : y + h + r;
+    int ew = ex1 - ex0, eh = ey1 - ey0, i, j, k;
+    unsigned *px = d->layer[d->cur].px;
+    unsigned char *plane = malloc((size_t)ew * eh), *ok = malloc((size_t)ew * eh), *line = malloc(ew > eh ? ew : eh);
+    if (!plane || !ok || !line) {
+        free(plane), free(ok), free(line);
+        return -1;
+    }
+    for (j = 0; j < eh; j++)
+        for (i = 0; i < ew; i++)
+            ok[(size_t)j * ew + i] = src[(size_t)(ey0 + j) * d->w + ex0 + i] >> 24 != 0;
+    for (k = sketch ? 0 : 16; k >= 0; k -= 8) {
+        for (j = 0; j < eh; j++)
+            for (i = 0; i < ew; i++) {
+                unsigned p = src[(size_t)(ey0 + j) * d->w + ex0 + i];
+                plane[(size_t)j * ew + i] = (unsigned char)(sketch ? 255 - grey_of(p) : p >> k & 255);
+            }
+        boxes(plane, ok, ew, eh, r, line);
+        for (j = y; j < y + h; j++)
+            for (i = x; i < x + w; i++) {
+                unsigned *p = px + (size_t)j * d->w + i, b = plane[(size_t)(j - ey0) * ew + i - ex0];
+                if (!(src[(size_t)j * d->w + i] >> 24))
+                    continue;
+                if (sketch) {                   /* colour dodge of the grey by its blurred negative */
+                    unsigned g = grey_of(src[(size_t)j * d->w + i]), o = b >= 255 ? 255 : g * 255 / (255 - b);
+                    o = o > 255 ? 255 : o;
+                    *p = (*p & 0xFF000000u) | o << 16 | o << 8 | o;
+                } else {
+                    *p = (*p & ~(255u << k)) | b << k;
+                }
+            }
+    }
+    free(plane), free(ok), free(line);
+    return 0;
+}
+
+/* Median and reduce noise: each channel's values in the square round a pixel counted (a coarse count of sixteens
+   and a fine one, kept as the square moves along the row), the one at the percentile found. */
+static int ranked(struct pd_doc *d, const unsigned *src, int rad, int pct, int strength, int x, int y, int w, int h)
+{
+    unsigned short (*fine)[256] = malloc(3 * sizeof *fine), (*coarse)[16] = malloc(3 * sizeof *coarse);
+    unsigned *px = d->layer[d->cur].px;
+    int r, c;
+    if (!fine || !coarse) {
+        free(fine), free(coarse);
+        return -1;
+    }
+    for (r = y; r < y + h; r++) {
+        int n = 0, top = r - rad < 0 ? 0 : r - rad, bot = r + rad >= d->h ? d->h - 1 : r + rad;
+        memset(fine, 0, 3 * sizeof *fine), memset(coarse, 0, 3 * sizeof *coarse);
+        for (c = x; c < x + w; c++) {           /* the square from c - rad to c + rad: a column in, one out */
+            int from = c == x ? c - rad : c + rad, to = c + rad, col, j, k, rank, out = 0;
+            unsigned own;
+            for (col = c == x ? 0 : -1; col <= to - from; col++) {
+                int cc = col < 0 ? c - rad - 1 : from + col, sign = col < 0 ? -1 : 1;
+                if (cc < 0 || cc >= d->w)
+                    continue;
+                for (j = top; j <= bot; j++) {
+                    unsigned p = src[(size_t)j * d->w + cc];
+                    if (!(p >> 24))
+                        continue;
+                    for (k = 0; k < 3; k++) {
+                        unsigned vv = p >> (16 - 8 * k) & 255;
+                        fine[k][vv] = (unsigned short)(fine[k][vv] + sign);
+                        coarse[k][vv >> 4] = (unsigned short)(coarse[k][vv >> 4] + sign);
+                    }
+                    n += sign;
+                }
+            }
+            own = src[(size_t)r * d->w + c];
+            if (!(own >> 24) || n <= 0)
+                continue;
+            rank = (n - 1) * pct / 100;
+            for (k = 0; k < 3; k++) {
+                int b = 0, seen = 0, vv, o = (int)(own >> (16 - 8 * k) & 255);
+                while (seen + coarse[k][b] <= rank)
+                    seen += coarse[k][b++];
+                for (vv = b * 16; seen + fine[k][vv] <= rank; vv++)
+                    seen += fine[k][vv];
+                vv = o + ((vv - o) * strength + (vv >= o ? 50 : -50)) / 100;
+                out |= (int)clamp8(vv) << (16 - 8 * k);
+            }
+            px[(size_t)r * d->w + c] = (own & 0xFF000000u) | (unsigned)out;
+        }
+    }
+    free(fine), free(coarse);
+    return 0;
+}
+
+static int more_effects(struct pd_doc *d, const unsigned *src, int kind, const int *v, int x, int y, int w, int h)
+{
+    unsigned *px = d->layer[d->cur].px;
+    int r, c, i, k, a = v[0], b = v[1];
+    switch (kind) {
+    case PD_GAUSSIAN:
+        return blurred(d, src, 0, a < 1 ? 1 : a > 100 ? 100 : a, x, y, w, h);
+    case PD_SKETCH:
+        return blurred(d, src, 1, a < 1 ? 1 : a > 20 ? 20 : a, x, y, w, h);
+    case PD_MEDIAN:
+    case PD_DENOISE:
+        return ranked(d, src, a < 1 ? 1 : a > 10 ? 10 : a, kind == PD_MEDIAN ? (b < 0 ? 0 : b > 100 ? 100 : b) : 50,
+                      kind == PD_MEDIAN ? 100 : (b < 0 ? 0 : b > 100 ? 100 : b), x, y, w, h);
+    case PD_MOTION:
+    case PD_ZOOM: {                             /* the mean of samples along a line through each pixel */
+        int n = kind == PD_ZOOM ? 16 : (b < 1 ? 1 : b > 200 ? 200 : b) + 1, *ox = malloc(n * 2 * sizeof *ox), *oy = ox + n;
+        int t = deg1024(a), cs = fcos(t), sn = fsin(t), cx2 = 2 * x + w - 1, cy2 = 2 * y + h - 1;
+        int zoom = a < 1 ? 1 : a > 100 ? 100 : a;
+        if (!ox)
+            return -1;
+        for (i = 0; kind == PD_MOTION && i < n; i++) {  /* (offsets along the line, the pixel in its middle) */
+            long along = i - (n - 1) / 2;
+            ox[i] = (int)((along * cs + 8192) >> 14), oy[i] = (int)((-along * sn + 8192) >> 14);
+        }
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                unsigned own = src[(size_t)r * d->w + c], sum[3] = { 0, 0, 0 }, cnt = 0;
+                if (!(own >> 24))
+                    continue;
+                for (i = 0; i < n; i++) {
+                    int sx, sy;
+                    unsigned p;
+                    if (kind == PD_MOTION) {
+                        sx = c + ox[i], sy = r + oy[i];
+                    } else {                    /* (towards the middle, in half pixels) */
+                        long f = 1600 - (long)zoom * i;
+                        sx = (int)((cx2 + (2L * c - cx2) * f / 1600 + 1) >> 1);
+                        sy = (int)((cy2 + (2L * r - cy2) * f / 1600 + 1) >> 1);
+                    }
+                    if (sx < 0 || sy < 0 || sx >= d->w || sy >= d->h || !((p = src[(size_t)sy * d->w + sx]) >> 24))
+                        continue;
+                    sum[0] += p >> 16 & 255, sum[1] += p >> 8 & 255, sum[2] += p & 255, cnt++;
+                }
+                if (cnt)
+                    px[(size_t)r * d->w + c] = (own & 0xFF000000u) | (sum[0] * 2 + cnt) / (2 * cnt) << 16
+                                             | (sum[1] * 2 + cnt) / (2 * cnt) << 8 | (sum[2] * 2 + cnt) / (2 * cnt);
+            }
+        free(ox);
+        return 0;
+    }
+    case PD_NOISE: {                            /* a grey part and a coloured part, each the sum of two evens */
+        unsigned seed = 0x9E3779B9u ^ (unsigned)x * 73856093u ^ (unsigned)y * 19349663u;
+        int amp = (a < 0 ? 0 : a > 100 ? 100 : a) * 64 / 100, sat = b < 0 ? 0 : b > 100 ? 100 : b;
+#define RND() (seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5, seed)
+#define TRI() (amp ? (int)(RND() % (unsigned)(amp + 1)) + (int)(RND() % (unsigned)(amp + 1)) - amp : 0)
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                unsigned *p = px + (size_t)r * d->w + c, out = 0;
+                int g;
+                if (!(*p >> 24))
+                    continue;
+                g = TRI();
+                for (k = 16; k >= 0; k -= 8)
+                    out |= clamp8((int)(*p >> k & 255) + g + TRI() * sat / 100) << k;
+                *p = (*p & 0xFF000000u) | out;
+            }
+#undef TRI
+#undef RND
+        return 0;
+    }
+    case PD_OIL: {                              /* the commonest brightness round each pixel: its colours' mean */
+        int rad = a < 1 ? 1 : a > 8 ? 8 : a, levels = b < 2 ? 2 : b > 64 ? 64 : b, cnt[64], j;
+        unsigned long sum[64][3];
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                unsigned own = src[(size_t)r * d->w + c];
+                int best = -1;
+                if (!(own >> 24))
+                    continue;
+                memset(cnt, 0, sizeof cnt), memset(sum, 0, sizeof sum);
+                for (j = r - rad; j <= r + rad; j++)
+                    for (i = c - rad; i <= c + rad; i++) {
+                        unsigned p;
+                        int l;
+                        if (i < 0 || j < 0 || i >= d->w || j >= d->h || !((p = src[(size_t)j * d->w + i]) >> 24))
+                            continue;
+                        l = (int)(((p >> 16 & 255) + (p >> 8 & 255) + (p & 255)) * (unsigned)levels / 766);
+                        cnt[l]++, sum[l][0] += p >> 16 & 255, sum[l][1] += p >> 8 & 255, sum[l][2] += p & 255;
+                    }
+                for (i = 0; i < levels; i++)
+                    if (cnt[i] && (best < 0 || cnt[i] > cnt[best]))
+                        best = i;
+                if (best >= 0) {
+                    unsigned long n2 = 2ul * (unsigned)cnt[best];
+                    px[(size_t)r * d->w + c] = (own & 0xFF000000u)
+                        | (unsigned)((sum[best][0] * 2 + (unsigned)cnt[best]) / n2) << 16
+                        | (unsigned)((sum[best][1] * 2 + (unsigned)cnt[best]) / n2) << 8
+                        | (unsigned)((sum[best][2] * 2 + (unsigned)cnt[best]) / n2);
+                }
+            }
+        return 0;
+    }
+    case PD_TWIST: {                            /* turned about the middle, by less the further out */
+        long long r2 = w < h ? w : h;           /* (the circle's radius, in half pixels) */
+        int cx2 = 2 * x + w - 1, cy2 = 2 * y + h - 1, amount = a < -720 ? -720 : a > 720 ? 720 : a;
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                long long dx = 2 * c - cx2, dy = 2 * r - cy2, dist = isqrt((unsigned long long)(dx * dx + dy * dy));
+                int t, cs, sn;
+                if (dist >= r2)
+                    continue;
+                t = (int)((long long)amount * 1024 * (r2 - dist) * (r2 - dist) / (360 * r2 * r2));
+                cs = fcos(t), sn = fsin(t);
+                px[(size_t)r * d->w + c] = at_edge(d, src, (int)((cx2 + ((dx * cs + dy * sn + 8192) >> 14) + 1) >> 1),
+                                                    (int)((cy2 + ((dy * cs - dx * sn + 8192) >> 14) + 1) >> 1));
+            }
+        return 0;
+    }
+    case PD_TILES: {                            /* each tile a lens: from its middle out, further or back */
+        int side = a < 4 ? 4 : a > 200 ? 200 : a, curve = b < -100 ? -100 : b > 100 ? 100 : b;
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                int ux = (c - x) % side - side / 2, uy = (r - y) % side - side / 2;
+                px[(size_t)r * d->w + c] = at_edge(d, src, c + ux * curve / 50, r + uy * curve / 50);
+            }
+        return 0;
+    }
+    case PD_RELIEF: {                           /* the colours as they are, lighter where they face the light */
+        int t = deg1024(a), cs = fcos(t), sn = fsin(t);
+        for (r = y; r < y + h; r++)
+            for (c = x; c < x + w; c++) {
+                unsigned own = src[(size_t)r * d->w + c], out = 0;
+                if (!(own >> 24))
+                    continue;
+                for (k = 16; k >= 0; k -= 8) {
+#define N(dx, dy) ((int)(near_px(d, src, c + (dx), r + (dy), own) >> k & 255))
+                    int gx = N(1, -1) + 2 * N(1, 0) + N(1, 1) - N(-1, -1) - 2 * N(-1, 0) - N(-1, 1);
+                    int gy = N(-1, 1) + 2 * N(0, 1) + N(1, 1) - N(-1, -1) - 2 * N(0, -1) - N(1, -1);
+#undef N
+                    long lit = ((long)gx * cs - (long)gy * sn) >> 14;
+                    out |= clamp8((int)(own >> k & 255) + (int)(lit / 4)) << k;
+                }
+                px[(size_t)r * d->w + c] = (own & 0xFF000000u) | out;
+            }
+        return 0;
+    }
+    }
+    return 0;
+}
+
 int pd_effect(struct pd_doc *d, int kind, int amount, int x, int y, int w, int h)
 {
+    int v[2];
+    v[0] = amount, v[1] = 0;
+    return pd_effect_ex(d, kind, v, x, y, w, h);
+}
+
+int pd_effect_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h)
+{
     unsigned *px = d->layer[d->cur].px, *src;
-    int r, c, k;
+    int r, c, k, amount = v[0], bad = 0;
     if (!clip_rect(d, &x, &y, &w, &h))
         return 0;
     if (!(src = malloc((size_t)d->w * d->h * sizeof *src)))
         return -1;
     memcpy(src, px, (size_t)d->w * d->h * sizeof *src);
-    if (kind == PD_PIXELATE) {                  /* blocks `amount` a side, from the rectangle's corner: each its mean */
+    if (kind >= PD_GAUSSIAN) {
+        bad = more_effects(d, src, kind, v, x, y, w, h);
+    } else if (kind == PD_PIXELATE) {                  /* blocks `amount` a side, from the rectangle's corner: each its mean */
         int b = amount < 2 ? 2 : amount > 64 ? 64 : amount, by, bx;
         for (by = y; by < y + h; by += b)
             for (bx = x; bx < x + w; bx += b) {
@@ -778,6 +1124,8 @@ int pd_effect(struct pd_doc *d, int kind, int amount, int x, int y, int w, int h
             }
     }
     free(src);
+    if (bad)
+        return -1;
     touch(d, x, y, x + w, y + h);
     return 0;
 }

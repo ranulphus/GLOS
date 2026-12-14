@@ -1,0 +1,106 @@
+# Paint's further effects (apps/paint; phase F, docs/v1/apps/paint.md) on a picture opened, each by its letter in
+# the Effects menu and its dialog's values as offered (the gaussian blur's radius typed): gaussian, motion and zoom
+# blur; add noise, reduce noise, median; oil painting, pencil sketch; twist, tile reflection; relief. Each is one
+# step, undone before the next; with all undone the picture is the one opened.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+shot opened "A.PNG - Paint" 0 20 560 26
+key alt+c g
+wait "Gaussian Blur"
+quick home shift+end
+type 6
+shot gaussian-ask "Gaussian Blur"
+key enter
+gone "Gaussian Blur"
+said PAINT effect gaussian 6 0
+shot gaussian "A.PNG - Paint"
+key ctrl+z
+key alt+c m
+wait "Motion Blur"
+key enter
+gone "Motion Blur"
+said PAINT effect motion 25 10
+shot motion "A.PNG - Paint"
+key ctrl+z
+key alt+c z
+wait "Zoom Blur"
+key enter
+gone "Zoom Blur"
+said PAINT effect zoom 10 0
+shot zoom "A.PNG - Paint"
+key ctrl+z
+key alt+c n
+wait "Add Noise"
+key enter
+gone "Add Noise"
+said PAINT effect noise 64 100
+shot noise "A.PNG - Paint"
+key ctrl+z
+key alt+c d
+wait "Reduce Noise"
+key enter
+gone "Reduce Noise"
+said PAINT effect denoise 2 40
+shot denoise "A.PNG - Paint"
+key ctrl+z
+key alt+c i
+wait "Median"
+key enter
+gone "Median"
+said PAINT effect median 2 50
+shot median "A.PNG - Paint"
+key ctrl+z
+key alt+c o
+wait "Oil Painting"
+key enter
+gone "Oil Painting"
+said PAINT effect oil 3 20
+shot oil "A.PNG - Paint"
+key ctrl+z
+key alt+c k
+wait "Pencil Sketch"
+key enter
+gone "Pencil Sketch"
+said PAINT effect sketch 2 0
+shot sketch "A.PNG - Paint"
+key ctrl+z
+key alt+c t
+wait "Twist"
+key enter
+gone "Twist"
+said PAINT effect twist 90 0
+shot twist "A.PNG - Paint"
+key ctrl+z
+key alt+c l
+wait "Tile Reflection"
+key enter
+gone "Tile Reflection"
+said PAINT effect tiles 40 50
+shot tiles "A.PNG - Paint"
+key ctrl+z
+key alt+c r
+wait "Relief"
+key enter
+gone "Relief"
+said PAINT effect relief 45 0
+shot relief "A.PNG - Paint"
+key ctrl+z
+key p
+shot undone "A.PNG - Paint" 0 20 560 26
+same opened undone
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT open C:\GUI\IMG\A.PNG 160x120 PNG
+expect PAINT effect gaussian 6 0
+expect PAINT effect motion 25 10
+expect PAINT effect zoom 10 0
+expect PAINT effect noise 64 100
+expect PAINT effect denoise 2 40
+expect PAINT effect median 2 50
+expect PAINT effect oil 3 20
+expect PAINT effect sketch 2 0
+expect PAINT effect twist 90 0
+expect PAINT effect tiles 40 50
+expect PAINT effect relief 45 0
+expect PAINT end

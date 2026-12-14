@@ -89,9 +89,28 @@ void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w,
 /* Effects: the current layer's pixels in a rectangle (clipped; what is clear stays clear) made from their
    neighbours as they were. Blur (amount: how far, 1 to 12 pixels each way), sharpen, emboss (lit from the top
    left; grey where nothing changes), edges (bright where the colour changes), pixelate (amount: a block's side,
-   2 to 64). 0, or -1 with nothing changed (no memory for the copy). */
-enum { PD_BLUR = 1, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE };
+   2 to 64). pd_effect_ex takes two values (v), for these and the rest:
+     gaussian blur (v[0]: how far it reaches, 1 to 100 pixels: three box blurs one after another);
+     motion blur (v[0]: its direction, 0 to 359 degrees anticlockwise from the right; v[1]: how long, 1 to 200
+       pixels, about the pixel);
+     zoom blur (v[0]: 1 to 100, how far towards the rectangle's middle each pixel is smeared, per cent);
+     add noise (v[0]: how much, 0 to 100; v[1]: how coloured, 0 to 100 per cent: the same noise each time for
+       the same picture and rectangle);
+     reduce noise (v[0]: 1 to 10 pixels each way; v[1]: 0 to 100 per cent of the way to the median) and median
+       (v[0] likewise; v[1]: the percentile, 0 to 100: 50 the median, 0 the darkest, 100 the lightest), each
+       channel by itself;
+     oil painting (v[0]: the brush, 1 to 8 pixels each way; v[1]: 2 to 64 levels of brightness: each pixel the
+       mean of the commonest level round it);
+     pencil sketch (v[0]: the tip, 1 to 20 pixels: grey lines on white where the picture changes);
+     twist (v[0]: -720 to 720 degrees at the middle of the rectangle, less further out, none at the circle in it);
+     tile reflection (v[0]: a tile's side, 4 to 200; v[1]: its curvature, -100 a mirror to 100);
+     relief (v[0]: where the light is from, 0 to 359 degrees: the picture's own colours, lit).
+   Twist and tile reflection move whole pixels (what is clear too); the rest keep each pixel's alpha. 0, or -1
+   with nothing changed (no memory). */
+enum { PD_BLUR = 1, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE, PD_GAUSSIAN, PD_MOTION, PD_ZOOM, PD_NOISE,
+       PD_DENOISE, PD_MEDIAN, PD_OIL, PD_SKETCH, PD_TWIST, PD_TILES, PD_RELIEF };
 int pd_effect(struct pd_doc *d, int kind, int amount, int x, int y, int w, int h);
+int pd_effect_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h);
 
 /* The whole picture another size. pd_resize: every layer scaled (smooth: each new pixel from the four old ones
    round where it falls; else from the nearest). pd_canvas: the picture as it is on a canvas nw by nh, at the

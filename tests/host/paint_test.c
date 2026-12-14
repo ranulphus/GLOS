@@ -612,6 +612,128 @@ int main(void)
         pd_free(d);
     }
 
+    {                                           /* the further effects, on small pictures */
+        int v[2], i, n, same, grey;
+        long sum;
+        struct pd_doc *e;
+        d = pd_new(9, 9, PAPER);                /* gaussian blur: a black dot spread, evenly, as far as asked */
+        pd_dot(d, 4, 4, INK, 1);
+        v[0] = 3, v[1] = 0;
+        is("gaussian", pd_effect_ex(d, PD_GAUSSIAN, v, 0, 0, 9, 9), 0);
+        is("gaussian: the middle", (long)at(d, 4, 4), 0xEEEEEE);
+        is("gaussian: beside it", (long)at(d, 3, 4), 0xF0F0F0);
+        is("gaussian: the same each way", at(d, 4, 3) == at(d, 3, 4) && at(d, 5, 4) == at(d, 4, 5), 1);
+        is("gaussian: two from it", (long)at(d, 2, 4), 0xF8F8F8);
+        is("gaussian: no further than asked", (long)at(d, 0, 4), 0xFFFFFF);
+        pd_free(d);
+        d = pd_new(7, 1, PAPER);                /* motion blur: five samples along the row, fewer at its end */
+        pd_dot(d, 3, 0, INK, 1);
+        v[0] = 0, v[1] = 4;
+        pd_effect_ex(d, PD_MOTION, v, 0, 0, 7, 1);
+        is("motion: one black of five", (long)at(d, 3, 0), 0xCCCCCC);
+        is("motion: one of four at the end", (long)at(d, 5, 0), 0xBFBFBF);
+        is("motion: too far from it", (long)at(d, 0, 0), 0xFFFFFF);
+        pd_dot(d, 3, 0, INK, 1);
+        v[0] = 90;                              /* (upright, in a picture one pixel high: nothing else to take) */
+        pd_effect_ex(d, PD_MOTION, v, 0, 0, 7, 1);
+        is("motion upright: itself", (long)at(d, 3, 0), 0x000000);
+        pd_free(d);
+        d = pd_new(5, 5, PAPER);                /* zoom blur: the middle as it is; a corner smeared towards it */
+        pd_dot(d, 2, 2, INK, 1);
+        pd_dot(d, 0, 0, RED, 1);
+        v[0] = 100;
+        pd_effect_ex(d, PD_ZOOM, v, 0, 0, 5, 5);
+        is("zoom: the middle", (long)at(d, 2, 2), 0x000000);
+        is("zoom: a corner", (long)at(d, 0, 0), 0x8F8080);
+        pd_free(d);
+        d = pd_new(16, 16, 0x808080);           /* add noise: none asked, none; grey noise stays grey; the same again */
+        e = pd_new(16, 16, 0x808080);
+        v[0] = 0, v[1] = 100;
+        pd_effect_ex(d, PD_NOISE, v, 0, 0, 16, 16);
+        is("no noise", (long)at(d, 5, 5), 0x808080);
+        v[0] = 50, v[1] = 0;
+        pd_effect_ex(d, PD_NOISE, v, 0, 0, 16, 16);
+        pd_effect_ex(e, PD_NOISE, v, 0, 0, 16, 16);
+        for (sum = 0, n = 0, same = 1, grey = 1, i = 0; i < 256; i++) {
+            unsigned p = d->layer[0].px[i];
+            sum += p & 255;
+            n += (p & 0xFFFFFF) != 0x808080;
+            grey &= (p >> 16 & 255) == (p & 255) && (p >> 8 & 255) == (p & 255);
+            same &= p == e->layer[0].px[i];
+        }
+        is("noise: most pixels changed", n > 200, 1);
+        is("noise: about the same brightness", sum / 256 >= 122 && sum / 256 <= 134, 1);
+        is("noise: grey stays grey", grey, 1);
+        is("noise: the same each time", same, 1);
+        pd_free(e);
+        pd_free(d);
+        d = pd_new(5, 5, PAPER);                /* median: a stray dot gone; the darkest spreads it; half way */
+        pd_dot(d, 2, 2, INK, 1);
+        v[0] = 1, v[1] = 0;
+        pd_effect_ex(d, PD_MEDIAN, v, 0, 0, 5, 5);
+        is("the darkest: round it", (long)(at(d, 1, 1) | at(d, 3, 3) | at(d, 2, 2)), 0x000000);
+        is("the darkest: away from it", (long)at(d, 0, 0), 0xFFFFFF);
+        pd_free(d);
+        d = pd_new(5, 5, PAPER);
+        pd_dot(d, 2, 2, INK, 1);
+        v[0] = 1, v[1] = 50;
+        pd_effect_ex(d, PD_MEDIAN, v, 0, 0, 5, 5);
+        is("the median: a stray dot gone", (long)at(d, 2, 2), 0xFFFFFF);
+        pd_dot(d, 2, 2, INK, 1);
+        pd_effect_ex(d, PD_DENOISE, v, 0, 0, 5, 5);
+        is("reduce noise: half way", (long)at(d, 2, 2), 0x808080);
+        pd_free(d);
+        d = pd_new(6, 1, PAPER);                /* oil painting: each pixel the commonest round it */
+        pd_rect(d, 0, 0, 2, 0, INK, 0, INK);
+        v[0] = 1, v[1] = 8;
+        pd_effect_ex(d, PD_OIL, v, 0, 0, 6, 1);
+        is("oil: two blacks of three", (long)at(d, 2, 0), 0x000000);
+        is("oil: two whites of three", (long)at(d, 3, 0), 0xFFFFFF);
+        pd_free(d);
+        d = pd_new(8, 2, 0x808080);             /* pencil sketch: plain is white paper; black stays */
+        pd_rect(d, 0, 1, 3, 1, INK, 0, INK);
+        v[0] = 2;
+        pd_effect_ex(d, PD_SKETCH, v, 0, 0, 8, 2);
+        is("sketch: plain is paper", (long)at(d, 7, 0), 0xFFFFFF);
+        is("sketch: black stays", (long)at(d, 0, 1), 0x000000);
+        pd_free(d);
+        d = pd_new(5, 5, PAPER);                /* twist: the middle and outside the circle stay; inside moves */
+        pd_dot(d, 2, 1, INK, 1);
+        pd_dot(d, 0, 0, RED, 1);
+        v[0] = 0;
+        pd_effect_ex(d, PD_TWIST, v, 0, 0, 5, 5);
+        is("no twist", (long)at(d, 2, 1), 0x000000);
+        v[0] = 180;
+        pd_effect_ex(d, PD_TWIST, v, 0, 0, 5, 5);
+        is("twist: turned away", (long)at(d, 2, 1), 0xFFFFFF);
+        is("twist: outside the circle", (long)at(d, 0, 0), RED);
+        pd_free(d);
+        d = pd_new(8, 1, PAPER);                /* tile reflection: each tile from its middle out */
+        for (i = 0; i < 8; i++)
+            pd_dot(d, i, 0, (unsigned)(i * 30) * 0x010101u, 1);
+        v[0] = 4, v[1] = 50;
+        pd_effect_ex(d, PD_TILES, v, 0, 0, 8, 1);
+        {
+            static const unsigned want[8] = { 0, 0, 60, 120, 60, 120, 180, 210 };
+            for (n = 0, i = 0; i < 8; i++)
+                n += at(d, i, 0) == want[i] * 0x010101u;
+            is("tiles: from each one's middle", n, 8);
+        }
+        pd_free(d);
+        d = pd_new(4, 1, 0x404040);             /* relief: plain stays; lit where it rises towards the light */
+        pd_rect(d, 2, 0, 3, 0, 0xC0C0C0, 0, 0xC0C0C0);
+        v[0] = 0;
+        pd_effect_ex(d, PD_RELIEF, v, 0, 0, 4, 1);
+        is("relief: plain stays", (long)at(d, 0, 0), 0x404040);
+        is("relief: facing the light", (long)at(d, 1, 0), 0x808080);
+        d->layer[0].px[0] = 0;                  /* (what is clear stays clear) */
+        v[0] = 5;
+        pd_effect_ex(d, PD_GAUSSIAN, v, 0, 0, 4, 1);
+        pd_effect_ex(d, PD_OIL, v, 0, 0, 4, 1);
+        is("effects leave clear pixels clear", (long)d->layer[0].px[0], 0);
+        pd_free(d);
+    }
+
     is("too large is refused", pd_new(PD_MAX + 1, 1, PAPER) == NULL, 1);
     is("nothing is refused", pd_new(0, 4, PAPER) == NULL, 1);
 

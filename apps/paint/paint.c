@@ -24,7 +24,7 @@ enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT,
        C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
-       C_EFFECT = 70,                   /* + PD_BLUR, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE */
+       C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
        C_TOOL = 100 };
 enum { T_PENCIL, T_BRUSH, T_ERASER, T_LINE, T_RECT, T_ELLIPSE, T_FILL, T_PICK, T_SELECT, T_TEXT, T_COUNT };
 
@@ -456,14 +456,34 @@ static void adjust(int kind)
 }
 
 /* An effect (Effects' menu; paintdoc.c): the current layer's pixels made from their neighbours, in the selection
-   or all of it; a step to undo, as an adjustment is. Blur and Pixelate ask how much. */
+   or all of it; a step to undo, as an adjustment is. Blur and Pixelate ask how much in a line; the further ones
+   (phase F) ask for their values in a dialog of spins, which keeps them for the next time. */
 static void effect(int kind)
 {
     static const char *const names[] = { "", GUI_N("Blur"), GUI_N("Sharpen"), GUI_N("Emboss"), GUI_N("Find Edges"),
-                                         GUI_N("Pixelate") };
-    static const char *const words[] = { "", "blur", "sharpen", "emboss", "edges", "pixelate" };
+                                         GUI_N("Pixelate"), GUI_N("Gaussian Blur"), GUI_N("Motion Blur"),
+                                         GUI_N("Zoom Blur"), GUI_N("Add Noise"), GUI_N("Reduce Noise"),
+                                         GUI_N("Median"), GUI_N("Oil Painting"), GUI_N("Pencil Sketch"),
+                                         GUI_N("Twist"), GUI_N("Tile Reflection"), GUI_N("Relief") };
+    static const char *const words[] = { "", "blur", "sharpen", "emboss", "edges", "pixelate", "gaussian", "motion",
+                                         "zoom", "noise", "denoise", "median", "oil", "sketch", "twist", "tiles",
+                                         "relief" };
+    static struct ask_value asks[][2] = {
+        [PD_GAUSSIAN] = { { GUI_N("&Radius (1 to 100):"), 1, 100, 4 } },
+        [PD_MOTION] = { { GUI_N("&Angle (degrees):"), 0, 359, 25 }, { GUI_N("&Distance (1 to 200):"), 1, 200, 10 } },
+        [PD_ZOOM] = { { GUI_N("&Amount (per cent):"), 1, 100, 10 } },
+        [PD_NOISE] = { { GUI_N("&Intensity (0 to 100):"), 0, 100, 64 },
+                       { GUI_N("&Colour saturation (per cent):"), 0, 100, 100 } },
+        [PD_DENOISE] = { { GUI_N("&Radius (1 to 10):"), 1, 10, 2 }, { GUI_N("&Strength (per cent):"), 0, 100, 40 } },
+        [PD_MEDIAN] = { { GUI_N("&Radius (1 to 10):"), 1, 10, 2 }, { GUI_N("&Percentile:"), 0, 100, 50 } },
+        [PD_OIL] = { { GUI_N("&Brush size (1 to 8):"), 1, 8, 3 }, { GUI_N("&Levels (2 to 64):"), 2, 64, 20 } },
+        [PD_SKETCH] = { { GUI_N("&Tip size (1 to 20):"), 1, 20, 2 } },
+        [PD_TWIST] = { { GUI_N("&Amount (degrees):"), -720, 720, 90 } },
+        [PD_TILES] = { { GUI_N("&Tile size (4 to 200):"), 4, 200, 40 }, { GUI_N("&Curvature:"), -100, 100, 50 } },
+        [PD_RELIEF] = { { GUI_N("&Angle (degrees):"), 0, 359, 45 } },
+    };
     int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h;
-    int amount = 0;
+    int v[2] = { 0, 0 };
     unsigned *before;
     if (kind == PD_BLUR || kind == PD_PIXELATE) {
         char t[16];
@@ -471,17 +491,25 @@ static void effect(int kind)
         if (!gui_ask(win, GUI_T(names[kind]), kind == PD_BLUR ? GUI_T("How far, in pixels (1 to 12):")
                                                               : GUI_T("A block's side, in pixels (2 to 64):"), t, sizeof t))
             return;
-        amount = atoi(t);
-        if (amount < (kind == PD_BLUR ? 1 : 2))
+        v[0] = atoi(t);
+        if (v[0] < (kind == PD_BLUR ? 1 : 2))
             return;
+    } else if (kind >= PD_GAUSSIAN) {
+        int n = asks[kind][1].label ? 2 : 1;
+        if (!ask_values(GUI_T(names[kind]), asks[kind], n))
+            return;
+        v[0] = asks[kind][0].value, v[1] = n > 1 ? asks[kind][1].value : 0;
     }
-    if (!(before = pd_before(doc)) || (pd_clean(doc), pd_effect(doc, kind, amount, x, y, w, h)) != 0) {
+    if (!(before = pd_before(doc)) || (pd_clean(doc), pd_effect_ex(doc, kind, v, x, y, w, h)) != 0) {
         free(before);
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
     show(doc->x0, doc->y0, doc->x1, doc->y1);
-    printf("PAINT effect %s %d\n", words[kind], amount);
+    if (kind < PD_GAUSSIAN)
+        printf("PAINT effect %s %d\n", words[kind], v[0]);
+    else
+        printf("PAINT effect %s %d %d\n", words[kind], v[0], v[1]);
     fflush(stdout);
     commit(GUI_T(names[kind]), before);
 }
@@ -1034,7 +1062,7 @@ static void command(struct gui_window *w, int id)
         edit_command(id);
         return;
     }
-    if (id > C_EFFECT && id <= C_EFFECT + PD_PIXELATE) {
+    if (id > C_EFFECT && id <= C_EFFECT + PD_RELIEF) {
         effect(id - C_EFFECT);
         return;
     }
@@ -1193,12 +1221,27 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Levels..."), C_ADJUST + PD_LEVELS, GUI_T("Ctrl+L"));
     gui_menu_item(m, GUI_T("&Posterize..."), C_ADJUST + PD_POSTERIZE, GUI_T("Ctrl+Shift+P"));
     gui_menu_item(m, GUI_T("&Auto Level"), C_ADJUST + PD_AUTOLEVEL, GUI_T("Ctrl+Shift+L"));
-    m = gui_menu(bar, GUI_T("Effe&cts"));
+    m = gui_menu(bar, GUI_T("Effe&cts"));       /* (in Paint.NET's groups: blurs, noise, artistic, distort, stylize) */
     gui_menu_item(m, GUI_T("&Blur..."), C_EFFECT + PD_BLUR, NULL);
-    gui_menu_item(m, GUI_T("&Sharpen"), C_EFFECT + PD_SHARPEN, NULL);
-    gui_menu_item(m, GUI_T("&Emboss"), C_EFFECT + PD_EMBOSS, NULL);
-    gui_menu_item(m, GUI_T("&Find Edges"), C_EFFECT + PD_EDGES, NULL);
+    gui_menu_item(m, GUI_T("&Gaussian Blur..."), C_EFFECT + PD_GAUSSIAN, NULL);
+    gui_menu_item(m, GUI_T("&Motion Blur..."), C_EFFECT + PD_MOTION, NULL);
+    gui_menu_item(m, GUI_T("&Zoom Blur..."), C_EFFECT + PD_ZOOM, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("Add &Noise..."), C_EFFECT + PD_NOISE, NULL);
+    gui_menu_item(m, GUI_T("Re&duce Noise..."), C_EFFECT + PD_DENOISE, NULL);
+    gui_menu_item(m, GUI_T("Med&ian..."), C_EFFECT + PD_MEDIAN, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("&Oil Painting..."), C_EFFECT + PD_OIL, NULL);
+    gui_menu_item(m, GUI_T("Pencil S&ketch..."), C_EFFECT + PD_SKETCH, NULL);
+    gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Pixelate..."), C_EFFECT + PD_PIXELATE, NULL);
+    gui_menu_item(m, GUI_T("&Twist..."), C_EFFECT + PD_TWIST, NULL);
+    gui_menu_item(m, GUI_T("Tile Ref&lection..."), C_EFFECT + PD_TILES, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("&Emboss"), C_EFFECT + PD_EMBOSS, NULL);
+    gui_menu_item(m, GUI_T("&Relief..."), C_EFFECT + PD_RELIEF, NULL);
+    gui_menu_item(m, GUI_T("&Find Edges"), C_EFFECT + PD_EDGES, NULL);
+    gui_menu_item(m, GUI_T("&Sharpen"), C_EFFECT + PD_SHARPEN, NULL);
     layers_menu = m = gui_menu(bar, GUI_T("&Layers"));
     gui_menu_item(m, GUI_T("&New Layer"), C_LADD, GUI_T("Ctrl+Shift+N"));
     gui_menu_item(m, GUI_T("&Duplicate"), C_LCOPY, NULL);
