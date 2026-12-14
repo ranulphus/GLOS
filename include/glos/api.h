@@ -2715,6 +2715,8 @@ struct glos_sys_netif {
     unsigned rx_errors, tx_errors;
     unsigned drops;             /* frames lost for want of room (a card's overruns, a cable's dropped) */
     unsigned io, irq;           /* its registers and line (FFh: none, polled) */
+    unsigned speed;             /* Mbit/s, where its driver knows it; 0 unknown */
+    unsigned duplex;            /* 0 unknown, 1 half, 2 full */
 };
 #define GLOS_NETIF_CARD  0      /* a PCI or ISA card */
 #define GLOS_NETIF_USB   1      /* a USB adapter */
@@ -2731,7 +2733,12 @@ struct glos_sys_device {
     unsigned irq;               /* FFh none */
     unsigned io;                /* its first port, 0 none */
     unsigned pci;               /* bus << 8 | dev << 3 | fn; FFFFh not PCI */
+    unsigned state;             /* GLOS_DEVS_ (why, in GLOS's log: a GLOS-DEV line with this id) */
 };
+#define GLOS_DEVS_OK        0   /* served (by GLOS's driver, or left to DOS's as it should be) */
+#define GLOS_DEVS_NO_DRIVER 1   /* found, and nobody serves it */
+#define GLOS_DEVS_FAILED    2   /* a driver refused it, or it stopped answering */
+#define GLOS_DEVS_OFF       3   /* turned off by a setting ([devices] off) */
 #define GLOS_DEV_OTHER    0
 #define GLOS_DEV_DISPLAY  1
 #define GLOS_DEV_NET      2
