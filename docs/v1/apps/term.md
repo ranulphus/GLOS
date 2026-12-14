@@ -83,21 +83,19 @@ with a divider to move.
 - A saved connection's tab: its host, user, port and key, as now.
 - `ssh user@host` typed in a tab: SSH.EXE (GLOS's own) says where it logged in, once, after the login and before
   the remote's first byte, and again when it ends:
-  `ESC ] 7801 ; ssh ; c=C ; host=H ; port=P ; user=U ; key=K ; hostkey=SHA256:F ; mac=M BEL` and
-  `ESC ] 7801 ; ssh-end ; c=C ; mac=M BEL`.
+  `ESC ] 7801 ; ssh ; n=N ; host=H ; port=P ; user=U ; key=K ; hostkey=SHA256:F ; mac=M BEL` and
+  `ESC ] 7801 ; ssh-end ; n=N2 ; of=N ; mac=M BEL` (of: the announcement it ends).
 - **Only SSH.EXE can say it:** SSH.EXE isn't the only writer into a tab (`TYPE` of a downloaded file, a DOS
-  program, TELNET.EXE or SERIAL.EXE relaying a far side), so the announcement is signed. The Terminal makes a
-  random secret for each tab (16 bytes) and starts the tab's shell with it in the environment (GLOS_TERM_KEY):
-  SSH.EXE signs each announcement with it, M = HMAC-SHA256(key, the fields as sent before ";mac="), cut to 16
-  bytes in hex, and C is a count that only rises (64 bits: the clock's ticks since the start widened past their
-  wrap, so a tab open for weeks is safe). The terminal accepts an announcement
-  only with a right M and a C above the last it accepted: a forged one has no key, a replayed one (from
-  anywhere it could have been kept) an old C. The secret never leaves the PC (SSH.EXE forwards no environment)
-  and is never printed; the session log (sesslog) drops OSC 7801 so no file holds a signed one either.
-  Needs: the job API's shell start with variables of the caller's (API 2.29; the start that has none, as now,
-  stays). The terminal widget only hands the announcement up (gui_term_watch's ssh); the Terminal checks it
-  (BearSSL's HMAC, compared in constant time; the count 64 bits wide, so no wrap), keeping the toolkit free of
-  keys and hashes.
+  program, TELNET.EXE or SERIAL.EXE relaying a far side), so the word is signed. The Terminal makes a random
+  secret for each tab (16 bytes) and starts the tab's shell with it in the environment (GLOS_TERM_KEY, API 2.29):
+  SSH.EXE signs each word with it, M = HMAC-SHA256(key, the fields as sent before ";mac="), cut to 16 bytes in
+  hex (apps/shared/termsig.c, tinyssh's SHA-256; RFC 4231's vectors in termsig_test). N is 8 random bytes in hex,
+  the word's own: the Terminal accepts a word only with a right M (compared in constant time) and an N it hasn't
+  accepted before in that tab (2026-12-14: a nonce, not a rising count: GLOS has no 64-bit monotonic clock to
+  rise by, and a nonce remembered per tab refuses a replay exactly). A forged word has no key, a replayed one an
+  N already seen. The secret never leaves the PC (SSH.EXE forwards no environment) and is never printed; the
+  session log drops OSC 7801 so no file holds a signed one either. The terminal widget only hands the word up
+  (gui_term_watch); the Terminal checks it, keeping the toolkit free of keys and hashes.
 - **SSH.EXE still drops every OSC 7801 in the remote's stream** (split across reads too), so the far side can't
   even try.
 - **The host the session verified:** the announcement's hostkey is the key SSH.EXE checked. The pane's connection
@@ -136,7 +134,7 @@ with a divider to move.
 2. vt.c: OSC 7801;ssh and ssh-end handed up as sent (gui_term_watch's ssh), OSC 7's path (gui_term_watch's folder);
    an OSC longer than the terminal takes ignored whole, never cut short; sesslog drops OSC 7801; host tests
    (percent-escapes, relative, NUL, control and over-long paths, ssh and ssh-end kept, another 7801 not).
-   The Terminal's check (HMAC, the rising C, forged, replayed, a wrong key) is tested in step 5.
+   The Terminal's check (HMAC, the nonce, forged, replayed, a wrong key) is tested in step 5.
 3. SSH.EXE: the signed announcement and ssh-end (the key from GLOS_TERM_KEY; none: no announcement), the host
    key's fingerprint; OSC 7801 filtered out of the remote's stream; host tests of the filter.
 4. rpane.c: the pane component, the host key pinned; the host shim's remote.c over a local folder for GUI scripts.
