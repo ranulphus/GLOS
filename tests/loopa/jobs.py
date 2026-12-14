@@ -16336,6 +16336,49 @@ def ndos_fullkeys_case(profile, card):
         not bad
 
 
+def ndos_timer_case(profile, card):
+    """(2026-12-14, the 486's count-1000 flake: measured before any fix) ndos_dev_case's TIMERTST pair alone, again
+    and again on one boot (NDOS_TIMER_REPEAT, 20 by default): TIMERTST 1000 and 70 at once, each in a machine of its
+    own; every result's rate, count and its two reads (c1, c2) said, the stuck ones counted."""
+    import threading
+    tag = "%s-%s" % (profile, card)
+    agent = Agent("ndtimer-" + tag, profile, card, ["--file", "build/ow/dos/TIMERTST.EXE=/TEST/TIMERTST.EXE",
+                                                    "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=3600)
+    checks, info, stuck, lines = {"listen": agent.listening()}, "", 0, []
+    try:
+        for k in range(int(os.environ.get("NDOS_TIMER_REPEAT", "20")) if checks["listen"] else 0):
+            out = {}
+
+            def one(hz):
+                out[hz] = agent.ssh("glos ndos run C:\\TEST\\TIMERTST.EXE %d" % hz, timeout=300)
+            ts = [threading.Thread(target=one, args=(hz,)) for hz in (1000, 70)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            for hz in (1000, 70):
+                r = out.get(hz) or (255, "", "")
+                m = re.search(r"TIMERTST hz=%d per-second=(\d+) count=(\w+) c1=(\d+) c2=(\d+)" % hz, r[1])
+                if not m:
+                    lines.append("%d:%d no-line" % (k, hz))
+                    continue
+                if m.group(2) != "ok":
+                    stuck += 1
+                lines.append("%d:%d rate=%s %s c1=%s c2=%s" % (k, hz, m.group(1), m.group(2), m.group(3), m.group(4)))
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    agent.wait()
+    for l in lines:
+        print("    %s %s" % (tag, l))
+    info = " runs=%d stuck=%d" % (len(lines), stuck)
+    checks["no-stuck"] = stuck == 0
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("ndtimer-" + tag, "PASS" if not bad else "FAIL", info,
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 def ndos_dev_case(profile, card):
     """N6b (docs/v1/native-dos.md, N6): each native machine's own devices, on a native boot. Through the agent,
     commands at once on their own connections: TIMERTST in two machines, one setting its PIT to 1000 Hz and the
@@ -22555,6 +22598,8 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "ndos":                       # (native machines: the bf6 with VME, the 486 without)
         cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("NDOS_ONLY") == "timer":      # (NDOS_ONLY=timer: TIMERTST's pair again and again)
+            return 0 if all(r[1] for r in matrix(ndos_timer_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "vds":        # (NDOS_ONLY=vds: VDS's case alone, natively)
             return 0 if all(r[1] for r in matrix(ndos_vds_case, cases, a.jobs)) else 1
         if os.environ.get("NDOS_ONLY") == "drives":     # (NDOS_ONLY=drives: N6g.2's case alone, natively)

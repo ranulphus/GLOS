@@ -13,9 +13,27 @@ void vpit_reset(struct vpit *p, u32 now)
     p->acc = p->frac = 0;
     p->at = now;
     p->fine = 0;
+    p->early = p->carry = p->hold = 0;
 }
 
-void vpit_fine(struct vpit *p, u32 counts) { p->fine = counts; }
+void vpit_fine(struct vpit *p, u32 counts) { p->fine = counts; p->hold = 0; }
+
+void vpit_hold(struct vpit *p) { p->hold = 1; }
+
+u32 vpit_due(struct vpit *p)
+{
+    u32 n, d;
+    if (p->hold)
+        return 0;
+    n = (p->acc + p->fine) / p->reload;
+    if (n <= p->early)
+        return 0;
+    d = n - p->early;
+    p->early = n;
+    return d;
+}
+
+int vpit_wraps(const struct vpit *p) { return !p->hold && (p->acc + p->fine) / p->reload > p->early; }
 
 u32 vpit_tick(struct vpit *p, u32 now)
 {
@@ -23,6 +41,7 @@ u32 vpit_tick(struct vpit *p, u32 now)
 
     p->at = now;
     p->fine = 0;
+    p->hold = 0;
     if (n > 2048)
         n = 2048;
     p->acc += n * (VPIT_HZ / 1024);
@@ -31,6 +50,15 @@ u32 vpit_tick(struct vpit *p, u32 now)
     p->frac &= 1023;
     k = p->acc / p->reload;
     p->acc %= p->reload;
+    p->carry += p->early;                       /* (those given early: not again) */
+    p->early = 0;
+    if (k >= p->carry) {
+        k -= p->carry;
+        p->carry = 0;
+    } else {
+        p->carry -= k;
+        k = 0;
+    }
     return k;
 }
 
@@ -46,13 +74,16 @@ static u16 count(const struct vpit *p)
 {
     u32 c = p->acc + p->fine;                   /* (N6g.5: its caller's measure since the tick too) */
 
-    if (c >= p->reload)                         /* (2026-12-10) that measure past the period's end before its tick
-                                                   is counted (vpit_tick, a millisecond's steps): the end held (a
-                                                   count of 1), not a new period begun while the BIOS's tick count
-                                                   (0040:006C) hasn't moved on, a whole tick back to DJGPP's uclock
-                                                   (PilotIslands' programs in a machine, bench A: 3 to 120 a run;
-                                                   CLOCKMON in Loop A: 345 in 20 s, none after) */
+    if (p->hold)                                /* (N6g.6b, vpit_hold: another thread's read while the period's
+                                                   interrupt is owed: its end, so the BIOS's tick is never behind) */
         c = p->reload - 1;
+    else                                        /* (2026-12-14) past the period's end: wrapped, as a PIT's count
+                                                   does, its interrupt given at once by the caller (vpit_due) so
+                                                   that the BIOS's tick isn't behind it. Until then (2026-12-10's
+                                                   way) the count stood at 1 for the rest of the kernel's tick: on
+                                                   the 486 at 1000 Hz (a period a little over a tick) half of all
+                                                   reads read 1, two reads apart the same (nddev's count=stuck) */
+        c %= p->reload;
 
     if (p->mode == 3) {                         /* a square wave counts down twice a period, by twos */
         c *= 2;
@@ -88,6 +119,7 @@ static void load(struct vpit *p, u32 c, u32 now)
     p->acc = p->frac = 0;
     p->at = now;
     p->fine = 0;
+    p->early = p->carry = p->hold = 0;
 }
 
 void vpit_write(struct vpit *p, u8 v, u32 now)

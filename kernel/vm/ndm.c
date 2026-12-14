@@ -778,9 +778,32 @@ static void thread_pit_fine(struct ndm *m)
         pit_base(m);
     }
     if (m->owed || (m->pic.p[0].irr & 1) || period_out(m) || (s32)(bios_tick(m) - m->tick_due) < 0)
-        vpit_fine(&m->pit, m->pit.reload);      /* (... or taken and its handler not yet at its count) */
-    else
+        vpit_hold(&m->pit);                     /* (... or taken and its handler not yet at its count) */
+    else {
         pit_fine(m);
+        if (vpit_wraps(&m->pit))                /* (2026-12-14: its period ended since the tick, which only its
+                                                   first thread's read gives early: held, as before, here) */
+            vpit_hold(&m->pit);
+    }
+}
+
+/* (2026-12-14) Its first thread's read or latch of the count, after pit_fine: a period that ended since the kernel's
+   tick counted the last is given now, its interrupt raised on its PIC at once (IRR, as a PIT's would be at the
+   wrap), so the count read wraps and the BIOS's tick its handler counts follows as soon as its IF lets it: what
+   the 2026-12-10 hold (the count at 1 to the tick's end) kept consistent for DJGPP's uclock, without the hold. */
+static void pit_due(struct ndm *m)
+{
+    u32 d = vpit_due(&m->pit);
+
+    if (!d)
+        return;
+    m->owed += d;
+    if (m->app)
+        m->tick_due = bios_tick(m) + d;
+    if (m->owed && !(m->pic.p[0].irr & 1) && !(m->pic.p[0].isr & 1)) {
+        m->owed--;
+        vpic_raise(&m->pic, 0);
+    }
 }
 
 /* (N6g.6b) In a GLOS wait of its app's first thread (app.c's app_sleep, app_thread_wait): its other threads' DOS
@@ -3305,8 +3328,12 @@ static void pit_fine(struct ndm *m)
         c = ((u32)rdtsc() - m->pit_tsc) / mhz * 1193u / 1000u;
     else if (m->pit_how == 2 && joy_pit_free())
         c = (u16)(m->pit_real - joy_pit_count());           /* (mode 2 counts down) */
-    if (c > VPIT_HZ / 1024)
-        c = VPIT_HZ / 1024;
+    if (c > VPIT_HZ / 1024 * 16)                /* (2026-12-14: 16 ms, not one tick's 1 ms. A kernel tick late (the
+                                                   486 under load) left the measure at its cap, and two reads 2,000
+                                                   port reads apart the same, mid-period; the periods it passes are
+                                                   given early now and not again at the tick (vpit_due, carry), and
+                                                   16 ms is well inside the PC's own count's 55 ms wrap) */
+        c = VPIT_HZ / 1024 * 16;
     vpit_fine(&m->pit, c);
 }
 
@@ -5434,6 +5461,7 @@ static u8 in8(struct ndm *m, u32 port)
         return vpic_read(&m->pic, (u16)port);
     case 0x40:
         pit_fine(m);                            /* (N6g.5: its count between ticks moves) */
+        pit_due(m);
         return vpit_read(&m->pit);
     case 0x60:
         return kb_data(m);
@@ -5526,6 +5554,7 @@ static void out8(struct ndm *m, u32 port, u8 v)
         return;
     case 0x43:
         pit_fine(m);
+        pit_due(m);
         vpit_control(&m->pit, v);
         return;
     case 0x60:
@@ -5997,6 +6026,9 @@ int ndm_gp_fast(struct trapframe *tf, const u8 *b)
         if (port != 0x40)
             return 0;
         pit_fine(m);
+        if (vpit_wraps(&m->pit))                /* (2026-12-14: a period ended: the general way, which gives it and
+                                                   delivers its interrupt on the way back) */
+            return 0;
         tf->eax = (tf->eax & ~0xFFu) | vpit_read(&m->pit);
         tf->eip += b[0] == 0xE4 ? 2u : 1u;
         if (prof_on)
@@ -6009,6 +6041,8 @@ int ndm_gp_fast(struct trapframe *tf, const u8 *b)
         if (port != 0x43 || (v & 0xF0))
             return 0;
         pit_fine(m);
+        if (vpit_wraps(&m->pit))                /* (as IN AL,40h's) */
+            return 0;
         vpit_control(&m->pit, (u8)v);
         tf->eip += b[0] == 0xE6 ? 2u : 1u;
         if (prof_on)

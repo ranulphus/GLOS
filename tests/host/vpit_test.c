@@ -53,15 +53,50 @@ int main(void)
     n = vpit_tick(&p, t += 61440);
     CHECK(n >= 35 && n <= 37);
     CHECK(vpit_until(&p) >= 1 && vpit_until(&p) <= 57);
-    /* (2026-12-10) Mode 2 at 65536: the caller's fine measure past the period's end before vpit_tick counts it reads
-       as the end (1), not a new period's start (a tick back to uclock). */
+    /* (2026-12-14) Mode 2 at 65536: the caller's fine measure past the period's end before vpit_tick counts it: the
+       period given early, once (vpit_due: the caller's interrupt, raised at once), the count wrapped as a PIT's,
+       and the tick that catches up doesn't give it again. (2026-12-10 to 12-14 it read the end, 1, until the tick.) */
     vpit_reset(&p, t);
     vpit_tick(&p, t += 50);                     /* 50 ms in: about 58,250 counts of 65,536 */
     vpit_fine(&p, VPIT_HZ / 1024 * 8);          /* and 8 ms more measured (9,320): past the end */
+    CHECK(vpit_wraps(&p));
+    CHECK(vpit_due(&p) == 1);
+    CHECK(!vpit_wraps(&p) && vpit_due(&p) == 0);
+    vpit_control(&p, 0x00);
+    c1 = vpit_read(&p);
+    c1 |= (unsigned)vpit_read(&p) << 8;
+    CHECK(c1 > 60000 && c1 < 65000);            /* about 2,000 counts into the next period */
+    n = vpit_tick(&p, t += 8);
+    CHECK(n == 0);
+    /* The hold (another of its app's threads' read while an interrupt is owed: N6g.6b): the period's end. */
+    vpit_hold(&p);
+    CHECK(!vpit_wraps(&p) && vpit_due(&p) == 0);
     vpit_control(&p, 0x00);
     c1 = vpit_read(&p);
     c1 |= (unsigned)vpit_read(&p) << 8;
     CHECK(c1 == 1);
+    /* TIMERTST's 1000 Hz (divisor 1193, mode 3: a period a little over a kernel tick), read four times a tick with
+       the measure moving: 1000 interrupts a second still, ticks and early ones together, and the end's value (2,
+       by twos) read rarely, not half the time (the 486's nddev count=stuck). */
+    program(&p, 1193, t);
+    {
+        unsigned total = 0, reads = 0, at_end = 0, k, f, c;
+        for (k = 0; k < 2048; k++) {
+            total += vpit_tick(&p, ++t);
+            for (f = 100; f < 1165; f += 300) {
+                vpit_fine(&p, f);
+                total += vpit_due(&p);
+                vpit_control(&p, 0x00);
+                c = vpit_read(&p);
+                c |= (unsigned)vpit_read(&p) << 8;
+                reads++;
+                at_end += c <= 2;
+            }
+        }
+        CHECK(total >= 1995 && total <= 2005);
+        CHECK(at_end * 50 < reads);
+        printf("vpit_test: 1000 Hz: %u interrupts in 2 s, %u of %u reads at the end\n", total, at_end, reads);
+    }
     printf("vpit_test: %d failures\n", fails);
     return fails != 0;
 }

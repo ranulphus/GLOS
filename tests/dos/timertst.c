@@ -1,7 +1,8 @@
 /* TIMERTST: a program's own timer (docs/v1/native-dos.md, N6b): it sets PIT channel 0 to a rate, counts its own
  * INT 08h over two whole seconds of DOS's clock, and puts the PIT back. Two of it at once, each in a native machine
  * of its own, each sees its own rate.
- *     TIMERTST hz      "TIMERTST hz=N per-second=N count=ok|stuck"   (count: port 40h's count moves between reads)
+ *     TIMERTST hz      "TIMERTST hz=N per-second=N count=ok|stuck c1=N c2=N"   (count: port 40h's count moves between reads;
+ *                      c1, c2: the two reads, 2,000 port 61h reads apart)
  * Its handler ends the interrupt itself (OUT 20h) and doesn't chain: the BIOS's tick stops meanwhile, as a game's
  * does. Open Watcom, real mode. */
 #include <conio.h>
@@ -68,6 +69,6 @@ int main(int argc, char **argv)
     c2 = count();
     set_divisor(0);
     _dos_setvect(8, old8);
-    printf("TIMERTST hz=%u per-second=%lu count=%s\r\n", hz, n / 2, c1 != c2 ? "ok" : "stuck");
+    printf("TIMERTST hz=%u per-second=%lu count=%s c1=%u c2=%u\r\n", hz, n / 2, c1 != c2 ? "ok" : "stuck", c1, c2);
     return 0;
 }

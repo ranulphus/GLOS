@@ -19,6 +19,9 @@ struct vpit {
     u32 at;                             /* ... at this kernel tick */
     u32 fine;                           /* (N6g.5) counts since that tick, at most a tick's, as its caller measured
                                            them for a read (vpit_fine): the count read between ticks moves */
+    u32 early;                          /* (2026-12-14) periods since that tick already given early (vpit_due) */
+    u32 carry;                          /* ... more than the tick then counted: taken from the next ticks' */
+    u8 hold;                            /* (vpit_hold) a read sees its period's end until the next tick or measure */
 };
 
 void vpit_reset(struct vpit *p, u32 now);       /* 65536 (18.2 Hz), mode 2: as GLOS keeps the PC's own */
@@ -30,5 +33,11 @@ u8 vpit_read(struct vpit *p);                   /* port 40h */
 void vpit_write(struct vpit *p, u8 v, u32 now); /* port 40h */
 void vpit_control(struct vpit *p, u8 v);        /* port 43h: channel 0's (the others' ignored) */
 void vpit_fine(struct vpit *p, u32 counts);     /* (N6g.5) counts since its last tick, for the next read or latch */
+void vpit_hold(struct vpit *p);                 /* (N6g.6b) the next read or latch at its period's end (count 1) */
+/* (2026-12-14) After a measure (vpit_fine): the periods that ended within it and weren't given yet, given now (the
+   caller raises an interrupt for each, as a PIT does when its count wraps; vpit_tick won't count them again), so
+   the count read wraps as the real one's does rather than standing at 1 until the tick: 0 if none. */
+u32 vpit_due(struct vpit *p);
+int vpit_wraps(const struct vpit *p);           /* ... whether vpit_due would give any (nothing changed) */
 
 #endif
