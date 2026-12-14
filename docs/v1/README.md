@@ -22,6 +22,7 @@ choice, 2026-11-06), and approved before any code of phases B–F.
 | `phase-e.md` | Phase E as built: the core apps, upgraded | Its list done 2026-11-20 |
 | `phase-f.md` | Phase F as built: the new apps | Begun 2026-11-20 (the Mixer; the Sound Recorder's and the Player's first parts; Files' folders on other computers; SSH's tunnels; the Terminal's saved sessions; Telnet; serial sessions; MP3 and Ogg in the Player; S3M and XM modules; MIDI files; MIDI Studio's first part; the PDF Viewer's first part) |
 | `shared-toolkit-plan.md` | The toolkit as one shared library, its code mapped once into every app (the owner's choice, 2026-12-14) | Plan, for review |
+| `toolkit-parity-plan.md` | The toolkit on a par with WinForms: rich text editing (Write), an editable grid, templates and checks, data binding, MDI, per-control styles, and Controls (the owner's choice, 2026-12-14) | Plan, for review |
 
 ## The API's areas
 
