@@ -504,3 +504,4 @@ gfx_palette                     variable ro 1.0
 gfx_font_ui                     variable ro 1.0
 gfx_font_bold                   variable ro 1.0
 gfx_font_mono                   variable ro 1.0
+gui_split_gone                  function    1.0
