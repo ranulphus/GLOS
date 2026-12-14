@@ -145,6 +145,15 @@ with a divider to move.
    renamed, rename, delete asked, follow); Loop A: loopa-sshc's real SSH server (the pane on a typed `ssh`, a
    forged announcement from `cat` ignored, a host key that differs refused, upload, download, the follow).
 
+**As built (2026-12-14):** steps 1 to 6 done on branch sftppane2: the signed word (termsig.c, SSH.EXE, the
+Terminal's check), the pane (rpane.c), the Terminal's View > Files pane (Ctrl+Shift+E) and the saved session's
+"Also open the SFTP file explorer" (Alt+I), the host's test (term-sftp, with tests/host/remoteshim.c) and Loop A's
+(sshc: the word, a forged one, OSC 7, the pane pinned). Differences from the plan above: a menu item and no
+toolbar button (the Terminal has no toolbar: the owner's "menu option and/or toolbar button"); a nonce per word,
+not a rising count (no 64-bit monotonic clock in GLOS; GLOS's OK); files dragged out of the pane come later (a
+drag's data is given when it starts, so a far file would have to be fetched first: it wants Files to take
+sftp:// drops); files dropped on the pane from Files: later too, with that.
+
 ## From toolkit 2
 
 - **Tabs and panes:** tabs that close and reorder; splitters.
