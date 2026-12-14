@@ -739,12 +739,11 @@ static void show_val(const struct val *v)
             prog_choose(p);
         }
     }
-    if (i < nctl) {
-        gui_tabs_set(tabs, ctls[i].page);
-        gui_focus(ctls[i].w);
-    } else if (!strcmp(v->k->section, "open")) {
-        gui_tabs_set(tabs, types_page);
-    }
+    if (i < nctl)                               /* (its page chosen, scrolled to it, the keyboard given it: the toolkit's
+                                                   since the parity plan's P1; it was by hand here) */
+        gui_reveal(ctls[i].w);
+    else if (!strcmp(v->k->section, "open"))
+        gui_reveal(types_list);
 }
 
 /* (M5) The modes read again after Custom Resolutions changed the monitor's list: each Screen list made again, its

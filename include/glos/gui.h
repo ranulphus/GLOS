@@ -275,6 +275,13 @@ void gui_damage(struct gui_widget *w);  /* to be drawn again */
 void gui_damage_rect(struct gui_window *win, const struct gfx_rect *r);
 void gui_relayout(struct gui_window *w);
 void gui_focus(struct gui_widget *w);
+/* (new function; docs/v1/toolkit-parity-plan.md, "Shared ground") w made visible and given the keyboard: the page of
+   tabs holding it chosen (each, where tabs hold tabs), a split folded over it unfolded, each scrolling area round it
+   scrolled to it, then the focus to w (or, if it takes none, to the first widget inside it that does, in Tab's
+   order). The tabs tell GUI_ON_SELECT and the split GUI_ON_CHANGE, as when the user does it. 1: it shows now; 0:
+   something of the app's still hides it (gui_visible off on it or round it, a docked pane put away), and the focus
+   stays where it was. For a field a check refused, a setting found by its name. */
+int gui_reveal(struct gui_widget *w);
 void gui_enable(struct gui_widget *w, int on);
 void gui_visible(struct gui_widget *w, int on);
 void gui_set_text(struct gui_widget *w, const char *text);     /* a label's, a button's, a field's */

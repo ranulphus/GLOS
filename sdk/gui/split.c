@@ -256,6 +256,23 @@ void gui_split_gone(struct gui_widget *w, int which)   /* (dock.c) a pane folded
     SP(w)->nobar = which == 1 || which == 2;
 }
 
+/* (gui_reveal's, core.c) pane, if it is a split's pane folded away (or gone with the bar), unfolded: 1 if it was
+   (the split's GUI_ON_CHANGE told, as when the user unfolds it, for the app to keep its place). */
+int gui_split_show_pane(struct gui_widget *pane)
+{
+    struct split *s;
+    struct gui_widget *a, *b;
+    if (!pane->parent || pane->parent->cls != &split_class)
+        return 0;
+    s = SP(pane->parent);
+    panes(s, &a, &b);
+    if (!((s->fold == 1 && pane == a) || (s->fold == 2 && pane == b)))
+        return 0;
+    gui_split_fold(&s->w, 0);
+    gui_send(&s->w, GUI_ON_CHANGE);
+    return 1;
+}
+
 void gui_split_fold(struct gui_widget *w, int which)
 {
     struct split *s = SP(w);

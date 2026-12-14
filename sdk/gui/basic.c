@@ -1646,6 +1646,24 @@ static int scroll_event(struct gui_widget *w, struct gui_ev *e)
 static const struct gui_class scroll_class = { "scroll", 0, scroll_draw, scroll_event, scroll_measure, scroll_layout,
                                                NULL };
 
+/* The scrolling area p scrolled so that w, inside it, shows (its top, if it is taller than the area): 1 if it moved.
+   As laid out now: the window is laid out again before w's new place is known. */
+static int scroll_to(struct gui_widget *p, struct gui_widget *w)
+{
+    struct scroll *s = (struct scroll *)p;
+    int top = w->r.y - p->r.y, bottom = top + w->r.h, old = s->sb.pos;
+    if (top < 0)
+        s->sb.pos += top;
+    else if (bottom > p->r.h)
+        s->sb.pos += bottom - p->r.h < top ? bottom - p->r.h : top;
+    gui_sb_clamp(&s->sb);
+    if (s->sb.pos == old)
+        return 0;
+    if (p->win)
+        gui_relayout(p->win);
+    return 1;
+}
+
 /* (display modes M9) A widget given the focus inside a scrolling area: scrolled into view (the keyboard reaches
    every row of a page taller than its room). */
 void gui_scroll_reveal(struct gui_widget *w)
@@ -1653,17 +1671,31 @@ void gui_scroll_reveal(struct gui_widget *w)
     struct gui_widget *p;
     for (p = w ? w->parent : NULL; p; p = p->parent)
         if (p->cls == &scroll_class) {
-            struct scroll *s = (struct scroll *)p;
-            int top = w->r.y - p->r.y, bottom = top + w->r.h, old = s->sb.pos;
-            if (top < 0)
-                s->sb.pos += top;
-            else if (bottom > p->r.h)
-                s->sb.pos += bottom - p->r.h < top ? bottom - p->r.h : top;
-            gui_sb_clamp(&s->sb);
-            if (s->sb.pos != old && p->win)
-                gui_relayout(p->win);
+            scroll_to(p, w);
             return;
         }
+}
+
+/* (gui_reveal's, core.c) area, if it is a scrolling area round w, scrolled so that w shows: 1 if it moved. */
+int gui_scroll_show(struct gui_widget *area, struct gui_widget *w)
+{
+    return area->cls == &scroll_class ? scroll_to(area, w) : 0;
+}
+
+/* (gui_reveal's) page, if it is a page of tabs, chosen: 1 if it wasn't (the tabs' GUI_ON_SELECT told, as when the
+   user chooses it). */
+int gui_tabs_show_page(struct gui_widget *page)
+{
+    struct gui_widget *t = page->parent, *c;
+    int i = 0;
+    if (!t || t->cls != &gui_tabs_class)
+        return 0;
+    for (c = t->first; c && c != page; c = c->next)
+        i++;
+    if (!c || ((struct tabs *)t)->at == i)
+        return 0;
+    tabs_go((struct tabs *)t, i);
+    return 1;
 }
 
 struct gui_widget *gui_scroll(struct gui_widget *parent)

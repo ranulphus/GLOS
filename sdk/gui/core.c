@@ -1076,6 +1076,40 @@ void gui_focus_next(struct gui_window *win, int back)
     gui_focus(list[i]);
 }
 
+/* (new function; docs/v1/toolkit-parity-plan.md, "Shared ground") w made visible and given the keyboard: what holds
+   it opened from w outwards (a page of tabs chosen, a split's folded pane unfolded), the window laid out at once, each
+   scrolling area round w scrolled to it (the innermost first), then the focus to w, or to the first widget inside it
+   that takes it. What hides it that is the app's (gui_visible, a docked pane put away) it leaves: 0, the focus where
+   it was. */
+int gui_reveal(struct gui_widget *w)
+{
+    struct gui_window *win = w ? w->win : NULL;
+    struct gui_widget *p, *list[1];
+    int n = 0;
+    if (!win)
+        return 0;
+    for (p = w; p->parent; p = p->parent) {
+        gui_tabs_show_page(p);
+        gui_split_show_pane(p);
+    }
+    if (win->relayout && win->root)             /* (the pages' and panes' places, and what is hidden, are the layout's) */
+        layout_window(win);
+    for (p = w->parent; p; p = p->parent)
+        if (gui_scroll_show(p, w))
+            layout_window(win);
+    if (!gui_visible_in(w))
+        return 0;
+    if (w->cls->flags & GUI_C_FOCUS)            /* (w, if it takes the keyboard, out of Tab's order or not; else the
+                                                   first inside it that does, in Tab's order) */
+        list[n++] = w;
+    else
+        collect(w, list, &n, 1);
+    if (n && usable(list[0]))
+        gui_focus(list[0]);
+    gui_damage(w);
+    return 1;
+}
+
 /* ---- events */
 
 /* The letter or digit of a set 1 key (for Alt and a letter), or 0. */

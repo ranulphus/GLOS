@@ -114,6 +114,12 @@ void gui_tabs_fix(struct gui_widget *tabs);     /* pages came or went other than
 /* ---- split.c */
 void gui_split_gone(struct gui_widget *split, int which);      /* pane 1 or 2 folded away with the bar (0: back) */
 
+/* gui_reveal's (core.c): each 1 if it changed something. */
+int gui_tabs_show_page(struct gui_widget *page);        /* (basic.c) a page of tabs chosen */
+int gui_split_show_pane(struct gui_widget *pane);       /* (split.c) a split's pane folded away unfolded */
+int gui_scroll_show(struct gui_widget *area, struct gui_widget *w);    /* (basic.c) a scrolling area round w scrolled
+                                                   so that w shows (as the window is laid out now) */
+
 /* ---- core.c */
 void gui_adopt(struct gui_widget *w, struct gui_widget *parent);       /* moved, with what is in it, to the end of
                                                    parent's children (another window's too) */
