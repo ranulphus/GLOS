@@ -10497,7 +10497,8 @@ def glwin_case(profile, vcard, card, desk):
             info += " gpuwin-claims=%d" % agent.log().count("GLOS-GPU gpuwin app=")
         # A forced GL hang (the exit's fourth check): TEXCUBE begins a frame and never finishes it; the desktop
         # wants the engine (glos shot), the watchdog ends the program and resets the engine, and GL draws right
-        # again after.
+        # again after. With the engine owned (2.29, the present path's claim: W1b) GLOS never wants it: the shot
+        # comes at once, the program still running, then glos kill ends it and its engine is settled.
         mark = len(agent.log())
         h = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TEXCUBE.EXE --frames 300 --hang --noexit"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -10505,14 +10506,42 @@ def glwin_case(profile, vcard, card, desk):
         while time.time() - t0 < 300 and "HX-TEXCUBE hang" not in agent.log()[mark:]:
             time.sleep(1)
         time.sleep(2)
-        subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        owned = "GLOS-MGA desktop=cpu" in agent.log()[mark:]     # (2.29, W1b: the engine the app's while it holds
+                                                               # the present path; GLOS's drawing the CPU's)
+        t_shot = time.time()
+        shot = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+        t_shot = time.time() - t_shot
+        if owned:
+            # The engine owned: GLOS's shot never wants it, so no watchdog: the shot comes at once from the CPU's
+            # desktop with the program still running, and the program is ended as a user would end it (glos kill),
+            # its engine settled at the handover (mga_handover).
+            alive = h.poll() is None
+            checks["hang-shot"] = shot.returncode == 0 and t_shot < 60 and alive
+            info += " hang-shot=%.0fs" % t_shot
+            t_kill = time.time()
+            seq = re.findall(r'GLOS-AGENT post seq=(\d+) app=\d+ cmd="C:\\TEST\\TEXCUBE\.EXE', agent.log()[mark:])
+            krc = agent.ssh("glos kill %s" % seq[-1])[0] if seq else -1     # (an app's job: by its number; glos
+                                                                            # kill alone ends a DOS job of the VM's)
+            info += " kill=%d/%.0fs" % (krc, time.time() - t_kill)
+            t_kill = time.time()
         try:
             hrc = h.wait(timeout=300)
+            if owned:
+                info += " hang-exit=%.0fs" % (time.time() - t_kill)
         except subprocess.TimeoutExpired:
             h.kill()
             hrc = None
         t = agent.log()[mark:]
-        checks["hang-ended"] = hrc == 255 and "GLOS-GPU watchdog" in t and "reason=gpu-watchdog" in t
+        if owned:
+            t0 = time.time()
+            while time.time() - t0 < 15 and "GLOS-MGA desktop=engine" not in t:     # (the serial log behind)
+                time.sleep(1)
+                t = agent.log()[mark:]
+            info += " hang-rc=%s" % hrc
+            checks["hang-ended"] = hrc == 255 and "GLOS-MGA desktop=engine" in t \
+                and "GLOS-GPU watchdog" not in t and "mga-settle when=handover result=dead" not in t
+        else:
+            checks["hang-ended"] = hrc == 255 and "GLOS-GPU watchdog" in t and "reason=gpu-watchdog" in t
         if tests:
             again = agent.ssh("C:\\TEST\\%s --noexit" % tests[0], timeout=900)[0] == 0
             checks["after-hang"] = again
