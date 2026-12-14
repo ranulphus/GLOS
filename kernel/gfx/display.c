@@ -1652,8 +1652,8 @@ static void pm2_settle(void)
                                                    to the next program, as before. */
     pm2.unblank = 1;
     card_dirty = 1;
-    kprintf("GLOS-DISPLAY permedia2 settled: chipconfig=%08x vc=%08x vclk=%08x put back (blank until the mode set)\n",
-            cc, vc, vclk);
+    kprintf("GLOS-DISPLAY permedia2 settled: found chipconfig=%08x vc=%08x vclk=%08x; snapshot put back (blank until "
+            "the mode set)\n", cc, vc, vclk);   /* (what the program left: DOS-GL read it ambiguously, 2026-12-14) */
 }
 
 /* After the BIOS's mode set that follows a session's end, or GLOS's own: the Permedia 2's RAMDAC as found again
