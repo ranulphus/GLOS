@@ -882,6 +882,9 @@ int gui_prop_add(struct gui_widget *w, const char *name, const char *help, const
 const struct gui_prop *gui_prop_get(struct gui_widget *w, int id);
 void gui_prop_set(struct gui_widget *w, int id, const struct gui_prop *p);
 int gui_prop_changed(struct gui_widget *w);
+void gui_prop_clear(struct gui_widget *w);      /* (new function; docs/v1/toolkit-parity-plan.md 7) every group and
+                                           property gone (an edit under way not kept), to be filled again: another
+                                           widget's properties (gui_props_fill) */
 /* (toolkit 2) A wizard: pages with Back, Next (Finish on the last) and Cancel; GUI_ON_CHANGE when the page shown
    changes, GUI_ON_ACTIVATE on Finish, GUI_ON_CLOSE on Cancel. Each page starts with Next usable. */
 #define GUI_WIZ_STEPS 1                 /* the pages' titles listed down the left */
@@ -1136,7 +1139,9 @@ int gui_wprop_count(const struct gui_wclass *c);
 const struct gui_wprop *gui_wprop_at(const struct gui_wclass *c, int i);
 int gui_wprop_get(struct gui_widget *w, const char *name, char *out, int room);        /* -1: no such property */
 int gui_wprop_set(struct gui_widget *w, const char *name, const char *value);
-void gui_props_fill(struct gui_widget *grid, struct gui_widget *w);   /* a widget's properties in a property grid */
+void gui_props_fill(struct gui_widget *grid, struct gui_widget *w);   /* a widget's properties in a property grid
+                                           (added to what it has: gui_prop_clear first for another widget's); a class
+                                           no resource file describes has the common ones alone */
 int gui_props_apply(struct gui_widget *grid, struct gui_widget *w);   /* (the grid's GUI_ON_CHANGE) to the widget */
 void gui_image_view_set(struct gui_widget *w, const unsigned *rgb, int iw, int ih, int stride);
 int gui_folder_dialog(struct gui_window *owner, const char *title, char *path, int room);     /* (toolkit 2) a

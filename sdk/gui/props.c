@@ -580,3 +580,25 @@ void gui_prop_set(struct gui_widget *w, int id, const struct gui_prop *p)
 }
 
 int gui_prop_changed(struct gui_widget *w) { return PG(w)->changed; }
+
+/* (new function; docs/v1/toolkit-parity-plan.md 7: Controls' grid shows one widget's properties, then another's)
+   Every group and property gone, an edit under way left unkept, for the grid to be filled again. */
+void gui_prop_clear(struct gui_widget *w)
+{
+    struct pgrid *g = PG(w);
+    int i;
+    edit_end(g, 0);
+    if (w->win && w->win->focus == g->edit)
+        gui_focus(w);
+    for (i = 0; i < g->n; i++) {
+        free(g->row[i].help);
+        if (!g->row[i].is_group)
+            free((char *)g->row[i].p.text);
+    }
+    g->n = 0;
+    g->cur = g->top = 0;
+    g->last_group = -1;
+    g->changed = 0;
+    g->sb.pos = 0;
+    gui_damage(w);
+}

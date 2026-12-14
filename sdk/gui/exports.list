@@ -506,3 +506,4 @@ gfx_font_bold                   variable ro 1.0
 gfx_font_mono                   variable ro 1.0
 gui_split_gone                  function    1.0
 gui_reveal                      function    1.0
+gui_prop_clear                  function    1.0

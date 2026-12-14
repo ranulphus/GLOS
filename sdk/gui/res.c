@@ -598,7 +598,9 @@ int gui_save(struct gui_window *win, char *o, int room)
 
 /* ---- a widget's properties in a property grid (props.c): the form designer's and the property grid's one
    description. Filled under two groups, the class's own and the common ones; the app hands each GUI_ON_CHANGE of
-   the grid to gui_props_apply, which sets the widget's property to the grid's value. */
+   the grid to gui_props_apply, which sets the widget's property to the grid's value. A widget of a class no
+   resource file describes (a list, a calendar, a terminal ...) has the common ones alone (the parity plan's P1:
+   Controls shows every widget's; it had none). */
 static int pk_to_grid(int kind)
 {
     return kind == GUI_PK_BOOL ? GUI_PROP_BOOL : kind == GUI_PK_NUMBER || kind == GUI_PK_COMMAND ? GUI_PROP_NUMBER
@@ -610,14 +612,12 @@ void gui_props_fill(struct gui_widget *grid, struct gui_widget *w)
     const struct gui_wclass *c = gui_wclass_of(w);
     int i;
     char v[512];
-    if (!c)
-        return;
     for (i = 0; i < gui_wprop_count(c); i++) {
         const struct gui_wprop *p = gui_wprop_at(c, i);
         struct gui_prop q;
-        if (i == 0)
+        if (i == 0 && c)
             gui_prop_group(grid, c->name);
-        if (i == c->nprops)
+        if (i == (c ? c->nprops : 0))
             gui_prop_group(grid, "Common");
         memset(&q, 0, sizeof q);
         p->get(w, v, sizeof v);
@@ -633,7 +633,7 @@ int gui_props_apply(struct gui_widget *grid, struct gui_widget *w)    /* (on the
 {
     const struct gui_wclass *c = gui_wclass_of(w);
     int id = gui_prop_changed(grid);
-    const struct gui_wprop *p = c ? gui_wprop_at(c, id) : NULL;
+    const struct gui_wprop *p = gui_wprop_at(c, id);   /* (c NULL: the common ones) */
     const struct gui_prop *q = gui_prop_get(grid, id);
     char v[32];
     if (!p || !q)
