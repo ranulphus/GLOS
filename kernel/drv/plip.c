@@ -28,6 +28,7 @@
 #include "io.h"
 #include "kprintf.h"
 #include "lpt.h"
+#include "mm.h"
 #include "plip.h"
 #include "sched.h"
 #include "timer.h"
@@ -47,7 +48,9 @@ static struct {
     volatile u8 woke;
     struct waitq wq;
     void (*kick)(void);
-    u8 tx[NFRAMES][FRAME], rx[NFRAMES][FRAME];
+    u8 (*tx)[FRAME], (*rx)[FRAME];      /* NFRAMES each: one block from the heap at the first plip_open, kept (in
+                                           the kernel's image they took 6 of its 768 pages, for a cable few PCs
+                                           have: its one page table; the diet, 2026-12-14) */
     u16 txlen[NFRAMES], rxlen[NFRAMES];
     volatile u32 txh, txt, rxh, rxt;    /* (h: put by the one side; t: taken by the other) */
     u8 tx_tries;
@@ -232,6 +235,15 @@ int plip_open(u32 lpt, void (*kick)(void))
         return -2;
     if (lpt < 1 || lpt > 3)
         return -1;
+    if (!pl.tx) {                               /* (nothing touches the rings until pl.on, below) */
+        u8 (*b)[FRAME] = kmalloc(2 * NFRAMES * FRAME);
+        if (!b) {
+            kprintf("GLOS-WARN plip no-memory bytes=%u\n", 2 * NFRAMES * FRAME);
+            return -4;
+        }
+        memset(b, 0, 2 * NFRAMES * FRAME);
+        pl.tx = b, pl.rx = b + NFRAMES;
+    }
     base = (u16)(vm_rd8(0x408 + 2 * (lpt - 1)) | (u16)vm_rd8(0x409 + 2 * (lpt - 1)) << 8);     /* the BIOS's */
     if (base != 0x378 && base != 0x278 && base != 0x3BC)
         base = usual[lpt - 1];

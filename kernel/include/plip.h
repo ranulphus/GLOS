@@ -14,8 +14,8 @@ struct plip_counts {
     u32 irqs;
 };
 
-int plip_open(u32 lpt, void (*kick)(void));     /* LPT1 to 3 taken from DOS: 0; -1 no port there; -2 in use.
-                                                   kick: a frame has come (any context) */
+int plip_open(u32 lpt, void (*kick)(void));     /* LPT1 to 3 taken from DOS: 0; -1 no port there; -2 in use;
+                                                   -4 no memory for the rings. kick: a frame has come (any context) */
 void plip_close(void);                  /* the port DOS's again (any context) */
 int plip_send(const u8 *frame, u32 len);        /* a frame to go: 0, or -1 (the ring is full, or the link is off) */
 u32 plip_recv(u8 *frame, u32 room);     /* a frame that came: its length, 0 none */
