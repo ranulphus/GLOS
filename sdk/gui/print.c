@@ -9,7 +9,8 @@
  * The job: the text copied, laid out (prtfmt.c) and written to the port's DOS device or the file by DOS, unbuffered,
  * 32 bytes at a time (the system VM's DOS is every app's, one call at a time), on a worker's thread (a printer that is slow, or waits for paper, holds only that);
  * the owner shows the page and Cancel while it lasts (GUI_TASK_DIALOG). A cancelled job's page is ended (CR LF FF)
- * so the paper isn't left half way. A write that fails is explained by the port's state (gui_printer_state). */
+ * so the paper isn't left half way. A write that fails is explained by the port's state (gui_printer_state:
+ * prtstate.c, apart, so that an app that only shows the ports' state isn't linked with the dialog and the job). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,48 +22,11 @@
 #define CHUNK 32                        /* (bytes a DOS write: the system VM's DOS calls are made one at a time, every
                                            app's, and a write to a busy printer holds them while it waits) */
 
-static int printers(struct glos_sys_printer *lp, int room)
-{
-    unsigned len = 0, count = 0;
-    if (glos_sys_stat(GLOS_STAT_PRINTERS, lp, (unsigned)(room * (int)sizeof lp[0]), &len, &count) != 0
-        && count == 0)
-        return 0;                               /* (a GLOS before 2.25: none known) */
-    return (int)count;
-}
-
-static const char *state_words(const struct glos_sys_printer *p)
-{
-    switch (p->state) {
-    case GLOS_PRINTER_READY: return GUI_T("ready");
-    case GLOS_PRINTER_BUSY: return GUI_T("busy");
-    case GLOS_PRINTER_PAPER: return GUI_T("out of paper, or not connected");
-    case GLOS_PRINTER_OFFLINE: return GUI_T("off line, or switched off");
-    case GLOS_PRINTER_FAULT: return GUI_T("reporting an error");
-    case GLOS_PRINTER_HELD: return !strcmp(p->holder, "plip") ? GUI_T("in use by the PLIP network") : GUI_T("in use");
-    }
-    return GUI_T("in a state GLOS doesn't know");
-}
-
-int gui_printer_state(unsigned port, char *text, int room)
-{
-    struct glos_sys_printer lp[3];
-    int i, n = printers(lp, 3);
-    for (i = 0; i < n; i++)
-        if (lp[i].port == port) {
-            if (text && room > 0)
-                snprintf(text, (size_t)room, "%s", state_words(&lp[i]));
-            return (int)lp[i].state;
-        }
-    if (text && room > 0)
-        text[0] = 0;
-    return -1;
-}
-
 void gui_print_defaults(struct gui_print *p)
 {
     struct glos_sys_printer lp[3];
     memset(p, 0, sizeof *p);
-    if (printers(lp, 3) > 0)
+    if (gui_printers_read(lp, 3) > 0)
         snprintf(p->to, sizeof p->to, "LPT%u", lp[0].port);
     else
         snprintf(p->to, sizeof p->to, "%sPRINT.TXT", glos_boot_root());
@@ -154,14 +118,14 @@ int gui_print_dialog(struct gui_window *owner, struct gui_print *p)
     int i, port = gui_print_port(p->to), chosen = -1;
     memset(&D, 0, sizeof D);
     D.p = p;
-    D.n = printers(D.lp, 3);
+    D.n = gui_printers_read(D.lp, 3);
     D.win = gui_window(GUI_T("Print"), 380, 0, GUI_W_DIALOG);
     D.win->owner = owner;
     box = gui_vbox(D.win->root, 6, 8);
     form = gui_form(box);
     D.where = gui_choice(gui_row(form, GUI_T("&Printer:"), NULL), 30);
     for (i = 0; i < D.n; i++) {
-        snprintf(t, sizeof t, "LPT%u (%s)", D.lp[i].port, state_words(&D.lp[i]));
+        snprintf(t, sizeof t, "LPT%u (%s)", D.lp[i].port, gui_printer_words(&D.lp[i]));
         gui_choice_add(D.where, t);
         if (D.lp[i].port == (unsigned)port)
             chosen = i;
@@ -218,7 +182,7 @@ struct job {
 static int printing_on(unsigned port)  /* a program has the port (lpt.c's hold: another's, when ours failed) */
 {
     struct glos_sys_printer lp[3];
-    int i, n = printers(lp, 3);
+    int i, n = gui_printers_read(lp, 3);
     for (i = 0; i < n; i++)
         if (lp[i].port == port)
             return lp[i].printing != 0;

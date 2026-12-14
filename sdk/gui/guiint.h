@@ -177,6 +177,10 @@ void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w,
 void *gui_vtree_ctx(struct gui_widget *w);
 void gui_vlist_sort_show(struct gui_widget *w, int col, int down);
 
+/* prtstate.c's, for print.c: the PC's parallel ports (at most room), and a port's state in words ("ready") */
+int gui_printers_read(struct glos_sys_printer *lp, int room);
+const char *gui_printer_words(const struct glos_sys_printer *p);
+
 /* rich.c */
 void gui_rdoc_drop_last(struct gui_rdoc *d);
 int gui_rdoc_last_empty(const struct gui_rdoc *d);
