@@ -97,6 +97,33 @@ int main(void)
         CHECK(at_end * 50 < reads);
         printf("vpit_test: 1000 Hz: %u interrupts in 2 s, %u of %u reads at the end\n", total, at_end, reads);
     }
+    /* (ROSS, 2026-12-14) A measure 8% ahead of the tick's own counting (the 486's, by channel 2), mode 2 at 1193:
+       the BIOS's tick count (every interrupt, early or the tick's) and the count together - uclock's view - never
+       go back, and the interrupts stay 1000 a second. Before given() a period given early was given again, or read
+       as still to come after the tick, and uclock stepped back (CLOCKMON in a 486's machine: 11 to 15 in 30 s). */
+    vpit_control(&p, 0x34);
+    vpit_write(&p, 1193 & 0xFF, t);
+    vpit_write(&p, 1193 >> 8, t);
+    {
+        unsigned long bios = 0, last = 0, v;
+        unsigned k, f, c, backs = 0;
+        for (k = 0; k < 2048; k++) {
+            bios += vpit_tick(&p, ++t);
+            for (f = 100; f < 1165; f += 200) {
+                vpit_fine(&p, f * 108 / 100);
+                bios += vpit_due(&p);
+                vpit_control(&p, 0x00);
+                c = vpit_read(&p);
+                c |= (unsigned)vpit_read(&p) << 8;
+                v = bios * 1193 + (1193 - c);
+                backs += v < last;
+                last = v;
+            }
+        }
+        CHECK(backs == 0);
+        CHECK(bios >= 1995 && bios <= 2005);
+        printf("vpit_test: measure 8%% ahead: %lu interrupts in 2 s, %u steps back\n", bios, backs);
+    }
     printf("vpit_test: %d failures\n", fails);
     return fails != 0;
 }

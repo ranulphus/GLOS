@@ -20,20 +20,26 @@ void vpit_fine(struct vpit *p, u32 counts) { p->fine = counts; p->hold = 0; }
 
 void vpit_hold(struct vpit *p) { p->hold = 1; }
 
+/* (ROSS, 2026-12-14) The periods given already and not yet counted by a tick: early ones since it, and those carried
+   from before it (a measure ahead of the tick's own counting, as the 486's by channel 2 is). Both are past for the
+   BIOS's tick count, so neither is given again (vpit_due) nor read as still to come (count). */
+static u32 given(const struct vpit *p) { return p->early + p->carry; }
+
 u32 vpit_due(struct vpit *p)
 {
-    u32 n, d;
+    u32 n, g, d;
     if (p->hold)
         return 0;
     n = (p->acc + p->fine) / p->reload;
-    if (n <= p->early)
+    g = given(p);
+    if (n <= g)
         return 0;
-    d = n - p->early;
-    p->early = n;
+    d = n - g;
+    p->early += d;
     return d;
 }
 
-int vpit_wraps(const struct vpit *p) { return !p->hold && (p->acc + p->fine) / p->reload > p->early; }
+int vpit_wraps(const struct vpit *p) { return !p->hold && (p->acc + p->fine) / p->reload > given(p); }
 
 u32 vpit_tick(struct vpit *p, u32 now)
 {
@@ -77,6 +83,12 @@ static u16 count(const struct vpit *p)
     if (p->hold)                                /* (N6g.6b, vpit_hold: another thread's read while the period's
                                                    interrupt is owed: its end, so the BIOS's tick is never behind) */
         c = p->reload - 1;
+    else if (c / p->reload < given(p))         /* (ROSS, 2026-12-14) a period given before the measure reached it
+                                                   (a tick's counting behind the measure that gave it, the 486's):
+                                                   at that period's start until the measure catches up, never back
+                                                   before it - the BIOS's tick has counted it (CLOCKMON in a 486's
+                                                   machine: uclock 11 to 15 steps back in 30 s without this) */
+        c = 0;
     else                                        /* (2026-12-14) past the period's end: wrapped, as a PIT's count
                                                    does, its interrupt given at once by the caller (vpit_due) so
                                                    that the BIOS's tick isn't behind it. Until then (2026-12-10's
