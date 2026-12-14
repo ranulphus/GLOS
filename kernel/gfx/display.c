@@ -1620,6 +1620,19 @@ static void pm2_settle(void)
     if (!pm2.taken)
         return;
     cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040), memcfg = pm2_rd(0x10C0);
+    {
+        /* (2026-12-14, bench E) Is the chip answering? After a restore's BIOS mode set it answered reads with values
+           that changed from read to read (MemConfig 00000768, 00bd0752, 00420741; masks 007e074f, 00000743): nothing
+           it said could be trusted, and the guard wrote the PLL and MemConfig onto it. So first: ChipConfig as
+           found but for the SVGA bits a program sets itself (22h, put back below; DOS-GL's suggestion), and a
+           differing MemConfig the same on three more reads. Else nothing is written: a power cycle is the cure. */
+        u32 r1 = pm2_rd(0x10C0), r2 = pm2_rd(0x10C0), r3 = pm2_rd(0x10C0);
+        if (((cc ^ pm2.cc) & ~0x22u) || cc == 0xFFFFFFFFu || r1 != memcfg || r2 != memcfg || r3 != memcfg) {
+            kprintf("GLOS-WARN permedia2 not answering: chipconfig=%08x (found %08x) memconfig reads %08x %08x %08x "
+                    "%08x (nothing written; a power cycle)\n", cc, pm2.cc, memcfg, r1, r2, r3);
+            return;
+        }
+    }
     if (memcfg != pm2.memcfg)                   /* (its memory clock raised and not put back: first, whatever else) */
         pm2_mclk_back(memcfg);
     if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
