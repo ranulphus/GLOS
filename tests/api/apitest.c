@@ -4256,7 +4256,7 @@ static int machine_mode(int hold)
         t0 = _farpeekl(_dos_ds, 0x46C), ms0 = glos_ticks();
         e = glos_net_resolve("nobody.example", 1500, &addr);
         t1 = _farpeekl(_dos_ds, 0x46C), ms1 = glos_ticks();
-        glos_setting_set("net", "dns", set ? old : "", &when, 0, 0);
+        glos_setting_set("net", "dns", set ? old : 0, &when, 0, 0);    /* (unset if it was: not "", ROSS 12-14) */
         check("m-resolve-wait", e == GLOS_E_NET_TIMEOUT && t1 - t0 >= 22 && t1 - t0 <= 36 && ms1 - ms0 >= 1400
               && ms1 - ms0 <= 3500, "r=%d ticks=%lu ms=%u", e, t1 - t0, ms1 - ms0);
     }
