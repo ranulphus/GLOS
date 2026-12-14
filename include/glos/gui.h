@@ -166,6 +166,9 @@ struct gui_widget {
                                            on_command is told it */
     int (*keys)(struct gui_widget *w, struct gui_ev *e);        /* (phase F) the app's, asked before the widget for
                                            each key it would have (gui_keys): 1: taken */
+    unsigned spare[8];                  /* (the shared toolkit, docs/v1/shared-toolkit-plan.md 5.4) 0: room for the
+                                           fields a later toolkit adds, taken from the front, so that an app's own
+                                           widget class (gui_new), its fields after these, keeps its layout */
 };
 
 /* ---- windows */

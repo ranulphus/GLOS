@@ -4,7 +4,7 @@
 #   struct NAME RULE SIZE      grow-at-end, filled-by-callback, frozen; opaque (no size)
 #       MEMBER OFFSET SIZE     bytes; an unnamed structure's members as ITS.MEMBER
 
-struct gui_widget grow-at-end 104
+struct gui_widget grow-at-end 136
     cls                      0     4
     win                      4     4
     parent                   8     4
@@ -28,6 +28,7 @@ struct gui_widget grow-at-end 104
     name                    92     4
     cmd                     96     4
     keys                   100     4
+    spare                  104    32
 
 struct gui_window grow-at-end 1148
     next                     0     4
