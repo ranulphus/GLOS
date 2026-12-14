@@ -885,13 +885,6 @@ struct gui_term_cb {
     /* (N6e) GLOS's machine's program went into a graphics mode (on 1: ESC ] 7801 ; gfx ; id ; mode ; w ; h: JOB's
        FRAME has its picture, gui_term_picture shows it) or back to text (on 0). May be 0. */
     void (*gfx)(struct gui_widget *w, int on, unsigned id, const char *mode, int px_w, int px_h);
-    /* (2026-12-13, the SFTP pane) GLOS's SSH.EXE said where it logged in, or that it ended: what follows
-       "ESC ] 7801 ;" as sent ("ssh;c=..;host=..;...;mac=.." or "ssh-end;c=..;mac=.."). Anything in the tab can
-       print one: the app believes it only with a right MAC (docs/v1/apps/term.md). May be 0. */
-    void (*ssh)(struct gui_widget *w, const char *fields);
-    /* (2026-12-13) the shell's folder (OSC 7), its path decoded: absolute, at most 512 bytes. A path only: the host
-       it named isn't said. May be 0. */
-    void (*folder)(struct gui_widget *w, const char *path);
 };
 struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept);
 /* (N6e) A picture shown in place of the text (rgb: px_w by px_h 0x00RRGGBB, the app's, kept until another or NULL:
@@ -900,6 +893,13 @@ struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept);
 void gui_term_picture(struct gui_widget *w, const unsigned *rgb, int px_w, int px_h);
 void gui_term_cell(struct gui_widget *w, int *cw, int *ch);     /* (N6e) a character cell's pixels in its font */
 void gui_term_callbacks(struct gui_widget *w, const struct gui_term_cb *cb);
+/* (2026-12-13, the SFTP pane; a function of its own, not gui_term_cb's: an app's structure stays as it is,
+   docs/v1/shared-toolkit-plan.md 5.4) ssh: GLOS's SSH.EXE said where it logged in, or that it ended: what follows
+   "ESC ] 7801 ;" as sent ("ssh;c=..;host=..;...;mac=.." or "ssh-end;c=..;mac=.."); anything in the tab can print
+   one, so the app believes it only with a right MAC (docs/v1/apps/term.md). folder: the shell's folder (OSC 7), its
+   path decoded, absolute, at most 512 bytes (the host it named isn't said). Either may be 0. */
+void gui_term_watch(struct gui_widget *w, void (*ssh)(struct gui_widget *w, const char *fields),
+                    void (*folder)(struct gui_widget *w, const char *path));
 /* (phase F) A terminal's own look: colours (0xRRGGBB) for the text and the ground its program leaves as they
    are, in place of the theme's (on 0: the theme's again); its own text, a monospaced font of gui_font_get's
    (NULL: the UI's, in the theme's size). Another size of text is another number of columns and rows. */

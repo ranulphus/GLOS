@@ -95,7 +95,7 @@ with a divider to move.
   anywhere it could have been kept) an old C. The secret never leaves the PC (SSH.EXE forwards no environment)
   and is never printed; the session log (sesslog) drops OSC 7801 so no file holds a signed one either.
   Needs: the job API's shell start with variables of the caller's (API 2.29; the start that has none, as now,
-  stays). The terminal widget only hands the announcement up (gui_term_cb's ssh); the Terminal checks it
+  stays). The terminal widget only hands the announcement up (gui_term_watch's ssh); the Terminal checks it
   (BearSSL's HMAC, compared in constant time; the count 64 bits wide, so no wrap), keeping the toolkit free of
   keys and hashes.
 - **SSH.EXE still drops every OSC 7801 in the remote's stream** (split across reads too), so the far side can't
@@ -133,7 +133,7 @@ with a divider to move.
 **Steps:**
 1. GLOS: the job API's shell start with variables (a minor API bump). Mine: the safe-name function (shared by
    Files' downloads and the pane) with host tests of every device name and case.
-2. vt.c: OSC 7801;ssh and ssh-end handed up as sent (gui_term_cb's ssh), OSC 7's path (gui_term_cb's folder);
+2. vt.c: OSC 7801;ssh and ssh-end handed up as sent (gui_term_watch's ssh), OSC 7's path (gui_term_watch's folder);
    an OSC longer than the terminal takes ignored whole, never cut short; sesslog drops OSC 7801; host tests
    (percent-escapes, relative, NUL, control and over-long paths, ssh and ssh-end kept, another 7801 not).
    The Terminal's check (HMAC, the rising C, forged, replayed, a wrong key) is tested in step 5.

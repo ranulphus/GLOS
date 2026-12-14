@@ -35,6 +35,8 @@ struct term {
     int pic_w, pic_h;
     struct gui_sb sb;
     struct gui_term_cb cb;
+    void (*on_ssh)(struct gui_widget *w, const char *fields);  /* (2026-12-13: gui_term_watch's) */
+    void (*on_folder)(struct gui_widget *w, const char *path);
 };
 
 #define TM(w) ((struct term *)(w))
@@ -256,13 +258,13 @@ void gui_term_feed(struct gui_widget *w, const void *data, int n)
     }
     if (vt->ssh_set) {                          /* (2026-12-13) SSH.EXE's word: the app checks it */
         vt->ssh_set = 0;
-        if (t->cb.ssh && !t->ended)
-            t->cb.ssh(w, vt->ssh);
+        if (t->on_ssh && !t->ended)
+            t->on_ssh(w, vt->ssh);
     }
     if (vt->folder_set) {                       /* (2026-12-13) the shell's folder (OSC 7) */
         vt->folder_set = 0;
-        if (t->cb.folder && !t->ended)
-            t->cb.folder(w, vt->folder);
+        if (t->on_folder && !t->ended)
+            t->on_folder(w, vt->folder);
     }
     if (vt->gfx_set) {                          /* (N6e) GLOS's machine's program in a graphics mode, or out */
         int set = vt->gfx_set;
@@ -558,6 +560,12 @@ struct gui_widget *gui_terminal(struct gui_widget *parent, int lines_kept)
     t->vt->gone = line_gone;
     t->vt->gone_ctx = t;
     return &t->w;
+}
+
+void gui_term_watch(struct gui_widget *w, void (*ssh)(struct gui_widget *w, const char *fields),
+                    void (*folder)(struct gui_widget *w, const char *path))
+{
+    TM(w)->on_ssh = ssh, TM(w)->on_folder = folder;
 }
 
 void gui_term_callbacks(struct gui_widget *w, const struct gui_term_cb *cb)
