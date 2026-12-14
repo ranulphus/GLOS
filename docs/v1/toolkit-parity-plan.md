@@ -914,7 +914,7 @@ follows, and an override by role follows too.
   large-text setting) or, with scaled fonts, pixels. The smoothing lists for all three sizes are kept loaded, and
   a scope switches the list (a pointer).
 - **A contrast theme** (GLOS_THEME_CONTRAST, Synthwave): a style's literal colours and pictures give way to the
-  theme's roles (question 4). Roles still apply.
+  theme's roles (decision 4). Roles still apply.
 - **8 bits:** literal colours are drawn as the palette's nearest, as today; pictures through gfx's conversion.
 
 **Parts:**
@@ -1019,7 +1019,7 @@ toolkit's About box, with the credits it adds (dialog.c's `toolkit_credits`).
     corner misses), toggles;
   - `controls-owner.txt`: owner-drawn rows, cells, combo items, tab titles and menu items, measured heights;
   - `controls-styles-themes.txt`: the same page in the four themes, the base theme's widgets changing and the
-    literal colours not (Synthwave: given way, per question 4);
+    literal colours not (Synthwave: given way, per decision 4);
   - `calc.txt`, `calc-sci.txt`, `calc-prog.txt`, `player.txt`, `games.txt`, `tour.txt`, `help-tour.txt` and the
     About shots change by design (said in the step);
   - every other app's goldens unchanged: the scope must not touch an unstyled window's pixels.
@@ -1040,7 +1040,7 @@ toolkit's About box, with the credits it adds (dialog.c's `toolkit_credits`).
   - **Fonts:** the smoothing lists switched by scope must stay right at 16 and 32 bits (the scripts at 16 and 32
     bits show it).
   - **Styles invite colours that fail the contrast rules:** Controls' page and the review of each landing app
-    check text against its ground (Synthwave's 7:1 kept by question 4).
+    check text against its ground (Synthwave's 7:1 kept by decision 4).
 
 ## 7. Controls (apps/controls, CONTROLS.EXE)
 
@@ -1068,7 +1068,7 @@ GUITEST (tests/dos/guitest.c, 3,211 lines, 40 modes) stays the fixture for the t
 pages that duplicate Controls' may go later, with their scripts moved.
 
 **Installed with GLOS** (Loop A needs it on every case anyway), in the Start menu beside the developer's tools
-(question 5). Its name differs from the Control Panel's CONTROL.EXE by one letter: the Start menu calls them
+(decision 5). Its name differs from the Control Panel's CONTROL.EXE by one letter: the Start menu calls them
 "Controls (toolkit reference)" and "Control Panel".
 
 **Cost:** about 2,500 lines (30 KB, its own), grown a page per step. The base is step P1.
@@ -1132,22 +1132,19 @@ unit tests; "Loop A" its cases. Steps that change existing pictures say so.
   during S, V, G and B. M2-M5 need nothing from S-B but use S3's pictures for the area's ground if there.
 - **Rich text (R) depends only on S5** (Write's font combo) and is otherwise free. It is last because it is the
   largest, and nothing else waits for it. R1 can move up if the owner wants scaled fonts in styles sooner
-  (question 1).
+  (decision 1).
 - **Controls grows with every step:** each step's page is part of that step.
 
-## Open questions for the owner
+## The owner's decisions (2026-12-14)
 
-1. **Write's fonts:** the twelve TrueType faces GLOS already installs (Liberation Sans, Serif, Mono in four styles,
-   PDFFONTS.DAT) at any size, rasterised by the toolkit (recommended). That also gives per-control fonts any size,
-   and real italic wherever an app asks for it. The other answer is the UI's bitmap faces at three sizes: no
-   serif, no real italic.
-2. **Write's printing:** GLOS prints text only (parallel ports, the DOS code page). Recommended: Write prints its
-   text without its formats now, and formatted printing (a raster to ESC/P or PCL printers) is a plan of its own
-   later. The other answer is formatted printing as part of this work.
-3. **Handing files to a running copy (5.6):** recommended in this work (the GLOS session's API, step M6), since
-   without it MDI is reached only from each app's File > Open. The other answer is later, on its own.
-4. **A contrast theme over apps' own looks:** recommended that Synthwave (GLOS_THEME_CONTRAST) overrides apps'
-   literal colours and background pictures with its roles, so its 7:1 holds everywhere. The other answer leaves
-   apps' styles as they are in every theme.
-5. **Controls installed with every GLOS,** in the Start menu (recommended: it is also Loop A's golden test), or
-   only with the SDK's package.
+Asked with the plan's recommendations; the owner took each of them.
+
+1. **Write's fonts:** the twelve TrueType faces GLOS already installs (Liberation Sans, Serif and Mono in four
+   styles, PDFFONTS.DAT), at any size, rasterised by the toolkit. Per-control fonts get them too.
+2. **Write's printing:** its text without its formats now. Formatted printing (a raster for ESC/P and PCL printers)
+   is a plan of its own later.
+3. **Handing files to a running copy (5.6):** in this work, as step M6 (the GLOS session's API, 2.31).
+4. **A contrast theme over apps' own looks:** Synthwave (GLOS_THEME_CONTRAST) overrides apps' literal colours and
+   background pictures with its roles, as Windows' high contrast does. This one wasn't asked: it is the
+   conventional answer, and the owner was told it was taken.
+5. **Controls** is installed with every GLOS, in the Start menu.
