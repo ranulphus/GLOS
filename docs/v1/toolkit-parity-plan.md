@@ -1170,3 +1170,82 @@ Asked with the plan's recommendations; the owner took each of them.
    background pictures with its roles, as Windows' high contrast does. This one wasn't asked: it is the
    conventional answer, and the owner was told it was taken.
 5. **Controls** is installed with every GLOS, in the Start menu.
+
+## As built (P1, 2026-12-14)
+
+Step P1 on branch parity-p1 (from deskstack: main with the shared toolkit's S0 and S1 and the size grip).
+
+**Controls** (apps/controls, CONTROLS.EXE; docs/v1/apps/controls.md): fifteen pages, every family section 7 names
+that today's toolkit has. Buttons and checks; Text fields; Numbers, dates, times; Lists and trees (the list, the
+tree, the virtual list, the tiles); Tabs and panes (tabs, the splitter, docking); Rich text (the view and the chat
+view); Code; Terminal; Canvas and pictures (the canvas, a picture, the canvas view, the picture view); Meters and
+graphs; Calendar and colours; Property grid; Wizard; Dialogs (each standard dialog from a button, the tour and
+background work's dialog among them); Menus and bars (a window of its own with the three, a pop-up menu, a context
+menu). Left out until their steps: templates and checks (V2, V3), the grid's editing (G1-G3), binding (B1-B3), MDI
+(M2), styles (S1-S4), owner-drawing (S5), the rich-text editor (R4). Not shown although the toolkit has them: the
+preview surface (`gui_preview`, another program's window: a page of its own when a program worth embedding ships
+with it) and the undo history's list (`gui_undo_list`, with the app's own undo: a later page with an editor's
+history). 1,528 lines of C (the plan's 2,500 were for every page); CONTROLS.EXE 850,478 bytes as built, 649,216
+shipped (CALC.EXE 619,378 and 444,416); its own code and read-only data 68,688 bytes (the snippets 43,362 of them:
+the pages' code as text) and 104,656 of bss (the pictures' pixels, most of it).
+
+- **The page:** a split, the widgets over the grid and the code (the second pane 146 pixels high, kept as the
+  window grows), the grid and the code side by side in a second split; "Properties of" (a choice) says which widget
+  the grid shows. In a 620 by 430 window the code is about 220 pixels wide, in the small monospaced font.
+- **The snippets:** `tools/mksnips.py` cuts each page's code from apps/controls' sources between a line
+  `/* CONTROLS: name */` and a line `/* CONTROLS: end */` (several parts of a name joined in the files' order; each
+  part's shared indent taken off) into `build/controls/snips.h`; a mark inside a part, an end with none open, a part
+  left open, an empty one, or a mark that isn't a line of its own stops the build. Copy Code reads the clipboard back,
+  and the scripts check it was the page's code.
+- **Find a widget** (Ctrl+F) is the app's use of `gui_reveal`.
+
+**`ext` in `gui_widget`:** the first spare word (`unsigned spare[8]` became `struct gui_ext *ext; unsigned
+spare[7]`; abi.txt by `mkshlib.py --write-abi`, struct gui_ext opaque in sdk/gui/abi.c). struct gui_ext
+(sdk/gui/guiint.h) holds nothing yet (`int unused`, as C wants a member): the parts come with S1, V3, B1 and S5.
+`gui_ext_of(w)` makes it on first want; the widget's destroy frees it. Since gui_widget already had its spare words
+(S1), "the last field before the spare words" and "a spare word" are the same field.
+
+**`gui_reveal(w)`** (core.c; exports.list 1.0): from w outwards, each page of tabs holding it chosen
+(`gui_tabs_show_page`, basic.c) and each split's pane folded over it unfolded (`gui_split_show_pane`, split.c: a pane
+gone with its bar too); the window laid out at once (a page's places, and what is hidden, are the layout's); each
+scrolling area round it scrolled to it, the innermost first (`gui_scroll_show`, basic.c, gui_scroll_reveal's code
+now shared); then the keyboard to w, or to the first widget inside it that takes it. The tabs say GUI_ON_SELECT and
+the split GUI_ON_CHANGE, as when the user does it. 1, or 0 when the app's own hiding (gui_visible, a docked pane put
+away) still hides it, the focus left. The Control Panel's `show_val` calls it (its page chosen, the Display and
+Programs pages scrolled, the focus given: by hand before, and its focus scrolled before the page was laid out); a
+refused kind of file reveals the File Types page's list.
+
+**Toolkit gaps Controls found, fixed in the toolkit:**
+
+1. **The property grid couldn't be emptied:** `gui_prop_clear(grid)` (new function, exports.list 1.0), for another
+   widget's properties.
+2. **`gui_props_fill` gave nothing** for a widget of a class no resource file describes (a list, a calendar, the
+   terminal: most of the widgets): it gives the common ones (Name, Width, Height, Grow, Enabled, Visible, Tip, Id,
+   Command) now, and `gui_props_apply` sets them; a described class with none of its own (Tabs, Form) no longer
+   shows an empty group.
+3. **The code editor had no read-only mode,** and kept Tab (a keyboard user couldn't leave it): `GUI_CODE_READONLY`
+   (gui_code_style): no key changes the text, Tab goes on, Enter to the window's default button, `gui_code_command`
+   refuses cut, paste, delete and undo.
+4. **`gui_tour` keeps its steps** (it doesn't copy them): said in gui.h now (Controls' tour crashed with them on
+   the stack).
+
+**Scripts:** tests/gui/controls-buttons, -text, -numbers, -lists, -tabs, -rich, -code, -terminal, -canvas, -meters,
+-calendar, -props, -wizard, -dialogs, -menus and -find (`make gui-goldens`, 8, 16 and 32 bits); each by keys first,
+with `said` and `expect` lines; the Buttons, Text and Numbers scripts change properties in the grid, Find hides a
+widget by it. control-reveal: the Control Panel's refused value on a page not shown, revealed.
+tests/host/reveal_test.c (`make host-test`): gui_reveal and ext. Loop A: CONTROLS in NATIVE_APPS (written, not
+run).
+
+**What the plan left open or got wrong:**
+
+- **"Beside the developer's tools":** the Start menu has none yet (GLOS's own apps are one list,
+  apps/files/files.c, and the menu lists entries by their first letters): Controls is the list's last entry,
+  "Controls (toolkit reference)", with Disk Tools' icon kind. When the IDE comes they can be a group.
+- **Alt and a letter in a window with a menu bar** go to the menu first (menu.c), so a page's widgets can't use F or
+  H (Controls' File and Help). The wizard's Finish is "&Finish": in any window with a File menu its letter opens the
+  menu (Enter still finishes). Recorded, not changed: a later look at the wizard's letters.
+- **The property grid's "resource properties"** are only the nineteen classes res.c describes; a list's columns, a
+  slider's style or a calendar's range aren't properties yet. Item 6's S6 (resource properties for styles) is the
+  place to grow them.
+- **The three parts at 640 by 480** are tight: the code is narrow, and the widgets' part scrolls on the taller pages
+  (Buttons, Text, Lists, Tabs, Dialogs, Menus). A page may fold the grid and the code away (End on the bar).
