@@ -646,11 +646,24 @@ static void streams_gone(struct ssh_chan *ch)
         }
 }
 
+/* glos shot's and glos rec's piece of a picture's file (SHOT_PIECE, 24 KB): one for both, from the heap the first
+   time either is asked for and kept. Each turn fills it and writes or copies it out before it returns, and both
+   turn on this thread alone. (Two static ones took 12 of the kernel image's 768 pages: its one page table; the
+   diet, 2026-12-14.) */
+static u8 *shot_buf;
+
+static u8 *shot_piece(void)
+{
+    if (!shot_buf)
+        shot_buf = kmalloc(SHOT_PIECE);
+    return shot_buf;
+}
+
 /* glos shot: the capture is the VM thread's (kernel/dos/shot.c); then the
    file, a piece at a time. */
 static int shot_turn(struct ssh_chan *ch, void *arg)
 {
-    static u8 piece[SHOT_PIECE];
+    u8 *piece = shot_buf;                       /* (there: the command asked for it) */
     struct shot *sh = arg;
     int st = shot_poll(sh);
     u32 n = 1;
@@ -693,7 +706,7 @@ struct rec {
 
 static int rec_turn(struct ssh_chan *ch, void *arg)
 {
-    static u8 piece[SHOT_PIECE];
+    u8 *piece = shot_buf;                       /* (there: the command asked for it) */
     struct rec *r = arg;
     u32 now = timer_ticks(), n;
     char line[64];
@@ -804,10 +817,10 @@ static void rec_cmd(struct ssh_chan *ch, const char *args)
         p += 10;
         secs = number(&p, &v) == 0 ? (u32)v : 0;
     }
-    if (!r || !fps || fps > 30) {
+    if (!r || !shot_piece() || !fps || fps > 30) {
         if (r)
             kfree(r);
-        say(ch, 1, !r ? "glos rec: no memory\n" : "glos rec: --fps 1 to 30\n");
+        say(ch, 1, !r || !shot_buf ? "glos rec: no memory\n" : "glos rec: --fps 1 to 30\n");
         ssh_chan_exit(ch, 1);
         return;
     }
@@ -3521,7 +3534,7 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
             ssh_chan_exit(ch, 0);
         }
     } else if (!strcmp(cmd, "glos shot") || !strcmp(cmd, "glos shot --raw")) {
-        struct shot *sh = shot_new(cmd[9] != 0, wake_ssh);
+        struct shot *sh = shot_piece() ? shot_new(cmd[9] != 0, wake_ssh) : 0;
         if (!sh || stream_add(ch, shot_turn, shot_drop, sh) != 0) {
             if (sh)
                 shot_free(sh);
