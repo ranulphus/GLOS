@@ -10432,6 +10432,13 @@ GLWIN_CASES =[("bf6", "g200", "ne2kpci", "800x600x16"), ("bf6", "g400", "ne2kpci
                ("bf6", "g450", "ne2kpci", "1024x768x16")]
 
 
+def owned_warp(vcard):
+    """(W1b) Whether DOS-GL's owned window on this card draws with the WARP: the G200's and G400's do; a G450's or
+    G550's keeps the CPU's set-up (DOS-GL 5d3fbaf: the WARP path's soft reset leaves their DDR uninitialised in a
+    window, where nothing redoes the memory set-up, and uploaded textures decayed to noise: PrBoom, 2026-12-14)."""
+    return vcard in ("g200", "g400")
+
+
 def glwin_case(profile, vcard, card, desk):
     """Windowed DOS-GL (M8 step D; DOS-GL's src/dgl/glos.c, kernel/gfx/gpu.c): DOS-GL's conformance programs
     (build/dosgl/conform, from DOSGL_DIR: make dosgl-inputs), the same EXEs, run full-screen on plain DOS (with
@@ -10456,7 +10463,7 @@ def glwin_case(profile, vcard, card, desk):
     # present path's engine owned (2.29, W1b: GLWIN_ENV with DGL_GLWIN=present and no DGL_WARP=0) the window's
     # triangles are the WARP's, so the reference's are too (a G200 or G400-family card's; others as ever).
     genv = os.environ.get("GLWIN_ENV", "")
-    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv
+    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv and owned_warp(vcard)
     dos = []
     for t in tests:
         dos += ["--cmd", "C:\\TEST\\%s --noexit" % t]
@@ -10830,7 +10837,7 @@ def games_case(profile, vcard, card, desk):
     # gives full-screen since 177dcfb, while in a window on GLOS's 16-bit desktop it gets 16, so the frames differed
     # (gate 73, 2026-11-29; DOSBench pins its PrBoom runs the same way, DOS-GL's 8930eeb).
     genv = os.environ.get("GLWIN_ENV", "")      # (W1b: an owned window's triangles are the WARP's, so the
-    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv     # reference's too: glwin_case)
+    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv and owned_warp(vcard)  # (glwin_case)
     name = "games-dos-" + tag
     run(name, ["--machine", profile, "--card", vcard, "--sound", "sb16", "--pre", blaster, "--mem", "64",
                "--timeout", "3600", "--idle", "300", "--file", os.path.join(g, "FWHEEL.EXE") + "=/TEST/FWHEEL.EXE",
