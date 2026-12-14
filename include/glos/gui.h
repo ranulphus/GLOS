@@ -126,6 +126,8 @@ enum {
 
 struct gui_widget;
 struct gui_window;
+struct gui_ext;                         /* (opaque, docs/v1/shared-toolkit-plan.md 5.4: the toolkit's own record,
+                                           sdk/gui/guiint.h, gui_widget's ext) */
 
 struct gui_class {
     const char *name;
@@ -166,7 +168,11 @@ struct gui_widget {
                                            on_command is told it */
     int (*keys)(struct gui_widget *w, struct gui_ev *e);        /* (phase F) the app's, asked before the widget for
                                            each key it would have (gui_keys): 1: taken */
-    unsigned spare[8];                  /* (the shared toolkit, docs/v1/shared-toolkit-plan.md 5.4) 0: room for the
+    struct gui_ext *ext;                /* (the toolkit's; the first spare word, docs/v1/toolkit-parity-plan.md's
+                                           shared ground) the toolkit's own record of what few widgets have (a style,
+                                           a check, a binding), made when one is first wanted and freed with the
+                                           widget; NULL: none. Not the app's to read or set */
+    unsigned spare[7];                  /* (the shared toolkit, docs/v1/shared-toolkit-plan.md 5.4) 0: room for the
                                            fields a later toolkit adds, taken from the front, so that an app's own
                                            widget class (gui_new), its fields after these, keeps its layout */
 };

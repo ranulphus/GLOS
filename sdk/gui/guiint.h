@@ -35,6 +35,17 @@ struct gui_box {
 #define GUI_BG(role) (0xFE000000u | (unsigned)(role))
 #define GUI_BG_RGB(v) (((v) & 0xFF000000u) == 0xFE000000u ? GUI_ROLE((v) & 0xFFu) : (v))
 
+/* ---- core.c: the extension record (docs/v1/toolkit-parity-plan.md, "Shared ground"): what a widget has that few
+   widgets do, in a record of the toolkit's own that gui_widget's ext points at (ext took the first of its spare
+   words: the toolkit's rule, docs/v1/shared-toolkit-plan.md 5.4). gui_ext_of makes it when it is first wanted; it is
+   freed with the widget, and a widget with none has ext NULL and costs nothing more. No app sees it (opaque), so it
+   grows as it likes: the style comes with the parity plan's step S1, the check and its error with V3, the binding
+   with B1, the owner-drawing hooks with S5. Step P1 made the record and its life, nothing in it yet. */
+struct gui_ext {
+    int unused;                         /* (P1: a place for the parts to come; C wants a member) */
+};
+struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
+
 /* ---- core.c */
 struct gui_widget *gui_hit(struct gui_widget *w, int x, int y);
 void gui_measure(struct gui_widget *w, int *pw, int *ph);

@@ -28,7 +28,8 @@ struct gui_widget grow-at-end 136
     name                    92     4
     cmd                     96     4
     keys                   100     4
-    spare                  104    32
+    ext                    104     4
+    spare                  108    28
 
 struct gui_window grow-at-end 1156
     next                     0     4
@@ -359,3 +360,5 @@ struct gui_menubar opaque
 struct gui_undo opaque
 
 struct gui_rdoc opaque
+
+struct gui_ext opaque

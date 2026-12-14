@@ -167,6 +167,21 @@ static void drop_timers(struct gui_widget *w)
             G.timer[i].w = NULL;
 }
 
+/* ---- the extension record (guiint.h): made when first wanted, freed with the widget (its parts with it, as the
+   parity plan's steps add them) */
+struct gui_ext *gui_ext_of(struct gui_widget *w)
+{
+    if (!w->ext)
+        w->ext = calloc(1, sizeof *w->ext);
+    return w->ext;
+}
+
+static void ext_free(struct gui_widget *w)
+{
+    free(w->ext);
+    w->ext = NULL;
+}
+
 static void destroy(struct gui_widget *w)
 {
     struct gui_window *win = w->win;
@@ -191,6 +206,7 @@ static void destroy(struct gui_widget *w)
     free(w->text);
     free(w->tip);
     free(w->name);
+    ext_free(w);
     free(w);
 }
 

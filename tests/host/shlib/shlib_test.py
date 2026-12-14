@@ -72,6 +72,16 @@ def import_count(root):
                if line.strip() and not line.lstrip().startswith("#"))
 
 
+def spare_words():
+    """gui_widget's spare words as the tree has them: how many (gui.h's unsigned spare[N]) and where (abi.txt)"""
+    m = re.search(r"^    unsigned spare\[(\d+)\];", open(os.path.join(ROOT, "include", "glos", "gui.h")).read(), re.M)
+    text = open(os.path.join(ROOT, "sdk", "gui", "abi.txt")).read()
+    w = re.search(r"^struct gui_widget .*?^    spare +(\d+) +\d+$", text, re.M | re.S)
+    if not m or not w:
+        sys.exit("shlib_test: gui_widget's spare words not found in gui.h and abi.txt: the test needs updating")
+    return int(m.group(1)), int(w.group(1))
+
+
 def edit(root, rel, old, new, count=1):
     path = os.path.join(root, rel)
     text = open(path).read()
@@ -208,10 +218,12 @@ def main():
         print("shlib_test: grow --write-abi: " + out[-1])
     passes("grow written", root, nb)
 
-    # (gui_widget's spare words, plan 5.4: a new field takes the front of them; not their end)
-    spare = "    unsigned spare[8];"
+    # (gui_widget's spare words, plan 5.4: a new field takes the front of them; not their end. As many as are left,
+    # where abi.txt has them: eight at 104 at 1.0, seven at 108 once ext took the first, the parity plan's P1)
+    n, at = spare_words()
+    spare = "    unsigned spare[%d];" % n
     root = tree(work, "spare")
-    edit(root, "include/glos/gui.h", spare, "    int later;\n    unsigned spare[7];")
+    edit(root, "include/glos/gui.h", spare, "    int later;\n    unsigned spare[%d];" % (n - 1))
     refused("spare", root, r"abi\.txt: gui_widget's later took 4 bytes of its spare words: run tools/mkshlib\.py "
                            r"--write-abi", nb)
     rc, out = run(root, "--write-abi")
@@ -219,9 +231,9 @@ def main():
         bad("spare --write-abi", "refused (exit %d)" % rc, out)
     passes("spare written", root, nb)
     root = tree(work, "spare-end")
-    edit(root, "include/glos/gui.h", spare, "    unsigned spare[7];\n    int later;")
-    refused("spare-end", root, r"abi\.txt: gui_widget\.(spare is at 104, 28 bytes; abi\.txt has 104, 32|later is new "
-                               r"at 132, inside)", nb)
+    edit(root, "include/glos/gui.h", spare, "    unsigned spare[%d];\n    int later;" % (n - 1))
+    refused("spare-end", root, r"abi\.txt: gui_widget\.(spare is at %d, %d bytes; abi\.txt has %d, %d|later is new "
+                               r"at %d, inside)" % (at, 4 * (n - 1), at, 4 * n, at + 4 * (n - 1)), nb)
 
     # (the toolkit's last import taken out of the list: the objects still call it)
     rc, out = run(ROOT, "--check", nb)

@@ -70,3 +70,5 @@ ABI_OPAQUE(gui_cmd);
 ABI_OPAQUE(gui_menubar);
 ABI_OPAQUE(gui_undo);
 ABI_OPAQUE(gui_rdoc);
+ABI_OPAQUE(gui_ext);                    /* gui_widget's ext: the toolkit's own record (sdk/gui/guiint.h; the parity
+                                           plan's shared ground) */
