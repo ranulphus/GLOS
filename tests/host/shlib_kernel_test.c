@@ -2,7 +2,8 @@
  * kernel checks the payload with, kernel/lib/png.c's png_crc32, a piece at a time as kernel/dpmi/shlib.c reads it;
  * docs/v1/shared-toolkit-plan.md 3.2, S1/S2). A generator here makes valid files (built byte by byte at the plan's
  * offsets, not through the struct) and doctored ones: each doctored one must be refused, with the right word, and
- * each valid one taken. */
+ * each valid one taken. Then the real library, if there is one (argv[1], or build/sdk/GUI.SHL: the shared toolkit's
+ * S1), through the same check: the packer and the kernel's parser agree. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -86,7 +87,40 @@ static void expect(const char *what, struct file f, const char *want)
     free(f.b);
 }
 
-int main(void)
+/* The real file: taken by the kernel's check, its name GUI, and its jump table (4 KB of read-only variables, then
+   8 bytes a slot: docs/v1/shared-toolkit-plan.md 2.1, 5.2) inside its code. */
+static void real(const char *path)
+{
+    FILE *fp = fopen(path, "rb");
+    struct file f;
+    const struct glos_shl_header *h;
+    const char *why;
+    long n;
+
+    if (!fp) {
+        printf("shlib_test: no %s: the real library's check skipped\n", path);
+        return;
+    }
+    fseek(fp, 0, SEEK_END);
+    n = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    f.n = n > 0 ? (unsigned)n : 0;
+    f.b = calloc(1, f.n + GLOS_SHL_HEADER);   /* (a header's room even for a file shorter than one) */
+    if (fread(f.b, 1, f.n, fp) != f.n)
+        f.n = 0;
+    fclose(fp);
+    h = (const void *)f.b;
+    why = take(&f);
+    CHECK(!why && !strncmp(h->name, "GUI", 8) && h->major >= 1 && 4096 + 8 * h->exports <= h->code,
+          "%s: %s name=%.8s ver=%u.%u exports=%u code=%u", path, why ? why : "taken", h->name, h->major, h->minor,
+          h->exports, h->code);
+    printf("shlib_test: %s: %u bytes, %.8s %u.%u, code %u, data %u, bss %u, %u slots, %u imports, stamp %08x: %s\n",
+           path, f.n, h->name, h->major, h->minor, h->code, h->data, h->bss, h->exports, h->imports, h->stamp,
+           why ? why : "taken");
+    free(f.b);
+}
+
+int main(int argc, char **argv)
 {
     struct file f;
     const struct glos_shl_header *h;
@@ -174,6 +208,7 @@ int main(void)
     f.n -= 100;
     expect("crc: cut, its sizes changed to match", f, "crc");
 
+    real(argc > 1 ? argv[1] : "build/sdk/GUI.SHL");
     printf("shlib_test: %d failures\n", fails);
     return fails != 0;
 }
