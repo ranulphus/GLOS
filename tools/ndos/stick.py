@@ -2,10 +2,11 @@
 """stick.py OUT.img: a USB stick's image that starts GLOS with no DOS (docs/v1/native-dos.md, the BIOS's disks).
 
 The whole system as tools/floppy/install.py puts it on a hard disk (GLOS's loader and kernel, its own
-COMMAND.COM, the programs, the savers, the data files, the package key; GLOS Bench's GLBENCH.EXE and all four
-scenes' packs in \\GLOS\\BENCH, where make apps copied them), GLOSLDR.SYS in the root, a GLOS.CFG with the PC's name,
-and KEYS\\ (a host key of the stick's own; AUTHKEYS: who may log in). One FAT volume in a disk of 255 heads by 63,
-as a BIOS shows a USB stick, with GLOS's MBR and a disk signature of its own.
+COMMAND.COM, the programs and the savers without their symbols (tools/shipstrip.py), the data files, the package
+key; GLOS Bench's GLBENCH.EXE and all four scenes' packs in \\GLOS\\BENCH, where make apps copied them),
+GLOSLDR.SYS in the root, a GLOS.CFG with the PC's name, and KEYS\\ (a host key of the stick's own; AUTHKEYS: who
+may log in). One FAT volume in a disk of 255 heads by 63, as a BIOS shows a USB stick, with GLOS's MBR and a disk
+signature of its own.
 
 GLOS reads such a disk by the BIOS's calls (it has no USB storage driver yet) and leaves the PC's USB controllers
 to the BIOS while it does, so its own USB keyboards, mice and pads are off; a USB keyboard works as far as the

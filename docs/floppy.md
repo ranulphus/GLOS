@@ -60,7 +60,9 @@ floppy emulator takes the file). Leave the floppy write-enabled: GLOS keeps its 
 
 What is on the disk then: GLOS's folder with `GLOSLDR.SYS` and `GLOSK.BIN` (GLOS's own start), `COMMAND.COM`
 (GLOS's own), the programs, `CERTS.DAT`, `SMOOTH.DAT`, `FONTS.DAT`, `GLOS.CFG` and `KEYS\` (`AUTHKEYS`, the seed,
-the package key; the host key made at the first start).
+the package key; the host key made at the first start). The programs are without their symbols, as the USB stick's,
+the CD's and the setup floppy's are (`tools/shipstrip.py`; 7 MB less): the build's own keep them, for gdb and
+`tools/symcrash.py` ([supervisor.md §19.1](supervisor.md#191-the-kernel-hangs-and-crashes)).
 
 ## The DISK command
 

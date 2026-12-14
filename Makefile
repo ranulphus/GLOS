@@ -1102,6 +1102,9 @@ gate: all dos-tests djtst build/dj/DPMICONF.EXE build/dj/PROFCHK.EXE build/dj/DI
 # The M0 survey's own probe (tests/dos/iftest.c): DJGPP, run under CWSDPMI and HDPMI.
 DJENV := env LD_LIBRARY_PATH=$(DJGPP_PREFIX)/hostlib
 DJCC  := $(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-gcc
+# (DJGPP's strip and nm for tools/shipstrip.py, which strips the programs install.py, the USB stick, the CD, the setup
+# floppy and pkg.py make ship: exported, so that tools/dev takes it into the dev container too)
+export DJGPP_PREFIX
 build/dj/IFTEST.EXE: tests/dos/iftest.c
 	@mkdir -p $(dir $@)
 	$(Q)echo "  DJCC    $<"

@@ -13,7 +13,8 @@ another system's C:), and the programs go there over SFTP. From this computer:
   tools/floppy/install.py glos-setup.local --free
 
 What goes to GLOS's folder: GLOSK.BIN and GLOSLDR.SYS (GLOS's own start: no GLOS.EXE and no DOS since hosted
-mode's end, #67, 2026-12-11), GLOS's own COMMAND.COM, the programs (build/apps), CERTS.DAT, the package key, the
+mode's end, #67, 2026-12-11), GLOS's own COMMAND.COM, the programs (build/apps, without their symbols: the copies
+tools/shipstrip.py strips into build/ship, the owner's 2026-12-14), CERTS.DAT, the package key, the
 fonts' smoothing data, a GLOS.CFG with the PC's name (--name), and KEYS\\ (AUTHKEYS, who may log in; the PC makes
 its own host key at its first start). GLOS Bench's GLBENCH.EXE and in BENCH\\ all four of its scenes' packs (the
 owner's, 2026-12-10), where make apps found them (GLOSBench's build: GLOSBENCH_DIR; --no-bench: without); without
@@ -32,6 +33,8 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import shipstrip                                # noqa: E402  (the programs as they leave the build: stripped)
 APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "BENCH"]
 SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR, GLOS's folder)
 
@@ -154,7 +157,8 @@ def bench_files():
 
 def glos_files(args):
     """(local path, name there under /C/GLOS) for the whole system; what is missing ends the run (GLOS Bench's
-    program and packs apart: bench_files)."""
+    program and packs apart: bench_files). The programs (DJGPP's) are their stripped copies in build/ship
+    (tools/shipstrip.py: made now, from the build's, which keep their symbols; NAME.SYM in build/apps/sym)."""
     files = [("build/kernel/GLOSK.BIN", "GLOSK.BIN"),
              ("build/glos/COMMAND.COM", "COMMAND.COM"),         # (GLOS's own, for programs that shell out: S4c)
              ("build/ow/GLOSLDR.SYS", "GLOSLDR.SYS")]           # (GLOS's loader: no GLOS.EXE since #67, 2026-12-11)
@@ -181,7 +185,8 @@ def glos_files(args):
     if missing:
         die("not built: %s (make all apps native-loader build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE)"
             % ", ".join(missing))
-    return files + ([] if getattr(args, "no_bench", False) else bench_files())
+    files += [] if getattr(args, "no_bench", False) else bench_files()
+    return [(shipstrip.shipped(src), dst) for src, dst in files]
 
 
 def put_glos(pc, args, files, drive="C", new_cfg=False):

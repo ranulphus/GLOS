@@ -13011,7 +13011,8 @@ def nboot_setup_case(profile, card):
     """GLOS's setup floppy with no DOS (stage 5: tools/ndos/nfloppy.py, docs/floppy.md "With no DOS"): a PC with a
     blank hard disk started from it; tools/floppy/install.py --native --new-disk from the host puts GLOS on the
     disk (GLOS's DISK, the PC restarted from the floppy, the programs over SFTP); then the PC started from its disk
-    alone runs the installed GLOS, as the name given, with its programs."""
+    alone runs the installed GLOS, as the name given, with its programs, which run stripped as install.py ships them
+    (FETCH.EXE's usage, tools/shipstrip.py)."""
     import shutil
     import time
     tag = "nsetup-" + profile
@@ -13049,7 +13050,8 @@ def nboot_setup_case(profile, card):
             if not checks["install"]:
                 info += " install=%r" % out[-600:]
             m = re.search(r"copied and checked in (\d+) seconds", out)
-            copied = " copy=%ss (23.7 MB by SFTP)" % m.group(1) if m else ""
+            mb = re.search(r"GLOS into \w:\\GLOS: \d+ files, ([\d.]+) MB", out)     # (install.py's own count)
+            copied = " copy=%ss (%s MB by SFTP)" % (m.group(1), mb.group(1) if mb else "?") if m else ""
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and agent.log().count("GLOS-EXIT code=") < 2:
@@ -13074,6 +13076,10 @@ def nboot_setup_case(profile, card):
             name = agent.ssh("glos ver")
             checks["programs"] = ls[0] == 0 and "FILES" in ls[1] and "GLOSK" in ls[1] and "COMMAND" in ls[1]
             info += " ver=%r" % name[1][:80]
+            fetch = agent.ssh("C:\\GLOS\\FETCH.EXE")      # (a program as install.py ships it, stripped: its stub
+            checks["stripped-runs"] = fetch[0] == 2 and "usage: FETCH" in fetch[1] + fetch[2]   # loads it, it runs)
+            if not checks["stripped-runs"]:
+                info += " fetch=%r" % (fetch,)
             agent.ssh("glos exit")
             t0 = time.time()
             while time.time() - t0 < 60 and "GLOS-EXIT code=" not in agent.log():
@@ -13686,8 +13692,8 @@ def cdboot_case(profile, card, free=False):
             if not checks["settings"]:
                 info += " cfg=%r" % cfg[-300:]
             listing = agent.ssh("dir %s:\\GLOS" % own)[1].replace(",", "")
-            want = {"GLOSK.BIN": "build/kernel/GLOSK.BIN", "NOTEPAD.EXE": "build/apps/NOTEPAD.EXE",
-                    "HELP.DAT": "build/apps/HELP.DAT"}
+            want = {"GLOSK.BIN": "build/kernel/GLOSK.BIN", "HELP.DAT": "build/apps/HELP.DAT",
+                    "NOTEPAD.EXE": "build/ship/apps/NOTEPAD.EXE"}    # (stripped, as cdimage.py shipped it)
             if free:
                 kept = os.path.join(d, "DISK1.MBR")
                 want["DISK1.MBR"] = kept

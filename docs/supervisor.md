@@ -2172,6 +2172,12 @@ and GLOS's:
   - `tools/symcrash.py REPORT --exe PROG.EXE` names EIP and the stack's return addresses from a DJGPP image's
     COFF symbols (its EIPs are image addresses); `--map PROG.MAP --base ADDR` reads an Open Watcom map for a
     flat program (EIP is linear, ADDR where object 1 was loaded).
+  - The PC's copy of a program has no symbols: install.py, the USB stick, the CD, the setup floppy and `pkg.py
+    make` ship GLOS's programs stripped (`tools/shipstrip.py`, 2026-12-14), the same code at the same addresses
+    (its stub, a.out header and sections checked unchanged), so its reports are the build's program's. Their
+    symbols are the build's: `--exe` the build's own program (`build/apps`, `build/glos`: never stripped; a
+    stripped one is refused), or `--sym build/apps/sym/PROG.SYM`, nm's list shipstrip.py leaves for each program
+    it ships.
 
 ### 19.2 The program debugger (M5)
 

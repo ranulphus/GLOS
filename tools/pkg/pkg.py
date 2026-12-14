@@ -3,7 +3,8 @@
 
   pkg.py keygen KEY [COMMENT]       an Ed25519 key: KEY (the private seed, base64; keep it offline) and KEY.PUB
                                     ("glos-pkg-ed25519 BASE64 COMMENT", for C:\\GLOS\\KEYS\\PKG\\ on GLOS)
-  pkg.py make DIR OUT.ZIP           a package: DIR's files (DOS 8.3 names) with DIR/GLOSPKG.INI, which names it
+  pkg.py make DIR OUT.ZIP           a package: DIR's files (DOS 8.3 names) with DIR/GLOSPKG.INI, which names it;
+                                    its DJGPP programs without their symbols (tools/shipstrip.py; DIR's own kept)
   pkg.py index REPO KEY             REPO/INDEX.TXT for every REPO/*.ZIP (each one's GLOSPKG.INI read), and
                                     REPO/INDEX.SIG, the signature over INDEX.TXT's bytes made with KEY
   pkg.py verify REPO KEY.PUB        the signature checked, and each zip's size and SHA-256
@@ -26,7 +27,11 @@ import hashlib
 import os
 import re
 import sys
+import tempfile
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import shipstrip                                # noqa: E402  (a package's programs as they leave the build: stripped)
 
 NAME_83 = re.compile(r"^[A-Z0-9_$~!#%&\-{}()@'^]{1,8}(\.[A-Z0-9_$~!#%&\-{}()@'^]{1,3})?$")
 
@@ -84,10 +89,18 @@ def cmd_make(src, out):
     if not any(r == "GLOSPKG.INI" for r, _ in files):
         raise SystemExit("pkg: no GLOSPKG.INI in " + src)
     manifest(open([f for r, f in files if r == "GLOSPKG.INI"][0]).read())
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    stripped, saved = 0, 0
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for rel, full in sorted(files):
+            bare = os.path.join(tmp, "%d.EXE" % stripped)
+            if shipstrip.strip_to(full, bare):      # (a DJGPP program: its stripped copy, with the file's date)
+                st = os.stat(full)
+                os.utime(bare, (st.st_atime, st.st_mtime))
+                stripped, saved = stripped + 1, saved + st.st_size - os.path.getsize(bare)
+                full = bare
             z.write(full, rel)
-    print("pkg: %s, %d files" % (out, len(files)))
+    print("pkg: %s, %d files%s" % (out, len(files), ", %d program%s stripped (%d bytes less)"
+                                     % (stripped, "s" if stripped > 1 else "", saved) if stripped else ""))
 
 
 def index_text(repo):

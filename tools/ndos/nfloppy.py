@@ -16,7 +16,9 @@ build/apps/EDIT.EXE`
 packed kernel and GLOSLDR.SYS outgrew it (docs/v1-route.md, G3: not a target since 2026-11-25). The 1440 KB floppy
 also carries EDIT.EXE (C2's editor: SETUP's DISK INSTALL copies it with the rest, so a PC with no network has an
 editor for GLOS.CFG and STARTUP.BAT); the 1200 KB one doesn't, its room kept for the kernel's growth (the owner,
-2026-11-28: 659 KB free on the 1440 KB floppy, 410 KB with EDIT; 421 KB on the 1200 KB one, 172 KB with it)."""
+2026-11-28: 659 KB free on the 1440 KB floppy, 410 KB with EDIT; 421 KB on the 1200 KB one, 172 KB with it).
+EDIT.EXE goes without its symbols (tools/shipstrip.py, 2026-12-14: 199 KB, not 330 KB; the 1440 KB floppy then had
+134 KB free, where the EDIT.EXE as built left 3 KB)."""
 import argparse
 import os
 import subprocess
@@ -24,6 +26,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import shipstrip                                # noqa: E402  (EDIT.EXE as it leaves the build: stripped)
 SHAPES = {1440: (2880, 2), 720: (1440, 2), 1200: (2400, 2)}     # (sectors, heads: fatfmt.c knows each shape)
 
 
@@ -54,6 +58,7 @@ def main():
         sys.exit("nfloppy: not built: %s (make all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE "
                  "build/ow/SETUP.EXE)"
                  % ", ".join(missing))
+    files = [(shipstrip.shipped(src), dst) for src, dst in files]     # (EDIT.EXE without its symbols)
     sectors, heads = SHAPES[a.size]
     out = os.path.abspath(a.out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
