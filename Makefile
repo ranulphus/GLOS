@@ -742,7 +742,7 @@ dos-tests: $(DOS_TESTS)
 # The 2D library (kernel/gfx; M6 step C) and its fonts: 1-bit bitmaps made from TrueType fonts by
 # tools/mkfont.py, on the host (python3-pil), and kept in the repository so that the kernel's build needs
 # neither. `make fonts` makes them again from FONT_DIR's files.
-WM_SRCS := kernel/wm/wm.c kernel/wm/demo.c
+WM_SRCS := kernel/wm/wm.c kernel/wm/frame.c kernel/wm/demo.c
 GFX_SRCS := kernel/gfx/gfx.c kernel/gfx/pal.c kernel/gfx/font.c kernel/gfx/region.c kernel/gfx/testcard.c \
             kernel/gfx/convert.c \
             kernel/gfx/fonts/ui.c kernel/gfx/fonts/bold.c kernel/gfx/fonts/mono.c kernel/gfx/fonts/small.c
