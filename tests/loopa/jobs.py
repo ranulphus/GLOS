@@ -17002,7 +17002,10 @@ def apps_case(profile, card):
             print("    %s alarm: rc=%d out=%r" % (tag, rc, out))
             for l in [l for l in agent.log().split("\n") if "timer-starved" in l][-6:]:     # (the kernel's note of it)
                 print("    %s %s" % (tag, l[:300]))
-        kill_spin = kill("spin", spin)          # (four jobs at once at most: the spinner makes room)
+        # (four jobs at once at most: the spinner makes room) The one app running: a plain glos kill ends it
+        # (2026-12-14: it said "nothing is running", an app's job being no longer the VM's running one).
+        kill_spin = bool(re.search(r"^job \d+ running app \S+ spin$", agent.ssh("glos ps")[1].replace("\r", ""), re.M)) \
+            and agent.ssh("glos kill")[0] == 0 and spin.wait(timeout=300) == 255
         # (other programs start meanwhile: the kernel writes its log a line at a time, 9 ms for a hundred
         # characters, and only urgent threads run until a line is out, which costs a 250 Hz timer an interrupt)
         four = [start(app + c) for c in ("uclock 4", "uclock 4", "timer 100 4", "timer 250 4 7")]

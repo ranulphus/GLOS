@@ -26,7 +26,7 @@ int agent_exiting(void);                        /* asked to leave, and not refus
 void agent_on_done(void (*fn)(u32 seq, u32 code));      /* told of every job's end (its code; 126: not run);
                                                            four may listen */
 void agent_exit_cancel(void);                   /* that leave refused: GLOS stays (docs/upper-memory.md) */
-int agent_kill(void);                           /* glos kill: end the running job; -1 if none */
+int agent_kill(void);                           /* glos kill: the running job, or the one app job; -1 none, -3 several apps */
 int agent_kill_seq(u32 seq);                    /* glos kill SEQ: that job, running or waiting; -1 if none */
 int agent_busy(void);                           /* a job runs or waits */
 u32 agent_new_seq(void);                        /* (N6g.5) a job number for a machine's line */

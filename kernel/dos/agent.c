@@ -765,12 +765,31 @@ void agent_service(u32 (*write)(void *owner, int stream, const u8 *d, u32 n), vo
     }
 }
 
+/* glos kill (no number), SYS KILL with no job: the system VM's running DOS job; else, if one app's job runs (a
+   program that became an app: its job left `running`), that one (2026-12-14: a plain glos kill missed it and said
+   nothing runs). 0; -1 nothing; -3 several apps run (glos kill N says which). */
 int agent_kill(void)
 {
-    u32 f = irq_save();
-    int r = running ? 0 : -1;
-    if (running)
+    u32 f = irq_save(), i, n = 0;
+    struct agent_job *one = NULL;
+    int r;
+    if (running) {
         running->kill = 1;
+        irq_restore(f);
+        return 0;
+    }
+    for (i = 0; i < NJOBS; i++)
+        if (jobs[i].state == J_RUNNING && jobs[i].app) {
+            one = &jobs[i];
+            n++;
+        }
+    if (n == 1) {
+        one->kill = 1;
+        app_kill_job(one);
+        r = 0;
+    } else {
+        r = n ? -3 : -1;
+    }
     irq_restore(f);
     return r;
 }

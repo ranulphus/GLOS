@@ -4550,10 +4550,13 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
     } else if (!strcmp(cmd, "glos ssh") || !strncmp(cmd, "glos ssh ", 9)) {
         ssh_cmd(ch, cmd + 8);
     } else if (!strcmp(cmd, "glos kill")) {
-        int k = agent_kill() == 0 ? 0 : ndm_kill_one();     /* (N6g.5: the system VM's job, else the one machine) */
+        int k = agent_kill();                   /* (the system VM's job, or its one app's: 2026-12-14) */
+        if (k == -1)
+            k = ndm_kill_one();                 /* (N6g.5: else the one machine) */
         if (k != 0) {
-            say(ch, 1, k == -2 ? "glos kill: several machines run (glos ndos list; glos ndos kill N)\n"
-                               : "glos kill: nothing is running\n");
+            say(ch, 1, k == -3 ? "glos kill: several apps run (glos ps; glos kill N)\n"
+                       : k == -2 ? "glos kill: several machines run (glos ndos list; glos ndos kill N)\n"
+                       : "glos kill: nothing is running\n");
             ssh_chan_exit(ch, 1);
         } else {
             ssh_chan_exit(ch, 0);
