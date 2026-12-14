@@ -42,6 +42,7 @@
 #include "mga/sys.h"
 #include "rg/settle.h"
 #include "pci.h"
+#include "ndm.h"
 
 #define OWN_SCREEN 1u                           /* (VRAM owners) */
 #define OWN_CURSOR 2u
@@ -80,6 +81,8 @@ static struct {
     s32 cur_x, cur_y;
 } m;
 static volatile u32 lent;                       /* (W1b) the app whose windowed GL has the engine, or 0 */
+static volatile u8 agp_owed;                    /* (W1b) an owned claim ended: the system VM's AGP record to drop at the
+                                                   next handover from an app, once its engine is settled */
 static u32 row_buf[4096];                       /* an image's row, padded to dwords */
 
 /* Apps' blocks (M8 step C): at the same offsets for the app's life, so they
@@ -782,6 +785,13 @@ int mga_handover(int kernel, int reset, int from_app)
             goto plain;
         if (s == RG_SETTLE_DEAD)
             r = -1;
+        else if (agp_owed && !lent) {           /* (an owned claim's end: the ring at its end and the WARPs stopped
+                                                   now, the system VM's AGP put back if the app left it on; never
+                                                   with a dead engine: a fetch in flight with AGP off may hang the
+                                                   bus) */
+            agp_owed = 0;
+            ndm_agp_sysvm_drop();
+        }
     } else {
 plain:
         if (reset) {
@@ -882,6 +892,8 @@ void mga_engine_lend(u32 app)
 {
     if (app != lent)
         kprintf("GLOS-MGA desktop=%s app=%u\n", app ? "cpu" : "engine", app ? app : lent);
+    if (!app && lent)
+        agp_owed = 1;                           /* (its AGP, if it left it on: after the settle, mga_handover) */
     lent = app;
 }
 
