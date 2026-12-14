@@ -325,6 +325,7 @@ int plip_info(u32 *lpt, u16 *base, u32 *irq_line, struct plip_counts *c)
     if (!pl.on)
         return -1;
     *lpt = pl.lpt, *base = pl.base, *irq_line = pl.irq;
-    *c = pl.n;
+    if (c)                                      /* (devlist.c asks for none) */
+        *c = pl.n;
     return 0;
 }
