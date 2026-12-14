@@ -67,15 +67,17 @@ static void split_measure(struct gui_widget *w, int *pw, int *ph)
     struct split *s = SP(w);
     struct gui_widget *a, *b;
     int aw = 0, ah = 0, bw = 0, bh = 0;
+    int bar = s->nobar ? 0 : BAR;
     panes(s, &a, &b);
-    if (a)
+    if (a && s->fold != 1)                      /* (2026-12-14: a folded pane wants nothing: the Terminal's hidden
+                                                   Files pane made its window taller than the screen) */
         gui_measure(a, &aw, &ah);
-    if (b)
+    if (b && s->fold != 2)
         gui_measure(b, &bw, &bh);
     if (s->vertical)
-        *pw = aw > bw ? aw : bw, *ph = ah + BAR + bh;
+        *pw = aw > bw ? aw : bw, *ph = ah + bar + bh;
     else
-        *pw = aw + BAR + bw, *ph = ah > bh ? ah : bh;
+        *pw = aw + bar + bw, *ph = ah > bh ? ah : bh;
 }
 
 static void split_layout(struct gui_widget *w)

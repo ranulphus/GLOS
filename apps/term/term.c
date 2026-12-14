@@ -582,14 +582,14 @@ static void pane_show(struct tab *t, int on)
     if (!t)
         return;
     if (!on) {
-        gui_split_fold(t->split, 1);
+        gui_split_gone(t->split, 1);
         printf("TERM pane tab=%d hidden\n", t->number);
         fflush(stdout);
         return;
     }
     if (!t->rp && !(t->rp = rpane_new(t->pbox, win, sess_dir)))
         return;
-    gui_split_fold(t->split, 0);
+    gui_split_gone(t->split, 0);
     printf("TERM pane tab=%d shown\n", t->number);
     fflush(stdout);
     if (rpane_connected(t->rp))
@@ -717,7 +717,8 @@ static struct tab *tab_new(int lines)
     t->split = gui_split(t->page, 0, 300);      /* (2026-12-14, the owner's: the Files pane on the tab's left) */
     t->pbox = gui_vbox(t->split, 2, 2);
     t->grid = gui_terminal(t->split, lines > 0 ? lines : LINES);
-    gui_split_fold(t->split, 1);                /* (never shown by itself) */
+    gui_split_gone(t->split, 1);                /* (never shown by itself; folded with its bar: the terminal as it
+                                                   was before there was a pane) */
     if (rom_default)                            /* (the owner, 2026-11-30: the Terminal in the card's ROM font
                                                    throughout, the shell's text too, so a DOS program that takes the
                                                    screen changes nothing but what is on it; its colours DOS's) */

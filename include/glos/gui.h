@@ -305,6 +305,8 @@ void gui_split_set(struct gui_widget *split, int at);   /* (unfolded) */
 void gui_split_min(struct gui_widget *split, int first, int second);   /* the least each pane has while both fit (32) */
 int gui_split_folded(struct gui_widget *split);         /* 0, or 1 / 2: that pane folded away */
 void gui_split_fold(struct gui_widget *split, int which);      /* fold pane 1 or 2 away (0: neither) */
+void gui_split_gone(struct gui_widget *split, int which);      /* (2026-12-14: an app's too) pane 1 or 2 folded away
+                                           with the bar, so nothing of it shows or takes room (0: both back) */
 /* Docking panes (toolkit 2): a window's main area, the app's content in its centre (gui_dock_centre, a vbox) and
    panes at its left, right and bottom, several at a side as tabs, or floating in tool windows; a side with none is
    folded away. A pane's title: a close box (hidden), dragged along to reorder, and a context menu to dock it at
