@@ -1,11 +1,12 @@
 /* MONITOR's Startup page (docs/v1/apps/task-manager.md, "Startup"): the programs started when the desktop starts,
- * GLOS.CFG's [desktop] start: names with spaces between them, a program in GLOS's folder by its name and another
- * by its path (kernel/core/config.c starts them; the Control Panel's Desktop page edits the same list, Startup...).
+ * GLOS.CFG's [desktop] start (kernel/core/config.c starts them), and those kept there switched off, [desktop]
+ * start_off; both lists as one (apps/shared/startup.c, the Control Panel's Startup... dialog's too).
  *
- * Each is ticked. One unticked is taken out of the setting at once (SETTINGS' SET, as the Control Panel writes
- * it), and ticked again it goes back in its place; the change takes effect when the desktop next starts. The
- * setting has no way to keep a program that is off: one unticked stays listed here only while Monitor runs (the
- * plan's "As built" proposes a setting for it). The setting is read again each time the page is shown.
+ * Each program has a tickbox. One unticked moves from start to start_off at once, one ticked goes back to start in
+ * its place (SETTINGS' SET, as the Control Panel writes them); the change takes effect when the desktop next
+ * starts. The key that gains the program is written first: should the second write fail, the program is in both,
+ * and start wins. A program start_off names that start has too is taken out of start_off when the page is shown.
+ * The settings are read again each time the page is shown, the programs kept in the order the page had them.
  *
  * "MONITOR start ..." lines on stdout (the suite's). */
 #include <stdio.h>
@@ -13,100 +14,67 @@
 #include <string.h>
 
 #include "monitor.h"
-
-#define SU_MAX 16
-#define SU_LONGEST 120                  /* (the setting's most: sdk/config/cfg.c) */
-
-struct prog {
-    char name[80];                      /* as the setting has it */
-    int on;
-};
+#include "../shared/startup.h"
 
 static struct gui_window *owner;
-static struct prog su[SU_MAX];
+static struct startup_prog su[STARTUP_MAX];
 static int nsu;
 static struct gui_widget *box, *note;
-static char said[SU_MAX][80];           /* the programs it has said it saw (stdout, for the suite) */
+static char said[STARTUP_MAX][80];      /* the programs it has said it saw (stdout, for the suite) */
 static int nsaid;
 
-/* The setting's words, each a program. */
-static int split(const char *p, struct prog *out, int room)
+/* A key of [desktop] written (value "": out of the file): 0, or -1 with why. */
+static int set(const char *key, const char *value, char *why, size_t room)
 {
-    int n = 0;
-    while (*p && n < room) {
-        size_t k = 0;
-        while (*p == ' ')
-            p++;
-        if (!*p)
-            break;
-        for (; *p && *p != ' '; p++)
-            if (k < sizeof out[n].name - 1)
-                out[n].name[k++] = *p;
-        out[n].name[k] = 0;
-        out[n++].on = 1;
+    unsigned when = 0;
+    why[0] = 0;
+    if (glos_setting_set("desktop", key, value[0] ? value : NULL, &when, why, (unsigned)room) != 0) {
+        if (!why[0])
+            snprintf(why, room, "%s", GUI_T("GLOS refused it"));
+        return -1;
     }
-    return n;
-}
-
-/* The setting's value: the ticked ones, in their order. Its length. */
-static size_t line_of(char *line, size_t room)
-{
-    size_t n = 0;
-    int i;
-    line[0] = 0;
-    for (i = 0; i < nsu && n < room; i++)
-        if (su[i].on)
-            n += (size_t)snprintf(line + n, room - n, "%s%s", n ? " " : "", su[i].name);
-    return n < room ? n : room;
+    printf("MONITOR %s = %s\n", key, value[0] ? value : "(none)");
+    return 0;
 }
 
 static void ticked(struct gui_widget *w, int what)
 {
-    char line[256], why[160], t[240];
-    unsigned when = 0;
-    size_t n;
+    char start[STARTUP_LONGEST + 1], off[STARTUP_LONGEST + 1], why[160], t[240];
     int i = w->id, r;
     if (what != GUI_ON_CHANGE || i < 0 || i >= nsu)
         return;
     su[i].on = gui_checked(w);
-    n = line_of(line, sizeof line);
-    why[0] = 0;
-    if (n > SU_LONGEST)
+    if (startup_write(su, nsu, start, sizeof start, off, sizeof off) != 0)
         r = -1, snprintf(why, sizeof why, "%s", GUI_T("the list would be longer than 120 characters"));
+    else if (su[i].on)                          /* (the key that gains it first: start wins if the other fails) */
+        r = set("start", start, why, sizeof why) != 0 || set("start_off", off, why, sizeof why) != 0 ? -1 : 0;
     else
-        r = glos_setting_set("desktop", "start", n ? line : NULL, &when, why, sizeof why) != 0 ? -1 : 0;
-    if (r < 0) {                                /* (as it was) */
-        su[i].on = !su[i].on;
-        gui_set_checked(w, su[i].on);
-        snprintf(t, sizeof t, GUI_T("[desktop] start couldn't be set: %s"), why[0] ? why : GUI_T("GLOS refused it"));
+        r = set("start_off", off, why, sizeof why) != 0 || set("start", start, why, sizeof why) != 0 ? -1 : 0;
+    if (r < 0) {
+        snprintf(t, sizeof t, GUI_T("The Startup settings couldn't be written: %s"), why);
         gui_message(owner, GUI_T("Startup"), t, GUI_MB_OK);
+        startup_fill();                         /* (as the settings are now) */
         return;
     }
     gui_set_text(note, GUI_T("Changed: it takes effect when the desktop next starts."));
     printf("MONITOR start %s %s\n", su[i].on ? "on" : "off", su[i].name);
-    printf("MONITOR start = %s\n", line);
     fflush(stdout);
 }
 
 void startup_fill(void)
 {
-    struct prog was[SU_MAX];
-    char line[256], shown[170];
-    int set = 0, nwas = nsu, i, k, j;
+    struct startup_prog was[STARTUP_MAX];
+    char start[256], off[256], shown[170], why[160];
+    int set_ = 0, nwas = nsu, both = 0, i, j, k;
     memcpy(was, su, sizeof su);
-    if (glos_setting_get("desktop", "start", line, sizeof line, &set) != 0)
-        line[0] = 0;
-    nsu = split(line, su, SU_MAX);
-    for (k = 0; k < nwas; k++) {                /* those unticked here stay, off, where they were */
-        int at = k < nsu ? k : nsu;
-        for (i = 0; i < nsu && strcmp(su[i].name, was[k].name); i++)
-            ;
-        if (was[k].on || i < nsu || nsu == SU_MAX)
-            continue;
-        memmove(&su[at + 1], &su[at], (size_t)(nsu - at) * sizeof su[0]);
-        su[at] = was[k];
-        nsu++;
-    }
+    if (glos_setting_get("desktop", "start", start, sizeof start, &set_) != 0)
+        start[0] = 0;
+    if (glos_setting_get("desktop", "start_off", off, sizeof off, &set_) != 0)
+        off[0] = 0;                             /* (a GLOS before start_off: none) */
+    nsu = startup_read(start, off, su, STARTUP_MAX, &both);
+    startup_keep_order(su, nsu, was, nwas);
+    if (both && startup_write(su, nsu, start, sizeof start, off, sizeof off) == 0)
+        set("start_off", off, why, sizeof why); /* (one start has too: start wins, out of start_off) */
     gui_clear(box);
     for (i = 0; i < nsu; i++) {
         struct gui_widget *c;
@@ -121,12 +89,12 @@ void startup_fill(void)
         gui_on(c, ticked, i);
         for (k = 0; k < nsaid && strcmp(said[k], su[i].name); k++)
             ;
-        if (k == nsaid && nsaid < SU_MAX) {
+        if (k == nsaid && nsaid < STARTUP_MAX) {
             snprintf(said[nsaid++], sizeof said[0], "%s", su[i].name);
-            printf("MONITOR start has %s\n", su[i].name);
+            printf("MONITOR start has %s %s\n", su[i].name, su[i].on ? "on" : "off");
         }
     }
-    gui_set_text(note, nsu ? GUI_T("Unticked: out of the setting (listed here until Monitor closes).")
+    gui_set_text(note, nsu ? GUI_T("Unticked: kept, switched off ([desktop] start_off): GLOS doesn't start it.")
                            : GUI_T("None: the Control Panel's Desktop page adds them (Startup...)."));
     gui_relayout(owner);
     fflush(stdout);
@@ -135,7 +103,7 @@ void startup_fill(void)
 void startup_page(struct gui_window *win, struct gui_widget *page)
 {
     owner = win;
-    gui_label(page, GUI_T("Programs started with the desktop ([desktop] start):"));
+    gui_label(page, GUI_T("Programs started with the desktop ([desktop] start), or kept switched off:"));
     box = gui_scroll(page);
     gui_grow(box, 1);
     note = gui_label(page, "");

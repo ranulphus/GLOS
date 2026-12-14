@@ -1,8 +1,10 @@
 # Monitor's Startup page (apps/monitor; docs/v1/apps/task-manager.md): the programs started with the desktop
-# ([desktop] start, set for this script), each ticked. One unticked is taken out of the setting at once (SETTINGS'
-# SET), ticked again it goes back in its place; unticked, it stays listed (off) when the page is shown again, the
-# setting having no word for a program that is off.
+# ([desktop] start) and those kept switched off ([desktop] start_off), both set for this script, each ticked or not.
+# CALC.EXE is in both: start wins, and it is taken out of start_off as the page is shown. One unticked moves to
+# start_off at once (SETTINGS' SET), ticked again it goes back to start in its place; unticked, it stays in its
+# place when the page is shown again.
 config desktop start NOTEPAD.EXE CALC.EXE C:\TOOLS\CLOCK.EXE
+config desktop start_off CALC.EXE PAINT.EXE
 run MONITOR.EXE
 wait "Monitor"
 key ctrl+shift+tab ctrl+shift+tab
@@ -18,11 +20,14 @@ pause 500
 shot startup-kept "Monitor" 0 342 560 18
 key alt+f4
 gone "Monitor"
-expect MONITOR start has NOTEPAD.EXE
-expect MONITOR start has CALC.EXE
-expect MONITOR start has C:\TOOLS\CLOCK.EXE
-expect MONITOR start off CALC.EXE
+expect MONITOR start_off = PAINT.EXE
+expect MONITOR start has NOTEPAD.EXE on
+expect MONITOR start has CALC.EXE on
+expect MONITOR start has C:\TOOLS\CLOCK.EXE on
+expect MONITOR start has PAINT.EXE off
+expect MONITOR start_off = CALC.EXE PAINT.EXE
 expect MONITOR start = NOTEPAD.EXE C:\TOOLS\CLOCK.EXE
-expect MONITOR start on CALC.EXE
+expect MONITOR start off CALC.EXE
 expect MONITOR start = NOTEPAD.EXE CALC.EXE C:\TOOLS\CLOCK.EXE
+expect MONITOR start on CALC.EXE
 expect MONITOR end

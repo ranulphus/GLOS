@@ -3,10 +3,13 @@
 #define CONTROL_H
 #include <glos/gui.h>
 
-/* look.c: the desktop's look beside the Desktop page (the wallpaper's picture, Choose..., Pick colour...) */
+/* look.c: the desktop's look beside the Desktop page (the wallpaper's picture, Choose..., Pick colour...), and
+   Startup... (the programs started with the desktop and those kept switched off, as one list) */
 void look_add(struct gui_widget *side, struct gui_window *win, struct gui_widget *path, struct gui_widget *style,
-              const char *const *values, struct gui_widget *start, struct gui_widget *colour, const char *argv0);
+              const char *const *values, struct gui_widget *start, struct gui_widget *start_off,
+              struct gui_widget *colour, const char *argv0);
 void look_poll(void);                   /* the picture follows the field and the list */
+void look_loaded(void);                 /* the page read: a program in both start fields out of start_off's */
 
 /* status.c: how things are now, under a page's settings */
 void status_add_net(struct gui_widget *page);   /* the Network page's lines */

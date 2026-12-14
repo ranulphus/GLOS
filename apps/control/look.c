@@ -12,6 +12,7 @@
 
 #include <glos/config.h>
 #include "control.h"
+#include "../shared/startup.h"
 
 #define PW 80                           /* (what the Desktop page has room for beside its settings at 640x480) */
 #define PH 60
@@ -140,38 +141,65 @@ void look_poll(void)
     }
 }
 
-/* ---- the programs started with the desktop ([desktop] start: names with spaces between them), as a list
+/* ---- the programs started with the desktop ([desktop] start) and those kept switched off ([desktop] start_off),
+   as one list (apps/shared/startup.c: the Task Manager's Startup page has the same)
 
-   Startup...: a dialog with the field's programs one a row; Add... chooses one with the file dialog (one beside
-   this program is written by its name alone, as the setting has GLOS's own), Remove takes the chosen row out; OK
-   writes the list back in the field, Cancel leaves it. */
+   Startup...: a dialog with the two fields' programs one a row, each started or switched off. Switch off (or on)
+   moves the chosen one between them, keeping its place; Add... chooses one with the file dialog (one beside this
+   program is written by its name alone, as the setting has GLOS's own), started; Remove takes the chosen row out.
+   OK writes both fields back, Cancel leaves them. A program in both fields is started (start wins): the dialog, and
+   the page as it is read (look_loaded), take it out of the second. */
 
-#define SU_MAX 12
 #define SU_ADD    10                   /* (its buttons: not GUI_OK's and GUI_CANCEL_R's numbers) */
 #define SU_REMOVE 11
+#define SU_SWITCH 12
 
-static struct gui_widget *su_field, *su_list;
+static struct gui_widget *su_field, *su_off, *su_list, *su_switch;
 static struct gui_window *su_win;
-static char su_item[SU_MAX][80];
+static struct startup_prog su[STARTUP_MAX];
 static int su_n;
+
+/* Switch off, or Switch on, for the chosen row (usable when one is chosen). */
+static void su_button_text(void)
+{
+    int r = gui_list_get(su_list);
+    gui_set_text(su_switch, r >= 0 && r < su_n && !su[r].on ? GUI_T("S&witch on") : GUI_T("S&witch off"));
+    gui_enable(su_switch, r >= 0 && r < su_n);
+}
 
 static void su_fill(void)
 {
     int i, keep = gui_list_get(su_list);
     gui_list_clear(su_list);
     for (i = 0; i < su_n; i++) {
-        const char *cells[1] = { su_item[i] };
+        const char *cells[2];
+        cells[0] = su[i].name, cells[1] = su[i].on ? GUI_T("started") : GUI_T("switched off");
         gui_list_add(su_list, cells, NULL, NULL);
     }
     if (su_n)
         gui_list_set(su_list, keep >= 0 && keep < su_n ? keep : su_n - 1);
+    su_button_text();
+}
+
+static void su_chosen(struct gui_widget *w, int what)
+{
+    (void)w;
+    if (what == GUI_ON_SELECT)
+        su_button_text();
 }
 
 static void su_button(struct gui_widget *b, int what)
 {
     static const char *const filters[] = { "Programs|*.EXE;*.COM;*.BAT", "Every file|*.*", NULL };
+    char start[STARTUP_LONGEST + 1], off[STARTUP_LONGEST + 1];
+    int r = gui_list_get(su_list), i;
     (void)what;
-    if (b->id == SU_ADD && su_n < SU_MAX) {     /* Add... */
+    if (b->id == SU_SWITCH) {                   /* Switch off, Switch on */
+        if (r < 0 || r >= su_n)
+            return;
+        su[r].on = !su[r].on;
+        su_fill();
+    } else if (b->id == SU_ADD && su_n < STARTUP_MAX) {        /* Add... */
         struct gui_file_opts o;
         char path[160], *name;
         memset(&o, 0, sizeof o);
@@ -186,71 +214,82 @@ static void su_button(struct gui_widget *b, int what)
         }
         name = strrchr(path, '\\');
         if (name && su_home[0] && (size_t)(name - path) == strlen(su_home) && !strncasecmp(path, su_home, strlen(su_home)))
-            snprintf(su_item[su_n++], sizeof su_item[0], "%s", name + 1);      /* (beside GLOS: its name alone) */
+            snprintf(su[su_n].name, sizeof su[0].name, "%s", name + 1);      /* (beside GLOS: its name alone) */
         else
-            snprintf(su_item[su_n++], sizeof su_item[0], "%s", path);
+            snprintf(su[su_n].name, sizeof su[0].name, "%s", path);
+        su[su_n++].on = 1;
+        gui_list_set(su_list, su_n - 1);
         su_fill();
     } else if (b->id == SU_REMOVE) {            /* Remove */
-        int r = gui_list_get(su_list), i;
         if (r < 0 || r >= su_n)
             return;
         for (i = r; i + 1 < su_n; i++)
-            strcpy(su_item[i], su_item[i + 1]);
+            su[i] = su[i + 1];
         su_n--;
         su_fill();
-    } else if (b->id == GUI_OK || b->id == GUI_CANCEL_R) {
-        gui_end_modal(su_win, b->id);
+    } else if (b->id == GUI_OK) {
+        if (startup_write(su, su_n, start, sizeof start, off, sizeof off) != 0) {
+            gui_message(su_win, GUI_T("Start With The Desktop"),
+                        GUI_T("Each list may be 120 characters long at most: remove a program."), GUI_MB_OK);
+            return;
+        }
+        gui_set_text(su_field, start);
+        if (su_off)
+            gui_set_text(su_off, off);
+        gui_end_modal(su_win, GUI_OK);
+    } else if (b->id == GUI_CANCEL_R) {
+        gui_end_modal(su_win, GUI_CANCEL_R);
     }
 }
 
 static void startup(struct gui_widget *b, int what)
 {
+    static const char *const heads[2] = { GUI_N("Program"), GUI_N("At the start") };
+    static const int widths[2] = { 200, 100 };
     struct gui_widget *box, *row;
-    const char *p = gui_get_text(su_field);
-    char line[256];
-    int i;
-    size_t n = 0;
     (void)b, (void)what;
-    for (su_n = 0; *p && su_n < SU_MAX;) {      /* the field's programs */
-        size_t k = 0;
-        while (*p == ' ')
-            p++;
-        for (; *p && *p != ' '; p++)
-            if (k < sizeof su_item[0] - 1)
-                su_item[su_n][k++] = *p;
-        su_item[su_n][k] = 0;
-        if (k)
-            su_n++;
-    }
-    su_win = gui_window(GUI_T("Start With The Desktop"), 300, 200, GUI_W_DIALOG);
+    su_n = startup_read(gui_get_text(su_field), su_off ? gui_get_text(su_off) : "", su, STARTUP_MAX, NULL);
+    su_win = gui_window(GUI_T("Start With The Desktop"), 360, 220, GUI_W_DIALOG);
     su_win->owner = owner;
     box = gui_vbox(su_win->root, 6, 8);
     gui_grow(box, 1);
-    gui_label(box, GUI_T("Started each time the desktop comes on:"));
-    su_list = gui_list(box, 1, NULL, NULL);
+    gui_label(box, GUI_T("Started each time the desktop comes on, or kept switched off:"));
+    su_list = gui_list(box, 2, heads, widths);
     gui_grow(su_list, 1);
+    gui_on(su_list, su_chosen, 0);
     row = gui_hbox(box, 6, 0);
+    su_switch = gui_button(row, GUI_T("S&witch off"), su_button, SU_SWITCH);
     gui_button(row, GUI_T("&Add..."), su_button, SU_ADD);
     gui_button(row, GUI_T("&Remove"), su_button, SU_REMOVE);
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), su_button, GUI_OK)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), su_button, GUI_CANCEL_R)->flags |= GUI_CANCEL;
     su_fill();
-    if (gui_modal(su_win) == GUI_OK) {
-        line[0] = 0;
-        for (i = 0; i < su_n; i++)
-            n += (size_t)snprintf(line + n, sizeof line - n, "%s%s", n ? " " : "", su_item[i]);
-        gui_set_text(su_field, line);
-    }
-    gui_close(su_win);
+    gui_modal(su_win);
     su_win = NULL;
+}
+
+void look_loaded(void)
+{
+    char start[STARTUP_LONGEST + 1], off[STARTUP_LONGEST + 1];
+    struct startup_prog p[STARTUP_MAX];
+    int n, both = 0;
+    if (!su_field || !su_off)
+        return;
+    n = startup_read(gui_get_text(su_field), gui_get_text(su_off), p, STARTUP_MAX, &both);
+    if (both && startup_write(p, n, start, sizeof start, off, sizeof off) == 0) {
+        gui_set_text(su_off, off);              /* (written by Apply, as any change of the page's) */
+        printf("CONTROL start_off without start's: %s\n", off);
+        fflush(stdout);
+    }
 }
 
 /* The picture and its button in `side`, for the wallpaper's field and its style's list (whose values are
    `values`, NULL-ended); Pick colour..., for the desktop colour's field (`desk_colour`); and Startup..., for the
-   field of the programs started with the desktop (`start`). */
+   fields of the programs started with the desktop and kept switched off (`start`, `start_off`). */
 void look_add(struct gui_widget *side, struct gui_window *win, struct gui_widget *path, struct gui_widget *style,
-              const char *const *values, struct gui_widget *start, struct gui_widget *desk_colour, const char *argv0)
+              const char *const *values, struct gui_widget *start, struct gui_widget *start_off,
+              struct gui_widget *desk_colour, const char *argv0)
 {
     const char *sl = NULL, *q;
     size_t i;
@@ -262,6 +301,7 @@ void look_add(struct gui_widget *side, struct gui_window *win, struct gui_widget
         if (su_home[i] == '/')
             su_home[i] = '\\';
     su_field = start;
+    su_off = start_off;
     owner = win;
     field = path;
     choice = style;

@@ -1,14 +1,23 @@
 # The Control Panel's Startup dialog (apps/control/look.c; phase D, D5): the programs started with the desktop
-# ([desktop] start) as a list: two written in the field, the dialog opened, the last removed, OK: the field has
-# the one left. Add...'s file dialog opened and left. Cancel: nothing is set.
+# ([desktop] start) and those kept switched off ([desktop] start_off) as one list. NOTEPAD.EXE is in both, set for
+# this script: start wins, and the page as it is read has it out of start_off's field. Two written in the start
+# field, the dialog opened (PAINT.EXE switched off, chosen); Switch on; Remove (PAINT.EXE); Switch off (CALC.EXE, now
+# chosen); Add...'s file dialog opened and left; OK: the fields have NOTEPAD.EXE, and CALC.EXE switched off. Cancel:
+# nothing is set.
+config desktop start NOTEPAD.EXE
+config desktop start_off NOTEPAD.EXE PAINT.EXE
 run CONTROL.EXE desktop
 wait "Control Panel"
-key alt+s
+shot read "Control Panel"
+key alt+s home shift+end
 type NOTEPAD.EXE CALC.EXE
 key alt+u
 wait "Start With The Desktop"
-shot two "Start With The Desktop"
+shot list "Start With The Desktop"
+key alt+w
 key alt+r
+key alt+w
+shot switched "Start With The Desktop"
 key alt+a
 wait "Add a Program"
 key esc
@@ -18,5 +27,6 @@ gone "Start With The Desktop"
 shot one "Control Panel"
 key esc
 gone "Control Panel"
+expect CONTROL start_off without start's: PAINT.EXE
 expect CONTROL start
 expect CONTROL end

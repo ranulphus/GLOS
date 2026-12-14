@@ -95,9 +95,12 @@ today. The window is 560 by 360 (500 by 330 before): eight titles in one row of 
   the warnings (the lines with WARN); Lines with: only the lines with a word (a driver's name), any case. Find: the
   toolkit's Find dialog over the code editor's finding (gui_code_find_ex: case, whole words, expressions; round the
   end once), as Notepad's. Copy: the lines shown, to the clipboard. (Refresh went: following makes it needless.)
-- **Startup:** [desktop] start, each program with a tickbox. One unticked is taken out of the setting at once
-  (SETTINGS' SET, as the Control Panel writes it; the key taken out of the file when none is left); ticked again,
-  it goes back in its place. It takes effect when the desktop next starts.
+- **Startup:** [desktop] start, the programs started with the desktop, and [desktop] start_off, those kept there
+  switched off, as one list (apps/shared/startup.c, which the Control Panel's Startup... dialog shares), each
+  program with a tickbox. One unticked moves from start to start_off at once (SETTINGS' SET, as the Control Panel
+  writes them; a key taken out of the file when nothing is left in it); ticked again, it goes back to start in its
+  place. The key that gains the program is written first, so that a write that fails leaves it in both, where start
+  wins. It takes effect when the desktop next starts.
 - **Devices:** a tree of the PCI functions (STAT PCI) under their kinds, named from a small table of classes in the
   app (Display, Network, Sound and video, USB and other buses, Storage, Communication, Input, System, Bridges,
   Other; no list of vendors), each "its class, vendor:device, its IRQ: GLOS, DOS or quiet"; and the parallel ports
@@ -117,23 +120,29 @@ today. The window is 560 by 360 (500 by 330 before): eight titles in one row of 
 - Programs: GLOS's own threads as rows, and "not answering" (WIN's state) with its offer of an end.
 - Log: kinds of line beyond WARN; a driver's lines are found by the word for now.
 
-**The Startup setting can't keep a program that is off.** [desktop] start is a list of names that the kernel starts
-(kernel/core/config.c); a name is in it or not. So a program unticked on the Startup page stays listed (unticked)
-only while Monitor runs; no private file keeps it. Proposed: a second key of the same form, `[desktop] start_off`
-(text, at most 120 characters): programs listed but not started. The kernel need not read it; Monitor would move a
-name from one key to the other, and the Control Panel's Startup dialog would show both, the second unticked. A
-new key is a change to the schema (sdk/config/cfg.c) and to the Control Panel's page: GLOS's to decide.
+**[desktop] start_off (GLOS approved the proposal, 2026-12-14).** [desktop] start alone could not keep a program
+that is off. start_off is a key of the same form (names with spaces between them, at most 120 characters): the
+programs the Startup lists keep switched off. GLOS never starts them; the kernel reads only start. A name in both is
+started (start wins), and the Task Manager and the Control Panel take it out of start_off when they see it: the
+Startup page as it is shown (written at once), the Control Panel as its Desktop page is read (written by Apply) and
+in its Startup... dialog. Both lists are one list in each app (apps/shared/startup.c): start's programs in their
+order, then start_off's; the Task Manager keeps its page's order as the settings are read again. The Control
+Panel's Desktop page has the key as a row of its own ("Kept, switched off", Alt+F), and the page now scrolls: its
+rows were more than a 640 by 480 window shows (the wallpaper's three were already out of sight). Its Startup...
+dialog lists both fields' programs, each "started" or "switched off": Switch off (or on), Add..., Remove; OK writes
+both fields.
 
 **A toolkit change:** gui_printer_state and the two helpers it shares with the Print dialog moved from
 sdk/gui/print.c to sdk/gui/prtstate.c (the helpers declared in guiint.h), so that an app that shows the ports'
 state isn't linked with the Print dialog, the file dialog and the job's worker thread (which wants the C library's
 lock, @gloswrap.opt). No function or structure changed.
 
-**Size:** MONITOR.EXE 559,993 bytes before, 628,669 after: most of it the code editor, its expressions and the
+**Size:** MONITOR.EXE 559,993 bytes before, 630,049 after: most of it the code editor, its expressions and the
 Find dialog (the Log page's Find), which the shared toolkit (GUI.SHL) will take out of every app.
 
 **Tests:** host GUI scripts monitor-programs, monitor-perf, monitor-log and monitor-devices (host-only: the shim's
-made-up figures shown whole) and monitor-startup (the host and Loop A: the script sets [desktop] start);
+made-up figures shown whole) and monitor-startup (the host and Loop A: the script sets [desktop] start and
+start_off);
 monitor.txt walks the eight pages (the Devices page shot with the tree masked). The host shim answers STAT PCI
 (nine functions: bench-g400's, and a sound card nobody drives), memory in its parts, frames that vary, and a log
 that grows by a script's `log TEXT` (host-only), GLOS_EV_LOG told to an app that follows it as the kernel tells it.

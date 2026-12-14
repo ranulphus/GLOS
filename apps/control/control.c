@@ -938,7 +938,7 @@ int main(int argc, char **argv)
     static const char *const heads[2] = { GUI_N("Kind"), GUI_N("Opened by") };
     static const int widths[2] = { 70, 200 };
     struct gui_widget *box, *page, *form, *row, *left, *b, *side = NULL;
-    struct ctl *wall = NULL, *style = NULL, *begin = NULL, *colour = NULL, *saver, *run, *zone, *devoff;
+    struct ctl *wall = NULL, *style = NULL, *begin = NULL, *begin_off = NULL, *colour = NULL, *saver, *run, *zone, *devoff;
     int s, i;
     if (gui_init(argc, argv) != 0) {
         printf("CONTROL no GLOS\n");
@@ -988,10 +988,11 @@ int main(int argc, char **argv)
             prog_remove = gui_button(b, GUI_T("&Remove"), prog_del, 0);
             form = gui_form(gui_scroll(row));   /* (more rows than a 640x480 page: it scrolls, M10) */
             gui_grow(form, 1);
-        } else if (!strcmp(sec, "desktop")) {   /* its settings, and the desktop's look beside them (look.c) */
+        } else if (!strcmp(sec, "desktop")) {   /* its settings, and the desktop's look beside them (look.c); (more
+                                                   rows than a 640x480 page: they scroll, the focus kept in view) */
             row = gui_hbox(page, 10, 0);
             gui_grow(row, 1);
-            form = gui_form(row);
+            form = gui_form(gui_scroll(row));
             gui_grow(form, 1);
             side = gui_vbox(row, 6, 0);
         } else if (!strcmp(sec, "display")) {   /* (its settings and lines past a 640x480 page: it scrolls, the
@@ -1020,6 +1021,8 @@ int main(int argc, char **argv)
                     style = c;
                 if (!strcmp(sec, "desktop") && !strcmp(c->k->key, "start"))
                     begin = c;
+                if (!strcmp(sec, "desktop") && !strcmp(c->k->key, "start_off"))
+                    begin_off = c;
                 if (!strcmp(sec, "desktop") && !strcmp(c->k->key, "colour"))
                     colour = c;
             }
@@ -1045,8 +1048,8 @@ int main(int argc, char **argv)
             status_add_saver(tabs, s, page, saver->w, saver->choice, argv[0]);  /* (the saver chosen, running small) */
     }
     if (side && wall && style)
-        look_add(side, win, wall->w, style->w, style->choice, begin ? begin->w : NULL, colour ? colour->w : NULL,
-                 argv[0]);
+        look_add(side, win, wall->w, style->w, style->choice, begin ? begin->w : NULL, begin_off ? begin_off->w : NULL,
+                 colour ? colour->w : NULL, argv[0]);
     /* A last page that is not one of GLOS.CFG's: the secrets store (status.c). */
     status_add_secrets(gui_tab(tabs, GUI_T("Secrets")));
     gui_tabs_icon(tabs, s, gui_icon("lock", 0));          /* (the page just added: after cfg_sections' own) */
@@ -1063,6 +1066,7 @@ int main(int argc, char **argv)
     for (s = 0; cfg_sections[s]; s++)
         if (s != prog_page)
             load_page(s);
+    look_loaded();                              /* (a program in both start fields: start's alone) */
     prog_fill();
     if (nprogs)
         gui_list_set(prog_list, 0);

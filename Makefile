@@ -502,9 +502,13 @@ APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF
 # The Control Panel's Devices page: the PCI devices' names (tools/mkpciids.py made the file from the PCI ID
 # Project's list; THIRD_PARTY.md), beside the program.
 # (Custom Resolutions, display modes M5: RetroGPU's HAL's EDID editing and timing formulas, as the kernel links them)
-APP_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c
+# (The Startup lists, the Control Panel's and the Task Manager's: [desktop] start and start_off as one list.)
+APP_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
+                    apps/shared/startup.c
 APP_HOST_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c \
-                         $(RETROGPU)/hal/src/mode/timing.c
+                         $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c
+APP_LIBS_monitor := apps/shared/startup.c
+APP_HOST_LIBS_monitor := apps/shared/startup.c
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
 APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
 build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
