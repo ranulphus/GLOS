@@ -741,8 +741,12 @@ Step S1 on branch shlib-s1: `make shlib` (in `make all`) builds `build/sdk/GUI.S
 
 Also: the header is `include/glos/shlib.h`'s `struct glos_shl_header` (b8deb09a); `tools/mkshlib.py` takes its
 offsets from the struct's DWARF and its constants from DJGPP's preprocessor. The stamp is 32 bits of SHA-1 of the
-name, version and payload: the same bytes are the same copy, any other build another. MAP is behind a named hook
-in `sdk/gui/stub.c` (`gui_stub_has_map`, `gui_stub_map`, `TODO(S2)`), which says "no MAP" until S2.
+name, version and payload: the same bytes are the same copy, any other build another. MAP is API 2.32's
+(`GLOS_MOD_MAP`, `struct glos_mod_map`, as S2 made them): until `include/glos/api.h` has them, `sdk/gui/stub.c` has a
+stand-in of exactly those under `#ifndef GLOS_MOD_MAP`, to be deleted then. The stub asks VERSION's bit for MAP
+first: a GLOS before 2.32 gets the "this GLOS has none" line. Its lines for MAP's answers: GLOS_E_VERSION (needs
+1.n, has 1.m), GLOS_E_NOT_FOUND (GUI.SHL missing or damaged), GLOS_E_MEMORY, GLOS_E_REFUSED (its memory, its
+kind, or inside DOS; the stub opens CS, DS and the DS alias to the window's end first, `__glos_open_limits`).
 
 **Sizes (S1):** GUI.SHL 1.0 410,656 bytes: code 408,080, data 2,512, bss 36,304 (payload 410,592); 488 slots, 100
 imports. GUI.COF 542,267 bytes. libguis.a 32,654 bytes (abs.o's 500 absolute symbols, most of it). GUITEST linked

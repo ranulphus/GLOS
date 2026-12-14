@@ -12,7 +12,7 @@
  * DJGPP's only: never in libgui.a or the host's builds. An app linked with it is linked with libglos's lock too
  * (@build/sdk/gloswrap.opt, plan 4.3): the table names glos_libc_lock, and its malloc is then __wrap_malloc.
  *
- * Built in S1, not yet linked into any app (S3: CALC); MAP is S2's kernel call (below). */
+ * Built in S1, not yet linked into any app (S3: CALC). MAP is S2's kernel call (API 2.32; below). */
 #include <crt0.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,28 +36,37 @@ GUI_SHL_IMPORT_LIST(GUI_IMPORT_SYM)
 const void *const __gui_imports[GUI_SHL_IMPORTS] = { GUI_SHL_IMPORT_LIST(GUI_IMPORT_PTR) };
 const unsigned __gui_need_minor = GUI_SHL_MINOR;       /* what this app needs: its SDK's minor (plan 5.3) */
 
-/* ---- MODULES' MAP: S2's hook. The kernel's call (plan 5.1: GLOS_MOD_MAP, area 12h, function 0) comes with step S2
-   as API 2.32, with VERSION's bit for it. Until then GLOS has no MAP: gui_stub_has_map() says so, and the stub
-   refuses as it does on a GLOS older than the toolkit. TODO(S2): VERSION's bit (GLOS_HAS(&v, GLOS_MOD_MAP)) in
-   gui_stub_has_map, glos_call(GLOS_MOD_MAP, m) in gui_stub_map, and api.h's struct glos_mod_map for
-   struct gui_stub_map. */
-struct gui_stub_map {           /* plan 5.1's struct glos_mod_map, until api.h has it */
-    unsigned size;
-    char name[12];              /* "GUI" */
-    unsigned major, minor;      /* the library the program needs */
-    unsigned have_major, have_minor;    /* -> what GLOS has (GLOS_E_VERSION too) */
-    unsigned at, data_at;       /* -> the parts' segment offsets: GLOS_MOD_AT, GLOS_MOD_DATA_AT */
+/* ---- MODULES' MAP (plan 5.1; step S2, API 2.32). Until include/glos/api.h has it, this stand-in, exactly as S2's
+   api.h has it (branch shlib-s2), gives the stub its numbers and structure; once api.h does, the #ifndef leaves it
+   out, and it is deleted. MAP refuses (GLOS_E_REFUSED) a client above level 1, a 16-bit one, CS's base unlike DS's,
+   a CS or DS limit below the window's end (7F7FFFFFh: __glos_open_limits opens CS, DS and the alias first), a window
+   that isn't free, a second MAP, and a call inside DOS; GLOS_E_VERSION for an older library or another major (with
+   have_*), GLOS_E_NOT_FOUND for no file or a damaged one, GLOS_E_MEMORY. A GLOS before 2.32 has no MAP: VERSION's
+   bit for it is clear. */
+#ifndef GLOS_MOD_MAP
+#define GLOS_MOD_MAP  GLOS_FN(GLOS_AREA_MODULES, 0)     /* struct glos_mod_map: a library mapped into the caller */
+#define GLOS_MOD_INFO GLOS_FN(GLOS_AREA_MODULES, 1)     /* the library GLOS has (PKG, the Task Manager) */
+struct glos_mod_map {
+    unsigned size;              /* at least 24 */
+    char name[12];              /* "GUI", upper case, NUL-ended */
+    unsigned major, minor;      /* needed */
+    unsigned have_major, have_minor;    /* out, with GLOS_E_VERSION too */
+    unsigned at;                /* out: GLOS_MOD_AT */
+    unsigned data_at;           /* out: GLOS_MOD_AT + 2 MB */
 };
+#endif
 
 static int gui_stub_has_map(void)
 {
-    return 0;
+    struct glos_version v;
+    memset(&v, 0, sizeof v);
+    v.size = sizeof v;
+    return glos_version(&v) == 0 && GLOS_HAS(&v, GLOS_MOD_MAP);
 }
 
-static int gui_stub_map(struct gui_stub_map *m)
+static int gui_stub_map(struct glos_mod_map *m)
 {
-    (void)m;
-    return GLOS_E_FUNCTION;
+    return glos_call(GLOS_MOD_MAP, m);
 }
 
 /* ---- binding, before main (plan 4.3) */
@@ -68,7 +77,8 @@ enum {
     BIND_UNIX_SBRK,             /* _CRT0_FLAG_UNIX_SBRK: sbrk may move the first block, and the base with it */
     BIND_NO_MAP,                /* a GLOS without MODULES' MAP: older than shared libraries */
     BIND_LIMITS,                /* CS, DS and the alias not opened to the window */
-    BIND_MAP,                   /* MAP refused it: map_error says why (GLOS_E_VERSION: have_* say what GLOS has) */
+    BIND_MAP,                   /* MAP refused it: map_error says why (GLOS_E_VERSION: have_* say what GLOS has), or
+                                   GLOS_E_REFUSED for a library mapped elsewhere than the window */
     BIND_START                  /* the library refused the app's imports (__gui_lib_start) */
 };
 static int bind = BIND_NOT_RUN, map_error;
@@ -76,7 +86,7 @@ static unsigned have_major, have_minor;
 
 __attribute__((constructor)) static void gui_stub_bind(void)
 {
-    struct gui_stub_map m;
+    struct glos_mod_map m;
     int r;
     if (_crt0_startup_flags & _CRT0_FLAG_UNIX_SBRK) {
         bind = BIND_UNIX_SBRK;
@@ -145,10 +155,13 @@ int gui_init(int argc, char **argv)
             snprintf(line, sizeof line, "%s needs GLOS's toolkit %u.%u or later; this GLOS has %u.%u. Update GLOS.",
                      name, GUI_SHL_MAJOR, GUI_SHL_MINOR, have_major, have_minor);
         else if (map_error == GLOS_E_NOT_FOUND)
-            snprintf(line, sizeof line, "%s needs GLOS's toolkit, %s.SHL in GLOS's folder, and it isn't there.",
-                     name, GUI_SHL_NAME);
+            snprintf(line, sizeof line, "%s needs GLOS's toolkit, %s.SHL in GLOS's folder, and it is missing or "
+                     "damaged. Reinstall GLOS.", name, GUI_SHL_NAME);
         else if (map_error == GLOS_E_MEMORY)
             snprintf(line, sizeof line, "%s can't start: there is no memory for GLOS's toolkit.", name);
+        else if (map_error == GLOS_E_REFUSED)
+            snprintf(line, sizeof line, "%s can't start: GLOS won't map its toolkit into it (its memory, its kind, "
+                     "or inside DOS).", name);
         else
             snprintf(line, sizeof line, "%s can't start: GLOS refused it its toolkit (error %d).", name, map_error);
         break;
