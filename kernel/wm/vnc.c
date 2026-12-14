@@ -74,7 +74,10 @@ static struct viewer {
     u8 altgr;                                   /* ... and its AltGr */
     int cur_on;                                 /* the card's cursor as last sent */
     s32 cur_x, cur_y;
-} vw[VIEWERS];
+} *vw;                                          /* VIEWERS of them (20 KB): from the heap at the first vnc_open, kept
+                                                   (in the kernel's image they took 5 of its 768 pages, with VNC off
+                                                   on most PCs: its one page table; the diet, 2026-12-14). Nothing
+                                                   looks at them before: of() finds no viewer, nview is 0 */
 
 /* The screen as a shot sees it: the card's cursor (64 by 64, AND and XOR) and the DAC's width at 8 bits. */
 static struct {
@@ -93,7 +96,7 @@ static void keys_out(void);
 static struct viewer *of(const struct ssh_chan *ch)
 {
     int i;
-    for (i = 0; i < VIEWERS; i++)
+    for (i = 0; vw && i < VIEWERS; i++)
         if (vw[i].ch == ch)
             return &vw[i];
     return 0;
@@ -141,6 +144,15 @@ int vnc_open(struct ssh_chan *ch)
     if (kcfg_get("vnc", "enable", on, sizeof on) < 0 || strcmp(on, "on")) {
         kprintf("GLOS-VNC refused why=off\n");
         return -1;
+    }
+    if (!vw) {
+        struct viewer *t = kmalloc(VIEWERS * sizeof *t);
+        if (!t) {
+            kprintf("GLOS-VNC refused why=memory\n");
+            return -1;
+        }
+        memset(t, 0, VIEWERS * sizeof *t);
+        vw = t;
     }
     for (i = 0; i < VIEWERS && vw[i].ch; i++) ;
     if (i == VIEWERS) {
@@ -493,7 +505,7 @@ int vnc_turn(struct ssh_chan *ch, void *arg)
 void vnc_damage(const struct gfx_region *dirty, const struct gfx_surface *fb)
 {
     u32 i, j, f;
-    if (!nview)
+    if (!nview || !vw)
         return;
     f = irq_save();
     for (i = 0; i < VIEWERS; i++)
@@ -520,7 +532,7 @@ void vnc_moved(s32 x, s32 y, s32 w, s32 h, s32 dx, s32 dy)
 {
     u32 i, f;
     struct gfx_surface *fb = display_fb();
-    if (!nview || !fb || x < 0 || y < 0 || x + w > fb->w || y + h > fb->h || x + dx < 0 || y + dy < 0
+    if (!nview || !vw || !fb || x < 0 || y < 0 || x + w > fb->w || y + h > fb->h || x + dx < 0 || y + dy < 0
         || x + dx + w > fb->w || y + dy + h > fb->h)
         return;                                 /* (off the screen at either end: drawn instead) */
     f = irq_save();
