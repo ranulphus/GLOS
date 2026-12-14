@@ -35,6 +35,7 @@
 
 extern int __glos_threaded;
 unsigned __glos_self(void);
+int __glos_open_limits(void);           /* (sdk/gui/stub.c's too) */
 
 static volatile unsigned held, waiters;
 static unsigned owner, depth;           /* owner: the holder (__glos_self() plus 1), written by the holder alone */
@@ -49,6 +50,24 @@ static inline unsigned swap(volatile unsigned *p, unsigned v)
     return v;
 }
 
+/* The limits of the code segment, the data segment and DJGPP's alias of it opened as far as they go (4 GB less the
+   base; the data selectors to 4 GB if near pointers are on already), and sbrk() told so (__djgpp_selector_limit).
+   For a program about to have threads (__glos_lock_start, below), and for the shared toolkit's stub before MAP, whose
+   window is above the program's own memory (docs/v1/shared-toolkit-plan.md 4.3, sdk/gui/stub.c). 0, or -1 when a
+   limit was refused (sbrk() is then told nothing). */
+int __glos_open_limits(void)
+{
+    unsigned long limit = 0xFFFFFFFFul - (unsigned long)__djgpp_base_address, data = limit;
+    if (__dpmi_get_segment_limit(_my_ds()) > data)
+        data = 0xFFFFFFFFul;            /* (near pointers are on, glos_ptr's: the data selectors reach everywhere) */
+    if (__dpmi_set_segment_limit(_my_cs(), limit) == 0 && __dpmi_set_segment_limit(__djgpp_app_DS, data) == 0
+        && __dpmi_set_segment_limit(__djgpp_ds_alias, data) == 0) {
+        __djgpp_selector_limit = (int)limit;
+        return 0;
+    }
+    return -1;
+}
+
 /* The program is about to have threads (glos_thread, the first time; the first thread). Two things of DJGPP's
    are the first thread's alone, and are seen to here:
    - DJGPP turns an interrupt into a signal by shrinking the limit of the program's data segment in its interrupt
@@ -57,16 +76,11 @@ static inline unsigned swap(volatile unsigned *p, unsigned v)
      selector (__djgpp_ds_alias, which its interrupt handlers use, and which is never shrunk).
    - sbrk() raises the limits of the selectors of the thread it runs in, and of no other. So the limits of the
      code segment and both data selectors are opened once, here, as far as they go, and sbrk() told so
-     (__djgpp_selector_limit): it never has to raise one again. A stray pointer is still a fault: no page is
-     there. */
+     (__djgpp_selector_limit): it never has to raise one again (__glos_open_limits). A stray pointer is still a
+     fault: no page is there. */
 void __glos_lock_start(void)
 {
-    unsigned long limit = 0xFFFFFFFFul - (unsigned long)__djgpp_base_address, data = limit;
-    if (__dpmi_get_segment_limit(_my_ds()) > data)
-        data = 0xFFFFFFFFul;            /* (near pointers are on, glos_ptr's: the data selectors reach everywhere) */
-    if (__dpmi_set_segment_limit(_my_cs(), limit) == 0 && __dpmi_set_segment_limit(__djgpp_app_DS, data) == 0
-        && __dpmi_set_segment_limit(__djgpp_ds_alias, data) == 0)
-        __djgpp_selector_limit = (int)limit;
+    __glos_open_limits();
     sig = glos_signal(GLOS_SIGNAL_ONE);
     __glos_lock_hook = lock_hook;
     __glos_threaded = 1;
