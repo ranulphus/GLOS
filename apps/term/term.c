@@ -1316,7 +1316,7 @@ static void sess_dialog(void)
     row = gui_row(form, GUI_T("Keep &alive:"), NULL);
     salive = gui_field(row, 6);
     gui_label(row, GUI_T("seconds"));
-    ssftp = gui_check(form, GUI_T("Also open the SFTP file &explorer"), 0);  /* (the owner's, 2026-12-14) */
+    ssftp = gui_check(form, GUI_T("Also open the SFTP f&ile explorer"), 0);  /* (the owner's, 2026-12-14) */
     row = gui_row(form, GUI_T("Log &file:"), NULL);
     slog = gui_field(row, 22);
     gui_button(row, GUI_T("Browse..."), sess_button, 18);
