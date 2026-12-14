@@ -1034,11 +1034,26 @@ static void tab_lines(struct code *c, int out)  /* the chosen lines indented by 
     show_caret(c);
 }
 
+/* (GUI_CODE_READONLY) A key that would change the text: cut, paste, undo and redo, completion, Backspace, Delete,
+   Enter, Tab, a character typed. */
+static int key_changes(const struct gui_ev *e, int ctrl, int alt)
+{
+    if (alt)
+        return 0;
+    if (ctrl)
+        return e->ch == 24 || e->ch == 22 || e->ch == 26 || e->ch == 25 || e->key == GUI_K_SPACE;
+    return e->key == GUI_K_BACK || e->key == GUI_K_DEL || e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER
+           || e->key == GUI_K_TAB || (e->ch >= 0x20 && e->ch != 0x7F);
+}
+
 static int ce_key(struct code *c, struct gui_ev *e)
 {
     int shift = (e->mods & GLOS_MOD_SHIFT) != 0, ctrl = (e->mods & GLOS_MOD_CTRL) != 0, alt = (e->mods & GLOS_MOD_ALT) != 0;
     int line, col;
     size_t a, b;
+    if (c->style & GUI_CODE_READONLY && key_changes(e, ctrl, alt))
+        return e->key != GUI_K_TAB && e->key != GUI_K_ENTER && e->key != GUI_K_KPENTER;  /* (Tab on to the next
+                                                   widget, Enter to the window's default button; the rest nothing) */
     where(c, c->caret, &line, &col);
     if (c->pop) {                               /* the words: theirs first */
         switch (e->key) {
@@ -1790,6 +1805,9 @@ int gui_code_command(struct gui_widget *w, int cmd)    /* GUI_CMD_: 1 done */
 {
     struct code *c = CE(w);
     struct gui_ev e;
+    if (c->style & GUI_CODE_READONLY && (cmd == GUI_CMD_CUT || cmd == GUI_CMD_PASTE || cmd == GUI_CMD_DELETE
+                                         || cmd == GUI_CMD_UNDO))
+        return 0;
     memset(&e, 0, sizeof e);
     e.type = GUI_EV_KEY, e.mods = GLOS_MOD_CTRL;
     switch (cmd) {

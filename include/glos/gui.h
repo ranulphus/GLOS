@@ -1090,6 +1090,11 @@ void gui_code_complete(struct gui_widget *w, const char *const *words, int n);
 void gui_code_signature(struct gui_widget *w, const char *text);       /* NULL: none */
 #define GUI_CODE_WRAP  1                /* (gui_code_style) long lines wrapped at the last space that fits */
 #define GUI_CODE_PLAIN 2                /* ... no margin (no numbers, marks or folds): Notepad's look */
+#define GUI_CODE_READONLY 4             /* (the parity plan's P1: Controls' source) ... the text shown, not changed by the
+                                           user: the caret moves, text is chosen and copied, Tab goes on to the next
+                                           widget and Enter to the window's; gui_code_command refuses cut, paste,
+                                           delete and undo (0). The app's own gui_code_set and _replace_sel still
+                                           change it */
 void gui_code_style(struct gui_widget *w, unsigned style);
 void gui_code_tabs(struct gui_widget *w, int width);   /* a tab's stops: 4 unless said */
 int gui_code_find(struct gui_widget *w, const char *what, int match_case, int forward);        /* found: chosen */
