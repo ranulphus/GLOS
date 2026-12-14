@@ -159,7 +159,7 @@ JPEG out. Phase F added the rest of this plan's editor:
   undoes or redoes to it (the toolkit's `gui_undo_list`). Hidden at first.
 - **Toolkit:** `gui_image_view_mask` (a selection of any shape on the image view); four glyphs (gradient, wand,
   select-ellipse, rounded-rect).
-- **Size:** PAINT.EXE was 702 KB before phase F's part and is 855 KB after it, most of that (some 120 KB) the
+- **Size:** PAINT.EXE was 702 KB before phase F's part and is 861 KB after it, most of that (some 120 KB) the
   archive code OpenRaster's ZIPs bring, as Files has it.
 - **Tests:** `paint_test` (each new function on small pictures, exact pixels or tolerances), `paint_ora_test`
   (layers saved and read back pixel for pixel, the ZIP's form, another program's file), `arcw_test` (stored
