@@ -1,0 +1,670 @@
+# The shared toolkit: plan
+
+The owner, 2026-12-14: **"Shared library, mapped once."** GLOS loads the toolkit once and maps its code read-only
+into every app; each app keeps its own copy of the toolkit's data. Today every GLOS app links the toolkit
+statically (`build/sdk/libgui.a`, `include/glos/gui.h`, `sdk/gui/*.c`), so its code is on the disk once per app,
+in memory once per running app, and a toolkit fix or a theme's new drawing reaches only the apps rebuilt since.
+
+This plan answers how, from GLOS's code and DJGPP's (DJGPP 2.05's library sources, `djlsr205.zip`, and the
+cross toolchain in `~/.local/opt/djgpp-gcc1220`). It supersedes, for the toolkit, api-2.md's 12h MODULES line "GLOS
+doesn't share modules' code between apps in v1" and toolkit-2.md's "a static library linked into each app (until
+the MODULES question says otherwise)". DJGPP's DXE3 modules that a program loads for itself (plug-ins, codecs) are
+not changed by it.
+
+## The design in brief
+
+- **Where:** the library sits at one **segment offset**, 7F400000h, in every app (`GLOS_MOD_AT`, a 4 MB window:
+  code from its start, data from 2 MB in). Every app's code and data segment has its base at 400000h today, so
+  that is linear 7F800000h in every app, the last 4 MB below the windows' pixels (80000000h). GLOS maps it at
+  the caller's CS base plus the offset, so equal bases are not even needed.
+- **Code shared, data per app, by the page tables:** in each app's own page directory, the window's code pages
+  point at one set of frames, read-only (`MM_U | MM_MAPPED`); its data pages are the app's own, `.data` copied
+  in and `.bss` backed when first touched (`MM_LAZY`), exactly as a DPMI block's pages are. The toolkit is
+  ordinary non-PIC code linked at that address: no GOT, no base register, no relocation at load.
+- **Format:** GLOS's own (`GUI.SHL`), made at build time by a fixed-address link of the toolkit's objects (with
+  libglos's pure drawing and code-page code) plus a generated jump table and import table. Not DXE3: DXE3
+  patches every load's code with its load address and its imports' addresses, so no two apps' copies are alike.
+- **Exports:** a jump table at the start of the code, one 8-byte slot per exported function, in a committed
+  order that only grows (`sdk/gui/exports.list`); exported variables (`gui_theme`, the fonts) at fixed offsets.
+  An app links a small stub library (`libguis.a`) whose symbols are those absolute addresses: its calls go
+  straight to the slots.
+- **Imports** (the C library's and libglos's functions the toolkit calls): through a table in the library's
+  per-app data, filled from the app's own link at start, so they are the app's own `malloc`, its files, its
+  libglos with its state, and its C library lock where it has one. A library newer than the app fills imports
+  the app has never heard of with fallbacks of its own.
+- **Loading:** at the program's start (a constructor in the stub, before `main`), one API call: MODULES' MAP. GLOS
+  reads the file the first time through the caller's own DOS, as a crash report is written, keeps one copy per
+  version in memory while any program maps it, and frees it after the last.
+- **Versions:** 1.n. A library keeps every older export; an app needs at least the minor it was built with, and
+  is refused with a plain message when GLOS's library is older.
+- **Kernel:** a new file `kernel/dpmi/shlib.c` and small hooks (about 4 KB of code, one static pointer; tables
+  kmalloc'd). The kernel's image grows by at most a page.
+
+## 1. How a GLOS app is loaded and addressed today
+
+### 1.1 Who loads it
+
+In the system VM:
+
+1. **The resident stub** (`loader/stub.asm`, supervisor.md §2.2) EXECs the program when the kernel's NEXT says
+   so (the agent's job, a Start menu entry, a service).
+2. **DJGPP's stub** (the EXE's first 2 KB; `src/stub/stub.asm` in djlsr205) runs in V86 mode: INT 2Fh 1687h
+   (`dpmi_1687`), the far call to the mode switch (`kernel/dpmi/host.c` `mode_switch()`: a new context, as no
+   context exists for its program tree), two descriptors (0000h), **one 0501h block** of `stubinfo_initial_size`
+   (text, data and bss), CS and DS based at that block (0007h) with the image's size as limit (0008h). It reads
+   `.text` and `.data` through a 60 KB DOS block and **clears `.bss` with `rep stosd`**, so every bss page is
+   touched and backed, lazy or not. It jumps to `start`.
+3. **crt0** (`src/libc/crt0/crt0.S`): the DS alias (000Ah), the null page uncommitted (0507h), the stack from
+   `sbrk`; then `crt1.c` (environment, arguments) calls `__main()` (`_main.c`: the constructors) and `main`.
+4. **The app** calls `gui_init` (`sdk/gui/core.c`), which calls `glos_init` (`sdk/libglos/glos.c`): API 2.0's
+   INIT (`kernel/app/api2.c` `init()`), and `kernel/app/app.c` moves the context to a new kernel thread,
+   `app<id>`. Its DOS and BIOS calls are queued to the VM thread from then on (`rm_call()` on an app's thread,
+   `app_vm_turn()` at every NEXT; supervisor.md §12.5).
+
+### 1.2 Its address space
+
+- **A page directory per context.** `mode_switch()` makes `c->cr3` with `mm_space_new()` (`kernel/mm/vmm.c`),
+  which copies the kernel's directory: PDE 0's shared identity table (the first MB, the trampoline page at
+  3FF000h), the kernel's PDEs from C0000000h and the recursive slot. The user region, 00400000h-BFFFFFFFh
+  (`USER_BASE`, `USER_END` in `kernel/include/dpmi.h`), has page tables of its own (`pt_for()`), freed by
+  `mm_space_free()`. `user_switch()` loads the running thread's context (`dpmi_ctx_load()`) at every switch.
+- **Blocks** go upward from 4 MB, the lowest gap at or above the context's first block (`kernel/dpmi/mem.c`
+  `place()`, `lin_alloc()`). Windows' pixels are mapped at 80000000h and up (`win_map()`), an app's view of the
+  card likewise (`lin_reserve()`); the locked host stack is at BFFF0000h (`LSTACK_LIN`) and the LDT's alias
+  below it. Host memory in a context is a `BK_HOST` block that `place()` skips (`lin_host()`, `lin_alias()`).
+- **Every app has the same base.** DJGPP's stub's 0501h is the first in a fresh context, so it lands at
+  `USER_BASE`: CS and DS base 00400000h. Measured: every DJGPP crash report in `~/GLOS/out`'s Loop A logs has
+  `GLOS-CRASH seg cs=00af base=00400000` (27 of them: APPTEST, an app, and CRASHME); the others are Watcom flat
+  programs (base 0) and 16-bit ones. So one fixed segment offset is one fixed linear address in every app.
+
+### 1.3 Near pointers and the "fat DS"
+
+- `glos_ptr()` (`sdk/libglos/glos.c`) calls `__djgpp_nearptr_enable()` the first time a window's pixels are
+  wanted, and opens `__djgpp_ds_alias` too: DS's limit is 4 GB in every app with a window.
+- An app with threads opens CS, DS and the DS alias to 4 GB less the base once, and tells `sbrk` so
+  (`__djgpp_selector_limit`), in `__glos_lock_start()` (`sdk/libglos/gloswrap.c`).
+- No app sets `_CRT0_FLAG_UNIX_SBRK` (whose 0503h may move the first block, and with it the base); only three
+  tests do (`tests/dos/wintest.c`, `gputest.c`, `audtest.c`).
+
+So a library above the program's own memory is within reach once the limits are opened as `__glos_lock_start()`
+opens them; most apps run so already.
+
+### 1.4 Apps in machines
+
+`[dos] apps_in_machines` (`sdk/config/cfg.c`, on by default since 2026-12-12; `kernel/shell/shsess.c`
+`machine_wanted()`): an EXE marked GLOSAPP1 (kind 1) runs in a native machine of its own (`kernel/vm/ndm.c`).
+What differs:
+
+- its DOS is GLOS's own in the machine (`kernel/ndos/`), on the machine's thread (`TU_NDOS`);
+- its context's directory is `mm_space_new_beside()`: the machine's own PDE 0 (its 640 KB of frames), the rest as
+  any context's;
+- INIT goes to `init_machine()` and `app_init_machine()` (`kernel/app/app.c`): the app's thread is the machine's.
+
+What is the same: the DPMI host (`host.c`, with its `mach()` branches), `mem.c`'s placement (so base 400000h),
+the user region and the kernel's PDEs. An app linking DOS-GL (kind 3: HVCRAFT, the savers) and the system VM's own
+apps ("GLOSAPPS": FILES, DISKS) stay in the system VM.
+
+## 2. Where the library lives
+
+### 2.1 The window
+
+| Segment offset | Linear (base 400000h) | What |
+|---|---|---|
+| 7F400000h | 7F800000h | read-only exports (4 KB kept for them), then the jump table, then code and constants: shared frames |
+| 7F600000h | 7FA00000h | read-write exports (2 KB kept for them), the import table, `.data`, `.bss`: the app's own |
+| 7F800000h | 7FC00000h | (end; windows' pixels from 80000000h) |
+
+- `GLOS_MOD_AT` (7F400000h) goes in `include/glos/api.h`; the library's linker script and the kernel's check both
+  use it. 2 MB of code and 2 MB of data are six times today's library (section 3.3).
+- **Mapped at the caller's CS base plus `GLOS_MOD_AT`,** not at a fixed linear address. The toolkit's addresses are
+  offsets in the app's segment (DJGPP code never sees linear addresses), so the same frames work at any base. A
+  program whose base were different would get the library elsewhere in its space, and work.
+- **Refused** for a client level above 1 (a child program inside its parent's context: INIT refuses those too),
+  a 16-bit client, a caller whose CS and DS bases differ, a window that is not free (`place()` at the window's
+  address doesn't return it), and a CS limit that doesn't reach the window's end (the stub opens it first, 4.3).
+
+### 2.2 Shared code, per-app data: by the page tables
+
+In the caller's own page table for the window (one frame a context, made by `mm_map()`'s `pt_for()`):
+
+- **code pages:** `mm_map(lin, copy->frame[i], MM_U | MM_MAPPED)`: present, user, not writable, and not the
+  context's to free (`release()` in `mem.c` leaves `MM_MAPPED` frames alone, as it does 0508h's mappings);
+- **data pages:** the first ones committed and filled from the loaded copy's `.data` (`commit()` then a copy);
+  the rest `mm_lazy()`: zeroed and backed at the first touch by `lin_fault()`, counted in `dctx->frames` and
+  `dctx->lazy` and under the profile's cap (`frame_cap`) as any of the program's memory;
+- **one `BK_HOST` block** for the window in `dctx->blocks`: `place()` never hands it out (0501h, 0504h, 0800h's
+  mappings), no handle reaches it (0502h, 0503h, 0507h-0509h), and `lin_free_all()` at the context's end frees
+  the data frames and leaves the code's.
+
+This is `lin_alias()`'s pattern (kernel memory shown read-only in a context) with frames of the library's instead
+of the kernel's: a new `lin_shared()` beside it in `mem.c`.
+
+**Not a page table shared between contexts.** A table in the kernel's directory (`kpd`) would be copied into every
+space, a DOS game's too, whose 0501h could then land on it and have `pt_for()` write the shared table; and
+`mm_space_free()` frees every table whose frame isn't the kernel's. Tables of each context's own cost 4 KB an app
+and need neither exception.
+
+### 2.3 Not position-independent code, not relocation per base
+
+- **-fPIC does not exist for DJGPP:** `i586-pc-msdosdjgpp-gcc -O2 -fPIC` (gcc 12.2) says "-fPIC ignored (not
+  supported for DJGPP)", and the object has only `dir32` and `DISP32` relocations: COFF-go32 has no GOT or PLT
+  relocation types.
+- **A base register by hand** (`-ffixed-ebx` and every global through it) would slow every access and break the
+  calling convention with the app's callbacks.
+- **Relocating the library per base** writes its code, so no two apps' copies would be the same frames.
+- The bases are equal anyway (1.2), and mapping at base plus offset covers any that weren't.
+
+## 3. The library's format and loader
+
+### 3.1 DXE3, studied
+
+DJGPP 2.05's DXE3 (`sys/dxe.h`, `lib/dxe.ld`, `src/dxe/dxe3gen.c`, `src/libc/dxe/dlopen.c`):
+
+- **One section:** `dxe.ld` puts `.data`, `.bss` and `COMMON` inside `.text`, so code and writable data share
+  pages.
+- **Loaded by the program itself:** `dlopen()` mallocs the header and section (dlopen.c line 226), reads it, zeroes
+  the rest, then:
+  - for each unresolved symbol, found in the tables `dlregsym()` registered (`DXE_EXPORT_TABLE`) or by
+    `_dlsymresolver`, **writes its address into the code** at each of its relative and absolute relocations
+    (lines 302-325);
+  - **adds the load address** at every one of `nrelocs` places (332-333).
+- A DXE3 in memory is therefore one load's and one program's: its code holds that program's `malloc`'s address.
+  To share it, every app would need the same load address and the same addresses for its imports, which they
+  never have.
+
+Making DXE3 shareable means a fixed address (its relocations applied once, at build time), imports through a table
+instead of patched call sites, and code apart from data. dxe3gen does none of the three; what would be left of DXE3
+is its container. DXE3 stays what api-2.md's MODULES says it is: a program's own plug-ins.
+
+### 3.2 GLOS's format: a fixed-address link
+
+**Recommended.** At build time:
+
+1. the toolkit's objects (as `libgui.a`'s today), libglos's drawing and code-page objects (`gfx_*.o`, `cp.o`,
+   `cp_tables.o`: 4.1), `sdk/gui/shlib.c` (the library's own start, 4.2), the generated jump table, import stubs
+   and fallbacks, and DJGPP's `libgcc.a` (`__divdi3` and its like: compiler helpers, pure);
+2. linked by `sdk/gui/shlib.ld` at `GLOS_MOD_AT`, `OUTPUT_FORMAT("coff-go32")`: the sections as in the table of
+   2.1, `.comment` and libgcc's `.eh_frame` discarded, `.ctors` and `.dtors` refused (the toolkit has no
+   constructor, and the library is started by its own function);
+3. packed by `tools/mkshlib.py` into `build/sdk/GUI.SHL`; the unstripped link is kept as `build/sdk/GUI.COF`, for
+   gdb and `tools/symcrash.py`.
+
+**Proved on today's code** (a prototype in a scratch folder, nothing committed): the 45 objects of `libgui.a`, the
+9 gfx and cp objects of `libglos.a`, a generated table of 486 slots and 99 import stubs, and libgcc, linked by a
+six-line script at a fixed address, leave **no undefined symbol**: text 394,560 bytes (97 pages), data 792, bss
+101,876; 405,786 bytes as a stripped COFF file. A call to a slot from an app links as a plain `call` to an
+absolute address (also tried: `call 7f000010 <_lib_fn>`, `push $0x7f100000` for a variable's address).
+
+**The file:**
+
+| Offset | What |
+|---|---|
+| 0 | "GLOSSL1\n" |
+| 8 | its name, 8 bytes ("GUI") |
+| 16 | major, minor (two words) |
+| 20 | `at`: the segment offset it was linked for (`GLOS_MOD_AT`) |
+| 24 | the code's bytes; the read-write part's initialised bytes; its zeroed bytes (bss) |
+| 36 | exports (slots), imports |
+| 44 | a stamp (the build's: which copy this is) and a CRC-32 of everything after the header |
+| 64 | the code, then the initialised data |
+
+The kernel checks the magic, `at == GLOS_MOD_AT`, each part within its 2 MB and the CRC (a file cut short by a
+failed copy is refused, not run). No signature: the file is as trustworthy as the FAT disk it is on, as every
+program on it is.
+
+### 3.3 The kernel's loader (`kernel/dpmi/shlib.c`)
+
+- **One call does it all:** MODULES' MAP (5.1). The program asks at its start; the kernel reads the header,
+  finds a copy in memory with the same name and stamp, and maps it; or loads one, then maps it.
+- **Read through the caller's own DOS,** as `crash.c`'s `write_file()` writes a report: `rm_call()` INT 21h 48h for
+  a 4 KB DOS block, 3Dh to open `vm_glos_home()` + `\GUI.SHL`, 3Fh into the block piece by piece, each piece
+  copied into a fresh frame through `kmap`, then 3Eh and 49h. That works:
+  - on every drive GLOS starts from (fixed disk, floppy, CD, stick);
+  - from the VM thread (a session's program before its INIT, the normal case);
+  - from an app's thread (a service made an app before its first instruction: the call is queued to the VM
+    thread as any of its DOS calls);
+  - in a machine (its own DOS answers).
+
+  Not `kfile_read()`: it is for kernel threads, and from the VM thread its DOS-server path (any drive but the
+  system VM's fixed disks) would wait for the VM thread itself; it also wants the whole file in one kmalloc'd
+  buffer.
+- **No lock is held across the reads.** An app's DOS calls are made by the VM thread; a program starting on the
+  VM thread that waited for an app's half-done load would wait for itself. So two loads that meet both finish;
+  the second to finish finds the first's copy published (same stamp), frees its own frames and maps that one.
+  Loads are rare (the desktop's first app), so the waste is nothing.
+- **Copies are kept by name and stamp,** each with a count of the contexts that map it. `ctx_destroy()` in
+  `host.c` drops the context's (for a machine's client too); a copy at 0 is freed. A library replaced on the disk
+  (an update) is loaded as a second copy by the programs started after it; the others keep the old one until
+  they end.
+- **Load time:** a 400 KB file read 4 KB at a time through DOS, once a session of the desktop; programs after the
+  first map an existing copy and read 64 bytes.
+- **Log lines:** `GLOS-SHLIB load name= ver= stamp= pages= ms=`, `GLOS-SHLIB map psp= base= copy=`, `GLOS-SHLIB
+  refuse psp= why= need= have=`, `GLOS-SHLIB free name= ver=`.
+
+## 4. What the toolkit calls outside itself
+
+### 4.1 Measured
+
+The toolkit's objects' undefined symbols, less what they define themselves (`nm -u` of `libgui.a` against its
+own definitions):
+
+- **48 of the C library's functions:** `malloc calloc realloc free strdup abort atoi`, `fopen fclose fread fwrite
+  fseek ftell setvbuf`, `stat mkdir rmdir rename unlink utime findfirst findnext`, `time localtime mktime`,
+  `snprintf sprintf sscanf strtol strtoul qsort`, the `mem*` and `str*` functions, `dosmemget int86`;
+- **75 of libglos's:** 51 GLOS API wrappers (`glos_window`, `glos_event`, `glos_pixels`, `glos_ptr`, the clipboard,
+  drag and drop, jobs, `glos_thread`, `glos_lock`, `glos_signal`, `glos_libc_lock`, `glos_setting_get`,
+  `glos_theme` and the rest), 20 `gfx_*` and 5 `cp_*`;
+- `__divdi3`, libgcc's.
+- **No data** of the C library: no `errno`, no ctype tables (`__dj_ctype_flags`), no `stdin`/`stdout`
+  (`__dj_stdout`). Only functions.
+
+### 4.2 Decided
+
+- **gfx and cp go into the library,** and are exported. `gfx_*.o` and `cp*.o` (kernel/gfx compiled freestanding
+  for libglos, and `sdk/config/cp*.c`) are pure: no variables (4 bytes of one static), and they call nothing but
+  `memcpy` and `memmove`. Every toolkit app links all 62,256 bytes of them today; apps call them directly too
+  (their canvases). `cp_active()` stays libglos's (`glos.c`: it reads the environment and DOS): an import.
+- **libglos stays in the app.** Its state is the app's (`last_error`, the app's id, the C library lock's owner and
+  depth, the threads' table), and it reaches into the app's C library and crt0: `__djgpp_base_address`,
+  `__djgpp_selector_limit`, `__djgpp_ds_alias`, `__djgpp_app_DS`, `__djgpp_conventional_base`, `errno`,
+  `__dj_stdin`/`__dj_stdout`, DJGPP's FSEXT hooks (`socket.c`) and the `__real_*` functions of the linker's
+  `--wrap`. A second copy inside the library would split all of that.
+- **So 99 imports:** 48 of the C library's, 51 of libglos's (all in `glos.o`, `glosthr.o` and `gloswrap.o`;
+  `glos.o` is linked whole into every app today, 15,648 bytes).
+
+### 4.3 How they are bound: a table the app fills from its own link
+
+- **In the library:** each import is a two-instruction stub, `_malloc: jmp *__imp_malloc`, generated; the slots
+  are in the library's read-write part, so each app has its own.
+- **In the app:** the stub library's object holds `const void *__gui_imports[] = { malloc, free, ... }` in
+  `sdk/gui/imports.list`'s order. Its constructor (`sdk/gui/stub.c`, run by crt1's `__main()` before `main`):
+  1. refuses at once (and remembers why) when GLOS isn't there or has no MAP (`glos_running()`, then VERSION's
+     function bits), or when `_crt0_startup_flags` has `_CRT0_FLAG_UNIX_SBRK` (the base could move);
+  2. opens CS, DS and the DS alias as far as they go and tells `sbrk` (`__glos_open_limits()`, the first half of
+     `__glos_lock_start()` made a function of its own);
+  3. MAP (5.1);
+  4. calls slot 0, the library's `__gui_lib_start(__gui_imports, count, need)`, which copies the app's pointers into
+     its slots.
+- **The app's own link decides what each pointer is.** In an app linked with `@build/sdk/gloswrap.opt`, the
+  stub's `malloc` is `__wrap_malloc`: the toolkit's calls take the C library's lock, as libgui.a's do in such an app
+  today, and `tools/wrapcheck.py` sees nothing that goes round it.
+- **Every app linked with the shared toolkit is linked with the lock** (gloswrap.opt and the map check), not only
+  the ten linked so today:
+  - the table names `glos_libc_lock`, so `gloswrap.o` is linked, and its `__wrap_*` need the `__real_*` that only
+    `--wrap` gives;
+  - a later library may use a task inside a dialog of its own: the app must already be safe with threads.
+
+  The lock costs a test until the first thread (`__glos_threaded`), and 6.6 KB (`gloswrap.o`, `glosthr.o`) in the
+  12 apps that haven't it yet.
+- **Imports added later** (a new GLOS call the toolkit wants, a C function it didn't use): `imports.list` only
+  grows, and each entry after 1.0 names a **fallback** the library links privately:
+  - a pure C library function from `libc.a`, or
+  - a copy of a thin `glos_*` wrapper, renamed (`objcopy --prefix-symbols`).
+
+  `__gui_lib_start()` fills the slots beyond the app's count with the fallbacks, so an old app runs on a library
+  that needs more. `tools/mkshlib.py` refuses an import of data, an import after 1.0 with no fallback, and a
+  fallback that pulls in any of the C library's state (checked in the link's map, as wrapcheck.py checks
+  programs').
+
+## 5. Interface and versions
+
+### 5.1 The API: MODULES (area 12h), the next minor (2.28 if nothing comes first)
+
+| Call | What it does |
+|---|---|
+| `GLOS_MOD_MAP` (12h, 0) | `struct glos_mod_map { size; name[12]; major, minor (needed); out: have_major, have_minor, at, data_at }`: the named library into the caller's memory (2.2). Any 32-bit program at its level 1, an app or not yet one (the call comes before INIT), in the system VM or a machine: answered before `api2_call()`'s app checks, as VERSION and TICKS are. GLOS_E_VERSION with `have_*` set when the library is older or another major; GLOS_E_NOT_FOUND with no file; GLOS_E_MEMORY; GLOS_E_REFUSED (level, bitness, bases, window, limits) |
+| `GLOS_MOD_INFO` (12h, 1) | The library GLOS has: the copy in memory, or the file's header (version, stamp, size, programs mapping it). For PKG and the Task Manager |
+
+The API bump's four places (api.h, `version()`'s bits, `tests/shell/basic.out`, APITEST's version case).
+
+### 5.2 Exports
+
+- **What:** gui.h's 456 functions, gfx.h's 26 and cp.h's 7 (counted with `gcc -aux-info`), less the three the
+  library doesn't define (`cp_active`, the app's; `gfx_convert` and `gfx_fmt_ok`, the kernel's own): **486 slots**
+  today.
+- **Variables:**
+  - read-write: `gui_theme` (a `struct glos_theme`, 244 bytes now, given 1 KB to grow as the API does),
+    `gui_font`, `gui_bold`, `gui_mono`;
+  - read-only: `gfx_fmt8`, `gfx_fmt565`, `gfx_fmt555`, `gfx_fmt888` (Paint and Ski use the last), `gfx_palette`,
+    `gfx_font_ui`, `gfx_font_bold`, `gfx_font_mono`.
+
+  Each at a fixed offset at the start of its part (2.1), in the list's order.
+- **`sdk/gui/exports.list`,** committed: one line an export, its kind and the minor it came in. Append-only. A
+  function taken out of the toolkit keeps its slot, pointing at a function that does what the old one did.
+- **The stub's symbols** are the slots' and variables' absolute addresses (`abs.s`, generated). `gui_init` is the
+  exception: the stub's own function, which checks the binding and then calls the slot. Apps call `gui_init`
+  before anything else and already handle -1 ("CALC no GLOS").
+
+### 5.3 Versions
+
+- **Major 1** for v1, for good: an incompatible library would be another file (`GUI2.SHL`) at another window, both
+  loadable.
+- **The minor** grows with each release that adds exports, imports or variables.
+- **An app needs** the minor of the SDK it was linked with (the stub records it). Simple and safe. Working out
+  the oldest library an app could use from the exports it calls is a later refinement.
+- **An older app on a newer library:** every export is still there at its slot, imports it lacks are fallbacks,
+  and it draws with the newer toolkit: today's themes, today's fixes. That is the point.
+- **A newer app on an older library:** MAP fails with GLOS_E_VERSION. The stub's `gui_init`:
+  - prints "CALC needs GLOS's toolkit 1.5 or later; this GLOS has 1.3. Update GLOS.";
+  - makes the program an app (`glos_init`) and posts the same line as a notification (`glos_notify`), so it is
+    seen when the desktop started it;
+  - returns -1 (the app then ends as without GLOS).
+
+  The kernel logs `GLOS-SHLIB refuse`.
+
+### 5.4 Structures
+
+What an app does with each of gui.h's structures (checked in `apps/`: no app allocates, copies or takes `sizeof`
+of a widget or a window, none calls `gui_new`, none includes `guiint.h`):
+
+| Kind | Structures | Rule |
+|---|---|---|
+| The toolkit's, apps read and write their fields | `gui_widget` (r, win, flags, id, user, text, name, ...), `gui_window` (user, root, focus, owner, px, s, the `on_*` functions, ...), `gui_ev`; and what they embed: `gfx_surface`, `gfx_region`, `gfx_rect`, `glos_pixels` | Fields keep their offsets; new ones only at the end |
+| The toolkit's, filled by the app's callback | `gui_vrow`, `gui_tnode`, `gui_tile` | As above, and the toolkit clears each before the call, so an older app leaves the new fields 0 |
+| The app's, read by the toolkit | `gui_model`, `gui_tmodel`, `gui_tiles_model`, `gui_file_opts`, `gui_dirent` (in arrays), `gui_found`, `gui_find`, `gui_tour_step` (in arrays), `gui_term_cb`, `gui_print`, `gui_fontspec`, `gui_about`, `gui_class` | Frozen at 1.0, size and layout. More is a new structure, its size first as the API's structures have it, and a new function (`gui_file_dialog2`) |
+| Opaque already | `gui_node`, `gui_dir`, `gui_menu`, `gui_task`, `gui_cmd` | Stay so |
+
+**`gui_widget` gets room at 1.0.** `gui_new(parent, cls, size)` is public: an app may make a widget class of its
+own, its structure beginning with a `gui_widget` and its own fields after it (none does today). A field added at
+`gui_widget`'s end would then overwrite that app's own. So 1.0's `gui_widget` ends with spare words (eight), and
+its new fields take those; when they are used up, more is a new class mechanism, not a longer `gui_widget`.
+
+`sdk/gui/abi.txt`, committed: each structure's size and each member's offset and size, read from the DWARF of
+`sdk/gui/abi.c` (one variable of each type, built with `-g` by DJGPP's gcc: its COFF carries DWARF, as the apps'
+`.debug_info` shows). `tools/mkshlib.py --check` compares a build against it under the rules above.
+
+## 6. The toolkit's own data, per app
+
+- **What it is:** 320 bytes of `.data` and 101,872 of `.bss`. The largest: `colour.c`'s `C`, 65,632 bytes (the
+  colour dialog's 128 by 128 square of pixels); then the file dialog's 9.3 KB, the icons' 7.6 KB and the regular
+  expressions' 7.5 KB (each file's whole bss); `gui_theme`, 244 bytes.
+- **The same offset in every app, other frames** (2.2): each app's toolkit sees only its own theme, fonts, focus,
+  tasks and caches, through ordinary absolute addresses.
+- **Fresh at MAP:** the pages holding `.data` are committed and copied from the loaded copy's initial bytes
+  (kmalloc'd with it); everything after is `MM_LAZY`, zero at its first touch.
+- **Why this rather than a base register or a per-app block found through a pointer:** both mean compiling every
+  access to a global differently, and DJGPP's gcc can't; this means nothing to the compiler.
+- **A gain on the way:** today the stub's `rep stosd` backs all of an app's toolkit bss (78-99 KB) at its start,
+  the colour dialog's 64 KB included in every one of the 22 apps. Lazy, the dialog's pages are backed only in an
+  app that opens it.
+
+## 7. Building
+
+- **The library:** `build/sdk/GUI.SHL` and `build/sdk/GUI.COF` from `$(GUI_SRCS)`'s objects (compiled as for
+  `libgui.a`), `$(LIBGLOS_GFX)` and `$(CP_SRCS)`'s, `sdk/gui/shlib.c`, and what `tools/mkshlib.py` generates
+  (`build/sdk/shlib/jtab.s`, `imps.s`, the fallbacks), linked by `sdk/gui/shlib.ld` with DJGPP's libgcc.
+- **The stub:** `build/sdk/libguis.a`: `abs.o` (the slots' and variables' addresses) and `stub.o` (the constructor,
+  `gui_init`, the import table, the needed minor).
+- **The apps:** `SHARED_APPS` in the Makefile, grown one app at a time (step S8). For those, `app_exe` links
+  `build/sdk/libguis.a` in place of `build/sdk/libgui.a`, with `@build/sdk/gloswrap.opt` and `wrapcheck.py`, and
+  `libglos.a` after them as now. The others link as today.
+- **The checks** (`tools/mkshlib.py --check`, in `make host-test` and before the library is packed):
+  - every public function is in `exports.list`, nothing was taken out or reordered;
+  - the variables are where the list says;
+  - `abi.txt`'s rules hold;
+  - every import is a function, every import after 1.0 has a fallback;
+  - the link has no undefined symbol, no `.ctors`/`.dtors`, and nothing of `libc.a` but fallbacks.
+- **The static library stays,** built as today, for:
+  - apps not yet moved;
+  - GUITEST, in both forms (8, S3);
+  - programs on setup media (the setup floppy carries no toolkit program today; PKG on the FreeDOS floppy would
+    stay static: the library would cost a 1.2 MB disk 406 KB for PKG's 225);
+  - a GLOS without MODULES;
+  - anyone's program that wants to run on any GLOS.
+
+  The SDK ships both.
+- **The host shim is unchanged.** `tests/host` and `gui-goldens` compile `$(GUI_SRCS)` for the host (gui_test,
+  guitest, the apps against `tests/host/glosshim.c`) and keep doing so; `shlib.c` and `stub.c` are DJGPP's only.
+- **Installed beside FONTS.DAT:** `tools/floppy/install.py`'s list (the stick and the CD with it) gains
+  `build/sdk/GUI.SHL`, and so do Loop A's images (`tests/loopa/jobs.py`'s file lists put it in GLOS's folder, where
+  the kernel looks).
+
+## 8. Measured and estimated gains
+
+Measured on main's apps as built on 2026-12-13 (sizes with `i586-pc-msdosdjgpp-size`; what of the toolkit each
+app links, from the objects whose symbols are in its symbol table).
+
+**Who links the toolkit:** 22 of the 29 programs (the 20 of `APPS`, PKG and HVCRAFT); EDIT, FETCH, SSH, SFTP,
+SSHKEY, TELNET and SERIAL don't. Each links 22 to 31 of its 45 objects, not all of it: **163,076 to 227,220 bytes**
+of its code (CALC least, NOTEPAD most), plus libglos's gfx and cp, 62,256 bytes. So 225 to 289 KB of each app's
+code (245 KB on average) is the library's.
+
+### 8.1 Disk
+
+| | Bytes |
+|---|---|
+| The 22 programs today | 17,158,248 |
+| ... less their toolkit (4,029,072) and gfx/cp (1,369,632), plus the stub (about 1.5 KB each) and the lock (6.6 KB in 12 of them) | 11,872,056 |
+| ... plus GUI.SHL once | 405,786 |
+| **Saved** | **4,880,406 (28%)** |
+
+Not this plan, but measured beside it: the installed programs carry their symbol tables and DWARF, which DJGPP's
+`strip` takes out:
+
+- all 34 programs (apps and savers) go from 27,459,389 to 20,873,728 bytes: 6.6 MB (CALC 609,682 to 435,712);
+- `symcrash.py` and gdb use the build's copies on the host, not the PC's.
+
+An owner's question (11).
+
+### 8.2 Memory per running app
+
+**Today,** each toolkit app holds 225-289 KB of the toolkit's code and gfx, and all of its 78-99 KB of toolkit
+bss (backed by the stub's clear): about 330 KB.
+
+**After:**
+
+- the code is the shared copy's;
+- the app's own part is the toolkit data pages it touches: estimated at most 36 KB (the bss without the colour
+  dialog's 64 KB, which comes only with the dialog);
+- plus its page table for the window, 4 KB;
+- the shared copy is about 397 KB once (97 pages of code and constants).
+
+| Apps running | Today | Shared | Difference |
+|---|---|---|---|
+| 1 (the desktop's shell alone) | 330 KB | 437 KB | 107 KB more |
+| 2 | 660 KB | 477 KB | 183 KB less |
+| 3 | 990 KB | 517 KB | 473 KB less |
+| 5 | 1,650 KB | 597 KB | 1,053 KB less |
+
+The break-even is about 1.3 apps. The "at most 36 KB" is an estimate: step S4 counts the frames.
+
+Also, each app after the first reads 225-289 KB less from the disk when it starts.
+
+## 9. The kernel's image
+
+- **The ceiling:** text, data and bss must fit 768 pages (one page table, C0100000h-C03FFFFFh). Main was at
+  740.2 after 2b341360.
+- **What this adds:**
+  - `kernel/dpmi/shlib.c`: the header, the load through DOS, the copies, MAP and INFO, the drop. About 250
+    lines.
+  - Hooks: `lin_shared()` and `lin_private()` in `mem.c`, the check in `user_wr()`, the drop in `ctx_destroy()`,
+    the area in `api2.c`, a line in `crash.c`, fields in `dpmi_stat()`, the write in `gdbprog.c`.
+  - Together about 4 KB of code.
+- **Static data:** one pointer (the copies' list). Each copy's `struct shlib`, its array of frames (97 words) and
+  its initial data are kmalloc'd; each context gains two words in `struct dpmi_ctx` (heap).
+- **Budget:** one page. Step S2 checks `size build/kernel/glosk.elf` before it is committed.
+
+## 10. Steps
+
+Each step is merged on its own when its tests pass; the apps keep working static throughout.
+
+### S0: the lists and the checks (host only, nothing changes at run time)
+- `sdk/gui/exports.list` (made once from gui.h, gfx.h and cp.h with `gcc -aux-info`, in the headers' order, all
+  "1.0"), `sdk/gui/imports.list` (the 99), `sdk/gui/abi.c` and `sdk/gui/abi.txt`, `tools/mkshlib.py --check`.
+- **Tests** (`tests/host/shlib/`, in `make host-test`): the check passes on the tree, and fails, each with a clear
+  line, on: a function taken out of gui.h, two exports swapped, a field of `gui_widget` moved, `gui_file_opts`
+  grown, an import of `errno`, an import added after 1.0 with no fallback.
+
+### S1: the library and the stub (built, not yet used)
+- `sdk/gui/shlib.ld`, `sdk/gui/shlib.c` (`__gui_lib_start`), `sdk/gui/stub.c`, the generators, the Makefile rules
+  for `GUI.SHL`, `GUI.COF` and `libguis.a`.
+- libglos: `__glos_open_limits()` out of `__glos_lock_start()`.
+- **Tests:**
+  - the library's link has no undefined symbol;
+  - `tests/host/shlib_test.c` reads `GUI.SHL`'s header with the kernel's own parser (`shlib.c`'s, compiled for
+    the host as `vds_test` compiles kernel code) and refuses doctored ones (magic, `at`, sizes, CRC);
+  - the sizes are printed for the record.
+
+### S2: the kernel
+- `kernel/dpmi/shlib.c`, MAP and INFO, `lin_shared()`, the context's fields, the drop in `ctx_destroy()`, the
+  guard in `user_wr()` (2.2, 11.3), `glos stat`'s fields (each context's library, version and frames, shared and
+  its own; the copies, their pages and users), the crash report's line (11.2), the API bump.
+- **Tests** (Loop A, a new `shlib` suite, `make loopa-shlib`):
+  - SHLTEST (`tests/dos/shltest.c`, linked with the stub) maps the library, calls exports, reads `gui_theme`;
+  - it writes a toolkit variable, and a second SHLTEST doesn't see it;
+  - it writes into the code and catches its own SIGSEGV;
+  - it hands the code's address to a GLOS call as a buffer and gets an error, not a write.
+
+  APITEST: INFO; MAP refused for a 16-bit client, a level-2 child, a missing file.
+
+### S3: the first app
+- CALC (no threads, the smallest).
+- **Tests:**
+  - the gui and desk suites' CALC cases with their goldens unchanged;
+  - the smoke tier;
+  - GUITEST built both ways (`GUITEST.EXE` static, `GUITESTS.EXE` shared), the gui suite running its scripts with
+    each: the same goldens, pixel for pixel.
+
+### S4: two apps, the frames counted
+- NOTEPAD (threaded, the lock) joins.
+- **Test:** `shlib-two`, CALC and NOTEPAD running:
+  - `glos stat` shows one copy, two users, its frames once;
+  - each context's own toolkit frames are within the estimate (or the estimate is corrected here);
+  - the same case with static builds gives the "today" figures of 8.2.
+
+### S5: versions
+- A test library 1.(n+1): the same objects plus one export and one import with its fallback (`tests/dos/shlib/`).
+- **Tests:**
+  - `shlib-old`: CALC as built for 1.n runs on 1.(n+1), goldens unchanged;
+  - `shlib-refuse`: SHLTEST built needing 1.(n+1) on 1.n: its line on its output and in a notification, its exit
+    code, `GLOS-SHLIB refuse`;
+  - `shlib-update`: the file replaced while CALC runs; a NOTEPAD started then gets the new copy, CALC keeps the
+    old, and the old is freed when CALC ends.
+
+### S6: debugging and crashes
+- gdb's writes into shared code go to a private page (11.1); the crash report names the library; `symcrash.py`
+  `--lib build/sdk/GUI.COF`.
+- **Tests:**
+  - `shlib-gdb` (the gdb suite): a breakpoint in `gui_button`'s code stops the app debugged, and a second app
+    using buttons runs on;
+  - `shlib-crash`: SHLTEST faults inside the library on purpose; the report has the library's line and
+    symcrash names the function.
+
+### S7: machines
+- **Tests** with `[dos] apps_in_machines` on (the default):
+  - `shlib-machine`: CALC in a machine and NOTEPAD in the system VM share one copy (two users), the machine's
+    copy read through its own DOS when it was first;
+  - the native suite's gui goldens with the shared apps;
+  - a kind-3 program (HVCRAFT) stays in the system VM and maps the library there.
+
+### S8: the migration
+- The rest, a few at a time, each with its own Loop A cases and goldens: MIXER, MONITOR, RECORDER, HELP, SKI,
+  BENCH; PAINT, STUDIO, PLAYER, IMAGES, GAMES; PDF, CHAT, WEB, TERM; DISKS, CONTROL, PKG; **FILES last** (the
+  desktop's shell: the library will have run every other app first); HVCRAFT if the owner wants it (it links
+  DOS-GL; it gains the same 225 KB).
+- `install.py`, the stick and the CD carry `GUI.SHL`.
+
+### S9: packages and documents
+- **PKG:** an app built with the shared toolkit says the minor it needs in its index entry (`tools/pkg/pkg.py`
+  writes it from the build); PKG asks MODULES' INFO and refuses an install on an older GLOS, with the app's own
+  line.
+- **Documents:**
+  - supervisor.md: §4 the window, a §12.8 "Shared libraries", §19.2 gdb's `add-symbol-file`, §21's invariant;
+  - api-2.md 12h; toolkit-2.md's static-library line; docs/gui.md for the SDK (link with `libguis.a`; no
+    `UNIX_SBRK`; `gui_init` first);
+  - release notes.
+
+## 11. Risks
+
+### 11.1 Debugging
+- **gdb's breakpoints** are INT3s written into the program's memory (`gdbprog.c`'s `M`, `prog_copy()` then
+  `ucopy()`). GLOS runs with CR0.WP clear (`loader/stub.asm` sets only PG and PE), so the kernel's write would land
+  in the shared frames and stop every app. `lin_private()`: before a debugger's write into the library's code,
+  that page becomes the debugged context's own (a frame, a copy, mapped read-only without `MM_MAPPED`, so the
+  context's end frees it).
+- **Symbols:** gdb's addresses are the program's own (§19.2), and the library's are its link's, so a DJGPP gdb
+  takes `add-symbol-file build/sdk/GUI.COF` with no offset; a Linux gdb works by address as now (`nm` of
+  GUI.COF).
+- **Answering gdb's `qXfer:libraries`** is a later nicety.
+- **Profiles:** `glos pmc prof`'s addresses in the window are named from GUI.COF by the same tools.
+
+### 11.2 A crash inside the library
+- **It is the app's by construction:** the fault is on the app's thread, in its context, with its stack;
+  `crash_report()` names its program as now.
+- **Named:** the report gains `lib name=GUI ver=1.n stamp= at=` when EIP or a stack word is in the window, so
+  symcrash.py names both the app's frames and the library's.
+- **A bug in the library is in every app at once:** the gates run every app's goldens against the one library,
+  and any app can still be linked static to tell the library's fault from the app's (bisecting).
+
+### 11.3 The kernel writing into shared code
+With WP clear, any kernel write through a user address bypasses the page's read-only bit:
+
+- `user_wr()` (every API structure written back, 0300h's registers) refuses a range touching the context's
+  library code (`dctx->shlib`);
+- gdb writes through `lin_private()` (11.1);
+- supervisor.md §21 gains the invariant: a write into a client's memory goes through `user_wr()` or
+  `lin_private()`.
+
+A program's own write faults as any write to a read-only page (`lin_fault()` leaves present pages alone). Setting
+CR0.WP instead (486 and later) would change every kernel path that writes pages ring 3 can't, the trampoline
+page's among them: not for this plan.
+
+### 11.4 The theme's drawing
+- **What changes:** every app draws with the library's code, so a theme's new drawing (the 2026-12-12 overhaul's
+  style layer and effects) reaches old apps too.
+- **The library and the kernel ship together,** and the toolkit already reads `struct glos_theme` by its size
+  ("what a GLOS before 2.27 doesn't say").
+- **What can go wrong:** a library whose metrics change (a padding, a font) lays an old app's windows out anew.
+  The goldens of every app, run against each library, are the check.
+
+### 11.5 Machines
+Covered by the design (one DPMI host, `mem.c`'s placement, the load through the caller's own DOS) and by S7. A
+machine's memory cap counts the app's toolkit pages, as any of its memory.
+
+### 11.6 Memory with one app
+About 107 KB more with only the desktop's shell running (8.2); a gain from the second app on.
+
+### 11.7 The base
+- **An app that moves its first block** (`UNIX_SBRK`, refused by the stub) or rebases its own selectors (0007h)
+  after the mapping breaks only itself: the shared pages are read-only, and its own frames are its own.
+- **A program that never opens its limits** gets MAP refused ("limits"), not a fault.
+
+### 11.8 Wild pointers
+The opened limits let a stray pointer read the library's pages instead of faulting at the old limit; writes still
+fault. That is already so for every threaded app and every app with near pointers.
+
+### 11.9 ABI discipline over years
+- Kept by the committed lists and `abi.txt` and their check, and by S5's old-app and refusal cases, which stay in
+  the suite.
+- Extensions follow the API's rule: a new structure with its size first, a new function.
+
+## 12. Open questions for the owner
+
+1. **libglos's drawing and code pages in the library** (gfx and cp: 62 KB an app, 1.37 MB of disk): recommended
+   yes. The other answer keeps them in each app.
+2. **The file's name and place:** `GUI.SHL` in GLOS's folder only (recommended: one copy, the kernel's). The other
+   answer is beside the program first, which lets an app carry its own and costs a second copy in memory.
+3. **Every shared-toolkit app linked with the C library's lock:** recommended yes, since a newer library may use
+   threads in any app.
+4. **When to load:** at the first program's start (recommended), or ahead of time when the desktop starts (no
+   first-app delay, but memory spent with no app).
+5. **The needed version:** the SDK's minor at build time (recommended now), or worked out from the exports an
+   app uses (later, if third-party apps want to run on older GLOS).
+6. **HVCRAFT:** moved too, or kept static.
+7. **Beside this plan,** two measured savings that need no shared library:
+   - **stripped installed programs:** 6.6 MB of the 27.5 MB; the build's copies keep the symbols for symcrash.py
+     and gdb;
+   - **the colour dialog's 64 KB square** (`colour.c`'s static `C`), allocated when the dialog opens: 64 KB less
+     in every running app today.
+
+## Appendix: how the figures were taken
+
+- **Apps:** a GLOS worktree's `build/apps` and `build/sdk` built 2026-12-13 (main one commit before the
+  2026-12-14 roadmap commit; the library prototype against its `libgui.a` and `libglos.a`).
+- **Per app:** each archive member's `size` counted when any global it defines is in the app's symbol table.
+- **Imports:** `nm -u` of the archive less its own definitions, sorted against `libc.a`'s, `libm.a`'s and
+  `crt0.o`'s symbol types.
+- **Bases:** `GLOS-CRASH seg cs=` lines in `~/GLOS/out/*/serial.log`.
+- **PIC, absolute symbols, the prototype library:** DJGPP gcc 12.2 and binutils in `~/.local/opt/djgpp-gcc1220`.
+- **The kernel:** `size build/kernel/glosk.elf` of a tree at 2b341360.
+- **DJGPP's sources:** djlsr205.zip, as `~/.cache/mga-glide/dl` has it.
