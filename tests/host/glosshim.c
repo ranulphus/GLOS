@@ -59,7 +59,8 @@ int app_main(int argc, char **argv);
 static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else GLOS_HOST_THEME's, or Classic */
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
-enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND };
+enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
+       HEV_LOG };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -1714,6 +1715,27 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *length = sizeof disp - 1;
         return sizeof disp - 1 > room ? GLOS_E_ROOM : 0;
     }
+    if (kind == GLOS_STAT_PCI) {                /* (made up: the PC DEVICES has above, bench-g400's, and a sound card
+                                                   nobody drives) */
+        static const struct glos_sys_pci pci[9] = {
+            { sizeof(struct glos_sys_pci), 0, 0, 0, 0xFF, 0x8086, 0x7190, 0x06, 0x00, 0x00, GLOS_KEEPER_DOS },
+            { sizeof(struct glos_sys_pci), 0, 1, 0, 0xFF, 0x8086, 0x7191, 0x06, 0x04, 0x00, GLOS_KEEPER_DOS },
+            { sizeof(struct glos_sys_pci), 0, 2, 0, 0xFF, 0x8086, 0x7110, 0x06, 0x01, 0x00, GLOS_KEEPER_DOS },
+            { sizeof(struct glos_sys_pci), 0, 2, 1, 0xFF, 0x8086, 0x7111, 0x01, 0x01, 0x80, GLOS_KEEPER_DOS },
+            { sizeof(struct glos_sys_pci), 0, 2, 2, 11, 0x8086, 0x7112, 0x0C, 0x03, 0x00, GLOS_KEEPER_GLOS },
+            { sizeof(struct glos_sys_pci), 0, 2, 3, 0xFF, 0x8086, 0x7113, 0x06, 0x80, 0x00, GLOS_KEEPER_DOS },
+            { sizeof(struct glos_sys_pci), 0, 3, 0, 11, 0x8086, 0x1229, 0x02, 0x00, 0x00, GLOS_KEEPER_GLOS },
+            { sizeof(struct glos_sys_pci), 0, 4, 0, 10, 0x1274, 0x5880, 0x04, 0x01, 0x00, GLOS_KEEPER_QUIET },
+            { sizeof(struct glos_sys_pci), 1, 0, 0, 9, 0x102B, 0x0525, 0x03, 0x00, 0x00, GLOS_KEEPER_GLOS },
+        };
+        unsigned have = 9, give = room / sizeof pci[0] < have ? room / sizeof pci[0] : have;
+        memcpy(out, pci, give * sizeof pci[0]);
+        if (length)
+            *length = have * sizeof pci[0];
+        if (count)
+            *count = give;
+        return give < have ? GLOS_E_ROOM : 0;
+    }
     if (kind == GLOS_STAT_PRINTERS) {           /* (2.25; made up: none, as Loop A's PCs have unless run.py --lpt1;
                                                    a script's `printers 2`: LPT1 ready, LPT2 out of paper) */
         static const struct glos_sys_printer lp[2] = {
@@ -1753,7 +1775,13 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         y.idle_ms = H.clock - y.busy_ms;
         y.cpu_family = 6;
         y.threads = 9, y.apps = notepad_ended ? 1 : 2, y.windows = notepad_ended ? 1 : 2;
-        y.net_rx = s * 12, y.net_tx = s * 9;
+        {                                       /* frames each way a second, in turn, the same each run */
+            static const unsigned rx[7] = { 12, 30, 18, 45, 12, 6, 24 }, tx[7] = { 9, 14, 6, 20, 9, 3, 11 };
+            unsigned k;
+            for (k = 0; k < s; k++)
+                y.net_rx += rx[k % 7], y.net_tx += tx[k % 7];
+            y.net_rx += H.clock % 1000 * rx[s % 7] / 1000, y.net_tx += H.clock % 1000 * tx[s % 7] / 1000;
+        }
         y.ip[0] = 10, y.ip[1] = 0, y.ip[2] = 2, y.ip[3] = 15;
         y.screen_w = (unsigned)H.sw, y.screen_h = (unsigned)H.sh, y.screen_bpp = (unsigned)H.bpp;
         y.accel = 1;
@@ -1775,6 +1803,7 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         memset(&m, 0, sizeof m);
         m.size = sizeof m;
         m.total_kb = 65536, m.free_kb = 41216, m.heap_kb = 2048, m.vram_kb = 8192;
+        m.kernel_kb = 1164, m.heap_max_kb = 16384, m.cache_kb = 12288;     /* (the cache: of what is free) */
         memcpy(out, &m, sizeof m);
         if (length)
             *length = sizeof m;
@@ -1812,18 +1841,51 @@ int glos_programs(struct glos_program *out, unsigned room, unsigned *count)
     return 0;
 }
 
+/* GLOS's log (SYS's LOG): made-up lines, and those a script's `log TEXT` adds. An app that follows it (follow 1) is
+   told once (GLOS_EV_LOG) when it has more than the app last read, as the kernel tells it (kernel/app/api2sys.c). */
+static char shim_log[8192] = "GLOS-DISPLAY on mode=640x480 bpp=16\nGLOS-APP start id=1 prog=MONITOR.EXE\n"
+                             "GLOS-APP start id=2 prog=NOTEPAD.EXE\nGLOS-AGENT job id=1 cmd=\"DIR /S\"\n"
+                             "GLOS-USB uhci 00:02.2 ports=2 irq=11\n"
+                             "GLOS-WARN usb port=2: the device didn't answer its address (reset)\n"
+                             "GLOS-NET i8255x mac=00:06:29:26:d0:1b ip=10.0.2.15\n"
+                             "GLOS-WARN cache-slow drive=C reads=12 ms=900\n"
+                             "GLOS-USB port=2 addr=4 is=mouse\n";
+static unsigned shim_log_n, shim_log_told;
+static int shim_log_follow;
+
 int glos_sys_log(unsigned pos, char *buf, unsigned room, unsigned *next, int follow)
 {
-    static const char log[] = "GLOS-DISPLAY on mode=640x480 bpp=16\nGLOS-APP start id=1 prog=MONITOR.EXE\n"
-                              "GLOS-APP start id=2 prog=NOTEPAD.EXE\nGLOS-AGENT job id=1 cmd=\"DIR /S\"\n";
-    unsigned n = pos < sizeof log - 1 ? sizeof log - 1 - pos : 0;
-    (void)follow;
+    unsigned n;
+    if (!shim_log_n)
+        shim_log_n = (unsigned)strlen(shim_log);
+    n = pos < shim_log_n ? shim_log_n - pos : 0;
     if (n > room)
         n = room;
-    memcpy(buf, log + pos, n);
+    memcpy(buf, shim_log + pos, n);
     if (next)
         *next = pos + n;
+    shim_log_follow = follow, shim_log_told = pos + n;
     return (int)n;
+}
+
+static void shim_log_line(const char *text)     /* (a script's `log TEXT`) */
+{
+    struct hev e;
+    size_t k = strlen(text);
+    if (!shim_log_n)
+        shim_log_n = (unsigned)strlen(shim_log);
+    if (shim_log_n + k + 1 >= sizeof shim_log)
+        fail("log: the made-up log is full");
+    memcpy(shim_log + shim_log_n, text, k);
+    shim_log_n += (unsigned)k;
+    shim_log[shim_log_n++] = '\n';
+    if (shim_log_follow && shim_log_n != shim_log_told) {
+        memset(&e, 0, sizeof e);
+        e.type = HEV_LOG;
+        e.time = H.clock;
+        push(&e);
+        shim_log_told = shim_log_n;
+    }
 }
 
 int glos_sys_kill(unsigned what, unsigned id)
@@ -2379,6 +2441,14 @@ static int step(void)
             if ((e = strchr(p, '\n')) != NULL)
                 *e = 0;
             clip_set(p, (unsigned)strlen(p));
+        } else if (!strcmp(cmd, "log")) {       /* log TEXT: a line more in GLOS's log (SYS's LOG; host-only: Loop
+                                                   A's log is the PC's own) */
+            while (*p == ' ')
+                p++;
+            p[strcspn(p, "\r\n")] = 0;
+            shim_log_line(p);
+            H.clock += 50;
+            return 1;
         } else if (!strcmp(cmd, "printers")) {  /* printers N (0-2): the PC's parallel ports from here on (2.25's
                                                    STAT PRINTERS: LPT1 ready, LPT2 out of paper); none at first */
             if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 2)
@@ -2508,6 +2578,9 @@ static int give(const struct hev *e, void *buf, unsigned room)
         dnd_formats(&u.dnd.count, u.dnd.format);
         if (e->key == DND_DROP)
             u.dnd.data = dnd_data();
+        break;
+    case HEV_LOG:                       /* (the header alone: the log has more) */
+        u.ev.kind = GLOS_EV_LOG;
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;
