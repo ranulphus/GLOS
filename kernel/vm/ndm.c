@@ -4826,6 +4826,11 @@ static struct ndm *agp_owner;
 static u32 agp_bridge0, agp_card0;      /* (before the owner's first write) */
 static u8 agp_cap = 0xFF, agp_ccap;     /* (0:0.0's AGP capability: 0 none, FFh not looked for; the card's) */
 static u8 agp_cbus, agp_cdev, agp_cfn;
+/* (W1b, 2026-12-14) The system VM's AGP, recorded (ndm_agp_sysvm, from vdev.c's PCI data port): its first write to the
+   bridge's AGP command or its card's keeps both as they were (agp_sv_bridge0, agp_sv_card0); the record ends when its
+   own write leaves the bridge's AGP off (DOS-GL's agp_disable), or at ndm_agp_sysvm_drop (an owned window's end). */
+static u8 agp_sv, agp_sv_said, agp_sv_ccap = 0xFF;      /* (the card's AGP capability: FFh not looked for yet) */
+static u32 agp_sv_bridge0, agp_sv_card0;
 
 static u8 agp_cap_of(u32 bus, u32 dev, u32 fn)
 {
@@ -4867,9 +4872,13 @@ static int agp_bridge_out(struct ndm *m, u32 v, int w)
         return -1;
     }
     if (!agp_owner) {
+        if (agp_sv) {                           /* (W1b: the system VM's, recorded) */
+            kprintf("GLOS-NDOS agp refused prog=%s why=system-vm-has-it\n", m->name);
+            return -1;
+        }
         if ((cur = pci_read32(0, 0, 0, (u32)agp_cap + 8)) & 0x100u) {
             kprintf("GLOS-NDOS agp refused prog=%s why=on-already bridge=%08x\n", m->name, cur);
-            return -1;                          /* (the system VM's DOS-GL has it) */
+            return -1;                          /* (on before anyone GLOS saw: the BIOS's, or a loader's) */
         }
         agp_bridge0 = cur;
         agp_cbus = card->bus, agp_cdev = card->dev, agp_cfn = card->fn;
@@ -4912,6 +4921,86 @@ static void agp_again(struct ndm *m)            /* (its return, before it runs: 
     if (agp_ccap)
         pci_write32(agp_cbus, agp_cdev, agp_cfn, (u32)agp_ccap + 8, m->agp_card);
     kprintf("GLOS-NDOS agp prog=%s id=%u again bridge=%08x card=%08x\n", m->name, m->id, m->agp_bridge, m->agp_card);
+}
+
+/* (W1b, 2026-12-14) The system VM's write to PCI configuration data (vdev.c's pci_out: port CFCh-CFFh, the address its
+   CF8h holds): 1 if it was an AGP command - the host bridge's (0:0.0, its AGP capability + 8) or the card's (ndm_card's,
+   its capability + 8) - and is done here, written or refused; 0 for anything else, which vdev.c writes as ever.
+   Refused while a machine holds AGP (agp_owner, away or not: its end puts the bridge back as it found it, which would
+   be under the system VM's rings): DOS-GL reads AGP back and keeps PCI's then. Written otherwise, the values before
+   the first such write kept (agp_sv), and the record ended by its own write leaving the bridge's AGP off. Before a
+   GLOS-owned window (W1b) or full-screen DOS-GL in the system VM turned it on, a machine's AGP is refused (why=
+   system-vm-has-it). Interrupts off (a trap's path, as vdev.c's). */
+int ndm_agp_sysvm(u32 addr, u32 port, u32 v, int w)
+{
+    const struct pci_dev *card;
+    u32 dw = (addr & ~0x80000003u) | 0x80000000u, bus = (addr >> 16) & 0xFF, dev = (addr >> 11) & 0x1F;
+    u32 fn = (addr >> 8) & 7, reg = addr & 0xFC;
+    u8 ccap;
+    int is_bridge, is_card;
+
+    if (!(addr & 0x80000000u))
+        return 0;
+    is_bridge = agp_bridge_reg(dw);             /* (the bridge's capability looked for once, there) */
+    if (!agp_cap)
+        return 0;                               /* (no AGP: nothing to keep) */
+    card = ndm_card();
+    if (agp_sv_ccap == 0xFF)                    /* (once: the BIOS's mode sets write configuration a lot, M7's
+                                                   minutes-long 4F02h; a compare a write after this) */
+        agp_sv_ccap = card ? agp_cap_of(card->bus, card->dev, card->fn) : 0;
+    ccap = agp_sv_ccap;
+    is_card = card && ccap && bus == card->bus && dev == card->dev && fn == card->fn && reg == (u32)ccap + 8;
+    if (!is_card && !is_bridge)
+        return 0;
+    if (agp_owner) {
+        if (!agp_sv_said++)
+            kprintf("GLOS-AGP system-vm refused: machine %u has it (%s)\n", agp_owner->id, is_card ? "card" : "bridge");
+        return 1;
+    }
+    if (!agp_sv) {
+        agp_sv_bridge0 = pci_read32(0, 0, 0, (u32)agp_cap + 8);
+        agp_sv_card0 = ccap ? pci_read32(card->bus, card->dev, card->fn, (u32)ccap + 8) : 0;
+    }
+    outl(0xCF8, addr);
+    if (w == 4)
+        outl((u16)port, v);
+    else if (w == 2)
+        outw((u16)port, (u16)v);
+    else
+        outb((u16)port, (u8)v);
+    if (pci_read32(0, 0, 0, (u32)agp_cap + 8) & 0x100u) {
+        if (!agp_sv)
+            kprintf("GLOS-AGP system-vm on bridge=%08x was=%08x card-was=%08x\n",
+                    pci_read32(0, 0, 0, (u32)agp_cap + 8), agp_sv_bridge0, agp_sv_card0);
+        agp_sv = 1;
+    } else if (agp_sv) {
+        agp_sv = 0;                             /* (its own agp_disable) */
+        kprintf("GLOS-AGP system-vm off\n");
+    }
+    agp_sv_said = 0;
+    return 1;
+}
+
+/* (W1b) An owned window's end (present.c's queued drop, on a thread, after gpu.c's handover settled the engine: the
+   ring at its end, the WARPs stopped - a fetch in flight with AGP off may hang the bus): the system VM's AGP, if its
+   record is still open (the app died, or never turned it off), put back as it was before - the card's command, then
+   the bridge's. Nothing recorded: nothing done. Any thread; the engine idle is the caller's. */
+void ndm_agp_sysvm_drop(void)
+{
+    const struct pci_dev *card = ndm_card();
+    u32 f = irq_save();
+    u8 ccap = agp_sv_ccap == 0xFF ? 0 : agp_sv_ccap;
+
+    if (!agp_sv || !agp_cap || agp_cap == 0xFF) {
+        irq_restore(f);
+        return;
+    }
+    if (ccap && card)
+        pci_write32(card->bus, card->dev, card->fn, (u32)ccap + 8, agp_sv_card0);
+    pci_write32(0, 0, 0, (u32)agp_cap + 8, agp_sv_bridge0);
+    agp_sv = 0;
+    irq_restore(f);
+    kprintf("GLOS-AGP system-vm dropped bridge=%08x card=%08x\n", agp_sv_bridge0, agp_sv_card0);
 }
 
 static int pci_cfg_out(struct ndm *m, u32 addr, u32 reg, u32 v, int w)
