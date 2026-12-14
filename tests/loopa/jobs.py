@@ -10893,7 +10893,22 @@ def games_case(profile, vcard, card, desk):
                 if "DGL-GLWIN" in l or "DGL-WARP" in l or "GLOS-AGP" in l:
                     print("    %s fw: %s" % (tag, l.strip()[:200]))
         m = len(agent.log())
-        rc, o, _ = agent.ssh(doom, timeout=3600) if doom_on else (0, "", "")
+        if doom_on and os.environ.get("GAMES_PS"):      # (investigations: each thread's ticks over 5 s mid-run)
+            h = subprocess.Popen(agent.opts + ["glos@127.0.0.1", doom], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT)
+            time.sleep(8)
+            ps1 = agent.ssh("glos ps")[1]
+            time.sleep(5)
+            ps2 = agent.ssh("glos ps")[1]
+            o = h.communicate(timeout=3600)[0].decode("latin-1", "replace")
+            rc = h.returncode
+            t1 = dict(re.findall(r"thread (\S+) .*?ticks=(\d+)", ps1))
+            for name, v in re.findall(r"thread (\S+) .*?ticks=(\d+)", ps2):
+                d = int(v) - int(t1.get(name, 0))
+                if d:
+                    print("    %s ps: %-12s +%d ticks in 5 s" % (tag, name, d))
+        else:
+            rc, o, _ = agent.ssh(doom, timeout=3600) if doom_on else (0, "", "")
         t = agent.log()[m:]
         u = underran(t, "GLOS")
         if not doom_on:

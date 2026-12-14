@@ -38,6 +38,8 @@
 #include "io.h"
 #include "kcfg.h"
 #include "kprintf.h"
+#include "app.h"
+#include "mgadisp.h"
 #include "mm.h"
 #include "present.h"
 #include "sched.h"
@@ -175,7 +177,15 @@ static void d_free(void *p, u32 bytes, int kind)
         mm_win_free(p, bytes);
 }
 
-static const struct wm_host host = { d_alloc, d_free, display_vram_dev };
+/* (W1b) A window whose outside pixels are the engine's owner's (present.c's claim: mga_engine_lent): it presents
+   them itself, so the desktop doesn't read them back from the card's memory with the CPU. */
+static int d_ext_own(const struct wm_window *w)
+{
+    u32 lent = mga_engine_lent();
+    return lent && w->owner && app_id((const struct app *)w->owner) == lent;
+}
+
+static const struct wm_host host = { d_alloc, d_free, display_vram_dev, d_ext_own };
 
 /* The display is about to change hands or modes: the desktop's windows'
    pixels out of the card's memory (on the display's thread). */

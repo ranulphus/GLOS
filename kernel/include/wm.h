@@ -123,10 +123,13 @@ struct wm_look {
 };
 
 /* What the core needs from its host. */
+struct wm_window;
 struct wm_host {
     void *(*alloc)(u32 bytes, int kind);        /* memory (WM_MEM_), zeroed, or NULL */
     void (*free)(void *mem, u32 bytes, int kind);
     const struct gfx_dev *(*dev)(const void *mem);      /* a drawing engine at a window's pixels, or NULL (NULL: none) */
+    int (*ext_own)(const struct wm_window *w);  /* (W1b) 1: its outside pixels are those of the app that owns the
+                                                   engine now, which presents them itself (NULL: never) */
 };
 enum {
     WM_MEM_SMALL,                       /* the manager's own things */

@@ -72,7 +72,7 @@ static const struct gfx_dev *h_dev(const void *p)
     return 0;
 }
 
-static const struct wm_host host = { h_alloc, h_free, h_dev };
+static const struct wm_host host = { h_alloc, h_free, h_dev, NULL };
 
 #define SW 160
 #define SH 120

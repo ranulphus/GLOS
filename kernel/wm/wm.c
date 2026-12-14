@@ -1726,7 +1726,12 @@ static void draw_window(const struct wm *m, struct gfx_surface *scr, struct wm_w
         if (gfx_rect_cut(&part, &keep))
             w->drawn++;
     }
-    if (w->has_ext && !fmt_same(&w->ext.fmt, &scr->fmt))
+    if (w->has_ext && w->ext.dev && m->host.ext_own && m->host.ext_own(w))
+        gfx_fill(scr, c.x, c.y, c.w, c.h, 0x000000);    /* (W1b: the app that owns the engine presents its own
+                                                   pixels, its next present told to give them all (drawn, above);
+                                                   the CPU's read of the card's memory to show them took ~270 ms on
+                                                   the bf6 and starved PrBoom's sound) */
+    else if (w->has_ext && !fmt_same(&w->ext.fmt, &scr->fmt))
         blit_convert(scr, c.x, c.y, &w->ext, c.w, c.h);
     else
         gfx_blit(scr, c.x, c.y, w->has_ext ? &w->ext : &w->store, 0, 0, c.w, c.h);
