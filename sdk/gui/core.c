@@ -545,6 +545,63 @@ struct gui_widget *gui_hit(struct gui_widget *w, int x, int y)
     return hit(w, x, y, all);
 }
 
+/* ---- the size grip (2026-12-14, the owner's: a window that can be sized shows it at rest; GLOS's review): the client
+   area's bottom-right square, GUI_SB on a side (a scroll bar's width, as the classic size box), drawn after the widgets,
+   over what is there: three ridges in the theme's light and shade on its face. A press on it sizes the window as the
+   frame's corner does (glos_drag: the corner's own pixels the WM takes already); scroll bars and the status bar that run
+   into it stop short (gui_grip_cut). None where the corner doesn't size the window: a fixed one, a dialog, a pop-up, a
+   bare one, the desktop's, and one maximised, snapped to a half or full screen (its state, read as it is shown and as
+   its size changes). Programs drawing their own windows (DOS-GL's, SDL's, the raw API's) have none: GLOS's frame is as
+   it was (docs/v1/toolkit-2.md). */
+struct gui_window *gui_painting;
+
+static void grip_state(struct gui_window *w, int state)
+{
+    w->grip = !(w->flags & (GUI_W_FIXED | GUI_W_POPUP | GUI_W_DIALOG | GUI_W_BARE | GUI_W_DESKTOP))
+              && state == GLOS_WS_NORMAL && w->w >= 3 * GUI_SB && w->h >= 3 * GUI_SB;
+}
+
+static int in_grip(const struct gui_window *w, int x, int y)
+{
+    return w->grip && x >= w->w - GUI_SB && y >= w->h - GUI_SB && x < w->w && y < w->h;
+}
+
+int gui_grip_cut(const struct gui_window *w, struct gfx_rect *r)
+{
+    int gx, gy;
+    if (!w || !w->grip)
+        return 0;
+    gx = w->w - GUI_SB, gy = w->h - GUI_SB;
+    if (r->x + r->w <= gx || r->y + r->h <= gy)
+        return 0;
+    if (r->h > r->w) {                          /* upright: its bottom end above the square */
+        if (r->y >= gy)
+            return 0;
+        r->h = gy - r->y;
+    } else {                                    /* flat: its right end left of it */
+        if (r->x >= gx)
+            return 0;
+        r->w = gx - r->x;
+    }
+    return 1;
+}
+
+static void grip_draw(const struct gui_window *w, struct gfx_surface *s)
+{
+    unsigned lt = gui_theme.colour2[GLOS_ROLE2_LIGHT];
+    int n = GUI_SB, gx = w->w - n, gy = w->h - n, k, t, x, y;
+    gfx_fill(s, gx, gy, n, n, GUI_FACE);
+    for (k = 0; k < 3; k++) {                   /* a ridge: a light line (x + y == top) and two of shade below it */
+        int top = 2 * (n - 2) - 2 - 4 * k;
+        if (top < n - 1)
+            break;
+        for (t = 0; t < 3; t++)
+            for (x = 1; x <= n - 2; x++)
+                if ((y = top + t - x) >= 1 && y <= n - 2)
+                    gfx_fill(s, gx + x, gy + y, 1, 1, t ? GUI_DIM : lt);
+    }
+}
+
 static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip)
 {
     struct gui_widget *c;
@@ -609,8 +666,21 @@ static void redraw(struct gui_window *win)
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
     }
+    gui_painting = win;
     for (i = 0; i < win->dirty.n; i++)
         draw_tree(win->root, &win->back, win->dirty.r[i]);
+    gui_painting = NULL;
+    if (win->grip) {                            /* (last: over what the widgets drew) */
+        struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
+        for (i = 0; i < win->dirty.n; i++) {
+            r = g;
+            if (gfx_rect_cut(&r, &win->dirty.r[i])) {
+                gfx_clip(&win->back, &r);
+                grip_draw(win, &win->back);
+            }
+        }
+        gfx_clip(&win->back, NULL);
+    }
     gfx_clip(&win->s, NULL);
     for (i = 0; i < win->dirty.n; i++) {
         const struct gfx_rect *r = &win->dirty.r[i];
@@ -824,6 +894,7 @@ void gui_show(struct gui_window *w, int on)
     }
     w->shown = on;
     if (on) {
+        grip_state(w, GLOS_WS_NORMAL);          /* (as it is about to be shown) */
         redraw(w);                              /* (drawn before it is seen) */
         w->active = 1;
     }
@@ -1190,6 +1261,10 @@ static void mouse(struct gui_window *w, const struct os_event *ev)
     struct gui_widget *t;
     memset(&e, 0, sizeof e);
     e.x = ev->x, e.y = ev->y, e.buttons = ev->buttons, e.time = ev->time, e.mods = ev->mods;
+    if (ev->key == 1 && ev->down && in_grip(w, ev->x, ev->y)) {        /* its size grip: sized as by its corner */
+        glos_drag(w->id, GLOS_DRAG_SIZE | GLOS_DRAG_S | GLOS_DRAG_E);
+        return;
+    }
     if (ev->key && ev->down) {                  /* a press */
         e.type = GUI_EV_PRESS;
         e.button = ev->key;
@@ -1232,6 +1307,23 @@ static void mouse(struct gui_window *w, const struct os_event *ev)
             send_ev(w->capture, &e);
             return;
         }
+        if (in_grip(w, ev->x, ev->y)) {         /* over its size grip: the slant, no widget's (left as left) */
+            if (w->hover) {
+                struct gui_ev l = e;
+                l.type = GUI_EV_LEAVE;
+                send_ev(w->hover, &l);
+                w->hover = NULL;
+                gui_tip_at(NULL, 0, NULL);
+            }
+            if (!w->grip_ptr)
+                glos_set(w->id, GLOS_PROP_WIN_CURSOR, GLOS_CURSOR_NWSE);
+            w->grip_ptr = 1;
+            return;
+        }
+        if (w->grip_ptr) {
+            glos_set(w->id, GLOS_PROP_WIN_CURSOR, GLOS_CURSOR_ARROW);
+            w->grip_ptr = 0;
+        }
         t = gui_hit(w->root, ev->x, ev->y);
         if (t != w->hover) {
             struct gui_ev l = e;
@@ -1251,7 +1343,11 @@ static void mouse(struct gui_window *w, const struct os_event *ev)
 
 static void resized(struct gui_window *w)
 {
+    int state = GLOS_WS_NORMAL;
+    if (glos_get(w->id, GLOS_PROP_WIN_STATE, &state) != 0)
+        state = GLOS_WS_NORMAL;
     new_pixels(w);
+    grip_state(w, state);                       /* (maximised, snapped, full screen, or back: its grip with it) */
     if (w->on_resize)
         w->on_resize(w);
 }

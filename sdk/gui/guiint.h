@@ -83,6 +83,12 @@ void gui_cmd_free(struct gui_window *w);
 extern const struct gui_class gui_toolbar_class;
 
 /* ---- dnd.c */
+/* (core.c, 2026-12-14) The size grip: a resizable window's client area's bottom-right square, GUI_SB on a side.
+   gui_grip_cut: a scroll bar's or a status bar's rectangle that runs into it made to stop short of it (an upright one
+   at its top, a flat one at its left); 0 if it doesn't reach it. gui_painting: the window being drawn (NULL between). */
+int gui_grip_cut(const struct gui_window *w, struct gfx_rect *r);
+extern struct gui_window *gui_painting;
+
 extern int (*gui_dnd_hook)(const struct glos_ev *ev);  /* (core.c) DND's events: 1 if taken; NULL until used */
 void gui_dnd_register(struct gui_window *win);  /* the window's DND target made again from its widgets' */
 int gui_drag_start(struct gui_widget *w);       /* (a class's) its chosen things dragged: 1 if a drag began */

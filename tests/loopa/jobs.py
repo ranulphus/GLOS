@@ -22090,6 +22090,33 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
             a = subprocess.Popen(agent.opts + ["glos@127.0.0.1", appdir + "GUITEST.EXE clip one"],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             g.until(lambda d: g.window("GUITEST Clip", d) is not None, 120)
+            # (2026-12-14, the owner's size grip; GLOS's review) The grip on the screen as GLOS composed it (with
+            # the run's effects: LOOPA_EFFECTS=on and LOOPA_THEME for a look at rounded corners and shadows): in the
+            # client area's bottom-right square (the scroll bar's width, 14), every ridge pixel shows, the light
+            # ones all one colour, the shade ones another, neither the face's (none cut off, none under a shadow).
+            g.park()
+            wa = g.window("GUITEST Clip")
+            p = subprocess.run(agent.opts + ["glos@127.0.0.1", "glos shot"], capture_output=True, timeout=300)
+            pic = png_rgb(p.stdout) if p.returncode == 0 else None
+            if wa and pic:
+                n, sw = 14, pic[0]
+
+                def gpx(x, y):
+                    i = ((wa["y"] + wa["h"] - n + y) * sw + wa["x"] + wa["w"] - n + x) * 3
+                    return bytes(pic[2][i:i + 3])
+                ridge = [(x, y) for x in range(1, n - 1) for y in range(1, n - 1)
+                         if x + y >= 14 and (x + y - 14) % 4 != 3]
+                lights = {gpx(x, y) for x, y in ridge if (x + y - 14) % 4 == 0}
+                shades = {gpx(x, y) for x, y in ridge if (x + y - 14) % 4 != 0}
+                face = gpx(1, 1)
+                checks["grip"] = len(lights) == 1 and len(shades) == 1 and face not in lights | shades
+                if not checks["grip"]:
+                    notes.append("grip: lights %s shades %s face %s" % (
+                        sorted(c.hex() for c in lights), sorted(c.hex() for c in shades), face.hex()))
+                    open(os.path.join(out, "grip-%d.png" % bits), "wb").write(p.stdout)
+            else:
+                checks["grip"] = False
+                notes.append("grip: window %r, picture %s" % (wa, bool(pic)))
             agent.ssh("glos key " + gui_key_list(["ctrl+a", "ctrl+c"]))
             time.sleep(1)
             checks["clip-copied"] = agent.ssh("glos clip")[1] == "one"

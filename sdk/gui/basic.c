@@ -523,7 +523,10 @@ static void status_measure(struct gui_widget *w, int *pw, int *ph)
 static void status_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct status *t = (struct status *)w;
-    int right = w->r.x + w->r.w, i, ty = w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2;
+    struct gfx_rect room = w->r;
+    int right, i, ty = w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2;
+    gui_grip_cut(w->win, &room);                /* (its sections short of the window's size grip) */
+    right = room.x + room.w;
     gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_FACE);
     gfx_fill(s, w->r.x, w->r.y, w->r.w, 1, GUI_LINE);
     for (i = t->n; i >= 1; i--) {               /* from the right end */

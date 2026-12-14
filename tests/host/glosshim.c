@@ -671,6 +671,17 @@ int glos_show(glos_handle id, unsigned state)
     return 0;
 }
 
+int glos_drag(glos_handle id, unsigned part)    /* (2026-12-14) the toolkit's size grip pressed: said, for scripts */
+{
+    struct hwin *w = find(id);
+    if (!w)
+        return GLOS_E_HANDLE;
+    printf("GLOS drag \"%s\" %s%s%s\n", w->title, part & GLOS_DRAG_SIZE ? "size" : "move",
+           part & GLOS_DRAG_S ? " s" : "", part & GLOS_DRAG_E ? " e" : "");
+    fflush(stdout);
+    return 0;
+}
+
 int glos_move(glos_handle id, int x, int y)
 {
     struct hwin *w = find(id);
@@ -742,6 +753,8 @@ int glos_get(glos_handle id, unsigned prop, int *value)
         *value = w->w;
     else if (prop == GLOS_PROP_WIN_H)
         *value = w->h;
+    else if (prop == GLOS_PROP_WIN_STATE)       /* (2026-12-14: the toolkit's size grip) */
+        *value = !w->shown ? GLOS_WS_HIDDEN : w->full ? GLOS_WS_FULL : GLOS_WS_NORMAL;
     else
         return GLOS_E_PROPERTY;
     return 0;

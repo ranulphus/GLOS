@@ -1,0 +1,14 @@
+#host-only
+# The size grip (2026-12-14, the owner's: resizable windows show they are at rest; GLOS's review): Files' browser, a
+# resizable window, has it in its client area's bottom-right square, its status bar stopping short of it; a press
+# there sizes the window by that corner (glos_drag, said by the host's GLOS). Its Properties dialog has none.
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+shot grip-files "C:\FM - Files"
+key alt+enter
+wait "Properties"
+shot grip-dialog "Properties"
+key esc
+wait "C:\FM - Files"
+click "C:\FM - Files" 533 323
+said GLOS drag "C:\FM - Files" size s e

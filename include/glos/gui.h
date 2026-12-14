@@ -230,6 +230,9 @@ struct gui_window {
                                                    together as the events had them, not as the keyboard is now
                                                    (MIDI Studio's chords); 0: none */
     int steps[4];                       /* (2.18) gui_window_steps': base_w, base_h, step_w, step_h */
+    int grip;                           /* (2026-12-14) its size grip is drawn: resizable, and as the user left it
+                                           (not maximised, snapped to a half or full screen) */
+    int grip_ptr;                       /* (the pointer's shape is the grip's) */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */

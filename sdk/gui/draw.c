@@ -321,10 +321,14 @@ void gui_sb_clamp(struct gui_sb *b)
         b->pos = 0;
 }
 
-void gui_sb_draw(struct gfx_surface *s, const struct gui_sb *b, int enabled)
+void gui_sb_draw(struct gfx_surface *s, const struct gui_sb *b0, int enabled)
 {
-    int vertical = b->r.h > b->r.w, at, len;
-    struct gfx_rect r = b->r, a, z, t;
+    struct gui_sb cut = *b0;                    /* (short of the window's size grip, if it runs into it) */
+    const struct gui_sb *b = &cut;
+    int vertical, at, len;
+    struct gfx_rect r, a, z, t;
+    gui_grip_cut(gui_painting, &cut.r);
+    vertical = b->r.h > b->r.w, r = b->r;
     int can = enabled && b->total > b->page;
     if (r.w <= 0 || r.h <= 0)
         return;
@@ -354,8 +358,21 @@ void gui_sb_draw(struct gfx_surface *s, const struct gui_sb *b, int enabled)
     gui_draw_box(s, &t, GUI_FACE, 0);
 }
 
-/* The mouse on a scroll bar: 1 if it was the bar's. `line` units an arrow moves. */
+static int sb_event(struct gui_widget *w, struct gui_sb *b, struct gui_ev *e, int line);
+
+/* The mouse on a scroll bar: 1 if it was the bar's. `line` units an arrow moves. (Short of the window's size grip, if
+   it runs into it, as it is drawn.) */
 int gui_sb_event(struct gui_widget *w, struct gui_sb *b, struct gui_ev *e, int line)
+{
+    struct gfx_rect keep = b->r;
+    int r;
+    gui_grip_cut(w ? w->win : NULL, &b->r);
+    r = sb_event(w, b, e, line);
+    b->r = keep;
+    return r;
+}
+
+static int sb_event(struct gui_widget *w, struct gui_sb *b, struct gui_ev *e, int line)
 {
     int vertical = b->r.h > b->r.w, at, len, p, old = b->pos;
     int in = e->x >= b->r.x && e->y >= b->r.y && e->x < b->r.x + b->r.w && e->y < b->r.y + b->r.h;

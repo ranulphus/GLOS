@@ -956,3 +956,24 @@ again GLOS's own), Slate, Dark and High contrast dropped, and effects automatic 
 - **Tests** run on Classic (Loop A's native runs set [desktop] theme = classic unless a case says, LOOPA_THEME
   another; the host shim's default): theme-terminal, theme-synthwave, theme-ninety-eight and theme-change show the
   gallery in each.
+
+## The size grip (2026-12-14, the owner's; GLOS's review)
+
+A window the user can size shows it at rest: the toolkit draws a size grip in the client area's bottom-right square,
+`GUI_SB` (the theme's scroll bar width) on a side, as the classic size box. Three ridges in the theme's light
+(`GLOS_ROLE2_LIGHT`) and shade (`GUI_DIM`) on its face, in every theme, with no setting.
+
+- **Drawn last**, after the widgets, over whatever fills that corner (a canvas, a picture, the terminal's text), so no
+  widget has to know about it. Scroll bars (`gui_sb_draw`, `gui_sb_event`) and the status bar's sections that run into
+  the square stop short of it (`gui_grip_cut`, in `guiint.h`): a scroll bar's arrow is never under it.
+- **A press on it** sizes the window by its bottom-right corner (`glos_drag`, `GLOS_DRAG_SIZE | S | E`), as the
+  frame's corner does. The WM already takes the corner's own pixels; the press covers the rest of the square. Over
+  it, the pointer is the slant (`GLOS_CURSOR_NWSE`), and the widget under it is told the pointer has left.
+- **Only where the corner sizes the window.** None on a fixed window (`GUI_W_FIXED`), a dialog, a pop-up, a bare
+  window, the desktop's, or one smaller than three grips. None while it is maximised, snapped to a half of the
+  screen, or full screen: the toolkit reads the window's state (`GLOS_PROP_WIN_STATE`) as it is shown and whenever
+  its size changes, so the grip comes back when the window does.
+- **Toolkit apps only.** Programs that draw their own windows (DOS-GL's, SDL's, the raw API's) get no grip: the WM
+  does not paint one, so a GUI shot on GLOS and the host's picture of the same app stay the same. Those windows size by
+  their frame, as before.
+- `struct gui_window` grew at its end (`grip`, `grip_ptr`). There is no new function, and apps have nothing to do.
