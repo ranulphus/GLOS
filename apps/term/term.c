@@ -56,6 +56,7 @@
 #endif
 
 #include "../shared/sessions.h"
+#include "../shared/termsig.h"
 
 #define LINES 1000
 #define TABS 8
@@ -80,7 +81,21 @@ struct tab {
     unsigned gfx_id, gfx_since;
     unsigned char *gfx_mem;
     unsigned *gfx_rgb, *gfx_pic;
+    /* (2026-12-14, the SFTP pane: docs/v1/apps/term.md) The tab's secret (its shell's GLOS_TERM_KEY, 2.29), the
+       far side SSH.EXE said it logged in to (believed with the secret's MAC and a nonce not seen before: at most
+       TERM_NONCES in the tab's life, then refused aloud, never forgotten), and the shell's folder (OSC 7). */
+    char key[TERMSIG_KEY_HEX + 1];
+    struct {
+        int on;
+        char n[17];                     /* (its word's nonce: its ssh-end names it) */
+        char host[64], user[64], keyfile[100], hostkey[64];
+        unsigned port;
+    } far;
+    unsigned char (*seen)[8];
+    int nseen;
+    char folder[513];
 };
+#define TERM_NONCES 256
 
 static struct gui_window *win;
 static struct gui_widget *strip;        /* the tabs */
@@ -189,6 +204,9 @@ static void tab_drop(struct tab *t)
 {
     int i, at = (int)(t - tab);
     gfx_off(t);                                 /* (N6e: its picture's buffers) */
+    free(t->seen);                              /* (the nonces SSH.EXE's words had) */
+    t->seen = NULL, t->nseen = 0;
+    memset(t->key, 0, sizeof t->key);
     free(t->held);
     t->held = NULL, t->nheld = 0;
     if (t->job)
@@ -547,6 +565,86 @@ static void rom_back(struct tab *t)
 
 /* A tab more: its terminal (so many lines kept above its screen; 0: the Terminal's thousand), and a shell's
    session at it. NULL if there are eight, or GLOS has no more. */
+/* (2026-12-14, the SFTP pane) SSH.EXE's word in a tab: believed with its tab's MAC and a nonce new to the tab (at
+   most TERM_NONCES: then refused aloud), its ssh-end only for the word it names. TERM remote ... lines for the
+   tests (the secret and the MAC never printed). */
+static void term_ssh(struct gui_widget *w, const char *word)
+{
+    struct tab *t = tab_of(w);
+    unsigned fl = 0;
+    char n[20], of[20], port[8];
+    int i, k = 0;
+    if (!t || !t->key[0] || !termsig_check(t->key, word, &fl)) {
+        printf("TERM remote refused why=%s\n", !t || !t->key[0] ? "no-key" : "mac");
+        fflush(stdout);
+        return;
+    }
+    if (termsig_field(word, fl, "n", n, sizeof n) != 16) {
+        printf("TERM remote refused why=nonce\n");
+        fflush(stdout);
+        return;
+    }
+    for (i = 0; i < 8; i++) {                   /* (the nonce as 8 bytes, for the tab's record of them) */
+        unsigned v;
+        if (sscanf(n + 2 * i, "%2x", &v) != 1)
+            break;
+        ((unsigned char *)of)[i] = (unsigned char)v, k++;
+    }
+    for (i = 0; k == 8 && i < t->nseen; i++)
+        if (!memcmp(t->seen[i], of, 8))
+            break;
+    if (k != 8 || i < t->nseen) {
+        printf("TERM remote refused why=%s\n", k != 8 ? "nonce" : "seen");
+        fflush(stdout);
+        return;
+    }
+    if (t->nseen == TERM_NONCES) {
+        static const char full[] = "\r\n[The Terminal: too many SSH sessions in this tab to keep track of; the Files "
+                                   "pane will ask for the host.]\r\n";
+        gui_term_feed(t->grid, full, (int)sizeof full - 1);
+        printf("TERM remote refused why=full\n");
+        fflush(stdout);
+        return;
+    }
+    if (!t->seen && !(t->seen = malloc(TERM_NONCES * 8)))
+        return;
+    memcpy(t->seen[t->nseen++], of, 8);
+    if (!strncmp(word, "ssh-end;", 8)) {
+        if (t->far.on && termsig_field(word, fl, "of", of, sizeof of) == 16 && !strcmp(of, t->far.n)) {
+            t->far.on = 0;
+            printf("TERM remote end tab=%d\n", t->number);
+            fflush(stdout);
+        }
+        return;
+    }
+    memset(&t->far, 0, sizeof t->far);
+    if (termsig_field(word, fl, "host", t->far.host, sizeof t->far.host) <= 0) {
+        printf("TERM remote refused why=host\n");
+        fflush(stdout);
+        return;
+    }
+    termsig_field(word, fl, "user", t->far.user, sizeof t->far.user);
+    termsig_field(word, fl, "key", t->far.keyfile, sizeof t->far.keyfile);
+    termsig_field(word, fl, "hostkey", t->far.hostkey, sizeof t->far.hostkey);
+    termsig_field(word, fl, "port", port, sizeof port);
+    t->far.port = (unsigned)atoi(port);
+    memcpy(t->far.n, n, sizeof t->far.n);
+    t->far.on = 1;
+    printf("TERM remote tab=%d host=%s port=%u user=%s hostkey=%s\n", t->number, t->far.host, t->far.port,
+           t->far.user, t->far.hostkey);
+    fflush(stdout);
+}
+
+static void term_folder(struct gui_widget *w, const char *path)  /* (OSC 7: the shell's folder, a path alone) */
+{
+    struct tab *t = tab_of(w);
+    if (!t)
+        return;
+    snprintf(t->folder, sizeof t->folder, "%s", path);
+    printf("TERM folder tab=%d %s\n", t->number, t->folder);
+    fflush(stdout);
+}
+
 static struct tab *tab_new(int lines)
 {
     static const struct gui_term_cb cb = { term_send, term_resize, NULL, term_want, term_gfx };
@@ -571,6 +669,7 @@ static struct tab *tab_new(int lines)
         gui_term_colours(t->grid, 1, DOS_TEXT, DOS_BACK);
     }
     gui_term_callbacks(t->grid, &cb);
+    gui_term_watch(t->grid, term_ssh, term_folder);     /* (2026-12-14: SSH.EXE's word, OSC 7's folder) */
     gui_on(t->grid, term_on, 0);
     gui_grow(t->grid, 1);
     ntabs++;
@@ -581,10 +680,25 @@ static int tab_start(struct tab *t, int cols, int rows)
 {
     const char *line = first_line, *dir = first_dir ? first_dir : "\\";    /* (at the boot drive's root) */
     int full = first_full && api_minor >= 20;   /* (2.20's GLOS_RUNF_FULL_START: an older GLOS refuses it) */
+    unsigned char r[16];
     first_line = first_dir = NULL;              /* (-close, -in and -full: the first tab's alone) */
     first_full = 0;
-    if (!(t->job = full ? glos_job_shell_full(line, dir, (unsigned)cols, (unsigned)rows)
-                        : glos_job_shell_in(line, dir, (unsigned)cols, (unsigned)rows))) {
+    t->key[0] = 0;
+    if (api_minor >= 29 && glos_random(r, sizeof r) == 0) {    /* (2.29: the tab's secret in its shell's variables) */
+        char env[16 + TERMSIG_KEY_HEX + 2];
+        int i;
+        for (i = 0; i < 16; i++)
+            sprintf(t->key + 2 * i, "%02x", r[i]);
+        memset(r, 0, sizeof r);
+        memset(env, 0, sizeof env);
+        snprintf(env, sizeof env - 1, "GLOS_TERM_KEY=%s", t->key);     /* (the NUL after it, and one more) */
+        t->job = glos_job_shell_env(line, dir, (unsigned)cols, (unsigned)rows, full, env);
+        memset(env, 0, sizeof env);
+    } else {
+        t->job = full ? glos_job_shell_full(line, dir, (unsigned)cols, (unsigned)rows)
+                      : glos_job_shell_in(line, dir, (unsigned)cols, (unsigned)rows);
+    }
+    if (!t->job) {
         static const char none[] = "The Terminal could not open GLOS's shell.\r\n";
         gui_term_feed(t->grid, none, (int)sizeof none - 1);
         t->ended = 1;
