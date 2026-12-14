@@ -615,7 +615,7 @@ void gui_props_fill(struct gui_widget *grid, struct gui_widget *w)
     for (i = 0; i < gui_wprop_count(c); i++) {
         const struct gui_wprop *p = gui_wprop_at(c, i);
         struct gui_prop q;
-        if (i == 0 && c)
+        if (i == 0 && c && c->nprops)          /* (a class with none of its own: no empty group) */
             gui_prop_group(grid, c->name);
         if (i == (c ? c->nprops : 0))
             gui_prop_group(grid, "Common");

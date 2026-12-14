@@ -968,6 +968,7 @@ struct gui_tour_step {
                                            real thing opened: Help's opens the Start menu); the tour goes on */
 };
 void gui_tour(struct gui_window *owner, const struct gui_tour_step *steps, int n, void (*done)(int step, int finished));
+                                        /* (steps kept, not copied: the app's until done is told) */
 void gui_tour_end(void);
 /* (toolkit 2) A preview surface: another program's window inside the widget (WIN's EMBED), as large as it and
    following it. gui_preview_run starts the program (hidden) and takes its window in once it has one; until then,
