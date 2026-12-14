@@ -19,6 +19,7 @@
 #include "io.h"
 #include "kprintf.h"
 #include "sched.h"
+#include "timer.h"
 
 /* By dwords, then the bytes left: an LDT is 64 KB to clear, and most callers
    have interrupts off (M6: byte loops cost a 486 seven ticks there). */
@@ -60,6 +61,10 @@ static char held[HELD];
 static u32 held_head, held_tail;        /* written to, written from */
 static u32 direct, deferred, sync;
 static u8 pumping;
+static u8 lf_owed;                      /* (#90) a held '\n''s CR is out at COM1, its LF not yet (the FIFO was full) */
+static u32 logged;                      /* (#90) held[held_tail..logged) is in the glos log mirror already */
+u8 kprintf_whole;                       /* (#90) 1 while a program may write COM1 unseen (a direct-mode session:
+                                           v86.c): the trap exits' pump then writes whole lines, waiting as before */
 
 /* The COM1 mirror for glos log: the last 16 KB of the kernel's lines and of
    what programs write there, without CRs. Writers run with interrupts off. */
@@ -117,25 +122,84 @@ u32 klog_from(u32 *pos, char *out, u32 max)
 
 void (*kprintf_screen)(const char *s, u32 n);
 u8 kprintf_com1_off;                    /* COM1 is a cable link's (drv/uart.c): the lines stay in memory (glos log) */
+static u8 com1_dead;                    /* (#90) THRE never came, not once since the start: COM1 taken as absent until the
+                                           next start (a dead or unconfigured UART), its lines kept in memory as with com1_off */
+static u8 com1_seen;                    /* (#90) THRE has come at least once: COM1 works, and a wait that runs out later (a
+                                           16-character FIFO draining, 1.4 ms, against fast LSR reads in 86Box) writes anyway,
+                                           as serial_putc always did */
+static int com1_gone(void) { return kprintf_com1_off || com1_dead; }
 
-static void raw_out(const char *s, u32 n)
+/* (#90, 2026-12-14) A program is setting COM1's rate: LCR bit 7 (DLAB) on, so its data port is the divisor latch. A
+   character written then sets the rate instead (SERSAY's outp(3FBh, 80h); outp(3F8h, 1) traps on its 3F8h write, and
+   the pump on that trap's way out wrote the waiting log there: the divisor garbage, the line at a crawl, bf6's serial
+   log stopped during the AUTOEXEC; glos log had every line). Nothing goes to COM1 meanwhile; what waits stays. */
+static int com1_latched(void)
 {
-    klog_put(s, n);
+    u8 lcr = inb(COM1 + 3);
+    return lcr != 0xFF && (lcr & 0x80);         /* (FFh: no UART there at all, bench F's: nothing to protect) */
+}
+
+/* (#90) THRE's wait ran out (100,000 LSR reads, ~0.1 s on silicon) before COM1 had ever said THRE: nothing more is
+   sent there, or a full ring would take minutes to drain through a UART that never does. Said once, in the mirror. A
+   COM1 that has said THRE before is not given up on (the first try of this, 86Box's bf6 at once: the nowait pump's 16
+   characters still draining outlasted the count, and the log stopped). */
+static void com1_died(void)
+{
+    static const char w[] = "GLOS-WARN com1 no-thre: COM1 never empties; the log stays in memory (glos log)\n";
+    com1_dead = 1;
+    klog_put(w, sizeof w - 1);
+}
+
+static void com1_putc(char c)                   /* (#90) serial_putc's, but not to a COM1 that is gone or dies */
+{
+    u32 spin = 0;
+    if (com1_gone() || com1_latched())
+        return;                                 /* (gone, or its rate being set: the mirror has it all the same) */
+    while (!(inb(COM1 + 5) & 0x20))
+        if (++spin >= 100000) {
+            if (!com1_seen) {
+                com1_died();
+                return;
+            }
+            break;                              /* (a working COM1 slow this once: written, as ever) */
+        }
+    if (spin < 100000)
+        com1_seen = 1;
+    outb(COM1, (u8)c);
+}
+
+static void raw_send(const char *s, u32 n, int log)
+{
+    if (log)
+        klog_put(s, n);
     if (kprintf_screen)                         /* (/VERBOSE: the text screen too, vm/vcon.c) */
         kprintf_screen(s, n);
-    for (; n && !kprintf_com1_off; n--, s++) {
-        if (*s == '\n') serial_putc(COM1, '\r');
-        serial_putc(COM1, *s);
+    for (; n && !com1_gone(); n--, s++) {
+        if (*s == '\n') com1_putc('\r');
+        com1_putc(*s);
     }
+}
+static void raw_out(const char *s, u32 n) { raw_send(s, n, 1); }
+
+/* (#90) Held characters up to (not at) index to into the glos log mirror, those not there yet. The trap exits'
+   pump puts what waits there at once, though COM1 takes it 16 characters at a THRE: glos log and APITEST's sys-log
+   see a line as soon as the pump has taken it, not when the UART has. (Its order against programs' COM1 lines
+   holds: a program's line starts only after kprintf_flush(), vdev.c, and the pump takes nothing meanwhile.) */
+static void log_to(u32 to)
+{
+    if ((s32)(logged - held_tail) < 0)
+        logged = held_tail;
+    for (; (s32)(to - logged) > 0; logged++)
+        klog_put(&held[logged & (HELD - 1)], 1);
 }
 
 static void emit(struct out *o, char c)
 {
     if (o->buf) {
         if (o->len + 1 < o->n) o->buf[o->len] = c;
-    } else if (!kprintf_com1_off) {
-        if (c == '\n') serial_putc(COM1, '\r');
-        serial_putc(COM1, c);
+    } else if (!com1_gone()) {
+        if (c == '\n') com1_putc('\r');
+        com1_putc(c);
     }
     o->len++;
 }
@@ -188,9 +252,19 @@ void kprintf(const char *fmt, ...)
 void kprintf_flush(int force)
 {
     u32 f = irq_save();
-    if (force || !kprintf_hold || !kprintf_hold())
-        while (held_tail != held_head)
-            raw_out(&held[held_tail++ & (HELD - 1)], 1);
+    if ((force || !kprintf_hold || !kprintf_hold()) && !(!com1_gone() && com1_latched())) {
+                                                /* (#90: nothing taken while a program sets COM1's rate - it would be
+                                                   refused there and lost; it waits, held) */
+        if (lf_owed && held_tail != held_head) {    /* (#90: a line's CR went out without its LF) */
+            com1_putc('\n');
+            log_to(held_tail + 1);
+            held_tail++;
+        }
+        lf_owed = 0;
+        for (; held_tail != held_head; held_tail++)     /* (#90: what the mirror has already, to COM1 alone) */
+            raw_send(&held[held_tail & (HELD - 1)], 1, (s32)(logged - held_tail) <= 0);
+        logged = held_tail;
+    }
     irq_restore(f);
 }
 
@@ -224,7 +298,7 @@ void kprintf_defer(void) { deferred = 1; }
    1 if anything was written. */
 int kprintf_pump(u32 max)
 {
-    u32 n = 0, spin;
+    u32 n = 0, spin = 0;
     char last = '\n';
     if (pumping || held_tail == held_head || (kprintf_hold && kprintf_hold()))
         return 0;
@@ -232,15 +306,26 @@ int kprintf_pump(u32 max)
     preempt_disable();
     while (held_tail != held_head && (n < max || last != '\n')) {
         char c = held[held_tail & (HELD - 1)];
-        int cr = c == '\n';
+        int cr = c == '\n' && !lf_owed;
+        if (!com1_gone() && com1_latched())
+            break;                              /* (its rate being set: the rest waits, held) */
+        lf_owed = 0;
         do {
+            if (com1_gone())                    /* (#90: COM1 a cable link's or a machine's, drv/uart.c, or dead:
+                break;                             the line stays in memory, glos log, as raw_out keeps it) */
             spin = 0;
             sti();
             while (!(inb(COM1 + 5) & 0x20) && ++spin < 100000) ;
             cli();
+            if (spin < 100000)
+                com1_seen = 1;
+            else if (!com1_seen) {
+                com1_died();
+                break;
+            }
             outb(COM1, (u8)(cr ? '\r' : c));
         } while (cr--);
-        klog_put(&c, 1);
+        log_to(held_tail + 1);
         held_tail++;
         n++;
         last = c;
@@ -248,7 +333,74 @@ int kprintf_pump(u32 max)
     }
     pumping = 0;
     preempt_enable();
-    return 1;
+    return n != 0;                              /* (#90: nothing taken - its rate being set - is 0: the idle loop
+                                                   halts rather than ask again at once) */
+}
+
+/* (#90, 2026-12-13) How many characters COM1 takes now without a wait: none while its transmitter still holds any;
+   at THRE, 16 on a 16550A whose FIFO is on (IIR bits 7:6 11b: as serial_init sets it, or as a program left it), else
+   1 (an 8250 or 16450, a 16550 with its broken FIFO, 10b, or the FIFO turned off). IIR is left unread while anyone
+   has THRE's interrupt on (IER bit 1): reading it would take that interrupt away. */
+static u32 com1_room(void)
+{
+    if (com1_latched() || !(inb(COM1 + 5) & 0x20))
+        return 0;
+    com1_seen = 1;
+    if (inb(COM1 + 1) & 0x02)
+        return 1;
+    return (inb(COM1 + 2) & 0xC0) == 0xC0 ? 16 : 1;
+}
+
+/* (#90, 2026-12-13) The pump on the way out of a trap from user mode: what COM1 takes now, max characters at most,
+   never waiting for the UART. kprintf_pump() waits ~87 microseconds a character with the trapping thread's time:
+   a machine printing DOS-GL's statistics on its COM1 paid 18,500 cycles a trap for them (86Box; #86). Trap exits
+   come many times a millisecond, so the FIFO stays fed at the line's speed and nobody waits; a line half out is
+   finished by the next pumps, in order (a program's own line starts only after vdev.c's kprintf_flush()). Whole
+   lines and the wait stay where a line must not be left half-way: a direct-mode session, whose program writes COM1
+   unseen (kprintf_whole); glos log sync; a panic; and the idle loop's pump (kprintf_pump). 1 if anything went. */
+int kprintf_pump_nowait(u32 max)
+{
+    u32 room, n = 0;
+    if (pumping || held_tail == held_head || (kprintf_hold && kprintf_hold()))
+        return 0;
+    if (kprintf_whole || sync || direct)
+        return kprintf_pump(max);
+    pumping = 1;
+    log_to(held_head);                          /* (the mirror has it all now; COM1 takes it as it can) */
+    room = com1_gone() ? ~0u : com1_room();
+    while (held_tail != held_head && n < max && room) {
+        char c = held[held_tail & (HELD - 1)];
+        if (!com1_gone()) {
+            if (c == '\n' && !lf_owed) {
+                outb(COM1, '\r');
+                lf_owed = 1;
+                if (!--room)
+                    break;
+            }
+            outb(COM1, (u8)c);
+            room--;
+        }
+        lf_owed = 0;
+        held_tail++;
+        n++;
+    }
+    pumping = 0;
+    return n != 0;
+}
+
+/* (#90) Everything waiting out at COM1 now, waiting for the UART (interrupts on between characters, as
+   kprintf_pump): the command an SSH channel ran has ended, and its lines go before its exit status does. Loop A
+   reads the serial log when a command returns; the trap exits' pump no longer waits, so without this the last
+   lines could come after (the smoke tier's APITEST on bf6: 168 of 173 cases there when SSH returned). Unless a
+   program in the system VM is part-way through a COM1 line of its own (its line first, as ever). A second at most
+   (1024 ticks), 64 characters and their line's end a round: a UART slower than its rate leaves the rest to the idle
+   pump, not to every command's end (GLOS's review); one that never empties is taken as gone (com1_died). */
+void kprintf_drain(void)
+{
+    u32 f = irq_save(), t0 = timer_ticks();
+    while (held_tail != held_head && timer_ticks() - t0 < 1024u && kprintf_pump(64))
+        ;
+    irq_restore(f);
 }
 
 int ksnprintf(char *buf, size_t n, const char *fmt, ...)

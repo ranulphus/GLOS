@@ -404,7 +404,7 @@ static void dispatch(struct trapframe *tf)
         irq_depth--;
     out:
         if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
-            PROF(PS_PUMP, kprintf_pump(LOG_TURN));
+            PROF(PS_PUMP, kprintf_pump_nowait(LOG_TURN));
         PROF(PS_TEXIT, sched_trap_exit(tf));
         if ((tf->eflags & EFLAGS_VM) || (tf->cs & 3))
             PROF(PS_BACK, back_to_user(tf));
@@ -412,21 +412,21 @@ static void dispatch(struct trapframe *tf)
     }
     if ((tf->eflags & EFLAGS_VM) && current->user == TU_NDOS) {     /* from a native machine */
         ndm_exception(tf);
-        kprintf_pump(LOG_TURN);
+        kprintf_pump_nowait(LOG_TURN);
         sched_trap_exit(tf);
         back_to_user(tf);
         return;
     }
     if (tf->eflags & EFLAGS_VM) {                       /* from the system VM */
         vm_exception(tf);
-        kprintf_pump(LOG_TURN);
+        kprintf_pump_nowait(LOG_TURN);
         sched_trap_exit(tf);
         back_to_user(tf);
         return;
     }
     if ((tf->cs & 3) == 3) {                            /* from a DPMI client */
         dpmi_trap(tf);
-        kprintf_pump(LOG_TURN);
+        kprintf_pump_nowait(LOG_TURN);
         sched_trap_exit(tf);
         back_to_user(tf);
         return;

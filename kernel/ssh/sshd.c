@@ -5404,6 +5404,7 @@ void sshd_start(const struct bootinfo *bi)
     srv.n_authkeys = ssh_parse_authkeys(bi->authkeys, bi->authkeys_len, srv.authkeys, SSH_MAX_AUTHKEYS);
     srv.ops = &ops;
     srv.version = "SSH-2.0-GLOS_M3";
+    ssh_exit_hook = kprintf_drain;              /* (#90: a command's log lines out at COM1 before its exit status) */
     agent_init(wake_ssh);
     dos_init(wake_ssh);
     if (!bi->hostkey_len) {

@@ -78,6 +78,8 @@ void ssh_chan_set_user(struct ssh_chan *ch, void *user);
 uint32_t ssh_chan_write(struct ssh_chan *ch, int stream, const uint8_t *data, uint32_t len);
 /* The command ended: exit-status, EOF and CLOSE once the output has gone. */
 void ssh_chan_exit(struct ssh_chan *ch, uint32_t status);
+extern void (*ssh_exit_hook)(void);     /* (#90) run as a channel's command ends, before its status goes: GLOS's
+                                           sshd drains its log to COM1 there (kprintf_drain) */
 void ssh_chan_close(struct ssh_chan *ch);       /* a forwarded channel's end: EOF and CLOSE once the output has gone */
 uint32_t ssh_chan_pending(const struct ssh_chan *ch);       /* output bytes not yet sent */
 /* A channel with no connection: the platform's own (a shell's session that runs one of the server's

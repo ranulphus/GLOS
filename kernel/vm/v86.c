@@ -346,6 +346,7 @@ void vm_direct(int on)
         kprintf("GLOS-SESSION direct-end imr=%u rtc=%u\n", direct_imr, direct_rtc);
     }
     vm.direct = (u8)on;
+    kprintf_whole = (u8)on;                     /* (#90: its program writes COM1 unseen: the log's lines whole) */
     vm_int16_route();                           /* (#87: a direct session's INT 16h the BIOS's, redirected) */
     vm.pic.auto_eoi = (u8)on;
     cache_direct(on);                           /* (its protected-mode code reaches the IDE ports untrapped) */

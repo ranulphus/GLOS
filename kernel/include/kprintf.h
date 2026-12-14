@@ -26,6 +26,9 @@ void kprintf_defer(void);               /* the threads run: lines wait in a ring
 void kprintf_sync(int on);              /* glos log sync: each line out at once (a freeze keeps the last ones) */
 int kprintf_synced(void);
 int kprintf_pump(u32 max);              /* up to max waiting characters to COM1, interrupts on meanwhile; 1 if any */
+int kprintf_pump_nowait(u32 max);       /* (#90) the trap exits': what COM1 takes now, never waiting; 1 if any */
+void kprintf_drain(void);               /* (#90) all that waits out at COM1 now, waiting (an SSH command's end) */
+extern u8 kprintf_whole;                /* (#90) a direct-mode session: whole lines, waiting (v86.c sets it) */
 int kvsnprintf(char *buf, size_t n, const char *fmt, __builtin_va_list ap);
 void klog_put(const char *s, u32 n);    /* into the COM1 mirror (glos log), interrupts off */
 u32 klog_read(char *out, u32 max);      /* its last max bytes or fewer, from a line start */

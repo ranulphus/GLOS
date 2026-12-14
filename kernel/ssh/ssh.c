@@ -662,10 +662,14 @@ uint32_t ssh_chan_write(struct ssh_chan *ch, int stream, const uint8_t *data, ui
     return len;
 }
 
+void (*ssh_exit_hook)(void);
+
 void ssh_chan_exit(struct ssh_chan *ch, uint32_t status)
 {
     if (ch->exit_pending || ch->close_sent)
         return;
+    if (ssh_exit_hook)
+        ssh_exit_hook();
     ch->exit_pending = 1;
     ch->exit_status = status;
     if (!ch->ending && ch->conn) {              /* (a local channel, ssh_chan_local's, has no connection: no client to
