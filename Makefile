@@ -341,11 +341,16 @@ host-test-run: build/host/libpdfbr32.a
 	  && build/host/paint_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-format-truncation -o build/host/bench_test tests/host/bench_test.c apps/bench/benchrec.c -lm \
 	  && build/host/bench_test
+	@# The shared toolkit's lists and structures (sdk/gui/exports.list, imports.list, abi.txt; docs/v1/shared-toolkit-plan.md
+	@# 5.2-5.4, step S0): the tree held to them (with DJGPP's gcc and nm; the imports against build/sdk's objects when
+	@# they are built and fresh), then the check's own cases on copies (tests/host/shlib).
+	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
 # (tests/gui/NAME.txt) run at 8, 16 and 32 bits, its shots written to build/host/gui/ (the goldens Loop A's
 # gui suites compare with). `make gui-goldens` (in the dev container).
-GUI_SRCS := $(wildcard sdk/gui/*.c)
+# (sdk/gui/abi.c isn't the toolkit's: the structures' layouts for tools/mkshlib.py, docs/v1/shared-toolkit-plan.md 5.4)
+GUI_SRCS := $(filter-out sdk/gui/abi.c,$(wildcard sdk/gui/*.c))
 GUI_HOST := $(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude
 build/host/guitest: tests/dos/guitest.c $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
                     tests/host/glosshim.c kernel/include/keymap.h kernel/include/wmmenu.h $(CFG_SRCS) $(CP_SRCS) include/glos/config.h include/glos/tz.h \

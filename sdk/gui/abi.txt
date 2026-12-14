@@ -1,0 +1,358 @@
+# The toolkit's structures as apps see them (docs/v1/shared-toolkit-plan.md 5.4): made by
+# tools/mkshlib.py --write-abi from sdk/gui/abi.c's DWARF (DJGPP's gcc -g) and held to by
+# tools/mkshlib.py --check under each one's rule. Edited by hand only to loosen a rule (a decision).
+#   struct NAME RULE SIZE      grow-at-end, filled-by-callback, frozen; opaque (no size)
+#       MEMBER OFFSET SIZE     bytes; an unnamed structure's members as ITS.MEMBER
+
+struct gui_widget grow-at-end 104
+    cls                      0     4
+    win                      4     4
+    parent                   8     4
+    first                   12     4
+    last                    16     4
+    next                    20     4
+    prev                    24     4
+    r                       28    16
+    flags                   44     4
+    pw                      48     4
+    ph                      52     4
+    grow                    56     4
+    id                      60     4
+    on                      64     4
+    user                    68     4
+    text                    72     4
+    tip                     76     4
+    context                 80     4
+    mnemonic                84     4
+    dnd                     88     4
+    name                    92     4
+    cmd                     96     4
+    keys                   100     4
+
+struct gui_window grow-at-end 1148
+    next                     0     4
+    owner                    4     4
+    modal_prev               8     4
+    id                      12     4
+    icon                    16    24
+    flags                   40     4
+    gw                      44    76
+    gw.x                    44     4
+    gw.y                    48     4
+    gw.flags                52     4
+    gw.title                56    64
+    px                     120    36
+    s                      156    44
+    back                   200    44
+    back_mem               244     4
+    w                      248     4
+    h                      252     4
+    active                 256     4
+    root                   260     4
+    focus                  264     4
+    capture                268     4
+    hover                  272     4
+    menubar                276     4
+    toolbar                280     4
+    dirty                  284   776
+    relayout              1060     4
+    shown                 1064     4
+    closing               1068     4
+    result                1072     4
+    on_close              1076     4
+    on_command            1080     4
+    on_update             1084     4
+    cmds                  1088     4
+    ncmds                 1092     4
+    on_resize             1096     4
+    on_key                1100     4
+    on_popdown            1104     4
+    user                  1108     4
+    last_press_time       1112     4
+    last_press_x          1116     4
+    last_press_y          1120     4
+    last_press_button     1124     4
+    on_key_up             1128     4
+    steps                 1132    16
+
+struct gui_ev grow-at-end 44
+    type                     0     4
+    x                        4     4
+    y                        8     4
+    buttons                 12     4
+    button                  16     4
+    clicks                  20     4
+    key                     24     4
+    ch                      28     4
+    mods                    32     4
+    time                    36     4
+    wheel                   40     4
+
+struct glos_pixels grow-at-end 36
+    size                     0     4
+    handle                   4     4
+    pixels                   8     4
+    pitch                   12     4
+    w                       16     4
+    h                       20     4
+    format                  24    12
+
+struct glos_format grow-at-end 12
+    bpp                      0     4
+    rpos                     4     1
+    rsize                    5     1
+    gpos                     6     1
+    gsize                    7     1
+    bpos                     8     1
+    bsize                    9     1
+    pad                     10     2
+
+struct gfx_surface frozen 44
+    pix                      0     4
+    w                        4     4
+    h                        8     4
+    pitch                   12     4
+    fmt                     16     7
+    clip                    24    16
+    dev                     40     4
+
+struct gfx_region frozen 776
+    n                        0     4
+    rough                    4     1
+    r                        8   768
+
+struct gfx_rect frozen 16
+    x                        0     4
+    y                        4     4
+    w                        8     4
+    h                       12     4
+
+struct gfx_fmt frozen 7
+    bpp                      0     1
+    rpos                     1     1
+    rsize                    2     1
+    gpos                     3     1
+    gsize                    4     1
+    bpos                     5     1
+    bsize                    6     1
+
+struct gui_viewport grow-at-end 52
+    area                     0    16
+    doc                     16    16
+    ox                      32     4
+    oy                      36     4
+    num                     40     4
+    den                     44     4
+    zoom                    48     4
+
+struct gui_wclass grow-at-end 16
+    name                     0     4
+    props                    4     4
+    nprops                   8     4
+    make                    12     4
+
+struct gui_wprop grow-at-end 20
+    name                     0     4
+    kind                     4     4
+    def                      8     4
+    get                     12     4
+    set                     16     4
+
+struct glos_theme grow-at-end 244
+    size                     0     4
+    name                     4    16
+    flags                   20     4
+    roles                   24     4
+    colour                  28   128
+    border                 156     4
+    title                  160     4
+    bar                    164     4
+    scroll                 168     4
+    icon                   172     4
+    text                   176     4
+    frame                  180     4
+    title_fill             184     4
+    title_align            188     4
+    bevel                  192     4
+    corner                 196     4
+    shadow                 200     4
+    face                   204     4
+    effects                208     4
+    colour2                212    32
+
+struct gfx_font grow-at-end 32
+    name                     0     4
+    height                   4     1
+    ascent                   5     1
+    first                    6     2
+    count                    8     2
+    glyph                   12     4
+    bits                    16     4
+    missing                 20     2
+    more                    24     4
+    nmore                   28     2
+
+struct gui_vrow filled-by-callback 56
+    cell                     0    32
+    icon                    32     4
+    big                     36     4
+    id                      40     4
+    thumb                   44     4
+    thumb_w                 48     4
+    thumb_h                 52     4
+
+struct gui_tnode filled-by-callback 16
+    text                     0     4
+    icon                     4     4
+    badge                    8     4
+    may                     12     4
+
+struct gui_tile filled-by-callback 24
+    text                     0     4
+    icon                     4     4
+    big                      8     4
+    group                   12     4
+    size                    16     4
+    id                      20     4
+
+struct gui_model frozen 20
+    count                    0     4
+    row                      4     4
+    find                     8     4
+    match                   12     4
+    ctx                     16     4
+
+struct gui_tmodel frozen 12
+    children                 0     4
+    node                     4     4
+    ctx                      8     4
+
+struct gui_tiles_model frozen 24
+    count                    0     4
+    tile                     4     4
+    groups                   8     4
+    group                   12     4
+    move                    16     4
+    ctx                     20     4
+
+struct gui_file_opts frozen 32
+    filters                  0     4
+    filter                   4     4
+    formats                  8     4
+    format                  12     4
+    recent                  16     4
+    view                    20     4
+    preview                 24     4
+    ctx                     28     4
+
+struct gui_dirent frozen 204
+    name                     0    64
+    text                    64   128
+    size                   192     4
+    date                   196     2
+    time                   198     2
+    dir                    200     1
+    attr                   201     1
+
+struct gui_found frozen 88
+    start                    0     4
+    end                      4     4
+    group                    8    80
+
+struct gui_find frozen 300
+    what                     0   128
+    with                   128   128
+    flags                  256     4
+    replace                260     4
+    on_find                264     4
+    ctx                    268     4
+    w                      272     4
+    what_box               276     4
+    with_box               280     4
+    case_box               284     4
+    words_box              288     4
+    regex_box              292     4
+    said                   296     4
+
+struct gui_tour_step frozen 20
+    title                    0     4
+    text                     4     4
+    point                    8     4
+    at                      12     4
+    show                    16     4
+
+struct gui_term_cb frozen 20
+    send                     0     4
+    resize                   4     4
+    line                     8     4
+    want                    12     4
+    gfx                     16     4
+
+struct gui_print frozen 376
+    to                       0   260
+    title                  260    80
+    copies                 340     4
+    lines                  344     4
+    columns                348     4
+    margin                 352     4
+    top                    356     4
+    bottom                 360     4
+    header                 364     4
+    selection              368     4
+    page                   372     4
+
+struct gui_fontspec frozen 8
+    face                     0     4
+    size                     4     4
+
+struct gui_about frozen 24
+    name                     0     4
+    version                  4     4
+    copyright                8     4
+    licence                 12     4
+    credits                 16     4
+    icon                    20     4
+
+struct gui_class frozen 28
+    name                     0     4
+    flags                    4     4
+    draw                     8     4
+    event                   12     4
+    measure                 16     4
+    layout                  20     4
+    destroy                 24     4
+
+struct gui_prop frozen 36
+    kind                     0     4
+    text                     4     4
+    value                    8     4
+    min                     12     4
+    max                     16     4
+    items                   20     4
+    rgb                     24     4
+    font                    28     8
+
+struct gui_sb frozen 40
+    pos                      0     4
+    page                     4     4
+    total                    8     4
+    r                       12    16
+    drag                    28     4
+    drag_off                32     4
+    held                    36     4
+
+struct gui_node opaque
+
+struct gui_dir opaque
+
+struct gui_menu opaque
+
+struct gui_task opaque
+
+struct gui_cmd opaque
+
+struct gui_menubar opaque
+
+struct gui_undo opaque
+
+struct gui_rdoc opaque

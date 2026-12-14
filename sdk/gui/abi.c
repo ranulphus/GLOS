@@ -1,0 +1,72 @@
+/* The toolkit's structures as an app sees them (docs/v1/shared-toolkit-plan.md 5.4): one variable of each type,
+ * so that DJGPP's gcc with -g writes every structure's layout into this file's DWARF. tools/mkshlib.py reads
+ * that (i586-pc-msdosdjgpp-objdump --dwarf=info) and compares it with sdk/gui/abi.txt under each structure's
+ * rule. Never linked into anything: compiled by mkshlib.py alone.
+ *
+ * Each variable's name carries its structure's rule: abi__KIND__NAME.
+ *   grow_at_end         the toolkit's, apps read and write their fields: fields keep their offsets, new ones
+ *                       only at the end (and what they embed)
+ *   filled_by_callback  the toolkit's, filled by the app's callback: as above, and the toolkit clears each
+ *                       before the call, so an older app leaves the new fields 0
+ *   frozen              the app's, read by the toolkit: size and layout fixed at 1.0; more is a new structure
+ *                       (its size first) and a new function
+ *   opaque              declared, never defined in the headers: stays so (a pointer here)
+ * A new structure in gui.h is added here with its rule, then `tools/mkshlib.py --write-abi`. */
+#include <stddef.h>
+#include "glos/gui.h"
+
+#define ABI(kind, s) struct s abi__##kind##__##s
+#define ABI_OPAQUE(s) struct s *abi__opaque__##s
+
+/* The toolkit's, apps read and write their fields (5.4's first row), and what they embed. */
+ABI(grow_at_end, gui_widget);
+ABI(grow_at_end, gui_window);
+ABI(grow_at_end, gui_ev);
+ABI(grow_at_end, glos_pixels);          /* (the API's: its size first) in gui_window */
+ABI(grow_at_end, glos_format);          /* ... in glos_pixels */
+/* gfx_surface, gfx_region and gfx_rect are in 5.4's first row too, but apps make their own and hand them to the
+   toolkit (paint.c and ski.c their surfaces; rectangles everywhere: gui_draw_box): the app's as well, so the
+   third row's rule, the stricter. gfx_fmt is in gfx_surface, and apps make their own (gfx_init's). */
+ABI(frozen, gfx_surface);
+ABI(frozen, gfx_region);
+ABI(frozen, gfx_rect);
+ABI(frozen, gfx_fmt);
+/* Not in 5.4's table: the toolkit's, apps read them. */
+ABI(grow_at_end, gui_viewport);         /* given to a canvas view's draw */
+ABI(grow_at_end, gui_wclass);           /* gui_wclass_at and _find's (the form designer's) */
+ABI(grow_at_end, gui_wprop);            /* ... and their properties (gui_wprop_at) */
+ABI(grow_at_end, glos_theme);           /* gui_theme's (the API's THEME: its size first): 1 KB room (5.2) */
+ABI(grow_at_end, gfx_font);             /* gui_font's, gfx_font_ui's, gui_font_rom's */
+
+/* The toolkit's, filled by the app's callback (5.4's second row). */
+ABI(filled_by_callback, gui_vrow);
+ABI(filled_by_callback, gui_tnode);
+ABI(filled_by_callback, gui_tile);
+
+/* The app's, read by the toolkit (5.4's third row). */
+ABI(frozen, gui_model);
+ABI(frozen, gui_tmodel);
+ABI(frozen, gui_tiles_model);
+ABI(frozen, gui_file_opts);
+ABI(frozen, gui_dirent);
+ABI(frozen, gui_found);
+ABI(frozen, gui_find);
+ABI(frozen, gui_tour_step);
+ABI(frozen, gui_term_cb);
+ABI(frozen, gui_print);
+ABI(frozen, gui_fontspec);
+ABI(frozen, gui_about);
+ABI(frozen, gui_class);
+/* Not in 5.4's table: the app's. */
+ABI(frozen, gui_prop);                  /* gui_prop_add and _set's */
+ABI(frozen, gui_sb);                    /* in an app's own widget (gui_sb_draw, _event, _clamp) */
+
+/* Opaque (5.4's fourth row), and the ones the table doesn't name. */
+ABI_OPAQUE(gui_node);
+ABI_OPAQUE(gui_dir);
+ABI_OPAQUE(gui_menu);
+ABI_OPAQUE(gui_task);
+ABI_OPAQUE(gui_cmd);
+ABI_OPAQUE(gui_menubar);
+ABI_OPAQUE(gui_undo);
+ABI_OPAQUE(gui_rdoc);
