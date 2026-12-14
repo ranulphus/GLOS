@@ -2596,6 +2596,13 @@ struct glos_sys_stat {
 #define GLOS_STAT_MEMORY  1     /* one struct glos_sys_memory */
 #define GLOS_STAT_PCI     2     /* a struct glos_sys_pci for each PCI function */
 #define GLOS_STAT_PRINTERS 3    /* (2.25) a struct glos_sys_printer for each parallel port the PC has (LPT1-3) */
+#define GLOS_STAT_SERVICE_LIST 4        /* (2.next) a struct glos_sys_service for each background app GLOS keeps */
+#define GLOS_STAT_NETIFS  5     /* (2.next) a struct glos_sys_netif for each network interface: the card, the cable */
+#define GLOS_STAT_DEVICE_LIST 6 /* (2.next) a struct glos_sys_device for each device glos devices lists */
+/* (2.next) The structure kinds' rules: each record begins with its size and only grows at its end; a caller gets
+   records of the smaller of its size and GLOS's, as many as fit (GLOS_E_ROOM, with `count` the whole number, when
+   they don't); strings end with a NUL inside their arrays; counters wrap (take differences); times are ms; an
+   enumeration's value a caller doesn't know means "other", never an error. */
 /* Kinds that are text: the lines GLOS's own commands print, for people and logs (their layout may change). */
 #define GLOS_STAT_NET     16    /* glos net */
 #define GLOS_STAT_AUDIO   17    /* glos audio */
@@ -2642,6 +2649,10 @@ struct glos_sys_memory {
     unsigned heap_kb, heap_max_kb;      /* the kernel's heap, and the most it may be */
     unsigned cache_kb;          /* the disk cache */
     unsigned vram_kb;           /* the card's memory */
+    /* (2.next) whose the rest is */
+    unsigned dos_kb;            /* DOS programs': the native machines' and the system VM's sessions' (DPMI, XMS, EMS) */
+    unsigned apps_kb;           /* GLOS apps' (their own memory, their windows' pixels) */
+    unsigned cache_hits, cache_misses;  /* the disk cache's reads found and not found, since GLOS started */
 };
 
 struct glos_sys_pci {
@@ -2676,6 +2687,63 @@ struct glos_sys_printer {
 #define GLOS_PRINTER_FAULT   4  /* the printer says it has an error */
 #define GLOS_PRINTER_HELD    5  /* the port is a network's (holder): it can't print */
 
+/* (2.next) A background app GLOS keeps running ([services], glos services). */
+struct glos_sys_service {
+    unsigned size;
+    char name[16];              /* its name in [services] */
+    unsigned state;             /* GLOS_SVC_ */
+    unsigned seq;               /* its job's number while it runs (glos ps), else 0 */
+    unsigned restarts;          /* how many times GLOS has started it again after it ended */
+    unsigned code;              /* its last end's exit code */
+    char command[80];           /* what is run */
+};
+#define GLOS_SVC_WAITING 1      /* to be started (at its time, or after a restart's pause) */
+#define GLOS_SVC_RUNNING 2
+#define GLOS_SVC_STOPPED 3      /* by the user, or it ended and isn't restarted */
+#define GLOS_SVC_REFUSED 4      /* GLOS won't start it (its program missing, or ended too often) */
+
+/* (2.next) A network interface: the PC's card, or the cable link (a cable's far PC's only one). */
+struct glos_sys_netif {
+    unsigned size;
+    char name[16];              /* the driver's ("rtl8139", "ne2k", "e1000", "usb-ecm"), or "cable" */
+    unsigned kind;              /* GLOS_NETIF_ */
+    unsigned char mac[8];       /* (6 used; a cable's: 0) */
+    unsigned ip, mask, gateway, dns;    /* IPv4, network order; 0 none yet */
+    unsigned up;                /* 1: it carries frames (a card with its address; a cable with its far PC) */
+    unsigned rx_frames, tx_frames;
+    unsigned rx_bytes, tx_bytes;
+    unsigned rx_errors, tx_errors;
+    unsigned drops;             /* frames lost for want of room (a card's overruns, a cable's dropped) */
+    unsigned io, irq;           /* its registers and line (FFh: none, polled) */
+};
+#define GLOS_NETIF_CARD  0      /* a PCI or ISA card */
+#define GLOS_NETIF_USB   1      /* a USB adapter */
+#define GLOS_NETIF_CABLE 2      /* the serial or parallel cable link (SLIP, PLIP) */
+
+/* (2.next) A device glos devices lists, and what serves it. */
+struct glos_sys_device {
+    unsigned size;
+    unsigned kind;              /* GLOS_DEV_ */
+    char id[16];                /* glos devices' word for it: "00:0d.0", "pnp1.0", "com1", "lpt1", "usb1.2" */
+    char name[32];              /* what it is ("Matrox G400", "RTL8139"), "" unknown */
+    char driver[16];            /* GLOS's driver serving it, "" none (DOS's, or nobody's) */
+    unsigned keeper;            /* GLOS_KEEPER_ */
+    unsigned irq;               /* FFh none */
+    unsigned io;                /* its first port, 0 none */
+    unsigned pci;               /* bus << 8 | dev << 3 | fn; FFFFh not PCI */
+};
+#define GLOS_DEV_OTHER    0
+#define GLOS_DEV_DISPLAY  1
+#define GLOS_DEV_NET      2
+#define GLOS_DEV_SOUND    3
+#define GLOS_DEV_STORAGE  4
+#define GLOS_DEV_INPUT    5
+#define GLOS_DEV_USB      6     /* a USB controller or device */
+#define GLOS_DEV_GAMEPORT 7
+#define GLOS_DEV_SERIAL   8
+#define GLOS_DEV_PARALLEL 9
+#define GLOS_DEV_BRIDGE   10    /* a PCI or host bridge */
+
 struct glos_program {
     unsigned size;
     unsigned kind;              /* GLOS_PROG_ */
@@ -2686,6 +2754,10 @@ struct glos_program {
     unsigned busy_ms;           /* an app: the processor's time it has had */
     unsigned mem_kb, windows;   /* an app's */
     char name[16];              /* its program's file */
+    /* (2.next) */
+    unsigned answering;         /* an app: 1 it takes its events; 0 not answering (its windows say so) */
+    unsigned threads;           /* an app: its threads, its first among them */
+    unsigned machine;           /* 0 the system VM, else the native machine it runs in (glos ps's number) */
 };
 #define GLOS_PROG_APP 0
 #define GLOS_PROG_JOB 1
