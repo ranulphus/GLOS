@@ -10450,13 +10450,20 @@ def glwin_case(profile, vcard, card, desk):
         files += ["--file", "%s=/TEST/%s" % (os.path.join(src, t), t)]
     checks, info = {"tests": bool(tests)}, " tests=%d" % len(tests)
     texcube = os.path.join(ROOT, "build/dosgl/sdl/TEXCUBE.EXE")
-    # Full-screen, on plain DOS, with the CPU's setup (DGL_WARP=0), as in a window, where DOS-GL never uses the
-    # G400's WARP (its src/dgl/glos.c): the WARP draws some edges a little differently (t10, t28-t31).
+    # Full-screen, on plain DOS, with the setup the window will have: the CPU's (DGL_WARP=0) for the compositor's
+    # window and W1's present path, where DOS-GL never uses the G400's WARP (its src/dgl/glos.c): the WARP draws
+    # some edges a little differently (t10, t28-t31; its float colour gradients, one 565 step in places). With the
+    # present path's engine owned (2.29, W1b: GLWIN_ENV with DGL_GLWIN=present and no DGL_WARP=0) the window's
+    # triangles are the WARP's, so the reference's are too (a G200 or G400-family card's; others as ever).
+    genv = os.environ.get("GLWIN_ENV", "")
+    owned = "DGL_GLWIN=present" in genv and "DGL_WARP=0" not in genv
     dos = []
     for t in tests:
         dos += ["--cmd", "C:\\TEST\\%s --noexit" % t]
     name = "glwin-dos-" + tag
-    run(name, ["--machine", profile, "--card", vcard, "--timeout", "2400", "--idle", "240", "--pre", "SET DGL_WARP=0"]
+    run(name, ["--machine", profile, "--card", vcard, "--timeout", "2400", "--idle", "240"]
+        + ([] if owned else ["--pre", "SET DGL_WARP=0"])
+        + (["--pre", "SET DGL_AGP=0"] if "DGL_AGP=0" in genv else [])
         + files + ["--cmd", "SERSAY HX-START glwin"] + dos + ["--cmd", "SERSAY HX-DONE 0"])
     dos_log = open(os.path.join(ROOT, "out", name, "serial.log"), "rb").read().decode("latin-1") \
         if os.path.exists(os.path.join(ROOT, "out", name, "serial.log")) else ""
@@ -10482,11 +10489,18 @@ def glwin_case(profile, vcard, card, desk):
         while time.time() - t0 < 60 and not agent.ssh("glos display")[1].startswith("display on mode="):
             time.sleep(0.5)
         bad_rc = []
+        glwin_line = ""
         for t in tests:
             rc, o, e = agent.ssh("C:\\TEST\\%s --noexit" % t, timeout=900)
             if rc != 0:
                 bad_rc.append("%s:%d" % (t[:-4], rc))
+            if not glwin_line:                  # (DOS-GL's own lines, rg_logf's: GLOS's log, not the program's
+                gl = agent.ssh("glos log")[1].replace("\r", "")   # output: its path, engine=owned|shared; the
+                glwin_line = " | ".join(l.strip() for l in gl.splitlines()   # WARP's rings, wc= and agp=)
+                                        if "DGL-GLWIN" in l or "DGL-WARP" in l)[-400:]
         checks["windowed-ran"] = not bad_rc
+        if glwin_line:
+            print("    %s %s" % (tag, glwin_line))
         if bad_rc:
             print("    %s windowed: %s" % (tag, " ".join(bad_rc)))
         gpu = agent.ssh("glos display")[1]
@@ -10866,6 +10880,9 @@ def games_case(profile, vcard, card, desk):
             checks["fw-hashes"] = bool(dos_hashes) and hashes(t) == dos_hashes
             checks["fw-underruns"] = bool(u) and u[0] == 0 and u[1] > 0
             info += " fw-hashes=%d fw-under=%s" % (len(hashes(t)), "%d/%d" % u if u else "?")
+            for l in t.splitlines():            # (W1b: DOS-GL's path, its rings' wc= and agp=, GLOS's AGP record)
+                if "DGL-GLWIN" in l or "DGL-WARP" in l or "GLOS-AGP" in l:
+                    print("    %s fw: %s" % (tag, l.strip()[:200]))
         m = len(agent.log())
         rc, o, _ = agent.ssh(doom, timeout=3600) if doom_on else (0, "", "")
         t = agent.log()[m:]
