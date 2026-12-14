@@ -1264,9 +1264,9 @@ def cache(profile, boot):
 
 def cachedirect(profile, boot):
     """The disk cache in a direct-mode session (2026-12-13: it stood aside there until then, and Quake 3's and
-    RTCW's loads crawled on p4cuda), with [cache] driver = glos, so that what goes to the BIOS shows. In agent mode:
-    glos config set cache driver glos (live: natively a GLOS.CFG's driver = glos meets the first INT 13h, C:'s
-    mount, before the stub's block buffer is there, and stays the BIOS's, why=no-buffer), DCACHE /PREP writes
+    RTCW's loads crawled on p4cuda), with [cache] driver = glos in GLOS.CFG, so that what goes to the BIOS shows
+    (natively the first INT 13h, C:'s mount, comes before the stub's block buffer: until 2026-12-14 the driver
+    stayed the BIOS's then, why=no-buffer; now it's taken up at the next INT 13h, PREP's). In agent mode: DCACHE /PREP writes
     pattern A on the scratch disk by INT 13h outside the session (GLOS's IDE driver's writes: ide_calls), glos
     cache drop, then glos run --direct DCACHE (tests/dos/dcache.c), its counters by SYS STAT:
       - a 2 MB file (made here, its CRC-32s the host's) read twice through DOS, whole and by 256 seeks: the
@@ -1295,7 +1295,7 @@ def cachedirect(profile, boot):
         off = ((seed >> 8) % (len(data) - 4096)) & ~511
         seek = zlib.crc32(data[off:off + 4096], seek)
     want = (zlib.crc32(data), seek, len(data))
-    cfg = batfile("cachedirect-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on",
+    cfg = batfile("cachedirect-%s/GLOS.CFG" % tag, ["; jobs.py cache", "[cache]", "enabled = on", "driver = glos",
                                                     "[time]", "sntp = off"])
     agent = Agent("cachedirect-" + tag, profile, "ne2kpci" if profile == "bf6" else "ne2k", [
         "--boot-cfg", boot, "--scratch-hdd", "64", "--file", cfg + "=/TEST/GLOS.CFG",
@@ -1318,11 +1318,11 @@ def cachedirect(profile, boot):
         return {}
     try:
         if agent.listening():
-            rcd, _, _ = agent.ssh("glos config set cache driver glos")     # (taken up at the next INT 13h: PREP's)
             rc, prep, _ = agent.ssh("glos run C:\\TEST\\DCACHE.EXE /PREP 81 %d" % lba, timeout=600)
             j0 = js()
             checks["prep"] = rc == 0 and "DCACHE prep ok=1" in prep
-            checks["driver"] = rcd == 0 and "GLOS-IDE dl=81 driver=glos" in agent.log() and j0.get("ide_calls", 0) > 0
+            checks["driver"] = "GLOS-IDE dl=81 driver=glos" in agent.log() and j0.get("ide_calls", 0) > 0 \
+                and "driver=bios why=no-buffer" not in agent.log()      # (GLOS.CFG's, 2026-12-14)
             agent.ssh("glos cache drop")
             n_drop = agent.log().count("GLOS-CACHE drop reason=direct")
             rc, out, _ = agent.ssh("glos run --direct C:\\TEST\\DCACHE.EXE C:\\TEST\\DCACHE.DAT 81 %d 170" % lba,

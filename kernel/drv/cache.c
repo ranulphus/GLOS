@@ -893,9 +893,18 @@ static int answer_other(struct drive *d, struct rmregs *cr)
 static void set_driver(const struct call *k, int glos)
 {
     static u8 sec[512];
+    static u8 said;
     u32 i;
     int j;
 
+    if (glos && !c.buf) {                       /* natively the first INT 13h is C:'s mount, before the stub's block
+                                                   buffer (cache_resident): not settled, so tried at the next */
+        if (!said)
+            kprintf("GLOS-IDE driver=%s later why=no-buffer\n", glos == 2 ? "glos-read" : "glos");
+        said = 1;
+        return;
+    }
+    said = 0;
     c.driver = (u8)glos;
     for (i = 0; i < c.nd; i++)
         c.d[i].ide = 0;
@@ -911,9 +920,7 @@ static void set_driver(const struct call *k, int glos)
         u32 e;
         const char *why = 0;
 
-        if (!c.buf) {
-            why = "no-buffer";
-        } else if ((e = bios_sector(k, d, 0)) != 0) {
+        if ((e = bios_sector(k, d, 0)) != 0) {
             why = "bios-error";
         } else {
             for (j = 0; (a = ide_dev(j)) != 0; j++) {
