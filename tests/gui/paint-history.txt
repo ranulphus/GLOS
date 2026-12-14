@@ -1,0 +1,38 @@
+# Paint's History panel (apps/paint; phase F, docs/v1/apps/paint.md): three steps drawn (a line, a rectangle, a
+# fill), View's History (F6) shows them under the layers, every step a row; a press on the start undoes all
+# three, Down then redoes them one at a time (the list has the keyboard), a press on the last row redoes the
+# rest; F6 hides it again.
+run PAINT.EXE
+wait "Untitled - Paint"
+key l
+drag "Untitled - Paint" 70 89 170 139
+key r
+drag "Untitled - Paint" 180 99 280 179
+key f
+click "Untitled - Paint" 230 139
+said PAINT fill 6461 000000
+key f6
+said PAINT history 1
+shot shown "Untitled - Paint"
+click "Untitled - Paint" 490 224
+said PAINT undone
+said PAINT undone
+said PAINT undone
+shot start "Untitled - Paint"
+key down
+said PAINT redone
+key down
+said PAINT redone
+shot two "Untitled - Paint"
+click "Untitled - Paint" 490 272
+said PAINT redone
+shot all "Untitled - Paint"
+key f6
+said PAINT history 0
+shot hidden "Untitled - Paint"
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT history 1
+expect PAINT history 0
+expect PAINT end

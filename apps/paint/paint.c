@@ -10,8 +10,9 @@
  * paper's). Keys: P pencil, B brush, E eraser, L line, R rectangle, Shift+R rounded rectangle, O ellipse, F fill,
  * G gradient, I picker, S select, Shift+S ellipse select, W magic wand, T text; [ and ] a thinner and a wider tip
  * (for the fill and the wand, five per cent less and more tolerance); Ctrl+Z, Ctrl+Y; + and - zoom, 0 fits,
- * 1 actual size (the view's own); the middle button moves the picture about. The tools change only what is
- * selected, when something is (a rectangle, an ellipse or the wand's shape).
+ * 1 actual size (the view's own); the middle button moves the picture about; F6 the History panel (every step,
+ * a row chosen undoes or redoes to it). The tools change only what is selected, when something is (a
+ * rectangle, an ellipse or the wand's shape).
  * "PAINT ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +26,7 @@
 #include "paintora.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
-       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL,
+       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL, C_HISTORY,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
@@ -65,7 +66,8 @@ static const unsigned swatches[28] = {
 
 static struct gui_window *win;
 static struct gui_widget *view, *status, *pal, *first, *second, *tip_label, *tip_spin, *tol_label, *tol_spin, *layers;
-static struct gui_menu *layers_menu, *tools_menu;
+static struct gui_widget *history;      /* the History panel under the layers (View's History, F6): hidden at first */
+static struct gui_menu *layers_menu, *tools_menu, *view_menu;
 static int filling;                     /* the layers' list is being filled: its tellings are not the user's */
 static struct {                         /* the part of the picture selected (the Select tools, the Magic Wand,
                                            Select All): none, w 0; a shape in that rectangle, or NULL: all of it */
@@ -83,6 +85,7 @@ static struct gui_undo *undo;
 static char path[260];                  /* the file it is ("": never saved) */
 static int tool = T_PENCIL, filled, dirty;      /* dirty: changed since it was saved or opened */
 static int radial, global;              /* the Gradient tool's kind; the Fill's and the Magic Wand's flood mode */
+static int history_on;
 static int sec_size, sec_zoom;
 static unsigned prev0, prev1;           /* the palette's two colours when last looked at */
 static struct {
@@ -1324,6 +1327,15 @@ static void command(struct gui_window *w, int id)
         printf("PAINT filled %d\n", filled);
         fflush(stdout);
         break;
+    case C_HISTORY:                             /* the History panel shown or hidden: every step, the undone greyed;
+                                                   a row chosen (the mouse, the arrows) undoes or redoes to it */
+        history_on = !history_on;
+        gui_visible(history, history_on);
+        gui_menu_check(view_menu, C_HISTORY, history_on);
+        gui_relayout(win);
+        printf("PAINT history %d\n", history_on);
+        fflush(stdout);
+        break;
     case C_RADIAL:
         radial = !radial;
         gui_menu_check(tools_menu, C_RADIAL, radial);
@@ -1437,11 +1449,13 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Copy"), C_COPY, GUI_T("Ctrl+C"));
     gui_menu_item(m, GUI_T("&Paste"), C_PASTE, GUI_T("Ctrl+V"));
     gui_menu_item(m, GUI_T("Select &All"), C_ALL, GUI_T("Ctrl+A"));
-    m = gui_menu(bar, GUI_T("&View"));
+    view_menu = m = gui_menu(bar, GUI_T("&View"));
     gui_menu_item(m, GUI_T("Zoom &in"), C_IN, NULL);
     gui_menu_item(m, GUI_T("Zoom &out"), C_OUT, NULL);
     gui_menu_item(m, GUI_T("&Actual size"), C_ACTUAL, NULL);
     gui_menu_item(m, GUI_T("&Fit to window"), C_FIT, NULL);
+    gui_menu_sep(m);
+    gui_menu_item(m, GUI_T("&History"), C_HISTORY, GUI_T("F6"));
     m = gui_menu(bar, GUI_T("&Image"));
     gui_menu_item(m, GUI_T("Turn &Left"), C_TURN + PD_LEFT, NULL);
     gui_menu_item(m, GUI_T("Turn &Right"), C_TURN + PD_RIGHT, NULL);
@@ -1532,16 +1546,23 @@ int main(int argc, char **argv)
     gui_toolbar_command(tb, C_OUT);
     gui_undo_commands(undo, win, C_UNDO, C_REDO);
 
-    row = gui_hbox(win->root, 0, 0);            /* the picture, and its layers beside it */
+    row = gui_hbox(win->root, 0, 0);            /* the picture, and its layers beside it (the history under them) */
     gui_grow(row, 1);
     view = gui_image_view(gui_vbox(row, 0, 0));
     {
         static const char *const heads[1] = { GUI_N("Layers") };
         static const int widths[1] = { 100 };
-        layers = gui_list(row, 1, heads, widths);
-        gui_size(layers, 120, 0);
-        gui_grow(layers, 0);
+        struct gui_widget *side = gui_vbox(row, 0, 0);
+        gui_size(side, 120, 0);
+        gui_grow(side, 0);
+        layers = gui_list(side, 1, heads, widths);
+        gui_grow(layers, 1);
         gui_on(layers, layers_on, 0);
+        history = gui_vbox(side, 0, 0);
+        gui_grow(history, 1);
+        gui_label(history, GUI_T("History"));
+        gui_grow(gui_undo_list(history, undo), 1);
+        gui_visible(history, 0);
     }
     gui_cview_on_event(view, tool_event);
     gui_cview_style(view, GUI_CV_CENTRE | GUI_CV_RING | GUI_CV_TOOLS, 0);       /* (the left button is the tools') */
