@@ -1643,7 +1643,13 @@ static void pm2_settle(void)
     pm2_dac_wr(0x18, pm2.d18), pm2_dac_wr(0x19, pm2.d19), pm2_dac_wr(0x06, pm2.d06);
     pm2_wr(0x0070, (cc & ~0x22u) | (pm2.cc & 0x22u));  /* the SVGA on again */
     sr_set(0x05, pm2.sr05), gr_set(0x09, pm2.gr09);
-    pm2_wr(0x0050, pm2.ap1), pm2_wr(0x0058, pm2.ap2), pm2_wr(0x1100, pm2.bypass);
+    pm2_wr(0x0050, pm2.ap1), pm2_wr(0x0058, pm2.ap2);
+    pm2_wr(0x1100, 0xFFFFFFFFu);                /* BypassWriteMask: all ones, nothing masked (TI's HRM 3.3.5: its reset
+                                                   value undefined; on bench E it never reads back as the mask, only
+                                                   what's on the memory data path, 0762h, so the snapshot of it was
+                                                   junk written back, 2026-12-11 to 12-14). FBWriteMask (1140h) is
+                                                   the engine's to set (FBHardwareWriteMask through its FIFO): left
+                                                   to the next program, as before. */
     pm2.unblank = 1;
     card_dirty = 1;
     kprintf("GLOS-DISPLAY permedia2 settled: chipconfig=%08x vc=%08x vclk=%08x put back (blank until the mode set)\n",
