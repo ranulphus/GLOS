@@ -39,7 +39,8 @@ static struct cd {
     int h, s, v;                                /* 0-359, 0-100, 0-100 */
     int busy;                                   /* (the fields being set: their changes are not the user's) */
     struct gui_widget *sv, *bar, *sw, *r, *g, *b, *hh, *ss, *vv, *hex, *now;
-    unsigned pix[SQ * SQ];
+    unsigned *pix;                              /* the square's SQ by SQ pixels (64 KB): only while the dialog is open,
+                                                   not in every app's bss (the owner's, 2026-12-14) */
     int pix_hue;                                /* the hue the square's pixels were made for (-1: none) */
     int hot;                                    /* the swatch the arrows are on */
 } C;
@@ -387,6 +388,10 @@ int gui_colour_dialog_ex(struct gui_window *owner, const char *title, unsigned *
     struct gui_widget *box, *top, *pick, *fields, *row, *f;
     int r, i;
     memset(&C, 0, sizeof C);
+    if (!(C.pix = malloc(SQ * SQ * sizeof *C.pix))) {
+        gui_message(owner, title, GUI_T("There is not enough memory for the colour dialog."), GUI_MB_OK);
+        return 0;
+    }
     C.old = C.rgb = *rgb & 0xFFFFFF;
     C.with_alpha = (flags & GUI_COLOUR_ALPHA) != 0;
     C.alpha = C.old_alpha = C.with_alpha ? (int)(*rgb >> 24 & 255) : 255;
@@ -433,7 +438,9 @@ int gui_colour_dialog_ex(struct gui_window *owner, const char *title, unsigned *
         }
     refresh(1);
     C.w->focus = C.sw;
-    r = gui_modal(C.w);
+    r = gui_modal(C.w);                         /* (closed when it returns: nothing draws the square after) */
+    free(C.pix);
+    C.pix = NULL;
     if (r != GUI_OK)
         return 0;
     *rgb = C.with_alpha ? (unsigned)C.alpha << 24 | C.rgb : C.rgb;
