@@ -31,6 +31,8 @@ struct pd_doc {
     int x0, y0, x1, y1;                 /* what the tools have changed since pd_clean: x0 <= x < x1; none: x1 <= x0 */
     int npal;                           /* the palette it was last reduced to (pd_reduce): so many colours (0: none) */
     unsigned pal[256];
+    int cx, cy, cw, ch;                 /* the selection the tools are kept inside (pd_clip; none: cw 0) ... */
+    const unsigned char *cmask;         /* ... and its shape in that rectangle (NULL: all of it) */
 };
 
 struct pd_doc *pd_new(int w, int h, unsigned paper);    /* one layer of that colour (00RRGGBBh); NULL: no memory */
@@ -38,6 +40,18 @@ struct pd_doc *pd_from(unsigned *px, int w, int h);     /* a picture read (00RRG
 void pd_free(struct pd_doc *d);
 void pd_flatten(struct pd_doc *d, int x0, int y0, int x1, int y1);      /* `flat` made again there */
 void pd_clean(struct pd_doc *d);        /* nothing changed, from here */
+
+/* The selection (phase F): the tools, the adjustments, the effects, Cut and Copy change or take only the pixels
+   inside it: a rectangle (w 0: none, all of the picture), and a shape in it (mask: w by h bytes, not 0 where
+   selected; the caller's, kept while it is the selection; NULL: the whole rectangle). pd_oval_mask: an ellipse's
+   shape, filling w by h (malloc'd). pd_wand: the pixels of the current layer like the one at (x, y), within
+   `tolerance` in every channel, those that touch it or (global) all of them in the picture, as a shape
+   (malloc'd) in its rectangle (*rx ...); NULL: none, or no memory. pd_mask_clear: every layer made clear in the
+   rectangle where mask is 0 (a crop to a shape). */
+void pd_clip(struct pd_doc *d, int x, int y, int w, int h, const unsigned char *mask);
+unsigned char *pd_oval_mask(int w, int h);
+unsigned char *pd_wand(const struct pd_doc *d, int x, int y, int tolerance, int global, int *rx, int *ry, int *rw, int *rh);
+void pd_mask_clear(struct pd_doc *d, int x, int y, int w, int h, const unsigned char *mask);
 
 /* The tools: colours are 00RRGGBBh, places are pixels (any, clipped), size is a round tip's width (1 a pixel). */
 void pd_dot(struct pd_doc *d, int x, int y, unsigned colour, int size);
@@ -50,9 +64,16 @@ void pd_line(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colour, 
 #define PD_CLEAR 0xFE000000u            /* as a colour: the pixels made clear (an eraser's on a layer over another) */
 void pd_rect(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colour, int size, unsigned fill);
 void pd_ellipse(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colour, int size, unsigned fill);
+/* A rectangle with its corners rounded, `radius` pixels (at most half its shorter side), as pd_rect draws. */
+void pd_rrect(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colour, int size, unsigned fill, int radius);
+/* A gradient over the layer (the selection, if there is one) from c1 at (xa, ya) to c2 at (xb, yb): along that
+   line, the same across it (beyond the ends, the end's colour); radial: by the distance from (xa, ya). */
+void pd_gradient(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned c1, unsigned c2, int radial);
 /* The pixels that touch (x, y) and are within `tolerance` of its colour in every channel (0: the same) take
    colour: how many did. */
 long pd_fill(struct pd_doc *d, int x, int y, unsigned colour, int tolerance);
+long pd_fill_ex(struct pd_doc *d, int x, int y, unsigned colour, int tolerance, int global);  /* global: every
+                                           pixel within the tolerance of (x, y)'s colour, touching it or not */
 unsigned pd_get(const struct pd_doc *d, int x, int y);  /* what shows there (00RRGGBBh); outside: 0 */
 
 /* Layers. A new one is clear, over the current one, and current; a copy likewise. Delete takes the current one

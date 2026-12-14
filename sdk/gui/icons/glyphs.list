@@ -66,3 +66,7 @@ ellipse         circle
 fill            fill-drip
 picker          eye-dropper
 select          vector-square
+gradient        circle-half-stroke
+wand            wand-magic-sparkles
+select-ellipse  circle-notch
+rounded-rect    toggle-off

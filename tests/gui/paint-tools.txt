@@ -1,0 +1,73 @@
+# Paint's further tools (apps/paint; phase F, docs/v1/apps/paint.md), by their keys: a rounded rectangle (Shift+R,
+# filled with the second colour); an ellipse selected (Shift+S) and a gradient (G) dragged across it, which stays
+# inside it; a rectangle selected and a radial gradient (Tools' Radial Gradient) in it; the Magic Wand (W) on the
+# rounded rectangle's inside and that part inverted; the Fill with a tolerance (the tip's spin is the tolerance
+# for it: ] adds five per cent) in the global flood mode (Tools' Global Flood Mode); the picture cropped to an
+# ellipse (clear outside it). All undone: the picture as it was (the toolbar and the colours masked).
+run PAINT.EXE
+wait "Untitled - Paint"
+shot start "Untitled - Paint" 0 20 560 26 0 350 560 52
+click "Untitled - Paint" 352 366
+key alt+t
+key d
+key shift+r
+drag "Untitled - Paint" 80 99 220 179
+said PAINT drew rounded 20,20 160,100 0000FF
+key shift+s
+drag "Untitled - Paint" 240 99 360 219
+said PAINT select ellipse 180,20 121x121
+key g
+drag "Untitled - Paint" 240 159 360 159
+said PAINT drew gradient 180,80 300,80 0000FF
+shot gradient "Untitled - Paint"
+key esc
+key alt+t
+key a
+key s
+drag "Untitled - Paint" 80 199 220 289
+key g
+drag "Untitled - Paint" 150 244 220 244
+said PAINT drew gradient 90,165 160,165 0000FF
+key esc
+shot radial "Untitled - Paint"
+key w
+click "Untitled - Paint" 150 139
+said PAINT select wand 25,25 131x71
+shot wand "Untitled - Paint"
+key ctrl+i
+said PAINT adjust invert 0 0
+key esc
+key alt+t
+key m
+key f
+key ] ] ] ]
+shot tolerance "Untitled - Paint" 0 340 560 60
+click "Untitled - Paint" 70 89
+said PAINT global 1
+key shift+s
+drag "Untitled - Paint" 100 119 300 279
+key alt+i
+key p
+said PAINT crop 201x161
+shot cropped "Untitled - Paint"
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key ctrl+z
+key p
+shot undone "Untitled - Paint" 0 20 560 26 0 350 560 52
+same start undone
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT tool rounded
+expect PAINT tool ellipse-select
+expect PAINT tool gradient
+expect PAINT radial 1
+expect PAINT tool wand
+expect PAINT global 1
+expect PAINT fill 46788 0000FF
+expect PAINT crop 201x161
+expect PAINT end

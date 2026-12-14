@@ -817,6 +817,84 @@ int main(void)
         }
     }
 
+    {                                           /* phase F's tools and the selection's shapes */
+        unsigned char *oval = pd_oval_mask(5, 5), *m;
+        int rx = 0, ry = 0, rw = 0, rh = 0;
+        unsigned *part;
+        int w, h;
+        d = pd_new(5, 5, PAPER);                /* an ellipse's shape; the fill kept inside it */
+        pd_clip(d, 0, 0, 5, 5, oval);
+        is("a fill inside an oval", pd_fill(d, 2, 2, INK, 0), 21);
+        check("an oval selection filled", d,
+              ".###.\n"
+              "#####\n"
+              "#####\n"
+              "#####\n"
+              ".###.\n");
+        pd_clip(d, 0, 0, 0, 0, NULL);
+        pd_rect(d, 0, 0, 4, 4, RED, 0, RED);    /* (no selection: all of it) */
+        pd_clip(d, 1, 1, 3, 2, NULL);           /* a rectangle selected: a brush stroke across it stays inside */
+        pd_line(d, 0, 2, 4, 2, INK, 1);
+        pd_dot(d, 1, 1, INK, 3);
+        check("strokes inside the rectangle", d,
+              "ooooo\n"
+              "o##oo\n"
+              "o###o\n"
+              "ooooo\n"
+              "ooooo\n");
+        pd_clip(d, 0, 0, 5, 5, oval);           /* inverted inside the oval; an effect and a copy likewise */
+        pd_adjust(d, PD_INVERT, 0, 0, 0, 0, 5, 5);
+        is("inverted inside", (long)at(d, 2, 4), 0x00FFFF);
+        is("not at a corner", (long)at(d, 0, 0), RED);
+        pd_effect(d, PD_PIXELATE, 5, 0, 0, 5, 5);
+        is("an effect not at a corner", (long)at(d, 4, 4), RED);
+        w = 5, h = 5;
+        part = pd_copy(d, 0, 0, &w, &h);
+        is("a copy: the corner clear", part && part[0] == 0 && part[12] >> 24 == 255, 1);
+        free(part);
+        pd_mask_clear(d, 0, 0, 5, 5, oval);     /* (a crop to the shape: clear outside it) */
+        is("cleared outside the shape", (long)d->layer[0].px[4], 0);
+        pd_free(d);
+        free(oval);
+        d = pd_new(7, 3, PAPER);                /* the magic wand: touching, or all alike in the picture */
+        pd_rect(d, 0, 0, 1, 1, INK, 0, INK);
+        pd_rect(d, 5, 1, 6, 2, 0x101010, 0, 0x101010);
+        m = pd_wand(d, 0, 0, 0, 0, &rx, &ry, &rw, &rh);
+        is("the wand: one part", m != NULL && rx == 0 && ry == 0 && rw == 2 && rh == 2, 1);
+        free(m);
+        m = pd_wand(d, 0, 0, 16, 1, &rx, &ry, &rw, &rh);
+        is("the wand: all alike", m != NULL && rx == 0 && ry == 0 && rw == 7 && rh == 3, 1);
+        is("its shape", m && m[0] && m[6] == 0 && m[2 * 7 + 6] && !m[2 * 7 + 3], 1);
+        free(m);
+        is("nothing outside", pd_wand(d, 9, 9, 0, 0, &rx, &ry, &rw, &rh) == NULL, 1);
+        is("a global fill", pd_fill_ex(d, 0, 0, RED, 16, 1), 8);
+        is("a fill touching it", pd_fill_ex(d, 3, 1, INK, 0, 0), 13);
+        pd_free(d);
+        d = pd_new(7, 5, PAPER);                /* a rounded rectangle, outlined and filled */
+        pd_rrect(d, 0, 0, 6, 4, INK, 1, RED, 2);
+        check("a rounded rectangle", d,
+              ".#####.\n"
+              "#ooooo#\n"
+              "#ooooo#\n"
+              "#ooooo#\n"
+              ".#####.\n");
+        pd_free(d);
+        d = pd_new(5, 1, PAPER);                /* gradients: along a line, and out from a point */
+        pd_gradient(d, 0, 0, 4, 0, INK, PAPER, 0);
+        is("a gradient's start", (long)at(d, 0, 0), 0x000000);
+        is("a quarter along", (long)at(d, 1, 0), 0x404040);
+        is("half way", (long)at(d, 2, 0), 0x808080);
+        is("its end", (long)at(d, 4, 0), 0xFFFFFF);
+        pd_gradient(d, 2, 0, 4, 0, INK, PAPER, 1);
+        is("radial: the middle", (long)at(d, 2, 0), 0x000000);
+        is("radial: half out", (long)at(d, 1, 0), 0x808080);
+        is("radial: as far as the end", (long)at(d, 0, 0), 0xFFFFFF);
+        pd_clip(d, 3, 0, 2, 1, NULL);
+        pd_gradient(d, 0, 0, 4, 0, RED, RED, 0);
+        is("a gradient in a selection", at(d, 2, 0) == 0x000000 && at(d, 3, 0) == RED, 1);
+        pd_free(d);
+    }
+
     is("too large is refused", pd_new(PD_MAX + 1, 1, PAPER) == NULL, 1);
     is("nothing is refused", pd_new(0, 4, PAPER) == NULL, 1);
 

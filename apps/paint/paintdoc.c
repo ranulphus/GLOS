@@ -7,6 +7,8 @@
 
 /* ---- the picture */
 
+static void all_again(struct pd_doc *d);
+
 static struct pd_doc *make(int w, int h)
 {
     struct pd_doc *d;
@@ -201,7 +203,24 @@ unsigned pd_get(const struct pd_doc *d, int x, int y)
 /* A tool's colour as a layer's pixel: opaque, or clear for PD_CLEAR. */
 static unsigned ink(unsigned c) { return c == PD_CLEAR ? 0 : 0xFF000000u | (c & 0xFFFFFFu); }
 
-/* A row's pixels from x0 to x1 (the last one), clipped, on the current layer. */
+/* ---- the selection: what the tools may change */
+
+void pd_clip(struct pd_doc *d, int x, int y, int w, int h, const unsigned char *mask)
+{
+    d->cx = x, d->cy = y, d->cw = w > 0 && h > 0 ? w : 0, d->ch = h;
+    d->cmask = d->cw ? mask : NULL;
+}
+
+static int in_sel(const struct pd_doc *d, int x, int y)
+{
+    if (!d->cw)
+        return 1;
+    if (x < d->cx || y < d->cy || x >= d->cx + d->cw || y >= d->cy + d->ch)
+        return 0;
+    return !d->cmask || d->cmask[(size_t)(y - d->cy) * d->cw + (x - d->cx)];
+}
+
+/* A row's pixels from x0 to x1 (the last one), clipped to the picture and the selection, on the current layer. */
 static void span(struct pd_doc *d, int y, int x0, int x1, unsigned argb)
 {
     unsigned *p;
@@ -211,6 +230,21 @@ static void span(struct pd_doc *d, int y, int x0, int x1, unsigned argb)
         x0 = 0;
     if (x1 >= d->w)
         x1 = d->w - 1;
+    if (d->cw) {
+        if (y < d->cy || y >= d->cy + d->ch)
+            return;
+        if (x0 < d->cx)
+            x0 = d->cx;
+        if (x1 >= d->cx + d->cw)
+            x1 = d->cx + d->cw - 1;
+        if (d->cmask) {
+            const unsigned char *m = d->cmask + (size_t)(y - d->cy) * d->cw - d->cx;
+            for (p = d->layer[d->cur].px + (size_t)y * d->w + x0; x0 <= x1; x0++, p++)
+                if (m[x0])
+                    *p = argb;
+            return;
+        }
+    }
     for (p = d->layer[d->cur].px + (size_t)y * d->w + x0; x0 <= x1; x0++)
         *p++ = argb;
 }
@@ -371,6 +405,92 @@ void pd_ellipse(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colou
     touch(d, xa, ya, xb + 1, yb + 1);
 }
 
+/* The rounded rectangle's row y: its first pixel (the last is its mirror), or 0 if the row has none of it. Its
+   corners are the quarters of a circle `r` wide (at most half the shorter side). */
+static int rr_row(int y, int x0, int y0, int x1, int y1, int r, int *first)
+{
+    if (y < y0 || y > y1 || x1 < x0)
+        return 0;
+    if (r > (x1 - x0 + 1) / 2)
+        r = (x1 - x0 + 1) / 2;
+    if (r > (y1 - y0 + 1) / 2)
+        r = (y1 - y0 + 1) / 2;
+    if (r <= 0 || (y >= y0 + r && y <= y1 - r)) {
+        *first = x0;
+        return 1;
+    }
+    if (y < y0 + r)
+        return oval_row(y, x0, y0, x0 + 2 * r - 1, y0 + 2 * r - 1, first);
+    return oval_row(y, x0, y1 - 2 * r + 1, x0 + 2 * r - 1, y1, first);
+}
+
+void pd_rrect(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned colour, int size, unsigned fill, int radius)
+{
+    unsigned argb = ink(colour);
+    int y, inner;
+    order(&xa, &xb);
+    order(&ya, &yb);
+    if (size < 0)
+        size = 0;
+    inner = radius - size < 0 ? 0 : radius - size;
+    for (y = ya < 0 ? 0 : ya; y <= yb && y < d->h; y++) {
+        int o = 0, i = 0, has_in;
+        if (!rr_row(y, xa, ya, xb, yb, radius, &o))
+            continue;
+        has_in = size && rr_row(y, xa + size, ya + size, xb - size, yb - size, inner, &i);
+        if (!size) {
+            if (fill != PD_NONE)
+                span(d, y, o, xa + xb - o, ink(fill));
+        } else if (!has_in) {
+            span(d, y, o, xa + xb - o, argb);
+        } else {
+            span(d, y, o, i - 1, argb);
+            span(d, y, xa + xb - i + 1, xa + xb - o, argb);
+            if (fill != PD_NONE)
+                span(d, y, i, xa + xb - i, ink(fill));
+        }
+    }
+    touch(d, xa, ya, xb + 1, yb + 1);
+}
+
+unsigned char *pd_oval_mask(int w, int h)
+{
+    unsigned char *m = w > 0 && h > 0 ? calloc((size_t)w * (size_t)h, 1) : NULL;
+    int y, first;
+    for (y = 0; m && y < h; y++)
+        if (oval_row(y, 0, 0, w - 1, h - 1, &first))
+            memset(m + (size_t)y * w + first, 1, (size_t)(w - 2 * first));
+    return m;
+}
+
+static unsigned isqrt(unsigned long long v);
+
+void pd_gradient(struct pd_doc *d, int xa, int ya, int xb, int yb, unsigned c1, unsigned c2, int radial)
+{
+    int x0 = d->cw ? d->cx : 0, y0 = d->cw ? d->cy : 0, x1 = d->cw ? d->cx + d->cw : d->w, y1 = d->cw ? d->cy + d->ch : d->h;
+    long long dx = xb - xa, dy = yb - ya, len2 = dx * dx + dy * dy;
+    unsigned *px = d->layer[d->cur].px;
+    int x, y, k;
+    for (y = y0; y < y1; y++)
+        for (x = x0; x < x1; x++) {
+            long long t, ex = x - xa, ey = y - ya;
+            unsigned c = 0;
+            if (!in_sel(d, x, y))
+                continue;
+            if (!len2)
+                t = 0;
+            else if (radial)                    /* (the distance over the line's length, in 4096ths) */
+                t = isqrt((unsigned long long)((ex * ex + ey * ey) << 24) / (unsigned long long)len2);
+            else                                /* (how far along the line its foot is, in 4096ths) */
+                t = (ex * dx + ey * dy) * 4096 / len2;
+            t = t < 0 ? 0 : t > 4096 ? 4096 : t;
+            for (k = 0; k < 24; k += 8)
+                c |= (unsigned)(((c1 >> k & 255) * (4096 - t) + (c2 >> k & 255) * t + 2048) >> 12) << k;
+            px[(size_t)y * d->w + x] = 0xFF000000u | c;
+        }
+    touch(d, x0, y0, x1, y1);
+}
+
 static int near(unsigned a, unsigned b, int tolerance)
 {
     int k;
@@ -386,22 +506,36 @@ static int near(unsigned a, unsigned b, int tolerance)
     return 1;
 }
 
-/* A flood by rows: a stack of rows' pieces to look above and below; a pixel that has taken the colour is
-   marked in a map, so that a fill with a colour within the tolerance of what it fills ends. */
-long pd_fill(struct pd_doc *d, int x, int y, unsigned colour, int tolerance)
+/* The pixels of the current layer within `tolerance` of (x, y)'s colour and inside the selection: those that touch
+   it, by a flood by rows (a stack of rows' pieces to look above and below), or all of them (global): marked 1 in
+   map (w by h, 0 to begin), how many, and their rectangle in box (the first and last x, y). */
+static long region(const struct pd_doc *d, int x, int y, int tolerance, int global, unsigned char *map, int *box)
 {
     struct piece {
         int y, x0, x1, dy;
     } *st = NULL, *ns;
     size_t n = 0, room = 0;
-    unsigned char *seen;
-    unsigned *px = d->layer[d->cur].px, seed, argb = ink(colour);
+    const unsigned *px = d->layer[d->cur].px;
+    unsigned seed;
     long done = 0;
     int w = d->w, h = d->h, lx = x, hx = x, ly = y, hy = y;
-    if (x < 0 || y < 0 || x >= w || y >= h || !(seen = calloc((size_t)w * (size_t)h, 1)))
+    if (x < 0 || y < 0 || x >= w || y >= h || !in_sel(d, x, y))
         return 0;
     seed = px[(size_t)y * w + x];
-#define OPEN(xx, yy) (!seen[(size_t)(yy) * w + (xx)] && near(px[(size_t)(yy) * w + (xx)], seed, tolerance))
+    if (global) {
+        int i, j;
+        lx = w, ly = h, hx = hy = -1;
+        for (j = 0; j < h; j++)
+            for (i = 0; i < w; i++)
+                if (near(px[(size_t)j * w + i], seed, tolerance) && in_sel(d, i, j)) {
+                    map[(size_t)j * w + i] = 1;
+                    done++;
+                    lx = i < lx ? i : lx, hx = i > hx ? i : hx, ly = j < ly ? j : ly, hy = j;
+                }
+        box[0] = lx, box[1] = ly, box[2] = hx, box[3] = hy;
+        return done;
+    }
+#define OPEN(xx, yy) (!map[(size_t)(yy) * w + (xx)] && near(px[(size_t)(yy) * w + (xx)], seed, tolerance) && in_sel(d, xx, yy))
 #define PUSH(yy, a, b, dd)                                                              \
     do {                                                                                \
         if (n == room) {                                                                \
@@ -428,10 +562,7 @@ long pd_fill(struct pd_doc *d, int x, int y, unsigned colour, int tolerance)
                 ;
             for (b = cx; b + 1 < w && OPEN(b + 1, p.y); b++)
                 ;
-            for (cx = a; cx <= b; cx++) {
-                seen[(size_t)p.y * w + cx] = 1;
-                px[(size_t)p.y * w + cx] = argb;
-            }
+            memset(map + (size_t)p.y * w + a, 1, (size_t)(b - a + 1));
             done += b - a + 1;
             if (a < lx)
                 lx = a;
@@ -453,10 +584,61 @@ out:
 #undef OPEN
 #undef PUSH
     free(st);
-    free(seen);
-    if (done)
-        touch(d, lx, ly, hx + 1, hy + 1);
+    box[0] = lx, box[1] = ly, box[2] = hx, box[3] = hy;
     return done;
+}
+
+long pd_fill(struct pd_doc *d, int x, int y, unsigned colour, int tolerance)
+{
+    return pd_fill_ex(d, x, y, colour, tolerance, 0);
+}
+
+long pd_fill_ex(struct pd_doc *d, int x, int y, unsigned colour, int tolerance, int global)
+{
+    unsigned char *map = calloc((size_t)d->w * (size_t)d->h, 1);
+    unsigned *px = d->layer[d->cur].px, argb = ink(colour);
+    int box[4], i, j;
+    long done;
+    if (!map)
+        return 0;
+    if ((done = region(d, x, y, tolerance, global, map, box)) > 0) {
+        for (j = box[1]; j <= box[3]; j++)
+            for (i = box[0]; i <= box[2]; i++)
+                if (map[(size_t)j * d->w + i])
+                    px[(size_t)j * d->w + i] = argb;
+        touch(d, box[0], box[1], box[2] + 1, box[3] + 1);
+    }
+    free(map);
+    return done;
+}
+
+unsigned char *pd_wand(const struct pd_doc *d, int x, int y, int tolerance, int global, int *rx, int *ry, int *rw, int *rh)
+{
+    unsigned char *map = calloc((size_t)d->w * (size_t)d->h, 1), *m = NULL;
+    int box[4], j, w, h;
+    if (!map)
+        return NULL;
+    if (region(d, x, y, tolerance, global, map, box) > 0) {
+        w = box[2] - box[0] + 1, h = box[3] - box[1] + 1;
+        if ((m = malloc((size_t)w * (size_t)h)) != NULL) {
+            for (j = 0; j < h; j++)
+                memcpy(m + (size_t)j * w, map + (size_t)(box[1] + j) * d->w + box[0], (size_t)w);
+            *rx = box[0], *ry = box[1], *rw = w, *rh = h;
+        }
+    }
+    free(map);
+    return m;
+}
+
+void pd_mask_clear(struct pd_doc *d, int x, int y, int w, int h, const unsigned char *mask)
+{
+    int k, r, c;
+    for (k = 0; mask && k < d->n; k++)
+        for (r = 0; r < h; r++)
+            for (c = 0; c < w; c++)
+                if (!mask[(size_t)r * w + c] && x + c >= 0 && y + r >= 0 && x + c < d->w && y + r < d->h)
+                    d->layer[k].px[(size_t)(y + r) * d->w + x + c] = 0;
+    all_again(d);
 }
 
 /* ---- the whole picture turned */
@@ -621,7 +803,7 @@ void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w,
         for (r = 0; r < h; r++) {
             const unsigned *p = d->layer[d->cur].px + (size_t)(y + r) * d->w + x;
             for (c = 0; c < w; c++, p++)
-                if (*p >> 24) {
+                if (*p >> 24 && in_sel(d, x + c, y + r)) {
                     count[0][*p >> 16 & 255]++, count[1][*p >> 8 & 255]++, count[2][*p & 255]++;
                     n++;
                 }
@@ -655,7 +837,7 @@ void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w,
         unsigned *p = d->layer[d->cur].px + (size_t)(y + r) * d->w + x;
         for (c = 0; c < w; c++, p++) {
             int R = (int)(*p >> 16 & 255), G = (int)(*p >> 8 & 255), B = (int)(*p & 255), grey;
-            if (!(*p >> 24))
+            if (!(*p >> 24) || !in_sel(d, x + c, y + r))
                 continue;
             switch (kind) {
             case PD_INVERT:
@@ -701,8 +883,6 @@ void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w,
 }
 
 /* ---- DOS-era pictures: palettes, the picture reduced to one */
-
-static void all_again(struct pd_doc *d);
 
 int pd_flatten_all(struct pd_doc *d, unsigned paper)
 {
@@ -1416,6 +1596,10 @@ int pd_effect_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, 
                 px[(size_t)r * d->w + c] = (own & 0xFF000000u) | clamp8(v[0]) << 16 | clamp8(v[1]) << 8 | clamp8(v[2]);
             }
     }
+    for (r = y; d->cw && !bad && r < y + h; r++)      /* (outside the selection's shape: as it was) */
+        for (c = x; c < x + w; c++)
+            if (!in_sel(d, c, r))
+                px[(size_t)r * d->w + c] = src[(size_t)r * d->w + c];
     free(src);
     if (bad)
         return -1;
@@ -1553,8 +1737,13 @@ unsigned *pd_copy(const struct pd_doc *d, int x, int y, int *w, int *h)
     int r;
     if (!clip_rect(d, &x, &y, w, h) || !(out = malloc((size_t)*w * (size_t)*h * sizeof *out)))
         return NULL;
-    for (r = 0; r < *h; r++)
+    for (r = 0; r < *h; r++) {
+        int c;
         memcpy(out + (size_t)r * *w, d->layer[d->cur].px + (size_t)(y + r) * d->w + x, (size_t)*w * sizeof *out);
+        for (c = 0; d->cw && c < *w; c++)       /* (outside the selection's shape: clear) */
+            if (!in_sel(d, x + c, y + r))
+                out[(size_t)r * *w + c] = 0;
+    }
     return out;
 }
 

@@ -42,6 +42,7 @@ struct cview {
     unsigned *small;                    /* the picture averaged down for the scale (num/den < 1) */
     int sw, sh, s_num, s_den;
     int mark_x, mark_y, mark_w, mark_h; /* a rectangle of its pixels marked (gui_image_view_mark); none: mark_w 0 */
+    const unsigned char *mask;          /* (2026-12-14) or a shape in that rectangle (gui_image_view_mask), the app's */
 };
 
 #define CV(w) ((struct cview *)(w))
@@ -487,6 +488,17 @@ static void shrink(struct cview *v)             /* the picture averaged down to 
     }
 }
 
+/* Is the screen's pixel (x, y) on a picture's pixel inside the marked shape (gui_image_view_mask)? */
+static int in_mask(const struct cview *v, const struct gui_viewport *gv, int x, int y)
+{
+    long dx = x - gv->ox, dy = y - gv->oy;
+    int px, py;
+    if (dx < 0 || dy < 0)
+        return 0;
+    px = (int)(dx * v->den / v->num) - v->mark_x, py = (int)(dy * v->den / v->num) - v->mark_y;
+    return px >= 0 && py >= 0 && px < v->mark_w && py < v->mark_h && v->mask[(size_t)py * v->mark_w + px];
+}
+
 static void image_draw(struct gui_widget *w, struct gfx_surface *s, const struct gui_viewport *gv)
 {
     struct cview *v = CV(w);
@@ -510,8 +522,19 @@ static void image_draw(struct gui_widget *w, struct gfx_surface *s, const struct
         }
         gfx_image(s, c.x, y, row, n, 1, (unsigned)n);
     }
-    if (v->mark_w > 0 && v->mark_h > 0) {       /* the mark: a rectangle of dashes round those pixels, black and
-                                                   white by turns, so that it shows on any picture */
+    if (v->mark_w > 0 && v->mark_h > 0 && v->mask) {    /* a shape: dashes on its pixels next to one outside it */
+        int x0 = gv->ox + (int)((long)v->mark_x * v->num / v->den) - 1, y0 = gv->oy + (int)((long)v->mark_y * v->num / v->den) - 1;
+        int x1 = gv->ox + (int)((long)(v->mark_x + v->mark_w) * v->num / v->den) + 1;
+        int y1 = gv->oy + (int)((long)(v->mark_y + v->mark_h) * v->num / v->den) + 1;
+        x0 = x0 > c.x ? x0 : c.x, y0 = y0 > c.y ? y0 : c.y;
+        x1 = x1 < c.x + c.w ? x1 : c.x + c.w, y1 = y1 < c.y + c.h ? y1 : c.y + c.h;
+        for (y = y0; y < y1; y++)
+            for (x = x0; x < x1; x++)
+                if (in_mask(v, gv, x, y) && (!in_mask(v, gv, x - 1, y) || !in_mask(v, gv, x + 1, y)
+                                             || !in_mask(v, gv, x, y - 1) || !in_mask(v, gv, x, y + 1)))
+                    gfx_fill(s, x, y, 1, 1, ((x + y) >> 2) & 1 ? 0xFFFFFFu : 0x000000u);
+    } else if (v->mark_w > 0 && v->mark_h > 0) {        /* the mark: a rectangle of dashes round those pixels, black
+                                                   and white by turns, so that it shows on any picture */
         int x0 = gv->ox + (int)((long)v->mark_x * v->num / v->den), y0 = gv->oy + (int)((long)v->mark_y * v->num / v->den);
         int x1 = gv->ox + (int)((long)(v->mark_x + v->mark_w) * v->num / v->den) - 1;
         int y1 = gv->oy + (int)((long)(v->mark_y + v->mark_h) * v->num / v->den) - 1, i;
@@ -538,6 +561,15 @@ void gui_image_view_mark(struct gui_widget *w, int x, int y, int mw, int mh)
 {
     struct cview *v = CV(w);
     v->mark_x = x, v->mark_y = y, v->mark_w = mw > 0 && mh > 0 ? mw : 0, v->mark_h = mh;
+    v->mask = NULL;
+    gui_damage(w);
+}
+
+void gui_image_view_mask(struct gui_widget *w, const unsigned char *mask, int x, int y, int mw, int mh)
+{
+    struct cview *v = CV(w);
+    v->mark_x = x, v->mark_y = y, v->mark_w = mask && mw > 0 && mh > 0 ? mw : 0, v->mark_h = mh;
+    v->mask = v->mark_w ? mask : NULL;
     gui_damage(w);
 }
 

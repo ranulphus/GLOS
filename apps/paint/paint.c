@@ -7,9 +7,11 @@
  *   PAINT [FILE]
  *
  * The left button draws in the first colour, the right in the second (the eraser always in the second: the
- * paper's). Keys: P pencil, B brush, E eraser, L line, R rectangle, O ellipse, F fill, I picker; [ and ] a
- * thinner and a wider tip; Ctrl+Z, Ctrl+Y; + and - zoom, 0 fits, 1 actual size (the view's own); the middle
- * button moves the picture about.
+ * paper's). Keys: P pencil, B brush, E eraser, L line, R rectangle, Shift+R rounded rectangle, O ellipse, F fill,
+ * G gradient, I picker, S select, Shift+S ellipse select, W magic wand, T text; [ and ] a thinner and a wider tip
+ * (for the fill and the wand, five per cent less and more tolerance); Ctrl+Z, Ctrl+Y; + and - zoom, 0 fits,
+ * 1 actual size (the view's own); the middle button moves the picture about. The tools change only what is
+ * selected, when something is (a rectangle, an ellipse or the wand's shape).
  * "PAINT ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,28 +23,35 @@
 #include "paintdoc.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
-       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE,
+       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
        C_TOOL = 100 };
-enum { T_PENCIL, T_BRUSH, T_ERASER, T_LINE, T_RECT, T_ELLIPSE, T_FILL, T_PICK, T_SELECT, T_TEXT, T_COUNT };
+enum { T_PENCIL, T_BRUSH, T_ERASER, T_LINE, T_RECT, T_RRECT, T_ELLIPSE, T_FILL, T_GRADIENT, T_PICK, T_SELECT,
+       T_OVALSEL, T_WAND, T_TEXT, T_COUNT };
 
 static const struct {
-    const char *name, *text, *glyph, *tip;
-    int key;
+    const char *name, *text, *glyph, *tip, *step;
+    int key, shift;                     /* its key (shift: with Shift) */
 } tools[T_COUNT] = {
-    { "pencil", GUI_N("&Pencil"), "pencil", GUI_N("Pencil (P)"), 'p' },
-    { "brush", GUI_N("&Brush"), "brush", GUI_N("Brush (B)"), 'b' },
-    { "eraser", GUI_N("&Eraser"), "eraser", GUI_N("Eraser (E)"), 'e' },
-    { "line", GUI_N("&Line"), "line", GUI_N("Line (L)"), 'l' },
-    { "rectangle", GUI_N("&Rectangle"), "rectangle", GUI_N("Rectangle (R)"), 'r' },
-    { "ellipse", GUI_N("Ellip&se"), "ellipse", GUI_N("Ellipse (O)"), 'o' },
-    { "fill", GUI_N("&Fill"), "fill", GUI_N("Fill (F)"), 'f' },
-    { "picker", GUI_N("Colour P&icker"), "picker", GUI_N("Colour picker (I)"), 'i' },
-    { "select", GUI_N("Selec&t"), "select", GUI_N("Select (S)"), 's' },
-    { "text", GUI_N("Te&xt"), "underline", GUI_N("Text (T)"), 't' },
+    { "pencil", GUI_N("&Pencil"), "pencil", GUI_N("Pencil (P)"), GUI_N("Pencil"), 'p', 0 },
+    { "brush", GUI_N("&Brush"), "brush", GUI_N("Brush (B)"), GUI_N("Brush"), 'b', 0 },
+    { "eraser", GUI_N("&Eraser"), "eraser", GUI_N("Eraser (E)"), GUI_N("Eraser"), 'e', 0 },
+    { "line", GUI_N("&Line"), "line", GUI_N("Line (L)"), GUI_N("Line"), 'l', 0 },
+    { "rectangle", GUI_N("&Rectangle"), "rectangle", GUI_N("Rectangle (R)"), GUI_N("Rectangle"), 'r', 0 },
+    { "rounded", GUI_N("R&ounded Rectangle"), "rounded-rect", GUI_N("Rounded rectangle (Shift+R)"),
+      GUI_N("Rounded Rectangle"), 'r', 1 },
+    { "ellipse", GUI_N("Ellip&se"), "ellipse", GUI_N("Ellipse (O)"), GUI_N("Ellipse"), 'o', 0 },
+    { "fill", GUI_N("&Fill"), "fill", GUI_N("Fill (F)"), GUI_N("Fill"), 'f', 0 },
+    { "gradient", GUI_N("&Gradient"), "gradient", GUI_N("Gradient (G)"), GUI_N("Gradient"), 'g', 0 },
+    { "picker", GUI_N("Colour P&icker"), "picker", GUI_N("Colour picker (I)"), NULL, 'i', 0 },
+    { "select", GUI_N("Selec&t"), "select", GUI_N("Select (S)"), NULL, 's', 0 },
+    { "ellipse-select", GUI_N("Ellipse Sele&ct"), "select-ellipse", GUI_N("Ellipse select (Shift+S)"), NULL, 's', 1 },
+    { "wand", GUI_N("Magic &Wand"), "wand", GUI_N("Magic wand (W)"), NULL, 'w', 0 },
+    { "text", GUI_N("Te&xt"), "underline", GUI_N("Text (T)"), NULL, 't', 0 },
 };
+#define RRECT_RADIUS 10                 /* the rounded rectangle's corners */
 
 /* The palette: strong colours along the top, lighter ones under them; black first and white last, which are the
    two the palette itself starts with (its first and its last swatch). */
@@ -53,11 +62,13 @@ static const unsigned swatches[28] = {
 };
 
 static struct gui_window *win;
-static struct gui_widget *view, *status, *pal, *first, *second, *tip_spin, *layers;
-static struct gui_menu *layers_menu;
+static struct gui_widget *view, *status, *pal, *first, *second, *tip_label, *tip_spin, *tol_label, *tol_spin, *layers;
+static struct gui_menu *layers_menu, *tools_menu;
 static int filling;                     /* the layers' list is being filled: its tellings are not the user's */
-static struct {                         /* the part of the picture selected (the Select tool, Select All): none, w 0 */
+static struct {                         /* the part of the picture selected (the Select tools, the Magic Wand,
+                                           Select All): none, w 0; a shape in that rectangle, or NULL: all of it */
     int x, y, w, h;
+    unsigned char *mask;
 } sel;
 static struct {                         /* what was copied or cut (a layer's pixels there) */
     unsigned *px;
@@ -69,6 +80,7 @@ static struct pd_doc *doc;
 static struct gui_undo *undo;
 static char path[260];                  /* the file it is ("": never saved) */
 static int tool = T_PENCIL, filled, dirty;      /* dirty: changed since it was saved or opened */
+static int radial, global;              /* the Gradient tool's kind; the Fill's and the Magic Wand's flood mode */
 static int sec_size, sec_zoom;
 static unsigned prev0, prev1;           /* the palette's two colours when last looked at */
 static struct {
@@ -189,6 +201,20 @@ static void deselect(void)
 {
     sel.w = sel.h = 0;
     gui_image_view_mark(view, 0, 0, 0, 0);
+    pd_clip(doc, 0, 0, 0, 0, NULL);
+    free(sel.mask);
+    sel.mask = NULL;
+}
+
+/* A shape selected (the Ellipse Select tool's, the Magic Wand's): its rectangle, and the shape in it (taken over). */
+static void select_shape(int x, int y, int w, int h, unsigned char *mask)
+{
+    deselect();
+    if (!mask)
+        return;
+    sel.x = x, sel.y = y, sel.w = w, sel.h = h, sel.mask = mask;
+    gui_image_view_mask(view, mask, x, y, w, h);
+    pd_clip(doc, x, y, w, h, mask);
 }
 
 static void select_rect(int ax, int ay, int bx, int by)         /* two corners, either way round; clipped */
@@ -204,8 +230,25 @@ static void select_rect(int ax, int ay, int bx, int by)         /* two corners, 
         deselect();
         return;
     }
+    free(sel.mask);
+    sel.mask = NULL;
     sel.x = ax, sel.y = ay, sel.w = bx - ax + 1, sel.h = by - ay + 1;
     gui_image_view_mark(view, sel.x, sel.y, sel.w, sel.h);
+    pd_clip(doc, sel.x, sel.y, sel.w, sel.h, NULL);
+}
+
+static void select_oval(int ax, int ay, int bx, int by)       /* two corners: the ellipse in that box */
+{
+    int t;
+    if (ax > bx)
+        t = ax, ax = bx, bx = t;
+    if (ay > by)
+        t = ay, ay = by, by = t;
+    if (bx <= ax || by <= ay) {
+        deselect();
+        return;
+    }
+    select_shape(ax, ay, bx - ax + 1, by - ay + 1, pd_oval_mask(bx - ax + 1, by - ay + 1));
 }
 
 static const char *const mode_names[PD_MODES] = { GUI_N("Normal"), GUI_N("Multiply"), GUI_N("Additive"),
@@ -329,6 +372,8 @@ static void edit_command(int id)
     case C_CROP:
         if (!sel.w || !(k = pd_keep(doc)))
             return;
+        if (sel.mask)                           /* (a shape: what is outside it clear) */
+            pd_mask_clear(doc, x, y, w, h, sel.mask);
         if (pd_crop(doc, x, y, w, h) != 0) {
             pd_kept_free(k);
             return;
@@ -775,10 +820,16 @@ static void reduce(void)
 
 /* ---- the tools */
 
+static int tolerant(int t) { return t == T_FILL || t == T_WAND; }
+
 static void choose(int t)
 {
     int i;
     tool = t;
+    gui_visible(tip_label, !tolerant(t));      /* (the tip's width, or the tolerance: the one this tool has) */
+    gui_visible(tip_spin, !tolerant(t));
+    gui_visible(tol_label, tolerant(t));
+    gui_visible(tol_spin, tolerant(t));
     for (i = 0; i < T_COUNT; i++)
         gui_command_check(win, C_TOOL + i, i == t);
     gui_set_text(status, GUI_T(tools[t].tip));
@@ -799,6 +850,10 @@ static void shape(int x, int y)
         pd_line(doc, drag.x0, drag.y0, x, y, drag.colour, tip());
     else if (tool == T_RECT)
         pd_rect(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
+    else if (tool == T_RRECT)
+        pd_rrect(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill, RRECT_RADIUS);
+    else if (tool == T_GRADIENT)                /* (from the button's colour to the other) */
+        pd_gradient(doc, drag.x0, drag.y0, x, y, drag.colour, drag.other, radial);
     else
         pd_ellipse(doc, drag.x0, drag.y0, x, y, drag.colour, tip(), fill);
     show(doc->x0, doc->y0, doc->x1, doc->y1);
@@ -884,7 +939,17 @@ static void press(struct gui_ev *e, int x, int y)
         text_at(x, y, colour);
         return;
     }
-    if (tool == T_SELECT) {                     /* a rectangle dragged out; a click takes the selection away */
+    if (tool == T_WAND) {                       /* the pixels like the one clicked: the selection */
+        int sx = 0, sy = 0, sw = 0, sh = 0;
+        unsigned char *m = pd_wand(doc, x, y, gui_value(tol_spin) * 255 / 100, global, &sx, &sy, &sw, &sh);
+        deselect();
+        if (m)
+            select_shape(sx, sy, sw, sh, m);
+        printf("PAINT select wand %d,%d %dx%d\n", sel.x, sel.y, sel.w, sel.h);
+        fflush(stdout);
+        return;
+    }
+    if (tool == T_SELECT || tool == T_OVALSEL) {        /* a shape dragged out; a click takes the selection away */
         deselect();
         drag.on = 1;
         drag.button = e->button;
@@ -908,11 +973,11 @@ static void press(struct gui_ev *e, int x, int y)
     }
     pd_clean(doc);
     if (tool == T_FILL) {
-        long n = pd_fill(doc, x, y, colour, 0);
+        long n = pd_fill_ex(doc, x, y, colour, gui_value(tol_spin) * 255 / 100, global);
         show(doc->x0, doc->y0, doc->x1, doc->y1);
         printf("PAINT fill %ld %06X\n", n, colour);
         fflush(stdout);
-        commit(GUI_T("Fill"), drag.before);
+        commit(GUI_T(tools[T_FILL].step), drag.before);
         drag.before = NULL;
         return;
     }
@@ -929,8 +994,11 @@ static void press(struct gui_ev *e, int x, int y)
 
 static void move(int x, int y)
 {
-    if (tool == T_SELECT) {
-        select_rect(drag.x0, drag.y0, x, y);
+    if (tool == T_SELECT || tool == T_OVALSEL) {
+        if (tool == T_SELECT)
+            select_rect(drag.x0, drag.y0, x, y);
+        else
+            select_oval(drag.x0, drag.y0, x, y);
         drag.lx = x, drag.ly = y;
         return;
     }
@@ -948,12 +1016,13 @@ static void move(int x, int y)
 
 static void release(int x, int y)
 {
-    static const char *const names[] = { GUI_N("Pencil"), GUI_N("Brush"), GUI_N("Eraser"), GUI_N("Line"),
-                                         GUI_N("Rectangle"), GUI_N("Ellipse") };
-    if (tool == T_SELECT) {
-        select_rect(drag.x0, drag.y0, x, y);
+    if (tool == T_SELECT || tool == T_OVALSEL) {
+        if (tool == T_SELECT)
+            select_rect(drag.x0, drag.y0, x, y);
+        else
+            select_oval(drag.x0, drag.y0, x, y);
         drag.on = 0;
-        printf("PAINT select %d,%d %dx%d\n", sel.x, sel.y, sel.w, sel.h);
+        printf("PAINT select %s%d,%d %dx%d\n", tool == T_OVALSEL ? "ellipse " : "", sel.x, sel.y, sel.w, sel.h);
         fflush(stdout);
         return;
     }
@@ -962,7 +1031,7 @@ static void release(int x, int y)
     drag.on = 0;
     printf("PAINT drew %s %d,%d %d,%d %06X\n", tools[tool].name, drag.x0, drag.y0, x, y, drag.colour);
     fflush(stdout);
-    commit(GUI_T(names[tool]), drag.before);
+    commit(GUI_T(tools[tool].step), drag.before);
     drag.before = NULL;
 }
 
@@ -1220,7 +1289,20 @@ static void command(struct gui_window *w, int id)
     case C_FILLED:
         filled = !filled;
         gui_command_check(win, C_FILLED, filled);
+        gui_menu_check(tools_menu, C_FILLED, filled);
         printf("PAINT filled %d\n", filled);
+        fflush(stdout);
+        break;
+    case C_RADIAL:
+        radial = !radial;
+        gui_menu_check(tools_menu, C_RADIAL, radial);
+        printf("PAINT radial %d\n", radial);
+        fflush(stdout);
+        break;
+    case C_GLOBAL:
+        global = !global;
+        gui_menu_check(tools_menu, C_GLOBAL, global);
+        printf("PAINT global %d\n", global);
         fflush(stdout);
         break;
     case C_ABOUT:
@@ -1235,24 +1317,27 @@ static void command(struct gui_window *w, int id)
 
 static int key(struct gui_window *w, struct gui_ev *e)
 {
-    int i, c = (int)e->ch;
+    int i, k, c = (int)e->ch;
     (void)w;
     if (e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))
         return 0;
     if (c >= 'A' && c <= 'Z')
         c += 32;
-    for (i = 0; c && i < T_COUNT; i++)
-        if (c == tools[i].key) {
-            command(win, C_TOOL + i);
-            return 1;
-        }
+    for (k = 0; c && k < 2; k++)                /* (a tool with Shift first, if Shift is down; then by the letter) */
+        for (i = 0; i < T_COUNT; i++)
+            if (c == tools[i].key && (k || tools[i].shift == ((e->mods & GLOS_MOD_SHIFT) != 0))) {
+                command(win, C_TOOL + i);
+                return 1;
+            }
     if (e->key == GUI_K_ESC && sel.w) {         /* (Esc: the selection taken away) */
         deselect();
         return 1;
     }
-    if (c == '[' || c == ']') {
-        int v = gui_value(tip_spin) + (c == ']' ? 1 : -1);
-        gui_set_value(tip_spin, v < 1 ? 1 : v > 64 ? 64 : v);
+    if (c == '[' || c == ']') {                 /* (the tip a pixel thinner or wider; the tolerance by 5 per cent) */
+        struct gui_widget *sp = tolerant(tool) ? tol_spin : tip_spin;
+        int lo = tolerant(tool) ? 0 : 1, hi = tolerant(tool) ? 100 : 64;
+        int v = gui_value(sp) + (c == ']' ? 1 : -1) * (tolerant(tool) ? 5 : 1);
+        gui_set_value(sp, v < lo ? lo : v > hi ? hi : v);
         return 1;
     }
     return 0;
@@ -1378,11 +1463,13 @@ int main(int argc, char **argv)
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Shown"), C_LSHOWN, NULL);
     gui_menu_item(m, GUI_T("&Properties..."), C_LPROPS, GUI_T("F4"));
-    m = gui_menu(bar, GUI_T("&Tools"));
+    tools_menu = m = gui_menu(bar, GUI_T("&Tools"));
     for (i = 0; i < T_COUNT; i++)
         gui_menu_item(m, GUI_T(tools[i].text), C_TOOL + i, NULL);
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("Shapes Fille&d"), C_FILLED, NULL);
+    gui_menu_item(m, GUI_T("Radi&al Gradient"), C_RADIAL, NULL);
+    gui_menu_item(m, GUI_T("Global Flood &Mode"), C_GLOBAL, NULL);
     m = gui_menu(bar, GUI_T("&Help"));
     gui_menu_item(m, GUI_T("&About Paint"), C_ABOUT, NULL);
 
@@ -1438,8 +1525,11 @@ int main(int argc, char **argv)
     pal = gui_palette(row, swatches, 28, 14);
     gui_on(pal, pal_on, 0);
     prev0 = gui_palette_get(pal, 0), prev1 = gui_palette_get(pal, 1);
-    gui_label(row, GUI_T("Tip:"));
+    tip_label = gui_label(row, GUI_T("Tip:"));
     tip_spin = gui_spin(row, 1, 64, 5);
+    tol_label = gui_label(row, GUI_T("Tolerance:"));    /* (in the tip's place for the Fill and the Magic Wand: per
+                                                           cent, how far a colour may be from the one pressed) */
+    tol_spin = gui_spin(row, 0, 100, 0);
     status = gui_status(win);
     sec_size = gui_status_section(status, 90);
     sec_zoom = gui_status_section(status, 50);

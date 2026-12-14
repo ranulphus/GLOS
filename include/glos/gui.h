@@ -864,6 +864,11 @@ void gui_cview_on_event(struct gui_widget *w, int (*event)(struct gui_widget *, 
 struct gui_widget *gui_image_view(struct gui_widget *parent);
 void gui_image_view_mark(struct gui_widget *w, int x, int y, int mw, int mh);  /* a rectangle of the picture's
                                            pixels marked by dashes round it (a selection); mw 0: none */
+void gui_image_view_mask(struct gui_widget *w, const unsigned char *mask, int x, int y, int mw, int mh);
+                                        /* (2026-12-14) a selection of any shape: mw by mh bytes for the picture's
+                                           pixels from x, y, not 0 where selected (kept, not copied: the app's until
+                                           it marks another or none), marked by dashes along its edges. It takes
+                                           gui_image_view_mark's place, as that takes its; NULL: none */
 /* (toolkit 2) A property grid: names and values under groups that open and close, each value edited as its kind
    wants (text and numbers in a field over it, a yes-or-no ticked, a choice stepped, a colour and a font by their
    dialogs), the current one's help under the grid. GUI_ON_CHANGE: gui_prop_changed says which property. */
