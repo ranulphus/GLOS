@@ -26,7 +26,7 @@
 #include "paintora.h"
 
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
-       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL, C_HISTORY,
+       C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS, C_FLATTEN, C_REDUCE, C_RADIAL, C_GLOBAL, C_HISTORY, C_CURVES,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
        C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR ... PD_RELIEF */
@@ -503,6 +503,166 @@ static void adjust(int kind)
         printf("PAINT adjust %s %d %d %d\n", words[kind], v[0], v[1], v[2]);
     fflush(stdout);
     commit(GUI_T(names[kind]), before);
+}
+
+/* Curves (Adjustments' Curves..., Ctrl+M): the curve each channel's values go through, from black (left) to white
+   (right), smooth through its points (paintdoc.c's pd_curve), drawn on a square of 256 by 256 and worked by the
+   mouse (a press on a point takes it, elsewhere adds one there; a drag moves it; the right button takes one away)
+   or by the keys (Left and Right choose a point; Up and Down move it, Ctrl+Left and Ctrl+Right along, Shift by
+   eight; Insert adds one half way to the next, Delete takes it away). The ends stay at the ends. */
+static struct {
+    int x[16], y[16], n, cur, drag;
+} cv;
+
+static void curve_put(int i, int x, int y)      /* point i moved, kept between its neighbours */
+{
+    if (i == 0 || i == cv.n - 1)
+        x = cv.x[i];
+    else
+        x = x <= cv.x[i - 1] ? cv.x[i - 1] + 1 : x >= cv.x[i + 1] ? cv.x[i + 1] - 1 : x;
+    cv.x[i] = x, cv.y[i] = y < 0 ? 0 : y > 255 ? 255 : y;
+}
+
+static void curve_add(int at, int x, int y)    /* a point before the at'th */
+{
+    int i;
+    if (cv.n >= 16 || at < 1 || at >= cv.n || x <= cv.x[at - 1] || x >= cv.x[at])
+        return;
+    for (i = cv.n; i > at; i--)
+        cv.x[i] = cv.x[i - 1], cv.y[i] = cv.y[i - 1];
+    cv.x[at] = x, cv.y[at] = y;
+    cv.n++, cv.cur = at;
+}
+
+static void curve_drop(int i)
+{
+    if (i <= 0 || i >= cv.n - 1)
+        return;
+    for (; i < cv.n - 1; i++)
+        cv.x[i] = cv.x[i + 1], cv.y[i] = cv.y[i + 1];
+    cv.n--;
+    if (cv.cur >= cv.n - 1)
+        cv.cur = cv.n - 2 > 0 ? cv.n - 2 : 0;
+}
+
+static void curve_draw(struct gui_widget *w, struct gfx_surface *s)
+{
+    unsigned char map[256];
+    int ox = w->r.x + 1, oy = w->r.y + 1, i;
+    gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_FIELD);
+    for (i = 64; i < 256; i += 64) {            /* quarters */
+        gfx_fill(s, ox + i, oy, 1, 256, GUI_SHADE);
+        gfx_fill(s, ox, oy + 255 - i, 256, 1, GUI_SHADE);
+    }
+    gfx_line(s, ox, oy + 255, ox + 255, oy, GUI_SHADE);         /* (no change: the diagonal) */
+    gfx_frame(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_LINE);
+    pd_curve(cv.x, cv.y, cv.n, map);
+    for (i = 0; i < 255; i++)
+        gfx_line(s, ox + i, oy + 255 - map[i], ox + i + 1, oy + 255 - map[i + 1], GUI_FIELD_TEXT);
+    for (i = 0; i < cv.n; i++) {
+        gfx_fill(s, ox + cv.x[i] - 3, oy + 255 - cv.y[i] - 3, 7, 7, i == cv.cur ? GUI_CHOSEN : GUI_FIELD_TEXT);
+        gfx_fill(s, ox + cv.x[i] - 1, oy + 255 - cv.y[i] - 1, 3, 3, GUI_FIELD);
+    }
+    if (gui_is_focus(w))
+        gui_draw_focus(s, &w->r);
+}
+
+static int curve_event(struct gui_widget *w, struct gui_ev *e)
+{
+    int px = e->x - (w->r.x + 1), py = 255 - (e->y - (w->r.y + 1)), i, best = -1, bd = 9;
+    int step = e->mods & GLOS_MOD_SHIFT ? 8 : 1;
+    px = px < 0 ? 0 : px > 255 ? 255 : px, py = py < 0 ? 0 : py > 255 ? 255 : py;
+    switch (e->type) {
+    case GUI_EV_PRESS:
+        gui_focus(w);
+        for (i = 0; i < cv.n; i++)              /* (the nearest point, if one is near) */
+            if (abs(cv.x[i] - px) + abs(cv.y[i] - py) < bd)
+                bd = abs(cv.x[i] - px) + abs(cv.y[i] - py), best = i;
+        if (e->button == 2) {
+            curve_drop(best);
+        } else if (best >= 0) {
+            cv.cur = best, cv.drag = 1;
+        } else {
+            for (i = 1; i < cv.n - 1 && cv.x[i] < px; i++)
+                ;
+            curve_add(i, px, py);
+            cv.drag = cv.x[cv.cur] == px;
+        }
+        break;
+    case GUI_EV_MOVE:
+        if (!cv.drag)
+            return 0;
+        curve_put(cv.cur, px, py);
+        break;
+    case GUI_EV_RELEASE:
+        cv.drag = 0;
+        break;
+    case GUI_EV_KEY:
+        if (e->key == GUI_K_LEFT && e->mods & GLOS_MOD_CTRL)
+            curve_put(cv.cur, cv.x[cv.cur] - step, cv.y[cv.cur]);
+        else if (e->key == GUI_K_RIGHT && e->mods & GLOS_MOD_CTRL)
+            curve_put(cv.cur, cv.x[cv.cur] + step, cv.y[cv.cur]);
+        else if (e->key == GUI_K_LEFT && cv.cur > 0)
+            cv.cur--;
+        else if (e->key == GUI_K_RIGHT && cv.cur < cv.n - 1)
+            cv.cur++;
+        else if (e->key == GUI_K_UP || e->key == GUI_K_DOWN)
+            curve_put(cv.cur, cv.x[cv.cur], cv.y[cv.cur] + (e->key == GUI_K_UP ? step : -step));
+        else if (e->key == GUI_K_INS) {
+            int at = cv.cur < cv.n - 1 ? cv.cur + 1 : cv.cur, x = (cv.x[at - 1] + cv.x[at]) / 2;
+            unsigned char map[256];
+            pd_curve(cv.x, cv.y, cv.n, map);
+            curve_add(at, x, map[x]);
+        } else if (e->key == GUI_K_DEL)
+            curve_drop(cv.cur);
+        else
+            return e->key == GUI_K_LEFT || e->key == GUI_K_RIGHT;
+        break;
+    default:
+        return 0;
+    }
+    gui_damage(w);
+    return 1;
+}
+
+static void curves(void)
+{
+    struct gui_window *d = gui_window(GUI_T("Curves"), 290, 0, GUI_W_DIALOG);
+    struct gui_widget *box = gui_vbox(d->root, 6, 8), *row, *c;
+    int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h, i;
+    unsigned char map[256];
+    unsigned *before;
+    char t[200];
+    d->owner = win;
+    cv.n = 2, cv.cur = 0, cv.drag = 0;          /* (each time from no change: a straight line) */
+    cv.x[0] = cv.y[0] = 0, cv.x[1] = cv.y[1] = 255;
+    c = gui_canvas(box, 258, 258, curve_draw, curve_event);
+    gui_label(box, GUI_T("Left and Right choose a point;"));
+    gui_label(box, GUI_T("Up and Down move it, and Ctrl with"));
+    gui_label(box, GUI_T("Left and Right (Shift: by eight);"));
+    gui_label(box, GUI_T("Insert adds one, Delete takes it away."));
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("OK"), values_button, 1)->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Cancel"), values_button, 0)->flags |= GUI_CANCEL;
+    va.n = 0;                                   /* (values_button reads no spins here) */
+    gui_focus(c);
+    if (gui_modal(d) != 1)                      /* (which closes it) */
+        return;
+    pd_curve(cv.x, cv.y, cv.n, map);
+    if (!(before = pd_before(doc))) {
+        gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
+        return;
+    }
+    pd_clean(doc);
+    pd_adjust_map(doc, map, x, y, w, h);
+    show(doc->x0, doc->y0, doc->x1, doc->y1);
+    snprintf(t, sizeof t, "PAINT adjust curves %d", cv.n);
+    for (i = 0; i < cv.n; i++)
+        snprintf(t + strlen(t), sizeof t - strlen(t), " %d,%d", cv.x[i], cv.y[i]);
+    printf("%s\n", t);
+    fflush(stdout);
+    commit(GUI_T("Curves"), before);
 }
 
 /* An effect (Effects' menu; paintdoc.c): the current layer's pixels made from their neighbours, in the selection
@@ -1318,6 +1478,7 @@ static void command(struct gui_window *w, int id)
     case C_FIT: gui_cview_zoom(view, 0); break;
     case C_RESIZE: resize(0); break;
     case C_FLATTEN: flatten(); break;
+    case C_CURVES: curves(); break;
     case C_REDUCE: reduce(); break;
     case C_CANVAS: resize(1); break;
     case C_FILLED:
@@ -1476,6 +1637,7 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Hue and Saturation..."), C_ADJUST + PD_HUESAT, GUI_T("Ctrl+Shift+U"));
     gui_menu_item(m, GUI_T("&Levels..."), C_ADJUST + PD_LEVELS, GUI_T("Ctrl+L"));
     gui_menu_item(m, GUI_T("&Posterize..."), C_ADJUST + PD_POSTERIZE, GUI_T("Ctrl+Shift+P"));
+    gui_menu_item(m, GUI_T("Cur&ves..."), C_CURVES, GUI_T("Ctrl+M"));
     gui_menu_item(m, GUI_T("&Auto Level"), C_ADJUST + PD_AUTOLEVEL, GUI_T("Ctrl+Shift+L"));
     m = gui_menu(bar, GUI_T("Effe&cts"));       /* (in Paint.NET's groups: blurs, noise, artistic, distort, stylize) */
     gui_menu_item(m, GUI_T("&Blur..."), C_EFFECT + PD_BLUR, NULL);

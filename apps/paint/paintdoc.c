@@ -8,6 +8,7 @@
 /* ---- the picture */
 
 static void all_again(struct pd_doc *d);
+static int clip_rect(const struct pd_doc *d, int *x, int *y, int *w, int *h);
 
 static struct pd_doc *make(int w, int h)
 {
@@ -1170,6 +1171,53 @@ unsigned char *pd_indices(const struct pd_doc *d, unsigned paper)
     }
     free(t), free(shown);
     return out;
+}
+
+void pd_curve(const int *xs, const int *ys, int n, unsigned char *map)
+{
+    long long m[16];                            /* each point's slope, in 65536ths */
+    int i, x, seg = 0;
+    if (n < 2) {
+        for (x = 0; x < 256; x++)
+            map[x] = (unsigned char)x;
+        return;
+    }
+    n = n > 16 ? 16 : n;
+    for (i = 0; i < n; i++) {
+        int a = i ? i - 1 : 0, b = i < n - 1 ? i + 1 : n - 1;
+        m[i] = xs[b] > xs[a] ? (long long)(ys[b] - ys[a]) * 65536 / (xs[b] - xs[a]) : 0;
+    }
+    for (x = 0; x < 256; x++) {
+        long long t, t2, t3, h01, h10, h11, y;
+        int h;
+        if (x <= xs[0] || x >= xs[n - 1]) {     /* (before the first point, after the last: as they are) */
+            map[x] = (unsigned char)clamp8(x <= xs[0] ? ys[0] : ys[n - 1]);
+            continue;
+        }
+        while (seg < n - 2 && x >= xs[seg + 1])
+            seg++;
+        h = xs[seg + 1] - xs[seg];
+        t = (long long)(x - xs[seg]) * 65536 / h, t2 = t * t >> 16, t3 = t2 * t >> 16;
+        h01 = 3 * t2 - 2 * t3, h10 = t3 - 2 * t2 + t, h11 = t3 - t2;   /* (Hermite's: h00 is 1 - h01) */
+        y = (65536 - h01) * ((long long)ys[seg] << 16) + h01 * ((long long)ys[seg + 1] << 16)
+          + h10 * (h * m[seg]) + h11 * (h * m[seg + 1]);
+        map[x] = (unsigned char)clamp8((int)((y + (1ll << 31)) >> 32));
+    }
+}
+
+void pd_adjust_map(struct pd_doc *d, const unsigned char *map, int x, int y, int w, int h)
+{
+    int r, c;
+    if (!clip_rect(d, &x, &y, &w, &h))
+        return;
+    for (r = y; r < y + h; r++)
+        for (c = x; c < x + w; c++) {
+            unsigned *p = d->layer[d->cur].px + (size_t)r * d->w + c;
+            if (*p >> 24 && in_sel(d, c, r))
+                *p = (*p & 0xFF000000u) | (unsigned)map[*p >> 16 & 255] << 16 | (unsigned)map[*p >> 8 & 255] << 8
+                     | map[*p & 255];
+        }
+    touch(d, x, y, x + w, y + h);
 }
 
 /* ---- the whole picture another size */

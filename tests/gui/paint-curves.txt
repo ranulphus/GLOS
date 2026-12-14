@@ -1,0 +1,34 @@
+# Curves in Paint (apps/paint; phase F, docs/v1/apps/paint.md): Adjustments' Curves (Ctrl+M) on a picture opened,
+# by the keys (Insert adds a point half way along the straight line, Shift+Up four times raises it by 32: the
+# middle tones lighter), then undone and done again by the mouse (a press on the curve's square adds a point there
+# and the drag takes it up), and that undone: the picture as it was opened.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+shot opened "A.PNG - Paint" 0 20 560 26
+key ctrl+m
+wait "Curves"
+key ins
+key shift+up shift+up shift+up shift+up
+shot curves-ask "Curves"
+key enter
+gone "Curves"
+said PAINT adjust curves 3 0,0 127,159 255,255
+shot curved "A.PNG - Paint"
+key ctrl+z
+key ctrl+m
+wait "Curves"
+drag "Curves" 73 200 73 150
+shot dragged "Curves"
+key enter
+gone "Curves"
+said PAINT adjust curves 3 0,0 64,114 255,255
+key ctrl+z
+key p
+shot undone "A.PNG - Paint" 0 20 560 26
+same opened undone
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT adjust curves 3 0,0 127,159 255,255
+expect PAINT adjust curves 3 0,0 64,114 255,255
+expect PAINT end

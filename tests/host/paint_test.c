@@ -895,6 +895,33 @@ int main(void)
         pd_free(d);
     }
 
+    {                                           /* curves: straight is no change; a point raised; turned over */
+        static const int xs[3] = { 0, 128, 255 }, up[3] = { 0, 192, 255 }, flat[2] = { 0, 255 }, over[2] = { 255, 0 };
+        unsigned char map[256];
+        int i, same, rising;
+        {
+            static const int ends[2] = { 0, 255 };
+            pd_curve(ends, flat, 2, map);
+            for (same = 1, i = 0; i < 256; i++)
+                same &= map[i] == i;
+            is("a straight curve: no change", same, 1);
+            pd_curve(ends, over, 2, map);
+            is("turned over: inverted", map[0] == 255 && map[255] == 0 && map[100] == 155, 1);
+        }
+        pd_curve(xs, up, 3, map);
+        is("through its points", map[0] == 0 && map[128] == 192 && map[255] == 255, 1);
+        for (rising = 1, i = 1; i < 256; i++)
+            rising &= map[i] >= map[i - 1];
+        is("rising all the way", rising, 1);
+        is("smooth: above the straight line", map[64] > 96 && map[200] > 220, 1);
+        d = pd_new(2, 1, 0x808080);
+        d->layer[0].px[1] = 0;
+        pd_adjust_map(d, map, 0, 0, 2, 1);
+        is("a curve on the picture", (long)at(d, 0, 0), 0xC0C0C0);
+        is("clear stays clear", (long)d->layer[0].px[1], 0);
+        pd_free(d);
+    }
+
     is("too large is refused", pd_new(PD_MAX + 1, 1, PAPER) == NULL, 1);
     is("nothing is refused", pd_new(0, 4, PAPER) == NULL, 1);
 

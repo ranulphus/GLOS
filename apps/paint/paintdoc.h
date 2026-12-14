@@ -109,6 +109,12 @@ int pd_turn_back(int how);
 enum { PD_INVERT = 1, PD_GREY, PD_SEPIA, PD_BRIGHT, PD_AUTOLEVEL, PD_HUESAT, PD_LEVELS, PD_POSTERIZE };
 void pd_adjust(struct pd_doc *d, int kind, int a, int b, int x, int y, int w, int h);
 void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h);
+/* Curves: pd_curve makes map (256 values) from n points of a curve (xs rising, the first at 0, the last at 255;
+   the values ys 0 to 255), smooth through them (a cubic between each two, its slopes from the points beside
+   them: Catmull and Rom's), in whole numbers; pd_adjust_map puts every channel of the current layer through it,
+   in a rectangle as pd_adjust does. */
+void pd_curve(const int *xs, const int *ys, int n, unsigned char *map);
+void pd_adjust_map(struct pd_doc *d, const unsigned char *map, int x, int y, int w, int h);
 
 /* Effects: the current layer's pixels in a rectangle (clipped; what is clear stays clear) made from their
    neighbours as they were. Blur (amount: how far, 1 to 12 pixels each way), sharpen, emboss (lit from the top
