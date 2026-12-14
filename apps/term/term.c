@@ -714,7 +714,7 @@ static struct tab *tab_new(int lines)
     else
         snprintf(name, sizeof name, GUI_T("Shell %d"), t->number);
     t->page = gui_tab(strip, name);
-    t->split = gui_split(t->page, 0, 260);      /* (2026-12-14, the owner's: the Files pane on the tab's left) */
+    t->split = gui_split(t->page, 0, 300);      /* (2026-12-14, the owner's: the Files pane on the tab's left) */
     t->pbox = gui_vbox(t->split, 2, 2);
     t->grid = gui_terminal(t->split, lines > 0 ? lines : LINES);
     gui_split_fold(t->split, 1);                /* (never shown by itself) */

@@ -399,7 +399,7 @@ static void act(struct rpane *p, int id)
     }
 }
 
-static void on_button(struct gui_widget *w, int id) { act(w->user, id); }
+static void on_button(struct gui_widget *w, int what) { (void)what; act(w->user, w->id); }  /* (its id: the button's) */
 
 static void on_list(struct gui_widget *w, int what)
 {
@@ -424,15 +424,19 @@ static void on_path(struct gui_widget *w, int what)
 
 /* ---- the pane */
 
+static void *open_here(const char *path, const char *mode) { return gui_fopen(path, mode); }    /* (this PC's files:
+                                           the toolkit's way, which the host's tests map to their folders) */
+
 struct rpane *rpane_new(struct gui_widget *box, struct gui_window *win, const char *keys)
 {
     static const char *const heads[3] = { "Name", "Size", "Changed" };
-    static const int widths[3] = { 140, 70, 0 };
+    static const int widths[3] = { 126, 62, 0 };
     struct rpane *p = calloc(1, sizeof *p);
     struct gui_widget *row;
     if (!p)
         return NULL;
     p->win = win, p->box = box, p->following = 1;
+    remote_files(open_here);
     snprintf(p->keys, sizeof p->keys, "%s", keys);
     p->model.count = m_count, p->model.row = m_row, p->model.ctx = p;
     row = gui_hbox(box, 2, 0);

@@ -372,7 +372,7 @@ build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/g
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
 APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c \
-  apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) sdk/vga/vgapix.c build/host/libsshc32.a
+  apps/shared/termsig.c apps/shared/rpane.c tests/host/remoteshim.c $(ARC_SRCS) sdk/vga/vgapix.c build/host/libsshc32.a
 APP_LIBS_term = apps/shared/sessions.c apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) \
   build/sdk/libsshc.a build/sdk/libgui.a      # (= not :=: ARC_SRCS is below; libgui again: the pane's tasks)
 APP_DEPS_term := build/sdk/gloswrap.opt tools/wrapcheck.py      # (2026-12-14: the Files pane's worker thread)
@@ -521,9 +521,11 @@ gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/apps/
 	@set -e; for t in $(GUI_SCRIPTS); do n=$$(basename $$t .txt); \
 	  if head -1 $$t | grep -q '^#loopa-run-only'; then continue; fi; prog=$$(awk '$$1=="run"{print tolower($$2); exit}' $$t); \
 	  prog=$${prog%.exe}; mkdir -p build/host/gui/$$n; for b in 8 16 32; do rm -rf build/host/gui-drives; \
-	    cp -r tests/gui/drives build/host/gui-drives; cp sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/apps/PDFFONTS.DAT build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT build/host/gui-drives/C/GLOS/; \
+	    cp -r tests/gui/drives build/host/gui-drives; rm -rf build/host/gui-remote; cp -r tests/gui/remote build/host/gui-remote; \
+	    cp sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/apps/PDFFONTS.DAT build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT build/host/gui-drives/C/GLOS/; \
 	    mkdir -p build/host/gui-drives/A build/host/gui-drives/C/HX build/host/gui-drives/C/OUT build/host/gui-drives/C/TEST; \
-	    GLOS_HOST_DRIVES=build/host/gui-drives build/host/$$prog $$t build/host/gui/$$n $$b > build/host/gui/$$n-$$b.log \
+	    GLOS_HOST_DRIVES=build/host/gui-drives GLOS_HOST_REMOTE=build/host/gui-remote build/host/$$prog $$t build/host/gui/$$n $$b \
+	      > build/host/gui/$$n-$$b.log \
 	      || { echo "gui-goldens: $$n at $$b bits:"; cat build/host/gui/$$n-$$b.log; exit 1; }; done; \
 	  grep -q '^#loopa-only' $$t || sed -n 's/^expect //p' $$t | while IFS= read -r e; do \
 	    grep -qxF -- "$$e" build/host/gui/$$n-16.log || { echo "gui-goldens: $$n: no line '$$e'"; exit 1; }; done; \

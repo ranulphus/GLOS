@@ -1,0 +1,47 @@
+#host-only
+# The Terminal's Files pane (docs/v1/apps/term.md, "The SFTP pane"; the owner's of 2026-12-13): View > Files pane
+# (Ctrl+Shift+E) on a tab with no SSH session: the computer asked for (user@computer): the host's stand-in's
+# "shimhost" (tests/host/remoteshim.c, a folder of tests/gui/remote's), the user pw asked for a password (a wrong
+# one asked again); its home listed, folders first.
+run TERM.EXE -log -theme
+wait "Terminal"
+key ctrl+shift+e
+said TERM pane tab=1 shown
+wait "Files pane"
+type pw@shimhost
+key enter
+wait "Password"
+type wrong
+key enter
+said RPANE password again
+wait "Password"
+type secret
+key enter
+said RPANE /home/glos: 3 items
+shot pane-home "Terminal"
+# A folder opened (a click, Enter), and Up again.
+click "Terminal" 45 125
+key enter
+said RPANE /home/glos/docs: 1 items
+click "Terminal" 45 61
+said RPANE /home/glos: 3 items
+# PRN.TXT fetched: DOS's printer is no file's name, so it is saved as PRN_.TXT, and said so.
+click "Terminal" 60 141
+click "Terminal" 52 373
+wait "Download to"
+key enter
+said RPANE Saved as PRN_.TXT (its name made one DOS can have).
+shot pane-saved "Terminal"
+# Hidden and shown again: its connection kept (no second login).
+key ctrl+shift+e
+said TERM pane tab=1 hidden
+key ctrl+shift+e
+said TERM pane tab=1 shown
+click "Terminal" 450 200
+type exit\n
+gone "Terminal"
+expect TERM pane tab=1 shown
+expect RPANE password again
+expect RPANE /home/glos/docs: 1 items
+expect RPANE Saved as PRN_.TXT (its name made one DOS can have).
+expect TERM pane tab=1 hidden
