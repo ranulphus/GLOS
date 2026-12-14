@@ -45,6 +45,9 @@ typedef struct {
 const mga_card_info *mga_card(void);            /* the card while its engine draws the desktop, else NULL */
 int mga_desktop_card(void);                     /* the desktop's last mode was on the card (a session may have it now) */
 u32 mga_regs_phys(void);
+void mga_engine_lend(u32 app);                  /* (W1b) app's windowed GL has the engine: the desktop the CPU's (0:
+                                                   the engine's again, through the lock's next handover) */
+u32 mga_engine_lent(void);
 int mga_handover(int kernel, int reset);        /* the engine changes hands: drained (reset: reset first); kernel:
                                                    the kernel's HAL resynchronised. -1 if it had hung (reset) */
 u32 mga_display_stat(char *buf, u32 max);       /* glos display: a line */

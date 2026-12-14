@@ -77,6 +77,7 @@ static struct {
     u32 cur_off;
     s32 cur_x, cur_y;
 } m;
+static volatile u32 lent;                       /* (W1b) the app whose windowed GL has the engine, or 0 */
 static u32 row_buf[4096];                       /* an image's row, padded to dwords */
 
 /* Apps' blocks (M8 step C): at the same offsets for the app's life, so they
@@ -643,6 +644,9 @@ int mga_cursor_state(s32 *x, s32 *y, const u8 **and_mask, const u8 **xor_mask)
 
 void mga_display_sync(void)
 {
+    if (lent && !m.busy)                        /* (W1b: GLOS's own drawing all the CPU's, none of it in flight; the
+                                                   app's engine work is its own, inside its presents) */
+        return;
     take();
     if (m.up && m.busy)
         drain("sync");
@@ -838,10 +842,25 @@ static s32 vram_off(const struct gfx_surface *s)
 
 /* The engine (taken) set on surface s: 1, or 0 (not taken) if it can't draw
    there: not up, not the card's memory, not a layout the engine has. */
+/* (W1b, 2026-12-14) While an app holds windowed GL's present path (present.c), GLOS draws its desktop with the CPU,
+   as on every other card: the engine is the app's alone, so the lock never leaves it at its safe points for GLOS's
+   own drawing (DOS-GL's WARP and DMA ring in a window need that). The engine comes back only for a session, a mode
+   set, a machine's AGP, another app's turn or the app's end, each through gpu.c's handover (mga_handover). */
+void mga_engine_lend(u32 app)
+{
+    if (app != lent)
+        kprintf("GLOS-MGA desktop=%s app=%u\n", app ? "cpu" : "engine", app ? app : lent);
+    lent = app;
+}
+
+u32 mga_engine_lent(void) { return lent; }
+
 static int on(const struct gfx_surface *s)
 {
     u32 bpp_b = s->fmt.bpp / 8u, pitch_px;
     s32 off;
+    if (lent)                                   /* (W1b: the CPU's to draw) */
+        return 0;
     take();
     off = m.up ? vram_off(s) : -1;
     pitch_px = s->pitch / bpp_b;

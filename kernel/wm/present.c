@@ -51,6 +51,7 @@
 #include "gpu.h"
 #include "io.h"
 #include "kprintf.h"
+#include "mgadisp.h"
 #include "present.h"
 #include "pstate.h"
 #include "sched.h"
@@ -330,6 +331,7 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
                 kprintf("GLOS-GPU gpuwin app=%u\n", app_id(a));
             gpuwin_app = app_id(a);
             g->gpuwin = 1;
+            mga_engine_lend(gpuwin_app);        /* (W1b: the desktop the CPU's meanwhile) */
         }
     }
     irq_restore(f);
@@ -339,8 +341,10 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
 static void forget(u32 id)
 {
     u32 i;
-    if (gpuwin_app == id)
+    if (gpuwin_app == id) {
         gpuwin_app = 0;
+        mga_engine_lend(0);                     /* (W1b: the engine the desktop's again at its next draw) */
+    }
     pstate_app_gone(&ps, id);
     for (i = 0; i < ARRAY_SIZE(fronts); i++)
         if (fronts[i].app == id)
