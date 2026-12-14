@@ -71,19 +71,30 @@ static void identify(struct cpu_rating *c)
    0 with no TSC (a 486). */
 static u32 measure_mhz(void)
 {
-    u32 t0, lo0, hi0, lo1, hi1;
+    u32 t0, t1, f, lo0, hi0, lo1, hi1;
     u64 a, b;
 
     if (!(vm.bi->cpuid_edx & (1u << 4)))
         return 0;
     t0 = timer_ticks() + 1;
     thread_sleep_until(t0);
+    f = irq_save();                             /* (the tick and the count read together) */
     __asm__ volatile("rdtsc" : "=a"(lo0), "=d"(hi0));
+    t0 = timer_ticks();
+    irq_restore(f);
     thread_sleep_until(t0 + 256);
+    f = irq_save();
     __asm__ volatile("rdtsc" : "=a"(lo1), "=d"(hi1));
+    t1 = timer_ticks();
+    irq_restore(f);
     a = (u64)hi0 << 32 | lo0, b = (u64)hi1 << 32 | lo1;
-    return (u32)(b - a) / 250000u;              /* (256 ticks = 250 ms; a quarter second's count fits in 32 bits up
-                                                   to 17 GHz, and the kernel has no 64-bit division) */
+    if (t1 - t0 < 256 || t1 - t0 > 4096)
+        t1 = t0 + 256;
+    /* MHz = counts / (ticks / 1024 s) / 10^6. The ticks actually between the two reads (2026-12-14: a late
+       wake-up under load, a loaded devserver's bf6, counted its extra time as the same 250 ms: 331 MHz, then 350
+       after a reboot, and the rating measured again). A quarter second's count fits in 32 bits up to 17 GHz; the
+       kernel has no 64-bit division: (counts / ticks) * 1024 / 10^6, the counts a tick fitting 32 bits. */
+    return (u32)((u32)(b - a) / (t1 - t0) * 1024u / 1000000u);
 }
 
 static u32 crc32(const u8 *p, u32 n)
@@ -158,7 +169,9 @@ static int holds(const char *rec, const struct cpu_rating *c, const char *print)
         return 0;
     field(rec, "mhz", v, sizeof v);
     mhz = num(v, 0);
-    return (mhz == 0 && c->mhz == 0) || (mhz && c->mhz && (mhz > c->mhz ? mhz - c->mhz : c->mhz - mhz) * 20 <= mhz);
+    return (mhz == 0 && c->mhz == 0) || (mhz && c->mhz && (mhz > c->mhz ? mhz - c->mhz : c->mhz - mhz) * 12 <= mhz);
+                                                /* (within 8%: a measure's own spread; another CPU or its bus speed
+                                                   changed, 300 -> 333 MHz, is 11%) */
 }
 
 static void job_done(u32 seq, u32 code)         /* (the VM thread's: noted, the runner woken) */
