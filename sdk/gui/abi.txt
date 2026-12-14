@@ -30,7 +30,7 @@ struct gui_widget grow-at-end 136
     keys                   100     4
     spare                  104    32
 
-struct gui_window grow-at-end 1148
+struct gui_window grow-at-end 1156
     next                     0     4
     owner                    4     4
     modal_prev               8     4
@@ -75,6 +75,8 @@ struct gui_window grow-at-end 1148
     last_press_button     1124     4
     on_key_up             1128     4
     steps                 1132    16
+    grip                  1148     4
+    grip_ptr              1152     4
 
 struct gui_ev grow-at-end 44
     type                     0     4
