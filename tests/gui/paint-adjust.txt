@@ -1,0 +1,57 @@
+# Paint's further adjustments (apps/paint; phase F, docs/v1/apps/paint.md) on a picture opened: Hue and Saturation
+# (Ctrl+Shift+U: the hue a third of the way round, the saturation halved), Levels (Ctrl+L: black at 40, white at
+# 220, a gamma of 1.5), Posterize (Ctrl+Shift+P: four levels) on a selected part only, and Auto Level (Ctrl+Shift+L);
+# each undone before the next, and with all undone the picture is the one opened.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+shot opened "A.PNG - Paint" 0 20 560 26
+key ctrl+shift+u
+wait "Hue and Saturation"
+quick home shift+end
+type 120\t
+quick home shift+end
+type 50\n
+gone "Hue and Saturation"
+said PAINT adjust hue 120 50 0
+shot hue "A.PNG - Paint"
+key ctrl+z
+key ctrl+l
+wait "Levels"
+quick home shift+end
+type 40\t
+quick home shift+end
+type 220\t
+quick home shift+end
+type 150
+shot levels-ask "Levels"
+key enter
+gone "Levels"
+said PAINT adjust levels 40 220 150
+shot levels "A.PNG - Paint"
+key ctrl+z
+key s
+drag "A.PNG - Paint" 140 99 220 179
+key ctrl+shift+p
+wait "Posterize"
+key enter
+gone "Posterize"
+said PAINT adjust posterize 4 0 0
+key esc
+shot posterized "A.PNG - Paint"
+key ctrl+z
+key ctrl+shift+l
+said PAINT adjust autolevel 0 0 0
+shot autolevel "A.PNG - Paint"
+key ctrl+z
+key p
+shot undone "A.PNG - Paint" 0 20 560 26
+same opened undone
+key alt+f4
+wait "Paint"
+key alt+n
+expect PAINT open C:\GUI\IMG\A.PNG 160x120 PNG
+expect PAINT adjust hue 120 50 0
+expect PAINT adjust levels 40 220 150
+expect PAINT adjust posterize 4 0 0
+expect PAINT adjust autolevel 0 0 0
+expect PAINT end

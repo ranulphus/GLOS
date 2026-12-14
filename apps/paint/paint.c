@@ -23,7 +23,7 @@
 enum { C_NEW = 1, C_OPEN, C_SAVE, C_SAVEAS, C_EXIT, C_UNDO, C_REDO, C_IN, C_OUT, C_ACTUAL, C_FIT, C_ABOUT, C_FILLED,
        C_RESIZE, C_CANVAS, C_CUT, C_COPY, C_PASTE, C_ALL, C_CROP, C_LADD, C_LCOPY, C_LDELETE, C_LUP, C_LDOWN, C_LMERGE, C_LSHOWN, C_LPROPS,
        C_TURN = 50,                     /* + PD_RIGHT, PD_LEFT, PD_ACROSS, PD_OVER */
-       C_ADJUST = 60,                   /* + PD_INVERT, PD_GREY, PD_SEPIA, PD_BRIGHT */
+       C_ADJUST = 60,                   /* + PD_INVERT ... PD_POSTERIZE */
        C_EFFECT = 70,                   /* + PD_BLUR, PD_SHARPEN, PD_EMBOSS, PD_EDGES, PD_PIXELATE */
        C_TOOL = 100 };
 enum { T_PENCIL, T_BRUSH, T_ERASER, T_LINE, T_RECT, T_ELLIPSE, T_FILL, T_PICK, T_SELECT, T_TEXT, T_COUNT };
@@ -373,24 +373,84 @@ static int bright_ask(void)
     return gui_modal(d) == 1;                   /* (which closes it) */
 }
 
+/* A command's values asked for in a dialog of spins (an adjustment's, an effect's): each its label, its least
+   and most, and the value it had the last time (kept for the next). 1: OK. */
+struct ask_value {
+    const char *label;
+    int lo, hi, value;
+};
+static struct {
+    struct gui_widget *spin[4];
+    struct ask_value *q;
+    int n;
+} va;
+
+static void values_button(struct gui_widget *b, int what)
+{
+    int i;
+    (void)what;
+    for (i = 0; b->id == 1 && i < va.n; i++)    /* (read while the dialog is there: gui_modal closes it) */
+        va.q[i].value = gui_value(va.spin[i]);
+    gui_end_modal(b->win, b->id);
+}
+
+static int ask_values(const char *title, struct ask_value *q, int n)
+{
+    struct gui_window *d = gui_window(title, 260, 0, GUI_W_DIALOG);
+    struct gui_widget *box = gui_vbox(d->root, 6, 8), *form = gui_form(box), *row;
+    d->owner = win;
+    va.q = q;
+    for (va.n = 0; va.n < n && va.n < 4; va.n++)
+        va.spin[va.n] = gui_spin(gui_row(form, GUI_T(q[va.n].label), NULL), q[va.n].lo, q[va.n].hi, q[va.n].value);
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("OK"), values_button, 1)->flags |= GUI_DEFAULT;
+    gui_button(row, GUI_T("Cancel"), values_button, 0)->flags |= GUI_CANCEL;
+    return gui_modal(d) == 1;                   /* (which closes it) */
+}
+
 static void adjust(int kind)
 {
     static const char *const names[] = { "", GUI_N("Invert"), GUI_N("Black and White"), GUI_N("Sepia"),
-                                         GUI_N("Brightness and Contrast") };
-    static const char *const words[] = { "", "invert", "grey", "sepia", "bright" };
+                                         GUI_N("Brightness and Contrast"), GUI_N("Auto Level"),
+                                         GUI_N("Hue and Saturation"), GUI_N("Levels"), GUI_N("Posterize") };
+    static const char *const words[] = { "", "invert", "grey", "sepia", "bright", "autolevel", "hue", "levels",
+                                         "posterize" };
+    static struct ask_value hue[3] = { { GUI_N("&Hue (degrees):"), -180, 180, 0 },
+                                       { GUI_N("&Saturation (per cent):"), 0, 200, 100 },
+                                       { GUI_N("&Lightness:"), -100, 100, 0 } };
+    static struct ask_value levels[3] = { { GUI_N("&Black (0 to 254):"), 0, 254, 0 },
+                                          { GUI_N("&White (1 to 255):"), 1, 255, 255 },
+                                          { GUI_N("&Gamma (hundredths):"), 10, 999, 100 } };
+    static struct ask_value poster[1] = { { GUI_N("&Levels of each colour:"), 2, 64, 4 } };
     int x = sel.w ? sel.x : 0, y = sel.w ? sel.y : 0, w = sel.w ? sel.w : doc->w, h = sel.w ? sel.h : doc->h;
+    int v[3] = { 0, 0, 0 }, i;
     unsigned *before;
-    bc.va = bc.vb = 0;
-    if (kind == PD_BRIGHT && !bright_ask())
-        return;
+    struct ask_value *q = kind == PD_HUESAT ? hue : kind == PD_LEVELS ? levels : kind == PD_POSTERIZE ? poster : NULL;
+    if (kind == PD_BRIGHT) {
+        bc.va = bc.vb = 0;
+        if (!bright_ask())
+            return;
+        v[0] = bc.va, v[1] = bc.vb;
+    }
+    if (q) {
+        int n = kind == PD_POSTERIZE ? 1 : 3;
+        if (!ask_values(GUI_T(names[kind]), q, n))
+            return;
+        for (i = 0; i < n; i++)
+            v[i] = q[i].value;
+    }
     if (!(before = pd_before(doc))) {
         gui_message(win, GUI_T("Paint"), GUI_T("There isn't the memory for that."), GUI_MB_OK);
         return;
     }
     pd_clean(doc);
-    pd_adjust(doc, kind, bc.va, bc.vb, x, y, w, h);
+    pd_adjust_ex(doc, kind, v, x, y, w, h);
     show(doc->x0, doc->y0, doc->x1, doc->y1);
-    printf("PAINT adjust %s %d %d\n", words[kind], bc.va, bc.vb);
+    if (kind <= PD_BRIGHT)
+        printf("PAINT adjust %s %d %d\n", words[kind], v[0], v[1]);
+    else
+        printf("PAINT adjust %s %d %d %d\n", words[kind], v[0], v[1], v[2]);
     fflush(stdout);
     commit(GUI_T(names[kind]), before);
 }
@@ -978,7 +1038,7 @@ static void command(struct gui_window *w, int id)
         effect(id - C_EFFECT);
         return;
     }
-    if (id > C_ADJUST && id <= C_ADJUST + PD_BRIGHT) {
+    if (id > C_ADJUST && id <= C_ADJUST + PD_POSTERIZE) {
         adjust(id - C_ADJUST);
         return;
     }
@@ -1129,6 +1189,10 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("Black and &White"), C_ADJUST + PD_GREY, NULL);
     gui_menu_item(m, GUI_T("&Sepia"), C_ADJUST + PD_SEPIA, NULL);
     gui_menu_item(m, GUI_T("&Brightness and Contrast..."), C_ADJUST + PD_BRIGHT, NULL);
+    gui_menu_item(m, GUI_T("&Hue and Saturation..."), C_ADJUST + PD_HUESAT, GUI_T("Ctrl+Shift+U"));
+    gui_menu_item(m, GUI_T("&Levels..."), C_ADJUST + PD_LEVELS, GUI_T("Ctrl+L"));
+    gui_menu_item(m, GUI_T("&Posterize..."), C_ADJUST + PD_POSTERIZE, GUI_T("Ctrl+Shift+P"));
+    gui_menu_item(m, GUI_T("&Auto Level"), C_ADJUST + PD_AUTOLEVEL, GUI_T("Ctrl+Shift+L"));
     m = gui_menu(bar, GUI_T("Effe&cts"));
     gui_menu_item(m, GUI_T("&Blur..."), C_EFFECT + PD_BLUR, NULL);
     gui_menu_item(m, GUI_T("&Sharpen"), C_EFFECT + PD_SHARPEN, NULL);

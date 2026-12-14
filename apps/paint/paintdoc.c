@@ -504,9 +504,103 @@ int pd_turn(struct pd_doc *d, int how)
 
 static unsigned clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : (unsigned)v; }
 
+/* Fixed-point powers, the same on every machine (no floating point: the host's goldens and GLOS's pictures are
+   one): log2 of a whole number and 2 to a power, both in 65536ths. */
+static long long log2_q16(unsigned n)           /* (n at least 1) */
+{
+    unsigned long long m;
+    long long r;
+    int ip = 0, b;
+    while ((n >> ip) > 1)
+        ip++;
+    m = ((unsigned long long)n << 30) >> ip;    /* n over 2^ip: 1 to 2, in 2^30ths */
+    r = (long long)ip << 16;
+    for (b = 15; b >= 0; b--) {                 /* each squaring gives a bit more of it */
+        m = (m * m) >> 30;
+        if (m >= 2ull << 30) {
+            m >>= 1;
+            r |= 1ll << b;
+        }
+    }
+    return r;
+}
+
+static unsigned exp2_q16(long long e)           /* 2^e (e in 65536ths, at most 0): in 65536ths */
+{
+    static const unsigned long long root[16] = {        /* 2^(2^-1) ... 2^(2^-16), in 2^30ths */
+        1518500250ull, 1276901417ull, 1170923762ull, 1121280436ull, 1097253708ull, 1085434106ull, 1079572136ull,
+        1076653033ull, 1075196443ull, 1074468888ull, 1074105294ull, 1073923544ull, 1073832680ull, 1073787251ull,
+        1073764537ull, 1073753181ull };
+    unsigned long long m = 1ull << 30;
+    long long whole = e >> 16;                  /* (e = whole + f, f from 0 to 1) */
+    unsigned f = (unsigned)(e & 0xFFFF);
+    int b;
+    for (b = 0; b < 16; b++)
+        if (f & (0x8000u >> b))
+            m = (m * root[b]) >> 30;
+    if (whole <= -32)
+        return 0;
+    return (unsigned)((m >> 14) >> -whole);
+}
+
+/* RGB to hue (0 to 1535: a sixth of the circle is 256), saturation (0 to 255) and lightness (twice it: 0 to 510,
+   so that nothing is lost to halving), and back. */
+static void to_hsl(int r, int g, int b, int *h, int *s, int *l2)
+{
+    int mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    *l2 = mx + mn;
+    if (!d) {
+        *h = *s = 0;
+        return;
+    }
+    *s = *l2 < 255 ? (d * 255 + *l2 / 2) / *l2 : (d * 255 + (510 - *l2) / 2) / (510 - *l2);
+    if (*s > 255)
+        *s = 255;
+    if (mx == r)
+        *h = (g - b) * 256 / d;
+    else if (mx == g)
+        *h = 512 + (b - r) * 256 / d;
+    else
+        *h = 1024 + (r - g) * 256 / d;
+    if (*h < 0)
+        *h += 1536;
+}
+
+static int hue_part(int p, int q, int t)
+{
+    t = (t % 1536 + 1536) % 1536;
+    if (t < 256)
+        return p + ((q - p) * t + 128) / 256;
+    if (t < 768)
+        return q;
+    if (t < 1024)
+        return p + ((q - p) * (1024 - t) + 128) / 256;
+    return p;
+}
+
+static void from_hsl(int h, int s, int l2, int *r, int *g, int *b)
+{
+    int q, p;
+    if (!s) {
+        *r = *g = *b = (l2 + 1) / 2;
+        return;
+    }
+    q = l2 < 255 ? (l2 * (255 + s) + 255) / 510 : (l2 * 255 + 2 * s * 255 - l2 * s + 255) / 510;
+    p = l2 - q;
+    *r = hue_part(p, q, h + 512), *g = hue_part(p, q, h), *b = hue_part(p, q, h - 512);
+}
+
 void pd_adjust(struct pd_doc *d, int kind, int a, int b, int x, int y, int w, int h)
 {
-    int r, c;
+    int v[3];
+    v[0] = a, v[1] = b, v[2] = 0;
+    pd_adjust_ex(d, kind, v, x, y, w, h);
+}
+
+void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h)
+{
+    unsigned char map[3][256];                  /* (auto level, levels, posterize: each channel's values' new ones) */
+    int r, c, i, k, a = v[0], b = v[1];
     if (x < 0)
         w += x, x = 0;
     if (y < 0)
@@ -517,6 +611,42 @@ void pd_adjust(struct pd_doc *d, int kind, int a, int b, int x, int y, int w, in
         h = d->h - y;
     if (w <= 0 || h <= 0)
         return;
+    if (kind == PD_AUTOLEVEL) {                 /* each channel's darkest and lightest, a stray few left out */
+        unsigned long count[3][256], n = 0, stray, sum;
+        memset(count, 0, sizeof count);
+        for (r = 0; r < h; r++) {
+            const unsigned *p = d->layer[d->cur].px + (size_t)(y + r) * d->w + x;
+            for (c = 0; c < w; c++, p++)
+                if (*p >> 24) {
+                    count[0][*p >> 16 & 255]++, count[1][*p >> 8 & 255]++, count[2][*p & 255]++;
+                    n++;
+                }
+        }
+        stray = n / 200;
+        for (k = 0; k < 3; k++) {
+            int lo = 0, hi = 255;
+            for (sum = 0; lo < 255 && sum + count[k][lo] <= stray; lo++)
+                sum += count[k][lo];
+            for (sum = 0; hi > 0 && sum + count[k][hi] <= stray; hi--)
+                sum += count[k][hi];
+            for (i = 0; i < 256; i++)
+                map[k][i] = (unsigned char)(hi <= lo ? i : i <= lo ? 0 : i >= hi ? 255 : ((i - lo) * 255 * 2 + (hi - lo)) / (2 * (hi - lo)));
+        }
+    } else if (kind == PD_LEVELS) {             /* (v - black) / (white - black), to the power 1 / gamma */
+        int lo = a < 0 ? 0 : a > 254 ? 254 : a, hi = b <= lo ? lo + 1 : b > 255 ? 255 : b;
+        int gamma = v[2] < 10 ? 10 : v[2] > 999 ? 999 : v[2];
+        for (i = 0; i < 256; i++) {
+            int t = i <= lo ? 0 : i >= hi ? hi - lo : i - lo;
+            map[0][i] = (unsigned char)(t == 0 ? 0 : t == hi - lo ? 255
+                                        : (exp2_q16((log2_q16((unsigned)t) - log2_q16((unsigned)(hi - lo))) * 100 / gamma) * 255 + 32768) >> 16);
+        }
+        memcpy(map[1], map[0], 256), memcpy(map[2], map[0], 256);
+    } else if (kind == PD_POSTERIZE) {          /* so many levels, evenly from black to the full colour */
+        int n = a < 2 ? 2 : a > 64 ? 64 : a;
+        for (i = 0; i < 256; i++)
+            map[0][i] = (unsigned char)(((i * (n - 1) + 127) / 255 * 255 * 2 + (n - 1)) / (2 * (n - 1)));
+        memcpy(map[1], map[0], 256), memcpy(map[2], map[0], 256);
+    }
     for (r = 0; r < h; r++) {
         unsigned *p = d->layer[d->cur].px + (size_t)(y + r) * d->w + x;
         for (c = 0; c < w; c++, p++) {
@@ -536,6 +666,24 @@ void pd_adjust(struct pd_doc *d, int kind, int a, int b, int x, int y, int w, in
                 G = (349 * grey + 686 * G + 168 * B + 500) / 1000;
                 B = (272 * grey + 534 * (int)(*p >> 8 & 255) + 131 * B + 500) / 1000;
                 break;
+            case PD_AUTOLEVEL:
+            case PD_LEVELS:
+            case PD_POSTERIZE:
+                R = map[0][R], G = map[1][G], B = map[2][B];
+                break;
+            case PD_HUESAT: {                   /* the hue turned, the saturation scaled; then lighter or darker */
+                int hh, ss, ll, light = v[2] < -100 ? -100 : v[2] > 100 ? 100 : v[2];
+                if (a % 360 || b != 100) {
+                    to_hsl(R, G, B, &hh, &ss, &ll);
+                    ss = ss * (b < 0 ? 0 : b) / 100;
+                    from_hsl(hh + (a % 360) * 1536 / 360, ss > 255 ? 255 : ss, ll, &R, &G, &B);
+                }
+                if (light > 0)
+                    R += (255 - R) * light / 100, G += (255 - G) * light / 100, B += (255 - B) * light / 100;
+                else if (light < 0)
+                    R = R * (100 + light) / 100, G = G * (100 + light) / 100, B = B * (100 + light) / 100;
+                break;
+            }
             default:                            /* brightness, then contrast about the middle grey */
                 R = (R + a * 255 / 100 - 128) * (100 + b) / 100 + 128;
                 G = (G + a * 255 / 100 - 128) * (100 + b) / 100 + 128;

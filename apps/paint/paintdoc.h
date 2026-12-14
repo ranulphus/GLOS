@@ -76,9 +76,15 @@ int pd_turn_back(int how);
 
 /* Adjustments: the current layer's colours changed in a rectangle (clipped; what is clear stays clear). Invert;
    black and white (each pixel its brightness); sepia; brightness (a: -100 darkest to 100) and contrast (b: -100
-   none to 100 twice as much), together. */
-enum { PD_INVERT = 1, PD_GREY, PD_SEPIA, PD_BRIGHT };
+   none to 100 twice as much), together. pd_adjust_ex takes three values (v), for these and the rest:
+   auto level (each channel stretched so that the darkest of it there is 0 and the lightest 255, a two-hundredth
+   of the pixels at each end left out as stray), hue and saturation (v: the hue turned by -180 to 180 degrees, the
+   saturation 0 to 200 per cent, the lightness -100 to 100), levels (v: what becomes black, 0 to 254; what becomes
+   white, 1 to 255; the gamma in hundredths, 10 to 999: more than 100 lightens the middle) and posterize (v[0]:
+   2 to 64 levels of each channel). */
+enum { PD_INVERT = 1, PD_GREY, PD_SEPIA, PD_BRIGHT, PD_AUTOLEVEL, PD_HUESAT, PD_LEVELS, PD_POSTERIZE };
 void pd_adjust(struct pd_doc *d, int kind, int a, int b, int x, int y, int w, int h);
+void pd_adjust_ex(struct pd_doc *d, int kind, const int *v, int x, int y, int w, int h);
 
 /* Effects: the current layer's pixels in a rectangle (clipped; what is clear stays clear) made from their
    neighbours as they were. Blur (amount: how far, 1 to 12 pixels each way), sharpen, emboss (lit from the top

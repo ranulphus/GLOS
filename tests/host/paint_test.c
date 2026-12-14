@@ -37,6 +37,12 @@ static void check(const char *name, struct pd_doc *d, const char *want)
     }
 }
 
+static unsigned at(struct pd_doc *d, int x, int y)     /* what shows there, made again first */
+{
+    pd_flatten(d, 0, 0, d->w, d->h);
+    return pd_get(d, x, y);
+}
+
 static void is(const char *name, long got, long want)
 {
     if (got != want) {
@@ -548,6 +554,63 @@ int main(void)
     pd_adjust(d, PD_INVERT, 0, 0, 0, 0, 1, 1);
     is("clear stays clear", (long)d->layer[0].px[0], 0);
     pd_free(d);
+
+    {                                           /* the adjustments with three values */
+        int v[3];
+        d = pd_new(2, 1, 0x205000);             /* auto level: each channel by itself; one that is all one value stays */
+        pd_dot(d, 1, 0, 0xA050FF, 1);
+        v[0] = v[1] = v[2] = 0;
+        pd_adjust_ex(d, PD_AUTOLEVEL, v, 0, 0, 2, 1);
+        is("auto level: the darkest", (long)at(d, 0, 0), 0x005000);
+        is("auto level: the lightest", (long)at(d, 1, 0), 0xFF50FF);
+        pd_free(d);
+        d = pd_new(4, 1, 0x406080);
+        pd_dot(d, 0, 0, RED, 1);
+        pd_dot(d, 1, 0, RED, 1);
+        pd_dot(d, 2, 0, RED, 1);
+        v[0] = 120, v[1] = 100, v[2] = 0;       /* hue and saturation: red turned a third of the way round is green */
+        pd_adjust_ex(d, PD_HUESAT, v, 0, 0, 1, 1);
+        is("a third round: green", (long)at(d, 0, 0), 0x00FF00);
+        v[0] = -120;
+        pd_adjust_ex(d, PD_HUESAT, v, 1, 0, 1, 1);
+        is("a third back: blue", (long)at(d, 1, 0), 0x0000FF);
+        v[0] = 0, v[1] = 0;
+        pd_adjust_ex(d, PD_HUESAT, v, 2, 0, 1, 1);
+        is("no saturation: grey", (long)at(d, 2, 0), 0x808080);
+        v[0] = 0, v[1] = 100, v[2] = 0;
+        pd_adjust_ex(d, PD_HUESAT, v, 3, 0, 1, 1);
+        is("nothing asked, nothing changed", (long)at(d, 3, 0), 0x406080);
+        v[2] = -50;
+        pd_adjust_ex(d, PD_HUESAT, v, 2, 0, 1, 1);
+        is("darker by half", (long)at(d, 2, 0), 0x404040);
+        v[2] = 100;
+        pd_adjust_ex(d, PD_HUESAT, v, 2, 0, 1, 1);
+        is("light as can be", (long)at(d, 2, 0), 0xFFFFFF);
+        pd_free(d);
+        d = pd_new(4, 1, 0x808080);             /* levels: 64 black, 192 white; the gamma lightens the middle */
+        pd_dot(d, 1, 0, 0x303030, 1);
+        pd_dot(d, 2, 0, 0xD0D0D0, 1);
+        v[0] = 64, v[1] = 192, v[2] = 100;
+        pd_adjust_ex(d, PD_LEVELS, v, 0, 0, 3, 1);
+        is("levels: the middle stays", (long)at(d, 0, 0), 0x808080);
+        is("levels: under the black point", (long)at(d, 1, 0), 0x000000);
+        is("levels: over the white point", (long)at(d, 2, 0), 0xFFFFFF);
+        v[2] = 200;
+        pd_adjust_ex(d, PD_LEVELS, v, 3, 0, 1, 1);
+        is("levels: a gamma of 2", (long)at(d, 3, 0), 0xB4B4B4);
+        pd_free(d);
+        d = pd_new(3, 1, 0x7F8060);             /* posterize: two levels, then four */
+        v[0] = 2;
+        pd_adjust_ex(d, PD_POSTERIZE, v, 0, 0, 1, 1);
+        is("two levels", (long)at(d, 0, 0), 0x00FF00);
+        v[0] = 4;
+        pd_adjust_ex(d, PD_POSTERIZE, v, 1, 0, 1, 1);
+        is("four levels", (long)at(d, 1, 0), 0x55AA55);
+        d->layer[0].px[2] = 0;
+        pd_adjust_ex(d, PD_POSTERIZE, v, 2, 0, 1, 1);
+        is("clear stays clear", (long)d->layer[0].px[2], 0);
+        pd_free(d);
+    }
 
     is("too large is refused", pd_new(PD_MAX + 1, 1, PAPER) == NULL, 1);
     is("nothing is refused", pd_new(0, 4, PAPER) == NULL, 1);
