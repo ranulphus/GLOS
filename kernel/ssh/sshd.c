@@ -3267,6 +3267,8 @@ static u32 stat_line(char *b, u32 max)
     n += dpmi_stat(b + n, max - n);
     n += (u32)ksnprintf(b + n, max - n, ",\"apps\":");
     n += app_stat(b + n, max - n);
+    n += (u32)ksnprintf(b + n, max > n ? max - n : 0, ",\"shlib\":");       /* (the shared libraries' copies) */
+    n += shlib_stat(b + n, max > n ? max - n : 0);
     n += (u32)ksnprintf(b + n, max > n ? max - n : 0, ",\"temp\":");    /* (the CPU's and a Super-I/O's: no SMBus) */
     n += hwmon_json(b + n, max > n ? max - n : 0);
     n += (u32)ksnprintf(b + n, max > n ? max - n : 0, "}\n");

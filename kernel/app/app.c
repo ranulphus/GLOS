@@ -1735,11 +1735,16 @@ u32 app_stat(char *buf, u32 max)
     const struct app *a;
     u32 n = 0, f = irq_save();
     n += (u32)ksnprintf(buf + n, max - n, "[");
-    for (a = apps; a && n < max; a = a->next)
+    for (a = apps; a && n < max; a = a->next) {
         n += (u32)ksnprintf(buf + n, max - n, "%s{\"id\":%u,\"program\":\"%s\",\"state\":\"%s\",\"psp\":%u,"
-                            "\"held_kb\":%u,\"calls\":%u,\"ticks\":%u,\"irq0\":%u,\"irq13\":%u}", a == apps ? "" : ",",
+                            "\"held_kb\":%u,\"calls\":%u,\"ticks\":%u,\"irq0\":%u,\"irq13\":%u", a == apps ? "" : ",",
                             a->id, a->prog, state_of(a), a->psp, a->ctx ? a->ctx->frames * 4 : 0, a->ncalls,
                             a->thread->ticks, a->nirq[0], a->nirq[13]);
+        if (n < max)
+            n += shlib_stat_ctx(a->ctx, buf + n, max - n);  /* (its shared library: kernel/dpmi/shlib.c) */
+        if (n < max)
+            n += (u32)ksnprintf(buf + n, max - n, "}");
+    }
     irq_restore(f);
     n += (u32)ksnprintf(buf + n, max > n ? max - n : 0, "]");
     return n < max ? n : max;

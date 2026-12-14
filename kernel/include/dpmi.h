@@ -254,6 +254,9 @@ int page_map(u32 handle, u32 off, u32 n, u32 phys, int device);                 
 struct shlib;
 int shlib_call(struct trapframe *tf, u32 n);    /* MODULES' function n (MAP, INFO): the call's answer */
 void shlib_drop(struct dpmi_ctx *c);    /* its context ends: the copy's user gone (freed at none), or its load's own */
+int shlib_name(const struct dpmi_ctx *c, char *out, u32 room); /* "name=GUI ver=1.0 stamp=..." if it maps one: 0 */
+u32 shlib_stat_ctx(const struct dpmi_ctx *c, char *buf, u32 max);       /* glos stat: ,"lib":{...}, or nothing */
+u32 shlib_stat(char *buf, u32 max);     /* glos stat: the copies in memory, a JSON array */
 
 /* rmcall.c */
 struct rmregs {                         /* 0300h's structure ([DPMI0.9]) */

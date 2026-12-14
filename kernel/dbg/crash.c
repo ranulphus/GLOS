@@ -18,6 +18,7 @@
  * wait for the system VM like any of the app's, and other reports may be
  * written meanwhile, so the file is written from a copy of the text. */
 #include "glos/bootinfo.h"
+#include "glos/shlib.h"
 #include "app.h"
 #include "arch.h"
 #include "dpmi.h"
@@ -216,6 +217,14 @@ void crash_report(struct trapframe *tf, const char *why)
             ksnprintf(b + strlen(b), sizeof b - strlen(b), i ? " %04x" : "%04x", w[i]);
     }
     line("stack=%s", n ? b : "?");
+    if (dctx->shlib_lin && !(tf->eflags & FL_VM)) {     /* (EIP or a return address in the shared library's window:
+                                                   its line, for symcrash.py; docs/v1/shared-toolkit-plan.md 11.2) */
+        u32 base = sel_base((u16)tf->cs), in = tf->eip + base - dctx->shlib_lin < GLOS_MOD_SIZE;
+        for (i = 0; wide && i < n && !in; i++)
+            in = st[i] + base - dctx->shlib_lin < GLOS_MOD_SIZE;
+        if (in && shlib_name(dctx, b, sizeof b) == 0)
+            line("lib %s at=%08x", b, GLOS_MOD_AT);
+    }
     seg("cs", tf->cs);
     seg("ds", tf->ds);
     seg("es", tf->es);

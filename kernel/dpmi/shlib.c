@@ -398,6 +398,58 @@ static int info_call(struct trapframe *tf)
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
 
+/* ---- what glos stat and a crash report say */
+
+int shlib_name(const struct dpmi_ctx *c, char *out, u32 room)
+{
+    const struct shlib *s = c->shlib;
+
+    if (!s || !c->shlib_lin)
+        return -1;
+    ksnprintf(out, room, "name=%s ver=%u.%u stamp=%08x", s->name, s->h.major, s->h.minor, s->h.stamp);
+    return 0;
+}
+
+/* The context's library, `,"lib":{...}` (nothing if it maps none): its version, its code's pages still shared, and
+   its own (its data's pages backed so far, and any of the code's it was given a copy of: lin_ro_write). */
+u32 shlib_stat_ctx(const struct dpmi_ctx *c, char *b, u32 max)
+{
+    const struct shlib *s;
+    u32 f = irq_save(), i, n = 0, pte, shared = 0, own = 0;
+
+    if (c && (s = c->shlib) != 0 && c->shlib_lin) {
+        for (i = 0; i < s->ncode + pages(s->h.data + s->h.bss); i++) {     /* (the code's pages, then the data's) */
+            pte = mm_space_get(c->cr3, c->shlib_lin + (i < s->ncode ? i << 12 : GLOS_MOD_PART + ((i - s->ncode) << 12)));
+            if (!(pte & 1))
+                continue;
+            if (pte & MM_MAPPED)
+                shared++;
+            else
+                own++;
+        }
+        n = (u32)ksnprintf(b, max, ",\"lib\":{\"name\":\"%s\",\"ver\":\"%u.%u\",\"shared_kb\":%u,\"own_kb\":%u}", s->name,
+                           s->h.major, s->h.minor, shared * 4, own * 4);
+    }
+    irq_restore(f);
+    return n < max ? n : max;
+}
+
+/* The copies in memory: [{"name","ver","stamp","pages","users"}, ...]. */
+u32 shlib_stat(char *b, u32 max)
+{
+    const struct shlib *s;
+    u32 f = irq_save(), n = (u32)ksnprintf(b, max, "[");
+
+    for (s = copies; s && n < max; s = s->next)
+        n += (u32)ksnprintf(b + n, max - n, "%s{\"name\":\"%s\",\"ver\":\"%u.%u\",\"stamp\":\"%08x\",\"pages\":%u,"
+                            "\"users\":%u}", s == copies ? "" : ",", s->name, s->h.major, s->h.minor, s->h.stamp,
+                            s->ncode + s->ninit, s->users);
+    irq_restore(f);
+    if (n < max)
+        n += (u32)ksnprintf(b + n, max - n, "]");
+    return n < max ? n : max;
+}
+
 int shlib_call(struct trapframe *tf, u32 n)
 {
     if (n == (GLOS_MOD_MAP & 0xFF))
