@@ -221,6 +221,8 @@ int sessions_load(const char *path, struct session *out, int room)
                 snprintf(s->tunnels, sizeof s->tunnels, "%s", v);
         } else if (!strcmp(p, "keepalive"))
             s->keepalive = within(v, 0, 3600, 0);
+        else if (!strcmp(p, "sftp"))
+            s->sftp = within(v, 0, 1, 0);
         else if (!strcmp(p, "log"))
             snprintf(s->log, sizeof s->log, "%s", v);
         else if (!strcmp(p, "speed"))
@@ -267,6 +269,8 @@ int sessions_save(const char *path, const struct session *s, int n)
             fprintf(f, "tunnels = %s\n", s->tunnels);
         if (s->keepalive)
             fprintf(f, "keepalive = %d\n", s->keepalive);
+        if (s->sftp)
+            fprintf(f, "sftp = 1\n");
         if (s->speed)
             fprintf(f, "speed = %d\n", s->speed);
         if (s->frame[0])
@@ -290,7 +294,7 @@ int session_same(const struct session *a, const struct session *b)
 {
     return !strcmp(a->name, b->name) && a->kind == b->kind && a->charset == b->charset && !strcmp(a->host, b->host) && !strcmp(a->user, b->user) && a->port == b->port
            && !strcmp(a->key, b->key) && !strcmp(a->command, b->command) && !strcmp(a->tunnels, b->tunnels)
-           && a->keepalive == b->keepalive && !strcmp(a->log, b->log) && a->speed == b->speed
+           && a->keepalive == b->keepalive && a->sftp == b->sftp && !strcmp(a->log, b->log) && a->speed == b->speed
            && !strcmp(a->frame, b->frame) && a->flow == b->flow && a->colours == b->colours && a->font == b->font && a->lines == b->lines;
 }
 

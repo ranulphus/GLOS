@@ -57,6 +57,7 @@
 
 #include "../shared/sessions.h"
 #include "../shared/termsig.h"
+#include "../shared/rpane.h"
 
 #define LINES 1000
 #define TABS 8
@@ -94,6 +95,9 @@ struct tab {
     unsigned char (*seen)[8];
     int nseen;
     char folder[513];
+    struct gui_widget *split, *pbox;    /* the page: the Files pane's box (folded away until shown), the terminal */
+    struct rpane *rp;                   /* the Files pane, once shown */
+    int pane_wanted;                    /* a saved session's "also open": shown when SSH.EXE says where it is */
 };
 #define TERM_NONCES 256
 
@@ -204,6 +208,8 @@ static void tab_drop(struct tab *t)
 {
     int i, at = (int)(t - tab);
     gfx_off(t);                                 /* (N6e: its picture's buffers) */
+    rpane_free(t->rp);                          /* (its connection closed once its work has ended) */
+    t->rp = NULL;
     free(t->seen);                              /* (the nonces SSH.EXE's words had) */
     t->seen = NULL, t->nseen = 0;
     memset(t->key, 0, sizeof t->key);
@@ -565,6 +571,49 @@ static void rom_back(struct tab *t)
 
 /* A tab more: its terminal (so many lines kept above its screen; 0: the Terminal's thousand), and a shell's
    session at it. NULL if there are eight, or GLOS has no more. */
+/* (2026-12-14, the owner's) The Files pane of a tab: shown on its left (View > Files pane, Ctrl+Shift+E; a saved
+   session's "also open"), connected to where the tab's SSH session is (pinned to the host key it checked), or,
+   with no such session, to a computer the user names. Hidden again by the same command: its connection kept. */
+static char sess_dir[240];                      /* (SSH's folder: the key and the known hosts; set below) */
+
+static void pane_show(struct tab *t, int on)
+{
+    char for_whom[64], far[160];
+    if (!t)
+        return;
+    if (!on) {
+        gui_split_fold(t->split, 1);
+        printf("TERM pane tab=%d hidden\n", t->number);
+        fflush(stdout);
+        return;
+    }
+    if (!t->rp && !(t->rp = rpane_new(t->pbox, win, sess_dir)))
+        return;
+    gui_split_fold(t->split, 0);
+    printf("TERM pane tab=%d shown\n", t->number);
+    fflush(stdout);
+    if (rpane_connected(t->rp))
+        return;
+    snprintf(for_whom, sizeof for_whom, GUI_T("the Files pane of tab %d"), t->number);
+    if (t->far.on) {
+        rpane_connect(t->rp, t->far.host, t->far.port, t->far.user, t->far.keyfile, t->far.hostkey, for_whom);
+    } else {                                    /* (no SSH session said where it is: the user names a computer) */
+        const char *title = gui_term_title(t->grid);
+        char *at, *colon;
+        unsigned port = 22;
+        snprintf(far, sizeof far, "%s", strchr(title, '@') && !strchr(title, ' ') ? title : "");
+        if (!gui_ask(win, GUI_T("Files pane"), GUI_T("The computer, as user@computer (:port after it for another):"),
+                     far, (int)sizeof far) || !(at = strchr(far, '@')) || at == far || !at[1])
+            return;
+        *at++ = 0;
+        if ((colon = strchr(at, ':')) != NULL)
+            *colon++ = 0, port = (unsigned)atoi(colon);
+        rpane_connect(t->rp, at, port, far, "", NULL, for_whom);
+    }
+    if (t->folder[0])
+        rpane_follow(t->rp, t->folder);
+}
+
 /* (2026-12-14, the SFTP pane) SSH.EXE's word in a tab: believed with its tab's MAC and a nonce new to the tab (at
    most TERM_NONCES: then refused aloud), its ssh-end only for the word it names. TERM remote ... lines for the
    tests (the secret and the MAC never printed). */
@@ -630,6 +679,10 @@ static void term_ssh(struct gui_widget *w, const char *word)
     t->far.port = (unsigned)atoi(port);
     memcpy(t->far.n, n, sizeof t->far.n);
     t->far.on = 1;
+    if (t->pane_wanted) {                       /* (a saved session's "also open": now, pinned to the key checked) */
+        t->pane_wanted = 0;
+        pane_show(t, 1);
+    }
     printf("TERM remote tab=%d host=%s port=%u user=%s hostkey=%s\n", t->number, t->far.host, t->far.port,
            t->far.user, t->far.hostkey);
     fflush(stdout);
@@ -641,6 +694,7 @@ static void term_folder(struct gui_widget *w, const char *path)  /* (OSC 7: the 
     if (!t)
         return;
     snprintf(t->folder, sizeof t->folder, "%s", path);
+    rpane_follow(t->rp, t->folder);
     printf("TERM folder tab=%d %s\n", t->number, t->folder);
     fflush(stdout);
 }
@@ -660,7 +714,10 @@ static struct tab *tab_new(int lines)
     else
         snprintf(name, sizeof name, GUI_T("Shell %d"), t->number);
     t->page = gui_tab(strip, name);
-    t->grid = gui_terminal(t->page, lines > 0 ? lines : LINES);
+    t->split = gui_split(t->page, 0, 260);      /* (2026-12-14, the owner's: the Files pane on the tab's left) */
+    t->pbox = gui_vbox(t->split, 2, 2);
+    t->grid = gui_terminal(t->split, lines > 0 ? lines : LINES);
+    gui_split_fold(t->split, 1);                /* (never shown by itself) */
     if (rom_default)                            /* (the owner, 2026-11-30: the Terminal in the card's ROM font
                                                    throughout, the shell's text too, so a DOS program that takes the
                                                    screen changes nothing but what is on it; its colours DOS's) */
@@ -773,6 +830,7 @@ static int nsess;
 static char home[200];                  /* the program's folder */
 static char sess_dir[240], sess_file[300];      /* SSH's folder and SESSIONS.CFG in it ("": nowhere to keep them) */
 static struct gui_window *sdlg;
+static struct gui_widget *ssftp;                /* (2026-12-14) a saved session's "also open the SFTP file explorer" */
 static struct gui_widget *slist, *spages, *skind, *sname, *shost, *sport, *suser, *skey, *scmd, *salive, *slog, *tlist,
                          *tport, *tto, *topen, *scolours, *sfont, *slines, *schars, *sspeed, *sbits, *sparity, *sstop,
                          *sflow;
@@ -909,6 +967,7 @@ static void sess_show(const struct session *k)  /* a session into the fields */
     gui_set_text(scmd, k->command);
     snprintf(n, sizeof n, "%d", k->keepalive);
     gui_set_text(salive, k->keepalive ? n : "");
+    gui_set_checked(ssftp, k->sftp);
     gui_set_text(slog, k->log);
     snprintf(tunnels_now, sizeof tunnels_now, "%s", k->tunnels);
     tun_fill();
@@ -966,7 +1025,7 @@ static int sess_read(struct session *k, int named)
         wrong = GUI_T("The key's file is a path without spaces.");
     else if (!sess_word(scmd, k->command, sizeof k->command, 0))
         wrong = GUI_T("The command is one line.");
-    else if (!sess_number(salive, 1, 3600, &k->keepalive))
+    else if ((k->sftp = gui_checked(ssftp)), !sess_number(salive, 1, 3600, &k->keepalive))
         wrong = GUI_T("Keep alive is a number of seconds up to 3600 (none: no such packets).");
     else if (!sess_word(slog, k->log, sizeof k->log, 1))
         wrong = GUI_T("The log's file is a path without spaces.");
@@ -1088,6 +1147,7 @@ static void sess_open(const struct session *k)
         return;
     sess_command(k, line, sizeof line);
     job_write(t, line, (int)strlen(line));
+    t->pane_wanted = k->sftp && k->kind == SESSION_SSH;    /* (shown when SSH.EXE says where it logged in) */
     printf("TERM connect %s\n", k->name[0] ? k->name : k->host);
     fflush(stdout);
 }
@@ -1256,6 +1316,7 @@ static void sess_dialog(void)
     row = gui_row(form, GUI_T("Keep &alive:"), NULL);
     salive = gui_field(row, 6);
     gui_label(row, GUI_T("seconds"));
+    ssftp = gui_check(form, GUI_T("Also open the SFTP file &explorer"), 0);  /* (the owner's, 2026-12-14) */
     row = gui_row(form, GUI_T("Log &file:"), NULL);
     slog = gui_field(row, 22);
     gui_button(row, GUI_T("Browse..."), sess_button, 18);
@@ -1361,7 +1422,7 @@ static void closing(struct gui_window *w)       /* (the window's close box, Alt+
     gui_quit(0);
 }
 
-enum { C_COPY = 1, C_PASTE, C_CLEAR, C_EXIT, C_ABOUT, C_NEW, C_CLOSE, C_CONNS, C_FIND, C_FIND_NEXT, C_FIND_PREV };
+enum { C_COPY = 1, C_PASTE, C_CLEAR, C_EXIT, C_ABOUT, C_NEW, C_CLOSE, C_CONNS, C_FIND, C_FIND_NEXT, C_FIND_PREV, C_PANE };
 
 /* ---- Find (phase E): text looked for in what the tab shown has kept and shows, with the toolkit's own dialog
    (which stays up beside the terminal: Find next and previous, Match case, Whole words, Regular expressions) and
@@ -1397,7 +1458,10 @@ static void command(struct gui_window *w, int id)
 {
     struct tab *t = tab_shown();
     (void)w;
+    if (t && rpane_command(t->rp, id))          /* (the Files pane's context menu) */
+        return;
     switch (id) {
+    case C_PANE: pane_show(t, !t || gui_split_folded(t->split) != 0); return;
     case C_FIND:
         fr.replace = 0;
         fr.on_find = find_on;
@@ -1548,6 +1612,8 @@ int main(int argc, char **argv)
     gui_menu_item(m, GUI_T("&Find..."), C_FIND, GUI_T("Ctrl+Shift+F"));
     gui_menu_item(m, GUI_T("Find &Next"), C_FIND_NEXT, GUI_T("Ctrl+Shift+G"));
     gui_menu_item(m, GUI_T("Find Pre&vious"), C_FIND_PREV, GUI_T("Ctrl+Shift+H"));
+    m = gui_menu(bar, GUI_T("&View"));
+    gui_menu_item(m, GUI_T("&Files pane"), C_PANE, GUI_T("Ctrl+Shift+E"));     /* (2026-12-14: SFTP, on the left) */
     m = gui_menu(bar, GUI_T("&Help"));
     gui_menu_item(m, GUI_T("&About Terminal"), C_ABOUT, NULL);
     if (rom16) {                                /* the ROM font the tabs' own where the screen has room for 80 by 25

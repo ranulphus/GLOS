@@ -53,6 +53,7 @@ struct session {
     int colours;                        /* a colour scheme (SESSION_COLOURS of them; 0: the theme's) */
     int font;                           /* its text: 0 the theme's size, 1 small, 2 normal, 3 large */
     int lines;                          /* kept above the screen (100 to 20000; 0: the Terminal's own, 1000) */
+    int sftp;                           /* (2026-12-14, the owner's) also open the Files pane (SFTP) with its tab */
 };
 
 #define SESSION_COLOURS 6

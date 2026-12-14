@@ -174,8 +174,8 @@ static void work_fn(struct gui_task *t, void *arg)
                                   w->why, sizeof w->why);
         if (!p->r)
             return;
-        snprintf(w->a, sizeof w->a, "%s", p->follow[0] ? p->follow : remote_home(p->r));
-        /* fall through: its first folder listed */
+        snprintf(w->a, sizeof w->a, "%s", p->follow[0] ? p->follow : remote_home(p->r));   /* (its first folder listed) */
+        /* fall through */
     case W_LIST:
         if (!p->r || (w->err = remote_list(p->r, w->a, gather, w)) != REMOTE_OK)
             snprintf(w->why, sizeof w->why, "%s", p->r ? remote_error(w->err) : "");

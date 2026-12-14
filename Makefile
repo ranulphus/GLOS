@@ -371,10 +371,15 @@ build/host/$(1): $$(wildcard apps/$(1)/*.c apps/$(1)/*.h) $$(GUI_SRCS) sdk/gui/g
 	  tests/host/glosshim.c $$(GUI_SRCS) $$(LIBGLOS_GFX) kernel/lib/png.c $$(CFG_SRCS) $$(CP_SRCS) sdk/config/assoc.c $$(APP_HOST_LIBS_$(1)) -lm
 endef
 # The terminal's ssh (M10): the client for the host too, 32-bit as the rest, its crypto without -Werror.
-APP_HOST_LIBS_term := tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c \
-  apps/shared/termsig.c third_party/tinyssh/crypto_hash_sha256.c sdk/vga/vgapix.c
-APP_LIBS_term := apps/shared/sessions.c apps/shared/termsig.c third_party/tinyssh/crypto_hash_sha256.c
-APP_CFLAGS_term := -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint     # (2026-12-14: termsig's SHA-256)
+APP_HOST_LIBS_term = tests/host/shimshell.c sdk/shell/shell.c sdk/shell/edit.c apps/shared/sessions.c \
+  apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) sdk/vga/vgapix.c build/host/libsshc32.a
+APP_LIBS_term = apps/shared/sessions.c apps/shared/termsig.c apps/shared/rpane.c apps/shared/remote.c $(ARC_SRCS) \
+  build/sdk/libsshc.a build/sdk/libgui.a      # (= not :=: ARC_SRCS is below; libgui again: the pane's tasks)
+APP_DEPS_term := build/sdk/gloswrap.opt tools/wrapcheck.py      # (2026-12-14: the Files pane's worker thread)
+APP_LINK_term := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/TERM.map -Wl,--cref
+APP_AFTER_term := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/TERM.map
+APP_CFLAGS_term := -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint     # (2026-12-14: termsig's SHA-256,
+                                        # libsshc's: the Files pane's SFTP)
 # Archives read and ZIPs written (Files' folders, phase E): the reader and writer, the packer, the loader's unpacker.
 # (7z archives: the LZMA SDK's reader, third_party/lzma, unchanged; arc7z.c is ours between it and arc.c)
 LZMA_SRCS := $(addprefix third_party/lzma/,7zArcIn.c 7zDec.c LzmaDec.c Lzma2Dec.c Bcj2.c Bra.c Bra86.c Delta.c 7zBuf.c 7zStream.c)
