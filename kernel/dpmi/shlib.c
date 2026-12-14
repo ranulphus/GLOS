@@ -1,0 +1,408 @@
+/* Shared libraries (docs/v1/shared-toolkit-plan.md; API 2.32's MODULES): the toolkit's GUI.SHL, read once and
+ * mapped into every program that asks, at its CS base plus GLOS_MOD_AT (include/glos/shlib.h).
+ *
+ * A copy is a file's code and initialised data in frames of their own, kept by name and stamp with a count of
+ * the contexts that map it, and freed when the last of them ends (ctx_destroy -> shlib_drop). MAP reads the file
+ * through the caller's own DOS, as a crash report is written (crash.c's write_file): rm_call INT 21h, nested on
+ * the VM thread, queued to it from an app's thread, or a machine's own DOS. No lock is held across those calls
+ * (a program on the VM thread waiting for an app's half-done load would wait for itself): two loads that meet
+ * both finish, and the second to finish takes the first's copy and frees its own. While a load runs its copy is
+ * its context's (dctx->shlib, not yet published), so a context that ends inside one (its program stopped during
+ * a read) frees it. From the last DOS call to the mapping nothing waits.
+ *
+ * The mapping is mem.c's lin_shared(): the code's frames read-only and MM_MAPPED, the data the context's own,
+ * under its cap. Nothing writes the code for a program: user_wr() refuses a buffer there (ldt.c), and with
+ * CR0.WP any other kernel write meets lin_ro_write, which gives the writer a private copy of the page. */
+#include <string.h>
+
+#include "glos/shlib.h"
+#include "../app/api2int.h"
+#include "app.h"
+#include "arch.h"
+#include "dpmi.h"
+#include "io.h"
+#include "kprintf.h"
+#include "mm.h"
+#include "png.h"
+#include "timer.h"
+#include "vm.h"
+
+#define KEEP 256u                               /* frames left free after a copy's (mem.c's RESERVE) */
+
+struct shlib {
+    struct shlib *next;
+    struct glos_shl_header h;                   /* its file's header */
+    char name[GLOS_SHL_NAME_LEN + 1];
+    u8 published;                               /* on the list; else a load's own, its context's */
+    u32 users;                                  /* contexts mapping it */
+    u32 ncode, ninit;                           /* its frames: the code's, then the initialised data's */
+    u32 frame[];
+};
+
+static struct shlib *copies;                    /* the published ones, the newest first */
+
+static u32 pages(u32 bytes) { return (bytes + 4095) >> 12; }
+
+/* ---- the copies */
+
+static void copy_free(struct shlib *s)
+{
+    u32 i;
+
+    for (i = 0; i < s->ncode + s->ninit; i++)
+        if (s->frame[i])
+            pmm_free(s->frame[i]);
+    kfree(s);
+}
+
+/* A copy for h's payload, its frames zeroed; 0 without memory. */
+static struct shlib *copy_new(const struct glos_shl_header *h, const char *name)
+{
+    u32 n = pages(h->code) + pages(h->data), i;
+    struct shlib *s;
+    u8 *p;
+
+    if (mm_avail_frames() <= n + KEEP || !(s = kmalloc(sizeof *s + n * 4)))
+        return 0;
+    memset(s, 0, sizeof *s + n * 4);
+    s->h = *h;
+    memcpy(s->name, name, strlen(name) + 1);
+    s->ncode = pages(h->code);
+    s->ninit = pages(h->data);
+    for (i = 0; i < n; i++) {
+        if (!(s->frame[i] = pmm_alloc())) {
+            copy_free(s);
+            return 0;
+        }
+        p = kmap(s->frame[i]);
+        memset(p, 0, 4096);
+        kunmap(p);
+    }
+    return s;
+}
+
+/* The published copy of name with that stamp, or 0 (interrupts off). */
+static struct shlib *find(const char *name, u32 stamp)
+{
+    struct shlib *s;
+
+    for (s = copies; s && (strcmp(s->name, name) || s->h.stamp != stamp); s = s->next)
+        ;
+    return s;
+}
+
+void shlib_drop(struct dpmi_ctx *c)
+{
+    struct shlib *s = c->shlib, **pp;
+    u32 f;
+
+    if (!s)
+        return;
+    c->shlib = 0;
+    c->shlib_lin = 0;
+    f = irq_save();
+    if (s->published && --s->users) {
+        irq_restore(f);
+        return;
+    }
+    for (pp = &copies; *pp; pp = &(*pp)->next)
+        if (*pp == s) {
+            *pp = s->next;
+            break;
+        }
+    irq_restore(f);
+    if (s->published)
+        kprintf("GLOS-SHLIB free name=%s ver=%u.%u\n", s->name, s->h.major, s->h.minor);
+    copy_free(s);
+}
+
+/* ---- the file, through the caller's own DOS */
+
+struct rd {
+    struct trapframe *tf;
+    u16 seg;                                    /* the 4 KB DOS block the reads come through, 0 none */
+    s32 fh;                                     /* the file's handle, -1 none */
+    u32 size;
+};
+
+/* One INT 21h with AX, BX, CX, DX, and DS and ES the block: 0, or -1 (r: what DOS gave back). */
+static int dos(struct rd *f, struct rmregs *r, u32 ax, u32 bx, u32 cx, u32 dx)
+{
+    memset(r, 0, sizeof *r);
+    r->eax = ax, r->ebx = bx, r->ecx = cx, r->edx = dx;
+    r->ds = r->es = f->seg;
+    r->flags = 2;
+    if (rm_call(f->tf, r, RM_INT, 0x21, 0, 0) != 0)
+        return -1;
+    return (r->flags & FL_CF) ? -1 : 0;
+}
+
+/* n bytes of the file (4 KB at most) into the block: where they are, or 0 if DOS gave fewer. */
+static const u8 *file_read(struct rd *f, u32 n)
+{
+    struct rmregs r;
+
+    if (dos(f, &r, 0x3F00, (u32)f->fh, n, 0) != 0 || (r.eax & 0xFFFF) != n)
+        return 0;
+    return dl_ptr(f->seg * 16u);
+}
+
+static void file_close(struct rd *f)
+{
+    struct rmregs r;
+
+    if (f->fh >= 0)
+        dos(f, &r, 0x3E00, (u32)f->fh, 0, 0);
+    if (f->seg)
+        dos(f, &r, 0x4900, 0, 0, 0);
+    f->fh = -1;
+    f->seg = 0;
+}
+
+/* NAME.SHL in GLOS's folder opened, its header read into h and checked (its CRC aside): 0, or a GLOS_E_ code with
+   why. file_close() after it either way. */
+static int file_open(struct rd *f, struct trapframe *tf, const char *name, struct glos_shl_header *h,
+                     const char **why)
+{
+    struct rmregs r;
+    char home[80], path[96];
+    const u8 *p;
+    u32 i;
+
+    f->tf = tf;
+    f->seg = 0;
+    f->fh = -1;
+    if (!dctx->machine && !app_cur() && vm.indos && vm_rd8(vm.indos)) {   /* (DOS busy: as crash.c) */
+        *why = "indos";
+        return GLOS_E_REFUSED;
+    }
+    vm_glos_home(home, sizeof home);            /* (GLOS's own folder, whatever its drive) */
+    i = strlen(home);
+    ksnprintf(path, sizeof path, "%s%s%s.SHL", home, i && home[i - 1] == '\\' ? "" : "\\", name);
+    if (dos(f, &r, 0x4800, 0x100, 0, 0) != 0) {
+        *why = "dos-memory";
+        return GLOS_E_MEMORY;
+    }
+    f->seg = (u16)r.eax;
+    for (i = 0; i <= strlen(path); i++)
+        dl_wr8(f->seg * 16u + i, (u8)path[i]);
+    *why = "no-file";
+    if (dos(f, &r, 0x3D40, 0, 0, 0) != 0)      /* (to read, others reading or writing it meanwhile) */
+        return GLOS_E_NOT_FOUND;
+    f->fh = (s32)(r.eax & 0xFFFF);
+    *why = "size";
+    if (dos(f, &r, 0x4202, (u32)f->fh, 0, 0) != 0)
+        return GLOS_E_NOT_FOUND;
+    f->size = (r.edx & 0xFFFF) << 16 | (r.eax & 0xFFFF);
+    if (dos(f, &r, 0x4200, (u32)f->fh, 0, 0) != 0 || !(p = file_read(f, GLOS_SHL_HEADER)))
+        return GLOS_E_NOT_FOUND;
+    memcpy(h, p, sizeof *h);
+    if ((*why = glos_shl_check(h, f->size)) != 0)
+        return GLOS_E_NOT_FOUND;
+    if (strncmp(h->name, name, GLOS_SHL_NAME_LEN)) {
+        *why = "name";
+        return GLOS_E_NOT_FOUND;
+    }
+    return 0;
+}
+
+/* The payload into s's frames (the code's, then the initialised data's), its CRC checked: 0, or why not. */
+static const char *load(struct rd *f, struct shlib *s)
+{
+    u32 total = s->h.code + s->h.data, off, k, crc = 0, at, i, j;
+    const u8 *p;
+    u8 *q;
+
+    for (off = 0; off < total; off += k) {
+        k = total - off < 4096 ? total - off : 4096;
+        if (!(p = file_read(f, k)))
+            return "read";
+        crc = png_crc32(crc, p, k);
+        for (i = 0; i < k; i += j) {
+            at = off + i < s->h.code ? off + i : off + i - s->h.code + (s->ncode << 12);
+            j = 4096 - (at & 0xFFF);
+            if (j > k - i)
+                j = k - i;
+            if (off + i < s->h.code && j > s->h.code - off - i)
+                j = s->h.code - off - i;
+            q = kmap(s->frame[at >> 12]);
+            memcpy(q + (at & 0xFFF), p + i, j);
+            kunmap(q);
+        }
+    }
+    return crc == s->h.crc ? 0 : "crc";
+}
+
+/* ---- MAP and INFO */
+
+/* The name asked for: 1 to 8 letters, digits or _ (capitals made), NUL-ended inside its 12 bytes. 0, or -1. */
+static int name_of(const char *in, char *out)
+{
+    u32 i;
+    char c;
+
+    for (i = 0; i < 12 && in[i]; i++) {
+        c = in[i] >= 'a' && in[i] <= 'z' ? (char)(in[i] - 32) : in[i];
+        if (i == GLOS_SHL_NAME_LEN || !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return -1;
+        out[i] = c;
+    }
+    out[i] = 0;
+    return i ? 0 : -1;
+}
+
+static int refuse(struct trapframe *tf, u32 e, const char *why, const char *need, const char *have)
+{
+    kprintf("GLOS-SHLIB refuse psp=%04x why=%s need=%s have=%s\n", dctx->psp, why, need, have);
+    return a2_fail(tf, e);
+}
+
+static int map_call(struct trapframe *tf)
+{
+    struct glos_mod_map q;
+    struct glos_shl_header h;
+    struct rd f;
+    struct shlib *s = 0, *mine = 0;
+    char name[GLOS_SHL_NAME_LEN + 1], need[24], have[24];
+    const char *why = 0;
+    u32 size, base = sel_base((u16)tf->cs), lin = base + GLOS_MOD_AT, end = GLOS_MOD_AT + GLOS_MOD_SIZE - 1;
+    u32 lo, hi, a = 0, b = sel_limit((u16)tf->cs), t = 0, fl;
+    int e;
+
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < 24 || name_of(q.name, name) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    sel_get_desc((u16)tf->cs, &lo, &hi);
+    if (sel_limit((u16)tf->ds) < b)
+        b = sel_limit((u16)tf->ds);             /* (the shorter limit) */
+    if (dctx->nlv > 1)                          /* (a child in its parent's context: INIT refuses those too) */
+        why = "level", a = 1, b = dctx->nlv;
+    else if (!dctx->bits32 || !(hi & (1u << 22)))
+        why = "16-bit", a = 32, b = 16;
+    else if (base != sel_base((u16)tf->ds) || (lin & 0xFFF))     /* (the same, and on a page: the frames go on pages) */
+        why = "bases", a = base, b = sel_base((u16)tf->ds);
+    else if (b < end)
+        why = "limits", a = end;
+    else if (dctx->shlib)                       /* (one already, or its load under way on another of its threads) */
+        why = "mapped", a = 0, b = dctx->shlib_lin;
+    else if (!lin_is_free(lin, GLOS_MOD_SIZE))
+        why = "window", a = lin, b = 0;
+    if (why) {
+        ksnprintf(need, sizeof need, "%x", a);
+        ksnprintf(have, sizeof have, "%x", b);
+        return refuse(tf, GLOS_E_REFUSED, why, need, have);
+    }
+    ksnprintf(need, sizeof need, "%s-%u.%u", name, q.major, q.minor);
+    q.have_major = q.have_minor = q.at = q.data_at = 0;
+    if ((e = file_open(&f, tf, name, &h, &why)) == 0 && (h.major != q.major || h.minor < q.minor)) {
+        e = GLOS_E_VERSION, why = "version";
+        q.have_major = h.major, q.have_minor = h.minor;
+        a2_wr(tf, &q, sizeof q, size);
+    }
+    if (e) {
+        file_close(&f);
+        if (e == GLOS_E_VERSION)
+            ksnprintf(have, sizeof have, "%u.%u", h.major, h.minor);
+        else
+            memcpy(have, "none", 5);
+        return refuse(tf, e, why, need, have);
+    }
+    fl = irq_save();
+    if ((s = find(name, h.stamp)) != 0) {       /* in memory: this context one of its users from now */
+        s->users++;
+        dctx->shlib = s;
+    }
+    irq_restore(fl);
+    if (!s) {
+        if (!(mine = copy_new(&h, name))) {
+            file_close(&f);
+            return refuse(tf, GLOS_E_MEMORY, "memory", need, "none");
+        }
+        dctx->shlib = mine;                     /* (the context's until published: its end frees it) */
+        t = timer_ticks();
+        why = load(&f, mine);
+        t = timer_ticks() - t;
+    }
+    file_close(&f);
+    if (mine && why) {
+        dctx->shlib = 0;
+        copy_free(mine);
+        return refuse(tf, GLOS_E_NOT_FOUND, why, need, "none");
+    }
+    if (mine) {                                 /* (nothing waits from here) */
+        fl = irq_save();
+        if ((s = find(name, h.stamp)) != 0) {   /* (another load of it finished first: that one, ours freed) */
+            s->users++;
+        } else {
+            s = mine;
+            s->published = 1;
+            s->users = 1;
+            s->next = copies;
+            copies = s;
+        }
+        dctx->shlib = s;
+        irq_restore(fl);
+        if (s != mine)
+            copy_free(mine);
+        else
+            kprintf("GLOS-SHLIB load name=%s ver=%u.%u stamp=%08x pages=%u ms=%u\n", name, h.major, h.minor, h.stamp,
+                    s->ncode + s->ninit, (t * 125) >> 7);
+    }
+    if ((e = lin_shared(lin, s->frame, s->ncode, s->frame + s->ncode, s->ninit, pages(h.data + h.bss))) != 0) {
+        shlib_drop(dctx);
+        return refuse(tf, e == 0x8012 ? GLOS_E_REFUSED : GLOS_E_MEMORY, e == 0x8012 ? "window" : "memory", need,
+                      "none");
+    }
+    dctx->shlib_lin = lin;
+    kprintf("GLOS-SHLIB map psp=%04x base=%08x copy=%08x\n", dctx->psp, base, h.stamp);
+    q.have_major = h.major, q.have_minor = h.minor;
+    q.at = GLOS_MOD_AT, q.data_at = GLOS_MOD_DATA_AT;
+    return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+}
+
+static int info_call(struct trapframe *tf)
+{
+    struct glos_mod_info q;
+    struct glos_shl_header h;
+    struct rd f;
+    const struct shlib *s, *at = 0;
+    const char *why;
+    char name[GLOS_SHL_NAME_LEN + 1];
+    u32 size, fl;
+    int e;
+
+    if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < 16 || name_of(q.name, name) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    memset(&q.flags, 0, sizeof q - __builtin_offsetof(struct glos_mod_info, flags));
+    memset(&h, 0, sizeof h);
+    e = file_open(&f, tf, name, &h, &why);
+    file_close(&f);
+    fl = irq_save();
+    for (s = copies; s; s = s->next)            /* (the file's copy; with no file, the one loaded last) */
+        if (!strcmp(s->name, name)) {
+            q.copies++;
+            if (!at && (e || s->h.stamp == h.stamp))
+                at = s;
+        }
+    if (!e || at) {
+        const struct glos_shl_header *g = e ? &at->h : &h;
+
+        q.flags = (e ? 0 : GLOS_MODF_FILE) | (at ? GLOS_MODF_LOADED : 0);
+        q.major = g->major, q.minor = g->minor, q.stamp = g->stamp;
+        q.code = g->code, q.data = g->data, q.bss = g->bss;
+        q.exports = g->exports, q.imports = g->imports;
+        q.users = at ? at->users : 0;
+    }
+    irq_restore(fl);
+    if (e && !at)
+        return a2_fail(tf, e);
+    return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
+}
+
+int shlib_call(struct trapframe *tf, u32 n)
+{
+    if (n == (GLOS_MOD_MAP & 0xFF))
+        return map_call(tf);
+    if (n == (GLOS_MOD_INFO & 0xFF))
+        return info_call(tf);
+    return a2_fail(tf, GLOS_E_FUNCTION);
+}

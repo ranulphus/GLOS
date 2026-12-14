@@ -487,6 +487,7 @@ static int version(const struct app *a, int in_machine, struct trapframe *tf)
     v.functions[GLOS_AREA_SYS][0] = 0x1F;               /* STAT, KILL, LOG, PROGRAMS, TERMINAL */
     v.functions[GLOS_AREA_SETTINGS][0] = 0xFF;          /* GET, SET, SECTIONS, KEYS, SCHEMA, WATCH, THEME, REGION */
     v.functions[GLOS_AREA_IDLE][0] = 0x0F;              /* TIME, AWAKE, SAVER, POWER */
+    v.functions[GLOS_AREA_MODULES][0] = 0x03;           /* MAP, INFO (2.32) */
     return a2_wr(tf, &v, sizeof v, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, (GLOS_MAJOR << 16) | GLOS_MINOR);
 }
 
@@ -879,6 +880,9 @@ int api2_call(struct trapframe *tf)
         return in_machine ? init_machine(tf) : init(tf);
     if (fn == GLOS_CORE_TICKS)
         return a2_ok(tf, now_ms());
+    if (area == GLOS_AREA_MODULES)              /* (2.32: MAP for any 32-bit program at its level 1, before its INIT
+                                                   too, in the system VM or a machine; INFO for any: shlib.c) */
+        return shlib_call(tf, n);
     if (fn == GLOS_CORE_TIME)
         return time_call(tf);
     if (fn == GLOS_CORE_RANDOM)

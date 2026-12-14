@@ -16,6 +16,7 @@
  * Physical mappings (0800h): linear = physical below 110000h (the identity
  * map) and in the PCI window E0000000h-FFBFFFFFh, uncached; elsewhere at a
  * fresh linear range. */
+#include "glos/shlib.h"
 #include "arch.h"
 #include "ndm.h"
 #include "dpmi.h"
@@ -570,6 +571,55 @@ int lin_alias(u32 lin, const void *kva, u32 size)
     b->level = 1;
     insert(b);
     return 0;
+}
+
+/* lin..+size inside the user region, and none of it the context's (no block there): place() would put it there. */
+int lin_is_free(u32 lin, u32 size)
+{
+    return lin >= USER_BASE && lin + size <= USER_END && lin + size > lin && place(size, lin, 0) == lin;
+}
+
+/* (The shared toolkit, docs/v1/shared-toolkit-plan.md 2.2) A shared library's window at lin, GLOS_MOD_SIZE bytes
+   (free, else 0x8012): from lin its code, the ncode frames at code[], read-only and not the context's
+   (MM_U | MM_MAPPED: every context that maps the copy has the same frames, and release() leaves them); from
+   lin + GLOS_MOD_PART its read-write part, rw pages of the context's own, backed when first touched and under
+   its cap as any of its memory, the first ninit filled now from the copy's frames at init[] (its initialised
+   data, the rest of the last page zero). One BK_HOST block for the whole window: place() never hands it out, no
+   handle reaches it, and lin_free_all() frees its data and leaves the code. 0, or 0x8013 (no memory: the window
+   as it was). */
+int lin_shared(u32 lin, const u32 *code, u32 ncode, const u32 *init, u32 ninit, u32 rw)
+{
+    struct block *b;
+    u32 i, d = lin + GLOS_MOD_PART, bad = 0;
+    void *src;
+
+    if (!lin_is_free(lin, GLOS_MOD_SIZE))
+        return 0x8012;
+    if (!(b = kmalloc(sizeof *b)) || reserve(d, 0, rw) != 0)
+        goto none;
+    for (i = 0; i < ninit && !bad; i++) {       /* (backed as the kernel touches them, lin_fault; none: ucopy fails) */
+        src = kmap(init[i]);
+        bad = ucopy((void *)(d + (i << 12)), src, 4096);
+        kunmap(src);
+    }
+    for (i = 0; i < ncode && !bad; i++)
+        bad = mm_map(lin + (i << 12), code[i], MM_U | MM_MAPPED) != 0;
+    if (bad) {
+        while (i--)
+            mm_unmap(lin + (i << 12));
+        release(d, 0, rw);
+        goto none;
+    }
+    b->handle = 0;
+    b->lin = lin;
+    b->size = GLOS_MOD_SIZE;
+    b->kind = BK_HOST;
+    b->level = 1;
+    insert(b);
+    return 0;
+none:
+    kfree(b);
+    return 0x8013;
 }
 
 int lin_host(u32 lin, u32 size)

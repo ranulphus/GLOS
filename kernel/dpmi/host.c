@@ -495,6 +495,7 @@ static void ctx_destroy(int psp)
     else
         ndm_cache_client_end(c->machine, c);    /* (N6g.6c: its WC rings given back, before DOS frees its blocks) */
     lin_free_all(c);
+    shlib_drop(c);                              /* (after its window's pages: the copy's code may go with it) */
     while (c->dosblks) {                        /* DOS frees the blocks with the program */
         struct dosblk *d = c->dosblks;
         c->dosblks = d->next;

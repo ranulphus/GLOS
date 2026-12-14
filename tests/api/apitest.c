@@ -24,6 +24,8 @@
 #include <pc.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/nearptr.h>
+#include <sys/segments.h>
 #include <stdarg.h>
 #include <ctype.h>
 #include <dpmi.h>
@@ -93,6 +95,77 @@ static void check(const char *name, int ok, const char *fmt, ...)
         fails++;
 }
 
+/* (2.32) MODULES, for any program (pre: "" or a machine's "m-"): INFO; MAP's refusals of a bad name, of limits
+   short of the window, of a window that isn't free (a block of the program's own in it); then MAP itself: no
+   GUI.SHL in GLOS's folder (Loop A until the shared toolkit's S1), GLOS_E_NOT_FOUND through the program's own DOS;
+   with one, the library mapped, a second MAP refused, and its code refused as a GLOS call's buffer, unchanged. The
+   level-2 and 16-bit refusals need a child or a 16-bit program: the shlib suite's. */
+static void modules_case(const char *pre)
+{
+    struct glos_mod_info in;
+    struct glos_mod_map m;
+    __dpmi_meminfo mi;
+    unsigned long base = 0, cs_limit = __dpmi_get_segment_limit(_my_cs());
+    char name[40];
+    int ri, r1, r2, r3, near;
+
+    memset(&in, 0, sizeof in);
+    in.size = sizeof in;
+    strcpy(in.name, "gui");                     /* (any case: GUI.SHL) */
+    ri = glos_call(GLOS_MOD_INFO, &in);
+    snprintf(name, sizeof name, "%smod-info", pre);
+    check(name, ri == GLOS_E_NOT_FOUND || (ri == 0 && (in.flags & GLOS_MODF_FILE) && in.major >= 1 && in.code > 0),
+          "r=%d flags=%x ver=%u.%u code=%u users=%u copies=%u", ri, in.flags, in.major, in.minor, in.code, in.users,
+          in.copies);
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m;
+    m.major = 1;
+    strcpy(m.name, "..\\GUI");
+    r1 = glos_call(GLOS_MOD_MAP, &m);
+    strcpy(m.name, "TOOLONGNM");
+    r2 = glos_call(GLOS_MOD_MAP, &m);
+    in.name[0] = 0;
+    r3 = glos_call(GLOS_MOD_INFO, &in);
+    snprintf(name, sizeof name, "%smod-name", pre);
+    check(name, r1 == GLOS_E_ARGUMENT && r2 == GLOS_E_ARGUMENT && r3 == GLOS_E_ARGUMENT, "r=%d,%d,%d", r1, r2, r3);
+    strcpy(m.name, "GUI");
+    r1 = cs_limit < 0x7F7FFFFFul ? glos_call(GLOS_MOD_MAP, &m) : GLOS_E_REFUSED;  /* (limits as a program has them) */
+    snprintf(name, sizeof name, "%smod-limits", pre);
+    check(name, r1 == GLOS_E_REFUSED, "r=%d cs_limit=%lx", r1, cs_limit);
+    near = __djgpp_nearptr_enable();            /* (CS, DS and its alias to 4 GB, as the shared toolkit's stub opens
+                                                   them) */
+    __dpmi_get_segment_base_address(_my_ds(), &base);
+    memset(&mi, 0, sizeof mi);
+    mi.address = base + GLOS_MOD_AT + 0x200000ul;   /* (a page of the program's own where the library's data goes) */
+    mi.size = 4096;
+    r2 = __dpmi_allocate_linear_memory(&mi, 0);
+    r1 = r2 == 0 ? glos_call(GLOS_MOD_MAP, &m) : -1;
+    if (r2 == 0)
+        __dpmi_free_memory(mi.handle);
+    snprintf(name, sizeof name, "%smod-window", pre);
+    check(name, near && r2 == 0 && r1 == GLOS_E_REFUSED, "near=%d 0504h=%d r=%d at=%lx", near, r2, r1, mi.address);
+    r1 = glos_call(GLOS_MOD_MAP, &m);
+    snprintf(name, sizeof name, "%smod-map", pre);
+    check(name, ri == 0 ? r1 == 0 && m.at == GLOS_MOD_AT && m.data_at == GLOS_MOD_AT + 0x200000u
+                          && m.have_major == in.major
+                        : r1 == GLOS_E_NOT_FOUND, "r=%d info=%d at=%x data_at=%x have=%u.%u", r1, ri, m.at, m.data_at,
+          m.have_major, m.have_minor);
+    if (ri == 0 && r1 == 0) {                   /* (a GUI.SHL there: mapped now, for the program's life) */
+        unsigned char was[64], is[64];
+        struct glos_version *v = (struct glos_version *)GLOS_MOD_AT;     /* (the library's code: read-only, shared) */
+
+        r2 = glos_call(GLOS_MOD_MAP, &m);
+        memcpy(was, (const void *)GLOS_MOD_AT, sizeof was);
+        r3 = glos_version(v);
+        memcpy(is, (const void *)GLOS_MOD_AT, sizeof is);
+        snprintf(name, sizeof name, "%smod-guard", pre);
+        check(name, r2 == GLOS_E_REFUSED && r3 == GLOS_E_ARGUMENT && !memcmp(was, is, sizeof was),
+              "map-again=%d version-into-code=%d same=%d", r2, r3, !memcmp(was, is, sizeof was));
+    }
+    if (near)
+        __djgpp_nearptr_disable();
+}
+
 /* Before INIT: the calls any program may make, and those it may not yet. */
 static void before(void)
 {
@@ -150,7 +223,8 @@ static void before(void)
           && GLOS_HAS(&v, GLOS_CAPTURE_MOUSE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_CAPTURE, 3))
           && GLOS_HAS(&v, GLOS_DEBUG_WRITE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_DEBUG, 3))
           && GLOS_HAS(&v, GLOS_SECRETS_REMOVE) && GLOS_HAS(&v, GLOS_SECRETS_STORE)
-          && GLOS_HAS(&v, GLOS_SECRETS_GRANT) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SECRETS, 6)),
+          && GLOS_HAS(&v, GLOS_SECRETS_GRANT) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SECRETS, 6))
+          && GLOS_HAS(&v, GLOS_MOD_MAP) && GLOS_HAS(&v, GLOS_MOD_INFO) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_MODULES, 2)),
           "major=%u minor=%u build=%s core=%x machine=%x", v.major, v.minor, v.build, v.functions[0][0], v.machine);
     /* 2.6: a card's engine or a DOS-GL window on the desktop is never said without the desktop itself. */
     check("version-desktop", !(v.machine & (GLOS_MACHINE_GPU | GLOS_MACHINE_GLWIN)) || (v.machine & GLOS_MACHINE_DESKTOP),
@@ -162,6 +236,7 @@ static void before(void)
     t = glos_ticks();
     check("ticks-any", t > 0, "ms=%u", t);
     check("post-not-app", glos_call(GLOS_CORE_POST, &p) == GLOS_E_NOT_APP, 0);
+    modules_case("");                           /* (2.32: before INIT, as the shared toolkit's stub asks) */
 }
 
 static void init(void)
@@ -191,7 +266,8 @@ static void calls(void)
     r = glos_call(2, 0);                                /* (1.x's YIELD: a 2.0 app makes 2.0's calls) */
     check("1x-refused", r == GLOS_E_VERSION, "r=%d", r);
     check("unknown-core", glos_call(GLOS_FN(GLOS_AREA_CORE, 200), 0) == GLOS_E_FUNCTION, 0);
-    check("unknown-area", glos_call(GLOS_FN(GLOS_AREA_MODULES, 0), 0) == GLOS_E_FUNCTION, 0);    /* (an area with no calls) */
+    check("unknown-area", glos_call(GLOS_FN(GLOS_AREAS, 0), 0) == GLOS_E_FUNCTION                /* (no such area) */
+          && glos_call(GLOS_FN(GLOS_AREA_MODULES, 2), 0) == GLOS_E_FUNCTION, 0);    /* (MODULES's calls since 2.32) */
     check("unknown-win", glos_call(GLOS_FN(GLOS_AREA_WIN, 200), 0) == GLOS_E_FUNCTION, 0);
     check("yield", glos_yield() == 0, 0);
     memset(&t, 0, sizeof t);
@@ -4091,6 +4167,7 @@ static int machine_mode(int hold)
     v.size = sizeof v;
     r = glos_version(&v);
     check("m-version", r == 0 && v.major == 2 && v.minor == GLOS_MINOR, "r=%d %u.%u", r, v.major, v.minor);
+    modules_case("m-");                         /* (2.32: through the machine's own DOS) */
     check("m-ticks", glos_ticks() > 0, 0);
     memset(&t, 0, sizeof t);
     t.size = sizeof t;

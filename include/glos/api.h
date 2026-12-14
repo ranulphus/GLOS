@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 31           /* (2.31: a file handed to a running app: GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's
+#define GLOS_MINOR 32           /* (2.32: MODULES (12h): MAP, a shared library (the toolkit's GUI.SHL) mapped into the
+                                   caller at GLOS_MOD_AT, its code shared by every program mapping it, its data the
+                                   caller's own; INFO, the library GLOS has (docs/v1/shared-toolkit-plan.md);
+                                   2.31: a file handed to a running app: GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's
                                    `window`; THEME's `box`, a title bar box's side (the toolkit's MDI frames);
                                    2.30: DRAW_GPU's `engine`: GLOS_GPU_ENGINE_OWNED, the engine left to a windowed GL
                                    app across its calls, its ring and WARPs settled before it's taken (W1b);
@@ -132,7 +135,7 @@
 #define GLOS_AREA_DEBUG    0x0F /* a debug channel to a program the caller started (step 12) */
 #define GLOS_AREA_CAPTURE  0x10 /* a child's pixels and input (step 12) */
 #define GLOS_AREA_SECRETS  0x11 /* the secrets store (step 13) */
-#define GLOS_AREA_MODULES  0x12 /* (no calls in 2.0: DXE3 modules are each program's own) */
+#define GLOS_AREA_MODULES  0x12 /* (2.32) shared libraries, mapped once (DXE3 modules stay each program's own) */
 #define GLOS_AREAS         0x13
 
 /* ---- errors (EAX, the carry flag set) */
@@ -1841,6 +1844,54 @@ struct glos_secrets_grant {
     unsigned program, name;     /* texts (NUL-ended) */
     unsigned allow;             /* 1: may use it; 0: no more */
 };
+
+/* ================================================================== MODULES (12h): shared libraries (2.32)
+ *
+ * A shared library (GLOS's own format, include/glos/shlib.h; the toolkit's GUI.SHL) is linked at one segment
+ * offset, GLOS_MOD_AT, and MAP puts it there in the caller's own address space: at the caller's CS base plus
+ * GLOS_MOD_AT its code (read-only, the same frames in every program that maps the same copy), 2 MB after that
+ * its data (the caller's own: the initialised part copied in, the rest zero and backed when first touched). GLOS
+ * reads the file (GLOS's folder's NAME.SHL) through the caller's own DOS the first time, and keeps the copy
+ * while any program maps it; it is the program's until it ends. The library's code can't be a buffer for a GLOS
+ * call: one there is refused (GLOS_E_ARGUMENT), never written.
+ *
+ * MAP is for any 32-bit program at its own level (not a child inside its parent's memory), an app or not yet
+ * one, in the system VM or a machine. GLOS_E_REFUSED: a 16-bit program, a child, CS and DS with different bases
+ * (or one not on a page), a CS or DS limit short of the window's end (GLOS_MOD_AT + 4 MB - 1: the
+ * program opens its limits first), the window not free, a library mapped already, DOS busy (InDOS set: a call
+ * from inside DOS, as a crash report's file is refused then). GLOS_E_VERSION: the library
+ * is another major or an older minor than asked (have_major, have_minor say which it is). GLOS_E_NOT_FOUND: no
+ * such file, or one GLOS can't use (its header or its CRC wrong: GLOS's log says why). GLOS_E_MEMORY. */
+#define GLOS_MOD_MAP  GLOS_FN(GLOS_AREA_MODULES, 0)     /* struct glos_mod_map: the library into the caller */
+#define GLOS_MOD_INFO GLOS_FN(GLOS_AREA_MODULES, 1)     /* struct glos_mod_info: the library GLOS has; any program */
+#define GLOS_MOD_AT   0x7F400000u                       /* (include/glos/shlib.h's, the same) */
+
+struct glos_mod_map {
+    unsigned size;
+    char name[12];              /* the library: 1 to 8 letters, digits or _, NUL-ended ("GUI": GLOS's GUI.SHL) */
+    unsigned major, minor;      /* the version needed: the same major, this minor or later */
+    unsigned have_major;        /* -> the library's version (with GLOS_E_VERSION too) */
+    unsigned have_minor;
+    unsigned at;                /* -> its code's offset in the caller's segments: GLOS_MOD_AT */
+    unsigned data_at;           /* -> its data's: GLOS_MOD_AT + 2 MB */
+};
+
+/* INFO: what MAP would map now, from the file's header (GLOS_MODF_FILE); with no file, the copy in memory loaded
+   last (GLOS_MODF_LOADED alone). GLOS_E_NOT_FOUND: neither. */
+struct glos_mod_info {
+    unsigned size;
+    char name[12];              /* as MAP's */
+    unsigned flags;             /* -> GLOS_MODF_ */
+    unsigned major, minor;      /* -> its version */
+    unsigned stamp;             /* -> its build's stamp: which copy it is */
+    unsigned code, data, bss;   /* -> its parts' bytes: code, initialised data, zeroed data */
+    unsigned exports, imports;  /* -> its jump table's slots, its import table's entries */
+    unsigned users;             /* -> programs mapping that copy now (0: none, or not in memory) */
+    unsigned copies;            /* -> copies of the library in memory, all versions (an older one stays while
+                                   programs started before an update use it) */
+};
+#define GLOS_MODF_FILE   1      /* what is said is GLOS's folder's file's header */
+#define GLOS_MODF_LOADED 2      /* a copy with that stamp is in memory */
 
 /* ================================================================== SETTINGS (0Ch): GLOS.CFG, the theme, the region
  *

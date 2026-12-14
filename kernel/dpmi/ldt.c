@@ -7,6 +7,7 @@
  * a code or data segment of DPL 3: no gates, no system segments. The base
  * is not checked: a segment over the kernel's addresses still meets its
  * supervisor-only pages. */
+#include "glos/shlib.h"
 #include "arch.h"
 #include "dpmi.h"
 #include "io.h"
@@ -232,10 +233,15 @@ int user_rd(u16 sel, u32 off, void *dst, u32 n)
     return ucopy(dst, (const void *)lin, n) ? -1 : 0;
 }
 
+/* (A buffer touching the context's shared library's code is refused before a byte is written: those frames are
+   every program's that maps the copy. CR0.WP would fault the write and fail it too, but only part way through;
+   docs/v1/shared-toolkit-plan.md 11.3.) */
 int user_wr(u16 sel, u32 off, const void *src, u32 n)
 {
     u32 lin;
     if (sel_lin(sel, off, n, &lin) != 0 || !user_range(lin, n))
+        return -1;
+    if (dctx->shlib_lin && lin < dctx->shlib_lin + GLOS_MOD_PART && lin + n > dctx->shlib_lin)
         return -1;
     return ucopy((void *)lin, src, n) ? -1 : 0;
 }

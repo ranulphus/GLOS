@@ -152,6 +152,8 @@ struct dpmi_ctx {
     struct app *app;                    /* a GLOS app's context (kernel/app/app.c), or 0: a session's */
     u8 no_app;                          /* glos run --app was refused for it: not asked again */
     u8 oom_warned;                      /* GLOS-WARN dpmi-no-memory said once for it (mem.c lin_fault) */
+    struct shlib *shlib;                /* the shared library it maps (shlib.c), or the copy its MAP is loading */
+    u32 shlib_lin;                      /* where: its window's linear address (CS base + GLOS_MOD_AT); 0 until mapped */
 };
 
 struct app;
@@ -242,8 +244,16 @@ int phys_unmap(u32 lin);
 int win_map(const void *kmem, u32 bytes, u32 *lin);     /* a window's pixels into the context (app/api.c) */
 int lin_reserve(u32 bytes, u32 *lin);                   /* addresses with nothing behind them yet (gpu.c) */
 int lin_host(u32 lin, u32 size);        /* host memory in the context: committed, no handle */
+int lin_is_free(u32 lin, u32 size);     /* 1: in the user region, no block of the context's there */
+int lin_shared(u32 lin, const u32 *code, u32 ncode, const u32 *init, u32 ninit, u32 rw);
+                                        /* a shared library's window (shlib.c): 0, or a DPMI error */
 int page_attr(u32 handle, u32 off, u32 n, u16 *attr, int set, u32 *done);      /* 0506h/0507h */
 int page_map(u32 handle, u32 off, u32 n, u32 phys, int device);                 /* 0508h/0509h */
+
+/* shlib.c: shared libraries (docs/v1/shared-toolkit-plan.md; API 2.32's MODULES) */
+struct shlib;
+int shlib_call(struct trapframe *tf, u32 n);    /* MODULES' function n (MAP, INFO): the call's answer */
+void shlib_drop(struct dpmi_ctx *c);    /* its context ends: the copy's user gone (freed at none), or its load's own */
 
 /* rmcall.c */
 struct rmregs {                         /* 0300h's structure ([DPMI0.9]) */
