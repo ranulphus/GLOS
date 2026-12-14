@@ -345,12 +345,13 @@ host-test-run: build/host/libpdfbr32.a
 	@# The shared toolkit (docs/v1/shared-toolkit-plan.md; steps S0, S1): the library and the stub built (make shlib, with
 	@# DJGPP's tools); the tree held to its lists and structures (sdk/gui/exports.list, imports.list, abi.txt; the imports
 	@# against build/sdk's objects when they are built and fresh) and the library's link to the plan; the check's own
-	@# cases on copies (tests/host/shlib: the lists', the link's, the stub's); GUI.SHL's header read with
-	@# include/glos/shlib.h and doctored copies refused, its sizes printed (tests/host/shlib_test.c).
+	@# cases on copies (tests/host/shlib: the lists', the link's, the fallbacks', the stub's); GUI.SHL's header read
+	@# with include/glos/shlib.h and doctored copies refused, its sizes printed, and the library's start filling an
+	@# older app's slots with fallbacks (tests/host/shlib_test.c, with sdk/gui/shlib.c).
 	@$(MAKE) -s shlib
 	@python3 tools/mkshlib.py --check && python3 tests/host/shlib/shlib_test.py build/host/shlib
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shlib_test tests/host/shlib_test.c \
-	  && build/host/shlib_test build/sdk/GUI.SHL
+	  sdk/gui/shlib.c && build/host/shlib_test build/sdk/GUI.SHL
 
 # The toolkit (sdk/gui, M9) and the apps on the host, against tests/host/glosshim.c: each test script
 # (tests/gui/NAME.txt) run at 8, 16 and 32 bits, its shots written to build/host/gui/ (the goldens Loop A's
@@ -1565,11 +1566,12 @@ build/sdk/libgui.a: $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos
 # -fdata-sections (each exported variable a section of its own, which sdk/gui/shlib.ld puts at its place), and
 # sdk/gui/shlib.c. tools/mkshlib.py generates the tables and the link's fragments from sdk/gui/exports.list and
 # imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; no app links the
-# stub yet (S3).
+# stub yet (S3). (The plan's "As built (S1)" says what was decided on the way.)
 SHLIB_DIR := build/sdk/shlib
 SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(foreach f,$(LIBGLOS_GFX),$(SHLIB_DIR)/gfx/$(basename $(notdir $(f))).o) \
-              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS)) $(SHLIB_DIR)/shlib.o
+              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS)) $(SHLIB_DIR)/shlib.o \
+              $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c))
 shlib: build/sdk/GUI.SHL build/sdk/libguis.a
 $(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
 	@mkdir -p $(dir $@)
@@ -1583,6 +1585,11 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 $(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
+# (the libglos imports' fallbacks, sdk/gui/fb/NAME.c: the library's own __gui_fb_NAME over glos_call, the app's; none
+# yet: only an import after 1.0 names one, tools/mkshlib.py)
+$(SHLIB_DIR)/fb/%.o: sdk/gui/fb/%.c include/glos/glos.h include/glos/api.h
+	@mkdir -p $(dir $@)
+	$(Q)$(DJCC) -O2 -Wall -Wextra -Werror -fdata-sections -Iinclude -c -o $@ $<
 # (the library's start runs before its imports are there: nothing in it may become a call of memcpy)
 $(SHLIB_DIR)/shlib.o: sdk/gui/shlib.c
 	@mkdir -p $(dir $@)

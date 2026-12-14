@@ -15,11 +15,15 @@ the tree), and runs mkshlib.py on it:
   - --write-abi refuses gui_file_opts grown and leaves abi.txt as it was;
   - a field that takes the front of gui_widget's spare words is taken by --write-abi; one at their end is refused;
   - with the tree's objects built and fresh (build/sdk/libgui.a, libglos.a: copied with their sources, their times
-    kept), an import the toolkit calls taken out of the list fails --check until --append-imports puts it back.
+    kept), an import the toolkit calls taken out of the list fails --check until --append-imports puts it back (at
+    the list's end); an import it doesn't call fails --check until marked reserved.
 Step S1's (the library's link, with the objects make shlib built, by tools/mkshlib.py --link on copies):
   - the tree's GUI.COF has 1.0's slots and variables at 1.0's places (PLACES_1_0, never changed);
   - an import after 1.0 with libc's fallback links: the library's minor is 1.1, its fallback table has libc.a's copy
     of the function past 1.0's imports;
+  - one with libglos's fallback (glos_notify 1.1) is refused with no __gui_fb_glos_notify among the objects, and links
+    with fb_glos_notify.c's (the library's own code over glos_call, the reserved import): the table's last entry is
+    it, its one call glos_call's import stub, `jmp *` the app's slot;
   - --link refuses: a fallback that reads the C library's state (strtod: errno); an import taken out of the list (an
     undefined symbol); a constructor; a member of an archive other than libgcc's (the C library's);
   - GUITEST links with build/sdk/libguis.a in place of libgui.a: its toolkit calls and variables at the library's
@@ -226,11 +230,22 @@ def main():
                                  r"list: run tools/mkshlib\.py --append-imports", nb)
         rc, out = run(root, "--append-imports")
         new = open(os.path.join(root, "sdk/gui/imports.list")).read()
-        if rc != 0 or new != open(os.path.join(ROOT, "sdk/gui/imports.list")).read():
-            bad("objects --append-imports", "should have put glos_windows back as it was (exit %d)" % rc, out)
+        want = open(os.path.join(ROOT, "sdk/gui/imports.list")).read().replace("glos_windows            1.0\n", "") \
+            + "glos_windows            1.0\n"
+        if rc != 0 or new != want:
+            bad("objects --append-imports", "should have put glos_windows back at the list's end (exit %d)" % rc, out)
         else:
             print("shlib_test: objects --append-imports: " + out[-2].split("imports.list: ")[1])
         passes("objects appended", root, nb)
+
+        # (an import the toolkit doesn't call: refused unless reserved, as glos_call is)
+        root = tree(work, "unused", objects=True)
+        with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
+            f.write("strnlen                 1.0\n")
+        refused("unused", root, r"imports\.list:\d+: strnlen is listed, but the toolkit doesn't call it \(nm -u of its "
+                                r"objects\): mark it reserved", nb)
+        edit(root, "sdk/gui/imports.list", "strnlen                 1.0\n", "strnlen                 1.0     reserved\n")
+        passes("unused, reserved", root, nb)
 
     link_cases(work)
     print("shlib_test: %d failures" % failures)
@@ -248,7 +263,7 @@ def link_inputs():
     out = []
     for line in open(path, errors="replace"):
         f = line.split(None, 1)
-        if f and f[0] == "LOAD" and f[1].strip().endswith(".o") and not re.search(r"/(jtab|imps)\.o$|/fb/", f[1]):
+        if f and f[0] == "LOAD" and f[1].strip().endswith(".o") and not re.search(r"/(jtab|imps)\.o$|/libcfb/", f[1]):
             out.append(f[1].strip())
     return out
 
@@ -312,12 +327,56 @@ def link_cases(work):
         syms = mkshlib.link_symbols(dj, cof)
         head = open(shl, "rb").read(64)
         table, fb = syms.get("___gui_imp_fallback", (0, None))[1], syms.get("___gui_fb_strnlen", (0, None))[1]
-        got = [word(data, secs, table + 4 * i) for i in (0, 98, 99)] if table else []
-        if head[16:20] != bytes([1, 0, 1, 0]) or head[40:44] != (100).to_bytes(4, "little") or fb is None or \
-                got != [0, 0, fb]:
+        n = int.from_bytes(head[40:44], "little")
+        got = [word(data, secs, table + 4 * i) for i in (0, n - 2, n - 1)] if table else []
+        if head[16:20] != bytes([1, 0, 1, 0]) or n != 101 or fb is None or got != [0, 0, fb]:
             bad("fallback", "GUI.SHL %r, fallbacks %r, __gui_fb_strnlen %r" % (head[16:20], got, fb), out)
         else:
-            print("shlib_test: fallback: 1.1, 100 imports, strnlen's fallback libc.a's copy at %08x" % fb)
+            print("shlib_test: fallback: 1.1, 101 imports, strnlen's fallback libc.a's copy at %08x" % fb)
+
+    # (an import after 1.0 with libglos's fallback: the library's own code over glos_call, the reserved import)
+    root = lib_tree(work, "fallback-libglos")
+    with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
+        f.write("glos_notify             1.1     libglos\n")
+    refused("fallback-libglos, none written", root, r"imports\.list:\d+: glos_notify's fallback is libglos: the "
+                                                     r"library's own __gui_fb_glos_notify .* is in none of its objects",
+            *link(root, objs), cmd="--link")
+    fbo = os.path.join(root, "fb_glos_notify.o")
+    dj.run("gcc", ["-O2", "-Wall", "-Wextra", "-Werror", "-fdata-sections", "-I" + os.path.join(ROOT, "include"),
+                   "-c", "-o", fbo, os.path.join(HERE, "fb_glos_notify.c")], "fb_glos_notify.c")
+    rc, out = run(root, "--link", *link(root, objs, fbo))
+    if rc != 0:
+        bad("fallback-libglos", "--link refused it (exit %d)" % rc, out)
+    else:
+        cof, shl = os.path.join(root, "build/sdk/GUI.COF"), os.path.join(root, "build/sdk/GUI.SHL")
+        data, secs = mkshlib.coff(cof)
+        syms = mkshlib.link_symbols(dj, cof)
+        head = open(shl, "rb").read(64)
+        n = int.from_bytes(head[40:44], "little")
+        val = {k: syms.get(k, (None, None))[1] for k in ("___gui_imp_fallback", "___gui_fb_glos_notify", "_glos_call",
+                                                        "___imp_glos_call")}
+        table = val["___gui_imp_fallback"] or 0
+        got = [word(data, secs, table + 4 * i) for i in range(n - 2, n)] if table else []
+        stub = word(data, secs, val["_glos_call"]) if val["_glos_call"] else None
+        dis = dj.run("objdump", ["-d", "--start-address=0x%x" % (val["___gui_fb_glos_notify"] or 0),
+                                 "--stop-address=0x%x" % ((val["___gui_fb_glos_notify"] or 0) + 0x80), cof], "objdump")
+        calls = re.findall(r"call\s+([0-9a-f]+) <(\w+)>", dis)
+        wrong = []
+        if head[16:20] != bytes([1, 0, 1, 0]) or n != 101:
+            wrong.append("GUI.SHL is %d.%d with %d imports, not 1.1 with 101" % (head[16], head[18], n))
+        if got != [0, val["___gui_fb_glos_notify"]]:
+            wrong.append("the fallbacks' table ends %r, not glos_call's 0 and __gui_fb_glos_notify's %r" % (
+                got, val["___gui_fb_glos_notify"]))
+        if stub is None or stub & 0xFFFF != 0x25FF or word(data, secs, val["_glos_call"] + 2) != val["___imp_glos_call"]:
+            wrong.append("glos_call in the library isn't `jmp *___imp_glos_call`")
+        if [c[1] for c in calls] != ["_glos_call"]:
+            wrong.append("__gui_fb_glos_notify calls %s, not glos_call's import alone" % calls)
+        if wrong:
+            bad("fallback-libglos", "; ".join(wrong), out)
+        else:
+            print("shlib_test: fallback-libglos: 1.1, 101 imports, glos_notify's fallback __gui_fb_glos_notify at %08x "
+                  "(the library's own), its call to glos_call's import stub (jmp *%08x, the app's slot)"
+                  % (val["___gui_fb_glos_notify"], val["___imp_glos_call"]))
 
     root = lib_tree(work, "fallback-state")
     with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:

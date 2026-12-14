@@ -1,9 +1,11 @@
 # The shared toolkit's imports (docs/v1/shared-toolkit-plan.md 4): the C library's and libglos's functions the
 # library calls, each through a slot the app fills from its own link, in this order. APPEND ONLY. An import that
-# came after 1.0 names its fallback (libc: the C library's own, linked into the library; libglos: a renamed copy of
-# libglos's wrapper), which the library fills in for an app older than it. Made from the toolkit's objects' nm -u
-# by tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it.
-# NAME                  MINOR   FALLBACK
+# came after 1.0 names its fallback, which the library fills in for an app older than it: libc (the C library's own
+# function, a renamed copy linked into the library) or libglos (the library's own code: __gui_fb_NAME in
+# sdk/gui/fb/NAME.c, written over glos_call, the app's). One the toolkit's objects don't call is marked reserved, its
+# slot kept for fallbacks and later code (glos_call). Made from the toolkit's objects' nm -u by
+# tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it.
+# NAME                  MINOR   FALLBACK|reserved
 abort                   1.0
 atoi                    1.0
 calloc                  1.0
@@ -103,3 +105,4 @@ glos_ticks              1.0
 glos_wait               1.0
 glos_window             1.0
 glos_windows            1.0
+glos_call               1.0     reserved

@@ -691,3 +691,59 @@ colour.c's square on demand) to be done now.
   programs (6.6 MB of 27.5 MB on disk; the crash reports' symbols come from a .SYM beside the build, not the
   installed EXE), and colour.c's 64 KB square allocated only while the colour dialog is open (64 KB in every
   running app today). Both can be done now, on their own.
+
+## As built (S1, 2026-12-14)
+
+Step S1 on branch shlib-s1: `make shlib` (in `make all`) builds `build/sdk/GUI.SHL`, `GUI.COF` (with `GUI.map`) and
+`build/sdk/libguis.a`; no app links the stub yet. What the plan left open or got wrong, and what was decided:
+
+1. **libglos's fallbacks are the library's own code, over an imported `glos_call`.** 4.3's "a copy of a thin glos_*
+   wrapper, renamed" can't link: every wrapper is in `glos.o`, whose copy calls DJGPP's DPMI functions and `getenv`
+   and reads `__djgpp_base_address` and `__djgpp_ds_alias`, the app's C library and crt0 (tried: `glos_notify 1.1
+   libglos` refused for exactly those). Decided (GLOS session): `glos_call` is an import of 1.0, the list's last
+   (import 99, so 0-98 kept their order), marked `reserved` in `imports.list`: the toolkit's objects don't call it yet,
+   and `tools/mkshlib.py --check` accepts a reserved import they don't call while it refuses any other unused import
+   (and, as before, any missing one). A libglos fallback is `__gui_fb_NAME` in `sdk/gui/fb/NAME.c`, built into the
+   library by `make shlib`, written over `glos_call` (in the library, the import stub: the app's own libglos, its
+   entry and state). `--link` refuses an import of libglos after 1.0 whose `__gui_fb_NAME` is in no object. A libc
+   fallback stays a renamed copy of the `libc.a` member, refused if it reads or calls anything but imports, libgcc's
+   and the toolkit's (`strtod`: `errno` and the rest). Shown working: `tests/host/shlib/shlib_test.py`'s
+   fallback-libglos links `glos_notify 1.1 libglos` with `tests/host/shlib/fb_glos_notify.c` (the fallback table's
+   last entry is it, its one call `glos_call`'s stub, `jmp *` the app's slot), and `tests/host/shlib_test.c` runs
+   `sdk/gui/shlib.c`'s `__gui_lib_start` on the host: a 1.0 app's missing import gets the fallback.
+2. **The stub's import table links every C library import into every shared app.** `__gui_imports[]` names all 47
+   (fopen, sscanf, qsort, localtime, mktime ...), so each is linked whether the app uses it or not. A trial CALC
+   linked with the stub: 409,104 bytes against 612,810 static (code 200,216 against 409,624). 8.1's "the stub,
+   about 1.5 KB each" undercounts the smaller apps' share; recorded, not changed: S3 and S4 measure the real apps.
+3. **Slot 0 and the jump table's place.** 4.3 has slot 0 as `__gui_lib_start`; 2.1 puts the jump table after the
+   read-only exports' 4 KB ("the design in brief" says at the code's start). Built as 2.1: the jump table at
+   7F401000h, slot 0 `__gui_lib_start`, `exports.list`'s functions from slot 1 in its order (its head says so now).
+   The header's `exports` counts slot 0: 488.
+4. **Fixed places for the exported variables.** Each is a section of its own (the library's objects are compiled with
+   `-fdata-sections`), put by `sdk/gui/shlib.ld`'s generated `ro.ld` and `rw.ld` at its place: the end of the room of
+   the one before it in the list (its part), aligned to 32, with the room `tools/mkshlib.py`'s `VAR_ROOM` keeps for
+   it: `gui_theme` 1 KB (5.2), each `gfx_font` 64 bytes (a grow-at-end structure, twice its 32), the rest their size.
+   A room is never changed once listed; `shlib_test.py` pins 1.0's places (`gfx_fmt8` 7F400000h ... `gfx_font_mono`
+   7F400400h; `gui_theme` 7F600000h, `gui_font` 7F600400h, `gui_bold` 7F600420h, `gui_mono` 7F600440h).
+5. **`gui_widget`'s spare words, and taking them.** `unsigned spare[8]` at its end (136 bytes, was 104). S0's check
+   would have refused a field taking a spare word (a member "gone", a new one "inside"); `--check` and `--write-abi`
+   now take new fields from the spare array's front (it as much shorter, its end where it was), and refuse its end.
+   Cost: the toolkit's own classes' fields moved 32 bytes on, past one-byte displacements: libgui.a's code +5,104
+   bytes (328,028 to 333,132), CALC.EXE +3,072.
+6. **The library's objects are a second compile,** as libgui.a's and libglos's sources are built, plus
+   `-fdata-sections` (`build/sdk/shlib/{gui,gfx,cp,fb}`, pattern rules), not libgui.a's objects themselves.
+7. **Figures that moved.** The toolkit's bss is 36,304 bytes, not 101,876 (colour.c's square is allocated on demand
+   already), so 8.2's per-app part is about 39 KB at most (data 2.5 KB with the rw exports and import table, bss 36
+   KB) plus its page table, and its "today" column smaller by the same; S4 counts frames. MODULES comes with S2 as
+   API 2.32, not 2.28 (5.1).
+8. **Building and testing.** `make all` needs DJGPP's tools (`make shlib`); `make host-test-run` runs `make shlib` in
+   the dev container first (DJGPP is there, as S0's check already needed).
+
+Also: the header is `include/glos/shlib.h`'s `struct glos_shl_header` (b8deb09a); `tools/mkshlib.py` takes its
+offsets from the struct's DWARF and its constants from DJGPP's preprocessor. The stamp is 32 bits of SHA-1 of the
+name, version and payload: the same bytes are the same copy, any other build another. MAP is behind a named hook
+in `sdk/gui/stub.c` (`gui_stub_has_map`, `gui_stub_map`, `TODO(S2)`), which says "no MAP" until S2.
+
+**Sizes (S1):** GUI.SHL 1.0 410,656 bytes: code 408,080, data 2,512, bss 36,304 (payload 410,592); 488 slots, 100
+imports. GUI.COF 542,267 bytes. libguis.a 32,654 bytes (abs.o's 500 absolute symbols, most of it). GUITEST linked
+with the stub: 416,020 bytes.

@@ -29,7 +29,7 @@ Options:
   --djgpp PREFIX     DJGPP's cross toolchain (default: $DJGPP_PREFIX, else ~/.local/opt/djgpp-gcc1220)
   --minor 1.N        the minor appended entries came in (default: the lists' latest; never older than that)
   --fallback KIND    (--append-imports) each import appended after 1.0: libc (the C library's own function, linked
-                     into the library privately) or libglos (a renamed copy of libglos's wrapper); plan 4.3
+                     into the library privately) or libglos (the library's own code over glos_call); plan 4.3
   --base REV         the lists' order is compared with their copies at the merge base of HEAD and REV (default
                      origin/main): the base's entries must start the list unchanged (append only)
   --base-dir DIR     ... with DIR/exports.list and DIR/imports.list instead
@@ -46,7 +46,8 @@ What --check holds the tree to:
   imports  each is a function: the C library's (code in libc.a, not data such as errno or __dj_ctype_flags) or
            one libglos declares (include/glos); not libgcc's (linked into the library); not an export; one that
            came after 1.0 names its fallback; the base's entries start the list; and, with fresh objects, every
-           undefined symbol of the toolkit's objects (nm -u, less what they define and libgcc's) is listed
+           undefined symbol of the toolkit's objects (nm -u, less what they define and libgcc's) is listed, and
+           every import listed is one of them or marked reserved (kept for fallbacks and later code: glos_call)
   abi      every structure gui.h defines or declares is in abi.c, each with its rule; abi.c's layouts, read from
            the DWARF DJGPP's gcc -g writes, are abi.txt's exactly. A difference 5.4's rules allow says to run
            --write-abi; one they don't names the rule. The rules:
@@ -87,6 +88,7 @@ LIBGLOS_IN_HEADERS = {"cp_active"}         # (... and of those, libglos's: the t
 ROOM = {"glos_theme": 1024}                 # a structure's room in the library (gui_theme's 1 KB, plan 5.2)
 RULE = ("grow-at-end", "filled-by-callback", "frozen")          # in growing strictness; and "opaque"
 FALLBACKS = ("libc", "libglos")
+RESERVED = "reserved"           # (imports.list) an import kept though the toolkit's objects don't call it (glos_call)
 FIRST = (1, 0)
 KIND_OF_EXPORT = ("function", "variable rw", "variable ro")
 
@@ -258,8 +260,9 @@ def header_structs(root):
 # ---- the lists
 
 class Entry:
-    def __init__(self, no, name, kind, minor, fallback=None):
+    def __init__(self, no, name, kind, minor, fallback=None, reserved=False):
         self.no, self.name, self.kind, self.minor, self.fallback = no, name, kind, minor, fallback
+        self.reserved = reserved
 
 
 def read_list(path, imports, rep, label):
@@ -277,14 +280,16 @@ def parse_list(text, imports, rep, label):
             continue
         f = line.split()
         if imports:
-            ok = len(f) in (2, 3) and minor_of(f[1])
-            e = Entry(no, f[0], "function", ok and minor_of(f[1]), f[2] if len(f) == 3 else None)
+            marks = f[2:]
+            fb = [m for m in marks if m != RESERVED]
+            ok = len(f) >= 2 and minor_of(f[1]) and len(fb) <= 1 and marks.count(RESERVED) <= 1
+            e = Entry(no, f[0], "function", ok and minor_of(f[1]), fb[0] if fb else None, RESERVED in marks)
         else:
             ok = len(f) >= 3 and minor_of(f[-1]) and " ".join(f[1:-1]) in KIND_OF_EXPORT
             e = Entry(no, f[0], " ".join(f[1:-1]), ok and minor_of(f[-1]))
         if not ok:
             if rep:
-                rep.fail("%s:%d: can't read '%s' (%s)" % (label, no, line, "NAME MINOR [FALLBACK]" if imports
+                rep.fail("%s:%d: can't read '%s' (%s)" % (label, no, line, "NAME MINOR [FALLBACK] [reserved]" if imports
                                                          else "NAME function|variable rw|variable ro MINOR"))
             continue
         out.append(e)
@@ -417,6 +422,11 @@ def check_imports(entries, glos, exported, libc, libgcc, objs, rep, label="impor
         for n in sorted(objs[1] - listed):
             rep.fail("%s: the toolkit calls %s (nm -u of its objects), not in the list: run tools/mkshlib.py "
                      "--append-imports" % (label, n))
+        for e in entries:
+            if e.name not in objs[1] and not e.reserved:
+                rep.fail("%s:%d: %s is listed, but the toolkit doesn't call it (nm -u of its objects): mark it "
+                         "reserved (its slot kept, plan 4.3), or take it out if no library with it was ever released"
+                         % (label, e.no, e.name))
 
 
 def objects(dj, root, rep):
@@ -836,22 +846,25 @@ def generated(lay):
             t += ". = %s + 0x%04x; *(%s)\n" % (base, addr - start, " ".join("%s.%s" % (s, name) for s in secs))
         t += ". = %s + 0x%04x;\n" % (base, room)
         out[f] = t
-    t = ["# %s\n# GUI.SHL's jump table (plan 5.2): slot 0 the library's start, then exports.list's functions, in its order;"
+    t = ["# %s\n# GUI.SHL's jump table (plan 5.2): slot 0 the library's start, then exports.list's functions, in its "
+         "order;"
          "\n# %d bytes a slot: jmp rel32, int3 to fill.\n\t.section .gui_jtab,\"x\"\n" % (head, SLOT)]
     for i, name in enumerate(lay.slots):
         target = "__gui_lib_start" if i == 0 else name
         t.append("\t.globl ___gui_slot_%s\n___gui_slot_%s:\n\tjmp _%s\n\t.balign %d, 0xcc\n" % (name, name, target,
                                                                                             SLOT))
     out["jtab.s"] = "".join(t)
-    t = ["# %s\n# The imports (plan 4.3): each a stub that jumps through its slot; the slots in the read-write part (each "
+    t = ["# %s\n# The imports (plan 4.3): each a stub that jumps through its slot; the slots in the read-write part "
+         "(each "
          "app's own),\n# filled by __gui_lib_start (sdk/gui/shlib.c) from the app's table, past the app's count from "
          "the fallbacks.\n\t.text\n" % head]
     for e in lay.imports:
         t.append("\t.globl _%s\n_%s:\n\tjmp *___imp_%s\n" % (e.name, e.name, e.name))
     t.append("\t.p2align 2\n\t.globl ___gui_imp_fallback\n___gui_imp_fallback:\n")
     for e in lay.imports:
-        t.append("\t.long %s\t# %s %s%s\n" % ("___gui_fb_" + e.name if e.fallback else "0", e.name,
-                                              minor_text(e.minor), " " + e.fallback if e.fallback else ""))
+        t.append("\t.long %s\t# %s %s%s%s\n" % ("___gui_fb_" + e.name if e.fallback else "0", e.name,
+                                                minor_text(e.minor), " " + e.fallback if e.fallback else "",
+                                                " reserved" if e.reserved else ""))
     t.append("\t.globl ___gui_imp_count\n___gui_imp_count:\n\t.long %d\n" % len(lay.imports))
     t.append("\t.globl ___gui_lib_minor\n___gui_lib_minor:\n\t.long %d\n" % lay.minor[1])
     t.append("\t.section .gui_imp,\"w\"\n\t.p2align 2\n\t.globl ___gui_imp\n___gui_imp:\n")
@@ -1027,12 +1040,17 @@ def pack(dj, root, work, lay, cof, out):
     return fields
 
 
-def fallbacks(dj, root, lay, gen, exported, rep):
-    """the fallbacks' objects (plan 4.3), in gen/fb: each import after 1.0 has one, a copy of the member of libc.a or
-    libglos.a that defines it with every global it defines renamed __gui_fb_NAME, so that it meets neither the import
-    stubs nor another copy. A copy of the C library's may hold none of its state (data) and call nothing but imports,
-    libgcc's and the toolkit's"""
-    fb = os.path.join(gen, "fb")
+def fallbacks(dj, root, lay, gen, exported, objects, rep):
+    """the fallbacks (plan 4.3; the As built section): each import after 1.0 has one, __gui_fb_NAME, which
+    __gui_lib_start puts in the slot of an app older than the import.
+      libc     a copy of the member of libc.a that defines it, every global it defines renamed __gui_fb_*, so that it
+               meets neither the import stubs nor another copy (in gen/libcfb: the objects returned). It may hold none
+               of the C library's state (data) and call nothing but imports, libgcc's and the toolkit's
+      libglos  the library's own code among its objects (sdk/gui/fb/NAME.c, make shlib), written over glos_call, the
+               app's (imports.list's reserved import): libglos's own wrappers reach into the app's C library and
+               crt0 (glos.o: DJGPP's DPMI calls, getenv, __djgpp_base_address), so no copy of them can be the
+               library's"""
+    fb = os.path.join(gen, "libcfb")
     shutil.rmtree(fb, ignore_errors=True)
     wanted = [e for e in lay.imports if e.fallback]
     if not wanted:
@@ -1040,9 +1058,20 @@ def fallbacks(dj, root, lay, gen, exported, rep):
     os.makedirs(fb)
     imported = {"_" + e.name for e in lay.imports}
     libgcc = {"_" + n for n, t in dj.symbols(dj.lib("libgcc.a")).items() if defined(t)}
+    own = set()
+    if any(e.fallback == "libglos" for e in wanted):
+        for line in dj.run("nm", ["-P"] + list(objects), "the library's objects").splitlines():
+            f = line.split()
+            if len(f) >= 2 and f[1] == "T":
+                own.add(f[0])
     made, out = {}, []
     for e in wanted:
-        archive = dj.lib("libc.a") if e.fallback == "libc" else os.path.join(root, "build/sdk/libglos.a")
+        if e.fallback == "libglos":
+            if "___gui_fb_" + e.name not in own:
+                rep.fail("imports.list:%d: %s's fallback is libglos: the library's own __gui_fb_%s (sdk/gui/fb/%s.c, "
+                         "written over glos_call) is in none of its objects" % (e.no, e.name, e.name, e.name))
+            continue
+        archive = dj.lib("libc.a")
         members = {}
         for line in dj.run("nm", ["-A", "-P", archive], os.path.basename(archive)).splitlines():
             m = re.match(r".*?\[(.*)\]: (\S+) (\S)", line)
@@ -1072,7 +1101,7 @@ def fallbacks(dj, root, lay, gen, exported, rep):
                      "toolkit's (the C library's state stays the app's, plan 4.3)" % (
                          e.no, e.name, os.path.basename(archive), member, ", ".join(c[1:] for c in calls)))
             continue
-        obj = os.path.join(fb, "%s_%s" % (e.fallback, member))
+        obj = os.path.join(fb, member)
         p = subprocess.run([dj.tool("ar"), "p", archive, member], env=dj.env, capture_output=True)
         if p.returncode:
             raise Stop("%s: can't take %s out" % (archive, member))
@@ -1112,7 +1141,7 @@ def cmd_link(args, dj, root, work):
         dj.run("gcc", ["-c", "-o", o, os.path.join(gen, s + ".s")], s + ".s")
         objs.append(o)
     exported = {e for e in lay.slots[1:]} | {v[0] for v in lay.vars}
-    objs += fallbacks(dj, root, lay, gen, exported, rep)
+    objs += fallbacks(dj, root, lay, gen, exported, args.objects, rep)
     for f in (shl, cof, mapfile):
         if os.path.exists(f):
             os.remove(f)
@@ -1272,10 +1301,12 @@ HEADER_EXPORTS = """\
 HEADER_IMPORTS = """\
 # The shared toolkit's imports (docs/v1/shared-toolkit-plan.md 4): the C library's and libglos's functions the
 # library calls, each through a slot the app fills from its own link, in this order. APPEND ONLY. An import that
-# came after 1.0 names its fallback (libc: the C library's own, linked into the library; libglos: a renamed copy of
-# libglos's wrapper), which the library fills in for an app older than it. Made from the toolkit's objects' nm -u
-# by tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it.
-# NAME                  MINOR   FALLBACK
+# came after 1.0 names its fallback, which the library fills in for an app older than it: libc (the C library's own
+# function, a renamed copy linked into the library) or libglos (the library's own code: __gui_fb_NAME in
+# sdk/gui/fb/NAME.c, written over glos_call, the app's). One the toolkit's objects don't call is marked reserved, its
+# slot kept for fallbacks and later code (glos_call). Made from the toolkit's objects' nm -u by
+# tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it.
+# NAME                  MINOR   FALLBACK|reserved
 """
 
 

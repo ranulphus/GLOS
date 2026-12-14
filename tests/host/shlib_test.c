@@ -8,7 +8,12 @@
  * the CRC itself).
  *
  * shl_parse below is the host's stand-in for the kernel's parser (kernel/dpmi/shlib.c, step S2), against the same
- * struct: S2 compiles the kernel's own here in its place, as vds_test compiles kernel/vm/vds.c. */
+ * struct: S2 compiles the kernel's own here in its place, as vds_test compiles kernel/vm/vds.c.
+ *
+ * And the library's start, __gui_lib_start (sdk/gui/shlib.c, compiled here for the host), over tables as
+ * tools/mkshlib.py's imps.s makes them: a 1.1 library of three imports, the third with a fallback. An app built for 1.1
+ * has its own three in the slots; one built for 1.0 (two) gets the fallback in the third; one that leaves out an
+ * import with no fallback, or needs 1.2, is refused. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +21,41 @@
 #include "glos/shlib.h"
 
 static int failures;
+
+int __gui_lib_start(const void *const *imports, unsigned count, unsigned need);        /* sdk/gui/shlib.c */
+extern unsigned __gui_app_minor;
+static int app_a, app_b, app_c, fb_c;   /* (their addresses stand for the app's functions and the fallback) */
+const void *__gui_imp[3];
+const void *const __gui_imp_fallback[3] = { 0, 0, &fb_c };
+const unsigned __gui_imp_count = 3;
+const unsigned __gui_lib_minor = 1;
+
+static void lib_start(const char *what, const void *const *imports, unsigned count, unsigned need, int want,
+                      const void *s0, const void *s1, const void *s2)
+{
+    int r;
+    __gui_imp[0] = __gui_imp[1] = __gui_imp[2] = 0;
+    __gui_app_minor = 99;
+    r = __gui_lib_start(imports, count, need);
+    if (r != want || (want == 0 && (__gui_imp[0] != s0 || __gui_imp[1] != s1 || __gui_imp[2] != s2
+                                    || __gui_app_minor != need))) {
+        printf("shlib_test: FAIL __gui_lib_start, %s: %d, slots %s%s%s, the app's minor %u\n", what, r,
+               __gui_imp[0] == s0 ? "a" : "?", __gui_imp[1] == s1 ? "b" : "?",
+               __gui_imp[2] == s2 ? (s2 == &fb_c ? "F" : "c") : "?", __gui_app_minor);
+        failures++;
+    }
+}
+
+static void lib_start_cases(void)
+{
+    const void *const app[4] = { &app_a, &app_b, &app_c, &app_a };
+    lib_start("an app of 1.1", app, 3, 1, 0, &app_a, &app_b, &app_c);
+    lib_start("an app of 1.0: the fallback in the third", app, 2, 0, 0, &app_a, &app_b, &fb_c);
+    lib_start("an import of 1.0 left out", app, 1, 0, -1, 0, 0, 0);
+    lib_start("an app needing 1.2", app, 3, 2, -1, 0, 0, 0);
+    lib_start("an app with an import more: the library's three", app, 4, 1, 0, &app_a, &app_b, &app_c);
+    printf("shlib_test: __gui_lib_start: an app's imports in the slots, an older app's missing ones the fallbacks\n");
+}
 
 static unsigned crc32(const unsigned char *p, size_t n)
 {
@@ -147,6 +187,7 @@ int main(int argc, char **argv)
     doctored("the data's last byte", file, (size_t)len, (size_t)len, (unsigned)len - 1, 0, 0x80, "crc");
     doctored("the CRC", file, (size_t)len, (size_t)len, OFF(crc), 1, 1, "crc");
     free(file);
+    lib_start_cases();
     printf("shlib_test: %d failures\n", failures);
     return failures != 0;
 }
