@@ -20512,6 +20512,7 @@ def sshc_case(profile, vcard, card, bits):
     open(os.path.join(out, "KNOWNHST.TXT"), "w").write("[10.0.2.2]:%d ssh-ed25519 %s\n" % (p2, srv.pub("other")))
     mb = bytes((i * 2654435761 >> 13) & 255 for i in range(1 << 20))
     open(os.path.join(out, "MB.BIN"), "wb").write(mb)
+    open(os.path.join(out, "DRAG.TXT"), "w").write("dragged from Files to the pane\n")   # (2026-12-14: the drags)
     open(os.path.join(out, "SESSIONS.CFG"), "w").write(
         "[Box]\nhost = 10.0.2.2\nport = %d\nuser = glos\ncolours = 3\nfont = 3\nlines = 200\n" % p1)
     rel = lambda f: os.path.relpath(os.path.join(out, f), ROOT)
@@ -20522,6 +20523,7 @@ def sshc_case(profile, vcard, card, bits):
         "--file", "build/apps/SSHKEY.EXE=/TEST/SSHKEY.EXE",
         "--file", "%s=/TEST/SSH/ID_ED25" % rel("sshd/client"), "--file", "%s=/TEST/SSH/KNOWNHST.TXT" % rel("KNOWNHST.TXT"),
         "--file", "%s=/TEST/MB.BIN" % rel("MB.BIN"),
+        "--file", "%s=/TEST/DRAG/DRAG.TXT" % rel("DRAG.TXT"), "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE",
         "--cmd", "SERSAY HX-START sshc", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"],
         timeout=3600)
     checks, notes, lines = {"listen": agent.listening()}, [], []
@@ -20647,6 +20649,60 @@ def sshc_case(profile, vcard, card, bits):
             and not any(l.startswith("RPANE password") or l.startswith("RPANE Not connected") for l in lines[kp:])
         if not checks["pane-list"]:
             notes.append("pane: %s" % " | ".join(l for l in lines[kp:] if l.startswith(("RPANE", "TERM pane")))[:300])
+        # (2026-12-14, the owner's) Dragging between Files and the pane: the pane follows a folder of its own (OSC 7),
+        # Files shows C:\TEST\DRAG; DRAG.TXT dragged from Files' list to the pane's is sent there (the container has
+        # it), and dragged back from the pane's list to Files' is fetched as DRAG.TXT beside it (DRAG2: a name of its
+        # own first, so the copy is seen).
+        def win_client(part):
+            text = agent.ssh("glos desk")[1].replace("\r", "")
+            fr = {int(m.group(1)): (int(m.group(2)), int(m.group(3)))
+                  for m in re.finditer(r"^frame (\d+) (\d+),(\d+)$", text, re.M)}
+            for m in re.finditer(r'^window (\d+) shown(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) "(.*)"$', text, re.M):
+                if part in m.group(6):
+                    b, t = fr.get(int(m.group(1)), (1, 18))
+                    return int(m.group(2)) + b, int(m.group(3)) + 2 * b + t, int(m.group(4)), int(m.group(5))
+            return None
+
+        def drag(x0, y0, x1, y1):
+            m = re.search(r"pointer=(-?\d+),(-?\d+)", agent.ssh("glos desk")[1])
+            px, py = (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+            agent.ssh("glos mouse %d %d" % (x0 - px, y0 - py))
+            agent.ssh("glos mouse 0 0 1")
+            time.sleep(0.5)
+            for i in range(4):                  # (in steps: the drag starts once the pointer has gone a little way)
+                agent.ssh("glos mouse %d %d" % ((x1 - x0) // 4, (y1 - y0) // 4))
+                time.sleep(0.3)
+            agent.ssh("glos mouse 0 0 0")
+
+        srv.run("mkdir -p dnd")
+        typed("printf '\\\\033]7;file://box/home/glos/dnd\\\\007'\\n")
+        kd = len(lines)
+        checks["dnd-follow"] = bool(until("RPANE /home/glos/dnd: 0 items", 60, kd))
+        files = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\FILES.EXE -browse C:\\TEST\\DRAG"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(files,), daemon=True).start()
+        t0 = time.time()
+        while time.time() - t0 < 60 and not win_client("DRAG - Files"):
+            time.sleep(1)
+        fw, tw = win_client("DRAG - Files"), win_client("Terminal")
+        if fw and tw:                           # (Files' first row; the pane's list, on the Terminal's left)
+            drag(fw[0] + 40, fw[1] + 60, tw[0] + 120, tw[1] + 200)
+            checks["dnd-to-pane"] = bool(until("RPANE dropped 1", 30, kd)) \
+                and bool(until("RPANE /home/glos/dnd: 1 items", 60, kd)) \
+                and srv.run("cat dnd/DRAG.TXT") == "dragged from Files to the pane\n"
+            srv.run("mv dnd/DRAG.TXT dnd/DRAG2.TXT")
+            kd2 = len(lines)
+            agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))     # (hidden and shown: listed again)
+            agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))
+            agent.ssh("glos key " + gui_key_list(["f5"]))
+            until("TERM pane tab=1 shown", 30, kd2)
+            tw = win_client("Terminal")
+            if tw:                              # (the pane's first row: under its buttons, path and head)
+                drag(tw[0] + 50, tw[1] + 125, fw[0] + 120, fw[1] + 120)
+                checks["dnd-to-files"] = bool(until("FILES dropped 1", 30, kd2)) \
+                    and bool(until("FILES pasted 1 copied", 120, kd2))
+        else:
+            notes.append("dnd: windows %r %r" % (fw, tw))
         agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))
         checks["pane-hidden"] = bool(until("TERM pane tab=1 hidden", 30, kp))
         typed("exit\\n")
