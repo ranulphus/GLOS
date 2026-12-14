@@ -1547,6 +1547,24 @@ static long kind_rd(void *ctx, unsigned long off, void *buf, unsigned long n)
     return fsv_seek(f, off) != 0 ? -1 : fsv_read(f, buf, n);
 }
 
+/* (2026-12-14) The program's file is there. */
+static int prog_there(const char *prog)
+{
+    const char *rest;
+    struct fsv_vol *v = kfile_volume(prog, &rest);
+    struct fsv_file *f;
+    int there = 0;
+
+    if (!v || !(f = kmalloc(sizeof *f)))
+        return 0;
+    if (fsv_open(v, rest, FSV_READ, FSV_DENY_NONE, f) == 0) {
+        there = 1;
+        fsv_close(f);
+    }
+    kfree(f);
+    return there;
+}
+
 static int exe_kind(const char *prog)
 {
     const char *rest;
@@ -3150,6 +3168,12 @@ int shsess_desktop_line(const char *command, const char *dir, int full, char *ou
     own[n] = 0;
     if (!dir || !dir[0])                        /* (no folder asked: its own, as a profile's empty dir says) */
         dir = own;
+    if (!prog_there(path))                      /* (a program that isn't there: no Terminal running it, but the job's
+                                                   own "not found". Bench A, 2026-12-14: APITEST machine's m-job-run
+                                                   with no JOBTOOL.EXE, taken for a plain DOS program (exe_kind's 0),
+                                                   became TERM -close of nothing, whose stuck first call held the
+                                                   system VM for an hour) */
+        return 0;
     bat = same_word(e, ".BAT");
     if (!(bat ? machine_wanted("COMMAND.COM")
               : (same_word(e, ".EXE") || same_word(e, ".COM")) && machine_wanted(path)))
