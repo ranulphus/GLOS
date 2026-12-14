@@ -42,7 +42,12 @@
 #include "watch.h"
 #include "lpt.h"
 
-static struct dos_m vd;
+/* GLOS's DOS's state (32 KB: its file table, CDS, ...), from the heap at vdos_init and kept; static, it took 8 of
+   the kernel image's 768 pages (its one page table; the diet, 2026-12-14). Everything here that reaches it is
+   behind ready (or comes from what only exists once ready is set: the vectors' ARPLs, mounted drives, CD and disk
+   letters), which is set only once it is there. */
+static struct dos_m *vdm;
+#define vd (*vdm)
 static struct ata_dev *cdev;
 static unsigned long cbase;
 static int ready, mounted, unanswered;
@@ -994,6 +999,12 @@ int vdos_init(struct bootinfo *bi)
     dos_files_guard = kguard;                   /* (5Ch's regions: one table for every machine, N6a) */
     dos_changed = watch_dos_change;             /* (N6g.6b: GLOS's DOS's changes to the watches, FS_WATCH) */
 
+    if (!vdm && !(vdm = kmalloc(sizeof *vdm))) {
+        kprintf("GLOS-WARN native: no memory for GLOS's DOS (%u bytes)\n", (u32)sizeof *vdm);
+        kprintf("GLOS-NATIVE step=dos error psp=%04x top=%04x low_top=%04x\n", psp, top, low_top);
+        return -1;
+    }
+    memset(vdm, 0, sizeof *vdm);                /* (as the static one's zeros were) */
     if (dos_m_init_vm(&vd, mem, (unsigned long)low_top * 16, psp, top, low_top, 0,
                       bi->boot_drive >= 1 && bi->boot_drive <= DOS_DRIVES ? (int)bi->boot_drive - 1 : 2, 437, X_PARAS,
                       &xseg) != 0) {
