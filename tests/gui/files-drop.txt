@@ -1,0 +1,10 @@
+#host-only
+# Files' folder a drop's target (2026-12-14, the owner's: dragging between Files and the Terminal's SFTP pane):
+# another app's file (GLOS_CLIP_FILES) dropped on the list of C:\FM's window is copied in as Paste copies (the
+# shim's dropfiles); Files' own clipboard as it was.
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+dropfiles "C:\FM - Files" 300 120 C:\WEB\FORM.HTM
+said FILES dropped 1
+said FILES pasted 1 copied
+expect FILES dropped 1

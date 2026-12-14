@@ -2244,6 +2244,32 @@ static int step(void)
                 p++;
             type_text(p);
             return 1;
+        } else if (!strcmp(cmd, "dropfiles")) {
+            /* dropfiles WINDOW X Y PATH...: another app's files (GLOS_CLIP_FILES) dragged over X, Y of WINDOW's client
+               area and let go there, through dnd.c as GLOS has it (2026-12-14: the Terminal's SFTP pane, Files) */
+            struct hwin *w;
+            struct dnd_note notes[2 * DND_NOTES];
+            struct dnd_target tg;
+            char list[1024];
+            unsigned n = 0;
+            int x, y;
+            if (!word(&p, a, sizeof a) || !(w = by_title(a)))
+                fail("dropfiles: no window \"%s\"", a);
+            x = atoi(word(&p, b, sizeof b) ? b : "0");
+            y = atoi(word(&p, b, sizeof b) ? b : "0");
+            while (word(&p, b, sizeof b) && n + strlen(b) + 2 < sizeof list) {
+                memcpy(list + n, b, strlen(b) + 1);
+                n += (unsigned)strlen(b) + 1;
+            }
+            clip_free(&dd_data);
+            memset(&dd_data, 0, sizeof dd_data);
+            clip_add(&dd_data, GLOS_CLIP_FILES, list, n);
+            if (dnd_begin(&DD, 2, 0, GLOS_DND_COPY) != 0)       /* (app 2: another app's drag) */
+                fail("dropfiles: no drag");
+            tg.app = 1, tg.win = w->id, tg.effects = dd_takes(w->id);
+            dd_notes(notes, dnd_move(&DD, tg.effects ? &tg : NULL, w->x + x, w->y + y, notes));
+            dd_end_due = 1;                     /* (let go once the move's events are given) */
+            return 1;
         } else if (!strcmp(cmd, "click") || !strcmp(cmd, "drag")) {
             struct hwin *w;
             int x, y, x1 = 0, y1 = 0, dbl = 0, k;

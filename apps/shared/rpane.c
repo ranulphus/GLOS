@@ -33,6 +33,8 @@ struct rpane {
     struct ent *ents;
     int n;
     char cells[3][64];
+    char (*queue)[260];                 /* (2026-12-14) files dropped on it from this PC, sent one after another */
+    int nq, qi;
 };
 
 /* ---- what the work asks the user, on the window's thread */
@@ -202,6 +204,8 @@ static void work_fn(struct gui_task *t, void *arg)
 
 static void start(struct rpane *p, struct work *w);
 static void list(struct rpane *p, const char *dir);
+static struct work *work(int what);
+static void join(char *out, size_t room, const char *dir, const char *name);
 
 static void work_done(struct gui_window *owner, void *arg, int cancelled)
 {
@@ -213,7 +217,7 @@ static void work_done(struct gui_window *owner, void *arg, int cancelled)
     if (p->gone) {                              /* (freed while it ran: what is left goes now) */
         if (p->r)
             remote_close(p->r);
-        free(w->ents), free(p->ents), free(p);
+        free(w->ents), free(p->ents), free(p->queue), free(p);
         free(w);
         return;
     }
@@ -233,7 +237,22 @@ static void work_done(struct gui_window *owner, void *arg, int cancelled)
         gui_vlist_changed(p->list);
         snprintf(t, sizeof t, GUI_T("%s: %d items"), p->cwd, p->n);
         say(p, t);
+    } else if (w->what == W_PUT && p->qi < p->nq) {      /* (the next file dropped on it) */
+        struct work *next = work(W_PUT);
+        const char *b = strrchr(p->queue[p->qi], '\\');
+        if (next) {
+            snprintf(next->a, sizeof next->a, "%s", p->queue[p->qi]);
+            join(next->b, sizeof next->b, p->cwd, b ? b + 1 : p->queue[p->qi]);
+        }
+        p->qi++;
+        free(w->ents);
+        free(w);
+        if (next)
+            start(p, next);
+        return;
     } else {
+        if (w->what == W_PUT)
+            p->nq = p->qi = 0;                  /* (the queue sent) */
         if (w->what == W_GET)
             snprintf(t, sizeof t, w->saved[0] ? GUI_T("Saved as %s (its name made one DOS can have).")
                      : GUI_T("Saved."), w->saved);
@@ -422,6 +441,77 @@ static void on_path(struct gui_widget *w, int what)
     }
 }
 
+/* ---- dragging (2026-12-14, the owner's: between Files and the pane): a drop of this PC's files sends them into
+   the folder shown, one after another; a drag of the chosen thing offers its sftp:// address ("sftp-urls", a line
+   each, as Files' remote folders have them), which Files fetches into a folder (its names made DOS's). */
+static unsigned sftp_urls(void)
+{
+    static unsigned f;
+    if (!f)
+        f = glos_clip_format("sftp-urls");
+    return f;
+}
+
+static int drag_offer(struct gui_widget *w, glos_handle t)
+{
+    struct rpane *p = w->user;
+    const struct ent *e = chosen(p);
+    char url[700], port[16] = "", path[600];
+    if (!p || !p->r || !e || !sftp_urls())
+        return -1;
+    if (p->port != 22)
+        snprintf(port, sizeof port, ":%u", p->port);
+    join(path, sizeof path, p->cwd, e->name);
+    snprintf(url, sizeof url, "sftp://%s%s%s%s%s\n", p->user, p->user[0] ? "@" : "", p->host, port, path);
+    if (gui_clip_put(t, sftp_urls(), url, strlen(url)) != 0)
+        return -1;
+    gui_clip_put_text(t, url, strlen(url));
+    printf("RPANE drag %s", url);
+    fflush(stdout);
+    return 0;
+}
+
+static void drop_in(struct gui_widget *w, int where, glos_handle data, unsigned effect)
+{
+    struct rpane *p = w->user;
+    size_t len = 0, at;
+    char *b = gui_drop_read(data, GLOS_CLIP_FILES, &len);
+    int n = 0;
+    (void)where, (void)effect;
+    glos_close(data);
+    if (!b || !p || gui_drag_from() == w) {
+        free(b);
+        return;
+    }
+    if (p->task || !p->r) {
+        say(p, p->task ? GUI_T("Still busy with the last thing.") : GUI_T("Not connected."));
+        free(b);
+        return;
+    }
+    free(p->queue);
+    if (!(p->queue = malloc(64 * sizeof *p->queue))) {
+        free(b);
+        return;
+    }
+    for (at = 0; at < len && n < 64; at += strlen(b + at) + 1)
+        if (b[at] && !gui_is_dir(b + at))       /* (files: a folder isn't sent whole) */
+            snprintf(p->queue[n++], sizeof p->queue[0], "%s", b + at);
+    free(b);
+    p->nq = n, p->qi = 0;
+    printf("RPANE dropped %d\n", n);
+    fflush(stdout);
+    if (n) {
+        struct work *w0 = work(W_PUT);
+        const char *base = strrchr(p->queue[0], '\\');
+        if (!w0)
+            return;
+        snprintf(w0->a, sizeof w0->a, "%s", p->queue[0]);
+        join(w0->b, sizeof w0->b, p->cwd, base ? base + 1 : p->queue[0]);
+        p->qi = 1;
+        start(p, w0);
+    }
+}
+
 /* ---- the pane */
 
 static void *open_here(const char *path, const char *mode) { return gui_fopen(path, mode); }    /* (this PC's files:
@@ -450,6 +540,11 @@ struct rpane *rpane_new(struct gui_widget *box, struct gui_window *win, const ch
     p->list->user = p;
     gui_grow(p->list, 1);
     gui_on(p->list, on_list, 0);
+    {
+        static const unsigned files[1] = { GLOS_CLIP_FILES };
+        gui_drag_source(p->list, GLOS_DND_COPY, drag_offer, NULL);
+        gui_drop_target(p->list, files, 1, GLOS_DND_COPY, drop_in);
+    }
     row = gui_hbox(box, 2, 0);
     gui_button(row, GUI_T("Download..."), on_button, C_DOWNLOAD)->user = p;
     gui_button(row, GUI_T("Upload..."), on_button, C_UPLOAD)->user = p;
@@ -520,5 +615,6 @@ void rpane_free(struct rpane *p)
     if (p->r)
         remote_close(p->r);
     free(p->ents);
+    free(p->queue);
     free(p);
 }

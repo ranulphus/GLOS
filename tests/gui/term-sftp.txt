@@ -32,6 +32,11 @@ wait "Download to"
 key enter
 said RPANE Saved as PRN_.TXT (its name made one DOS can have).
 shot pane-saved "Terminal"
+# A file of this PC's dropped on the pane (another app's drag: the shim's dropfiles): sent into the folder shown,
+# the list read again (2026-12-14, the owner's: dragging between Files and the pane).
+dropfiles "Terminal" 120 200 C:\FM\HELLO.BAT
+said RPANE dropped 1
+said RPANE /home/glos: 4 items
 # Hidden and shown again: its connection kept (no second login).
 key ctrl+shift+e
 said TERM pane tab=1 hidden
@@ -45,3 +50,4 @@ expect RPANE password again
 expect RPANE /home/glos/docs: 1 items
 expect RPANE Saved as PRN_.TXT (its name made one DOS can have).
 expect TERM pane tab=1 hidden
+expect REMOTESHIM put C:\FM\HELLO.BAT -> /home/glos/HELLO.BAT

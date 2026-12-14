@@ -2288,6 +2288,86 @@ static void paste(struct view *v)
     job_start(j);                               /* (its end says what was pasted, and shows the folders anew) */
 }
 
+/* (2026-12-14, the owner's: dragging between Files and the Terminal's SFTP pane) A folder's list is a drag's source
+   (its chosen things: this PC's as files, another computer's as their sftp:// addresses) and a drop's target (files,
+   or sftp:// addresses: "sftp-urls", a line each, the SFTP pane's), copied in as Paste copies them (the far side's
+   names made DOS's). Files' own clipboard is as it was after. */
+static unsigned sftp_urls(void)
+{
+    static unsigned f;
+    if (!f)
+        f = glos_clip_format("sftp-urls");
+    return f;
+}
+
+static int drag_offer(struct gui_widget *w, glos_handle t)
+{
+    struct view *v = view_of(w->win);
+    static char paths[64][260];
+    const char *p[64];
+    int n, i;
+    if (!v || v->arc || (n = chosen_paths(v, paths, 64)) <= 0)
+        return -1;
+    if (v->site) {
+        static char urls[64 * 262];
+        size_t k = 0;
+        for (i = 0; i < n; i++)
+            k += (size_t)snprintf(urls + k, sizeof urls - k, "%s\n", paths[i]);
+        if (!sftp_urls() || gui_clip_put(t, sftp_urls(), urls, k) != 0)
+            return -1;
+        gui_clip_put_text(t, urls, k);
+    } else {
+        for (i = 0; i < n; i++)
+            p[i] = paths[i];
+        if (gui_clip_put_files(t, p, n) != 0)
+            return -1;
+    }
+    printf("FILES drag %d\n", n);
+    fflush(stdout);
+    return 0;
+}
+
+static void drop_in(struct gui_widget *w, int where, glos_handle data, unsigned effect)
+{
+    static char keep[sizeof clip.paths];
+    struct view *v = view_of(w->win);
+    int keep_n = clip.n, keep_cut = clip.cut, n = 0;
+    size_t len = 0, at;
+    char *b;
+    (void)where, (void)effect;
+    if (!v || gui_drag_from() == w) {           /* (within its own list: nothing to copy) */
+        glos_close(data);
+        return;
+    }
+    memcpy(keep, clip.paths, sizeof keep);
+    if ((b = gui_drop_read(data, GLOS_CLIP_FILES, &len)) != NULL) {
+        for (at = 0; at < len && n < 64; at += strlen(b + at) + 1)
+            if (b[at])
+                snprintf(clip.paths[n++], sizeof clip.paths[0], "%s", b + at);
+    } else if (sftp_urls() && (b = gui_drop_read(data, sftp_urls(), &len)) != NULL) {
+        char *line, *e, *grown = realloc(b, len + 1);
+        if (grown)
+            b = grown, b[len] = 0;
+        line = grown ? b : NULL;
+        for (; line && *line && n < 64; line = e ? e + 1 : NULL) {
+            if ((e = strchr(line, '\n')) != NULL)
+                *e = 0;
+            if (site_is(line))
+                snprintf(clip.paths[n++], sizeof clip.paths[0], "%s", line);
+        }
+    }
+    glos_close(data);
+    free(b);
+    printf("FILES dropped %d\n", n);
+    fflush(stdout);
+    if (n) {
+        clip.n = n, clip.cut = 0;
+        paste(v);
+    }
+    memcpy(clip.paths, keep, sizeof keep);
+    clip.n = keep_n, clip.cut = keep_cut;
+}
+
 /* ---- the commands */
 
 static void closing(struct gui_window *w);
@@ -3705,6 +3785,12 @@ static struct view *new_view(const char *dir, int browser)
         }
         v->list = gui_list(row, browser ? 3 : 1, browser ? heads : NULL, browser ? widths : NULL);
         gui_list_multi(v->list, 1);
+        {                                       /* (2026-12-14) a drag's source and a drop's target */
+            static unsigned formats[2];
+            formats[0] = GLOS_CLIP_FILES, formats[1] = sftp_urls();
+            gui_drag_source(v->list, GLOS_DND_COPY, drag_offer, NULL);
+            gui_drop_target(v->list, formats, formats[1] ? 2 : 1, GLOS_DND_COPY, drop_in);
+        }
         if (browser)                            /* (its columns as they were last left) */
             gui_vlist_set_columns(v->list, bview.order, bview.widths);
         gui_on(v->list, list_on, 0);
