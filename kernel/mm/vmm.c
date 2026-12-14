@@ -558,11 +558,15 @@ u32 mm_lookup(u32 lin)
 /* The DPMI host's trampoline page (supervisor.md §3.1): a frame at
    TRAMP_LIN in PDE 0's table, so in every address space; ring 3 may run
    and read it, not write it. Returns it for the host to fill. */
-void *mm_tramp_page(u32 lin)
+void *mm_tramp_page(u32 lin, u8 fill)
 {
     u32 f = pmm_alloc();
+    void *z;
     if (!f)
         return 0;
+    z = kmap(f);                                /* (filled here: CR0.WP keeps the kernel's writes out of it at lin) */
+    memset(z, fill, PAGE_SIZE);
+    kunmap(z);
     kpt_low[lin >> 12] = f | PTE_P | PTE_U;
     invlpg(lin);
     return (void *)lin;

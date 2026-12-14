@@ -170,6 +170,60 @@ int lin_fault(u32 lin)
     return 1;
 }
 
+/* (CR0.WP, 2026-12-14) The kernel wrote a client's present, read-only page (a write fault from ring 0 at a user
+   address). Before CR0.WP such a write went through, whatever the page's bit said. Now:
+   - under ucopy or a try_* helper (fixup: user_wr, the API's results) the call fails, as for any bad buffer, the
+     page left as it is: 0, the fixup's;
+   - elsewhere (a direct write no fixup covers: never a panic for a program's choice of buffer), said once for the
+     kernel's code there (GLOS-WARN kernel-ro-write), a path to move to ucopy:
+     - the client's own memory (a page it made read-only with 0507h): made writable again and the write made, as
+       before CR0.WP (how=own);
+     - memory not its own (MM_MAPPED: a kernel page shown to it read-only, lin_alias's LDT alias; the shared
+       toolkit's code): the client given a private copy of the page to write (how=copy), so nothing shared is
+       written for it (before CR0.WP, a client's buffer in the LDT alias had the kernel write its LDT: a
+       descriptor of its choice, a call gate into ring 0).
+   0 for anything else too: not a client's page, not present, writable already. */
+int lin_ro_write(u32 lin, int fixup, u32 eip)
+{
+    static u32 said[8];
+    u32 pte, f, k, i;
+    void *src, *dst;
+    if (!dctx || lin < USER_BASE || lin >= USER_END)
+        return 0;
+    pte = mm_lookup(lin);
+    if ((pte & 5) != 5 || (pte & MM_W) || fixup)
+        return 0;
+    if (pte & MM_MAPPED) {
+        if (mm_avail_frames() <= RESERVE / 4 || !(f = pmm_alloc()))
+            return 0;
+        src = kmap(pte & ~0xFFFu);
+        dst = kmap(f);
+        memcpy(dst, src, 4096);
+        kunmap(dst);
+        kunmap(src);
+        mm_map(lin & ~0xFFFu, f, MM_W | MM_U | (pte & MM_UC));     /* (its own now: release() frees it) */
+        dctx->frames++;
+    } else {
+        mm_map(lin & ~0xFFFu, pte & ~0xFFFu, (pte & (MM_U | MM_UC | 0x60)) | MM_W);
+    }
+    for (i = 0, k = 0; i < 8 && said[i] && said[i] != eip; i++)
+        ;
+    if (i < 8 && !said[i]) {
+        said[i] = eip;
+        k = 1;
+    }
+    if (lin - LDT_ALIAS_LIN < LDT_ENTRIES * 8 && (pte & MM_MAPPED))   /* (ROSS's review: loud, every time: the
+                                                   client's LDT alias no longer shows its LDT from here, and an
+                                                   extender reading descriptors through it, as HDPMI does, gets
+                                                   stale ones: a crash later, far from here) */
+        kprintf("GLOS-WARN kernel-ro-write how=copy kind=ldt-alias lin=%08x eip=%p psp=%04x (its LDT alias stale "
+                "from here)\n", lin, eip, dctx->psp);
+    else if (k)
+        kprintf("GLOS-WARN kernel-ro-write lin=%08x eip=%p how=%s psp=%04x\n", lin, eip,
+                (pte & MM_MAPPED) ? "copy" : "own", dctx->psp);
+    return 1;
+}
+
 /* 0600h: the region's pages still to be backed get their frames now (an
    IRQ handler's memory, say). */
 int lin_lock(u32 lin, u32 size)

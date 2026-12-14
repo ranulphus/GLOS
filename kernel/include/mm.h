@@ -77,7 +77,7 @@ u32 mm_lookup(u32 lin);                 /* the PTE, 0 if none */
 int mm_space_set(u32 pd_phys, u32 lin, u32 pte);       /* a page's entry in any space; -1 without a page table */
 u32 mm_space_get(u32 pd_phys, u32 lin);         /* ... read; 0 without one */
 int mm_lazy(u32 lin);                   /* not present, MM_LAZY | W | U: backed on the first touch; -1 without memory */
-void *mm_tramp_page(u32 lin);           /* a ring-3 read-only page in PDE 0's table, for the host to fill */
+void *mm_tramp_page(u32 lin, u8 fill);  /* a ring-3 read-only page in PDE 0's table, filled with fill */
 
 /* A frame mapped into the kernel's kmap window (1024 pages), any thread or interrupt time. Its page is held until
    its kunmap: no other kmap takes it meanwhile, however long its holder is preempted (2026-12-12: before, the

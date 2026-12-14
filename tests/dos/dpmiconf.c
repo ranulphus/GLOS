@@ -869,6 +869,83 @@ static void t_extras(void)
     }
 }
 
+/* (CR0.WP, 2026-12-14) The host's own writes into read-only memory: 000Bh (get descriptor: the host writes 8 bytes
+   at ES:EDI) into a page this client made read-only (0507h: committed, not writable) is refused (8021h) and leaves
+   the page as it was; and into the LDT's read-only alias (the "MS-DOS" extension's 0100h), refused too, the LDT
+   unchanged: before CR0.WP the host wrote through both, and through the alias that was a descriptor of the
+   client's choosing in its own LDT. Asserted on GLOS; other hosts' answers are said, not judged. */
+static int desc_to(int sel, unsigned short es, unsigned long edi, unsigned *code)
+{
+    int cf;
+    unsigned ax = 0x000B;
+    __asm__ volatile("push %%es\n\tmov %w4, %%es\n\tint $0x31\n\tpop %%es\n\tsbb %0, %0"
+                     : "=r"(cf), "+a"(ax) : "b"(sel), "D"(edi), "r"(es) : "cc", "memory");
+    *code = ax & 0xFFFF;
+    return cf ? -1 : 0;
+}
+
+static void t_wp(void)
+{
+    __dpmi_meminfo m;
+    unsigned short attr = 0, ro = 1;            /* committed, read-only */
+    unsigned code = 0, before[2], after[2];
+    int sel, r, ok;
+    struct { unsigned long off; unsigned short sel; } __attribute__((packed)) ms;
+    unsigned short alias = 0;
+
+    m.size = 4096;
+    sel = __dpmi_allocate_ldt_descriptors(1);
+    if (sel <= 0 || __dpmi_allocate_memory(&m) != 0) {
+        say("wp-own", 0, "no memory");
+        return;
+    }
+    __dpmi_set_segment_base_address(sel, m.address);
+    __dpmi_set_segment_limit(sel, 4095);
+    _farpokel(sel, 0, 0x5A5A5A5A);
+    _farpokel(sel, 4, 0xA5A5A5A5);
+    {
+        __dpmi_meminfo a = m;
+        a.address = 0;
+        a.size = 1;
+        ok = __dpmi_set_page_attributes(&a, (short *)&ro) == 0;
+        r = desc_to(_my_ds(), (unsigned short)sel, 0, &code);
+        __dpmi_get_page_attributes(&a, (short *)&attr);
+    }
+    say("wp-own", !is_glos ? -1 : ok && r != 0 && code == 0x8021 && _farpeekl(sel, 0) == 0x5A5A5A5A
+        && _farpeekl(sel, 4) == 0xA5A5A5A5 && (attr & 9) == 1,
+        "0507h=%d 000Bh=%d code=%04x data=%08lx%08lx attr=%04x", ok, r, code, _farpeekl(sel, 0), _farpeekl(sel, 4),
+        attr);
+
+    /* the LDT's alias: INT 2Fh 168Ah "MS-DOS", then its entry with AX=0100h */
+    {
+        static const char name[] = "MS-DOS";
+        unsigned al = 0x168A, es = 0, di = 0;
+        __asm__ volatile("push %%es\n\tint $0x2F\n\tmov %%es, %%edx\n\tpop %%es"
+                         : "+a"(al), "=d"(es), "=D"(di) : "S"(name) : "cc", "memory");
+        if ((al & 0xFF) == 0) {
+            unsigned ax = 0x0100;
+            int cf;
+            ms.off = di;
+            ms.sel = (unsigned short)es;
+            __asm__ volatile("lcall *%2\n\tsbb %1, %1" : "+a"(ax), "=r"(cf) : "m"(ms) : "cc", "memory");
+            if (!cf)
+                alias = (unsigned short)ax;
+        }
+    }
+    if (!alias) {
+        say("wp-ldt-alias", is_glos ? 0 : -1, "no LDT alias (MS-DOS 0100h)");
+    } else {
+        __dpmi_get_descriptor(sel, before);
+        r = desc_to(_my_ds(), alias, (unsigned long)(sel & ~7), &code);   /* our DS's descriptor over sel's */
+        __dpmi_get_descriptor(sel, after);
+        say("wp-ldt-alias", !is_glos ? -1 : r != 0 && code == 0x8021 && before[0] == after[0] && before[1] == after[1],
+            "000Bh=%d code=%04x sel=%04x before=%08x%08x after=%08x%08x", r, code, sel, before[1], before[0], after[1],
+            after[0]);
+    }
+    __dpmi_free_memory(m.handle);
+    __dpmi_free_ldt_descriptor(sel);
+}
+
 int main(int argc, char **argv)
 {
     __dpmi_paddr g;
@@ -887,6 +964,7 @@ int main(int argc, char **argv)
     t_irq();
     t_rmcb();
     t_extras();
+    t_wp();
     if (is_glos && !machine)                    /* (GLOS's INT 15h is the system VM's: a machine has its own) */
         t_int15();
     t_nest(argv[0]);

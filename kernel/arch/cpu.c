@@ -125,6 +125,11 @@ void cpu_init(u32 cs16_base, u32 ds16_base, u32 ret_off)
        INT 75h handler and CWSDPMI expect: the FPU has one user, the system VM,
        until GLOS apps (supervisor.md §14.7). */
     write_cr0(read_cr0() & ~0x20u);
+    /* CR0.WP (every 486 has it; GLOS refuses anything older, loader/main.c): the kernel's own writes obey a page's
+       read-only bit too, so a buffer a program hands GLOS inside read-only memory (a 0507h page, a kernel page
+       shown to it, the shared toolkit's code: docs/v1/shared-toolkit-plan.md's review) is never written through
+       behind its back. What the kernel still writes there goes through lin_ro_write (kernel/dpmi/mem.c). */
+    write_cr0(read_cr0() | 0x10000u);
 
     ret_farptr.off = ret_off;
     ret_farptr.sel = SEL_CODE16;
@@ -428,6 +433,8 @@ static void dispatch(struct trapframe *tf)
     }
     if (v == 14 && lin_fault(read_cr2()))               /* the kernel touched a client's page still to */
         return;                                         /* be backed (kernel/dpmi/mem.c) */
+    if (v == 14 && (tf->err & 7) == 3 && lin_ro_write(read_cr2(), fixup_eip != 0, tf->eip))
+        return;                                         /* (CR0.WP) the kernel wrote a client's read-only page */
     if (fixup_eip) {                                    /* a try_* helper or ucopy faulted */
         tf->eip = fixup_eip;
         fixup_eip = 0;

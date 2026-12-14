@@ -336,11 +336,9 @@ void dpmi_user_init(struct thread *t)
 
 void dpmi_init(void)
 {
-    u8 *t = mm_tramp_page(TRAMP_LIN);
+    mm_tramp_page(TRAMP_LIN, 0xF4);             /* HLT: every entry faults at ring 3 */
     if ((sink = kmalloc(65536)) != 0)
         sink_n = 65536;
-    if (t)
-        memset(t, 0xF4, 4096);                  /* HLT: every entry faults at ring 3 */
 }
 
 void dpmi_unimpl(struct trapframe *tf, const char *what)

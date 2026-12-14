@@ -234,6 +234,7 @@ int lin_alloc_at(u32 lin, u32 size, int now, struct block **out);      /* 0504h 
 int lin_in_block(u32 lin);              /* inside a 0501h/0504h block of the client's */
 void lin_info(u32 *out12);              /* 0500h's twelve dwords */
 int lin_fault(u32 lin);                 /* a page fault on a page still to be backed: 1 when it now is */
+int lin_ro_write(u32 lin, int fixup, u32 eip);  /* (CR0.WP) the kernel's write to a client's read-only page */
 int lin_lock(u32 lin, u32 size);        /* 0600h: back what isn't yet; 0, or 0x8013 */
 int phys_map(u32 phys, u32 size, u32 *lin);
 int phys_unmap(u32 lin);
