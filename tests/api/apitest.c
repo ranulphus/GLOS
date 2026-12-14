@@ -1351,13 +1351,15 @@ static int present_mode(void)
     cx = prop(w, GLOS_PROP_WIN_X), cy = prop(w, GLOS_PROP_WIN_Y);
     check("present-window", w && r == 0 && cx > 0 && cy > 0, "w=%x r=%d at=%d,%d", w, r, cx, cy);
     r = glos_gpu(&g);                           /* (the engine only: no claim on the present path) */
-    check("present-noclaim", r == 0 && g.gpuwin == 0 && g.vendor == 0x102B, "r=%d gpuwin=%u", r, g.gpuwin);
+    check("present-noclaim", r == 0 && g.gpuwin == 0 && g.vendor == 0x102B && g.engine == 0, "r=%d gpuwin=%u engine=%u",
+          r, g.gpuwin, g.engine);
     r = glos_gpu_present(&g);
     check("present-gpu", r == 0 && g.gpuwin == 1 && g.vendor == 0x102B && g.regs_bytes == 16384 && !g.regs2 && !g.regs2_bytes
           && g.surf_w >= 640 && g.surf_h >= 480 && (g.surf_format.bpp == 16 || g.surf_format.bpp == 32)
           && g.surf_pitch >= (unsigned)g.surf_w * (g.surf_format.bpp / 8) && g.surf_offset < g.vram && g.bpp == g.surf_format.bpp,
           "r=%d gpuwin=%u vendor=%x regs=%u surf=%x+%u %dx%dx%u", r, g.gpuwin, g.vendor, g.regs_bytes, g.surf_offset,
           g.surf_pitch, g.surf_w, g.surf_h, g.surf_format.bpp);
+    check("present-engine", g.engine == GLOS_GPU_ENGINE_OWNED, "engine=%u", g.engine);   /* (2.30, W1b) */
     pitch = (160u * (g.surf_format.bpp / 8) + 63) & ~63u;
     r2 = glos_vram(pitch * 100, 0, 4096, &off[0], &bytes);
     r3 = glos_vram(pitch * 100, 0, 4096, &off[1], &bytes);

@@ -93,8 +93,21 @@ struct glos_gpu {
     struct glos_format surf_format;     /* its pixel format, as DRAW_SCREEN gives it (16: 565; 32: x8r8g8b8) */
     unsigned gpuwin;            /* (2.28) in: 1 asks for the present path; -> 1: DRAW_PRESENT_BEGIN/END are this
                                    app's to use (GPUWIN was set, and no other app holds the card for it) */
+    unsigned engine;            /* (2.30) -> GLOS_GPU_ENGINE_OWNED (1): the engine is owned (below); 0: as 2.29 */
 };
 ```
+
+**The engine owned (2.30, W1b):** with `gpuwin` 1 and `engine` = `GLOS_GPU_ENGINE_OWNED`, the engine stays the
+app's across its GLOS and DOS calls: GLOS draws its desktop with the CPU while the claim is held (on the Matrox,
+whose desktop the engine draws otherwise), so the lock never leaves the app at its safe points for GLOS's own
+drawing. It is taken from the app only for a full-screen session, a mode set, a machine given the card, another
+app's turn or the app's end, and each of those first brings the engine to rest with `rg_engine_settle` (§6): the
+app's DMA ring run to its end and its WARPs suspended, or past a bounded wait the family's reset with the WARPs'
+code to be loaded again. The app finds `lost` moved and resynchronises (its WARP pipes forgotten). With the engine
+owned, DOS-GL runs its WARP and DMA ring in a window as it does full screen, drained before each
+PRESENT_BEGIN (no rendering in flight at BEGIN, as §4 has it). `engine` 0 (a GLOS older than 2.30, or no claim)
+keeps the 2026-10-31 rule: nothing of the app's left running in the engine across a GLOS or DOS call. Set on the
+Matrox now; on the other cards (CPU-drawn desktops already) once their settle entries cover their rings.
 
 - `gpuwin` reads 0 while the screen's format is not the one the app's windows' front blocks have (§4, the front
   block's format): after a depth change the app may no longer present until it lets the card go and asks again.
@@ -112,7 +125,8 @@ struct glos_gpu {
   the app's next safe point (or ends it after `[display] gpu_watchdog`, 500 ms), settles the engine with
   `rg_engine_settle` (§6), and when the app has the engine again `lost` has moved: the HAL resynchronises (its
   rings, objects and state).
-- **On the Matrox** the lock is shared with GLOS's own compositor, the test card and `glos shot` as today.
+- **On the Matrox** the lock is shared with GLOS's own compositor, the test card and `glos shot` as today, except
+  while an app holds the card with the engine owned (2.30, above): GLOS's drawing is the CPU's then.
 
 ## 4. Presenting a frame (GLOS_DRAW_PRESENT_BEGIN, GLOS_DRAW_PRESENT_END)
 

@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 29           /* (2.29: JOB's RUN of a shell (GLOS_RUN_SHELL) takes env, its starter's variables
+#define GLOS_MINOR 30           /* (2.30: DRAW_GPU's `engine`: GLOS_GPU_ENGINE_OWNED, the engine left to a windowed GL
+                                   app across its calls, its ring and WARPs settled before it's taken (W1b);
+                                   2.29: JOB's RUN of a shell (GLOS_RUN_SHELL) takes env, its starter's variables
                                    set after the shell's own (the Terminal's tab secret for its SFTP pane);
                                    2.28: windowed GL on the app's own engine: DRAW_PRESENT_BEGIN and _END, VERSION's
                                    GLOS_MACHINE_GPUWIN, DRAW_GPU's new fields and gpuwin ask, GPU_UNLOCK's
@@ -730,7 +732,15 @@ struct glos_gpu {
     unsigned gpuwin;            /* in: 1 to ask for windowed GL's present path (0: the engine only, as a compositor
                                    window's app wants it); -> 1: DRAW_PRESENT_BEGIN/END are the app's to use
                                    (GLOS_MACHINE_GPUWIN; one app at a time, until it ends or GLOS_GPU_RELEASE) */
+    /* 2.30: */
+    unsigned engine;            /* -> GLOS_GPU_ENGINE_OWNED with gpuwin 1: the engine stays the app's across its GLOS
+                                   and DOS calls (GLOS draws its desktop without it), and is taken from it only for a
+                                   session, a mode set, a machine, another app's turn or its end, each after its DMA
+                                   ring has run to its end and its WARPs are stopped (or the engine reset, `lost`
+                                   moved). 0 (an older GLOS, or no claim): nothing of the app's may be left running
+                                   in the engine across a GLOS or DOS call (docs/v1/glwin-api.md) */
 };
+#define GLOS_GPU_ENGINE_OWNED 1
 /* GLOS writes it; the app reads it before each piece of work with the engine: it clears `quiet`, then if `held`
    is 0 it calls GPU_LOCK, and if `lost` is not what it was the last time, someone else has had the engine since,
    and whatever the app's HAL believes of the registers is to be forgotten. The lock never leaves the app between

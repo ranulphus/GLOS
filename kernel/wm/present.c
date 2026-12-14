@@ -332,6 +332,9 @@ void present_gpu(struct app *a, struct glos_gpu *g, u32 want)
             gpuwin_app = app_id(a);
             g->gpuwin = 1;
             mga_engine_lend(gpuwin_app);        /* (W1b: the desktop the CPU's meanwhile) */
+            if (s.c->vendor == 0x102B)          /* (2.30, W1b: the Matrox's handovers from an app settle its ring
+                                                   and WARPs: mga_handover) */
+                g->engine = GLOS_GPU_ENGINE_OWNED;
         }
     }
     irq_restore(f);
