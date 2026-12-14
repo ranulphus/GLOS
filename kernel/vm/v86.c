@@ -2035,6 +2035,7 @@ void vm_start(struct bootinfo *bi)
 
     memcpy(bios_low, vm_ptr(0), sizeof bios_low);
     vm.bi = bi;
+    agent_tables();                             /* (the agent's jobs, from the heap: before anything posts one) */
     vdos_init(bi);                              /* (no DOS under GLOS: its own answers INT 20h and 21h; vdos.c) */
     vm.indos = bi->indos;
     vm.sda = bi->sda;

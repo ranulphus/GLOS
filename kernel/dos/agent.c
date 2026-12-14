@@ -142,7 +142,12 @@ struct agent_job {
     u32 t_start, t_end;                         /* the ticks it began to run and ended at */
 };
 
-static struct agent_job jobs[NJOBS];
+/* The job table (NJOBS of ~3.4 KB: 54 KB), from the heap at the VM's start (agent_tables: before the VM thread or
+   any poster runs) and kept; static, it took 13 of the kernel image's 768 pages (its one page table; the diet,
+   2026-12-14). njobs: its entries, 0 until it is there, so that without it every loop finds no job and take_slot
+   no slot (a post fails as for want of a slot's buffers). */
+static struct agent_job *jobs;
+static u32 njobs;
 static struct agent_job *running;
 static u32 next_seq;
 static struct waitq roomq;                      /* the VM thread, waiting for ring space */
@@ -185,10 +190,10 @@ static struct agent_job *take_slot(void)
     u32 i, f = irq_save();
     int spare = 0;
 
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state == J_FREE && (!j || (!j->bufs && jobs[i].bufs)))
             j = &jobs[i];
-    for (i = 0; j && i < NJOBS; i++) {
+    for (i = 0; j && i < njobs; i++) {
         struct agent_job *o = &jobs[i];
 
         if (o == j || o->state != J_FREE || !o->bufs || o == running || o == closer)
@@ -225,6 +230,22 @@ static struct agent_job *take_slot(void)
 /* ---- the ssh thread's side */
 
 void agent_init(void (*kick)(void)) { kick_ssh = kick; }
+
+int agent_tables(void)
+{
+    struct agent_job *t;
+
+    if (jobs)
+        return 0;
+    if (!(t = kmalloc(NJOBS * sizeof *t))) {
+        kprintf("GLOS-WARN agent no-memory: no jobs (%u bytes)\n", (u32)(NJOBS * sizeof *t));
+        return -1;
+    }
+    memset(t, 0, NJOBS * sizeof *t);            /* (J_FREE, as the static table's zeros were) */
+    jobs = t;
+    njobs = NJOBS;
+    return 0;
+}
 
 int agent_post(void *owner, const char *cmd) { return agent_post_run(owner, cmd, 0, 0, ""); }
 
@@ -411,7 +432,7 @@ int agent_post_detached(const char *cmd, const char *dir)
 static struct agent_job *app_job(void *app, u32 seq)
 {
     u32 i;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state != J_FREE && jobs[i].seq == seq && jobs[i].app_owner == app && app)
             return &jobs[i];
     return NULL;
@@ -550,7 +571,7 @@ int agent_app_is_app(void *app, u32 seq)
 int agent_vm_app_keys(void *mine)
 {
     u32 i;
-    for (i = 0; i < NJOBS; i++) {
+    for (i = 0; i < njobs; i++) {
         struct agent_job *j = &jobs[i];
         struct app *a;
         if (j->state == J_FREE || j->state == J_DONE || !j->app || (mine && j->app_owner == mine))
@@ -655,7 +676,7 @@ int agent_app_forget(void *app, u32 seq)
 void agent_app_gone(void *app)
 {
     u32 i;
-    for (i = 0; i < NJOBS; i++) {
+    for (i = 0; i < njobs; i++) {
         struct agent_job *j = &jobs[i];
         if (j->state == J_FREE || j->app_owner != app || !app)
             continue;
@@ -685,7 +706,7 @@ void *agent_job_session(const void *job)
 u32 agent_job_by(u32 seq)                       /* the app that started a job (its id), or 0 */
 {
     u32 i, f = irq_save(), id = 0;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state != J_FREE && jobs[i].seq == seq && jobs[i].app_owner && !jobs[i].notify)
             id = app_id(jobs[i].app_owner);
     irq_restore(f);
@@ -695,7 +716,7 @@ u32 agent_job_by(u32 seq)                       /* the app that started a job (i
 u32 agent_jobs_stat(void *out, u32 room)
 {
     u32 n = 0, i;
-    for (i = 0; i < NJOBS && n + sizeof(struct kprog) <= room; i++) {
+    for (i = 0; i < njobs && n + sizeof(struct kprog) <= room; i++) {
         const struct agent_job *j = &jobs[i];
         struct kprog *a = (struct kprog *)((u8 *)out + n);
         u32 k;
@@ -716,7 +737,7 @@ u32 agent_jobs_stat(void *out, u32 room)
 void agent_drop(void *owner)
 {
     u32 f = irq_save(), i;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state != J_FREE && jobs[i].owner == owner) {
             jobs[i].owner = NULL;
             if (jobs[i].state == J_QUEUED) {
@@ -734,7 +755,7 @@ void agent_drop(void *owner)
 void agent_service(u32 (*write)(void *owner, int stream, const u8 *d, u32 n), void (*done)(void *owner, u32 code))
 {
     u32 i, s, f;
-    for (i = 0; i < NJOBS; i++) {
+    for (i = 0; i < njobs; i++) {
         struct agent_job *j = &jobs[i];
         int moved = 0;
         if ((j->state != J_RUNNING && j->state != J_DONE) || j->from_app || j->detach)
@@ -785,7 +806,7 @@ int agent_kill(void)
         irq_restore(f);
         return 0;
     }
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state == J_RUNNING && jobs[i].app) {
             one = &jobs[i];
             n++;
@@ -807,7 +828,7 @@ int agent_kill_seq(u32 seq)
 {
     u32 f = irq_save(), i;
     int r = -1;
-    for (i = 0; i < NJOBS; i++) {
+    for (i = 0; i < njobs; i++) {
         struct agent_job *j = &jobs[i];
         if (j->seq != seq || (j->state != J_QUEUED && j->state != J_RUNNING))
             continue;
@@ -843,7 +864,7 @@ u32 agent_new_seq(void)
 int agent_busy(void)
 {
     u32 i;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state == J_QUEUED || jobs[i].state == J_RUNNING)
             return 1;
     return 0;
@@ -853,7 +874,7 @@ u32 agent_ps(char *buf, u32 max)
 {
     static const char *const names[] = { "free", "queued", "running", "done" };
     u32 n = 0, i, f = irq_save();
-    for (i = 0; i < NJOBS && n < max; i++)
+    for (i = 0; i < njobs && n < max; i++)
         if (jobs[i].state == J_QUEUED || jobs[i].state == J_RUNNING)
             n += (u32)ksnprintf(buf + n, max - n, "job %u %s%s%s %s\n", jobs[i].seq, names[jobs[i].state],
                                 jobs[i].app ? " app" : "", jobs[i].kill ? " killing" : "", jobs[i].cmd);
@@ -1275,7 +1296,7 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
         finish(j);
     }
     j = 0;
-    for (i = 0; i < NJOBS && !paused; i++)
+    for (i = 0; i < njobs && !paused; i++)
         if (jobs[i].state == J_QUEUED && (!j || (s32)(jobs[i].seq - j->seq) < 0))
             j = &jobs[i];
     if (j) {
@@ -1313,7 +1334,7 @@ int agent_vm_next(u32 result, const char *comspec, struct agent_exec *x)
                                                    2026-11-15) */
         if (kcfg_pending() && (s32)(timer_ticks() - exit_at) < 5 * 1024)
             return 0;                           /* (a setting or GLOS.DAT is being written: the writer wakes this) */
-        for (i = 0; i < NJOBS; i++)             /* a job's end that SSH has still to tell its client (an app that */
+        for (i = 0; i < njobs; i++)             /* a job's end that SSH has still to tell its client (an app that */
             if (jobs[i].state == J_DONE && jobs[i].owner && (s32)(timer_ticks() - since) < 10 * 1024) {
                 settle = (timer_ticks() + 300) | 1;     /* left when asked to at this exit: its last line and its */
                 if (kick_ssh)                   /* exit code were lost on a busy 486) */
@@ -1402,7 +1423,7 @@ int agent_vm_wake_pending(void)
     u32 i;
     if (exit_req || dos_vm_pending())
         return 1;
-    for (i = 0; i < NJOBS; i++)
+    for (i = 0; i < njobs; i++)
         if (jobs[i].state == J_QUEUED)
             return 1;
     return 0;
