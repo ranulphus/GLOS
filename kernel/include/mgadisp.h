@@ -48,8 +48,9 @@ u32 mga_regs_phys(void);
 void mga_engine_lend(u32 app);                  /* (W1b) app's windowed GL has the engine: the desktop the CPU's (0:
                                                    the engine's again, through the lock's next handover) */
 u32 mga_engine_lent(void);
-int mga_handover(int kernel, int reset);        /* the engine changes hands: drained (reset: reset first); kernel:
-                                                   the kernel's HAL resynchronised. -1 if it had hung (reset) */
+int mga_handover(int kernel, int reset, int from_app);  /* the engine changes hands: drained (reset: reset first);
+                                                   kernel: the kernel's HAL resynchronised; from_app: an app had it,
+                                                   its ring and WARPs settled (W1b). -1 if it had hung (reset) */
 u32 mga_display_stat(char *buf, u32 max);       /* glos display: a line */
 /* (M10) The pixel PLL's set C at khz and MISC (misc: select 3, the syncs' polarities), in VGA mode: a text mode at
    a monitor's own timing. The clock made in got. 0, or -1. */

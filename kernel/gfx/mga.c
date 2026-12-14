@@ -40,6 +40,8 @@
 #include "mga/regs_mga.h"
 #include "mga/crtc.h"
 #include "mga/sys.h"
+#include "rg/settle.h"
+#include "pci.h"
 
 #define OWN_SCREEN 1u                           /* (VRAM owners) */
 #define OWN_CURSOR 2u
@@ -748,16 +750,46 @@ int mga_app_next(u32 id, u32 from, u32 *start, u32 *bytes)
     return best != 0xFFFFFFFFu;
 }
 
-int mga_handover(int kernel, int reset)
+/* (W1b) settle.c's bus master: the card's PCI command register's bit 2 off during a reset that wants it, then back as
+   it was (byte 04h alone: a 32-bit write would clear the status register's bits it read as set). */
+static u8 bm_was;
+static void bus_master(int on)
+{
+    u8 c = (u8)pci_read32(mga.bus, mga.dev, mga.fn, 0x04);
+    if (!on) {
+        bm_was = c & 4;
+        c &= (u8)~4u;
+    } else {
+        c = (u8)((c & ~4u) | bm_was);
+    }
+    pci_write8(mga.bus, mga.dev, mga.fn, 0x04, c);
+}
+
+int mga_handover(int kernel, int reset, int from_app)
 {
     int r = 0;
     if (!m.mapped)
         return 0;
-    if (reset) {
+    if (from_app) {                             /* (W1b) an app's: its DMA ring run to its end and its WARPs suspended,
+                                                   or the family's reset with the WARPs' code to be loaded again
+                                                   (DOS-GL's settle.c); the app finds `lost` moved. A dead engine
+                                                   is the app's to pay for, as a hang always was. */
+        int s = rg_engine_settle(0x102B, mga.device_id, mga_mmio, bus_master);
+        if (s == RG_SETTLE_RESET || s == RG_SETTLE_DEAD || s == RG_SETTLE_UNKNOWN)
+            kprintf("GLOS-WARN mga-settle when=handover result=%s watchdog=%u\n", s == RG_SETTLE_RESET ? "reset"
+                    : s == RG_SETTLE_DEAD ? "dead" : "unknown", reset);
+        if (s == RG_SETTLE_UNKNOWN)             /* (not a card settle.c knows: as before) */
+            goto plain;
+        if (s == RG_SETTLE_DEAD)
+            r = -1;
+    } else {
+plain:
+        if (reset) {
         engine_reset();                         /* (the watchdog's: an app had it, stuck) */
-    } else if (engine_take(1000000) != 0) {     /* (an app's WARP triangles fenced too: its HAL's, not ours) */
-        kprintf("GLOS-WARN mga-reset when=handover resets=%u\n", engine_resets);
-        r = -1;
+        } else if (engine_take(1000000) != 0) { /* (an app's WARP triangles fenced too: its HAL's, not ours) */
+            kprintf("GLOS-WARN mga-reset when=handover resets=%u\n", engine_resets);
+            r = -1;
+        }
     }
     if (kernel)
         engine_resync();                        /* nothing the kernel's HAL knew of the registers holds */

@@ -157,7 +157,7 @@ static void handover(int kernel)
     const void *prev = g.prev;
     int reset = g.reset;
     g.turns++;
-    if (mga_handover(kernel, g.reset) < 0 && prev && prev != KERNEL) {
+    if (mga_handover(kernel, g.reset, prev && prev != KERNEL) < 0 && prev && prev != KERNEL) {
         g.hangs++;                              /* (an app that is gone is no longer prev) */
         app_kill((struct app *)prev, "gpu-hang");
     }
