@@ -67,12 +67,17 @@ def main():
         if os.path.exists(p):
             os.remove(p)
     shutil.copyfile(os.path.join(ROOT, "build", "usb", "glos-usb.img"), img)
-    # the stick: a FAT16 superfloppy of 32 MB, HELLO.TXT on it
+    # the stick: a FAT16 superfloppy of 32 MB, HELLO.TXT on it. USBTEST_STICK_MB=N: N MB instead, FAT32 from 512 MB on
+    # (sparse: an 8 GB stick as the T42's, 2026-12-15); USBTEST_BIG_MB=N: the copies' file N MB (1)
+    stick_mb = int(os.environ.get("USBTEST_STICK_MB", "32"))
+    big_mb = int(os.environ.get("USBTEST_BIG_MB", "1"))
+    big_kb = big_mb * 1024
     with open(stick, "wb") as f:
-        f.truncate(32 * 1024 * 1024)
+        f.truncate(stick_mb * 1024 * 1024)
     hello = os.path.join(work, "HELLO-%s.TXT" % how)
     open(hello, "w").write("hello from a qemu stick\r\n")
-    r = mtools("mformat", "-i", stick, "-T", "65536", "-h", "64", "-s", "32", "-v", "QSTICK", "::")
+    r = mtools("mformat", "-i", stick, *(["-F"] if stick_mb >= 512 else []), "-T", str(stick_mb * 2048),
+               "-h", "64", "-s", "32", "-v", "QSTICK", "::")
     r2 = mtools("mcopy", "-i", stick, hello, "::HELLO.TXT")
     if r.returncode or r2.returncode:
         say("%s: FAIL the stick's image: %s %s" % (how, r.stderr[-200:], r2.stderr[-200:]))
@@ -94,7 +99,7 @@ def main():
                           "-nic", "user,model=e1000,hostfwd=tcp:127.0.0.1:%d-:22" % port,
                           "-device", "%s,id=usbc" % CTRL[how],
                           "-drive", "if=none,id=stk,file=%s,format=raw,file.locking=off" % stick,
-                          "-device", "usb-storage,bus=usbc.0,drive=stk,id=stick",
+                          "-device", "usb-storage,bus=usbc.0,drive=stk,id=stick,removable=on",   # (as real sticks: RMB set)
                           "-monitor", "unix:%s,server,nowait" % mon,
                           "-serial", "file:%s" % serial, "-display", "none", "-no-reboot"]
                          + [a for t in os.environ.get("USBTEST_TRACE", "").split(",") if t for a in ("-trace", t)],
@@ -160,13 +165,18 @@ def main():
             checks["read"] = rc == 0 and "hello from a qemu stick" in o
             big = os.path.join(work, "big-%s.bin" % how)
             back = os.path.join(work, "back-%s.bin" % how)
-            open(big, "wb").write(os.urandom(1024 * 1024))
+            open(big, "wb").write(os.urandom(big_kb * 1024))
             if os.path.exists(back):
                 os.remove(back)
             checks["put"] = sftp("put %s /C/BIG.BIN\n" % big) == 0
             t0 = time.time()
             rc, o = ssh("copy C:\\BIG.BIN %s:\\BIG.BIN" % letter, timeout=600)
             secs = time.time() - t0
+            t2 = time.time()                    # (a copy on the stick itself: the T42's failed, 2026-12-15)
+            rc3, o3 = ssh("copy %s:\\BIG.BIN %s:\\BIG3.BIN" % (letter, letter), timeout=600)
+            checks["on-stick"] = rc3 == 0 and "not copied" not in o3
+            info.append("on-stick=%.0fKB/s%s" % (big_kb / max(time.time() - t2, 0.01),
+                                                 "" if checks["on-stick"] else " (%r)" % o3.strip()[-120:]))
             u0 = ssh("glos usb")[1]
             t1 = time.time()
             rc2, o2 = ssh("copy %s:\\BIG.BIN C:\\BACK.BIN" % letter, timeout=600)
@@ -176,11 +186,11 @@ def main():
             t4 = time.time()
             ssh("copy C:\\BIG.BIN C:\\BIG2.BIN", timeout=600)
             t5 = time.time()
-            info.append("stick-to-nul=%.0fKB/s c-to-c=%.0fKB/s" % (1024 / max(t4 - t3, 0.01), 1024 / max(t5 - t4, 0.01)))
+            info.append("stick-to-nul=%.0fKB/s c-to-c=%.0fKB/s" % (big_kb / max(t4 - t3, 0.01), big_kb / max(t5 - t4, 0.01)))
             info.append("usb-before=%r usb-after=%r" % (re.findall(r"reads=\S+ writes=\S+", u0), re.findall(r"reads=\S+ writes=\S+", u1)))
             secs2 = time.time() - t1
-            checks["copied"] = rc == 0 and rc2 == 0
-            info.append("to-stick=%.0fKB/s from-stick=%.0fKB/s" % (1024 / max(secs, 0.01), 1024 / max(secs2, 0.01)))
+            checks["copied"] = rc == 0 and rc2 == 0 and "not copied" not in o + o2
+            info.append("to-stick=%.0fKB/s from-stick=%.0fKB/s" % (big_kb / max(secs, 0.01), big_kb / max(secs2, 0.01)))
             sftp("get /C/BACK.BIN %s\n" % back)
             checks["same"] = os.path.exists(back) and \
                 hashlib.sha256(open(back, "rb").read()).digest() == hashlib.sha256(open(big, "rb").read()).digest()
@@ -199,7 +209,7 @@ def main():
             n0 = log().count("GLOS-DISK xdisk attach")
             monitor("drive_add 0 if=none,id=stk2,file=%s,format=raw,file.locking=off" % stick)   # (device_del took the
             # first, and may hold its lock on the file a while: the locking off)
-            monitor("device_add usb-storage,bus=usbc.0,drive=stk2,id=stick2")
+            monitor("device_add usb-storage,bus=usbc.0,drive=stk2,id=stick2,removable=on")
             t0 = time.time()
             while time.time() - t0 < 120 and log().count("GLOS-DISK xdisk attach") <= n0:
                 time.sleep(1)
