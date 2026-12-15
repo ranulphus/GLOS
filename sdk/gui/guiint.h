@@ -49,8 +49,31 @@ struct gui_ext {
                                            NULL: none */
     char *allow;                        /* (V2) the characters a field takes (gui_field_allow, UTF-8), or NULL: any */
     int limit;                          /* (V2) the most characters a field takes (gui_field_limit), 0: any */
+    gui_check_fn check;                 /* (V3) its check (gui_set_check), or NULL */
+    void *check_ctx;                    /* ... and the check's ctx */
+    char *why;                          /* (V3) the reason its mark shows (malloc'd), or NULL: no mark */
+    unsigned char app_error;            /* (V3) the mark is the app's (gui_error), not its check's */
+    unsigned char mark_drawn;           /* (V3) its class drew the mark this time (draw_tree draws it for one that
+                                           doesn't) */
+    unsigned char touched;              /* (V3) its value has changed (GUI_ON_CHANGE, _SELECT): checked as it is left */
+    char *status_was;                   /* (V3, a status bar's) its text before a mark's reason was put there ... */
+    char *status_put;                   /* ... and the reason put there (NULL: none) */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
+/* ---- check.c (V3): checks and their marks */
+#define GUI_MARK_W 18                   /* the room a mark's glyph takes at a widget's right end inside its frame */
+int gui_marked(const struct gui_widget *w);     /* its mark shows */
+/* w's mark, if it has one: frame (NULL: w->r) in the theme's error colour, and the error glyph inside it ending at x
+   right (its right edge, exclusive; 0, or no room left of it: none). A class that leaves its text GUI_MARK_W
+   narrower for the glyph draws it at the end of its own drawing; draw_tree draws it for the others, at w's right. */
+void gui_mark_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *frame, int right);
+const char *gui_tip_of(struct gui_widget *w);   /* its tooltip: its mark's reason, else its own (NULL: none) */
+void gui_check_left(struct gui_widget *left, struct gui_widget *to);   /* (gui_focus) the keyboard went from left
+                                                   (NULL: nothing) to `to`: left checked, the status bar as `to` has it */
+void gui_check_changed(struct gui_widget *w);   /* (gui_send) w's value changed: touched, and checked again if marked */
+int gui_check_button(struct gui_widget *w);     /* (gui_send) a button about to be acted on: 0, or -1 held back by
+                                                   its window's checks */
+void gui_check_free(struct gui_ext *e);         /* (ext_free) */
 /* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
    the date's, and a NUL (mask.c's seps). */
 void gui_template_seps(char seps[5]);

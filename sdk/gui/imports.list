@@ -110,3 +110,5 @@ glos_drag               1.0
 puts                    1.0
 fflush                  1.0
 getenv                  1.0
+cfg_check               1.0
+cfg_check_class         1.0

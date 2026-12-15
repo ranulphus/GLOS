@@ -41,7 +41,7 @@ shot classic-again-page "Controls" 7 55 182 351
 same roles-back-page classic-again-page
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=17 widgets=82
+expect CONTROLS start pages=17 widgets=90
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0

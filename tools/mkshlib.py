@@ -85,6 +85,9 @@ NOT_EXPORTED = {
     "gfx_font_small": "the window manager's tool windows' titles (2026-12-14), not among plan 5.2's variables",
 }
 LIBGLOS_IN_HEADERS = {"cp_active"}         # (... and of those, libglos's: the toolkit may import it)
+# libglos's headers besides those the exports' headers bring in: glos.h, and config.h (sdk/config's cfg.c, in
+# libglos.a: the toolkit's checks import cfg_check and cfg_check_class, parity plan V3)
+LIBGLOS_HEADERS = ("glos.h", "config.h")
 ROOM = {"glos_theme": 1024}                 # a structure's room in the library (gui_theme's 1 KB, plan 5.2)
 RULE = ("grow-at-end", "filled-by-callback", "frozen")          # in growing strictness; and "opaque"
 FALLBACKS = ("libc", "libglos")
@@ -187,7 +190,7 @@ def header_functions(dj, root, work):
     inc = os.path.join(root, "include")
     src, aux = os.path.join(work, "headers.c"), os.path.join(work, "headers.aux")
     with open(src, "w") as f:
-        f.write("#include <stddef.h>\n" + "".join('#include "glos/%s"\n' % h for h in HEADERS + ("glos.h",)))
+        f.write("#include <stddef.h>\n" + "".join('#include "glos/%s"\n' % h for h in HEADERS + LIBGLOS_HEADERS))
     if os.path.exists(aux):
         os.remove(aux)
     dj.run("gcc", ["-I" + inc, "-fsyntax-only", "-aux-info", aux, src], "the headers")

@@ -1402,3 +1402,179 @@ but 12 are byte for byte the same (disks.txt's 45 the same too; grip.txt's 6 dif
   bold panel's label, check box and button in bold under it (a style's face reaching labels made before it).
 
 theme-change.txt's and controls-styles.txt's `same` (back in Classic, the first picture again) hold.
+
+## As built (V1-V3, 2026-12-15)
+
+Steps V1, V2 and V3 on branch masks-v1 (from main e9992b43, with P1, S1 and the fonts' slots; S2 built beside it on
+another branch). A commit a step.
+
+**V1: the template engine, `sdk/config/mask.c`** (277 lines, plain C with no C library; include/glos/config.h).
+- **The characters:** WinForms' `0 9 # L ? A a & C`, `. , : /` (the region's decimal mark, thousands mark, time and
+  date separators: the caller's `seps`, four characters, ".,:/" when NULL; a region with no thousands mark shows a
+  space), `< > |`, `\`, anything else a literal; and GLOS's `H` and `h` (a hexadecimal digit, wanted and optional).
+  A place holds one byte of ASCII that prints (a letter is A-Z or a-z); `9` and `#` take a digit (`#` + and - too)
+  or stay empty.
+- **The text shown** has a character a position: a place's own, or MASK_EMPTY ('_'), or the literal. A space typed or
+  pasted empties a place that isn't `&` or `C` (WinForms' ResetOnSpace); in those it is a character. '_' is never a
+  place's character.
+- **The places are fixed,** as a form's boxes on paper (WinForms inserts and shifts): a character typed overwrites
+  its place, Backspace and Delete empty places, nothing after them moves.
+- **The calls:** `mask_length`, `mask_place` (a position's kind), `mask_show` (the text for a value, fitted as a
+  paste), `mask_put` (a character typed: a literal at the caret that it is, stepped over; else into the next place if
+  it fits; else, if it is the next literal after that place, the caret past it, "1/" in 90/90/0000; and a literal the
+  caret was just moved past, typed, taken: "(555) 123-4567" typed as shown), `mask_paste` (place by place: a
+  character that is the literal at its position steps over it, '_' or a space leaves a place empty, one that fits no
+  place is dropped and the next tried there), `mask_delete`, `mask_complete` (every place that isn't optional has a
+  character), `mask_strip` (the places' characters, an empty one a space, the empty ones at the end left out:
+  `mask_show` takes it back).
+- **`cfg_check_class(class, value, why, room)`:** cfg_check's CFG_TEXT branch, its length checks aside, moved into a
+  function of its own (cfg_check calls it); a class that isn't one of the thirteen the schema uses is refused ("no
+  such kind of value").
+- **Open Watcom:** mask.c is built by the loader's compiler and flags (and `-za`, strict C89) in `make all`,
+  `build/ow/native/mask.obj`, 2,558 bytes; not linked into GLOSLDR.SYS, which wants none of it (its code is one 64 KB
+  segment). It builds with SETUP's large model too; SETUP links it at V5.
+- **Tests:** tests/host/mask_test.c (in `make host-test`): each template character, case shifts, literals stepped
+  over and typed, the region's separators, typing refused, deleting, pastes (a MAC address with hyphens, a phone
+  number as shown, a date with the template's own separator), completeness, the value and back, room. cfg_test.c:
+  each class's right and wrong values, and every text setting of the schema: its class known, its default checked
+  and a wrong value's reason the same by cfg_check and cfg_check_class.
+
+**V2: templates, a limit and the characters allowed, in fields** (field.c; the record's `tmpl`, `allow`, `limit`).
+
+| Call | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_field_template(w, mask)`: 0, or -1 (not a template); NULL or "": none, the text its value | (new function) |
+| `gui_field_raw(w, out, room)`: the value (`mask_strip`'s), or the text without a template; its length | (new function) |
+| `gui_field_limit(w, n)`: at most n characters typed or pasted; `gui_set_text` isn't cut | (new function) |
+| `gui_field_allow(w, chars)`: only these (UTF-8) typed or pasted, a paste's others left out | (new function) |
+| `struct gui_ext`: `tmpl`, `allow`, `limit` | the toolkit's own (opaque) |
+
+- **Typing:** each key through `mask_put`, refused keys changing nothing; Left and Right go from place to place over
+  the literals, Home to the first place, End after the last place with a character; Backspace empties the place
+  before the caret and goes to it, Delete the place at or after it and goes on past it (the places being fixed, so
+  that Delete again empties the next); typing over a selection empties its places first. Ctrl+C copies what is shown
+  (literals and all, WinForms' default), Ctrl+X empties the places, Ctrl+V fits the clipboard's first line from the
+  selection's start. `gui_set_text` fits its text as a paste does, so the app may give the value or the text as
+  shown. The region's separators come from `glos_region` (calendar.c's copy, `gui_region`, shared now). A combo box
+  takes a template too.
+- **Fields without a template** are unchanged: the limit and the characters allowed are tested only when set (a
+  paste goes through `f_cp` character by character, the same bytes when nothing is left out).
+- **Exports:** four (1.0, exports.list). mask.c is linked into libgui.a and GUI.SHL (as cp.c is: `GUI_CFG_SRCS`), and
+  is in the host's builds (`CFG_SRCS`); mkshlib.py's sources for the objects' freshness name it and config.h.
+
+**V3: checks and marks** (check.c 273 lines: the mechanism; checks.c 143: the toolkit's checks; the record's
+`check`, `check_ctx`, `why`, `app_error`, `mark_drawn`, `touched`, `status_was`, `status_put`).
+
+| Call or name | Rule |
+|---|---|
+| `typedef int (*gui_check_fn)(w, text, why, room, ctx)`: 0, or -1 with the reason | (a type, no structure) |
+| `gui_set_check(w, fn, ctx)`: w's check (NULL: none, its mark gone) | (new function) |
+| `gui_error(w, why)`: the app's own mark (NULL: none) | (new function) |
+| `gui_check_all(win)`: 0, or -1 with each wrong widget marked and the first revealed | (new function) |
+| `gui_errors(win)`: the marks that show | (new function) |
+| `gui_check_setting`, `gui_check_host`, `gui_check_hostport`, `gui_check_ipv4`, `gui_check_port`, `gui_check_dosname`, `gui_check_path` | (new function) each |
+| `GUI_CHECKS` (0x20, a widget flag), `GUI_CHECK_OPTIONAL` (a check's ctx) | macros |
+| imports.list: `cfg_check`, `cfg_check_class` (1.0) | (checks.c's) |
+
+- **When:**
+  - as the keyboard leaves a widget whose value has changed since it was made (`GUI_ON_CHANGE` or `_SELECT` through
+    `gui_send`), or that is marked;
+  - before a default button, or a button with GUI_CHECKS, is acted on (`gui_send`'s GUI_ON_CLICK, however it was
+    pressed): the checks of the page of tabs the button is on, or of the whole window if it is on none. If one is
+    wrong the button's `on` isn't told (nor a resource button's command), each wrong widget is marked and the first is
+    revealed by `gui_reveal`, its reason on the status bar. A cancel button never checks, GUI_CHECKS or not;
+  - a marked widget again at each change of its value, so the mark goes as soon as it is right.
+- **Which:** widgets with a check or a template, not disabled, and hidden by nothing but a page of tabs not chosen or
+  a split's folded pane (which `gui_reveal` opens): one the app hid, or put in a docked pane put away, can't be put
+  right by the user and isn't checked.
+- **The value given:** a field's or a combo box's text; with a template, what is shown when every place it needs has
+  a character (the settings' classes match the form shown: pciaddr's 01:00.0), "" while every place is empty (the
+  check decides whether a value is wanted), and while it is partly filled the field is wrong without its check being
+  asked ("Not filled in: each _ wants a character"). A spin box's or a slider's number, a choice's item, a date
+  field's yyyymmdd, a time field's hhmmss; another widget's text. The app's check runs in the theme's look (a scope
+  set aside, as its `on` is).
+- **The toolkit's checks** take ctx NULL (a value is wanted: empty is "Can't be empty") or GUI_CHECK_OPTIONAL;
+  `gui_check_setting` a `struct cfg_key` (cfg_find's). host, hostport and ipv4 are cfg's classes (`cfg_check_class`:
+  host, hostport, ipaddr); port is 1 to 65535; dosname 8.3 with DOS's punctuation (and bytes from 128, a code
+  page's letters); path an optional drive, then DOS names (or . and ..) between backslashes, 260 characters at most.
+  cfg's reasons ("letters, digits and hyphens only") are given a capital: a mark shows a sentence.
+- **The mark** (gui_mark_draw): the frame in GLOS_ROLE_ERROR (Classic and Ninety-Eight CC0000h, Terminal FF3333h,
+  Synthwave FF9999h: all of the 8-bit palette's cube, so the same picture at 8, 16 and 32 bits), and inside it at its
+  right end the "error" glyph (Font Awesome's circle-exclamation, a new line of icons/glyphs.list: glyphs.c gains it,
+  nothing else of `make icons` changed) in the same colour.
+  - A field's and a combo box's text is 18 pixels narrower while it shows (GUI_MARK_W), the glyph before a combo
+    box's button; a choice's item likewise, before its arrow.
+  - A spin box and a date or time field are as wide as their widest value, so their box is framed and the glyph
+    drawn only where the value leaves room for it (a spin box of 0 to 20: the frame alone).
+  - Any other widget given a check: its rectangle framed and the glyph at its right end, by draw_tree after its
+    class has drawn.
+  - The reason is the tooltip (before the widget's own: `gui_tip_of`), and the status bar's (its first section,
+    gui_set_text) while the widget has the keyboard: what the bar said is put back after, unless the app wrote the
+    bar since (Controls writes it at every change).
+  - Nothing is laid out again: a window with no mark is the picture it was.
+- **The app's own mark** (`gui_error`, ErrorProvider's SetError): shown as a check's, its reason the tooltip; it holds
+  no button back, a check that finds the value right leaves it, and it goes at the next change of the value (the
+  value it was about is gone) or the app's NULL. A check that finds the value wrong puts its own reason instead.
+- **Cost:** a widget with no record pays nothing more; a focus change one test (`gui_check_left`: the record, then
+  the status bar's record); gui_send two tests; draw_tree one more test of the record. GUI.SHL's code grew 12,512
+  bytes over V1-V3 (418,544 to 431,056: mask.o and the field's templates 6,848; check.o and checks.o 5,664), its data
+  16 (the plan: 3 KB and 8 KB). 15 slots and 2 imports more.
+
+**Controls: the Templates and checks page** (apps/controls/masks.c, `/* CONTROLS: masks */`; the 17th page): the
+templates (a date's 0000/00/00 with the region's separator, a MAC address's >HH:HH:HH:HH:HH:HH, a phone number's
+(999) 000-0000, a product key's >AAAAA-AAAAA-AAAAA), a field of digits alone at most six, the last value
+(`gui_field_raw`); then a group of checks: a host's name (wanted), a port (wanted, digits only), an address and a DOS
+name (optional), a PC's name as SET checks [net] hostname, an even number in a spin box by the app's own check; OK
+(the default button), Save (GUI_CHECKS), Server Says No (`gui_error` on the host's name), Cancel; how many marks
+show. 14 widgets in its list (Controls: 17 pages, 90 widgets).
+
+**Tests:** tests/gui/controls-masks.txt (8, 16 and 32 bits; 15 pictures a depth): under the region's dd.mm.yyyy, the
+date typed with letters among its digits, emptied by Backspace and typed again, typed over from Home; the MAC address
+typed in lower case and pasted with hyphens; the phone number typed with its literals, its area code deleted; the
+product key; the digits field refusing a letter and a seventh digit. Then the date left partly filled (marked), a
+host's name with a space left (marked; the port passed through, not), the reason on the status bar back in it and as
+its tooltip; put right as it is typed; Save refused (the empty port and PC's name marked, the port given the
+keyboard); the PC's name left wrong and the spin box made odd, OK by Enter refused (the PC's name revealed); both put
+right, OK told; the app's own mark, in the four themes, Save told through it, gone as the name is typed; Cancel by Esc
+told with a wrong port. tests/host/check_test.c (in `make host-test`): the toolkit's checks' right and wrong values,
+and the mechanism (above) widget by widget, the status bar's text, a page not shown revealed, a button's page against
+the window's.
+
+**Pictures** (against main's, e9992b43, made the same day): of the 2,451 pictures main makes, 2,289 are byte for byte
+the same, disks.txt's among them.
+- 156 are Controls' main window's: every shot of it in the 17 scripts that had one (the 17th page puts a scroll bar
+  on the page list: the list strip changes, and each page is 14 pixels narrower and further right). Those scripts'
+  30 shots of other windows (the colour, find, message and password dialogs, the Menus page's own window and its
+  pop-ups) are unchanged.
+- 6 are grip.txt's (its files' times, as ever).
+- New: 45 (controls-masks.txt, 15 a depth) and 9 (controls-styles.txt's three shots with the page list blacked out).
+
+**What the plan got wrong or left open:**
+
+- **`gui_check(w, fn, ctx)`** is the check box's constructor (1.0's `gui_check(parent, text, on)`): the call is
+  `gui_set_check`.
+- **"As the focus leaves the widget"** marked a field the user only passed through (WinForms' Validating does, the
+  much-disliked way): a widget is checked as it is left once its value has changed, or while it is marked; one
+  untouched waits for the window's checks (OK).
+- **"Every checked widget of the window"** for a default button: a button on a page of tabs checks that page (Controls'
+  pages each have their own OK; a wizard's pages would); a button under the pages, the whole window (the Control
+  Panel's Apply, every page).
+- **A template is a check of its own:** partly filled is wrong; empty is the app's check's to judge ("").
+- **The app's own error** is ErrorProvider's: a mark only. It doesn't hold OK back (else a refused value could never
+  be sent again unchanged), and it goes with the value it was about.
+- **Enter in a field with an `on` function** is the field's (GUI_ON_ACTIVATE, as before): it doesn't press the default
+  button, so it doesn't run the window's checks. V4's forms (the Sessions dialog, Chat's settings) should leave their
+  fields' Enter to the default button, or call `gui_check_all` at their ACTIVATE.
+- **The imports:** `cfg_check` and `cfg_check_class` are libglos's (sdk/config/cfg.c), imports of GUI.SHL
+  (mkshlib.py's check now counts config.h among libglos's headers, beside glos.h). Linked
+  statically today (libgui.a), only an app that uses one of the toolkit's checks links cfg.o: checks.c is apart from
+  check.c, which core.c calls and which names nothing of cfg's. With S3's stub every app's import table names them,
+  and so links cfg.o (33,136 bytes with the settings' labels and descriptions) and tz.o (shlib_test's GUITEST linked
+  with libguis.a shows it: "libglos.a's glos.o glosthr.o gloswrap.o cfg.o tz.o"): S3 should link cfg's checks
+  into the library instead (cfg.c's checks split from its schema, or the loader's stripped copy), or give the two
+  imports fallbacks.
+- **mask.c "in the loader's Open Watcom build"** is built there, not linked: the loader needs no template.
+- **Controls' page list** is 17 entries since this step, more than its room: it has a scroll bar, so every page is 14
+  pixels narrower and further right (S1's sixteenth page changed only the list). controls-canvas's and
+  controls-lists' clicks moved with them; controls-styles' "same" pictures compare with the list blacked out (the
+  large text size scrolls it, and it stays so). Each step's page from now on changes only the list.

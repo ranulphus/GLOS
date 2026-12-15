@@ -4,7 +4,13 @@
 # from Home; a MAC address's (>HH:HH:HH:HH:HH:HH) typed in lower case (upper case shown) and then pasted with
 # hyphens (fitted place by place); a phone number's (999) 000-0000 typed with its literals (stepped over) and then
 # without the optional area code; a product key's; a field of digits alone, at most six. Each value under them as
-# gui_field_raw gives it, the literals left out.
+# gui_field_raw gives it, the literals left out. Checks (V3): the date left partly filled (marked); a host's name with
+# a space typed and left (marked; the empty port only passed through, not), back in it (its reason on the status
+# bar) and its tooltip; put right as it is typed (the mark gone at once); Save (GUI_CHECKS) refused, the empty port
+# and PC's name marked and the port given the keyboard; the PC's name ([net] hostname, as SET checks it) left wrong
+# and the spin box made odd (the app's own check), OK by Enter refused, the PC's name revealed; both put right, OK
+# told; Server Says No (the app's own mark), seen in the four themes, Save told through it, gone as the name is
+# typed; Cancel by Esc told with a wrong port typed.
 config region date dd.mm.yyyy
 run CONTROLS.EXE masks -today 20261214
 wait "Controls"
@@ -39,13 +45,71 @@ type 12a34567
 said CONTROLS DigitsField changed 123456
 key alt+p
 shot templates "Controls"
+key alt+d end backspace tab
+said CONTROLS DateTemplate changed 1999.12.3_
+shot date-marked "Controls"
+key alt+t
+type bad name
+key tab
+shot left-wrong "Controls"
+key shift+tab
+shot reason "Controls"
+move "Controls" 380 210
+pause 700
+shot reason-tip ""
+move "Controls" 600 420
+key ctrl+a
+type glos-pc
+said CONTROLS HostField changed glos-pc
+key alt+d end
+type 1
+said CONTROLS DateTemplate changed 1999.12.31
+key alt+s
+shot save-refused "Controls"
+type 8080
+said CONTROLS PortField changed 8080
+key alt+c
+type -pc
+key tab
+key up enter
+shot ok-refused "Controls"
+key ctrl+a
+type glospc
+said CONTROLS SettingField changed glospc
+key alt+e up
+key enter
+said CONTROLS OKButton clicked 0 marks
+shot ok-done "Controls"
+key alt+v
+said CONTROLS Server Says No clicked 1 marks
+shot app-error "Controls"
+theme terminal
+shot app-error-terminal "Controls"
+theme synthwave
+shot app-error-synthwave "Controls"
+theme ninety-eight
+shot app-error-ninety-eight "Controls"
+theme classic
+key alt+s
+said CONTROLS SaveButton clicked 1 marks
+key alt+t
+type x
+said CONTROLS HostField changed x
+key alt+r ctrl+a
+type 0
+key esc
+said CONTROLS Cancel clicked 0 marks
+shot cancelled "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=17 widgets=82
+expect CONTROLS start pages=17 widgets=90
 expect CONTROLS DateTemplate changed 1999.12.31
 expect CONTROLS MACTemplate changed 00:1B:21:3C:4D:5E
 expect CONTROLS MACTemplate changed 0A:0B:0C:0D:0E:0F
 expect CONTROLS PhoneTemplate changed (___) 123-4567
 expect CONTROLS KeyTemplate changed ABCDE-12345-FGHIJ
 expect CONTROLS DigitsField changed 123456
+expect CONTROLS OKButton clicked 0 marks
+expect CONTROLS SaveButton clicked 1 marks
+expect CONTROLS Cancel clicked 0 marks
 expect CONTROLS end

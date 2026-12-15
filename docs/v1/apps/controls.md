@@ -29,7 +29,7 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
   | Dialogs | each standard dialog from a button: message, question, with a check box, a line to type, a password, Open, Save As, a folder, font, colour, Find, Print, About, a tour, background work with its dialog |
   | Menus and bars | a window of its own with a menu bar (ticks, a group's dot, a submenu), a toolbar of commands and a status bar of sections; a pop-up menu; a field's own context menu |
   | Styles (parity plan S1) | labels a size step from the theme's text size and in other faces, two buttons sharing a style by the theme's roles (Next Roles changes it: both follow), a button and a field in colours of their own (given way in Synthwave), a panel whose face, text and font its check box and button inherit |
-  | Templates and checks (parity plan V2) | fields given templates (`gui_field_template`: a date's with the region's separator, a MAC address's in upper case, a phone number's with an optional area code, a product key's), a field of digits alone, at most six (`gui_field_allow`, `gui_field_limit`), and the value of the last one changed (`gui_field_raw`) |
+  | Templates and checks (parity plan V2, V3) | fields given templates (`gui_field_template`: a date's with the region's separator, a MAC address's in upper case, a phone number's with an optional area code, a product key's), a field of digits alone, at most six (`gui_field_allow`, `gui_field_limit`), and the value of the last one changed (`gui_field_raw`); then checks (`gui_set_check`): a host's name, a port, an address and a DOS name by the toolkit's checks, a PC's name as SET checks [net] hostname (`gui_check_setting`), an even number in a spin box by the app's own; OK (the default button) and Save (`GUI_CHECKS`) held back while anything is wrong, Server Says No (the app's own mark, `gui_error`), Cancel (checks nothing), how many marks show (`gui_errors`) |
 
 - **Each page in three parts:** the widgets, live; under them a property grid of the one chosen in "Properties of"
   (its properties as resource files have them, `gui_props_fill`; a widget of a class no resource file describes has
@@ -55,7 +55,7 @@ pictures are the same every day). What the widgets tell it goes to standard outp
 
 ## Pages to come
 
-Each later step of the parity plan adds its page with its widgets: checks on the Templates page (V3), the editable
+Each later step of the parity plan adds its page with its widgets: the editable
 grid (G1-G3), binding (B1-B3), MDI (M2), styles' borders, pictures and buttons (S2-S4; their colours and fonts
 came with S1), owner-drawn items (S5), the rich-text editor (R4).
 
@@ -68,9 +68,12 @@ A 486DX2 (the toolkit's).
 - **Host GUI scripts** (`make gui-goldens`, at 8, 16 and 32 bits), a page each by keys first: controls-buttons,
   -text, -numbers, -lists, -tabs, -rich, -code, -terminal, -canvas, -meters, -calendar, -props, -wizard, -dialogs,
   -menus, -styles (the page at both text sizes beside the normal one and in the four themes, font smoothing on),
-  -masks (templates typed, pasted and emptied, the region's separator, a field of digits); and controls-find (Find and `gui_reveal`: a folded split, a scrolling page, a hidden widget). Each checks
+  -masks (templates typed, pasted and emptied, the region's separator, a field of digits; checks as fields are left,
+  their marks, tooltip and status line, OK and Save refused and the first wrong field given the keyboard, the
+  app's own mark, Cancel; the marks in the four themes); and controls-find (Find and `gui_reveal`: a folded split, a scrolling page, a hidden widget). Each checks
   what the app said (`said`, `expect`) beside its pictures; the Buttons, Text and Numbers scripts change
   properties in the grid; Copy Code's text is read back from the clipboard.
 - **Host test** (tests/host/reveal_test.c, `make host-test`): `gui_reveal` on a hidden page in a folded split at the
   foot of a scrolling area; gui_widget's ext made and freed. tests/host/style_test.c: styles' scopes (S1).
+  tests/host/check_test.c: checks and their marks (V3); mask_test.c: templates (V1).
 - **Loop A:** the native GUI suite plays the scripts on every machine (CONTROLS is one of NATIVE_APPS).

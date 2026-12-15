@@ -188,6 +188,7 @@ static void ext_free(struct gui_widget *w)
     if (w->ext) {
         free(w->ext->tmpl);
         free(w->ext->allow);
+        gui_check_free(w->ext);
     }
     free(w->ext);
     w->ext = NULL;
@@ -418,6 +419,12 @@ void gui_send(struct gui_widget *w, int what)
 {
     struct gui_scope sc;
     gui_scope_base(&sc);
+    if (w->ext && (what == GUI_ON_CHANGE || what == GUI_ON_SELECT))
+        gui_check_changed(w);                   /* (V3: touched; marked, so checked again as its value changes) */
+    if (what == GUI_ON_CLICK && w->flags & (GUI_DEFAULT | GUI_CHECKS) && gui_check_button(w) < 0) {
+        gui_scope_leave(&sc);                   /* (V3: the window's checks found something wrong: not acted on) */
+        return;
+    }
     if (w->on)
         w->on(w, what);
     else if (what == GUI_ON_CLICK && w->cmd && w->win && w->win->on_command)
@@ -680,7 +687,12 @@ static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_re
         gui_scope_enter(w, &sc);
         if (w->cls->draw) {
             gfx_clip(s, &r);
+            w->ext->mark_drawn = 0;
             w->cls->draw(w, s);
+        }
+        if (w->ext->why && !w->ext->mark_drawn) {
+            gfx_clip(s, &r);
+            gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1);
         }
         gui_scope_children(w, &sc);
         for (c = w->first; c; c = c->next)
@@ -690,7 +702,13 @@ static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_re
     }
     if (w->cls->draw) {
         gfx_clip(s, &r);
+        if (w->ext)
+            w->ext->mark_drawn = 0;
         w->cls->draw(w, s);
+    }
+    if (w->ext && w->ext->why && !w->ext->mark_drawn) {       /* (V3: the mark of a class that doesn't draw it) */
+        gfx_clip(s, &r);
+        gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1);
     }
     for (c = w->first; c; c = c->next)
         draw_tree(c, s, r);
@@ -1149,6 +1167,7 @@ void gui_focus(struct gui_widget *w)
         gui_event_to(old, &e);
         gui_damage(old);
     }
+    gui_check_left(old, w);                     /* (V3: what it left checked; the status bar as w's mark has it) */
     e.type = GUI_EV_FOCUS;
     gui_event_to(w, &e);
     gui_damage(w);
@@ -1479,7 +1498,7 @@ static void mouse(struct gui_window *w, const struct os_event *ev)
             w->hover = t;
         }
         if (!(w->flags & GUI_W_POPUP)) {        /* its tooltip, or the one its handler says this part of it has */
-            gui_tip_at(t, 0, t ? t->tip : NULL);
+            gui_tip_at(t, 0, t ? gui_tip_of(t) : NULL);    /* (V3: a mark's reason first) */
             send_ev(t, &e);
             gui_tip_moved(ev->x, ev->y);
         } else {

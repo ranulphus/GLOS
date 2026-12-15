@@ -520,3 +520,14 @@ gui_field_template              function    1.0
 gui_field_raw                   function    1.0
 gui_field_limit                 function    1.0
 gui_field_allow                 function    1.0
+gui_set_check                   function    1.0
+gui_error                       function    1.0
+gui_check_all                   function    1.0
+gui_errors                      function    1.0
+gui_check_setting               function    1.0
+gui_check_host                  function    1.0
+gui_check_hostport              function    1.0
+gui_check_ipv4                  function    1.0
+gui_check_port                  function    1.0
+gui_check_dosname               function    1.0
+gui_check_path                  function    1.0

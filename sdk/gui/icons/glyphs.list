@@ -70,3 +70,4 @@ gradient        circle-half-stroke
 wand            wand-magic-sparkles
 select-ellipse  circle-notch
 rounded-rect    toggle-off
+error           circle-exclamation

@@ -131,7 +131,7 @@ static int f_width(struct field *f, int n)
 static void f_visible(struct field *f)
 {
     const char *t = gui_get_text(&f->w);
-    int room = f->w.r.w - 8 - f->btn;
+    int room = f->w.r.w - 8 - f->btn - (gui_marked(&f->w) ? GUI_MARK_W : 0);  /* (V3: a mark's glyph at its end) */
     if (room <= 0)                              /* (not laid out yet: done when it is drawn) */
         return;
     if (f->caret < f->off)
@@ -154,7 +154,8 @@ static void field_draw(struct gui_widget *w, struct gfx_surface *s)
     int on = !(w->flags & GUI_DISABLED), focus = gui_is_focus(w), n = (int)strlen(t);
     int a = f->caret < f->anchor ? f->caret : f->anchor, b = f->caret < f->anchor ? f->anchor : f->caret;
     int x0 = w->r.x + 4 - f_width(f, f->off), y = w->r.y + (w->r.h - gui_font->height) / 2;
-    struct gfx_rect in = { w->r.x + 1, w->r.y + 1, w->r.w - 2 - f->btn, w->r.h - 2 };
+    int mk = gui_marked(w) ? GUI_MARK_W : 0;    /* (V3: the text narrower by a mark's glyph) */
+    struct gfx_rect in = { w->r.x + 1, w->r.y + 1, w->r.w - 2 - f->btn - mk, w->r.h - 2 }, clip = s->clip;
     f_visible(f);
     x0 = w->r.x + 4 - f_width(f, f->off);
     gui_draw_field(s, &w->r, on);
@@ -174,6 +175,10 @@ static void field_draw(struct gui_widget *w, struct gfx_surface *s)
     }
     if (focus)
         gfx_fill(s, x0 + f_width(f, f->caret), y, 1, gui_font->height, GUI_FIELD_TEXT);
+    if (mk) {                                   /* (its frame and the glyph, before a combo box's button) */
+        gfx_clip(s, &clip);
+        gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1 - f->btn);
+    }
 }
 
 /* The byte offset nearest pixel x of the field. */

@@ -222,6 +222,11 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/reveal_test tests/host/reveal_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/reveal_test
+	@# (checks and their marks: docs/v1/toolkit-parity-plan.md 3, step V3)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/check_test tests/host/check_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/check_test
 	@# (styles' scopes: docs/v1/toolkit-parity-plan.md 6, step S1; FONTS.DAT and SMOOTH.DAT beside it, as C:\GLOS's)
 	@rm -rf build/host/style-drives && mkdir -p build/host/style-drives/C/GLOS \
 	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/style-drives/C/GLOS/

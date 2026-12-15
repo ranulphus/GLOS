@@ -158,6 +158,8 @@ struct gui_class {
 #define GUI_DEFAULT  0x04               /* a button: Enter in its window */
 #define GUI_CANCEL   0x08               /* a button: Esc in its window */
 #define GUI_NOTAB    0x10               /* not in Tab's order (it may still take the focus from the mouse) */
+#define GUI_CHECKS   0x20               /* (parity plan V3) a button: its window's checks (gui_set_check) run before it
+                                           is acted on, as a default button's do; a cancel button's never */
 
 struct gui_widget {
     const struct gui_class *cls;
@@ -521,6 +523,47 @@ void gui_field_limit(struct gui_widget *w, int n);     /* (new function) at most
 void gui_field_allow(struct gui_widget *w, const char *chars); /* (new function) only these characters (UTF-8) typed
                                            or pasted in, a paste's others left out ("0123456789": a number's
                                            digits); NULL: any */
+
+/* ---- checks and their marks (parity plan V3; WinForms' Validating, CausesValidation and ErrorProvider). A widget's
+   check is run as the keyboard leaves it once its value has changed (one only passed through waits), and every
+   checked widget's in a window (in the page of tabs the button is on, if it is on one) when its default button, or a
+   button with GUI_CHECKS, is about to be acted on (by the mouse, Space, Enter or its letter): if one is wrong, the
+   button's `on` isn't told (nor its command), each wrong widget shows its mark and the first is revealed
+   (gui_reveal). A cancel button never checks, and leaving a wrong widget is never refused: it is only marked. Once
+   marked, a widget is checked again at each change of its value, so the mark goes as soon as it is right. The mark:
+   its frame in the theme's error colour (GLOS_ROLE_ERROR) and the "error" glyph inside it at its right end (a
+   field's text 18 pixels narrower while it shows: nothing is laid out again), the reason as its tooltip, and on the
+   window's status bar while it has the keyboard (the bar's text put back after, unless the app wrote it since). A
+   field with a template is also wrong while it is partly filled. A check is given the widget's value as text: a
+   field's or a combo box's (with a template, what is shown, or "" while every place is empty), a spin box's or a
+   slider's number, a choice's item, a date field's yyyymmdd, a time field's hhmmss; another widget's text. */
+typedef int (*gui_check_fn)(struct gui_widget *w, const char *text, char *why, int room, void *ctx);
+                                        /* 0 right; -1 wrong, the reason (a line) in why, room bytes */
+void gui_set_check(struct gui_widget *w, gui_check_fn fn, void *ctx);  /* (new function) w's check, its ctx given
+                                           it (NULL: none; the plan's gui_check, which is the check box's name) */
+void gui_error(struct gui_widget *w, const char *why);  /* (new function) the app's own mark (a server's refusal): its
+                                           reason; NULL: none. It goes when w's value changes; it doesn't hold a
+                                           button back */
+int gui_check_all(struct gui_window *win);      /* (new function) every check in win run now: 0, or -1 with each
+                                           wrong widget marked and the first revealed (the keyboard on it). Widgets
+                                           disabled, or hidden but by tabs' pages and folded splits, aren't checked */
+int gui_errors(struct gui_window *win);         /* (new function) how many marks show in win (the app's too) */
+/* The toolkit's checks (new functions): each a gui_check_fn, its ctx NULL (a value is wanted: empty is wrong) or
+   GUI_CHECK_OPTIONAL (empty is right too); gui_check_setting's a GLOS.CFG setting's struct cfg_key (cfg_find's). */
+#define GUI_CHECK_OPTIONAL ((void *)1)
+int gui_check_setting(struct gui_widget *w, const char *text, char *why, int room, void *ctx);  /* as SET checks the
+                                           setting (cfg_check) */
+int gui_check_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a host's name:
+                                           letters, digits and hyphens (GLOS.CFG's host class) */
+int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int room, void *ctx); /* a name or an
+                                           address, and :port if any (hostport) */
+int gui_check_ipv4(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* an IPv4 address,
+                                           a.b.c.d (ipaddr) */
+int gui_check_port(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* 1 to 65535 */
+int gui_check_dosname(struct gui_widget *w, const char *text, char *why, int room, void *ctx);  /* a DOS name:
+                                           NOTES.TXT */
+int gui_check_path(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a DOS path:
+                                           C:\GLOS\NOTES.TXT, NOTES.TXT, ..\NOTES */
 struct gui_widget *gui_editor(struct gui_widget *parent);      /* many lines, scrolling */
 void gui_editor_set(struct gui_widget *w, const char *text, size_t n);  /* the whole text, bytes as they are */
 size_t gui_editor_get(struct gui_widget *w, char *out, size_t room);    /* its length; as much as fits copied */

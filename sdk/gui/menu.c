@@ -873,9 +873,10 @@ static void choice_draw(struct gui_widget *w, struct gfx_surface *s)
     struct choice *c = (struct choice *)w;
     int on = !(w->flags & GUI_DISABLED);
     struct gfx_rect r = w->r;
+    int mk = gui_marked(w) ? GUI_MARK_W : 0;    /* (V3: its item's text narrower by a mark's glyph) */
     gui_draw_box(s, &r, GUI_FACE, 0);
     if (c->value >= 0 && c->value < c->menu.n)
-        gui_text_fit(s, r.x + 5, r.y + (r.h - gui_font->height) / 2, r.w - GUI_SB - 8, gui_font,
+        gui_text_fit(s, r.x + 5, r.y + (r.h - gui_font->height) / 2, r.w - GUI_SB - 8 - mk, gui_font,
                      c->menu.items[c->value].text, on ? GUI_TEXT : GUI_DIM);
     gfx_fill(s, r.x + r.w - GUI_SB - 1, r.y + 3, 1, r.h - 6, GUI_DIM);
     gui_draw_arrow(s, r.x + r.w - GUI_SB / 2 - 1, r.y + r.h / 2, 1, on ? GUI_TEXT : GUI_DIM);
@@ -883,6 +884,8 @@ static void choice_draw(struct gui_widget *w, struct gfx_surface *s)
         struct gfx_rect f = { r.x + 3, r.y + 3, r.w - GUI_SB - 6, r.h - 6 };
         gui_draw_focus(s, &f);
     }
+    if (mk)
+        gui_mark_draw(w, s, NULL, r.x + r.w - GUI_SB - 2);
 }
 
 static void choice_drop(struct choice *c)

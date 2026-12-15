@@ -444,6 +444,10 @@ static void dtf_draw(struct gui_widget *w, struct gfx_surface *s)
         gui_draw_box(s, &b, GUI_FACE, f->pop != NULL);
         gui_draw_arrow(s, b.x + b.w / 2, b.y + b.h / 2, 1, on ? GUI_TEXT : GUI_DIM);
     }
+    if (gui_marked(w)) {                        /* (V3: its box framed; the glyph where the text leaves room) */
+        int right = box.x + box.w - 1;
+        gui_mark_draw(w, s, &box, x + gfx_text_width(gui_font, t, -1) + 1 > right - GUI_MARK_W ? 0 : right);
+    }
 }
 
 static void dtf_set_part(struct dtf *f, int i, int v)

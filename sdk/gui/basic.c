@@ -747,6 +747,11 @@ static void number_draw(struct gui_widget *w, struct gfx_surface *s)
             struct gfx_rect g = { f.x + 2, f.y + 2, f.w - 4, f.h - 4 };
             gui_draw_focus(s, &g);
         }
+        if (gui_marked(w)) {                    /* (V3: the number's box framed; the glyph where the number leaves
+                                                   room for it, the box being as wide as its widest number) */
+            int right = f.x + f.w - 1;
+            gui_mark_draw(w, s, &f, f.x + 4 + gfx_text_width(gui_font, t, -1) + 1 > right - GUI_MARK_W ? 0 : right);
+        }
     }
 }
 
