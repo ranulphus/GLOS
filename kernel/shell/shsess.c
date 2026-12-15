@@ -897,7 +897,11 @@ struct ck_fix {
 static int ck_fix_fn(struct fsv_vol *v, void *arg)
 {
     struct ck_fix *j = arg;
-    return fck_fix(&v->fat, j->own, j->files, j->say, j->sctx, &j->fr);
+    int e = fck_fix(&v->fat, j->own, j->files, j->say, j->sctx, &j->fr);
+    if (e == 0 && !j->fr.crossed)               /* (U7: mended and whole: marked clean, as ScanDisk marks it; a stick
+                                                   taken out while written says so at its mount until then) */
+        fat_mark_checked(&v->fat);
+    return e;
 }
 
 static int h_mend(int drive, int mode, sh_check_say say, void *sctx, struct sh_check *r)

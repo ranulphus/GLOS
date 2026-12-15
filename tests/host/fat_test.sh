@@ -229,5 +229,21 @@ lvol lfat16 32768 "-F 16"
 lvol lfat32 40960 "-F 32 -s 1 -n N1LFAT32"
 lvol lglos12 1440 "glos 12"
 lvol lglos32 204800 "glos 32"
+# cvol NAME KB HOW: FAT's clean-shutdown bit through a volume's life (`fat_test clean`, U7): cleared by writing, set
+# by a flush, kept cleared on a volume found so until fat_mark_checked (CHKDSK /F); fsck.fat finds nothing to mend.
+cvol() {
+    name=$1 kb=$2 how=$3 img=$dir/$1.img
+    mkfs.fat $how -C "$img" "$kb" > "$dir/$name.mkfs" 2>&1 || { echo "FAIL $name: mkfs.fat"; fails=$((fails + 1)); return; }
+    if ! "$bin" clean "$img" > "$dir/$name.out" 2>&1; then
+        echo "FAIL $name: clean"; head -20 "$dir/$name.out"; fails=$((fails + 1)); return
+    fi
+    if ! fsck.fat -n "$img" > "$dir/$name.fsck" 2>&1; then
+        echo "FAIL $name: fsck.fat"; head -12 "$dir/$name.fsck"; fails=$((fails + 1))
+    fi
+    echo "$name: the clean bit through writes, flushes and a check ($(sed -n 's/^CLEAN //p' "$dir/$name.out"))"
+    rm -f "$img"
+}
+cvol cfat16 32768 "-F 16"
+cvol cfat32 40960 "-F 32 -s 1"
 echo "fat_test.sh: $fails failures"
 [ "$fails" = 0 ]

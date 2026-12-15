@@ -954,6 +954,25 @@ int fat_flush(struct fat_vol *v)
     return r;
 }
 
+/* (U7, 2026-12-15) The volume checked and found whole (CHKDSK /F): its clean bit set, as ScanDisk sets it, and the
+   flushes after it keep it so (was_dirty: a stick taken out while written said so at its mount until checked). */
+int fat_mark_checked(struct fat_vol *v)
+{
+    unsigned long f1, keep = v->changes;
+    int r = FAT_OK;
+
+    v->was_dirty = 0;
+    if (!v->write)
+        return FAT_EROFS;
+    if (v->fat != 12 && !v->dirty) {            /* (dirty: the next flush sets it, was_dirty clear now) */
+        r = fat_raw_get(v, 1, &f1);
+        if (!r && !(f1 & (v->fat == 16 ? 0x8000UL : 0x08000000UL)))
+            r = fat_put(v, 1, f1 | (v->fat == 16 ? 0x8000UL : 0x08000000UL));
+    }
+    v->changes = keep;
+    return r;
+}
+
 static int flush(struct fat_vol *v)
 {
     unsigned long f1;

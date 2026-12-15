@@ -773,6 +773,98 @@ static int label_test(const char *image)
     return 0;
 }
 
+/* (U7, 2026-12-15) clean IMAGE: FAT16's and FAT32's clean-shutdown bit (FAT[1]) through a volume's life, read from
+   the image itself at each step: set on a new volume; cleared on the disk by the first write; set again by a flush;
+   a volume found with it cleared (a stick taken out while written) keeps it cleared through writes and flushes
+   (was_dirty), until fat_mark_checked (CHKDSK /F finding it whole) sets it, after which a mount finds it clean. */
+static int clean_bit_raw(const struct fat_vol *v)
+{
+    unsigned char b[4];
+    long at = (long)v->fat0 * FAT_SECTOR + (v->fat == 16 ? 2 : 4);
+    if (fseek(img, at, SEEK_SET) || fread(b, 1, v->fat == 16 ? 2 : 4, img) != (size_t)(v->fat == 16 ? 2 : 4))
+        return -1;
+    return v->fat == 16 ? (b[1] & 0x80) != 0 : (b[3] & 0x08) != 0;
+}
+
+static void clean_bit_put(const struct fat_vol *v, int on)
+{
+    unsigned char b[4];
+    unsigned i;
+    for (i = 0; i < v->nfats; i++) {
+        long at = (long)(v->fat0 + i * v->fat_sectors) * FAT_SECTOR + (v->fat == 16 ? 2 : 4);
+        int n = v->fat == 16 ? 2 : 4;
+        if (fseek(img, at, SEEK_SET) || fread(b, 1, (size_t)n, img) != (size_t)n)
+            return;
+        if (v->fat == 16)
+            b[1] = (unsigned char)(on ? b[1] | 0x80 : b[1] & ~0x80);
+        else
+            b[3] = (unsigned char)(on ? b[3] | 0x08 : b[3] & ~0x08);
+        fseek(img, at, SEEK_SET);
+        fwrite(b, 1, (size_t)n, img);
+    }
+    fflush(img);
+}
+
+static int clean_write_one(struct fat_vol *v, const char *path)
+{
+    struct fat_file f;
+    static const char data[] = "a file written\r\n";
+    int r = fat_create(v, path, 0, &f);
+    if (r)
+        return r;
+    if (fat_write(&f, data, sizeof data - 1) != (long)(sizeof data - 1))
+        return -1;
+    return fat_close(&f);
+}
+
+static int clean_test(const char *image)
+{
+    struct fat_vol v;
+    int r;
+
+    img = fopen(image, "r+b");
+    if (!img) {
+        fail("image", image);
+        return 1;
+    }
+    if ((r = fat_mount_rw(&v, rd, wr, fixed_now, 0, 850)) != 0) {
+        printf("FAIL mount: %d\n", r);
+        return 1;
+    }
+    expect("new volume: clean", "", clean_bit_raw(&v), 1);
+    expect("new volume: was_dirty", "", v.was_dirty, 0);
+    expect("first write", "\\ONE.TXT", clean_write_one(&v, "\\ONE.TXT"), 0);
+    expect("written: bit cleared on the disk", "", clean_bit_raw(&v), 0);
+    expect("flush", "", fat_flush(&v), 0);
+    expect("flushed: clean again", "", clean_bit_raw(&v), 1);
+    clean_bit_put(&v, 0);                       /* (as a stick taken out while written leaves it) */
+    if ((r = fat_mount_rw(&v, rd, wr, fixed_now, 0, 850)) != 0) {
+        printf("FAIL mount again: %d\n", r);
+        return 1;
+    }
+    expect("taken out while written: was_dirty", "", v.was_dirty, 1);
+    expect("write on it", "\\TWO.TXT", clean_write_one(&v, "\\TWO.TXT"), 0);
+    expect("flush", "", fat_flush(&v), 0);
+    expect("flushed: left cleared (not checked)", "", clean_bit_raw(&v), 0);
+    expect("checked", "", fat_mark_checked(&v), 0);
+    expect("checked: clean", "", clean_bit_raw(&v), 1);
+    expect("checked: was_dirty", "", v.was_dirty, 0);
+    expect("write after the check", "\\THREE.TXT", clean_write_one(&v, "\\THREE.TXT"), 0);
+    expect("written: bit cleared", "", clean_bit_raw(&v), 0);
+    expect("checked while written", "", fat_mark_checked(&v), 0);
+    expect("dirty: left for the flush", "", clean_bit_raw(&v), 0);
+    expect("flush", "", fat_flush(&v), 0);
+    expect("flushed after the check: clean", "", clean_bit_raw(&v), 1);
+    if ((r = fat_mount_rw(&v, rd, wr, fixed_now, 0, 850)) != 0) {
+        printf("FAIL mount the third time: %d\n", r);
+        return 1;
+    }
+    expect("mounted after: was_dirty", "", v.was_dirty, 0);
+    fclose(img);
+    printf("CLEAN fat=%d\n", v.fat);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 5 && !strcmp(argv[1], "format"))
@@ -787,12 +879,17 @@ int main(int argc, char **argv)
         printf("fat_test: %d failures\n", fails);
         return fails != 0;
     }
+    if (argc == 3 && !strcmp(argv[1], "clean")) {
+        clean_test(argv[2]);
+        printf("fat_test: %d failures\n", fails);
+        return fails != 0;
+    }
     if (argc == 3 && !strcmp(argv[1], "label")) {
         label_test(argv[2]);
         printf("fat_test: %d failures\n", fails);
         return fails != 0;
     }
     fprintf(stderr, "fat_test format IMAGE SECTORS FAT | check IMAGE MANIFEST CP LABEL | write IMAGE MIRROR [CUT]"
-            " | label IMAGE\n");
+            " | label IMAGE | clean IMAGE\n");
     return 2;
 }

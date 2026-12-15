@@ -1600,8 +1600,10 @@ static void idle_poll(struct trapframe *tf)
     now = timer_ticks();
     if (now != tick)
         tick = now, polls = 0;
-    if (++polls >= IDLE_POLLS)
+    if (++polls >= IDLE_POLLS) {
+        vdos_idle_flush();                      /* (U7: a stick's writes out, a second after them) */
         vm_idle(now + 1);
+    }
 }
 
 /* (#87) INT 16h's way with VME, decided here alone: trapped, so that a program idling on AH=01h/11h reaches GLOS's
@@ -1900,6 +1902,8 @@ static void vm_gp(struct trapframe *tf)
            the question, out with "nothing", STI, HLT: five trips between V86 code and the kernel for every DOS
            call of an app, a third of what such a call cost a 486 over a program's own; 2026-11-20). Whatever
            else ended the wait goes back to the stub as before. */
+        vdos_idle_flush();                      /* (U7: what volumes' writes left for later, out when due: a stick
+                                                   taken out a second after its last write is whole) */
         for (;;) {
             vm_idle(0);
             if (!vm.idle_agent || !app_vm_pending() || vm.kill_req || vm.reboot_req

@@ -149,6 +149,7 @@ int fat_seek(struct fat_file *f, unsigned long pos);
 int fat_mount_rw(struct fat_vol *v, fat_read_fn read, fat_write_fn write, fat_time_fn now, void *ctx, int cp);
 /* FSInfo's free count and hint written, and the volume marked clean (unless it came dirty). */
 int fat_flush(struct fat_vol *v);
+int fat_mark_checked(struct fat_vol *v);         /* (U7) checked and whole (CHKDSK /F): its clean bit set */
 
 /* A new, empty file (FAT_EEXIST if the name is there), opened for writing at 0. attr: FAT_A_RDONLY, HIDDEN,
    SYSTEM (ARCHIVE is added). */

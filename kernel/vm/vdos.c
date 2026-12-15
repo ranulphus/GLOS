@@ -925,6 +925,8 @@ static u32 gone_at, gone_if;                    /* a call that went back to wait
 static u32 dirty_at[DOS_DRIVES];                /* each drive's volume: when it was first seen to have something
                                                    unwritten (0: nothing) */
 static struct trapframe *call_tf;               /* the caller's frame while a call is at work */
+
+static void flush_due(void);
 static u32 win;                                 /* the three bytes (seg << 16 | off) */
 static u8 in_window;
 static u32 reentered;
@@ -1157,7 +1159,7 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
 {
     struct dos_regs86 r;
     u32 vif0 = vm.thread->vif;
-    int res, d;
+    int res;
 
     if (call_tf) {                              /* from an interrupt taken in a call's window: not twice */
         if (reentered++ < 8)
@@ -1211,21 +1213,7 @@ void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl)
                     res == DOS21_END ? "end" : "switch");
         }
     }
-    /* What files' writes left for later (kernel/fs/fsv.c: a written file's entry and the FATs go to the disk at
-       its close, as DOS's do) is flushed here when it has waited two seconds, and the volume marked clean: a
-       program that keeps a file open and goes on calling DOS loses no more than that to a power cut. */
-    for (d = 0; d < DOS_DRIVES; d++) {
-        struct fsv_vol *fv = vd.vol[d];
-
-        if (!fv || !fsv_dirty(fv))
-            dirty_at[d] = 0;
-        else if (!dirty_at[d])
-            dirty_at[d] = timer_ticks() | 1;
-        else if (timer_ticks() - dirty_at[d] >= 2048) {
-            fsv_flush(fv);
-            dirty_at[d] = 0;
-        }
-    }
+    flush_due();
     cli();
     vm_wr8(vm.indos, (u8)(vm_rd8(vm.indos) - 1));
     ide_patient(0);
@@ -1530,6 +1518,9 @@ struct xdisk {
     int used, gone;
     int unmounted;                              /* (U7: its volumes given up by UNMOUNT or EJECT, the device still here:
                                                    MOUNT n mounts them again) */
+    int pins;                                   /* (U7) flush_due writing a volume of it out: not dropped meanwhile */
+    unsigned unclean;                           /* (U7) its volumes (bit k) whose FAT said, when mounted, that it was not
+                                                   put away cleanly (taken out while written): CHKDSK checks it */
     unsigned long sectors;
     void (*eject)(void *ctx);                   /* (U7: the device told it may go: a stick's START STOP UNIT; 0 none) */
     unsigned char *ra;                          /* (U6) XD_RA sectors read ahead (0: none), from ra_lba, ra_n of them */
@@ -1636,14 +1627,68 @@ static void xd_sweep(struct xdisk *x)
 {
     int k, left = 0;
     for (k = 0; k < x->nv; k++) {
-        if (x->v[k] && x->gone && !xd_open_files(x->v[k]))
+        if (x->v[k] && x->gone && !x->pins && !xd_open_files(x->v[k]))
             xd_drop(x, k);
         left |= x->v[k] != 0;
     }
-    if (x->gone && !left) {
+    if (x->gone && !left && !x->pins) {
         x->used = 0;
         xd_free_ra(x);
     }
+}
+
+/* What files' writes left for later (kernel/fs/fsv.c: a written file's entry and the FATs go to the disk at its
+   close, as DOS's do) is flushed when it has waited two seconds, and the volume marked clean (FAT's clean bit,
+   FSInfo): a program that keeps a file open and goes on calling DOS loses no more than that to a power cut.
+   (U7, 2026-12-15) A removable drive's (a stick's, a floppy's) after one second, and not only at the end of a DOS
+   call but at the VM's idle too (vdos_idle_flush): a stick pulled a second after its last write, without EJECT, is
+   whole and says clean at its next mount; before, its clean bit stayed cleared until EJECT, UNMOUNT or another
+   DOS call. A stick's volume is pinned meanwhile (pins: xd_sweep and UNMOUNT leave it be). The VM's thread. */
+static void flush_due(void)
+{
+    int d;
+
+    for (d = 0; d < DOS_DRIVES; d++) {
+        struct fsv_vol *fv;
+        struct xdisk *x = 0;
+        int removable;
+        u32 f = irq_save();
+
+        fv = vd.vol[d];
+        removable = (int)(vd.removable >> d & 1);
+        if (fv && removable && (x = ((struct nvol *)fv)->x) != 0) {
+            if (x->gone || x->unmounted)
+                fv = 0, x = 0;
+            else
+                x->pins++;
+        }
+        irq_restore(f);
+        if (!fv || !fsv_dirty(fv))
+            dirty_at[d] = 0;
+        else if (!dirty_at[d])
+            dirty_at[d] = timer_ticks() ? timer_ticks() : 1;   /* (not "| 1": a tick ahead, the unsigned difference
+                                                               wrapped and the volume was flushed at the next call,
+                                                               at every other write of a copy: QEMU, 2026-12-15) */
+        else if ((s32)(timer_ticks() - dirty_at[d]) >= (removable ? 1024 : 2048)) {
+            fsv_flush(fv);
+            dirty_at[d] = 0;
+        }
+        if (x) {
+            f = irq_save();
+            x->pins--;
+            irq_restore(f);
+            if (x->gone)
+                xd_sweep(x);                    /* (pulled while it was being written out: given up now) */
+        }
+    }
+}
+
+/* (U7) The VM at its idle (the stub's HLT, a program's INT 16h polls: v86.c): what flush_due has waited for. Not
+   inside a DOS call (its volume's lock may be the caller's), nor during the disk cache's INT 13h. */
+void vdos_idle_flush(void)
+{
+    if (ready && !call_tf && current == vm.thread && !cache_busy())
+        flush_due();
 }
 
 static struct fsv_vol *xd_media(int drive, unsigned *err)
@@ -1722,6 +1767,7 @@ static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room)
     int k, n, got = 0, at = 0;
     msg[0] = 0;
     x->nv = 0;
+    x->unclean = 0;
     for (k = 0; k < XD_VOLS; k++)
         x->letter[k] = -1, x->v[k] = 0;
     n = let_scan((unsigned)(0x10 + i), x->sectors, xd_scan_read, x, vols, 0, XD_VOLS);
@@ -1739,6 +1785,11 @@ static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room)
         if (nv_mount(v) != 0) {
             kfree(v);
             continue;
+        }
+        if (v->v.fat.was_dirty) {               /* (U7: FAT's clean bit cleared: taken out while it was written) */
+            kprintf("GLOS-DISK xdisk unclean letter=%c: not put away cleanly (taken out without EJECT while written?):"
+                    " CHKDSK %c: /F checks it\n", 'A' + l, 'A' + l);
+            x->unclean |= 1u << x->nv;
         }
         f = irq_save();
         vd.vol[l] = &v->v;
@@ -1866,6 +1917,16 @@ int vdos_disk_unmount(int l, int eject, char *msg, unsigned room)
             ksnprintf(msg, room, "%c: a program has a file open on %c: (close it first)\n", 'A' + l, 'A' + x->letter[k]);
             return -1;
         }
+    for (;;) {                                  /* (U7: flush_due writing it out: done first; then none starts) */
+        u32 f = irq_save();
+        if (!x->pins) {
+            x->unmounted = 1;
+            irq_restore(f);
+            break;
+        }
+        irq_restore(f);
+        thread_sleep_until(timer_ticks() + 1);
+    }
     for (k = 0; k < x->nv; k++) {
         if (x->v[k]) {
             at += ksnprintf(msg + at, room - (unsigned)at, "%c: ", 'A' + x->letter[k]);
@@ -1906,7 +1967,8 @@ int vdos_disk_mount(const char *arg, char *msg, unsigned room)
             else
                 for (k = 0; k < xd[i].nv; k++)
                     if (xd[i].v[k])
-                        at += ksnprintf(msg + at, room - (unsigned)at, "%c: ", 'A' + xd[i].letter[k]);
+                        at += ksnprintf(msg + at, room - (unsigned)at, "%c:%s ", 'A' + xd[i].letter[k],
+                                        xd[i].unclean >> k & 1 ? " (not put away cleanly: CHKDSK /F it)" : "");
             at += ksnprintf(msg + at, room - (unsigned)at, "\n");
         }
         if (!at)

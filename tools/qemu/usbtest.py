@@ -40,6 +40,20 @@ def part_offset(img):
     return struct.unpack_from("<I", mbr, 446 + 8)[0] * 512
 
 
+def clean_bit(image):
+    """(U7) FAT16's or FAT32's clean-shutdown bit in FAT[1] of a superfloppy image: True clean, False not, None no FAT."""
+    import struct
+    with open(image, "rb") as f:
+        b = f.read(512)
+        reserved = struct.unpack_from("<H", b, 14)[0]
+        fat32 = struct.unpack_from("<H", b, 22)[0] == 0
+        f.seek(reserved * 512)
+        e = f.read(8)
+    if len(e) < 8:
+        return None
+    return bool(struct.unpack_from("<I", e, 4)[0] & 0x08000000) if fat32 else bool(struct.unpack_from("<H", e, 2)[0] & 0x8000)
+
+
 def mtools(*args):
     return subprocess.run([DEV, "env", "MTOOLS_SKIP_CHECK=1"] + list(args), capture_output=True, text=True)
 
@@ -200,8 +214,12 @@ def main():
                 and "nvalid" not in o2 and "cross" not in o2.lower()
             if not checks["chkdsk"]:
                 info.append("chkdsk=%r/%r" % (o.strip()[-160:], o2.strip()[-160:]))
-            monitor("device_del stick")
+            ssh("copy C:\\BIG.BIN %s:\\LAST.BIN" % letter, timeout=600)   # (U7: written last, then GLOS left idle:
+            time.sleep(2)                       # its writes out a second after them, so pulled now, without EJECT, it
+            monitor("device_del stick")         # is whole and says so at its next mount; main's kernel left its clean
+                                                # bit cleared until another DOS call came)
             checks["pulled"] = wait(r"GLOS-DISK xdisk gone", 60) is not None
+            checks["put-away"] = clean_bit(stick) is True   # (U7: read from the image itself: any kernel's answer)
             time.sleep(2)
             rc, o = ssh("dir %s:\\" % letter)
             rc2, o2 = ssh("dir %s:\\" % letter)
@@ -214,6 +232,7 @@ def main():
             while time.time() - t0 < 120 and log().count("GLOS-DISK xdisk attach") <= n0:
                 time.sleep(1)
             checks["back"] = log().count("GLOS-DISK xdisk attach") > n0
+            checks["no-unclean"] = "GLOS-DISK xdisk unclean" not in log()   # (U7: and GLOS said nothing at its mount)
             rc, o = ssh("dir %s:\\" % letter)
             checks["kept"] = rc == 0 and "BIG" in o
         checks["clean"] = "GLOS-PANIC" not in log()
