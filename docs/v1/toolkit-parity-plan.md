@@ -1578,3 +1578,138 @@ the same, disks.txt's among them.
   pixels narrower and further right (S1's sixteenth page changed only the list). controls-canvas's and
   controls-lists' clicks moved with them; controls-styles' "same" pictures compare with the list blacked out (the
   large text size scrolls it, and it stays so). Each step's page from now on changes only the list.
+
+## As built (S2 styles, 2026-12-15)
+
+Step S2 on branch styles-s2 (from main e9992b43, S1 and the fonts' slots in it). A style's edges and ground: a
+border, padding, margins, transparency. sdk/gui/style.c (the parts, their measure and inset, the border's drawing),
+core.c (measure, place, hit, damage, draw_tree, a box's margins, `gui_own_edge`), basic.c (a form's margins; the
+label's, button's and group's ground and frame; the status bar's and tabs' strip's transparency), draw.c
+(`gui_field_edge`, `gui_draw_box_edge`), field.c, vlist.c, vtree.c, tiles.c (their frames), toolbar.c, menu.c,
+tour.c (transparency); docs/v1/toolkit-2.md, "Styles".
+
+**The API** (gui.h's "styles"; each a new function, exports.list 1.0 by `mkshlib.py --append-exports`;
+`mkshlib.py --check` PASS, abi.txt unchanged):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_style_border(s, kind)`: `GUI_BORDER_THEME`, `_NONE`, `_LINE`, `_SUNKEN`, `_RAISED` (macros); -1 refused | (new function) |
+| `gui_style_padding(s, l, t, r, b)`, `gui_style_margin(s, l, t, r, b)`: pixels 0 to 255; -1 refused | (new function) |
+| `gui_style_transparent(s, on)` | (new function) |
+| `struct gui_style` | (opaque) grew inside style.c: the border, transparency, padding and margins |
+| `struct gui_ext` (guiint.h): `outer`, `edged`, `border`, `bw` | the toolkit's own (opaque to apps) |
+
+**As built:**
+
+- **Not through scopes.** The edges are geometry and the widget's ground: nothing inherits them and no class reads a
+  global for them, so no scope writes them (the scopes' stack, depths and base entries are S1's, unchanged). core.c
+  reads them from the widget's own style: `gui_measure` adds the border and padding to the class's size
+  (`gui_style_grow`); `gui_place` makes `w->r` what is inside them (`gui_style_inset`) and keeps the whole in the
+  extension record (`outer`, `edged`), so every class draws, lays out its children and takes the mouse in `w->r` with no
+  change, and so does an app's canvas; `hit` takes the whole (a press in the padding or the border is the widget's; its
+  children are inside), `gui_damage` damages it, and `draw_tree` (its styled branch, `draw_styled`) clips to the whole,
+  draws the class, then the border round it in the widget's scope (a style's line colour, its face in a 3D border's
+  inner ring), and the children inside. A size the app set (`gui_size`) is the whole.
+- **Borders:** NONE 0 pixels, LINE 1 (`GLOS_ROLE_LINE`), SUNKEN and RAISED 2 (Windows' Fixed3D: shade and light outside,
+  line and face inside, and the other way: Classic's 999999h/FFFFFFh, 666666h/CCCCCCh). A class's own frame gives way to
+  a style's border: fields (single-line, combo, editor), lists (vlist, so gui_list; vtree, so gui_tree; tiles), a boxed
+  label and a group draw their ground with no frame of their own (`gui_field_edge`, `gui_own_edge`'s 0); a group's title
+  is then drawn inside the border. A button keeps its bevel (its look is S4's) and the border goes round it; the classes
+  with frames the plan didn't list (spin box, progress bar, terminal, rich text, calendar, property grid, meters, code)
+  keep theirs inside a border.
+- **Padding:** the ground reaches the border over it where the class's own ground does: `gui_own_edge(w, s, &r)`
+  moves each side of a rectangle that lies on `w->r`'s out to the border and widens the clip to match, and a box's
+  fill, a button's face, bevel and default ring, a single-line field's and a combo's ground and frame, a boxed
+  label's, and a group's frame use it (with the theme's border the frame is at the widget's edge, the padding inside
+  it). Lists and the editor (their scroll bars at a side), image views, and the classes with no ground (labels, check
+  boxes) show their parent's ground in their padding.
+- **Margins:** a vbox's and an hbox's children (to the box's gap between them and its pad at the ends and sides; the
+  child placed inside them across the box), and a form's rows (its label column as wide as the widest label with its
+  margins, a row as tall as its label or its field with theirs). Tabs, splits, docks, groups' and scrolling areas'
+  own boxes, and the window's root's placement by GLOS leave them.
+- **Transparent:** a box leaves its fill (its `bg` or its style's face); a button its face (`gui_draw_box_edge`: the
+  bevel alone, on the parent's ground); a group its title's fill (the frame's top line stops either side of the
+  title); the tabs' strip, the status bar, the menu bar, the toolbar and the tour's bubble their face. Fields and lists
+  keep their ground. `draw_tree` already drew each damaged piece from the window's root down, parents first
+  (core.c's redraw loop), so nothing there changed: style_test checks the order.
+- **Generations:** a change to the border, the padding or the margins bumps the style's `lgen` (S1's `fgen`, now the
+  font's or the edges' last change), so the sweep lays the window out again; transparency draws again only.
+  `gui_set_style` damages the widget's whole before it changes and clears `edged` (the next layout sets it again).
+- **A contrast theme** gives way a style's own colours (the line's too), not its edges.
+
+**Controls' Styles page** grows S2's part (apps/controls/styles.c, inside the page's `/* CONTROLS: styles */` marks,
+the `edged` helper with it): labels with a line, sunken and raised borders and padding 8 by 3; a boxed label whose
+frame gave way to no border; fields with no border (a grid's editor), sunken, and the theme's frame with padding 4
+(the text further in, the frame at the edge); a raised group (its title inside the border) and the theme's group with
+padding 12 by 4; a panel (hbox) with a line in the accent's colour (`GUI_STYLE_ROLE(MARK)` on LINE) and padding 8 by
+6 round three buttons, the second with margins 20 either side, the third padded 16 by 4; and on a dark panel an
+opaque button in the accent's face beside a transparent one (Glass) in the same, with a Transparent check box that
+changes Glass's style (drawn again by the sweep). Seven more widgets in Controls' list (83: controls-buttons.txt's and
+controls-styles.txt's start lines).
+
+**Tests:**
+
+- **style_test** (make host-test) gains: margins round a child of a vbox (measured, placed; a press in them its box's);
+  a label with padding 3, 4, 5, 6 and a line: measured, `w->r` inside them, a press in its padding and on its border
+  its own, `gui_damage` its whole, the line drawn in the style's colour; a field with no border the plain field's size,
+  its edge the field's colour where the plain one's is the line's; the theme's frame over a field's padding at its
+  edge; a sunken field 4 pixels larger, its top shade, line, then the field; a form's label with margins (the form 6
+  wider and 8 taller than a plain one, the label inside them); transparency over a parent class of the test's own that
+  fills its ground and says when it is drawn: the transparent button shows it, its opaque twin its own face; the back
+  buffer scribbled on under the transparent button and that button alone damaged: the parent drawn first (order "P")
+  and its ground there again; a piece holding only a canvas: "PK"; transparency turned off: its face again (the
+  sweep); a shared style's padding changed: both its widgets placed inside the new padding; a style taken away: not
+  edged, hit by its whole. (Checked that it can fail: a button filling its ground whatever its style fails the two
+  transparency cases.)
+- **controls-styles.txt** (8, 16 and 32 bits): after S1's shots, Find (Ctrl+F) "Field padded": the page scrolled to
+  the borders (`edges`); Alt+T unticks Transparent at the page's foot (`filled`: Glass in the accent's face); Alt+T,
+  Alt+G (`transparent`: Glass's bevel on the dark panel); Alt+P; Synthwave (`edges-synthwave`); Classic and Alt+G
+  again, the same picture (`same transparent transparent-again`). 15 pictures a depth (S1's 10).
+
+**The cost** (condition 5): a tree with no style pays one test a widget where S2 looks: `draw_tree`'s (S1's, now
+first: `ext` with a style), `hit`'s and `gui_damage`'s (`ext` edged), a vbox's, hbox's and form's two a child
+(`GUI_MARGINS`: `ext`), and the classes that fill their ground or draw their frame (`GUI_CLEAR`, `gui_own_edge`,
+`gui_field_edge`: `ext`) once a draw; `gui_measure` and `gui_place` test `gui_style_live` as in S1. **Measured** as
+S1 was (the host, the dev container: Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540
+by 330; the user and system CPU of the whole run, the least of seven, main and S2 taken in turn; build/cost's
+scripts, not committed):
+
+| 1,000 times | main (e9992b43) | S2, its styled paths inline | main, again | S2 as built |
+|---|---|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.587 s | 0.606 s | 0.587 s | 0.592 s |
+| scrolled to the end and back (End, Home) | 0.613 s | 0.629 s | 0.611 s | 0.616 s |
+
+Starting and listing alone: 0.053 s, each. The first build cost 3.2% and 2.6%: gcc -O1 inlined the styled branch
+(`draw_styled`, called once) into `draw_tree`'s recursion (347 bytes, 863 with it) and the edged path into `hit`'s.
+With them out of line (`GUI_APART`, noinline: `draw_styled`, `hit_edged`, a box's `place_in_margins`) `draw_tree` is
+243 bytes (S1's styled branch went out with it) and S2 costs 0.9% and 0.8%: the tests and the code's layout, as S1's
+1.4-1.7% was. The scrolling here is End and Home, each a whole list drawn again: PgDn and PgUp in turn only move the
+chosen row within the page (PgDn to its foot, PgUp to its head; S1's scripts aren't in the tree to compare). Loop A's
+measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**Pictures** (against main's, e9992b43, built in a second worktree; 2,451 there, 2,466 here): 2,415 byte for byte
+the same; grip.txt's 6 differ by their Files list's times (08:50 in main's run, 09:59 in this one), as ever;
+controls-styles.txt's 30 (its 10 S1 shots at 8, 16 and 32 bits) differ because the page grew: taller than its room,
+its scrolling area shows its bar (the field and the panels 16 pixels narrower) and the first row of S2's part (the
+bordered labels) shows at its foot; its 15 new ones are S2's (`edges`, `filled`, `transparent`, `edges-synthwave`,
+`transparent-again`). No other Controls picture changed: only the start lines' count (76 to 83) in
+controls-buttons.txt and controls-styles.txt. disks.txt's are the same (a run on the same day).
+
+**What the plan got wrong or left open:**
+
+- **"Through the scope":** the edges aren't the theme's fields and aren't inherited, so a scope has nothing to write
+  for them; core.c reads the widget's own style where it measures, places, hits and draws. The style object, its
+  counts, generations and the sweep are S1's.
+- **Where the class draws** wasn't said: as built `w->r` is what is inside the border and padding (the classes and
+  apps' canvases unchanged), the whole in the extension record. Code outside the class that reads `w->r`
+  (`gui_reveal`'s scrolling, GUI_TRACE's lines, an app placing a pop-up by a widget) sees the inside.
+- **Padding's ground** is the class's where its own ground is a rectangle on its edges (boxes, buttons, fields,
+  groups); a list's or an image view's padding is its parent's (their scroll bars sit at a side).
+- **Transparency over a flat panel** shows only where the widget's face differs from what it inherits (the face is
+  ambient, S1): Controls' demonstration gives both buttons the accent's face. Its point is S3's pictures.
+- **The tour's bubble** honours transparency, but it is a pop-up's root (nothing beneath but the window's own back
+  buffer) and no app reaches its widget before S9.
+- **`gui_style_bevel`** (the calls' table) is in no step's row (S1: colours and fonts; S2: edges): left for S4, where
+  the bevel is a button's look.
+- **3D borders** don't follow the theme's bevel kind (flat, soft, deep): a style asking for 3D gets the two rings in
+  the theme's colours in every theme.

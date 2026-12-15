@@ -980,10 +980,10 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
   their frame, as before.
 - `struct gui_window` grew at its end (`grip`, `grip_ptr`). There is no new function, and apps have nothing to do.
 
-## Styles (2026-12-14: the parity plan's item 6, step S1; GLOS's review's conditions)
+## Styles (2026-12-14: the parity plan's item 6, steps S1 and S2; GLOS's review's conditions)
 
-A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font; the
-border, padding and margins, pictures, buttons' looks and shapes, and owner-drawn items come with S2-S5.
+A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
+border, padding, margins and transparency; pictures, buttons' looks and shapes, and owner-drawn items come with S3-S5.
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
   - colours by role: `GUI_STYLE_ROLE(r)` (the theme's colour of another role, followed as the theme changes) or a
@@ -991,9 +991,33 @@ border, padding and margins, pictures, buttons' looks and shapes, and owner-draw
   - the font: a face (`GUI_FONT_SANS`, `_BOLD`, `_MONO`; `GUI_FONT_THEME` the theme's) and a size, a step from the
     theme's text size (`GUI_SIZE_STEP(-1)` to `(+2)`), kept within the three sizes there are (so +2 from the normal
     size is the large one; scaled fonts, the plan's R1, give it pixels).
+  - (S2) its edges and ground, the widget's own (nothing inherits them, and no scope writes them: they are read
+    from its own style by the toolkit's layout and drawing), in pixels:
+    - a **border** (`gui_style_border`) at the widget's edge, in place of its class's own frame:
+      `GUI_BORDER_THEME` the class's (a field's or a list's line, a group's frame, a boxed label's; a box, a label
+      and an image view have none), `_NONE` none (a grid's editor), `_LINE` a line in `GLOS_ROLE_LINE`'s colour (the
+      style's, when it sets it), `_SUNKEN` and `_RAISED` two pixels of 3D (shade and light outside, line and face
+      inside, and the other way). A button keeps its bevel (its look is S4's), the border round it;
+    - **padding** (`gui_style_padding(s, l, t, r, b)`) inside the border, added to the widget's measured size;
+    - **margins** (`gui_style_margin`) outside it, added by the vbox, hbox or form it is in (to the box's gap and
+      pad; a form's row as tall as its label's or its field's with them); other containers (tabs, a split, a
+      scrolling area's own box) leave them;
+    - **transparent** (`gui_style_transparent`): the widget leaves its ground, and its parent's, drawn first in each
+      damaged piece, shows: a box, a button (its bevel on the parent's ground), a group's title (the frame's line
+      stopping either side of it), the tabs' strip, the status bar, the menu bar, the toolbar, the tour's bubble.
+      Fields and lists keep their ground.
+- **Edges laid out:** a widget with a border other than the theme's, or padding, is measured with them
+  (`gui_measure`), and `gui_place` makes its `w->r` what is inside them (its class draws, lays out its children and
+  is told of the mouse there, as ever), keeping its whole (the extension record's `outer`): the mouse hits the whole
+  (a press in the padding is the widget's, in a margin its parent's), `gui_damage` damages it, and `draw_tree` draws
+  the border round it after its class, in its scope (a style's colours). The ground reaches the border over the
+  padding where the class's own does (`gui_own_edge`: a box's fill, a button's face and bevel, a field's ground and
+  frame, a group's frame); lists, image views and the classes with no ground of their own (a label, a check box)
+  show their parent's there. A widget's size set by the app (`gui_size`) is its whole.
 - **Calls:** `gui_style_new` (counted once: the caller's), `gui_style_ref`, `gui_style_unref` (freed at none: each
-  widget given it holds a count), `gui_style_colour`, `gui_style_font`, `gui_set_style(w, s)` (NULL: none),
-  `gui_own_style(w)` (a style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`.
+  widget given it holds a count), `gui_style_colour`, `gui_style_font`, `gui_style_border`, `gui_style_padding`,
+  `gui_style_margin`, `gui_style_transparent` (S2), `gui_set_style(w, s)` (NULL: none), `gui_own_style(w)` (a
+  style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`.
 - **A scope puts it in force.** While the toolkit draws a styled widget (core.c's `draw_tree`), measures it
   (`gui_measure`), lays it out (`gui_place`) or sends it an event (`gui_event_to`: the keys, the mouse, the wheel,
   focus, timers, drag and drop), it writes the style's overrides into `gui_theme` and the fonts in force and puts
@@ -1026,10 +1050,12 @@ border, padding and margins, pictures, buttons' looks and shapes, and owner-draw
   256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
   scope past them gets the theme's look, and the toolkit says so once on the app's output.
 - **A change to a style** (shared or not) bumps its generation; a window is swept before it is next laid out and
-  drawn, each widget drawn with an older generation damaged (and the window laid out again if the font changed).
+  drawn, each widget drawn with an older generation damaged (and the window laid out again if the font, the border,
+  the padding or the margins changed).
   The theme read again while a scope is set aside gives the scopes' saved fields the new theme's values.
 - **A contrast theme** (`GLOS_THEME_CONTRAST`: Synthwave): a style's colours of its own give way to the theme's roles
-  (the owner's decision 4); roles a style names, and fonts, still apply.
+  (the owner's decision 4); roles a style names, fonts and the edges still apply.
 - **The cost:** a tree with no style pays one test a widget in `draw_tree` (`ext` NULL, or no style in it); with no
-  styled widget and no scope, `gui_measure`, `gui_place` and an event's dispatch test one variable. Measured on the
-  host (the parity plan's As built (S1)).
+  styled widget and no scope, `gui_measure`, `gui_place` and an event's dispatch test one variable; (S2) hit-testing,
+  `gui_damage`, a box's and a form's layout (each child's margins) and the classes that fill their ground test `ext`
+  once. Measured on the host (the parity plan's As built (S1) and (S2)).
