@@ -1634,6 +1634,19 @@ static void pm2_bus_master(int on)
     pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, c);
 }
 
+/* The engine's settle, said in one line with what it found (DOS-GL's ask, 2026-12-15: so a check can tell DRAINED
+   from IDLE): DMACount (30h), InFIFOSpace (18h), FIFODiscon (68h) and the PCI command byte read before the call. */
+static int pm2_engine(void)
+{
+    u32 dma = pm2_rd(0x0030), fifo = pm2_rd(0x0018), disc = pm2_rd(0x0068);
+    u8 cmd = (u8)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
+    int how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
+    kprintf("GLOS-DISPLAY permedia2 settle=%s dmacount=%08x infifo=%u fifodiscon=%08x cmd=%02x\n",
+            how == RG_SETTLE_IDLE ? "idle" : how == RG_SETTLE_DRAINED ? "drained" : how == RG_SETTLE_RESET ? "reset"
+            : how == RG_SETTLE_DEAD ? "dead" : "unknown", dma, fifo, disc, cmd);
+    return how;
+}
+
 /* The engine first (DOS-GL's rg_engine_settle, its tested order: a DMA transfer waited for, the FIFO drained, else
    its soft reset, which keeps the display's registers but leaves MemConfig and BootAddress at the chip's reset
    values), then the display as found. 0, or -1: the engine is dead (busy after every reset): nothing more is
@@ -1645,7 +1658,7 @@ static int pm2_settle(void)
     if (!pm2_r0)
         return 0;
     if (!pm2.taken) {                           /* (no snapshot: the engine alone) */
-        how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
+        how = pm2_engine();
         if (how == RG_SETTLE_RESET || how == RG_SETTLE_DEAD)
             kprintf("GLOS-WARN permedia2 engine %s (no snapshot: the display left as it is)\n",
                     how == RG_SETTLE_DEAD ? "dead" : "reset");
@@ -1666,7 +1679,7 @@ static int pm2_settle(void)
         }
     }
     /* The engine next, after that read-only look (a chip answering nonsense gets no writes, the engine's included) */
-    how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
+    how = pm2_engine();
     if (how == RG_SETTLE_DEAD) {
         kprintf("GLOS-WARN permedia2 engine dead: nothing more written, bus mastering off (a power cycle)\n");
         return -1;
