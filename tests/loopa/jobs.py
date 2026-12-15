@@ -14483,10 +14483,12 @@ def nboot_dual_case(profile, card, msdos=False):
             info += " f8-safe-text=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
                                           or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
         serial = opts_run("i", "0x03")
+        # (#90: with the serial console on COM1, the mode set and C:'s line are glos log's alone, as for 8 above)
         checks["f8-safe"] = "GLOS-BOOT options chosen=safe" in serial and "display.mode=none" not in serial \
-            and "GLOS-CFG aside display.accel=off" in serial and " 640x480x16 " in serial \
-            and "GLOS-CFG aside display.mode=640x480x16" in serial \
-            and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None and "GLOS-PANIC" not in serial
+            and "GLOS-CFG aside display.accel=off" in serial and "GLOS-CFG aside display.mode=640x480x16" in serial \
+            and ((" 640x480x16 " in serial and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None)
+                 or ("GLOS-RESCUE safe start: console=COM1" in serial and "GLOS-CFG aside cache.driver=bios" in serial)) \
+            and "GLOS-PANIC" not in serial
         if not checks["f8-safe"]:
             info += " f8-safe=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
                                      or "step=c" in l or "GLOS-DISPLAY on" in l][:12]
