@@ -868,6 +868,10 @@ the host shim compiles the toolkit directly). Loop A, on this PC, at most two em
   gui-bf6-vbe-8-shl, gui-bf6-g400-32-shl and gui-486dx2-vbe-8-shl PASS: every one of the 48 scripts against the
   static GUITEST's goldens, pixel for pixel, the clipboard between two GUITESTS and the size grip; GUI.SHL mapped 52
   times in each, never refused.
+- **After `gui_check_setting` took names:** host-test-run (check_test and bind_test PASS, mkshlib `--check` PASS),
+  gui-goldens-run, the native suite's CALC scripts again (all four machines PASS, five maps each, no refuse) and
+  `GUI_ONLY=g200 NATIVE_ONLY=controls-masks` PASS: the PC's name typed as "-pc" is marked as SET would refuse it and
+  OK held back (the shot ok-refused equal to its golden), "glospc" puts it right (OK told, 0 marks).
 - The desk suite has no CALC case (its windows are the kernel's demonstration's); the smoke tier's calc script was
   not run here (owed to the gate).
 
