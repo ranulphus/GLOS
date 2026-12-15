@@ -16,6 +16,13 @@
 # a contact added through the grid's new row (the table's add, then the cell's set: the list grows), Del on it (the
 # table's del); Show Contacts says the array; the Name head pressed twice (sorted by the toolkit, up and down, the
 # current contact kept) and a row pressed between (the form follows).
+# The five settings the page binds, pinned to the schema's defaults first (the host's GLOS.CFG has none of them; a
+# Loop A machine's may), and unset when the script is done: Apply writes them for real on GLOS.
+config saver saver blank
+config saver text GLOS
+config sound volume 100
+config usb ehci off
+config net hostname glos
 run CONTROLS.EXE binding -today 20261214
 wait "Controls"
 shot start "Controls"

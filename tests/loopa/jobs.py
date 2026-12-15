@@ -18192,6 +18192,12 @@ class GuiDriver:
                     self.bad.append("settle-%d" % n)
             elif cmd == "same":                 # (the host's check of two of its goldens: both are compared here)
                 pass
+            elif cmd == "set":                  # set SECTION KEY VALUE: another program changes a setting while the app
+                # runs (the host shim's `set`: SETTINGS' change event to the app's watch), unset when the script is done
+                self.agent.ssh("glos config set %s %s %s" % (args[0], args[1], " ".join(args[2:])))
+                if (args[0], args[1]) not in self.unset:
+                    self.unset.append((args[0], args[1]))
+                time.sleep(1)
             elif cmd in ("theme", "text"):      # the desktop's theme, or its text size, changed under the app
                 self.agent.ssh("glos config set desktop %s %s" % (cmd, args[0]))        # (toolkit 2, C1a, C1b)
                 if ("desktop", cmd) not in self.unset:
