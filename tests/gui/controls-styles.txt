@@ -90,7 +90,7 @@ shot pictures-again-page "Controls" 0 410 620 20
 same pictures-page pictures-again-page
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=18 widgets=103
+expect CONTROLS start pages=18 widgets=105
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0

@@ -1,37 +1,116 @@
-# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 2, steps G1-G3): the Grids page. G1, read-only: a times
-# table of ten thousand rows and thirteen columns that keeps none, the first three frozen, the current cell framed
-# (GUI_GRID_CELLS) and lines between the cells. A press on a cell (its row chosen, its column the current one); Right
-# four times along the row, End to its last cell (the ten scrolled across, the three kept), Home back to its first
-# (scrolled back); the bar across's right arrow pressed twice; Ctrl+End to the last row; the Row head pressed twice (sorted by the app,
-# then downward: the current row kept by its id, the first now); Home; Square's edge dragged wider (a frozen column);
-# the head of x 3 dragged past x 5 (moved among the scrolling ones).
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 2, steps G1-G3): the Grids page, its grid and code folded
+# away for room (End on the split's bar).
+# G2, Parts, edited in place by keys (GUI_GRID_CELLS): F2 on Bolt's name (the text kept, the caret at its end), x
+# typed, Enter (committed, down a row); Nut's name typed over (typing replaces), Tab (committed, across); a quantity of
+# 12345 refused before the model is asked (out of its column's range: the editor stays, marked, its reason on the status
+# bar), put right; a price with three places refused, put right; Washer's Stock turned by Space (the model's own mark on
+# its quantity, in stock with none counted, gone with it); its colour by its list (dropped at once, an item chosen
+# there commits); its date's year up by one, its time's hour up by two (Tab commits); its locked note not edited by F2;
+# its code typed over partly (the template's mark), then as Nut's (the model's set refuses: its reason the mark), Esc
+# (the cell as it was). Then by the mouse: a double click on Spring's name, s typed, a press on the times table (leaving
+# the grid commits); a press on Hinge's Stock box.
+# G1, read-only: a times table of ten thousand rows and thirteen columns that keeps none, the first three frozen, the
+# current cell framed and lines between. A press on a cell (its row chosen, its column the current one); Right four
+# times along the row, End to its last cell (the ten scrolled across, the three kept), Home back to its first (scrolled
+# back); the bar across's right arrow pressed twice; Ctrl+End to the last row; the Row head pressed twice (sorted by the
+# app, then downward: the current row kept by its id, the first now); Home; Square's edge dragged wider (a frozen
+# column); the head of x 3 dragged past x 5 (moved among the scrolling ones).
 run CONTROLS.EXE grid -today 20261214
 wait "Controls"
 shot start "Controls"
-click "Controls" 290 92
+key alt+o shift+tab end
+said CONTROLS layout grid folded=2
+key ctrl+f
+type Parts
+key enter
+said CONTROLS found Parts on grid
+key down
+said CONTROLS Parts selected 0,0
+key right f2
+type x
+shot editing "Controls"
+key enter
+said CONTROLS Parts changed 0,1
+type Nut2
+key tab
+said CONTROLS Parts changed 1,1
+type 12345
+key enter
+shot refused "Controls"
+key backspace enter
+said CONTROLS Parts changed 1,2
+key right
+type 3.456
+key enter
+shot places "Controls"
+key backspace enter
+said CONTROLS Parts changed 2,3
+key up right space
+said CONTROLS Parts changed 2,4
+shot turned "Controls"
+key right enter
+key down enter
+said CONTROLS Parts changed 2,5
+key right f2 up enter
+said CONTROLS Parts changed 2,6
+key up right f2 up up
+shot time "Controls"
+key tab
+said CONTROLS Parts changed 2,7
+key f2
+shot locked "Controls"
+key home
+type z99
+key enter
+shot partly "Controls"
+key esc
+type ab0013
+key enter
+shot clash "Controls"
+key esc
+shot cancelled "Controls"
+click "Controls" 300 156
+click "Controls" 300 156
+type s
+click "Controls" 290 219
+said CONTROLS Parts changed 4,1
 said CONTROLS TimesTable selected 0,1
+click "Controls" 471 140
+said CONTROLS Parts changed 3,4
+shot mouse "Controls"
+click "Controls" 290 219
 key right right right right
 shot right "Controls"
 key end
 shot end "Controls"
 key home
 shot home "Controls"
-click "Controls" 578 197
-click "Controls" 578 197
+click "Controls" 578 323
+click "Controls" 578 323
 shot bar "Controls"
 key ctrl+end
 said CONTROLS TimesTable selected 9999,0
-click "Controls" 228 74
+click "Controls" 228 199
 said CONTROLS TimesTable sorted 9999,0
-click "Controls" 228 74
+click "Controls" 228 199
 said CONTROLS TimesTable sorted 0,0
 shot sorted "Controls"
 key home
-drag "Controls" 400 74 430 74
-drag "Controls" 460 74 570 74
+drag "Controls" 401 199 431 199
+drag "Controls" 460 199 570 199
 shot columns "Controls"
 key alt+f4
 gone "Controls"
+expect CONTROLS Parts changed 0,1
+expect CONTROLS Parts changed 1,1
+expect CONTROLS Parts changed 1,2
+expect CONTROLS Parts changed 2,3
+expect CONTROLS Parts changed 2,4
+expect CONTROLS Parts changed 2,5
+expect CONTROLS Parts changed 2,6
+expect CONTROLS Parts changed 2,7
+expect CONTROLS Parts changed 4,1
+expect CONTROLS Parts changed 3,4
 expect CONTROLS TimesTable selected 0,1
 expect CONTROLS TimesTable selected 9999,0
 expect CONTROLS TimesTable sorted 9999,0

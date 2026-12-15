@@ -9,8 +9,21 @@
  *
  * Across: the columns in their places (the order is the widget's, the model's numbers stay), the first `frozen`
  * shown at the left, the rest after them scrolled by hx pixels under a bar across the list's foot when they are wider
- * than its room together; while everything fits the last shown takes what is left, as in a list. */
+ * than its room together; while everything fits the last shown takes what is left, as in a list.
+ *
+ * Cells by their column's kind (step G2): text (through its template if it has one), a number in its decimals with the
+ * region's mark, a check box, a choice's item, a date as the region writes it, a time. Editing in place: the toolkit's
+ * own widget for the kind put over the cell, a child of the list (a field with no border, a choice with its list
+ * dropped, a date field, a time field; a check needs none: Space or a press on its box turns it), kept by the row's id
+ * and the model's column so that it follows scrolling, the columns' widths and order and rows arriving; placed where
+ * the cell shows, out of sight while it doesn't. Its value goes to the model's set, which takes it (GUI_ON_CHANGE) or
+ * refuses it with a reason: the editor stays and shows the reason as a check's mark (V3: gui_error), as do a number
+ * that isn't one or is out of its column's range and a template partly filled. A cell the model marks wrong
+ * (GUI_CELL_ERROR) or the app does (gui_grid_cell_error) is framed in the error colour with the glyph, its reason the
+ * tooltip. */
 #include <stdio.h>
+
+#include "glos/config.h"
 
 #include "guiint.h"
 
@@ -41,7 +54,29 @@ struct gui_grid {
     struct gui_sb hsb;                  /* the bar across (r.w 0: none) */
     int hpress, hpress_x, hmoving, htarget;     /* a head held (its place; -1: none), moved sideways to */
     int drag_col;                       /* the place whose right edge is dragged (-1: none) */
+    /* (G2) the edit under way */
+    int editing;
+    unsigned long ed_id;                /* its row's id ... */
+    int ed_col;                         /* ... and its column (the model's) */
+    struct gui_widget *ed;              /* the editor over the cell: one of eds[] */
+    struct gui_widget *eds[4];          /* made when first wanted: a field (text, a number), a choice, a date field, a
+                                           time field */
+    int ed_secs;                        /* (the time field made with its seconds) */
+    int ed_step;                        /* the choice stepped by a key (Up, Down ...): its GUI_ON_SELECT isn't an item
+                                           chosen in its dropped list, which commits */
+    struct gui_cell was;                /* the cell when the edit began (its text was_text, a copy) */
+    char *was_text;
+    struct cerr *errs;                  /* the app's marks (gui_grid_cell_error) */
+    int nerrs;
 };
+
+struct cerr {                           /* a cell the app marked wrong */
+    unsigned long id;
+    int col;
+    char *why;
+};
+
+enum { ED_FIELD, ED_CHOICE, ED_DATE, ED_TIME };
 
 #define HEAD_H (GUI_ROW_H + 3)
 #define MIN_W  16
@@ -176,6 +211,20 @@ static void go_col(struct gui_grid *g, int c)
     gui_damage(g->w);
 }
 
+/* (G2: Tab after an edit) the next column shown that way, else the next row's first (or the row before's last). */
+static void step_col(struct gui_grid *g, int dir)
+{
+    int p = first_shown(g, place_of(g, g->ccol) + dir, dir), row = gui_vlist_get(g->w);
+    if (p < 0 && row + dir >= 0 && row + dir < rows_of(g)) {
+        p = dir > 0 ? first_shown(g, 0, 1) : first_shown(g, g->n - 1, -1);
+        gui_vl_go(g->w, row + dir, 0);
+        if (dir > 0)
+            g->hx = 0;
+    }
+    if (p >= 0)
+        go_col(g, g->order[p]);
+}
+
 /* Without the current cell: a column further across (dir 1) or back (-1), as Left and Right scroll a list. */
 static void scroll_col(struct gui_grid *g, int dir)
 {
@@ -209,22 +258,139 @@ static unsigned colour_of(unsigned rgb)          /* a cell's own colour (GUI_STY
     return rgb & 0xFFFFFFu;
 }
 
-/* A cell's text as shown. */
+static char decimal_mark(void)
+{
+    const struct glos_region *r = gui_region();
+    return (char)(r->decimal ? r->decimal : '.');
+}
+
+/* A number in its column's decimals (1234 with 2: "12.34", the region's mark). */
+static void number_text(long long v, int dec, char *out, int room)
+{
+    char d[32];
+    int n = 0, k = 0, i;
+    unsigned long long u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v;
+    do {
+        d[n++] = (char)('0' + (int)(u % 10));
+        u /= 10;
+    } while ((u || n <= dec) && n < (int)sizeof d);
+    if (v < 0 && k < room - 1)
+        out[k++] = '-';
+    for (i = n - 1; i >= 0 && k < room - 2; i--) {
+        out[k++] = d[i];
+        if (i == dec && dec)
+            out[k++] = decimal_mark();
+    }
+    out[k] = 0;
+}
+
+/* And back: 0, or -1 not a number, -2 more places than its decimals. */
+static int number_parse(const char *t, int dec, long long *v)
+{
+    long long x = 0;
+    int neg = 0, frac = -1, digits = 0;
+    while (*t == ' ')
+        t++;
+    if (*t == '-')
+        neg = 1, t++;
+    for (; *t && *t != ' '; t++) {
+        if (*t >= '0' && *t <= '9') {
+            if (frac >= 0 && frac++ == dec)
+                return -2;
+            if (x > 99999999999999999LL)
+                return -1;
+            x = x * 10 + (*t - '0');
+            digits++;
+        } else if ((*t == decimal_mark() || *t == '.') && frac < 0 && dec > 0) {
+            frac = 0;
+        } else {
+            return -1;
+        }
+    }
+    while (*t == ' ')
+        t++;
+    if (!digits || *t)
+        return -1;
+    for (frac = frac < 0 ? 0 : frac; frac < dec; frac++)
+        x *= 10;
+    *v = neg ? -x : x;
+    return 0;
+}
+
+static void time_text(int hms, int secs, char *out, int room)  /* as the time field shows it (the region's clock) */
+{
+    int h = hms / 10000, m = hms / 100 % 100, sec = hms % 100;
+    if (gui_region()->clock12)
+        snprintf(out, (size_t)room, secs ? "%d:%02d:%02d %s" : "%d:%02d%.0d %s", h % 12 ? h % 12 : 12, m, secs ? sec : 0,
+                 h < 12 ? "AM" : "PM");
+    else
+        snprintf(out, (size_t)room, secs ? "%02d:%02d:%02d" : "%02d:%02d%.0d", h, m, secs ? sec : 0);
+}
+
+/* A cell's text as shown, by its column's kind (a check's: none). */
 static const char *cell_text(struct gui_grid *g, int c, const struct gui_cell *k, char *buf, int room)
 {
-    (void)g, (void)c, (void)buf, (void)room;
+    const struct gcol *col = &g->col[c];
+    int n = 0;
+    switch (col->kind) {
+    case GUI_CELL_NUMBER:
+        number_text(k->number, col->decimals, buf, room);
+        return buf;
+    case GUI_CELL_CHECK:
+        return "";
+    case GUI_CELL_CHOICE:
+        while (col->items && col->items[n])
+            n++;
+        return k->item >= 0 && k->item < n ? GUI_T(col->items[k->item]) : "";
+    case GUI_CELL_DATE:
+        if (!gui_date_valid(k->date))
+            return "";
+        gui_date_text(k->date, buf, room);
+        return buf;
+    case GUI_CELL_TIME:
+        if (k->time < 0 || k->time >= 240000)
+            return "";
+        time_text(k->time, (col->flags & GUI_COL_SECONDS) != 0, buf, room);
+        return buf;
+    }
+    if (col->tmpl && k->text && k->text[0]) {   /* (its value shown through its template: V2's) */
+        char seps[5];
+        gui_template_seps(seps);
+        if (mask_show(col->tmpl, seps, k->text, buf, room) >= 0)
+            return buf;
+    }
     return k->text ? k->text : "";
 }
 
-static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, int c, int x, int y, int cw, int chosen,
-                      int on, int current)
+static const char *app_error(struct gui_grid *g, unsigned long id, int c)     /* the app's mark on a cell, or NULL */
+{
+    int i;
+    for (i = 0; i < g->nerrs; i++)
+        if (g->errs[i].id == id && g->errs[i].col == c)
+            return g->errs[i].why;
+    return NULL;
+}
+
+/* A cell that is wrong: why (the model's, or the app's), or NULL. k: its content, asked already. */
+static const char *cell_why(struct gui_grid *g, unsigned long id, int c, const struct gui_cell *k)
+{
+    if (k->flags & GUI_CELL_ERROR)
+        return k->why && k->why[0] ? k->why : GUI_T("Wrong");
+    return g->nerrs ? app_error(g, id, c) : NULL;
+}
+
+#define CHECK_W 13                      /* gui_draw_check's box */
+
+static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, unsigned long id, int c, int x, int y,
+                      int cw, int chosen, int on, int current)
 {
     struct gui_cell k;
     char buf[96];
-    const char *t;
+    const char *t, *why;
     unsigned fg;
     memset(&k, 0, sizeof k);
     g->m.cell(g->m.ctx, row, c, &k);
+    why = cell_why(g, id, c, &k);
     if (current) {                              /* (the current cell: on the field's ground, framed) */
         gfx_frame(s, x, y, cw, GUI_ROW_H, GUI_CHOSEN);
         gfx_frame(s, x + 1, y + 1, cw - 2, GUI_ROW_H - 2, GUI_CHOSEN);
@@ -232,6 +398,19 @@ static void draw_cell(struct gui_grid *g, struct gfx_surface *s, int row, int c,
         chosen = 0;
     }
     fg = chosen ? GUI_CHOSEN_TEXT : !on ? GUI_DIM : k.rgb ? colour_of(k.rgb) : GUI_FIELD_TEXT;
+    if (why) {                                  /* (V3's mark: framed in the error colour, the glyph at its right) */
+        struct gfx_rect f = { x, y, cw, GUI_ROW_H };
+        gui_frame(s, &f, GUI_ROLE(GLOS_ROLE_ERROR));
+        if (cw > GUI_ICON_W + 8)
+            gui_draw_icon_ink(s, x + cw - GUI_ICON_W - 1, y + (GUI_ROW_H - GUI_ICON_W) / 2, gui_glyph("error"),
+                              GUI_ICON_W, GUI_ROLE(GLOS_ROLE_ERROR));
+        cw -= GUI_MARK_W;
+    }
+    if (g->col[c].kind == GUI_CELL_CHECK) {     /* a check box, in the middle */
+        gui_draw_check(s, x + (cw - CHECK_W) / 2, y + (GUI_ROW_H - CHECK_W) / 2, k.on != 0,
+                       on && !(k.flags & GUI_CELL_LOCKED));
+        return;
+    }
     t = cell_text(g, c, &k, buf, sizeof buf);
     x += 3, cw -= 6;
     if (k.icon) {
@@ -276,6 +455,8 @@ static void draw_head(struct gui_grid *g, struct gfx_surface *s, const struct gf
     }
 }
 
+static void place_editor(struct gui_grid *g);
+
 void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct gui_grid *g = G(w);
@@ -283,6 +464,8 @@ void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s)
     int y0 = w->r.y + 1 + HEAD_H, x0;
     struct gfx_rect clip = s->clip, rows;
     fit(g);
+    if (g->editing)
+        place_editor(g);                        /* (drawn after the list, as its child: where its cell is now) */
     x0 = x0_of(g);
     lines = gui_vlist_shown(w, &first);
     cur = gui_vlist_get(w);
@@ -294,7 +477,8 @@ void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s)
         struct gfx_rect rr = { x0, y, g->aw, GUI_ROW_H };
         if (!gfx_rect_cut(&rr, &rows))
             continue;                           /* (not among what is drawn again: not asked for) */
-        chosen = gui_vlist_is_chosen(w, g->m.id(g->m.ctx, i));
+        unsigned long id = g->m.id(g->m.ctx, i);
+        chosen = gui_vlist_is_chosen(w, id);
         gfx_clip(s, &rr);
         if (chosen)
             gfx_fill(s, x0, y, g->aw, GUI_ROW_H, GUI_CHOSEN);
@@ -304,7 +488,7 @@ void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s)
             if (!g->pw[p] || !gfx_rect_cut(&cc, &reg) || !gfx_rect_cut(&cc, &rr))
                 continue;
             gfx_clip(s, &cc);
-            draw_cell(g, s, i, c, g->px[p], y, g->pw[p], chosen, on,
+            draw_cell(g, s, i, id, c, g->px[p], y, g->pw[p], chosen, on,
                       focus && i == cur && c == g->ccol && (g->flags & GUI_GRID_CELLS));
             if (g->flags & GUI_GRID_LINES) {
                 gfx_fill(s, g->px[p] + g->pw[p] - 1, y, 1, GUI_ROW_H, GUI_SHADE);
@@ -324,6 +508,346 @@ void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s)
         gui_sb_draw(s, &g->hsb, on);
         gfx_fill(s, w->r.x + w->r.w - GUI_SB + 1, w->r.y + w->r.h - GUI_SB + 1, GUI_SB - 1, GUI_SB - 1, GUI_FACE);
     }
+}
+
+/* ---- editing */
+
+static int row_of(struct gui_grid *g, unsigned long id)        /* the place of the row with that id, or -1 */
+{
+    int first, lines, i, n = rows_of(g), cur = gui_vlist_get(g->w);
+    if (g->m.find)
+        return g->m.find(g->m.ctx, id);
+    if (cur >= 0 && cur < n && g->m.id(g->m.ctx, cur) == id)
+        return cur;
+    lines = gui_vlist_shown(g->w, &first);      /* (without find: a screen either side of the rows on show) */
+    for (i = first - lines < 0 ? 0 : first - lines; i < first + 2 * lines + 1 && i < n; i++)
+        if (g->m.id(g->m.ctx, i) == id)
+            return i;
+    return -1;
+}
+
+/* The cell can be edited: its column's (GUI_COL_EDIT, the model has set) and not locked. k: its content. */
+static int editable(struct gui_grid *g, int row, int c, struct gui_cell *k)
+{
+    if (row < 0 || row >= rows_of(g) || c < 0 || c >= g->n || !(g->col[c].flags & GUI_COL_EDIT) || !g->m.set
+        || (g->col[c].flags & GUI_COL_HIDDEN))
+        return 0;
+    memset(k, 0, sizeof *k);
+    g->m.cell(g->m.ctx, row, c, k);
+    return !(k->flags & GUI_CELL_LOCKED);
+}
+
+/* The cell's rectangle in the list, if it shows whole there (else 0). */
+static int cell_rect(struct gui_grid *g, int row, int c, struct gfx_rect *r)
+{
+    struct gui_widget *w = g->w;
+    int first, lines = gui_vlist_shown(w, &first), p = place_of(g, c), bottom;
+    struct gfx_rect reg;
+    if (row < first || row >= first + lines || p < 0 || !g->pw[p])
+        return 0;
+    r->x = g->px[p], r->y = w->r.y + 1 + HEAD_H + (row - first) * GUI_ROW_H, r->w = g->pw[p], r->h = GUI_ROW_H;
+    reg = region(g, p, r->y, GUI_ROW_H);
+    bottom = w->r.y + w->r.h - 1 - (g->hsb.r.w ? GUI_SB - 1 : 0);
+    return r->x >= reg.x && r->x + r->w <= reg.x + reg.w && r->y + r->h <= bottom;
+}
+
+static void place_editor(struct gui_grid *g)   /* over its cell, or out of sight while that doesn't show */
+{
+    struct gfx_rect r;
+    int row = row_of(g, g->ed_id);
+    if (row >= 0 && cell_rect(g, row, g->ed_col, &r))
+        gui_place(g->ed, r.x - 1, r.y, r.w, r.h);       /* (its text where the cell's is) */
+    else
+        gui_place(g->ed, g->w->r.x, g->w->r.y, 0, 0);
+}
+
+static void edit_end(struct gui_grid *g, int focus)    /* the editor gone (focus: the keyboard back to the list) */
+{
+    struct gui_widget *x = g->ed;
+    if (!g->editing)
+        return;
+    g->editing = 0, g->ed = NULL, g->ed_step = 0;
+    gui_error(x, NULL);
+    x->flags |= GUI_HIDDEN;
+    gui_place(x, g->w->r.x, g->w->r.y, 0, 0);
+    if (focus && g->w->win && g->w->win->focus == x)
+        gui_focus(g->w);
+    gui_damage(g->w);
+}
+
+/* The editor's value as the model is given it: 0, or -1 with why (not a number, out of range, partly filled). */
+static int edited(struct gui_grid *g, struct gui_cell *in, char *text, int room, char *why, int wroom)
+{
+    const struct gcol *col = &g->col[g->ed_col];
+    struct gui_widget *x = g->ed;
+    char a[32], b[32];
+    int r;
+    switch (col->kind) {
+    case GUI_CELL_NUMBER:
+        r = number_parse(gui_get_text(x), col->decimals, &in->number);
+        if (r == -2) {
+            snprintf(why, (size_t)wroom, GUI_T("At most %d places after the mark"), col->decimals);
+            return -1;
+        }
+        if (r) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("A number, please"));
+            return -1;
+        }
+        if ((col->min || col->max) && (in->number < col->min || in->number > col->max)) {
+            number_text(col->min, col->decimals, a, sizeof a);
+            number_text(col->max, col->decimals, b, sizeof b);
+            snprintf(why, (size_t)wroom, GUI_T("Between %s and %s"), a, b);
+            return -1;
+        }
+        return 0;
+    case GUI_CELL_CHOICE:
+        in->item = gui_value(x);
+        return 0;
+    case GUI_CELL_DATE:
+        in->date = gui_datetime_get(x);
+        return 0;
+    case GUI_CELL_TIME:
+        in->time = gui_datetime_get(x);
+        return 0;
+    }
+    if (col->tmpl) {                            /* (a template: its places' characters; partly filled is wrong) */
+        if (mask_strip(col->tmpl, gui_get_text(x), text, room) > 0 && !mask_complete(col->tmpl, gui_get_text(x))) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("Not filled in: each _ wants a character"));
+            return -1;
+        }
+    } else {
+        snprintf(text, (size_t)room, "%s", gui_get_text(x));
+    }
+    in->text = text;
+    return 0;
+}
+
+static int unchanged(struct gui_grid *g, const struct gui_cell *in)
+{
+    switch (g->col[g->ed_col].kind) {
+    case GUI_CELL_NUMBER: return in->number == g->was.number;
+    case GUI_CELL_CHOICE: return in->item == g->was.item;
+    case GUI_CELL_DATE: return in->date == g->was.date;
+    case GUI_CELL_TIME: return in->time == g->was.time;
+    }
+    return !strcmp(in->text, g->was_text ? g->was_text : "");
+}
+
+static void step_col(struct gui_grid *g, int dir);
+
+/* The edit committed: its value to the model's set. Taken (or unchanged): the editor gone, GUI_ON_CHANGE (the
+   current cell is the one changed), then the current cell moved by dx, dy (Tab, Enter). Refused: the editor stays,
+   marked with the reason (and given the keyboard back, unless it was leaving: left). 0, or -1 refused. */
+static int edit_commit(struct gui_grid *g, int dx, int dy, int left)
+{
+    struct gui_widget *w = g->w;
+    struct gui_cell in;
+    char why[160], text[256];
+    int row, same;
+    if (!g->editing)
+        return 0;
+    if ((row = row_of(g, g->ed_id)) < 0) {      /* (its row gone: given up) */
+        edit_end(g, !left);
+        return 0;
+    }
+    memset(&in, 0, sizeof in);
+    why[0] = text[0] = 0;
+    if (edited(g, &in, text, sizeof text, why, sizeof why) != 0)
+        goto refused;
+    same = unchanged(g, &in);
+    if (!same && g->m.set(g->m.ctx, row, g->ed_col, &in, why, sizeof why) != 0) {
+        if (!why[0])
+            snprintf(why, sizeof why, "%s", GUI_T("Not taken"));
+        goto refused;
+    }
+    edit_end(g, !left);
+    if (!same)
+        gui_send(w, GUI_ON_CHANGE);
+    if (dy && row + dy >= 0 && row + dy < rows_of(g))
+        gui_vl_go(w, row + dy, 0);
+    if (dx)
+        step_col(g, dx);
+    return 0;
+refused:
+    gui_error(g->ed, why);
+    if (!left)
+        gui_focus(g->ed);
+    gui_damage(w);
+    return -1;
+}
+
+static struct gui_style *ed_style(void)         /* a field in a row's height: no border (S2) */
+{
+    static struct gui_style *st;
+    if (!st && (st = gui_style_new()) != NULL)
+        gui_style_border(st, GUI_BORDER_NONE);
+    return st;
+}
+
+static int ed_keys(struct gui_widget *x, struct gui_ev *e);
+
+static void ed_on(struct gui_widget *x, int what)      /* (the choice's: an item chosen in its dropped list) */
+{
+    struct gui_grid *g = G(x->parent);
+    if (what == GUI_ON_SELECT && g->editing && g->ed == x && !g->ed_step)
+        edit_commit(g, 0, 0, 0);
+    g->ed_step = 0;
+}
+
+static void ed_left(struct gui_widget *x)       /* (V3's gui_check_left: the keyboard went elsewhere) committed */
+{
+    struct gui_grid *g = G(x->parent);
+    if (g->editing && g->ed == x)
+        edit_commit(g, 0, 0, 1);
+}
+
+static struct gui_widget *editor(struct gui_grid *g, int k, int secs)  /* the kind's editor, made when first wanted */
+{
+    struct gui_widget *x = g->eds[k];
+    if (x && k == ED_TIME && g->ed_secs != secs) {     /* (a time field's seconds are made with it) */
+        gui_remove(x);
+        x = g->eds[k] = NULL;
+    }
+    if (x)
+        return x;
+    switch (k) {
+    case ED_FIELD:
+        x = gui_field(g->w, 8);
+        gui_set_style(x, ed_style());
+        break;
+    case ED_CHOICE:
+        x = gui_choice(g->w, 8);
+        gui_on(x, ed_on, 0);
+        break;
+    case ED_DATE:
+        x = gui_date_field(g->w, 0);
+        break;
+    default:
+        x = gui_time_field(g->w, 0, secs);
+        g->ed_secs = secs;
+    }
+    gui_keys(x, ed_keys);                       /* (the toolkit's own widget: its keys, its on, its leaving the grid's) */
+    if (gui_ext_of(x))
+        x->ext->left = ed_left;
+    x->id = k;
+    x->flags |= GUI_HIDDEN | GUI_NOTAB;
+    gui_place(x, g->w->r.x, g->w->r.y, 0, 0);
+    return g->eds[k] = x;
+}
+
+/* An edit begun in the cell: its value in the editor (typed: the text replaced by the key, which the editor is
+   then given; else the text kept, the caret at its end), the editor over it with the keyboard. 0, or -1 (not
+   editable, or the edit under way refused). */
+static int edit_start(struct gui_grid *g, int row, int c, struct gui_ev *typed)
+{
+    const struct gcol *col = &g->col[c];
+    struct gui_cell k;
+    struct gui_widget *x;
+    char t[256], allow[16];
+    int kind = col->kind, ek = kind == GUI_CELL_CHOICE ? ED_CHOICE : kind == GUI_CELL_DATE ? ED_DATE
+                                : kind == GUI_CELL_TIME ? ED_TIME : ED_FIELD, n;
+    if (g->editing && edit_commit(g, 0, 0, 0) != 0)
+        return -1;
+    if (kind == GUI_CELL_CHECK || !editable(g, row, c, &k))
+        return -1;
+    x = editor(g, ek, (col->flags & GUI_COL_SECONDS) != 0);
+    g->was = k;
+    free(g->was_text);
+    g->was_text = strdup(k.text ? k.text : "");
+    switch (kind) {
+    case GUI_CELL_NUMBER:
+        gui_field_template(x, NULL);
+        snprintf(allow, sizeof allow, "0123456789-%c", col->decimals ? decimal_mark() : '-');
+        gui_field_allow(x, allow);
+        number_text(k.number, col->decimals, t, sizeof t);
+        gui_set_text(x, typed ? "" : t);
+        break;
+    case GUI_CELL_CHOICE:
+        gui_choice_clear(x);
+        for (n = 0; col->items && col->items[n]; n++)
+            gui_choice_add(x, GUI_T(col->items[n]));
+        gui_set_value(x, k.item);
+        break;
+    case GUI_CELL_DATE:
+        gui_datetime_set(x, gui_date_valid(k.date) ? k.date : gui_today());
+        break;
+    case GUI_CELL_TIME:
+        gui_datetime_set(x, k.time >= 0 && k.time < 240000 ? k.time : 0);
+        break;
+    default:
+        gui_field_allow(x, NULL);
+        gui_field_template(x, col->tmpl);
+        gui_set_text(x, typed ? "" : k.text ? k.text : "");
+    }
+    gui_error(x, NULL);
+    g->editing = 1, g->ed = x, g->ed_id = g->m.id(g->m.ctx, row), g->ed_col = c, g->ed_step = 0;
+    x->flags &= ~GUI_HIDDEN;
+    fit(g);
+    place_editor(g);
+    gui_focus(x);
+    if (typed && ek != ED_CHOICE) {
+        gui_event_to(x, typed);
+    } else if (ek == ED_CHOICE || ek == ED_FIELD) {     /* (a choice's list dropped at once; a field's caret at its
+                                                   text's end, not all of it chosen as the focus left it) */
+        struct gui_ev d;
+        memset(&d, 0, sizeof d);
+        d.type = GUI_EV_KEY, d.key = ek == ED_FIELD ? GUI_K_END : GUI_K_DOWN, d.mods = ek == ED_FIELD ? 0 : GLOS_MOD_ALT;
+        gui_event_to(x, &d);
+    }
+    gui_damage(g->w);
+    return 0;
+}
+
+/* The editor's keys, the grid's first (gui_keys): Enter commits and goes down, Tab across (Shift+Tab back), Esc leaves
+   the cell as it was; a field's Up and Down commit and go up or down. (The keyboard gone elsewhere commits it: ed_left;
+   refused, it stays marked.) */
+static int ed_keys(struct gui_widget *x, struct gui_ev *e)
+{
+    struct gui_grid *g = G(x->parent);
+    int k = x->id;
+    if (!g->editing || g->ed != x || e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT) || (k == ED_DATE && gui_datetime_dropped(x)))
+        return 0;
+    g->ed_step = k == ED_CHOICE && (e->key == GUI_K_UP || e->key == GUI_K_DOWN || e->key == GUI_K_LEFT
+                                    || e->key == GUI_K_RIGHT || e->key == GUI_K_HOME || e->key == GUI_K_END);
+    switch (e->key) {
+    case GUI_K_ENTER:
+    case GUI_K_KPENTER:
+        edit_commit(g, 0, 1, 0);
+        return 1;
+    case GUI_K_TAB:
+        edit_commit(g, e->mods & GLOS_MOD_SHIFT ? -1 : 1, 0, 0);
+        return 1;
+    case GUI_K_ESC:
+        edit_end(g, 1);
+        return 1;
+    case GUI_K_UP:
+    case GUI_K_DOWN:
+        if (k == ED_FIELD) {
+            edit_commit(g, 0, e->key == GUI_K_UP ? -1 : 1, 0);
+            return 1;
+        }
+        break;
+    }
+    return 0;
+}
+
+/* A check's cell turned (Space, a press on its box): set at once. */
+static void check_turn(struct gui_grid *g, int row, int c)
+{
+    struct gui_cell k, in;
+    char why[160];
+    if (g->col[c].kind != GUI_CELL_CHECK || !editable(g, row, c, &k))
+        return;
+    memset(&in, 0, sizeof in);
+    in.on = !k.on;
+    why[0] = 0;
+    if (g->m.set(g->m.ctx, row, c, &in, why, sizeof why) != 0) {
+        gui_grid_cell_error(g->w, g->m.id(g->m.ctx, row), c, why[0] ? why : GUI_T("Not taken"));
+        return;
+    }
+    gui_grid_cell_error(g->w, g->m.id(g->m.ctx, row), c, NULL);
+    gui_damage(g->w);
+    gui_send(g->w, GUI_ON_CHANGE);
 }
 
 /* ---- events */
@@ -420,16 +944,72 @@ int gui_grid_event(struct gui_widget *w, struct gui_ev *e)
         return 1;
     switch (e->type) {
     case GUI_EV_PRESS:                          /* on a cell: its column the current one (the list chooses the row) */
-        if (e->y >= w->r.y + 1 + HEAD_H && (p = place_at(g, e->x)) >= 0 && g->ccol != g->order[p]) {
-            g->ccol = g->order[p];
-            if (g->flags & GUI_GRID_CELLS)
-                see_col(g, g->ccol);
-            gui_damage(w);
+        if (g->editing && edit_commit(g, 0, 0, 0) != 0)
+            return 1;                           /* (an edit refused keeps the keyboard) */
+        if (e->y >= w->r.y + 1 + HEAD_H && (p = place_at(g, e->x)) >= 0) {
+            int c = g->order[p], first, row;
+            gui_vlist_shown(w, &first);
+            row = first + (e->y - (w->r.y + 1 + HEAD_H)) / GUI_ROW_H;
+            if (g->ccol != c) {
+                g->ccol = c;
+                if (g->flags & GUI_GRID_CELLS)
+                    see_col(g, c);
+                gui_damage(w);
+            }
+            if (e->button == 1 && row < rows_of(g) && g->col[c].kind == GUI_CELL_CHECK && e->clicks == 1) {
+                int bx = g->px[p] + (g->pw[p] - CHECK_W) / 2;  /* (a press on a check's box turns it: the row first) */
+                if (e->x >= bx && e->x < bx + CHECK_W) {
+                    if (gui_vlist_get(w) != row || !gui_vlist_is_chosen(w, g->m.id(g->m.ctx, row)))
+                        gui_vl_go(w, row, 0);
+                    check_turn(g, row, c);
+                    return 1;
+                }
+            }
+            if (e->clicks == 2 && e->button == 1 && g->flags & GUI_GRID_CELLS && row == gui_vlist_get(w)
+                && row < rows_of(g) && edit_start(g, row, c, NULL) == 0)
+                return 1;                       /* (a double click edits the cell) */
+        }
+        return -1;
+    case GUI_EV_MOVE:                           /* over a wrong cell: its reason the tooltip */
+        if (e->y >= w->r.y + 1 + HEAD_H && (p = place_at(g, e->x)) >= 0 && !e->buttons) {
+            int first, row, c = g->order[p];
+            struct gui_cell k;
+            const char *why = NULL;
+            gui_vlist_shown(w, &first);
+            row = first + (e->y - (w->r.y + 1 + HEAD_H)) / GUI_ROW_H;
+            if (row < rows_of(g)) {
+                unsigned long id = g->m.id(g->m.ctx, row);
+                memset(&k, 0, sizeof k);
+                g->m.cell(g->m.ctx, row, c, &k);
+                why = cell_why(g, id, c, &k);
+            }
+            gui_tip_at(w, why ? row * (g->n + 1) + c + 1 : 0, why);
         }
         return -1;
     case GUI_EV_KEY:
         if (e->mods & (GLOS_MOD_ALT | GLOS_MOD_CTRL))
             return -1;
+        {                                       /* (G2) editing begun, a check turned */
+            int row = gui_vlist_get(w), cells = (g->flags & GUI_GRID_CELLS) != 0;
+            if (row >= 0 && e->key == GUI_K_F1 + 1) {   /* F2: the text kept */
+                edit_start(g, row, g->ccol, NULL);
+                return 1;
+            }
+            if (row >= 0 && e->key == GUI_K_SPACE && g->col[g->ccol].kind == GUI_CELL_CHECK) {
+                check_turn(g, row, g->ccol);
+                return 1;
+            }
+            if (row >= 0 && cells && (e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER)
+                && edit_start(g, row, g->ccol, NULL) == 0)
+                return 1;
+            if (row >= 0 && cells && e->ch > 0x20 && e->ch != 0x7F && g->col[g->ccol].kind != GUI_CELL_CHECK) {
+                struct gui_cell k;                      /* typing: the text replaced */
+                if (editable(g, row, g->ccol, &k)) {
+                    edit_start(g, row, g->ccol, e);
+                    return 1;
+                }
+            }
+        }
         if (g->flags & GUI_GRID_CELLS) {        /* from cell to cell along the row */
             p = place_of(g, g->ccol);
             switch (e->key) {
@@ -471,9 +1051,20 @@ void gui_grid_measure(struct gui_widget *w, int *pw, int *ph)
     *ph = HEAD_H + 6 * GUI_ROW_H + 2;
 }
 
-void gui_grid_layout(struct gui_widget *w) { fit(G(w)); }
+void gui_grid_layout(struct gui_widget *w)
+{
+    struct gui_grid *g = G(w);
+    fit(g);
+    if (g->editing)
+        place_editor(g);
+}
 
-void gui_grid_changed(struct gui_widget *w) { (void)w; }
+void gui_grid_changed(struct gui_widget *w)    /* rows came, went or moved: the edit follows its row, or is given up */
+{
+    struct gui_grid *g = G(w);
+    if (g->editing && row_of(g, g->ed_id) < 0)
+        edit_end(g, 1);
+}
 
 void gui_grid_columns(struct gui_widget *w, int *order, int *widths, int set)
 {
@@ -510,6 +1101,10 @@ static void drop(struct gui_grid *g)
         free(g->col[i].head);
         free(g->col[i].tmpl);
     }
+    for (i = 0; i < g->nerrs; i++)
+        free(g->errs[i].why);
+    free(g->errs);
+    free(g->was_text);
     free(g->col);
     free(g->order);
     free(g->px);
@@ -633,5 +1228,48 @@ void gui_grid_go(struct gui_widget *w, int row, int col)
     fit(g);
     if (shown_col(g, col))
         go_col(g, col);
+    gui_damage(w);
+}
+
+int gui_grid_edit(struct gui_widget *w, int row, int col)
+{
+    struct gui_grid *g = G(w);
+    struct gui_cell k;
+    if (col < 0 || col >= g->n || !editable(g, row, col, &k) || g->col[col].kind == GUI_CELL_CHECK)
+        return -1;
+    if (g->editing && edit_commit(g, 0, 0, 0) != 0)
+        return -1;
+    if (gui_vlist_get(w) != row)
+        gui_vlist_set(w, row);
+    fit(g);
+    go_col(g, col);
+    return edit_start(g, row, col, NULL);
+}
+
+void gui_grid_cell_error(struct gui_widget *w, unsigned long id, int col, const char *why)
+{
+    struct gui_grid *g = G(w);
+    int i;
+    for (i = 0; i < g->nerrs && (g->errs[i].id != id || g->errs[i].col != col); i++)
+        ;
+    if (i < g->nerrs) {                         /* (its mark replaced, or gone) */
+        free(g->errs[i].why);
+        if (why && why[0]) {
+            g->errs[i].why = strdup(why);
+        } else {
+            g->errs[i] = g->errs[--g->nerrs];
+            if (!g->nerrs) {
+                free(g->errs);
+                g->errs = NULL;
+            }
+        }
+    } else if (why && why[0]) {
+        struct cerr *e = realloc(g->errs, (size_t)(g->nerrs + 1) * sizeof *e);
+        if (!e)
+            return;
+        g->errs = e;
+        e[g->nerrs].id = id, e[g->nerrs].col = col, e[g->nerrs].why = strdup(why);
+        g->nerrs++;
+    }
     gui_damage(w);
 }

@@ -638,6 +638,8 @@ struct gui_widget *gui_time_field(struct gui_widget *parent, int hms, int second
 
 int gui_datetime_get(struct gui_widget *w) { return dtf_value(DTF(w)); }
 
+int gui_datetime_dropped(struct gui_widget *w) { return DTF(w)->pop != NULL; }
+
 void gui_datetime_set(struct gui_widget *w, int value)
 {
     struct dtf *f = DTF(w);

@@ -1,7 +1,10 @@
 /* Controls' Grids page (docs/v1/toolkit-parity-plan.md 2, steps G1-G3; WinForms' DataGridView in its virtual mode):
- * a grid of ten thousand rows that keeps none, thirteen columns across, the first three frozen while the other ten
- * scroll under a bar across; sorted by its first column (the app's doing). The page's code between its marks is what
- * the page shows (tools/mksnips.py). */
+ * a grid of parts whose cells are edited in place, a column of each kind (a text with a template, a text, a number, a
+ * number with two places, a check, a choice, a date, a time, a note), the model's set refusing what it won't take
+ * (the editor stays, the reason its mark) and marking a cell it finds wrong; then a times table of ten thousand rows
+ * that keeps none, thirteen columns across, the first three frozen while the other ten scroll under a bar across,
+ * sorted by its first column (the app's doing). The page's code between its marks is what the page shows
+ * (tools/mksnips.py). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +12,130 @@
 #include "controls.h"
 
 /* CONTROLS: grid */
+/* The parts: the app's rows, which the grid asks for and gives back edited (its model's cell and set). */
+struct part {
+    unsigned long id;
+    char code[8], name[24], note[32];
+    long long qty, price;               /* (price in cents: its column has two places) */
+    int stock, colour, added, at;
+};
+static struct part parts[32] = {
+    { 1, "AB0012", "Bolt", "", 120, 25, 1, 3, 20261201, 93000 },
+    { 2, "AB0013", "Nut", "", 300, 10, 1, 3, 20261201, 93500 },
+    { 3, "CD0100", "Washer", "Discontinued", 0, 5, 1, 1, 20260514, 141500 },
+    { 4, "EF2201", "Hinge", "", 12, 450, 1, 2, 20261110, 80000 },
+    { 5, "GH0007", "Spring", "", 0, 75, 0, 0, 20261212, 170000 },
+};
+static int nparts = 5;
+static const char *const colours[] = { GUI_N("Red"), GUI_N("Green"), GUI_N("Blue"), GUI_N("Black"), NULL };
+
+static int parts_count(void *ctx) { (void)ctx; return nparts; }
+static unsigned long parts_id(void *ctx, int row) { (void)ctx; return parts[row].id; }
+
+static void parts_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    const struct part *p = &parts[row];
+    (void)ctx;
+    switch (col) {
+    case 0: out->text = p->code; break;         /* (the value: the template shows it AB-0012) */
+    case 1: out->text = p->name; break;
+    case 2:
+        out->number = p->qty;
+        if (p->stock && !p->qty) {              /* (the model's own mark: a cell it finds wrong) */
+            out->flags = GUI_CELL_ERROR;
+            out->why = GUI_T("In stock, but none counted");
+        }
+        break;
+    case 3: out->number = p->price; break;
+    case 4: out->on = p->stock; break;
+    case 5: out->item = p->colour; break;
+    case 6: out->date = p->added; break;
+    case 7: out->time = p->at; break;
+    default:
+        out->text = p->note;
+        if (!strcmp(p->note, "Discontinued"))
+            out->flags = GUI_CELL_LOCKED;       /* (not to be edited, in an editable column) */
+    }
+}
+
+static int parts_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room)
+{
+    struct part *p = &parts[row];
+    int i;
+    (void)ctx;
+    switch (col) {
+    case 0:
+        for (i = 0; i < nparts; i++)
+            if (i != row && !strcmp(parts[i].code, in->text)) {
+                snprintf(why, (size_t)room, GUI_T("%s has that code"), parts[i].name);
+                return -1;                      /* (refused: the editor stays, the reason its mark) */
+            }
+        snprintf(p->code, sizeof p->code, "%s", in->text);
+        break;
+    case 1:
+        if (!in->text[0]) {
+            snprintf(why, (size_t)room, "%s", GUI_T("A name, please"));
+            return -1;
+        }
+        snprintf(p->name, sizeof p->name, "%s", in->text);
+        break;
+    case 2: p->qty = in->number; break;
+    case 3: p->price = in->number; break;
+    case 4: p->stock = in->on; break;
+    case 5: p->colour = in->item; break;
+    case 6: p->added = in->date; break;
+    case 7: p->at = in->time; break;
+    default: snprintf(p->note, sizeof p->note, "%s", in->text);
+    }
+    return 0;
+}
+
+static int parts_find(void *ctx, unsigned long id)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < nparts; i++)
+        if (parts[i].id == id)
+            return i;
+    return -1;
+}
+
+static void parts_on(struct gui_widget *w, int what)
+{
+    char t[32];
+    int row, col;
+    gui_grid_cell(w, &row, &col);               /* (GUI_ON_CHANGE: the cell changed) */
+    snprintf(t, sizeof t, "%d,%d", row, col);
+    page_told(w, what, t);
+}
+
+static void parts_grid(struct gui_widget *live)
+{
+    static const struct gui_column cols[9] = {  /* (each column's size first: the toolkit steps by it) */
+        { sizeof(struct gui_column), GUI_N("Code"), GUI_CELL_TEXT, 66, GUI_COL_EDIT, 0, 0, 0, NULL, ">LL-0000" },
+        { sizeof(struct gui_column), GUI_N("Name"), GUI_CELL_TEXT, 70, GUI_COL_EDIT, 0, 0, 0, NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("Qty"), GUI_CELL_NUMBER, 44, GUI_COL_EDIT | GUI_COL_RIGHT, 0, 9999, 0,
+          NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("Price"), GUI_CELL_NUMBER, 60, GUI_COL_EDIT | GUI_COL_RIGHT, 0, 999999, 2,
+          NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("Stock"), GUI_CELL_CHECK, 44, GUI_COL_EDIT, 0, 0, 0, NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("Colour"), GUI_CELL_CHOICE, 60, GUI_COL_EDIT, 0, 0, 0, colours, NULL },
+        { sizeof(struct gui_column), GUI_N("Added"), GUI_CELL_DATE, 92, GUI_COL_EDIT, 0, 0, 0, NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("At"), GUI_CELL_TIME, 56, GUI_COL_EDIT, 0, 0, 0, NULL, NULL },
+        { sizeof(struct gui_column), GUI_N("Note"), GUI_CELL_TEXT, 110, GUI_COL_EDIT, 0, 0, 0, NULL, NULL } };
+    struct gui_grid_model m;
+    struct gui_widget *w;
+
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m;
+    m.count = parts_count, m.id = parts_id, m.cell = parts_cell, m.set = parts_set, m.find = parts_find;
+    w = page_add(gui_grid(live, cols, 9, &m), GUI_N("Parts"));
+    gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_LINES);
+    gui_grid_frozen(w, 1);                      /* (the code stays as the rest scroll across) */
+    gui_size(w, 0, 120);
+    gui_on(w, parts_on, 0);
+}
+
 /* A times table of ten thousand rows: the grid keeps no cells, its model says what is in those on the screen. */
 static int table_down;                          /* sorted by Row, downward */
 
@@ -63,7 +190,8 @@ void page_grid(void)
     struct gui_widget *w;
     int i;
 
-    memset(cols, 0, sizeof cols);               /* (each column's size first: the toolkit steps by it) */
+    parts_grid(live);
+    memset(cols, 0, sizeof cols);
     for (i = 0; i < 13; i++) {
         cols[i].size = sizeof cols[i];
         cols[i].head = heads[i];

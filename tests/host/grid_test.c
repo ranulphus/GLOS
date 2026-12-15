@@ -1,11 +1,18 @@
-/* grid_test.c - the grid (make host-test; docs/v1/toolkit-parity-plan.md 2, steps G1-G3): its model's calls. Ten
+/* grid_test.c - the grid (make host-test; docs/v1/toolkit-parity-plan.md 2, steps G1-G3): its model's calls. G1: ten
  * thousand rows of twenty columns, one hidden: drawn, only the rows on show and the columns on show are asked for
  * (the hidden one never; columns past eight as any other); the first two frozen and asked for wherever the rest are
  * scrolled; End along the current row scrolls across to the last column (the first scrolled ones no longer asked);
  * without GUI_GRID_CELLS, Right scrolls across a column. gui_grid_go makes a far cell the current one and shows it;
  * gui_vlist_columns and _set_columns keep twenty columns' order and widths; a press on a sorting head asks the app
  * (GUI_ON_SORT, the model's column); a model or columns without their size are refused, and gui_vlist_grid takes only
- * a plain virtual list (a plain one keeps its class). */
+ * a plain virtual list (a plain one keeps its class).
+ * G2, editing (the keys given as GLOS's loop gives them: the editor's keys function first): gui_grid_edit and F2 keep
+ * the text, typing replaces it; Enter commits (set asked, GUI_ON_CHANGE with the cell changed, down a row, the
+ * keyboard back to the grid); a refusal keeps the editor with its mark (gui_errors) until Esc leaves the cell as it
+ * was; numbers parsed in their decimals, more places and out of range refused before set; a template partly filled
+ * refused, whole given as its value; a check turned by Space; a column without GUI_COL_EDIT and a locked cell not
+ * editable; the edit follows its row when the rows move and is given up when its row goes; leaving the grid commits;
+ * the model's mark and the app's (gui_grid_cell_error) drawn in the error colour. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +53,100 @@ static void m_cell(void *ctx, int row, int col, struct gui_cell *out)
 }
 
 static void on_grid(struct gui_widget *w, int what) { (void)w; sorts += what == GUI_ON_SORT; }
+
+/* ---- (G2) an editable model: 50 rows; text, a number with two places (0 to 1000.00), a check, a choice, a text with
+   a template, a text not editable. Its order reversed by `flip`; its row 7's text locked, row 9's number marked. */
+#define EROWS 50
+static struct erow { unsigned long id; char text[32], code[8]; long long num; int on, item; } er[EROWS];
+static int nrows = EROWS, flip, sets, set_row, set_col, changes, crow, ccol;
+static struct gui_cell last_in;
+static char last_text[32];
+static const char *const abc[] = { "A", "B", "C", NULL };
+
+static int e_place(int row) { return flip ? nrows - 1 - row : row; }
+static int e_count(void *ctx) { (void)ctx; return nrows; }
+static unsigned long e_id(void *ctx, int row) { (void)ctx; return er[e_place(row)].id; }
+
+static int e_find(void *ctx, unsigned long id)
+{
+    int i;
+    (void)ctx;
+    for (i = 0; i < nrows; i++)
+        if (er[i].id == id)
+            return flip ? nrows - 1 - i : i;
+    return -1;
+}
+
+static void e_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    struct erow *r = &er[e_place(row)];
+    (void)ctx;
+    switch (col) {
+    case 0:
+        out->text = r->text;
+        if (r->id == 8)
+            out->flags = GUI_CELL_LOCKED;
+        break;
+    case 1:
+        out->number = r->num;
+        if (r->id == 10)
+            out->flags = GUI_CELL_ERROR, out->why = "the model's";
+        break;
+    case 2: out->on = r->on; break;
+    case 3: out->item = r->item; break;
+    case 4: out->text = r->code; break;
+    default: out->text = "fixed";
+    }
+}
+
+static int e_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room)
+{
+    struct erow *r = &er[e_place(row)];
+    (void)ctx;
+    sets++, set_row = row, set_col = col, last_in = *in;
+    snprintf(last_text, sizeof last_text, "%s", in->text ? in->text : "");
+    if (col == 0 && !strcmp(in->text, "no")) {
+        snprintf(why, (size_t)room, "No 'no'");
+        return -1;
+    }
+    switch (col) {
+    case 0: snprintf(r->text, sizeof r->text, "%s", in->text); break;
+    case 1: r->num = in->number; break;
+    case 2: r->on = in->on; break;
+    case 3: r->item = in->item; break;
+    case 4: snprintf(r->code, sizeof r->code, "%s", in->text); break;
+    }
+    return 0;
+}
+
+static void on_edit(struct gui_widget *w, int what)
+{
+    if (what == GUI_ON_CHANGE) {
+        changes++;
+        gui_grid_cell(w, &crow, &ccol);
+    }
+}
+
+/* A key as GLOS's loop gives it (core.c's key): the widget's keys function first, then the widget. */
+static void press_key(struct gui_window *win, unsigned key, unsigned ch, unsigned mods)
+{
+    struct gui_ev e;
+    struct gui_widget *f = win->focus;
+    memset(&e, 0, sizeof e);
+    e.type = GUI_EV_KEY, e.key = key, e.ch = ch, e.mods = mods;
+    if (f && f->keys && f->keys(f, &e))
+        return;
+    if (f)
+        gui_event_to(f, &e);
+}
+
+static void typing(struct gui_window *win, const char *t)
+{
+    for (; *t; t++)
+        press_key(win, 0x10, (unsigned char)*t, 0);
+}
+
+static unsigned pixel(struct gui_window *win, int x, int y) { return gfx_rgb(&win->back.fmt, gfx_get(&win->back, x, y)); }
 
 static void reset(void)
 {
@@ -96,7 +197,7 @@ int main(void)
     char *argv[] = { "C:\\GLOS\\GRID.EXE", NULL };
     int i, row, col, first, lines, order[COLS], widths[COLS], rorder[COLS];
 
-    glosshim_unit(16);
+    glosshim_unit(32);                          /* (32 bits: the marks' colours read back exactly) */
     if (gui_init(1, argv) != 0)
         return printf("grid_test: no gui_init\n"), 1;
     win = gui_window("grid", 400, 220, 0);
@@ -212,6 +313,146 @@ int main(void)
     CHECK(sorts == 1, "a head that doesn't sort asked the app");
 
     gui_close(win);
+
+    /* ==== G2: editing */
+    {
+        struct gui_column ec[6];
+        struct gui_grid_model em;
+        struct gui_widget *other, *ed;
+        struct gfx_rect r0;
+        int k, y_was;
+        for (i = 0; i < EROWS; i++) {
+            er[i].id = (unsigned long)i + 1;
+            snprintf(er[i].text, sizeof er[i].text, "t%d", i);
+            snprintf(er[i].code, sizeof er[i].code, "%06d", i);
+            er[i].num = i * 100;
+        }
+        memset(ec, 0, sizeof ec);
+        for (i = 0; i < 6; i++)
+            ec[i].size = sizeof ec[i], ec[i].head = "E", ec[i].width = 60, ec[i].flags = i < 5 ? GUI_COL_EDIT : 0;
+        ec[1].kind = GUI_CELL_NUMBER, ec[1].decimals = 2, ec[1].min = 0, ec[1].max = 100000;
+        ec[2].kind = GUI_CELL_CHECK;
+        ec[3].kind = GUI_CELL_CHOICE, ec[3].items = abc;
+        ec[4].tmpl = "000-000";
+        memset(&em, 0, sizeof em);
+        em.size = sizeof em;
+        em.count = e_count, em.id = e_id, em.cell = e_cell, em.set = e_set, em.find = e_find;
+        win = gui_window("edit", 420, 220, 0);
+        other = gui_field(win->root, 10);
+        w = gui_grid(win->root, ec, 6, &em);
+        gui_grow(w, 1);
+        gui_on(w, on_edit, 0);
+        gui_grid_flags(w, GUI_GRID_CELLS);
+        gui_show(win, 1);
+        redraw_all(win);
+        gui_focus(w);
+
+        CHECK(gui_grid_edit(w, 3, 0) == 0 && (ed = win->focus) != w && !strcmp(gui_get_text(ed), "t3"),
+              "gui_grid_edit: the editor has the keyboard with the text");
+        typing(win, "x");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 1 && set_row == 3 && set_col == 0 && !strcmp(last_text, "t3x") && changes == 1 && crow == 3
+              && ccol == 0, "Enter: set %d (%d,%d %s), changes %d at %d,%d", sets, set_row, set_col, last_text, changes,
+              crow, ccol);
+        CHECK(win->focus == w && gui_vlist_get(w) == 4, "Enter: back to the grid, a row down (%d)", gui_vlist_get(w));
+        typing(win, "no");                      /* (typing begins an edit, the text replaced) */
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "no"), "typing: %s", gui_get_text(win->focus));
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 2 && changes == 1 && win->focus != w && gui_errors(win) == 1, "refused: sets %d, marks %d",
+              sets, gui_errors(win));
+        press_key(win, GUI_K_ESC, 27, 0);
+        CHECK(win->focus == w && gui_errors(win) == 0 && !strcmp(er[4].text, "t4"), "Esc: marks %d, text %s",
+              gui_errors(win), er[4].text);
+        press_key(win, GUI_K_ENTER, 13, 0);     /* (Enter begins an edit, the text kept) */
+        CHECK(win->focus != w && !strcmp(gui_get_text(win->focus), "t4"), "Enter began an edit");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 2 && changes == 1 && gui_vlist_get(w) == 5, "unchanged: set asked (%d)", sets);
+
+        /* numbers */
+        press_key(win, GUI_K_RIGHT, 0, 0);
+        press_key(win, 0x3C, 0, 0);             /* F2 */
+        CHECK(!strcmp(gui_get_text(win->focus), "5.00"), "a number's text: %s", gui_get_text(win->focus));
+        gui_set_text(win->focus, "12.3");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 3 && last_in.number == 1230 && er[5].num == 1230, "12.3: %lld", last_in.number);
+        press_key(win, 0x3C, 0, 0);
+        gui_set_text(win->focus, "12.345");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 3 && gui_errors(win) == 1, "three places: refused before set (%d)", sets);
+        gui_set_text(win->focus, "-5");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 3 && gui_errors(win) == 1, "out of range: refused before set");
+        gui_set_text(win->focus, "1000");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 4 && last_in.number == 100000 && gui_errors(win) == 0, "1000: %lld", last_in.number);
+
+        /* a check, by Space; a choice; a template */
+        press_key(win, GUI_K_RIGHT, 0, 0);
+        k = er[7].on;
+        press_key(win, GUI_K_SPACE, ' ', 0);
+        CHECK(sets == 5 && er[7].on == !k && changes == 4, "Space: check %d", er[7].on);
+        press_key(win, GUI_K_RIGHT, 0, 0);
+        press_key(win, GUI_K_RIGHT, 0, 0);
+        press_key(win, 0x3C, 0, 0);
+        gui_set_text(win->focus, "12");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 5 && gui_errors(win) == 1, "a template partly filled: refused");
+        gui_set_text(win->focus, "123456");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 6 && !strcmp(last_text, "123456") && !strcmp(er[7].code, "123456"), "template: %s", last_text);
+
+        /* not editable */
+        CHECK(gui_grid_edit(w, 3, 5) == -1 && gui_grid_edit(w, 7, 0) == -1 && win->focus == w, "not editable");
+
+        /* the edit follows its row, and is given up when it goes */
+        CHECK(gui_grid_edit(w, 2, 0) == 0, "edit at 2");
+        redraw_all(win);
+        ed = win->focus;
+        y_was = ed->r.y;
+        flip = 1;                               /* (the rows' order reversed: its row the third from the end, the
+                                                   list scrolled to it as the current row) */
+        gui_vlist_changed(w);
+        redraw_all(win);
+        gui_vlist_shown(w, &first);
+        CHECK(win->focus == ed && ed->r.h > 0 && ed->r.y == w->r.y + 1 + GUI_ROW_H + 3 + (EROWS - 3 - first) * GUI_ROW_H,
+              "moved: over its cell again (%d; first %d)", ed->r.y, first);
+        flip = 0;
+        gui_vlist_changed(w);
+        gui_vlist_set(w, 40);                   /* (the list scrolled away from it: out of sight, still editing) */
+        redraw_all(win);
+        CHECK(win->focus == ed && ed->r.h == 0, "out of sight: %d", ed->r.h);
+        gui_vlist_set(w, 2);
+        redraw_all(win);
+        CHECK(ed->r.h > 0 && ed->r.y == y_was - 2 * GUI_ROW_H, "back: %d, %d", ed->r.y, y_was);
+        nrows = 2;                              /* (its row gone) */
+        gui_vlist_changed(w);
+        CHECK(win->focus == w && (ed->flags & GUI_HIDDEN), "its row gone: given up");
+        nrows = EROWS;
+        gui_vlist_changed(w);
+
+        /* leaving the grid commits */
+        k = sets;
+        gui_grid_edit(w, 1, 0);
+        gui_set_text(win->focus, "left");
+        gui_focus(other);
+        CHECK(sets == k + 1 && !strcmp(er[1].text, "left") && win->focus == other, "leaving: set %d, %s", sets - k,
+              er[1].text);
+
+        /* marks: the model's (row 9's number) and the app's */
+        gui_grid_go(w, 0, 0);
+        gui_grid_cell_error(w, 2, 0, "the app's");
+        redraw_all(win);
+        r0.x = w->r.x + 1, r0.y = w->r.y + 1 + GUI_ROW_H + 3;  /* (row 0's first cell) */
+        CHECK(pixel(win, r0.x, r0.y + GUI_ROW_H) == GUI_ROLE(GLOS_ROLE_ERROR), "the app's mark: %06X",
+              pixel(win, r0.x, r0.y + GUI_ROW_H));
+        CHECK(pixel(win, r0.x + 60, r0.y + 9 * GUI_ROW_H) == GUI_ROLE(GLOS_ROLE_ERROR), "the model's mark: %06X",
+              pixel(win, r0.x + 60, r0.y + 9 * GUI_ROW_H));
+        CHECK(pixel(win, r0.x, r0.y + 3 * GUI_ROW_H) != GUI_ROLE(GLOS_ROLE_ERROR), "an unmarked cell framed");
+        gui_grid_cell_error(w, 2, 0, NULL);
+        redraw_all(win);
+        CHECK(pixel(win, r0.x, r0.y + GUI_ROW_H) != GUI_ROLE(GLOS_ROLE_ERROR), "the app's mark taken away");
+        gui_close(win);
+    }
     if (fails) {
         printf("grid_test: %d failed\n", fails);
         return 1;

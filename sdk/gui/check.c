@@ -181,6 +181,8 @@ void gui_error(struct gui_widget *w, const char *why)
    the user only passes through waits for the window's checks), the status bar to what `to` has */
 void gui_check_left(struct gui_widget *left, struct gui_widget *to)
 {
+    if (left && left->ext && left->ext->left)  /* (G2: a grid's editor: its edit committed, or marked) */
+        left->ext->left(left);
     if (left && left->ext && (left->ext->touched || left->ext->why) && check_usable(left))
         run(left);
     if (to && to->win)

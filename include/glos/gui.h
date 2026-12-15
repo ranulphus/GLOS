@@ -760,6 +760,14 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
    across under a bar of their own, the first gui_grid_frozen ones staying where they are; while everything fits, the
    last column takes what is left. A column's edge in the header is dragged to size it, its head dragged sideways to
    move it (a frozen column among the frozen ones). One row height for all, the toolkit's.
+   Editing (step G2), in a column with GUI_COL_EDIT whose model has set: F2 (the text kept, the caret at its end), and
+   with GUI_GRID_CELLS typing (the text replaced), Enter or a double click, begin it in the current cell; the toolkit's
+   own widget for the kind is put over the cell (a field with no border, a choice with its list dropped, a date field
+   with its calendar, a time field; a check needs none: Space or a press on its box turns it). Enter commits it and goes
+   down, Tab across (Shift+Tab back), leaving the grid commits it, Esc leaves the cell as it was; a field's Up and Down
+   commit and go up and down. The value goes to the model's set; taken, GUI_ON_CHANGE (gui_grid_cell: the cell
+   changed); refused, the editor stays, showing the reason as a check's mark (parity plan V3). A number that isn't one
+   or is out of its column's range, and a template partly filled, are refused so before set is asked.
    A list with icon views too (Files') gets the grid in its details: gui_vlist_grid. */
 #define GUI_CELL_TEXT   0               /* a column's kind */
 #define GUI_CELL_NUMBER 1
@@ -811,7 +819,9 @@ struct gui_grid_model {
     int (*count)(void *ctx);            /* the rows there are now */
     unsigned long (*id)(void *ctx, int row);   /* a row's id, whatever place it has (not 0) */
     void (*cell)(void *ctx, int row, int col, struct gui_cell *out);   /* a cell's content (col: the model's) */
-    int (*set)(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room);  /* (step G2) */
+    int (*set)(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room);  /* a cell edited: in has
+                                           its kind's field (a text's text, with a template its value); 0 taken, or
+                                           -1 with the reason in why (a line, room bytes). NULL: nothing editable */
     int (*add)(void *ctx, int at);      /* (step G3) */
     int (*del)(void *ctx, const unsigned long *ids, int n);    /* (step G3) */
     int (*find)(void *ctx, unsigned long id);  /* the place of the row with that id now, or -1 (NULL: the grid looks
@@ -835,6 +845,12 @@ int gui_grid_cell(struct gui_widget *w, int *row, int *col);   /* (new function)
                                            and its column (the model's); 0, or -1 with no current row */
 void gui_grid_go(struct gui_widget *w, int row, int col);      /* (new function) the current cell (its row chosen
                                            alone, as gui_vlist_set; col the model's), shown */
+int gui_grid_edit(struct gui_widget *w, int row, int col);     /* (new function) an edit begun by the app in that cell
+                                           (made the current one, as by F2): 0, or -1 (not editable, or an edit under
+                                           way refused) */
+void gui_grid_cell_error(struct gui_widget *w, unsigned long id, int col, const char *why);    /* (new function) the
+                                           app's mark on a cell (its row's id, the model's column): framed in the error
+                                           colour with the glyph, as a check's (V3), why its tooltip; NULL: none */
 
 struct gui_node;
 struct gui_widget *gui_tree(struct gui_widget *parent);

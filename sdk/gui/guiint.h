@@ -67,6 +67,7 @@ struct gui_ext {
                                            (64 pixels or more a side), or NULL */
     unsigned pic_key;                   /* ... made from the picture gui_style_picture gave that key ... */
     int pic_w, pic_h;                   /* ... for a ground this size (a block: the block's) */
+    void (*left)(struct gui_widget *w); /* (G2, a grid's editor) told as the keyboard leaves it (gui_check_left) */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -86,6 +87,7 @@ void gui_check_free(struct gui_ext *e);         /* (ext_free) */
 /* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
    the date's, and a NUL (mask.c's seps). */
 void gui_template_seps(char seps[5]);
+int gui_datetime_dropped(struct gui_widget *w);        /* (calendar.c, for grid.c) a date field's calendar dropped */
 /* (calendar.c) the region's formats, asked of GLOS when first wanted (its defaults without it) */
 const struct glos_region *gui_region(void);
 
