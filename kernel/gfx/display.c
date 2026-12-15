@@ -1608,49 +1608,118 @@ static void pm2_snapshot(void)
             pm2.d19, pm2.d06, pm2.sr05, pm2.gr09, pm2.memcfg);
 }
 
-static void pm2_mclk_back(u32 memcfg)            /* (the memory clock as at power-on, MemConfig as found) */
+/* About us microseconds: port 80h's reads (one an ISA cycle, ~1 us), for the waits shorter than a tick. */
+static void pm2_us(u32 us)
 {
-    u32 n, until, locked = 0;
-    pm2_dac_wr(0x30, 0x1C), pm2_dac_wr(0x32, 0x0A), pm2_dac_wr(0x31, 0x02);
-    until = timer_ticks() + 103;                /* (its lock: 100 ms at most; the count bounds it too, should the
-                                                   clock not run here) */
-    for (n = 0; n < 200000 && !(locked = (pm2_dac_rd(0x33) & 0x10) != 0) && (s32)(timer_ticks() - until) < 0; n++) ;
-    pm2_wr(0x1080, 0x20);
-    pm2_wr(0x10C0, pm2.memcfg);
-    kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%u\n", memcfg, pm2.memcfg, locked);
+    while (us--)
+        (void)inb(0x80);
 }
 
-/* MemConfig read back after its write: the memory controller starts again after it, so ~1 ms first (as DOS-GL's
-   pm2_soft_reset waits), then three reads that must agree and be the value written (bench E kill 4, 2026-12-15: read
-   at once it said 188120a2, none of its values). If they don't, every read said, the write made once more, and
-   looked at again. 1: as written. */
 static void pm2_wait_ms(u32 ms)
 {
-    u32 t = timer_ticks(), until = t + ms + 1;  /* (1024 Hz: ms ticks, and one more for the one under way) */
-    u32 n;
+    u32 until = timer_ticks() + ms + 1, n;       /* (1024 Hz: ms ticks, and one more for the one under way) */
     for (n = 0; n < 4000000 && (s32)(timer_ticks() - until) < 0; n++)
         (void)inb(0x80);
 }
 
-static int pm2_memcfg_held(void)
+/* The power-on clock, then the BIOS's timings (DOS-GL's put_back, hal/src/pm2/mclk.c): the PLL (indexed 30h = 1Ch,
+   32h = 0Ah, 31h = 02h), its lock (33h bit 4, 100 ms at most), BootAddress 20h, MemConfig as found at the start, and
+   1 ms for the memory controller to start again. 1: the PLL locked. */
+static int pm2_put_back(void)
 {
-    u32 r[3], k, tries;
-    for (tries = 0; tries < 2; tries++) {
-        pm2_wait_ms(1);
-        r[0] = pm2_rd(0x10C0), r[1] = pm2_rd(0x10C0), r[2] = pm2_rd(0x10C0);
-        if (r[0] == pm2.memcfg && r[1] == pm2.memcfg && r[2] == pm2.memcfg) {
-            if (tries)
-                kprintf("GLOS-DISPLAY permedia2 memconfig held after a second write\n");
-            return 1;
-        }
-        kprintf("GLOS-WARN permedia2 memconfig reads %08x %08x %08x after the put-back (wanted %08x)%s\n", r[0], r[1],
-                r[2], pm2.memcfg, tries ? "" : ": written again");
-        if (!tries)
-            pm2_wr(0x10C0, pm2.memcfg);
-    }
+    u32 n, until, locked = 0;
+    pm2_dac_wr(0x30, 0x1C), pm2_dac_wr(0x32, 0x0A), pm2_dac_wr(0x31, 0x02);
+    until = timer_ticks() + 103;
+    for (n = 0; n < 200000 && !(locked = (pm2_dac_rd(0x33) & 0x10) != 0) && (s32)(timer_ticks() - until) < 0; n++) ;
+    pm2_wr(0x1080, 0x20);
+    pm2_wr(0x10C0, pm2.memcfg);
+    pm2_wait_ms(1);
+    return (int)locked;
+}
+
+/* Read back: MemConfig and BootAddress, three times each, all as written. */
+static int pm2_held(void)
+{
+    u32 m[3], b[3], k;
     for (k = 0; k < 3; k++)
-        r[k] = pm2_rd(0x10C0);
-    kprintf("GLOS-WARN permedia2 memconfig not held: %08x %08x %08x\n", r[0], r[1], r[2]);
+        m[k] = pm2_rd(0x10C0), b[k] = pm2_rd(0x1080);
+    if (m[0] == pm2.memcfg && m[1] == pm2.memcfg && m[2] == pm2.memcfg && b[0] == 0x20 && b[1] == 0x20 && b[2] == 0x20)
+        return 1;
+    kprintf("GLOS-WARN permedia2 memconfig reads %08x %08x %08x bootaddress %x %x %x (wanted %08x, 20)\n", m[0], m[1],
+            m[2], b[0], b[1], b[2], pm2.memcfg);
+    return 0;
+}
+
+/* The display's fetches stopped (VideoControl's enable off, 100 us) around the clock's and the memory's change:
+   bench E's kill 4 (2026-12-15) had the program's mode still showing while the PLL relocked and MemConfig was
+   written, and the memory controller answered in text cells until a power cycle (DOS-GL's video_off/video_on). */
+static u32 pm2_video_off(void)
+{
+    u32 v = pm2_rd(0x3058);
+    if (v & 1) {
+        pm2_wr(0x3058, v & ~1u);
+        pm2_us(100);
+    }
+    return v;
+}
+
+static void pm2_video_on(u32 v)
+{
+    if (v & 1)
+        pm2_wr(0x3058, v);
+}
+
+/* The graphics processor's soft reset ("as a hardware reset" but for PCI: the memory controller too), the display's
+   registers it sets to its own values kept (DOS-GL's pm2_soft_reset: VClkCtl, ChipConfig, FIFODiscon with bit 31
+   clear, the apertures, BypassWriteMask all ones, the timing generator's 12), MemConfig and BootAddress the BIOS's
+   after it. 0, or -1: never out of reset. */
+static int pm2_soft_reset(void)
+{
+    u32 vclk = pm2_rd(0x0040), cc = pm2_rd(0x0070), discon = pm2_rd(0x0068), ap1 = pm2_rd(0x0050);
+    u32 ap2 = pm2_rd(0x0058), vtg[12], k, until;
+    for (k = 0; k < 12; k++)
+        vtg[k] = pm2_rd(0x3000 + 8 * k);
+    pm2_wr(0x0000, 0);
+    pm2_us(100);
+    until = timer_ticks() + 103;
+    while (pm2_rd(0x0000) & 0x80000000u)
+        if ((s32)(timer_ticks() - until) >= 0)
+            return -1;
+    pm2_wr(0x1080, 0x20);
+    pm2_wr(0x10C0, pm2.memcfg);
+    pm2_wait_ms(1);
+    pm2_wr(0x0070, cc);
+    pm2_wr(0x0068, discon & 0x7FFFFFFFu);
+    pm2_wr(0x0050, ap1), pm2_wr(0x0058, ap2);
+    pm2_wr(0x1100, 0xFFFFFFFFu);
+    pm2_wr(0x0040, vclk);
+    for (k = 0; k < 12; k++)
+        pm2_wr(0x3000 + 8 * k, vtg[k]);
+    return 0;
+}
+
+/* The memory clock as at power-on and MemConfig as found, in DOS-GL's tested order (pm2_mclk_restore): the display's
+   fetches off, the put-back, on again, read back; failing that, the soft reset and the put-back once more. 0, or -1:
+   the memory controller doesn't hold it (a power cycle; no mode set may be made onto it). */
+static int pm2_mclk_back(u32 memcfg)
+{
+    u32 vc = pm2_video_off();
+    int locked = pm2_put_back(), again = 0;
+    pm2_video_on(vc);
+    if (!pm2_held()) {
+        again = 1;
+        kprintf("GLOS-WARN permedia2 mclk put-back not held: soft reset and again\n");
+        vc = pm2_video_off();
+        if (pm2_soft_reset() == 0)
+            locked = pm2_put_back();
+        pm2_video_on(vc);
+        if (!pm2_held()) {
+            kprintf("GLOS-WARN permedia2 memory controller not answering after the soft reset (a power cycle)\n");
+            return -1;
+        }
+    }
+    kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%d%s\n", memcfg, pm2.memcfg, locked,
+            again ? " (after a soft reset)" : "");
     return 0;
 }
 
@@ -1724,10 +1793,9 @@ static int pm2_settle(void)
         memcfg = pm2_rd(0x10C0);
         cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040);
     }
-    if (memcfg != pm2.memcfg) {                 /* (its memory clock raised and not put back, or a reset's: first) */
-        pm2_mclk_back(memcfg);
-        pm2_memcfg_held();                      /* (read back after the controller's start: DOS-GL's check) */
-    }
+    if (memcfg != pm2.memcfg && pm2_mclk_back(memcfg) < 0)    /* (its memory clock raised and not put back, or a
+                                                   reset's: first, the display's fetches off around it) */
+        return -1;                              /* (not held after a soft reset: no mode set onto it) */
     if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
         return 0;                               /* (as found: the program's own close restored it) */
     pm2_dac_wr(0x1E, (u8)(pm2_dac_rd(0x1E) | 1));      /* blank, across the hand-over */
