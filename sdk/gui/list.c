@@ -20,6 +20,7 @@ struct row {
     short tw, th;
     void *user;
     unsigned long id;
+    int dim;                            /* gui_list_dim */
 };
 
 struct lstore {
@@ -48,6 +49,7 @@ static void l_row(void *ctx, int i, struct gui_vrow *out)
     out->big = s->rows[i].big ? s->rows[i].big : s->rows[i].icon;      /* (else the same icon, drawn big in the grid) */
     out->thumb = s->rows[i].thumb, out->thumb_w = s->rows[i].tw, out->thumb_h = s->rows[i].th;
     out->id = s->rows[i].id;
+    out->dim = s->rows[i].dim;
 }
 
 static int l_find(void *ctx, unsigned long id)
@@ -178,7 +180,7 @@ int gui_list_add(struct gui_widget *w, const char *const *cells, const unsigned 
     for (c = 0; c < s->cols; c++)
         r->cells[c] = strdup(cells && cells[c] ? cells[c] : "");
     r->icon = icon, r->user = user, r->id = ++s->next_id;
-    r->big = NULL, r->thumb = NULL, r->tw = r->th = 0;
+    r->big = NULL, r->thumb = NULL, r->tw = r->th = 0, r->dim = 0;
     s->n++;
     gui_vlist_changed(w);
     return s->n - 1;
@@ -216,6 +218,15 @@ const char *gui_list_cell(struct gui_widget *w, int row, int col)
 {
     struct lstore *s = store_of(w);
     return row >= 0 && row < s->n && col >= 0 && col < s->cols ? s->rows[row].cells[col] : "";
+}
+
+void gui_list_dim(struct gui_widget *w, int row, int on)
+{
+    struct lstore *s = store_of(w);
+    if (row >= 0 && row < s->n && s->rows[row].dim != (on != 0)) {
+        s->rows[row].dim = on != 0;
+        gui_damage(w);
+    }
 }
 
 void gui_list_multi(struct gui_widget *w, int on) { gui_vlist_multi(w, on); }

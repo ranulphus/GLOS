@@ -660,6 +660,8 @@ void gui_list_resort(struct gui_widget *w);     /* rows were added to a sorted l
                                            comparison, the column and the way the header shows) */
 int gui_list_shown(struct gui_widget *w, int *first);   /* how many rows are on the screen now, and the first's
                                            place: what a thumbnail is wanted for first */
+void gui_list_dim(struct gui_widget *w, int row, int on);      /* (new function) a row drawn dimmed (gui_vrow's
+                                           dim), or not; it stays with the row as the list is sorted */
 /* An icon: GUI_ICON_W x GUI_ICON_W pixels, a byte each: 0 clear, else a palette index of the 8-bit palette. */
 #define GUI_ICON_W 16
 #define GUI_BIG_W  32
@@ -688,6 +690,8 @@ struct gui_vrow {
                                            GUI_THUMB of each shown), the model's to keep until it is next asked; NULL:
                                            the big icon in its place (a picture not made yet, a folder) */
     int thumb_w, thumb_h;
+    int dim;                            /* (new) 1: its text and icon drawn dimmed, as a disabled list's (a thing
+                                           not working now: a program not answering); the row is chosen as any */
 };
 #define GUI_THUMB 96
 struct gui_model {

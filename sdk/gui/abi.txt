@@ -197,7 +197,7 @@ struct gfx_font grow-at-end 32
     more                    24     4
     nmore                   28     2
 
-struct gui_vrow filled-by-callback 56
+struct gui_vrow filled-by-callback 60
     cell                     0    32
     icon                    32     4
     big                     36     4
@@ -205,6 +205,7 @@ struct gui_vrow filled-by-callback 56
     thumb                   44     4
     thumb_w                 48     4
     thumb_h                 52     4
+    dim                     56     4
 
 struct gui_tnode filled-by-callback 16
     text                     0     4

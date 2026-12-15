@@ -236,13 +236,13 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
             memset(&r, 0, sizeof r);
             l->m.row(l->m.ctx, i, &r);
             chosen = is_chosen(l, r.id);
-            fg = chosen ? GUI_CHOSEN_TEXT : on ? GUI_FIELD_TEXT : GUI_DIM;
+            fg = chosen ? GUI_CHOSEN_TEXT : on && !r.dim ? GUI_FIELD_TEXT : GUI_DIM;
             tw = r.cell[0] ? gfx_text_width(gui_font, r.cell[0], -1) : 0;
             if (l->view == GUI_VIEW_SMALL) {    /* a small icon, its name beside it */
                 int tx = x + 2 + GUI_ICON_W + 3, room = cw - GUI_ICON_W - 9;
                 if (r.icon)
                     gui_draw_icon_ink(s, x + 2, y + (GUI_ROW_H - GUI_ICON_W) / 2, r.icon, GUI_ICON_W,
-                                      on ? GUI_FIELD_TEXT : GUI_DIM);
+                                      on && !r.dim ? GUI_FIELD_TEXT : GUI_DIM);
                 lw = tw < room ? tw : room;
                 if (chosen)
                     gfx_fill(s, tx - 2, y, lw + 4, GUI_ROW_H, GUI_CHOSEN);
@@ -264,7 +264,7 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
                 gui_draw_icon(s, ix + (side - GUI_BIG_W) / 2, y + (side - GUI_BIG_W) / 2, r.big, GUI_BIG_W);
             } else if (r.icon) {
                 gui_draw_icon_ink(s, ix + (side - GUI_ICON_W) / 2, y + (side - GUI_ICON_W) / 2, r.icon,
-                                  GUI_ICON_W, on ? GUI_FIELD_TEXT : GUI_DIM);
+                                  GUI_ICON_W, on && !r.dim ? GUI_FIELD_TEXT : GUI_DIM);
             }
             if (chosen)
                 gfx_frame(s, ix - 2, y - 2, side + 4, side + 4, GUI_CHOSEN);
@@ -328,7 +328,7 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
         memset(&r, 0, sizeof r);
         l->m.row(l->m.ctx, i, &r);
         chosen = is_chosen(l, r.id);
-        fg = chosen ? GUI_CHOSEN_TEXT : on ? GUI_FIELD_TEXT : GUI_DIM;
+        fg = chosen ? GUI_CHOSEN_TEXT : on && !r.dim ? GUI_FIELD_TEXT : GUI_DIM;
         if (chosen)
             gfx_fill(s, w->r.x + 1, y, w->r.w - GUI_SB - 1, GUI_ROW_H, GUI_CHOSEN);
         for (p = 0; p < l->cols; p++) {
