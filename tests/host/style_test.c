@@ -15,7 +15,13 @@
  * The fonts' slots: gui_font, gui_bold and gui_mono stay the same three objects through a change of the theme's face
  * (Classic's sans, Terminal's mono), their contents following it; a label made under the mono theme follows a switch
  * to Classic; a style's face reaches labels made before it (gui_font's, and gui_bold's by gui_label_style) under
- * either theme; and the UI's text under the mono theme is smoothed as the mono font is. */
+ * either theme; and the UI's text under the mono theme is smoothed as the mono font is.
+ * (S2) Edges: a label's padding and border added to its measured size, its class placed inside them (w->r), its
+ * whole hit by the mouse and damaged; the border drawn at its edge in the style's line; a field's own frame given way
+ * to no border, or reaching over its padding; margins added round a box's child and a form's label, its place inside
+ * them, a press in them its parent's; a shared style's padding changed lays out both its widgets again. Transparency's
+ * draw order: in a damaged piece the parent's ground is drawn first, a transparent button leaving it (the opaque
+ * twin's face its own), and a piece holding only another child draws the parent then that child. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -146,6 +152,44 @@ static int label_w(struct gui_widget *l)        /* (measured as the toolkit lays
     int pw, ph;
     gui_measure(l, &pw, &ph);
     return pw;
+}
+
+/* (S2) A parent of the test's own: fills its ground, says when it is drawn ('P'), its children side by side. */
+static char order[16];
+static int norder;
+
+static void ground_draw(struct gui_widget *w, struct gfx_surface *s)
+{
+    gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h, 0x123456);
+    if (norder < 15)
+        order[norder++] = 'P', order[norder] = 0;
+}
+
+static void ground_measure(struct gui_widget *w, int *pw, int *ph) { (void)w, *pw = 300, *ph = 40; }
+
+static void ground_layout(struct gui_widget *w)
+{
+    struct gui_widget *c;
+    int x = w->r.x + 4, pw, ph;
+    for (c = w->first; c; c = c->next) {
+        gui_measure(c, &pw, &ph);
+        gui_place(c, x, w->r.y + 4, pw, ph);
+        x += pw + 4;
+    }
+}
+
+static const struct gui_class ground_class = { "ground", 0, ground_draw, NULL, ground_measure, ground_layout, NULL };
+
+static void mark_draw(struct gui_widget *w, struct gfx_surface *s)    /* (a canvas's: 'K') */
+{
+    (void)w, (void)s;
+    if (norder < 15)
+        order[norder++] = 'K', order[norder] = 0;
+}
+
+static unsigned px_at(struct gui_window *win, int x, int y)
+{
+    return gfx_rgb(&win->back.fmt, gfx_get(&win->back, x, y));
 }
 
 static void theme_face(int face)                /* (as core.c reads a theme: the fonts, then the base kept) */
@@ -418,6 +462,155 @@ int main(void)
         gui_close(t);
         theme_face(face_was);
         CHECK(theme_is_base(), "after the slots: not the theme's");
+    }
+
+    /* (S2) edges: padding, borders, margins measured, placed, hit, damaged and drawn */
+    {
+        struct gui_window *e = gui_window("edges", 420, 400, 0);
+        struct gui_widget *col, *a, *mb, *mc, *lab, *fn, *fp, *fplain, *sk, *form, *fl, *gnd, *tb, *ob, *k, *l1, *l2;
+        struct gui_style *st3, *sh;
+        const struct gfx_rect *o;
+        struct gfx_rect bounds;
+        unsigned field = gui_theme_base()->colour[GLOS_ROLE_FIELD], line = gui_theme_base()->colour[GLOS_ROLE_LINE];
+        int pw, ph, qw, qh, fh = gui_font->height, tw = gui_text_w(gui_font, "Padded"), y;
+
+        col = gui_vbox(e->root, 2, 3);          /* a child with margins in a box */
+        a = gui_canvas(col, 40, 20, NULL, NULL);
+        mb = gui_canvas(col, 40, 20, NULL, NULL);
+        mc = gui_canvas(col, 40, 20, NULL, NULL);
+        st3 = gui_own_style(mb);
+        CHECK(gui_style_margin(st3, 4, 5, 6, 7) == 0 && gui_style_margin(st3, -1, 0, 0, 0) == -1
+              && gui_style_margin(st3, 0, 256, 0, 0) == -1 && gui_style_padding(st3, 0, 0, 300, 0) == -1,
+              "margins: a size refused or a bad one taken");
+        lab = gui_label(e->root, "Padded");     /* a label with padding and a line */
+        st3 = gui_own_style(lab);
+        CHECK(gui_style_padding(st3, 3, 4, 5, 6) == 0 && gui_style_border(st3, GUI_BORDER_LINE) == 0
+              && gui_style_border(st3, GUI_BORDER_RAISED + 1) == -1 && gui_style_border(st3, -1) == -1,
+              "border: a kind refused or a bad one taken");
+        gui_style_colour(st3, GLOS_ROLE_LINE, 0xFF0000);
+        row = gui_hbox(e->root, 4, 0);          /* fields: no border, the theme's padded, plain; sunken */
+        fn = gui_field(row, 6);
+        gui_style_border(gui_own_style(fn), GUI_BORDER_NONE);
+        fp = gui_field(row, 6);
+        gui_style_padding(gui_own_style(fp), 4, 4, 4, 4);
+        fplain = gui_field(row, 6);
+        sk = gui_field(row, 6);
+        gui_style_border(gui_own_style(sk), GUI_BORDER_SUNKEN);
+        form = gui_form(e->root);               /* a form's label with margins */
+        gui_row(form, "Name", &fl);
+        gui_style_margin(gui_own_style(fl), 2, 3, 4, 5);
+        gnd = gui_new(e->root, &ground_class, sizeof *gnd);     /* transparency over a parent's ground */
+        tb = gui_button(gnd, "Glass", NULL, 0);
+        st3 = gui_own_style(tb);
+        gui_style_colour(st3, GLOS_ROLE_FACE, 0xABCDEF);
+        CHECK(gui_style_transparent(st3, 1) == 0, "transparent refused");
+        ob = gui_button(gnd, "Solid", NULL, 0);
+        gui_style_colour(gui_own_style(ob), GLOS_ROLE_FACE, 0xABCDEF);
+        k = gui_canvas(gnd, 20, 20, mark_draw, NULL);
+        row = gui_hbox(e->root, 4, 0);          /* a shared style's padding changed */
+        sh = gui_style_new();
+        gui_style_padding(sh, 2, 2, 2, 2);
+        l1 = gui_label(row, "One");
+        l2 = gui_label(row, "Two");
+        gui_set_style(l1, sh);
+        gui_set_style(l2, sh);
+        gui_style_unref(sh);
+        gui_show(e, 1);
+        redraw_all(e);
+
+        gui_measure(col, &pw, &ph);             /* margins: round mb, in the box's gap and pad */
+        CHECK(pw == 40 + 4 + 6 + 2 * 3 && ph == 3 * 20 + 5 + 7 + 2 * 2 + 2 * 3, "margins measured %dx%d, want %dx%d",
+              pw, ph, 56, 82);
+        CHECK(mb->r.x == col->r.x + 3 + 4 && mb->r.w == col->r.w - 2 * 3 - 4 - 6 && mb->r.y == a->r.y + 20 + 2 + 5
+              && mb->r.h == 20 && mc->r.y == mb->r.y + 20 + 7 + 2 && a->r.x == col->r.x + 3,
+              "margins placed: a %d,%d mb %d,%d %dx%d mc %d (box %d,%d %d)", a->r.x, a->r.y, mb->r.x, mb->r.y, mb->r.w,
+              mb->r.h, mc->r.y, col->r.x, col->r.y, col->r.w);
+        CHECK(gui_hit(e->root, mb->r.x - 2, mb->r.y + 5) == col && gui_hit(e->root, mb->r.x + 2, mb->r.y + 5) == mb,
+              "margins: a press in them not the box's");
+
+        gui_measure(lab, &pw, &ph);             /* padding and a line, added; w->r inside them */
+        CHECK(pw == tw + 3 + 5 + 2 && ph == fh + 4 + 6 + 2, "padded label measured %dx%d, want %dx%d", pw, ph,
+              tw + 10, fh + 12);
+        o = &lab->ext->outer;
+        CHECK(lab->ext->edged && lab->r.x == o->x + 1 + 3 && lab->r.y == o->y + 1 + 4 && lab->r.w == o->w - 10
+              && lab->r.h == o->h - 12, "padded label placed %d,%d %dx%d in %d,%d %dx%d", lab->r.x, lab->r.y,
+              lab->r.w, lab->r.h, o->x, o->y, o->w, o->h);
+        CHECK(gui_hit(e->root, o->x + 2, o->y + 2) == lab && gui_hit(e->root, o->x + o->w - 1, o->y + o->h - 1) == lab,
+              "padded label: a press in its padding or border not its");
+        gfx_region_set(&e->dirty, NULL);
+        gui_damage(lab);
+        gfx_region_bounds(&e->dirty, &bounds);
+        CHECK(bounds.x == o->x && bounds.y == o->y && bounds.w == o->w && bounds.h == o->h,
+              "padded label damaged %d,%d %dx%d, not its whole", bounds.x, bounds.y, bounds.w, bounds.h);
+        gfx_region_set(&e->dirty, NULL);
+        CHECK(px_at(e, o->x, o->y + o->h / 2) == 0xFF0000 && px_at(e, o->x + o->w - 1, o->y + 1) == 0xFF0000,
+              "the line: %06X, not the style's", px_at(e, o->x, o->y + o->h / 2));
+
+        gui_measure(fn, &pw, &ph);              /* fields: no border is the same size, its frame its ground */
+        gui_measure(fplain, &qw, &qh);
+        CHECK(pw == qw && ph == qh && fn->r.w == fplain->r.w, "no border: %dx%d, the plain field %dx%d", pw, ph, qw,
+              qh);
+        y = fn->r.y + fn->r.h / 2;
+        CHECK(px_at(e, fn->r.x, y) == field && px_at(e, fplain->r.x, y) == line,
+              "no border: its edge %06X (want the field's %06X), the plain one's %06X", px_at(e, fn->r.x, y), field,
+              px_at(e, fplain->r.x, y));
+        o = &fp->ext->outer;                    /* the theme's frame over its padding, at its edge */
+        CHECK(px_at(e, o->x, o->y + o->h / 2) == line && px_at(e, o->x + 2, o->y + o->h / 2) == field
+              && px_at(e, o->x + o->w - 1, o->y + 2) == line && fp->r.x == o->x + 4,
+              "padded field: edge %06X, padding %06X", px_at(e, o->x, o->y + o->h / 2), px_at(e, o->x + 2, o->y + 2));
+        gui_measure(sk, &pw, &ph);
+        o = &sk->ext->outer;
+        CHECK(pw == qw + 4 && ph == qh + 4 && px_at(e, o->x + 3, o->y) == gui_theme_base()->colour[GLOS_ROLE_SHADE]
+              && px_at(e, o->x + 3, o->y + 1) == line && px_at(e, o->x + 3, o->y + 2) == field,
+              "sunken: %dx%d, its top %06X %06X %06X", pw, ph, px_at(e, o->x + 3, o->y), px_at(e, o->x + 3, o->y + 1),
+              px_at(e, o->x + 3, o->y + 2));
+
+        {                                       /* a form's label: its margins round it, the row as tall */
+            struct gui_window *t2 = gui_window("form", 300, 100, 0);
+            struct gui_widget *f2 = gui_form(t2->root), *fl2;
+            int fw2, fh2;
+            gui_row(f2, "Name", &fl2);
+            gui_show(t2, 1);
+            redraw_all(t2);
+            gui_measure(form, &pw, &ph);
+            gui_measure(f2, &fw2, &fh2);
+            CHECK(pw == fw2 + 6 && ph == fh2 + 8 && fl->r.x == form->r.x + 2 && fl->r.y == form->r.y + 3,
+                  "form margins: %dx%d (plain %dx%d), label at %d,%d in %d,%d", pw, ph, fw2, fh2, fl->r.x, fl->r.y,
+                  form->r.x, form->r.y);
+            gui_close(t2);
+        }
+
+        y = tb->r.y + tb->r.h / 2;              /* transparency: the parent's ground under Glass, Solid's own face */
+        CHECK(px_at(e, tb->r.x + 4, y) == 0x123456 && px_at(e, ob->r.x + 4, y) == 0xABCDEF,
+              "transparent: Glass %06X (want the ground's), Solid %06X", px_at(e, tb->r.x + 4, y),
+              px_at(e, ob->r.x + 4, y));
+        gfx_clip(&e->back, NULL);               /* (the back buffer scribbled on under Glass: drawn again, the
+                                                   parent's ground first) */
+        gfx_fill(&e->back, tb->r.x, tb->r.y, tb->r.w, tb->r.h, 0x00FF00);
+        norder = 0, order[0] = 0;
+        gui_damage(tb);
+        gui_step(0);
+        CHECK(!strcmp(order, "P") && px_at(e, tb->r.x + 4, y) == 0x123456,
+              "transparent drawn again: order \"%s\" (want \"P\"), under it %06X", order, px_at(e, tb->r.x + 4, y));
+        norder = 0, order[0] = 0;
+        gui_damage(k);                          /* (a piece holding only the canvas: its parent, then it) */
+        gui_step(0);
+        CHECK(!strcmp(order, "PK"), "the canvas's piece: order \"%s\", want \"PK\"", order);
+        gui_style_transparent(gui_own_style(tb), 0);  /* (filled again: drawn again by the sweep) */
+        gui_step(0);
+        CHECK(px_at(e, tb->r.x + 4, y) == 0xABCDEF, "opaque again: %06X", px_at(e, tb->r.x + 4, y));
+
+        o = &l1->ext->outer;                    /* a shared style's padding changed: both laid out again */
+        CHECK(l1->r.x == o->x + 2 && l2->r.x == l2->ext->outer.x + 2, "shared padding: %d in %d", l1->r.x, o->x);
+        gui_style_padding(sh, 5, 5, 5, 5);
+        gui_step(0);
+        CHECK(l1->r.x == l1->ext->outer.x + 5 && l2->r.x == l2->ext->outer.x + 5 && l1->ext->outer.w == l1->r.w + 10,
+              "shared padding changed: %d in %d, %d in %d", l1->r.x, l1->ext->outer.x, l2->r.x, l2->ext->outer.x);
+        gui_set_style(l2, NULL);                /* (none: its whole again) */
+        gui_step(0);
+        CHECK(!l2->ext->edged && gui_hit(e->root, l2->r.x, l2->r.y) == l2, "unstyled again: still edged");
+        CHECK(theme_is_base(), "after the edges: not the theme's");
+        gui_close(e);
     }
 
     gui_close(win);
