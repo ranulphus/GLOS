@@ -105,6 +105,43 @@ int msc_command(struct msc *m, const u8 *cdb, u32 cdb_len, int in, void *buf, u3
     return r;
 }
 
+/* Mode switches. Each: the device as its driver CD, what it becomes, and the command's CBW as its maker's Windows
+   driver sends it (taken by usb_modeswitch's and ChromeOS mist's data, which only send it: no data stage, no
+   status read).
+   - Realtek's RTL8152 (0BDA:8152, Fast Ethernet) first as 0BDA:8151, a CD with its drivers: vendor command E0h,
+     192 bytes in (ChromeOS mist's default.conf; seen with the owner's adapter on p4cuda, 2026-12-15, after a
+     restart: a hot plug gave 8152 at once). */
+static const struct {
+    u16 vendor, product, to;
+    u8 in, cdb_len;
+    u32 len;
+    u8 cdb[6];
+    const char *what;
+} switches[] = {
+    { 0x0BDA, 0x8151, 0x8152, 1, 6, 192, { 0xE0, 0, 0, 0, 0, 0 }, "0bda:8152 (Realtek RTL8152 Ethernet)" },
+};
+
+int msc_switch(struct msc *m, u16 vendor, u16 product, const char **what)
+{
+    u8 cbw[31];
+    u32 i, sent = 0;
+    for (i = 0; i < sizeof switches / sizeof switches[0]; i++)
+        if (switches[i].vendor == vendor && switches[i].product == product)
+            break;
+    if (i == sizeof switches / sizeof switches[0])
+        return 0;
+    memset(cbw, 0, sizeof cbw);
+    le32(cbw, CBW_SIG);
+    le32(cbw + 4, ++m->tag);
+    le32(cbw + 8, switches[i].len);
+    cbw[12] = switches[i].in ? 0x80 : 0;
+    cbw[14] = switches[i].cdb_len;
+    memcpy(cbw + 15, switches[i].cdb, switches[i].cdb_len);
+    m->commands++;
+    *what = switches[i].what;
+    return m->ops->bulk(m->ctx, 0, cbw, sizeof cbw, &sent) == 0 && sent == sizeof cbw ? 1 : -1;
+}
+
 static void trim(char *out, const u8 *in, u32 n)
 {
     u32 i;

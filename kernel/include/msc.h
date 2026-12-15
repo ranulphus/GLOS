@@ -36,5 +36,9 @@ int msc_read(struct msc *m, u32 lba, void *buf, u32 count);
 int msc_write(struct msc *m, u32 lba, const void *buf, u32 count);
 /* A SCSI command: 0 passed, 1 failed (its sense read into m), -1 the transport failed (the reset recovery done). */
 int msc_command(struct msc *m, const u8 *cdb, u32 cdb_len, int in, void *buf, u32 len, u32 *got);
+/* A device that shows itself first as its maker's driver CD and becomes what it is after a command of its maker's
+   (a mode switch): the command's CBW sent, nothing more asked of it (it leaves the bus and comes back as the other
+   device). 1 sent (*what its new self, for the log), 0 none for this vendor and product, -1 the send failed. */
+int msc_switch(struct msc *m, u16 vendor, u16 product, const char **what);
 
 #endif

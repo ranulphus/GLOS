@@ -192,6 +192,19 @@ int main(void)
     dev.block2048 = 1;
     CHECK(msc_start(&m, &why) == -1 && !strcmp(why, "not-512-byte-blocks"));
 
+    {                                           /* a mode switch: Realtek's driver CD to its RTL8152 */
+        const char *to = 0;
+        fresh(&m);
+        CHECK(msc_switch(&m, 0x0BDA, 0x8151, &to) == 1 && to && !strncmp(to, "0bda:8152", 9));
+        CHECK(dev.cdb[0] == 0xE0 && dev.len == 192 && dev.in == 1 && dev.state == S_DATA && m.commands == 1);
+        fresh(&m);                              /* none for a stick: nothing sent */
+        to = 0;
+        CHECK(msc_switch(&m, 0x058F, 0x6387, &to) == 0 && !to && dev.state == S_CBW && m.commands == 0);
+        fresh(&m);                              /* the send refused */
+        dev.dead = 1;
+        CHECK(msc_switch(&m, 0x0BDA, 0x8151, &to) == -1);
+    }
+
     printf("msc_test: %d failures\n", fails);
     return fails != 0;
 }

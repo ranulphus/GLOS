@@ -1523,6 +1523,17 @@ static void storage_start(struct hc *h, int i)
     s->m.ops = &st_ops, s->m.ctx = s;
     d->store = (u8)(k + 1);
     d->tog_bin = d->tog_bout = 0;
+    {                                           /* its maker's driver CD: switched to what it is (msc.c) */
+        const char *to = 0;
+        int sw = msc_switch(&s->m, d->vendor, d->product, &to);
+        if (sw) {
+            kprintf("GLOS-MSC port=%s id=%04x:%04x switch=%s%s\n", loc(d, b), d->vendor, d->product,
+                    sw > 0 ? "sent to " : "failed for ", to);
+            s->used = 0;
+            d->store = 0;
+            return;                             /* (it leaves the bus: found again as its other self) */
+        }
+    }
     if (msc_start(&s->m, &why) != 0) {
         kprintf("GLOS-MSC port=%s refused why=%s sense=%x/%02x/%02x commands=%u resets=%u\n", loc(d, b), why,
                 s->m.sense_key, s->m.asc, s->m.ascq, s->m.commands, s->m.resets);
