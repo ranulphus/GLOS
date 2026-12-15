@@ -2,7 +2,8 @@
  * kind, read from SYS's STAT GLOS_STAT_DEVICES (API 2.12; kernel/drv/devlist.c says how its lines are written)
  * every two seconds. A PCI device's name is found in PCIIDS.DAT beside the program (the PCI ID Project's list;
  * a USB device's in USBIDS.DAT, the list of USB IDs, in the same form:
- * tools/mkpciids.py, apps/shared/pciids.c); USB devices hang under their controller. Under the tree, the chosen
+ * tools/mkpciids.py, apps/shared/pciids.c; the names made of them and the words for the rest are the Task
+ * Manager's too: apps/shared/devname.c); USB devices hang under their controller. Under the tree, the chosen
  * one: its name, where it is, what serves it in plain words, its resources, its numbers and what its driver
  * says of it.
  *
@@ -18,6 +19,7 @@
 #include <string.h>
 
 #include "control.h"
+#include "../shared/devname.h"
 #include "../shared/pciids.h"
 
 #define DEVS 64
@@ -158,22 +160,6 @@ static const char *class_name(unsigned cls)
     return GUI_T("Device");
 }
 
-/* A vendor's short name: what its list name has in brackets ("[AMD/ATI]"), else its first word ("Intel"). */
-static void short_vendor(const char *v, char *out, size_t room)
-{
-    const char *b = strchr(v, '['), *e;
-    size_t n;
-    if (b && (e = strchr(b, ']')) != NULL && e > b + 1)
-        n = (size_t)(e - b - 1), v = b + 1;
-    else
-        for (n = 0; v[n] && v[n] != ' ' && v[n] != ','; n++)
-            ;
-    if (n >= room)
-        n = room - 1;
-    memcpy(out, v, n);
-    out[n] = 0;
-}
-
 static const struct pci_name *name_of(const struct dev *d)
 {
     const struct pci_name *t = d->usb ? unames : names;
@@ -219,78 +205,23 @@ static void find_usb_names(void)
     fflush(stdout);
 }
 
-static const char *usb_kind(const char *is)
-{
-    return !strcmp(is, "hub") ? GUI_T("USB hub") : !strcmp(is, "hid-keyboard") || !strcmp(is, "keyboard") ? GUI_T("USB keyboard")
-         : !strcmp(is, "hid-mouse") || !strcmp(is, "mouse") ? GUI_T("USB mouse")
-         : !strcmp(is, "xbox360") || !strcmp(is, "xbox-gip") || !strcmp(is, "hid") ? GUI_T("USB gamepad")
-         : GUI_T("USB device");
-}
-
 static void label_of(struct dev *d)
 {
-    char sv[40];
-    const struct pci_name *n;
-    if (d->pci) {
-        n = name_of(d);
-        if (n && n->device_name[0]) {
-            short_vendor(n->vendor_name, sv, sizeof sv);
-            if (!strncmp(n->device_name, sv, strlen(sv)))
-                snprintf(d->label, sizeof d->label, "%s", n->device_name);
-            else
-                snprintf(d->label, sizeof d->label, "%s %s", sv, n->device_name);
-        } else if (n && n->vendor_name[0]) {
-            short_vendor(n->vendor_name, sv, sizeof sv);
-            snprintf(d->label, sizeof d->label, "%s %s %04x", sv, class_name(d->cls), d->device);
-        } else {
-            snprintf(d->label, sizeof d->label, "%s %04x:%04x", class_name(d->cls), d->vendor, d->device);
-        }
-    } else if (d->usb) {
-        n = name_of(d);
-        if (n && n->device_name[0]) {           /* (the list's name, its vendor's shortened; else what it is, and ids) */
-            short_vendor(n->vendor_name, sv, sizeof sv);
-            if (!strncmp(n->device_name, sv, strlen(sv)))
-                snprintf(d->label, sizeof d->label, "%s", n->device_name);
-            else
-                snprintf(d->label, sizeof d->label, "%s %s", sv, n->device_name);
-        } else if (n && n->vendor_name[0]) {
-            short_vendor(n->vendor_name, sv, sizeof sv);
-            snprintf(d->label, sizeof d->label, "%s %s %04x", sv, usb_kind(d->driver), d->device);
-        } else {
-            snprintf(d->label, sizeof d->label, "%s %04x:%04x", usb_kind(d->driver), d->vendor, d->device);
-        }
-    } else if (!strncmp(d->id, "com", 3)) {
+    if (d->pci)                         /* (the list's name, its vendor's shortened; else what it is, and ids) */
+        pciids_label(name_of(d), class_name(d->cls), d->vendor, d->device, d->label, sizeof d->label);
+    else if (d->usb)
+        pciids_label(name_of(d), devname_usb(d->driver), d->vendor, d->device, d->label, sizeof d->label);
+    else if (!strncmp(d->id, "com", 3))
         snprintf(d->label, sizeof d->label, GUI_T("Serial port (%s)"), d->name);
-    } else if (!strncmp(d->id, "lpt", 3)) {
+    else if (!strncmp(d->id, "lpt", 3))
         snprintf(d->label, sizeof d->label, GUI_T("Printer port (%s)"), d->name);
-    } else if (!strcmp(d->id, "sb16")) {
-        snprintf(d->label, sizeof d->label, "%s", GUI_T("Sound Blaster 16"));
-    } else if (!strcmp(d->id, "crystal")) {
-        snprintf(d->label, sizeof d->label, "%s", GUI_T("Crystal CS423x sound chip"));
-    } else if (!strcmp(d->id, "ne2000")) {
-        snprintf(d->label, sizeof d->label, "%s", GUI_T("NE2000 network card (ISA)"));
-    } else {
+    else if (devname_isa(d->id))
+        snprintf(d->label, sizeof d->label, "%s", devname_isa(d->id));
+    else
         snprintf(d->label, sizeof d->label, "%s", d->name[0] ? GUI_T(d->name) : d->id);
-    }
 }
 
 /* ---- what is said of the chosen one */
-
-static const char *driver_name(const char *drv)
-{
-    static const struct { const char *d, *n; } t[] = {
-        { "rtl8139", "Realtek RTL8139" }, { "rtl8029", "RTL8029 (NE2000)" }, { "ne2000", "NE2000" }, { "i8255x", "Intel 8255x" },
-        { "rhine", "VIA Rhine" }, { "uhci", "USB (UHCI)" }, { "sb16", "Sound Blaster 16" }, { "crystal", "Crystal" },
-        { "mga", "Matrox engine" }, { "vbe", "VESA BIOS" }, { "8042", "keyboard and mouse" }, { "uart", "serial line" },
-        { "plip", "parallel cable" }, { "glos", "own" }, { "hid-keyboard", "USB keyboard" }, { "hid-mouse", "USB mouse" },
-        { "hid", "USB gamepad" }, { "xbox360", "Xbox 360 pad" }, { "xbox-gip", "Xbox One pad" }, { "hub", "USB hub" },
-        { 0, 0 } };
-    int i;
-    for (i = 0; t[i].d; i++)
-        if (!strcmp(t[i].d, drv))
-            return GUI_T(t[i].n);
-    return drv;
-}
 
 static void status_lines(const struct dev *d, char *a, char *b, size_t room)
 {
@@ -299,7 +230,7 @@ static void status_lines(const struct dev *d, char *a, char *b, size_t room)
         if (!strcmp(d->driver, "vbe"))
             snprintf(a, room, "%s", GUI_T("In use: GLOS draws on it through its VESA BIOS."));
         else
-            snprintf(a, room, GUI_T("Working: GLOS's %s driver has it."), driver_name(d->driver));
+            snprintf(a, room, GUI_T("Working: GLOS's %s driver has it."), devname_driver(d->driver));
     } else if (!strcmp(d->state, "off")) {
         if (!strcmp(d->why, "net-setting"))
             snprintf(a, room, "%s", GUI_T("Off: the Network page's card setting is off."));
@@ -312,7 +243,7 @@ static void status_lines(const struct dev *d, char *a, char *b, size_t room)
         else
             snprintf(a, room, "%s", GUI_T("Turned off: GLOS leaves it to DOS."));
     } else if (!strcmp(d->state, "refused")) {
-        snprintf(a, room, GUI_T("Not working: GLOS's %s driver can't use it:"), driver_name(d->driver));
+        snprintf(a, room, GUI_T("Not working: GLOS's %s driver can't use it:"), devname_driver(d->driver));
         if (!strcmp(d->why, "no-irq"))
             snprintf(b, room, "%s", GUI_T("it has no interrupt line."));
         else if (!strncmp(d->why, "shared-irq", 10))

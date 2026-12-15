@@ -1,7 +1,8 @@
 /* pciids_test FILE [USBFILE]: apps/shared/pciids.c against the packed list the Control Panel ships (PCIIDS.DAT): the
    names of the devices the benches and Loop A's machines have; a vendor it knows with a device it doesn't; one
-   it doesn't know; a file that is not one; damaged copies of it never read past their ends (with ASan). And
-   USBIDS.DAT's names for a pad and a receiver, and a vendor's with a device it hasn't. */
+   it doesn't know; the names the Devices pages make of them (pciids_label); a file that is not one; damaged copies
+   of it never read past their ends (with ASan). And USBIDS.DAT's names for a pad and a receiver, and a vendor's
+   with a device it hasn't. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,23 @@ int main(int argc, char **argv)
           w[5].device_name);
     CHECK(!strcmp(w[6].vendor_name, "Intel Corporation") && !w[6].device_name[0], "a device it hasn't: %s", w[6].device_name);
     CHECK(!w[7].vendor_name[0] && !w[7].device_name[0], "a vendor it hasn't");
+    {                                           /* the names the Devices pages make of them (pciids_label) */
+        char t[96];
+        pciids_label(&w[0], "Host bridge", 0x8086, 0x7190, t, sizeof t);
+        CHECK(!strcmp(t, "Intel 440BX/ZX/DX - 82443BX/ZX/DX Host bridge"), "label 8086:7190 %s", t);
+        pciids_label(&w[1], "VGA graphics card", 0x102b, 0x0525, t, sizeof t);
+        CHECK(!strcmp(t, "Matrox MGA G400/G450"), "label 102b:0525 %s", t);
+        pciids_label(&w[4], "VGA graphics card", 0x1002, 0x5046, t, sizeof t);
+        CHECK(!strncmp(t, "AMD/ATI ", 8) && strstr(t, "Rage 128"), "label 1002:5046 (the vendor's brackets) %s", t);
+        pciids_label(&w[6], "Host bridge", 0x8086, 0xfff0, t, sizeof t);
+        CHECK(!strcmp(t, "Intel Host bridge fff0"), "label 8086:fff0 (its vendor alone) %s", t);
+        pciids_label(&w[7], "Device", 0x0002, 0x0001, t, sizeof t);
+        CHECK(!strcmp(t, "Device 0002:0001"), "label 0002:0001 (neither) %s", t);
+        pciids_label(NULL, "Sound card", 0x1274, 0x5880, t, sizeof t);
+        CHECK(!strcmp(t, "Sound card 1274:5880"), "label (not looked up) %s", t);
+        pciids_label(&w[0], "Host bridge", 0x8086, 0x7190, t, 12);
+        CHECK(strlen(t) == 11, "label cut to its room: %s", t);
+    }
     CHECK(pciids_lookup("/nonexistent/PCIIDS.DAT", w, 8) == -1 && !w[0].vendor_name[0], "no file");
     if (argc > 2) {                             /* (USBIDS.DAT: the list of USB IDs, in the same form) */
         static struct pci_name u[3];

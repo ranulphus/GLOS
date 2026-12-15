@@ -173,7 +173,7 @@ def glos_files(args):
               ("sdk/gui/fonts/ICONS.DAT", "ICONS.DAT"),         # (GLOS's colour icons, by name)
               ("build/apps/PDFFONTS.DAT", "PDFFONTS.DAT"),      # (the PDF Viewer's stand-in fonts: phase F)
               ("build/apps/HELP.DAT", "HELP.DAT"),              # (the user guide's pages: Help)
-              ("build/apps/PCIIDS.DAT", "PCIIDS.DAT"),          # (the Control Panel's names for PCI devices: phase F)
+              ("build/apps/PCIIDS.DAT", "PCIIDS.DAT"),          # (PCI devices' names: the Control Panel, the Task Manager)
               ("build/apps/USBIDS.DAT", "USBIDS.DAT"),          # (... and for USB devices)
               ("build/glos/CPURATE.EXE", "CPURATE.EXE"),        # (DOS-GL's CPU rating, run at the first start:
                                                                 #  kernel/core/cpurate.c)

@@ -1,5 +1,6 @@
 /* PCI devices' names from PCIIDS.DAT (pciids.h): the file unpacked through a 32 KB window (loader/inflate.c),
- * its lines read as they come, the names asked for copied out. The file is data from elsewhere: a line longer
+ * its lines read as they come, the names asked for copied out; and a device's name made of them, as the Devices
+ * pages show it. The file is data from elsewhere: a line longer
  * than a name's room is cut, one of no known form is passed over, and a damaged stream ends the reading with
  * what was found so far. */
 #include <stdio.h>
@@ -132,4 +133,40 @@ int pciids_lookup_file(void *fp, struct pci_name *want, int n)
     free(r.window);
     free(file);
     return ok;
+}
+
+/* A vendor's short name: what its list name has in brackets ("[AMD/ATI]"), else its first word ("Intel"). */
+static void short_vendor(const char *v, char *out, size_t room)
+{
+    const char *b = strchr(v, '['), *e;
+    size_t n;
+    if (b && (e = strchr(b, ']')) != NULL && e > b + 1)
+        n = (size_t)(e - b - 1), v = b + 1;
+    else
+        for (n = 0; v[n] && v[n] != ' ' && v[n] != ','; n++)
+            ;
+    if (n >= room)
+        n = room - 1;
+    memcpy(out, v, n);
+    out[n] = 0;
+}
+
+void pciids_label(const struct pci_name *n, const char *what, unsigned vendor, unsigned device, char *out,
+                  unsigned room)
+{
+    char sv[40];
+    if (!room)
+        return;
+    if (n && n->device_name[0]) {
+        short_vendor(n->vendor_name, sv, sizeof sv);
+        if (!strncmp(n->device_name, sv, strlen(sv)))
+            snprintf(out, room, "%s", n->device_name);
+        else
+            snprintf(out, room, "%s %s", sv, n->device_name);
+    } else if (n && n->vendor_name[0]) {
+        short_vendor(n->vendor_name, sv, sizeof sv);
+        snprintf(out, room, "%s %s %04x", sv, what, device);
+    } else {
+        snprintf(out, room, "%s %04x:%04x", what, vendor, device);
+    }
 }

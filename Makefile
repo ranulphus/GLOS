@@ -537,13 +537,14 @@ APP_DEPS_pdf := build/apps/PDFFONTS.DAT build/sdk/gloswrap.opt tools/wrapcheck.p
 # (the next page drawn ahead on a worker's thread: the C library under libglos's lock)
 APP_LINK_pdf := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/PDF.map -Wl,--cref
 APP_AFTER_pdf := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/PDF.map
-# The Control Panel's Devices page: the PCI devices' names (tools/mkpciids.py made the file from the PCI ID
-# Project's list; THIRD_PARTY.md), beside the program.
+# The Control Panel's Devices page and the Task Manager's: the PCI devices' names (tools/mkpciids.py made the file
+# from the PCI ID Project's list; THIRD_PARTY.md), beside the program, and the words for the rest (devname.c).
 # (Custom Resolutions, display modes M5: RetroGPU's HAL's EDID editing and timing formulas, as the kernel links them)
 # (The Startup lists, the Control Panel's and the Task Manager's: [desktop] start and start_off as one list.)
-APP_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
+DEVNAME_SRCS := apps/shared/pciids.c apps/shared/devname.c loader/inflate.c
+APP_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/hal/src/mode/timing.c \
                     apps/shared/startup.c
-APP_HOST_LIBS_control := apps/shared/pciids.c loader/inflate.c $(RETROGPU)/hal/src/mode/edid.c \
+APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
                          $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c
 APP_LIBS_monitor := apps/shared/startup.c
 APP_HOST_LIBS_monitor := apps/shared/startup.c
