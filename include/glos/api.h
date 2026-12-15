@@ -2599,10 +2599,11 @@ struct glos_sys_stat {
 #define GLOS_STAT_SERVICE_LIST 4        /* (2.next) a struct glos_sys_service for each background app GLOS keeps */
 #define GLOS_STAT_NETIFS  5     /* (2.next) a struct glos_sys_netif for each network interface: the card, the cable */
 #define GLOS_STAT_DEVICE_LIST 6 /* (2.next) a struct glos_sys_device for each device glos devices lists */
-/* (2.next) The structure kinds' rules: each record begins with its size and only grows at its end; a caller gets
-   records of the smaller of its size and GLOS's, as many as fit (GLOS_E_ROOM, with `count` the whole number, when
-   they don't); strings end with a NUL inside their arrays; counters wrap (take differences); times are ms; an
-   enumeration's value a caller doesn't know means "other", never an error. */
+/* (2.next) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
+   (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
+   at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
+   end with a NUL inside their arrays; counters wrap (take differences); times are ms; an enumeration's value a
+   caller doesn't know means "other", never an error. */
 /* Kinds that are text: the lines GLOS's own commands print, for people and logs (their layout may change). */
 #define GLOS_STAT_NET     16    /* glos net */
 #define GLOS_STAT_AUDIO   17    /* glos audio */
