@@ -249,8 +249,9 @@ a program reads the three in force.
 for a theme). The normal size (DejaVu at 11 pixels, 14 rows) is built into each program. The small and the
 large one (9 and 14 pixels; 12 and 17 rows) are in `FONTS.DAT` beside the program (112 KB; `tools/mkfont.py
 --chunk`), read when the theme's text size asks for them; without the file the normal size stays. `gui_font`,
-`gui_bold` and `gui_mono` are the same three objects from `gui_init` on, whose contents are the size in force,
-so a widget that keeps one keeps "the UI's font". The toolkit's heights follow the font (a button its height
+`gui_bold` and `gui_mono` are the same three objects from `gui_init` on, whose contents are the size and face in
+force (the theme's face: a mono theme's `gui_font` and `gui_bold` hold the mono font; a style's scope, its face and
+size), so a widget that keeps one keeps "the UI's font". The toolkit's heights follow the font (a button its height
 and 8, a field 6, a row 2), a tab has room for its title in bold, and a scroll bar's width is the theme's
 (`GUI_SB`); with the normal size every widget is the size it always was.
 

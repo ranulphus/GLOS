@@ -996,11 +996,18 @@ border, padding and margins, pictures, buttons' looks and shapes, and owner-draw
   `gui_own_style(w)` (a style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`.
 - **A scope puts it in force.** While the toolkit draws a styled widget (core.c's `draw_tree`), measures it
   (`gui_measure`), lays it out (`gui_place`) or sends it an event (`gui_event_to`: the keys, the mouse, the wheel,
-  focus, timers, drag and drop), it writes the style's overrides into `gui_theme` and the fonts in force (fonts.c's
-  `cur[]`, which `gui_font`, `gui_bold` and `gui_mono` point at) and puts them back after. Every class's code draws
-  with `GUI_FACE`, `gui_draw_box` and `gui_font` as ever, and so draws the styled look: the same code a theme change
-  uses decides it. The smoothing list follows the size (each size's coverage read from SMOOTH.DAT once it is wanted,
-  a scope switching the list).
+  focus, timers, drag and drop), it writes the style's overrides into `gui_theme` and the fonts in force and puts
+  them back after. Every class's code draws with `GUI_FACE`, `gui_draw_box` and `gui_font` as ever, and so draws the
+  styled look: the same code a theme change uses decides it. The smoothing list follows the size (each size's
+  coverage read from SMOOTH.DAT once it is wanted, a scope switching the list).
+- **The fonts are three fixed objects** (fonts.c's slots): `gui_font` (the UI's face), `gui_bold` (its bold) and
+  `gui_mono` point at the same three from `gui_init` on, and the theme (its text size and face: a mono theme,
+  Terminal, puts the mono font in the first two) and a scope write their contents (a `struct gfx_font` copied in:
+  its glyphs are pointers). A widget that kept a pointer when it was made (a label: `gui_font`, or
+  `gui_label_style(w, gui_bold, ...)`) so draws in a scope's face and size, and follows a theme change of face.
+  With a face given, the UI's slot holds the face, the bold's the face's bold (mono's is mono) and mono's mono;
+  `GUI_FONT_THEME` gives the theme's face at the style's size. The smoothing list has an entry for each slot's
+  address (the 2D library matches a font by its address) with the coverage of the font it holds.
 - **Inherited:** the widgets inside a styled one have its font and its face's colours (`GLOS_ROLE_FACE`,
   `FACE_TEXT`, `DIM`), as WinForms' ambient properties; its other roles (a field's ground, the accent) are its own. A
   box whose style sets the face colour fills its ground with it.
@@ -1015,7 +1022,7 @@ border, padding and margins, pictures, buttons' looks and shapes, and owner-draw
   (`gui_libc_hook`, in a program with tasks), and the host's build stops a program whose other thread enters one.
   The apps' task functions (every `gui_task_start`, their callees four calls deep) read neither `gui_theme` nor a
   font nor a metric.
-- **The stack:** a scope saves only the fields it writes (and the fonts' `cur[]` when it writes a font), 16 entries,
+- **The stack:** a scope saves only the fields it writes (and the fonts' slots when it writes a font), 16 entries,
   256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
   scope past them gets the theme's look, and the toolkit says so once on the app's output.
 - **A change to a style** (shared or not) bumps its generation; a window is swept before it is next laid out and

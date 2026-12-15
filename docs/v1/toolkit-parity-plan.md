@@ -1347,7 +1347,7 @@ pages and 76 widgets (controls-buttons.txt's count changed).
 - **Labels keep the font they were made with** (`gui_font` then: `&cur[2]` under a mono theme). A style's size
   reaches them (it writes `cur[]`); its face doesn't, under a mono theme. And `gui_fonts_apply` keeps the faces when
   only the theme's face changes at run time (Classic to Terminal keeps sans: theme-change.txt's "dark" shows it).
-  Neither changed here (pictures would); for a later look.
+  Neither changed here (pictures would); for a later look. (Both fixed after S1: "The fonts' slots" below.)
 - **The lock** is held for each push and pop in a program with tasks: a scope waits while a task is inside the C
   library (a read). Not measured.
 - **Controls' page list grows** with each step's page: the other Controls scripts' pictures change by its new entry
@@ -1356,3 +1356,49 @@ pages and 76 widgets (controls-buttons.txt's count changed).
   list's sixteenth entry (Styles, its icon and name) is drawn; 6 are grip.txt's, whose Files list shows its files'
   times (the test drive's copy, made at each run: 23:05 in the base's run, 23:58 in this one). The final run, past
   midnight, had disks.txt's 12 different too, by their files' dates alone (2026-12-15).
+
+### The fonts' slots (2026-12-15, after S1)
+
+Two bugs As built (S1) left open ("Labels keep the font they were made with"), fixed on branch fontfaces:
+- **A change of the theme's face alone** (Classic to Terminal, the same text size) kept the old faces:
+  `gui_fonts_apply` returned early when the size's sans font was unchanged.
+- **A widget keeps a font pointer from when it was made** (a label's `gui_font`, `gui_label_style(w, gui_bold, ...)`,
+  fields' and the code editor's). The mono theme pointed `gui_font` and `gui_bold` at `&cur[2]` and a style with a
+  face re-pointed all three, so such a pointer couldn't follow a later theme change of face, and a style's face
+  reached it only when it happened to point at the right `cur[]` entry.
+
+**As built:** `gui_font`, `gui_bold` and `gui_mono` point at three slots of fonts.c's (the UI's face, the UI's bold,
+mono) from `gui_init` on and never elsewhere: the C1b intent ("the same three objects from gui_init on") again. The
+theme's size and face and a style's scope write the slots' contents (a `struct gfx_font` copied in: its glyphs and
+bitmaps are pointers, and nothing keeps state by a font's address but the smoothing list). The theme: sans, bold,
+mono; a mono theme (Terminal): mono in all three. A style with a face: the face, its bold (mono's is mono), mono;
+`GUI_FONT_THEME`: the theme's face at the style's size. `gui_fonts_apply` keeps its early return only when neither
+the size nor the face changed. The smoothing list has an entry for each slot's address with the coverage of the font
+the slot holds, built again with the contents (the theme's in fonts.c's `aa`, a scope's in its stack entry, as
+before). A scope's saved fonts (`struct gui_fontstate`) are the slots' contents and the list: the pointers are gone
+from it. The stack, its depths, the base entries and conditions 1-5 are unchanged (the cost: a scope with a font
+copies three fonts, as before). No export changes: the slots are the toolkit's own data, reached by the exported
+pointers (`mkshlib.py --check` PASS). gui.h's comment on the three, docs/gui.md and toolkit-2.md's Styles say so.
+
+**style_test** gains: the three pointers unchanged through Classic to the mono face and back, their contents mono's
+under it (UI, bold, mono); labels made under the mono theme (with `gui_font`, and `gui_bold` by `gui_label_style`)
+measure as mono, then as sans and bold under a sans style on their panel made after them (a label outside it stays
+mono), then as sans and bold back in Classic; under Classic a mono style on the panel reaches both (the outside
+label sans); the UI's text under the mono theme drawn with `gui_font` is mono's smoothed text (the same pixels as
+`gui_mono` in Classic, and blended). Each failed before (the first by the early return; with that alone fixed, the
+label cases).
+
+**Pictures** (against gate2's, from the same base; 2,454 each): of the 2,403 outside grip.txt and disks.txt, all
+but 12 are byte for byte the same (disks.txt's 45 the same too; grip.txt's 6 differ by its files' times, as ever):
+- theme-change.txt's `dark` (8, 16, 32): Terminal chosen at run time is now in the mono face (it kept sans): the same
+  layout as theme-terminal.txt's, which starts in it (its tabs in two rows);
+- theme-change.txt's `contrast-about` (8, 16, 32): the About box is opened under Terminal, so it is made in the mono
+  face (367 by 92, as theme-terminal.txt's `about`; was 362 by 76); Synthwave then draws it in sans in the size it
+  was made at, its text wrapped where the mono face wrapped it (a dialog's size and wrapping are kept through a
+  theme change, as through a text size change);
+- icons.txt's `icons-dark` (8, 16, 32): Terminal at run time, in mono (the list's second column, its width as laid
+  out, cuts "A text file");
+- controls-styles.txt's `terminal` (8, 16, 32): Terminal at run time in mono, and the Styles page's bold label and the
+  bold panel's label, check box and button in bold under it (a style's face reaching labels made before it).
+
+theme-change.txt's and controls-styles.txt's `same` (back in Classic, the first picture again) hold.
