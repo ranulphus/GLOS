@@ -1667,6 +1667,31 @@ const char *glos_boot_root(void) { return "A:\\"; }  /* (as Loop A's machines, w
 
 static int notepad_ended;
 static int shim_printers;                       /* (2.25) the made-up parallel ports: `printers N` */
+static int shim_services;                       /* (2.33) the made-up background apps: `services N` */
+static unsigned shim_hung;                      /* (2.33) the made-up app not answering: `hung ID` (0: none) */
+
+/* A count that grows by per[k % 7] in the script's k'th second (and in proportion within the second it is in):
+   the same each run. */
+static unsigned shim_run(const unsigned per[7])
+{
+    unsigned s = H.clock / 1000, n = 0, k;
+    for (k = 0; k < s; k++)
+        n += per[k % 7];
+    return n + H.clock % 1000 * per[s % 7] / 1000;
+}
+
+/* Records of a structure kind (2.33's rule; the shim's are its own size): as many whole ones as fit. */
+static int shim_records(const void *rec, unsigned size, unsigned have, void *out, unsigned room, unsigned *length,
+                        unsigned *count)
+{
+    unsigned give = room / size < have ? room / size : have;
+    memcpy(out, rec, give * size);
+    if (length)
+        *length = have * size;
+    if (count)
+        *count = give;
+    return give < have ? GLOS_E_ROOM : 0;
+}
 
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
@@ -1787,6 +1812,81 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *count = give;
         return give < have ? GLOS_E_ROOM : 0;
     }
+    if (kind == GLOS_STAT_SERVICE_LIST) {       /* (2.33; made up: none, as Loop A's GLOS.CFG has; a script's
+                                                   `services N`: the first N of these four, one in each state) */
+        static const struct glos_sys_service sv[4] = {
+            { sizeof(struct glos_sys_service), "clock", GLOS_SVC_RUNNING, 7, 0, 0, "CLOCK.EXE -tray" },
+            { sizeof(struct glos_sys_service), "backup", GLOS_SVC_WAITING, 0, 2, 1, "C:\\TOOLS\\BACKUP.EXE /NIGHT" },
+            { sizeof(struct glos_sys_service), "mailchk", GLOS_SVC_STOPPED, 0, 0, 0, "MAILCHK.EXE" },
+            { sizeof(struct glos_sys_service), "oldtsr", GLOS_SVC_REFUSED, 0, 5, 255, "C:\\OLD\\OLDTSR.EXE" } };
+        return shim_records(sv, sizeof sv[0], (unsigned)shim_services, out, room, length, count);
+    }
+    if (kind == GLOS_STAT_NETIFS) {             /* (2.33; made up: the PCI card DEVICES has, its counts as SYSTEM's
+                                                   frames, and a serial cable's link, up) */
+        static const unsigned rx[7] = { 12, 30, 18, 45, 12, 6, 24 }, tx[7] = { 9, 14, 6, 20, 9, 3, 11 };
+        static const unsigned rxb[7] = { 7200, 41000, 12600, 66000, 5400, 2100, 18000 };
+        static const unsigned txb[7] = { 900, 1800, 600, 3100, 820, 260, 1200 };
+        static const unsigned crx[7] = { 2, 0, 1, 0, 3, 0, 1 }, ctx[7] = { 1, 0, 1, 0, 2, 0, 1 };
+        static const unsigned crxb[7] = { 180, 0, 64, 0, 420, 0, 90 }, ctxb[7] = { 60, 0, 64, 0, 130, 0, 40 };
+        struct glos_sys_netif n[2];
+        memset(n, 0, sizeof n);
+        n[0].size = n[1].size = sizeof n[0];
+        strcpy(n[0].name, "i8255x"), n[0].kind = GLOS_NETIF_CARD;
+        memcpy(n[0].mac, "\x00\x06\x29\x26\xd0\x1b", 6);
+        n[0].ip = 10 | 2u << 16 | 15u << 24, n[0].mask = 0x00FFFFFFu, n[0].gateway = 10 | 2u << 16 | 2u << 24;
+        n[0].dns = 10 | 2u << 16 | 3u << 24, n[0].up = 1;
+        n[0].rx_frames = 4800 + shim_run(rx), n[0].tx_frames = 310 + shim_run(tx);
+        n[0].rx_bytes = 2350000 + shim_run(rxb), n[0].tx_bytes = 121000 + shim_run(txb);
+        n[0].rx_errors = 2, n[0].drops = 1, n[0].io = 0x7C60, n[0].irq = 11, n[0].speed = 100, n[0].duplex = 2;
+        strcpy(n[1].name, "cable"), n[1].kind = GLOS_NETIF_CABLE;
+        n[1].ip = 10 | 1u << 8 | 1u << 16 | 2u << 24, n[1].mask = 0xFCFFFFFFu;
+        n[1].gateway = 10 | 1u << 8 | 1u << 16 | 1u << 24;
+        n[1].up = 1, n[1].rx_frames = 40 + shim_run(crx), n[1].tx_frames = 35 + shim_run(ctx);
+        n[1].rx_bytes = 5100 + shim_run(crxb), n[1].tx_bytes = 2300 + shim_run(ctxb);
+        n[1].io = 0x3F8, n[1].irq = 4;
+        return shim_records(n, sizeof n[0], 2, out, room, length, count);
+    }
+    if (kind == GLOS_STAT_DEVICE_LIST) {        /* (2.33; made up: the PCI functions above, bench-g400's, with the
+                                                   sound card nobody drives; DEVICES' other devices; an ISA Sound
+                                                   Blaster its driver refused, an ISA NE2000 turned off, a kind this
+                                                   GLOS hasn't (Monitor's "other"); the parallel ports PRINTERS has) */
+#define D(kind, id, name, drv, keeper, irq, io, pci, state) \
+        { sizeof(struct glos_sys_device), kind, id, name, drv, GLOS_KEEPER_##keeper, irq, io, pci, GLOS_DEVS_##state }
+        static const struct glos_sys_device dv[] = {
+            D(GLOS_DEV_BRIDGE, "00:00.0", "", "", DOS, 0xFF, 0, 0x0000, OK),
+            D(GLOS_DEV_BRIDGE, "00:01.0", "", "", DOS, 0xFF, 0, 0x0008, OK),
+            D(GLOS_DEV_BRIDGE, "00:02.0", "", "", DOS, 0xFF, 0, 0x0010, OK),
+            D(GLOS_DEV_STORAGE, "00:02.1", "", "", DOS, 0xFF, 0xFFF0, 0x0011, OK),
+            D(GLOS_DEV_USB, "00:02.2", "", "uhci", GLOS, 11, 0xFF00, 0x0012, OK),
+            D(GLOS_DEV_BRIDGE, "00:02.3", "", "", DOS, 0xFF, 0, 0x0013, OK),
+            D(GLOS_DEV_NET, "00:03.0", "", "i8255x", GLOS, 11, 0x7C60, 0x0018, OK),
+            D(GLOS_DEV_SOUND, "00:04.0", "", "", QUIET, 10, 0xE800, 0x0020, NO_DRIVER),
+            D(GLOS_DEV_DISPLAY, "01:00.0", "", "mga", GLOS, 9, 0, 0x0100, OK),
+            D(GLOS_DEV_SOUND, "crystal", "", "crystal", GLOS, 5, 0x534, 0xFFFF, OK),
+            D(GLOS_DEV_SOUND, "sb16", "", "sb16", DOS, 7, 0x240, 0xFFFF, FAILED),
+            D(GLOS_DEV_NET, "ne2000", "", "", DOS, 15, 0x300, 0xFFFF, OFF),
+            D(GLOS_DEV_USB, "usb0:1", "", "hub", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:1.1", "", "hid-keyboard", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:1.3", "", "xbox360", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:2", "", "hid-mouse", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_SERIAL, "com1", "COM1", "", DOS, 4, 0x3F8, 0xFFFF, OK),
+            D(GLOS_DEV_SERIAL, "com2", "COM2", "", DOS, 3, 0x2F8, 0xFFFF, OK),
+            D(GLOS_DEV_GAMEPORT, "game", "Game port", "", DOS, 0xFF, 0x201, 0xFFFF, OK),
+            D(GLOS_DEV_INPUT, "kbd", "Keyboard controller", "8042", GLOS, 1, 0x60, 0xFFFF, OK),
+            D(GLOS_DEV_INPUT, "ps2mouse", "PS/2 mouse", "8042", GLOS, 12, 0, 0xFFFF, OK),
+            D(GLOS_DEV_STORAGE, "fdc", "Floppy controller", "", DOS, 6, 0x3F0, 0xFFFF, OK),
+            D(GLOS_DEV_STORAGE, "disks", "Hard disks", "", DOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_OTHER, "pic", "Interrupt controllers", "glos", GLOS, 0xFF, 0x20, 0xFFFF, OK),
+            D(GLOS_DEV_OTHER, "pit", "System timer", "", DOS, 0, 0x40, 0xFFFF, OK),
+            D(GLOS_DEV_OTHER, "rtc", "Real-time clock", "glos", GLOS, 8, 0x70, 0xFFFF, OK),
+            D(GLOS_DEV_OTHER, "vsb", "Sound Blaster (GLOS's)", "glos", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(42, "acpi", "Power management", "", DOS, 9, 0x4000, 0xFFFF, OK),
+            D(GLOS_DEV_PARALLEL, "lpt1", "LPT1", "", DOS, 0xFF, 0x378, 0xFFFF, OK),
+            D(GLOS_DEV_PARALLEL, "lpt2", "LPT2", "", DOS, 0xFF, 0x278, 0xFFFF, OK) };
+#undef D
+        unsigned have = sizeof dv / sizeof dv[0] - 2 + (unsigned)shim_printers;
+        return shim_records(dv, sizeof dv[0], have, out, room, length, count);
+    }
     if (kind == GLOS_STAT_SERVICES) {           /* (no background apps on the host: what glos services says then) */
         static const char none[] = "no services ([services] run)\n";
         unsigned n = sizeof none - 1 < room ? sizeof none - 1 : room;
@@ -1841,6 +1941,12 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         m.size = sizeof m;
         m.total_kb = 65536, m.free_kb = 41216, m.heap_kb = 2048, m.vram_kb = 8192;
         m.kernel_kb = 1164, m.heap_max_kb = 16384, m.cache_kb = 12288;     /* (the cache: of what is free) */
+        {                                       /* (2.33) whose the rest is (the two apps' as PROGRAMS has them, the
+                                                   rest GLOS's other own); the cache's reads, found and not */
+            static const unsigned hits[7] = { 40, 120, 0, 300, 80, 10, 60 }, misses[7] = { 2, 8, 0, 30, 1, 0, 5 };
+            m.apps_kb = notepad_ended ? 1536 : 3840, m.dos_kb = 16384;
+            m.cache_hits = 52000 + shim_run(hits), m.cache_misses = 2600 + shim_run(misses);
+        }
         memcpy(out, &m, sizeof m);
         if (length)
             *length = sizeof m;
@@ -1864,15 +1970,19 @@ unsigned glos_cpu_rating(unsigned *when)        /* (2.21: as libglos's, from SYS
 
 int glos_programs(struct glos_program *out, unsigned room, unsigned *count)
 {
-    static const struct glos_program all[3] = {
-        { sizeof(struct glos_program), GLOS_PROG_APP, 1, 0, 0, 0, 1250, 1536, 1, "MONITOR.EXE", 1, 1, 0 },
-        { sizeof(struct glos_program), GLOS_PROG_APP, 2, 0, 0, 0, 31400, 2304, 1, "NOTEPAD.EXE", 1, 1, 0 },
+    static const struct glos_program all[3] = {   /* (2.33: Notepad's in a native machine; `hung ID`: not answering) */
+        { sizeof(struct glos_program), GLOS_PROG_APP, 1, 0, 0, 0, 1250, 1536, 1, "MONITOR.EXE", 1, 2, 0 },
+        { sizeof(struct glos_program), GLOS_PROG_APP, 2, 0, 0, 0, 31400, 2304, 1, "NOTEPAD.EXE", 1, 3, 1 },
         { sizeof(struct glos_program), GLOS_PROG_JOB, 1, 1, 0, GLOS_JS_RUNNING, 0, 0, 0, "DIR /S", 1, 0, 0 } };
     unsigned n = 0;
     int i;
     for (i = 0; i < 3; i++)
-        if (!(i == 1 && notepad_ended) && (n + 1) * sizeof *all <= room)
-            out[n++] = all[i];
+        if (!(i == 1 && notepad_ended) && (n + 1) * sizeof *all <= room) {
+            out[n] = all[i];
+            if (all[i].kind == GLOS_PROG_APP && all[i].id == shim_hung)
+                out[n].answering = 0;
+            n++;
+        }
     if (count)
         *count = n;
     return 0;
@@ -2542,6 +2652,17 @@ static int step(void)
             if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 2)
                 fail("printers: 0, 1 or 2");
             shim_printers = atoi(b);
+        } else if (!strcmp(cmd, "services")) {  /* services N (0-4): the background apps from here on (2.33's STAT
+                                                   SERVICE_LIST: one running, one waiting, one stopped, one refused);
+                                                   none at first */
+            if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 4)
+                fail("services: 0 to 4");
+            shim_services = atoi(b);
+        } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
+                                                   answering 0, 2.33) from here on; hung 0: every one answers */
+            if (!word(&p, b, sizeof b))
+                fail("hung: which app?");
+            shim_hung = (unsigned)atoi(b);
         } else if (!strcmp(cmd, "file")) {
             char want[2048], got[2048], *q;
             const char *root = getenv("GLOS_HOST_DRIVES");
