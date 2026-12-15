@@ -980,10 +980,11 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
   their frame, as before.
 - `struct gui_window` grew at its end (`grip`, `grip_ptr`). There is no new function, and apps have nothing to do.
 
-## Styles (2026-12-14: the parity plan's item 6, steps S1 and S2; GLOS's review's conditions)
+## Styles (2026-12-14: the parity plan's item 6, steps S1-S3; GLOS's review's conditions)
 
 A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
-border, padding, margins and transparency; pictures, buttons' looks and shapes, and owner-drawn items come with S3-S5.
+border, padding, margins and transparency, S3 its background picture; buttons' looks and shapes, and owner-drawn items
+come with S4 and S5.
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
   - colours by role: `GUI_STYLE_ROLE(r)` (the theme's colour of another role, followed as the theme changes) or a
@@ -1006,6 +1007,20 @@ border, padding, margins and transparency; pictures, buttons' looks and shapes, 
       damaged piece, shows: a box, a button (its bevel on the parent's ground), a group's title (the frame's line
       stopping either side of it), the tabs' strip, the status bar, the menu bar, the toolbar, the tour's bubble.
       Fields and lists keep their ground.
+  - (S3) a **background picture** (`gui_style_picture(s, px, w, h, layout)`), the widget's own as its edges are:
+    00RRGGBBh pixels, the app's (kept, not copied: given again after a change in place), drawn in the widget's ground
+    (its whole less its border: over the padding too) before its class draws; the class then leaves its ground to it,
+    as when transparent (fields and lists keep theirs, over it). Its layouts: `GUI_PIC_TILE` (side by side from the
+    ground's top left corner), `_CENTRE` (in its middle at its own size), `_STRETCH` (the ground's size), `_ZOOM` (as
+    large as fits, its shape kept) and `_COVER` (as large as covers the ground, its shape kept, its middle kept and the
+    rest cut). Where a centred or zoomed picture doesn't reach, the widget's ground colour fills (a box's background,
+    else its face, in its scope); a transparent one leaves it, its parent's showing. A stretched, zoomed or covering
+    picture is scaled once for the ground's size (the mean of the pixels a place stands for when smaller, the nearest
+    when larger) and the copy kept in the widget's record until the size or the picture changes; a tile under 64
+    pixels a side is repeated once into a block, kept; a centred picture and a larger tile are drawn from the app's
+    pixels. At 8 bits gfx dithers it. A picture sizes nothing: a change draws again only.
+    `gui_picture_fit(px, pw, ph, layout, w, h, back)` makes a whole picture so (sdk/gui/picture.c): Files' wallpaper
+    and the Control Panel's picture of it, whose code (apps/files/wallmake.h) it was.
 - **Edges laid out:** a widget with a border other than the theme's, or padding, is measured with them
   (`gui_measure`), and `gui_place` makes its `w->r` what is inside them (its class draws, lays out its children and
   is told of the mouse there, as ever), keeping its whole (the extension record's `outer`): the mouse hits the whole
@@ -1016,8 +1031,9 @@ border, padding, margins and transparency; pictures, buttons' looks and shapes, 
   show their parent's there. A widget's size set by the app (`gui_size`) is its whole.
 - **Calls:** `gui_style_new` (counted once: the caller's), `gui_style_ref`, `gui_style_unref` (freed at none: each
   widget given it holds a count), `gui_style_colour`, `gui_style_font`, `gui_style_border`, `gui_style_padding`,
-  `gui_style_margin`, `gui_style_transparent` (S2), `gui_set_style(w, s)` (NULL: none), `gui_own_style(w)` (a
-  style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`.
+  `gui_style_margin`, `gui_style_transparent` (S2), `gui_style_picture` (S3), `gui_set_style(w, s)` (NULL: none),
+  `gui_own_style(w)` (a style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`;
+  `gui_picture_fit` (S3).
 - **A scope puts it in force.** While the toolkit draws a styled widget (core.c's `draw_tree`), measures it
   (`gui_measure`), lays it out (`gui_place`) or sends it an event (`gui_event_to`: the keys, the mouse, the wheel,
   focus, timers, drag and drop), it writes the style's overrides into `gui_theme` and the fonts in force and puts
@@ -1053,9 +1069,10 @@ border, padding, margins and transparency; pictures, buttons' looks and shapes, 
   drawn, each widget drawn with an older generation damaged (and the window laid out again if the font, the border,
   the padding or the margins changed).
   The theme read again while a scope is set aside gives the scopes' saved fields the new theme's values.
-- **A contrast theme** (`GLOS_THEME_CONTRAST`: Synthwave): a style's colours of its own give way to the theme's roles
-  (the owner's decision 4); roles a style names, fonts and the edges still apply.
+- **A contrast theme** (`GLOS_THEME_CONTRAST`: Synthwave): a style's colours of its own and its picture give way to
+  the theme's roles (the owner's decision 4); roles a style names, fonts and the edges still apply.
 - **The cost:** a tree with no style pays one test a widget in `draw_tree` (`ext` NULL, or no style in it); with no
   styled widget and no scope, `gui_measure`, `gui_place` and an event's dispatch test one variable; (S2) hit-testing,
   `gui_damage`, a box's and a form's layout (each child's margins) and the classes that fill their ground test `ext`
-  once. Measured on the host (the parity plan's As built (S1) and (S2)).
+  once; (S3) nothing more (the picture is the styled branch's). Measured on the host (the parity plan's As built (S1),
+  (S2) and (S3)).

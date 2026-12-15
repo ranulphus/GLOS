@@ -1713,3 +1713,156 @@ controls-buttons.txt and controls-styles.txt. disks.txt's are the same (a run on
   the bevel is a button's look.
 - **3D borders** don't follow the theme's bevel kind (flat, soft, deep): a style asking for 3D gets the two rings in
   the theme's colours in every theme.
+
+## As built (S3 styles, 2026-12-15)
+
+Step S3 on branch styles-s3 (from gate3: main with P1, S1, the fonts' slots, V1-V3 and S2). A style's background
+picture, and FILES' wallpaper code moved into the toolkit. sdk/gui/picture.c (new, 230 lines: the layouts and the
+scaling, a style's picture drawn in a ground, its copies), style.c (the picture in the style; GUI_CLEAR's answer),
+core.c (`draw_styled` calls picture.c before the class), apps/files/wallmake.h (reading and decoding only, 126 lines
+to 89), apps/control/look.c; docs/v1/toolkit-2.md, "Styles"; docs/v1/apps/controls.md.
+
+**The API** (gui.h's "styles"; exports.list 1.0 by `mkshlib.py --append-exports`; `mkshlib.py --check` PASS, abi.txt
+unchanged):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_style_picture(s, px, w, h, layout)`: the app's 00RRGGBBh pixels, kept; NULL none; -1 for a size outside 1 to 16384 or a layout it can't have | (new function) |
+| `GUI_PIC_TILE`, `_CENTRE`, `_STRETCH`, `_ZOOM`, `_COVER` (1 to 5: 0 is none, as WinForms' ImageLayout.None) | macros |
+| `gui_picture_fit(px, pw, ph, layout, w, h, back)`: a whole picture w by h (malloc'd); NULL for a source over 65535 a side, a picture over 16384 or a layout it can't have; reads no theme (a task may call it) | (new function) |
+| `struct gui_style` | (opaque) grew inside style.c: the pixels, their size, the layout, a key |
+| `struct gui_ext` (guiint.h): `pic`, `pic_key`, `pic_w`, `pic_h` | the toolkit's own (opaque to apps) |
+
+**As built:**
+
+- **Drawn** from `draw_styled` (S2's styled branch, out of line), in the widget's scope, before its class: a styled
+  widget's `draw_styled` calls picture.c's `gui_picture_draw`, which draws its picture, if it has one in force, in its
+  ground (its whole less its border: over the padding; `w->r` when it has no edges), clipped to the damaged piece.
+  Its children are drawn over it. (The call, not the code, in `draw_styled`: below, the cost.)
+- **The class leaves its ground to it:** `gui_style_clear` (GUI_CLEAR) answers 1 for a widget whose style has a
+  picture in force, so the classes S2 taught transparency (a box, a button, a group's title, the tabs' strip, the
+  status bar, the menu bar, the toolbar, the tour's bubble) leave their fill, and a button draws its bevel over the
+  picture. No class changed for S3. Fields and lists keep their ground and cover it (WinForms' TextBox and ListBox have
+  no BackgroundImage either).
+- **Round a centred or zoomed picture:** the widget's ground colour, filled by `gui_picture_draw`: a box's background
+  (`bg`) when it has one, else `GUI_FACE` in its scope (its style's face, or the one it inherits): WinForms' BackColor
+  round a BackgroundImage. A transparent style leaves it, and its parent's ground (drawn first) shows.
+- **The layouts:** tile from the ground's top left corner; centre at the picture's own size (cut by the ground when
+  larger); stretch to the ground; zoom as large as fits, its shape kept, centred (wallmake.h had no zoom: new); cover
+  as large as covers, its shape kept, its middle kept and the rest cut (the wallpaper's "fill"). Scaling: the mean of
+  the source pixels a place stands for when the picture is made smaller, the nearest when larger (wallmake.h's).
+- **Copies:** a stretched, zoomed or covering picture is scaled once for the ground's size (zoomed: the fitted size)
+  and kept in the extension record with the key of the `gui_style_picture` call it was made from and the ground's
+  size; it is made again when either changes. A tiled picture under 64 pixels a side is first repeated into a block
+  of 64 or more (a whole number of tiles) and kept, so a tile costs a few `gfx_image` calls a piece, not one a tile (a
+  1 by 1 picture over 640 by 480 would be 307,200). A centred picture, and a tile 64 or more a side, are drawn from
+  the app's pixels. A copy is let go of when the widget's style changes, when it is destroyed, and at a drawing where
+  its picture isn't in force (a contrast theme; none given). The app's pixels changed in place are shown when the
+  picture is given again (a new key).
+- **Generations:** `gui_style_picture` bumps the style's generation without its layout's (drawn again, not laid out:
+  a picture sizes nothing, as in WinForms).
+- **A contrast theme** (decision 4) gives the picture way: not drawn, the class's ground filled as without one (and
+  its copy freed; made again after).
+- **8 bits:** `gfx_image`'s dither (fixed to the surface's coordinates, so tiles and blocks meet without a seam); the
+  surround is a fill (the palette's nearest), as a widget's face is.
+- **Not inherited:** a picture is the widget's own, as its edges are; no scope writes it.
+
+**Files and the Control Panel:**
+
+- picture.c's `sample` and the four layouts are wallmake.h's code, line for line, over 00RRGGBBh pixels in place of
+  stb_image's RGBA bytes (the same sums and divisions); `gui_picture_fit` makes the whole picture as `wallmake` did,
+  `back` round a centred one.
+- wallmake.h keeps what the toolkit doesn't do: reading the file and decoding it with stb_image (the toolkit has no
+  decoder, and GUI.SHL would carry stb_image's for two programs), the decoded RGBA made 00RRGGBBh in place (its alpha
+  dropped, as before), the setting's style made a layout (fill, and anything unknown, cover), then `gui_picture_fit`.
+  wall.c (FILES) is unchanged and calls `wallmake` as before.
+- The Control Panel's look.c makes its 80 by 60 picture of the desktop with `gui_picture_fit(..., GUI_PIC_STRETCH,
+  80, 60, 0)` in place of its own loop of means: the same arithmetic (x * w / 80 to (x + 1) * w / 80, and so down).
+- **Not as styles:** the wallpaper is the user's setting, not an app's look (a contrast theme mustn't take the desktop's
+  picture away), and the Control Panel needs the whole picture made before it makes it small; a centred wallpaper's
+  surround stays part of the picture (dithered at 8 bits, as before), where a style's is the widget's ground.
+- wall.txt, wall-fill.txt and control-find.txt (the desktop tiled and covered, the Control Panel's picture covered and
+  tiled) are byte for byte gate3's at 8, 16 and 32 bits.
+
+**Controls' Styles page** grows S3's part (apps/controls/styles.c, inside the page's marks; the picture's code below
+the page's first lines, so the code pane's first lines are as they were): one picture of its own (a sky, a sun and
+striped land, 48 by 32, made in code) as five panels' background (vboxes 120 by 56, wider than the picture's shape:
+zoomed shows bars of the page's face, covering is cut top and bottom), tiled, centred, stretched, zoomed and covering,
+each with a transparent button over it (one style, shared by the five: its bevel on the picture). Five more widgets in
+Controls' list (102: controls-buttons', -masks' and -styles' start lines).
+
+**Tests:**
+
+- **style_test** (make host-test) gains: `gui_picture_fit` in each layout (tiled; centred with its back; stretched
+  smaller, the mean; zoomed with bars; covering, its middle) and its refusals; a style's picture in a box's ground in
+  each layout at its expected pixels (a small tile through its block, a 64 square one direct, a centred one's surround
+  in the box's face, and transparent the parent's ground); a button's face and a padded label's padding left to the
+  picture, the label's line kept; six copies at the first drawing (the tile's block, stretched, zoomed, covering, the
+  button's, the label's), none more when drawn again, one more for a new size, one more for the picture given again;
+  a contrast theme: the button's face again and its copy gone, then the picture back; no picture: the face. (Checked
+  that it can fail: with GUI_CLEAR blind to pictures the surround, button and contrast cases fail; with a copy made at
+  every drawing the counts do.)
+- **controls-styles.txt** (8, 16 and 32 bits): after S2's shots, Find "Picture zoomed" (`pictures`: the page scrolled
+  to the five panels, the Zoom button given the keyboard); Alt+Z presses it; Synthwave (`pictures-synthwave`: given
+  way, the buttons' bevels on the page's ground); Classic (`pictures-again`), the same as `pictures` but for the status
+  bar (masked: `same pictures-page pictures-again-page`), the copies made again after the contrast theme let them go.
+  23 pictures a depth (S2's 18).
+
+**The cost** (condition 5): an unstyled tree pays nothing more: no new test on the plain paths. `draw_tree`'s one test
+is S1's; the picture is drawn from `draw_styled` (out of line) and costs a styled widget one call
+(`gui_picture_draw`); GUI_CLEAR is S2's test of `ext`, its answer now also asking for a picture. GUI.SHL's code grew
+3,952 bytes (435,776 to 439,728), its bss 16 (style_test's counter), its data none; 521 slots.
+**Measured** as S1 and S2 were (the host, the dev container pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files
+in the details view, its window 540 by 330; the user and system CPU of the whole run, the least of five or seven, the
+builds taken in turn; build/cost's scripts, not committed, written again as S2's describe them: 1,000 `theme classic`
+events, and 1,000 End and Home):
+
+| 1,000 times | gate3 | S3, the picture inline in `draw_styled` | S3 with Files' old wallmake.h | S3, the picture apart (as built) |
+|---|---|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.630 s | 0.660 s | 0.628 s | 0.629 s |
+| scrolled to the end and back (End, then Home) | 1.261 s | 1.320 s | 1.255 s | 1.261 s |
+
+(The least of five, the four taken in turn.) Starting and listing alone: 0.057 s, each. The first build cost 4.6% and
+4.6% (the least of seven against gate3: 0.661 s and 0.632 s, 1.323 s and 1.265 s) with no new test on any path Files'
+unstyled window takes: the code's layout. Two builds showed it: S3 with Files' wallpaper code as it was (the layouts'
+copy back in wall.c, so everything linked after it where it had been) was as fast as gate3, and so was S3 with the
+picture's ground, colour and call moved out of `draw_styled` into picture.c (`gui_picture_draw`), which leaves
+`draw_styled` a test and a call and `draw_tree`, after it, nearly where it was. That is S3 as built; against gate3
+again, the least of seven, the final build (picture sizes bounded): 0.576 s and 0.575 s drawn whole, 1.148 s and
+1.149 s scrolled, the same (the machine ran faster during that run than during the others: each run's builds are
+compared with each other only). (The host's builds are -O1, whose functions aren't aligned, so a function's start
+moving by a few bytes moves its loops across cache lines: S1's 1.4-1.7% and S2's first 3.2% were the same effect.)
+This scrolling is 1,000 End and 1,000 Home; S2's scripts aren't in its tree, and its figures (0.61 s) aren't
+comparable with these. Loop A's measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**Pictures** (against gate3's, built in a second worktree; the final ones built in a third from styles-s3, both on
+/srv/bulk, the root disk being short; 2,520 there, 2,535 here): 2,460 byte for byte the same, all of wall.txt's,
+wall-fill.txt's and control-find.txt's among them; grip.txt's 6 differ by their Files list's times, as ever;
+controls-styles.txt's 54 older shots (18 a depth) differ only in the page's scroll bar (x 591 to 606: the thumb, the
+page being longer); its 15 new ones are S3's (`pictures`, `pictures-page`, `pictures-synthwave`, `pictures-again`,
+`pictures-again-page`). No other Controls picture changed: only the start lines' count (97 to 102). disks.txt's are
+the same (a run on the same day).
+
+**What the plan got wrong or left open:**
+
+- **"wallmake.h's code moves into sdk/gui":** its layouts and scaling did. Reading and decoding (stb_image) stay the
+  apps': the toolkit has no decoder (apps/shared/picfile.c is the apps'), and wallmake.h stays as the two programs'
+  reader. A picture style from a file (S6's resource property Picture) will need the app, or a decoder in the toolkit:
+  for S6 to settle.
+- **"Files and the Control Panel use it from there":** through `gui_picture_fit`, not through a style (above: the
+  wallpaper is the user's, which a contrast theme mustn't give way, and the Control Panel makes it small from the
+  whole).
+- **"Drawn before the widget's own drawing"** alone would leave it under every class that fills its ground: a picture
+  makes the class leave its ground as S2's transparency does, so it is the widget's ground, and what is round a
+  centred or zoomed one is the ground's colour. Transparency and a picture together leave that colour out.
+- **"A stretched or zoomed picture is kept scaled":** covering ones are too, and a small tile is kept repeated into a
+  block; only a centred picture and a large tile are drawn from the app's pixels each time.
+- **Sizes:** wallmake.h's arithmetic is 32-bit (`long` on DJGPP): a place times a source's side. The toolkit bounds
+  it: sources up to 65535 a side, pictures made up to 16384, a covering picture's scaled size cut at 32767 (only a
+  picture more than 68 times as wide as it is tall, covering a ground 480 high, reaches it). A wallpaper wider or
+  taller than 65535 pixels, which wallmake.h took (and could get wrong), now shows the desktop's colour.
+- **The plan's 300 lines for pictures:** 230 in picture.c, about 75 more in style.c, core.c and guiint.h; wallmake.h
+  37 lines shorter and look.c 13.
+- **Condition 5's "one test" isn't the whole of the cost** on a 32-bit -O1 build: where new code goes moves the hot
+  code after it. Each step from here should time Files' drawing before it merges (build/cost's way, above), and keep
+  styled paths' code out of core.c's drawing functions.
