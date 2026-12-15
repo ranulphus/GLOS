@@ -1837,8 +1837,10 @@ static void site_work(struct job *j)
         j->at = i;
         if (j->del)
             ok = site_delete(j, j->from[i], j->arc[i]) == 0;
-        else if (site_is(j->from[i]))
-            ok = site_exists(j->from[i], &dir) == 1 && site_fetch(j, j->from[i], dir, j->to[i]) == 0;
+        else if (site_is(j->from[i]))           /* (connected first: an address from the Terminal's pane may be
+                                                   of a computer no folder of Files' has shown) */
+            ok = site_connect(j->task, j->win, j->from[i]) == REMOTE_OK && site_exists(j->from[i], &dir) == 1
+                 && site_fetch(j, j->from[i], dir, j->to[i]) == 0;
         else
             ok = site_send(j, j->from[i], j->to[i]) == 0;
         if (ok) {
@@ -2212,6 +2214,8 @@ static void paste(struct view *v)
             return;
         }
         j->site = 1;
+        if (!v->site)                           /* (fetched: the sessions' keys as they are now, for site_connect) */
+            site_sessions(NULL, 0, 1);
         for (i = 0; i < clip.n && j->n < JOB_ITEMS; i++) {
             const char *name = v->site ? gui_path_name(clip.paths[i]) : site_last(clip.paths[i]);
             char dos[16];

@@ -288,6 +288,11 @@ static int ask(struct req *q, struct ask *a)    /* (the worker's thread) the que
     a->answer = 0;
     if (!(a->sig = glos_signal(0)))
         return 0;
+    if (!q->task) {                             /* (site_connect's with no threads to be had: the window's thread) */
+        ask_ui(a);
+        glos_close(a->sig);
+        return a->answer;
+    }
     gui_task_post(q->task, ask_ui, a);
     glos_wait(&a->sig, 1, 0xFFFFFFFFu, &which);
     glos_close(a->sig);
@@ -363,6 +368,33 @@ static int listed(struct site *s, const char *path, struct site_ent **ents, int 
     return REMOTE_OK;
 }
 
+static struct site *site_add(const char *user, const char *host, unsigned port)     /* its entry (a new one listed) */
+{
+    struct site *s = site_find(user, host, port);
+    if (s)
+        return s;
+    if (!(s = calloc(1, sizeof *s)) || !(s->lock = glos_lock())) {
+        free(s);
+        return NULL;
+    }
+    snprintf(s->user, sizeof s->user, "%s", user);
+    snprintf(s->host, sizeof s->host, "%s", host);
+    s->port = port;
+    glos_take(sites_lock, 0xFFFFFFFFu);
+    s->next = sites, sites = s;
+    glos_give(sites_lock);
+    return s;
+}
+
+static void site_open(struct site *s, struct req *q, const char *key)  /* (its lock held) connected, or q says why */
+{
+    char dir[260];
+    ssh_dir(dir, sizeof dir);
+    s->r = remote_open(s->host, s->port, s->user, dir, key, &ui, q, &q->err, q->why, sizeof q->why);
+    printf("FILES site %s %s\n", s->r ? "connected" : "refused", s->host);
+    fflush(stdout);
+}
+
 static void list_work(struct gui_task *t, void *arg)
 {
     struct req *q = arg;
@@ -376,28 +408,14 @@ static void list_work(struct gui_task *t, void *arg)
         return;
     }
     whose(user, sizeof user);
-    s = site_find(user, host, port);
-    if (!s) {
-        if (!(s = calloc(1, sizeof *s)) || !(s->lock = glos_lock())) {
-            free(s);
-            q->err = REMOTE_E_MEMORY;
-            return;
-        }
-        snprintf(s->user, sizeof s->user, "%s", user);
-        snprintf(s->host, sizeof s->host, "%s", host);
-        s->port = port;
-        glos_take(sites_lock, 0xFFFFFFFFu);
-        s->next = sites, sites = s;
-        glos_give(sites_lock);
+    if (!(s = site_add(user, host, port))) {
+        q->err = REMOTE_E_MEMORY;
+        return;
     }
     glos_take(s->lock, 0xFFFFFFFFu);
     session_key(user, host, port, key, sizeof key);
-    if (!s->r) {
-        ssh_dir(dir, sizeof dir);
-        s->r = remote_open(host, port, user, dir, key, &ui, q, &q->err, q->why, sizeof q->why);
-        printf("FILES site %s %s\n", s->r ? "connected" : "refused", host);
-        fflush(stdout);
-    }
+    if (!s->r)
+        site_open(s, q, key);
     if (s->r) {
         if (!path[0])
             snprintf(path, sizeof path, "%s", remote_home(s->r));
@@ -516,6 +534,33 @@ int site_exists(const char *url, int *dir)
         *dir = r == REMOTE_OK && e.dir;
     r = r == REMOTE_OK ? 1 : r == REMOTE_E_FAILED ? 0 : -1;
     DONE();
+}
+
+/* (2026-12-15) The connection a thing at url needs, made if there is none (as site_list makes it): a fetch from a
+   computer Files hasn't shown a folder of, an address the Terminal's SFTP pane gave (dropped on a folder, or its
+   Copy path pasted). Before this, such a fetch had no connection (REMOTE_E_GONE) and copied nothing. */
+int site_connect(struct gui_task *t, struct gui_window *win, const char *url)
+{
+    struct req q;
+    char user[40], host[80], path[260], key[120];
+    unsigned port;
+    struct site *s;
+    int r;
+    if (site_parse(url, user, sizeof user, host, sizeof host, &port, path, sizeof path) != 0)
+        return REMOTE_E_NAME;
+    whose(user, sizeof user);
+    if (!(s = site_add(user, host, port)))
+        return REMOTE_E_MEMORY;
+    memset(&q, 0, sizeof q);
+    q.win = win, q.task = t, q.err = REMOTE_E_FAILED;
+    glos_take(s->lock, 0xFFFFFFFFu);
+    if (!s->r) {
+        session_key(user, host, port, key, sizeof key);
+        site_open(s, &q, key);
+    }
+    r = s->r ? REMOTE_OK : q.err != REMOTE_OK ? q.err : REMOTE_E_FAILED;
+    glos_give(s->lock);
+    return r;
 }
 
 void site_end(void)

@@ -41,6 +41,9 @@ int site_mkdir(const char *url);
 int site_remove(const char *url, int dir);
 int site_rename(const char *from, const char *to);
 int site_exists(const char *url, int *dir);                             /* 1 and whether it is a folder, 0, or -1 */
+/* (A job's thread t, or the window's with t NULL.) Connected to url's computer if it is not yet (its questions in
+   dialogs over win, as site_list's; the sessions' keys as site_sessions last read them): REMOTE_OK, or a REMOTE_E_. */
+int site_connect(struct gui_task *t, struct gui_window *win, const char *url);
 /* The saved sessions (the Terminal's Sessions; apps/shared/sessions.h): their names, how many (room at most);
    one's computer as an address, sftp://[user@]host[:port]: 0, or -1 (no session of that name). A session's own
    key is the one its computer is logged in to with. */
