@@ -372,6 +372,14 @@ driver sets them with `glos config set` and unsets them afterwards. A `[program 
 program's environment on the host as GLOS gives it at the EXEC; `GLOS_FN_STAT` gives made-up figures that follow the script's clock (two apps, a job, a log), and
 one of the apps can be ended. Neither runs programs.
 
+**GUI_TRACE** (2026-12-15): set in an app's environment (over ssh, `SET GUI_TRACE=1 && C:\TEST\FILES.EXE ...`), the
+toolkit writes a line on the app's standard output as the keyboard's focus moves, `GUI focus CLASS X Y W H` (the
+widget's class's name and its rectangle on the screen: the client area's corner, `gui_origin`, and its place in it;
+the first focus once the window is laid out), and as a list's row is chosen, by a key or a press, `GUI row N X Y W
+H` (its line, or its cell in a grid). A Loop A case that drives the mouse finds where to press and where to let go
+from them, not from counted pixels (the sshc suite's drags between Files and the Terminal's SFTP pane). Unset, it
+costs a test.
+
 **GUITEST** (`tests/dos/guitest.c`) is the toolkit's own test program: a page for each part (`GUITEST NAME`, its
 script `tests/gui/NAME.txt`). Its gallery (`gallery`) is every widget in one window: toolkit 1's three tabs
 (buttons, text, lists) and toolkit 2's eight (views, pickers, meters, documents, a picture, properties, a

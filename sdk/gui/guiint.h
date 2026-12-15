@@ -140,6 +140,11 @@ extern const struct gui_class gui_toolbar_class;
    at its top, a flat one at its left); 0 if it doesn't reach it. gui_painting: the window being drawn (NULL between). */
 int gui_grip_cut(const struct gui_window *w, struct gfx_rect *r);
 extern struct gui_window *gui_painting;
+/* (core.c, 2026-12-15) GUI_TRACE in the app's environment: a line on its standard output for the tests as the
+   keyboard's focus moves (gui_focus) and as a list's row is chosen (vlist.c), "GUI WHAT X Y W H", the rectangle
+   x, y, w, h of win's client area put on the screen. gui_tracing: 0 unless GUI_TRACE is set (and not 0). */
+extern int gui_tracing;
+void gui_trace(struct gui_window *win, const char *what, int x, int y, int w, int h);
 
 extern int (*gui_dnd_hook)(const struct glos_ev *ev);  /* (core.c) DND's events: 1 if taken; NULL until used */
 void gui_dnd_register(struct gui_window *win);  /* the window's DND target made again from its widgets' */

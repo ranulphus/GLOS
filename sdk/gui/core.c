@@ -108,6 +108,10 @@ int gui_init(int argc, char **argv)
         return -1;
     if (glos_setting_get("input", "double_click", v, sizeof v, 0) == 0 && atoi(v) >= 200 && atoi(v) <= 1000)
         dblclick = (unsigned)atoi(v);
+    {
+        const char *t = getenv("GUI_TRACE");    /* (the tests' lines: gui_trace) */
+        gui_tracing = t && t[0] && strcmp(t, "0");
+    }
     theme_read();
     gui_fonts_start(argc > 0 ? argv[0] : NULL);
     gui_style_rebase();                         /* (the base look kept: gui_theme_base, scopes' base entries) */
@@ -949,6 +953,8 @@ static struct gui_widget *first_focus(struct gui_widget *w)
     return NULL;
 }
 
+static void trace_focus(struct gui_widget *w);
+
 void gui_show(struct gui_window *w, int on)
 {
     if (on && !w->id) {
@@ -975,6 +981,8 @@ void gui_show(struct gui_window *w, int on)
         grip_state(w, GLOS_WS_NORMAL);          /* (as it is about to be shown) */
         redraw(w);                              /* (drawn before it is seen) */
         w->active = 1;
+        if (gui_tracing && w->focus)            /* (the first focus's place: laid out now) */
+            trace_focus(w->focus);
     }
     glos_show(w->id, on ? GLOS_WS_NORMAL : GLOS_WS_HIDDEN);
 }
@@ -1002,6 +1010,22 @@ int gui_origin(struct gui_window *w, int *x, int *y)
     if (!w->id || glos_get(w->id, GLOS_PROP_WIN_X, x) != 0 || glos_get(w->id, GLOS_PROP_WIN_Y, y) != 0)
         return -1;
     return 0;
+}
+
+/* (2026-12-15) The tests' lines (guiint.h): where the focus or a chosen row is on the screen, so that a test driving
+   the mouse over SSH finds it without counting pixels. Nothing before the window is on the screen. */
+int gui_tracing;
+
+void gui_trace(struct gui_window *win, const char *what, int x, int y, int w, int h)
+{
+    char line[96];
+    int ox, oy;
+    if (!win || w <= 0 || h <= 0 || gui_origin(win, &ox, &oy) != 0)
+        return;                                 /* (not laid out yet, or not on the screen) */
+    snprintf(line, sizeof line, "GUI %s %d %d %d %d", what, ox + x, oy + y, w, h);
+    puts(line);
+    fflush(NULL);                               /* (every stream: stdout itself is the C library's data, which the
+                                                   shared toolkit doesn't import) */
 }
 
 static void new_pixels(struct gui_window *w)
@@ -1098,6 +1122,13 @@ static void collect(struct gui_widget *w, struct gui_widget **list, int *n, int 
         collect(c, list, n, room);
 }
 
+static void trace_focus(struct gui_widget *w)   /* (GUI_TRACE) "GUI focus CLASS X Y W H" */
+{
+    char t[40];
+    snprintf(t, sizeof t, "focus %s", w->cls->name ? w->cls->name : "?");
+    gui_trace(w->win, t, w->r.x, w->r.y, w->r.w, w->r.h);
+}
+
 void gui_focus(struct gui_widget *w)
 {
     struct gui_window *win = w ? w->win : NULL;
@@ -1117,6 +1148,8 @@ void gui_focus(struct gui_widget *w)
     gui_event_to(w, &e);
     gui_damage(w);
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
+    if (gui_tracing)
+        trace_focus(w);
 }
 
 void gui_focus_next(struct gui_window *win, int back)

@@ -13,6 +13,8 @@
  * name under each, small icons with the name beside each, and thumbnails (the app's pictures, GUI_THUMB square
  * at most) with the name under each. gui_list (list.c) stays for short lists that are simplest kept in the
  * widget. */
+#include <stdio.h>
+
 #include "guiint.h"
 
 struct vlist {
@@ -341,6 +343,20 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
     gui_sb_draw(s, &l->sb, on);
 }
 
+/* (GUI_TRACE: core.c's gui_trace) "GUI row N X Y W H": the row chosen, its line or its cell in a grid. */
+static void trace_row(struct vlist *l, int row)
+{
+    char t[24];
+    int x = l->w.r.x + 1, y = l->w.r.y + 1 + head_h(l) + (row - l->top) * GUI_ROW_H, w = l->w.r.w - GUI_SB - 1;
+    int h = GUI_ROW_H;
+    if (icons(l)) {
+        cell_at(l, row, &x, &y);
+        y -= 2, w = cell_w(l), h = cell_h(l);
+    }
+    snprintf(t, sizeof t, "row %d", row);
+    gui_trace(l->w.win, t, x, y, w, h);
+}
+
 /* The current row: row, chosen alone, or with Shift (multi) the rows from the anchor to it, or with Ctrl its
    choice turned over. */
 static void go(struct vlist *l, int row, int extend, int toggle)
@@ -368,6 +384,8 @@ static void go(struct vlist *l, int row, int extend, int toggle)
         l->anchor = row, l->anchor_id = l->cur_id;
     }
     see(l, row);
+    if (gui_tracing)
+        trace_row(l, row);
     gui_damage(&l->w);
     gui_send(&l->w, GUI_ON_SELECT);
 }
