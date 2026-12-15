@@ -19,7 +19,8 @@
  *   drag "TITLE" X0 Y0 X1 Y1
  *   pause MS                   time passes (timers run)
  *   said LINE                  until the app has printed LINE (a job's end, which shows in no window): each
- *                              `said` of a line waits for another of it
+ *                              `said` of a line waits for another of it (read back from stdout's file: printed
+ *                              to a pipe or a terminal, it goes by way of OUTDIR/stdout-BPP.log)
  *   within SECONDS             (Loop A's) the next `said` waits so long, not two minutes: a job on a real drive
  *   launch, syskey             the shell's events: the launcher (Ctrl+Esc), the task list (Ctrl+Alt+Del)
  *   clip TEXT                  the clipboard's text (glos clip)
@@ -35,6 +36,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
 #include "glos/glos.h"
@@ -2214,10 +2217,28 @@ static void png_out(struct hwin *w, const char *name)
 
 static int threads_made(void);
 
+/* (2026-12-15) `said` reads back what the app has printed, so stdout must be a file. Run with it a pipe or a
+   terminal (by hand, in the dev container), the app's output goes to OUTDIR/stdout-BPP.log (main), and is copied
+   on from there to where stdout was as the script goes and at the end. */
+static int echo_fd = -1;
+static off_t echoed;
+
+static void echo_on(void)
+{
+    char b[4096];
+    ssize_t k;
+    if (echo_fd < 0)
+        return;
+    fflush(stdout);
+    while ((k = pread(1, b, sizeof b, echoed)) > 0 && write(echo_fd, b, (size_t)k) == k)
+        echoed += k;
+}
+
 /* The script's next commands, up to one that makes events or lets time pass: 1, or 0 at its end. */
 static int step(void)
 {
     char line[1024], cmd[32], a[256], b[64];
+    echo_on();
     for (;;) {
         long at = ftell(H.script);
         char *p = line;
@@ -2254,8 +2275,12 @@ static int step(void)
         if (!strcmp(cmd, "said")) {             /* said LINE: until the app has printed that line (the end of work
                                                    that shows in no window's title: a job's). Each `said` of a line
                                                    waits for another of it. What the app prints is this program's
-                                                   own output: read back from its file (the suite's log); printed
-                                                   to anything else it cannot be, and a second and a half passes. */
+                                                   own output: read back from its file (the suite's log, or
+                                                   stdout-BPP.log: main's). (2026-12-15: printed to a pipe it was
+                                                   not waited for, a second and a half passing instead: a script
+                                                   run by hand in the dev container, whose output is a pipe, pressed
+                                                   End in Files with 256 of a folder's 3,040 files listed, and the
+                                                   list's last row looked unreachable.) */
             static struct { char line[200]; int n; } heard[256];
             static int nheard, waited;
             struct stat st;
@@ -2289,8 +2314,8 @@ static int step(void)
                     return 1;
                 }
                 heard[k].n++;
-            } else {
-                H.clock += 1500;
+            } else {                            /* (stdout-BPP.log couldn't be made: OUTDIR missing) */
+                fail("said \"%s\": the app's output is no file to read back", a);
             }
             waited = 0;
             continue;
@@ -2937,6 +2962,21 @@ int main(int argc, char **argv)
     }
     H.out = argv[2];
     H.bpp = atoi(argv[3]);
+    {                                           /* (stdout a pipe or a terminal: by way of a file, for `said`) */
+        struct stat st;
+        int fd;
+        if (fstat(1, &st) != 0 || !S_ISREG(st.st_mode)) {
+            snprintf(buf, sizeof buf, "%s/stdout-%d.log", H.out, H.bpp);
+            if ((fd = open(buf, O_RDWR | O_CREAT | O_TRUNC, 0644)) >= 0) {
+                fflush(stdout);
+                if ((echo_fd = dup(1)) >= 0 && dup2(fd, 1) == 1)
+                    atexit(echo_on);
+                else if (echo_fd >= 0)
+                    close(echo_fd), echo_fd = -1;
+                close(fd);
+            }
+        }
+    }
     H.fmt = H.bpp == 8 ? gfx_fmt8 : H.bpp == 16 ? gfx_fmt565 : gfx_fmt888;
     H.sw = 640, H.sh = 480;
     H.next_id = 0;

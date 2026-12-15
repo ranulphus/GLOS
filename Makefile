@@ -568,7 +568,8 @@ $(foreach a,$(APPS),$(eval $(call app_host,$(a))))
 # (The Control Panel's picture of the desktop is made by FILES' wallpaper code: apps/control/look.c.)
 build/host/control build/apps/CONTROL.EXE: apps/files/wallmake.h
 GUI_SCRIPTS := $(wildcard tests/gui/*.txt)
-# (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows.)
+# (A:, C:\HX, C:\OUT and C:\TEST are the Loop A machine's own, which the file manager's tree shows. A script's
+# `#fixture NAME` lines: tests/gui/mkNAME.py makes more on the drives' copy for its runs alone, mkbig.py's C:\BIG.)
 gui-goldens:
 	$(Q)$(DEV) $(MAKE) -s gui-goldens-run
 gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/apps/PDFFONTS.DAT build/apps/HELP.DAT \
@@ -580,6 +581,7 @@ gui-goldens-run: build/host/guitest $(addprefix build/host/,$(APPS)) build/apps/
 	    cp -r tests/gui/drives build/host/gui-drives; rm -rf build/host/gui-remote; cp -r tests/gui/remote build/host/gui-remote; \
 	    cp sdk/gui/fonts/SMOOTH.DAT sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/ICONS.DAT build/apps/PDFFONTS.DAT build/apps/HELP.DAT build/apps/PCIIDS.DAT build/apps/USBIDS.DAT build/host/gui-drives/C/GLOS/; \
 	    mkdir -p build/host/gui-drives/A build/host/gui-drives/C/HX build/host/gui-drives/C/OUT build/host/gui-drives/C/TEST; \
+	    for f in $$(sed -n 's/^#fixture //p' $$t); do python3 -I tests/gui/mk$$f.py build/host/gui-drives; done; \
 	    GLOS_HOST_DRIVES=build/host/gui-drives GLOS_HOST_REMOTE=build/host/gui-remote build/host/$$prog $$t build/host/gui/$$n $$b \
 	      > build/host/gui/$$n-$$b.log \
 	      || { echo "gui-goldens: $$n at $$b bits:"; cat build/host/gui/$$n-$$b.log; exit 1; }; done; \

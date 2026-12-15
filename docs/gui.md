@@ -365,7 +365,11 @@ What a picture can't hold the same on both is masked: a shot may name rectangles
 manager's and the file dialog's dates are. `quick` sends keys that open no menu in one `glos key` (the Loop A driver otherwise waits
 after each Alt and letter for the menu it may open). `make gui-goldens` also checks each script's `expect` lines
 against what the host run printed, except in a script marked `#loopa-only` (the terminal's programs, which only
-Loop A runs).
+Loop A runs). A script's `#fixture NAME` lines have `tests/gui/mkNAME.py` make more on the host's copy of the drives
+for its runs alone (`mkbig.py`: C:\BIG's 3,040 files, for `files-end`), so such a script is `#host-only`. On the
+host `said LINE` reads back the app's output from its file; when that is a pipe or a terminal (a script run by hand,
+in the dev container) the output goes by way of OUTDIR/stdout-BITS.log, and before 2026-12-15 `said` did not wait
+at all then.
 
 The shim stands in for the kernel where an app asks it about the machine: the settings are a GLOS.CFG in memory,
 read from `$GLOS_HOST_DRIVES/C/GLOS/GLOS.CFG` and checked by the same schema (`sdk/config/cfg.c`) as the kernel
