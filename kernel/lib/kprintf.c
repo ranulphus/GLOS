@@ -307,6 +307,8 @@ int kprintf_pump(u32 max)
     while (held_tail != held_head && (n < max || last != '\n')) {
         char c = held[held_tail & (HELD - 1)];
         int cr = c == '\n' && !lf_owed;
+        u8 owed = lf_owed;
+        int sent = 0, stop = 0;
         if (!com1_gone() && com1_latched())
             break;                              /* (its rate being set: the rest waits, held) */
         lf_owed = 0;
@@ -322,9 +324,21 @@ int kprintf_pump(u32 max)
             else if (!com1_seen) {
                 com1_died();
                 break;
+            } else {                            /* (#90's gate) a working COM1 not empty yet: no blind write over a
+                                                   full FIFO, as the old pump's was - the drain's backlog at an SSH
+                                                   command's end lost all but a few characters of five lines that
+                                                   way (apiaudiom-bf6-g200, a loaded host's 86Box). The character
+                                                   waits, held, for the next pump */
+                stop = 1;
+                break;
             }
             outb(COM1, (u8)(cr ? '\r' : c));
+            sent++;
         } while (cr--);
+        if (stop) {
+            lf_owed = (u8)(owed || sent);       /* (a '\n' whose CR went out: its LF alone next time) */
+            break;
+        }
         log_to(held_tail + 1);
         held_tail++;
         n++;
