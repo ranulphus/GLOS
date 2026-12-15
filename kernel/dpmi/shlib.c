@@ -265,13 +265,21 @@ static int map_call(struct trapframe *tf)
     struct shlib *s = 0, *mine = 0;
     char name[GLOS_SHL_NAME_LEN + 1], need[24], have[24];
     const char *why = 0;
-    u32 size, base = sel_base((u16)tf->cs), lin = base + GLOS_MOD_AT, end = GLOS_MOD_AT + GLOS_MOD_SIZE - 1;
-    u32 lo, hi, a = 0, b = sel_limit((u16)tf->cs), t = 0, fl;
+    u32 size, base, lin, end = GLOS_MOD_AT + GLOS_MOD_SIZE - 1;
+    u32 lo, hi, a = 0, b, t = 0, fl, ret[2];
+    u16 cs;
     int e;
 
     if (a2_rd(tf, &q, sizeof q, &size) != 0 || size < 24 || name_of(q.name, name) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    sel_get_desc((u16)tf->cs, &lo, &hi);
+    /* The caller's own code selector: the API's entry is a far call to GLOS's trampoline (SEL_TRAMP: tf->cs is the
+       trampoline's), so the caller's CS is the far call's return address on its stack, as host.c's TR_VENDOR reads
+       it (a 16-bit caller's is the word after its IP). */
+    if (user_rd((u16)tf->ss, sp_of(tf), ret, sizeof ret) != 0)
+        return a2_fail(tf, GLOS_E_ARGUMENT);
+    cs = (u16)(dctx->bits32 ? ret[1] : ret[0] >> 16);
+    base = sel_base(cs), lin = base + GLOS_MOD_AT, b = sel_limit(cs);
+    sel_get_desc(cs, &lo, &hi);
     if (sel_limit((u16)tf->ds) < b)
         b = sel_limit((u16)tf->ds);             /* (the shorter limit) */
     if (dctx->nlv > 1)                          /* (a child in its parent's context: INIT refuses those too) */
