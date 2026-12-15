@@ -273,6 +273,28 @@ void dpmi_ctx_load(struct dpmi_ctx *c)
     wp_load();
 }
 
+/* (#94, 2026-12-15) What is loaded (CR3, the LDT, dctx / the native space) against what the running thread's own
+   context wants, for a panic's or a machine fault's report: an app in a machine starting a desktop app's job
+   sometimes went back to user mode with another context's LDT (the 486dx2: trap_exit's popl %es, ES=8d7ch past
+   the LDT's limit) or space (NOTEPAD's vec 6). */
+void dpmi_ctx_say(const char *where)
+{
+    const struct dpmi_ctx *want = 0;
+    u32 want_cr3 = 0, lim = 0;
+    const void *ldt = cpu_ldt_now(&lim);
+
+    if (current && current->user == TU_NDOS) {
+        want = ndm_dpmi(current->ctx);
+        want_cr3 = want ? want->cr3 : current->space;
+    } else if (current && current->user) {
+        want = current->ctx;
+        want_cr3 = want ? want->cr3 : 0;
+    }
+    kprintf("GLOS-CTX %s cr3=%x dctx=%p d_cr3=%x d_ldt=%p native=%u n_cr3=%x want=%p w_cr3=%x w_ldt=%p ldt=%p/%x\n",
+            where, read_cr3(), dctx, dctx ? dctx->cr3 : 0u, dctx ? dctx->ldt : 0, native_loaded, native.cr3, want,
+            want_cr3, want ? want->ldt : 0, ldt, lim);
+}
+
 static void native_load(u32 space)
 {
     if (native_loaded && native.cr3 == space)

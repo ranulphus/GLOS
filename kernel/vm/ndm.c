@@ -5903,6 +5903,7 @@ void ndm_exception(struct trapframe *tf)
     }
     kprintf("GLOS-NDOS fault prog=%s vec=%u cs:ip=%04x:%04x err=%x cr2=%x\n", m->name, tf->vec, tf->cs & 0xFFFF, ip,
             tf->err, tf->vec == 14 ? read_cr2() : 0);
+    dpmi_ctx_say("fault");                     /* (#94) */
     end(m, 255, "fault");
 }
 

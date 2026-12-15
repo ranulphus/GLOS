@@ -162,6 +162,7 @@ extern struct dpmi_ctx *dctx;           /* the context loaded: the running threa
 void dpmi_ctx_load(struct dpmi_ctx *c); /* another one (or none) loaded: page directory, LDT, watchpoints */
 void dpmi_user_init(struct thread *vm); /* the switch hook, and the FPU as the VM thread's */
 void dpmi_native_leave(void);           /* the kernel's space back if a native machine's is loaded (kernel/vm/ndm.c) */
+void dpmi_ctx_say(const char *where);   /* (#94) the loaded space and LDT against the thread's own, to the log */
 void fpu_fork(struct thread *t);        /* a new thread's FPU state: the running one's, as it is */
 void fpu_area_init(u8 *a);              /* a clean FPU state (FNINIT's, MXCSR 1F80h) in a new thread's area */
 void fpu_drop(struct thread *t);        /* the thread is ending */

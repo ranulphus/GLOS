@@ -10,6 +10,7 @@
 #include "random.h"
 #include "sched.h"
 #include "pmc.h"
+#include "dpmi.h"
 
 struct tss {
     u32 link, esp0, ss0, esp1, ss1, esp2, ss2, cr3, eip, eflags, eax, ecx, edx, ebx;
@@ -202,6 +203,14 @@ void cpu_set_ldt(const void *base, u32 limit)
     __asm__ volatile("lldt %w0" :: "r"(SEL_LDT));
 }
 
+/* (#94) The LDT last loaded (cpu_set_ldt), for a report of what is loaded against what should be. */
+const void *cpu_ldt_now(u32 *limit)
+{
+    if (limit)
+        *limit = ldt_limit;
+    return ldt_base;
+}
+
 u32 cpu_desc_hi(u32 sel)
 {
     u32 i = (sel & 0xFFFF) >> 3;
@@ -236,6 +245,7 @@ static void dump(const char *why, struct trapframe *tf)
                 tf->vec, tf->err, tf->eip, tf->cs, tf->eflags, read_cr2(), tf->eax, tf->ebx, tf->ecx, tf->edx,
                 tf->esi, tf->edi, tf->ebp);
     kprintf(" thread=%s user=%u\n", current && current->name ? current->name : "?", current ? current->user : 0);
+    dpmi_ctx_say("panic");                      /* (#94: the space and LDT loaded against the thread's own) */
     if (!tf && current) {                       /* a panic with no frame (thread_block's with interrupts on): what
                                                    on its stack looks like a return into the kernel's code, as a
                                                    fault's below (N6g.6b found where its caller's flag came from) */

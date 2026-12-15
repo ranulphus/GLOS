@@ -43,6 +43,7 @@ u32 cpu_irq_count(int irq);             /* interrupts taken on a line since the 
 void cpu_reboot(void) __attribute__((noreturn));        /* the machine reset */
 void cpu_set_cr4(u32 set, u32 clear);   /* only when cpu_has_cr4 */
 void cpu_set_ldt(const void *base, u32 limit);  /* the current context's LDT (selector 28h); 0 limit: none */
+const void *cpu_ldt_now(u32 *limit);    /* (#94) the LDT last loaded, and its limit */
 u32 cpu_desc_hi(u32 sel);               /* the high dword of a GDT or LDT descriptor (0 if out of range) */
 void set_trap_handler(int vec, int (*fn)(struct trapframe *));    /* returns 1 if handled */
 void panic(const char *why, struct trapframe *tf) __attribute__((noreturn));
