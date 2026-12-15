@@ -37,5 +37,6 @@ void page_props(void);
 void page_wizard(void);
 void page_dialogs(void);                /* dialogs.c */
 void page_menus(void);
+void page_styles(void);                 /* styles.c */
 
 #endif

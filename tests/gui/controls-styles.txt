@@ -1,0 +1,44 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, step S1): the Styles page. Labels a step from the theme's
+# text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a panel
+# whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
+# follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
+# and small (each label a step from it), and the four themes: the roles follow each, the own colours stay, and give
+# way in Synthwave (the owner's decision 4). Font smoothing on: at 16 and 32 bits the text of every size is smoothed
+# by its own size's coverage (the scope switches the list). Back at the normal size, and in Classic, the same picture.
+config display font_smoothing on
+run CONTROLS.EXE styles -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+n
+said CONTROLS ButtonByRoles clicked roles 1
+key alt+i
+said CONTROLS Inside it changed off
+shot shared "Controls"
+key alt+n alt+n alt+i
+said CONTROLS ButtonByRoles clicked roles 0
+said CONTROLS Inside it changed on
+shot roles-back "Controls"
+text large
+shot large "Controls"
+text small
+shot small "Controls"
+text normal
+shot normal-again "Controls"
+same roles-back normal-again
+theme terminal
+shot terminal "Controls"
+theme synthwave
+shot synthwave "Controls"
+theme ninety-eight
+shot ninety-eight "Controls"
+theme classic
+shot classic-again "Controls"
+same roles-back classic-again
+key alt+f4
+gone "Controls"
+expect CONTROLS start pages=16 widgets=76
+expect CONTROLS ButtonByRoles clicked roles 1
+expect CONTROLS Inside it changed off
+expect CONTROLS ButtonByRoles clicked roles 0
+expect CONTROLS Inside it changed on
+expect CONTROLS end
