@@ -49,6 +49,11 @@ const struct cfg_key *cfg_find(const char *section, const char *key);  /* sectio
 
 /* 0 if value is right for k; else -1 and why (a line) in why. */
 int cfg_check(const struct cfg_key *k, const char *value, char *why, int room);
+/* (parity plan V1) value checked as a CFG_TEXT setting of that class checks it, its length aside: "line", "host",
+   "hostport", "ipcidr", "ipaddr", "iplist", "routes", "pciaddr", "page", "ems", "boot", "colour", "tz" (any case).
+   0, or -1 and why (a line); a class not among them: -1, "no such kind of value". For a form's field that takes
+   what a setting takes (the toolkit's gui_check_host, SETUP's PC's name). */
+int cfg_check_class(const char *cls, const char *value, char *why, int room);
 /* (C3a) IPv4 as GLOS.CFG writes it, each address as lwIP keeps one in memory (the first number in the low byte):
    a.b.c.d (the character after it, or 0); a.b.c.d/nn or a.b.c.d m.m.m.m (the size in bits, or -1); one or two
    separated by spaces or commas (how many, or -1). */
@@ -78,5 +83,46 @@ long cfg_page(const char *value);
 /* [desktop] colour: 0 a colour (*rgb 0x00RRGGBB, from six hexadecimal digits RRGGBB), 1 "theme" (the theme's own
    desktop colour), -1 neither. */
 int cfg_colour(const char *value, unsigned *rgb);
+
+/* ---- templates (parity plan V1; sdk/config/mask.c): WinForms' MaskedTextBox's masks, for the toolkit's fields
+   (gui_field_template) and SETUP's. A template is a line of characters, each a position of the text shown:
+     0  a digit                         9  a digit, or empty
+     #  a digit, + or -, or empty       L  a letter (A-Z, a-z)          ?  a letter, or empty
+     A  a letter or a digit             a  a letter or a digit, or empty
+     &  any character, a space too      C  any character, or empty
+     H  a hexadecimal digit (GLOS's)    h  a hexadecimal digit, or empty
+     .  ,  :  /  the region's decimal mark, thousands mark, time and date separators (seps)
+     <  >  |  the places after it in lower case, in upper case, as typed (not positions themselves)
+     \  the next character a literal; any other character a literal.
+   The text shown (text: the caller's, made by mask_show, as long as the template's positions and a NUL) has a
+   character a position: each place's own or MASK_EMPTY, each literal itself. A place holds one byte of ASCII that
+   prints (a letter is A-Z or a-z), never MASK_EMPTY. A space typed or pasted in a place that isn't & or C empties it.
+   The places are fixed: a character typed overwrites its place, a place deleted is left empty, nothing moves.
+   seps: four characters, the decimal mark, the thousands mark, the time's and the date's separators (".,:/", and
+   so if NULL or shorter). */
+#define MASK_EMPTY '_'
+#define MASK_MAX   64                   /* positions at most */
+int mask_length(const char *mask);      /* the template's positions (the text's length); -1: not a template (a \ at
+                                           its end, more than MASK_MAX positions) */
+int mask_place(const char *mask, int at);       /* position at: 1 a place, 0 a literal, -1 past the end */
+/* text made for value (fitted as mask_paste fits it at position 0; NULL or "": every place empty, which mask_strip
+   gives back so). Its length, or -1: not a template, or room too small. */
+int mask_show(const char *mask, const char *seps, const char *value, char *text, int room);
+/* c typed at position at: a literal there (or before the next place) that c is, stepped over; else into the next
+   place if it fits it (its case shifted); else, if c is the next literal after that place, the caret past it (the
+   place left as it was: "1/" in 90/90/0000). The caret after it, past the literals that follow (the next place, or
+   the end); -1 refused, text unchanged. */
+int mask_put(const char *mask, const char *seps, char *text, int at, int c);
+/* n bytes of s fitted from position at, place by place: a character that is the literal at its position steps over
+   it, MASK_EMPTY (or a space, as above) leaves a place empty, one that fits no place there is dropped (the next
+   tried in the same place); what is left when the places run out is dropped. The caret after the last place
+   written, past the literals that follow; -1 if no character was taken (text unchanged). */
+int mask_paste(const char *mask, const char *seps, char *text, int at, const char *s, int n);
+int mask_delete(const char *mask, char *text, int from, int to);       /* the places in [from, to) emptied: how many
+                                           had a character */
+int mask_complete(const char *mask, const char *text);  /* 1: every place that isn't optional has a character */
+/* The value: each place's character in order, the literals left out, an empty place a space, the spaces at the end
+   left out; at most room - 1 bytes and a NUL. Its length (0: every place empty), or -1 (room 0). */
+int mask_strip(const char *mask, const char *text, char *out, int room);
 
 #endif

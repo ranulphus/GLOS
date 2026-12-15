@@ -774,6 +774,104 @@ int cfg_routes(const char *s, unsigned long *dest, unsigned long *mask, unsigned
     }
 }
 
+/* (parity plan V1) A CFG_TEXT setting's check of its class, alone: for the toolkit's checks and SETUP. */
+int cfg_check_class(const char *cls, const char *v, char *why, int room)
+{
+    int vl = len(v);
+    if (!cls)
+        cls = "";
+    if (same(cls, "page")) {
+        if (cfg_page(v) < 0)
+            return say(why, room, "off, auto, or a page's segment from C800 to EF00 (D800)", "", "");
+        return 0;
+    }
+    if (same(cls, "ipcidr")) {   /* (C3a) dhcp, none, or an address and its size */
+        if (same(v, "dhcp") || same(v, "none") || cfg_ip4_net(v, 0, 0) > 0)
+            return 0;
+        return say(why, room, "dhcp, none, or an address with its network's size (192.168.1.50/24)", "", "");
+    }
+    if (same(cls, "ipaddr")) {   /* empty, or an address */
+        const char *e = vl ? cfg_ip4(v, 0) : v;
+        if (e && !*e)
+            return 0;
+        return say(why, room, "an address (192.168.1.1), or empty", "", "");
+    }
+    if (same(cls, "iplist")) {   /* empty, or one or two addresses */
+        if (cfg_ip4_list(v, 0) >= 0)
+            return 0;
+        return say(why, room, "one or two addresses (1.1.1.1 8.8.8.8), or empty", "", "");
+    }
+    if (same(cls, "routes")) {   /* (C3c) empty, or networks and their routers */
+        if (cfg_routes(v, 0, 0, 0, 0, 8) >= 0)
+            return 0;
+        return say(why, room, "networks and their routers (192.168.5.0/24 10.0.2.9, ...), at most 8, or empty",
+                   "", "");
+    }
+    if (same(cls, "pciaddr")) {  /* auto, or BB:DD.F in hex (glos pci's form) */
+        if (same(v, "auto"))
+            return 0;
+        if (vl != 7 || v[2] != ':' || v[5] != '.' || !hexpair(v) || !hexpair(v + 3) || hexval(v[3]) > 1
+            || v[6] < '0' || v[6] > '7')
+            return say(why, room, "auto, or a PCI address as glos pci lists it (01:00.0)", "", "");
+        return 0;
+    }
+    if (same(cls, "ems")) {      /* auto, off, or KB: 64 to 32768, 16 KB pages */
+        long kb;
+        if (same(v, "auto") || same(v, "off"))
+            return 0;
+        if (number(v, &kb) != 0 || kb < 64 || kb > 32768 || kb % 16)
+            return say(why, room, "auto, off, or the KB from 64 to 32768, a multiple of 16", "", "");
+        return 0;
+    }
+    if (same(cls, "boot")) {
+        if (same(v, "glos") || same(v, "dos"))
+            return 0;
+        if (len(v) == 11 && v[0] == 'p' && v[9] == ' ' && v[10] >= '1' && v[10] <= '8') {
+            char head[10];
+            int i;
+            for (i = 0; i < 9; i++)
+                head[i] = v[i];
+            head[9] = 0;
+            if (same(head, "partition"))
+                return 0;
+        }
+        return say(why, room, "glos, dos, or partition 1 to 8", "", "");
+    }
+    if (same(cls, "colour")) {
+        unsigned rgb;
+        if (cfg_colour(v, &rgb) < 0)
+            return say(why, room, "theme, or six hexadecimal digits: red, green, blue (as 204060)", "", "");
+        return 0;
+    }
+    if (same(cls, "tz")) {
+        struct tz z;
+        if (tz_parse(v, &z) != 0)
+            return say(why, room, "not a POSIX time zone (as GMT0BST,M3.5.0/1,M10.5.0 or UTC0)", "", "");
+        return 0;
+    }
+    if (!same(cls, "line") && !same(cls, "host") && !same(cls, "hostport"))
+        return say(why, room, "no such kind of value", "", "");
+    if (!text_class(cls, v))
+        return say(why, room, same(cls, "host") ? "letters, digits and hyphens only"
+                          : same(cls, "hostport") ? "a name or an address, and :port"
+                          : "a character that isn't printable", "", "");
+    if ((same(cls, "host") || same(cls, "hostport")) && v[0] == '-')
+        return say(why, room, "can't begin with a hyphen", "", "");
+    if (same(cls, "hostport")) {
+        const char *c = v;
+        long port = 0;
+        while (*c && *c != ':')
+            c++;
+        if (*c == ':') {                    /* (a port: 1-65535, nothing after) */
+            for (c++; *c >= '0' && *c <= '9' && port <= 65535; c++)
+                port = port * 10 + (*c - '0');
+            if (*c || port < 1 || port > 65535)
+                return say(why, room, "a port is 1-65535, after the one colon", "", "");
+        }
+    }
+    return 0;
+}
+
 int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
 {
     long n;
@@ -818,94 +916,7 @@ int cfg_check(const struct cfg_key *k, const char *v, char *why, int room)
             return say(why, room, "too long", "", "");
         if (vl < k->min)
             return say(why, room, "empty", "", "");
-        if (same(k->choices ? k->choices : "", "page")) {
-            if (cfg_page(v) < 0)
-                return say(why, room, "off, auto, or a page's segment from C800 to EF00 (D800)", "", "");
-            return 0;
-        }
-        if (same(k->choices ? k->choices : "", "ipcidr")) {   /* (C3a) dhcp, none, or an address and its size */
-            if (same(v, "dhcp") || same(v, "none") || cfg_ip4_net(v, 0, 0) > 0)
-                return 0;
-            return say(why, room, "dhcp, none, or an address with its network's size (192.168.1.50/24)", "", "");
-        }
-        if (same(k->choices ? k->choices : "", "ipaddr")) {   /* empty, or an address */
-            const char *e = vl ? cfg_ip4(v, 0) : v;
-            if (e && !*e)
-                return 0;
-            return say(why, room, "an address (192.168.1.1), or empty", "", "");
-        }
-        if (same(k->choices ? k->choices : "", "iplist")) {   /* empty, or one or two addresses */
-            if (cfg_ip4_list(v, 0) >= 0)
-                return 0;
-            return say(why, room, "one or two addresses (1.1.1.1 8.8.8.8), or empty", "", "");
-        }
-        if (same(k->choices ? k->choices : "", "routes")) {   /* (C3c) empty, or networks and their routers */
-            if (cfg_routes(v, 0, 0, 0, 0, 8) >= 0)
-                return 0;
-            return say(why, room, "networks and their routers (192.168.5.0/24 10.0.2.9, ...), at most 8, or empty",
-                       "", "");
-        }
-        if (same(k->choices ? k->choices : "", "pciaddr")) {  /* auto, or BB:DD.F in hex (glos pci's form) */
-            if (same(v, "auto"))
-                return 0;
-            if (vl != 7 || v[2] != ':' || v[5] != '.' || !hexpair(v) || !hexpair(v + 3) || hexval(v[3]) > 1
-                || v[6] < '0' || v[6] > '7')
-                return say(why, room, "auto, or a PCI address as glos pci lists it (01:00.0)", "", "");
-            return 0;
-        }
-        if (same(k->choices ? k->choices : "", "ems")) {      /* auto, off, or KB: 64 to 32768, 16 KB pages */
-            long kb;
-            if (same(v, "auto") || same(v, "off"))
-                return 0;
-            if (number(v, &kb) != 0 || kb < 64 || kb > 32768 || kb % 16)
-                return say(why, room, "auto, off, or the KB from 64 to 32768, a multiple of 16", "", "");
-            return 0;
-        }
-        if (same(k->choices ? k->choices : "", "boot")) {
-            if (same(v, "glos") || same(v, "dos"))
-                return 0;
-            if (len(v) == 11 && v[0] == 'p' && v[9] == ' ' && v[10] >= '1' && v[10] <= '8') {
-                char head[10];
-                int i;
-                for (i = 0; i < 9; i++)
-                    head[i] = v[i];
-                head[9] = 0;
-                if (same(head, "partition"))
-                    return 0;
-            }
-            return say(why, room, "glos, dos, or partition 1 to 8", "", "");
-        }
-        if (same(k->choices ? k->choices : "", "colour")) {
-            unsigned rgb;
-            if (cfg_colour(v, &rgb) < 0)
-                return say(why, room, "theme, or six hexadecimal digits: red, green, blue (as 204060)", "", "");
-            return 0;
-        }
-        if (same(k->choices ? k->choices : "", "tz")) {
-            struct tz z;
-            if (tz_parse(v, &z) != 0)
-                return say(why, room, "not a POSIX time zone (as GMT0BST,M3.5.0/1,M10.5.0 or UTC0)", "", "");
-            return 0;
-        }
-        if (!text_class(k->choices ? k->choices : "line", v))
-            return say(why, room, same(k->choices ? k->choices : "", "host") ? "letters, digits and hyphens only"
-                              : same(k->choices ? k->choices : "", "hostport") ? "a name or an address, and :port"
-                              : "a character that isn't printable", "", "");
-        if ((same(k->choices ? k->choices : "", "host") || same(k->choices ? k->choices : "", "hostport")) && v[0] == '-')
-            return say(why, room, "can't begin with a hyphen", "", "");
-        if (same(k->choices ? k->choices : "", "hostport")) {
-            const char *c = v;
-            long port = 0;
-            while (*c && *c != ':')
-                c++;
-            if (*c == ':') {                    /* (a port: 1-65535, nothing after) */
-                for (c++; *c >= '0' && *c <= '9' && port <= 65535; c++)
-                    port = port * 10 + (*c - '0');
-                if (*c || port < 1 || port > 65535)
-                    return say(why, room, "a port is 1-65535, after the one colon", "", "");
-            }
-        }
-        return 0;
+        return cfg_check_class(k->choices ? k->choices : "line", v, why, room);
     case CFG_MODE: {
         long w = 0, h = 0, b = 0;
         const char *p = v;

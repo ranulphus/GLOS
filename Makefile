@@ -62,7 +62,8 @@ include config.mk
 -include config.local.mk
 
 DEV      := $(RETROGPU)/tools/dev
-CFG_SRCS := sdk/config/cfg.c sdk/config/tz.c sdk/config/region.c   # GLOS.CFG's schema, time zones and the region's formats, shared everywhere
+CFG_SRCS := sdk/config/cfg.c sdk/config/tz.c sdk/config/region.c sdk/config/mask.c   # GLOS.CFG's schema, time zones, the region's formats
+                                        # and templates (mask.c: parity plan V1), shared everywhere
 CP_SRCS := sdk/config/cp.c sdk/config/cp_tables.c       # DOS code pages (M10): libglos's and the host's
 .DEFAULT_GOAL := all
 
@@ -119,7 +120,7 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:ke
               ohci_test:kernel/drv/ohcitd.c ehci_test:kernel/drv/ehcitd.c ems_test:kernel/vm/ems.c vds_test:kernel/vm/vds.c usbser_test:kernel/drv/usbser.c line_test:kernel/drv/lineassign.c \
               cdda_test:kernel/drv/cdda.c cue_test:kernel/drv/cue.c \
               pcialloc_test:kernel/drv/pcialloc.c kslots_test:kernel/mm/kslots.c pstate_test:kernel/wm/pstate.c \
-              hwmon_test:kernel/drv/hwmchip.c
+              hwmon_test:kernel/drv/hwmchip.c mask_test:sdk/config/mask.c
 host-test:
 	$(Q)$(DEV) $(MAKE) -s host-test-run
 # N1a's FAT reader against mkfs.fat's, mtools' and fat_format's volumes (docs/v1/native-dos.md): fat-test alone.
@@ -673,6 +674,13 @@ build/ow/native/cfg_native.c: sdk/config/cfg.c tools/cfgstrip.py
 build/ow/native/cfg.obj: build/ow/native/cfg_native.c include/glos/config.h include/glos/tz.h
 	$(Q)echo "  WCC16   sdk/config/cfg.c (native, no labels)"
 	$(Q)$(NWCC) -isdk/config -fo=$@ $<
+# (templates, sdk/config/mask.c: parity plan V1. Built by the loader's compiler in the ordinary build, so that it
+# keeps to what 16-bit Open Watcom takes, but not linked: the loader asks nothing. SETUP links it at V5.)
+build/ow/native/mask.obj: sdk/config/mask.c include/glos/config.h
+	@mkdir -p $(dir $@)
+	$(Q)echo "  WCC16   $< (native, not linked)"
+	$(Q)$(NWCC) -za -fo=$@ $<
+all: build/ow/native/mask.obj
 build/ow/native/%.obj: loader/%.asm
 	@mkdir -p $(dir $@)
 	$(Q)echo "  WASM    $< (native)"

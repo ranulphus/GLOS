@@ -367,6 +367,52 @@ int main(void)
         r = kcfg_set("desktop", "colour", 0, why, sizeof why);
         CHECK(r == CFG_NOW && !strcmp(applied, "colour ffffffff"), "unset colour (the theme's): %d %s", r, applied);
     }
+    {                                           /* (parity plan V1) a class's check alone, as a form's field has it */
+        static const struct { const char *cls, *val; int ok; } C[] = {
+            { "host", "glos-pc", 1 }, { "host", "-pc", 0 }, { "host", "a b", 0 }, { "host", "a.b", 0 },
+            { "HOST", "Glos1", 1 }, { "hostport", "example.com:22", 1 }, { "hostport", "example.com", 1 },
+            { "hostport", "x:0", 0 }, { "hostport", "x:65536", 0 }, { "hostport", "x:22:2", 0 },
+            { "ipcidr", "192.168.1.50/24", 1 }, { "ipcidr", "dhcp", 1 }, { "ipcidr", "1.2.3", 0 },
+            { "ipaddr", "", 1 }, { "ipaddr", "10.0.0.1", 1 }, { "ipaddr", "10.0.0", 0 }, { "ipaddr", "10.0.0.256", 0 },
+            { "iplist", "1.1.1.1 8.8.8.8", 1 }, { "iplist", "1.1.1.1 8.8.8.8 9.9.9.9", 0 },
+            { "routes", "192.168.5.0/24 10.0.2.9", 1 }, { "routes", "192.168.5.1/24 10.0.2.9", 0 },
+            { "pciaddr", "01:00.0", 1 }, { "pciaddr", "1:00.0", 0 }, { "pciaddr", "auto", 1 },
+            { "page", "D800", 1 }, { "page", "B800", 0 }, { "ems", "4096", 1 }, { "ems", "100", 0 },
+            { "boot", "partition 2", 1 }, { "boot", "windows", 0 }, { "colour", "204060", 1 }, { "colour", "red", 0 },
+            { "tz", "UTC0", 1 }, { "tz", "GMT", 0 }, { "line", "any words at all", 1 }, { "line", "a\001b", 0 },
+            { "nonesuch", "x", 0 }, { "", "x", 0 },
+        };
+        int n = 0;
+        for (i = 0; i < sizeof C / sizeof *C; i++) {
+            why[0] = 0;
+            r = cfg_check_class(C[i].cls, C[i].val, why, sizeof why);
+            CHECK((r == 0) == C[i].ok && (r == 0 || why[0]), "cfg_check_class %s %s: %d (%s)", C[i].cls, C[i].val,
+                  r, why);
+        }
+        CHECK(cfg_check_class(NULL, "x", why, sizeof why) < 0 && !strcmp(why, "no such kind of value"),
+              "cfg_check_class with no class: %s", why);
+        CHECK(cfg_check_class("nonesuch", "x", why, sizeof why) < 0 && !strcmp(why, "no such kind of value"),
+              "cfg_check_class nonesuch: %s", why);
+        /* Every text setting's class is one cfg_check_class knows, and checks its default as cfg_check does; a
+           wrong value of each class gets the same reason both ways. */
+        for (i = 0; i < (unsigned)cfg_schema_n; i++) {
+            const struct cfg_key *k = &cfg_schema[i];
+            const char *cls = k->choices ? k->choices : "line";
+            char w2[160];
+            if (k->type != CFG_TEXT)
+                continue;
+            n++;
+            r = cfg_check(k, k->def, why, sizeof why);
+            CHECK(cfg_check_class(cls, k->def, w2, sizeof w2) == r, "[%s] %s: its class %s", k->section, k->key, cls);
+            CHECK(cfg_check_class(cls, "-\001", w2, sizeof w2) < 0 && strcmp(w2, "no such kind of value"),
+                  "[%s] %s: its class %s unknown (%s)", k->section, k->key, cls, w2);
+            if (k->min <= 2 && k->max >= 2) {   /* (its length allowed: the class's reason) */
+                CHECK(cfg_check(k, "-\001", why, sizeof why) < 0 && !strcmp(why, w2), "[%s] %s: %s vs %s",
+                      k->section, k->key, why, w2);
+            }
+        }
+        CHECK(n >= 20, "text settings: %d", n);
+    }
     printf("cfg_test: %d failures\n", fails);
     return fails != 0;
 }
