@@ -384,6 +384,7 @@ static int claim(const char *name, u16 base, int irq, struct pci_dev *d)
 {
     ne.name = name;
     ne.base = base;
+    ne.speed = 10;                              /* (the 8390's Ethernet: 10 Mbit/s alone) */
     if (reset() != 0 || setup() != 0) {
         kprintf("GLOS-NET refuse card=%s base=%x reason=no-response\n", name, base);
         return -1;

@@ -153,6 +153,33 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         r = give(tf, &q, size, b, (u32)i * sizeof *p, sizeof *p);
         break;
     }
+    case GLOS_STAT_SERVICE_LIST:                /* (2.33: kernel/core/services.c's table) */
+        n = services_list((struct glos_sys_service *)b, TEXT_ROOM / sizeof(struct glos_sys_service));
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_service), sizeof(struct glos_sys_service));
+        break;
+    case GLOS_STAT_NETIFS: {                    /* (2.33: the card, then the cable link, as NET STATE has them) */
+        struct glos_sys_netif *o = (struct glos_sys_netif *)b;
+        struct net_if k;
+        u32 kind = 0;
+        for (i = 0; i < 2; i++) {
+            if ((i == 0 ? net_if_info(&k) : slip_if_info(&k, &kind)) != 0)
+                continue;
+            memset(o, 0, sizeof *o);
+            o->size = sizeof *o;
+            put_str(o->name, sizeof o->name, i ? "cable" : k.card);
+            o->kind = i ? GLOS_NETIF_CABLE : strncmp(k.card, "usb", 3) ? GLOS_NETIF_CARD : GLOS_NETIF_USB;
+            if (!i)
+                memcpy(o->mac, k.mac, 6);
+            o->ip = k.ip, o->mask = k.mask, o->gateway = k.gw, o->dns = k.dns[0];
+            o->up = k.up;
+            o->rx_frames = k.rx, o->tx_frames = k.tx, o->rx_bytes = k.rx_bytes, o->tx_bytes = k.tx_bytes;
+            o->rx_errors = k.rx_errors, o->tx_errors = k.tx_errors, o->drops = k.drops;
+            o->io = k.io, o->irq = k.irq, o->speed = k.speed, o->duplex = k.duplex;
+            o++;
+        }
+        r = give(tf, &q, size, b, (u32)((char *)o - b), sizeof *o);
+        break;
+    }
     case GLOS_STAT_NET:
         n = net_stat(b, TEXT_ROOM, 0);
         r = give(tf, &q, size, b, n, 0);

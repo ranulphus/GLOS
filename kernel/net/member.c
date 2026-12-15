@@ -132,7 +132,7 @@ static void arp_say(u32 ip, const u8 *to_mac, u32 to_ip)
     if (to_mac)
         memcpy(f + 32, to_mac, 6);
     memcpy(f + 38, to_mac ? &to_ip : &ip, 4);
-    nic0->send(nic0, f, 60);
+    net_send(nic0, f, 60);
 }
 
 /* An IP packet out of the card as it is, to everyone or to its multicast group's Ethernet address. */
@@ -149,7 +149,7 @@ static void card_send_ip(const u8 *ip, u32 len)
     memcpy(f + 6, nic0->mac, 6);
     f[12] = 0x08, f[13] = 0x00;
     memcpy(f + 14, ip, len);
-    nic0->send(nic0, f, len + 14 < 60 ? 60 : len + 14);
+    net_send(nic0, f, len + 14 < 60 ? 60 : len + 14);
 }
 
 /* An IP packet down the cable as it is. */

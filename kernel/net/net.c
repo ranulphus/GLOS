@@ -385,7 +385,17 @@ static err_t link_out(struct netif *n, struct pbuf *p)
         mdns_watch(txbuf, len);
     if (!nic0)
         return ERR_IF;                          /* (a USB adapter pulled out: U10) */
-    return nic0->send(nic0, txbuf, len) == 0 ? ERR_OK : ERR_IF;
+    return net_send(nic0, txbuf, len) == 0 ? ERR_OK : ERR_IF;
+}
+
+int net_send(struct nic *c, const void *f, u32 len)
+{
+    if (c->send(c, f, len) != 0) {
+        c->tx_dropped++;
+        return -1;
+    }
+    c->tx_bytes += len;
+    return 0;
 }
 
 static err_t nif_init(struct netif *n)
@@ -405,6 +415,7 @@ static err_t nif_init(struct netif *n)
 void net_rx(struct nic *c, const u8 *f, u32 len)
 {
     struct pbuf *p;
+    c->rx_bytes += len;                         /* (its frames: the driver's count, each one passing here) */
     member_card_frame(f, len);                  /* (a cable's far PC that is this network's member: member.c) */
     p = pbuf_alloc(PBUF_RAW, (u16)len, PBUF_POOL);
     if (!p) {
@@ -674,6 +685,7 @@ static void mdns_ask(void)
     f[24] = (u8)(sum >> 8), f[25] = (u8)sum;
     mdns_asked = 1;
     net_rx(nic0, f, n);
+    nic0->rx_bytes -= n;                        /* (no frame of the card's) */
 }
 
 /* ---- /SELFTEST: TCP echo on port 7; the connection closes after a line */
@@ -979,6 +991,9 @@ int net_if_info(struct net_if *o)
         o->lease_left = used < o->lease ? o->lease - used : 0;
     }
     o->rx = nic0->rx_frames, o->tx = nic0->tx_frames, o->rx_errors = nic0->rx_errors, o->overruns = nic0->overruns;
+    o->rx_bytes = nic0->rx_bytes, o->tx_bytes = nic0->tx_bytes, o->drops = nic0->overruns + nic0->tx_dropped;
+    o->io = nic0->base, o->irq = nic0->irq ? nic0->irq : 0xFF;
+    o->speed = nic0->speed, o->duplex = nic0->duplex;
     return 0;
 }
 

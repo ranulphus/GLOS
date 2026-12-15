@@ -772,6 +772,7 @@ static void link_phy(void)
     }
     if (up != link_up || speed != link_speed || full != link_full) {
         link_up = up, link_speed = speed, link_full = full;
+        bge.speed = (u16)(up ? speed : 0), bge.duplex = (u8)(up ? (full ? 2 : 1) : 0);
         kprintf("GLOS-NET %s link=%s speed=%u %s\n", bge.name, up ? "up" : "down", (u32)speed, full ? "full" : "half");
     }
 }

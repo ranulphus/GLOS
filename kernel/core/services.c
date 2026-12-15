@@ -266,6 +266,29 @@ u32 services_stat(char *buf, u32 max)
     return n < max ? n : max;
 }
 
+/* (2.33) SYS STAT's SERVICE_LIST: a struct glos_sys_service each, up to max; how many. (GLOS_SVC_'s numbers are
+   S_WAIT to S_BAD's own.) */
+_Static_assert(S_WAIT == GLOS_SVC_WAITING && S_RUN == GLOS_SVC_RUNNING && S_OFF == GLOS_SVC_STOPPED
+               && S_BAD == GLOS_SVC_REFUSED, "GLOS_SVC_");
+u32 services_list(struct glos_sys_service *o, u32 max)
+{
+    u32 n = 0, i;
+    for (i = 0; i < SVC_MAX && n < max; i++) {
+        const struct svc *s = &svcs[i];
+        if (s->state == S_FREE)
+            continue;
+        memset(o, 0, sizeof *o);
+        o->size = sizeof *o;
+        strcpy(o->name, s->name);               /* (both 16) */
+        strncpy(o->command, s->cmd, sizeof o->command - 1);
+        o->state = s->state;
+        o->seq = s->state == S_RUN ? s->seq : 0;
+        o->restarts = s->restarts, o->code = s->code;
+        o++, n++;
+    }
+    return n;
+}
+
 /* glos services stop NAME (what 1), start NAME (2): 0, or -1 no such service. */
 int services_ask(const char *name, int what)
 {

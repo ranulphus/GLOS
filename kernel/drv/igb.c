@@ -120,8 +120,9 @@ static void link_say(void)
     if (s == link_was)
         return;
     link_was = s;
-    kprintf("GLOS-NET %s link=%s speed=%u %s\n", ig.name, (s & 2) ? "up" : "down",
-            !(s & 2) ? 0u : sp == 0 ? 10u : sp == 1 ? 100u : 1000u, (s & 1) ? "full" : "half");
+    ig.speed = (u16)(!(s & 2) ? 0u : sp == 0 ? 10u : sp == 1 ? 100u : 1000u);
+    ig.duplex = (u8)(!(s & 2) ? 0 : (s & 1) ? 2 : 1);
+    kprintf("GLOS-NET %s link=%s speed=%u %s\n", ig.name, (s & 2) ? "up" : "down", ig.speed, (s & 1) ? "full" : "half");
 }
 
 /* A PHY register through MDIC (the internal PHY at address 1): read (op 2) or written (op 1); -1 on an error or a

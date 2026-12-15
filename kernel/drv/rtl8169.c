@@ -91,9 +91,10 @@ static void link_say(void)                      /* the PHY's link (the 8169's PH
     if (s == link_was)
         return;
     link_was = s;
-    kprintf("GLOS-NET %s link=%s speed=%u %s\n", rtl.name, (s & 2) ? "up" : "down",
-            cplus ? 100u : (s & 0x10) ? 1000u : (s & 0x08) ? 100u : (s & 0x04) ? 10u : 0u,
-            cplus ? "full" : (s & 1) ? "full" : "half");
+    rtl.speed = (u16)(cplus ? 100u : !(s & 2) ? 0u : (s & 0x10) ? 1000u : (s & 0x08) ? 100u : (s & 0x04) ? 10u : 0u);
+    rtl.duplex = (u8)(!(s & 2) ? 0 : cplus || (s & 1) ? 2 : 1);
+    kprintf("GLOS-NET %s link=%s speed=%u %s\n", rtl.name, (s & 2) ? "up" : "down", rtl.speed,
+            rtl.duplex == 1 ? "half" : "full");
 }
 
 static void rings(void)                         /* every receive descriptor the card's; every transmit one ours */

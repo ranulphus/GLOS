@@ -29,6 +29,10 @@ struct nic {
                                            interrupt on a shared line, its own interrupts at once on again (net.c) */
     void (*irq_on)(struct nic *n);
     u32 rx_frames, tx_frames, rx_errors, overruns;
+    u32 rx_bytes, tx_bytes;             /* (2.33) the frames' bytes each way, and the frames the card wouldn't take */
+    u32 tx_dropped;                     /* (busy or broken): counted where they pass (net.c's net_rx, net_send) */
+    u16 speed;                          /* (2.33) its link's Mbit/s and duplex (1 half, 2 full), where its driver */
+    u8 duplex;                          /* knows them (it reads its PHY's result): else 0 */
 };
 
 extern struct nic *nic0;
@@ -57,6 +61,7 @@ void net_start(int selftest);           /* the net thread, once a card is claime
 int net_card_arrive(struct nic *n);
 void net_card_gone(struct nic *n, void (*release)(struct nic *n));
 void net_rx(struct nic *n, const u8 *frame, u32 len);
+int net_send(struct nic *n, const void *frame, u32 len);        /* a frame out of the card, counted: 0, or -1 */
 void net_irq(struct trapframe *tf);     /* the card's IRQ handler */
 void net_report(void);                  /* GLOS-NET counters, at leave */
 int net_address(char ip[16], const char **name);        /* 1 with DHCP's address and the PC's name; 0: none yet */
@@ -80,6 +85,8 @@ struct net_if {                         /* API 2.0's NET STATE: the interface as
     u32 ip, mask, gw, dns[2];           /* (as they are in memory) */
     u32 lease, lease_left;              /* seconds */
     u32 rx, tx, rx_errors, overruns;
+    u32 rx_bytes, tx_bytes, tx_errors, drops;   /* (2.33: SYS STAT's NETIFS) */
+    u32 io, irq, speed, duplex;         /* (irq FFh: none) */
 };
 int net_if_info(struct net_if *o);      /* 0, or -1 without a card */
 /* (C3a, net.c) The network commands' side: the card's interface as they show it (ipconf.h; 0, or -1 without a

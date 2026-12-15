@@ -52,6 +52,7 @@ static u8 frame[1600];
 static u32 flen;
 static u8 esc, bad;
 static u32 rx_packets, tx_packets, rx_bad, tx_dropped;
+static u32 rx_bytes, tx_bytes;          /* (2.33) the packets' bytes (PLIP: the frames'), as they are counted */
 static u8 asking, asked, member;        /* a client alone: DHCP runs on the cable; it has an address by it */
 static ip4_addr_t fixed_ip, fixed_mask, fixed_peer;
 
@@ -90,6 +91,7 @@ static err_t slip_out(struct netif *n, struct pbuf *p, const ip4_addr_t *to)
     b[k++] = END;
     line_write(lh, b, k);
     tx_packets++;
+    tx_bytes += p->tot_len;
     return ERR_OK;
 }
 
@@ -104,6 +106,7 @@ static err_t par_out(struct netif *n, struct pbuf *p)
         return ERR_MEM;
     }
     tx_packets++;
+    tx_bytes += len;
     return ERR_OK;
 }
 
@@ -159,6 +162,7 @@ static void deliver(void)
     }
     pbuf_take(p, frame, (u16_t)flen);
     rx_packets++;
+    rx_bytes += flen;
     if (sl.input(p, &sl) != ERR_OK)
         pbuf_free(p);
 }
@@ -186,6 +190,7 @@ void slip_turn(void)
             }
             pbuf_take(p, frame, (u16_t)n);
             rx_packets++;
+            rx_bytes += n;
             member_cable_frame(frame, n);       /* (the far PC a member of the card's network: member.c) */
             if (sl.input(p, &sl) != ERR_OK)
                 pbuf_free(p);
@@ -318,7 +323,7 @@ int slip_start(u32 r, u32 c, u32 baud, int alone)
     par = (u8)p;
     role = r, com = c & 15;
     flen = 0, esc = bad = 0;
-    rx_packets = tx_packets = rx_bad = tx_dropped = 0;
+    rx_packets = tx_packets = rx_bad = tx_dropped = rx_bytes = tx_bytes = 0;
     IP4_ADDR(&ip, 192, 168, 250, r == BI_CABLE_SERVER ? 1 : 2);
     IP4_ADDR(&peer, 192, 168, 250, r == BI_CABLE_SERVER ? 2 : 1);
     IP4_ADDR(&mask, 255, 255, 255, 252);
@@ -467,17 +472,24 @@ int slip_if_info(struct net_if *o, u32 *kind)
         struct plip_counts c;
         u32 lpt, irq;
         u16 base;
-        if (plip_info(&lpt, &base, &irq, &c) == 0)
+        if (plip_info(&lpt, &base, &irq, &c) == 0) {
             o->rx = c.rx, o->tx = c.tx, o->rx_errors = c.rx_errors + rx_bad;
+            o->tx_errors = c.tx_errors, o->drops = tx_dropped + c.rx_dropped + c.tx_dropped;
+            o->io = base, o->irq = irq ? irq : 0xFF;
+        }
     } else {
         struct uart_counts c;
         u16 base;
         u32 irq, baud;
         int fifo;
         o->rx = rx_packets, o->tx = tx_packets, o->rx_errors = rx_bad;
-        if (lh == LINE_CABLE && uart_info(&base, &irq, &baud, &fifo, &c) == 0)
+        o->drops = tx_dropped, o->irq = 0xFF;   /* (a USB adapter's line: no port, no IRQ of its own) */
+        if (lh == LINE_CABLE && uart_info(&base, &irq, &baud, &fifo, &c) == 0) {
             o->overruns = c.overruns;
+            o->drops += c.overruns + c.dropped, o->io = base, o->irq = irq;
+        }
     }
+    o->rx_bytes = rx_bytes, o->tx_bytes = tx_bytes;
     *kind = par ? 2 : 1;
     return 0;
 }
