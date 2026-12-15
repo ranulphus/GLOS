@@ -22494,6 +22494,9 @@ def shlib_case(profile, card):
         if checks["listen"]:
             for prog in ("SHLTEST.EXE", "APITEST.EXE"):     # (the system VM's: SHLMACH alone in a machine)
                 checks["pin-" + prog[:7].lower()] = pin_sysvm(agent, prog)
+            # (2026-12-15) Copies freed at their last user's end for the checks below (kept a while by default:
+            # glos shlib linger, the last block)
+            checks["linger-0"] = agent.ssh("glos shlib linger 0")[1].strip() == "shlib linger=0"
             # None loaded: INFO the file's; APITEST's MAP loads it, its end frees it.
             _, copies, _ = stat()
             checks["none-at-start"] = copies == []
@@ -22565,6 +22568,23 @@ def shlib_case(profile, card):
             checks["machine-load"] = "GLOS-NDOS start prog=SHLMACH.EXE" in t \
                 and len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 and len(lines(t, "GLOS-SHLIB map ")) == 1 \
                 and until(lambda: "GLOS-SHLIB free name=GUI" in since(mark), 30)
+            # (2026-12-15) Kept after its last user (glos shlib linger 30): APITEST mods twice, one load and two maps,
+            # no free between, the copy in memory with no users after; linger 0 again, and the next map frees it.
+            checks["linger-30"] = agent.ssh("glos shlib linger 30")[1].strip() == "shlib linger=30"
+            mark = len(agent.log())
+            apitest_mods("apitest-linger1", 1, True)
+            checks["linger-idle"] = until(lambda: "GLOS-SHLIB idle name=GUI" in since(mark), 30)
+            apitest_mods("apitest-linger2", 3, True)    # (FILE and LOADED: the kept copy has the file's stamp)
+            t = since(mark)
+            checks["linger-reuse"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
+                and len(lines(t, "GLOS-SHLIB map ")) == 2 and "GLOS-SHLIB free name=GUI" not in t
+            _, copies, _ = stat()
+            checks["linger-kept"] = copies is not None and len(copies) == 1 and copies[0][4] == "0"
+            notes.append("linger: copies=%r %r" % (copies, lines(t, "GLOS-SHLIB")))
+            mark = len(agent.log())
+            agent.ssh("glos shlib linger 0")
+            checks["linger-freed"] = until(lambda: "GLOS-SHLIB free name=GUI" in since(mark), 30) \
+                and stat()[1] == []
             # No file, none loaded: the stub's refusal and APITEST's NOT_FOUND.
             checks["ren-away2"] = agent.ssh("REN C:\\TEST\\GUI.SHL GUI.SAV")[0] == 0
             out = typed("C:\\TEST\\SHLTEST.EXE refused", "SHLTEST refused gui_init=-1", "no-file-stub")

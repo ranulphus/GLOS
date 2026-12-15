@@ -1890,7 +1890,8 @@ struct glos_mod_info {
     unsigned stamp;             /* -> its build's stamp: which copy it is */
     unsigned code, data, bss;   /* -> its parts' bytes: code, initialised data, zeroed data */
     unsigned exports, imports;  /* -> its jump table's slots, its import table's entries */
-    unsigned users;             /* -> programs mapping that copy now (0: none, or not in memory) */
+    unsigned users;             /* -> programs mapping that copy now (0: none, or not in memory; a copy GLOS keeps a
+                                   while after its last user has none) */
     unsigned copies;            /* -> copies of the library in memory, all versions (an older one stays while
                                    programs started before an update use it) */
 };

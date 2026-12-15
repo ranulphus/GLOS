@@ -35,6 +35,7 @@ struct shlib {
     char name[GLOS_SHL_NAME_LEN + 1];
     u8 published;                               /* on the list; else a load's own, its context's */
     u32 users;                                  /* contexts mapping it */
+    u32 idle_since;                             /* the tick its last user went, | 1 (kept: shlib_drop); 0 in use */
     u32 ncode, ninit;                           /* its frames: the code's, then the initialised data's */
     u32 frame[];
 };
@@ -42,6 +43,24 @@ struct shlib {
 static struct shlib *copies;                    /* the published ones, the newest first */
 
 static u32 pages(u32 bytes) { return (bytes + 4095) >> 12; }
+
+/* (2026-12-15, the Desktop session's S3) A copy kept a while after its last user unmapped it, and mapped again from
+   memory: a lone app started again and again (CALC, GUITESTS until S8 puts Files on the toolkit) loaded GUI.SHL each
+   time, 12 ms on bf6 from the cache but 211 to 419 ms on the 486. Safe to keep: its users share only the code, read
+   only; each context's data is its own, filled from the copy's frames, which nobody writes. linger_s seconds (glos
+   shlib linger N; 0: freed at once, as before); not kept when memory is short at the unmap. Freed when its time is
+   up, at the next MAP or unmap (nothing waits on a timer for it), or when a newer stamp of it is loaded, or when a
+   load finds memory short. */
+static u32 linger_s = 30;
+
+static void expire(int all, const char *name, u32 stamp);
+
+void shlib_linger_set(u32 s)                    /* (kept copies past the new time freed now: a thread's call) */
+{
+    linger_s = s > 3600 ? 3600 : s;
+    expire(0, 0, 0);
+}
+u32 shlib_linger(void) { return linger_s; }
 
 /* ---- the copies */
 
@@ -62,6 +81,8 @@ static struct shlib *copy_new(const struct glos_shl_header *h, const char *name)
     struct shlib *s;
     u8 *p;
 
+    if (mm_avail_frames() <= n + KEEP)
+        expire(1, 0, 0);                        /* (the kept copies first) */
     if (mm_avail_frames() <= n + KEEP || !(s = kmalloc(sizeof *s + n * 4)))
         return 0;
     memset(s, 0, sizeof *s + n * 4);
@@ -91,10 +112,32 @@ static struct shlib *find(const char *name, u32 stamp)
     return s;
 }
 
+/* The kept copies whose time is up (all: every kept one; name: also its kept ones of another stamp), freed. */
+static void expire(int all, const char *name, u32 stamp)
+{
+    for (;;) {
+        struct shlib *s, **pp, *gone = 0;
+        u32 f = irq_save(), now = timer_ticks();
+        for (pp = &copies; (s = *pp) != 0; pp = &s->next)
+            if (!s->users && s->idle_since && (all || (s32)(now - s->idle_since) >= (s32)(linger_s * 1024u)
+                                               || (name && !strcmp(s->name, name) && s->h.stamp != stamp))) {
+                *pp = s->next;
+                gone = s;
+                break;
+            }
+        irq_restore(f);
+        if (!gone)
+            return;
+        kprintf("GLOS-SHLIB free name=%s ver=%u.%u idle=%us\n", gone->name, gone->h.major, gone->h.minor,
+                (s32)(now - gone->idle_since) > 0 ? (now - gone->idle_since) / 1024u : 0);
+        copy_free(gone);
+    }
+}
+
 void shlib_drop(struct dpmi_ctx *c)
 {
     struct shlib *s = c->shlib, **pp;
-    u32 f;
+    u32 f, room = mm_avail_frames();
 
     if (!s)
         return;
@@ -103,6 +146,14 @@ void shlib_drop(struct dpmi_ctx *c)
     f = irq_save();
     if (s->published && --s->users) {
         irq_restore(f);
+        return;
+    }
+    if (s->published && linger_s && room > s->ncode + s->ninit + 4 * KEEP) {
+        s->idle_since = timer_ticks() | 1;      /* (kept: its next MAP maps it from memory; |1 may be a tick ahead:
+                                                   expire's differences are signed) */
+        irq_restore(f);
+        kprintf("GLOS-SHLIB idle name=%s ver=%u.%u linger=%u\n", s->name, s->h.major, s->h.minor, linger_s);
+        expire(0, 0, 0);
         return;
     }
     for (pp = &copies; *pp; pp = &(*pp)->next)
@@ -314,9 +365,11 @@ static int map_call(struct trapframe *tf)
             memcpy(have, "none", 5);
         return refuse(tf, e, why, need, have);
     }
+    expire(0, 0, 0);                            /* (kept copies whose time is up) */
     fl = irq_save();
     if ((s = find(name, h.stamp)) != 0) {       /* in memory: this context one of its users from now */
         s->users++;
+        s->idle_since = 0;                      /* (a kept one in use again) */
         dctx->shlib = s;
     }
     irq_restore(fl);
@@ -340,6 +393,7 @@ static int map_call(struct trapframe *tf)
         fl = irq_save();
         if ((s = find(name, h.stamp)) != 0) {   /* (another load of it finished first: that one, ours freed) */
             s->users++;
+            s->idle_since = 0;
         } else {
             s = mine;
             s->published = 1;
@@ -351,9 +405,11 @@ static int map_call(struct trapframe *tf)
         irq_restore(fl);
         if (s != mine)
             copy_free(mine);
-        else
+        else {
             kprintf("GLOS-SHLIB load name=%s ver=%u.%u stamp=%08x pages=%u ms=%u\n", name, h.major, h.minor, h.stamp,
                     s->ncode + s->ninit, (t * 125) >> 7);
+            expire(0, name, h.stamp);           /* (a kept copy of an older stamp: never mapped again) */
+        }
     }
     if ((e = lin_shared(lin, s->frame, s->ncode, s->frame + s->ncode, s->ninit, pages(h.data + h.bss))) != 0) {
         shlib_drop(dctx);

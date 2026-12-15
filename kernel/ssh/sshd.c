@@ -4403,6 +4403,26 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 kfree(b);
             ssh_chan_exit(ch, b ? 0 : 1);
         }
+    } else if (!strcmp(cmd, "glos shlib linger") || !strncmp(cmd, "glos shlib linger ", 18)) {
+        /* glos shlib linger [N] (2026-12-15): a shared library's copy kept N seconds after its last user (30; 0 freed
+           at once; at most 3600), for this start of GLOS (dpmi/shlib.c) */
+        const char *q = cmd + 17;
+        int n = 0, bad = 0;
+        char t[48];
+        if (*q == ' ') {
+            q++;
+            if (number(&q, &n) != 0 || *q || n < 0 || n > 3600)
+                bad = 1;
+            else
+                shlib_linger_set((u32)n);
+        }
+        if (bad) {
+            say(ch, 1, "glos shlib linger: N is 0 to 3600 seconds\n");
+        } else {
+            ksnprintf(t, sizeof t, "shlib linger=%u\n", shlib_linger());
+            say(ch, 0, t);
+        }
+        ssh_chan_exit(ch, bad);
     } else if (!strcmp(cmd, "glos desk bench") || !strncmp(cmd, "glos desk bench ", 16)) {
         /* glos desk bench [N] (2026-12-13): the whole desktop drawn N times (20) with effects off and on, timed */
         const char *q = cmd + 15;
