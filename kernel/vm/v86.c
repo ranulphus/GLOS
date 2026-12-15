@@ -1554,6 +1554,30 @@ void vm_int10_hook(int on)
     }
 }
 
+/* (2026-12-14, bench A) The stub's own INT 10h with no console job's hook armed: reached through a vector that still
+   points here (one of GLOS's taken for a program's), reflected through the vector it would come back here for ever,
+   its frames down the stack over DOS's low memory (TERM's first ROM-font call: the system VM spinning, then "no low
+   memory"). On to the BIOS's as it was, or none. Kept out of soft_int, the path every INT takes (cold: its code
+   off the hot layout). */
+static __attribute__((noinline, cold)) void int10_loop(struct trapframe *tf, u32 next, u32 ax)
+{
+    static u8 said;
+    if (!said++)
+        kprintf("GLOS-WARN int10-loop psp=%04x ax=%04x: the stub's INT 10h unhooked, on to %08x\n",
+                vm_current_psp(), ax, int10_was);
+    if (!int10_was || int10_was == ((u32)vm.loader_cs << 16 | STUB_INT10)) {
+        tf->eip = next;                         /* (nothing to go on to: its IRET returns, the call unanswered) */
+        return;
+    }
+    push16(tf, flags_image(tf));
+    push16(tf, tf->cs);
+    push16(tf, next);
+    current->vif = 0;
+    tf->eflags &= ~(FL_TF | FL_AC);
+    tf->cs = int10_was >> 16;
+    tf->eip = int10_was & 0xFFFF;
+}
+
 /* (#87, 2026-12-13, the power-management plan: an idling DOS program's CPU let rest) An empty INT 16h AH=01h/11h
    (the BIOS's buffer empty: 41Ah = 41Ch): after IDLE_POLLS of them within one of the timer's ticks, a program idling
    on the keyboard, the VM waits for the next tick or anything for it (vm_idle), so that GLOS's idle thread halts the
@@ -1688,25 +1712,7 @@ static void soft_int(struct trapframe *tf, u8 n, u32 next, u32 at)
             return;
         }
         if ((tf->cs & 0xFFFF) == vm.loader_cs && ((next - 2) & 0xFFFF) == STUB_INT10) {
-            /* (2026-12-14, bench A) The stub's own INT 10h with no console job's hook armed: reached through a
-               vector that still points here (one of GLOS's taken for a program's), reflected through the vector
-               it would come back here for ever, its frames down the stack over DOS's low memory (TERM's first
-               ROM-font call: the system VM spinning, then "no low memory"). On to the BIOS's as it was, or none. */
-            static u8 said;
-            if (!said++)
-                kprintf("GLOS-WARN int10-loop psp=%04x ax=%04x: the stub's INT 10h unhooked, on to %08x\n",
-                        vm_current_psp(), ax, int10_was);
-            if (!int10_was || int10_was == ((u32)vm.loader_cs << 16 | STUB_INT10)) {
-                tf->eip = next;                 /* (nothing to go on to: its IRET returns, the call unanswered) */
-                return;
-            }
-            push16(tf, flags_image(tf));
-            push16(tf, tf->cs);
-            push16(tf, next);
-            current->vif = 0;
-            tf->eflags &= ~(FL_TF | FL_AC);
-            tf->cs = int10_was >> 16;
-            tf->eip = int10_was & 0xFFFF;
+            int10_loop(tf, next, ax);           /* (rare: out of soft_int's hot path) */
             return;
         }
         break;
