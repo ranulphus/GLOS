@@ -58,6 +58,10 @@ struct gui_ext {
     unsigned char touched;              /* (V3) its value has changed (GUI_ON_CHANGE, _SELECT): checked as it is left */
     char *status_was;                   /* (V3, a status bar's) its text before a mark's reason was put there ... */
     char *status_put;                   /* ... and the reason put there (NULL: none) */
+    struct gfx_rect outer;              /* (S2, while edged) its whole rectangle, as its parent placed it */
+    unsigned char edged;                /* (S2) 1: its style has a border or padding, and w->r is what is inside them
+                                           (gui_place's) */
+    unsigned char border, bw;           /* (S2, while edged) its border's kind (GUI_BORDER_) and width */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -100,6 +104,31 @@ void gui_style_rebase(void);                    /* (core.c) gui_theme read again
 void gui_style_sweep(struct gui_window *win);   /* (redraw's) widgets whose style changed: damaged, laid out again */
 void gui_style_drop(struct gui_widget *w);      /* (destroy's) its style let go of */
 int gui_style_sets(const struct gui_widget *w, int role);      /* its own style sets that role */
+/* (S2) The edges, from a widget's own style (geometry and its ground: nothing inherits them, no scope writes them).
+   gui_style_grow, gui_style_inset (w->ext->style set) and gui_style_margins, gui_style_clear (w->ext set) are
+   core.c's; GUI_MARGINS and GUI_CLEAR test ext first (the one test a widget with none pays). */
+void gui_style_grow(const struct gui_widget *w, int *pw, int *ph);    /* (gui_measure) its border and padding added */
+void gui_style_inset(struct gui_widget *w);     /* (gui_place) w->r inside its border and padding, its whole kept */
+int gui_style_margins(const struct gui_widget *w, int m[4]);   /* left, top, right, bottom: 1 if any */
+int gui_style_clear(const struct gui_widget *w);       /* transparent: its ground left */
+void gui_style_border_draw(const struct gui_widget *w, struct gfx_surface *s);  /* (draw_tree) at its edge */
+#define GUI_MARGINS(w, m) ((w)->ext && gui_style_margins((w), (m)))
+/* (S2) A styled widget's path kept out of line, so that the unstyled tree's hot functions (draw_tree's recursion,
+   hit's, a box's layout) keep their size and their frames: the one test is all they pay (measured: the parity plan's
+   As built (S2)). */
+#define GUI_APART __attribute__((noinline))
+#define GUI_CLEAR(w) ((w)->ext && gui_style_clear(w))
+/* (a class's draw) r, a rectangle on w's own (its ground's, its frame's), its sides on w->r's moved out over w's
+   padding to its border, and the surface's clip widened with it, so that its ground and frame reach w's edge: 1 if
+   the class draws its own frame there (the theme's border); 0 if a style's border is drawn round it instead (the
+   class fills its ground, with no frame of its own). 1, r as it was, for a widget with no edges. */
+int gui_own_edge(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect *r);
+void gui_field_edge(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *r, int enabled, int over);
+                                                /* (draw.c) gui_draw_field on r as w's own: framed unless its style
+                                                   has a border of its own; over 1, over its padding too (r's sides on
+                                                   w->r's: a field's; 0: a list's, its scroll bar at its side) */
+void gui_draw_box_edge(struct gfx_surface *s, const struct gfx_rect *r, int pressed);  /* (draw.c) gui_draw_box's
+                                                   edge alone, its ground left (a transparent button's) */
 int gui_event_to(struct gui_widget *w, struct gui_ev *e);      /* (core.c) e to w's class, in w's scope: 1 taken */
 struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
     unsigned entered;                           /* styled widgets' scopes put in force */

@@ -295,7 +295,8 @@ static void bar_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct gui_menubar *b = (struct gui_menubar *)w;
     int i;
-    gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h - 1, GUI_FACE);
+    if (!GUI_CLEAR(w))                          /* (transparent: its parent's ground, parity plan S2) */
+        gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h - 1, GUI_FACE);
     gfx_fill(s, w->r.x, w->r.y + w->r.h - 1, w->r.w, 1, GUI_LINE);
     for (i = 0; i < b->n; i++) {
         int x = title_x(b, i), tw = gui_text_w(gui_font, b->menus[i]->title);

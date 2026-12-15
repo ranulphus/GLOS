@@ -26,7 +26,7 @@ static void label_draw(struct gui_widget *w, struct gfx_surface *s)
     struct label *l = (struct label *)w;
     int tw = gui_text_w(l->font, gui_get_text(w)), x = w->r.x, pad = l->boxed ? 6 : 0;
     if (l->boxed)
-        gui_draw_field(s, &w->r, 1);
+        gui_field_edge(w, s, &w->r, 1, 1);
     if (l->align == 0)
         x += (w->r.w - tw) / 2;
     else if (l->align > 0)
@@ -84,15 +84,21 @@ static void button_measure(struct gui_widget *w, int *pw, int *ph)
 static void button_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct button *b = (struct button *)w;
-    struct gfx_rect r = w->r;
-    int pressed = b->down && b->inside, on = !(w->flags & GUI_DISABLED);
+    struct gfx_rect r = w->r, f = w->r;        /* (its text's; its ground's and bevel's, over its padding: S2) */
+    int pressed = b->down && b->inside, on = !(w->flags & GUI_DISABLED), clear = GUI_CLEAR(w);
     int tw = gui_text_w(gui_font, gui_get_text(w));
-    gfx_fill(s, r.x, r.y, r.w, r.h, GUI_FACE);
+    gui_own_edge(w, s, &f);                     /* (a style's border is round its bevel: its look is its own) */
+    if (!clear)                                 /* (transparent: its bevel on its parent's ground) */
+        gfx_fill(s, f.x, f.y, f.w, f.h, GUI_FACE);
     if (w->flags & GUI_DEFAULT) {               /* (the default: a second line round it) */
-        gui_frame(s, &r, GUI_LINE);
+        gui_frame(s, &f, GUI_LINE);
         r.x++, r.y++, r.w -= 2, r.h -= 2;
+        f.x++, f.y++, f.w -= 2, f.h -= 2;
     }
-    gui_draw_box(s, &r, GUI_FACE, pressed);
+    if (clear)
+        gui_draw_box_edge(s, &f, pressed);
+    else
+        gui_draw_box(s, &f, GUI_FACE, pressed);
     gui_draw_text(s, r.x + (r.w - tw) / 2 + pressed, r.y + (r.h - gui_font->height) / 2 + pressed, gui_font,
                   gui_get_text(w), on ? GUI_TEXT : GUI_DIM);
     if (gui_is_focus(w)) {
@@ -292,20 +298,31 @@ void gui_set_checked(struct gui_widget *w, int on)
 
 /* ---- forms: rows of a label and a box */
 
+/* (parity plan S2) A cell's margins round it, as a box adds them: its column as wide as its widest with them, its row
+   as tall; the cell placed inside them. */
+static void cell_margins(struct gui_widget *c, int m[4])
+{
+    if (!GUI_MARGINS(c, m))
+        m[0] = m[1] = m[2] = m[3] = 0;
+}
+
 static void form_measure(struct gui_widget *w, int *pw, int *ph)
 {
     struct gui_widget *c;
-    int lw = 0, fw = 0, h = 0, n = 0, a, b;
+    int lw = 0, fw = 0, h = 0, n = 0, a, b, ml[4], mf[4];
     for (c = w->first; c && c->next; c = c->next->next) {
         if (c->next->flags & GUI_HIDDEN)
             continue;
+        cell_margins(c, ml);
+        cell_margins(c->next, mf);
         gui_measure(c, &a, &b);
-        if (a > lw)
-            lw = a;
+        if (a + ml[0] + ml[2] > lw)
+            lw = a + ml[0] + ml[2];
         gui_measure(c->next, &a, &b);
-        if (a > fw)
-            fw = a;
-        h += b > gui_font->height ? b : gui_font->height;
+        if (a + mf[0] + mf[2] > fw)
+            fw = a + mf[0] + mf[2];
+        b += mf[1] + mf[3];
+        h += b > gui_font->height + ml[1] + ml[3] ? b : gui_font->height + ml[1] + ml[3];
         n++;
     }
     *pw = lw + GUI_GAP * 2 + fw;
@@ -315,23 +332,28 @@ static void form_measure(struct gui_widget *w, int *pw, int *ph)
 static void form_layout(struct gui_widget *w)
 {
     struct gui_widget *c;
-    int lw = 0, a, b, y = w->r.y;
+    int lw = 0, a, b, y = w->r.y, ml[4], mf[4];
     for (c = w->first; c && c->next; c = c->next->next) {
+        cell_margins(c, ml);
         gui_measure(c, &a, &b);
-        if (a > lw)
-            lw = a;
+        if (a + ml[0] + ml[2] > lw)
+            lw = a + ml[0] + ml[2];
     }
     for (c = w->first; c && c->next; c = c->next->next) {
-        int h;
+        int h, fh;
         if (c->next->flags & GUI_HIDDEN) {
             c->flags |= GUI_HIDDEN;
             continue;
         }
         c->flags &= ~GUI_HIDDEN;
+        cell_margins(c, ml);
+        cell_margins(c->next, mf);
         gui_measure(c->next, &a, &b);
-        h = b > gui_font->height ? b : gui_font->height;
-        gui_place(c, w->r.x, y, lw, h);
-        gui_place(c->next, w->r.x + lw + GUI_GAP * 2, y, w->r.w - lw - GUI_GAP * 2, h);
+        fh = b + mf[1] + mf[3];
+        h = fh > gui_font->height + ml[1] + ml[3] ? fh : gui_font->height + ml[1] + ml[3];
+        gui_place(c, w->r.x + ml[0], y + ml[1], lw - ml[0] - ml[2], h - ml[1] - ml[3]);
+        gui_place(c->next, w->r.x + lw + GUI_GAP * 2 + mf[0], y + mf[1], w->r.w - lw - GUI_GAP * 2 - mf[0] - mf[2],
+                  h - mf[1] - mf[3]);
         y += h + GUI_GAP;
     }
 }
@@ -367,10 +389,25 @@ static void group_layout(struct gui_widget *w)
 
 static void group_draw(struct gui_widget *w, struct gfx_surface *s)
 {
-    int top = w->r.y + gui_bold->height / 2, tw = gui_text_w(gui_bold, gui_get_text(w));
-    gfx_frame(s, w->r.x, top, w->r.w, w->r.h - (top - w->r.y), GUI_LINE);
-    gfx_fill(s, w->r.x + 6, w->r.y, tw + 6, gui_bold->height, GUI_FACE);
-    gui_draw_text(s, w->r.x + 9, w->r.y, gui_bold, gui_get_text(w), GUI_TEXT);
+    struct gfx_rect g = w->r;
+    int own = gui_own_edge(w, s, &g), top, tw = gui_text_w(gui_bold, gui_get_text(w));
+    top = g.y + gui_bold->height / 2;
+    if (!own) {                                 /* (S2: a style's border round it, in place of its frame) */
+        gui_draw_text(s, g.x + 9, g.y, gui_bold, gui_get_text(w), GUI_TEXT);
+        return;
+    }
+    if (GUI_CLEAR(w)) {                         /* (transparent: the frame's top stops either side of the title) */
+        int x0 = g.x + 6, x1 = g.x + 12 + tw;
+        gfx_fill(s, g.x, top, x0 - g.x, 1, GUI_LINE);
+        gfx_fill(s, x1, top, g.x + g.w - x1, 1, GUI_LINE);
+        gfx_fill(s, g.x, top, 1, g.h - (top - g.y), GUI_LINE);
+        gfx_fill(s, g.x + g.w - 1, top, 1, g.h - (top - g.y), GUI_LINE);
+        gfx_fill(s, g.x, g.y + g.h - 1, g.w, 1, GUI_LINE);
+    } else {
+        gfx_frame(s, g.x, top, g.w, g.h - (top - g.y), GUI_LINE);
+        gfx_fill(s, g.x + 6, g.y, tw + 6, gui_bold->height, GUI_FACE);
+    }
+    gui_draw_text(s, g.x + 9, g.y, gui_bold, gui_get_text(w), GUI_TEXT);
 }
 
 static const struct gui_class group_class = { "group", 0, group_draw, NULL, group_measure, group_layout, NULL };
@@ -527,7 +564,8 @@ static void status_draw(struct gui_widget *w, struct gfx_surface *s)
     int right, i, ty = w->r.y + 1 + (w->r.h - 1 - gui_font->height) / 2;
     gui_grip_cut(w->win, &room);                /* (its sections short of the window's size grip) */
     right = room.x + room.w;
-    gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_FACE);
+    if (!GUI_CLEAR(w))                          /* (transparent: its parent's ground, S2) */
+        gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h, GUI_FACE);
     gfx_fill(s, w->r.x, w->r.y, w->r.w, 1, GUI_LINE);
     for (i = t->n; i >= 1; i--) {               /* from the right end */
         int x = right - t->sec[i].width, tx = x + 6;
@@ -1184,7 +1222,8 @@ static void tabs_draw(struct gui_widget *w, struct gfx_surface *s)
         }
         return;
     }
-    gfx_fill(s, w->r.x, w->r.y, w->r.w, room, GUI_FACE);
+    if (!GUI_CLEAR(w))                          /* (the strip; transparent: its parent's ground, S2) */
+        gfx_fill(s, w->r.x, w->r.y, w->r.w, room, GUI_FACE);
     gfx_frame(s, w->r.x, w->r.y + room - 1, w->r.w, w->r.h - room + 1, GUI_LINE);
     for (c = w->first; c && i < TABS_MAX; c = c->next, i++) {
         int on = i == t->at, y = r[i].y + (on ? 0 : 3);

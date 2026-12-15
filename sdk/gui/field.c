@@ -158,7 +158,7 @@ static void field_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gfx_rect in = { w->r.x + 1, w->r.y + 1, w->r.w - 2 - f->btn - mk, w->r.h - 2 }, clip = s->clip;
     f_visible(f);
     x0 = w->r.x + 4 - f_width(f, f->off);
-    gui_draw_field(s, &w->r, on);
+    gui_field_edge(w, s, &w->r, on, 1);         /* (over its padding to its edge: parity plan S2) */
     gfx_clip(s, &in);
     if (focus && a != b)
         gfx_fill(s, x0 + f_width(f, a), y, f_width(f, b) - f_width(f, a), gui_font->height, GUI_CHOSEN);
@@ -1294,7 +1294,7 @@ static void editor_draw(struct gui_widget *w, struct gfx_surface *s)
             e->top = e_row_of(e, e->caret) - shown / 3 > 0 ? e_row_of(e, e->caret) - shown / 3 : 0;
     }
     e_bars(e);
-    gui_draw_field(s, &frame, on);
+    gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
     gfx_rect_cut(&in, &clip);
     gfx_clip(s, &in);
     total = e_total_rows(e);

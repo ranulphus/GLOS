@@ -316,8 +316,8 @@ void gui_remove(struct gui_widget *w);  /* gone, with its children */
 void gui_clear(struct gui_widget *w);   /* its children gone */
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size);
 
-/* ---- styles (docs/v1/toolkit-parity-plan.md 6, step S1; docs/v1/toolkit-2.md, "Styles"): a partial theme for a
-   widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
+/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1 and S2; docs/v1/toolkit-2.md, "Styles"): a partial theme
+   for a widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
      - colours by role: another role's (GUI_STYLE_ROLE(r): it follows the theme as it changes), or a colour of its
        own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
        own colours give way to the theme's roles; the roles it names still apply;
@@ -349,6 +349,31 @@ void gui_set_style(struct gui_widget *w, struct gui_style *s); /* (new function)
 struct gui_style *gui_own_style(struct gui_widget *w);         /* (new function) a style of w's alone, made at the
                                            first call (a copy of the one it shares, if any): w's, not the caller's to
                                            let go of (NULL: no memory) */
+/* (parity plan S2) A style's edges and ground. Its own (none is inherited), and in pixels:
+     - a border at the widget's edge, in place of its class's own frame (a field's or a list's line, a group's
+       frame, a boxed label's): GUI_BORDER_THEME the class's own, as without a style (a box, a label, an image view:
+       none); _NONE none (a grid's editor); _LINE a line in GLOS_ROLE_LINE's colour (the style's, if it sets it);
+       _SUNKEN and _RAISED two pixels of 3D (the theme's shade and light, line and face). A button keeps its bevel,
+       the border round it;
+     - padding inside the border, added to the widget's measured size: its class draws, lays out and is told of the
+       mouse in what is inside it (w->r, from the next layout), and the ground of a box, a button, a field or a group
+       (its frame) reaches the border over it; the classes with no ground of their own (a label, a check box), lists
+       and image views show their parent's there;
+     - a margin outside the widget, added by the box or form it is in (a vbox, an hbox, gui_form's rows), to the box's
+       gap and pad; other containers (tabs, a split, a scrolling area's own child) leave it;
+     - transparent: the widget leaves its ground (the parent's shows beneath, drawn first): a box, a button (its bevel
+       on the parent's ground), a group's title, the tabs' strip, the status bar, the menu bar, the toolbar, the tour's
+       bubble. Fields and lists keep theirs.
+   Each returns 0, or -1 for a kind or a size it can't have (pixels 0 to 255). */
+#define GUI_BORDER_THEME  0
+#define GUI_BORDER_NONE   1
+#define GUI_BORDER_LINE   2
+#define GUI_BORDER_SUNKEN 3
+#define GUI_BORDER_RAISED 4
+int gui_style_border(struct gui_style *s, int kind);    /* (new function) GUI_BORDER_ */
+int gui_style_padding(struct gui_style *s, int left, int top, int right, int bottom);  /* (new function) */
+int gui_style_margin(struct gui_style *s, int left, int top, int right, int bottom);   /* (new function) */
+int gui_style_transparent(struct gui_style *s, int on); /* (new function) 1: its ground left; 0: filled again */
 
 /* ---- containers */
 struct gui_widget *gui_vbox(struct gui_widget *parent, int gap, int pad);

@@ -79,7 +79,8 @@ static void frame_draw(struct gui_widget *w, struct gfx_surface *s)     /* the b
 {
     struct gfx_rect r = w->r;
     int i, m = T.tab_at;
-    gfx_fill(s, r.x, r.y, r.w, r.h, GUI_FACE);
+    if (!GUI_CLEAR(w))                          /* (transparent: what is beneath, parity plan S2) */
+        gfx_fill(s, r.x, r.y, r.w, r.h, GUI_FACE);
     if (T.side == 0)
         r.y += TAB, r.h -= TAB;
     else if (T.side == 1)

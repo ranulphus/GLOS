@@ -319,7 +319,7 @@ static int usable(struct gui_widget *w)
 void gui_damage(struct gui_widget *w)
 {
     if (w && w->win)
-        gui_damage_rect(w->win, &w->r);
+        gui_damage_rect(w->win, w->ext && w->ext->edged ? &w->ext->outer : &w->r);  /* (its border, padding too) */
 }
 
 void gui_damage_rect(struct gui_window *win, const struct gfx_rect *r)
@@ -458,15 +458,18 @@ void gui_measure(struct gui_widget *w, int *pw, int *ph)
         *pw = *ph = 0;
         return;
     }
-    if (w->cls->measure) {
-        if (gui_style_live) {                   /* (a style's scope: its font measured with) */
+    if (gui_style_live) {                       /* (a style's scope: its font measured with; its border and padding
+                                                   added, parity plan S2) */
+        if (w->cls->measure) {
             struct gui_scope sc;
             gui_scope_enter(w, &sc);
             w->cls->measure(w, &mw, &mh);
             gui_scope_leave(&sc);
-        } else {
-            w->cls->measure(w, &mw, &mh);
         }
+        if (w->ext && w->ext->style)
+            gui_style_grow(w, &mw, &mh);
+    } else if (w->cls->measure) {
+        w->cls->measure(w, &mw, &mh);
     }
     *pw = w->pw > 0 ? w->pw : mw;
     *ph = w->ph > 0 ? w->ph : mh;
@@ -475,29 +478,35 @@ void gui_measure(struct gui_widget *w, int *pw, int *ph)
 void gui_place(struct gui_widget *w, int x, int y, int cw, int ch)
 {
     w->r.x = x, w->r.y = y, w->r.w = cw, w->r.h = ch;
-    if (w->cls->layout) {
-        if (gui_style_live) {
+    if (gui_style_live) {
+        if (w->ext && w->ext->style)            /* (S2: w->r inside its border and padding, its whole kept) */
+            gui_style_inset(w);
+        if (w->cls->layout) {
             struct gui_scope sc;
             gui_scope_enter(w, &sc);
             w->cls->layout(w);
             gui_scope_leave(&sc);
-        } else {
-            w->cls->layout(w);
         }
+    } else if (w->cls->layout) {
+        w->cls->layout(w);
     }
 }
 
 /* ---- boxes */
 
+/* (parity plan S2) A child's margins, left, top, right, bottom, are added round it: to the box's gap between it and
+   the next, to its pad at the ends and the sides. */
 static void box_measure(struct gui_widget *w, int *pw, int *ph)
 {
     struct gui_box *b = (struct gui_box *)w;
     struct gui_widget *c;
-    int along = 0, across = 0, n = 0, cw, chh;
+    int along = 0, across = 0, n = 0, cw, chh, m[4];
     for (c = w->first; c; c = c->next) {
         if (c->flags & GUI_HIDDEN)
             continue;
         gui_measure(c, &cw, &chh);
+        if (GUI_MARGINS(c, m))
+            cw += m[0] + m[2], chh += m[1] + m[3];
         if (b->vertical) {
             along += chh;
             if (cw > across)
@@ -517,17 +526,34 @@ static void box_measure(struct gui_widget *w, int *pw, int *ph)
         *pw = along + 2 * b->pad, *ph = across + 2 * b->pad;
 }
 
+/* (box_layout's) c placed with its margins round the place it is given: pos, past it and the gap, returned. */
+static GUI_APART int place_in_margins(struct gui_widget *w, struct gui_widget *c, int pos, int size, int across,
+                                      const int m[4])
+{
+    struct gui_box *b = (struct gui_box *)w;
+    int a = b->vertical ? m[1] : m[0], z = b->vertical ? m[3] : m[2];
+    int s = b->vertical ? m[0] : m[1], e = b->vertical ? m[2] : m[3];
+    int room = across - s - e > 0 ? across - s - e : 0;
+    if (b->vertical)
+        gui_place(c, w->r.x + b->pad + s, w->r.y + pos + a, room, size);
+    else
+        gui_place(c, w->r.x + pos + a, w->r.y + b->pad + s, size, room);
+    return pos + a + size + z + b->gap;
+}
+
 static void box_layout(struct gui_widget *w)
 {
     struct gui_box *b = (struct gui_box *)w;
     struct gui_widget *c;
     int avail = (b->vertical ? w->r.h : w->r.w) - 2 * b->pad;
     int across = (b->vertical ? w->r.w : w->r.h) - 2 * b->pad;
-    int total = 0, shares = 0, n = 0, extra, pos, cw, chh, given = 0, left;
+    int total = 0, shares = 0, n = 0, extra, pos, cw, chh, given = 0, left, m[4];
     for (c = w->first; c; c = c->next) {
         if (c->flags & GUI_HIDDEN)
             continue;
         gui_measure(c, &cw, &chh);
+        if (GUI_MARGINS(c, m))
+            cw += m[0] + m[2], chh += m[1] + m[3];
         total += b->vertical ? chh : cw;
         shares += c->grow;
         n++;
@@ -553,6 +579,10 @@ static void box_layout(struct gui_widget *w)
             if (size < 0)
                 size = 0;
         }
+        if (GUI_MARGINS(c, m)) {                /* (its margins round the place it is given) */
+            pos = place_in_margins(w, c, pos, size, across, m);
+            continue;
+        }
         if (b->vertical)
             gui_place(c, w->r.x + b->pad, w->r.y + pos, across, size);
         else
@@ -564,10 +594,19 @@ static void box_layout(struct gui_widget *w)
 static void box_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct gui_box *b = (struct gui_box *)w;
+    struct gfx_rect g = w->r;
+    if (!w->ext) {                              /* (no style: the one test) */
+        if (b->bg != GFX_NONE)
+            gui_fill(s, &w->r, GUI_BG_RGB(b->bg));
+        return;
+    }
+    if (gui_style_clear(w))                     /* (transparent: its parent's ground shows) */
+        return;
+    gui_own_edge(w, s, &g);                     /* (its ground over its padding to its border) */
     if (b->bg != GFX_NONE)
-        gui_fill(s, &w->r, GUI_BG_RGB(b->bg));
-    else if (w->ext && gui_style_sets(w, GLOS_ROLE_FACE))      /* (its style's face: its ground) */
-        gui_fill(s, &w->r, GUI_FACE);
+        gui_fill(s, &g, GUI_BG_RGB(b->bg));
+    else if (gui_style_sets(w, GLOS_ROLE_FACE)) /* (its style's face: its ground) */
+        gui_fill(s, &g, GUI_FACE);
 }
 
 const struct gui_class gui_box_class = { "box", 0, box_draw, NULL, box_measure, box_layout, NULL };
@@ -599,10 +638,29 @@ struct gui_widget *gui_space(struct gui_widget *parent, int w, int h)
 
 /* ---- hit-testing and drawing (children clipped to their parents) */
 
+static struct gui_widget *hit(struct gui_widget *w, int x, int y, struct gfx_rect clip);
+
+/* (parity plan S2) A widget with edges: its border and padding are its; what is in it is inside them. */
+static GUI_APART struct gui_widget *hit_edged(struct gui_widget *w, int x, int y, struct gfx_rect clip)
+{
+    struct gui_widget *c, *found;
+    struct gfx_rect r = w->ext->outer;
+    if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip) || x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h)
+        return NULL;
+    r = w->r;
+    if (gfx_rect_cut(&r, &clip))
+        for (c = w->last; c; c = c->prev)
+            if ((found = hit(c, x, y, r)) != NULL)
+                return found;
+    return w;
+}
+
 static struct gui_widget *hit(struct gui_widget *w, int x, int y, struct gfx_rect clip)
 {
     struct gui_widget *c, *found;
     struct gfx_rect r = w->r;
+    if (w->ext && w->ext->edged)
+        return hit_edged(w, x, y, clip);
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip) || x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h)
         return NULL;
     for (c = w->last; c; c = c->prev)          /* (the last made is above) */
@@ -674,41 +732,98 @@ static void grip_draw(const struct gui_window *w, struct gfx_surface *s)
     }
 }
 
+/* (parity plan S2) While a widget with edges is drawn: what of its ground the piece has (its whole less its border),
+   for gui_own_edge. */
+static struct gui_widget *edge_w;
+static struct gfx_rect edge_ground;
+
+int gui_own_edge(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect *r)
+{
+    struct gfx_rect g, in = w->r;
+    int bw;
+    if (!w->ext || !w->ext->edged)              /* (no edges: the one test) */
+        return 1;
+    bw = w->ext->bw;
+    g.x = w->ext->outer.x + bw, g.y = w->ext->outer.y + bw;
+    g.w = w->ext->outer.w - 2 * bw, g.h = w->ext->outer.h - 2 * bw;
+    if (r->x == in.x)                           /* (each side on w->r's out to the border) */
+        r->w += r->x - g.x, r->x = g.x;
+    if (r->y == in.y)
+        r->h += r->y - g.y, r->y = g.y;
+    if (r->x + r->w == in.x + in.w)
+        r->w = g.x + g.w - r->x;
+    if (r->y + r->h == in.y + in.h)
+        r->h = g.y + g.h - r->y;
+    if (w == edge_w)                            /* (drawn now: the clip its ground's) */
+        gfx_clip(s, &edge_ground);
+    return w->ext->border == GUI_BORDER_THEME;
+}
+
+/* A styled widget and what is in it: in its scope (the children in what they inherit of it); with edges (S2), its
+   class drawn in its ground (its whole less its border: gui_own_edge reaches it, the clip w->r's at first), its
+   border drawn round it after, its children inside them. */
+static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip);
+
+static GUI_APART void draw_styled(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip)
+{
+    struct gui_widget *c, *was = edge_w;
+    struct gfx_rect r = w->r, o;
+    struct gfx_rect ground = edge_ground;
+    struct gui_scope sc;
+    int edged = w->ext->edged;
+    o = edged ? w->ext->outer : w->r;
+    if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&o, &clip))
+        return;
+    gui_scope_enter(w, &sc);
+    if (w->cls->draw) {
+        if (edged) {
+            int bw = w->ext->bw;
+            edge_ground.x = w->ext->outer.x + bw, edge_ground.y = w->ext->outer.y + bw;
+            edge_ground.w = w->ext->outer.w - 2 * bw, edge_ground.h = w->ext->outer.h - 2 * bw;
+            gfx_rect_cut(&edge_ground, &clip);
+            edge_w = w;
+        }
+        gfx_rect_cut(&r, &clip);                /* (empty: nothing of what is inside it in the piece) */
+        gfx_clip(s, &r);
+        w->ext->mark_drawn = 0;
+        w->cls->draw(w, s);
+        edge_w = was, edge_ground = ground;
+    }
+    if (w->ext->why && !w->ext->mark_drawn) {   /* (V3: the mark of a class that doesn't draw it) */
+        struct gfx_rect m = w->r;
+        if (gfx_rect_cut(&m, &clip)) {
+            gfx_clip(s, &m);
+            gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1);
+        }
+    }
+    if (edged && w->ext->border > GUI_BORDER_NONE) {
+        gfx_clip(s, &o);
+        gui_style_border_draw(w, s);
+    }
+    gui_scope_children(w, &sc);
+    r = w->r;
+    if (gfx_rect_cut(&r, &clip))
+        for (c = w->first; c; c = c->next)
+            draw_tree(c, s, r);
+    gui_scope_leave(&sc);
+}
+
 /* Each widget in the piece, its parents first. A widget with a style is drawn in its scope, and its children in what
    they inherit of it; one with none costs the one test (ext NULL, or no style in it: the parity plan's condition 5). */
 static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip)
 {
     struct gui_widget *c;
     struct gfx_rect r = w->r;
+    if (w->ext && (w->ext->style || w->ext->why)) {     /* (styled, or marked (V3): out of line, the plain
+                                                   path's one test kept) */
+        draw_styled(w, s, clip);
+        return;
+    }
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip))
         return;
-    if (w->ext && w->ext->style) {
-        struct gui_scope sc;
-        gui_scope_enter(w, &sc);
-        if (w->cls->draw) {
-            gfx_clip(s, &r);
-            w->ext->mark_drawn = 0;
-            w->cls->draw(w, s);
-        }
-        if (w->ext->why && !w->ext->mark_drawn) {
-            gfx_clip(s, &r);
-            gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1);
-        }
-        gui_scope_children(w, &sc);
-        for (c = w->first; c; c = c->next)
-            draw_tree(c, s, r);
-        gui_scope_leave(&sc);
-        return;
-    }
     if (w->cls->draw) {
         gfx_clip(s, &r);
-        if (w->ext)
-            w->ext->mark_drawn = 0;
         w->cls->draw(w, s);
-    }
-    if (w->ext && w->ext->why && !w->ext->mark_drawn) {       /* (V3: the mark of a class that doesn't draw it) */
-        gfx_clip(s, &r);
-        gui_mark_draw(w, s, NULL, w->r.x + w->r.w - 1);
     }
     for (c = w->first; c; c = c->next)
         draw_tree(c, s, r);

@@ -174,7 +174,7 @@ static void vt_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gfx_rect frame = { w->r.x, w->r.y, w->r.w - GUI_SB + 1, w->r.h };
     struct gfx_rect clip = s->clip, in = { w->r.x + 1, w->r.y + 1, w->r.w - GUI_SB - 1, w->r.h - 2 };
     place(t);
-    gui_draw_field(s, &frame, on);
+    gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
     gfx_rect_cut(&in, &clip);
     gfx_clip(s, &in);
     for (i = t->top; i < t->n && i < t->top + rows(t) + 1; i++) {      /* the nodes on the screen, asked for now */

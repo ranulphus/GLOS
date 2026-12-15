@@ -197,7 +197,7 @@ static void draw(struct gui_widget *w, struct gfx_surface *s)
     int on = !(w->flags & GUI_DISABLED), focus = gui_is_focus(w), g, k;
     struct gfx_rect frame = w->r, in = { w->r.x + 1, w->r.y + 1, inner_w(t), w->r.h - 2 }, clip = s->clip;
     fit(t);
-    gui_draw_field(s, &frame, on);
+    gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
     gfx_rect_cut(&in, &clip);
     gfx_clip(s, &in);
     for (g = 0; g < t->ng; g++) {               /* the groups' names */

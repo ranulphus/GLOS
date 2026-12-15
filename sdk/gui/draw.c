@@ -169,9 +169,11 @@ void gui_draw_bevel(struct gfx_surface *s, const struct gfx_rect *r, unsigned lt
     gfx_fill(s, r->x + r->w - 1, r->y, 1, r->h - 1, dk);
 }
 
-void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed)
+/* (fill 0: the edge alone, the ground inside left: a transparent button's, parity plan S2) */
+static void box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed, int fill)
 {
-    gfx_fill(s, r->x + 1, r->y + 1, r->w - 2, r->h - 2, pressed ? GUI_DIM : face);
+    if (fill)
+        gfx_fill(s, r->x + 1, r->y + 1, r->w - 2, r->h - 2, pressed ? GUI_DIM : face);
     if (gui_theme.bevel == GLOS_BEVEL_SOFT && r->w > 4 && r->h > 4) {     /* (2.27) a light edge and a shade one,
                                                    the outline's corners rounded off */
         unsigned lt = gui_theme.colour2[GLOS_ROLE2_LIGHT];
@@ -202,10 +204,33 @@ void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face
     }
 }
 
+void gui_draw_box(struct gfx_surface *s, const struct gfx_rect *r, unsigned face, int pressed)
+{
+    box(s, r, face, pressed, 1);
+}
+
+void gui_draw_box_edge(struct gfx_surface *s, const struct gfx_rect *r, int pressed)
+{
+    box(s, r, GUI_FACE, pressed, 0);
+}
+
 void gui_draw_field(struct gfx_surface *s, const struct gfx_rect *r, int enabled)
 {
     gfx_fill(s, r->x + 1, r->y + 1, r->w - 2, r->h - 2, enabled ? GUI_FIELD : GUI_FACE);
     gui_frame(s, r, enabled ? GUI_LINE : GUI_DIM);
+}
+
+void gui_field_edge(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *r, int enabled, int over)
+{
+    struct gfx_rect g = *r;
+    if (!w->ext || !w->ext->edged) {            /* (a widget with no edges: the one test) */
+        gui_draw_field(s, r, enabled);
+        return;
+    }
+    if (over ? gui_own_edge(w, s, &g) : w->ext->border == GUI_BORDER_THEME)
+        gui_draw_field(s, &g, enabled);
+    else                                        /* (a style's border round it: its ground alone) */
+        gfx_fill(s, g.x, g.y, g.w, g.h, enabled ? GUI_FIELD : GUI_FACE);
 }
 
 /* A glyph's mask (icons.c) in one colour. */

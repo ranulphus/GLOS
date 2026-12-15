@@ -92,7 +92,8 @@ static void tb_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct toolbar *t = TB(w);
     int n = fit(t), i, top = w->r.y + 2, h = w->r.h - 5;
-    gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h - 1, GUI_FACE);
+    if (!GUI_CLEAR(w))                          /* (transparent: its parent's ground, parity plan S2) */
+        gfx_fill(s, w->r.x, w->r.y, w->r.w, w->r.h - 1, GUI_FACE);
     gfx_fill(s, w->r.x, w->r.y + w->r.h - 1, w->r.w, 1, GUI_LINE);
     for (i = 0; i < n; i++) {
         struct gui_cmd *c = gui_cmd_find(w->win, t->items[i].id);

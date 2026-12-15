@@ -531,3 +531,7 @@ gui_check_ipv4                  function    1.0
 gui_check_port                  function    1.0
 gui_check_dosname               function    1.0
 gui_check_path                  function    1.0
+gui_style_border                function    1.0
+gui_style_padding               function    1.0
+gui_style_margin                function    1.0
+gui_style_transparent           function    1.0

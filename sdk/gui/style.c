@@ -1,5 +1,5 @@
-/* Styles (include/glos/gui.h's "styles"; docs/v1/toolkit-parity-plan.md 6, step S1; docs/v1/toolkit-2.md, "Styles"):
- * a partial theme a widget is given, put in force by a scope.
+/* Styles (include/glos/gui.h's "styles"; docs/v1/toolkit-parity-plan.md 6, steps S1 and S2; docs/v1/toolkit-2.md,
+ * "Styles"): a partial theme a widget is given, put in force by a scope; and (S2) its edges and ground.
  *
  * A style holds only what it overrides: colours by role (another role, followed as the theme changes, or a colour
  * of its own) and the font (a face, and a step from the theme's text size). While the toolkit draws, measures, lays
@@ -27,18 +27,30 @@
  *      gui_place and gui_event_to test gui_style_live (no styled widget and no scope: nothing to do).
  *
  * A contrast theme (GLOS_THEME_CONTRAST, Synthwave): a style's colours of its own give way to the theme's roles (the
- * owner's decision 4); roles named by a style still apply, as do fonts. */
+ * owner's decision 4); roles named by a style still apply, as do fonts and edges.
+ *
+ * (S2) The edges: a border in place of the class's own frame, padding inside it, margins outside (a box's and a form's
+ * layout), transparency (the classes that fill their ground leave it). They are the widget's own and not inherited, so
+ * no scope writes them: core.c reads them from the widget's own style as it measures (gui_style_grow), places
+ * (gui_style_inset: w->r inside them, the whole kept in ext), lays out a box (gui_style_margins) and draws
+ * (gui_style_border_draw, in the widget's scope: a style's line colour); a class asks gui_own_edge (core.c) for the
+ * ground over its padding and GUI_CLEAR for transparency. A change to them lays the widgets out again (the style's
+ * lgen), as a font's does. */
 #include <stdio.h>
 
 #include "guiint.h"
 
 struct gui_style {
     unsigned refs, gen;
-    unsigned fgen;                      /* the generation its font last changed at (its widgets laid out again) */
+    unsigned lgen;                      /* the generation its font or its edges last changed at (its widgets laid out
+                                           again) */
     unsigned mask;                      /* the roles it sets */
     unsigned colour[GLOS_ROLES];        /* by role: a colour (00RRGGBBh), or GUI_STYLE_ROLE(r) */
     int font;                           /* 1: face and step below are its */
     int face, step;
+    unsigned char border;               /* (S2) GUI_BORDER_ */
+    unsigned char clear;                /* (S2) 1: transparent (its ground left) */
+    unsigned char pad[4], margin[4];    /* (S2) left, top, right, bottom */
 };
 
 #define INHERITED ((1u << GLOS_ROLE_FACE) | (1u << GLOS_ROLE_FACE_TEXT) | (1u << GLOS_ROLE_DIM))
@@ -345,11 +357,11 @@ void gui_style_unref(struct gui_style *s)
         free(s);
 }
 
-static void changed(struct gui_style *s, int font)
+static void changed(struct gui_style *s, int layout)
 {
     s->gen++;
-    if (font)
-        s->fgen = s->gen;
+    if (layout)
+        s->lgen = s->gen;
     gui_style_epoch++;
 }
 
@@ -380,6 +392,111 @@ int gui_style_font(struct gui_style *s, int face, int size)
     return 0;
 }
 
+/* (S2) The edges: a border, padding, margins; transparency. A widget's own, read by core.c from its own style (they
+   are geometry and its ground, which nothing inherits: no scope writes them). */
+int gui_style_border(struct gui_style *s, int kind)
+{
+    if (!s || kind < GUI_BORDER_THEME || kind > GUI_BORDER_RAISED)
+        return -1;
+    s->border = (unsigned char)kind;
+    changed(s, 1);
+    return 0;
+}
+
+static int sides(unsigned char to[4], int l, int t, int r, int b)
+{
+    if ((unsigned)l > 255 || (unsigned)t > 255 || (unsigned)r > 255 || (unsigned)b > 255)
+        return -1;
+    to[0] = (unsigned char)l, to[1] = (unsigned char)t, to[2] = (unsigned char)r, to[3] = (unsigned char)b;
+    return 0;
+}
+
+int gui_style_padding(struct gui_style *s, int left, int top, int right, int bottom)
+{
+    if (!s || sides(s->pad, left, top, right, bottom))
+        return -1;
+    changed(s, 1);
+    return 0;
+}
+
+int gui_style_margin(struct gui_style *s, int left, int top, int right, int bottom)
+{
+    if (!s || sides(s->margin, left, top, right, bottom))
+        return -1;
+    changed(s, 1);
+    return 0;
+}
+
+int gui_style_transparent(struct gui_style *s, int on)
+{
+    if (!s)
+        return -1;
+    s->clear = on != 0;
+    changed(s, 0);
+    return 0;
+}
+
+/* (core.c's gui_measure) w's border and padding added to its class's size. */
+void gui_style_grow(const struct gui_widget *w, int *pw, int *ph)
+{
+    const struct gui_style *s = w->ext->style;
+    int bw = s->border == GUI_BORDER_LINE ? 1 : s->border >= GUI_BORDER_SUNKEN ? 2 : 0;
+    *pw += 2 * bw + s->pad[0] + s->pad[2];
+    *ph += 2 * bw + s->pad[1] + s->pad[3];
+}
+
+/* (core.c's gui_place, w->r just placed) w->r made what is inside w's border and padding, its whole kept in ext
+   (`edged`); or nothing, w having neither. */
+void gui_style_inset(struct gui_widget *w)
+{
+    const struct gui_style *s = w->ext->style;
+    struct gui_ext *e = w->ext;
+    int bw = s->border == GUI_BORDER_LINE ? 1 : s->border >= GUI_BORDER_SUNKEN ? 2 : 0;
+    int l = bw + s->pad[0], t = bw + s->pad[1], r = bw + s->pad[2], b = bw + s->pad[3];
+    e->edged = s->border != GUI_BORDER_THEME || l || t || r || b;
+    if (!e->edged)
+        return;
+    e->outer = w->r;
+    e->border = s->border, e->bw = (unsigned char)bw;
+    w->r.x += l, w->r.y += t;
+    w->r.w = w->r.w - l - r > 0 ? w->r.w - l - r : 0;
+    w->r.h = w->r.h - t - b > 0 ? w->r.h - t - b : 0;
+}
+
+/* (a box's or a form's layout) w's margins, left, top, right, bottom: 1 if it has any. */
+int gui_style_margins(const struct gui_widget *w, int m[4])
+{
+    const struct gui_style *s = w->ext->style;
+    if (!s || !(s->margin[0] | s->margin[1] | s->margin[2] | s->margin[3]))
+        return 0;
+    m[0] = s->margin[0], m[1] = s->margin[1], m[2] = s->margin[2], m[3] = s->margin[3];
+    return 1;
+}
+
+int gui_style_clear(const struct gui_widget *w) { return w->ext->style && w->ext->style->clear; }
+
+/* (core.c's draw_tree, in w's scope, after its class drew) w's border at its edge, in the colours in force (a style's
+   line, face, shade). */
+void gui_style_border_draw(const struct gui_widget *w, struct gfx_surface *s)
+{
+    const struct gfx_rect *o = &w->ext->outer;
+    struct gfx_rect in = { o->x + 1, o->y + 1, o->w - 2, o->h - 2 };
+    unsigned lt = gui_theme.colour2[GLOS_ROLE2_LIGHT];
+    switch (w->ext->border) {
+    case GUI_BORDER_LINE:
+        gfx_frame(s, o->x, o->y, o->w, o->h, GUI_LINE);
+        break;
+    case GUI_BORDER_SUNKEN:                     /* (shade and light outside, line and face inside: a well) */
+        gui_draw_bevel(s, o, GUI_SHADE, lt);
+        gui_draw_bevel(s, &in, GUI_LINE, GUI_FACE);
+        break;
+    case GUI_BORDER_RAISED:                     /* (light and line outside, face and shade inside: a block) */
+        gui_draw_bevel(s, o, lt, GUI_LINE);
+        gui_draw_bevel(s, &in, GUI_FACE, GUI_SHADE);
+        break;
+    }
+}
+
 void gui_set_style(struct gui_widget *w, struct gui_style *s)
 {
     struct gui_ext *e = s || w->ext ? gui_ext_of(w) : NULL;
@@ -388,10 +505,11 @@ void gui_set_style(struct gui_widget *w, struct gui_style *s)
     gui_style_ref(s);
     S.styled += (s != NULL) - (e->style != NULL);
     gui_style_unref(e->style);
+    gui_damage(w);                              /* (where it was, its edges with it) */
     e->style = s;
     e->gen = s ? s->gen : 0;
+    e->edged = 0;                               /* (its edges again at the layout: w->r its whole till then) */
     live();
-    gui_damage(w);
     if (w->win)
         gui_relayout(w->win);
 }
@@ -409,7 +527,7 @@ struct gui_style *gui_own_style(struct gui_widget *w)
     if (e->style) {                             /* (a copy of the one it shares, to change for itself) */
         unsigned refs = s->refs;
         *s = *e->style;
-        s->refs = refs, s->gen = s->fgen = 0;
+        s->refs = refs, s->gen = s->lgen = 0;
     }
     gui_set_style(w, s);
     gui_style_unref(s);                         /* (the widget's alone) */
@@ -422,6 +540,7 @@ void gui_style_drop(struct gui_widget *w)
     if (w->ext && w->ext->style) {
         gui_style_unref(w->ext->style);
         w->ext->style = NULL;
+        w->ext->edged = 0;
         S.styled--;
         live();
     }
@@ -438,8 +557,8 @@ static void sweep(struct gui_widget *w, struct gui_window *win)
 {
     struct gui_widget *c;
     const struct gui_style *s = w->ext ? w->ext->style : NULL;
-    if (s && w->ext->gen != s->gen) {           /* (a colour: drawn again; a font: laid out again too) */
-        if ((int)(s->fgen - w->ext->gen) > 0)
+    if (s && w->ext->gen != s->gen) {           /* (a colour: drawn again; a font or an edge: laid out again too) */
+        if ((int)(s->lgen - w->ext->gen) > 0)
             gui_relayout(win);
         w->ext->gen = s->gen;
         gui_damage(w);
