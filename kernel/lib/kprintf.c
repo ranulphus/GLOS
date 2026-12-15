@@ -422,11 +422,23 @@ void kvprintf(const char *fmt, __builtin_va_list ap)
     vfmt(&o, fmt, ap);
     n = o.len < sizeof line ? o.len : sizeof line - 1;
     f = irq_save();
-    if (direct || ((!deferred || sync) && held_tail == held_head && !(kprintf_hold && kprintf_hold()))) {
+    if (direct || ((!deferred || sync) && held_tail == held_head && !(kprintf_hold && kprintf_hold())
+                   && (com1_gone() || !com1_latched()))) {
         raw_out(line, n);                       /* (before the threads run, and in a panic) */
-    } else {
+    } else {                                    /* (#90's gate: held, too, while a program has COM1's divisor latch
+                                                   on: com1_putc() would drop it from COM1 - ndual-bf6's safe start
+                                                   lost 11 boot lines, the VM preempted mid rate set; held, the pump
+                                                   sends them once the rate is set) */
         if (held_head - held_tail + n > HELD)   /* no room: what waits goes out now */
             kprintf_flush(1);
+        if (held_head - held_tail + n > HELD) { /* (#90's gate) still none (the flush waits out a rate being set):
+                                                   this line in the mirror alone, after what waits - never over the
+                                                   held lines, as before */
+            log_to(held_head);
+            klog_put(line, n);
+            irq_restore(f);
+            return;
+        }
         for (i = 0; i < n; i++)
             held[held_head++ & (HELD - 1)] = line[i];
         if (deferred && (f & 0x200))            /* a thread with interrupts on: its line out before it goes on */

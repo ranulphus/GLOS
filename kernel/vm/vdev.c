@@ -85,8 +85,14 @@ static void com1_out(u8 v)
         com1_mid = v != '\n';
         klog_put((const char *)&v, 1);
     }
-    if (!com1_none)
-        outb(0x3F8, v);
+    if (!com1_none) {
+        u32 spin = 0;
+        u8 lsr;
+        while (!((lsr = inb(0x3FD)) & 0x20) && lsr != 0xFF && ++spin < 100000) ;
+        outb(0x3F8, v);                         /* (#90's gate: after THRE - the trap exits' pump may have left 16 of
+                                                   the log's characters in the FIFO, and one more on top was lost:
+                                                   ndual-bf6's "LOS-CONSOLE", DOS's console on COM1 beside it) */
+    }
     if (!com1_mid)
         kprintf_flush(0);
 }

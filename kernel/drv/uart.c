@@ -234,6 +234,16 @@ static int open_line(struct line *u, u32 com, u32 baud, u8 lcr, u8 flow, u8 wake
     base = base_of(com);
     if (other->on && other->base == base)
         return -2;
+    if (base == COM1) {                         /* (#90's gate) the log's waiting lines out first, and the last of
+                                                   them off the wire: from here the lines stay in memory, and the
+                                                   FIFO reset below would cut what's in flight. The trap exits' pump
+                                                   holds lines a while now; when the console took COM1 in a safe
+                                                   start, 11 boot lines still held went nowhere (ndual-bf6) */
+        u32 n = 0;
+        u8 lsr;
+        kprintf_flush(1);
+        while (!((lsr = inb(COM1 + 5)) & 0x40) && lsr != 0xFF && ++n < 1000000) ;
+    }
     f = irq_save();
     u->was_lcr = inb((u16)(base + 3));
     outb((u16)(base + 3), 0x1B);                /* is a chip there? Its line control register keeps what is written */

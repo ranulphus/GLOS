@@ -14467,12 +14467,17 @@ def nboot_dual_case(profile, card, msdos=False):
             return run(tag + letter, ["--hdd", disk, "--machine", profile, "--timeout", "150", "--idle", "60",
                                       "--keys", "@GLOS-BOOT menu choices,1:0x42" + extra
                                       + ",@GLOS-BOOT options shown,1:%s" % key])[1]
+        # (#90, 2026-12-14) With GLOS's serial console on COM1 (a safe start's), the kernel's log stays in memory from
+        # the console's start (scon.c, uart.c's kprintf_com1_off): C:'s step=c line comes after it, in glos log alone.
+        # Main's blocking pump wrote it to COM1 all the same (it ignored com1_off, a cable link's SLIP included); the
+        # setting set aside (cache.driver=bios) says the same, before the console takes COM1.
         serial = opts_run("h", "0x04", ",@GLOS-BOOT options shown,1:0x01,@GLOS-BOOT options back,1:0x42")
         aside = re.findall(r"GLOS-CFG aside (\S+)", serial)
         checks["f8-safe-text"] = "GLOS-BOOT options back" in serial and "GLOS-BOOT options chosen=safe-text" in serial \
             and "GLOS-BOOT menu chosen=1 glos" in serial and "devices.off=all" in aside and "display.mode=none" in aside \
             and "display.accel=off" in aside and "usb.enabled=off" in aside \
-            and re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None \
+            and (re.search(r"GLOS-NATIVE step=c dl=80 disk=bios ", serial) is not None
+                 or ("GLOS-RESCUE safe start: console=COM1" in serial and "cache.driver=bios" in aside)) \
             and "GLOS-DEV off id=" in serial and "GLOS-DISPLAY on mode=" not in serial and "GLOS-PANIC" not in serial
         if not checks["f8-safe-text"]:
             info += " f8-safe-text=%r" % [l for l in serial.split("\n") if "GLOS-BOOT" in l or "aside" in l
