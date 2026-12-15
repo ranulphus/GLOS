@@ -9,7 +9,13 @@
 # saver's choice stepped (its items the schema's); another program sets [sound] volume (`set`: the spin box and the
 # slider follow at once, untouched by the user); the saver's word typed, then set elsewhere (the user's kept, the
 # status bar says it changed meanwhile); a host's name with a space refused at Apply Settings (cfg_check's reason, its
-# mark); put right, USB 2.0 ticked (off|on's words), applied: what GLOS.CFG has said.
+# mark); put right, USB 2.0 ticked (off|on's words), applied: what GLOS.CFG has said. B3, master and detail over the
+# app's array of contacts (GUI_BIND_NOW): Down in the grid (the list's choice and the form follow); the form's name
+# typed and left (written: the grid and the list show it); the phone left partly filled (its template's mark, not
+# written), Down in the list held back (the list back on Charlie, the phone revealed); put right, the list moves on;
+# a contact added through the grid's new row (the table's add, then the cell's set: the list grows), Del on it (the
+# table's del); Show Contacts says the array; the Name head pressed twice (sorted by the toolkit, up and down, the
+# current contact kept) and a row pressed between (the form follows).
 run CONTROLS.EXE binding -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -83,11 +89,71 @@ said CONTROLS USBCheck changed on
 key alt+i
 said CONTROLS settings saver=stars text=HELLO volume=30 ehci=on hostname=glos-pc
 shot settings-applied "Controls"
+key ctrl+f
+type Contacts grid
+key enter
+said CONTROLS found ContactsGrid on binding
+key down
+said CONTROLS ContactsGrid selected 1
+shot master-detail "Controls"
+key ctrl+f
+type Contact name
+key enter
+said CONTROLS found ContactName on binding
+key ctrl+a
+type Charlie
+said CONTROLS ContactName changed Charlie
+key tab
+shot detail-written "Controls"
+key ctrl+a
+type 555
+said CONTROLS ContactPhone changed (555) ___-____
+key ctrl+f
+type Contacts list
+key enter
+said CONTROLS found ContactsList on binding
+key down
+said CONTROLS ContactsList selected 1
+shot move-refused "Controls"
+key ctrl+a
+type 5550002222
+said CONTROLS ContactPhone changed (555) 000-2222
+key ctrl+f
+type Contacts list
+key enter
+key down
+said CONTROLS ContactsList selected 2
+shot moved "Controls"
+key ctrl+f
+type Contacts grid
+key enter
+key ctrl+end
+type Dora
+key enter
+said CONTROLS ContactsGrid changed 4
+shot added "Controls"
+key up del
+said CONTROLS contacts deleted 1
+key ctrl+f
+type Show contacts
+key enter space
+said CONTROLS ShowContacts clicked
+shot contacts "Controls"
+click "Controls" 237 137
+said CONTROLS ContactsGrid sorted -1
+click "Controls" 237 172
+said CONTROLS ContactsGrid selected 3
+shot sorted "Controls"
+click "Controls" 237 137
+said CONTROLS ContactsGrid sorted 3
+shot sorted-down "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=19 widgets=122
+expect CONTROLS start pages=19 widgets=130
 expect CONTROLS AgeSpin changed 37
 expect CONTROLS ApplyButton clicked refused
 expect CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
 expect CONTROLS settings saver=stars text=HELLO volume=30 ehci=on hostname=glos-pc
+expect CONTROLS contact 1 Charlie 5550002222 45 0 0
+expect CONTROLS contacts deleted 1
 expect CONTROLS end

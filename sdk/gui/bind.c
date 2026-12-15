@@ -15,8 +15,8 @@
 #define VAL_MAX 1024                    /* a value's text at most (a text's room, an editor's text) */
 #define WHY_MAX 160
 
-enum { S_INT = 1, S_TEXT, S_FLAG, S_VALUE, S_SETTING };       /* a source's kind */
-enum { R_VALUE = 1, R_ENABLE };                 /* a binding's role */
+enum { S_INT = 1, S_TEXT, S_FLAG, S_VALUE, S_SETTING, S_MEMBER };     /* a source's kind */
+enum { R_VALUE = 1, R_ENABLE, R_GRID, R_ITEMS };        /* a binding's role */
 enum { SH_CHECK = 1, SH_NUMBER, SH_CHOICE, SH_TEXT, SH_EDITOR, SH_DATE, SH_CALENDAR };  /* a widget's shape */
 
 struct src {                            /* a value bound, shared by its widgets */
@@ -29,6 +29,8 @@ struct src {                            /* a value bound, shared by its widgets 
     char sec[48], key[32];              /* (S_SETTING, B2) its section and key ... */
     const struct cfg_key *k;            /* ... the schema's entry ... */
     char *cache;                        /* ... and its value as GLOS last gave it */
+    struct btab *tab;                   /* (S_MEMBER, B3) its table (the current element's) ... */
+    int member;                         /* ... and member */
 };
 
 struct bnd {                            /* a widget's binding */
@@ -38,6 +40,24 @@ struct bnd {                            /* a widget's binding */
     struct src *src;
     int fmt, dec;                       /* (a number in a text widget) GUI_FMT_ and its decimals */
     int user;                           /* the user changed it to what isn't a value (its text doesn't parse) */
+    struct btab *tab;                   /* (R_GRID, R_ITEMS: B3) its table ... */
+    int member;                         /* ... (R_ITEMS) the member its items show */
+    int *order, *pos, nord;             /* (R_GRID) the elements in its rows' order, each element's row */
+    int greyed;                         /* (a member's widget) greyed by the binder: no current element */
+};
+
+/* (B3) A table bound in a binder: the app's array, an id for each element (the grid keeps rows by them), the current
+   element. */
+struct btab {
+    struct btab *next;
+    struct gui_binder *b;
+    const struct gui_table *app;        /* (its key) */
+    struct gui_table t;                 /* (a copy: base, at and count are the app's pointers, read each time) */
+    unsigned long *ids;
+    int n, room;                        /* the elements it knows of; the ids' room */
+    unsigned long next_id;
+    int cur;                            /* the current element, or -1 */
+    int touched;                        /* the binder wrote into its elements since the last apply or revert */
 };
 
 struct gui_binder {
@@ -48,6 +68,7 @@ struct gui_binder {
     struct bnd *bnds;
     struct src *srcs;
     struct gui_widget *enable;          /* gui_bind_enable's */
+    struct btab *tabs;                  /* (B3) */
     int syncing;                        /* (widgets shown by the binder: their events aren't the user's) */
 };
 
@@ -272,7 +293,73 @@ static int time_parse(const char *t, long long *v)     /* h:mm[:ss] [AM|PM]: 0, 
 
 /* ---- sources: their values as text */
 
-static int numeric(const struct src *s) { return s->kind == S_INT || s->kind == S_FLAG; }
+/* ---- (B3) tables: their elements and members */
+
+static const struct gui_member *mem(const struct btab *t, int m)
+{
+    return (const struct gui_member *)(const void *)((const char *)t->t.members + (size_t)m * t->t.member_size);
+}
+
+static char *elem(const struct btab *t, int e)
+{
+    return (char *)(t->t.base ? t->t.base : *t->t.at) + (size_t)e * t->t.stride;
+}
+
+static long long mem_int(const struct btab *t, int e, const struct gui_member *m)
+{
+    const char *p = elem(t, e) + m->offset;
+    signed char c;
+    short h;
+    int i;
+    long long q;
+    switch (m->room) {
+    case 1: memcpy(&c, p, 1); return c;
+    case 2: memcpy(&h, p, 2); return h;
+    case 8: memcpy(&q, p, 8); return q;
+    }
+    memcpy(&i, p, 4);
+    return i;
+}
+
+/* The member's value as text (a number's digits), or "" with no such element. */
+static void mem_text(const struct btab *t, int e, const struct gui_member *m, char *out, int room)
+{
+    const char *p;
+    int i;
+    out[0] = 0;
+    if (e < 0 || e >= t->n)
+        return;
+    if (m->kind != GUI_CELL_TEXT) {
+        snprintf(out, (size_t)room, "%lld", mem_int(t, e, m));
+        return;
+    }
+    p = elem(t, e) + m->offset;
+    for (i = 0; i < room - 1 && i < (int)m->room - 1 && p[i]; i++)
+        out[i] = p[i];
+    out[i] = 0;
+}
+
+static void mem_write(const struct btab *t, int e, const struct gui_member *m, const char *val)
+{
+    char *p = elem(t, e) + m->offset;
+    long long n = 0;
+    signed char c;
+    short h;
+    int i;
+    if (m->kind == GUI_CELL_TEXT) {
+        snprintf(p, m->room, "%s", val);
+        return;
+    }
+    int_of(val, &n);
+    c = (signed char)n, h = (short)n, i = (int)n;
+    memcpy(p, m->room == 1 ? (void *)&c : m->room == 2 ? (void *)&h : m->room == 8 ? (void *)&n : (void *)&i,
+           m->room == 1 || m->room == 2 || m->room == 8 ? m->room : 4);
+}
+
+static int numeric(const struct src *s)
+{
+    return s->kind == S_INT || s->kind == S_FLAG || (s->kind == S_MEMBER && mem(s->tab, s->member)->kind != GUI_CELL_TEXT);
+}
 
 static void stored(const struct src *s, char *out, int room)   /* the value as the app has it */
 {
@@ -298,6 +385,9 @@ static void stored(const struct src *s, char *out, int room)   /* the value as t
         break;
     case S_SETTING:
         snprintf(out, (size_t)room, "%s", s->cache ? s->cache : "");
+        break;
+    case S_MEMBER:
+        mem_text(s->tab, s->tab->cur, mem(s->tab, s->member), out, room);
         break;
     }
 }
@@ -326,6 +416,8 @@ static void value_now(const struct src *s, char *out, int room)        /* the us
     else
         stored(s, out, room);
 }
+
+static void table_changed(struct btab *t, int member, struct bnd *except);
 
 /* The value written to the app's: 0, or -1 with why (a value's set refused it). */
 static int write_value(struct src *s, const char *val, char *why, int wroom)
@@ -361,6 +453,15 @@ static int write_value(struct src *s, const char *val, char *why, int wroom)
             return -1;
         }
         setting_read(s);
+        return 0;
+    case S_MEMBER:                              /* (B3: into the current element) */
+        if (s->tab->cur < 0 || s->tab->cur >= s->tab->n) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("No element is chosen"));
+            return -1;
+        }
+        mem_write(s->tab, s->tab->cur, mem(s->tab, s->member), val);
+        s->tab->touched = 1;
+        table_changed(s->tab, s->member, NULL);
         return 0;
     }
     return 0;
@@ -418,6 +519,14 @@ static int choice_find(struct gui_widget *w, const char *text)  /* the item with
 /* A number as a text widget shows it, by the binding's format. */
 static void formatted(const struct bnd *x, long long n, char *out, int room)
 {
+    const struct gui_member *m = x->src->kind == S_MEMBER ? mem(x->src->tab, x->src->member) : NULL;
+    int i;
+    if (m && m->kind == GUI_CELL_CHOICE && m->items) {      /* (B3: a choice's item by its text) */
+        for (i = 0; m->items[i] && i < n; i++)
+            ;
+        snprintf(out, (size_t)room, "%s", n >= 0 && m->items[i] ? GUI_T(m->items[i]) : "");
+        return;
+    }
     switch (x->fmt) {
     case GUI_FMT_NUMBER: number_text(n, x->dec, 1, out, room); break;
     case GUI_FMT_SIZE: size_text(n, out, room); break;
@@ -540,6 +649,18 @@ static int read_widget(struct bnd *x, char *out, int room, char *why, int wroom)
         else
             snprintf(t, sizeof t, "%s", gui_get_text(w));
     }
+    if (x->src->kind == S_MEMBER && mem(x->src->tab, x->src->member)->kind == GUI_CELL_CHOICE
+        && mem(x->src->tab, x->src->member)->items) {  /* (B3: a choice's item typed) */
+        const char *const *it = mem(x->src->tab, x->src->member)->items;
+        for (k = 0; it[k] && !same_ci(GUI_T(it[k]), t); k++)
+            ;
+        if (!it[k]) {
+            snprintf(why, (size_t)wroom, "%s", GUI_T("One of its items, please"));
+            return -1;
+        }
+        snprintf(out, (size_t)room, "%d", k);
+        return 0;
+    }
     if (numeric(x->src)) {
         switch (x->fmt) {
         case GUI_FMT_SIZE: r = size_parse(t, &n); break;
@@ -593,11 +714,15 @@ static int dirty(struct gui_binder *b)
 {
     struct src *s;
     struct bnd *x;
+    struct btab *t;
     for (s = b->srcs; s; s = s->next)
         if (s->pending)
             return 1;
     for (x = b->bnds; x; x = x->next)
         if (x->user)
+            return 1;
+    for (t = b->tabs; t; t = t->next)
+        if (t->touched)
             return 1;
     return 0;
 }
@@ -642,6 +767,8 @@ static void unbind(struct gui_binder *b, struct gui_widget *w, int role)   /* w'
     while ((x = *p) != NULL) {
         if (x->w == w && (!role || x->role == role)) {
             *p = x->next;
+            free(x->order);
+            free(x->pos);
             free(x);
         } else {
             p = &x->next;
@@ -732,6 +859,10 @@ static void user_changed(struct gui_binder *b, struct bnd *x)
     show_all(b, s, x);
 }
 
+static void grid_sort(struct bnd *x);
+static int drives(struct gui_binder *b, const struct bnd *x);
+static void master_moved(struct gui_binder *b, struct bnd *x);
+
 static void hook_sent(struct gui_widget *w, int what)
 {
     struct gui_binder *b = binder_of(w);
@@ -740,7 +871,41 @@ static void hook_sent(struct gui_widget *w, int what)
         return;
     if ((what == GUI_ON_CHANGE || what == GUI_ON_SELECT) && (x = value_of(b, w)) != NULL)
         user_changed(b, x);
+    for (x = b->bnds; x; x = x->next)           /* (B3: a grid sorted; a grid's, a list's or a choice's choice) */
+        if (x->w == w && x->role == R_GRID && what == GUI_ON_SORT) {
+            grid_sort(x);
+            break;
+        } else if (x->w == w && what == GUI_ON_SELECT && (x->role == R_GRID || (x->role == R_ITEMS && drives(b, x)))) {
+            master_moved(b, x);
+            break;
+        }
     enable_sync(b);
+}
+
+/* (B3) A member's value checked for element e: a number in its range, a text within its room, the member's own
+   check. 0, or -1 with why. */
+static int member_check(struct btab *t, int e, int member, const char *val, char *why, int room)
+{
+    const struct gui_member *m = mem(t, member);
+    char a[32], b[32];
+    long long n;
+    if (m->kind == GUI_CELL_TEXT && (int)strlen(val) >= (int)m->room) {
+        snprintf(why, (size_t)room, GUI_T("At most %d characters"), (int)m->room - 1);
+        return -1;
+    }
+    if (m->kind == GUI_CELL_NUMBER && (m->min || m->max) && int_of(val, &n) == 0 && (n < m->min || n > m->max)) {
+        number_text(m->min, m->decimals, 0, a, sizeof a);
+        number_text(m->max, m->decimals, 0, b, sizeof b);
+        snprintf(why, (size_t)room, GUI_T("Between %s and %s"), a, b);
+        return -1;
+    }
+    why[0] = 0;
+    if (m->check && m->check(t->t.ctx, elem(t, e), val, why, room) != 0) {
+        if (!why[0])
+            snprintf(why, (size_t)room, "%s", GUI_T("Not right"));
+        return -1;
+    }
+    return 0;
 }
 
 /* The binding's check (after the widget's own): its text a value of its kind, a text within its room, a number
@@ -777,6 +942,10 @@ static int hook_check(struct gui_widget *w, char *why, int room)
                 snprintf(why, (size_t)room, "%s", GUI_T("Not right"));
             return -1;
         }
+        break;
+    case S_MEMBER:                              /* (B3: its range, its room, its own check) */
+        if (x->src->tab->cur >= 0 && member_check(x->src->tab, x->src->tab->cur, x->src->member, val, why, room) != 0)
+            return -1;
         break;
     case S_SETTING:                             /* (as SET checks it: each line of a setting of lines) */
         for (p = val;; p = e + 1) {
@@ -825,6 +994,7 @@ static void binder_free(struct gui_binder *b)
 {
     struct gui_binder **p;
     struct bnd *x;
+    struct btab *t;
     for (p = &all; *p && *p != b; p = &(*p)->next)
         ;
     if (*p)
@@ -836,6 +1006,11 @@ static void binder_free(struct gui_binder *b)
         free(x);
     }
     srcs_prune(b);
+    while ((t = b->tabs) != NULL) {
+        b->tabs = t->next;
+        free(t->ids);
+        free(t);
+    }
     free(b);
 }
 
@@ -965,10 +1140,13 @@ int gui_bind_format(struct gui_binder *b, struct gui_widget *w, int fmt, int dec
     return 0;
 }
 
+static void tab_refresh(struct btab *t);
+
 void gui_bind_changed(struct gui_binder *b, const void *value)
 {
     struct src *s;
-    if (!b)
+    struct btab *t;
+    if (!b || !value)
         return;
     for (s = b->srcs; s; s = s->next)
         if (s->ptr == value) {
@@ -976,6 +1154,10 @@ void gui_bind_changed(struct gui_binder *b, const void *value)
             s->pending = NULL;
             show_all(b, s, NULL);
         }
+    for (t = b->tabs; t; t = t->next)           /* (B3: the table, its array or its count) */
+        if (value == t->app || value == t->t.base || value == t->t.count || value == (const void *)t->t.at
+            || (t->t.at && value == *t->t.at))
+            tab_refresh(t);
     enable_sync(b);
 }
 
@@ -984,6 +1166,7 @@ int gui_bind_apply(struct gui_binder *b)
     struct gui_widget **ws;
     struct src *s;
     struct bnd *x;
+    struct btab *t;
     int n = 0, i, bad = 0;
     if (!b)
         return 0;
@@ -1012,6 +1195,8 @@ int gui_bind_apply(struct gui_binder *b)
             if (x && write_src(b, s, x->w) != 0)
                 bad = 1;
         }
+    for (t = b->tabs; t && !bad; t = t->next)
+        t->touched = 0;
     enable_sync(b);
     return bad ? -1 : 0;
 }
@@ -1019,6 +1204,7 @@ int gui_bind_apply(struct gui_binder *b)
 void gui_bind_revert(struct gui_binder *b)
 {
     struct src *s;
+    struct btab *t;
     if (!b)
         return;
     for (s = b->srcs; s; s = s->next) {
@@ -1026,6 +1212,8 @@ void gui_bind_revert(struct gui_binder *b)
         s->pending = NULL;
         show_all(b, s, NULL);
     }
+    for (t = b->tabs; t; t = t->next)           /* (what the grid wrote into the elements stays: the app's array) */
+        t->touched = 0;
     enable_sync(b);
 }
 
@@ -1145,4 +1333,623 @@ int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *sec
     }
     watch(section);
     return 0;
+}
+
+/* ---- (B3) collections: tables in grids, items, and the current element's members */
+
+static void order_fit(struct bnd *x)    /* a grid's rows: elements gone left out, new ones at the end */
+{
+    int n = x->tab->n, i, k = 0;
+    int *o = malloc((size_t)(n ? n : 1) * sizeof *o), *p = malloc((size_t)(n ? n : 1) * sizeof *p);
+    if (!o || !p) {
+        free(o), free(p);
+        return;
+    }
+    for (i = 0; i < n; i++)
+        p[i] = -1;
+    for (i = 0; i < x->nord; i++)
+        if (x->order[i] < n && p[x->order[i]] < 0)
+            o[k] = x->order[i], p[o[k]] = k, k++;
+    for (i = 0; i < n; i++)
+        if (p[i] < 0)
+            o[k] = i, p[i] = k++;
+    free(x->order), free(x->pos);
+    x->order = o, x->pos = p, x->nord = k;
+}
+
+/* The binder's ids and its grids' rows as many as the array's elements now (the app may have added some). */
+static void tab_fit(struct btab *t)
+{
+    int n = *t->t.count > 0 ? *t->t.count : 0, i;
+    struct bnd *x;
+    if (n == t->n)
+        return;
+    if (n > t->room) {
+        unsigned long *ids = realloc(t->ids, (size_t)(n + 16) * sizeof *ids);
+        if (!ids)
+            return;
+        t->ids = ids, t->room = n + 16;
+    }
+    for (i = t->n; i < n; i++)
+        t->ids[i] = ++t->next_id;               /* (never 0 nor ~0: the grid's) */
+    t->n = n;
+    if (t->cur >= n)
+        t->cur = n - 1;
+    for (x = t->b->bnds; x; x = x->next)
+        if (x->role == R_GRID && x->tab == t)
+            order_fit(x);
+}
+
+static int id_place(const struct btab *t, unsigned long id)
+{
+    int i;
+    for (i = 0; i < t->n; i++)
+        if (t->ids[i] == id)
+            return i;
+    return -1;
+}
+
+static struct btab *tab_find(struct gui_binder *b, const struct gui_table *t)
+{
+    struct btab *tb;
+    for (tb = b ? b->tabs : NULL; tb && tb->app != t; tb = tb->next)
+        ;
+    return tb;
+}
+
+static struct btab *tab_get(struct gui_binder *b, const struct gui_table *t)
+{
+    struct btab *tb = tab_find(b, t);
+    if (tb || !b || !t)
+        return tb;
+    if (t->size < sizeof *t || !t->count || (!t->base && !t->at) || !t->stride || !t->members || t->nmembers < 1
+        || t->member_size < sizeof(struct gui_member) || !(tb = calloc(1, sizeof *tb)))
+        return NULL;
+    tb->b = b, tb->app = t, tb->cur = -1;
+    memcpy(&tb->t, t, sizeof tb->t);
+    tb->next = b->tabs;
+    b->tabs = tb;
+    tab_fit(tb);
+    tb->cur = tb->n ? 0 : -1;
+    return tb;
+}
+
+/* An element's member as an item shows it (a list's row, a choice's item): a text as it is, a number in its decimals,
+   a check's Yes or No, a choice's item, a date and a time as the region writes them. */
+static void item_text(const struct btab *t, int e, const struct gui_member *m, char *out, int room)
+{
+    long long n;
+    int i;
+    if (m->kind == GUI_CELL_TEXT) {
+        mem_text(t, e, m, out, room);
+        return;
+    }
+    n = mem_int(t, e, m);
+    switch (m->kind) {
+    case GUI_CELL_CHECK: snprintf(out, (size_t)room, "%s", n ? GUI_T("Yes") : GUI_T("No")); break;
+    case GUI_CELL_CHOICE:
+        for (i = 0; m->items && m->items[i] && i < n; i++)
+            ;
+        snprintf(out, (size_t)room, "%s", m->items && n >= 0 && m->items[i] ? GUI_T(m->items[i]) : "");
+        break;
+    case GUI_CELL_DATE:
+        if (gui_date_valid((int)n))
+            gui_date_text((int)n, out, room);
+        else
+            out[0] = 0;
+        break;
+    case GUI_CELL_TIME: time_text((int)n, (m->flags & GUI_COL_SECONDS) != 0, out, room); break;
+    default: number_text(n, m->decimals, 0, out, room);
+    }
+}
+
+static int is_list(const struct gui_widget *w) { return w->cls->name && !strcmp(w->cls->name, "vlist"); }
+static int is_choice(const struct gui_widget *w) { return w->cls->name && !strcmp(w->cls->name, "choice"); }
+
+/* A list's or a choice's choice is the table's current element; a choice bound to a value as well (a lookup) and a
+   combo box only offer the items. */
+static int drives(struct gui_binder *b, const struct bnd *x)
+{
+    return x->role == R_ITEMS && (is_list(x->w) || (is_choice(x->w) && !value_of(b, x->w)));
+}
+
+/* Each grid, list and choice that chooses for t (but except) showing t's current element chosen. */
+static void masters_show(struct btab *t, struct bnd *except)
+{
+    struct gui_binder *b = t->b;
+    struct bnd *x;
+    int r, n;
+    b->syncing++;
+    for (x = b->bnds; x; x = x->next) {
+        if (x == except || x->tab != t || !(x->role == R_GRID || drives(b, x)))
+            continue;
+        if (x->role == R_GRID) {
+            r = t->cur >= 0 && t->cur < x->nord ? x->pos[t->cur] : -1;
+            if (gui_vlist_get(x->w) != r)
+                gui_vlist_set(x->w, r);
+        } else if (is_list(x->w)) {
+            n = gui_list_count(x->w);
+            for (r = 0; r < n && (size_t)gui_list_user(x->w, r) != (size_t)(t->cur + 1); r++)
+                ;
+            if (gui_list_get(x->w) != (r < n ? r : -1))
+                gui_list_set(x->w, r < n ? r : -1);
+        } else if (t->cur >= 0) {
+            gui_set_value(x->w, t->cur);
+        }
+    }
+    b->syncing--;
+}
+
+/* The current element's members shown again in their widgets (a change of the user's not written given up), each
+   greyed while there is no current element. */
+static void members_show(struct btab *t)
+{
+    struct gui_binder *b = t->b;
+    struct src *s;
+    struct bnd *x;
+    for (s = b->srcs; s; s = s->next)
+        if (s->kind == S_MEMBER && s->tab == t) {
+            free(s->pending);
+            s->pending = NULL;
+            show_all(b, s, NULL);
+        }
+    for (x = b->bnds; x; x = x->next) {
+        if (x->role != R_VALUE || x->src->kind != S_MEMBER || x->src->tab != t)
+            continue;
+        if (t->cur < 0 && !(x->w->flags & GUI_DISABLED)) {
+            gui_enable(x->w, 0);
+            x->greyed = 1;
+        } else if (t->cur >= 0 && x->greyed) {
+            gui_enable(x->w, 1);
+            x->greyed = 0;
+        }
+    }
+}
+
+/* Items made again from t's elements (the binder's: told nothing). */
+static void items_fill(struct bnd *x)
+{
+    struct gui_binder *b = x->tab->b;
+    struct btab *t = x->tab;
+    const struct gui_member *m = mem(t, x->member);
+    struct bnd *v;
+    char text[VAL_MAX];
+    int i;
+    tab_fit(t);
+    b->syncing++;
+    if (is_list(x->w))
+        gui_list_clear(x->w);
+    else if (is_choice(x->w))
+        gui_choice_clear(x->w);
+    else
+        gui_combo_clear(x->w);
+    for (i = 0; i < t->n; i++) {
+        const char *cells[1];
+        item_text(t, i, m, text, sizeof text);
+        cells[0] = text;
+        if (is_list(x->w))
+            gui_list_add(x->w, cells, NULL, (void *)(size_t)(i + 1));
+        else if (is_choice(x->w))
+            gui_choice_add(x->w, text);
+        else
+            gui_combo_add(x->w, text);
+    }
+    if ((v = value_of(b, x->w)) != NULL) {      /* (a lookup: its value again among the new items) */
+        value_now(v->src, text, sizeof text);
+        show(v, text);
+    }
+    b->syncing--;
+    if (drives(b, x))
+        masters_show(t, NULL);
+}
+
+/* An element's member changed by the binder (a grid's cell, a member's widget): the other grids drawn again, items
+   showing that member made again, the member's widgets showing it (but those the user changed). */
+static void table_changed(struct btab *t, int member, struct bnd *except)
+{
+    struct gui_binder *b = t->b;
+    struct bnd *x;
+    struct src *s;
+    for (x = b->bnds; x; x = x->next)
+        if (x != except && x->tab == t && x->role == R_GRID)
+            gui_damage(x->w);
+        else if (x->tab == t && x->role == R_ITEMS && x->member == member)
+            items_fill(x);
+    for (s = b->srcs; s; s = s->next)
+        if (s->kind == S_MEMBER && s->tab == t && s->member == member && !s->pending)
+            show_all(b, s, NULL);
+}
+
+/* The app changed t in code (gui_bind_changed): elements added or gone, members set. */
+static void tab_refresh(struct btab *t)
+{
+    struct bnd *x;
+    tab_fit(t);
+    if (t->cur < 0 && t->n)
+        t->cur = 0;
+    for (x = t->b->bnds; x; x = x->next)
+        if (x->tab == t && x->role == R_GRID)
+            gui_vlist_changed(x->w);
+        else if (x->tab == t && x->role == R_ITEMS)
+            items_fill(x);
+    members_show(t);
+    masters_show(t, NULL);
+}
+
+/* Element e made the current one (from: the grid, list or choice the user moved, or NULL). The user's changes to
+   the current one's members are written first, if right: a wrong one holds the move back (its widget revealed and
+   marked, the choosers showing the current element again). 0, or -1. */
+static int go_current(struct btab *t, int e, struct bnd *from)
+{
+    struct gui_binder *b = t->b;
+    struct gui_widget *ws[64];
+    struct src *s;
+    struct bnd *x;
+    int n = 0;
+    if (e == t->cur)
+        return 0;
+    for (x = b->bnds; x; x = x->next)
+        if (x->role == R_VALUE && x->src->kind == S_MEMBER && x->src->tab == t && (x->user || x->src->pending) && n < 64)
+            ws[n++] = x->w;
+    if (t->cur >= 0 && n && gui_check_these(ws, n) != 0) {
+        masters_show(t, NULL);
+        return -1;
+    }
+    for (s = b->srcs; s; s = s->next)
+        if (s->kind == S_MEMBER && s->tab == t && s->pending && t->cur >= 0) {
+            for (x = b->bnds; x && (x->src != s || x->role != R_VALUE); x = x->next)
+                ;
+            if (x && write_src(b, s, x->w) != 0) {
+                masters_show(t, NULL);
+                return -1;
+            }
+        }
+    t->cur = e;
+    members_show(t);
+    masters_show(t, from);
+    enable_sync(b);
+    return 0;
+}
+
+static void master_moved(struct gui_binder *b, struct bnd *x)  /* (GUI_ON_SELECT) its choice the current element */
+{
+    int e = -1, r;
+    (void)b;
+    tab_fit(x->tab);
+    if (x->role == R_GRID) {
+        r = gui_vlist_get(x->w);
+        e = r >= 0 && r < x->nord ? x->order[r] : -1;   /* (the new row: none yet) */
+    } else if (is_list(x->w)) {
+        r = gui_list_get(x->w);
+        e = r >= 0 ? (int)(size_t)gui_list_user(x->w, r) - 1 : -1;
+    } else {
+        e = gui_value(x->w);
+    }
+    if (e >= 0 && e < x->tab->n)
+        go_current(x->tab, e, x);
+}
+
+/* A grid's head pressed (GUI_ON_SORT): its rows sorted by that member, the toolkit's doing (the array isn't moved:
+   the grid's index of it is), equal ones in the array's order. */
+static const struct btab *sort_t;
+static const struct gui_member *sort_m;
+static int sort_down;
+
+static int text_cmp(const char *a, const char *b)       /* (ASCII's case aside) */
+{
+    for (;; a++, b++) {
+        int x = (unsigned char)*a, y = (unsigned char)*b;
+        x += x >= 'A' && x <= 'Z' ? 32 : 0;
+        y += y >= 'A' && y <= 'Z' ? 32 : 0;
+        if (x != y || !x)
+            return x - y;
+    }
+}
+
+static int by_member(const void *pa, const void *pb)
+{
+    int a = *(const int *)pa, b = *(const int *)pb, r;
+    char u[VAL_MAX], v[VAL_MAX];
+    if (sort_m->kind == GUI_CELL_TEXT || (sort_m->kind == GUI_CELL_CHOICE && sort_m->items)) {
+        item_text(sort_t, a, sort_m, u, sizeof u);
+        item_text(sort_t, b, sort_m, v, sizeof v);
+        r = text_cmp(u, v);
+    } else {
+        long long p = mem_int(sort_t, a, sort_m), q = mem_int(sort_t, b, sort_m);
+        r = p < q ? -1 : p > q;
+    }
+    return r ? (sort_down ? -r : r) : a - b;
+}
+
+static void grid_sort(struct bnd *x)
+{
+    int col, down, i;
+    tab_fit(x->tab);
+    gui_vlist_sort(x->w, &col, &down);
+    if (col < 0 || col >= x->tab->t.nmembers || x->nord < 2)
+        return;
+    sort_t = x->tab, sort_m = mem(x->tab, col), sort_down = down;
+    qsort(x->order, (size_t)x->nord, sizeof *x->order, by_member);
+    for (i = 0; i < x->nord; i++)
+        x->pos[x->order[i]] = i;
+    gui_vlist_changed(x->w);                    /* (the current row found by its id: the same element) */
+}
+
+/* The grid's model over the table (ctx: its binding). */
+static int g_count(void *ctx)
+{
+    struct bnd *x = ctx;
+    tab_fit(x->tab);
+    return x->nord;
+}
+
+static unsigned long g_id(void *ctx, int row)
+{
+    struct bnd *x = ctx;
+    tab_fit(x->tab);
+    return row >= 0 && row < x->nord ? x->tab->ids[x->order[row]] : 0;
+}
+
+static void g_cell(void *ctx, int row, int col, struct gui_cell *out)
+{
+    struct bnd *x = ctx;
+    struct btab *t = x->tab;
+    const struct gui_member *m;
+    long long n;
+    int e;
+    tab_fit(t);
+    if (row < 0 || row >= x->nord || col < 0 || col >= t->t.nmembers)
+        return;
+    e = x->order[row], m = mem(t, col);
+    if (m->kind == GUI_CELL_TEXT) {
+        out->text = elem(t, e) + m->offset;     /* (the app's text, NUL-ended within its room) */
+        return;
+    }
+    n = mem_int(t, e, m);
+    switch (m->kind) {
+    case GUI_CELL_CHECK: out->on = n != 0; break;
+    case GUI_CELL_CHOICE: out->item = (int)n; break;
+    case GUI_CELL_DATE: out->date = (int)n; break;
+    case GUI_CELL_TIME: out->time = (int)n; break;
+    default: out->number = n;
+    }
+}
+
+static int g_set(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room)
+{
+    struct bnd *x = ctx;
+    struct btab *t = x->tab;
+    const struct gui_member *m;
+    char v[VAL_MAX];
+    int e;
+    tab_fit(t);
+    if (row < 0 || row >= x->nord || col < 0 || col >= t->t.nmembers)
+        return -1;
+    e = x->order[row], m = mem(t, col);
+    switch (m->kind) {
+    case GUI_CELL_TEXT: snprintf(v, sizeof v, "%s", in->text ? in->text : ""); break;
+    case GUI_CELL_CHECK: snprintf(v, sizeof v, "%d", in->on != 0); break;
+    case GUI_CELL_CHOICE: snprintf(v, sizeof v, "%d", in->item); break;
+    case GUI_CELL_DATE: snprintf(v, sizeof v, "%d", in->date); break;
+    case GUI_CELL_TIME: snprintf(v, sizeof v, "%d", in->time); break;
+    default: snprintf(v, sizeof v, "%lld", in->number);
+    }
+    if (member_check(t, e, col, v, why, room) != 0)
+        return -1;
+    mem_write(t, e, m, v);
+    t->touched = 1;
+    table_changed(t, col, x);
+    enable_sync(t->b);
+    return 0;
+}
+
+static int g_add(void *ctx, int at)             /* (the new row edited) an element added by the table's add */
+{
+    struct bnd *x = ctx, *y;
+    struct btab *t = x->tab;
+    int e;
+    (void)at;
+    e = t->t.add(t->t.ctx);
+    tab_fit(t);
+    if (e < 0 || e >= t->n)
+        return -1;
+    t->touched = 1;
+    for (y = t->b->bnds; y; y = y->next)
+        if (y->tab == t && y->role == R_ITEMS)
+            items_fill(y);
+    enable_sync(t->b);
+    return x->pos[e];
+}
+
+static int by_int(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
+
+static int g_del(void *ctx, const unsigned long *ids, int n)    /* (Del) the elements by the table's del */
+{
+    struct bnd *x = ctx, *y;
+    struct btab *t = x->tab;
+    int *places, *map = NULL, k = 0, i, j;
+    tab_fit(t);
+    if (!(places = malloc((size_t)(n ? n : 1) * sizeof *places)))
+        return -1;
+    for (i = 0; i < n; i++)
+        if ((j = id_place(t, ids[i])) >= 0)
+            places[k++] = j;
+    qsort(places, (size_t)k, sizeof *places, by_int);
+    if (!k || !(map = malloc((size_t)t->n * sizeof *map)) || t->t.del(t->t.ctx, places, k) != 0) {
+        free(map);
+        free(places);
+        return -1;
+    }
+    for (i = 0; i < t->n; i++)                  /* (each element's place after, or -1: gone) */
+        map[i] = 0;
+    for (i = 0; i < k; i++)
+        map[places[i]] = -1;
+    for (i = j = 0; i < t->n; i++)
+        if (map[i] == 0) {
+            t->ids[j] = t->ids[i];
+            map[i] = j++;
+        }
+    t->n = j;
+    for (y = t->b->bnds; y; y = y->next)        /* (each grid's index kept, the gone ones left out) */
+        if (y->tab == t && y->role == R_GRID) {
+            for (i = j = 0; i < y->nord; i++)
+                if (map[y->order[i]] >= 0)
+                    y->order[j++] = map[y->order[i]];
+            y->nord = j;
+            for (i = 0; i < j; i++)
+                y->pos[y->order[i]] = i;
+        }
+    t->cur = t->cur >= 0 ? map[t->cur] : -1;    /* (gone: the grid's next row will be chosen) */
+    free(map);
+    free(places);
+    tab_fit(t);                                 /* (the app's count as it is now) */
+    t->touched = 1;
+    for (y = t->b->bnds; y; y = y->next)
+        if (y->tab == t && y->role == R_ITEMS)
+            items_fill(y);
+    members_show(t);
+    masters_show(t, x);
+    enable_sync(t->b);
+    return 0;
+}
+
+static int g_find(void *ctx, unsigned long id)
+{
+    struct bnd *x = ctx;
+    int e;
+    tab_fit(x->tab);
+    e = id_place(x->tab, id);
+    return e >= 0 && e < x->nord ? x->pos[e] : -1;
+}
+
+struct gui_widget *gui_bind_grid(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t)
+{
+    struct btab *tb = tab_get(b, t);
+    struct gui_column *cols;
+    struct gui_grid_model m;
+    struct gui_widget *w;
+    struct gui_ext *e;
+    struct bnd *x, **p;
+    int i;
+    if (!tb || !parent || parent->win != b->win || !(x = calloc(1, sizeof *x)))
+        return NULL;
+    if (!(cols = calloc((size_t)tb->t.nmembers, sizeof *cols))) {
+        free(x);
+        return NULL;
+    }
+    for (i = 0; i < tb->t.nmembers; i++) {
+        const struct gui_member *mm = mem(tb, i);
+        cols[i].size = sizeof cols[i];
+        cols[i].head = mm->head ? mm->head : "";
+        cols[i].kind = mm->kind, cols[i].width = mm->width, cols[i].flags = mm->flags;
+        cols[i].min = mm->min, cols[i].max = mm->max, cols[i].decimals = mm->decimals;
+        cols[i].items = mm->items, cols[i].tmpl = mm->tmpl;
+    }
+    x->role = R_GRID, x->tab = tb;
+    x->next = b->bnds;                          /* (first: the model's ctx is it, and tab_fit keeps its rows) */
+    b->bnds = x;
+    order_fit(x);
+    memset(&m, 0, sizeof m);
+    m.size = sizeof m;
+    m.count = g_count, m.id = g_id, m.cell = g_cell, m.set = g_set, m.find = g_find, m.ctx = x;
+    m.add = tb->t.add ? g_add : NULL;
+    m.del = tb->t.del ? g_del : NULL;
+    w = gui_grid(parent, cols, tb->t.nmembers, &m);
+    free(cols);
+    if (!w || !(e = gui_ext_of(w)) || (e->bind && e->bind != b)) {
+        for (p = &b->bnds; *p != x; p = &(*p)->next)
+            ;
+        *p = x->next;
+        free(x->order), free(x->pos), free(x);
+        if (w)
+            gui_remove(w);
+        return NULL;
+    }
+    x->w = w;
+    e->bind = b;
+    gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_LINES | (tb->t.add ? GUI_GRID_ADD : 0) | (tb->t.del ? GUI_GRID_DELETE : 0));
+    masters_show(tb, NULL);
+    return w;
+}
+
+int gui_bind_items(struct gui_binder *b, struct gui_widget *w, const struct gui_table *t, int member)
+{
+    struct btab *tb = tab_get(b, t);
+    struct gui_ext *e;
+    struct bnd *x;
+    if (!tb || !w || w->win != b->win || member < 0 || member >= tb->t.nmembers
+        || !(is_list(w) || is_choice(w) || w->cls == &gui_combo_class) || !(e = gui_ext_of(w))
+        || (e->bind && e->bind != b) || !(x = calloc(1, sizeof *x)))
+        return -1;
+    unbind(b, w, R_ITEMS);
+    x->w = w, x->role = R_ITEMS, x->tab = tb, x->member = member;
+    x->next = b->bnds;
+    b->bnds = x;
+    e->bind = b;
+    items_fill(x);
+    return 0;
+}
+
+int gui_bind_member(struct gui_binder *b, struct gui_widget *w, const struct gui_table *t, int member)
+{
+    struct btab *tb = tab_get(b, t);
+    const struct gui_member *m;
+    struct src *s;
+    struct bnd *x;
+    char val[VAL_MAX];
+    int i, chars;
+    if (!tb || !w || member < 0 || member >= tb->t.nmembers)
+        return -1;
+    m = mem(tb, member);
+    /* The widget made to fit: a choice's items, a spin box's range, a field's template and room. */
+    if (is_choice(w) && m->items && !gui_res_choice(w, &chars, NULL, 0))
+        for (i = 0; m->items[i]; i++)
+            gui_choice_add(w, GUI_T(m->items[i]));
+    if (!strcmp(w->cls->name, "number") && (m->min || m->max))
+        gui_res_number_range(w, (int)m->min, (int)m->max);
+    if (w->cls == &gui_field_class && m->kind == GUI_CELL_TEXT && !(w->ext && (w->ext->tmpl || w->ext->limit))) {
+        if (m->tmpl)
+            gui_field_template(w, m->tmpl);
+        else
+            gui_field_limit(w, (int)m->room - 1);
+    }
+    if ((s = src_get(b, S_MEMBER, tb, 0, (unsigned)member)) != NULL)
+        s->tab = tb, s->member = member;        /* (before it is shown: its kind is its member's) */
+    if (!(x = bind_value(b, w, s)))
+        return -1;
+    if (m->kind == GUI_CELL_DATE)               /* (in a text widget: as the grid shows it) */
+        x->fmt = GUI_FMT_DATE;
+    else if (m->kind == GUI_CELL_TIME)
+        x->fmt = GUI_FMT_TIME, x->dec = (m->flags & GUI_COL_SECONDS) != 0;
+    else if (m->kind == GUI_CELL_NUMBER && !x->fmt)
+        x->dec = m->decimals;
+    value_now(x->src, val, sizeof val);
+    b->syncing++;
+    show(x, val);
+    b->syncing--;
+    if (tb->cur < 0 && !(w->flags & GUI_DISABLED)) {
+        gui_enable(w, 0);
+        x->greyed = 1;
+    }
+    return 0;
+}
+
+int gui_bind_current(struct gui_binder *b, const struct gui_table *t)
+{
+    struct btab *tb = tab_find(b, t);
+    if (!tb)
+        return -1;
+    tab_fit(tb);
+    return tb->cur;
+}
+
+int gui_bind_go(struct gui_binder *b, const struct gui_table *t, int element)
+{
+    struct btab *tb = tab_get(b, t);
+    if (!tb)
+        return -1;
+    tab_fit(tb);
+    if (element < 0 || element >= tb->n)
+        return -1;
+    return go_current(tb, element, NULL);
 }

@@ -2,7 +2,7 @@
 
 **New in v1** (docs/v1/toolkit-parity-plan.md section 7; built as its step P1, 2026-12-14). Every widget of GLOS's
 toolkit on show, live: the SDK's living reference and a golden test of the whole toolkit. The app is `apps/controls`
-(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c, dialogs.c, styles.c, masks.c and grids.c the pages). Its name is
+(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c, dialogs.c, styles.c, masks.c, grids.c and binding.c the pages). Its name is
 one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Controls (toolkit reference)" and
 "Control Panel".
 
@@ -31,6 +31,7 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
   | Styles (parity plan S1-S3) | labels a size step from the theme's text size and in other faces, two buttons sharing a style by the theme's roles (Next Roles changes it: both follow), a button and a field in colours of their own (given way in Synthwave), a panel whose face, text and font its check box and button inherit; (S2) labels with a line, sunken and raised borders and padding, a boxed label whose frame gave way to none, fields with no border (a grid's editor), sunken and padded, a raised group and a padded one, a panel in the accent's line padded round three buttons (one with margins, one padded), and on a dark panel an opaque button beside a transparent one (Transparent ticks it on and off); (S3) one picture as five panels' background, tiled, centred, stretched, zoomed and covering, a transparent button over each (one shared style) |
   | Templates and checks (parity plan V2, V3) | fields given templates (`gui_field_template`: a date's with the region's separator, a MAC address's in upper case, a phone number's with an optional area code, a product key's), a field of digits alone, at most six (`gui_field_allow`, `gui_field_limit`), and the value of the last one changed (`gui_field_raw`); then checks (`gui_set_check`): a host's name, a port, an address and a DOS name by the toolkit's checks, a PC's name as SET checks [net] hostname (`gui_check_setting`), an even number in a spin box by the app's own; OK (the default button) and Save (`GUI_CHECKS`) held back while anything is wrong, Server Says No (the app's own mark, `gui_error`), Cancel (checks nothing), how many marks show (`gui_errors`) |
   | Grids (parity plan G1-G3) | Parts, a grid edited in place (`gui_grid`, `GUI_GRID_CELLS`): a column of each kind (a code with a template, a name, a quantity, a price with two places, a check, a choice of colours, a date, a time, a note locked in one row), the model's set refusing a code another part has and an empty name, its own mark on a part in stock with none counted, a new row at the end (`GUI_GRID_ADD`), Del asking first (`GUI_GRID_DELETE`), Ctrl+C; a times table of ten thousand rows and thirteen columns that keeps none, three frozen (`gui_grid_frozen`) while ten scroll across, sorted by its Row head; Cells Asked says the cells asked for were a few screens', Show the Clipboard what Ctrl+C put there |
+  | Binding (parity plan B1-B3) | a form bound to a record of the app's (`gui_binder`, `gui_bind_text`, `gui_bind_int`, `gui_bind_flag`): a name, an age in a spin box and in a field that follow each other at once, Member, a date in a date field and as a label's text, a fee with the region's marks and two places, a quota as a size, a time (`gui_bind_format`), a colour of the app's own with its format, parse and check (`gui_bind_value`); Apply enabled only while something changed (`gui_bind_enable`), Revert, Birthday (the age changed in code: `gui_bind_changed`), Show Values; (B2) GLOS.CFG's settings made to fit by the schema (`gui_bind_setting`: the saver's items, its word's length, the volume's range in a spin box and a slider, USB 2.0 of off\|on, the host's name checked as SET checks it), followed as another program changes them, Apply Settings and Revert Settings; (B3) master and detail over an array of contacts (`struct gui_table`, `struct gui_member`): a grid (`gui_bind_grid`: edited in place, sorted by its heads, rows added and deleted through the table), the names as a list's items (`gui_bind_items`), a form of the current contact (`gui_bind_member`, written as each field is left: GUI_BIND_NOW), Show Contacts |
 
 - **Each page in three parts:** the widgets, live; under them a property grid of the one chosen in "Properties of"
   (its properties as resource files have them, `gui_props_fill`; a widget of a class no resource file describes has
@@ -51,12 +52,12 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
     CONTROLS [PAGE] [-today YYYYMMDD]
 
 PAGE: the page to start at (buttons, text, numbers, lists, tabs, rich, code, terminal, canvas, meters, calendar,
-props, wizard, dialogs, menus, styles, masks, grid). `-today`: the calendar's and the date field's today (the scripts', so that their
+props, wizard, dialogs, menus, styles, masks, grid, binding). `-today`: the calendar's and the date field's today (the scripts', so that their
 pictures are the same every day). What the widgets tell it goes to standard output as `CONTROLS ...` lines.
 
 ## Pages to come
 
-Each later step of the parity plan adds its page with its widgets: binding (B1-B3), MDI (M2), styles' buttons (S4;
+Each later step of the parity plan adds its page with its widgets: MDI (M2), styles' buttons (S4;
 their colours and fonts came with S1, their borders, padding, margins and transparency with S2, their pictures with
 S3), owner-drawn items (S5), the rich-text editor (R4).
 
@@ -73,7 +74,11 @@ A 486DX2 (the toolkit's).
   found, a transparent button over one pressed, given way in Synthwave and the same again in Classic),
   -masks (templates typed, pasted and emptied, the region's separator, a field of digits; checks as fields are left,
   their marks, tooltip and status line, OK and Save refused and the first wrong field given the keyboard, the
-  app's own mark, Cancel; the marks in the four themes); and controls-find (Find and `gui_reveal`: a folded split, a
+  app's own mark, Cancel; the marks in the four themes), -grid, -binding (a form bound to a record: two widgets on
+  one value following each other, the formats, Apply refused while the colour is wrong, Revert, a value changed in
+  code; settings set by another program (the shim's `set`), kept where the user changed them, refused by cfg_check,
+  applied; master and detail: the grid's, the list's and the form's choices following each other, a wrong field
+  holding the choice back, a contact added and deleted through the grid, its heads sorting it); and controls-find (Find and `gui_reveal`: a folded split, a
   scrolling page, a hidden widget). Each checks
   what the app said (`said`, `expect`) beside its pictures; the Buttons, Text and Numbers scripts change
   properties in the grid; Copy Code's text is read back from the clipboard.
@@ -81,5 +86,6 @@ A 486DX2 (the toolkit's).
   foot of a scrolling area; gui_widget's ext made and freed. tests/host/style_test.c: styles' scopes (S1); edges
   measured, placed, hit, damaged and drawn, margins in a box and a form, transparency's draw order (S2); pictures'
   layouts, their copies kept and made again, the ground left to them, a contrast theme giving them way (S3).
-  tests/host/check_test.c: checks and their marks (V3); mask_test.c: templates (V1).
+  tests/host/check_test.c: checks and their marks (V3); mask_test.c: templates (V1); grid_test.c: the grid (G1-G3);
+  bind_test.c: binding (B1-B3).
 - **Loop A:** the native GUI suite plays the scripts on every machine (CONTROLS is one of NATIVE_APPS).

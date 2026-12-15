@@ -32,7 +32,7 @@ struct controls_snip {
 #define BOTTOM_H 146                    /* the grid's and the code's height, kept as the window grows */
 #define GRID_W   196
 #define PAGES    20
-#define WIDGETS  24
+#define WIDGETS  32                     /* (a page's widgets in its list: the Binding page has 26) */
 
 struct page {
     const char *key, *title;

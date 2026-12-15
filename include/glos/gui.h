@@ -941,6 +941,70 @@ void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new 
    the window's status bar says the setting changed meanwhile. 0, or -1 (no such setting, a widget that can't show
    it). */
 int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *section, const char *key);
+/* (B3) Collections (WinForms' BindingSource over a list): an array of the app's elements, its table, bound to a grid
+   (gui_bind_grid: its cells are the elements' members, edited in place; the toolkit sorts it, by an index over the
+   array that rows coming and going keep; new rows and Del through the table's add and del), to a list's, a choice's or
+   a combo box's items (gui_bind_items), and to a form of its current element: widgets bound to its members follow the
+   element the grid, the list or the choice has chosen (master-detail). What the user changes in a member's widget is
+   written into the current element as any value is (Apply, or as it is left with GUI_BIND_NOW), and at the latest when
+   another element is chosen: a member that is wrong then holds the choice back (its widget revealed and marked). The
+   grid writes a cell into its element as it is committed. A table the app changes in code (an element added, a member
+   set) shows when the app says so: gui_bind_changed with the table, its array or its count. */
+/* (the app's: frozen; in an array stepped through by its table's member_size, which is never less than this
+   structure's size) A member of each element. */
+struct gui_member {
+    const char *head;                   /* its grid column's head (GUI_N in the app) */
+    int kind;                           /* GUI_CELL_ (a grid column's kind) */
+    unsigned offset;                    /* where it is in an element (offsetof) ... */
+    unsigned room;                      /* ... and its size: a text's char array; a number's, a check's, a choice's
+                                           item's, a date's (yyyymmdd) or a time's (hhmmss) signed integer of 1, 2,
+                                           4 or 8 bytes */
+    int width;                          /* its column's width in a grid (0: 100) */
+    unsigned flags;                     /* GUI_COL_ (GUI_COL_EDIT: a grid edits it; GUI_COL_SORT: its head sorts the
+                                           grid, the toolkit's doing) */
+    long long min, max;                 /* a number's least and most (both 0: any) ... */
+    int decimals;                       /* ... and its places after the region's mark */
+    const char *const *items;           /* a choice's items, NULL-ended (the app's to keep) */
+    const char *tmpl;                   /* a text's template (gui_field_template's) */
+    int (*check)(void *ctx, const void *element, const char *value, char *why, int room);  /* its own check, the
+                                           value as text (a number's digits): 0, or -1 with the reason. NULL: any */
+};
+/* (the app's: frozen, its size first) An array of the app's elements. The structure is kept, not copied: its address
+   names the table. */
+struct gui_table {
+    unsigned size;                      /* sizeof (struct gui_table) */
+    void *base;                         /* the array; or NULL, and ... */
+    void **at;                          /* ... the app's pointer to it, for an array that moves (realloc'd) */
+    int *count;                         /* how many elements it has now */
+    unsigned stride;                    /* an element's size (sizeof) */
+    const struct gui_member *members;
+    int nmembers;
+    unsigned member_size;               /* sizeof (struct gui_member) */
+    int (*add)(void *ctx);              /* an element added at the end, as a new one is (*count one more; the array
+                                           may move): its place, or -1. NULL: none added */
+    int (*del)(void *ctx, const int *places, int n);   /* the elements at those places (rising) taken out, those after
+                                           them moved down (*count n less): 0, or -1 kept (the app may ask the user
+                                           first). NULL: none deleted */
+    void *ctx;
+};
+struct gui_widget *gui_bind_grid(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t);
+                                        /* (new function) a grid of t's elements, a column a member: GUI_GRID_CELLS and
+                                           _LINES, _ADD with an add and _DELETE with a del (gui_grid_flags may change
+                                           them); NULL refused */
+int gui_bind_items(struct gui_binder *b, struct gui_widget *w, const struct gui_table *t, int member);
+                                        /* (new function) a list's (made by gui_list), a choice's or a combo box's items:
+                                           each element's member, in the array's order. A list's or a choice's choice is
+                                           the table's current element; a choice also bound to a value (an element's
+                                           place: a lookup) and a combo box only offer them. 0, or -1 */
+int gui_bind_member(struct gui_binder *b, struct gui_widget *w, const struct gui_table *t, int member);
+                                        /* (new function) w bound to that member of the current element, made to fit
+                                           it (a choice's items, a spin box's range, a field's room and template); w
+                                           greyed while there is none. 0, or -1 */
+int gui_bind_current(struct gui_binder *b, const struct gui_table *t);  /* (new function) the current element's
+                                           place in the array, or -1 (none, or t not bound in b) */
+int gui_bind_go(struct gui_binder *b, const struct gui_table *t, int element);  /* (new function) that element made
+                                           the current one, as by the user: 0, or -1 (none such, or held back by a
+                                           wrong member) */
 
 struct gui_node;
 struct gui_widget *gui_tree(struct gui_widget *parent);

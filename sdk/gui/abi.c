@@ -64,6 +64,8 @@ ABI(frozen, gui_sb);                    /* in an app's own widget (gui_sb_draw, 
 ABI(frozen, gui_column);                /* (parity plan G1) a grid's columns, in an array, their size first */
 ABI(frozen, gui_grid_model);            /* (G1) a grid's model, its size first */
 ABI(frozen, gui_value);                 /* (parity plan B1) a bound value of the app's own, its size first */
+ABI(frozen, gui_member);                /* (B3) a table's members, in an array stepped through by its member_size */
+ABI(frozen, gui_table);                 /* (B3) an array of the app's elements, its size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);

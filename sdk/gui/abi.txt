@@ -390,6 +390,33 @@ struct gui_value frozen 28
     check                   20     4
     ctx                     24     4
 
+struct gui_member frozen 56
+    head                     0     4
+    kind                     4     4
+    offset                   8     4
+    room                    12     4
+    width                   16     4
+    flags                   20     4
+    min                     24     8
+    max                     32     8
+    decimals                40     4
+    items                   44     4
+    tmpl                    48     4
+    check                   52     4
+
+struct gui_table frozen 44
+    size                     0     4
+    base                     4     4
+    at                       8     4
+    count                   12     4
+    stride                  16     4
+    members                 20     4
+    nmembers                24     4
+    member_size             28     4
+    add                     32     4
+    del                     36     4
+    ctx                     40     4
+
 struct gui_node opaque
 
 struct gui_dir opaque

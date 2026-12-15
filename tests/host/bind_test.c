@@ -7,7 +7,12 @@
  * bound by the schema (a choice's items, a spin box's range, a check box of two words, a field's length, the
  * tooltip); written by apply, refused by cfg_check's reason; a check box keeping a setting's other word; the section
  * watched; a setting changed elsewhere shown at once in a widget the user hasn't changed, and not in one the user has
- * (the status bar says so). */
+ * (the status bar says so). B3: a table of the app's in a grid, a list's, a choice's and a combo box's items and a form
+ * of its current element: the list's choice moving the grid's row and the form; the form's change written as another
+ * element is chosen, a wrong one holding the move back; a cell edited in the grid (its member's range and check, the
+ * form and the list following); the grid sorted by the toolkit, the current element kept; rows added through the new
+ * row and deleted by Del (the table's add and del), the index kept; elements added in code (gui_bind_changed). */
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -360,11 +365,232 @@ static void settings(void)
     gui_close(win);
 }
 
+/* ---- (B3) a table: people */
+struct person { char name[12]; int age; short vip; int hue; };
+static struct person folk[8] = { { "Cy", 30, 0, 0 }, { "Ann", 50, 1, 2 }, { "Bob", 40, 0, 1 } };
+static int nfolk = 3, folk_dels, folk_no;
+static const char *const hues[] = { "Red", "Green", "Blue", NULL };
+
+static int not_13(void *ctx, const void *element, const char *v, char *why, int room)
+{
+    (void)ctx, (void)element;
+    if (atoi(v) != 13)
+        return 0;
+    snprintf(why, (size_t)room, "Unlucky");
+    return -1;
+}
+
+static const struct gui_member folk_m[4] = {
+    { "Name", GUI_CELL_TEXT, offsetof(struct person, name), sizeof folk[0].name, 80, GUI_COL_EDIT | GUI_COL_SORT, 0, 0,
+      0, NULL, NULL, NULL },
+    { "Age", GUI_CELL_NUMBER, offsetof(struct person, age), sizeof folk[0].age, 40, GUI_COL_EDIT | GUI_COL_SORT, 0, 120,
+      0, NULL, NULL, not_13 },
+    { "VIP", GUI_CELL_CHECK, offsetof(struct person, vip), sizeof folk[0].vip, 40, GUI_COL_EDIT, 0, 0, 0, NULL, NULL,
+      NULL },
+    { "Hue", GUI_CELL_CHOICE, offsetof(struct person, hue), sizeof folk[0].hue, 60, GUI_COL_EDIT | GUI_COL_SORT, 0, 0, 0,
+      hues, NULL, NULL } };
+
+static int folk_add(void *ctx)
+{
+    (void)ctx;
+    if (nfolk == 8)
+        return -1;
+    memset(&folk[nfolk], 0, sizeof folk[0]);
+    folk[nfolk].age = 18;
+    return nfolk++;
+}
+
+static int folk_del(void *ctx, const int *places, int n)
+{
+    int i, k, kept = 0;
+    (void)ctx;
+    if (folk_no)
+        return -1;
+    for (i = 0; i < nfolk; i++) {
+        for (k = 0; k < n && places[k] != i; k++)
+            ;
+        if (k == n)
+            folk[kept++] = folk[i];
+    }
+    nfolk = kept;
+    folk_dels += n;
+    return 0;
+}
+
+static const struct gui_table folk_t = { sizeof folk_t, folk, NULL, &nfolk, sizeof folk[0], folk_m, 4, sizeof folk_m[0],
+                                         folk_add, folk_del, NULL };
+
+static void press_key(struct gui_window *win, unsigned key, unsigned ch, unsigned mods)   /* as GLOS's loop gives it */
+{
+    struct gui_ev e;
+    struct gui_widget *f = win->focus;
+    memset(&e, 0, sizeof e);
+    e.type = GUI_EV_KEY, e.key = key, e.ch = ch, e.mods = mods;
+    if (f && f->keys && f->keys(f, &e))
+        return;
+    if (f)
+        gui_event_to(f, &e);
+}
+
+static void typing(struct gui_window *win, const char *t)
+{
+    for (; *t; t++)
+        press_key(win, 0x10, (unsigned char)*t, 0);
+}
+
+static void moved(struct gui_widget *w, int row)       /* a grid's or a list's row chosen by the user */
+{
+    gui_vlist_set(w, row);
+    gui_send(w, GUI_ON_SELECT);
+}
+
+static void tables(void)
+{
+    struct gui_window *win = gui_window("tables", 500, 400, 0);
+    struct gui_widget *root = win->root, *grid, *list, *pick, *hue, *name, *age, *agef, *vip, *combo, *lookup;
+    struct gui_binder *b = gui_binder(win, 0);
+    struct gui_table bad = folk_t;
+    const char *items[8];
+    int chars, ix = 1;
+
+    CHECK(gui_bind_grid(b, root, NULL) == NULL, "a grid of no table");
+    bad.size = 8;
+    CHECK(gui_bind_grid(b, root, &bad) == NULL, "a table shorter than the structure");
+    grid = gui_bind_grid(b, root, &folk_t);
+    gui_size(grid, 0, 120);
+    list = gui_list(root, 1, NULL, NULL);
+    pick = gui_choice(root, 8);
+    combo = gui_combo(root, 8);
+    lookup = gui_choice(root, 8);
+    hue = gui_choice(root, 8);
+    name = gui_field(root, 12);
+    age = gui_spin(root, 0, 0, 0);
+    agef = gui_field(root, 6);
+    vip = gui_check(root, "VIP", 0);
+    CHECK(grid && gui_bind_items(b, list, &folk_t, 0) == 0 && gui_bind_items(b, pick, &folk_t, 0) == 0
+          && gui_bind_items(b, combo, &folk_t, 0) == 0 && gui_bind_items(b, lookup, &folk_t, 0) == 0
+          && gui_bind_int(b, lookup, &ix) == 0 && gui_bind_member(b, hue, &folk_t, 3) == 0
+          && gui_bind_member(b, name, &folk_t, 0) == 0 && gui_bind_member(b, age, &folk_t, 1) == 0
+          && gui_bind_member(b, agef, &folk_t, 1) == 0 && gui_bind_member(b, vip, &folk_t, 2) == 0, "not bound");
+    CHECK(gui_bind_items(b, name, &folk_t, 0) == -1 && gui_bind_member(b, name, &folk_t, 9) == -1, "bound wrongly");
+    gui_show(win, 1);
+    gui_place(root, 0, 0, win->w, win->h);
+    gui_step(0);
+
+    /* The first element current: the form, the list's and the choice's choice, the grid's row; items made. */
+    CHECK(gui_bind_current(b, &folk_t) == 0 && !strcmp(gui_get_text(name), "Cy") && gui_value(age) == 30
+          && !strcmp(gui_get_text(agef), "30") && !gui_checked(vip) && gui_value(hue) == 0, "the first element shown");
+    CHECK(gui_list_count(list) == 3 && !strcmp(gui_list_cell(list, 1, 0), "Ann") && gui_list_get(list) == 0
+          && gui_vlist_get(grid) == 0 && gui_value(pick) == 0 && gui_combo_count(combo) == 3, "the items");
+    CHECK(gui_res_choice(hue, &chars, items, 8) == 3 && !strcmp(items[2], "Blue") && gui_value(lookup) == 1,
+          "a member's choice made to fit; a lookup");
+
+    /* The list's choice moves the form and the others. */
+    moved(list, 1);
+    CHECK(gui_bind_current(b, &folk_t) == 1 && !strcmp(gui_get_text(name), "Ann") && gui_value(age) == 50
+          && gui_checked(vip) && gui_value(hue) == 2 && gui_vlist_get(grid) == 1 && gui_value(pick) == 1
+          && gui_value(lookup) == 1, "the list chose Ann: current %d", gui_bind_current(b, &folk_t));
+    turned(lookup, 2);                          /* (a lookup: its value, not the current element) */
+    CHECK(gui_bind_current(b, &folk_t) == 1 && gui_bind_apply(b) == 0 && ix == 2, "the lookup moved the current one");
+
+    /* The form's change written as another element is chosen; the list's text follows. */
+    typed(name, "Anne");
+    turned(age, 51);
+    CHECK(!strcmp(folk[1].name, "Ann") && !strcmp(gui_get_text(agef), "51"), "written before the move");
+    turned(pick, 2);
+    CHECK(gui_bind_current(b, &folk_t) == 2 && !strcmp(folk[1].name, "Anne") && folk[1].age == 51
+          && !strcmp(gui_get_text(name), "Bob") && !strcmp(gui_list_cell(list, 1, 0), "Anne") && gui_bind_dirty(b),
+          "the choice chose Bob: %s %d", folk[1].name, folk[1].age);
+
+    /* A wrong member holds the move back. */
+    typed(agef, "13");
+    moved(grid, 0);
+    CHECK(gui_bind_current(b, &folk_t) == 2 && gui_vlist_get(grid) == 2 && gui_marked(agef) && folk[2].age == 40
+          && !strcmp(gui_tip_of(agef), "Unlucky"), "held back: current %d, row %d", gui_bind_current(b, &folk_t),
+          gui_vlist_get(grid));
+    typed(agef, "130");
+    CHECK(gui_bind_apply(b) == -1 && !strcmp(gui_tip_of(agef), "Between 0 and 120"), "out of range: %s",
+          gui_tip_of(agef) ? gui_tip_of(agef) : "");
+    typed(agef, "41");
+    moved(grid, 0);
+    CHECK(gui_bind_current(b, &folk_t) == 0 && folk[2].age == 41 && !gui_marked(agef), "moved: age %d", folk[2].age);
+    CHECK(gui_bind_apply(b) == 0 && !gui_bind_dirty(b), "dirty after apply");
+
+    /* A cell edited in the grid: written as it is committed (Enter: then a row down, the form following the grid's
+       row), the list following; the current element's cell: the form follows; the member's range and check. */
+    gui_focus(grid);
+    CHECK(gui_grid_edit(grid, 0, 0) == 0, "no edit");
+    typing(win, "rus");
+    press_key(win, GUI_K_ENTER, 13, 0);
+    CHECK(!strcmp(folk[0].name, "Cyrus") && !strcmp(gui_list_cell(list, 0, 0), "Cyrus") && gui_bind_dirty(b)
+          && gui_bind_current(b, &folk_t) == 1 && !strcmp(gui_get_text(name), "Anne"), "the grid's edit: %s, %d \"%s\"",
+          folk[0].name, gui_bind_current(b, &folk_t), gui_get_text(name));
+    gui_grid_edit(grid, 1, 1);
+    press_key(win, GUI_K_BACK, 8, 0), press_key(win, GUI_K_BACK, 8, 0);
+    typing(win, "52");
+    press_key(win, 0x0F, 9, 0);                 /* (Tab: committed, across) */
+    CHECK(folk[1].age == 52 && gui_value(age) == 52 && !strcmp(gui_get_text(agef), "52"), "the current one's cell: %d %d",
+          folk[1].age, gui_value(age));
+    gui_grid_edit(grid, 1, 1);
+    press_key(win, GUI_K_BACK, 8, 0), press_key(win, GUI_K_BACK, 8, 0);
+    typing(win, "13");
+    press_key(win, GUI_K_ENTER, 13, 0);
+    CHECK(folk[1].age == 52 && gui_errors(win) >= 1, "the member's check in the grid: %d", folk[1].age);
+    press_key(win, GUI_K_ESC, 27, 0);
+    CHECK(gui_bind_apply(b) == 0, "apply");
+
+    /* Sorted by the toolkit: the current element kept (Anne: the first by name, then the last downward). */
+    gui_vlist_sort_show(grid, 0, 0);
+    gui_send(grid, GUI_ON_SORT);
+    CHECK(gui_vlist_get(grid) == 0 && gui_bind_current(b, &folk_t) == 1, "sorted by name: row %d, current %d",
+          gui_vlist_get(grid), gui_bind_current(b, &folk_t));
+    gui_vlist_sort_show(grid, 0, 1);
+    gui_send(grid, GUI_ON_SORT);
+    CHECK(gui_vlist_get(grid) == 2, "sorted downward: row %d", gui_vlist_get(grid));
+    moved(grid, 1);                             /* (downward: Cyrus, Bob, Anne) */
+    CHECK(gui_bind_current(b, &folk_t) == 2 && !strcmp(gui_get_text(name), "Bob"), "row 1 downward: %d",
+          gui_bind_current(b, &folk_t));
+
+    /* A new row: the table's add, then the edit's set; Del: the table's del, the index kept. */
+    gui_focus(grid);
+    CHECK(gui_grid_edit(grid, 3, 0) == 0, "no edit in the new row");
+    typing(win, "Dee");
+    press_key(win, GUI_K_ENTER, 13, 0);
+    CHECK(nfolk == 4 && !strcmp(folk[3].name, "Dee") && gui_list_count(list) == 4 && gui_bind_current(b, &folk_t) == 3,
+          "added: %d %s, current %d", nfolk, folk[3].name, gui_bind_current(b, &folk_t));
+    gui_focus(grid);
+    gui_grid_go(grid, 1, 0);                    /* (Bob) */
+    folk_no = 1;
+    press_key(win, GUI_K_DEL, 0, 0);
+    CHECK(nfolk == 4, "deleted though refused");
+    folk_no = 0;
+    press_key(win, GUI_K_DEL, 0, 0);
+    CHECK(nfolk == 3 && folk_dels == 1 && strcmp(folk[1].name, "Bob") && gui_list_count(list) == 3, "Del: %d", nfolk);
+    CHECK(gui_bind_current(b, &folk_t) >= 0 && !strcmp(gui_get_text(name), folk[gui_bind_current(b, &folk_t)].name),
+          "after Del the form shows %s", gui_get_text(name));
+
+    /* Added in code: shown when the app says so. */
+    folk_add(NULL);
+    strcpy(folk[3].name, "Eve");
+    CHECK(gui_list_count(list) == 3, "shown before it was said");
+    gui_bind_changed(b, &nfolk);
+    CHECK(gui_list_count(list) == 4 && !strcmp(gui_list_cell(list, 3, 0), "Eve") && gui_bind_go(b, &folk_t, 3) == 0
+          && !strcmp(gui_get_text(name), "Eve") && gui_bind_go(b, &folk_t, 9) == -1, "added in code");
+    gui_close(win);
+}
+
+void glosshim_unit(int bpp);                     /* (glosshim.c's: a screen for a unit test's windows) */
+
 int main(void)
 {
+    char *argv[] = { "C:\\GLOS\\BIND.EXE", NULL };
+    glosshim_unit(16);
+    if (gui_init(1, argv) != 0)
+        return printf("bind_test: no gui_init\n"), 1;
     values();
     now();
     settings();
+    tables();
     printf("bind_test: %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

@@ -559,3 +559,8 @@ gui_bind_dirty                  function    1.0
 gui_bind_refresh                function    1.0
 gui_bind_enable                 function    1.0
 gui_bind_setting                function    1.0
+gui_bind_grid                   function    1.0
+gui_bind_items                  function    1.0
+gui_bind_member                 function    1.0
+gui_bind_current                function    1.0
+gui_bind_go                     function    1.0

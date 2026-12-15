@@ -2029,3 +2029,215 @@ grid's branch inline in `vl_draw` cost 1.9% (drawn whole) and 3.3% (End and Home
   column can't be shown or hidden after the grid is made (View > Columns): a call (`gui_grid_show`) or GUI_COL_HIDDEN
   through `gui_vlist_set_columns` is G4's to add. GUI_TRACE has no line for cells.
 - **No Loop A** was run (the task's rule): the cost above is the host's.
+
+## As built (B1-B3, 2026-12-15)
+
+Steps B1, B2 and B3 on branch bind-b1 (from gate4: main e9992b43 with V1-V3, S2, S3, G1-G3 and the End-key change), a
+commit a step. sdk/gui/bind.c (new, 1,955 lines: values and formats, settings, tables), check.c (the binding's check
+after the widget's own, GUI_BIND_NOW's writing as a widget is left, `gui_check_these`), core.c (three hooks, below),
+guiint.h (`struct gui_ext`'s `bind` and `binders`, `struct gui_bind_ops`); include/glos/gui.h's "data binding";
+tests/host/glosshim.c (watched sections, a script's `set`); Controls' Binding page; docs/gui.md's widgets.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS: 547 functions, 109 imports, 49 structures):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_binder` | (opaque) abi.txt's `struct gui_binder opaque` |
+| `gui_binder(win, flags)`: freed with win; `GUI_BIND_NOW` (macro): each value written as its widget is left | (new function) |
+| `gui_bind_int(b, w, int *)`, `gui_bind_text(b, w, char *, room)`, `gui_bind_flag(b, w, unsigned *, bit)` | (new function) each |
+| `struct gui_value`: size, get, set, format, parse, check, ctx (kept, not copied) | (app's) frozen, its size first (less: refused) |
+| `gui_bind_value(b, w, const struct gui_value *)` | (new function) |
+| `gui_bind_format(b, w, fmt, decimals)`: `GUI_FMT_PLAIN`, `_NUMBER`, `_SIZE`, `_DATE`, `_TIME` (macros) | (new function) |
+| `gui_bind_changed(b, ptr)`, `gui_bind_apply(b)`, `gui_bind_revert(b)`, `gui_bind_dirty(b)`, `gui_bind_refresh(b)`, `gui_bind_enable(b, w)` | (new function) each |
+| (B2) `gui_bind_setting(b, w, section, key)` | (new function) |
+| (B2) imports.list: `cfg_find`, `glos_setting_set`, `glos_setting_watch` (1.0) | (bind.c's) |
+| (B3) `struct gui_member`: head, kind, offset, room, width, flags, min, max, decimals, items, tmpl, check | (app's) frozen; in an array stepped through by its table's `member_size` (less than the structure's: refused) |
+| (B3) `struct gui_table`: size, base, at, count, stride, members, nmembers, member_size, add, del, ctx (kept) | (app's) frozen, its size first (less: refused) |
+| (B3) `gui_bind_grid(b, parent, t)`, `gui_bind_items(b, w, t, member)`, `gui_bind_member(b, w, t, member)`, `gui_bind_current(b, t)`, `gui_bind_go(b, t, element)` | (new function) each |
+| `struct gui_ext` (guiint.h): `bind` (the binder a widget is bound in), `binders` (a root's: its window's) | the toolkit's own (opaque) |
+
+**How the toolkit reaches it:** only through `gui_bind_ops` (check.c's pointer, set by `gui_binder`), and only for a
+widget whose extension record names a binder: a program that binds nothing links none of bind.c (FILES.EXE and
+CONTROL.EXE are 579 bytes larger than gate4's: the hooks), and an unbound widget pays no new test on a drawing or
+layout path. core.c: `gui_send`'s test of the record (V3's) takes GUI_ON_SORT besides _CHANGE and _SELECT and passes
+`what` on (`gui_check_changed(w, what)`: the binding told first, so it has the value before the app's `on`); `ext_free`
+forgets a bound widget (a root: its window's binders); `gui_step` gives GLOS_EV_SETTING to bind.c before the app's
+`gui_on_event`. check.c: `run` asks the binding's check after the widget's own and its template; `gui_check_left`
+tells the binding the keyboard left (GUI_BIND_NOW); a window's checks include bound widgets.
+
+**B1, values:**
+- **Sources and the user's value:** a binder keeps a source a value (an int, a text, a flag, a `gui_value`) shared by
+  every widget bound to it. A change of the user's (GUI_ON_CHANGE or _SELECT) is read back by the widget's shape and
+  the binding's format into the value's own text (a number's digits); if it is a value, it becomes the source's
+  pending one and every other widget bound to it shows it at once (none is told: the binder's own showing sends no
+  event); if it is the value the app has, nothing is pending. Text that isn't a value (12x in an int's field) stays the
+  user's, dirty and wrong.
+- **Shapes:** a check box 0 or 1 (unchanged, its value's own word is kept: 5, a setting's learned); a spin box,
+  slider or progress bar a number; a choice its item (a number's place, a text's item of that text); a field, combo
+  box, editor or label text (a field with a template: `gui_field_raw`'s value, as the grid's text); a date field or a
+  calendar yyyymmdd; a time field hhmmss. A flag binds to a check box only.
+- **Formats** (between a number and a text widget): plain digits (decimals: that many places), the region's marks
+  with decimals (12,345.67, read back with or without its thousands marks), sizes (1.5 KB, 20.0 MB, 1 KB 1,024 bytes;
+  read back with or without a unit), dates as the region writes them (read back in its order, any separator, a date
+  that exists), times as the time field shows them (h:mm, :ss, AM and PM read back). A value of the app's own uses its
+  format and parse in text widgets.
+- **Checks:** the widget's own check (V3), its template, then the binding's: the format's form ("A number,
+  please", "At most 2 places after the mark", "A size, please: 1.5 MB, 640 KB, 512 bytes"), a text within its room
+  ("At most 7 characters"), a number within an int, the value's check. They run where V3's run: as a changed widget is
+  left, a window's checks, `gui_check_all`, and `gui_bind_apply`.
+- **Apply:** every widget whose value is pending or wrong checked (`gui_check_these`: each wrong one marked, the first
+  revealed, the status bar's reason); one wrong, nothing is written and -1. Then each pending value written; a value's
+  set that refuses marks the widget as `gui_error` does (the value stays pending) and apply gives -1. Written, every
+  widget bound to the value shows it as written (1,000.5 becomes 1,000.50). With GUI_BIND_NOW a value is written as
+  its widget is left, if it passed its checks there; a wrong one stays pending and marked.
+- **Revert** gives up what is pending and wrong: each widget shows its value, its mark gone. **Dirty:** a value
+  pending, a widget wrong, or (B3) a table written into since the last apply or revert. **`gui_bind_enable`:** an
+  Apply button enabled exactly while dirty (the binder enables and greys it after each change, apply and revert).
+  **`gui_bind_changed(b, ptr)`:** a value the app changed in code shown again in its widgets, the user's pending change
+  given up (the code decided); **`gui_bind_refresh`:** every value read again and shown where the user changed
+  nothing (settings read from GLOS again).
+- **A widget bound again** is bound anew (its format kept); a widget bound in one binder is refused by another; a
+  window may have several binders (Controls' page has three). A widget the app removes takes its bindings with it.
+
+**B2, settings:**
+- **Made to fit** from the schema compiled into the app (`cfg_find`): a choice's or combo box's items (if it has
+  none: the Control Panel's card-filtered lists stay the app's), a spin box's or slider's range, a field's length; a
+  check box only for a setting of two words (on|off, off|on, 0|1 and more: unchanged, direct's learned is kept, and a
+  change writes the setting's own word, on or off, 1 or 0); a word GLOS.CFG has that the items left out is listed, so
+  that it is kept (the Control Panel's rule). Refused: a check box for any other setting, a choice for what isn't a
+  choice, a spin box for what isn't a number, a date field.
+- **Read** by `glos_setting_get` (its default when unset), **checked** by `cfg_check` (each line of a setting of
+  lines; cfg's reason given a capital, V3's way), **written** by `glos_setting_set` (a refusal of GLOS's, its why, the
+  widget's mark as `gui_error`'s).
+- **"The line saying when a change takes effect"** is the widget's tooltip, when it has none of its own: the
+  setting's description and the Control Panel's line ("Takes effect when GLOS next starts.").
+- **Watching:** the binder asks GLOS once per section (`glos_setting_watch`; GLOS_WATCH_MAX, 8 for a program, a ninth
+  isn't followed) and never stops: the app may watch the same section for itself, and GLOS keeps one flag. At
+  GLOS_EV_SETTING each binder's settings of that section and key are read again; if the value changed (GLOS tells the
+  program that set it too: its own Apply's news changes nothing) a widget the user hasn't changed shows it at once,
+  and one the user has changed keeps the user's, the window's status bar saying "Host name was changed elsewhere
+  meanwhile: yours is kept until Apply or Revert". The app's `gui_on_event` still gets the event after.
+- **The host shim** watches sections (glos_setting_watch was a no-op) and a script has `set SECTION KEY VALUE` (another
+  program's change while the app runs: GLOS_EV_SETTING when the app watches the section; `config` stays the setting
+  before the run).
+
+**B3, collections:**
+- **The table** (`struct gui_table`): the array (or a pointer to it, for one that moves), a pointer to its count, its
+  stride, its members, add and del. The binder gives each element an id (the grid keeps rows by them) and keeps the
+  current element; its counts are read each time, so elements the app adds show as the grid next asks.
+- **The grid** (`gui_bind_grid`): a column a member (head, kind, width, flags, range, decimals, items, template as the
+  member says); GUI_GRID_CELLS and _LINES, _ADD with an add, _DELETE with a del. Its model is bind.c's over an index of
+  the array: a head with GUI_COL_SORT sorts the index (the array isn't moved; equal elements keep the array's order;
+  the current row found again by its id), new elements come at its end, deleted ones leave it. A cell committed is
+  checked (the member's room, range and check) and written into its element at once; the form showing that element
+  and the items showing that member follow. A new row asks the table's add; Del its del with the elements' places
+  (rising), and the index, the ids and the current element are kept for the rest.
+- **Items** (`gui_bind_items`): a list's (made by `gui_list`: each row's user its element), a choice's or a combo box's,
+  in the array's order, made again when the member changes. A list's or a choice's choice is the current element; a
+  choice also bound to a value is a lookup (its value an element's place) and, like a combo box, only offers them.
+- **The current element** (`gui_bind_current`, `gui_bind_go`): chosen by the grid's row, a list's or a choice's
+  choice, or the app; the others show it chosen (told nothing). Widgets bound to its members (`gui_bind_member`, made
+  to fit: a choice's items, a spin box's range, a field's template or room) show it, greyed while there is none.
+  Their changes are written as any value (Apply, or as each is left with GUI_BIND_NOW), and at the latest when another
+  element is chosen: one wrong then holds the choice back (the chooser shows the current element again, the wrong
+  widget is revealed and marked: WinForms' row validation).
+- **A table the app changes in code** shows when the app says so: `gui_bind_changed` with the table, its array, its
+  pointer or its count (the grids asked again, the items made again, the form shown again).
+
+**Controls' Binding page** (apps/controls/binding.c, `/* CONTROLS: binding */`, the 19th page; Controls' list of a
+page's widgets grew from 24 to 32): a record of the app's in a form (Name, Age in a spin box and in a field, Member, Joined
+in a date field and as a label's text, Fee with two places, Quota as a size, Time, Colour of the app's own with its
+format, parse and check), Apply (enabled only while something changed), Revert, Birthday (the age in code), Show
+Values; (B2) GLOS.CFG's settings in a second binder (the saver, its word, the volume in a spin box and a slider, USB
+2.0, the host's name), Apply Settings and Revert Settings; (B3) master and detail over an array of four contacts in a
+third binder with GUI_BIND_NOW (a grid of five columns, three sorting; the names in a list; a form of the current
+contact), Show Contacts. 26 widgets in its list: Controls has 19 pages and 130 widgets (controls-buttons', -styles'
+and -masks' start lines; 104 before).
+
+**Tests:**
+- **tests/host/bind_test.c** (in `make host-test`; also clean under AddressSanitizer): B1: an int in a spin box and a
+  field following each other, typed back to its value (not dirty), a text and a flag, a flag refused for a field;
+  each format both ways and its refusals; apply with a wrong value (nothing written, marked, revealed, the status bar),
+  put right; three places, an int's overflow, a size's unit, 25 o'clock, a text past its room; the widget's own check
+  before the value's; a value's format, parse, check and set's refusal; `gui_bind_changed`, `gui_bind_refresh`
+  keeping a user's change; widgets removed (the Apply button among them); GUI_BIND_NOW written as left and not while
+  wrong; a widget refused by a second binder. B2: a choice's items, a field's length, a spin box's and a slider's
+  range from the schema; refusals (a check box for a choice of six, no such setting, a spin box for a text); the
+  tooltip; the sections watched; applied in the settings' words, cfg_check's reason; direct's learned kept, then 0; a
+  change elsewhere shown, kept where the user changed it (the status bar), reverted to the other's, events of any case.
+  B3: a table's refusals; the grid, a list, a choice, a combo box, a lookup and a form bound; the list's choice moving
+  the grid, the choice and the form; the form's change written as another element is chosen (the list's text
+  following); a wrong member holding the grid's move back, its range; a cell edited in the grid (the list following,
+  Enter's row down moving the form), the current element's cell (the form following), the member's check refusing a
+  cell; sorted up and down by the toolkit, the current element kept; a row added through the new row (add, then set)
+  and Del refused and done (the index kept, the form on the next); elements added in code.
+- **tests/gui/controls-binding.txt** (8, 16 and 32 bits; 19 shots a depth), by keys but for the grid's heads and one
+  row: the form (the spin box stepped, the field typed, both following), every format typed, the colour refused at
+  Apply, put right, applied (Show Values says the record), the date's year stepped, Revert, Birthday; the settings (the
+  saver stepped, the volume set by the script's `set`, the word kept against another `set` with the status bar's line,
+  the host's name refused, USB 2.0 ticked, applied: GLOS.CFG said); master and detail (the grid's Down, the form's name
+  written as left, the phone left partly filled holding the list's Down back, put right, a contact added through the
+  grid's new row and deleted by Del, Show Contacts, the Name head pressed twice with a row pressed between).
+
+**The cost for unaffected code:** an unbound widget pays no new test on a drawing or layout path; `gui_send` makes one
+compare more for a widget with an extension record (GUI_ON_SORT among the events it passes on), `ext_free` one test in
+a record being freed, `gui_step` one for an event that isn't a window's, THEME's or END's; check.c's `run` and
+`gui_check_left` one test of the record each (as V3's). FILES.EXE and CONTROL.EXE are 579 bytes larger than gate4's
+(check.c's and core.c's hooks; no bind.o), CONTROLS.EXE 986,040 to 1,035,397. **Measured** as G1-G3 measured (the host,
+the dev container: Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540 by 330; the user and
+system CPU of the whole run; 1,000 theme events, 1,000 End and Home; build/cost's scripts, not committed): the host's
+-O1 build doesn't align functions and bind.o sits between basic.o and calendar.o in the host's link, so each tree was
+linked eight times with a pad of 0 to 56 bytes before the toolkit and each layout run four times in turn with gate4's
+(the least kept):
+
+| 1,000 times, eight layouts | gate4: mean (least to most) | B1-B3: mean (least to most) |
+|---|---|---|
+| drawn whole (a theme event) | 0.5852 s (0.577 to 0.601) | 0.5855 s (0.574 to 0.603) |
+| End and Home (each a whole list drawn again) | 1.1682 s (1.148 to 1.214) | 1.1754 s (1.149 to 1.217) |
+
+Starting and listing alone: 0.052 s, each. The 0.6% of End and Home is within the layouts' own spread (4 to 6% in each
+tree, the two slowest layouts of each alike); nothing B1-B3 added runs there.
+
+**Pictures** (against gate4's, built in a second worktree on /srv/bulk the same day; 2,613 there, 2,670 here): 2,319
+byte for byte the same, disks.txt's among them.
+- 285 of Controls' main-window shots in the 19 other Controls scripts differ only in the page list's strip, the list's
+  scroll bar's thumb (x 175 to 230: 19 entries, the thumb shorter); their shots of other windows (dialogs, the Menus
+  page's window, its pop-ups) and controls-styles' shots compared with the list blacked out are unchanged.
+- 3 more of Controls' (controls-styles.txt's `small`, 8, 16 and 32 bits) differ beyond the strip: at the small text
+  size 18 entries fitted the list and 19 don't, so it scrolls to the chosen page and the page beside it is narrower
+  and further right (what the 17th entry did at the normal size, V3).
+- 6 are grip.txt's (its Files list's times, as ever).
+- New: 57 (controls-binding.txt, 19 a depth). The start lines' counts in controls-buttons, -styles and -masks.txt are
+  19 pages and 130 widgets.
+
+**What the plan got wrong or left open:**
+
+- **"`gui_bind_dirty` (the Apply button enabled only then)"** needs the button told at each change, and C has no
+  property change: `gui_bind_enable(b, w)` (new) is the toolkit's doing of it.
+- **Widgets bound to the current element's members** needed a call: `gui_bind_member` (new). Choosing the current
+  element in code: `gui_bind_go` (new).
+- **A member's "format and parse"** are its widget's (`gui_bind_format`, with the member's kind's default: decimals,
+  date, time), as a grid column has none; its check is given the element. Its record size is the table's
+  `member_size`, as the plan said; the table also has `at` (an array that moves) and its add and del say places.
+- **"Edits write into the elements":** a cell the grid commits is written into its element at once (the grid's
+  model has no pending state), so the table is the app's at once and Revert doesn't take it back (WinForms' grid
+  commits a row's cells to its item too; only an IEditableObject could undo). A form's change waits for Apply, or
+  goes as each field is left (GUI_BIND_NOW), and at the latest when another element is chosen (WinForms'
+  CurrencyManager ends the edit at a position change); a wrong one holds the choice back. Dirty counts a table written
+  into since the last apply.
+- **"An index over the array, kept as rows change":** sorted when a head is pressed (or not at all); an edit doesn't
+  move its row, new elements come at the index's end until the next sort, deleted ones leave it.
+- **Elements' ids** are the binder's (serial numbers): kept through the grid's Del (the table's del says which went).
+  A deletion the app makes in code can't say which went: `gui_bind_changed` keeps the ids of the first places and gives
+  the rest new ones, so the grid's choice may move to another element.
+- **Deleting the last element** leaves the grid on its new row (G3's rule: the row at the current place): no element
+  is current and the form is greyed until another row is chosen.
+- **The settings' imports:** `cfg_find`, `glos_setting_set` and `glos_setting_watch` (the plan's question, imports or
+  in the library: imports, as V3's cfg_check). `cfg_section_ok` was left out (GLOS refuses a bad section anyway).
+- **A widget the app changes in its code** (`gui_set_text` on a bound field) sends no event: the binder doesn't see it.
+  The app changes the value and says so (`gui_bind_changed`), as the plan's risk says for values.
+- **The plan's 1,100 lines (13 KB):** bind.c is 1,955 lines (about 1,770 not comments), GUI.SHL's code 25,280 bytes
+  more (463,392 to 488,672), its data 16 and its bss 400 (the watched sections' names); 18 slots more (548). The
+  Control Panel's 300 lines less and the Terminal's 150 are B4's.
+- **No Loop A** was run (the task's rule): the cost above is the host's.
