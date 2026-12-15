@@ -1300,8 +1300,11 @@ static void doze(struct hc *h, u32 gen, int plain)
 void usb_doze(struct hc *h, u32 gen) { doze(h, gen, 0); }
 
 /* A controller whose interrupt doesn't come: its causes still set at three looks running, 100 ms apart (its
-   handler clears them at once): its line masked (a storm's guard), routed elsewhere or nowhere. Polled from then
-   on, its interrupts off (not left asserting a line others share). */
+   handler clears them at once), with none of its interrupts taken between them: its line masked (a storm's guard),
+   routed elsewhere or nowhere. Polled from then on, its interrupts off (not left asserting a line others share).
+   (Causes set at a look are not enough: a line shared with a device DOS keeps stays masked until DOS's EOI, and a
+   busy controller's next completion is often there first. EHCI on p4cuda's line 5 and the T42's line 11, both
+   2026-12-15: heard 1333 and 692 times, then called not heard under a network adapter's and a stick's traffic.) */
 static void irq_check(struct hc *h)
 {
     if (h->died && !h->died_said) {             /* (its interrupt's handler noted it; the log is the thread's) */
@@ -1310,8 +1313,9 @@ static void irq_check(struct hc *h)
     }
     if (!h->irq_on)
         return;
-    if (!h->ops->intr(h, 0)) {
+    if (!h->ops->intr(h, 0) || h->irqs != h->irqs_looked) {
         h->irq_stale = 0;
+        h->irqs_looked = h->irqs;
         return;
     }
     if (++h->irq_stale < 3)
@@ -1358,6 +1362,28 @@ static void irq_start(void)
 /* One piece, n bytes (at most BULK_BUF) from or into the block's buffer: 0 (got: the bytes moved; a short IN
    packet ends it early), MSC_STALL, or -1 (another error, or nothing for five seconds). The endpoint's toggle
    moves on by the packets done. */
+/* A bulk transfer out of time (5 s) with a TD still active and no error (the T42's full-speed stick, 2026-12-15:
+   sustained 4 KB writes, ten of these, 5 s each): the TD it stopped at, the QH's element, the controller's state and
+   the device's root port, the first few times. A TD still active with its error count whole and the QH's element on
+   it: the device NAKing for ever; the controller halted, the frame number standing or the QH's element elsewhere:
+   the schedule no longer running it. */
+static void bulk_stuck(struct hc *h, struct usb_dev *d, int in, u32 i, u32 cnt, u32 done, u32 moved)
+{
+    static u32 said;
+    u32 c = i < cnt ? h->td_bulk[i].ctrl : 0, tok = i < cnt ? h->td_bulk[i].token : 0, f0, f1;
+    if (said >= 12)
+        return;
+    said++;
+    f0 = inw((u16)(h->io + FRNUM)) & 0x7FF;
+    f1 = inw((u16)(h->io + FRNUM)) & 0x7FF;     /* (a few microseconds later: the same frame, as a rule) */
+    kprintf("GLOS-USB bulk-stuck hc=%s addr=%u %s td=%u/%u done=%u moved=%u ctrl=%08x (act=%u cerr=%u actlen=%u) "
+            "token=%08x elem=%08x td_phys=%08x sts=%04x cmd=%04x frnum=%03x,%03x port=%u hub=%u.%u portsc=%04x\n",
+            h->ops->name, d->addr, in ? "in" : "out", i, cnt, done, moved, c, (c & UHCI_TD_ACTIVE) != 0,
+            (c >> 27) & 3, UHCI_TD_ACTLEN(c), tok, h->qh_bulk->elem, i < cnt ? BPHYS(h, &h->td_bulk[i]) : 0,
+            inw((u16)(h->io + USBSTS)), inw((u16)(h->io + USBCMD)), f0, f1, d->port, d->parent, d->hport,
+            !d->parent && d->port ? port_read(h, d->port - 1) : 0);
+}
+
 static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
 {
     u32 maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
@@ -1390,6 +1416,7 @@ static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
         if (end || done == cnt)
             break;
         if (timer_ticks() - t0 > 5 * 1024) {
+            bulk_stuck(h, d, in, i, cnt, done, moved);
             r = -1;
             break;
         }

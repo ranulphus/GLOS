@@ -118,9 +118,10 @@ struct hc {
     struct uhci_td *td_bulk;
     u8 *bulk_buf;
     /* (U8) its completion interrupt on its PCI line (usb_irq), or polled (irq_on 0: no line, [usb] irq off, or
-       its interrupt never came: irq_check); interrupts taken; looks at its causes left set (irq_check) */
+       its interrupt never came: irq_check); interrupts taken; looks at its causes left set with none taken since
+       the look before (irq_check), and the count at that look */
     u8 irq_on, irq_stale;
-    u32 irqs;
+    u32 irqs, irqs_looked;
     u8 died, died_said;                 /* a cause that stops it (OHCI's unrecoverable error, UHCI's and EHCI's host
                                            system or process error), seen by intr: said once (irq_check) */
     /* (U10) its streams' block (UHCI's: two QHs, their TDs, their buffers), made at the first stream_start */
