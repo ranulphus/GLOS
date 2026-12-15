@@ -16,6 +16,7 @@
  * its line), none (a USB device GLOS has no driver for). listed=1: [devices] off names it now (it is off from
  * GLOS's next start, if it isn't already). can=1: it is one of GLOS's drivers' devices, which [devices] off
  * can leave to DOS. */
+#include <stdlib.h>
 #include <string.h>
 #include "devlist.h"
 #include "display.h"
@@ -36,6 +37,7 @@
 #include "line.h"
 #include "usb.h"
 #include "vm.h"
+#include "glos/api.h"
 #include "glos/bootinfo.h"
 
 #define NOTES 16
@@ -152,6 +154,7 @@ int dev_pci_off(struct pci_dev *d, const char *driver)
 struct out {
     char *b;
     u32 n, room;
+    int bare;                           /* (SYS STAT's records: the devices' lines alone, no setting read) */
 };
 
 static void put(struct out *o, const char *fmt, ...)
@@ -269,7 +272,7 @@ static void pci_lines(struct out *o, char *tmp, u32 tmp_room)
             put(o, " driver=%s", driver);
         if (why && *why)
             put(o, " why=%s", why);
-        if (listed(w))
+        if (!o->bare && listed(w))
             put(o, " listed=1");
         if (n)
             put(o, " can=1");
@@ -281,6 +284,8 @@ static void pci_lines(struct out *o, char *tmp, u32 tmp_room)
             put(o, " irq=%u", d->irq);
         ranges(o, d);
         put(o, "\n");
+        if (o->bare)
+            continue;
         if (n && n->state == DEVS_ON && d->class == 0x02) {
             x = net_stat(tmp, tmp_room, 0);
             details(o, tmp, x, "sockets");
@@ -311,9 +316,11 @@ static void isa_lines(struct out *o, char *tmp, u32 tmp_room)
             n->state == DEVS_ON ? "on" : n->state == DEVS_OFF ? "off" : "refused", n->driver);
         if (n->why[0])
             put(o, " why=%s", n->why);
-        if (listed(n->id))
+        if (!o->bare && listed(n->id))
             put(o, " listed=1");
         put(o, " can=1%s%s%s\n", hwmon ? " name=Hardware_monitor" : "", n->res[0] ? " " : "", n->res);
+        if (o->bare)
+            continue;
         if (hwmon) {
             if (n->state == DEVS_ON) {
                 x = hwmon_detail(n->id, tmp, tmp_room);
@@ -434,7 +441,7 @@ static void legacy_lines(struct out *o, char *tmp, u32 tmp_room)
                can=1 for every one, the Turn off button the owner's model asks for) */
             put(o, "com%u kind=port state=%s%s%s%s can=1 name=COM%u io=%04x-%04x irq=%u\n", k + 1,
                 ours ? "on" : off ? "off" : "dos", ours ? " driver=uart" : "", off ? " why=setting" : "",
-                listed(id) ? " listed=1" : "", k + 1, port, port + 7, (k & 1) ? 3 : 4);
+                !o->bare && listed(id) ? " listed=1" : "", k + 1, port, port + 7, (k & 1) ? 3 : 4);
             if (ours)
                 put(o, "  GLOS's: the cable link, or a serial session\n");
             else if (off)
@@ -490,9 +497,9 @@ static void legacy_lines(struct out *o, char *tmp, u32 tmp_room)
         }
 }
 
-u32 dev_list(char *b, u32 room)
+static u32 walk(char *b, u32 room, int bare)
 {
-    struct out o = { b, 0, room };
+    struct out o = { b, 0, room, bare };
     u32 tmp_room = 1536;
     char *tmp = kmalloc(tmp_room);
     if (!room)
@@ -507,4 +514,83 @@ u32 dev_list(char *b, u32 room)
     legacy_lines(&o, tmp, tmp_room);
     kfree(tmp);
     return o.n;
+}
+
+u32 dev_list(char *b, u32 room) { return walk(b, room, 0); }
+
+/* ---- (2.33) SYS STAT's DEVICE_LIST: the same lines (bare: no details) read back, a struct glos_sys_device each.
+   One walk decides for both: the records say what the list says. */
+
+/* The line's KEY=, its value copied (its _ spaces again): 1, or 0 none. */
+static int field(const char *l, const char *e, const char *key, char *out, u32 room)
+{
+    u32 k = (u32)strlen(key), i = 0;
+    out[0] = 0;
+    for (; l + k + 1 < e; l++)
+        if (l[0] == ' ' && !memcmp(l + 1, key, k) && l[k + 1] == '=') {
+            for (l += k + 2; l < e && *l != ' ' && i + 1 < room; l++)
+                out[i++] = *l == '_' ? ' ' : *l;
+            out[i] = 0;
+            return 1;
+        }
+    return 0;
+}
+
+static u32 hex(const char *s)
+{
+    u32 v = 0;
+    for (; (*s >= '0' && *s <= '9') || (*s >= 'a' && *s <= 'f'); s++)
+        v = v << 4 | (u32)(*s <= '9' ? *s - '0' : *s - 'a' + 10);
+    return v;
+}
+
+u32 dev_records(struct glos_sys_device *r, u32 max)
+{
+    static const char kinds[][8] = { "other", "display", "net", "sound", "storage", "input", "usb", "-", "-", "-",
+                                     "bridge", "usbdev" };      /* (GLOS_DEV_'s order; port's three by the id) */
+    static const char states[][8] = { "on", "dos", "quiet", "none", "off", "refused" };
+    static const u8 state_is[] = { GLOS_DEVS_OK, GLOS_DEVS_OK, GLOS_DEVS_NO_DRIVER, GLOS_DEVS_NO_DRIVER, GLOS_DEVS_OFF,
+                                   GLOS_DEVS_FAILED };
+    static const u8 keeper_is[] = { GLOS_KEEPER_GLOS, GLOS_KEEPER_DOS, GLOS_KEEPER_QUIET, GLOS_KEEPER_QUIET,
+                                    GLOS_KEEPER_DOS, GLOS_KEEPER_DOS };
+    u32 room = 12288, len, n = 0, k;
+    char *t = kmalloc(room), *l, *e, w[48];
+    if (!t)
+        return 0;
+    len = walk(t, room, 1);
+    for (l = t; l < t + len && n < max; l = e + 1) {
+        for (e = l; e < t + len && *e != '\n'; e++)
+            ;
+        if (*l == ' ' || e == l)
+            continue;                           /* (a detail) */
+        memset(r, 0, sizeof *r);
+        r->size = sizeof *r;
+        for (k = 0; l + k < e && l[k] != ' ' && k + 1 < sizeof r->id; k++)
+            r->id[k] = l[k];
+        r->pci = k == 7 && l[2] == ':' && l[5] == '.' ? hex(l) << 8 | hex(l + 3) << 3 | (u32)(l[6] - '0') : 0xFFFF;
+        field(l, e, "kind", w, sizeof w);
+        for (k = 0; k < sizeof kinds / sizeof kinds[0] && strcmp(w, kinds[k]); k++)
+            ;
+        r->kind = k == 11 ? GLOS_DEV_USB : k < 11 ? k : GLOS_DEV_OTHER;
+        if ((k = !strcmp(w, "port")) != 0 || (!strcmp(w, "input") && !memcmp(l, "pnp", 3))) {  /* (pnp's inputs: game
+                                                   ports; a port by its id, PnP's name, PCI's class) */
+            const char *c = strstr(l, " class=");
+            field(l, e, "name", w, sizeof w);
+            r->kind = !memcmp(l, "com", 3) || !memcmp(w, "PNP050", 6) || (c && c < e && !memcmp(c + 7, "0700", 4))
+                      ? GLOS_DEV_SERIAL : !memcmp(l, "lpt", 3) || !memcmp(w, "PNP040", 6)
+                      || (c && c < e && !memcmp(c + 7, "0701", 4)) ? GLOS_DEV_PARALLEL
+                      : !k || !memcmp(l, "game", 4) ? GLOS_DEV_GAMEPORT : GLOS_DEV_OTHER;
+        }
+        field(l, e, "state", w, sizeof w);
+        for (k = 0; k < 5 && strcmp(w, states[k]); k++)
+            ;                                   /* (refused, the last, by elimination) */
+        r->state = state_is[k], r->keeper = keeper_is[k];
+        field(l, e, "driver", r->driver, sizeof r->driver);
+        field(l, e, "name", r->name, sizeof r->name);
+        r->irq = field(l, e, "irq", w, sizeof w) ? (u32)atoi(w) : 0xFF;
+        r->io = field(l, e, "io", w, sizeof w) ? hex(w) : 0;
+        r++, n++;
+    }
+    kfree(t);
+    return n;
 }

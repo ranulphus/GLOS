@@ -65,7 +65,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
     int r, i;
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
-    if (!(b = kmalloc(q.kind == GLOS_STAT_DEVICES ? DEV_ROOM : TEXT_ROOM)))
+    if (!(b = kmalloc(q.kind == GLOS_STAT_DEVICES || q.kind == GLOS_STAT_DEVICE_LIST ? DEV_ROOM : TEXT_ROOM)))
         return a2_fail(tf, GLOS_E_MEMORY);
     switch (q.kind) {
     case GLOS_STAT_SYSTEM: {
@@ -180,6 +180,10 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         r = give(tf, &q, size, b, (u32)((char *)o - b), sizeof *o);
         break;
     }
+    case GLOS_STAT_DEVICE_LIST:                 /* (2.33: kernel/drv/devlist.c's lines, as records) */
+        n = dev_records((struct glos_sys_device *)b, DEV_ROOM / sizeof(struct glos_sys_device));
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_device), sizeof(struct glos_sys_device));
+        break;
     case GLOS_STAT_NET:
         n = net_stat(b, TEXT_ROOM, 0);
         r = give(tf, &q, size, b, n, 0);

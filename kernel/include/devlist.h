@@ -16,5 +16,7 @@ void dev_note(const char *id, const char *driver, int state, const char *why, co
 int dev_turned_off(const char *id);
 int dev_pci_off(struct pci_dev *d, const char *driver);         /* the same for a PCI function, noted if so */
 u32 dev_list(char *out, u32 room);      /* the list: a line a device, its details under it (devlist.c says how) */
+struct glos_sys_device;
+u32 dev_records(struct glos_sys_device *r, u32 max);    /* (2.33) SYS STAT's DEVICE_LIST, from the same lines: how many */
 
 #endif
