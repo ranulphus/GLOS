@@ -602,10 +602,12 @@ int gui_check_all(struct gui_window *win);      /* (new function) every check in
                                            disabled, or hidden but by tabs' pages and folded splits, aren't checked */
 int gui_errors(struct gui_window *win);         /* (new function) how many marks show in win (the app's too) */
 /* The toolkit's checks (new functions): each a gui_check_fn, its ctx NULL (a value is wanted: empty is wrong) or
-   GUI_CHECK_OPTIONAL (empty is right too); gui_check_setting's a GLOS.CFG setting's struct cfg_key (cfg_find's). */
+   GUI_CHECK_OPTIONAL (empty is right too). A GLOS.CFG setting's is set by name: gui_check_setting. */
 #define GUI_CHECK_OPTIONAL ((void *)1)
-int gui_check_setting(struct gui_widget *w, const char *text, char *why, int room, void *ctx);  /* as SET checks the
-                                           setting (cfg_check) */
+int gui_check_setting(struct gui_widget *w, const char *section, const char *key);     /* (new function) w's check:
+                                           as SET checks [section] key (GLOS.CFG's schema as the toolkit has it,
+                                           which is the running GLOS's). 0; -1 for no such setting, w's check left
+                                           as it was. A setting of lines is checked as one line */
 int gui_check_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a host's name:
                                            letters, digits and hyphens (GLOS.CFG's host class) */
 int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int room, void *ctx); /* a name or an

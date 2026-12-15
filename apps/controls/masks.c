@@ -75,7 +75,7 @@ static void checks(struct gui_widget *live)
     gui_set_check(w, gui_check_dosname, GUI_CHECK_OPTIONAL);
     gui_on(w, masks_on, 0);
     w = page_add(gui_field(gui_row(form, GUI_T("P&C's name:"), NULL), 16), GUI_N("Setting field"));
-    gui_set_check(w, gui_check_setting, (void *)cfg_find("net", "hostname"));   /* (as SET checks it) */
+    gui_check_setting(w, "net", "hostname");   /* (as SET checks it: by name, the toolkit's schema) */
     gui_on(w, masks_on, 0);
     w = page_add(gui_spin(gui_row(form, GUI_T("&Even number:"), NULL), 0, 20, 2), GUI_N("Even spin"));
     gui_set_check(w, even, NULL);               /* (a spin box's check is given its number) */

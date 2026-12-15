@@ -784,10 +784,17 @@ plan had wrong:
      minor may be taken out (a note names it), the rest keeping their order; moving or changing one is refused as
      before, and once its minor is released taking it out is too. The release that ships GUI.SHL 1.0 sets
      `RELEASED = (1, 0)`. `cfg_find` was only on s3base, so its line simply went.
-   - **A risk it leaves:** `gui_check_setting`'s ctx is the app's `struct cfg_key *` (`cfg_find`'s, from the app's
-     own copy of the schema: Controls' masks page) and the library's `cfg_check` reads it. `struct cfg_key`
-     (include/glos/config.h) is therefore part of the toolkit's ABI now, though `abi.c` doesn't hold it (it isn't
-     gui.h's): it should be frozen there, or `gui_check_setting` take a section and key by name, before 1.0.
+   - **`gui_check_setting` by name.** It was a `gui_check_fn` whose ctx was the app's `struct cfg_key *`
+     (`cfg_find`'s, from the app's own copy of the schema: Controls' masks page), read by the library's `cfg_check`:
+     that would have made `struct cfg_key` (include/glos/config.h, not gui.h's, so not in `abi.c`) part of the
+     toolkit's ABI. Decided (the coordinator, 2026-12-15): keep it out. 1.0 isn't released, so the export's
+     signature changed and its slot didn't: `int gui_check_setting(struct gui_widget *w, const char *section, const
+     char *key)` sets w's check, as `gui_bind_setting` takes a setting: the toolkit finds the key with its own (in
+     GUI.SHL, private) `cfg_find` and gives w a check of its own over it (checks.c's `setting_check`); -1 for no such
+     setting, w's check left as it was. No structure crosses. Controls' masks page calls
+     `gui_check_setting(w, "net", "hostname")`; the binder (B2) took settings by name already; check_test.c checks
+     the check set, a wrong name refused, and the mark through `gui_check_all` in a window of its own. GUI.SHL's code
+     64 bytes more (524,896).
 3. **`SHARED_APPS := calc`** (the Makefile): for those, `app_exe` links `build/sdk/libguis.a` in place of
    `libgui.a`, with `@build/sdk/gloswrap.opt`, the link's map and `wrapcheck.py` (added only if the app hasn't them
    already, as the threaded apps have), and `libglos.a` after them; the others link as before. `libguis.a` now
@@ -807,8 +814,8 @@ section 8 counted neither that nor the import table's cost:
 
 | | S1 (2026-12-14) | S3 |
 |---|---|---|
-| GUI.SHL | 410,656 bytes | 527,456 bytes |
-| ... code (shared) | 408,080 (100 pages) | 524,832 (129 pages; 36,196 of it cfg.o and tz.o) |
+| GUI.SHL | 410,656 bytes | 527,520 bytes (527,456 before gui_check_setting took names) |
+| ... code (shared) | 408,080 (100 pages) | 524,896 (129 pages; 36,196 of it cfg.o and tz.o) |
 | ... data, bss (each app's, at most) | 2,512, 36,304 | 2,560, 39,920 (42,480: 11 pages) |
 | slots, imports | 488, 100 | 548, 106 |
 | libguis.a | 32,654 | 37,326 |

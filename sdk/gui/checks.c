@@ -1,8 +1,10 @@
 /* The toolkit's checks (include/glos/gui.h; docs/v1/toolkit-parity-plan.md 3, step V3): gui_check_fn's an app gives
  * a widget by gui_set_check. A setting's (cfg_check, so that a field checks exactly as SET will), the settings'
  * classes' (cfg_check_class: a host's name, an address, a host and port), a port's, a DOS name's and a path's. Each
- * takes ctx NULL (a value is wanted: an empty one is wrong) or GUI_CHECK_OPTIONAL (an empty one is right); the
- * setting's takes its struct cfg_key. Their own file: an app that gives none links nothing of the settings' code. */
+ * takes ctx NULL (a value is wanted: an empty one is wrong) or GUI_CHECK_OPTIONAL (an empty one is right). A
+ * setting's is given by name (gui_check_setting(w, section, key)): the toolkit finds it in its own schema (cfg_find;
+ * in GUI.SHL its private copy, the running GLOS's), so struct cfg_key never crosses the toolkit's ABI (the shared
+ * toolkit plan's As built (S3)). Their own file: an app that gives none links nothing of the settings' code. */
 #include <stdio.h>
 
 #include "glos/config.h"
@@ -33,12 +35,19 @@ static int by_class(const char *cls, const char *text, char *why, int room, void
     return cfg_check_class(cls, text, why, room) == 0 ? 0 : said(why);
 }
 
-int gui_check_setting(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+static int setting_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
 {
     (void)w;
-    if (!ctx)
-        return 0;
     return cfg_check((const struct cfg_key *)ctx, text, why, room) == 0 ? 0 : said(why);
+}
+
+int gui_check_setting(struct gui_widget *w, const char *section, const char *key)
+{
+    const struct cfg_key *k = section && key ? cfg_find(section, key) : NULL;
+    if (!w || !k)
+        return -1;
+    gui_set_check(w, setting_check, (void *)k);
+    return 0;
 }
 
 int gui_check_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx)

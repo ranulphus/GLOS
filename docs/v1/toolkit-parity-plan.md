@@ -450,7 +450,9 @@ it.
 - `gui_check(w, fn, ctx)` (new function) sets a widget's check. A field, combo, spin, choice or date field is
   given its value as text.
 - **The toolkit's checks** (new functions), each a `gui_check_fn`:
-  - `gui_check_setting` (ctx: a `struct cfg_key`: `cfg_check`, so a field checks exactly as SET will);
+  - `gui_check_setting` (ctx: a `struct cfg_key`: `cfg_check`, so a field checks exactly as SET will; since the
+    shared toolkit's S3 it is `gui_check_setting(w, section, key)`, by name: shared-toolkit-plan.md's As built
+    (S3));
   - `gui_check_host`, `gui_check_ipv4`, `gui_check_hostport`, `gui_check_port`: cfg's classes, through a
     `cfg_check_class(class, value, why, room)` sdk/config gains;
   - `gui_check_dosname`, `gui_check_path`.
@@ -1494,7 +1496,8 @@ another branch). A commit a step.
   field's yyyymmdd, a time field's hhmmss; another widget's text. The app's check runs in the theme's look (a scope
   set aside, as its `on` is).
 - **The toolkit's checks** take ctx NULL (a value is wanted: empty is "Can't be empty") or GUI_CHECK_OPTIONAL;
-  `gui_check_setting` a `struct cfg_key` (cfg_find's). host, hostport and ipv4 are cfg's classes (`cfg_check_class`:
+  `gui_check_setting` a `struct cfg_key` (cfg_find's; by name since the shared toolkit's S3, `gui_check_setting(w,
+  section, key)`, so that struct cfg_key stays out of the toolkit's ABI). host, hostport and ipv4 are cfg's classes (`cfg_check_class`:
   host, hostport, ipaddr); port is 1 to 65535; dosname 8.3 with DOS's punctuation (and bytes from 128, a code
   page's letters); path an optional drive, then DOS names (or . and ..) between backslashes, 260 characters at most.
   cfg's reasons ("letters, digits and hyphens only") are given a capital: a mark shows a sentence.

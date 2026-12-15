@@ -52,8 +52,8 @@ static void typed(struct gui_widget *w, const char *text)      /* as the user ch
 int main(void)
 {
     struct gui_window *win = gui_window("checks", 320, 240, 0);
-    struct gui_widget *a, *b, *c, *d, *ok, *save, *cancel, *plain, *status, *tabs, *page2, *apply;
-    const struct cfg_key *host = cfg_find("net", "hostname");
+    struct gui_window *sw;
+    struct gui_widget *a, *b, *c, *d, *ok, *save, *cancel, *plain, *status, *tabs, *page2, *apply, *s;
     char why[160];
 
     /* ---- the toolkit's checks */
@@ -82,8 +82,27 @@ int main(void)
     CHECK(is(gui_check_path, "C:\\A*B", NULL) == -1 && is(gui_check_path, "C:\\\\A", NULL) == -1
           && is(gui_check_path, "C:\\LONGFILENAME\\X", NULL) == -1 && is(gui_check_path, "1:\\X", NULL) == -1,
           "path: wrong ones");
-    CHECK(host && is(gui_check_setting, "glos", (void *)host) == 0 && is(gui_check_setting, "", (void *)host) == -1
-          && is(gui_check_setting, "a b", (void *)host) == -1 && is(gui_check_setting, "x", NULL) == 0, "setting");
+
+    /* ---- a setting's, by name (gui_check_setting(w, section, key): the toolkit's own schema, so struct cfg_key never
+       crosses its ABI): as SET checks [net] hostname, in a window of its own */
+    sw = gui_window("setting", 200, 80, 0);
+    s = gui_field(sw->root, 16);
+    gui_place(sw->root, 0, 0, sw->w, sw->h);
+    CHECK(gui_check_setting(s, "net", "hostname") == 0 && s->ext && s->ext->check, "setting: set");
+    CHECK(s->ext && s->ext->check && is(s->ext->check, "glos", s->ext->check_ctx) == 0
+          && is(s->ext->check, "", s->ext->check_ctx) == -1 && is(s->ext->check, "a b", s->ext->check_ctx) == -1,
+          "setting: as SET checks it");
+    gui_set_text(s, "a b");
+    CHECK(gui_check_all(sw) == -1 && gui_errors(sw) == 1 && gui_tip_of(s)
+          && !strcmp(gui_tip_of(s), "Letters, digits and hyphens only"), "setting: marked, %s",
+          gui_tip_of(s) ? gui_tip_of(s) : "(no reason)");
+    gui_set_text(s, "glos-pc");
+    CHECK(gui_check_all(sw) == 0 && gui_errors(sw) == 0, "setting: put right, %d marks", gui_errors(sw));
+    CHECK(gui_check_setting(s, "net", "no_such_key") == -1 && gui_check_setting(s, NULL, "hostname") == -1
+          && gui_check_setting(s, "net", NULL) == -1 && gui_check_setting(NULL, "net", "hostname") == -1,
+          "setting: no such setting refused");
+    CHECK(s->ext && s->ext->check_ctx == (void *)cfg_find("net", "hostname"), "setting: a refusal changed its check");
+    gui_close(sw);
 
     /* ---- a window's: two pages of tabs, the second with a field of its own */
     tabs = gui_tabs(win->root);
