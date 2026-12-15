@@ -112,3 +112,6 @@ fflush                  1.0
 getenv                  1.0
 cfg_check               1.0
 cfg_check_class         1.0
+cfg_find                1.0
+glos_setting_set        1.0
+glos_setting_watch      1.0

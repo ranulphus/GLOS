@@ -3,7 +3,11 @@
  * sizes, dates, times) and their refusals; apply (checks first: nothing written while anything is wrong; the widget's
  * own check before the value's), revert, dirty and an Apply button enabled only then; a value of the app's own
  * (format, parse, check, a set that refuses); GUI_BIND_NOW written as the widget is left (and not while wrong);
- * gui_bind_changed and gui_bind_refresh; bound widgets removed, and a window with binders closed. */
+ * gui_bind_changed and gui_bind_refresh; bound widgets removed, and a window with binders closed. B2: settings
+ * bound by the schema (a choice's items, a spin box's range, a check box of two words, a field's length, the
+ * tooltip); written by apply, refused by cfg_check's reason; a check box keeping a setting's other word; the section
+ * watched; a setting changed elsewhere shown at once in a widget the user hasn't changed, and not in one the user has
+ * (the status bar says so). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -261,10 +265,106 @@ static void now(void)
     gui_close(win);
 }
 
+int shim_watched(const char *section);          /* (glosshim.c's) */
+
+static void told(const char *section, const char *key)  /* GLOS_EV_SETTING, as GLOS gives it to the app */
+{
+    struct glos_ev_setting ev;
+    memset(&ev, 0, sizeof ev);
+    ev.ev.size = sizeof ev;
+    ev.ev.kind = GLOS_EV_SETTING;
+    snprintf(ev.section, sizeof ev.section, "%s", section);
+    snprintf(ev.key, sizeof ev.key, "%s", key);
+    gui_bind_ops->setting(&ev.ev);
+}
+
+static int setting_is(const char *section, const char *key, const char *v)
+{
+    char t[200];
+    return glos_setting_get(section, key, t, sizeof t, NULL) == 0 && !strcmp(t, v);
+}
+
+static void settings(void)
+{
+    struct gui_window *win = gui_window("settings", 400, 300, 0);
+    struct gui_widget *root = win->root, *saver, *word, *vol, *vol2, *usb, *host, *direct, *status;
+    struct gui_binder *b = gui_binder(win, 0);
+    const char *items[16];
+    char why[160];
+    int chars;
+
+    saver = gui_choice(root, 10);
+    word = gui_field(root, 14);
+    vol = gui_spin(root, 0, 0, 0);
+    vol2 = gui_slider(root, 0, 0, 0);
+    usb = gui_check(root, "USB 2.0", 0);
+    host = gui_field(root, 16);
+    direct = gui_check(root, "Direct", 0);
+    status = gui_status(win);
+    gui_set_text(status, "Ready");
+    gui_place(root, 0, 0, win->w, win->h);
+    glos_setting_set("program GAME.EXE", "direct", "learned", NULL, why, sizeof why);
+
+    /* Made to fit by the schema, showing the setting. */
+    CHECK(gui_bind_setting(b, saver, "saver", "saver") == 0 && gui_res_choice(saver, &chars, items, 16) == 6
+          && !strcmp(items[1], "stars") && gui_value(saver) == 0, "a choice's items from the schema");
+    CHECK(gui_bind_setting(b, word, "saver", "text") == 0 && !strcmp(gui_get_text(word), "GLOS") && word->ext->limit == 12,
+          "a field: \"%s\", limit %d", gui_get_text(word), word->ext->limit);
+    CHECK(gui_bind_setting(b, vol, "sound", "volume") == 0 && gui_value(vol) == 100, "a spin box: %d", gui_value(vol));
+    gui_set_value(vol, 500);
+    CHECK(gui_value(vol) == 100, "the spin box's range not the schema's: %d", gui_value(vol));
+    CHECK(gui_bind_setting(b, vol2, "sound", "volume") == 0 && gui_value(vol2) == 100, "a slider");
+    CHECK(gui_bind_setting(b, usb, "usb", "ehci") == 0 && !gui_checked(usb), "a check box of off|on");
+    CHECK(gui_bind_setting(b, host, "net", "hostname") == 0 && !strcmp(gui_get_text(host), "glos"), "the host's name");
+    CHECK(gui_bind_setting(b, direct, "program GAME.EXE", "direct") == 0 && gui_checked(direct), "learned: ticked");
+    CHECK(gui_bind_setting(b, gui_check(root, "x", 0), "saver", "saver") == -1, "a check box for a choice of six");
+    CHECK(gui_bind_setting(b, gui_field(root, 4), "saver", "nosuch") == -1, "no such setting");
+    CHECK(gui_bind_setting(b, gui_spin(root, 0, 9, 0), "saver", "text") == -1, "a spin box for a text");
+    CHECK(gui_tip_of(usb) && strstr(gui_tip_of(usb), "Takes effect when GLOS next starts."), "the tooltip: %s",
+          gui_tip_of(usb) ? gui_tip_of(usb) : "(none)");
+    CHECK(shim_watched("saver") && shim_watched("sound") && shim_watched("usb") && shim_watched("net"),
+          "the sections not watched");
+
+    /* Written by apply, in the setting's words; two widgets on one setting; a refusal is cfg_check's reason. */
+    turned(saver, 1);
+    turned(vol, 30);
+    CHECK(gui_value(vol2) == 30, "the slider didn't follow: %d", gui_value(vol2));
+    turned(usb, 1);
+    typed(host, "bad name");
+    CHECK(gui_bind_apply(b) == -1 && gui_marked(host) && !strcmp(gui_tip_of(host), "Letters, digits and hyphens only")
+          && setting_is("saver", "saver", "blank"), "a wrong host's name: %s", gui_tip_of(host) ? gui_tip_of(host) : "");
+    typed(host, "glos-pc");
+    CHECK(gui_bind_apply(b) == 0 && setting_is("saver", "saver", "stars") && setting_is("sound", "volume", "30")
+          && setting_is("usb", "ehci", "on") && setting_is("net", "hostname", "glos-pc") && !gui_bind_dirty(b),
+          "applied");
+    turned(vol, 40);                            /* (direct untouched: its word kept as the rest is written) */
+    CHECK(gui_bind_apply(b) == 0 && setting_is("program GAME.EXE", "direct", "learned"), "learned kept");
+    turned(direct, 0);
+    CHECK(gui_bind_apply(b) == 0 && setting_is("program GAME.EXE", "direct", "0"), "direct off");
+
+    /* Changed elsewhere: shown at once where the user changed nothing; the user's kept where they did. */
+    glos_setting_set("saver", "saver", "pipes", NULL, why, sizeof why);
+    told("saver", "saver");
+    CHECK(gui_value(saver) == 2 && !gui_bind_dirty(b), "changed elsewhere: %d", gui_value(saver));
+    typed(word, "HELLO");
+    glos_setting_set("saver", "text", "OTHER", NULL, why, sizeof why);
+    told("saver", "text");
+    CHECK(!strcmp(gui_get_text(word), "HELLO") && gui_bind_dirty(b)
+          && strstr(gui_get_text(status), "changed elsewhere meanwhile"), "the user's kept: \"%s\", %s",
+          gui_get_text(word), gui_get_text(status));
+    gui_bind_revert(b);
+    CHECK(!strcmp(gui_get_text(word), "OTHER"), "reverted to the other's: \"%s\"", gui_get_text(word));
+    glos_setting_set("sound", "volume", "70", NULL, why, sizeof why);
+    told("SOUND", "VOLUME");                    /* (whatever their case) */
+    CHECK(gui_value(vol) == 70 && gui_value(vol2) == 70, "both followed: %d %d", gui_value(vol), gui_value(vol2));
+    gui_close(win);
+}
+
 int main(void)
 {
     values();
     now();
+    settings();
     printf("bind_test: %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

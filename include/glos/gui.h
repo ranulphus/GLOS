@@ -930,6 +930,17 @@ void gui_bind_refresh(struct gui_binder *b);    /* (new function) every value re
                                            changed show it */
 void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new function) w (an Apply button)
                                            enabled only while gui_bind_dirty (NULL: none) */
+/* (B2; new function) w bound to a GLOS.CFG setting ("program NAME.EXT" for a program's profile), made to fit it from
+   the schema compiled into the app (sdk/config's cfg_find): a choice's or a combo box's items (when it has none of its
+   own), a spin box's or a slider's range, a field's length; a check box for a setting of two words (on|off, 0|1: its
+   other words kept while the box isn't changed). Read by glos_setting_get, checked by cfg_check (as SET checks it: its
+   reason the mark), written by glos_setting_set (a refusal of GLOS's, its why, the mark too). Its tooltip, if it has
+   none, says what the setting does and when a change takes effect. The binder watches the setting's section
+   (glos_setting_watch: GLOS_EV_SETTING, which the app's gui_on_event still gets): a change made elsewhere (glos config
+   set, another app) shows at once in a widget the user hasn't changed; one the user has changed keeps the user's, and
+   the window's status bar says the setting changed meanwhile. 0, or -1 (no such setting, a widget that can't show
+   it). */
+int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *section, const char *key);
 
 struct gui_node;
 struct gui_widget *gui_tree(struct gui_widget *parent);

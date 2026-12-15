@@ -63,11 +63,12 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG };
+       HEV_LOG, HEV_SETTING };
 struct hev {
     unsigned type, window, time;
     int x, y;
     unsigned buttons, key, ch, mods, down;
+    char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
 };
 
 struct hwin {
@@ -1390,9 +1391,42 @@ int glos_setting_sections(char *buf, unsigned room)
     return 0;
 }
 
-/* (A section watched: nothing on the host changes a setting under a running app but the script's own theme and
-   text lines, which have their own events.) */
-int glos_setting_watch(const char *section, int on) { (void)section, (void)on; return 0; }
+/* Sections watched (GLOS_WATCH_MAX at most, or every one): a script's `set` line, another program's change, is told
+   to the app as GLOS_EV_SETTING when it watches its section (kernel/app/api2set.c's rule, "program" every profile). */
+static char shim_watch[GLOS_WATCH_MAX][32];
+static int shim_nwatch, shim_watch_all;
+
+int glos_setting_watch(const char *section, int on)
+{
+    int i;
+    if (!section || !section[0]) {
+        shim_watch_all = on != 0;
+        if (!on)
+            shim_nwatch = 0;
+        return 0;
+    }
+    for (i = 0; i < shim_nwatch && !cfg_same(shim_watch[i], section); i++)
+        ;
+    if (on && i == shim_nwatch) {
+        if (shim_nwatch == GLOS_WATCH_MAX)
+            return GLOS_E_MEMORY;
+        snprintf(shim_watch[shim_nwatch++], sizeof shim_watch[0], "%s", section);
+    } else if (!on && i < shim_nwatch) {
+        memcpy(shim_watch[i], shim_watch[--shim_nwatch], sizeof shim_watch[0]);
+    }
+    return 0;
+}
+
+int shim_watched(const char *section)  /* (the host tests': whether the app watches that section) */
+{
+    int i;
+    if (shim_watch_all)
+        return 1;
+    for (i = 0; i < shim_nwatch; i++)
+        if (cfg_same(shim_watch[i], section) || (cfg_same(shim_watch[i], "program") && !strncmp(section, "program ", 8)))
+            return 1;
+    return 0;
+}
 
 int glos_setting_keys(const char *section, char *buf, unsigned room)
 {
@@ -2459,6 +2493,35 @@ static int step(void)
             push(&e);
             H.clock += 50;
             return 1;
+        } else if (!strcmp(cmd, "set")) {      /* set SECTION KEY VALUE (2026-12-15, the parity plan's B2): another
+                                                   program changes a setting while the app runs (`glos config set`):
+                                                   GLOS_EV_SETTING to the app if it watches the section. VALUE empty:
+                                                   the setting taken out of the file. SECTION program:NAME.EXT is a
+                                                   program's profile, as `config`'s */
+            struct hev e;
+            char sec[48], key[48], why[160];
+            int i;
+            if (!word(&p, sec, sizeof sec) || !word(&p, key, sizeof key))
+                fail("set SECTION KEY VALUE");
+            if (!strncmp(sec, "program:", 8))
+                sec[7] = ' ';
+            while (*p == ' ')
+                p++;
+            p[strcspn(p, "\r\n")] = 0;
+            if ((*p ? config_set(sec, key, p, why, sizeof why) : config_unset(sec, key)) < 0)
+                fail("set: %s", *p ? why : "no such setting");
+            if (!shim_watched(sec))
+                continue;
+            memset(&e, 0, sizeof e);
+            e.type = HEV_SETTING;
+            e.time = H.clock;
+            for (i = 0; sec[i] && i < (int)sizeof e.sec - 1; i++)
+                e.sec[i] = (char)(sec[i] >= 'A' && sec[i] <= 'Z' ? sec[i] + 32 : sec[i]);
+            for (i = 0; key[i] && i < (int)sizeof e.skey - 1; i++)
+                e.skey[i] = (char)(key[i] >= 'A' && key[i] <= 'Z' ? key[i] + 32 : key[i]);
+            push(&e);
+            H.clock += 50;
+            return 1;
         } else if (!strcmp(cmd, "clip")) {
             char *e;
             if (*p == ' ')
@@ -2567,6 +2630,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
         struct glos_ev_shell shell;
         struct glos_ev_post post;
         struct glos_ev_dnd dnd;
+        struct glos_ev_setting setting;
     } u;
     unsigned n = sizeof u.ev;
     memset(&u, 0, sizeof u);
@@ -2606,6 +2670,11 @@ static int give(const struct hev *e, void *buf, unsigned room)
         break;
     case HEV_LOG:                       /* (the header alone: the log has more) */
         u.ev.kind = GLOS_EV_LOG;
+        break;
+    case HEV_SETTING:
+        u.ev.kind = GLOS_EV_SETTING, n = sizeof u.setting;
+        memcpy(u.setting.section, e->sec, sizeof e->sec);
+        memcpy(u.setting.key, e->skey, sizeof e->skey);
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;

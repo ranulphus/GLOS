@@ -5,7 +5,11 @@
 # (#FFFFFF, which its check refuses: marked as it is left), Member unticked; Apply (enabled since the first change)
 # refused with the colour revealed and marked, nothing written; the colour put right, Apply writes it all (the record
 # said by Show Values) and is greyed again; the date field's year stepped up (its label follows) and Revert takes it
-# back; Birthday changes the age in code (gui_bind_changed) and the widgets follow.
+# back; Birthday changes the age in code (gui_bind_changed) and the widgets follow. B2, GLOS.CFG's settings: the
+# saver's choice stepped (its items the schema's); another program sets [sound] volume (`set`: the spin box and the
+# slider follow at once, untouched by the user); the saver's word typed, then set elsewhere (the user's kept, the
+# status bar says it changed meanwhile); a host's name with a space refused at Apply Settings (cfg_check's reason, its
+# mark); put right, USB 2.0 ticked (off|on's words), applied: what GLOS.CFG has said.
 run CONTROLS.EXE binding -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -56,10 +60,34 @@ said CONTROLS Birthday clicked
 key alt+w
 said CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
 shot reverted "Controls"
+key alt+v down
+said CONTROLS SaverChoice selected 1
+set sound volume 30
+shot elsewhere "Controls"
+key alt+d ctrl+a
+type HELLO
+said CONTROLS WordField changed HELLO
+set saver text OTHER
+shot elsewhere-kept "Controls"
+key alt+s ctrl+a
+type bad name
+said CONTROLS HostNameField changed bad name
+key alt+i
+said CONTROLS ApplySettings clicked refused
+shot settings-refused "Controls"
+key ctrl+a
+type glos-pc
+said CONTROLS HostNameField changed glos-pc
+key alt+u
+said CONTROLS USBCheck changed on
+key alt+i
+said CONTROLS settings saver=stars text=HELLO volume=30 ehci=on hostname=glos-pc
+shot settings-applied "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=19 widgets=115
+expect CONTROLS start pages=19 widgets=122
 expect CONTROLS AgeSpin changed 37
 expect CONTROLS ApplyButton clicked refused
 expect CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
+expect CONTROLS settings saver=stars text=HELLO volume=30 ehci=on hostname=glos-pc
 expect CONTROLS end

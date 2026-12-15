@@ -558,3 +558,4 @@ gui_bind_revert                 function    1.0
 gui_bind_dirty                  function    1.0
 gui_bind_refresh                function    1.0
 gui_bind_enable                 function    1.0
+gui_bind_setting                function    1.0

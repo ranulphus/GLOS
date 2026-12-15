@@ -15,7 +15,7 @@
 #define VAL_MAX 1024                    /* a value's text at most (a text's room, an editor's text) */
 #define WHY_MAX 160
 
-enum { S_INT = 1, S_TEXT, S_FLAG, S_VALUE };    /* a source's kind */
+enum { S_INT = 1, S_TEXT, S_FLAG, S_VALUE, S_SETTING };       /* a source's kind */
 enum { R_VALUE = 1, R_ENABLE };                 /* a binding's role */
 enum { SH_CHECK = 1, SH_NUMBER, SH_CHOICE, SH_TEXT, SH_EDITOR, SH_DATE, SH_CALENDAR };  /* a widget's shape */
 
@@ -26,6 +26,9 @@ struct src {                            /* a value bound, shared by its widgets 
     int room;                           /* (S_TEXT) bytes with the NUL */
     unsigned bit;                       /* (S_FLAG) */
     char *pending;                      /* the value as the user made it, not written yet (NULL: none) */
+    char sec[48], key[32];              /* (S_SETTING, B2) its section and key ... */
+    const struct cfg_key *k;            /* ... the schema's entry ... */
+    char *cache;                        /* ... and its value as GLOS last gave it */
 };
 
 struct bnd {                            /* a widget's binding */
@@ -293,7 +296,27 @@ static void stored(const struct src *s, char *out, int room)   /* the value as t
         v->get(v->ctx, out, room);
         out[room - 1] = 0;
         break;
+    case S_SETTING:
+        snprintf(out, (size_t)room, "%s", s->cache ? s->cache : "");
+        break;
     }
+}
+
+static void capital(char *why)          /* (cfg's reasons begin in lower case: a mark shows a sentence) */
+{
+    if (why[0] >= 'a' && why[0] <= 'z')
+        why[0] = (char)(why[0] - 32);
+}
+
+/* (B2) A setting's value read again from GLOS (its default when it isn't set). */
+static void setting_read(struct src *s)
+{
+    char v[VAL_MAX];
+    int set = 0;
+    if (glos_setting_get(s->sec, s->key, v, sizeof v, &set) != 0)
+        snprintf(v, sizeof v, "%s", s->k->def ? s->k->def : "");
+    free(s->cache);
+    s->cache = strdup(v);
 }
 
 static void value_now(const struct src *s, char *out, int room)        /* the user's, else the app's */
@@ -329,6 +352,16 @@ static int write_value(struct src *s, const char *val, char *why, int wroom)
         if (!why[0])
             snprintf(why, (size_t)wroom, "%s", GUI_T("Not taken"));
         return -1;
+    case S_SETTING:                             /* (GLOS checks it again: its refusal is the widget's mark) */
+        why[0] = 0;
+        if (glos_setting_set(s->sec, s->key, val, NULL, why, (unsigned)wroom) != 0) {
+            if (!why[0])
+                snprintf(why, (size_t)wroom, "%s", GUI_T("GLOS didn't take it"));
+            capital(why);
+            return -1;
+        }
+        setting_read(s);
+        return 0;
     }
     return 0;
 }
@@ -361,6 +394,15 @@ static int word_on(const char *t)       /* a check box's "on": not 0, nor a word
     if (int_of(t, &n) == 0)
         return n != 0;
     return same_ci(t, "on") || same_ci(t, "yes") || same_ci(t, "true");
+}
+
+/* (B2) Whether a check box shows a value as ticked: a setting of 0|1 and other words (direct's learned) any but 0; of
+   on|off, on. */
+static int src_on(const struct src *s, const char *v)
+{
+    if (s->kind == S_SETTING && s->k->choices && s->k->choices[0] == '0' && s->k->choices[1] == '|')
+        return strcmp(v, "0") != 0;
+    return word_on(v);
 }
 
 static int choice_find(struct gui_widget *w, const char *text)  /* the item with that text (case aside), or -1 */
@@ -399,7 +441,7 @@ static void show(struct bnd *x, const char *val)       /* (the binder's own: syn
     int i;
     switch (x->shape) {
     case SH_CHECK:
-        gui_set_checked(w, word_on(val));
+        gui_set_checked(w, src_on(x->src, val));
         break;
     case SH_NUMBER:
     case SH_DATE:
@@ -418,6 +460,11 @@ static void show(struct bnd *x, const char *val)       /* (the binder's own: syn
             i = int_of(val, &n) == 0 ? (int)n : -1;
         else
             i = choice_find(w, val);
+        if (i < 0 && x->src->kind == S_SETTING && val[0]) {   /* (a word the app's items left out, set in GLOS.CFG:
+                                                   listed, so that it is kept as it is: the Control Panel's way) */
+            gui_choice_add(w, val);
+            i = choice_find(w, val);
+        }
         if (i >= 0)
             gui_set_value(w, i);
         break;
@@ -449,8 +496,10 @@ static int read_widget(struct bnd *x, char *out, int room, char *why, int wroom)
     switch (x->shape) {
     case SH_CHECK:
         value_now(x->src, cur, sizeof cur);
-        if (word_on(cur) == gui_checked(w))     /* (as it was: its own word kept, "learned" or 5) */
+        if (src_on(x->src, cur) == gui_checked(w))     /* (as it was: its own word kept, "learned" or 5) */
             snprintf(out, (size_t)room, "%s", cur);
+        else if (x->src->kind == S_SETTING && x->src->k->choices && strstr(x->src->k->choices, "on"))
+            snprintf(out, (size_t)room, "%s", gui_checked(w) ? "on" : "off");     /* (the setting's own words) */
         else
             snprintf(out, (size_t)room, "%d", gui_checked(w));
         return 0;
@@ -473,8 +522,16 @@ static int read_widget(struct bnd *x, char *out, int room, char *why, int wroom)
         }
         return 0;
     case SH_EDITOR: {
-        size_t len = gui_editor_get(w, t, sizeof t - 1);
+        size_t len = gui_editor_get(w, t, sizeof t - 1), i, j;
         t[len < sizeof t - 1 ? len : sizeof t - 1] = 0;
+        if (x->src->kind == S_SETTING) {        /* (a setting's lines: no CRs, no empty ones) */
+            for (i = j = 0; t[i]; i++)
+                if (t[i] != '\r' && !(t[i] == '\n' && (j == 0 || t[j - 1] == '\n')))
+                    t[j++] = t[i];
+            while (j && t[j - 1] == '\n')
+                j--;
+            t[j] = 0;
+        }
         break;
     }
     default:
@@ -558,6 +615,7 @@ static void enable_sync(struct gui_binder *b)
 static void src_free(struct src *s)
 {
     free(s->pending);
+    free(s->cache);
     free(s);
 }
 
@@ -691,6 +749,7 @@ static int hook_check(struct gui_widget *w, char *why, int room)
 {
     struct bnd *x = value_of(binder_of(w), w);
     const struct gui_value *v;
+    const char *p, *e;
     char val[VAL_MAX];
     long long n;
     if (!x)
@@ -717,6 +776,19 @@ static int hook_check(struct gui_widget *w, char *why, int room)
             if (!why[0])
                 snprintf(why, (size_t)room, "%s", GUI_T("Not right"));
             return -1;
+        }
+        break;
+    case S_SETTING:                             /* (as SET checks it: each line of a setting of lines) */
+        for (p = val;; p = e + 1) {
+            char one[VAL_MAX];
+            e = x->src->k->type == CFG_ENV ? strchr(p, '\n') : NULL;
+            snprintf(one, sizeof one, "%.*s", e ? (int)(e - p) : (int)strlen(p), p);
+            if (cfg_check(x->src->k, one, why, room) != 0) {
+                capital(why);
+                return -1;
+            }
+            if (!e)
+                break;
         }
         break;
     }
@@ -783,7 +855,54 @@ static void hook_forget(struct gui_widget *w)
     w->ext->binders = NULL;
 }
 
-static void hook_setting(const struct glos_ev *ev) { (void)ev; }
+/* (B2) The status bar of b's window (kept last), told what happened. */
+static void status_say(struct gui_binder *b, const char *text)
+{
+    struct gui_widget *s = b->win->root ? b->win->root->last : NULL;
+    if (s && s->cls == &gui_status_class)
+        gui_set_text(s, text);
+}
+
+/* (B2) GLOS_EV_SETTING: a setting bound in a binder changed (another program, glos config set, an Apply of this one):
+   read again. A widget the user hasn't changed shows it at once; one the user has changed keeps the user's, and the
+   status bar says the setting changed meanwhile. */
+static void hook_setting(const struct glos_ev *ev)
+{
+    const struct glos_ev_setting *st = (const struct glos_ev_setting *)ev;
+    struct gui_binder *b;
+    struct src *s;
+    struct bnd *x;
+    char t[WHY_MAX], label[64], was[VAL_MAX];
+    int i, k;
+    for (b = all; b; b = b->next) {
+        for (s = b->srcs; s; s = s->next) {
+            if (s->kind != S_SETTING || !same_ci(s->sec, st->section) || !same_ci(s->key, st->key))
+                continue;
+            stored(s, was, sizeof was);
+            setting_read(s);
+            if (!strcmp(was, s->cache))
+                continue;                       /* (its own Apply's, or no change) */
+            for (x = b->bnds; x && !(x->src == s && x->user); x = x->next)
+                ;
+            if (s->pending && !strcmp(s->pending, s->cache)) {
+                free(s->pending);               /* (the user's is what it now is) */
+                s->pending = NULL;
+            }
+            if (!s->pending && !x) {
+                show_all(b, s, NULL);
+                continue;
+            }
+            for (i = k = 0; s->k->label[i] && k < (int)sizeof label - 1; i++)
+                if (s->k->label[i] != '&')
+                    label[k++] = s->k->label[i];
+            label[k] = 0;
+            snprintf(t, sizeof t, GUI_T("%s was changed elsewhere meanwhile: yours is kept until Apply or Revert"),
+                     label);
+            status_say(b, t);
+        }
+        enable_sync(b);
+    }
+}
 
 static const struct gui_bind_ops ops = { hook_sent, hook_check, hook_left, hook_forget, hook_setting };
 
@@ -920,6 +1039,8 @@ void gui_bind_refresh(struct gui_binder *b)
     if (!b)
         return;
     for (s = b->srcs; s; s = s->next) {
+        if (s->kind == S_SETTING)
+            setting_read(s);
         if (s->pending)
             continue;
         value_now(s, val, sizeof val);
@@ -949,4 +1070,79 @@ void gui_bind_enable(struct gui_binder *b, struct gui_widget *w)
     e->bind = b;
     b->enable = w;
     gui_enable(w, dirty(b));
+}
+
+/* ---- (B2) GLOS.CFG's settings */
+
+static char watched[GLOS_WATCH_MAX][48];        /* the sections this program has asked GLOS to tell it of */
+static int nwatched;
+
+static void watch(const char *section)
+{
+    int i;
+    for (i = 0; i < nwatched && !same_ci(watched[i], section); i++)
+        ;
+    if (i < nwatched || nwatched == GLOS_WATCH_MAX || glos_setting_watch(section, 1) != 0)
+        return;                                 /* (watched already, or no room: such a setting isn't followed) */
+    snprintf(watched[nwatched++], sizeof watched[0], "%s", section);
+}
+
+int gui_bind_setting(struct gui_binder *b, struct gui_widget *w, const char *section, const char *key)
+{
+    static const char *const when[] = { GUI_N("Takes effect at once."), GUI_N("Takes effect when GLOS next starts."),
+                                        GUI_N("Takes effect when the program next starts."),
+                                        GUI_N("Takes effect when the desktop next starts."),
+                                        GUI_N("Takes effect when an app next starts.") };
+    const struct cfg_key *k = section && key ? cfg_find(section, key) : NULL;
+    int shape = w ? shape_of(w) : 0, two;
+    struct src *s;
+    char t[VAL_MAX];
+    if (!b || !k || !shape || shape == SH_DATE || shape == SH_CALENDAR)
+        return -1;
+    two = k->type == CFG_CHOICE && k->choices && (!strncmp(k->choices, "on|off", 6) || !strncmp(k->choices, "off|on", 6)
+                                                  || !strncmp(k->choices, "0|1", 3));
+    if ((shape == SH_CHECK && !two) || (shape == SH_CHOICE && k->type != CFG_CHOICE)
+        || (shape == SH_NUMBER && k->type != CFG_NUMBER))
+        return -1;
+    for (s = b->srcs; s && !(s->kind == S_SETTING && same_ci(s->sec, section) && same_ci(s->key, key)); s = s->next)
+        ;
+    if (!s) {
+        if (!(s = calloc(1, sizeof *s)))
+            return -1;
+        s->kind = S_SETTING, s->k = k;
+        snprintf(s->sec, sizeof s->sec, "%s", section);
+        snprintf(s->key, sizeof s->key, "%s", key);
+        s->ptr = s;                             /* (no pointer of the app's: gui_bind_changed never matches it) */
+        s->next = b->srcs;
+        b->srcs = s;
+        setting_read(s);
+    }
+    /* The widget made to fit: a choice's or a combo box's items, a spin box's or a slider's range, a field's length. */
+    if ((shape == SH_CHOICE || w->cls == &gui_combo_class) && k->choices) {
+        const char *p = k->choices, *e;
+        int chars, n = shape == SH_CHOICE ? gui_res_choice(w, &chars, NULL, 0) : gui_combo_count(w);
+        for (; !n && *p; p = *e ? e + 1 : e) {
+            e = p + strcspn(p, "|");
+            snprintf(t, sizeof t, "%.*s", (int)(e - p), p);
+            if (shape == SH_CHOICE)
+                gui_choice_add(w, t);
+            else
+                gui_combo_add(w, t);
+        }
+    }
+    if (shape == SH_NUMBER && !strcmp(w->cls->name, "number"))
+        gui_res_number_range(w, (int)k->min, (int)k->max);
+    if ((w->cls == &gui_field_class || w->cls == &gui_combo_class) && (k->type == CFG_TEXT || k->type == CFG_PATH)
+        && k->max > 0 && !(w->ext && (w->ext->limit || w->ext->tmpl)))
+        gui_field_limit(w, (int)k->max);
+    if (!bind_value(b, w, s))
+        return -1;
+    if (!w->tip && k->desc) {                   /* (what it does, and when a change takes effect) */
+        size_t n = strlen(k->desc);
+        snprintf(t, sizeof t, n && k->desc[n - 1] == '.' ? "%s %s" : "%s. %s", k->desc,
+                 GUI_T(when[k->when < 5 ? k->when : 0]));
+        gui_tip(w, t);
+    }
+    watch(section);
+    return 0;
 }
