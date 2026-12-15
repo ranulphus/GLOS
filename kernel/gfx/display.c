@@ -57,6 +57,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "vm.h"
+#include "rg/settle.h"
 
 void gfx_testcard(struct gfx_surface *s);
 
@@ -1545,8 +1546,11 @@ static void sis_settle(void)
 static struct {
     u8 taken, unblank, d1e, d18, d19, d06, sr05, gr09;
     u32 cc, vclk, ap1, ap2, bypass, vc, memcfg;
+    u8 bus, dev, fn, bm_was;                    /* (its PCI address: the engine's settle turns bus mastering off) */
+    u16 vendor, device;
 } pm2;
-static volatile u32 *pm2_r0;
+static volatile u32 *pm2_r0;                    /* (region 0, mapped whenever the card is there: the settle needs it,
+                                                   a snapshot or none) */
 
 static u32 pm2_rd(u32 off) { return pm2_r0[off / 4]; }
 static void pm2_wr(u32 off, u32 v) { pm2_r0[off / 4] = v; }
@@ -1581,12 +1585,14 @@ static void pm2_snapshot(void)
         pd = pci_find(0x3D3D, 0x0007, 0);
     if (!pd || pd->class != 0x03 || (pd->bar[0] & 1) || !(bar = pd->bar[0] & ~15u))
         return;
+    if (!(pm2_r0 = mm_dev_map(bar, 0x8000)))
+        return;
+    pm2.bus = (u8)pd->bus, pm2.dev = (u8)pd->dev, pm2.fn = (u8)pd->fn;
+    pm2.vendor = pd->vendor, pm2.device = pd->device;
     if (gr_get(0x06) & 1) {                     /* (a graphics mode: a warm start from one; not the BIOS's values) */
         kprintf("GLOS-DISPLAY permedia2 no snapshot: not in text mode\n");
         return;
     }
-    if (!(pm2_r0 = mm_dev_map(bar, 0x8000)))
-        return;
     pm2.cc = pm2_rd(0x0070);
     if (!(pm2.cc & 0x02)) {                     /* (the SVGA off already: a start after a kill; nothing to keep) */
         kprintf("GLOS-DISPLAY permedia2 no snapshot: its VGA off (chipconfig=%08x)\n", pm2.cc);
@@ -1614,11 +1620,37 @@ static void pm2_mclk_back(u32 memcfg)            /* (the memory clock as at powe
     kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%u\n", memcfg, pm2.memcfg, locked);
 }
 
-static void pm2_settle(void)
+/* (pm2-settle, DOS-GL's settle.c) The engine's settle turns bus mastering off during its reset and back as found
+   after: byte 04h alone (a 32-bit write would clear the status register's bits it read as set), as mga.c's. */
+static void pm2_bus_master(int on)
+{
+    u8 c = (u8)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
+    if (!on) {
+        pm2.bm_was = c & 4;
+        c &= (u8)~4u;
+    } else {
+        c = (u8)((c & ~4u) | pm2.bm_was);
+    }
+    pci_write8(pm2.bus, pm2.dev, pm2.fn, 0x04, c);
+}
+
+/* The engine first (DOS-GL's rg_engine_settle, its tested order: a DMA transfer waited for, the FIFO drained, else
+   its soft reset, which keeps the display's registers but leaves MemConfig and BootAddress at the chip's reset
+   values), then the display as found. 0, or -1: the engine is dead (busy after every reset): nothing more is
+   written, bus mastering stays off, and no mode set may be made. */
+static int pm2_settle(void)
 {
     u32 cc, vc, vclk, memcfg;
-    if (!pm2.taken)
-        return;
+    int how = RG_SETTLE_UNKNOWN;
+    if (!pm2_r0)
+        return 0;
+    if (!pm2.taken) {                           /* (no snapshot: the engine alone) */
+        how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
+        if (how == RG_SETTLE_RESET || how == RG_SETTLE_DEAD)
+            kprintf("GLOS-WARN permedia2 engine %s (no snapshot: the display left as it is)\n",
+                    how == RG_SETTLE_DEAD ? "dead" : "reset");
+        return how == RG_SETTLE_DEAD ? -1 : 0;
+    }
     cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040), memcfg = pm2_rd(0x10C0);
     {
         /* (2026-12-14, bench E) Is the chip answering? After a restore's BIOS mode set it answered reads with values
@@ -1630,13 +1662,29 @@ static void pm2_settle(void)
         if (((cc ^ pm2.cc) & ~0x22u) || cc == 0xFFFFFFFFu || r1 != memcfg || r2 != memcfg || r3 != memcfg) {
             kprintf("GLOS-WARN permedia2 not answering: chipconfig=%08x (found %08x) memconfig reads %08x %08x %08x "
                     "%08x (nothing written; a power cycle)\n", cc, pm2.cc, memcfg, r1, r2, r3);
-            return;
+            return 0;
         }
     }
-    if (memcfg != pm2.memcfg)                   /* (its memory clock raised and not put back: first, whatever else) */
+    /* The engine next, after that read-only look (a chip answering nonsense gets no writes, the engine's included) */
+    how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
+    if (how == RG_SETTLE_DEAD) {
+        kprintf("GLOS-WARN permedia2 engine dead: nothing more written, bus mastering off (a power cycle)\n");
+        return -1;
+    }
+    if (how == RG_SETTLE_RESET) {               /* (its reset left MemConfig and BootAddress at the chip's values: the
+                                                   BIOS's, and the memory clock they go with, put back below) */
+        kprintf("GLOS-WARN permedia2 engine reset (memconfig now %08x)\n", pm2_rd(0x10C0));
+        memcfg = pm2_rd(0x10C0);
+        cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040);
+    }
+    if (memcfg != pm2.memcfg) {                 /* (its memory clock raised and not put back, or a reset's: first) */
         pm2_mclk_back(memcfg);
+        if (pm2_rd(0x10C0) != pm2.memcfg)       /* (read back: DOS-GL's check) */
+            kprintf("GLOS-WARN permedia2 memconfig reads %08x after the put-back (wanted %08x)\n", pm2_rd(0x10C0),
+                    pm2.memcfg);
+    }
     if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
-        return;                                 /* (as found: the program's own close restored it) */
+        return 0;                               /* (as found: the program's own close restored it) */
     pm2_dac_wr(0x1E, (u8)(pm2_dac_rd(0x1E) | 1));      /* blank, across the hand-over */
     pm2_wr(0x3058, pm2.vc);
     pm2_wr(0x0040, pm2.vclk);
@@ -1654,6 +1702,7 @@ static void pm2_settle(void)
     card_dirty = 1;
     kprintf("GLOS-DISPLAY permedia2 settled: found chipconfig=%08x vc=%08x vclk=%08x; snapshot put back (blank until "
             "the mode set)\n", cc, vc, vclk);   /* (what the program left: DOS-GL read it ambiguously, 2026-12-14) */
+    return 0;
 }
 
 /* After the BIOS's mode set that follows a session's end, or GLOS's own: the Permedia 2's RAMDAC as found again
@@ -1710,7 +1759,8 @@ int display_card_settle(void)
     }
     savage_settle();
     sis_settle();
-    pm2_settle();
+    if (pm2_settle() < 0)                       /* (its engine dead: no mode set onto it) */
+        return -1;
     return 0;
 }
 
