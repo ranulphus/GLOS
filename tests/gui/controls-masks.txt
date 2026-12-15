@@ -102,7 +102,7 @@ said CONTROLS Cancel clicked 0 marks
 shot cancelled "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=17 widgets=90
+expect CONTROLS start pages=17 widgets=97
 expect CONTROLS DateTemplate changed 1999.12.31
 expect CONTROLS MACTemplate changed 00:1B:21:3C:4D:5E
 expect CONTROLS MACTemplate changed 0A:0B:0C:0D:0E:0F
