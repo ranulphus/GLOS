@@ -1620,6 +1620,40 @@ static void pm2_mclk_back(u32 memcfg)            /* (the memory clock as at powe
     kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%u\n", memcfg, pm2.memcfg, locked);
 }
 
+/* MemConfig read back after its write: the memory controller starts again after it, so ~1 ms first (as DOS-GL's
+   pm2_soft_reset waits), then three reads that must agree and be the value written (bench E kill 4, 2026-12-15: read
+   at once it said 188120a2, none of its values). If they don't, every read said, the write made once more, and
+   looked at again. 1: as written. */
+static void pm2_wait_ms(u32 ms)
+{
+    u32 t = timer_ticks(), until = t + ms + 1;  /* (1024 Hz: ms ticks, and one more for the one under way) */
+    u32 n;
+    for (n = 0; n < 4000000 && (s32)(timer_ticks() - until) < 0; n++)
+        (void)inb(0x80);
+}
+
+static int pm2_memcfg_held(void)
+{
+    u32 r[3], k, tries;
+    for (tries = 0; tries < 2; tries++) {
+        pm2_wait_ms(1);
+        r[0] = pm2_rd(0x10C0), r[1] = pm2_rd(0x10C0), r[2] = pm2_rd(0x10C0);
+        if (r[0] == pm2.memcfg && r[1] == pm2.memcfg && r[2] == pm2.memcfg) {
+            if (tries)
+                kprintf("GLOS-DISPLAY permedia2 memconfig held after a second write\n");
+            return 1;
+        }
+        kprintf("GLOS-WARN permedia2 memconfig reads %08x %08x %08x after the put-back (wanted %08x)%s\n", r[0], r[1],
+                r[2], pm2.memcfg, tries ? "" : ": written again");
+        if (!tries)
+            pm2_wr(0x10C0, pm2.memcfg);
+    }
+    for (k = 0; k < 3; k++)
+        r[k] = pm2_rd(0x10C0);
+    kprintf("GLOS-WARN permedia2 memconfig not held: %08x %08x %08x\n", r[0], r[1], r[2]);
+    return 0;
+}
+
 /* (pm2-settle, DOS-GL's settle.c) The engine's settle turns bus mastering off during its reset and back as found
    after: byte 04h alone (a 32-bit write would clear the status register's bits it read as set), as mga.c's. */
 static void pm2_bus_master(int on)
@@ -1692,9 +1726,7 @@ static int pm2_settle(void)
     }
     if (memcfg != pm2.memcfg) {                 /* (its memory clock raised and not put back, or a reset's: first) */
         pm2_mclk_back(memcfg);
-        if (pm2_rd(0x10C0) != pm2.memcfg)       /* (read back: DOS-GL's check) */
-            kprintf("GLOS-WARN permedia2 memconfig reads %08x after the put-back (wanted %08x)\n", pm2_rd(0x10C0),
-                    pm2.memcfg);
+        pm2_memcfg_held();                      /* (read back after the controller's start: DOS-GL's check) */
     }
     if (!((cc ^ pm2.cc) & 0x22) && vc == pm2.vc && vclk == pm2.vclk)
         return 0;                               /* (as found: the program's own close restored it) */
