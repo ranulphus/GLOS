@@ -751,3 +751,122 @@ kind, or inside DOS; the stub opens CS, DS and the DS alias to the window's end 
 **Sizes (S1):** GUI.SHL 1.0 410,656 bytes: code 408,080, data 2,512, bss 36,304 (payload 410,592); 488 slots, 100
 imports. GUI.COF 542,267 bytes. libguis.a 32,654 bytes (abs.o's 500 absolute symbols, most of it). GUITEST linked
 with the stub: 416,020 bytes.
+
+## As built (S3, 2026-12-15)
+
+Step S3 on branch shlib-s3 (from s3base: main ff3a4ac9 and the parity plan's styles S3, grid G1-G3 and binding
+B1-B3). CALC is the first app linked with the shared toolkit; GUITEST is built both ways. What was done, and what the
+plan had wrong:
+
+1. **The stub's MAP is api.h's.** S1's stand-in in `sdk/gui/stub.c` (under `#ifndef GLOS_MOD_MAP`) is deleted: the
+   stub uses API 2.32's `GLOS_MOD_MAP` and `struct glos_mod_map` (the same fields: size, name[12], major, minor,
+   have_major, have_minor, at, data_at). The bit it asks, `GLOS_HAS(&v, GLOS_MOD_MAP)`, is VERSION's
+   `functions[GLOS_AREA_MODULES][0]` bit 0, which `kernel/app/api2.c`'s `version()` sets (0x03: MAP and INFO).
+2. **GLOS.CFG's schema and checks are the library's own, privately.** The parity plan's V3 and B2 made `cfg_check`,
+   `cfg_check_class` and `cfg_find` imports of GUI.SHL, so the stub's import table linked libglos's `cfg.o` (33 KB
+   with the settings' labels and descriptions) and `tz.o` (3 KB) into every shared app. Decided with GLOS: GUI.SHL
+   ships with the kernel, so its schema is the running GLOS's; `sdk/config/cfg.c` and `tz.c` are compiled into the
+   library (the Makefile's `GUI_PRIVATE_SRCS`, `build/sdk/shlib/cp/`) as its own code:
+   - **in neither list:** not exports (abs.s never names them, so no app's link sees them: an app that links
+     libglos's `cfg.o` for itself, as the Control Panel and Controls do, has its own copy beside the library's, as
+     it has its own C library), not imports. `tools/mkshlib.py`'s `PRIVATE_MEMBERS` (libglos.a's `cfg.o` and `tz.o`)
+     says so: `--check` counts their definitions as the toolkit's (so their callers need no import), and refuses one
+     of their symbols listed as an import (its stub would be a second definition in the library's link) or as an
+     export (the stub's absolute symbol would meet the app's own `cfg.o`). `glos_setting_set` and
+     `glos_setting_watch` stay imports: GLOS calls, through the app's libglos.
+   - **Size:** 36,196 bytes of code and constants in the shared part (`cfg.o` 33,204, `tz.o` 2,992); **no per-app
+     data** (neither has `.data` or `.bss`: the schema is `const`), and the import table 12 bytes shorter. S2
+     measured 24 KB of the library's own frames per app (SHLTEST, `glos stat`'s own_kb); this adds nothing to it.
+   - **Taken out of imports.list before 1.0 ships.** `--check` held the merge base's entries to start the list
+     unchanged, so `cfg_check` and `cfg_check_class` (on main since V3) could not be taken out, though its own line
+     for an unused import says "take it out if no library with it was ever released". `tools/mkshlib.py` now has
+     `RELEASED` (the latest minor a GLOS release shipped; `None`: none yet) and `--released`: a base entry of a later
+     minor may be taken out (a note names it), the rest keeping their order; moving or changing one is refused as
+     before, and once its minor is released taking it out is too. The release that ships GUI.SHL 1.0 sets
+     `RELEASED = (1, 0)`. `cfg_find` was only on s3base, so its line simply went.
+   - **A risk it leaves:** `gui_check_setting`'s ctx is the app's `struct cfg_key *` (`cfg_find`'s, from the app's
+     own copy of the schema: Controls' masks page) and the library's `cfg_check` reads it. `struct cfg_key`
+     (include/glos/config.h) is therefore part of the toolkit's ABI now, though `abi.c` doesn't hold it (it isn't
+     gui.h's): it should be frozen there, or `gui_check_setting` take a section and key by name, before 1.0.
+3. **`SHARED_APPS := calc`** (the Makefile): for those, `app_exe` links `build/sdk/libguis.a` in place of
+   `libgui.a`, with `@build/sdk/gloswrap.opt`, the link's map and `wrapcheck.py` (added only if the app hasn't them
+   already, as the threaded apps have), and `libglos.a` after them; the others link as before. `libguis.a` now
+   depends on `GUI.SHL`, so the stub is never built from lists newer than the library's (a stub of one import list
+   against a library of another would fill the wrong slots).
+4. **GUITEST both ways:** `build/dj/GUITEST.EXE` (static, as before) and `build/dj/GUITESTS.EXE` (the stub). The gui
+   suite with `GUI_SHARED=1` puts GUITESTS.EXE on the disk **as GUITEST.EXE** (the scripts, its windows, the task
+   bar's name and so the goldens are the static one's), tags its cases `-shl`, and fails a case whose GLOS log has a
+   `GLOS-SHLIB refuse` or no `GLOS-SHLIB map`. `make loopa-gui` builds both.
+5. **Installed:** `tools/floppy/install.py`'s list (with it the stick, tools/ndos/stick.py, and the CD,
+   tools/ndos/cdimage.py) has `build/sdk/GUI.SHL` beside FONTS.DAT (not stripped: shipstrip.py passes what isn't a
+   DJGPP program). Loop A's disks have had it in C:\TEST since S2. The native setup floppy carries no toolkit program
+   and so no GUI.SHL.
+
+**Sizes (S3), the S1 figures corrected.** The toolkit grew between S1 and S3 (styles, the grid, binding), and
+section 8 counted neither that nor the import table's cost:
+
+| | S1 (2026-12-14) | S3 |
+|---|---|---|
+| GUI.SHL | 410,656 bytes | 527,456 bytes |
+| ... code (shared) | 408,080 (100 pages) | 524,832 (129 pages; 36,196 of it cfg.o and tz.o) |
+| ... data, bss (each app's, at most) | 2,512, 36,304 | 2,560, 39,920 (42,480: 11 pages) |
+| slots, imports | 488, 100 | 548, 106 |
+| libguis.a | 32,654 | 37,326 |
+| GUITEST static / GUITESTS | 416,020 shared (trial) | 860,567 / 419,196 |
+
+**CALC static against shared** (`i586-pc-msdosdjgpp-size`; the parts from the links' maps):
+
+| CALC.EXE | Static | Shared |
+|---|---|---|
+| File (as built, with symbols) | 665,204 | 412,280 (**-252,924, 38%**) |
+| File stripped (as installed) | 484,352 | 234,496 (-249,856, 52%) |
+| text / data / bss | 455,192 / 26,624 / 49,152 | 201,240 / 30,720 / 34,816 |
+| The toolkit's code in it (libgui.a's, gfx and cp) | 273,624 | 0 |
+| The stub (stub.o; abs.o has no bytes) | 0 | 2,048 |
+| The C library | 112,128 | 122,864 (+10,736: functions only the import table names) |
+| libglos's lock (glosthr.o, gloswrap.o) | 0 | 6,592 |
+| libglos's cfg.o and tz.o | 0 (CALC has no checks) | 0 (the library's own) |
+
+So **8.1's "the stub, about 1.5 KB each" is about 19 KB for CALC**: the stub 2 KB, the C library's functions the
+import table names that CALC doesn't call itself 10.7 KB (an app that calls more of them pays less; S1's note 2), the
+lock 6.6 KB (in the 12 apps without it). Had cfg stayed imports, 36 KB more in every shared app.
+
+**8.2 again, by CALC's figures:** static, CALC holds 283 KB of the toolkit (273,624 of code, 15,736 of data and
+bss). Shared, it holds at most 67 KB of its own for it (the library's part, 11 pages, 44 KB, of which S2's SHLTEST
+touched 24 KB; the window's page table, 4 KB; the 19 KB above), and the copy's 129 pages (516 KB) are paid once:
+
+| Apps of CALC's size | Static | Shared (at most) | Difference |
+|---|---|---|---|
+| 1 | 283 KB | 583 KB | 300 KB more |
+| 2 | 566 KB | 650 KB | 84 KB more |
+| 3 | 849 KB | 717 KB | 132 KB less |
+| 5 | 1,415 KB | 851 KB | 564 KB less |
+
+The break-even is about 2.4 apps of CALC's size (the plan said 1.3), and sooner with larger apps (CALC links the
+least of the toolkit) or with the own part as touched (24 KB, not 44). S4 counts the frames of two apps.
+
+**Tests (S3).** Host: `make host-test-run` (mkshlib `--check` PASS against origin/main, with the notes for the
+taken-out imports; shlib_test.py 0 failures with S3's cases) and `make gui-goldens-run` (CALC's host build unchanged:
+the host shim compiles the toolkit directly). Loop A, on this PC, at most two emulators:
+
+- **`make loopa-shlib`** (S2's suite on S3's library): shlib-bf6-ne2kpci PASS, shlib-486dx2-ne2k PASS. `glos stat`:
+  one copy, GUI 1.0, pages=130 (129 of code and the initial data's page), each SHLTEST app shared_kb 516 and
+  **own_kb 24**, as S2 measured before cfg was linked in; one load, nine maps, one free.
+- **The native suite's CALC scripts** (`NATIVE_ONLY=calc,calc-hist,calc-prog,calc-sci,start-run`: CALC.EXE as
+  built, shared, against the goldens unchanged; start-run starts it from the Start menu): native-bf6-vbe-8,
+  native-bf6-g200-16, native-bf6-g400-32 and native-486dx2-vbe-8 PASS, every script ok; each machine's log five
+  `GLOS-SHLIB map` (one per CALC), no refuse; each a load (below): 89-90 ms the first on the bf6, 12-32 ms after
+  (the file in GLOS's disk cache), 211-419 ms on the 486.
+- **The gui suite with GUITESTS** (`GUI_SHARED=1`), g200 first, then the rest: gui-bf6-g200-16-shl,
+  gui-bf6-vbe-8-shl, gui-bf6-g400-32-shl and gui-486dx2-vbe-8-shl PASS: every one of the 48 scripts against the
+  static GUITEST's goldens, pixel for pixel, the clipboard between two GUITESTS and the size grip; GUI.SHL mapped 52
+  times in each, never refused.
+- The desk suite has no CALC case (its windows are the kernel's demonstration's); the smoke tier's calc script was
+  not run here (owed to the gate).
+
+**Seen in the runs: a lone shared app loads the library at every start.** 3.3's "once a session of the desktop"
+holds while some program keeps a copy mapped; the desktop's shell, FILES, is static until S8 (last), so with CALC
+alone shared each CALC start reads the 527 KB file again (one `GLOS-SHLIB load` per map: 50 loads, 50 frees for the
+gui case's 52 maps; 12 ms on the bf6 from the disk cache, 211-419 ms on the 486) and frees it at its end. Not wrong,
+but 8.2's "each app after the first reads 225-289 KB less" needs a program that stays: S4 (two apps) shows it, and an
+earlier FILES, or a copy kept a while after its last user, would give it sooner.
