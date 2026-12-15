@@ -637,7 +637,9 @@ int main(void)
 
         CHECK(!gui_picture_fit(two, 2, 1, 0, 4, 4, K) && !gui_picture_fit(NULL, 2, 1, GUI_PIC_TILE, 4, 4, K)
               && !gui_picture_fit(two, 2, 1, GUI_PIC_TILE, 0, 4, K)
-              && !gui_picture_fit(two, 0, 1, GUI_PIC_TILE, 4, 4, K),
+              && !gui_picture_fit(two, 0, 1, GUI_PIC_TILE, 4, 4, K)
+              && !gui_picture_fit(two, 2, 1, GUI_PIC_TILE, 16385, 1, K)
+              && !gui_picture_fit(two, 65536, 1, GUI_PIC_TILE, 4, 4, K),
               "fit: a bad layout, picture or size taken");
         f = gui_picture_fit(two, 2, 1, GUI_PIC_TILE, 3, 2, K);
         CHECK(f && f[0] == A && f[1] == B && f[2] == A && f[3] == A && f[5] == A, "fit tiled: %06X %06X %06X",

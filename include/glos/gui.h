@@ -397,8 +397,9 @@ int gui_style_transparent(struct gui_style *s, int on); /* (new function) 1: its
 int gui_style_picture(struct gui_style *s, const unsigned *px, int w, int h, int layout);      /* (new function) */
 /* (parity plan S3) A picture w by h made from px (pw by ph, 00RRGGBBh) in a layout (GUI_PIC_), back where it doesn't
    reach (a centred one smaller than w by h, a zoomed one's bars): w * h pixels (malloc'd: the caller's to free), or
-   NULL (a size or layout it can't have, no memory). The same scaling as a style's picture: Files' wallpaper and the
-   Control Panel's picture of it are made by it. It reads nothing of the theme's: a task may call it. */
+   NULL (a size it can't have: pw and ph 1 to 65535, w and h 1 to 16384; a layout it can't have; no memory). The same
+   scaling as a style's picture: Files' wallpaper and the Control Panel's picture of it are made by it. It reads
+   nothing of the theme's: a task may call it. */
 unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w, int h, unsigned back);   /* (new
                                            function) */
 

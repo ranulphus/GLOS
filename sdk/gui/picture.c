@@ -48,16 +48,16 @@ static void scale(unsigned *dst, int w, int h, const unsigned *src, int sw, int 
             dst[(size_t)y * (size_t)w + (size_t)x] = sample(src, sw, sh, x + ox, y + oy, dw, dh);
 }
 
-/* A picture pw by ph zoomed (fitted whole) or covering (cut) w by h: its size *dw by *dh. */
+/* A picture pw by ph zoomed (fitted whole) or covering (cut) w by h: its size *dw by *dh (at most 32767 a side, so that
+   sample's products of a place and a source's side, 65535 at most, stay within a 32-bit long: a covering picture of
+   a shape that thin is cut short). */
 static void fitted(int layout, int pw, int ph, int w, int h, int *dw, int *dh)
 {
     *dw = w, *dh = (int)((long)ph * w / pw);
     if (layout == GUI_PIC_ZOOM ? *dh > h : *dh < h)
         *dh = h, *dw = (int)((long)pw * h / ph);
-    if (*dw < 1)
-        *dw = 1;
-    if (*dh < 1)
-        *dh = 1;
+    *dw = *dw < 1 ? 1 : *dw > 32767 ? 32767 : *dw;
+    *dh = *dh < 1 ? 1 : *dh > 32767 ? 32767 : *dh;
 }
 
 static unsigned *pixels(int w, int h)           /* (w * h of them, or NULL) */
@@ -71,7 +71,8 @@ unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w,
 {
     unsigned *out;
     int x, y, ox, oy, dw, dh;
-    if (!px || pw < 1 || ph < 1 || layout < GUI_PIC_TILE || layout > GUI_PIC_COVER || !(out = pixels(w, h)))
+    if (!px || pw < 1 || ph < 1 || pw > 65535 || ph > 65535 || layout < GUI_PIC_TILE || layout > GUI_PIC_COVER
+        || w > 16384 || h > 16384 || !(out = pixels(w, h)))
         return NULL;
     switch (layout) {
     case GUI_PIC_TILE:
@@ -141,7 +142,7 @@ static void ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx
     struct gui_ext *e = w->ext;
     struct gfx_rect c = *g, at;
     int x, y, dw, dh;
-    if (g->w < 1 || g->h < 1 || !gfx_rect_cut(&c, clip))
+    if (g->w < 1 || g->h < 1 || g->w > 16384 || g->h > 16384 || !gfx_rect_cut(&c, clip))
         return;
     gfx_clip(s, &c);
     switch (p->layout) {
