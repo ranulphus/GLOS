@@ -48,6 +48,7 @@ struct ata_dev {
     unsigned resets;                    /* soft resets after a command that timed out (transfer's retry) */
     unsigned drq_left;                  /* (diagnostics) commands refused with DRQ set at their start, and the */
     unsigned char drq_status, drq_cmd;  /* ... status then, and the last command this driver gave the drive */
+    unsigned drq_late, drq_late_ms;     /* (#38) blocks whose DRQ came after BSY had cleared; the longest wait */
     unsigned char last_cmd;
     unsigned short id[256];             /* IDENTIFY (PACKET) DEVICE's words */
 };
@@ -88,5 +89,6 @@ int ata_packet(struct ata_dev *d, const unsigned char cdb[12], void *buf, unsign
 #define ATA_T_RESET 31000UL
 #define ATA_T_CMD   10000UL
 #define ATA_T_BLOCK 10000UL
+#define ATA_T_DRQ   50UL                /* (#38) DRQ's look again after BSY has cleared without it */
 
 #endif

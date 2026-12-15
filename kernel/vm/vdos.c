@@ -226,13 +226,20 @@ static int xd_write(struct xdisk *x, unsigned long lba, const unsigned char *buf
    calls (the VM thread's alone). Nonzero: an error. */
 static int rw_here(struct nvol *n, int write, unsigned long lba, unsigned char *buf, unsigned count)
 {
-    static u32 said;
+    static u32 said, late_said, late_seen;
     int r;
 
     if (!n->dev)
         return bios_rw(n->bd, write, (u32)(n->base + lba), buf, count) != 0;
     r = write ? cache_kwrite(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf)
               : cache_kread(n->bd ? n->bd->dl : 0x80, n->dev, (u32)(n->base + lba), count, buf);
+    if (n->dev->drq_late != late_seen && late_said < 4) {      /* (#38: DRQ after BSY, waited for, the first few
+                                                   times: the 486's Quantum, whose refused blocks sent C: to the BIOS) */
+        late_said++;
+        late_seen = n->dev->drq_late;
+        kprintf("GLOS-NATIVE ide-late-drq n=%u worst=%lums lba=%u count=%u %s\n", n->dev->drq_late,
+                (unsigned long)n->dev->drq_late_ms, (u32)(n->base + lba), count, write ? "write" : "read");
+    }
     if (r && said < 8) {                        /* (what the drive said, the first few times: bench H's VIA SATA
                                                    in native mode reads its sector 0 but fails a mount's reads) */
         said++;

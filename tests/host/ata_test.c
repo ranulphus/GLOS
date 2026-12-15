@@ -49,6 +49,8 @@ struct drive {
     /* faults */
     u64 bad_read, bad_write;            /* (~0: none) */
     int stuck;                          /* BSY for ever; 2: until a soft reset (the P3's Maxtor, 2026-12-02) */
+    unsigned late_drq, drq_wait;        /* (#38) status reads after BSY clears that don't show DRQ yet (the 486's
+                                           Quantum Lightning 365A), and those left for this block */
     int needs_ack, ack_pending;         /* a data block offered with its last interrupt not taken (the status
                                            register not read once BSY was clear): busy until a reset (the same
                                            Maxtor, 2026-12-05) */
@@ -209,6 +211,7 @@ static void next_block(struct drive *d)
     }
     d->left -= n;
     d->status = 0x58;
+    d->drq_wait = d->late_drq;
     raise_irq();
 }
 
@@ -531,6 +534,10 @@ static unsigned char m_in8(void *ctx, unsigned port)
             return 0x80;
         }
         s = d->status;
+        if (d->drq_wait && (s & 0x08)) {
+            d->drq_wait--;
+            return (unsigned char)(s & ~0x08);  /* (ready, DRQ not yet) */
+        }
         return s;
     }
     if (!d->present)
@@ -1100,6 +1107,22 @@ static void t_faults(void)
     CHECK(r == ATA_OK && buf[0] == 0x3C && buf[40 * 512 - 1] == 0x3C, "interrupt taken: read back %02x %02x", buf[0],
           buf[40 * 512 - 1]);
     left_clean("wants its interrupt taken");
+
+    /* (#38) A drive whose DRQ comes a few status reads after BSY clears (the 486 bench's Quantum Lightning 365A):
+       reads and writes of several blocks, whole, no reset, each block's late DRQ counted. */
+    setup();
+    ata_disk(&ch.d[0], "LATEDRQ", 100000, 1, 0, 16);
+    probe();
+    ch.d[0].late_drq = 6;
+    memset(buf, 0x6E, 40 * 512);
+    r = ata_write(&dev[0], 900, 0, 40, buf, &done);
+    CHECK(r == ATA_OK && done == 40 && dev[0].resets == 0 && dev[0].drq_late > 0, "late DRQ, write: %d done %lu "
+          "resets %u late %u", r, done, dev[0].resets, dev[0].drq_late);
+    memset(buf, 0, 40 * 512);
+    r = ata_read(&dev[0], 900, 0, 40, buf, &done);
+    CHECK(r == ATA_OK && done == 40 && buf[0] == 0x6E && buf[40 * 512 - 1] == 0x6E && dev[0].resets == 0,
+          "late DRQ, read back: %d done %lu %02x resets %u", r, done, buf[0], dev[0].resets);
+    left_clean("late DRQ");
 
     /* Verify: no data moves; a bad sector's place told. */
     setup();

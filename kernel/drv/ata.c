@@ -131,8 +131,28 @@ static int block_ready(struct ata_dev *d, unsigned long limit, int want_drq)
     d->status = s;
     if (s & (S_ERR | S_DF))
         return ATA_EDEVICE;
-    if (want_drq && !(s & S_DRQ))
-        return ATA_EDEVICE;             /* (no data asked for: the drive gave up without saying why) */
+    if (want_drq && !(s & S_DRQ)) {
+        /* (#38, 2026-12-15) The 486 bench's Quantum Lightning 365A clears BSY a moment before it sets DRQ: the
+           block refused at once was taken for the drive giving up (r=-3 status=58 by the time it was logged), and
+           C: went to the BIOS. A while longer (ATA_T_DRQ) for DRQ, on the alternate status; then the status
+           register again, for its verdict and the interrupt it acknowledges. */
+        unsigned long t0 = now(ch), waited;
+        do
+            s = alt(ch);
+        while (!(s & (S_DRQ | S_ERR | S_DF | S_BSY)) && now(ch) - t0 < ATA_T_DRQ);
+        if (s & S_BSY && not_busy(ch, ATA_T_DRQ, &s))
+            return ATA_ETIMEOUT;
+        s = in(ch, R_STATUS);
+        d->status = s;
+        if (s & (S_ERR | S_DF))
+            return ATA_EDEVICE;
+        if (!(s & S_DRQ))
+            return ATA_EDEVICE;         /* (no data asked for: the drive gave up without saying why) */
+        waited = now(ch) - t0;
+        d->drq_late++;
+        if (waited > d->drq_late_ms)
+            d->drq_late_ms = waited;
+    }
     return ATA_OK;
 }
 
