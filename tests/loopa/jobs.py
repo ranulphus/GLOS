@@ -20512,6 +20512,7 @@ def sshc_case(profile, vcard, card, bits):
     open(os.path.join(out, "KNOWNHST.TXT"), "w").write("[10.0.2.2]:%d ssh-ed25519 %s\n" % (p2, srv.pub("other")))
     mb = bytes((i * 2654435761 >> 13) & 255 for i in range(1 << 20))
     open(os.path.join(out, "MB.BIN"), "wb").write(mb)
+    open(os.path.join(out, "DRAG.TXT"), "w").write("dragged from Files to the pane\n")   # (2026-12-15: the drags)
     open(os.path.join(out, "SESSIONS.CFG"), "w").write(
         "[Box]\nhost = 10.0.2.2\nport = %d\nuser = glos\ncolours = 3\nfont = 3\nlines = 200\n" % p1)
     rel = lambda f: os.path.relpath(os.path.join(out, f), ROOT)
@@ -20522,19 +20523,20 @@ def sshc_case(profile, vcard, card, bits):
         "--file", "build/apps/SSHKEY.EXE=/TEST/SSHKEY.EXE",
         "--file", "%s=/TEST/SSH/ID_ED25" % rel("sshd/client"), "--file", "%s=/TEST/SSH/KNOWNHST.TXT" % rel("KNOWNHST.TXT"),
         "--file", "%s=/TEST/MB.BIN" % rel("MB.BIN"),
+        "--file", "%s=/TEST/DRAG/DRAG.TXT" % rel("DRAG.TXT"), "--file", "build/apps/FILES.EXE=/TEST/FILES.EXE",
         "--cmd", "SERSAY HX-START sshc", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "VMODE", "--cmd", "SERSAY HX-DONE 0"],
         timeout=3600)
     checks, notes, lines = {"listen": agent.listening()}, [], []
 
-    def reader(p):
+    def reader(p, into=lines):
         for raw in iter(p.stdout.readline, b""):
-            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+            into.append(raw.decode("latin-1").rstrip("\r\n"))
 
-    def until(text, limit=120, start=0):
+    def until(text, limit=120, start=0, src=lines):
         t0 = time.time()
         while time.time() - t0 < limit:
-            for i in range(start, len(lines)):
-                if lines[i].startswith(text):
+            for i in range(start, len(src)):
+                if src[i].startswith(text):
                     return i + 1
             time.sleep(0.3)
         notes.append("waited %ds for %r" % (limit, text))
@@ -20556,8 +20558,8 @@ def sshc_case(profile, vcard, card, bits):
         t0 = time.time()
         while time.time() - t0 < 60 and (" 640x480x%d " % bits) not in agent.ssh("glos display")[1]:
             time.sleep(0.5)
-        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "SET GUI_TRACE=1 && C:\\TEST\\TERM.EXE -log"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)   # (GUI_TRACE: the drags' places)
         threading.Thread(target=reader, args=(term,), daemon=True).start()
         time.sleep(8)
         # (The Terminal is a terminal alone since S2c: SSH.EXE and SFTP.EXE are programs the shell runs at it,
@@ -20647,8 +20649,216 @@ def sshc_case(profile, vcard, card, bits):
             and not any(l.startswith("RPANE password") or l.startswith("RPANE Not connected") for l in lines[kp:])
         if not checks["pane-list"]:
             notes.append("pane: %s" % " | ".join(l for l in lines[kp:] if l.startswith(("RPANE", "TERM pane")))[:300])
+        # (2026-12-15, the owner's; again after 95c4c2bf took 0aca90b8 out) Dragging between Files and the pane, the
+        # two windows side by side: the Terminal snapped to the screen's left half and Files to its right half (each
+        # by its title bar dragged to that edge: kernel/wm/deskin.c), so that neither covers the other, whichever has
+        # the keyboard. The places are the toolkit's GUI_TRACE lines (sdk/gui/core.c's gui_trace, on the screen: "GUI
+        # focus CLASS X Y W H" as the keyboard's focus moves, "GUI row N X Y W H" as a list's row is chosen) and glos
+        # desk's. The pane follows /home/glos/dnd (OSC 7), where BACK.TXT is already; Files shows C:\TEST\DRAG.
+        # DRAG.TXT dragged from Files' list onto the pane's is sent there (the container has it); BACK.TXT dragged
+        # from the pane's list onto Files' is fetched beside DRAG.TXT. Then Files is closed, the Terminal has its own
+        # size again and its terminal the keyboard, for what follows (the pane hidden below, as before).
+        flines, files = [], None                # (Files' own lines: its trace apart from the Terminal's)
+
+        def desk():
+            text = agent.ssh("glos desk")[1].replace("\r", "")
+            fr = {int(m.group(1)): (int(m.group(2)), int(m.group(3)))
+                  for m in re.finditer(r"^frame (\d+) (-?\d+),(-?\d+)$", text, re.M)}
+            top = re.search(r"^desk (\d+)x(\d+)x\d+ .*?pointer=(-?\d+),(-?\d+)", text, re.M)
+            wins = []
+            for m in re.finditer(r'^window (\d+) shown(?: \w+)? at (-?\d+),(-?\d+) (\d+)x(\d+) "(.*)"$', text, re.M):
+                b, t = fr.get(int(m.group(1)), (1, 18))
+                x, y, w, h = (int(m.group(i)) for i in range(2, 6))
+                wins.append({"title": m.group(6), "x": x, "y": y, "w": w, "h": h, "b": b, "t": t,
+                             "cx": x + b, "cy": y + 2 * b + t, "fw": w + 2 * b})    # (cx, cy: the client's corner)
+            return {"wins": wins, "size": (int(top.group(1)), int(top.group(2))) if top else (640, 480),
+                    "ptr": (int(top.group(3)), int(top.group(4))) if top else None}
+
+        def win(part, d=None):
+            return next((w for w in (d or desk())["wins"] if part in w["title"]), None)
+
+        def point(x, y):                        # the pointer to a place on the screen (read back, moved again)
+            for _ in range(3):
+                p = desk()["ptr"]
+                if p is None or p == (x, y):
+                    return
+                agent.ssh("glos mouse %d %d" % (x - p[0], y - p[1]))
+
+        def click(x, y):
+            point(x, y)
+            agent.ssh("glos mouse 0 0 1")
+            agent.ssh("glos mouse 0 0 0")
+
+        def keys(*specs):
+            agent.ssh("glos key " + gui_key_list(list(specs)))
+
+        def title_of(w):                        # the middle of its title bar
+            return w["cx"] + w["w"] // 2, w["y"] + w["b"] + w["t"] // 2
+
+        def snap(part, right):                  # its title bar dragged to the screen's edge: that half of the screen
+            w = win(part)
+            if not w:
+                notes.append("dnd: no window %r" % part)
+                return None
+            point(*title_of(w))
+            agent.ssh("glos mouse 0 0 1")
+            agent.ssh("glos mouse %d 0" % (2000 if right else -2000))   # (the pointer stops at the edge)
+            agent.ssh("glos mouse 0 0 0")
+            t0 = time.time()
+            while time.time() - t0 < 30:
+                d = desk()
+                w, half, edge = win(part, d), d["size"][0] // 2, d["size"][0]
+                if w and (w["x"] >= half - 1 and w["x"] + w["fw"] <= edge + 1 if right
+                          else w["x"] <= 0 and w["x"] + w["fw"] <= half + 1):
+                    return w
+                time.sleep(1)
+            notes.append("dnd: %r not snapped %s: %r" % (part, "right" if right else "left", w))
+            return None
+
+        def traced(src, what, start, limit=30):     # the place in the last "GUI WHAT X Y W H" line after start
+            t0 = time.time()
+            while time.time() - t0 < limit:
+                got = [l.split() for l in src[start:] if l.startswith("GUI " + what + " ")]
+                if got and len(got[-1]) >= 6:
+                    return tuple(int(a) for a in got[-1][-4:])
+                time.sleep(0.3)
+            notes.append("dnd: no %r line: %r" % ("GUI " + what, [l for l in src[start:] if l.startswith("GUI ")][-4:]))
+            return None
+
+        def focus_list(src, start):             # the keyboard on a list: Tab from what has it (eight at most) past
+            for _ in range(8):                  # what isn't one; the list's place
+                time.sleep(1.5)
+                f = [l.split() for l in src[start:] if l.startswith("GUI focus ")]
+                if f and f[-1][2] == "vlist" and len(f[-1]) == 7:
+                    return tuple(int(a) for a in f[-1][3:])
+                if not f or f[-1][2] == "terminal":     # (nothing moved, or the terminal has it: Tab is the shell's)
+                    break
+                keys("tab")
+            notes.append("dnd: no list has the keyboard: %r" % [l for l in src[start:] if l.startswith("GUI ")][-4:])
+            return None
+
+        def mid(r, down=2):                     # a rectangle's middle across, and down/4 of the way down
+            return r[0] + r[2] // 2, r[1] + r[3] * down // 4
+
+        def drag(src, said, x0, y0, x1, y1):    # a list's row pressed, moved a little (the drag begins: the
+            kk = len(src)                        # source's line `said`), taken to x1, y1 and let go
+            point(x0, y0)
+            agent.ssh("glos mouse 0 0 1")
+            time.sleep(0.5)
+            agent.ssh("glos mouse 8 0")         # (past the toolkit's 5 pixels: the list starts the drag)
+            began = bool(until(said, 30, kk, src))
+            for _ in range(2):                  # (on its way in steps, then to the place itself)
+                p = desk()["ptr"] or (x0 + 8, y0)
+                agent.ssh("glos mouse %d %d" % ((x1 - p[0]) // 3, (y1 - p[1]) // 3))
+                time.sleep(0.3)
+            point(x1, y1)
+            time.sleep(1)                       # (the target told where it is, before the drop)
+            agent.ssh("glos mouse 0 0 0")
+            return began
+
+        checks["dnd-to-pane"] = checks["dnd-to-files"] = False
+        try:
+            srv.run("mkdir -p dnd && printf 'fetched from the pane\\n' > dnd/BACK.TXT")
+            kd = len(lines)
+            typed("printf '\\\\033]7;file://box/home/glos/dnd\\\\007'\\n")
+            checks["dnd-follow"] = bool(until("RPANE /home/glos/dnd: 1 items", 60, kd))
+            tw0 = win("Terminal")               # (its own place and size, to have again after)
+            tw = snap("Terminal", False)
+            pl = prow = fl = frow = None
+            if tw:                              # the pane's list given the keyboard (a click in the pane's middle:
+                kk = len(lines)                  # the list is most of it), its first row chosen (BACK.TXT)
+                click(tw["cx"] + min(100, tw["w"] // 3), tw["cy"] + tw["h"] * 3 // 5)
+                pl = focus_list(lines, kk)
+                if pl:
+                    kk = len(lines)
+                    keys("home")
+                    prow = traced(lines, "row 0", kk)
+            fw = None
+            if tw:                              # Files, its window snapped to the right half
+                files = subprocess.Popen(agent.opts + ["glos@127.0.0.1",
+                                                       "SET GUI_TRACE=1 && C:\\TEST\\FILES.EXE -browse C:\\TEST\\DRAG"],
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                threading.Thread(target=reader, args=(files, flines), daemon=True).start()
+                t0 = time.time()
+                while time.time() - t0 < 60 and not win("DRAG - Files"):
+                    time.sleep(1)
+                fw = snap("DRAG - Files", True)
+            if fw:                              # Files' list (Shift+Tab and Tab: its place now), its first row
+                kk = len(flines)                 # chosen (DRAG.TXT)
+                keys("shift+tab")
+                fl = focus_list(flines, kk)
+                if fl:
+                    kk = len(flines)
+                    keys("home")
+                    frow = traced(flines, "row 0", kk)
+            checks["dnd-places"] = bool(pl and prow and fl and frow) and pl[0] + pl[2] <= fw["x"] <= fl[0]
+            if not checks["dnd-places"]:
+                notes.append("dnd: pane %r row %r, Files %r row %r, windows %r %r" % (pl, prow, fl, frow, tw, fw))
+            if checks["dnd-places"]:
+                kk, kf = len(lines), len(flines)
+                checks["dnd-drag-files"] = drag(flines, "FILES drag 1", *(mid(frow) + mid(pl, 3)))
+                checks["dnd-to-pane"] = bool(until("RPANE dropped 1", 30, kk)) \
+                    and bool(until("RPANE /home/glos/dnd: 2 items", 120, kk)) \
+                    and srv.run("cat dnd/DRAG.TXT") == "dragged from Files to the pane\n"
+                kk, kf = len(lines), len(flines)
+                checks["dnd-drag-pane"] = drag(lines, "RPANE drag sftp://", *(mid(prow) + mid(fl, 3)))
+                checks["dnd-to-files"] = bool(until("FILES dropped 1", 30, kf, flines)) \
+                    and bool(until("FILES pasted 1 copied", 120, kf, flines)) \
+                    and fetch("C:\\TEST\\DRAG\\BACK.TXT", os.path.join(out, "BACK.TXT")) == b"fetched from the pane\n"
+            if fw:                              # Files closed: Alt+F4, the keyboard its by a press low in its list
+                for _ in range(2):              # (below its rows), or on its title bar
+                    click(*((fl[0] + fl[2] // 2, fl[1] + fl[3] * 7 // 8) if fl else title_of(fw)))
+                    keys("alt+f4")
+                    try:
+                        files.wait(timeout=60)
+                        break
+                    except subprocess.TimeoutExpired:
+                        notes.append("dnd: Files still open after Alt+F4")
+                checks["dnd-files-closed"] = files.poll() is not None and not win("DRAG - Files")
+            if tw and tw0:                      # the Terminal out of the left half by its title bar: its own size
+                d = desk()                      # again, where it was (deskin.c's drag_start: the outline its own
+                w = win("Terminal", d)          # size, under the pointer as far into it as the pointer was)
+                if w:
+                    px, py = title_of(w)
+                    gx = px - (px - w["x"]) * tw0["fw"] // max(w["fw"], 1)
+                    point(px, py)
+                    agent.ssh("glos mouse 0 0 1")
+                    agent.ssh("glos mouse %d %d" % ((tw0["x"] - gx) // 2, (tw0["y"] - w["y"]) // 2))
+                    agent.ssh("glos mouse %d %d" % (tw0["x"] - gx - (tw0["x"] - gx) // 2,
+                                                    tw0["y"] - w["y"] - (tw0["y"] - w["y"]) // 2))
+                    agent.ssh("glos mouse 0 0 0")
+                t0 = time.time()
+                while time.time() - t0 < 30:
+                    w = win("Terminal")
+                    if w and (w["w"], w["h"]) == (tw0["w"], tw0["h"]):
+                        break
+                    time.sleep(1)
+                checks["dnd-unsnapped"] = bool(w) and (w["w"], w["h"]) == (tw0["w"], tw0["h"])
+                if not checks["dnd-unsnapped"]:
+                    notes.append("dnd: the Terminal %r, was %r" % (w, tw0))
+                if w:                           # its terminal given the keyboard back (a press in it: right of the pane)
+                    kk = len(lines)
+                    click(w["cx"] + w["w"] - 60, w["cy"] + w["h"] // 2)
+                    checks["dnd-keyboard-back"] = bool(traced(lines, "focus terminal", kk, 15))
+        finally:
+            if files and files.poll() is None:
+                files.kill()
+            open(os.path.join(out, "files.log"), "w").write("\n".join(flines) + "\n")
         agent.ssh("glos key " + gui_key_list(["ctrl+shift+e"]))
         checks["pane-hidden"] = bool(until("TERM pane tab=1 hidden", 30, kp))
+
+        def term_size(upto):                    # the terminal's columns and rows as it last said them before upto
+            for l in reversed(lines[:upto]):
+                m = re.match(r"TERM(?:SIZE cols=| size )(\d+)(?: rows=|x)(\d+)", l)
+                if m:
+                    return int(m.group(1)), int(m.group(2))
+            return None
+        t0 = time.time()                        # (as before the pane was shown: the drags' snapping undone)
+        while time.time() - t0 < 20 and term_size(len(lines)) != term_size(kp):
+            time.sleep(0.5)
+        checks["pane-columns"] = term_size(kp) is not None and term_size(len(lines)) == term_size(kp)
+        if not checks["pane-columns"]:
+            notes.append("the terminal %r, before the pane %r" % (term_size(len(lines)), term_size(kp)))
         typed("exit\\n")
         k = screen(both(has("Connection to 10.0.2.2 closed."), last(prompt)), start=k3 or k)
         checks["session"] = bool(k)
