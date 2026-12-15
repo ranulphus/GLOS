@@ -316,7 +316,7 @@ void gui_remove(struct gui_widget *w);  /* gone, with its children */
 void gui_clear(struct gui_widget *w);   /* its children gone */
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size);
 
-/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1 and S2; docs/v1/toolkit-2.md, "Styles"): a partial theme
+/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1-S3; docs/v1/toolkit-2.md, "Styles"): a partial theme
    for a widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
      - colours by role: another role's (GUI_STYLE_ROLE(r): it follows the theme as it changes), or a colour of its
        own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
@@ -374,6 +374,33 @@ int gui_style_border(struct gui_style *s, int kind);    /* (new function) GUI_BO
 int gui_style_padding(struct gui_style *s, int left, int top, int right, int bottom);  /* (new function) */
 int gui_style_margin(struct gui_style *s, int left, int top, int right, int bottom);   /* (new function) */
 int gui_style_transparent(struct gui_style *s, int on); /* (new function) 1: its ground left; 0: filled again */
+/* (parity plan S3) A style's background picture: px, w by h pixels (00RRGGBBh, the app's: kept, not copied, until
+   another or NULL; pixels changed in place are shown once it is given again), drawn in the widget's ground (its whole
+   less its border: the padding too) before its class draws, in a layout:
+     - GUI_PIC_TILE side by side from the ground's top left corner; GUI_PIC_CENTRE in its middle at its own size;
+       GUI_PIC_STRETCH made the ground's size; GUI_PIC_ZOOM as large as fits, its shape kept (fitted whole);
+       GUI_PIC_COVER as large as covers the ground, its shape kept, what is over cut away (its middle kept);
+     - its class then leaves its ground to it (as when transparent: a box's fill, a button's face, a group's title, the
+       tabs' strip, the status bar, the menu bar, the toolbar); fields and lists keep theirs, over it;
+     - where a centred or zoomed picture doesn't reach, the widget's ground colour (a box's background, else its face)
+       fills; transparent, its parent's shows there;
+     - a stretched, zoomed or covering picture is scaled once for the widget's size and kept until that changes (the
+       mean of the pixels a place stands for when made smaller, the nearest when larger); at 8 bits gfx dithers it;
+     - a contrast theme (GLOS_THEME_CONTRAST) gives it way: the widget is drawn as without one.
+   NULL: none. 0, or -1 for a size (1 to 16384) or a layout it can't have. Nothing is laid out again: a picture doesn't
+   size its widget. */
+#define GUI_PIC_TILE    1
+#define GUI_PIC_CENTRE  2
+#define GUI_PIC_STRETCH 3
+#define GUI_PIC_ZOOM    4
+#define GUI_PIC_COVER   5
+int gui_style_picture(struct gui_style *s, const unsigned *px, int w, int h, int layout);      /* (new function) */
+/* (parity plan S3) A picture w by h made from px (pw by ph, 00RRGGBBh) in a layout (GUI_PIC_), back where it doesn't
+   reach (a centred one smaller than w by h, a zoomed one's bars): w * h pixels (malloc'd: the caller's to free), or
+   NULL (a size or layout it can't have, no memory). The same scaling as a style's picture: Files' wallpaper and the
+   Control Panel's picture of it are made by it. It reads nothing of the theme's: a task may call it. */
+unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w, int h, unsigned back);   /* (new
+                                           function) */
 
 /* ---- containers */
 struct gui_widget *gui_vbox(struct gui_widget *parent, int gap, int pad);

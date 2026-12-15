@@ -761,7 +761,7 @@ int gui_own_edge(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect *r
 
 /* A styled widget and what is in it: in its scope (the children in what they inherit of it); with edges (S2), its
    class drawn in its ground (its whole less its border: gui_own_edge reaches it, the clip w->r's at first), its
-   border drawn round it after, its children inside them. */
+   border drawn round it after, its children inside them; with a picture (S3), the picture in that ground first. */
 static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip);
 
 static GUI_APART void draw_styled(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip)
@@ -770,11 +770,29 @@ static GUI_APART void draw_styled(struct gui_widget *w, struct gfx_surface *s, s
     struct gfx_rect r = w->r, o;
     struct gfx_rect ground = edge_ground;
     struct gui_scope sc;
+    struct gui_pic pic;
     int edged = w->ext->edged;
     o = edged ? w->ext->outer : w->r;
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&o, &clip))
         return;
     gui_scope_enter(w, &sc);
+    if (gui_style_pic(w, &pic)) {               /* (S3) its picture in its ground (its whole less its border), before
+                                                   its class, which leaves its ground to it (GUI_CLEAR) */
+        struct gfx_rect g = w->r;
+        unsigned back = GUI_FACE;               /* (where it doesn't reach: its ground's colour, in its scope) */
+        if (edged) {
+            int bw = w->ext->bw;
+            g.x = w->ext->outer.x + bw, g.y = w->ext->outer.y + bw;
+            g.w = w->ext->outer.w - 2 * bw, g.h = w->ext->outer.h - 2 * bw;
+        }
+        if (pic.clear)
+            back = GFX_NONE;
+        else if (w->cls == &gui_box_class && ((struct gui_box *)w)->bg != GFX_NONE)
+            back = GUI_BG_RGB(((struct gui_box *)w)->bg);
+        gui_picture_ground(w, s, &g, &clip, &pic, back);
+    } else if (w->ext->pic) {                   /* (a copy of a picture its style no longer has in force) */
+        gui_picture_forget(w);
+    }
     if (w->cls->draw) {
         if (edged) {
             int bw = w->ext->bw;

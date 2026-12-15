@@ -535,3 +535,5 @@ gui_style_border                function    1.0
 gui_style_padding               function    1.0
 gui_style_margin                function    1.0
 gui_style_transparent           function    1.0
+gui_style_picture               function    1.0
+gui_picture_fit                 function    1.0

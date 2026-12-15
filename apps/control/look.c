@@ -3,8 +3,9 @@
  * applied: what the fields and the list say), a button that chooses the picture with the file dialog, and one
  * that picks the colour with the colour dialog.
  *
- * The picture is made as FILES makes the real one (apps/files/wallmake.h), for the screen's own work area, then
- * made small (80 by 60); the task bar and a window are drawn on it in the theme's colours. It follows the field and the list:
+ * The picture is made as FILES makes the real one (apps/files/wallmake.h: the toolkit's gui_picture_fit), for the
+ * screen's own work area, then made small (80 by 60, stretched by the same); the task bar and a window are drawn on it
+ * in the theme's colours. It follows the field and the list:
  * looked at a few times a second (look_poll), made again when either has changed and the user has stopped typing. */
 #include "../files/wallmake.h"
 
@@ -43,27 +44,22 @@ static unsigned back(void)
 static void make(void)
 {
     struct glos_screen scr;
-    unsigned *full;
-    int w = 640, h = 460, x, y;
+    unsigned *full, *made;
+    int w = 640, h = 460;
     memset(&scr, 0, sizeof scr);
     scr.size = sizeof scr;
     if (glos_screen(&scr) == 0 && scr.work_w > 0 && scr.work_h > 0)
         w = scr.work_w, h = scr.work_h;
     have = 0;
     if ((full = wallmake(seen_path, seen_style, w, h, back())) != NULL) {
-        for (y = 0; y < PH; y++)                /* (each place the mean of the pixels it stands for) */
-            for (x = 0; x < PW; x++) {
-                int x0 = x * w / PW, x1 = (x + 1) * w / PW, y0 = y * h / PH, y1 = (y + 1) * h / PH, i, j;
-                unsigned long r = 0, g = 0, b = 0, k = 0;
-                for (j = y0; j < y1; j++)
-                    for (i = x0; i < x1; i++, k++) {
-                        unsigned c = full[(size_t)j * (size_t)w + (size_t)i];
-                        r += c >> 16 & 255, g += c >> 8 & 255, b += c & 255;
-                    }
-                small[y * PW + x] = k ? (unsigned)(r / k << 16 | g / k << 8 | b / k) : 0;
-            }
+        made = gui_picture_fit(full, w, h, GUI_PIC_STRETCH, PW, PH, 0);    /* (each place the mean of the pixels it
+                                                                               stands for: the toolkit's scaling) */
         free(full);
-        have = 1;
+        if (made) {
+            memcpy(small, made, sizeof small);
+            free(made);
+            have = 1;
+        }
     }
     gui_damage(view);
 }

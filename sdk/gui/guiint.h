@@ -62,6 +62,11 @@ struct gui_ext {
     unsigned char edged;                /* (S2) 1: its style has a border or padding, and w->r is what is inside them
                                            (gui_place's) */
     unsigned char border, bw;           /* (S2, while edged) its border's kind (GUI_BORDER_) and width */
+    unsigned *pic;                      /* (S3) its style's picture scaled for its ground (stretched or covering: the
+                                           ground's size; zoomed: the fitted size), or a small one tiled into a block
+                                           (64 pixels or more a side), or NULL */
+    unsigned pic_key;                   /* ... made from the picture gui_style_picture gave that key ... */
+    int pic_w, pic_h;                   /* ... for a ground this size (a block: the block's) */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -110,7 +115,8 @@ int gui_style_sets(const struct gui_widget *w, int role);      /* its own style 
 void gui_style_grow(const struct gui_widget *w, int *pw, int *ph);    /* (gui_measure) its border and padding added */
 void gui_style_inset(struct gui_widget *w);     /* (gui_place) w->r inside its border and padding, its whole kept */
 int gui_style_margins(const struct gui_widget *w, int m[4]);   /* left, top, right, bottom: 1 if any */
-int gui_style_clear(const struct gui_widget *w);       /* transparent: its ground left */
+int gui_style_clear(const struct gui_widget *w);       /* transparent, or (S3) a picture in its ground: its
+                                                   ground left */
 void gui_style_border_draw(const struct gui_widget *w, struct gfx_surface *s);  /* (draw_tree) at its edge */
 #define GUI_MARGINS(w, m) ((w)->ext && gui_style_margins((w), (m)))
 /* (S2) A styled widget's path kept out of line, so that the unstyled tree's hot functions (draw_tree's recursion,
@@ -130,11 +136,29 @@ void gui_field_edge(struct gui_widget *w, struct gfx_surface *s, const struct gf
 void gui_draw_box_edge(struct gfx_surface *s, const struct gfx_rect *r, int pressed);  /* (draw.c) gui_draw_box's
                                                    edge alone, its ground left (a transparent button's) */
 int gui_event_to(struct gui_widget *w, struct gui_ev *e);      /* (core.c) e to w's class, in w's scope: 1 taken */
+/* (S3) A style's background picture (picture.c draws it; style.c keeps it). gui_style_pic: w's style's picture in
+   force (none under a contrast theme): 1 and what it is, or 0. gui_picture_ground (draw_styled's, in w's scope, before
+   its class draws): it in w's ground g (its whole less its border) within the piece's clip, back where it doesn't
+   reach (GFX_NONE: left, transparent); a scaled copy made for g's size and kept in w's record. gui_picture_forget:
+   that copy let go of. */
+struct gui_pic {
+    const unsigned *px;
+    int w, h, layout;                           /* GUI_PIC_ */
+    unsigned key;                               /* (each gui_style_picture's own: a copy made from it is good while
+                                                   it is the same) */
+    int clear;                                  /* the style is transparent too */
+};
+int gui_style_pic(const struct gui_widget *w, struct gui_pic *p);
+void gui_picture_ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *g,
+                        const struct gfx_rect *clip, const struct gui_pic *p, unsigned back);
+void gui_picture_forget(struct gui_widget *w);
 struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
     unsigned entered;                           /* styled widgets' scopes put in force */
     unsigned pushed;                            /* entries pushed for styles (a widget's, its children's ambient) */
     unsigned base;                              /* base entries pushed (the app's boundaries, entries afresh) */
     unsigned overflow;                          /* scopes past the depth */
+    unsigned copies;                            /* (S3) pictures copied for a widget: scaled for its ground, or a
+                                                   small tile repeated into a block */
 };
 extern struct gui_style_stats gui_style_stats;
 /* fonts.c's, for a scope: the fonts in force (the contents of the slots gui_font, gui_bold and gui_mono point at,

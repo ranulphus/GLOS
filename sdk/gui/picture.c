@@ -1,0 +1,201 @@
+/* Pictures laid out (docs/v1/toolkit-parity-plan.md 6, step S3; include/glos/gui.h's gui_style_picture and
+ * gui_picture_fit): a picture (00RRGGBBh pixels) put on a rectangle side by side (tile), in its middle at its own size
+ * (centre), made the rectangle's size (stretch), as large as fits with its shape kept (zoom), or as large as covers it
+ * with what is over cut away (cover).
+ *
+ * The scaling and the layouts were FILES' wallpaper code (apps/files/wallmake.h, phase D's D4), which made the
+ * desktop's picture and the Control Panel's small one of it; they are the toolkit's now, by the same arithmetic, so
+ * those two pictures are what they were: gui_picture_fit makes a whole picture (the wallpaper), and a style's
+ * background picture (gui_style_picture) is drawn by the same code into a widget's ground (gui_picture_ground,
+ * core.c's draw_styled). A stretched, zoomed or covering picture is scaled once for the widget's ground and kept in
+ * its record (`pic`) until the ground's size or the picture changes; a centred one is drawn from the app's pixels as
+ * they are, and a tiled one too unless it is small (then repeated once into a block, kept). Reading a picture's file is the app's (the toolkit has no decoders: apps/shared/picfile.c,
+ * stb_image). */
+#include <stdint.h>
+
+#include "guiint.h"
+
+/* The source's pixel (sw by sh) for a place in a picture dw by dh made from it: the mean of the ones it covers when it
+   is made smaller, the nearest when larger. */
+static unsigned sample(const unsigned *src, int sw, int sh, int x, int y, int dw, int dh)
+{
+    int x0 = (int)((long)x * sw / dw), x1 = (int)((long)(x + 1) * sw / dw);
+    int y0 = (int)((long)y * sh / dh), y1 = (int)((long)(y + 1) * sh / dh), i, j;
+    unsigned long r = 0, g = 0, b = 0, k;
+    if (x1 <= x0)
+        x1 = x0 + 1;
+    if (y1 <= y0)
+        y1 = y0 + 1;
+    if (x1 > sw)
+        x1 = sw;
+    if (y1 > sh)
+        y1 = sh;
+    for (j = y0; j < y1; j++)
+        for (i = x0; i < x1; i++) {
+            unsigned c = src[(size_t)j * (size_t)sw + (size_t)i];
+            r += c >> 16 & 255, g += c >> 8 & 255, b += c & 255;
+        }
+    k = (unsigned long)(x1 - x0) * (unsigned long)(y1 - y0);
+    return k ? (unsigned)(r / k << 16 | g / k << 8 | b / k) : 0;
+}
+
+/* dst, w by h: the part at ox, oy of the source made dw by dh. */
+static void scale(unsigned *dst, int w, int h, const unsigned *src, int sw, int sh, int dw, int dh, int ox, int oy)
+{
+    int x, y;
+    for (y = 0; y < h; y++)
+        for (x = 0; x < w; x++)
+            dst[(size_t)y * (size_t)w + (size_t)x] = sample(src, sw, sh, x + ox, y + oy, dw, dh);
+}
+
+/* A picture pw by ph zoomed (fitted whole) or covering (cut) w by h: its size *dw by *dh. */
+static void fitted(int layout, int pw, int ph, int w, int h, int *dw, int *dh)
+{
+    *dw = w, *dh = (int)((long)ph * w / pw);
+    if (layout == GUI_PIC_ZOOM ? *dh > h : *dh < h)
+        *dh = h, *dw = (int)((long)pw * h / ph);
+    if (*dw < 1)
+        *dw = 1;
+    if (*dh < 1)
+        *dh = 1;
+}
+
+static unsigned *pixels(int w, int h)           /* (w * h of them, or NULL) */
+{
+    if (w < 1 || h < 1 || (size_t)h > SIZE_MAX / sizeof(unsigned) / (size_t)w)
+        return NULL;
+    return malloc((size_t)w * (size_t)h * sizeof(unsigned));
+}
+
+unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w, int h, unsigned back)
+{
+    unsigned *out;
+    int x, y, ox, oy, dw, dh;
+    if (!px || pw < 1 || ph < 1 || layout < GUI_PIC_TILE || layout > GUI_PIC_COVER || !(out = pixels(w, h)))
+        return NULL;
+    switch (layout) {
+    case GUI_PIC_TILE:
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                out[(size_t)y * (size_t)w + (size_t)x] = px[(size_t)(y % ph) * (size_t)pw + (size_t)(x % pw)];
+        break;
+    case GUI_PIC_CENTRE:
+        ox = (w - pw) / 2, oy = (h - ph) / 2;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++) {
+                int sx = x - ox, sy = y - oy;
+                out[(size_t)y * (size_t)w + (size_t)x] = sx < 0 || sy < 0 || sx >= pw || sy >= ph ? back
+                    : px[(size_t)sy * (size_t)pw + (size_t)sx];
+            }
+        break;
+    case GUI_PIC_STRETCH:
+        scale(out, w, h, px, pw, ph, w, h, 0, 0);
+        break;
+    case GUI_PIC_ZOOM:                          /* (its bars back) */
+        fitted(layout, pw, ph, w, h, &dw, &dh);
+        ox = (w - dw) / 2, oy = (h - dh) / 2;
+        for (y = 0; y < h; y++)
+            for (x = 0; x < w; x++)
+                out[(size_t)y * (size_t)w + (size_t)x] = x < ox || y < oy || x >= ox + dw || y >= oy + dh ? back
+                    : sample(px, pw, ph, x - ox, y - oy, dw, dh);
+        break;
+    default:                                    /* cover: its middle kept */
+        fitted(layout, pw, ph, w, h, &dw, &dh);
+        scale(out, w, h, px, pw, ph, dw, dh, (dw - w) / 2, (dh - h) / 2);
+        break;
+    }
+    return out;
+}
+
+void gui_picture_forget(struct gui_widget *w)
+{
+    free(w->ext->pic);
+    w->ext->pic = NULL;
+    w->ext->pic_key = 0;
+}
+
+/* f less the rectangle `at`, in the colour back: the four sides' strips (within f). */
+static void around(struct gfx_surface *s, const struct gfx_rect *f, const struct gfx_rect *at, unsigned back)
+{
+    int top = at->y > f->y ? at->y - f->y : 0, bottom = f->y + f->h - (at->y + at->h);
+    int y0 = f->y + top, y1 = at->y + at->h < f->y + f->h ? at->y + at->h : f->y + f->h;
+    if (top > 0)
+        gfx_fill(s, f->x, f->y, f->w, top > f->h ? f->h : top, back);
+    if (bottom > 0)
+        gfx_fill(s, f->x, f->y + f->h - bottom, f->w, bottom > f->h ? f->h : bottom, back);
+    if (y1 > y0) {
+        if (at->x > f->x)
+            gfx_fill(s, f->x, y0, at->x - f->x < f->w ? at->x - f->x : f->w, y1 - y0, back);
+        if (at->x + at->w < f->x + f->w) {
+            int x0 = at->x + at->w > f->x ? at->x + at->w : f->x;
+            gfx_fill(s, x0, y0, f->x + f->w - x0, y1 - y0, back);
+        }
+    }
+}
+
+void gui_picture_ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *g,
+                        const struct gfx_rect *clip, const struct gui_pic *p, unsigned back)
+{
+    struct gui_ext *e = w->ext;
+    struct gfx_rect c = *g, at;
+    int x, y, dw, dh;
+    if (g->w < 1 || g->h < 1 || !gfx_rect_cut(&c, clip))
+        return;
+    gfx_clip(s, &c);
+    switch (p->layout) {
+    case GUI_PIC_TILE: {                        /* (from the ground's corner, the tiles in the piece alone; a small
+                                                   picture first repeated into a block 64 pixels or more a side, kept:
+                                                   a few calls, not one a pixel) */
+        const unsigned *t = p->px;
+        int tw = p->w, th = p->h;
+        if (tw < 64 || th < 64) {
+            int bw = (63 / tw + 1) * tw, bh = (63 / th + 1) * th;
+            if (!e->pic || e->pic_key != p->key || e->pic_w != bw || e->pic_h != bh) {
+                gui_picture_forget(w);
+                if ((e->pic = gui_picture_fit(p->px, tw, th, GUI_PIC_TILE, bw, bh, 0)) != NULL) {
+                    e->pic_key = p->key, e->pic_w = bw, e->pic_h = bh;
+                    gui_style_stats.copies++;
+                }
+            }
+            if (e->pic)
+                t = e->pic, tw = bw, th = bh;
+        }
+        for (y = g->y + (c.y - g->y) / th * th; y < c.y + c.h; y += th)
+            for (x = g->x + (c.x - g->x) / tw * tw; x < c.x + c.w; x += tw)
+                gfx_image(s, x, y, t, tw, th, (unsigned)tw);
+        return;
+    }
+    case GUI_PIC_CENTRE:                        /* (the app's pixels as they are) */
+        at.x = g->x + (g->w - p->w) / 2, at.y = g->y + (g->h - p->h) / 2, at.w = p->w, at.h = p->h;
+        gfx_image(s, at.x, at.y, p->px, p->w, p->h, (unsigned)p->w);
+        break;
+    default:                                    /* (scaled once for the ground's size, and kept) */
+        if (p->layout == GUI_PIC_STRETCH)
+            dw = g->w, dh = g->h;
+        else
+            fitted(p->layout, p->w, p->h, g->w, g->h, &dw, &dh);
+        at.x = g->x, at.y = g->y, at.w = g->w, at.h = g->h;
+        if (p->layout == GUI_PIC_ZOOM)
+            at.x += (g->w - dw) / 2, at.y += (g->h - dh) / 2, at.w = dw, at.h = dh;
+        if (!e->pic || e->pic_key != p->key || e->pic_w != g->w || e->pic_h != g->h) {
+            gui_picture_forget(w);
+            if ((e->pic = pixels(at.w, at.h)) != NULL) {
+                if (p->layout == GUI_PIC_COVER)
+                    scale(e->pic, at.w, at.h, p->px, p->w, p->h, dw, dh, (dw - g->w) / 2, (dh - g->h) / 2);
+                else
+                    scale(e->pic, at.w, at.h, p->px, p->w, p->h, dw, dh, 0, 0);
+                e->pic_key = p->key, e->pic_w = g->w, e->pic_h = g->h;
+                gui_style_stats.copies++;
+            }
+        }
+        if (!e->pic) {                          /* (no memory: the ground as without a picture) */
+            if (back != GFX_NONE)
+                gfx_fill(s, c.x, c.y, c.w, c.h, back);
+            return;
+        }
+        gfx_image(s, at.x, at.y, e->pic, at.w, at.h, (unsigned)at.w);
+        break;
+    }
+    if (back != GFX_NONE)                       /* (where it doesn't reach: the widget's ground) */
+        around(s, &c, &at, back);
+}

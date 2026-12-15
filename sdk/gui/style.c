@@ -1,5 +1,6 @@
-/* Styles (include/glos/gui.h's "styles"; docs/v1/toolkit-parity-plan.md 6, steps S1 and S2; docs/v1/toolkit-2.md,
- * "Styles"): a partial theme a widget is given, put in force by a scope; and (S2) its edges and ground.
+/* Styles (include/glos/gui.h's "styles"; docs/v1/toolkit-parity-plan.md 6, steps S1-S3; docs/v1/toolkit-2.md,
+ * "Styles"): a partial theme a widget is given, put in force by a scope; (S2) its edges and ground; (S3) its
+ * background picture.
  *
  * A style holds only what it overrides: colours by role (another role, followed as the theme changes, or a colour
  * of its own) and the font (a face, and a step from the theme's text size). While the toolkit draws, measures, lays
@@ -35,7 +36,12 @@
  * (gui_style_inset: w->r inside them, the whole kept in ext), lays out a box (gui_style_margins) and draws
  * (gui_style_border_draw, in the widget's scope: a style's line colour); a class asks gui_own_edge (core.c) for the
  * ground over its padding and GUI_CLEAR for transparency. A change to them lays the widgets out again (the style's
- * lgen), as a font's does. */
+ * lgen), as a font's does.
+ *
+ * (S3) A background picture: the app's pixels (kept) and a layout, the widget's own as the edges are. core.c's
+ * draw_styled draws it in the ground before the class (picture.c: gui_picture_ground, a scaled copy kept in the
+ * widget's record), and GUI_CLEAR tells the class to leave its ground to it. A contrast theme gives it way. A change
+ * draws again only: a picture sizes nothing. */
 #include <stdio.h>
 
 #include "guiint.h"
@@ -51,6 +57,10 @@ struct gui_style {
     unsigned char border;               /* (S2) GUI_BORDER_ */
     unsigned char clear;                /* (S2) 1: transparent (its ground left) */
     unsigned char pad[4], margin[4];    /* (S2) left, top, right, bottom */
+    const unsigned *px;                 /* (S3) its background picture (the app's pixels, kept), or NULL */
+    int pw, ph;                         /* (S3) its size */
+    int layout;                         /* (S3) GUI_PIC_ */
+    unsigned pkey;                      /* (S3) the key its gui_style_picture was given (copies made from it) */
 };
 
 #define INHERITED ((1u << GLOS_ROLE_FACE) | (1u << GLOS_ROLE_FACE_TEXT) | (1u << GLOS_ROLE_DIM))
@@ -473,7 +483,43 @@ int gui_style_margins(const struct gui_widget *w, int m[4])
     return 1;
 }
 
-int gui_style_clear(const struct gui_widget *w) { return w->ext->style && w->ext->style->clear; }
+/* (S3) A picture in force: one given, and no contrast theme to give it way (the owner's decision 4). */
+static int pictured(const struct gui_style *s)
+{
+    return s->px && !(gui_theme_base()->flags & GLOS_THEME_CONTRAST);
+}
+
+/* Its ground left: transparent, or (S3) a picture in it. */
+int gui_style_clear(const struct gui_widget *w)
+{
+    const struct gui_style *s = w->ext->style;
+    return s && (s->clear || pictured(s));
+}
+
+/* (S3) A style's background picture: the app's pixels, kept. Each call gives it a key of its own, so that the copies
+   scaled from the one before are made again (the app's pixels changed in place, given again, are shown so). */
+int gui_style_picture(struct gui_style *s, const unsigned *px, int w, int h, int layout)
+{
+    static unsigned keys;
+    if (!s || (px && (w < 1 || h < 1 || w > 16384 || h > 16384 || layout < GUI_PIC_TILE || layout > GUI_PIC_COVER)))
+        return -1;
+    s->px = px;
+    s->pw = px ? w : 0, s->ph = px ? h : 0, s->layout = px ? layout : 0;
+    if (!++keys)                                /* (0 is no copy's) */
+        keys++;
+    s->pkey = keys;
+    changed(s, 0);                              /* (drawn again; a picture sizes nothing) */
+    return 0;
+}
+
+int gui_style_pic(const struct gui_widget *w, struct gui_pic *p)
+{
+    const struct gui_style *s = w->ext->style;
+    if (!s || !pictured(s))
+        return 0;
+    p->px = s->px, p->w = s->pw, p->h = s->ph, p->layout = s->layout, p->key = s->pkey, p->clear = s->clear;
+    return 1;
+}
 
 /* (core.c's draw_tree, in w's scope, after its class drew) w's border at its edge, in the colours in force (a style's
    line, face, shade). */
@@ -506,6 +552,7 @@ void gui_set_style(struct gui_widget *w, struct gui_style *s)
     S.styled += (s != NULL) - (e->style != NULL);
     gui_style_unref(e->style);
     gui_damage(w);                              /* (where it was, its edges with it) */
+    gui_picture_forget(w);                      /* (S3: a copy of its old style's picture) */
     e->style = s;
     e->gen = s ? s->gen : 0;
     e->edged = 0;                               /* (its edges again at the layout: w->r its whole till then) */
@@ -537,6 +584,8 @@ struct gui_style *gui_own_style(struct gui_widget *w)
 /* (core.c's destroy) w's style let go of. */
 void gui_style_drop(struct gui_widget *w)
 {
+    if (w->ext)
+        gui_picture_forget(w);
     if (w->ext && w->ext->style) {
         gui_style_unref(w->ext->style);
         w->ext->style = NULL;
