@@ -1,50 +1,72 @@
-/* MONITOR's Devices page (docs/v1/apps/task-manager.md, "Devices"): the PCI functions (SYS's STAT PCI, a struct
- * glos_sys_pci each) under their kinds, each with its vendor's and device's numbers, its interrupt and who keeps it
- * (D70: one of GLOS's drivers, DOS, or nobody: quiet); and the parallel ports (STAT PRINTERS, API 2.25) with what
- * their printers say and who holds them. What the chosen one is, in words, under the tree.
+/* MONITOR's Devices page (docs/v1/apps/task-manager.md, "Devices"): every device GLOS lists (SYS's STAT DEVICE_LIST,
+ * API 2.33: what glos devices lists) under its kind, each with its name, who serves it (one of GLOS's drivers, DOS,
+ * or nobody: D70's keepers), its interrupt and its first port; one with a problem (no driver, failed, turned off)
+ * has a mark on its kind's icon. The parallel ports with their printers (STAT PRINTERS, API 2.25): what each says
+ * and who holds the port. What the chosen one is, in words, under the tree.
  *
- * The PCI's classes are named from a small table here: no list of vendors (the Control Panel's Devices page names
- * the cards, from PCIIDS.DAT). Read again every two seconds while the page shows; the tree is made again only when
- * something in it changed, the one chosen kept.
+ * A device GLOS names has its own name; a PCI function's is found as the Control Panel finds it: its vendor's and
+ * device's numbers (STAT PCI, at the same place) in PCIIDS.DAT beside the program (apps/shared/pciids.c), else its
+ * class in words; an ISA card's and a USB device's are the Control Panel's words for them (apps/shared/devname.c).
+ * Read again every two seconds while the page shows; the tree is made again only when something in it changed,
+ * the one chosen kept (a device by its id).
  *
- * USB's devices, the sound chip, the network card and its address and the game port wait for SYS's structured
- * kinds for them (the plan's "As built").
- *
- * "MONITOR devices ..." and "MONITOR has class ..." lines on stdout (the suite's). */
+ * "MONITOR devices ..." and "MONITOR has kind ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "monitor.h"
+#include "../shared/devname.h"
+#include "../shared/pciids.h"
 
+#define DEV_MAX 128
 #define PCI_MAX 64
-#define KEY_PORT 0x10000                /* (a node's key: 1 + bus:dev.fn's number for a PCI function, this + n for
-                                           LPTn, ... */
-#define KEY_KIND 0x20000                /* ... this + k for kind k's node (NKINDS: the ports') */
+#define NAMES 48
+#define KEY_DEV 1                       /* (a node's key: this + n for device n, ... */
+#define KEY_PORT 0x10000                /* ... this + n for LPTn that DEVICE_LIST hasn't, ... */
+#define KEY_KIND 0x20000                /* ... this + k for kind k's node) */
 
+static struct glos_sys_device dev[DEV_MAX];
 static struct glos_sys_pci pci[PCI_MAX];
 static struct glos_sys_printer lpt[3];
-static int npci, nlpt;
+static int ndev, npci, nlpt;
+static char label[DEV_MAX][96];         /* each device's name as shown */
+static int lpt_of[DEV_MAX];             /* a parallel port's printer (its place in lpt), or -1 */
+static struct pci_name names[NAMES];    /* PCIIDS.DAT's names, looked up for the PCI functions seen */
+static int nnames;
 static struct gui_widget *tree, *info[3];
-static char sig[PCI_MAX * 24 + 3 * 40];
+static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40];
 static unsigned polled;
 static unsigned said;                   /* the kinds it has said it saw (stdout, for the suite): a bit each */
 
-/* The kinds the functions are listed under, by their class (the PCI's base class); the last has the rest. */
-static const struct { unsigned char cls; const char *title, *icon; } kinds[] = {
-    { 0x03, GUI_N("Display"), "display" }, { 0x02, GUI_N("Network"), "network" },
-    { 0x04, GUI_N("Sound and video"), "sound" }, { 0x0C, GUI_N("USB and other buses"), "computer" },
-    { 0x01, GUI_N("Storage"), "drive" }, { 0x07, GUI_N("Communication"), "printer" },
-    { 0x09, GUI_N("Input"), "keyboard" }, { 0x08, GUI_N("System"), "settings" },
-    { 0x06, GUI_N("Bridges"), "settings" }, { 0xFF, GUI_N("Other"), "question" } };
+/* The kinds, in the tree's order; the last has any kind GLOS gives that isn't here (an enumeration is open). */
+static const struct { unsigned kind; const char *title, *icon; } kinds[] = {
+    { GLOS_DEV_DISPLAY, GUI_N("Display"), "display" }, { GLOS_DEV_NET, GUI_N("Network"), "network" },
+    { GLOS_DEV_SOUND, GUI_N("Sound"), "sound" }, { GLOS_DEV_STORAGE, GUI_N("Storage"), "drive" },
+    { GLOS_DEV_INPUT, GUI_N("Input"), "keyboard" }, { GLOS_DEV_USB, GUI_N("USB"), "computer" },
+    { GLOS_DEV_GAMEPORT, GUI_N("Game ports"), "joystick" }, { GLOS_DEV_SERIAL, GUI_N("Serial ports"), "app-terminal" },
+    { GLOS_DEV_PARALLEL, GUI_N("Parallel ports"), "printer" }, { GLOS_DEV_BRIDGE, GUI_N("Bridges"), "settings" },
+    { GLOS_DEV_OTHER, GUI_N("System and other"), "settings" } };
 #define NKINDS (int)(sizeof kinds / sizeof kinds[0])
+#define K_PARALLEL 8
 
-static int kind_of(const struct glos_sys_pci *p)
+static int kind_of(unsigned kind)
 {
     int k;
-    for (k = 0; k < NKINDS - 1 && kinds[k].cls != p->class_code; k++)
+    for (k = 0; k < NKINDS - 1 && kinds[k].kind != kind; k++)
         ;
     return k;
+}
+
+/* ---- names */
+
+static const struct glos_sys_pci *pci_at(unsigned place)
+{
+    int i;
+    for (i = 0; i < npci; i++)
+        if (((unsigned)pci[i].bus << 8 | (unsigned)pci[i].dev << 3 | pci[i].fn) == place)
+            return &pci[i];
+    return NULL;
 }
 
 /* What a function is, from its class and subclass (and a USB controller's interface: which kind it is). */
@@ -81,120 +103,305 @@ static void class_name(const struct glos_sys_pci *p, char *out, size_t room)
                                          : GUI_T(base[p->class_code < sizeof base / sizeof base[0] ? p->class_code : 0]));
 }
 
-static const char *keeper_word(unsigned k)
+static const struct pci_name *name_of(const struct glos_sys_pci *p)
 {
-    return k == GLOS_KEEPER_GLOS ? "GLOS" : k == GLOS_KEEPER_DOS ? "DOS" : k == GLOS_KEEPER_QUIET ? GUI_T("quiet") : "?";
+    int i;
+    for (i = 0; i < nnames; i++)
+        if (names[i].vendor == p->vendor && names[i].device == p->device)
+            return &names[i];
+    return NULL;
+}
+
+/* The PCI functions' names, in one pass through the list, when a function not looked up yet is seen. */
+static void find_names(void)
+{
+    int i, k, more = 0;
+    for (i = 0; i < npci; i++)
+        if (!name_of(&pci[i]) && nnames < NAMES) {
+            names[nnames].vendor = pci[i].vendor, names[nnames].device = pci[i].device;
+            nnames++, more = 1;
+        }
+    if (!more)
+        return;
+    k = pciids_lookup_file(gui_open_beside("PCIIDS.DAT"), names, nnames);
+    printf("MONITOR devices names=%d of %d\n", k, nnames);
+    fflush(stdout);
+}
+
+/* A device's name: its own; a PCI function's from PCIIDS.DAT (else its class in words, and its numbers); an ISA
+   card's or a USB device's from the Control Panel's words; else its id. */
+static void name_device(int i)
+{
+    const struct glos_sys_device *d = &dev[i];
+    const struct glos_sys_pci *p = d->pci != 0xFFFF ? pci_at(d->pci) : NULL;
+    char c[48];
+    if (d->name[0] && d->kind == GLOS_DEV_SERIAL)
+        snprintf(label[i], sizeof label[i], GUI_T("Serial port (%s)"), d->name);
+    else if (d->name[0] && d->kind == GLOS_DEV_PARALLEL)
+        snprintf(label[i], sizeof label[i], GUI_T("Printer port (%s)"), d->name);
+    else if (d->name[0])
+        snprintf(label[i], sizeof label[i], "%s", GUI_T(d->name));
+    else if (p) {
+        class_name(p, c, sizeof c);
+        pciids_label(name_of(p), c, p->vendor, p->device, label[i], sizeof label[i]);
+    } else if (devname_isa(d->id))
+        snprintf(label[i], sizeof label[i], "%s", devname_isa(d->id));
+    else if (d->kind == GLOS_DEV_USB && d->driver[0])
+        snprintf(label[i], sizeof label[i], "%s", devname_usb(d->driver));
+    else
+        snprintf(label[i], sizeof label[i], "%s", d->id);
+}
+
+/* ---- the problems' marks */
+
+/* Each kind's icon with a problem's mark at its foot, on the right (the icon's 8 by 8 there): GLOS's warning for
+   a device with no driver, its error for one that failed, an arrow down for one turned off. Made when first
+   wanted, kept for the tree. */
+enum { M_NONE, M_WARNING, M_ERROR, M_OFF };
+static unsigned char marked[NKINDS][3][GUI_ICON_W * GUI_ICON_W];
+static unsigned char made[NKINDS][3];
+
+static int mark_of(unsigned state)
+{
+    return state == GLOS_DEVS_NO_DRIVER ? M_WARNING : state == GLOS_DEVS_FAILED ? M_ERROR
+         : state == GLOS_DEVS_OFF ? M_OFF : M_NONE;
+}
+
+/* The 8-bit palette's darkest (0) or lightest (1) colour past its 16 text colours (an icon's 0 is no colour). */
+static unsigned char pal_end(int light)
+{
+    int i, best = 16, at = light ? -1 : 1000;
+    for (i = 16; i < 256; i++) {
+        int v = gfx_palette[i][0] + gfx_palette[i][1] + gfx_palette[i][2];
+        if (light ? v > at : v < at)
+            at = v, best = i;
+    }
+    return (unsigned char)best;
+}
+
+static const unsigned char *icon_of(int k, int m)
+{
+    static const char arrow[8][9] = { "  .##.  ", "  .##.  ", "  .##.  ", ".######.", " .####. ", "  .##.  ",
+                                      "   ..   ", "        " };
+    const unsigned char *base = gui_icon(kinds[k].icon, 0), *sign;
+    unsigned char *o = marked[k][m ? m - 1 : 0], ink[2];
+    int x, y;
+    if (m == M_NONE || !base)
+        return base;
+    if (made[k][m - 1])
+        return o;
+    made[k][m - 1] = 1;
+    memcpy(o, base, sizeof marked[0][0]);
+    sign = m == M_OFF ? NULL : gui_icon(m == M_WARNING ? "warning" : "error", 0);
+    ink[0] = pal_end(0), ink[1] = pal_end(1);
+    for (y = 0; y < 8; y++)
+        for (x = 0; x < 8; x++) {
+            unsigned char px = 0;
+            if (sign) {                         /* (the sign at half its size: of each two by two, a pixel it has) */
+                const unsigned char *s = sign + 2 * y * GUI_ICON_W + 2 * x;
+                px = s[0] ? s[0] : s[1] ? s[1] : s[GUI_ICON_W] ? s[GUI_ICON_W] : s[GUI_ICON_W + 1];
+            } else if (arrow[y][x] != ' ') {
+                px = ink[arrow[y][x] == '.'];
+            }
+            if (px)
+                o[(8 + y) * GUI_ICON_W + 8 + x] = px;
+        }
+    return o;
 }
 
 /* ---- the tree */
 
-static size_t key_of(const struct glos_sys_pci *p) { return 1 + ((size_t)p->bus << 8 | (size_t)p->dev << 3 | p->fn); }
+static const char *keeper_word(unsigned k)
+{
+    return k == GLOS_KEEPER_GLOS ? "GLOS" : k == GLOS_KEEPER_DOS ? "DOS" : k == GLOS_KEEPER_QUIET ? GUI_T("quiet")
+         : GUI_T("other");
+}
 
-static void build(void)
+/* Who serves it, in a word or two: "GLOS's mga", "DOS", "no driver", "turned off". */
+static void who(const struct glos_sys_device *d, char *out, size_t room)
+{
+    if (d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS && d->driver[0] && strcmp(d->driver, "glos"))
+        snprintf(out, room, GUI_T("GLOS's %s"), d->driver);       /* ("glos": GLOS's own code, no driver of its own) */
+    else if (d->state == GLOS_DEVS_OK)
+        snprintf(out, room, "%s", keeper_word(d->keeper));
+    else if (d->state == GLOS_DEVS_NO_DRIVER)
+        snprintf(out, room, "%s", d->keeper == GLOS_KEEPER_QUIET ? GUI_T("no driver, kept quiet") : GUI_T("no driver"));
+    else if (d->state == GLOS_DEVS_FAILED && d->driver[0])
+        snprintf(out, room, GUI_T("%s failed"), d->driver);
+    else if (d->state == GLOS_DEVS_FAILED)
+        snprintf(out, room, "%s", GUI_T("failed"));
+    else if (d->state == GLOS_DEVS_OFF)
+        snprintf(out, room, "%s", GUI_T("turned off"));
+    else
+        snprintf(out, room, GUI_T("state %u"), d->state);
+}
+
+/* A parallel port's text, from its printer: "LPT1 (378h): ready, printing". */
+static void port_text(const struct glos_sys_printer *l, char *t, size_t room)
+{
+    char words[64];
+    gui_printer_state(l->port, words, sizeof words);
+    snprintf(t, room, "LPT%u (%Xh): %s%s", l->port, l->io, words, l->printing ? GUI_T(", printing") : "");
+}
+
+static struct gui_node *kind_node(int k, size_t chosen, struct gui_node **keep)
+{
+    struct gui_node *g = gui_tree_add(tree, NULL, GUI_T(kinds[k].title), gui_icon(kinds[k].icon, 0),
+                                      (void *)(size_t)(KEY_KIND + k), 1);
+    if (chosen == KEY_KIND + (size_t)k)
+        *keep = g;
+    if (!(said & 1u << k)) {
+        said |= 1u << k;
+        printf("MONITOR has kind %s\n", kinds[k].title);
+    }
+    return g;
+}
+
+static void build(size_t chosen, const char *chosen_id)
 {
     struct gui_node *g, *n, *keep = NULL;
-    size_t chosen = (size_t)gui_node_user(gui_tree_get(tree));
-    char t[160], c[48], irq[16];
-    int k, i;
+    char t[200], w[48], r[32];
+    int k, i, j, used[3] = { 0, 0, 0 };
     gui_tree_clear(tree, NULL);
     for (k = 0; k < NKINDS; k++) {
-        for (g = NULL, i = 0; i < npci; i++) {
-            const struct glos_sys_pci *p = &pci[i];
-            if (kind_of(p) != k)
+        for (g = NULL, i = 0; i < ndev; i++) {
+            const struct glos_sys_device *d = &dev[i];
+            if (kind_of(d->kind) != k)
                 continue;
-            if (!g) {
-                g = gui_tree_add(tree, NULL, GUI_T(kinds[k].title), gui_icon(kinds[k].icon, 0),
-                                 (void *)(size_t)(KEY_KIND + k), 1);
-                if (chosen == KEY_KIND + (size_t)k)
-                    keep = g;
-                if (!(said & 1u << k)) {
-                    said |= 1u << k;
-                    printf("MONITOR has class %s\n", kinds[k].title);
-                }
+            if (!g)
+                g = kind_node(k, chosen, &keep);
+            if (lpt_of[i] >= 0) {               /* (a parallel port: its printer's state) */
+                port_text(&lpt[lpt_of[i]], t, sizeof t);
+                used[lpt_of[i]] = 1;
+            } else {
+                who(d, w, sizeof w);
+                r[0] = 0;
+                if (d->irq != 0xFF && d->io)
+                    snprintf(r, sizeof r, GUI_T(", IRQ %u, %Xh"), d->irq, d->io);
+                else if (d->irq != 0xFF)
+                    snprintf(r, sizeof r, GUI_T(", IRQ %u"), d->irq);
+                else if (d->io)
+                    snprintf(r, sizeof r, ", %Xh", d->io);
+                snprintf(t, sizeof t, "%s: %s%s", label[i], w, r);
             }
-            class_name(p, c, sizeof c);
-            if (p->irq && p->irq != 0xFF)         /* (FFh: none; 0, the timer's, is no PCI line's either) */
-                snprintf(irq, sizeof irq, GUI_T("IRQ %u"), p->irq);
-            else
-                snprintf(irq, sizeof irq, "%s", GUI_T("no IRQ"));
-            snprintf(t, sizeof t, "%s, %04x:%04x, %s: %s", c, p->vendor, p->device, irq, keeper_word(p->keeper));
-            n = gui_tree_add(tree, g, t, NULL, (void *)key_of(p), 0);
-            if (key_of(p) == chosen)
+            n = gui_tree_add(tree, g, t, icon_of(k, mark_of(d->state)), (void *)(size_t)(KEY_DEV + i), 0);
+            if (chosen_id[0] && !strcmp(d->id, chosen_id))
                 keep = n;
         }
+        if (k == K_PARALLEL)                    /* (the ports PRINTERS has and DEVICE_LIST hasn't) */
+            for (j = 0; j < nlpt; j++) {
+                if (used[j])
+                    continue;
+                if (!g)
+                    g = kind_node(k, chosen, &keep);
+                port_text(&lpt[j], t, sizeof t);
+                n = gui_tree_add(tree, g, t, icon_of(k, M_NONE), (void *)(size_t)(KEY_PORT + lpt[j].port), 0);
+                if (KEY_PORT + lpt[j].port == chosen)
+                    keep = n;
+            }
         if (g)
             gui_tree_expand(tree, g, 1);
-    }
-    if (nlpt) {
-        g = gui_tree_add(tree, NULL, GUI_T("Parallel ports"), gui_icon("printer", 0), (void *)(size_t)(KEY_KIND + NKINDS), 1);
-        if (chosen == KEY_KIND + NKINDS)
-            keep = g;
-        for (i = 0; i < nlpt; i++) {
-            char words[64];
-            gui_printer_state(lpt[i].port, words, sizeof words);
-            snprintf(t, sizeof t, "LPT%u (%Xh): %s%s", lpt[i].port, lpt[i].io, words,
-                     lpt[i].printing ? GUI_T(", printing") : "");
-            n = gui_tree_add(tree, g, t, NULL, (void *)(size_t)(KEY_PORT + lpt[i].port), 0);
-            if (KEY_PORT + lpt[i].port == chosen)
-                keep = n;
-        }
-        gui_tree_expand(tree, g, 1);
     }
     if (keep)
         gui_tree_set(tree, keep);
 }
 
-/* What the one chosen is, in words, under the tree. */
+/* ---- what the chosen one is */
+
+/* A printer's lines: its registers, its state, who holds it. */
+static void port_info(const struct glos_sys_printer *l, char t[3][200])
+{
+    char words[64];
+    gui_printer_state(l->port, words, sizeof words);
+    snprintf(t[0], sizeof t[0], GUI_T("LPT%u, its registers at %Xh"), l->port, l->io);
+    snprintf(t[1], sizeof t[1], GUI_T("Its printer: %s (status %02Xh)"), words, l->status);
+    snprintf(t[2], sizeof t[2], "%s", !strcmp(l->holder, "plip") ? GUI_T("GLOS's PLIP network has its lines.")
+             : l->printing ? GUI_T("A program is printing on it.") : GUI_T("Nobody is printing on it."));
+}
+
+/* A device's lines: where it is and what; who serves it, in words; its interrupt, ports and numbers. */
+static void device_info(int i, char t[3][200])
+{
+    const struct glos_sys_device *d = &dev[i];
+    const struct glos_sys_pci *p = d->pci != 0xFFFF ? pci_at(d->pci) : NULL;
+    const char *kind = GUI_T(kinds[kind_of(d->kind)].title);
+    size_t m;
+    if (d->pci != 0xFFFF)
+        snprintf(t[0], sizeof t[0], GUI_T("PCI %02x:%02x.%u, %s: %s"), d->pci >> 8 & 255, d->pci >> 3 & 31, d->pci & 7,
+                 kind, label[i]);
+    else
+        snprintf(t[0], sizeof t[0], "%s, %s: %s", d->id, kind, label[i]);
+    if (d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS && d->driver[0] && strcmp(d->driver, "glos"))
+        snprintf(t[1], sizeof t[1], GUI_T("Working: GLOS's %s driver (%s) has it."), devname_driver(d->driver), d->driver);
+    else if (d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS)
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Working: GLOS has it."));
+    else if (d->state == GLOS_DEVS_OK)
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Left to DOS, as the BIOS set it up."));
+    else if (d->state == GLOS_DEVS_NO_DRIVER)
+        snprintf(t[1], sizeof t[1], "%s", d->keeper == GLOS_KEEPER_QUIET
+                 ? GUI_T("No driver: nobody drives it, and GLOS keeps its interrupts off.")
+                 : GUI_T("No driver: nothing serves it."));
+    else if (d->state == GLOS_DEVS_FAILED && d->driver[0])
+        snprintf(t[1], sizeof t[1], GUI_T("Not working: GLOS's %s driver refused it, or it stopped answering (GLOS's log "
+                 "says why)."), devname_driver(d->driver));
+    else if (d->state == GLOS_DEVS_FAILED)
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Not working: its driver refused it, or it stopped answering (GLOS's log "
+                 "says why)."));
+    else if (d->state == GLOS_DEVS_OFF)
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("Turned off by a setting ([devices] off): GLOS leaves it to DOS."));
+    else
+        snprintf(t[1], sizeof t[1], GUI_T("In a state this Monitor doesn't know (%u)."), d->state);
+    if (d->irq != 0xFF)
+        m = (size_t)snprintf(t[2], sizeof t[2], GUI_T("IRQ %u"), d->irq);
+    else
+        m = (size_t)snprintf(t[2], sizeof t[2], "%s", GUI_T("No IRQ"));
+    if (d->io && m < sizeof t[2])
+        m += (size_t)snprintf(t[2] + m, sizeof t[2] - m, GUI_T("; its ports from %Xh"), d->io);
+    if (p && m < sizeof t[2])
+        snprintf(t[2] + m, sizeof t[2] - m, GUI_T("; vendor %04x, device %04x; class %02x, subclass %02x, interface %02x"),
+                 p->vendor, p->device, p->class_code, p->subclass, p->progif);
+}
+
 static void show_info(void)
 {
     size_t key = (size_t)gui_node_user(gui_tree_get(tree));
-    char t[3][160], c[48];
+    char t[3][200];
     int i;
     for (i = 0; i < 3; i++)
         t[i][0] = 0;
-    for (i = 0; i < npci && key_of(&pci[i]) != key; i++)
-        ;
-    if (key && i < npci) {
-        const struct glos_sys_pci *p = &pci[i];
-        class_name(p, c, sizeof c);
-        snprintf(t[0], sizeof t[0], GUI_T("PCI %02x:%02x.%u: %s"), p->bus, p->dev, p->fn, c);
-        snprintf(t[1], sizeof t[1], GUI_T("Vendor %04x, device %04x; class %02x, subclass %02x, interface %02x"),
-                 p->vendor, p->device, p->class_code, p->subclass, p->progif);
-        snprintf(t[2], sizeof t[2], "%s%s", p->keeper == GLOS_KEEPER_GLOS ? GUI_T("Kept by GLOS: one of its drivers has it")
-                 : p->keeper == GLOS_KEEPER_QUIET ? GUI_T("Quiet: nobody drives it, its interrupts kept off")
-                 : GUI_T("Left to DOS, as the BIOS set it up"), ".");
-        if (p->irq && p->irq != 0xFF) {
-            size_t n = strlen(t[2]) - 1;
-            snprintf(t[2] + n, sizeof t[2] - n, GUI_T("; its interrupt IRQ %u."), p->irq);
-        }
+    if (key >= KEY_DEV && key < KEY_DEV + (size_t)ndev) {
+        i = (int)(key - KEY_DEV);
+        if (lpt_of[i] >= 0)
+            port_info(&lpt[lpt_of[i]], t);
+        else
+            device_info(i, t);
     } else if (key > KEY_PORT && key <= KEY_PORT + 3) {
         for (i = 0; i < nlpt && KEY_PORT + lpt[i].port != key; i++)
             ;
-        if (i < nlpt) {
-            const struct glos_sys_printer *l = &lpt[i];
-            char words[64];
-            gui_printer_state(l->port, words, sizeof words);
-            snprintf(t[0], sizeof t[0], GUI_T("LPT%u, its registers at %Xh"), l->port, l->io);
-            snprintf(t[1], sizeof t[1], GUI_T("Its printer: %s (status %02Xh)"), words, l->status);
-            snprintf(t[2], sizeof t[2], "%s", !strcmp(l->holder, "plip") ? GUI_T("GLOS's PLIP network has its lines.")
-                     : l->printing ? GUI_T("A program is printing on it.") : GUI_T("Nobody is printing on it."));
-        }
-    } else if (key >= KEY_KIND && key < KEY_KIND + NKINDS) {      /* a kind: how many, and who keeps them */
-        int k = (int)(key - KEY_KIND), of = 0, by[3] = { 0, 0, 0 };
-        for (i = 0; i < npci; i++)
-            if (kind_of(&pci[i]) == k) {
+        if (i < nlpt)
+            port_info(&lpt[i], t);
+    } else if (key >= KEY_KIND && key < KEY_KIND + NKINDS) {      /* a kind: how many, who keeps them, the problems */
+        int k = (int)(key - KEY_KIND), of = 0, by[4] = { 0, 0, 0, 0 }, bad = 0, j;
+        for (i = 0; i < ndev; i++)
+            if (kind_of(dev[i].kind) == k) {
                 of++;
-                by[pci[i].keeper < 3 ? pci[i].keeper : GLOS_KEEPER_DOS]++;
+                by[dev[i].keeper < 3 ? dev[i].keeper : 3]++;
+                bad += mark_of(dev[i].state) != M_NONE;
             }
-        snprintf(t[0], sizeof t[0], of == 1 ? GUI_T("%s: %d PCI function") : GUI_T("%s: %d PCI functions"),
-                 GUI_T(kinds[k].title), of);
+        if (k == K_PARALLEL)
+            for (j = 0; j < nlpt; j++) {
+                for (i = 0; i < ndev && lpt_of[i] != j; i++)
+                    ;
+                of += i == ndev;
+            }
+        snprintf(t[0], sizeof t[0], of == 1 ? GUI_T("%s: %d device") : GUI_T("%s: %d devices"), GUI_T(kinds[k].title), of);
         snprintf(t[1], sizeof t[1], GUI_T("Kept by GLOS: %d. Left to DOS: %d. Quiet: %d."), by[GLOS_KEEPER_GLOS],
                  by[GLOS_KEEPER_DOS], by[GLOS_KEEPER_QUIET]);
-    } else if (key == KEY_KIND + NKINDS) {
-        snprintf(t[0], sizeof t[0], nlpt == 1 ? GUI_T("%d parallel port") : GUI_T("%d parallel ports"), nlpt);
+        if (bad)
+            snprintf(t[2], sizeof t[2], GUI_T("With a problem (marked): %d."), bad);
     } else {
-        snprintf(t[0], sizeof t[0], "%s", npci || nlpt ? GUI_T("Choose a device to see what it is and who keeps it.")
-                                                     : GUI_T("GLOS lists no PCI devices and no parallel ports."));
+        snprintf(t[0], sizeof t[0], "%s", ndev || nlpt ? GUI_T("Choose a device to see what it is and who keeps it.")
+                                                     : GUI_T("GLOS lists no devices."));
     }
     for (i = 0; i < 3; i++)
         if (strcmp(gui_get_text(info[i]), t[i]))
@@ -208,52 +415,57 @@ static void chosen(struct gui_widget *w, int what)
         show_info();
 }
 
-/* Records of a kind, each with its size first (a later GLOS's may be longer): as many as fit `room` of ours, each
-   cut or zero-filled to our size. How many. */
-static int records(unsigned kind, void *out, unsigned size, int room)
+/* A parallel port's printer: PRINTERS' record with its registers, or its number (lptN); -1 none. */
+static int printer_of(const struct glos_sys_device *d)
 {
-    static unsigned char raw[PCI_MAX * 32];
-    unsigned length = 0, count = 0, off = 0, have;
-    int n = 0;
-    if (glos_sys_stat(kind, raw, sizeof raw, &length, &count) != 0 && count == 0)
-        return 0;
-    have = length < sizeof raw ? length : sizeof raw;
-    while (n < room && (unsigned)n < count && off + 4 <= have) {
-        unsigned s;
-        memcpy(&s, raw + off, 4);
-        if (s < 4 || off + s > have)
-            break;
-        memset((char *)out + (size_t)n * size, 0, size);
-        memcpy((char *)out + (size_t)n * size, raw + off, s < size ? s : size);
-        off += s;
-        n++;
-    }
-    return n;
+    int j;
+    if (d->kind != GLOS_DEV_PARALLEL)
+        return -1;
+    for (j = 0; j < nlpt; j++)
+        if ((d->io && d->io == lpt[j].io) || (!strncmp(d->id, "lpt", 3) && (unsigned)atoi(d->id + 3) == lpt[j].port))
+            return j;
+    return -1;
 }
 
 void devices_poll(int now)
 {
-    char s[sizeof sig];
+    char s[sizeof sig], id[16] = "";
     unsigned at = glos_ticks();
-    size_t n = 0;
+    size_t n = 0, key;
     int i;
     if (!now && polled && at - polled < 2000)
         return;
     polled = at ? at : 1;
-    npci = records(GLOS_STAT_PCI, pci, sizeof pci[0], PCI_MAX);
-    nlpt = records(GLOS_STAT_PRINTERS, lpt, sizeof lpt[0], 3);
+    key = (size_t)gui_node_user(gui_tree_get(tree));    /* (the one chosen, by the devices as they were) */
+    if (key >= KEY_DEV && key < KEY_DEV + (size_t)ndev)
+        snprintf(id, sizeof id, "%s", dev[key - KEY_DEV].id);
+    ndev = mon_records(GLOS_STAT_DEVICE_LIST, dev, sizeof dev[0], DEV_MAX);
+    npci = mon_records(GLOS_STAT_PCI, pci, sizeof pci[0], PCI_MAX);
+    nlpt = mon_records(GLOS_STAT_PRINTERS, lpt, sizeof lpt[0], 3);
     s[0] = 0;
+    for (i = 0; i < ndev && n + 64 < sizeof s; i++) {
+        struct glos_sys_device *d = &dev[i];
+        d->id[sizeof d->id - 1] = d->name[sizeof d->name - 1] = d->driver[sizeof d->driver - 1] = 0;
+        n += (size_t)snprintf(s + n, sizeof s - n, "%s:%u:%u:%u:%x:%x:%x:%s:%s;", d->id, d->kind, d->state, d->keeper,
+                              d->irq, d->io, d->pci, d->driver, d->name);
+    }
     for (i = 0; i < npci && n + 24 < sizeof s; i++)
-        n += (size_t)snprintf(s + n, sizeof s - n, "%02x%02x%x%04x%04x%02x%02x%02x%02x%u;", pci[i].bus, pci[i].dev,
-                              pci[i].fn, pci[i].vendor, pci[i].device, pci[i].class_code, pci[i].subclass,
-                              pci[i].progif, pci[i].irq, pci[i].keeper);
-    for (i = 0; i < nlpt && n + 40 < sizeof s; i++)
+        n += (size_t)snprintf(s + n, sizeof s - n, "%02x%02x%x%04x%04x%02x%02x%02x;", pci[i].bus, pci[i].dev,
+                              pci[i].fn, pci[i].vendor, pci[i].device, pci[i].class_code, pci[i].subclass, pci[i].progif);
+    for (i = 0; i < nlpt && n + 40 < sizeof s; i++) {
+        lpt[i].holder[sizeof lpt[i].holder - 1] = 0;
         n += (size_t)snprintf(s + n, sizeof s - n, "%u:%u:%u:%u:%.11s;", lpt[i].port, lpt[i].io, lpt[i].state,
                               lpt[i].printing, lpt[i].holder);
+    }
     if (strcmp(s, sig)) {                       /* (what is there changed: the tree again) */
         strcpy(sig, s);
-        build();
-        printf("MONITOR devices pci=%d ports=%d\n", npci, nlpt);
+        find_names();
+        for (i = 0; i < ndev; i++) {
+            name_device(i);
+            lpt_of[i] = printer_of(&dev[i]);
+        }
+        build(key, id);
+        printf("MONITOR devices %d pci=%d ports=%d\n", ndev, npci, nlpt);
         fflush(stdout);
     }
     show_info();

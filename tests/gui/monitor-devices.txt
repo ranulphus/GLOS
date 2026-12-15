@@ -1,8 +1,11 @@
-#host-only (the host's made-up PCI functions and parallel ports: Loop A's are its PC's own, and monitor.txt masks them)
-# Monitor's Devices page (apps/monitor; docs/v1/apps/task-manager.md): the PCI functions under their kinds, each
-# with its IDs, its interrupt and who keeps it (GLOS, DOS, quiet: SYS's STAT PCI), and the parallel ports with
-# their printers' state (STAT PRINTERS: the shim's LPT1 ready, LPT2 out of paper). The one chosen in words under
-# the tree: a kind, a function GLOS keeps, the quiet sound card, a port.
+#host-only (the host's made-up devices and parallel ports: Loop A's are its PC's own, and monitor.txt masks them)
+# Monitor's Devices page (apps/monitor; docs/v1/apps/task-manager.md): every device SYS's STAT DEVICE_LIST gives
+# (2.33) under its kind, each named (its own name; a PCI function's from PCIIDS.DAT, by STAT PCI's numbers at its
+# place; an ISA card's and a USB device's in the Control Panel's words), with who serves it, its interrupt and first
+# port; a problem marked on its icon (no driver, failed, turned off). The parallel ports with their printers' state
+# (STAT PRINTERS: the shim's LPT1 ready, LPT2 out of paper). The one chosen in words under the tree: a kind, a device
+# GLOS drives, one turned off, the quiet sound card nobody drives, the Sound Blaster whose driver refused it, a kind
+# this Monitor doesn't know ("System and other"), a port.
 run MONITOR.EXE
 wait "Monitor"
 printers 2
@@ -15,12 +18,20 @@ shot device-kind "Monitor" 0 342 560 18
 key down
 shot device-vga "Monitor" 0 342 560 18
 key down down down
+shot device-off "Monitor" 0 342 560 18
+key down down
 shot device-quiet "Monitor" 0 342 560 18
+key down down
+shot device-failed "Monitor" 0 342 560 18
 key end
+shot device-other "Monitor" 0 342 560 18
+key up up up up up up up up up up up
 shot device-port "Monitor" 0 342 560 18
 key alt+f4
 gone "Monitor"
-expect MONITOR has class Display
-expect MONITOR has class Bridges
-expect MONITOR devices pci=9 ports=2
+expect MONITOR has kind Display
+expect MONITOR has kind Bridges
+expect MONITOR has kind System and other
+expect MONITOR devices names=9 of 9
+expect MONITOR devices 30 pci=9 ports=2
 expect MONITOR end

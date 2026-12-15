@@ -1,0 +1,20 @@
+#host-only (`services`: the host's made-up background apps; Loop A's GLOS.CFG has none, as monitor.txt shows)
+# Monitor's Services page (apps/monitor; docs/v1/apps/task-manager.md): the background apps from SYS's STAT
+# SERVICE_LIST (2.33): none, then four (`services 4`), one in each state: running with its job's number, waiting to
+# be started again (twice so far, its last exit code 1), stopped, refused (after five, its code 255); the one chosen
+# stays chosen, by its name, as the list is read again each second.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+pause 1500
+shot services-none "Monitor" 0 342 560 18
+services 4
+pause 1500
+shot services "Monitor" 0 342 560 18
+key tab
+key down down
+pause 2500
+shot services-chosen "Monitor" 0 342 560 18
+key alt+f4
+gone "Monitor"
+expect MONITOR end

@@ -1,0 +1,602 @@
+/* MONITOR's Performance page (docs/v1/apps/task-manager.md, "Performance"): its parts in a list down the left, as
+ * Windows 10's Task Manager has them, and the one chosen beside it: its graph over the last minute (a point a
+ * second) or the last hour (a point each ten seconds: Show chooses), and its figures.
+ *
+ *   Processor    its use; what it is
+ *   Memory       what is in use, by whom (SYS's STAT MEMORY): GLOS's own (its image, its heap, the rest of its
+ *                own), the apps', DOS programs', the disk cache's (of what is free: it gives its own back); a bar
+ *                of the parts, each named with its size
+ *   Disk cache   its reads a second, found in it and read from the disk; the share found
+ *   (a network   each one GLOS has (STAT NETIFS: the card, the cable link while it is up), by its name: its bytes
+ *   interface)   a second in and out; what it is, its MAC, address, gateway and DNS, its link, what it received
+ *                and sent (bytes, frames, errors, drops), its ports and line
+ *
+ * Every graph is fed each second whichever part shows, so that each has its minute and its hour when chosen; an
+ * interface keeps its graphs (by its name and kind) while it is away (the cable's link down), a line at 0.
+ *
+ * "MONITOR span ..." and "MONITOR part ..." lines on stdout (the suite's). */
+#include <stdio.h>
+#include <string.h>
+
+#include "monitor.h"
+
+#define SAMPLES 60                      /* the last minute: a point a second */
+#define HOUR_POINTS 360                 /* the last hour: a point ... */
+#define HOUR_STEP 10000                 /* ... each ten seconds */
+#define NETS 4                          /* interfaces kept, each with its graphs */
+#define NET_ROWS 6
+
+enum { P_CPU = 1, P_MEM, P_DISK, P_NET };       /* a part's row (P_NET + n: the interface kept at n) */
+enum { K_CPU, K_MEM, K_DISK, K_NET };           /* the panels */
+
+static struct gui_widget *parts, *span;
+static struct gui_widget *panel[4];
+static struct gui_widget *cpu_graph[2], *mem_graph[2], *disk_graph[2], *net_graph[NETS][2];
+static struct gui_widget *cpu_val[2], *mem_text, *mem_view, *disk_val[3], *net_cap, *net_val[NET_ROWS];
+static int hour;                                /* Show: 1 the last hour */
+static int shown_part = P_CPU, filling;
+static char parts_sig[512];
+
+static struct glos_sys_system sys, last;
+static struct glos_sys_memory mem, mem_last;
+static int have_last, pct_now;
+static unsigned rd_hits[SAMPLES], rd_misses[SAMPLES];   /* the cache's reads in each of the last minute's seconds */
+static int rd_n, rd_at;
+
+static struct net {
+    struct glos_sys_netif n, was;               /* as it is, and at the look before */
+    int used, listed;
+    unsigned rx_rate, tx_rate;                  /* bytes a second, at the last look */
+    unsigned h_rx, h_tx;                        /* where the hour's point being gathered began */
+    int h_have;
+} net[NETS];
+static int net_order[NETS], nlisted;            /* the interfaces listed now, in GLOS's order */
+
+static struct { unsigned at, busy, idle, hits, misses; int have; } hour0;
+
+static int per_second(unsigned d, unsigned ms)
+{
+    return ms ? (int)(((unsigned long long)d * 1000 + ms / 2) / ms) : (int)d;
+}
+
+/* ---- memory */
+
+static const struct { const char *name; unsigned rgb; } mparts[7] = {
+    { GUI_N("Kernel"), 0x9030B0u }, { GUI_N("Heap"), 0xD04020u }, { GUI_N("Apps"), 0x2060D0u },
+    { GUI_N("DOS"), 0xC08000u }, { GUI_N("Other"), 0x808080u }, { GUI_N("Cache"), 0x20A040u },
+    { GUI_N("Free"), GFX_NONE } };
+
+/* Memory in its parts: GLOS's image, its heap, the apps', DOS programs', the rest of what is used (GLOS's other
+   own: page tables, buffers), the disk cache's (of what is free) and the free. Each part is no more than what is
+   left of the used (or the free) after those before it. */
+static void mem_parts(unsigned kb[7])
+{
+    unsigned used = mem.total_kb > mem.free_kb ? mem.total_kb - mem.free_kb : 0, left = used, k;
+    const unsigned whose[4] = { mem.kernel_kb, mem.heap_kb, mem.apps_kb, mem.dos_kb };
+    for (k = 0; k < 4; k++) {
+        kb[k] = whose[k] < left ? whose[k] : left;
+        left -= kb[k];
+    }
+    kb[4] = left;
+    kb[5] = mem.cache_kb < mem.free_kb ? mem.cache_kb : mem.free_kb;
+    kb[6] = mem.free_kb - kb[5];
+}
+
+/* The memory graph's series: GLOS's own (its image, heap and other), the apps', DOS programs', the disk cache's. */
+static void mem_values(int v[4])
+{
+    unsigned kb[7];
+    mem_parts(kb);
+    v[0] = (int)(kb[0] + kb[1] + kb[4]), v[1] = (int)kb[2], v[2] = (int)kb[3], v[3] = (int)kb[5];
+}
+
+/* Under the bar, each part named with its size, as many to a line as fit the width w from x0 (drawn when s isn't
+   NULL): the lines they take. */
+static int mem_names(struct gfx_surface *s, int x0, int y, int w)
+{
+    struct gfx_rect sw;
+    unsigned kb[7];
+    int k, lx = x0, lines = 1;
+    char t[48], v[16];
+    mem_parts(kb);
+    for (k = 0; k < 7; k++) {
+        int iw;
+        mon_kb(v, sizeof v, kb[k]);
+        snprintf(t, sizeof t, "%s %s", GUI_T(mparts[k].name), v);
+        iw = 11 + gui_text_w(gui_font, t);
+        if (lx > x0 && lx + iw > x0 + w)        /* (the large text, a narrow window: the rest on another line) */
+            lx = x0, y += gui_font->height, lines++;
+        if (s) {
+            sw.x = lx, sw.y = y + (gui_font->height - 8) / 2, sw.w = 8, sw.h = 8;
+            if (mparts[k].rgb != GFX_NONE)
+                gfx_fill(s, sw.x, sw.y, sw.w, sw.h, mparts[k].rgb);
+            else
+                gui_draw_field(s, &sw, 1);
+            gfx_text(s, lx + 11, y, gui_font, t, -1, GUI_TEXT);
+        }
+        lx += iw + 14;
+    }
+    return lines;
+}
+
+/* A bar of the parts, each in its colour (the free one the bar's own ground), and their names under it. */
+static void mem_draw(struct gui_widget *w, struct gfx_surface *s)
+{
+    struct gfx_rect bar = w->r;
+    unsigned kb[7], all = 0;
+    int k, x;
+    mem_parts(kb);
+    for (k = 0; k < 7; k++)
+        all += kb[k];
+    bar.h = 14;
+    gui_draw_field(s, &bar, 1);
+    for (k = 0, x = bar.x + 1; k < 6 && all; k++) {
+        int wk = (int)((unsigned long long)kb[k] * (unsigned)(bar.w - 2) / all);
+        gfx_fill(s, x, bar.y + 1, wk, bar.h - 2, mparts[k].rgb);
+        x += wk;
+    }
+    mem_names(s, w->r.x, bar.y + bar.h + 3, w->r.w);
+}
+
+/* The bar's height and its names' lines, for the width it has now (a look each second: a theme's text, the window
+   sized). */
+static void mem_height(void)
+{
+    int h = 14 + 3 + mem_names(NULL, 0, 0, mem_view->r.w > 0 ? mem_view->r.w : 10000) * gui_font->height;
+    if (mem_view->ph != h)
+        gui_size(mem_view, 0, h);
+}
+
+/* ---- the disk cache */
+
+/* The reads found, and all, over the minute's seconds kept. */
+static void minute_reads(unsigned *found, unsigned *all)
+{
+    int i;
+    *found = *all = 0;
+    for (i = 0; i < rd_n; i++)
+        *found += rd_hits[i], *all += rd_hits[i] + rd_misses[i];
+}
+
+/* "97%" of found in all, or "-" with none. */
+static void share_text(char *b, size_t room, unsigned found, unsigned all)
+{
+    if (all)
+        snprintf(b, room, "%u%%", (unsigned)((unsigned long long)found * 100 / all));
+    else
+        snprintf(b, room, "-");
+}
+
+/* ---- the network's interfaces */
+
+/* The interfaces GLOS has now, each to the place it is kept at (by its name and kind: a new one takes a free
+   place; past NETS, the rest aren't shown). */
+static void read_nets(void)
+{
+    static struct glos_sys_netif got[NETS * 2];
+    int n = mon_records(GLOS_STAT_NETIFS, got, sizeof got[0], NETS * 2), i, k;
+    for (k = 0; k < NETS; k++)
+        net[k].listed = 0;
+    nlisted = 0;
+    for (i = 0; i < n; i++) {
+        got[i].name[sizeof got[i].name - 1] = 0;
+        for (k = 0; k < NETS; k++)
+            if (net[k].used && net[k].n.kind == got[i].kind && !strcmp(net[k].n.name, got[i].name))
+                break;
+        if (k == NETS)
+            for (k = 0; k < NETS && net[k].used; k++)
+                ;
+        if (k == NETS || net[k].listed)
+            continue;
+        if (!net[k].used) {
+            memset(&net[k], 0, sizeof net[k]);
+            net[k].used = 1;
+            printf("MONITOR has interface %s\n", got[i].name);
+            fflush(stdout);
+        }
+        net[k].was = net[k].n;
+        net[k].n = got[i];
+        net[k].listed = 1;
+        net_order[nlisted++] = k;
+    }
+}
+
+static const char *net_kind(const struct glos_sys_netif *n)
+{
+    return n->kind == GLOS_NETIF_CARD ? GUI_T("Network card") : n->kind == GLOS_NETIF_USB ? GUI_T("USB adapter")
+         : n->kind == GLOS_NETIF_CABLE ? GUI_T("Cable link") : GUI_T("Other");
+}
+
+/* A mask's bits, if it is a run of them from the top (else -1). */
+static int mask_bits(unsigned mask)
+{
+    unsigned host = (mask & 255) << 24 | (mask >> 8 & 255) << 16 | (mask >> 16 & 255) << 8 | mask >> 24;
+    int b = 0;
+    while (b < 32 && host & 0x80000000u >> b)
+        b++;
+    return b == 32 || !(host << b) ? b : -1;
+}
+
+/* The chosen interface's figures, in its rows. */
+static void net_figures(int k)
+{
+    const struct glos_sys_netif *n = &net[k].n;
+    char t[NET_ROWS][96], a[20], b[20], c[20];
+    size_t m;
+    int i;
+    snprintf(t[0], sizeof t[0], "%s", net_kind(n));
+    if (n->kind != GLOS_NETIF_CABLE && (n->mac[0] | n->mac[1] | n->mac[2] | n->mac[3] | n->mac[4] | n->mac[5])) {
+        m = strlen(t[0]);
+        snprintf(t[0] + m, sizeof t[0] - m, GUI_T(", MAC %02X:%02X:%02X:%02X:%02X:%02X"), n->mac[0], n->mac[1],
+                 n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
+    }
+    if (n->ip) {
+        int bits = mask_bits(n->mask);
+        mon_ip(a, sizeof a, n->ip);
+        if (bits >= 0)
+            snprintf(t[1], sizeof t[1], "%s/%d", a, bits);
+        else
+            mon_ip(b, sizeof b, n->mask), snprintf(t[1], sizeof t[1], GUI_T("%s, mask %s"), a, b);
+        if (n->gateway) {
+            mon_ip(c, sizeof c, n->gateway);
+            m = strlen(t[1]), snprintf(t[1] + m, sizeof t[1] - m, GUI_T("; gateway %s"), c);
+        }
+        if (n->dns) {
+            mon_ip(c, sizeof c, n->dns);
+            m = strlen(t[1]), snprintf(t[1] + m, sizeof t[1] - m, GUI_T("; DNS %s"), c);
+        }
+    } else {
+        snprintf(t[1], sizeof t[1], "%s", GUI_T("none yet"));
+    }
+    snprintf(t[2], sizeof t[2], "%s", net[k].listed && n->up ? GUI_T("Up") : GUI_T("Down"));
+    if (net[k].listed && n->up && (n->speed || n->duplex == 1 || n->duplex == 2)) {
+        m = strlen(t[2]);
+        if (n->speed)
+            m += (size_t)snprintf(t[2] + m, sizeof t[2] - m, GUI_T(", %u Mbit/s"), n->speed);
+        if (n->duplex == 1 || n->duplex == 2)
+            snprintf(t[2] + m, sizeof t[2] - m, "%s", n->duplex == 2 ? GUI_T(", full duplex") : GUI_T(", half duplex"));
+    }
+    mon_bytes(a, sizeof a, n->rx_bytes);
+    m = (size_t)snprintf(t[3], sizeof t[3], n->rx_frames == 1 ? GUI_T("%s, %u frame") : GUI_T("%s, %u frames"), a,
+                         n->rx_frames);
+    snprintf(t[3] + m, sizeof t[3] - m, GUI_T("; %u errors, %u dropped"), n->rx_errors, n->drops);
+    mon_bytes(a, sizeof a, n->tx_bytes);
+    m = (size_t)snprintf(t[4], sizeof t[4], n->tx_frames == 1 ? GUI_T("%s, %u frame") : GUI_T("%s, %u frames"), a,
+                         n->tx_frames);
+    if (n->tx_errors)
+        snprintf(t[4] + m, sizeof t[4] - m, GUI_T("; %u errors"), n->tx_errors);
+    if (n->io && n->irq != 0xFF)
+        snprintf(t[5], sizeof t[5], GUI_T("I/O %Xh, IRQ %u"), n->io, n->irq);
+    else if (n->io)
+        snprintf(t[5], sizeof t[5], GUI_T("I/O %Xh, polled"), n->io);
+    else if (n->irq != 0xFF)
+        snprintf(t[5], sizeof t[5], GUI_T("IRQ %u"), n->irq);
+    else
+        snprintf(t[5], sizeof t[5], "-");
+    for (i = 0; i < NET_ROWS; i++)
+        if (strcmp(gui_get_text(net_val[i]), t[i]))
+            gui_set_text(net_val[i], t[i]);
+    snprintf(t[0], sizeof t[0], GUI_T("%s: bytes a second in and out:"), n->name);
+    if (strcmp(gui_get_text(net_cap), t[0]))
+        gui_set_text(net_cap, t[0]);
+}
+
+/* ---- the parts */
+
+static void show_graphs(void)
+{
+    int h, k;
+    for (h = 0; h < 2; h++) {
+        gui_visible(cpu_graph[h], h == hour);
+        gui_visible(mem_graph[h], h == hour);
+        gui_visible(disk_graph[h], h == hour);
+        for (k = 0; k < NETS; k++)
+            gui_visible(net_graph[k][h], h == hour && shown_part == P_NET + k);
+    }
+}
+
+/* The figures of the part shown. */
+static void figures(void)
+{
+    char t[3][96], a[16], b[16];
+    unsigned found, all;
+    int i;
+    if (shown_part == P_CPU) {
+        snprintf(t[0], sizeof t[0], "%d%%", pct_now);
+        if (sys.cpu_name[0] && sys.cpu_mhz)
+            snprintf(t[1], sizeof t[1], GUI_T("%s, %u MHz"), sys.cpu_name, sys.cpu_mhz);
+        else
+            snprintf(t[1], sizeof t[1], "%s", sys.cpu_name[0] ? sys.cpu_name : sys.cpu_family == 4 ? "486"
+                     : sys.cpu_family == 5 ? "Pentium" : "Pentium Pro or later");
+        for (i = 0; i < 2; i++)
+            if (strcmp(gui_get_text(cpu_val[i]), t[i]))
+                gui_set_text(cpu_val[i], t[i]);
+    } else if (shown_part == P_MEM) {
+        mon_kb(a, sizeof a, mem.total_kb - mem.free_kb);
+        mon_kb(b, sizeof b, mem.total_kb);
+        snprintf(t[0], sizeof t[0], GUI_T("%s of %s used"), a, b);
+        if (strcmp(gui_get_text(mem_text), t[0]))
+            gui_set_text(mem_text, t[0]);
+        gui_damage(mem_view);
+        mem_height();
+    } else if (shown_part == P_DISK) {
+        mon_kb(t[0], sizeof t[0], mem.cache_kb);
+        all = mem.cache_hits + mem.cache_misses;
+        share_text(a, sizeof a, mem.cache_hits, all);
+        snprintf(t[1], sizeof t[1], all == 1 ? GUI_T("%s of %u read since GLOS started")
+                                             : GUI_T("%s of %u reads since GLOS started"), a, all);
+        minute_reads(&found, &all);
+        share_text(a, sizeof a, found, all);
+        if (all)
+            snprintf(t[2], sizeof t[2], all == 1 ? GUI_T("%s of %u read") : GUI_T("%s of %u reads"), a, all);
+        else
+            snprintf(t[2], sizeof t[2], "%s", GUI_T("no reads"));
+        for (i = 0; i < 3; i++)
+            if (strcmp(gui_get_text(disk_val[i]), t[i]))
+                gui_set_text(disk_val[i], t[i]);
+    } else if (shown_part >= P_NET && shown_part < P_NET + NETS) {
+        net_figures(shown_part - P_NET);
+    }
+}
+
+/* The part chosen shown: its panel (an interface's graphs among the network's), its figures. */
+static void show_part(int p)
+{
+    int k = p >= P_NET ? K_NET : p - P_CPU, i;
+    shown_part = p;
+    for (i = 0; i < 4; i++)
+        gui_visible(panel[i], i == k);
+    show_graphs();
+    figures();
+}
+
+/* The list of parts, each with its figure now; filled again only when a figure changed, the one chosen kept. */
+static void fill_parts(void)
+{
+    char t[3 + NETS][2][24], sig[sizeof parts_sig];
+    const char *cells[2];
+    int ids[3 + NETS], n = 0, i, k, keep = -1;
+    unsigned found, all;
+    size_t m = 0;
+    snprintf(t[0][0], 24, "%s", GUI_T("Processor")), snprintf(t[0][1], 24, "%d%%", pct_now);
+    snprintf(t[1][0], 24, "%s", GUI_T("Memory"));
+    snprintf(t[1][1], 24, "%u%%", mem.total_kb ? (unsigned)((unsigned long long)(mem.total_kb - mem.free_kb) * 100
+                                                             / mem.total_kb) : 0);
+    snprintf(t[2][0], 24, "%s", GUI_T("Disk cache"));
+    minute_reads(&found, &all);
+    share_text(t[2][1], 24, found, all);
+    ids[0] = P_CPU, ids[1] = P_MEM, ids[2] = P_DISK, n = 3;
+    for (i = 0; i < nlisted && n < 3 + NETS; i++, n++) {
+        k = net_order[i];
+        snprintf(t[n][0], 24, "%s", net[k].n.name);
+        if (net[k].n.up)
+            mon_rate(t[n][1], 24, net[k].rx_rate + net[k].tx_rate);
+        else
+            snprintf(t[n][1], 24, "%s", GUI_T("down"));
+        ids[n] = P_NET + k;
+    }
+    for (i = 0; i < n; i++)
+        m += (size_t)snprintf(sig + m, sizeof sig - m, "%d:%s:%s;", ids[i], t[i][0], t[i][1]);
+    if (!strcmp(sig, parts_sig))
+        return;
+    strcpy(parts_sig, sig);
+    filling = 1;
+    gui_list_clear(parts);
+    for (i = 0; i < n; i++) {
+        cells[0] = t[i][0], cells[1] = t[i][1];
+        gui_list_add(parts, cells, NULL, (void *)(size_t)ids[i]);
+        if (ids[i] == shown_part)
+            keep = i;
+    }
+    if (keep < 0) {                             /* (the interface shown has gone: the processor again) */
+        keep = 0;
+        show_part(P_CPU);
+    }
+    gui_list_set(parts, keep);
+    filling = 0;
+}
+
+static void part_chosen(struct gui_widget *w, int what)
+{
+    int r = gui_list_get(w), p;
+    if (what != GUI_ON_SELECT || filling || r < 0)
+        return;
+    p = (int)(size_t)gui_list_user(w, r);
+    if (p == shown_part)
+        return;
+    show_part(p);
+    printf("MONITOR part %s\n", gui_list_cell(w, r, 0));
+    fflush(stdout);
+}
+
+static void span_changed(struct gui_widget *w, int what)
+{
+    if (what != GUI_ON_SELECT)
+        return;
+    hour = gui_value(w) == 1;
+    show_graphs();
+    printf("MONITOR span %s\n", hour ? "hour" : "minute");
+    fflush(stdout);
+}
+
+/* ---- each second */
+
+/* The hour's graphs: a point once ten seconds have passed since the last, each the average over those seconds
+   (memory: as it is then). */
+static void hour_point(void)
+{
+    unsigned dt = sys.uptime_ms - hour0.at;
+    int k;
+    if (hour0.have && dt < HOUR_STEP)
+        return;
+    if (hour0.have) {
+        unsigned b = sys.busy_ms - hour0.busy, i = sys.idle_ms - hour0.idle;
+        int pct = b + i ? (int)((unsigned long long)b * 100 / (b + i)) : 0, v[4];
+        gui_graph_add(cpu_graph[1], &pct);
+        mem_values(v);
+        gui_graph_add(mem_graph[1], v);
+        v[0] = per_second(mem.cache_hits - hour0.hits, dt), v[1] = per_second(mem.cache_misses - hour0.misses, dt);
+        gui_graph_add(disk_graph[1], v);
+    }
+    for (k = 0; k < NETS; k++) {
+        int v[2] = { 0, 0 };
+        if (!net[k].used)
+            continue;
+        if (hour0.have && net[k].listed && net[k].h_have)
+            v[0] = per_second(net[k].n.rx_bytes - net[k].h_rx, dt),
+            v[1] = per_second(net[k].n.tx_bytes - net[k].h_tx, dt);
+        if (hour0.have)
+            gui_graph_add(net_graph[k][1], v);
+        net[k].h_rx = net[k].n.rx_bytes, net[k].h_tx = net[k].n.tx_bytes, net[k].h_have = net[k].listed;
+    }
+    hour0.at = sys.uptime_ms, hour0.busy = sys.busy_ms, hour0.idle = sys.idle_ms;
+    hour0.hits = mem.cache_hits, hour0.misses = mem.cache_misses, hour0.have = 1;
+}
+
+int perf_sample(const struct glos_sys_system *s, const struct glos_sys_memory *m, int shown)
+{
+    int k, first = !have_last;
+    sys = *s, mem = *m;
+    read_nets();
+    if (have_last) {
+        unsigned b = sys.busy_ms - last.busy_ms, i = sys.idle_ms - last.idle_ms, dt = sys.uptime_ms - last.uptime_ms;
+        int v[4];
+        pct_now = b + i ? (int)((unsigned long long)b * 100 / (b + i)) : 0;
+        gui_graph_add(cpu_graph[0], &pct_now);
+        mem_values(v);
+        gui_graph_add(mem_graph[0], v);
+        rd_hits[rd_at] = mem.cache_hits - mem_last.cache_hits;
+        rd_misses[rd_at] = mem.cache_misses - mem_last.cache_misses;
+        v[0] = per_second(rd_hits[rd_at], dt), v[1] = per_second(rd_misses[rd_at], dt);
+        rd_at = (rd_at + 1) % SAMPLES;
+        if (rd_n < SAMPLES)
+            rd_n++;
+        gui_graph_add(disk_graph[0], v);
+        for (k = 0; k < NETS; k++) {
+            struct net *e = &net[k];
+            if (!e->used)
+                continue;
+            e->rx_rate = e->tx_rate = 0;
+            if (e->listed && e->was.size) {
+                e->rx_rate = (unsigned)per_second(e->n.rx_bytes - e->was.rx_bytes, dt);
+                e->tx_rate = (unsigned)per_second(e->n.tx_bytes - e->was.tx_bytes, dt);
+            }
+            v[0] = (int)e->rx_rate, v[1] = (int)e->tx_rate;
+            gui_graph_add(net_graph[k][0], v);
+        }
+    }
+    for (k = 0; k < NETS; k++)                  /* (an interface away: no counts to go on from when it is back) */
+        if (net[k].used && !net[k].listed)
+            net[k].n.size = 0;
+    if (mem.total_kb != mem_last.total_kb) {
+        gui_graph_range(mem_graph[0], 0, (int)mem.total_kb);
+        gui_graph_range(mem_graph[1], 0, (int)mem.total_kb);
+    }
+    hour_point();
+    last = sys, mem_last = mem;
+    have_last = 1;
+    if (shown) {
+        fill_parts();
+        figures();
+    }
+    return first ? -1 : pct_now;
+}
+
+void perf_shown(void)
+{
+    fill_parts();
+    show_part(shown_part);
+}
+
+void perf_theme(void)
+{
+    mem_height();
+}
+
+/* ---- the page */
+
+/* A panel: its caption, a graph for the minute and one for the hour (series named; colours GFX_NONE: their own),
+   and a form for its figures. */
+static struct gui_widget *a_panel(struct gui_widget *right, const char *caption, struct gui_widget **cap,
+                                  struct gui_widget *g[2], int series, const char *const *names, const unsigned *rgb,
+                                  struct gui_widget **form)
+{
+    struct gui_widget *p = gui_vbox(right, 2, 0), *c;
+    int h, i;
+    gui_grow(p, 1);
+    c = gui_label(p, caption);
+    if (cap)
+        *cap = c;
+    for (h = 0; h < 2; h++) {
+        g[h] = gui_graph(p, series, h ? HOUR_POINTS : SAMPLES);
+        for (i = 0; i < series; i++)
+            gui_graph_series(g[h], i, GUI_T(names[i]), rgb ? rgb[i] : GFX_NONE);
+        gui_size(g[h], 0, 60);
+        gui_grow(g[h], 1);
+        gui_visible(g[h], !h);
+    }
+    *form = gui_form(p);
+    return p;
+}
+
+void perf_page(struct gui_widget *page)
+{
+    static const int widths[2] = { 88, 62 };
+    static const char *const cpu_n[1] = { GUI_N("Processor") };
+    static const char *const mem_n[4] = { GUI_N("GLOS"), GUI_N("Apps"), GUI_N("DOS"), GUI_N("Cache") };
+    static const unsigned mem_c[4] = { 0x9030B0u, 0x2060D0u, 0xC08000u, 0x20A040u };
+    static const char *const disk_n[2] = { GUI_N("Found"), GUI_N("From the disk") };
+    static const char *const net_n[2] = { GUI_N("In"), GUI_N("Out") };
+    static const char *const net_rows[NET_ROWS] = { GUI_N("Kind:"), GUI_N("Address:"), GUI_N("Link:"),
+        GUI_N("Received:"), GUI_N("Sent:"), GUI_N("Card:") };
+    struct gui_widget *row, *right, *form, *p;
+    unsigned green = 0x20A040u;
+    int i, k;
+    row = gui_hbox(page, 6, 0);
+    gui_label(row, GUI_T("S&how:"));
+    span = gui_choice(row, 12);
+    gui_choice_add(span, GUI_T("The last minute"));
+    gui_choice_add(span, GUI_T("The last hour"));
+    gui_set_value(span, 0);
+    gui_on(span, span_changed, 0);
+    row = gui_hbox(page, 8, 0);
+    gui_grow(row, 1);
+    parts = gui_list(row, 2, NULL, widths);
+    gui_grow(parts, 0);
+    gui_on(parts, part_chosen, 0);
+    right = gui_vbox(row, 0, 0);
+    gui_grow(right, 1);
+
+    panel[K_CPU] = a_panel(right, GUI_T("Processor's use:"), NULL, cpu_graph, 1, cpu_n, &green, &form);
+    gui_graph_range(cpu_graph[0], 0, 100);
+    gui_graph_range(cpu_graph[1], 0, 100);
+    cpu_val[0] = gui_label(gui_row(form, GUI_T("Use:"), NULL), "");
+    cpu_val[1] = gui_label(gui_row(form, GUI_T("Processor:"), NULL), "");
+
+    panel[K_MEM] = a_panel(right, GUI_T("Memory in use:"), NULL, mem_graph, 4, mem_n, mem_c, &form);
+    mem_text = gui_label(gui_row(form, GUI_T("Memory:"), NULL), "");
+    mem_view = gui_canvas(panel[K_MEM], 200, 0, mem_draw, NULL);
+
+    panel[K_DISK] = a_panel(right, GUI_T("The disk cache's reads a second:"), NULL, disk_graph, 2, disk_n, NULL, &form);
+    disk_val[0] = gui_label(gui_row(form, GUI_T("Cache:"), NULL), "");
+    disk_val[1] = gui_label(gui_row(form, GUI_T("Found:"), NULL), "");
+    disk_val[2] = gui_label(gui_row(form, GUI_T("The last minute:"), NULL), "");
+
+    p = panel[K_NET] = gui_vbox(right, 2, 0);
+    gui_grow(p, 1);
+    net_cap = gui_label(p, "");
+    for (k = 0; k < NETS; k++)
+        for (i = 0; i < 2; i++) {
+            net_graph[k][i] = gui_graph(p, 2, i ? HOUR_POINTS : SAMPLES);
+            gui_graph_series(net_graph[k][i], 0, GUI_T(net_n[0]), GFX_NONE);
+            gui_graph_series(net_graph[k][i], 1, GUI_T(net_n[1]), GFX_NONE);
+            gui_size(net_graph[k][i], 0, 60);
+            gui_grow(net_graph[k][i], 1);
+            gui_visible(net_graph[k][i], 0);
+        }
+    form = gui_form(p);
+    for (i = 0; i < NET_ROWS; i++)
+        net_val[i] = gui_label(gui_row(form, GUI_T(net_rows[i]), NULL), "");
+    for (i = 1; i < 4; i++)
+        gui_visible(panel[i], 0);
+}

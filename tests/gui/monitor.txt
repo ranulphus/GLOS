@@ -1,7 +1,7 @@
 # The system monitor (apps/monitor; M9 step G): its pages (the fifth, Services, is phase D's: none here; the
 # seventh, Startup, is monitor-startup's), and a program ended from its list. In Loop A its
 # figures are the machine's: the shots mask them and the status bar (the host's are made up, the same each run;
-# on the Performance page all under the graphs' titles: the memory's names may take two lines there).
+# on the Performance page all under its Show: the parts' figures, its interfaces, the memory's names on two lines).
 run MONITOR.EXE
 wait "Monitor"
 run NOTEPAD.EXE
@@ -11,7 +11,7 @@ pause 2500
 shot mon-programs "Monitor" 14 55 519 244 0 342 560 18
 key ctrl+tab
 pause 2000
-shot mon-performance "Monitor" 13 78 535 256 0 342 560 18
+shot mon-performance "Monitor" 13 56 535 278 0 342 560 18
 key ctrl+tab
 shot mon-system "Monitor" 116 30 436 300 0 342 560 18
 key ctrl+tab

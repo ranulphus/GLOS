@@ -1,0 +1,52 @@
+#host-only (the host's made-up interfaces, shown whole; Loop A's are its PC's own: monitor.txt masks them)
+# Monitor's network interfaces, each a part of the Performance page (apps/monitor; docs/v1/apps/task-manager.md):
+# one for each interface SYS's STAT NETIFS gives (2.33; the host's: a PCI card up at 100 Mbit/s full duplex, with
+# two errors and a frame dropped, and a serial cable's link), each with its bytes a second in and out over the last
+# minute and then the last hour, and its figures: what it is and its MAC, its address, gateway and DNS, its link,
+# what it received and sent, its ports and line.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+tab
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+pause 1000
+key tab tab
+key down down down
+pause 1000
+shot net-card "Monitor"
+key down
+pause 1000
+shot net-cable "Monitor"
+key up
+key shift+tab
+key down
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+pause 10000
+shot net-hour "Monitor"
+key alt+f4
+gone "Monitor"
+expect MONITOR has interface i8255x
+expect MONITOR has interface cable
+expect MONITOR part i8255x
+expect MONITOR part cable
+expect MONITOR span hour
+expect MONITOR end

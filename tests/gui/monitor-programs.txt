@@ -1,13 +1,15 @@
 #host-only (the host's made-up programs, shown whole: Loop A's are its PC's own, and monitor.txt masks them)
 # Monitor's Programs page (apps/monitor; docs/v1/apps/task-manager.md): the list sorted by a column (the Memory
-# head pressed: the least first; again: the most first; the toolkit sorts the rows by Monitor's comparison); a
-# row's context menu (the right button, and Shift+F10): Details, a dialog of its figures; End Program from it.
+# head pressed: the least first; again: the most first; the toolkit sorts the rows by Monitor's comparison), each
+# program with its threads and the machine it runs in (PROGRAMS' 2.33 fields: Notepad in native machine 1); a row's
+# context menu (the right button, and Shift+F10): Details, a dialog of its figures. Then Notepad not answering
+# (`hung 2`): so in State, its row dimmed, its details and End Program's question say so; ended from the menu.
 run MONITOR.EXE
 wait "Monitor"
 pause 2500
-click "Monitor" 309 45
+click "Monitor" 213 45
 shot sorted-up "Monitor" 0 342 560 18
-click "Monitor" 309 45
+click "Monitor" 213 45
 shot sorted-down "Monitor" 0 342 560 18
 click "Monitor" 60 63 right
 pause 500
@@ -24,10 +26,21 @@ wait "Program Details"
 shot details-job "Program Details"
 key esc
 gone "Program Details"
+hung 2
+pause 1500
+shot not-answering "Monitor" 0 342 560 18
+click "Monitor" 60 63 right
+pause 500
+key d
+wait "Program Details"
+shot details-hung "Program Details"
+key esc
+gone "Program Details"
 click "Monitor" 60 63 right
 pause 500
 key e
 wait "End Program"
+shot end-hung "End Program"
 key alt+y
 gone "End Program"
 pause 1500

@@ -546,10 +546,11 @@ APP_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c $(RETROGPU)/
                     apps/shared/startup.c
 APP_HOST_LIBS_control := $(DEVNAME_SRCS) $(RETROGPU)/hal/src/mode/edid.c \
                          $(RETROGPU)/hal/src/mode/timing.c apps/shared/startup.c
-APP_LIBS_monitor := apps/shared/startup.c
-APP_HOST_LIBS_monitor := apps/shared/startup.c
+APP_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
+APP_HOST_LIBS_monitor := apps/shared/startup.c $(DEVNAME_SRCS)
 APP_CFLAGS_control := -I$(RETROGPU)/hal/include
 APP_DEPS_control := build/apps/PCIIDS.DAT build/apps/USBIDS.DAT
+APP_DEPS_monitor := build/apps/PCIIDS.DAT
 build/apps/PCIIDS.DAT: apps/control/pciids/PCIIDS.DAT
 	@mkdir -p build/apps
 	$(Q)cp $< $@
