@@ -4,7 +4,9 @@
 # follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
 # and small (each label a step from it), and the four themes: the roles follow each, the own colours stay, and give
 # way in Synthwave (the owner's decision 4). Font smoothing on: at 16 and 32 bits the text of every size is smoothed
-# by its own size's coverage (the scope switches the list). Back at the normal size, and in Classic, the same picture.
+# by its own size's coverage (the scope switches the list). Back at the normal size, and in Classic, the same picture
+# but for the page list (17 pages since V2: it scrolls, and keeps where the large size scrolled it), which those
+# shots black out.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
 wait "Controls"
@@ -18,13 +20,15 @@ key alt+n alt+n alt+i
 said CONTROLS ButtonByRoles clicked roles 0
 said CONTROLS Inside it changed on
 shot roles-back "Controls"
+shot roles-back-page "Controls" 7 55 182 351
 text large
 shot large "Controls"
 text small
 shot small "Controls"
 text normal
 shot normal-again "Controls"
-same roles-back normal-again
+shot normal-again-page "Controls" 7 55 182 351
+same roles-back-page normal-again-page
 theme terminal
 shot terminal "Controls"
 theme synthwave
@@ -33,10 +37,11 @@ theme ninety-eight
 shot ninety-eight "Controls"
 theme classic
 shot classic-again "Controls"
-same roles-back classic-again
+shot classic-again-page "Controls" 7 55 182 351
+same roles-back-page classic-again-page
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=16 widgets=76
+expect CONTROLS start pages=17 widgets=82
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0

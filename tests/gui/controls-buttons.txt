@@ -25,7 +25,7 @@ key alt+y
 said CONTROLS copied buttons
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=16 widgets=76
+expect CONTROLS start pages=17 widgets=82
 expect CONTROLS Button clicked
 expect CONTROLS Italic changed on
 expect CONTROLS CheckBox changed off

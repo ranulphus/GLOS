@@ -45,8 +45,17 @@ struct gui_ext {
     struct gui_style *style;            /* (S1) its style (gui_set_style: one of its counts), or NULL */
     unsigned gen;                       /* the style's generation it was laid out and drawn with */
     unsigned swept;                     /* (a window's root's) gui_style_epoch when the window was last swept */
+    char *tmpl;                         /* (V2) a field's template (gui_field_template, include/glos/config.h's), or
+                                           NULL: none */
+    char *allow;                        /* (V2) the characters a field takes (gui_field_allow, UTF-8), or NULL: any */
+    int limit;                          /* (V2) the most characters a field takes (gui_field_limit), 0: any */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
+/* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
+   the date's, and a NUL (mask.c's seps). */
+void gui_template_seps(char seps[5]);
+/* (calendar.c) the region's formats, asked of GLOS when first wanted (its defaults without it) */
+const struct glos_region *gui_region(void);
 
 /* ---- style.c: styles' scopes (docs/v1/toolkit-parity-plan.md 6, step S1). A scope puts a widget's look in force
    (its styled parents' ambient parts, its own style) for what the toolkit does with it, and gui_scope_leave puts

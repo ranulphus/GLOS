@@ -504,6 +504,23 @@ void gui_combo_source(struct gui_widget *combo, void (*fn)(struct gui_widget *co
 int gui_combo_count(struct gui_widget *combo);
 const char *gui_combo_item(struct gui_widget *combo, int i);
 void gui_field_mask(struct gui_widget *w, int on);             /* shown as stars */
+/* (parity plan V2) A field's template (a combo box's too): WinForms' MaskedTextBox's mask, called so here because
+   gui_field_mask is the stars. Its characters are include/glos/config.h's (0 a digit, 9 a digit or empty, L a letter,
+   H a hexadecimal digit, A a letter or a digit, & any character ...; . , : / the region's separators; > upper case;
+   \ a literal; anything else a literal). The text is the template shown, an empty place as '_' (MASK_EMPTY): each
+   place takes only what fits it as typed, the caret steps over the literals, a space empties a place, Backspace and
+   Delete empty places (nothing moves), and a paste is fitted place by place. gui_get_text gives what is shown,
+   gui_field_raw the value. gui_set_text fits its text in as a paste is fitted (the value, or the text as shown).
+   NULL or "": no template (the text its value). 0, or -1: not a template (or no memory). */
+int gui_field_template(struct gui_widget *w, const char *mask);        /* (new function) */
+int gui_field_raw(struct gui_widget *w, char *out, int room);  /* (new function) its value: with a template the
+                                           places' characters (an empty one a space, those at the end left out),
+                                           else its text; at most room - 1 bytes and a NUL. Its length */
+void gui_field_limit(struct gui_widget *w, int n);     /* (new function) at most n characters typed or pasted in
+                                           (0: any); the app's own gui_set_text isn't cut */
+void gui_field_allow(struct gui_widget *w, const char *chars); /* (new function) only these characters (UTF-8) typed
+                                           or pasted in, a paste's others left out ("0123456789": a number's
+                                           digits); NULL: any */
 struct gui_widget *gui_editor(struct gui_widget *parent);      /* many lines, scrolling */
 void gui_editor_set(struct gui_widget *w, const char *text, size_t n);  /* the whole text, bytes as they are */
 size_t gui_editor_get(struct gui_widget *w, char *out, size_t room);    /* its length; as much as fits copied */

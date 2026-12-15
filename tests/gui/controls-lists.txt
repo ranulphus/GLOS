@@ -5,7 +5,7 @@
 run CONTROLS.EXE lists -today 20261214
 wait "Controls"
 shot start "Controls"
-click "Controls" 320 72
+click "Controls" 334 72
 shot sorted "Controls"
 key down down
 said CONTROLS List selected 1

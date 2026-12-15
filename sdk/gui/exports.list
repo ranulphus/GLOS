@@ -516,3 +516,7 @@ gui_style_colour                function    1.0
 gui_style_font                  function    1.0
 gui_set_style                   function    1.0
 gui_own_style                   function    1.0
+gui_field_template              function    1.0
+gui_field_raw                   function    1.0
+gui_field_limit                 function    1.0
+gui_field_allow                 function    1.0

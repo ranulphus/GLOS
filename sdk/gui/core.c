@@ -185,6 +185,10 @@ struct gui_ext *gui_ext_of(struct gui_widget *w)
 static void ext_free(struct gui_widget *w)
 {
     gui_style_drop(w);
+    if (w->ext) {
+        free(w->ext->tmpl);
+        free(w->ext->allow);
+    }
     free(w->ext);
     w->ext = NULL;
 }

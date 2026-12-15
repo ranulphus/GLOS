@@ -1592,11 +1592,14 @@ loopa-floppy: all native-loader build/kernel/GLOSK.PAK build/apps/EDIT.EXE apps 
 	  tests/loopa/fdboot-volumes.sh out/fdboot
 	$(Q)python3 tests/loopa/jobs.py floppy -j $(JOBS)
 # The toolkit (sdk/gui, include/glos/gui.h; M9): build/sdk/libgui.a, linked before libglos.a.
-build/sdk/libgui.a: $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
+# (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
+GUI_CFG_SRCS := sdk/config/mask.c
+build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h \
+                    include/glos/gfx.h include/glos/config.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
 	$(Q)rm -f $@ build/sdk/gui/*.o
-	$(Q)for f in $(GUI_SRCS); do \
+	$(Q)for f in $(GUI_SRCS) $(GUI_CFG_SRCS); do \
 	    $(DJCC) -O2 -Wall -Werror -Iinclude -c -o build/sdk/gui/$$(basename $$f .c).o $$f || exit 1; \
 	  done
 	$(Q)$(DJENV) $(DJGPP_PREFIX)/bin/i586-pc-msdosdjgpp-ar rcs $@ build/sdk/gui/*.o
@@ -1612,7 +1615,7 @@ build/sdk/libgui.a: $(GUI_SRCS) sdk/gui/guiint.h include/glos/gui.h include/glos
 SHLIB_DIR := build/sdk/shlib
 SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(foreach f,$(LIBGLOS_GFX),$(SHLIB_DIR)/gfx/$(basename $(notdir $(f))).o) \
-              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS)) $(SHLIB_DIR)/shlib.o \
+              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS) $(GUI_CFG_SRCS)) $(SHLIB_DIR)/shlib.o \
               $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c))
 shlib: build/sdk/GUI.SHL build/sdk/libguis.a
 $(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
@@ -1624,7 +1627,7 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h
 $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
-$(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h
+$(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h include/glos/config.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
 # (the libglos imports' fallbacks, sdk/gui/fb/NAME.c: the library's own __gui_fb_NAME over glos_call, the app's; none

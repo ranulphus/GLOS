@@ -9,8 +9,8 @@
  * gui_reveal chooses its page, unfolds the split over it, scrolls to it and gives it the keyboard.
  *
  *   CONTROLS [PAGE] [-today YYYYMMDD]   at that page (buttons, text, numbers, lists, tabs, rich, code, terminal,
- *                                       canvas, meters, calendar, props, wizard, dialogs, menus, styles); the
- *                                       calendar's today fixed (the scripts')
+ *                                       canvas, meters, calendar, props, wizard, dialogs, menus, styles, masks);
+ *                                       the calendar's today fixed (the scripts')
  *
  * What the widgets told it goes to stdout as "CONTROLS ..." lines (the scripts'). */
 #include <stdarg.h>
@@ -416,6 +416,7 @@ int main(int argc, char **argv)
     page_dialogs();
     page_menus();
     page_styles();
+    page_masks();
     for (i = 0; i < npages; i++) {              /* every widget's name in Find's list; the first's properties shown */
         for (k = 0; k < pages[i].n; k++)
             gui_combo_add(find, pages[i].wtitle[k]);

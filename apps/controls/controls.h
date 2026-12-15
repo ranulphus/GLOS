@@ -1,4 +1,5 @@
-/* Controls (CONTROLS.EXE): what controls.c gives the pages (basic.c, lists.c, views.c, dialogs.c). The app:
+/* Controls (CONTROLS.EXE): what controls.c gives the pages (basic.c, lists.c, views.c, dialogs.c, styles.c,
+ * masks.c). The app:
  * docs/v1/toolkit-parity-plan.md 7, docs/v1/apps/controls.md. */
 #ifndef CONTROLS_H
 #define CONTROLS_H
@@ -38,5 +39,6 @@ void page_wizard(void);
 void page_dialogs(void);                /* dialogs.c */
 void page_menus(void);
 void page_styles(void);                 /* styles.c */
+void page_masks(void);                  /* masks.c */
 
 #endif

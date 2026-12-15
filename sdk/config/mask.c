@@ -197,6 +197,10 @@ int mask_put(const char *mask, const char *seps, char *text, int at, int c)
         return -1;
     if (at < 0)
         at = 0;
+    for (q = at - 1; q >= 0 && !p[q].kind; q--) /* a literal the caret was just moved past, typed: taken, nothing
+                                                   more ("(555) 1" typed as shown) */
+        if (c == p[q].how)
+            return place_from(p, n, at);
     for (; at < n && !p[at].kind; at++)         /* literals: one typed is stepped over */
         if (c == p[at].how)
             return place_from(p, n, at + 1);

@@ -4,7 +4,7 @@
 run CONTROLS.EXE canvas -today 20261214
 wait "Controls"
 shot start "Controls"
-click "Controls" 240 90
+click "Controls" 254 90
 said CONTROLS Canvas clicked 50,29
 key tab
 type +

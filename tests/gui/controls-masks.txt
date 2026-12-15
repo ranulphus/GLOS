@@ -1,0 +1,51 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 3, steps V2 and V3): the Templates and checks page, by
+# keys. Templates (V2): a date's (0000/00/00, its / the region's separator: dd.mm.yyyy's dot here) typed with
+# letters among the digits (refused), two places emptied by Backspace and typed again, the first four overwritten
+# from Home; a MAC address's (>HH:HH:HH:HH:HH:HH) typed in lower case (upper case shown) and then pasted with
+# hyphens (fitted place by place); a phone number's (999) 000-0000 typed with its literals (stepped over) and then
+# without the optional area code; a product key's; a field of digits alone, at most six. Each value under them as
+# gui_field_raw gives it, the literals left out.
+config region date dd.mm.yyyy
+run CONTROLS.EXE masks -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+d
+type 2026ab1215
+said CONTROLS DateTemplate changed 2026.12.15
+key backspace backspace
+said CONTROLS DateTemplate changed 2026.12.__
+type 31
+said CONTROLS DateTemplate changed 2026.12.31
+key home
+type 1999
+said CONTROLS DateTemplate changed 1999.12.31
+key alt+m
+type 001b213c4d5e
+said CONTROLS MACTemplate changed 00:1B:21:3C:4D:5E
+shot typed "Controls"
+clip 0a-0b-0c-0d-0e-0f
+key ctrl+a ctrl+v
+said CONTROLS MACTemplate changed 0A:0B:0C:0D:0E:0F
+key alt+p
+type (555) 123-4567
+said CONTROLS PhoneTemplate changed (555) 123-4567
+key alt+p home del del del
+said CONTROLS PhoneTemplate changed (___) 123-4567
+key alt+k
+type abcde12345fghij
+said CONTROLS KeyTemplate changed ABCDE-12345-FGHIJ
+key alt+n
+type 12a34567
+said CONTROLS DigitsField changed 123456
+key alt+p
+shot templates "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS start pages=17 widgets=82
+expect CONTROLS DateTemplate changed 1999.12.31
+expect CONTROLS MACTemplate changed 00:1B:21:3C:4D:5E
+expect CONTROLS MACTemplate changed 0A:0B:0C:0D:0E:0F
+expect CONTROLS PhoneTemplate changed (___) 123-4567
+expect CONTROLS KeyTemplate changed ABCDE-12345-FGHIJ
+expect CONTROLS DigitsField changed 123456
+expect CONTROLS end

@@ -34,7 +34,7 @@ static const char *const day_name[7] = { GUI_N("Su"), GUI_N("Mo"), GUI_N("Tu"), 
 static struct glos_region region;
 static int region_known;
 
-static const struct glos_region *reg(void)
+const struct glos_region *gui_region(void)     /* (guiint.h's: a template's separators too, field.c) */
 {
     if (!region_known) {
         region_known = 1;
@@ -115,7 +115,7 @@ int gui_today(void)
 
 int gui_date_text(int date, char *out, int room)        /* as the region writes it */
 {
-    const struct glos_region *r = reg();
+    const struct glos_region *r = gui_region();
     char sep = (char)(r->date_sep ? r->date_sep : '-');
     if (r->date == GLOS_DATE_DMY)
         return snprintf(out, (size_t)room, "%02d%c%02d%c%04d", D(date), sep, M(date), sep, Y(date));
@@ -150,7 +150,7 @@ static void cal_measure(struct gui_widget *w, int *pw, int *ph)
 
 static int first_shown(struct cal *c)           /* the date in the grid's first cell */
 {
-    int back = (gui_weekday(c->shown) - (int)reg()->first_day + 7) % 7;
+    int back = (gui_weekday(c->shown) - (int)gui_region()->first_day + 7) % 7;
     return gui_date_add(c->shown, -(back ? back : 7));         /* (a week of the month before at least) */
 }
 
@@ -170,7 +170,7 @@ static void cal_draw(struct gui_widget *w, struct gfx_surface *s)
     gfx_text(s, w->r.x + (w->r.w - gfx_text_width(gui_bold, t, -1)) / 2, w->r.y + (head_h() - gui_bold->height) / 2,
              gui_bold, t, -1, on ? GUI_FIELD_TEXT : GUI_DIM);
     for (i = 0; i < 7; i++) {                   /* the weekdays */
-        const char *n = GUI_T(day_name[(i + (int)reg()->first_day) % 7]);
+        const char *n = GUI_T(day_name[(i + (int)gui_region()->first_day) % 7]);
         gfx_text(s, x0 + i * cw + (cw - gfx_text_width(gui_font, n, -1)) / 2, y0 + 1, gui_font, n, -1, GUI_DIM);
     }
     gfx_fill(s, x0 + 2, y0 + GUI_ROW_H, w->r.w - 6, 1, GUI_SHADE);
@@ -323,7 +323,7 @@ struct dtf {
 
 static void dtf_layout(struct dtf *f)           /* the parts as the region orders them */
 {
-    const struct glos_region *r = reg();
+    const struct glos_region *r = gui_region();
     static const int ymd[3] = { 'y', 'm', 'd' }, dmy[3] = { 'd', 'm', 'y' }, mdy[3] = { 'm', 'd', 'y' };
     const int *k = r->date == GLOS_DATE_DMY ? dmy : r->date == GLOS_DATE_MDY ? mdy : ymd;
     int i;
@@ -393,7 +393,7 @@ static void range_of(struct dtf *f, int i, int *lo, int *hi)
 /* The text and where each part is in it (start, length). */
 static void dtf_text(struct dtf *f, char *t, int room, int *at, int *len)
 {
-    const struct glos_region *r = reg();
+    const struct glos_region *r = gui_region();
     int i, n = 0;
     for (i = 0; i < f->parts && n < room - 8; i++) {
         if (i)

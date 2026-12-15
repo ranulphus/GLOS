@@ -95,6 +95,13 @@ int main(void)
     CHECK(at == 6 && !strcmp(t, "(555) ___-____"));             /* (past ") " to the next place) */
     CHECK(mask_put("(000) 000-0000", NULL, t, 0, '(') == 1);   /* (a literal typed: stepped over) */
     CHECK(mask_put("(000) 000-0000", NULL, t, 4, ')') == 6 && !strcmp(t, "(555) ___-____"));
+    /* ... typed as shown: the literals the caret was just moved past, typed, taken as they come. */
+    show("(000) 000-0000", NULL, NULL);
+    CHECK(!strcmp(typed("(000) 000-0000", NULL, 0, "(555) 123-4567"), "(555) 123-4567"));
+    show("(000) 000-0000", NULL, NULL);
+    CHECK(!strcmp(typed("(000) 000-0000", NULL, 0, "5551234567"), "(555) 123-4567"));
+    show("(000) 000-0000", NULL, NULL);
+    CHECK(!strcmp(typed("(000) 000-0000", NULL, 0, "555)) 1"), "(555) 1__-____"));
 
     /* The region's separators: . , : / are its decimal and thousands marks, time and date separators. */
     CHECK(!strcmp(show("0000/00/00", NULL, "20261215"), "2026/12/15"));

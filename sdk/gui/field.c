@@ -12,6 +12,7 @@
  * after a space where it can be. */
 #include <stdio.h>
 
+#include "glos/config.h"
 #include "guiint.h"
 
 /* ================================================================ fields */
@@ -44,6 +45,73 @@ static int f_next(const char *t, int at)
     at++;
     while (at < n && ((unsigned char)t[at] & 0xC0) == 0x80)
         at++;
+    return at;
+}
+
+/* ---- (parity plan V2) templates, a limit and the characters a field takes: in its extension record */
+
+static const char *f_tmpl(struct field *f) { return f->w.ext ? f->w.ext->tmpl : NULL; }
+
+void gui_template_seps(char seps[5])            /* (mask.c's seps: the region's) */
+{
+    const struct glos_region *r = gui_region();
+    seps[0] = (char)(r->decimal ? r->decimal : '.');
+    seps[1] = (char)(r->thousands ? r->thousands : ' ');
+    seps[2] = ':';
+    seps[3] = (char)(r->date_sep ? r->date_sep : '/');
+    seps[4] = 0;
+}
+
+static unsigned f_cp(const char *t, int *n)     /* the UTF-8 character at t: its code point, *n its bytes */
+{
+    unsigned char c = (unsigned char)t[0];
+    if (c >= 0xC0 && c < 0xE0 && (t[1] & 0xC0) == 0x80) {
+        *n = 2;
+        return (unsigned)(c & 0x1F) << 6 | (t[1] & 0x3F);
+    }
+    if (c >= 0xE0 && c < 0xF0 && (t[1] & 0xC0) == 0x80 && (t[2] & 0xC0) == 0x80) {
+        *n = 3;
+        return (unsigned)(c & 0x0F) << 12 | (unsigned)(t[1] & 0x3F) << 6 | (t[2] & 0x3F);
+    }
+    *n = 1;
+    return c;
+}
+
+static int f_chars(const char *t, int n)        /* the characters in t's first n bytes */
+{
+    int i = 0, k = 0, b;
+    while (i < n && t[i]) {
+        f_cp(t + i, &b);
+        i += b, k++;
+    }
+    return k;
+}
+
+static int f_allowed(struct field *f, unsigned c)      /* c may be typed in f (gui_field_allow) */
+{
+    const char *a = f->w.ext ? f->w.ext->allow : NULL;
+    int b;
+    if (!a)
+        return 1;
+    for (; *a; a += b)
+        if (f_cp(a, &b) == c)
+            return 1;
+    return 0;
+}
+
+/* The template's next place at or after at (its length if none), and the last before at (-1 if none). */
+static int t_next(const char *m, int at)
+{
+    int k;
+    while ((k = mask_place(m, at)) == 0)
+        at++;
+    return k < 0 ? mask_length(m) : at;
+}
+
+static int t_prev(const char *m, int at)
+{
+    for (at--; at >= 0 && mask_place(m, at) == 0; at--)
+        ;
     return at;
 }
 
@@ -156,6 +224,130 @@ static void f_move(struct field *f, int to, int extend)
     gui_damage(&f->w);
 }
 
+/* (V2) u (malloc'd) the field's text now, the caret at `at`; GUI_ON_CHANGE if the text changed */
+static void f_tset(struct field *f, char *u, int at)
+{
+    int changed = strcmp(u, gui_get_text(&f->w)) != 0;
+    if (changed) {
+        free(f->w.text);
+        f->w.text = u;
+    } else {
+        free(u);
+    }
+    f->caret = f->anchor = at;
+    f_visible(f);
+    gui_damage(&f->w);
+    if (changed)
+        gui_send(&f->w, GUI_ON_CHANGE);
+}
+
+/* (V2) A key in a field with a template: its places' editing (mask.c). 1 taken, 0 not a field's key, -1 the field's
+   own handling (Enter). a, b: the selection. */
+static int tmpl_key(struct field *f, struct gui_ev *e, int a, int b, int shift)
+{
+    const char *m = f->w.ext->tmpl, *t = gui_get_text(&f->w);
+    int len = (int)strlen(t), at, i;
+    char seps[5], *u;
+    gui_template_seps(seps);
+    if (e->mods & GLOS_MOD_CTRL) {
+        switch (e->ch) {
+        case 1:                                 /* Ctrl+A */
+            f->anchor = 0, f->caret = len;
+            gui_damage(&f->w);
+            return 1;
+        case 3:                                 /* Ctrl+C: what is shown, literals and all (WinForms' default) */
+            if (a != b && !f->mask)
+                gui_clip_set(t + a, (size_t)(b - a));
+            return 1;
+        case 24:                                /* Ctrl+X: the places emptied */
+            if (a != b && !f->mask && (u = strdup(t)) != NULL) {
+                gui_clip_set(t + a, (size_t)(b - a));
+                mask_delete(m, u, a, b);
+                f_tset(f, u, a);
+            }
+            return 1;
+        case 22: {                              /* Ctrl+V: fitted place by place from the selection's start */
+            size_t n;
+            char *c = gui_clip_get(&n), *p, *k;
+            int kn = 0;
+            if (!c)
+                return 1;
+            for (p = c; *p && *p != '\r' && *p != '\n'; p++)
+                ;
+            if ((k = malloc((size_t)(p - c) + 1)) != NULL && (u = strdup(t)) != NULL) {
+                for (i = 0; i < (int)(p - c); i++)      /* (what the field doesn't allow left out first) */
+                    if (f_allowed(f, (unsigned char)c[i]) || c[i] == ' ' || c[i] == MASK_EMPTY)
+                        k[kn++] = c[i];
+                mask_delete(m, u, a, b);
+                at = kn ? mask_paste(m, seps, u, a, k, kn) : -1;
+                if (at < 0 && a == b)
+                    free(u);                    /* (nothing taken: the text as it was) */
+                else
+                    f_tset(f, u, at < 0 ? a : at);
+            }
+            free(k);
+            free(c);
+            return 1;
+        }
+        }
+        return 0;
+    }
+    if (e->mods & GLOS_MOD_ALT)
+        return 0;
+    switch (e->key) {
+    case GUI_K_LEFT:
+        at = shift || a == b ? t_prev(m, f->caret) : a;
+        f_move(f, at < 0 ? t_next(m, 0) : at, shift);
+        return 1;
+    case GUI_K_RIGHT:
+        f_move(f, shift || a == b ? (f->caret >= len ? len : t_next(m, f->caret + 1)) : b, shift);
+        return 1;
+    case GUI_K_HOME:
+        f_move(f, t_next(m, 0), shift);
+        return 1;
+    case GUI_K_END:                             /* (after the last place that has a character) */
+        for (i = len - 1; i >= 0 && (mask_place(m, i) != 1 || t[i] == MASK_EMPTY); i--)
+            ;
+        f_move(f, t_next(m, i + 1), shift);
+        return 1;
+    case GUI_K_BACK:
+    case GUI_K_DEL:
+        at = a;
+        if (a == b && e->key == GUI_K_BACK) {   /* (the place before the caret, the caret to it) */
+            if ((a = t_prev(m, f->caret)) < 0)
+                return 1;
+            b = (at = a) + 1;
+        } else if (a == b) {                    /* (the place at or after it, the caret on past it: the places
+                                                   being fixed, Delete again empties the next) */
+            if ((a = t_next(m, f->caret)) >= len)
+                return 1;
+            b = a + 1;
+            at = t_next(m, b);
+        }
+        if ((u = strdup(t)) != NULL) {
+            mask_delete(m, u, a, b);
+            f_tset(f, u, at);
+        }
+        return 1;
+    case GUI_K_ENTER:
+    case GUI_K_KPENTER:
+        return -1;
+    }
+    if (e->ch >= 0x20 && e->ch != 0x7F) {
+        if (e->ch >= 0x80 || !f_allowed(f, e->ch) || !(u = strdup(t)))
+            return 1;                           /* (a place takes ASCII alone) */
+        if (a != b)
+            mask_delete(m, u, a, b);
+        if ((at = mask_put(m, seps, u, a, (int)e->ch)) < 0) {
+            free(u);                            /* (refused: nothing changes) */
+            return 1;
+        }
+        f_tset(f, u, at);
+        return 1;
+    }
+    return 0;
+}
+
 static int field_event(struct gui_widget *w, struct gui_ev *e)
 {
     struct field *f = (struct field *)w;
@@ -190,6 +382,11 @@ static int field_event(struct gui_widget *w, struct gui_ev *e)
     default:
         return 0;
     }
+    if (f_tmpl(f)) {
+        int r = tmpl_key(f, e, a, b, shift);
+        if (r >= 0)
+            return r;
+    }
     if (e->mods & GLOS_MOD_CTRL) {
         switch (e->ch) {
         case 1: f->anchor = 0, f->caret = len; gui_damage(w); return 1;          /* Ctrl+A */
@@ -199,9 +396,16 @@ static int field_event(struct gui_widget *w, struct gui_ev *e)
             size_t n;
             char *c = gui_clip_get(&n), *p;
             if (c) {
-                for (p = c; *p && *p != '\r' && *p != '\n'; p++)
-                    ;
-                f_replace(f, a, b, c, (int)(p - c));
+                int k = 0, room = f->w.ext && f->w.ext->limit ? f->w.ext->limit - f_chars(t, len) + f_chars(t + a, b - a)
+                                                              : 1 << 30, cb;
+                for (p = c; *p && *p != '\r' && *p != '\n'; p += cb) {      /* (what the field takes of it, V2) */
+                    unsigned cp = f_cp(p, &cb);
+                    if (f_allowed(f, cp) && room > 0) {
+                        memmove(c + k, p, (size_t)cb);
+                        k += cb, room--;
+                    }
+                }
+                f_replace(f, a, b, c, k);
                 free(c);
             }
             return 1;
@@ -238,6 +442,9 @@ static int field_event(struct gui_widget *w, struct gui_ev *e)
     if (e->ch >= 0x20 && e->ch != 0x7F) {
         char u[4];
         int n;
+        if (!f_allowed(f, e->ch) || (f->w.ext && f->w.ext->limit
+                                     && f_chars(t, len) - f_chars(t + a, b - a) >= f->w.ext->limit))
+            return 1;                           /* (V2: not one it takes, or it holds its most) */
         if (e->ch < 0x80) {
             u[0] = (char)e->ch;
             n = 1;
@@ -558,9 +765,72 @@ void gui_field_mask(struct gui_widget *w, int on)
     gui_damage(w);
 }
 
+/* (V2) a template (mask.c's): the text fitted to it, its value kept */
+int gui_field_template(struct gui_widget *w, const char *mask)
+{
+    struct gui_ext *e;
+    char *was, *value, *now = NULL;
+    if (mask && *mask && mask_length(mask) < 0)
+        return -1;
+    if (!(e = gui_ext_of(w)) || (mask && *mask && !(now = strdup(mask))))
+        return -1;
+    if (!(value = malloc(strlen(gui_get_text(w)) + 1))) {
+        free(now);
+        return -1;
+    }
+    gui_field_raw(w, value, (int)strlen(gui_get_text(w)) + 1);  /* (the value under the template it had) */
+    was = e->tmpl;
+    e->tmpl = now;
+    gui_set_text(w, value);                     /* (fitted to the new one: gui_field_changed) */
+    free(value);
+    free(was);
+    return 0;
+}
+
+int gui_field_raw(struct gui_widget *w, char *out, int room)
+{
+    const char *m = w->ext ? w->ext->tmpl : NULL;
+    int n;
+    if (!out || room <= 0)
+        return -1;
+    if (m)
+        return mask_strip(m, gui_get_text(w), out, room);
+    n = (int)strlen(gui_get_text(w));
+    if (n > room - 1)
+        n = room - 1;
+    memcpy(out, gui_get_text(w), (size_t)n);
+    out[n] = 0;
+    return n;
+}
+
+void gui_field_limit(struct gui_widget *w, int n)
+{
+    struct gui_ext *e = gui_ext_of(w);
+    if (e)
+        e->limit = n > 0 ? n : 0;
+}
+
+void gui_field_allow(struct gui_widget *w, const char *chars)
+{
+    struct gui_ext *e = gui_ext_of(w);
+    if (!e)
+        return;
+    free(e->allow);
+    e->allow = chars ? strdup(chars) : NULL;
+}
+
 void gui_field_changed(struct gui_widget *w)
 {
     struct field *f = (struct field *)w;
+    const char *m = f_tmpl(f);
+    if (m) {                                    /* (V2) the text fitted to the template, as a paste is */
+        char shown[MASK_MAX + 1], seps[5], *u;
+        gui_template_seps(seps);
+        if (mask_show(m, seps, w->text, shown, sizeof shown) >= 0 && (u = strdup(shown)) != NULL) {
+            free(w->text);
+            w->text = u;
+        }
+    }
     f->caret = f->anchor = f_len(f);
     f->off = 0;
     f_visible(f);
