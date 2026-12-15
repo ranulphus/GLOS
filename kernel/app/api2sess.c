@@ -28,7 +28,9 @@
 #include "kprintf.h"
 #include "mixer.h"
 #include "mm.h"
+#include "session.h"
 #include "sock.h"
+#include "timer.h"
 #include "vm.h"
 
 static struct app *sess;                /* made at the first such call ever, and kept */
@@ -75,11 +77,14 @@ int api2_session_call(struct trapframe *tf, u32 fn, int *r)
     if (GLOS_FN_AREA(fn) == GLOS_AREA_NET || fn == GLOS_AUDIO_OUT) {    /* (2.5: a stream out, played by the mixer
                                                    while the program has it, full-screen or not) */
         int net = GLOS_FN_AREA(fn) == GLOS_AREA_NET;
+        u32 t0 = timer_ticks();
         if (!(a = ctx_for(1, net ? "NET" : "AUDIO"))) {
             *r = a2_fail(tf, dctx && owner ? GLOS_E_REFUSED : GLOS_E_MEMORY);
             return 1;
         }
         *r = net ? api2_net(a, tf, fn & 0xFFu) : api2_audio(a, tf, fn & 0xFFu);
+        if (net)
+            session_wait_ticks(t0);             /* (a wait held its interrupts: its BIOS clock caught up) */
         return 1;
     }
     if (fn != GLOS_CORE_CLOSE && fn != GLOS_CORE_GET && fn != GLOS_CORE_SET)

@@ -18903,7 +18903,8 @@ def netapp_case(profile, card):
                 if m.group(2) != "ok":
                     notes.append("udpsess %s: %s" % (m.group(1), m.group(3)))
         checks["nt-sess-done"] = rc == 0 and "NETTEST-SESS-DONE failures=0" in o and "NETTEST holding 1" in o \
-            and "sess:sess-tcp" in checks and "sess:dg-queue" in checks and "sess:dgbsd-connect" in checks
+            and "sess:sess-tcp" in checks and "sess:dg-queue" in checks and "sess:dgbsd-connect" in checks \
+            and "sess:sess-clock" in checks
         checks["sess-logged"] = "GLOS-NET session psp=" in agent.log() and "GLOS-APP start" not in agent.log().split("udpsess")[-1].split("GLOS-AGENT done")[0]
         t0 = time.time()
         while time.time() - t0 < 30 and (echo.open > before or "sockets=0" not in agent.ssh("glos net")[1]):

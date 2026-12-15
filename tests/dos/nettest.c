@@ -37,11 +37,13 @@
  *
  * "NETTEST-DONE failures=N" at the end of all. */
 #include <dos.h>
+#include <go32.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/farptr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -780,6 +782,17 @@ static int udpsess(int argc, char **argv)
     }
     case_udp((unsigned)atoi(argv[3]));
     case_udp_bsd((unsigned)atoi(argv[3]));
+    {                                   /* (2026-12-15) a wait that held its interrupts: the BIOS clock caught up after
+                                           it (2 s: 36.4 of its ticks; Echoes' EV11 b lost all but one) */
+        glos_handle d = glos_net_datagram(0, 0);
+        unsigned long b0 = _farpeekl(_dos_ds, 0x46C), b1;
+        r = d ? glos_net_recvfrom(d, buf, sizeof buf, 2000, 0, 0, 0) : 0;
+        b1 = _farpeekl(_dos_ds, 0x46C);
+        report("sess-clock", r == -GLOS_E_NET_TIMEOUT && b1 - b0 >= 33 && b1 - b0 <= 39, "bios-ticks=%lu r=%d",
+               b1 - b0, r);
+        if (d)
+            glos_net_close(d, 0);
+    }
     c = glos_net_connect(host, (unsigned)atoi(argv[4]), 5000, GLOS_NETF_EVENTS);   /* (the flag: taken, nothing done) */
     r = c ? glos_net_send(c, "ping\n", 5, 1000) : -1;
     r2 = c ? glos_net_receive(c, buf, sizeof buf, 3000, &st) : -1;

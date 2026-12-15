@@ -218,6 +218,27 @@ static u32 clock_right(void)
     return ticks;
 }
 
+/* A GLOS call of a full-screen program that waited (NET's: api2sess.c), the program's interrupts held meanwhile:
+   the BIOS clock given the timer's ticks it missed. IRQ 0 stays masked from the first tick in the wait until the
+   VM's EOI after it, so of the n periods the wait took one tick comes, late, and n - 1 were lost: added to 40:6Ch
+   (the day's end passed as INT 08h passes it: 40:70h set). DJGPP's uclock and select's timeouts, DOS's time of day
+   and a game's own clock by them go on as if the call hadn't stopped them (Echoes' EV11 b, 2026-12-15: dgk's network
+   timed by uclock, about a second lost to each long wait). Only past two periods (~110 ms): a shorter wait loses
+   none. A program's own IRQ 0 handler isn't called for them (its count of the timer's interrupts stays behind). */
+void session_wait_ticks(u32 t0)
+{
+    u32 n = (u32)(((unsigned long long)(timer_ticks() - t0) * 76363801ull + 0x80000000ull) >> 32), now;
+    if (n < 2 || current != vm.thread)          /* (the system VM's clock: its own thread's calls alone) */
+        return;
+    now = vm_rd32(0x46C) + n - 1;
+    if (now >= DAY_TICKS) {
+        now -= DAY_TICKS;
+        vm_wr8(0x470, 1);
+    }
+    vm_wr16(0x46C, (u16)now);
+    vm_wr16(0x46E, (u16)(now >> 16));
+}
+
 /* A kill (or an abort) has put back what the killed program found at its
    EXEC (v86.c snap_restore): also the video mode and lock bits it found, Sound
    Blaster DMA and the BIOS clock, as a session's end does (E5). */
