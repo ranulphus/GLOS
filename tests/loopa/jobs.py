@@ -22383,6 +22383,213 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def shl_header(path=None):
+    """GUI.SHL's header (include/glos/shlib.h) as a dict: its parts' bytes and pages, its version and stamp."""
+    import struct
+    h = open(path or os.path.join(ROOT, "build/sdk/GUI.SHL"), "rb").read(64)
+    major, minor, at, code, data, bss, exports, imports, stamp, crc = struct.unpack("<HHIIIIIIII", h[16:52])
+    return {"ver": "%d.%d" % (major, minor), "at": at, "code": code, "data": data, "bss": bss, "stamp": "%08x" % stamp,
+            "ncode": (code + 4095) // 4096, "ninit": (data + 4095) // 4096}
+
+
+def shlib_case(profile, card):
+    """The shared toolkit's step S2 (docs/v1/shared-toolkit-plan.md 10, S2's tests; API 2.32's MODULES): GUI.SHL in
+    GLOS's folder (GLOS_FILES), SHLTEST (tests/dos/shltest.c, linked with the stub, build/sdk/libguis.a) and
+    APITEST mods run over SSH, typed (no glos run): SHLTEST and APITEST in the system VM (pinned, machine = 0),
+    SHLMACH (SHLTEST by another name) in a native machine of its own ([dos] apps_in_machines, the default).
+    - none loaded: APITEST mods' INFO says the file alone (FILE), its MAP loads a copy, and its end frees it;
+    - one copy, mapped by many: SHLTEST own V holds it (an app writing V into its toolkit's gui_theme), and while it
+      waits: own2 sees the library's initial data (the file's bytes, "slate"), not V, and writes its own; glos stat
+      then has one copy with users=2, each app's lib its code pages shared (the copy's, counted once) and a few
+      data pages its own; SHLTEST map (gui_init through the library, its exports, its code the file's byte for
+      byte), wcode (its write into the code caught as its own SIGSEGV), guard (the code as a GLOS call's buffer
+      and a DPMI call's: refused, nothing written), nested (a child in its context: MAP refused, why=level),
+      APITEST mods (INFO: FILE and LOADED), SHLMACH map in a machine; the file renamed away meanwhile: INFO the
+      copy alone (LOADED), MAP GLOS_E_NOT_FOUND; then SHLTEST stop: own still sees V, own2 its own; one load, a
+      map for each program, one free after the last;
+    - none loaded again: SHLMACH map first, in a machine (the copy read through the machine's own DOS), freed at
+      its end; the file away: SHLTEST refused (the stub's line, gui_init -1) and APITEST mods' NOT_FOUND."""
+    tag = "%s-%s" % (profile, card)
+    name = "shlib-" + tag
+    hdr = shl_header()
+    agent = Agent(name, profile, card, ["--file", "build/dj/SHLTEST.EXE=/TEST/SHLTEST.EXE",
+                                        "--file", "build/dj/SHLTEST.EXE=/TEST/SHLMACH.EXE",
+                                        "--file", "build/dj/APITEST.EXE=/TEST/APITEST.EXE",
+                                        "--cmd", "SERSAY HX-START shlib", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
+    checks, notes, procs, said = {"listen": agent.listening()}, [], {}, []
+
+    class Bg:                                   # (a program run over SSH in the background: its lines as they come)
+        def __init__(self, cmd):
+            self.p = subprocess.Popen(agent._opts + agent.mux_opts + ["glos@127.0.0.1", cmd],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.text = ""
+
+        def said(self, word, limit=180):
+            import select
+            t0 = time.time()
+            while word not in self.text and time.time() - t0 < limit:
+                if select.select([self.p.stdout], [], [], 0.5)[0]:
+                    data = os.read(self.p.stdout.fileno(), 4096)
+                    if not data:
+                        break
+                    self.text += data.decode("latin-1").replace("\r", "")
+            return word in self.text
+
+        def end(self, limit=180):
+            try:
+                rest = self.p.communicate(timeout=limit)[0]
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                rest = self.p.communicate()[0]
+            self.text += rest.decode("latin-1").replace("\r", "")
+            return self.p.returncode
+
+    def since(mark):
+        return agent.log()[mark:]
+
+    def until(pred, limit=60):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if pred():
+                return True
+            time.sleep(0.5)
+        return False
+
+    def lines(text, word):
+        return [l for l in text.split("\n") if word in l]
+
+    def typed(cmd, want, key, limit=300):       # (a program typed over SSH: its code 0 and its line)
+        rc, out, err = agent.ssh(cmd, timeout=limit)
+        out = out.replace("\r", "")
+        checks[key] = rc == 0 and want in out
+        if not checks[key]:
+            notes.append("%s: rc=%d out=%r err=%r" % (key, rc, out[-400:], err[-120:]))
+        said.extend("%s: %s" % (key, l) for l in out.split("\n") if re.match(r"SHLTEST (?!check=|start )", l))
+        return out
+
+    def apitest_mods(key, flags, mapped):       # (APITEST mods: its MODULES cases, on COM1 and its code)
+        mark = len(agent.log())
+        rc, out, _ = agent.ssh("C:\\TEST\\APITEST.EXE mods", timeout=300)
+        text = since(mark)
+        info = re.search(r"HX-APITEST case=mod-info ok=(\d) r=(-?\d+) flags=(\d+) .* users=(\d+) copies=(\d+)", text)
+        cases = re.findall(r"HX-APITEST case=(mod-\S+) ok=(\d)", text)
+        checks[key] = rc == 0 and info is not None and info.group(1) == "1" and int(info.group(3)) == flags \
+            and len(cases) == (6 if mapped else 5) and all(k == "1" for _, k in cases)
+        if not checks[key]:
+            notes.append("%s: rc=%d %r" % (key, rc, lines(text, "HX-APITEST") + lines(text, "GLOS-SHLIB")))
+        return info
+
+    def stat():
+        out = agent.ssh("glos stat", timeout=60)[1]
+        m = re.search(r'"shlib":(\[.*?\])', out)
+        copies = re.findall(r'\{"name":"(\w+)","ver":"([\d.]+)","stamp":"(\w+)","pages":(\d+),"users":(\d+)\}',
+                            m.group(1)) if m else None
+        libs = re.findall(r'"program":"([^"]+)"[^{}]*"lib":\{"name":"(\w+)","ver":"[\d.]+","shared_kb":(\d+),'
+                          r'"own_kb":(\d+)\}', out)     # (within one app's record: no braces before its lib)
+        return out, copies, libs
+
+    try:
+        if checks["listen"]:
+            for prog in ("SHLTEST.EXE", "APITEST.EXE"):     # (the system VM's: SHLMACH alone in a machine)
+                checks["pin-" + prog[:7].lower()] = pin_sysvm(agent, prog)
+            # None loaded: INFO the file's; APITEST's MAP loads it, its end frees it.
+            _, copies, _ = stat()
+            checks["none-at-start"] = copies == []
+            mark = len(agent.log())
+            apitest_mods("apitest-file", 1, True)
+            t = since(mark)
+            checks["apitest-load-free"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 \
+                and len(lines(t, "GLOS-SHLIB map ")) == 1 and until(lambda: "GLOS-SHLIB free name=GUI" in since(mark))
+            # One copy, many programs.
+            mark = len(agent.log())
+            own = procs["own"] = Bg("C:\\TEST\\SHLTEST.EXE own 0x5EED1234")
+            checks["own"] = own.said("SHLTEST own wrote=5eed1234 read=5eed1234")
+            own2 = procs["own2"] = Bg("C:\\TEST\\SHLTEST.EXE own2")
+            checks["own2-initial"] = own2.said("SHLTEST own2 saw face=cccccc name=slate face=cccccc "
+                                               "font=gfx_font_ui file=same wrote=badf00d")
+            out, copies, libs = stat()
+            mine = [l for l in libs if l[0].upper().endswith("SHLTEST.EXE")]
+            checks["stat-one-copy"] = copies is not None and len(copies) == 1 and copies[0][0] == "GUI" \
+                and copies[0][1] == hdr["ver"] and copies[0][2] == hdr["stamp"] \
+                and int(copies[0][3]) == hdr["ncode"] + hdr["ninit"] and copies[0][4] == "2"
+            checks["stat-frames-once"] = len(mine) == 2 and all(int(l[2]) == hdr["ncode"] * 4 for l in mine) \
+                and all(0 < int(l[3]) <= (hdr["ninit"] + (hdr["data"] + hdr["bss"]) // 4096 + 1) * 4 for l in mine)
+            notes.append("stat: copies=%r libs=%r" % (copies, mine))
+            if not (checks["stat-one-copy"] and checks["stat-frames-once"]):
+                notes.append("stat: %r" % out[-600:])
+            typed("C:\\TEST\\SHLTEST.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=classic users=3"
+                % hdr["ver"], "map")
+            typed("C:\\TEST\\SHLTEST.EXE wcode", "SHLTEST wcode caught sig=SIGSEGV", "wcode")
+            typed("C:\\TEST\\SHLTEST.EXE guard", "SHLTEST guard refused err=3 version=3 dpmi=-1", "guard")
+            m2 = len(agent.log())
+            typed("C:\\TEST\\SHLTEST.EXE nested", "SHLTEST nested ok child=0", "nested")
+            checks["nested-level"] = bool(re.search(r"GLOS-SHLIB refuse psp=\w+ why=level need=1 have=2", since(m2)))
+            apitest_mods("apitest-loaded", 3, True)
+            m2 = len(agent.log())
+            typed("C:\\TEST\\SHLMACH.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=classic"
+                % hdr["ver"], "machine-map")
+            checks["machine-mapped"] = "GLOS-NDOS start prog=SHLMACH.EXE" in since(m2) \
+                and len(lines(since(m2), "GLOS-SHLIB map ")) == 1 and "GLOS-SHLIB load" not in since(m2)
+            checks["ren-away"] = agent.ssh("REN C:\\TEST\\GUI.SHL GUI.SAV")[0] == 0
+            m2 = len(agent.log())
+            apitest_mods("apitest-copy-alone", 2, False)
+            checks["no-file-refused"] = "GLOS-SHLIB refuse" in since(m2) and "why=no-file" in since(m2)
+            checks["ren-back"] = agent.ssh("REN C:\\TEST\\GUI.SAV GUI.SHL")[0] == 0
+            checks["still-held"] = "GLOS-SHLIB free" not in since(mark)
+            typed("C:\\TEST\\SHLTEST.EXE stop", "SHLTEST stop ok", "stop")
+            checks["own-end"] = own.end() == 0 and "SHLTEST own ok kept=5eed1234" in own.text
+            checks["own2-end"] = own2.end() == 0 and "SHLTEST own2 ok saw=cccccc" in own2.text
+            for k, first in (("own", "own"), ("own2", "own2-initial")):
+                if not (checks[first] and checks[k + "-end"]):
+                    notes.append("%s: %r" % (k, procs[k].text[-500:]))
+                said.extend("%s: %s" % (k, l) for l in procs[k].text.split("\n")
+                            if re.match(r"SHLTEST (?!check=|start )", l))
+            checks["freed-once"] = until(lambda: len(lines(since(mark), "GLOS-SHLIB free name=GUI")) == 1, 30)
+            t = since(mark)
+            maps = lines(t, "GLOS-SHLIB map ")
+            # (own, own2, map, wcode, guard, nested's parent, APITEST mods, SHLMACH, stop: nine programs, one each)
+            checks["one-load"] = len(lines(t, "GLOS-SHLIB load name=GUI")) == 1
+            checks["map-each"] = len(maps) == 9 and len({re.search(r"psp=(\w+)", l).group(1) for l in maps}) >= 2
+            notes.append("load/map/free: %d/%d/%d %s" % (len(lines(t, "GLOS-SHLIB load")), len(maps),
+                                                         len(lines(t, "GLOS-SHLIB free")),
+                                                         lines(t, "GLOS-SHLIB load")[:1]))
+            _, copies, _ = stat()
+            checks["none-after"] = copies == []
+            # None loaded: a machine's program first, the copy read through its own DOS.
+            mark = len(agent.log())
+            typed("C:\\TEST\\SHLMACH.EXE map", "SHLTEST map ok lib=GUI ver=%s at=7f400000 theme=classic users=1"
+                % hdr["ver"], "machine-first")
+            t = since(mark)
+            checks["machine-load"] = "GLOS-NDOS start prog=SHLMACH.EXE" in t \
+                and len(lines(t, "GLOS-SHLIB load name=GUI")) == 1 and len(lines(t, "GLOS-SHLIB map ")) == 1 \
+                and until(lambda: "GLOS-SHLIB free name=GUI" in since(mark), 30)
+            # No file, none loaded: the stub's refusal and APITEST's NOT_FOUND.
+            checks["ren-away2"] = agent.ssh("REN C:\\TEST\\GUI.SHL GUI.SAV")[0] == 0
+            out = typed("C:\\TEST\\SHLTEST.EXE refused", "SHLTEST refused gui_init=-1", "no-file-stub")
+            checks["no-file-line"] = re.search(r"(?i)^shltest needs GLOS's toolkit, GUI\.SHL in GLOS's folder, and it "
+                                               r"is missing or damaged\. Reinstall GLOS\.$", out, re.M) is not None
+            if not checks["no-file-line"]:              # (the name is argv[0]'s, as DJGPP's C library gives it)
+                notes.append("no-file-line: %r" % out[-300:])
+            apitest_mods("apitest-none", 0, False)
+            agent.ssh("REN C:\\TEST\\GUI.SAV GUI.SHL")
+        checks["exit"] = agent.ssh("glos exit", timeout=300)[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        for p in procs.values():
+            if p.p.poll() is None:
+                p.p.kill()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text and "GLOS-CRASH" not in text and "kernel-ro-write" not in text
+    checks["done"] = hx_done(text)
+    bad = [k for k, v in checks.items() if not v]
+    for n in notes + said:                      # (and SHLTEST's own lines, each mode's last: what it saw)
+        print("    %s %s" % (name, n))
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", "" if not bad else " failed: " + " ".join(bad)), \
+        not bad
+
+
 def matrix(fn, combos, jobs):
     def one(pb):
         _CT.c, _CT.stack, _CT.agents, t0, ok = {}, [], [], time.time(), "0"
@@ -22421,7 +22628,7 @@ def main():
     ap.add_argument("suite", choices=["m2", "hostile", "sched", "net", "ssh", "dpmi",
                                       "djtst", "dpmitools", "hdpmireg", "ecm", "dpmi16", "tpx", "sess", "shot", "input", "gdb", "m5exit", "apps", "display", "desk", "win", "gpu", "audio", "glwin", "sdlwin", "games", "gui", "config", "console", "native", "control", "time", "netapp", "https", "sshc", "pkg", "vnc", "cache",
                                       "joy", "api", "thr", "floppy", "ndos",
-                                      "nboot", "cdrom", "fmsynth"])
+                                      "nboot", "cdrom", "fmsynth", "shlib"])
     ap.add_argument("--profile", action="append", choices=PROFILES)
     ap.add_argument("--boot", action="append", choices=BOOTS)
     ap.add_argument("-j", "--jobs", type=int, default=3, help="runs at once (m2, hostile)")
@@ -22825,6 +23032,9 @@ def main():
     if a.suite == "fmsynth":                    # (sdk/fm on plain DOS and in a GLOS session: bf6 raw)
         cases = [b for b in ([a.boot] if a.boot else ["default"])]
         return 0 if all(r[1] for r in matrix(lambda b: fmsynth_case(b), [(b,) for b in cases], a.jobs)) else 1
+    if a.suite == "shlib":                      # (the shared toolkit's S2: SHLTEST, APITEST's MODULES; bf6 and the 486)
+        cases = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        return 0 if all(r[1] for r in matrix(shlib_case, cases, a.jobs)) else 1
     if a.suite == "api":                        # (API 2.0: bf6 raw, the 486 with HIMEMX)
         if os.environ.get("API_ONLY") == "net":     # (API_ONLY=net: the network's case alone)
             wins = [c for c in [("bf6", "g200", "ne2kpci"), ("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]

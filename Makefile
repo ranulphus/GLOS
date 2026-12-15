@@ -959,6 +959,10 @@ loopa-sched: all dos-tests check-deps
 # built so far.
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
+# The shared toolkit's step S2 (docs/v1/shared-toolkit-plan.md): GUI.SHL in GLOS's folder, SHLTEST (linked with the
+# stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many.
+loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE check-deps
+	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
             build/dj/PROFCHK.EXE build/dj/GLWCHK.EXE build/dj/RUNTEST.EXE build/apps/TERM.EXE build/dj/APITEST.EXE \
@@ -1371,6 +1375,17 @@ build/dj/THRTEST.EXE: tests/api/thrtest.c build/sdk/libglos.a build/sdk/gloswrap
 	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -Iinclude -o $@ $< build/sdk/libglos.a @build/sdk/gloswrap.opt \
 	  -Wl,-Map,build/dj/THRTEST.map -Wl,--cref
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/THRTEST.map
+	$(Q)python3 tools/glosmark.py $@
+# SHLTEST (tests/dos/shltest.c; docs/v1/shared-toolkit-plan.md step S2's tests): linked as an app of the shared
+# toolkit is (plan 7, SHARED_APPS's way): build/sdk/libguis.a, the stub, in place of libgui.a, libglos's lock
+# (@build/sdk/gloswrap.opt) and its map checked, libglos.a after them.
+build/dj/SHLTEST.EXE: tests/dos/shltest.c build/sdk/libguis.a build/sdk/libglos.a build/sdk/gloswrap.opt tools/glosmark.py \
+                      tools/wrapcheck.py
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Wextra -Werror -Iinclude -o $@ $< build/sdk/libguis.a build/sdk/libglos.a \
+	  @build/sdk/gloswrap.opt -Wl,-Map,build/dj/SHLTEST.map -Wl,--cref
+	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/SHLTEST.map
 	$(Q)python3 tools/glosmark.py $@
 # BearSSL 0.6 (third_party/bearssl, MIT; THIRD_PARTY.md; M10 step C): build/sdk/libbearssl.a for DJGPP. Its own
 # guesses at the platform are set aside: no SSE2, AES-NI or RDRAND (a 486 has none, and a Pentium no SSE2), no
