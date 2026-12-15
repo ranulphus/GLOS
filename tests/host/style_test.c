@@ -21,7 +21,13 @@
  * to no border, or reaching over its padding; margins added round a box's child and a form's label, its place inside
  * them, a press in them its parent's; a shared style's padding changed lays out both its widgets again. Transparency's
  * draw order: in a damaged piece the parent's ground is drawn first, a transparent button leaving it (the opaque
- * twin's face its own), and a piece holding only another child draws the parent then that child. */
+ * twin's face its own), and a piece holding only another child draws the parent then that child.
+ * (S3) Background pictures: gui_picture_fit in each layout (a mean when made smaller, a centred or zoomed one's back,
+ * a covering one's middle kept); a style's picture in each layout in a box's ground at the expected pixels (a small
+ * tile through a block, a large one direct, a centred one's surround in the box's face or, transparent, the parent's
+ * ground), a button's face and a padded label's padding left to it, its border kept; the copies made once, kept when
+ * drawn again, made again for a new size or the picture given again; a contrast theme giving it way and taking the
+ * copy, and back; none given: the face again. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -611,6 +617,165 @@ int main(void)
         CHECK(!l2->ext->edged && gui_hit(e->root, l2->r.x, l2->r.y) == l2, "unstyled again: still edged");
         CHECK(theme_is_base(), "after the edges: not the theme's");
         gui_close(e);
+    }
+
+    /* (S3) background pictures: gui_picture_fit's layouts; a style's picture in each layout in a box's ground, the
+       scaled copies made once and kept until the ground's size or the picture changes; a button and a padded label
+       leaving their ground to it; a contrast theme giving it way */
+    {
+        enum { A = 0xFF0000, B = 0x00FF00, C = 0x0000FF, D = 0xFFFF00, K = 0x101010 };
+        static const unsigned four[8] = { A, B, C, D, B, C, D, A }, two[2] = { A, B }, three[3] = { A, B, C };
+        static const unsigned tall[2] = { A, B }, dark[2] = { 0x000000, 0x0000FE }, green[1] = { B };
+        static const unsigned cyan[1] = { 0x00FFFF };
+        static unsigned big[64 * 64];           /* (a tile 64 square: drawn from the app's pixels, no block) */
+        struct gui_window *pw;
+        struct gui_widget *gnd, *tile, *cen, *str, *zoom, *cov, *glass, *pb, *pl, *tbig;
+        struct gui_style *st4;
+        unsigned *f, face = gui_theme_base()->colour[GLOS_ROLE_FACE];
+        const struct gfx_rect *o;
+        int x, y;
+
+        CHECK(!gui_picture_fit(two, 2, 1, 0, 4, 4, K) && !gui_picture_fit(NULL, 2, 1, GUI_PIC_TILE, 4, 4, K)
+              && !gui_picture_fit(two, 2, 1, GUI_PIC_TILE, 0, 4, K)
+              && !gui_picture_fit(two, 0, 1, GUI_PIC_TILE, 4, 4, K),
+              "fit: a bad layout, picture or size taken");
+        f = gui_picture_fit(two, 2, 1, GUI_PIC_TILE, 3, 2, K);
+        CHECK(f && f[0] == A && f[1] == B && f[2] == A && f[3] == A && f[5] == A, "fit tiled: %06X %06X %06X",
+              f ? f[0] : 0, f ? f[1] : 0, f ? f[2] : 0);
+        free(f);
+        f = gui_picture_fit(two, 2, 1, GUI_PIC_CENTRE, 4, 3, K);
+        CHECK(f && f[0] == K && f[4] == K && f[5] == A && f[6] == B && f[7] == K && f[9] == K, "fit centred: %06X %06X",
+              f ? f[5] : 0, f ? f[6] : 0);
+        free(f);
+        f = gui_picture_fit(dark, 2, 1, GUI_PIC_STRETCH, 1, 1, K);
+        CHECK(f && f[0] == 0x00007F, "fit stretched smaller: %06X, want the mean 00007F", f ? f[0] : 0);
+        free(f);
+        f = gui_picture_fit(two, 2, 1, GUI_PIC_ZOOM, 4, 4, K);
+        CHECK(f && f[0] == K && f[3] == K && f[4] == A && f[5] == A && f[6] == B && f[7] == B && f[8] == A
+              && f[12] == K && f[15] == K, "fit zoomed: rows %06X %06X %06X %06X", f ? f[0] : 0, f ? f[4] : 0,
+              f ? f[8] : 0, f ? f[12] : 0);
+        free(f);
+        f = gui_picture_fit(tall, 1, 2, GUI_PIC_COVER, 4, 2, K);
+        CHECK(f && f[0] == A && f[3] == A && f[4] == B && f[7] == B, "fit covering: %06X %06X", f ? f[0] : 0,
+              f ? f[4] : 0);
+        free(f);
+
+        pw = gui_window("pictures", 400, 120, 0);
+        gnd = gui_new(pw->root, &ground_class, sizeof *gnd);   /* (fills its ground 123456h, its children in a row) */
+        tile = gui_vbox(gnd, 0, 0);
+        gui_size(tile, 12, 6);
+        st4 = gui_own_style(tile);
+        CHECK(gui_style_picture(st4, four, 4, 2, GUI_PIC_TILE) == 0 && gui_style_picture(st4, four, 0, 2, 1) == -1
+              && gui_style_picture(st4, four, 4, 2, GUI_PIC_COVER + 1) == -1
+              && gui_style_picture(st4, four, 4, 2, 0) == -1 && gui_style_picture(st4, four, 16385, 1, 1) == -1,
+              "picture: a size or layout refused, or a bad one taken");
+        cen = gui_vbox(gnd, 0, 0);
+        gui_size(cen, 20, 10);
+        st4 = gui_own_style(cen);
+        gui_style_picture(st4, four, 4, 2, GUI_PIC_CENTRE);
+        gui_style_colour(st4, GLOS_ROLE_FACE, K);       /* (its face round the picture) */
+        str = gui_vbox(gnd, 0, 0);
+        gui_size(str, 20, 10);
+        gui_style_picture(gui_own_style(str), two, 2, 1, GUI_PIC_STRETCH);
+        zoom = gui_vbox(gnd, 0, 0);
+        gui_size(zoom, 30, 10);
+        st4 = gui_own_style(zoom);
+        gui_style_picture(st4, two, 2, 1, GUI_PIC_ZOOM);
+        gui_style_colour(st4, GLOS_ROLE_FACE, K);
+        cov = gui_vbox(gnd, 0, 0);
+        gui_size(cov, 10, 10);
+        gui_style_picture(gui_own_style(cov), three, 3, 1, GUI_PIC_COVER);
+        glass = gui_vbox(gnd, 0, 0);            /* (centred and transparent: the parent's ground round it) */
+        gui_size(glass, 20, 10);
+        st4 = gui_own_style(glass);
+        gui_style_picture(st4, four, 4, 2, GUI_PIC_CENTRE);
+        gui_style_transparent(st4, 1);
+        for (x = 0; x < 64 * 64; x++)
+            big[x] = (unsigned)x * 0x010203u & 0xFFFFFF;
+        tbig = gui_vbox(gnd, 0, 0);
+        gui_size(tbig, 70, 10);
+        gui_style_picture(gui_own_style(tbig), big, 64, 64, GUI_PIC_TILE);
+        pb = gui_button(gnd, "Pic", NULL, 0);   /* (a button: its face left to the picture) */
+        gui_style_picture(gui_own_style(pb), green, 1, 1, GUI_PIC_STRETCH);
+        pl = gui_label(gnd, "P");               /* (a padded label with a line: the picture over its padding) */
+        st4 = gui_own_style(pl);
+        gui_style_border(st4, GUI_BORDER_LINE);
+        gui_style_padding(st4, 3, 3, 3, 3);
+        gui_style_colour(st4, GLOS_ROLE_LINE, 0xFF00FF);
+        gui_style_picture(st4, cyan, 1, 1, GUI_PIC_STRETCH);
+        memset(&gui_style_stats, 0, sizeof gui_style_stats);
+        gui_show(pw, 1);                        /* (drawn: the copies made) */
+
+        x = tile->r.x, y = tile->r.y;
+        CHECK(tile->r.w == 12 && tile->r.h == 6 && px_at(pw, x, y) == A && px_at(pw, x + 4, y) == A
+              && px_at(pw, x + 5, y + 1) == C && px_at(pw, x + 9, y + 3) == C && px_at(pw, x + 11, y + 5) == A,
+              "tiled: %dx%d, %06X %06X %06X", tile->r.w, tile->r.h, px_at(pw, x + 4, y), px_at(pw, x + 5, y + 1),
+              px_at(pw, x + 9, y + 3));
+        x = tbig->r.x, y = tbig->r.y;
+        CHECK(!tbig->ext->pic && px_at(pw, x + 3, y + 2) == big[2 * 64 + 3] && px_at(pw, x + 64, y) == big[0]
+              && px_at(pw, x + 65, y + 1) == big[64 + 1], "tiled 64 square: a block %p, %06X %06X",
+              (void *)tbig->ext->pic, px_at(pw, x + 64, y), px_at(pw, x + 65, y + 1));
+        x = cen->r.x, y = cen->r.y;
+        CHECK(px_at(pw, x, y) == K && px_at(pw, x + 19, y + 9) == K && px_at(pw, x + 7, y + 4) == K
+              && px_at(pw, x + 8, y + 4) == A && px_at(pw, x + 11, y + 5) == A && px_at(pw, x + 12, y + 5) == K,
+              "centred: corner %06X, picture %06X %06X", px_at(pw, x, y), px_at(pw, x + 8, y + 4),
+              px_at(pw, x + 11, y + 5));
+        x = str->r.x, y = str->r.y;
+        CHECK(px_at(pw, x, y) == A && px_at(pw, x + 9, y + 9) == A && px_at(pw, x + 10, y) == B
+              && px_at(pw, x + 19, y + 9) == B, "stretched: %06X %06X", px_at(pw, x + 9, y + 9), px_at(pw, x + 10, y));
+        x = zoom->r.x, y = zoom->r.y;
+        CHECK(px_at(pw, x + 4, y) == K && px_at(pw, x + 5, y) == A && px_at(pw, x + 14, y + 9) == A
+              && px_at(pw, x + 15, y) == B && px_at(pw, x + 24, y + 9) == B && px_at(pw, x + 25, y + 5) == K,
+              "zoomed: bar %06X, picture %06X %06X, bar %06X", px_at(pw, x + 4, y), px_at(pw, x + 5, y),
+              px_at(pw, x + 24, y + 9), px_at(pw, x + 25, y + 5));
+        x = cov->r.x, y = cov->r.y;
+        CHECK(px_at(pw, x, y) == B && px_at(pw, x + 9, y + 9) == B, "covering: %06X %06X, want its middle's",
+              px_at(pw, x, y), px_at(pw, x + 9, y + 9));
+        x = glass->r.x, y = glass->r.y;
+        CHECK(px_at(pw, x, y) == 0x123456 && px_at(pw, x + 8, y + 4) == A, "centred, transparent: %06X %06X",
+              px_at(pw, x, y), px_at(pw, x + 8, y + 4));
+        y = pb->r.y + pb->r.h / 2;
+        CHECK(px_at(pw, pb->r.x + 4, y) == B, "a button's ground: %06X, not its picture's", px_at(pw, pb->r.x + 4, y));
+        o = &pl->ext->outer;
+        CHECK(px_at(pw, o->x, o->y + 2) == 0xFF00FF && px_at(pw, o->x + 1, o->y + 1) == 0x00FFFF
+              && px_at(pw, o->x + o->w - 2, o->y + o->h - 2) == 0x00FFFF,
+              "padded label: line %06X, padding %06X", px_at(pw, o->x, o->y + 2), px_at(pw, o->x + 1, o->y + 1));
+
+        CHECK(gui_style_stats.copies == 6 && str->ext->pic && str->ext->pic_w == 20 && zoom->ext->pic_w == 30
+              && pl->ext->pic && tile->ext->pic && tile->ext->pic_w == 64 && tile->ext->pic_h == 64 && !cen->ext->pic,
+              "copies: %u (want 6: tiled into a block 64 square, stretched, zoomed, covering, the button, the label), "
+              "the block %dx%d, centred %p", gui_style_stats.copies, tile->ext->pic_w, tile->ext->pic_h,
+              (void *)cen->ext->pic);
+        redraw_all(pw);                         /* (drawn again: the copies kept) */
+        CHECK(gui_style_stats.copies == 6, "drawn again: %u copies, want the 6 kept", gui_style_stats.copies);
+        gui_size(str, 24, 10);                  /* (its size changed: its copy made again, the others kept) */
+        gui_step(0);
+        redraw_all(pw);
+        x = str->r.x, y = str->r.y;
+        CHECK(gui_style_stats.copies == 7 && str->ext->pic_w == 24 && px_at(pw, x + 11, y) == A
+              && px_at(pw, x + 12, y) == B && px_at(pw, x + 23, y) == B, "resized: %u copies (want 7), %d wide",
+              gui_style_stats.copies, str->ext->pic_w);
+        gui_style_picture(gui_own_style(str), two, 2, 1, GUI_PIC_STRETCH);    /* (given again: made again) */
+        gui_step(0);
+        CHECK(gui_style_stats.copies == 8, "given again: %u copies, want 8", gui_style_stats.copies);
+
+        gui_theme.flags |= GLOS_THEME_CONTRAST;         /* a contrast theme: given way, the button's face again */
+        gui_style_rebase();
+        redraw_all(pw);
+        y = pb->r.y + pb->r.h / 2;
+        CHECK(px_at(pw, pb->r.x + 4, y) == face && !pb->ext->pic && px_at(pw, str->r.x, str->r.y) == 0x123456,
+              "contrast: the button %06X (want its face %06X), the box %06X", px_at(pw, pb->r.x + 4, y), face,
+              px_at(pw, str->r.x, str->r.y));
+        gui_theme.flags &= ~(unsigned)GLOS_THEME_CONTRAST;
+        gui_style_rebase();
+        redraw_all(pw);
+        CHECK(px_at(pw, pb->r.x + 4, y) == B, "contrast gone: the button %06X", px_at(pw, pb->r.x + 4, y));
+        gui_style_picture(gui_own_style(pb), NULL, 0, 0, 0);    /* (none: its face, its copy let go of) */
+        redraw_all(pw);
+        CHECK(px_at(pw, pb->r.x + 4, y) == face && !pb->ext->pic, "no picture: the button %06X",
+              px_at(pw, pb->r.x + 4, y));
+        CHECK(theme_is_base(), "after the pictures: not the theme's");
+        gui_close(pw);
     }
 
     gui_close(win);
