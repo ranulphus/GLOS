@@ -527,7 +527,14 @@ int agent_app_status(void *app, u32 seq, u32 *state, u32 *code, u32 *nout, u32 *
     *code = code_of(j);
     *nout = ring_used(&j->out[0]);
     *nerr = ring_used(&j->out[1]);
-    *ticks = !j->t_start ? 0 : (j->t_end ? j->t_end : timer_ticks()) - j->t_start;
+    {                                           /* (t_start is timer_ticks() | 1: read in its own tick it can be one
+                                                   ahead, and now - t_start wrapped to 0xFFFFFFFF: services.c then
+                                                   took a job run a moment ago for 20 s with no app, and refused the
+                                                   service before its program had started; ROSS's #90 gate, apps
+                                                   svc-at-start, 2026-12-14) */
+        s32 d = !j->t_start ? 0 : (s32)((j->t_end ? j->t_end : timer_ticks()) - j->t_start);
+        *ticks = d < 0 ? 0 : (u32)d;
+    }
     return 0;
 }
 
