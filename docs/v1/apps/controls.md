@@ -2,7 +2,7 @@
 
 **New in v1** (docs/v1/toolkit-parity-plan.md section 7; built as its step P1, 2026-12-14). Every widget of GLOS's
 toolkit on show, live: the SDK's living reference and a golden test of the whole toolkit. The app is `apps/controls`
-(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c and dialogs.c the pages). Its name is
+(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c, dialogs.c and styles.c the pages). Its name is
 one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Controls (toolkit reference)" and
 "Control Panel".
 
@@ -28,6 +28,7 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
   | Wizard | three pages, their steps down the left, Next held back until a name is typed |
   | Dialogs | each standard dialog from a button: message, question, with a check box, a line to type, a password, Open, Save As, a folder, font, colour, Find, Print, About, a tour, background work with its dialog |
   | Menus and bars | a window of its own with a menu bar (ticks, a group's dot, a submenu), a toolbar of commands and a status bar of sections; a pop-up menu; a field's own context menu |
+  | Styles (parity plan S1) | labels a size step from the theme's text size and in other faces, two buttons sharing a style by the theme's roles (Next Roles changes it: both follow), a button and a field in colours of their own (given way in Synthwave), a panel whose face, text and font its check box and button inherit |
 
 - **Each page in three parts:** the widgets, live; under them a property grid of the one chosen in "Properties of"
   (its properties as resource files have them, `gui_props_fill`; a widget of a class no resource file describes has
@@ -48,13 +49,14 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
     CONTROLS [PAGE] [-today YYYYMMDD]
 
 PAGE: the page to start at (buttons, text, numbers, lists, tabs, rich, code, terminal, canvas, meters, calendar,
-props, wizard, dialogs, menus). `-today`: the calendar's and the date field's today (the scripts', so that their
+props, wizard, dialogs, menus, styles). `-today`: the calendar's and the date field's today (the scripts', so that their
 pictures are the same every day). What the widgets tell it goes to standard output as `CONTROLS ...` lines.
 
 ## Pages to come
 
 Each later step of the parity plan adds its page with its widgets: templates and checks (V2, V3), the editable
-grid (G1-G3), binding (B1-B3), MDI (M2), styles (S1-S4), owner-drawn items (S5), the rich-text editor (R4).
+grid (G1-G3), binding (B1-B3), MDI (M2), styles' borders, pictures and buttons (S2-S4; their colours and fonts
+came with S1), owner-drawn items (S5), the rich-text editor (R4).
 
 ## CPU floor
 
@@ -64,9 +66,10 @@ A 486DX2 (the toolkit's).
 
 - **Host GUI scripts** (`make gui-goldens`, at 8, 16 and 32 bits), a page each by keys first: controls-buttons,
   -text, -numbers, -lists, -tabs, -rich, -code, -terminal, -canvas, -meters, -calendar, -props, -wizard, -dialogs,
-  -menus; and controls-find (Find and `gui_reveal`: a folded split, a scrolling page, a hidden widget). Each checks
+  -menus, -styles (the page at both text sizes beside the normal one and in the four themes, font smoothing on);
+  and controls-find (Find and `gui_reveal`: a folded split, a scrolling page, a hidden widget). Each checks
   what the app said (`said`, `expect`) beside its pictures; the Buttons, Text and Numbers scripts change
   properties in the grid; Copy Code's text is read back from the clipboard.
 - **Host test** (tests/host/reveal_test.c, `make host-test`): `gui_reveal` on a hidden page in a folded split at the
-  foot of a scrolling area; gui_widget's ext made and freed.
+  foot of a scrolling area; gui_widget's ext made and freed. tests/host/style_test.c: styles' scopes (S1).
 - **Loop A:** the native GUI suite plays the scripts on every machine (CONTROLS is one of NATIVE_APPS).

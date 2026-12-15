@@ -1249,3 +1249,110 @@ run).
   place to grow them.
 - **The three parts at 640 by 480** are tight: the code is narrow, and the widgets' part scrolls on the taller pages
   (Buttons, Text, Lists, Tabs, Dialogs, Menus). A page may fold the grid and the code away (End on the bar).
+
+## As built (S1 styles, 2026-12-14)
+
+Step S1 on branch styles-s1 (from parity-p1). Styles as objects, put in force by scopes: colours by role and fonts by
+step. sdk/gui/style.c (the styles, the scopes' stack, the sweep), fonts.c (a scope's fonts and their smoothing),
+core.c (where scopes are entered and set aside); docs/v1/toolkit-2.md, "Styles".
+
+**The API** (gui.h's "styles"; each a new function, exports.list 1.0):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_style` | (opaque) abi.txt's `struct gui_style opaque` |
+| `gui_style_new()`, `gui_style_ref(s)`, `gui_style_unref(s)` | (new function) |
+| `gui_style_colour(s, role, value)`: a colour, `GUI_STYLE_ROLE(r)`, or `GFX_NONE` (the theme's again); -1 refused | (new function) |
+| `gui_style_font(s, face, size)`: `GUI_FONT_SANS`, `_BOLD`, `_MONO` or `GUI_FONT_THEME`; `GUI_SIZE_STEP(-1..+2)` | (new function) |
+| `gui_set_style(w, s)` (NULL: none), `gui_own_style(w)` | (new function) |
+| `gui_theme_base()`: the theme's look, for other threads | (new function) |
+| `struct gui_ext` (guiint.h): `style`, `gen`, `swept` | the toolkit's own (opaque to apps, `gui_widget`'s `ext`) |
+
+`GUI_STYLE_ROLE`, `GUI_SIZE_STEP` and `GUI_FONT_THEME` are macros. imports.list gained `puts` (1.0): the once-said
+line on the app's output (the toolkit had no way to write there).
+
+**The conditions, as met:**
+
+1. **The stack:** 16 entries, 256 saved colours, 8 saved font states (`cur[]`, the three pointers, the smoothing
+   list), each scope saving only the roles it writes (a mask) and the fonts when it writes a font; restored in
+   reverse. The last entry, 32 colours and a font state are kept for a base entry, so the theme's look can always be
+   put in force; a scope that would go past them gets it, and the toolkit says once on the app's output "GUI styles:
+   scopes nested past their stack ...". style_test nests twenty styled boxes: the canvas at the bottom drawn in the
+   theme's look, the theme as it was after.
+2. **The boundaries:** `gui_send`, `gui_step` and `gui_modal` push a base entry (the theme's values over every field
+   the entries below wrote, the theme's fonts) and pop it on return: the app's `on` functions, its idle functions,
+   a dialog's loop see the theme exactly, and the class's scope is back after (style_test: a button's `on`, an idle
+   function in `gui_step` and in `gui_modal`, both opened from a styled canvas's event). `redraw` draws from a base
+   entry too (a pop-up shown from a class's event). A canvas's draw and event functions see the styled look. In
+   docs/v1/toolkit-2.md, "Styles".
+3. **Threads:** `gui_theme_base()` (a copy the toolkit keeps, written when the theme is read, under the lock). Each
+   push and pop is written under `gui_libc_hook` (glos_libc_lock in a program with tasks). On the host a push from
+   a thread other than the first stops the program (`glos_self`, the shim's). The audit: every `gui_task_start` in
+   apps/, sdk/gui and GUITEST (17 work functions) and their callees in their own files, four calls deep: none reads
+   `gui_theme`, a role's colour, `gui_font`, `gui_bold`, `gui_mono` or a metric (GUI_SB, GUI_BTN_H ...).
+4. **Generations:** a style's `gen` (and `fgen`, its font's last change) bumps at each change, and with it
+   `gui_style_epoch`. `redraw` sweeps a window once an epoch, before its layout and drawing: each widget whose
+   recorded generation differs is damaged, and the window laid out again if the font changed. A scope entered for
+   a widget whose generation differs (draw_tree, gui_measure, gui_place, an event) asks for the sweep again.
+   style_test: two widgets sharing a style both drawn again in its new colour; a widget's own style a copy; the
+   counts keep a style while a widget has it.
+5. **The cost:** draw_tree tests `w->ext && w->ext->style`; `gui_measure`, `gui_place` and `gui_event_to` test
+   `gui_style_live` (styled widgets and scopes in force: 0 with no style); `redraw` tests `gui_style_epoch`, and
+   `gui_send` and `gui_step` call `gui_scope_base` (two stores and the test). style_test: a window of 200 widgets
+   drawn with no style anywhere, and again with styles in another window: no scope entered, nothing pushed.
+   **Measured** (the host: the dev container, one CPU, Files at 16 bits on C:\BIG, 3,040 entries in the details
+   view, its window 540 by 330; the user and system CPU of the whole run, the least of seven, base and S1 taken in
+   turn; starting and listing alone 0.007 s):
+
+   | 1,000 times | parity-p1 | S1 | parity-p1 with 5.2 KB of code never called where style.o links | S1, style.o linked last |
+   |---|---|---|---|---|
+   | drawn whole (a theme event: laid out and drawn again) | 0.590 s | 0.600 s | 0.603 s | 0.600 s |
+   | scrolled a page (PgDn, PgUp) | 0.590 s | 0.598 s | 0.602 s | 0.598 s |
+
+   S1's 1.4-1.7% is the code's layout, not its tests: the base with dead code in style.o's place is slower than S1.
+   The tests are a compare a widget in a pass. Loop A's measure (`glos desk bench`'s way) wasn't taken: this step
+   ran no Loop A.
+
+**Fonts:** a scope with a font writes `cur[0..2]` with the face and size (the face's bold, mono) and, with a face
+given, points `gui_font`, `gui_bold` and `gui_mono` at them; the smoothing list (`gfx_smooth`, matched by the font's
+pointer) is switched to one built in the entry for those fonts. SMOOTH.DAT's coverage of a size is read when first
+wanted and kept (`cov[size][face]`); a change of the theme's size frees the other sizes' when no scope is in force.
+style_test draws "Ag" one size up by a style and at the theme's large size: the same pixels, smoothed.
+
+**Controls' Styles page** (apps/controls/styles.c, `/* CONTROLS: styles */`): labels a step down, the theme's, up one
+and up two, in bold and in mono up one; Next Roles and Sharing share a style by the theme's roles (MARK and its
+text), Next Roles stepping it to CHOSEN and DARK (both follow); a button and a field in colours of their own
+(993333h and white; FFFFCCh and 003366h, the palette's cube); a panel (DARK, CHOSEN_TEXT, bold) whose label, check
+box and button inherit it. tests/gui/controls-styles.txt, font smoothing on: the page, the shared style changed, the
+check box ticked by its letter (its `on` in the theme's look), the large and the small text, the four themes (roles
+follow, own colours stay, given way in Synthwave), back to the first picture (`same`). 30 pictures. Controls has 16
+pages and 76 widgets (controls-buttons.txt's count changed).
+
+**What the plan got wrong or left open:**
+
+- **`gui_style_free`** (the calls' table) is `gui_style_unref`: condition 4's counts replaced it.
+- **"+2" is the large size** from the normal one (three bitmap sizes: a step is kept within them). The Calculator's
+  "two steps larger" is distinct from one step only with R1's scaled fonts.
+- **What is inherited** was "font, text and face colours": S1 takes the font, FACE, FACE_TEXT and DIM (a panel's
+  ground, its text and its greyed text). A field's ground and text, the accent and the chosen colours stay the
+  styled widget's own, as WinForms' TextBox keeps its BackColor.
+- **Only drawing separates them.** In `gui_measure`, `gui_place` and events a widget entered from its parent's scope
+  sees the parent's other roles too (its scope is in force there): colours aren't measured and events don't draw,
+  and the font is inherited anyway. draw_tree puts the parent's ambient part alone in force for its children.
+- **A box filled its ground only with `bg`** (no public setter): a box whose style sets FACE now fills it, or a
+  styled panel would show nothing of its face.
+- **"theme_read writes only the base"** needs more than that: a theme read while a scope is set aside (a dialog
+  opened from a class's event) would be undone as the scopes pop. `gui_style_rebase` gives each role's lowest saved
+  value (and the lowest font entry's) the new theme's (style_test checks it).
+- **Labels keep the font they were made with** (`gui_font` then: `&cur[2]` under a mono theme). A style's size
+  reaches them (it writes `cur[]`); its face doesn't, under a mono theme. And `gui_fonts_apply` keeps the faces when
+  only the theme's face changes at run time (Classic to Terminal keeps sans: theme-change.txt's "dark" shows it).
+  Neither changed here (pictures would); for a later look.
+- **The lock** is held for each push and pop in a program with tasks: a scope waits while a task is inside the C
+  library (a read). Not measured.
+- **Controls' page list grows** with each step's page: the other Controls scripts' pictures change by its new entry
+  (and controls-buttons' start line by the count). Every other golden is unchanged: of the 2,190 pictures parity-p1
+  makes, 2,055 are byte for byte the same; 129 are Controls', each different only in the 53 by 15 pixels where the
+  list's sixteenth entry (Styles, its icon and name) is drawn; 6 are grip.txt's, whose Files list shows its files'
+  times (the test drive's copy, made at each run: 23:05 in the base's run, 23:58 in this one). The final run, past
+  midnight, had disks.txt's 12 different too, by their files' dates alone (2026-12-15).
