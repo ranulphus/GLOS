@@ -1071,6 +1071,7 @@ struct store {
     struct hc *h;
     struct msc m;
     char where[32];                     /* its letters, as vdos_disk_attach said them ("D: E:") */
+    u8 fails, dead;                     /* transfers failed running (each after the transport's 5 s); given up */
 };
 static struct store stores[MAX_STORE];
 static u32 store_next;
@@ -1362,6 +1363,8 @@ static void irq_start(void)
 /* One piece, n bytes (at most BULK_BUF) from or into the block's buffer: 0 (got: the bytes moved; a short IN
    packet ends it early), MSC_STALL, or -1 (another error, or nothing for five seconds). The endpoint's toggle
    moves on by the packets done. */
+static u32 relinks;                             /* the bulk QH's stale element put right (uhci_bulk) */
+
 /* A bulk transfer out of time (5 s) with a TD still active and no error (the T42's full-speed stick, 2026-12-15:
    sustained 4 KB writes, ten of these, 5 s each): the TD it stopped at, the QH's element, the controller's state and
    the device's root port, the first few times. A TD still active with its error count whole and the QH's element on
@@ -1373,17 +1376,32 @@ static void bulk_stuck(struct hc *h, struct usb_dev *d, int in, u32 i, u32 cnt, 
     u32 c = i < cnt ? h->td_bulk[i].ctrl : 0, tok = i < cnt ? h->td_bulk[i].token : 0, f0, f1;
     if (said >= 12)
         return;
-    said++;
+    said++;                                     /* (relinks: the stale elements put right so far, above) */
     f0 = inw((u16)(h->io + FRNUM)) & 0x7FF;
-    f1 = inw((u16)(h->io + FRNUM)) & 0x7FF;     /* (a few microseconds later: the same frame, as a rule) */
+    {                                           /* (the second 2 ms or more later: a frame number standing is a stopped
+                                                   schedule, the same one read twice a moment apart is not) */
+        u32 t = timer_ticks();
+        while (timer_ticks() - t < 3)
+            (void)inb(0x80);
+    }
+    f1 = inw((u16)(h->io + FRNUM)) & 0x7FF;
     kprintf("GLOS-USB bulk-stuck hc=%s addr=%u %s td=%u/%u done=%u moved=%u ctrl=%08x (act=%u cerr=%u actlen=%u) "
-            "token=%08x elem=%08x td_phys=%08x sts=%04x cmd=%04x frnum=%03x,%03x port=%u hub=%u.%u portsc=%04x\n",
+            "token=%08x elem=%08x td_phys=%08x sts=%04x cmd=%04x frnum=%03x,%03x port=%u hub=%u.%u portsc=%04x "
+            "relinks=%u\n",
             h->ops->name, d->addr, in ? "in" : "out", i, cnt, done, moved, c, (c & UHCI_TD_ACTIVE) != 0,
             (c >> 27) & 3, UHCI_TD_ACTLEN(c), tok, h->qh_bulk->elem, i < cnt ? BPHYS(h, &h->td_bulk[i]) : 0,
             inw((u16)(h->io + USBSTS)), inw((u16)(h->io + USBCMD)), f0, f1, d->port, d->parent, d->hport,
-            !d->parent && d->port ? port_read(h, d->port - 1) : 0);
+            !d->parent && d->port ? port_read(h, d->port - 1) : 0, relinks);
 }
 
+/* (2026-12-15) The bulk QH's element found terminated with a TD of ours still active, and pointed at it again. The
+   controller writes a TD's status back before it writes the QH's element (the TD's link), and a transfer ends here as
+   soon as its last TD's status says so: the next one's TDs linked at once could have the previous one's element
+   write-back (its last TD's link, T) land after them, the QH stopped with them never run (the T42's ICH4 under a
+   stick's sustained 4 KB writes, ROSS's capture: `in td=0/8 done=0 ... elem=00000001`, then a 5 s timeout; QEMU
+   writes both at once). The element is read before the TD: the controller terminates it only after that TD's
+   status is written, so an element seen terminated with the TD read active after it is the stale one, never this
+   TD's own end. Linux's uhci-hcd fixes a stopped QH likewise (a behaviour reference only). */
 static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
 {
     u32 maxp = in ? d->ep_bin_maxp : d->ep_bout_maxp, ep = (u32)(in ? d->ep_bin : d->ep_bout) & 0xF;
@@ -1415,6 +1433,13 @@ static int uhci_bulk(struct hc *h, struct usb_dev *d, int in, u32 n, u32 *got)
         }
         if (end || done == cnt)
             break;
+        {                                       /* (the QH's element first, then the TD: see below) */
+            u32 e = h->qh_bulk->elem;
+            if ((e & UHCI_LP_T) && (h->td_bulk[done].ctrl & UHCI_TD_ACTIVE)) {
+                h->qh_bulk->elem = BPHYS(h, &h->td_bulk[done]);
+                relinks++;
+            }
+        }
         if (timer_ticks() - t0 > 5 * 1024) {
             bulk_stuck(h, d, in, i, cnt, done, moved);
             r = -1;
@@ -1438,6 +1463,8 @@ static int st_bulk(void *ctx, int in, void *buf, u32 len, u32 *got)
     *got = 0;
     if (!s->used || !d->used || d->store != (u8)(s - stores + 1))
         return -1;                              /* (it has gone) */
+    if (s->dead)
+        return -1;                              /* (given up: below) */
     take_lock(&h->bulk_busy, &h->bulk_q);
     while (done < len) {
         u32 n = len - done < BULK_BUF ? len - done : BULK_BUF, g = 0;
@@ -1452,6 +1479,19 @@ static int st_bulk(void *ctx, int in, void *buf, u32 len, u32 *got)
     }
     give_lock(&h->bulk_busy, &h->bulk_q);
     *got = done;
+    /* (2026-12-15) A stick whose transfers fail three times running (no answer in the transport's 5 s, each time
+       after the reset recovery) is given up: its commands fail at once from then on, so GLOS's DOS reports the drive
+       not ready instead of retrying for ever with the system VM inside INT 13h meanwhile (the T42's full-speed stick,
+       ROSS's capture: 1564 writes, a 10-minute COPY, the VM wedged until the stick was pulled). Pulled and put back,
+       it is a new stick. A stall is an answer, not a failure. */
+    if (r == 0 || r == MSC_STALL)
+        s->fails = 0;
+    else if (++s->fails >= 3 && !s->dead) {
+        char b[16];
+        s->dead = 1;
+        kprintf("GLOS-MSC port=%s given-up failures=%u commands=%u resets=%u (pull it out and put it back)\n",
+                loc(d, b), s->fails, s->m.commands, s->m.resets);
+    }
     return r;
 }
 
@@ -1459,6 +1499,8 @@ static int st_clear_halt(void *ctx, int in)
 {
     struct store *s = ctx;
     struct usb_dev *d = &dev[s->dev_i];
+    if (s->dead)
+        return -1;
     u8 setup[8] = { 0x02, 0x01, 0, 0, 0, 0, 0, 0 };     /* CLEAR_FEATURE(ENDPOINT_HALT) to the endpoint */
     u32 status = 0;
     setup[4] = in ? d->ep_bin : d->ep_bout;
@@ -1475,6 +1517,8 @@ static int st_reset(void *ctx)
     struct usb_dev *d = &dev[s->dev_i];
     u8 setup[8] = { 0x21, 0xFF, 0, 0, 0, 0, 0, 0 };     /* Bulk-Only Mass Storage Reset, to the interface */
     u32 status = 0;
+    if (s->dead)
+        return -1;                              /* (given up: st_bulk) */
     setup[4] = d->ifnum;
     return control(s->h, d->addr, d->maxp0, d->low, setup, 0, 0, &status);
 }
@@ -2003,8 +2047,11 @@ static void uhci_leave(struct hc *h)
 
 static u32 uhci_stat(struct hc *h, char *b, u32 room)
 {
-    return (u32)ksnprintf(b, room, "uhci %02x:%02x.%u io=%x ports=%u frame=%u\n", h->pci->bus, h->pci->dev, h->pci->fn,
-                          h->io, h->ports, inw((u16)(h->io + FRNUM)) & 0x7FF);
+    u32 n = (u32)ksnprintf(b, room, "uhci %02x:%02x.%u io=%x ports=%u frame=%u\n", h->pci->bus, h->pci->dev,
+                           h->pci->fn, h->io, h->ports, inw((u16)(h->io + FRNUM)) & 0x7FF);
+    if (relinks && n && n < room)               /* (the bulk QH's stale elements put right: all UHCIs', if any) */
+        n += (u32)ksnprintf(b + n - 1, room - n + 1, " relinks=%u\n", relinks) - 1;
+    return n;
 }
 
 static u32 uhci_detail(struct hc *h, char *b, u32 room)
