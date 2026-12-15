@@ -734,9 +734,12 @@ def run(name, args, background=False, own_shell=False):
 # GLOS's files in C:\TEST, its folder on a case's native disk (native_args): the kernel, and GLOS's own COMMAND.COM
 # beside it (S4c). No GLOS.EXE: the native disk's loader is GLOSLDR.SYS, and a reference run with no GLOS in it (on
 # Loop A's own DOS, which RetroGPU's run.py fills from these lists) needs none (hosted mode's end, step 7b).
-GLOS_FILES_DOS = ["--file", "build/kernel/GLOSK.BIN=/TEST/GLOSK.BIN"]     # (the kernel alone: a glosshell case's,
-GLOS_FILES = GLOS_FILES_DOS + ["--file", "build/glos/COMMAND.COM=/TEST/COMMAND.COM"]    # COMMAND.COM added by
-                                                                                        # native_args's own_shell)
+# (2026-12-15, the shared toolkit's S2) The toolkit's library, GUI.SHL, beside the kernel: GLOS's folder is where
+# MODULES' MAP reads it (kernel/dpmi/shlib.c: vm_glos_home(), C:\TEST here; install.py's list gains it beside
+# FONTS.DAT at the plan's step S8), so every case's GLOS can map it (APITEST's before() does; the shlib suite's).
+GLOS_FILES_DOS = ["--file", "build/kernel/GLOSK.BIN=/TEST/GLOSK.BIN",     # (the kernel and the toolkit alone: a
+                  "--file", "build/sdk/GUI.SHL=/TEST/GUI.SHL"]              # glosshell case's, COMMAND.COM added by
+GLOS_FILES = GLOS_FILES_DOS + ["--file", "build/glos/COMMAND.COM=/TEST/COMMAND.COM"]    # native_args's own_shell)
 GLOS_API = "%s.%s" % tuple(re.search(r"#define GLOS_%s (\d+)" % w, open(os.path.join(ROOT, "include/glos/api.h")).read()).group(1)
                            for w in ("MAJOR", "MINOR"))     # (the shell's VER says it)
 MGA_DOS = os.path.join(MGA, "build/ow/dos")

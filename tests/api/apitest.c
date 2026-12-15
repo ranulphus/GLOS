@@ -97,9 +97,10 @@ static void check(const char *name, int ok, const char *fmt, ...)
 
 /* (2.32) MODULES, for any program (pre: "" or a machine's "m-"): INFO; MAP's refusals of a bad name, of limits
    short of the window, of a window that isn't free (a block of the program's own in it); then MAP itself: no
-   GUI.SHL in GLOS's folder (Loop A until the shared toolkit's S1), GLOS_E_NOT_FOUND through the program's own DOS;
-   with one, the library mapped, a second MAP refused, and its code refused as a GLOS call's buffer, unchanged. The
-   level-2 and 16-bit refusals need a child or a 16-bit program: the shlib suite's. */
+   GUI.SHL in GLOS's folder, GLOS_E_NOT_FOUND through the program's own DOS; with one (Loop A's images have
+   build/sdk/GUI.SHL in GLOS's folder since S2's tests: jobs.py's GLOS_FILES), the library mapped, a second MAP
+   refused, and its code refused as a GLOS call's buffer, unchanged. The level-2 and 16-bit refusals need a child or
+   a 16-bit program: the shlib suite's. */
 static void modules_case(const char *pre)
 {
     struct glos_mod_info in;
@@ -107,14 +108,17 @@ static void modules_case(const char *pre)
     __dpmi_meminfo mi;
     unsigned long base = 0, cs_limit = __dpmi_get_segment_limit(_my_cs());
     char name[40];
-    int ri, r1, r2, r3, near;
+    int ri, r1, r2, r3, near, file;
 
     memset(&in, 0, sizeof in);
     in.size = sizeof in;
     strcpy(in.name, "gui");                     /* (any case: GUI.SHL) */
     ri = glos_call(GLOS_MOD_INFO, &in);
     snprintf(name, sizeof name, "%smod-info", pre);
-    check(name, ri == GLOS_E_NOT_FOUND || (ri == 0 && (in.flags & GLOS_MODF_FILE) && in.major >= 1 && in.code > 0),
+    file = ri == 0 && (in.flags & GLOS_MODF_FILE);  /* (no file but a copy in memory: LOADED alone, its users') */
+    check(name, ri == GLOS_E_NOT_FOUND || (ri == 0 && in.major >= 1 && in.code > 0
+                                           && (file || (in.flags == GLOS_MODF_LOADED && in.users > 0
+                                                        && in.copies >= 1))),
           "r=%d flags=%x ver=%u.%u code=%u users=%u copies=%u", ri, in.flags, in.major, in.minor, in.code, in.users,
           in.copies);
     memset(&m, 0, sizeof m);
@@ -146,11 +150,11 @@ static void modules_case(const char *pre)
     check(name, near && r2 == 0 && r1 == GLOS_E_REFUSED, "near=%d 0504h=%d r=%d at=%lx", near, r2, r1, mi.address);
     r1 = glos_call(GLOS_MOD_MAP, &m);
     snprintf(name, sizeof name, "%smod-map", pre);
-    check(name, ri == 0 ? r1 == 0 && m.at == GLOS_MOD_AT && m.data_at == GLOS_MOD_AT + 0x200000u
-                          && m.have_major == in.major
-                        : r1 == GLOS_E_NOT_FOUND, "r=%d info=%d at=%x data_at=%x have=%u.%u", r1, ri, m.at, m.data_at,
-          m.have_major, m.have_minor);
-    if (ri == 0 && r1 == 0) {                   /* (a GUI.SHL there: mapped now, for the program's life) */
+    check(name, file ? r1 == 0 && m.at == GLOS_MOD_AT && m.data_at == GLOS_MOD_AT + 0x200000u
+                       && m.have_major == in.major
+                     : r1 == GLOS_E_NOT_FOUND, "r=%d info=%d at=%x data_at=%x have=%u.%u", r1, ri, m.at, m.data_at,
+          m.have_major, m.have_minor);           /* (MAP reads the file's header: a copy in memory alone isn't mapped) */
+    if (file && r1 == 0) {                      /* (a GUI.SHL there: mapped now, for the program's life) */
         unsigned char was[64], is[64];
         struct glos_version *v = (struct glos_version *)GLOS_MOD_AT;     /* (the library's code: read-only, shared) */
 
@@ -4523,6 +4527,15 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
+    if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:
+                                                       INFO and MAP with GUI.SHL in GLOS's folder, as before() has
+                                                       them */
+        modules_case("");
+        snprintf(line, sizeof line, "HX-APITEST done pass=%d fail=%d\r\n", pass, fails);
+        com1(line);
+        printf("APITEST mods pass=%d fail=%d\n", pass, fails);
+        return fails > 99 ? 99 : fails;
+    }
     if (argc > 1 && !strcmp(argv[1], "shell"))
         return shell_mode();
     if (argc > 1 && !strcmp(argv[1], "store"))
