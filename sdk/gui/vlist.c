@@ -43,6 +43,8 @@ struct vlist {
     int band, bx0, by0, bx1, by1;       /* a grid's rubber band: held, and its corners (the window's
                                            coordinates; by0 moves with the scrolling) */
     struct gui_sb sb;
+    struct gui_grid *grid;              /* (parity plan G1) its detail view a grid's (grid.c), or NULL */
+    int foot;                           /* (G1) what its rows leave at its foot: a grid's bar across (pixels) */
     void (*sort_hook)(struct gui_widget *w, int col, int down);       /* (gui_list's: it sorts its own rows) */
     void (*drop_hook)(void *ctx);       /* (... and frees them with the widget) */
 };
@@ -55,7 +57,7 @@ struct vlist {
 #define VL(w) ((struct vlist *)(w))
 
 static int count(struct vlist *l) { int n = l->m.count ? l->m.count(l->m.ctx) : 0; return n > 0 ? n : 0; }
-static int head_h(struct vlist *l) { return l->heads ? GUI_ROW_H + 3 : 0; }
+static int head_h(struct vlist *l) { return l->heads ? GUI_ROW_H + 3 : 0; }      /* (a grid's: heads made) */
 
 static int icons(struct vlist *l) { return l->view != GUI_VIEW_DETAIL; }      /* a grid */
 static int pic(struct vlist *l) { return l->view == GUI_VIEW_THUMBS ? GUI_THUMB : GUI_BIG_W; } /* its picture's side */
@@ -75,7 +77,7 @@ static int lines_of(struct vlist *l, int n) { return (n + per_line(l) - 1) / per
 
 static int shown(struct vlist *l)               /* lines of the screen */
 {
-    int h = l->w.r.h - 2 - (icons(l) ? 0 : head_h(l)), unit = icons(l) ? cell_h(l) : GUI_ROW_H;
+    int h = l->w.r.h - 2 - (icons(l) ? 0 : head_h(l)) - l->foot, unit = icons(l) ? cell_h(l) : GUI_ROW_H;
     return h / unit > 1 ? h / unit : 1;
 }
 
@@ -117,7 +119,7 @@ static void place(struct vlist *l, int n)       /* (top is a line of the screen:
         l->top = lines - shown(l);
     if (l->top < 0)
         l->top = 0;
-    l->sb.r.x = l->w.r.x + l->w.r.w - GUI_SB, l->sb.r.y = l->w.r.y, l->sb.r.w = GUI_SB, l->sb.r.h = l->w.r.h;
+    l->sb.r.x = l->w.r.x + l->w.r.w - GUI_SB, l->sb.r.y = l->w.r.y, l->sb.r.w = GUI_SB, l->sb.r.h = l->w.r.h - l->foot;
     l->sb.total = lines, l->sb.page = shown(l), l->sb.pos = l->top;
 }
 
@@ -192,11 +194,17 @@ static void vl_measure(struct gui_widget *w, int *pw, int *ph)
 {
     struct vlist *l = VL(w);
     int i, tw = 0;
+    if (l->grid) {                              /* (G1: a grid's columns) */
+        gui_grid_measure(w, pw, ph);
+        return;
+    }
     for (i = 0; i < l->cols; i++)
         tw += l->widths[i];
     *pw = (tw > 120 ? tw : 120) + GUI_SB + 2;
     *ph = head_h(l) + 6 * GUI_ROW_H + 2;
 }
+
+static void grid_draw(struct gui_widget *w, struct gfx_surface *s);
 
 static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
 {
@@ -204,6 +212,10 @@ static void vl_draw(struct gui_widget *w, struct gfx_surface *s)
     int on = !(w->flags & GUI_DISABLED), focus = gui_is_focus(w), i, c, p, y0 = w->r.y + 1 + head_h(l), n = count(l);
     struct gfx_rect frame = { w->r.x, w->r.y, w->r.w - GUI_SB + 1, w->r.h };
     struct gfx_rect clip = s->clip, in = { w->r.x + 1, y0, w->r.w - GUI_SB - 1, w->r.h - 2 - head_h(l) };
+    if (l->grid && !icons(l)) {                 /* (G1: a grid's detail view, out of line) */
+        grid_draw(w, s);
+        return;
+    }
     place(l, n);
     gui_field_edge(w, s, &frame, on, 0);        /* (its frame, or a style's border round it: S2) */
     if (icons(l)) {                             /* a grid: the lines on the screen alone */
@@ -413,6 +425,8 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
 {
     struct vlist *l = VL(w);
     int shift = (e->mods & GLOS_MOD_SHIFT) != 0, ctrl = (e->mods & GLOS_MOD_CTRL) != 0, n = count(l), c, r;
+    if (l->grid && !icons(l) && (r = gui_grid_event(w, e)) >= 0)
+        return r;                               /* (G1: a grid's detail view, grid.c's first; -1: the list's) */
     place(l, n);
     if (e->type == GUI_EV_DRAG || e->type == GUI_EV_DRAG_LEAVE || e->type == GUI_EV_DROP) {
         int at = -1;                            /* a drag over it: where a drop would go */
@@ -667,6 +681,8 @@ static void vl_destroy(struct gui_widget *w)
 {
     struct vlist *l = VL(w);
     int i;
+    if (l->grid)
+        gui_grid_free(w);
     for (i = 0; l->heads && i < l->cols; i++)
         free(l->heads[i]);
     free(l->heads);
@@ -725,6 +741,10 @@ void gui_vlist_columns(struct gui_widget *w, int *order, int *widths)
 {
     struct vlist *l = VL(w);
     int i;
+    if (l->grid) {                              /* (G1: a grid's, any number) */
+        gui_grid_columns(w, order, widths, 0);
+        return;
+    }
     for (i = 0; i < l->cols; i++) {
         if (order)
             order[i] = l->order[i];
@@ -737,6 +757,10 @@ void gui_vlist_set_columns(struct gui_widget *w, const int *order, const int *wi
 {
     struct vlist *l = VL(w);
     int i, seen = 0;
+    if (l->grid) {
+        gui_grid_columns(w, (int *)order, (int *)widths, 1);
+        return;
+    }
     for (i = 0; order && i < l->cols; i++)      /* (an order is used only if it names each column once) */
         if (order[i] >= 0 && order[i] < l->cols)
             seen |= 1 << order[i];
@@ -768,6 +792,8 @@ void gui_vlist_changed(struct gui_widget *w)
             see(l, l->cur);
     }
     l->anchor = l->cur;
+    if (l->grid)
+        gui_grid_changed(w);                    /* (G1: its edit follows its row) */
     place(l, n);
     gui_damage(w);
 }
@@ -801,6 +827,9 @@ void gui_vlist_view(struct gui_widget *w, int view)
     l->view = view == GUI_VIEW_ICONS || view == GUI_VIEW_SMALL || view == GUI_VIEW_THUMBS ? view : GUI_VIEW_DETAIL;
     l->band = 0;
     l->top = 0;
+    l->foot = 0;                                /* (a grid's bar across: its detail view's, fitted again there) */
+    if (l->grid && !icons(l))
+        gui_grid_layout(w);
     if (cur >= 0)
         see(l, cur);                            /* (the current row stays on the screen) */
     gui_damage(w);
@@ -833,3 +862,50 @@ void gui_vlist_sort(struct gui_widget *w, int *col, int *down)
     *col = VL(w)->sort_col;
     *down = VL(w)->sort_down;
 }
+
+/* ---- (parity plan G1) the grid's (grid.c): a virtual list whose detail view is a grid */
+
+static const struct gui_class grid_class = { "grid", GUI_C_FOCUS, vl_draw, vl_event, vl_measure, gui_grid_layout,
+                                             vl_destroy };
+
+/* A grid's detail view: its frame and the vertical bar the list's, the rest grid.c's. (Out of line, so that a plain
+   list's vl_draw is as it was but for the one test.) */
+static GUI_APART void grid_draw(struct gui_widget *w, struct gfx_surface *s)
+{
+    struct vlist *l = VL(w);
+    struct gfx_rect frame = { w->r.x, w->r.y, w->r.w - GUI_SB + 1, w->r.h }, clip = s->clip;
+    int on = !(w->flags & GUI_DISABLED);
+    place(l, count(l));
+    gui_field_edge(w, s, &frame, on, 0);
+    gui_grid_draw(w, s);
+    gfx_clip(s, &clip);
+    gui_sb_draw(s, &l->sb, on);
+}
+
+int gui_vl_make_grid(struct gui_widget *w, struct gui_grid *g)
+{
+    struct vlist *l = VL(w);
+    if (w->cls != &vlist_class || l->grid)
+        return -1;
+    if (!l->heads && !(l->heads = calloc((size_t)l->cols, sizeof *l->heads)))     /* (its header: the grid's heads) */
+        abort();
+    l->grid = g;
+    w->cls = &grid_class;                       /* (its layout places the cell's editor) */
+    gui_damage(w);
+    if (w->win)
+        gui_relayout(w->win);
+    return 0;
+}
+
+struct gui_grid *gui_vl_grid(struct gui_widget *w) { return VL(w)->grid; }
+
+void gui_vl_foot(struct gui_widget *w, int foot)
+{
+    struct vlist *l = VL(w);
+    if (l->foot != foot) {
+        l->foot = foot;
+        place(l, count(l));
+    }
+}
+
+void gui_vl_go(struct gui_widget *w, int row, int extend) { go(VL(w), row, extend, 0); }

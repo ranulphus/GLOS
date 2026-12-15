@@ -752,6 +752,90 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
                                            asked for again; what was open under it, and the current node, are
                                            found by their ids */
 
+/* ---- the grid (docs/v1/toolkit-parity-plan.md 2, steps G1-G3; WinForms' DataGridView in its virtual mode): the
+   virtual list's detail view with columns of its own, any number of them. It keeps no cells: the app's model says how
+   many rows there are and, for the rows and columns on the screen alone, what is in each cell. Rows are chosen, kept
+   by their ids, sorted by the app (GUI_ON_SORT, gui_vlist_sort: the model's column) and scrolled as in any virtual
+   list (gui_vlist_* serve a grid too, gui_vlist_changed among them). Columns wider than the list together scroll
+   across under a bar of their own, the first gui_grid_frozen ones staying where they are; while everything fits, the
+   last column takes what is left. A column's edge in the header is dragged to size it, its head dragged sideways to
+   move it (a frozen column among the frozen ones). One row height for all, the toolkit's.
+   A list with icon views too (Files') gets the grid in its details: gui_vlist_grid. */
+#define GUI_CELL_TEXT   0               /* a column's kind */
+#define GUI_CELL_NUMBER 1
+#define GUI_CELL_CHECK  2
+#define GUI_CELL_CHOICE 3
+#define GUI_CELL_DATE   4
+#define GUI_CELL_TIME   5
+#define GUI_COL_EDIT    0x01            /* (a column's flags) its cells can be edited */
+#define GUI_COL_RIGHT   0x02            /* its cells' text at their right (a number's is) */
+#define GUI_COL_SORT    0x04            /* a press on its head asks the app to sort by it (GUI_ON_SORT) */
+#define GUI_COL_HIDDEN  0x08            /* not shown */
+#define GUI_COL_SECONDS 0x10            /* a time's seconds shown */
+/* (the app's: frozen; an array of them, stepped through by the first one's size) A column. What the toolkit keeps it
+   copies, but for items, which it keeps the app's. */
+struct gui_column {
+    unsigned size;                      /* sizeof (struct gui_column) */
+    const char *head;                   /* its head's text (GUI_T'd: a table's, GUI_N in the app) */
+    int kind;                           /* GUI_CELL_ */
+    int width;                          /* pixels (0: 100) */
+    unsigned flags;                     /* GUI_COL_ */
+    long long min, max;                 /* a number's least and most (both 0: any) ... */
+    int decimals;                       /* ... and its places after the region's decimal mark (the cell's number is
+                                           in those units: 1234 with 2 is 12.34) */
+    const char *const *items;           /* a choice's, NULL-ended (the app's to keep) */
+    const char *tmpl;                   /* a text's template (gui_field_template's), shown and edited by it; NULL:
+                                           none */
+};
+#define GUI_CELL_LOCKED 0x01            /* (a cell's flags) not to be edited, in an editable column */
+#define GUI_CELL_ERROR  0x02            /* it shows the mark of a value that is wrong, why its reason */
+/* (filled by the app's callback: the toolkit clears it first, so new fields come at its end) A cell's content. */
+struct gui_cell {
+    const char *text;                   /* a text's (the model's to keep until it is next asked); with a template,
+                                           its value (the places' characters) */
+    long long number;                   /* a number's, in its column's decimals */
+    int on;                             /* a check's */
+    int item;                           /* a choice's: its place in the column's items */
+    int date;                           /* a date's, yyyymmdd */
+    int time;                           /* a time's, hhmmss */
+    const unsigned char *icon;          /* a GUI_ICON_W icon before its text, or NULL */
+    unsigned rgb;                       /* its text's colour: 0 the theme's; GUI_STYLE_ROLE(r) a role's;
+                                           GUI_CELL_RGB(c) a colour of its own */
+    unsigned flags;                     /* GUI_CELL_ */
+    const char *why;                    /* GUI_CELL_ERROR's reason */
+};
+#define GUI_CELL_RGB(c) (0xFC000000u | ((c) & 0xFFFFFFu))
+/* (the app's: frozen, its size first) The grid's model. */
+struct gui_grid_model {
+    unsigned size;                      /* sizeof (struct gui_grid_model) */
+    int (*count)(void *ctx);            /* the rows there are now */
+    unsigned long (*id)(void *ctx, int row);   /* a row's id, whatever place it has (not 0) */
+    void (*cell)(void *ctx, int row, int col, struct gui_cell *out);   /* a cell's content (col: the model's) */
+    int (*set)(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room);  /* (step G2) */
+    int (*add)(void *ctx, int at);      /* (step G3) */
+    int (*del)(void *ctx, const unsigned long *ids, int n);    /* (step G3) */
+    int (*find)(void *ctx, unsigned long id);  /* the place of the row with that id now, or -1 (NULL: the grid looks
+                                           a screen either side of where it was) */
+    void *ctx;
+};
+struct gui_widget *gui_grid(struct gui_widget *parent, const struct gui_column *cols, int n,
+                            const struct gui_grid_model *model);       /* (new function) */
+int gui_vlist_grid(struct gui_widget *w, const struct gui_column *cols, int n, const struct gui_grid_model *model);
+                                        /* (new function) a virtual list's detail view made a grid (its gui_model
+                                           still has the rows' ids, the icon views and typing's search): 0, or -1 */
+#define GUI_GRID_CELLS  0x01            /* the current cell framed in the current row: Left and Right go from cell to
+                                           cell, Home and End to the row's first and last, Ctrl+Home and Ctrl+End to
+                                           the first and last row (without it the current row is framed as in a list,
+                                           and Left and Right scroll across) */
+#define GUI_GRID_LINES  0x02            /* lines between the cells */
+void gui_grid_flags(struct gui_widget *w, unsigned flags);     /* (new function) GUI_GRID_ */
+void gui_grid_frozen(struct gui_widget *w, int n);     /* (new function) the first n columns shown kept at the left
+                                           while the rest scroll across */
+int gui_grid_cell(struct gui_widget *w, int *row, int *col);   /* (new function) the current cell: its row's place
+                                           and its column (the model's); 0, or -1 with no current row */
+void gui_grid_go(struct gui_widget *w, int row, int col);      /* (new function) the current cell (its row chosen
+                                           alone, as gui_vlist_set; col the model's), shown */
+
 struct gui_node;
 struct gui_widget *gui_tree(struct gui_widget *parent);
 struct gui_node *gui_tree_add(struct gui_widget *w, struct gui_node *parent, const char *text,

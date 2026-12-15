@@ -1,0 +1,39 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 2, steps G1-G3): the Grids page. G1, read-only: a times
+# table of ten thousand rows and thirteen columns that keeps none, the first three frozen, the current cell framed
+# (GUI_GRID_CELLS) and lines between the cells. A press on a cell (its row chosen, its column the current one); Right
+# four times along the row, End to its last cell (the ten scrolled across, the three kept), Home back to its first
+# (scrolled back); the bar across's right arrow pressed twice; Ctrl+End to the last row; the Row head pressed twice (sorted by the app,
+# then downward: the current row kept by its id, the first now); Home; Square's edge dragged wider (a frozen column);
+# the head of x 3 dragged past x 5 (moved among the scrolling ones).
+run CONTROLS.EXE grid -today 20261214
+wait "Controls"
+shot start "Controls"
+click "Controls" 290 92
+said CONTROLS TimesTable selected 0,1
+key right right right right
+shot right "Controls"
+key end
+shot end "Controls"
+key home
+shot home "Controls"
+click "Controls" 578 197
+click "Controls" 578 197
+shot bar "Controls"
+key ctrl+end
+said CONTROLS TimesTable selected 9999,0
+click "Controls" 228 74
+said CONTROLS TimesTable sorted 9999,0
+click "Controls" 228 74
+said CONTROLS TimesTable sorted 0,0
+shot sorted "Controls"
+key home
+drag "Controls" 400 74 430 74
+drag "Controls" 460 74 570 74
+shot columns "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS TimesTable selected 0,1
+expect CONTROLS TimesTable selected 9999,0
+expect CONTROLS TimesTable sorted 9999,0
+expect CONTROLS TimesTable sorted 0,0
+expect CONTROLS end

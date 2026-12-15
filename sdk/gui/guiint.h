@@ -302,6 +302,24 @@ void gui_res_choice_chars(struct gui_widget *w, int chars);
 void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, int col, int down), void (*drop)(void *ctx));
 int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id);
 void *gui_vlist_ctx(struct gui_widget *w);     /* its model's ctx */
+/* (parity plan G1) The grid: a virtual list whose detail view is grid.c's (vlist.c tests its record, NULL in every
+   other list). vlist.c's, for grid.c: the record made the list's (and its class the grid's: 0, or -1 if w isn't a
+   plain virtual list), found, the rows' room less a bar across at its foot, the current row moved as a key moves it
+   (chosen, shown, GUI_ON_SELECT). */
+struct gui_grid;
+int gui_vl_make_grid(struct gui_widget *w, struct gui_grid *g);
+struct gui_grid *gui_vl_grid(struct gui_widget *w);
+void gui_vl_foot(struct gui_widget *w, int foot);
+void gui_vl_go(struct gui_widget *w, int row, int extend);
+/* grid.c's, for vlist.c: the detail view drawn (the vertical bar aside), an event (1 or 0 taken or not; -1 the
+   list's), measured, laid out, freed with the list; gui_vlist_columns' and _set_columns' (set 1); rows changed */
+void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s);
+int gui_grid_event(struct gui_widget *w, struct gui_ev *e);
+void gui_grid_measure(struct gui_widget *w, int *pw, int *ph);
+void gui_grid_layout(struct gui_widget *w);
+void gui_grid_free(struct gui_widget *w);
+void gui_grid_columns(struct gui_widget *w, int *order, int *widths, int set);
+void gui_grid_changed(struct gui_widget *w);
 /* vtree.c's, for list.c (gui_tree on the virtual tree) */
 void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w, unsigned long id), void (*drop)(void *ctx));
 void *gui_vtree_ctx(struct gui_widget *w);

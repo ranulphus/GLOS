@@ -220,6 +220,18 @@ struct gui_tile filled-by-callback 24
     size                    16     4
     id                      20     4
 
+struct gui_cell filled-by-callback 44
+    text                     0     4
+    number                   4     8
+    on                      12     4
+    item                    16     4
+    date                    20     4
+    time                    24     4
+    icon                    28     4
+    rgb                     32     4
+    flags                   36     4
+    why                     40     4
+
 struct gui_model frozen 20
     count                    0     4
     row                      4     4
@@ -345,6 +357,29 @@ struct gui_sb frozen 40
     drag                    28     4
     drag_off                32     4
     held                    36     4
+
+struct gui_column frozen 48
+    size                     0     4
+    head                     4     4
+    kind                     8     4
+    width                   12     4
+    flags                   16     4
+    min                     20     8
+    max                     28     8
+    decimals                36     4
+    items                   40     4
+    tmpl                    44     4
+
+struct gui_grid_model frozen 36
+    size                     0     4
+    count                    4     4
+    id                       8     4
+    cell                    12     4
+    set                     16     4
+    add                     20     4
+    del                     24     4
+    find                    28     4
+    ctx                     32     4
 
 struct gui_node opaque
 

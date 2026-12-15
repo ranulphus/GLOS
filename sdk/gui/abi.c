@@ -42,6 +42,7 @@ ABI(grow_at_end, gfx_font);             /* gui_font's, gfx_font_ui's, gui_font_r
 ABI(filled_by_callback, gui_vrow);
 ABI(filled_by_callback, gui_tnode);
 ABI(filled_by_callback, gui_tile);
+ABI(filled_by_callback, gui_cell);      /* (parity plan G1) a grid's cell */
 
 /* The app's, read by the toolkit (5.4's third row). */
 ABI(frozen, gui_model);
@@ -60,6 +61,8 @@ ABI(frozen, gui_class);
 /* Not in 5.4's table: the app's. */
 ABI(frozen, gui_prop);                  /* gui_prop_add and _set's */
 ABI(frozen, gui_sb);                    /* in an app's own widget (gui_sb_draw, _event, _clamp) */
+ABI(frozen, gui_column);                /* (parity plan G1) a grid's columns, in an array, their size first */
+ABI(frozen, gui_grid_model);            /* (G1) a grid's model, its size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);

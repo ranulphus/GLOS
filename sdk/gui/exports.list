@@ -537,3 +537,9 @@ gui_style_margin                function    1.0
 gui_style_transparent           function    1.0
 gui_style_picture               function    1.0
 gui_picture_fit                 function    1.0
+gui_grid                        function    1.0
+gui_vlist_grid                  function    1.0
+gui_grid_flags                  function    1.0
+gui_grid_frozen                 function    1.0
+gui_grid_cell                   function    1.0
+gui_grid_go                     function    1.0
