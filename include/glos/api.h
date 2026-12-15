@@ -56,7 +56,11 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 32           /* (2.32: MODULES (12h): MAP, a shared library (the toolkit's GUI.SHL) mapped into the
+#define GLOS_MINOR 33           /* (2.33: SYS STAT's structure kinds for the Task Manager: SERVICE_LIST, NETIFS (bytes
+                                   counted each way), DEVICE_LIST (glos devices' lines as records); MEMORY's dos_kb,
+                                   apps_kb and the cache's hits and misses; PROGRAMS' answering, threads, machine;
+                                   records GLOS's own size, a caller stepping by `size`;
+                                   2.32: MODULES (12h): MAP, a shared library (the toolkit's GUI.SHL) mapped into the
                                    caller at GLOS_MOD_AT, its code shared by every program mapping it, its data the
                                    caller's own; INFO, the library GLOS has (docs/v1/shared-toolkit-plan.md);
                                    2.31: a file handed to a running app: GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's
@@ -2596,10 +2600,10 @@ struct glos_sys_stat {
 #define GLOS_STAT_MEMORY  1     /* one struct glos_sys_memory */
 #define GLOS_STAT_PCI     2     /* a struct glos_sys_pci for each PCI function */
 #define GLOS_STAT_PRINTERS 3    /* (2.25) a struct glos_sys_printer for each parallel port the PC has (LPT1-3) */
-#define GLOS_STAT_SERVICE_LIST 4        /* (2.next) a struct glos_sys_service for each background app GLOS keeps */
-#define GLOS_STAT_NETIFS  5     /* (2.next) a struct glos_sys_netif for each network interface: the card, the cable */
-#define GLOS_STAT_DEVICE_LIST 6 /* (2.next) a struct glos_sys_device for each device glos devices lists */
-/* (2.next) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
+#define GLOS_STAT_SERVICE_LIST 4        /* (2.33) a struct glos_sys_service for each background app GLOS keeps */
+#define GLOS_STAT_NETIFS  5     /* (2.33) a struct glos_sys_netif for each network interface: the card, the cable */
+#define GLOS_STAT_DEVICE_LIST 6 /* (2.33) a struct glos_sys_device for each device glos devices lists */
+/* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
    end with a NUL inside their arrays; counters wrap (take differences); times are ms; an enumeration's value a
@@ -2650,7 +2654,7 @@ struct glos_sys_memory {
     unsigned heap_kb, heap_max_kb;      /* the kernel's heap, and the most it may be */
     unsigned cache_kb;          /* the disk cache */
     unsigned vram_kb;           /* the card's memory */
-    /* (2.next) whose the rest is */
+    /* (2.33) whose the rest is */
     unsigned dos_kb;            /* DOS programs': the native machines' and the system VM's sessions' (DPMI, XMS, EMS) */
     unsigned apps_kb;           /* GLOS apps' (their own memory, their windows' pixels) */
     unsigned cache_hits, cache_misses;  /* the disk cache's reads found and not found, since GLOS started */
@@ -2688,7 +2692,7 @@ struct glos_sys_printer {
 #define GLOS_PRINTER_FAULT   4  /* the printer says it has an error */
 #define GLOS_PRINTER_HELD    5  /* the port is a network's (holder): it can't print */
 
-/* (2.next) A background app GLOS keeps running ([services], glos services). */
+/* (2.33) A background app GLOS keeps running ([services], glos services). */
 struct glos_sys_service {
     unsigned size;
     char name[16];              /* its name in [services] */
@@ -2703,7 +2707,7 @@ struct glos_sys_service {
 #define GLOS_SVC_STOPPED 3      /* by the user, or it ended and isn't restarted */
 #define GLOS_SVC_REFUSED 4      /* GLOS won't start it (its program missing, or ended too often) */
 
-/* (2.next) A network interface: the PC's card, or the cable link (a cable's far PC's only one). */
+/* (2.33) A network interface: the PC's card, or the cable link (a cable's far PC's only one). */
 struct glos_sys_netif {
     unsigned size;
     char name[16];              /* the driver's ("rtl8139", "ne2k", "e1000", "usb-ecm"), or "cable" */
@@ -2723,7 +2727,7 @@ struct glos_sys_netif {
 #define GLOS_NETIF_USB   1      /* a USB adapter */
 #define GLOS_NETIF_CABLE 2      /* the serial or parallel cable link (SLIP, PLIP) */
 
-/* (2.next) A device glos devices lists, and what serves it. */
+/* (2.33) A device glos devices lists, and what serves it. */
 struct glos_sys_device {
     unsigned size;
     unsigned kind;              /* GLOS_DEV_ */
@@ -2762,7 +2766,7 @@ struct glos_program {
     unsigned busy_ms;           /* an app: the processor's time it has had */
     unsigned mem_kb, windows;   /* an app's */
     char name[16];              /* its program's file */
-    /* (2.next) */
+    /* (2.33) */
     unsigned answering;         /* an app: 1 it takes its events; 0 not answering (its windows say so) */
     unsigned threads;           /* an app: its threads, its first among them */
     unsigned machine;           /* 0 the system VM, else the native machine it runs in (glos ps's number) */

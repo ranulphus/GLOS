@@ -1839,6 +1839,114 @@ static int interactive(void)
     }
 }
 
+/* (2.33) SYS STAT's NETIFS: the interfaces there are, each sane (no card on the API suite's default PC: none).
+   With want (the net mode's, after NET STATE gave nif): the card's own, as NET STATE has it, its frames' bytes
+   counted (60 at least a frame: Ethernet's least, without its sum); and want's bytes more each way than *base's. */
+static int netifs(struct glos_sys_netif *nf, unsigned *nn, const struct glos_net_if *want, const struct glos_sys_netif *base,
+                  unsigned more)
+{
+    unsigned len = 0, k;
+    int r = glos_sys_stat(GLOS_STAT_NETIFS, nf, 2 * sizeof nf[0], &len, nn), ok = r == 0 && *nn <= 2 && len == *nn * sizeof nf[0];
+    for (k = 0; ok && k < *nn; k++)
+        ok = nf[k].size == sizeof nf[0] && nf[k].name[0] && !nf[k].name[sizeof nf[k].name - 1]
+             && nf[k].kind <= GLOS_NETIF_CABLE && nf[k].up <= 1 && nf[k].duplex <= 2;
+    if (ok && want)
+        ok = *nn >= 1 && nf[0].kind == GLOS_NETIF_CARD && !strcmp(nf[0].name, want->card) && nf[0].up == 1
+             && nf[0].ip == want->address && nf[0].mask == want->mask && nf[0].gateway == want->gateway
+             && nf[0].dns == want->dns[0] && !memcmp(nf[0].mac, want->mac, 6) && nf[0].rx_frames >= want->rx_frames
+             && nf[0].rx_bytes >= nf[0].rx_frames * 60 && nf[0].tx_frames && nf[0].tx_bytes >= nf[0].tx_frames * 42
+             && nf[0].io && nf[0].irq != 0xFF && (!base || (nf[0].rx_bytes - base->rx_bytes >= more
+                                                           && nf[0].tx_bytes - base->tx_bytes >= more));
+    if (ok && *nn)                              /* (too little room: none, length both) */
+        ok = glos_sys_stat(GLOS_STAT_NETIFS, nf + 1, 5, &len, &k) == GLOS_E_ROOM && k == 0 && len == *nn * sizeof nf[0];
+    return ok;
+}
+
+/* (2.33) SYS STAT's SERVICE_LIST: those there are (none on the API suite's GLOS.CFG), each sane; then this program
+   as one ([services] run, a copy in its svc mode): running as an app, its job's number, its command; gone, its
+   app too, once the setting is unset. */
+static void services_case(void)
+{
+    static struct glos_sys_service sv[8];
+    static struct glos_program pg[32];
+    unsigned ns0 = 99, ns = 0, np = 0, len = 0, k, w = 99, app = 0, t0;
+    int r = glos_sys_stat(GLOS_STAT_SERVICE_LIST, sv, sizeof sv, &len, &ns0), set, ok = r == 0 && len == ns0 * sizeof sv[0];
+    for (k = 0; ok && k < ns0; k++)
+        ok = sv[k].size == sizeof sv[0] && sv[k].name[0] && sv[k].state >= GLOS_SVC_WAITING && sv[k].state <= GLOS_SVC_REFUSED
+             && !sv[k].command[sizeof sv[k].command - 1];
+    set = glos_setting_set("services", "run", hp("%s\\APITEST.EXE svc"), 0, 0, 0);
+    for (t0 = glos_ticks(); ok && set == 0 && !app && glos_ticks() - t0 < 30000; glos_sleep(250)) {
+        glos_sys_stat(GLOS_STAT_SERVICE_LIST, sv, sizeof sv, &len, &ns);
+        for (k = 0, w = 99; k < ns; k++)
+            if (!strcmp(sv[k].name, "APITEST.EXE"))
+                w = k;
+        glos_programs(pg, sizeof pg, &np);      /* (its copy an app: then the service is surely running) */
+        for (k = 0; w < ns && sv[w].state == GLOS_SVC_RUNNING && k < np; k++)
+            if (pg[k].kind == GLOS_PROG_APP && pg[k].id != glos_app() && !strcmp(pg[k].name, "APITEST.EXE"))
+                app = pg[k].id;
+    }
+    ok = ok && app && ns == ns0 + 1 && sv[w].seq && !sv[w].restarts && strstr(sv[w].command, "APITEST.EXE svc");
+    glos_setting_set("services", "run", 0, 0, 0, 0);
+    for (t0 = glos_ticks(); set == 0 && glos_ticks() - t0 < 20000; glos_sleep(250)) {
+        glos_sys_stat(GLOS_STAT_SERVICE_LIST, sv, sizeof sv, &len, &ns);
+        glos_programs(pg, sizeof pg, &np);
+        for (k = 0; k < np && pg[k].id != app; k++)
+            ;
+        if (ns == ns0 && k == np)
+            break;
+    }
+    check("sys-service-list", ok && set == 0 && ns == ns0 && k == np, "r=%d before=%u set=%d app=%u count=%u state=%u seq=%u",
+          r, ns0, set, app, ns, w < 8 ? sv[w].state : 0, w < 8 ? sv[w].seq : 0);
+}
+
+/* (2.33) SYS STAT's DEVICE_LIST against the list's text (STAT DEVICES): a record for each of its devices, in its
+   order, by its id; each id once; a PCI function's place in pci, the others none; the keyboard's controller
+   GLOS's, at 60h on IRQ 1; a PCI display; with net (the net mode's card), a network card that GLOS's driver
+   serves, its ports and line. Too little room: the records that fit, length all of them. */
+static void devlist_case(int net)
+{
+    static struct glos_sys_device dv[160];
+    static char text[12288];
+    const char *p = text;
+    unsigned nd = 0, len = 0, k, j, have = 0, i = 999, lines = 0;
+    int r = glos_sys_stat(GLOS_STAT_DEVICES, text, sizeof text - 1, &len, &nd), n, ok = r == 0;
+    text[ok ? len : 0] = 0;
+    for (p = text; *p; p++)
+        lines += (p == text || p[-1] == '\n') && *p != ' ';
+    p = text;
+    r = glos_sys_stat(GLOS_STAT_DEVICE_LIST, dv, sizeof dv, &len, &nd);
+    ok = ok && r == 0 && len == nd * sizeof dv[0] && nd == lines && nd >= 6;
+    for (k = 0; ok && k < nd; k++) {
+        const struct glos_sys_device *d = &dv[k];
+        const char *z = memchr(d->id, 0, sizeof d->id);
+        size_t l = z ? (size_t)(z - d->id) : sizeof d->id;
+        unsigned b, dev, fn;
+        while (*p && (p != text && p[-1] != '\n' ? 1 : *p == ' '))      /* (the text's next device line) */
+            p++;
+        ok = d->size == sizeof *d && l && l < sizeof d->id && !strncmp(p, d->id, l) && p[l] == ' '
+             && !d->name[sizeof d->name - 1] && !d->driver[sizeof d->driver - 1] && d->kind <= GLOS_DEV_BRIDGE
+             && d->state <= GLOS_DEVS_OFF && d->keeper <= GLOS_KEEPER_QUIET
+             && d->pci == (sscanf(d->id, "%2x:%2x.%u", &b, &dev, &fn) == 3 && l == 7 ? b << 8 | dev << 3 | fn : 0xFFFFu);
+        for (j = 0; ok && j < k; j++)
+            ok = strcmp(dv[j].id, d->id) != 0;
+        if (!strcmp(d->id, "kbd"))
+            have |= (d->kind == GLOS_DEV_INPUT && d->state == GLOS_DEVS_OK && d->keeper == GLOS_KEEPER_GLOS
+                     && !strcmp(d->driver, "8042") && d->io == 0x60 && d->irq == 1) ? 1 : 0;
+        if (d->kind == GLOS_DEV_DISPLAY && d->pci != 0xFFFF)
+            have |= 2;
+        if (d->kind == GLOS_DEV_NET && d->driver[0] && d->state == GLOS_DEVS_OK
+            && d->keeper == GLOS_KEEPER_GLOS && d->irq != 0xFF && d->io)
+            have |= 4;
+        if (!ok)
+            i = k;
+        p++;
+    }
+    n = glos_sys_stat(GLOS_STAT_DEVICE_LIST, dv, sizeof dv[0] * 2 + 5, &len, &j);
+    check(net ? "net-device-list" : "sys-device-list", ok && have == (net ? 7u : 3u) && n == GLOS_E_ROOM && j == 2
+          && len == nd * sizeof dv[0], "r=%d count=%u lines=%u have=%u bad=%u:%s n=%d given=%u", r, nd, lines, have, i,
+          i < nd ? dv[i].id : "-", n, j);
+}
+
 /* SYS (step 9): the system's figures, the programs, the log, an app asked to end; what KILL refuses. (A job
    ended by KILL is the job mode's.) */
 static void sys(void)
@@ -1867,6 +1975,11 @@ static void sys(void)
          && len == sizeof mem && count == 0;
     check("sys-memory", ok, "r=%d total=%uK free=%uK kernel=%uK heap=%uK cache=%uK vram=%uK", r, mem.total_kb, mem.free_kb,
           mem.kernel_kb, mem.heap_kb, mem.cache_kb, mem.vram_kb);
+    /* (2.33) whose the rest is: the apps' (this one's 100 KB and more), DOS programs'; the cache's reads */
+    ok = mem.apps_kb > 100 && mem.apps_kb < mem.total_kb && mem.dos_kb < mem.total_kb
+         && (!mem.cache_kb || mem.cache_hits + mem.cache_misses > 0);
+    check("sys-memory-whose", ok, "apps=%uK dos=%uK hits=%u misses=%u", mem.apps_kb, mem.dos_kb, mem.cache_hits,
+          mem.cache_misses);
     r = glos_sys_stat(GLOS_STAT_PCI, pci, sizeof pci, &len, &count);
     ok = r == 0 && count >= 3 && len == count * sizeof pci[0];
     for (i = 0; i < count; i++)
@@ -1900,6 +2013,13 @@ static void sys(void)
     ok = ok && len > 10 && glos_sys_stat(9, text, sizeof text, &len, &count) == GLOS_E_ARGUMENT
          && glos_sys_stat(GLOS_STAT_SYSTEM, (void *)0xFFFFFF00u, 4096, &len, &count) == GLOS_E_ARGUMENT;
     check("sys-text", ok, "r=%d threads=%u bytes", r, len);
+    {
+        static struct glos_sys_netif nf[2];
+        unsigned nn = 99;
+        ok = netifs(nf, &nn, 0, 0, 0);
+        check("sys-netifs", ok, "count=%u name=%s up=%u rx=%u", nn, nn && nn < 3 ? nf[0].name : "-", nn && nn < 3 ? nf[0].up : 0,
+              nn && nn < 3 ? nf[0].rx_frames : 0);
+    }
     {   /* The devices (2.12): every PCI function a line, the keyboard's controller and GLOS's clock among the PC's
            own; too little room: what fits, and the length all of it wants. */
         static char devs[12288];
@@ -1917,6 +2037,7 @@ static void sys(void)
         check("sys-devices", r == 0 && strstr(devs, "\nkbd kind=input state=on driver=8042 ") != 0
               && strstr(devs, "\nrtc kind=system state=on ") != 0 && pcis >= 3 && lines > 6 && n == GLOS_E_ROOM && i == len,
               "r=%d len=%u lines=%u pci=%u n=%d whole=%u", r, len, lines, pcis, n, i);
+        devlist_case(0);
     }
 
     /* The programs: this one among them. */
@@ -1929,6 +2050,12 @@ static void sys(void)
     check("sys-programs", ok, "r=%d count=%u id=%u by=%u job=%u mem=%uK windows=%u", r, count, me < count ? progs[me].id : 0,
           me < count ? progs[me].by : 0, me < count ? progs[me].job : 0, me < count ? progs[me].mem_kb : 0,
           me < count ? progs[me].windows : 0);
+    ok = me < count && progs[me].answering == 1 && progs[me].threads >= 1 && progs[me].machine == st.machine;
+    for (i = 0; i < count; i++)                 /* (2.33: a job is answering, of no thread of its own, the VM's) */
+        ok = ok && (progs[i].kind == GLOS_PROG_APP || (progs[i].answering == 1 && !progs[i].threads && !progs[i].machine));
+    check("sys-programs-more", ok, "answering=%u threads=%u machine=%u", me < count ? progs[me].answering : 0,
+          me < count ? progs[me].threads : 0, me < count ? progs[me].machine : 0);
+    services_case();
 
     /* The log: from its oldest line; then followed, a line of the test's own making. */
     n = glos_sys_log(0, text, sizeof text - 1, &next, 0);
@@ -3298,6 +3425,7 @@ static int net_round(glos_handle a, glos_handle b, unsigned total)
 static int net_mode(int argc, char **argv)
 {
     static struct glos_net_if nif[2];
+    static struct glos_sys_netif nfs[2], nfs_base;
     unsigned char ev[GLOS_EV_MAX];
     struct glos_ev_net *e = (struct glos_ev_net *)ev;
     glos_handle c, c2, l, s, s2;
@@ -3319,6 +3447,11 @@ static int net_mode(int argc, char **argv)
     check("net-state", ok, "r=%d card=%s host=%s flags=%x ip=%08x gw=%08x dns=%08x lease=%u left=%u rx=%u tx=%u", r, nif[0].card,
           nif[0].host, nif[0].flags, nif[0].address, nif[0].gateway, nif[0].dns[0], nif[0].lease, nif[0].lease_left,
           nif[0].rx_frames, nif[0].tx_frames);
+    ok = netifs(nfs, &count, &nif[0], 0, 0);    /* (2.33: SYS STAT's NETIFS, the card's, as NET STATE has it) */
+    check("net-netifs", ok, "count=%u up=%u rx=%u/%uB tx=%u/%uB io=%x irq=%u speed=%u", count, nfs[0].up, nfs[0].rx_frames,
+          nfs[0].rx_bytes, nfs[0].tx_frames, nfs[0].tx_bytes, nfs[0].io, nfs[0].irq, nfs[0].speed);
+    nfs_base = nfs[0];
+    devlist_case(1);                            /* (2.33: ... and its device) */
 
     /* A name: a dotted address is taken as it is; an empty one is refused; one that can't be is no name (or,
        with no name server to say so, no answer). */
@@ -3353,6 +3486,9 @@ static int net_mode(int argc, char **argv)
         got += n > 0 ? (unsigned)n : 0;
     }
     check("net-echo", c && !bad && got == 100000, "sent=%u got=%u bad=%u state=%u", sent, got, bad, state);
+    ok = netifs(nfs, &count, &nif[0], &nfs_base, 100000);       /* (2.33: those bytes counted each way) */
+    check("net-netifs-bytes", ok, "count=%u rx=+%uB tx=+%uB", count, nfs[0].rx_bytes - nfs_base.rx_bytes,
+          nfs[0].tx_bytes - nfs_base.tx_bytes);
 
     /* Refused: a port nothing listens on; port 0; a handle that is none, or another kind's; a property a
        connection hasn't. Closed with its RESET set: gone at once. */
@@ -4215,6 +4351,23 @@ static int machine_mode(int hold)
     /* N6g.6b: an app on its machine's own thread; CORE's calls, its waits keeping the machine's timer going */
     r = glos_init("API test", "apitest", "Tests");
     check("m-init", r == 0 && glos_app() > 0, "r=%d app=%u", r, glos_app());
+    {   /* (2.33) PROGRAMS as the Task Manager has it: this app in its machine, answering, its threads; MEMORY's DOS
+           programs' part has the machine's 640 KB at least */
+        static struct glos_program pg[32];
+        struct glos_sys_memory mem;
+        unsigned np = 0, k, me = 99;
+        int rm;
+        memset(&mem, 0, sizeof mem);
+        r = glos_programs(pg, sizeof pg, &np);
+        for (k = 0; k < np; k++)
+            if (pg[k].kind == GLOS_PROG_APP && pg[k].id == glos_app())
+                me = k;
+        rm = glos_sys_stat(GLOS_STAT_MEMORY, &mem, sizeof mem, &len, &count);
+        check("m-programs", r == 0 && me < np && pg[me].machine == st.machine && pg[me].answering == 1 && pg[me].threads >= 1
+              && rm == 0 && mem.dos_kb >= 640,
+              "r=%d machine=%u/%u answering=%u threads=%u dos=%uK", r, me < np ? pg[me].machine : 0, st.machine,
+              me < np ? pg[me].answering : 0, me < np ? pg[me].threads : 0, mem.dos_kb);
+    }
     {
         unsigned char ev[64];
         unsigned long t0, t1;
@@ -4408,6 +4561,12 @@ int main(int argc, char **argv)
         return lfn_mode();
     if (argc > 1 && !strcmp(argv[1], "present"))
         return present_mode();
+    if (argc > 1 && !strcmp(argv[1], "svc")) { /* (2.33) a background app for sys()'s SERVICE_LIST: until its
+                                                   service is ended (an app from its start: INIT names it) */
+        glos_init("API test service", "apitest", "Tests");
+        for (;;)
+            glos_sleep(60000);
+    }
     before();
     init();
     if (glos_app()) {

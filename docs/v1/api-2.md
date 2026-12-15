@@ -589,6 +589,23 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   never typed or shown, so SSH.EXE's word to the terminal can be signed. GLOS's review set its shape. Tests:
   APITEST's shell-env (a variable and one in PATH's place), shell-env-refused (no '=', an empty name, a control
   character, 512 bytes) and shell-env-empty (a lone NUL).
+- **2.33 (2026-12-15): SYS STAT's structure kinds for the Task Manager** (stage one; Desktop's app). Records one
+  after another, each GLOS's own size and beginning with it: a caller steps by `size` and reads the fields it
+  knows; as many whole records as fit, GLOS_E_ROOM with `length` all of them when they don't (as PCI's).
+  `GLOS_STAT_SERVICE_LIST` (4): a `struct glos_sys_service` for each background app ([services] run): name, state
+  (waiting, running, stopped, refused), its job's number while it runs, restarts, last exit code, command.
+  `GLOS_STAT_NETIFS` (5): a `struct glos_sys_netif` for the card and the cable link, as NET STATE has them, with
+  the frames' bytes each way (counted where every frame passes: net.c's net_rx and net_send, slip.c), errors,
+  drops (a card's overruns and the sends it refused; a cable's lost packets), its ports and line, and the link's
+  speed and duplex where the driver reads them (e1000, igb, rtl8169, bge; the NE2000's 10 Mbit/s), else 0.
+  `GLOS_STAT_DEVICE_LIST` (6): a `struct glos_sys_device` for each device `glos devices` lists, read back from
+  the same lines (kernel/drv/devlist.c, one walk for both): its id, kind, name, driver, keeper, IRQ, first port,
+  PCI place and state (on and dos: ok; quiet and none: no driver; refused: failed; off). `glos_sys_memory` grows
+  dos_kb (the machines' memory, the system VM's DPMI client's, XMS's and EMS's), apps_kb (apps' DPMI memory and
+  their windows' pixels) and the disk cache's hits and misses; `glos_program` answering (0 while its windows say
+  it isn't), threads and machine. No new function. Tests: APITEST's sys-netifs, sys-device-list (against the
+  list's text), sys-memory-whose, sys-programs-more, sys-service-list (APITEST's own copy as a service, then
+  gone); net mode's net-netifs, net-netifs-bytes, net-device-list; machine mode's m-programs.
 
 ### 0Ch SETTINGS
 
