@@ -162,7 +162,7 @@ struct gui_wprop grow-at-end 20
     get                     12     4
     set                     16     4
 
-struct glos_theme grow-at-end 244
+struct glos_theme grow-at-end 248
     size                     0     4
     name                     4    16
     flags                   20     4
@@ -183,6 +183,7 @@ struct glos_theme grow-at-end 244
     face                   204     4
     effects                208     4
     colour2                212    32
+    box                    244     4
 
 struct gfx_font grow-at-end 32
     name                     0     4
