@@ -1828,9 +1828,9 @@ unsigned glos_cpu_rating(unsigned *when)        /* (2.21: as libglos's, from SYS
 int glos_programs(struct glos_program *out, unsigned room, unsigned *count)
 {
     static const struct glos_program all[3] = {
-        { sizeof(struct glos_program), GLOS_PROG_APP, 1, 0, 0, 0, 1250, 1536, 1, "MONITOR.EXE" },
-        { sizeof(struct glos_program), GLOS_PROG_APP, 2, 0, 0, 0, 31400, 2304, 1, "NOTEPAD.EXE" },
-        { sizeof(struct glos_program), GLOS_PROG_JOB, 1, 1, 0, GLOS_JS_RUNNING, 0, 0, 0, "DIR /S" } };
+        { sizeof(struct glos_program), GLOS_PROG_APP, 1, 0, 0, 0, 1250, 1536, 1, "MONITOR.EXE", 1, 1, 0 },
+        { sizeof(struct glos_program), GLOS_PROG_APP, 2, 0, 0, 0, 31400, 2304, 1, "NOTEPAD.EXE", 1, 1, 0 },
+        { sizeof(struct glos_program), GLOS_PROG_JOB, 1, 1, 0, GLOS_JS_RUNNING, 0, 0, 0, "DIR /S", 1, 0, 0 } };
     unsigned n = 0;
     int i;
     for (i = 0; i < 3; i++)

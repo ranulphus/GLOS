@@ -79,7 +79,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         s->cpu_family = vm.bi->cpu_family;
         s->threads = sched_threads();
         s->apps = app_count();
-        s->windows = desk_windows(0);
+        s->windows = desk_windows(0, 0, 0);
         net_counts(s->ip, &s->net_rx, &s->net_tx, s->nic, sizeof s->nic);
         display_counts(&s->screen_w, &s->screen_h, &s->screen_bpp, &s->accel, &vram);
         mixer_counts(&s->mixer_rate, &s->streams, &s->underruns);
@@ -113,6 +113,16 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         m->heap_max_kb = HEAP_MAX / 1024;
         m->cache_kb = cache_kb();
         display_counts(&x, &x, &x, &x, &m->vram_kb);
+        {                                       /* (2.33) whose the rest is; the cache's reads */
+            u32 vm_kb, xms_kb, ems_total, ems_free;
+            m->apps_kb = app_memory_kb(&vm_kb);
+            desk_windows(0, 0, &x);
+            m->apps_kb += x;
+            xms_figures(&xms_kb, &x);
+            ems_vm_figures(&ems_total, &ems_free);
+            m->dos_kb = vm_kb + xms_kb + (ems_total - ems_free) * 16 + ndm_held_kb();
+            cache_counts(&m->cache_hits, &m->cache_misses);
+        }
         r = give(tf, &q, size, b, sizeof *m, sizeof *m);
         break;
     }
@@ -251,6 +261,8 @@ static int programs(struct trapframe *tf)
         p->mem_kb = old[i].mem_kb;
         p->windows = old[i].windows;
         memcpy(p->name, old[i].name, sizeof p->name);
+        p->answering = !old[i].hung;            /* (2.33; a job: 1, 0 threads, the system VM's) */
+        p->threads = old[i].threads, p->machine = old[i].machine;
         if (p->kind == GLOS_PROG_APP) {
             p->job = app_began_as(p->id);
             p->by = p->job ? agent_job_by(p->job) : 0;

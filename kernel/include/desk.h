@@ -141,7 +141,8 @@ void desk_bar_place(int top, int hide); /* [desktop] bar, bar_hide: the task bar
 void deskin_snap(int on);               /* a window dragged to the screen's edge snaps there ([desktop] snap) */
 struct app;
 void desk_shell(struct app *a, int on);
-u32 desk_windows(const void *owner);    /* an app's windows (NULL: every one): GLOS_FN_STAT's */        /* the desktop's shell: the launcher's and the task list's (M9) */
+u32 desk_windows(const void *owner, u32 *hung, u32 *kb);        /* an app's windows (NULL: every one): GLOS_FN_STAT's;
+                                           (2.33) those that say it isn't answering, the apps' pixels' KB (or NULLs) */        /* the desktop's shell: the launcher's and the task list's (M9) */
 
 /* Drag and drop (API 2.0's DND). The desktop's input gives the pointer to a drag (deskin.c) and tells the API
    where it is (kernel/app/api2clip.c, which knows the targets and sends the events). */

@@ -671,15 +671,24 @@ void desk_init(void)
     thread_create("desk", PRIO_NORMAL, desk_thread, NULL);
 }
 
-/* For GLOS_FN_STAT (M9): the windows an app has (owner NULL: every window). */
-u32 desk_windows(const void *owner)
+/* For GLOS_FN_STAT (M9): the windows an app has (owner NULL: every window); (2.33, NULLs: not asked) how many of
+   them say it isn't answering, and the apps' windows' pixels in KB. */
+u32 desk_windows(const void *owner, u32 *hung, u32 *kb)
 {
     struct wm *m = desk_lock();
     const struct wm_window *w;
-    u32 n = 0;
+    u32 n = 0, h = 0, bytes = 0;
     for (w = m->top; w; w = w->below)
-        if (!owner || w->owner == owner)
+        if (!owner || w->owner == owner) {
             n++;
+            h += (w->flags & WF_HUNG) != 0;
+            if (w->owner && w->mem)
+                bytes += w->store.pitch * (u32)w->store.h;
+        }
     desk_unlock();
+    if (hung)
+        *hung = h;
+    if (kb)
+        *kb = bytes / 1024;
     return n;
 }

@@ -924,6 +924,23 @@ static void usb_close(struct ndm *m);
 const struct vpic *ndm_pic(void *thread_ctx) { return &((struct ndm *)thread_ctx)->pic; }
 u32 ndm_memory_kb(void *thread_ctx) { return ((struct ndm *)thread_ctx)->cap_kb; }
 
+/* (2.33) SYS STAT's MEMORY: what the machines hold, KB: each one's first 640 KB, text screen and BIOS page, its
+   video's and HMA's frames once taken, its XMS's and EMS's, a VESA picture kept while it is away, and its DPMI
+   client's (but an app's: the apps' figure has that). */
+u32 ndm_held_kb(void)
+{
+    u32 kb = 0, f = irq_save();
+    const struct ndm *m;
+    for (m = machines; m; m = m->next) {
+        kb += LOW_PAGES * 4 + 32 + 4 + (m->aframe[0] ? 64 : 0) + (m->hframe[0] ? 32 : 0) + (m->hma[0] ? 64 : 0);
+        kb += xms_held_kb(m->xms) + (m->ems ? (m->ems->total - m->ems->free) * 16 : 0) + m->vk_n * 4;
+        if (m->dpmi && !m->app)
+            kb += m->dpmi->frames * 4;
+    }
+    irq_restore(f);
+    return kb;
+}
+
 /* (memory for DOS programs, the owner's of 2026-12-08: session.c's session_cap_kb) A machine's program's memory cap:
    its profile's memory, else by its kind, read from its file where its DOS finds it (or from its image, a
    program given whole). Found as the machine starts, then again at each EXEC while no DPMI client runs: a

@@ -1301,6 +1301,8 @@ void cache_resident(u32 buf)
 
 u32 cache_kb(void) { return c.frames * 4; }
 
+void cache_counts(u32 *hits, u32 *misses) { *hits = c.hits, *misses = c.misses; }       /* (2.33: reads) */
+
 u32 cache_stat(char *b, u32 max)
 {
     u32 n, i;

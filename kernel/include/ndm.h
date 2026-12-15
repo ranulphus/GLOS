@@ -111,6 +111,7 @@ u16 ndm_psp(void *thread_ctx);                          /* its DOS's current pro
 const struct dpmi_stub *ndm_stub(void);
 const struct vpic *ndm_pic(void *thread_ctx);
 u32 ndm_memory_kb(void *thread_ctx);                    /* its program's profile's memory, 0 for none */
+u32 ndm_held_kb(void);                                  /* (2.33) the machines' memory in all, KB */
 /* ... on its thread: */
 void ndm_int(struct trapframe *tf, u8 n, u32 next);     /* INT n through its table, back at next */
 void ndm_end_now(int code, const char *why) __attribute__((noreturn));  /* it ends (its client's context with it) */

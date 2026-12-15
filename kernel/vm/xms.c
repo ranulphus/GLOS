@@ -141,10 +141,10 @@ int phys_copy(u32 dst, u32 src, u32 len)
 
 /* ---- blocks */
 
-static u32 held_kb(const struct xms *x)
+u32 xms_held_kb(const struct xms *x)
 {
     u32 i, kb = 0;
-    for (i = 0; i < NHANDLES; i++)
+    for (i = 0; x && i < NHANDLES; i++)
         if (x->emb[i].used)
             kb += x->emb[i].kb;
     return kb;
@@ -158,7 +158,7 @@ static u32 free_frames(const struct xms *x)
                                                    too: it gives them back) */
     f = f > RESERVE ? f - RESERVE : 0;
     if (cap) {                                  /* (no more than its cap) */
-        u32 held = held_kb(x), left = held < cap ? (cap - held) / 4 : 0;
+        u32 held = xms_held_kb(x), left = held < cap ? (cap - held) / 4 : 0;
         if (left < f)
             f = left;
     }
@@ -174,7 +174,7 @@ static u32 largest_frames(const struct xms *x)
 /* (MEM, the shell's: C1d) What XMS has handed out and what it has left, in KB. */
 void xms_figures(u32 *used_kb, u32 *free_kb)
 {
-    *used_kb = held_kb(&sys);
+    *used_kb = xms_held_kb(&sys);
     *free_kb = free_frames(&sys) * 4;
 }
 

@@ -97,6 +97,7 @@ void app_kill_all(const char *why);
 void app_session_end(void);             /* a session has ended: paused apps run on */
 u32 app_count(void);
 u32 app_stat_list(void *out, u32 room);         /* struct kprog for each (M9) */
+u32 app_memory_kb(u32 *vm_kb);                  /* (2.33) the apps' DPMI memory, and the system VM's own client's */
 u32 app_ps(char *buf, u32 max);         /* glos ps: "app ID PROGRAM ..." lines */
 u32 app_stat(char *buf, u32 max);       /* glos stat: a JSON array */
 

@@ -85,6 +85,8 @@ struct kprog {
     unsigned mem_kb, windows;
     unsigned state;             /* an app: 0 running, 1 paused (a session has the machine); a job: GLOS_JS_ */
     char name[16];
+    unsigned hung;              /* (2.33) an app: its windows say it isn't answering */
+    unsigned threads, machine;  /* (2.33) an app: its threads; the native machine it runs in, 0 none */
 };
 
 #endif

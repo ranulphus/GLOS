@@ -1721,13 +1721,29 @@ u32 app_stat_list(void *out, u32 room)
         s->id = list[i]->id;
         s->busy_ms = (u32)(((unsigned long long)list[i]->thread->ticks * 125) >> 7);
         s->mem_kb = list[i]->ctx ? list[i]->ctx->frames * 4 : 0;
-        s->windows = desk_windows(list[i]);
+        s->windows = desk_windows(list[i], &s->hung, 0);
+        s->threads = 1u + list[i]->nthr;
+        s->machine = list[i]->machine ? ndm_id(list[i]->machine) : 0;
         s->state = session_pauses() ? 1 : 0;
         memcpy(s->name, list[i]->prog, sizeof list[i]->prog < sizeof s->name ? sizeof list[i]->prog : sizeof s->name);
         s->name[sizeof s->name - 1] = 0;
         n += sizeof *s;
     }
     return n;
+}
+
+/* (2.33) SYS STAT's MEMORY: the apps' DPMI memory in KB; *vm_kb the system VM's own client's (a session's). */
+u32 app_memory_kb(u32 *vm_kb)
+{
+    const struct app *a;
+    const struct dpmi_ctx *c;
+    u32 kb = 0, f = irq_save();
+    for (a = apps; a; a = a->next)
+        kb += a->ctx ? a->ctx->frames * 4 : 0;
+    c = adopted ? sys.ctx : vm.thread ? vm.thread->ctx : 0;     /* (the VM thread's, unless it makes an app's call) */
+    *vm_kb = c ? c->frames * 4 : 0;
+    irq_restore(f);
+    return kb;
 }
 
 u32 app_stat(char *buf, u32 max)
