@@ -76,10 +76,10 @@ struct gui_style_stats {                        /* (the host tests': tests/host/
     unsigned overflow;                          /* scopes past the depth */
 };
 extern struct gui_style_stats gui_style_stats;
-/* fonts.c's, for a scope: the fonts in force (cur[]'s contents, gui_font, gui_bold and gui_mono, the smoothing list) */
+/* fonts.c's, for a scope: the fonts in force (the contents of the slots gui_font, gui_bold and gui_mono point at,
+   which never change, and the smoothing list) */
 struct gui_fontstate {
     struct gfx_font cur[3];
-    const struct gfx_font *ptr[3];
     const struct gfx_aa *aa;
 };
 void gui_fonts_save(struct gui_fontstate *f);

@@ -60,6 +60,12 @@ const struct glos_theme *gui_theme_base(void);  /* (new function) */
 #define GUI_MARK_TEXT   GUI_ROLE(GLOS_ROLE_MARK_TEXT)   /* ... and text on it */
 #define GUI_LINK        GUI_ROLE(GLOS_ROLE_LINK)        /* a link's text, on a field */
 
+/* The UI's face, the UI's bold and the mono face. From gui_init on each points at the same object for the program's
+   life (never assign them); what changes is the object's contents: the theme's text size and face (a mono theme,
+   Terminal: gui_font and gui_bold are the mono font), and while a styled widget is drawn, measured or sent an event,
+   its style's face and size. A widget or an app that keeps one of the pointers (gui_label_style(w, gui_bold, ...))
+   keeps "the UI's font" and follows every change. For a font of a given face and size that doesn't follow:
+   gui_font_get. */
 extern const struct gfx_font *gui_font, *gui_bold, *gui_mono;
 
 /* ---- what a widget is sent */

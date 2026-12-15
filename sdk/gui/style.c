@@ -4,13 +4,14 @@
  * A style holds only what it overrides: colours by role (another role, followed as the theme changes, or a colour
  * of its own) and the font (a face, and a step from the theme's text size). While the toolkit draws, measures, lays
  * out or sends an event to a styled widget (core.c's draw_tree, gui_measure, gui_place, gui_event_to), a scope
- * writes the style's overrides into gui_theme and the fonts in force (fonts.c's cur[]) and puts them back after,
- * so every class's code and every app's canvas draws the styled look with no change to them: the same code a theme
- * change uses decides it. Its children inherit the ambient part: the font and the face's colours (FACE, FACE_TEXT,
- * DIM), as WinForms' ambient properties.
+ * writes the style's overrides into gui_theme and the fonts in force (the contents of fonts.c's slots, which
+ * gui_font, gui_bold and gui_mono point at) and puts them back after, so every class's code and every app's canvas
+ * draws the styled look with no change to them, and so does a widget that kept gui_font or gui_bold when it was made
+ * (a label): the same code a theme change uses decides it. Its children inherit the ambient part: the font and the
+ * face's colours (FACE, FACE_TEXT, DIM), as WinForms' ambient properties.
  *
  * GLOS's review's conditions, as met here:
- *   1. A scope saves only the fields it writes (and the fonts' cur[]) in a stack of fixed depth (DEPTH entries, POOL
+ *   1. A scope saves only the fields it writes (and the fonts' slots) in a stack of fixed depth (DEPTH entries, POOL
  *      colours, FONTS fonts) and restores them in reverse. A scope past the depth gets the base look (a base entry),
  *      and the toolkit says so once on its output.
  *   2. The app's boundaries see the base look exactly: gui_send (its `on` functions), gui_step and gui_modal enter

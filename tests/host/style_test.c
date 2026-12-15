@@ -11,7 +11,11 @@
  * theme's own look, the canvas's look back when they return. A theme read again while a scope is set aside leaves
  * the new theme once the scopes are left. Scopes nested past the stack's depth give the base look, once said. A
  * shared style changed is drawn again in both its widgets; a widget's own style is a copy; counts hold it while a
- * widget has it. The smoothing list follows a style's size (the text drawn as the theme's large size draws it). */
+ * widget has it. The smoothing list follows a style's size (the text drawn as the theme's large size draws it).
+ * The fonts' slots: gui_font, gui_bold and gui_mono stay the same three objects through a change of the theme's face
+ * (Classic's sans, Terminal's mono), their contents following it; a label made under the mono theme follows a switch
+ * to Classic; a style's face reaches labels made before it (gui_font's, and gui_bold's by gui_label_style) under
+ * either theme; and the UI's text under the mono theme is smoothed as the mono font is. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,13 +130,29 @@ static void redraw_all(struct gui_window *win)
 static unsigned char text_px[2][40 * 20 * 4];
 static int text_at;
 
+static int text_mono;                           /* (1: drawn with gui_mono, not gui_font) */
+
 static void text_draw(struct gui_widget *w, struct gfx_surface *s)
 {
     struct gfx_surface t;
     (void)w, (void)s;
     gfx_init(&t, text_px[text_at], 40, 20, 40 * 4, &gfx_fmt888);
     gfx_fill(&t, 0, 0, 40, 20, 0xFFFFFF);
-    gfx_text(&t, 1, 1, gui_font, "Ag", -1, 0x000000);
+    gfx_text(&t, 1, 1, text_mono ? gui_mono : gui_font, "Ag", -1, 0x000000);
+}
+
+static int label_w(struct gui_widget *l)        /* (measured as the toolkit lays it out: in its parents' scope) */
+{
+    int pw, ph;
+    gui_measure(l, &pw, &ph);
+    return pw;
+}
+
+static void theme_face(int face)                /* (as core.c reads a theme: the fonts, then the base kept) */
+{
+    gui_theme.face = face;
+    gui_fonts_apply();
+    gui_style_rebase();
 }
 
 int main(void)
@@ -333,6 +353,71 @@ int main(void)
             CHECK(grey > 0, "smoothing: no blended pixel");
         }
         gui_close(t);
+    }
+
+    /* the fonts' slots: the theme's face changed (Classic to Terminal and back), and a style's face, reach labels
+       made before either */
+    {
+        const struct gfx_font *f0 = gui_font, *b0 = gui_bold, *m0 = gui_mono;
+        const char *txt = "Fonts in slots";
+        int wsans = gui_text_w(&gfx_font_ui, txt), wbold = gui_text_w(&gfx_font_bold, txt);
+        int wmono = gui_text_w(&gfx_font_mono, txt), face_was = gui_theme.face, grey;
+        struct gui_window *t;
+        struct gui_widget *panel, *l1, *l2, *l3;
+        struct gui_style *st2;
+        CHECK(wsans != wbold && wsans != wmono && wbold != wmono, "slots: widths %d %d %d alike", wsans, wbold, wmono);
+        theme_face(GLOS_FACE_MONO);             /* (Terminal's: the UI in the mono face) */
+        CHECK(gui_font == f0 && gui_bold == b0 && gui_mono == m0, "mono theme: the pointers moved");
+        CHECK(!strcmp(gui_font->name, gfx_font_mono.name) && !strcmp(gui_bold->name, gfx_font_mono.name)
+              && !strcmp(gui_mono->name, gfx_font_mono.name), "mono theme: UI %s, bold %s, mono %s", gui_font->name,
+              gui_bold->name, gui_mono->name);
+        t = gui_window("slots", 300, 120, 0);
+        panel = gui_vbox(t->root, 2, 2);
+        l1 = gui_label(panel, txt);             /* (gui_font, as a label keeps it) */
+        l2 = gui_label(panel, txt);
+        gui_label_style(l2, gui_bold, GFX_NONE, -1);
+        l3 = gui_label(t->root, txt);           /* (outside the panel) */
+        gui_canvas(t->root, 40, 20, text_draw, NULL);
+        gui_show(t, 1);
+        CHECK(label_w(l1) == wmono && label_w(l2) == wmono, "mono theme: labels %d %d, want mono's %d", label_w(l1),
+              label_w(l2), wmono);
+        text_at = 0, text_mono = 0;             /* (the UI's text under the mono theme, smoothed as mono's) */
+        redraw_all(t);
+
+        st2 = gui_style_new();                  /* a style's sans face reaches labels made before it (mono theme) */
+        gui_style_font(st2, GUI_FONT_SANS, GUI_SIZE_STEP(0));
+        gui_set_style(panel, st2);
+        CHECK(label_w(l1) == wsans && label_w(l2) == wbold && label_w(l3) == wmono,
+              "mono theme, a sans style: labels %d %d (want %d %d), outside %d (want %d)", label_w(l1), label_w(l2),
+              wsans, wbold, label_w(l3), wmono);
+        CHECK(!strcmp(gui_font->name, gfx_font_mono.name) && gui_scope_depth() == 0, "mono theme: after the style %s",
+              gui_font->name);
+        gui_set_style(panel, NULL);
+
+        theme_face(GLOS_FACE_SANS);             /* back to Classic: the labels made under the mono theme follow */
+        CHECK(gui_font == f0 && gui_bold == b0 && gui_mono == m0, "Classic again: the pointers moved");
+        CHECK(!strcmp(gui_font->name, gfx_font_ui.name) && !strcmp(gui_bold->name, gfx_font_bold.name),
+              "Classic again: UI %s, bold %s", gui_font->name, gui_bold->name);
+        CHECK(label_w(l1) == wsans && label_w(l2) == wbold, "Classic again: labels %d %d, want %d %d", label_w(l1),
+              label_w(l2), wsans, wbold);
+        text_at = 1, text_mono = 1;             /* (the mono font itself, as Classic smooths it) */
+        redraw_all(t);
+        CHECK(!memcmp(text_px[0], text_px[1], sizeof text_px[0]),
+              "slots: the mono theme's UI text drawn otherwise than mono's");
+        for (grey = 0, i = 0; i < 40 * 20; i++)
+            grey += text_px[0][i * 4] != 0 && text_px[0][i * 4] != 0xFF;
+        CHECK(grey > 0, "slots: the mono theme's UI text not smoothed");
+
+        gui_style_font(st2, GUI_FONT_MONO, GUI_SIZE_STEP(0));    /* a mono style under Classic: the same labels */
+        gui_set_style(panel, st2);
+        gui_style_unref(st2);
+        CHECK(label_w(l1) == wmono && label_w(l2) == wmono && label_w(l3) == wsans,
+              "Classic, a mono style: labels %d %d (want %d), outside %d (want %d)", label_w(l1), label_w(l2), wmono,
+              label_w(l3), wsans);
+        text_mono = 0;
+        gui_close(t);
+        theme_face(face_was);
+        CHECK(theme_is_base(), "after the slots: not the theme's");
     }
 
     gui_close(win);
