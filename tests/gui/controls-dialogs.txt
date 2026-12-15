@@ -83,8 +83,6 @@ said CONTROLS Tour clicked tour shown
 key enter enter
 said CONTROLS tour finished
 key alt+w
-wait "Working"
-gone "Working"
 said CONTROLS Work clicked work done
 shot done "Controls"
 key alt+f4

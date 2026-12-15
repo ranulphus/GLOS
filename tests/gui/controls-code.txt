@@ -1,5 +1,6 @@
 # Controls (apps/controls; toolkit-parity-plan.md 7, P1): the Code page, by keys. The code editor: a line typed
-# at its end, Ctrl+Space's words for "pr" (the app's), the first taken; then the page's own code (Alt+O, then Tab
+# at its end, Ctrl+Space's words for "pr" (the app's), the first taken (no shot while its list is up: GLOS's shot of
+# the window has the list's own pop-up in it, the host's picture of the window hasn't); then the page's own code (Alt+O, then Tab
 # past the grid and the bar): read-only (GUI_CODE_READONLY), so typing changes nothing and Tab goes on to Copy
 # Code, which Space presses.
 run CONTROLS.EXE code -today 20261214
@@ -11,7 +12,6 @@ said CONTROLS CodeEditor changed 168 bytes
 key enter
 type pr
 key ctrl+space
-shot words "Controls"
 key enter
 said CONTROLS CodeEditor changed 175 bytes
 shot typed "Controls"
