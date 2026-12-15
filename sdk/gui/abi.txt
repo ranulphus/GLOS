@@ -381,6 +381,15 @@ struct gui_grid_model frozen 36
     find                    28     4
     ctx                     32     4
 
+struct gui_value frozen 28
+    size                     0     4
+    get                      4     4
+    set                      8     4
+    format                  12     4
+    parse                   16     4
+    check                   20     4
+    ctx                     24     4
+
 struct gui_node opaque
 
 struct gui_dir opaque
@@ -400,3 +409,5 @@ struct gui_rdoc opaque
 struct gui_ext opaque
 
 struct gui_style opaque
+
+struct gui_binder opaque

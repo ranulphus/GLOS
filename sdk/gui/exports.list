@@ -546,3 +546,15 @@ gui_grid_go                     function    1.0
 gui_grid_edit                   function    1.0
 gui_grid_cell_error             function    1.0
 gui_vlist_follow_end            function    1.0
+gui_binder                      function    1.0
+gui_bind_int                    function    1.0
+gui_bind_text                   function    1.0
+gui_bind_flag                   function    1.0
+gui_bind_value                  function    1.0
+gui_bind_format                 function    1.0
+gui_bind_changed                function    1.0
+gui_bind_apply                  function    1.0
+gui_bind_revert                 function    1.0
+gui_bind_dirty                  function    1.0
+gui_bind_refresh                function    1.0
+gui_bind_enable                 function    1.0

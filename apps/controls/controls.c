@@ -10,7 +10,7 @@
  *
  *   CONTROLS [PAGE] [-today YYYYMMDD]   at that page (buttons, text, numbers, lists, tabs, rich, code, terminal,
  *                                       canvas, meters, calendar, props, wizard, dialogs, menus, styles, masks,
- *                                       grid); the calendar's today fixed (the scripts')
+ *                                       grid, binding); the calendar's today fixed (the scripts')
  *
  * What the widgets told it goes to stdout as "CONTROLS ..." lines (the scripts'). */
 #include <stdarg.h>
@@ -418,6 +418,7 @@ int main(int argc, char **argv)
     page_styles();
     page_masks();
     page_grid();
+    page_binding();
     for (i = 0; i < npages; i++) {              /* every widget's name in Find's list; the first's properties shown */
         for (k = 0; k < pages[i].n; k++)
             gui_combo_add(find, pages[i].wtitle[k]);

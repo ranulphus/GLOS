@@ -1,0 +1,65 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 4, steps B1-B3): the Binding page, by keys, its grid and
+# code folded away for room (End on the split's bar). B1, a form
+# bound to the app's record: the age's spin box stepped (the age's field follows at once), the field typed (the spin
+# box follows); the name, the fee with the region's marks, the quota as a size, the time, the colour of the app's own
+# (#FFFFFF, which its check refuses: marked as it is left), Member unticked; Apply (enabled since the first change)
+# refused with the colour revealed and marked, nothing written; the colour put right, Apply writes it all (the record
+# said by Show Values) and is greyed again; the date field's year stepped up (its label follows) and Revert takes it
+# back; Birthday changes the age in code (gui_bind_changed) and the widgets follow.
+run CONTROLS.EXE binding -today 20261214
+wait "Controls"
+shot start "Controls"
+key alt+o shift+tab end
+said CONTROLS layout binding folded=2
+key alt+a up
+said CONTROLS AgeSpin changed 37
+key alt+g ctrl+a
+type 40
+said CONTROLS AgeField changed 40
+shot follows "Controls"
+key alt+n ctrl+a
+type Grace Hopper
+said CONTROLS NameField changed Grace Hopper
+key alt+e ctrl+a
+type 1,234.5
+said CONTROLS FeeField changed 1,234.5
+key alt+q ctrl+a
+type 2 MB
+said CONTROLS QuotaField changed 2 MB
+key alt+t ctrl+a
+type 7:45
+said CONTROLS TimeField changed 7:45
+key alt+c ctrl+a
+type #ffffff
+said CONTROLS ColourField changed #ffffff
+key alt+m
+said CONTROLS MemberCheck changed off
+shot changed "Controls"
+key alt+p
+said CONTROLS ApplyButton clicked refused
+shot refused "Controls"
+key ctrl+a
+type #993366
+said CONTROLS ColourField changed #993366
+key alt+p
+said CONTROLS ApplyButton clicked
+key alt+w
+said CONTROLS record name="Grace Hopper" age=40 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
+shot applied "Controls"
+key alt+j up
+said CONTROLS JoinedDate changed 20271201
+shot date "Controls"
+key alt+r
+said CONTROLS Revert clicked
+key alt+b
+said CONTROLS Birthday clicked
+key alt+w
+said CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
+shot reverted "Controls"
+key alt+f4
+gone "Controls"
+expect CONTROLS start pages=19 widgets=115
+expect CONTROLS AgeSpin changed 37
+expect CONTROLS ApplyButton clicked refused
+expect CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366
+expect CONTROLS end

@@ -189,6 +189,8 @@ static void ext_free(struct gui_widget *w)
         free(w->ext->tmpl);
         free(w->ext->allow);
         gui_check_free(w->ext);
+        if ((w->ext->bind || w->ext->binders) && gui_bind_ops)
+            gui_bind_ops->forget(w);            /* (B1: its bindings gone; a root's, its window's binders) */
     }
     free(w->ext);
     w->ext = NULL;
@@ -419,8 +421,9 @@ void gui_send(struct gui_widget *w, int what)
 {
     struct gui_scope sc;
     gui_scope_base(&sc);
-    if (w->ext && (what == GUI_ON_CHANGE || what == GUI_ON_SELECT))
-        gui_check_changed(w);                   /* (V3: touched; marked, so checked again as its value changes) */
+    if (w->ext && (what == GUI_ON_CHANGE || what == GUI_ON_SELECT || what == GUI_ON_SORT))
+        gui_check_changed(w, what);             /* (V3: touched; marked, so checked again as its value changes. B1: its
+                                                   binding has the value first, a bound grid's sorting) */
     if (what == GUI_ON_CLICK && w->flags & (GUI_DEFAULT | GUI_CHECKS) && gui_check_button(w) < 0) {
         gui_scope_leave(&sc);                   /* (V3: the window's checks found something wrong: not acted on) */
         return;
@@ -1959,6 +1962,10 @@ int gui_step(unsigned wait_ms)
                 gui_relayout(w);
                 gui_damage_rect(w, &all);
             }
+            if (app_events)
+                app_events(&u.ev);
+        } else if (how == 0 && u.ev.kind == GLOS_EV_SETTING && gui_bind_ops) {
+            gui_bind_ops->setting(&u.ev);       /* (B2: settings bound in a binder follow; then the app's own turn) */
             if (app_events)
                 app_events(&u.ev);
         } else if (how == 0 && gui_dnd_hook && gui_dnd_hook(&u.ev)) {

@@ -18,6 +18,9 @@
 #include "glos/config.h"
 #include "guiint.h"
 
+const struct gui_bind_ops *gui_bind_ops;        /* (B1: bind.c's, set by gui_binder; NULL in a program that binds
+                                                   nothing) */
+
 /* ---- the value a check is given */
 
 /* w's value as text: a field's or a combo box's text (one with a template: what is shown when every place it needs
@@ -133,13 +136,13 @@ static int check_usable(struct gui_widget *w)
 
 /* ---- running a check */
 
-/* w checked now: marked or not. 0 right (or no check), -1 wrong (its check's or its template's). An app's own mark
-   (gui_error) stays while the check finds nothing wrong. */
+/* w checked now: marked or not. 0 right (or no check), -1 wrong (its check's, its template's or, B1, its binding's:
+   after its own). An app's own mark (gui_error) stays while the check finds nothing wrong. */
 static int run(struct gui_widget *w)
 {
     struct gui_ext *e = w->ext;
     char text[512], why[160];
-    if (!e || (!e->check && !e->tmpl))
+    if (!e || (!e->check && !e->tmpl && !e->bind))
         return 0;
     why[0] = 0;
     if (value_of(w, text, sizeof text, why, sizeof why) == 0) {
@@ -150,6 +153,8 @@ static int run(struct gui_widget *w)
             r = e->check(w, text, why, sizeof why, e->check_ctx);
             gui_scope_leave(&sc);
         }
+        if (r == 0 && e->bind && gui_bind_ops)  /* (B1: the value's form, room and check: the binding's) */
+            r = gui_bind_ops->check(w, why, sizeof why);
         if (r == 0) {
             if (e->why && !e->app_error)
                 mark(w, NULL, 0);
@@ -185,18 +190,25 @@ void gui_check_left(struct gui_widget *left, struct gui_widget *to)
         left->ext->left(left);
     if (left && left->ext && (left->ext->touched || left->ext->why) && check_usable(left))
         run(left);
+    if (left && left->ext && left->ext->bind && gui_bind_ops)  /* (B1: GUI_BIND_NOW's value written, if it passed) */
+        gui_bind_ops->left(left);
     if (to && to->win)
         status_sync(to->win);
     else if (left && left->win)
         status_sync(left->win);
 }
 
-/* (core.c's gui_send) w's value changed: touched (checked as it is left); a mark of the app's gone with the value it
-   was about; a marked widget checked again */
-void gui_check_changed(struct gui_widget *w)
+/* (core.c's gui_send) w's value changed: its binding told first (B1: the binder has the value before the app's `on`);
+   touched (checked as it is left); a mark of the app's gone with the value it was about; a marked widget checked
+   again. GUI_ON_SORT (a bound grid's head): the binding alone. */
+void gui_check_changed(struct gui_widget *w, int what)
 {
     struct gui_ext *e = w->ext;
     if (!e)
+        return;
+    if (e->bind && gui_bind_ops)
+        gui_bind_ops->sent(w, what);
+    if (what == GUI_ON_SORT || !(e = w->ext))
         return;
     e->touched = 1;
     if (!e->why)
@@ -211,7 +223,7 @@ void gui_check_changed(struct gui_widget *w)
 static void check_tree(struct gui_widget *w, struct gui_widget **first, int *wrong)
 {
     struct gui_widget *c;
-    if (w->ext && (w->ext->check || w->ext->tmpl) && check_usable(w) && run(w) < 0) {
+    if (w->ext && (w->ext->check || w->ext->tmpl || w->ext->bind) && check_usable(w) && run(w) < 0) {
         if (!*first)
             *first = w;
         ++*wrong;
@@ -229,6 +241,21 @@ static int check_in(struct gui_widget *w)
     if (!first)
         return 0;
     gui_reveal(first);                          /* (its page chosen, unfolded, scrolled to, the keyboard given it) */
+    status_sync(first->win);
+    return -1;
+}
+
+/* (bind.c's) each of ws checked: 0, or -1 with the wrong ones marked and the first revealed */
+int gui_check_these(struct gui_widget *const *ws, int n)
+{
+    struct gui_widget *first = NULL;
+    int i;
+    for (i = 0; i < n; i++)
+        if (run(ws[i]) < 0 && !first)
+            first = ws[i];
+    if (!first)
+        return 0;
+    gui_reveal(first);
     status_sync(first->win);
     return -1;
 }

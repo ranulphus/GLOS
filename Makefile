@@ -227,6 +227,11 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/check_test tests/host/check_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/check_test
+	@# (data binding: docs/v1/toolkit-parity-plan.md 4, steps B1-B3)
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/bind_test tests/host/bind_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/bind_test
 	@# (the grid's model calls: docs/v1/toolkit-parity-plan.md 2, steps G1-G3)
 	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
 	  -DGLOSSHIM_NO_MAIN \

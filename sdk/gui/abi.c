@@ -63,6 +63,7 @@ ABI(frozen, gui_prop);                  /* gui_prop_add and _set's */
 ABI(frozen, gui_sb);                    /* in an app's own widget (gui_sb_draw, _event, _clamp) */
 ABI(frozen, gui_column);                /* (parity plan G1) a grid's columns, in an array, their size first */
 ABI(frozen, gui_grid_model);            /* (G1) a grid's model, its size first */
+ABI(frozen, gui_value);                 /* (parity plan B1) a bound value of the app's own, its size first */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);
@@ -76,3 +77,4 @@ ABI_OPAQUE(gui_rdoc);
 ABI_OPAQUE(gui_ext);                    /* gui_widget's ext: the toolkit's own record (sdk/gui/guiint.h; the parity
                                            plan's shared ground) */
 ABI_OPAQUE(gui_style);                  /* a style (the parity plan's 6, step S1: gui_style_new) */
+ABI_OPAQUE(gui_binder);                 /* a window's bindings (the parity plan's 4, step B1: gui_binder) */

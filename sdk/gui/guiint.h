@@ -68,6 +68,8 @@ struct gui_ext {
     unsigned pic_key;                   /* ... made from the picture gui_style_picture gave that key ... */
     int pic_w, pic_h;                   /* ... for a ground this size (a block: the block's) */
     void (*left)(struct gui_widget *w); /* (G2, a grid's editor) told as the keyboard leaves it (gui_check_left) */
+    struct gui_binder *bind;            /* (B1) the binder w is bound in (bind.c: its bindings there are w's), or NULL */
+    struct gui_binder *binders;         /* (B1, a window's root's) its window's binders, freed with it */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
 /* ---- check.c (V3): checks and their marks */
@@ -80,10 +82,29 @@ void gui_mark_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx
 const char *gui_tip_of(struct gui_widget *w);   /* its tooltip: its mark's reason, else its own (NULL: none) */
 void gui_check_left(struct gui_widget *left, struct gui_widget *to);   /* (gui_focus) the keyboard went from left
                                                    (NULL: nothing) to `to`: left checked, the status bar as `to` has it */
-void gui_check_changed(struct gui_widget *w);   /* (gui_send) w's value changed: touched, and checked again if marked */
+void gui_check_changed(struct gui_widget *w, int what);  /* (gui_send, w with a record) GUI_ON_CHANGE or _SELECT: w's
+                                                   value changed (its binding told first; touched, and checked again
+                                                   if marked); GUI_ON_SORT: its binding told alone */
 int gui_check_button(struct gui_widget *w);     /* (gui_send) a button about to be acted on: 0, or -1 held back by
                                                    its window's checks */
 void gui_check_free(struct gui_ext *e);         /* (ext_free) */
+/* (B1, bind.c's) Each of the n widgets checked now: 0, or -1 with each wrong one marked, the first revealed and the
+   status bar saying why (as a window's checks do). */
+int gui_check_these(struct gui_widget *const *ws, int n);
+/* ---- bind.c (parity plan B1-B3): bindings. Reached through gui_bind_ops, which gui_binder sets, so that a program
+   that binds nothing links none of bind.c (check.c, core.c and the toolkit's lists name only the pointer). Each is
+   told only for a widget whose record names a binder (ext->bind; forget: ext->binders too). */
+struct gui_bind_ops {
+    void (*sent)(struct gui_widget *w, int what);       /* (gui_check_changed) GUI_ON_CHANGE, _SELECT or _SORT, before
+                                                           the app's `on` */
+    int (*check)(struct gui_widget *w, char *why, int room);   /* (check.c's run, after its own check) the binding's:
+                                                           0, or -1 with the reason */
+    void (*left)(struct gui_widget *w);                 /* (gui_check_left, after its check) the keyboard left it */
+    void (*forget)(struct gui_widget *w);               /* (ext_free) w destroyed: its bindings gone (a root's: its
+                                                           window's binders) */
+    void (*setting)(const struct glos_ev *ev);          /* (gui_step) GLOS_EV_SETTING: bound settings follow */
+};
+extern const struct gui_bind_ops *gui_bind_ops;
 /* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
    the date's, and a NUL (mask.c's seps). */
 void gui_template_seps(char seps[5]);

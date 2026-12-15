@@ -865,6 +865,72 @@ void gui_grid_cell_error(struct gui_widget *w, unsigned long id, int col, const 
                                            app's mark on a cell (its row's id, the model's column): framed in the error
                                            colour with the glyph, as a check's (V3), why its tooltip; NULL: none */
 
+/* ---- data binding (docs/v1/toolkit-parity-plan.md 4, steps B1-B3; WinForms' Binding and BindingSource): widgets
+   bound to the app's values, so that no app copies them both ways by hand. A binder (opaque; its window's, gone with
+   it) holds bindings that are applied, reverted and asked whether changed together; a window may have several. A
+   widget shows its value as soon as it is bound. What the user changes in it is the binder's, not yet written:
+   written by gui_bind_apply (a dialog's OK, an Apply button), or with GUI_BIND_NOW as the widget is left. Two widgets
+   bound to one value follow each other at once.
+   The widget's kind decides the shape: a check box is 0 or 1; a spin box, a slider or a progress bar a number; a
+   choice its item (a number's place among its items, a text's the item of that text); a field, a combo box, the
+   editor or a label text; a date field or a calendar yyyymmdd, a time field hhmmss. Between a number and a text a
+   format comes (gui_bind_format), or a value's own (struct gui_value).
+   What is written passes the widget's checks first (V3's: its own check, its template, then the binding's: the
+   format's form, a text's room, the value's check): a value that fails isn't written, and its widget shows the mark
+   (a refusal as it is written, the value's set's reason, shows as gui_error's). GUI_ON_CHANGE and _SELECT reach the
+   widget's `on` as before, once the binder has the value. C has no change notices: a value the app changes in its
+   code shows only when the app says so (gui_bind_changed); the binder never polls. */
+struct gui_binder;
+#define GUI_BIND_NOW 1                  /* (gui_binder's flags) a value written as its widget is left, if it passes its
+                                           checks; without it, by gui_bind_apply */
+struct gui_binder *gui_binder(struct gui_window *win, unsigned flags);  /* (new function) a binder for win's widgets,
+                                           freed with win; NULL: no memory */
+/* Values (each a new function): w bound to it and showing it; 0, or -1 (a widget that can't show such a value, one
+   bound in another binder, no memory). A widget bound again is bound anew. */
+int gui_bind_int(struct gui_binder *b, struct gui_widget *w, int *value);
+int gui_bind_text(struct gui_binder *b, struct gui_widget *w, char *text, int room);  /* (room: bytes, the NUL's
+                                           among them; a field takes room - 1 characters at most) */
+int gui_bind_flag(struct gui_binder *b, struct gui_widget *w, unsigned *flags, unsigned bit);  /* a check box: bit
+                                           set in *flags or not */
+/* (the app's: frozen, its size first) A value of the app's own, as text (a number's in its digits, a date's
+   yyyymmdd). The structure is kept, not copied. */
+struct gui_value {
+    unsigned size;                      /* sizeof (struct gui_value) */
+    void (*get)(void *ctx, char *out, int room);       /* the value now, at most room - 1 bytes and a NUL */
+    int (*set)(void *ctx, const char *value, char *why, int room);     /* the value written: 0, or -1 refused with
+                                           the reason (a line) in why */
+    void (*format)(void *ctx, const char *value, char *out, int room);  /* the value as a text widget shows it
+                                           (NULL: as it is) */
+    int (*parse)(void *ctx, const char *shown, char *out, int room, char *why, int wroom);     /* ... and back: 0,
+                                           or -1 with the reason (NULL: as typed) */
+    int (*check)(void *ctx, const char *value, char *why, int room);   /* 0 right, -1 wrong with the reason (NULL:
+                                           any) */
+    void *ctx;
+};
+int gui_bind_value(struct gui_binder *b, struct gui_widget *w, const struct gui_value *v);
+/* Formats: how a number bound to a text widget (a field, a combo box, a label) is shown and read back. */
+#define GUI_FMT_PLAIN  0                /* its digits (with decimals: that many places after the region's mark) */
+#define GUI_FMT_NUMBER 1                /* the region's thousands and decimal marks, decimals places ("12,345.67") */
+#define GUI_FMT_SIZE   2                /* bytes: "512 bytes", "1.5 KB", "20.0 MB" (read back with or without a unit:
+                                           "2 MB", "2048") */
+#define GUI_FMT_DATE   3                /* a date, yyyymmdd, as the region writes it */
+#define GUI_FMT_TIME   4                /* a time, hhmmss, as the time field shows it (decimals 1: with seconds) */
+int gui_bind_format(struct gui_binder *b, struct gui_widget *w, int fmt, int decimals);       /* (new function) w's
+                                           binding's format: 0, or -1 (w not bound in b) */
+void gui_bind_changed(struct gui_binder *b, const void *value); /* (new function) the app changed that value in
+                                           code (the pointer it was bound with): every widget bound to it shows it
+                                           again, a change of the user's not yet written given up */
+int gui_bind_apply(struct gui_binder *b);       /* (new function) every changed value checked, then written: 0; -1
+                                           with nothing written, each wrong widget marked and the first revealed
+                                           (gui_reveal); or -1 when a value's set refused it (its widget marked) */
+void gui_bind_revert(struct gui_binder *b);     /* (new function) what the user changed given up: each widget shows
+                                           its value again, its mark gone */
+int gui_bind_dirty(struct gui_binder *b);       /* (new function) 1: something the user changed isn't written yet */
+void gui_bind_refresh(struct gui_binder *b);    /* (new function) every value read again: the widgets the user hasn't
+                                           changed show it */
+void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new function) w (an Apply button)
+                                           enabled only while gui_bind_dirty (NULL: none) */
+
 struct gui_node;
 struct gui_widget *gui_tree(struct gui_widget *parent);
 struct gui_node *gui_tree_add(struct gui_widget *w, struct gui_node *parent, const char *text,
