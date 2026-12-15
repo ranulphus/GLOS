@@ -2853,8 +2853,28 @@ int glos_post_to(unsigned app, unsigned code, unsigned a, unsigned b, unsigned c
     return app && app != glos_app() ? GLOS_E_NOT_FOUND : glos_post(code, a, b, c);
 }
 
+#ifdef GLOSSHIM_NO_MAIN
+/* (A unit test's, with no script: tests/host/style_test.c) windows' pixels at bpp bits on a 640x480 screen;
+   glos_event then has nothing to give, the clock going on by what is waited. */
+void glosshim_unit(int bpp);
+void glosshim_unit(int bpp)
+{
+    H.bpp = bpp;
+    H.fmt = bpp == 8 ? gfx_fmt8 : bpp == 16 ? gfx_fmt565 : gfx_fmt888;
+    H.sw = 640, H.sh = 480;
+    H.clock = 1000;
+}
+#endif
+
 int glos_event(void *buf, unsigned room, unsigned wait_ms, unsigned areas)
 {
+#ifdef GLOSSHIM_NO_MAIN
+    if (!H.script) {                            /* (a unit test's: no events) */
+        (void)buf, (void)room, (void)areas;
+        H.clock += wait_ms != 0xFFFFFFFFu ? wait_ms : 1;
+        return 0;
+    }
+#endif
     if (dd_qh == dd_qt && dd_end_due) {         /* (the move's events given and answered: now the drop) */
         struct dnd_note notes[DND_NOTES];
         dd_end_due = 0;

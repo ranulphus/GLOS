@@ -221,6 +221,13 @@ host-test-run: build/host/libpdfbr32.a
 	  -DGLOSSHIM_NO_MAIN \
 	  -o build/host/reveal_test tests/host/reveal_test.c tests/host/glosshim.c $(GUI_SRCS) \
 	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && build/host/reveal_test
+	@# (styles' scopes: docs/v1/toolkit-parity-plan.md 6, step S1; FONTS.DAT and SMOOTH.DAT beside it, as C:\GLOS's)
+	@rm -rf build/host/style-drives && mkdir -p build/host/style-drives/C/GLOS \
+	  && cp sdk/gui/fonts/FONTS.DAT sdk/gui/fonts/SMOOTH.DAT build/host/style-drives/C/GLOS/
+	@$(HOST_CC) -m32 -O1 -g -pthread -Wall -Wextra -Werror -Wno-unused-parameter -Wno-format-truncation -Ikernel/include -Iinclude \
+	  -DGLOSSHIM_NO_MAIN \
+	  -o build/host/style_test tests/host/style_test.c tests/host/glosshim.c $(GUI_SRCS) \
+	  $(GFX_SRCS) kernel/lib/png.c $(CFG_SRCS) $(CP_SRCS) && GLOS_HOST_DRIVES=build/host/style-drives build/host/style_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/backup_test tests/host/backup_test.c apps/shared/backup.c \
 	  && rm -rf build/host/bk && mkdir -p build/host/bk && build/host/backup_test build/host/bk
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -Itests/host/kstub -Ikernel/include -Iinclude \
