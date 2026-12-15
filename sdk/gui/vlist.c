@@ -47,6 +47,9 @@ struct vlist {
     int foot;                           /* (G1) what its rows leave at its foot: a grid's bar across (pixels) */
     void (*sort_hook)(struct gui_widget *w, int col, int down);       /* (gui_list's: it sorts its own rows) */
     void (*drop_hook)(void *ctx);       /* (... and frees them with the widget) */
+    int at_end;                         /* (2026-12-15) End or Ctrl+End made the last row the current one, and no
+                                           key, press or wheel's turn has come to the list since: as rows come,
+                                           gui_vlist_follow_end keeps the last one current */
 };
 
 #define CELL_W  76                      /* a big icon's place in the grid (as gui_list's big icons) */
@@ -428,6 +431,9 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
     if (l->grid && !icons(l) && (r = gui_grid_ops->event(w, e)) >= 0)
         return r;                               /* (G1: a grid's detail view, grid.c's first; -1: the list's) */
     place(l, n);
+    if (e->type == GUI_EV_KEY || e->type == GUI_EV_PRESS || e->type == GUI_EV_WHEEL)
+        l->at_end = 0;                          /* (the user's own act: the last row no longer followed; End again
+                                                   below) */
     if (e->type == GUI_EV_DRAG || e->type == GUI_EV_DRAG_LEAVE || e->type == GUI_EV_DROP) {
         int at = -1;                            /* a drag over it: where a drop would go */
         if (e->type == GUI_EV_DRAG) {
@@ -636,7 +642,7 @@ static int vl_event(struct gui_widget *w, struct gui_ev *e)
     case GUI_K_PGUP: go(l, l->cur - per_line(l) * page_lines(l), shift, 0); return 1;
     case GUI_K_PGDN: go(l, l->cur + per_line(l) * page_lines(l), shift, 0); return 1;
     case GUI_K_HOME: go(l, 0, shift, 0); return 1;
-    case GUI_K_END: go(l, n - 1, shift, 0); return 1;
+    case GUI_K_END: go(l, n - 1, shift, 0); l->at_end = !shift && n > 0; return 1;    /* (Ctrl+End too) */
     case GUI_K_ENTER:
     case GUI_K_KPENTER:
         if (l->cur >= 0) {
@@ -805,6 +811,7 @@ void gui_vlist_set(struct gui_widget *w, int row)
 {
     struct vlist *l = VL(w);
     int n = count(l);
+    l->at_end = 0;
     if (row < 0 || row >= n) {
         l->cur = l->anchor = -1;
         l->nchosen = 0;
@@ -816,6 +823,21 @@ void gui_vlist_set(struct gui_widget *w, int row)
         see(l, row);
     }
     gui_damage(w);
+}
+
+/* (2026-12-15) Rows came at the end of a list still being filled (Files' folder, a piece at a time): if End or
+   Ctrl+End made the last row the current one and no key, press or wheel's turn has come to the list since, the
+   last row is the current one again, chosen alone and shown (GUI_ON_SELECT if it moved). 1 if it is followed so.
+   End means the last row, and the user can't tell that more are still coming. */
+int gui_vlist_follow_end(struct gui_widget *w)
+{
+    struct vlist *l = VL(w);
+    int n = count(l);
+    if (!l->at_end || n <= 0)
+        return 0;
+    if (l->cur != n - 1)
+        go(l, n - 1, 0, 0);
+    return 1;
 }
 
 void gui_vlist_multi(struct gui_widget *w, int on) { VL(w)->multi = on != 0; }

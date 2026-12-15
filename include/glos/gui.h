@@ -726,6 +726,10 @@ void gui_vlist_columns(struct gui_widget *w, int *order, int *widths);   /* the 
                                            model's number (either NULL), for the app to keep */
 void gui_vlist_set_columns(struct gui_widget *w, const int *order, const int *widths);    /* and back (an order
                                            that doesn't name each column once is not used; either NULL) */
+int gui_vlist_follow_end(struct gui_widget *w);        /* (2026-12-15) rows came at the end of a list still being
+                                           filled: if End (or Ctrl+End) made the last row the current one and no
+                                           key, press or wheel's turn has come to the list since, the last row is
+                                           the current one again, chosen alone (GUI_ON_SELECT if it moved): 1 if so */
 
 /* ---- the virtual tree (toolkit 2; docs/v1/toolkit-2.md 2): a tree that keeps no texts. The app's model says a
    node's children's ids when the node is opened, and a node's text, icon and badge when it is drawn. */

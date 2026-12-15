@@ -358,7 +358,10 @@ which and why. The apps keep working at every step (they move as the toolkit doe
   `find` (where the row with an id is now). `gui_vlist(parent, columns, heads, widths, &model)` keeps no rows:
   it asks for the rows on the screen when it draws, and only for those among what is drawn again.
 - **Rows that arrive, go or are sorted:** the app says `gui_vlist_changed`; the current row is where its id is
-  now (the model's `find`, else a screen either side of where it was).
+  now (the model's `find`, else a screen either side of where it was). (2026-12-15) Rows that came while End
+  (or Ctrl+End) had the last row current: `gui_vlist_follow_end` makes the last row current again, until a key, a
+  press or the wheel comes to the list (Files' folder read a piece at a time: End means the last file, though
+  the rest are still coming; `files-end`).
 - **Chosen by id:** the current row and the rows chosen are ids, so they survive sorting and arrivals
   (`gui_vlist_id`, `gui_vlist_chosen`). Shift chooses a range (the rows between are asked for their ids), Ctrl
   with the arrows moves without choosing and Ctrl+Space or a Ctrl press turns a row's choice over.

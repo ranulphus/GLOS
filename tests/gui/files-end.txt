@@ -1,16 +1,28 @@
 #host-only (its folder of 3,040 files is made for the host's runs alone: #fixture big, tests/gui/mkbig.py)
 #fixture big
-# The keys that go far in a big folder's list (apps/files; the toolkit's vlist.c), the listing ended (Files says
-# so): End to the last file, F3039.TXT, the list scrolled to show it whole at its foot; Home to the first; Page Down
-# a screen less a line (13 rows show whole: F0012.TXT) and Page Up back; from the end, Page Up and Page Down;
-# Ctrl+End and Ctrl+Home as End and Home. Properties (Alt+Enter) says which file is the current one. (2026-12-15: a
-# run by hand, its output a pipe, had End pressed with 256 of the 3,040 listed, the host's `said` not waiting then;
-# its picture had F3036.TXT chosen at the foot and the three after it below: tests/host/glosshim.c's said.)
+# The keys that go far in a big folder's list (apps/files; the toolkit's vlist.c). First End at once, before the
+# listing's end (on the host with the first piece of 256 alone listed; on a fast machine perhaps after it): the last
+# row stays the current one as the rest come (gui_vlist_follow_end), F3039.TXT at the end either way, the list as
+# End leaves it after the listing. Then, the listing ended: End to the last file, the list scrolled to show it whole
+# at its foot; Home to the first; Page Down a screen less a line (13 rows show whole: F0012.TXT) and Page Up back;
+# from the end, Page Up and Page Down; Ctrl+End and Ctrl+Home as End and Home. Properties (Alt+Enter) says which
+# file is the current one. (2026-12-15: a run by hand, its output a pipe, had End pressed with 256 of the 3,040
+# listed, the host's `said` not waiting then; its picture had F3036.TXT chosen at the foot and the three after it
+# below: tests/host/glosshim.c's said. End now follows the last row while the rest come.)
 run FILES.EXE -browse C:\BIG
 wait "C:\BIG - Files"
+key end
 said FILES listed 3040
+shot end-early "C:\BIG - Files"
+key alt+enter
+wait "Properties"
+said FILES properties C:\BIG\F3039.TXT
+key enter
+gone "Properties"
+key home
 key end
 shot end "C:\BIG - Files"
+same end-early end
 key alt+enter
 wait "Properties"
 said FILES properties C:\BIG\F3039.TXT

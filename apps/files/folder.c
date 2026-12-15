@@ -470,13 +470,15 @@ static void list_piece(void *data)      /* (the window's thread) a piece of the 
     if (v && v->ltask && v->lgen == p->gen && !v->arc) {
         int top = gui_list_get(v->list) == 0;   /* (the first row chosen, as a folder just gone to has it: the
                                                    first row is chosen after too, whichever entry that is now;
-                                                   a row the user went to stays the chosen one) */
+                                                   a row the user went to stays the chosen one; but the last
+                                                   row End went to stays the last, whichever entry that is now:
+                                                   gui_vlist_follow_end, 2026-12-15) */
         was = v->n;
         if (list_append(v, p->e, p->n) == 0) {
             for (i = was; i < v->n; i++)
                 add_row(v, i);
             gui_list_resort(v->list);
-            if (top)
+            if (!gui_vlist_follow_end(v->list) && top)
                 gui_list_set(v->list, 0);
             thumbs_fit(v);
             status_text(v);
