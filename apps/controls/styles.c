@@ -1,9 +1,9 @@
-/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1 and S2): styles, a partial theme for a widget.
+/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1-S3): styles, a partial theme for a widget.
  * Fonts by a step from the theme's text size, colours by the theme's roles (they follow it) or of a widget's own (a
  * contrast theme gives them way), a panel whose face, text and font reach what is in it, and a style two buttons
  * share, changed by a press. Then (S2) borders in place of a class's own frame, padding inside them, margins outside
- * (a box's), and a transparent button on a panel. The page's code between its marks is what the page shows
- * (tools/mksnips.py). */
+ * (a box's), and a transparent button on a panel; and (S3) a background picture in each of its five layouts, a
+ * transparent button over each. The page's code between its marks is what the page shows (tools/mksnips.py). */
 #include <stdio.h>
 
 #include "controls.h"
@@ -45,11 +45,36 @@ static struct gui_widget *edged(struct gui_widget *w, int border, int across, in
     return w;
 }
 
+static unsigned scene[48 * 32];                 /* (S3) a picture of the page's own: kept by the styles, not copied */
+
+/* A sky, a sun and striped ground, 48 by 32 (00RRGGBBh): what each layout does to it shows. */
+static void scene_make(void)
+{
+    int x, y;
+    for (y = 0; y < 32; y++)
+        for (x = 0; x < 48; x++) {
+            unsigned c;
+            if ((x - 34) * (x - 34) + (y - 9) * (y - 9) <= 25)
+                c = 0xFFCC00;                   /* the sun */
+            else if (y < 20)                    /* the sky, lighter down to the land */
+                c = (unsigned)(0x99 + y * 2) << 16 | (unsigned)(0xCC + y) << 8 | 0xFF;
+            else                                /* the land, striped */
+                c = (x + y) % 8 < 3 ? 0x558833 : 0x77AA44;
+            scene[y * 48 + x] = c;
+        }
+}
+
 void page_styles(void)
 {
+    static const int layouts[] = { GUI_PIC_TILE, GUI_PIC_CENTRE, GUI_PIC_STRETCH, GUI_PIC_ZOOM, GUI_PIC_COVER };
+    static const char *const names[] = { GUI_N("Picture tiled"), GUI_N("Picture centred"), GUI_N("Picture stretched"),
+                                         GUI_N("Picture zoomed"), GUI_N("Picture covering") };
+    static const char *const titles[] = { GUI_N("Tile"), GUI_N("Centre"), GUI_N("Stretch"), GUI_N("&Zoom"),
+                                          GUI_N("Cover") };
     struct gui_widget *live = page_new("styles", GUI_N("Styles"), "file-font", 1);
     struct gui_widget *row, *panel, *w;
-    struct gui_style *s;
+    struct gui_style *s, *see;
+    int i;
 
     row = gui_hbox(live, 10, 0);                /* fonts by a step from the theme's text size (they follow it) */
     page_add(sized(gui_label(row, GUI_T("A size down")), GUI_FONT_THEME, -1), GUI_N("Label a size down"));
@@ -129,5 +154,18 @@ void page_styles(void)
     gui_style_colour(glass, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
     gui_style_transparent(glass, 1);
     gui_on(gui_check(live, GUI_T("&Transparent"), 1), styles_on, 11);
+
+    scene_make();                               /* background pictures: one picture, a panel in each layout, */
+    see = gui_style_new();                      /* and a transparent button over each (one style, shared) */
+    gui_style_transparent(see, 1);
+    for (i = 0; i < 5; i++) {
+        if (i % 3 == 0)
+            row = gui_hbox(live, 6, 0);
+        panel = page_add(gui_vbox(row, 0, 6), names[i]);
+        gui_size(panel, 120, 56);               /* (wider than the picture's shape: zoomed has bars, covering is cut) */
+        gui_style_picture(gui_own_style(panel), scene, 48, 32, layouts[i]);
+        gui_set_style(gui_button(panel, GUI_T(titles[i]), styles_on, 12 + i), see);
+    }
+    gui_style_unref(see);                       /* (the buttons' now) */
 }
 /* CONTROLS: end */

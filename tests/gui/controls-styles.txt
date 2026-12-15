@@ -1,4 +1,4 @@
-# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1 and S2): the Styles page. Labels a step from the
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1-S3): the Styles page. Labels a step from the
 # theme's text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a
 # panel whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
 # follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
@@ -10,10 +10,17 @@
 # S2's part, further down (the page scrolls): Find (Ctrl+F) the padded field, the page scrolled to it: labels with a
 # line, sunken and raised borders, padded; a boxed label whose frame gave way to no border; fields with no border (a
 # grid's editor), sunken, and the theme's frame with padding (the text further in, the frame at the edge). Alt+T: the
-# page scrolled to its end, the Transparent box unticked: the Glass button fills its ground with the accent, as the
-# Opaque one beside it; above, a raised group (its title inside the border) and a padded one, a panel in the accent's
-# line padded round its buttons, the middle one with margins, the last padded. Alt+T again, and Alt+G presses Glass:
-# its bevel on the dark panel's ground. Alt+P presses the padded button. The same in Synthwave, and in Classic again.
+# page scrolled to the Transparent box (its end before S3), unticked: the Glass button fills its ground with the accent,
+# as the Opaque one beside it; above, a raised group (its title inside the border) and a padded one, a panel in the
+# accent's line padded round its buttons, the middle one with margins, the last padded. Alt+T again, and Alt+G presses
+# Glass: its bevel on the dark panel's ground. Alt+P presses the padded button. The same in Synthwave, and in Classic
+# again.
+# S3's part, at the page's end: Find "Picture zoomed": one picture (a sky, a sun, striped land, 48 by 32) as five
+# panels' background (120 by 56) in each layout: tiled from the corner, centred at its size in the page's face,
+# stretched, zoomed whole with bars of the face either side, covering with its top and bottom cut; a transparent button
+# over each (one shared style: its bevel on the picture). Alt+Z presses Zoom. Synthwave gives the pictures way (the
+# buttons' bevels on the page's ground); Classic again, the same picture but for the status bar (the copies made again
+# after the contrast theme let them go).
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
 wait "Controls"
@@ -67,9 +74,23 @@ key alt+g
 said CONTROLS TransparentButton clicked
 shot transparent-again "Controls"
 same transparent transparent-again
+key ctrl+f
+type Picture zoomed
+key enter
+said CONTROLS found PictureZoomed on styles
+shot pictures "Controls"
+shot pictures-page "Controls" 0 410 620 20
+key alt+z
+said CONTROLS Zoom clicked
+theme synthwave
+shot pictures-synthwave "Controls"
+theme classic
+shot pictures-again "Controls"
+shot pictures-again-page "Controls" 0 410 620 20
+same pictures-page pictures-again-page
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=17 widgets=97
+expect CONTROLS start pages=17 widgets=102
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0
@@ -79,4 +100,6 @@ expect CONTROLS Transparent changed off
 expect CONTROLS Transparent changed on
 expect CONTROLS TransparentButton clicked
 expect CONTROLS ButtonPadded clicked
+expect CONTROLS found PictureZoomed on styles
+expect CONTROLS Zoom clicked
 expect CONTROLS end
