@@ -1,12 +1,19 @@
-# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, step S1): the Styles page. Labels a step from the theme's
-# text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a panel
-# whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1 and S2): the Styles page. Labels a step from the
+# theme's text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a
+# panel whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
 # follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
 # and small (each label a step from it), and the four themes: the roles follow each, the own colours stay, and give
 # way in Synthwave (the owner's decision 4). Font smoothing on: at 16 and 32 bits the text of every size is smoothed
 # by its own size's coverage (the scope switches the list). Back at the normal size, and in Classic, the same picture
 # but for the page list (17 pages since V2: it scrolls, and keeps where the large size scrolled it), which those
 # shots black out.
+# S2's part, further down (the page scrolls): Find (Ctrl+F) the padded field, the page scrolled to it: labels with a
+# line, sunken and raised borders, padded; a boxed label whose frame gave way to no border; fields with no border (a
+# grid's editor), sunken, and the theme's frame with padding (the text further in, the frame at the edge). Alt+T: the
+# page scrolled to its end, the Transparent box unticked: the Glass button fills its ground with the accent, as the
+# Opaque one beside it; above, a raised group (its title inside the border) and a padded one, a panel in the accent's
+# line padded round its buttons, the middle one with margins, the last padded. Alt+T again, and Alt+G presses Glass:
+# its bevel on the dark panel's ground. Alt+P presses the padded button. The same in Synthwave, and in Classic again.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
 wait "Controls"
@@ -39,11 +46,37 @@ theme classic
 shot classic-again "Controls"
 shot classic-again-page "Controls" 7 55 182 351
 same roles-back-page classic-again-page
+key ctrl+f
+type Field padded
+key enter
+said CONTROLS found FieldPadded on styles
+shot edges "Controls"
+key alt+t
+said CONTROLS Transparent changed off
+shot filled "Controls"
+key alt+t alt+g
+said CONTROLS Transparent changed on
+said CONTROLS TransparentButton clicked
+shot transparent "Controls"
+key alt+p
+said CONTROLS ButtonPadded clicked
+theme synthwave
+shot edges-synthwave "Controls"
+theme classic
+key alt+g
+said CONTROLS TransparentButton clicked
+shot transparent-again "Controls"
+same transparent transparent-again
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=17 widgets=90
+expect CONTROLS start pages=17 widgets=97
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0
 expect CONTROLS Inside it changed on
+expect CONTROLS found FieldPadded on styles
+expect CONTROLS Transparent changed off
+expect CONTROLS Transparent changed on
+expect CONTROLS TransparentButton clicked
+expect CONTROLS ButtonPadded clicked
 expect CONTROLS end

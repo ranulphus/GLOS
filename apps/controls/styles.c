@@ -1,7 +1,9 @@
-/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, step S1): styles, a partial theme for a widget. Fonts by a
- * step from the theme's text size, colours by the theme's roles (they follow it) or of a widget's own (a contrast
- * theme gives them way), a panel whose face, text and font reach what is in it, and a style two buttons share, changed
- * by a press. The page's code between its marks is what the page shows (tools/mksnips.py). */
+/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1 and S2): styles, a partial theme for a widget.
+ * Fonts by a step from the theme's text size, colours by the theme's roles (they follow it) or of a widget's own (a
+ * contrast theme gives them way), a panel whose face, text and font reach what is in it, and a style two buttons
+ * share, changed by a press. Then (S2) borders in place of a class's own frame, padding inside them, margins outside
+ * (a box's), and a transparent button on a panel. The page's code between its marks is what the page shows
+ * (tools/mksnips.py). */
 #include <stdio.h>
 
 #include "controls.h"
@@ -9,6 +11,7 @@
 /* CONTROLS: styles */
 static struct gui_style *accent;                /* shared by two buttons: a change to it changes both */
 static int accent_at;
+static struct gui_style *glass;                 /* the transparent button's */
 
 static void styles_on(struct gui_widget *w, int what)
 {
@@ -23,12 +26,22 @@ static void styles_on(struct gui_widget *w, int what)
         page_told(w, what, n);
         return;
     }
+    if (what == GUI_ON_CHANGE && w->id == 11)   /* the button's ground left, or filled again: drawn again at once */
+        gui_style_transparent(glass, gui_checked(w));
     page_told(w, what, what == GUI_ON_CHANGE ? (gui_checked(w) ? "on" : "off") : NULL);
 }
 
 static struct gui_widget *sized(struct gui_widget *w, int face, int step)     /* w in a style of its own */
 {
     gui_style_font(gui_own_style(w), face, GUI_SIZE_STEP(step));
+    return w;
+}
+
+static struct gui_widget *edged(struct gui_widget *w, int border, int across, int down)    /* a border and padding */
+{
+    struct gui_style *s = gui_own_style(w);
+    gui_style_border(s, border);
+    gui_style_padding(s, across, down, across, down);
     return w;
 }
 
@@ -73,5 +86,48 @@ void page_styles(void)
     row = gui_hbox(panel, 6, 0);
     gui_on(gui_check(row, GUI_T("&Inside it"), 1), styles_on, 4);
     gui_button(row, GUI_T("&A Button"), styles_on, 5);
+
+    row = gui_hbox(live, 6, 0);                 /* borders: at the widget's edge, padding inside them */
+    page_add(edged(gui_label(row, GUI_T("Line")), GUI_BORDER_LINE, 8, 3), GUI_N("Label with a line"));
+    edged(gui_label(row, GUI_T("Sunken")), GUI_BORDER_SUNKEN, 8, 3);
+    edged(gui_label(row, GUI_T("Raised")), GUI_BORDER_RAISED, 8, 3);
+    w = edged(gui_label(row, GUI_T("Boxed, its frame gone")), GUI_BORDER_NONE, 4, 0);
+    gui_label_box(w, 1);
+    row = gui_hbox(live, 6, 0);                 /* ... in place of a field's own frame */
+    w = page_add(edged(gui_field(row, 10), GUI_BORDER_NONE, 0, 0), GUI_N("Field as a grid's editor"));
+    gui_set_text(w, GUI_T("No border"));
+    gui_set_text(edged(gui_field(row, 8), GUI_BORDER_SUNKEN, 0, 0), GUI_T("Sunken"));
+    w = page_add(edged(gui_field(row, 8), GUI_BORDER_THEME, 4, 4), GUI_N("Field padded"));
+    gui_set_text(w, GUI_T("Padded"));
+
+    row = gui_hbox(live, 6, 0);                 /* a group's frame: raised, or the theme's with padding */
+    w = gui_group(row, GUI_T("Raised group"));  /* (its box: the group is its parent) */
+    edged(w->parent, GUI_BORDER_RAISED, 4, 2);
+    gui_label(w, GUI_T("Its frame given way"));
+    w = gui_group(row, GUI_T("Padded group"));
+    edged(w->parent, GUI_BORDER_THEME, 12, 4);
+    gui_label(w, GUI_T("Further in"));
+
+    panel = page_add(gui_hbox(live, 6, 0), GUI_N("Panel in a line"));  /* padding round what is in it, margins */
+    edged(panel, GUI_BORDER_LINE, 8, 6);
+    gui_style_colour(gui_own_style(panel), GLOS_ROLE_LINE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));   /* (the accent's) */
+    gui_button(panel, GUI_T("Plain"), styles_on, 6);
+    w = page_add(gui_button(panel, GUI_T("&Margins"), styles_on, 7), GUI_N("Button with margins"));
+    gui_style_margin(gui_own_style(w), 20, 0, 20, 0);
+    w = page_add(gui_button(panel, GUI_T("&Padded"), styles_on, 8), GUI_N("Button padded"));
+    gui_style_padding(gui_own_style(w), 16, 4, 16, 4);
+
+    panel = gui_hbox(live, 6, 6);               /* transparent: its ground left, the panel's beneath */
+    s = gui_own_style(panel);
+    gui_style_colour(s, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_DARK));
+    gui_style_colour(s, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_CHOSEN_TEXT));
+    w = gui_button(panel, GUI_T("Opa&que"), styles_on, 9);
+    s = gui_own_style(w);                       /* the accent's face ... */
+    gui_style_colour(s, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+    w = page_add(gui_button(panel, GUI_T("&Glass"), styles_on, 10), GUI_N("Transparent button"));
+    glass = gui_own_style(w);                   /* ... and the same left: the panel's shows */
+    gui_style_colour(glass, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+    gui_style_transparent(glass, 1);
+    gui_on(gui_check(live, GUI_T("&Transparent"), 1), styles_on, 11);
 }
 /* CONTROLS: end */
