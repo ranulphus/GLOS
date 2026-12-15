@@ -12,7 +12,7 @@
  * DJGPP's only: never in libgui.a or the host's builds. An app linked with it is linked with libglos's lock too
  * (@build/sdk/gloswrap.opt, plan 4.3): the table names glos_libc_lock, and its malloc is then __wrap_malloc.
  *
- * Built in S1, not yet linked into any app (S3: CALC). MAP is S2's kernel call (API 2.32; below). */
+ * Built in S1; linked into the Makefile's SHARED_APPS since S3 (CALC first) and GUITESTS. MAP is API 2.32's (S2). */
 #include <crt0.h>
 #include <stdio.h>
 #include <string.h>
@@ -36,25 +36,12 @@ GUI_SHL_IMPORT_LIST(GUI_IMPORT_SYM)
 const void *const __gui_imports[GUI_SHL_IMPORTS] = { GUI_SHL_IMPORT_LIST(GUI_IMPORT_PTR) };
 const unsigned __gui_need_minor = GUI_SHL_MINOR;       /* what this app needs: its SDK's minor (plan 5.3) */
 
-/* ---- MODULES' MAP (plan 5.1; step S2, API 2.32). Until include/glos/api.h has it, this stand-in, exactly as S2's
-   api.h has it (branch shlib-s2), gives the stub its numbers and structure; once api.h does, the #ifndef leaves it
-   out, and it is deleted. MAP refuses (GLOS_E_REFUSED) a client above level 1, a 16-bit one, CS's base unlike DS's,
-   a CS or DS limit below the window's end (7F7FFFFFh: __glos_open_limits opens CS, DS and the alias first), a window
-   that isn't free, a second MAP, and a call inside DOS; GLOS_E_VERSION for an older library or another major (with
-   have_*), GLOS_E_NOT_FOUND for no file or a damaged one, GLOS_E_MEMORY. A GLOS before 2.32 has no MAP: VERSION's
-   bit for it is clear. */
-#ifndef GLOS_MOD_MAP
-#define GLOS_MOD_MAP  GLOS_FN(GLOS_AREA_MODULES, 0)     /* struct glos_mod_map: a library mapped into the caller */
-#define GLOS_MOD_INFO GLOS_FN(GLOS_AREA_MODULES, 1)     /* the library GLOS has (PKG, the Task Manager) */
-struct glos_mod_map {
-    unsigned size;              /* at least 24 */
-    char name[12];              /* "GUI", upper case, NUL-ended */
-    unsigned major, minor;      /* needed */
-    unsigned have_major, have_minor;    /* out, with GLOS_E_VERSION too */
-    unsigned at;                /* out: GLOS_MOD_AT */
-    unsigned data_at;           /* out: GLOS_MOD_AT + 2 MB */
-};
-#endif
+/* ---- MODULES' MAP (plan 5.1; API 2.32: include/glos/api.h's GLOS_MOD_MAP and struct glos_mod_map). MAP refuses
+   (GLOS_E_REFUSED) a client above level 1, a 16-bit one, CS's base unlike DS's, a CS or DS limit below the window's
+   end (7F7FFFFFh: __glos_open_limits opens CS, DS and the alias first), a window that isn't free, a second MAP, and
+   a call inside DOS; GLOS_E_VERSION for an older library or another major (with have_*), GLOS_E_NOT_FOUND for no
+   file or a damaged one, GLOS_E_MEMORY. A GLOS before 2.32 has no MAP: VERSION's bit for it (MODULES' function 0,
+   kernel/app/api2.c's version()) is clear. */
 
 static int gui_stub_has_map(void)
 {

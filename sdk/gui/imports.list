@@ -4,7 +4,9 @@
 # function, a renamed copy linked into the library) or libglos (the library's own code: __gui_fb_NAME in
 # sdk/gui/fb/NAME.c, written over glos_call, the app's). One the toolkit's objects don't call is marked reserved, its
 # slot kept for fallbacks and later code (glos_call). Made from the toolkit's objects' nm -u by
-# tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it.
+# tools/mkshlib.py --append-imports; tools/mkshlib.py --check holds the tree to it. Not here: libglos's cfg.o and
+# tz.o (GLOS.CFG's schema and checks: cfg_check, cfg_check_class, cfg_find), linked into the library as its own
+# private code (tools/mkshlib.py's PRIVATE_MEMBERS); their three imports of 1.0 were taken out before 1.0 shipped.
 # NAME                  MINOR   FALLBACK|reserved
 abort                   1.0
 atoi                    1.0
@@ -110,8 +112,5 @@ glos_drag               1.0
 puts                    1.0
 fflush                  1.0
 getenv                  1.0
-cfg_check               1.0
-cfg_check_class         1.0
-cfg_find                1.0
 glos_setting_set        1.0
 glos_setting_watch      1.0

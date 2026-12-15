@@ -16,7 +16,11 @@ the tree), and runs mkshlib.py on it:
   - a field that takes the front of gui_widget's spare words is taken by --write-abi; one at their end is refused;
   - with the tree's objects built and fresh (build/sdk/libgui.a, libglos.a: copied with their sources, their times
     kept), an import the toolkit calls taken out of the list fails --check until --append-imports puts it back (at
-    the list's end); an import it doesn't call fails --check until marked reserved.
+    the list's end); an import it doesn't call fails --check until marked reserved;
+  - (S3) the library's private code (libglos's cfg.o and tz.o, mkshlib.py's PRIVATE_MEMBERS) is refused as an import
+    (cfg_check) and as an export (cfg_find);
+  - (S3) a base entry taken out of the list passes while its minor isn't released (a note names it), and is refused
+    once it is (--released 1.0).
 Step S1's (the library's link, with the objects make shlib built, by tools/mkshlib.py --link on copies):
   - the tree's GUI.COF has 1.0's slots and variables at 1.0's places (PLACES_1_0, never changed);
   - an import after 1.0 with libc's fallback links: the library's minor is 1.1, its fallback table has libc.a's copy
@@ -48,7 +52,7 @@ failures = 0
 # (the toolkit's built objects, and what mkshlib.py looks at to see they are fresh: its GUI_SOURCES, GLOS_SOURCES)
 OBJECTS = ("build/sdk/libgui.a", "build/sdk/libglos.a", "sdk/gui/*.c", "sdk/gui/guiint.h", "kernel/gfx/gfx.c",
            "kernel/gfx/pal.c", "kernel/gfx/font.c", "kernel/gfx/region.c", "kernel/gfx/fonts/*.c", "sdk/config/cp.c",
-           "sdk/config/cp_tables.c")
+           "sdk/config/cp_tables.c", "sdk/config/mask.c", "sdk/config/cfg.c", "sdk/config/tz.c")
 
 
 def tree(work, case, objects=False):
@@ -235,6 +239,20 @@ def main():
     refused("spare-end", root, r"abi\.txt: gui_widget\.(spare is at %d, %d bytes; abi\.txt has %d, %d|later is new "
                                r"at %d, inside)" % (at, 4 * (n - 1), at, 4 * n, at + 4 * (n - 1)), nb)
 
+    # (S3: an entry of the base taken out of the list: allowed while its minor isn't released, the rest in order;
+    # refused once it is. glos_windows, from the middle of the imports: the lines after it all move up)
+    sd = os.path.join(ROOT, "sdk", "gui")
+    root = tree(work, "unreleased")
+    edit(root, "sdk/gui/imports.list", "glos_windows            1.0\n", "")
+    rc, out = run(root, "--check", "--base-dir", sd, "--released", "none")
+    if rc != 0 or not any(re.search(r"imports\.list: glos_windows \(1\.0\), the base's line \d+, taken out: 1\.0 "
+                                    r"isn't released yet", l) for l in out):
+        bad("unreleased", "--check should have passed it with a note naming glos_windows (exit %d)" % rc, out)
+    else:
+        print("shlib_test: unreleased: passes, with its note")
+    refused("released", root, r"imports\.list(:\d+: \w+ \(1\.0\) where the base has \w+ \(1\.0\): .*; 1\.0 released\)|"
+                              r": \.\.\. and \d+ more lines unlike the base's)", "--base-dir", sd, "--released", "1.0")
+
     # (the toolkit's last import taken out of the list: the objects still call it)
     rc, out = run(ROOT, "--check", nb)
     skip = [l.split("objects: ")[1] for l in out if "objects: " in l and "not compared" in l]
@@ -263,6 +281,28 @@ def main():
                                 r"objects\): mark it reserved", nb)
         edit(root, "sdk/gui/imports.list", "strnlen                 1.0\n", "strnlen                 1.0     reserved\n")
         passes("unused, reserved", root, nb)
+
+        # (S3: the library's private code, libglos's cfg.o and tz.o (PRIVATE_MEMBERS), is in neither list: as an
+        # import its stub would be a second definition in the library's link; as an export the stub's absolute
+        # symbol would meet the app's own cfg.o)
+        root = tree(work, "private-import", objects=True)
+        with open(os.path.join(root, "sdk/gui/imports.list"), "a") as f:
+            f.write("cfg_check               1.0\n")
+        refused("private-import", root, r"imports\.list:\d+: cfg_check is the library's own private code now "
+                                        r"\(libglos's cfg\.o", nb)
+        root = tree(work, "private-export", objects=True)
+        with open(os.path.join(root, "sdk/gui/exports.list"), "a") as f:
+            f.write("cfg_find                        function    1.0\n")
+        rc, out = run(root, "--check", nb)
+        lines = [l for l in out if l.startswith("mkshlib: FAIL ")]
+        if rc != 1 or not any(re.search(r"exports\.list:\d+: cfg_find is the library's private code \(libglos's "
+                                        r"cfg\.o, PRIVATE_MEMBERS\), never an export", l) for l in lines) or \
+                not all("cfg_find" in l for l in lines):
+            bad("private-export", "--check should have refused cfg_find as the library's private code (exit %d)" % rc,
+                out)
+        else:
+            for l in lines:
+                print("shlib_test: private-export: refused: %s" % l[len("mkshlib: FAIL "):])
 
     link_cases(work)
     print("shlib_test: %d failures" % failures)

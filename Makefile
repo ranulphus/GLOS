@@ -1667,9 +1667,13 @@ build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) sdk/gui/guiint.h include/glos/gu
 # imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; no app links the
 # stub yet (S3). (The plan's "As built (S1)" says what was decided on the way.)
 SHLIB_DIR := build/sdk/shlib
+# (GUI_PRIVATE_SRCS: libglos's settings' schema and checks, linked into the library as its own private code, in neither
+# list: tools/mkshlib.py's PRIVATE_MEMBERS, the plan's As built (S3). GUI.SHL ships with the kernel: its schema is the
+# running GLOS's.)
+GUI_PRIVATE_SRCS := sdk/config/cfg.c sdk/config/tz.c
 SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(foreach f,$(LIBGLOS_GFX),$(SHLIB_DIR)/gfx/$(basename $(notdir $(f))).o) \
-              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS) $(GUI_CFG_SRCS)) $(SHLIB_DIR)/shlib.o \
+              $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS) $(GUI_CFG_SRCS) $(GUI_PRIVATE_SRCS)) $(SHLIB_DIR)/shlib.o \
               $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c))
 shlib: build/sdk/GUI.SHL build/sdk/libguis.a
 $(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
@@ -1681,7 +1685,7 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h
 $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
-$(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h include/glos/config.h
+$(SHLIB_DIR)/cp/%.o: sdk/config/%.c include/glos/cp.h include/glos/config.h include/glos/tz.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
 # (the libglos imports' fallbacks, sdk/gui/fb/NAME.c: the library's own __gui_fb_NAME over glos_call, the app's; none
@@ -1700,7 +1704,7 @@ $(SHLIB_DIR)/gen.stamp: sdk/gui/exports.list sdk/gui/imports.list include/glos/s
 build/sdk/GUI.SHL: $(SHLIB_OBJS) $(SHLIB_DIR)/gen.stamp sdk/gui/shlib.ld build/sdk/libglos.a   # (libglos: fallbacks)
 	$(Q)python3 tools/mkshlib.py --link --out $(SHLIB_DIR) --shl $@ $(SHLIB_OBJS)
 build/sdk/GUI.COF: build/sdk/GUI.SHL ;
-build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp include/glos/gui.h include/glos/glos.h include/glos/api.h \
+build/sdk/libguis.a: sdk/gui/stub.c $(SHLIB_DIR)/gen.stamp build/sdk/GUI.SHL include/glos/gui.h include/glos/glos.h include/glos/api.h \
                      include/glos/gfx.h include/glos/shlib.h
 	$(Q)echo "  DJCC    sdk/gui/stub.c"
 	$(Q)$(DJCC) -c -o $(SHLIB_DIR)/abs.o $(SHLIB_DIR)/abs.s

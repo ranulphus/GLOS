@@ -34,6 +34,8 @@ Options:
                      origin/main): the base's entries must start the list unchanged (append only)
   --base-dir DIR     ... with DIR/exports.list and DIR/imports.list instead
   --no-base          ... with nothing
+  --released 1.N     the latest minor a GLOS release shipped (default RELEASED: none yet): the base's entries of a
+                     later minor may be taken out of the list (a note says so), the rest keeping their order; "none"
   --work DIR         scratch files (default ROOT/build/shlib)
   --out DIR          (--generate, --link) the generated files (default ROOT/build/sdk/shlib)
   --shl FILE         (--link) the library (default ROOT/build/sdk/GUI.SHL; FILE's .COF and .map beside it)
@@ -41,13 +43,16 @@ Options:
 What --check holds the tree to:
   exports  every function gui.h, gfx.h and cp.h declare (gcc -aux-info) and every variable they declare extern is
            in exports.list with its kind (function, variable rw, variable ro), but NOT_EXPORTED's; nothing listed
-           is gone from them; the minors only grow down the list; the base's entries start it, unchanged; and,
-           with fresh objects, each export is defined by the toolkit's objects
+           is gone from them; the minors only grow down the list; the base's entries start it, unchanged (those
+           of a minor not yet released may have been taken out, the rest in order); and, with fresh objects, each
+           export is defined by the toolkit's objects, and none is the library's private code (PRIVATE_MEMBERS)
   imports  each is a function: the C library's (code in libc.a, not data such as errno or __dj_ctype_flags) or
            one libglos declares (include/glos); not libgcc's (linked into the library); not an export; one that
-           came after 1.0 names its fallback; the base's entries start the list; and, with fresh objects, every
-           undefined symbol of the toolkit's objects (nm -u, less what they define and libgcc's) is listed, and
-           every import listed is one of them or marked reserved (kept for fallbacks and later code: glos_call)
+           came after 1.0 names its fallback; the base's entries start the list (as exports'); and, with fresh
+           objects, every undefined symbol of the toolkit's objects (nm -u, less what they and the private members
+           define and libgcc's) is listed, every import listed is one of them or marked reserved (kept for
+           fallbacks and later code: glos_call), and none is the library's private code (libglos's cfg.o and tz.o,
+           PRIVATE_MEMBERS: linked into the library, in neither list)
   abi      every structure gui.h defines or declares is in abi.c, each with its rule; abi.c's layouts, read from
            the DWARF DJGPP's gcc -g writes, are abi.txt's exactly. A difference 5.4's rules allow says to run
            --write-abi; one they don't names the rule. The rules:
@@ -93,17 +98,30 @@ RULE = ("grow-at-end", "filled-by-callback", "frozen")          # in growing str
 FALLBACKS = ("libc", "libglos")
 RESERVED = "reserved"           # (imports.list) an import kept though the toolkit's objects don't call it (glos_call)
 FIRST = (1, 0)
+# The latest minor a GLOS release has shipped (--released overrides; None: none yet, 1.0 is still being made). The
+# lists' entries of a released minor are there for good; one of a later minor may be taken out of the list until its
+# minor ships (no app or library built with it is anywhere but the tree's own builds), the rest keeping their order
+# (check_base). Set to (1, 0) by the release that ships GUI.SHL 1.0.
+RELEASED = None
 KIND_OF_EXPORT = ("function", "variable rw", "variable ro")
 
 # The toolkit's objects (the library's, plan 7): libgui.a whole, and libglos.a's 2D library and code pages.
 LIBGLOS_MEMBERS = re.compile(r"(gfx_\w+|cp|cp_tables)\.o$")
+# ... and libglos.a's members the library links as its own PRIVATE code (the plan's As built (S3)): GLOS.CFG's schema
+# and its checks (sdk/config/cfg.c: cfg_check, cfg_check_class, cfg_find, the toolkit's checks' and binder's), and
+# tz.c (cfg_check's time zones: tz_parse). GUI.SHL ships with the kernel, so its schema is the running GLOS's. Their
+# symbols are neither exports nor imports: in neither list, never in abs.s, so no app's link sees them, and an app
+# that links libglos's own cfg.o for itself (the Control Panel, Controls) has its own copy beside the library's, as
+# it has its own C library. The Makefile's GUI_PRIVATE_SRCS compiles the same files into the library.
+PRIVATE_MEMBERS = re.compile(r"(cfg|tz)\.o$")
 # What those objects are made from (as the Makefile's rules for them have it): one newer than its archive, the
 # objects are stale and not compared.
 GUI_SOURCES = ("sdk/gui/*.c", "sdk/gui/guiint.h", "include/glos/gui.h", "include/glos/gfx.h", "include/glos/glos.h",
                "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h")
 GLOS_SOURCES = ("kernel/gfx/gfx.c", "kernel/gfx/pal.c", "kernel/gfx/font.c", "kernel/gfx/region.c",
                 "kernel/gfx/fonts/*.c", "sdk/config/cp.c", "sdk/config/cp_tables.c", "include/glos/gfx.h",
-                "include/glos/cp.h")
+                "include/glos/cp.h", "sdk/config/cfg.c", "sdk/config/tz.c", "include/glos/config.h",
+                "include/glos/tz.h")
 
 
 class Stop(Exception):
@@ -316,10 +334,17 @@ def check_order(entries, rep, label):
         last = max(last or e.minor, e.minor)
 
 
-def check_base(entries, base, rep, label, desc):
-    """the base's entries start the list, unchanged"""
+def check_base(entries, base, rep, label, desc, released=None):
+    """the base's entries start the list, unchanged. Before their minor is released (RELEASED, --released), base
+    entries may be taken out of the list (said in a note), the rest keeping their order: never moved or changed"""
     if base is None:
         return
+    names = {e.name for e in entries}
+    gone = [b for b in base if b.name not in names and (released is None or b.minor > released)]
+    for b in gone:
+        rep.note("%s: %s (%s), the base's line %d, taken out: %s isn't released yet (%s)" % (
+            label, b.name, minor_text(b.minor), b.no, minor_text(b.minor), desc))
+    base = [b for b in base if b not in gone]
     bad = 0
     for i, b in enumerate(base):
         e = entries[i] if i < len(entries) else None
@@ -333,8 +358,9 @@ def check_base(entries, base, rep, label, desc):
                      % (label, b.name, b.no, len(base) - i - 1, desc))
             break
         rep.fail("%s:%d: %s (%s) where the base has %s (%s): entries are never moved, taken out or changed, only "
-                 "appended (plan 5.2, 4.3; %s)" % (label, e.no, e.name, minor_text(e.minor), b.name,
-                                                    minor_text(b.minor), desc))
+                 "appended (plan 5.2, 4.3; %s%s)" % (label, e.no, e.name, minor_text(e.minor), b.name,
+                                                    minor_text(b.minor), desc,
+                                                    "" if released is None else "; %s released" % minor_text(released)))
     if bad > 5:
         rep.fail("%s: ... and %d more lines unlike the base's" % (label, bad - 5))
 
@@ -387,10 +413,14 @@ def check_exports(entries, pub, objs, rep, label="exports.list"):
                      "doing what the old one did)" % (label, e.no, e.name, place[e.name], minor_text(e.minor),
                                                       "/".join(HEADERS), place[e.name].split()[0]))
     if objs:
-        defs, _ = objs
+        defs, _, private = objs
         for e in entries:
             types = defs.get(e.name, set())
-            if e.name in where and not (types & set("TDBCR")):
+            if e.name in private:
+                rep.fail("%s:%d: %s is the library's private code (libglos's %s, PRIVATE_MEMBERS), never an export: an "
+                         "app that links libglos's own copy would meet it twice" % (label, e.no, e.name,
+                                                                                   private[e.name]))
+            elif e.name in where and not (types & set("TDBCR")):
                 rep.fail("%s:%d: %s is exported, but no object of the toolkit's defines it" % (label, e.no, e.name))
 
 
@@ -422,19 +452,25 @@ def check_imports(entries, glos, exported, libc, libgcc, objs, rep, label="impor
             rep.fail("%s:%d: %s's fallback is libglos, but libglos doesn't declare it" % (label, e.no, e.name))
     if objs:
         listed = {e.name for e in entries}
+        for e in entries:
+            if e.name in objs[2]:
+                rep.fail("%s:%d: %s is the library's own private code now (libglos's %s, PRIVATE_MEMBERS): not an "
+                         "import (its stub would be a second definition in the library's link); take it out while "
+                         "its minor isn't released" % (label, e.no, e.name, objs[2][e.name]))
         for n in sorted(objs[1] - listed):
             rep.fail("%s: the toolkit calls %s (nm -u of its objects), not in the list: run tools/mkshlib.py "
                      "--append-imports" % (label, n))
         for e in entries:
-            if e.name not in objs[1] and not e.reserved:
+            if e.name not in objs[1] and not e.reserved and e.name not in objs[2]:
                 rep.fail("%s:%d: %s is listed, but the toolkit doesn't call it (nm -u of its objects): mark it "
                          "reserved (its slot kept, plan 4.3), or take it out if no library with it was ever released"
                          % (label, e.no, e.name))
 
 
 def objects(dj, root, rep):
-    """({name: types} defined, set of imports) of the toolkit's built objects, or None when they aren't there or
-    are older than their sources"""
+    """({name: types} defined, set of imports, {name: member} the private members define) of the toolkit's built
+    objects (libgui.a, libglos.a's LIBGLOS_MEMBERS and PRIVATE_MEMBERS), or None when they aren't there or are older
+    than their sources"""
     gui, glos = os.path.join(root, "build/sdk/libgui.a"), os.path.join(root, "build/sdk/libglos.a")
     for a, srcs in ((gui, GUI_SOURCES), (glos, GLOS_SOURCES)):
         if not os.path.exists(a):
@@ -447,15 +483,20 @@ def objects(dj, root, rep):
                      "toolkit's objects" % (os.path.relpath(a, root), os.path.relpath(newer[0], root)))
             return None
     syms = {}
-    for a, member in ((gui, None), (glos, LIBGLOS_MEMBERS)):
+    for a, member in ((gui, None), (glos, LIBGLOS_MEMBERS), (glos, PRIVATE_MEMBERS)):
         for n, t in dj.symbols(a, member).items():
             syms.setdefault(n, set()).update(t)
+    private = {}
+    for line in dj.run("nm", ["-P", "-A", glos], os.path.basename(glos)).splitlines():
+        m = re.match(r".*?\[(.*)\]: _(\S+) ([A-Z])", line)
+        if m and m.group(3) != "U" and PRIVATE_MEMBERS.search(m.group(1)):
+            private[m.group(2)] = m.group(1)
     defs = {n: defined(t) for n, t in syms.items() if defined(t)}
     libgcc = dj.symbols(dj.lib("libgcc.a"))
     undef = {n for n, t in syms.items() if "U" in t and n not in defs and not defined(libgcc.get(n, set()))}
-    rep.note("objects: build/sdk/libgui.a and libglos.a's gfx and cp members: %d definitions, %d undefined less "
-             "libgcc's" % (len(defs), len(undef)))
-    return defs, undef
+    rep.note("objects: build/sdk/libgui.a and libglos.a's gfx, cp and private (cfg, tz) members: %d definitions (%d "
+             "private), %d undefined less libgcc's" % (len(defs), len(private), len(undef)))
+    return defs, undef, private
 
 
 NOT_LIBGUI = ("abi.c", "shlib.c", "stub.c")  # sdk/gui's files that aren't libgui.a's (the Makefile's GUI_SRCS)
@@ -1247,7 +1288,8 @@ def cmd_check(args, dj, root, work):
         elif base[label] is None:
             rep.note("%s: %s has none: its order not compared" % (label, desc))
         else:
-            check_base(entries, parse_list(base[label], label == "imports.list", None, label), rep, label, desc)
+            check_base(entries, parse_list(base[label], label == "imports.list", None, label), rep, label, desc,
+                       released(args))
     exported = set()
     if exports is not None and pub is not None:
         check_exports(exports, pub, objs, rep)
@@ -1278,6 +1320,18 @@ def cmd_check(args, dj, root, work):
     print("mkshlib --check: PASS (%d functions, %d variables; %d imports; %d structures, %d of them opaque)" % (
         fn, len(exports) - fn, len(imports), len(structs), sum(s.size is None for s in structs)))
     return 0
+
+
+def released(args):
+    """the latest released minor: --released (a minor, or none), else RELEASED"""
+    if args.released is None:
+        return RELEASED
+    if args.released == "none":
+        return None
+    m = minor_of(args.released)
+    if not m:
+        raise Stop("--released %s: a minor (1.N) or none" % args.released)
+    return m
 
 
 def appended_minor(args, *lists):
@@ -1409,6 +1463,7 @@ def main():
     ap.add_argument("--base", default="origin/main")
     ap.add_argument("--base-dir")
     ap.add_argument("--no-base", action="store_true")
+    ap.add_argument("--released")
     ap.add_argument("--work")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
