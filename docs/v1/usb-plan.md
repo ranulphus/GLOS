@@ -452,6 +452,22 @@ shared with the e100), and a USB keyboard's or pad's latency.
   - **EHCI's chains are proven by host test only**: QEMU has no high-speed network device. p4cuda's AX88179 proves
     them when p4cuda moves to native GLOS (hosted mode's end, step 4: p4cuda is native since 2026-12-10).
 
+- **U10's proofs on p4cuda, native (2026-12-15; `[usb] ehci = on`, `[net] card = usb`; 4 MB by SFTP each way,
+  identical every time):**
+  - **The AX88179** at high speed behind its hub: down 2789 KB/s (730 on 12-08, a frame a send), up 1759 KB/s, with
+    1583 sends for 4615 frames. U10.5's EHCI chains are proven on silicon.
+  - **The fallback:** the adapter with no cable at the first start (`link=down`) gave `GLOS-NET fallback
+    why=usb-no-address` and the PC's own RTL8139 after two minutes, as designed.
+  - **Hot plug:** the AX88179 pulled and the owner's RTL8152 put in while GLOS ran. The card was gone, then the new
+    one arrived (its CDC-ECM configuration, the second, chosen), with an address by DHCP and no restart.
+  - **The RTL8152 after a restart is its driver CD** (0BDA:8151, refused as not a disk: no card, the fallback).
+    `msc_switch` (main 1dad1e6b) sends Realtek's command and it comes back as 0BDA:8152 by itself:
+    `GLOS-MSC port=7 id=0bda:8151 switch=sent to 0bda:8152`.
+  - **EHCI's interrupt on a shared line:** p4cuda's line 5, shared with a CardBus bridge DOS keeps, made U8's
+    `irq_check` call it "not heard" under traffic and poll it. The RTL8152 then managed 52 KB/s down and 31 up (a
+    frame per transfer, at the polled pace). The check now needs no interrupt taken between its looks (main
+    d39fc7b7); with it kept, down 4750 KB/s and up 1296 KB/s. The T42's EHCI (line 11) showed the same.
+
 ### Later, not in this plan
 
 Split transactions (full- and low-speed devices behind a USB 2.0 hub), xHCI (USB 3, modern PCs), a stick GLOS
