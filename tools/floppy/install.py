@@ -168,6 +168,8 @@ def glos_files(args):
     files += [("build/glos/WALLS/%s" % w, "WALLS/" + w) for w in WALLS]     # (GLOS's own wallpapers: make apps)
     files += [("build/glos/CERTS.DAT", "CERTS.DAT"), ("sdk/gui/fonts/SMOOTH.DAT", "SMOOTH.DAT"),
               ("sdk/gui/fonts/FONTS.DAT", "FONTS.DAT"),         # (the UI's small and large fonts: toolkit 2)
+              ("build/sdk/GUI.SHL", "GUI.SHL"),                 # (the shared toolkit, mapped into the apps linked
+                                                                #  with it: docs/v1/shared-toolkit-plan.md, S3)
               ("sdk/gui/fonts/ICONS.DAT", "ICONS.DAT"),         # (GLOS's colour icons, by name)
               ("build/apps/PDFFONTS.DAT", "PDFFONTS.DAT"),      # (the PDF Viewer's stand-in fonts: phase F)
               ("build/apps/HELP.DAT", "HELP.DAT"),              # (the user guide's pages: Help)

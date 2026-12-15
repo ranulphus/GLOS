@@ -735,8 +735,9 @@ def run(name, args, background=False, own_shell=False):
 # beside it (S4c). No GLOS.EXE: the native disk's loader is GLOSLDR.SYS, and a reference run with no GLOS in it (on
 # Loop A's own DOS, which RetroGPU's run.py fills from these lists) needs none (hosted mode's end, step 7b).
 # (2026-12-15, the shared toolkit's S2) The toolkit's library, GUI.SHL, beside the kernel: GLOS's folder is where
-# MODULES' MAP reads it (kernel/dpmi/shlib.c: vm_glos_home(), C:\TEST here; install.py's list gains it beside
-# FONTS.DAT at the plan's step S8), so every case's GLOS can map it (APITEST's before() does; the shlib suite's).
+# MODULES' MAP reads it (kernel/dpmi/shlib.c: vm_glos_home(), C:\TEST here; install.py's list, the stick's and the
+# CD's have it beside FONTS.DAT since the plan's step S3), so every case's GLOS can map it (APITEST's before() does;
+# the shlib suite's; since S3 every case that runs CALC or GUITESTS).
 GLOS_FILES_DOS = ["--file", "build/kernel/GLOSK.BIN=/TEST/GLOSK.BIN",     # (the kernel and the toolkit alone: a
                   "--file", "build/sdk/GUI.SHL=/TEST/GUI.SHL"]              # glosshell case's, COMMAND.COM added by
 GLOS_FILES = GLOS_FILES_DOS + ["--file", "build/glos/COMMAND.COM=/TEST/COMMAND.COM"]    # native_args's own_shell)
@@ -22265,8 +22266,14 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
     640x480 desktop, each shot equal to the host's (make gui-goldens); its output lines as expected; then two
     GUITESTs copying and pasting between them through the clipboard, and glos clip."""
     import time
-    tag = "%s-%s-%d" % (profile, vcard, bits) + ("-%s" % part if gui_part(part) else "")
-    files = (files or ["build/dj/GUITEST.EXE=/TEST/GUITEST.EXE"]) + ["sdk/gui/fonts/SMOOTH.DAT=/TEST/SMOOTH.DAT",
+    # (the shared toolkit's S3, docs/v1/shared-toolkit-plan.md) GUI_SHARED=1: GUITESTS.EXE, the same program linked
+    # with the stub (build/sdk/libguis.a: the toolkit GLOS's GUI.SHL, mapped at its start), on the disk under
+    # GUITEST.EXE's name, so that the scripts, their windows and the goldens are the static one's, pixel for pixel;
+    # the case's tag ends -shl, and GLOS's log must say it mapped the library and never refused it.
+    shared = os.environ.get("GUI_SHARED") == "1" and not files
+    tag = "%s-%s-%d" % (profile, vcard, bits) + ("-%s" % part if gui_part(part) else "") + ("-shl" if shared else "")
+    files = (files or ["build/dj/%s.EXE=/TEST/GUITEST.EXE" % ("GUITESTS" if shared else "GUITEST")]) + [
+        "sdk/gui/fonts/SMOOTH.DAT=/TEST/SMOOTH.DAT",
                                                                          "sdk/gui/fonts/FONTS.DAT=/TEST/FONTS.DAT",
                                                                          "sdk/gui/fonts/ICONS.DAT=/TEST/ICONS.DAT"]
     extra = []
@@ -22383,6 +22390,10 @@ def gui_case(profile, vcard, card, bits, scripts=None, files=None, tag_prefix="g
     text = agent.wait()
     checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-WARN" not in text
     checks["done"] = "GLOS-EXIT code=0" in text and hx_done(text)
+    if shared:                                  # (every GUITEST mapped GUI.SHL: none refused, none ran without it)
+        maps = len(re.findall(r"GLOS-SHLIB map psp=", text))
+        checks["shlib-map"] = maps > 0 and "GLOS-SHLIB refuse" not in text
+        info += " (GUI.SHL mapped %d times)" % maps
     for n in notes:
         print("    %s-%s %s" % (tag_prefix, tag, n))
     bad = [k for k, v in checks.items() if not v]

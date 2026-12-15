@@ -80,7 +80,7 @@ WLINK  := $(OWENV) $(OWBIN)/wlink
 .PHONY: shlib glosbench loopa-qemu-serial loopa-qemu-cache loopa-qemu-net census rbil fat-test fat-test-run softopl-test softopl-test-run floppy native-floppy usb-stick cd-image loopa-smoke loopa-floppy loopa-ndos loopa-nboot native-loader loopa-joy loopa-cache sshc-test apps gui-goldens gui-goldens-run loopa-gui loopa-native loopa-native-a loopa-native-b loopa-config loopa-console loopa-control loopa-m9 loopa-time loopa-netapp loopa-https loopa-sshc loopa-pkg loopa-vnc loopa-m10 loopa-apps loopa-display loopa-desk loopa-win loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games loopa-m8 dosgl-inputs games-inputs fonts all dos-tests kernel host-test ssh-test loopa-m2 loopa-hostile loopa-sched loopa-net loopa-ssh loopa-m3 loopa-dpmi loopa-m4a loopa-djtst loopa-dpmitools loopa-m4b loopa-hdpmireg loopa-ecm loopa-m4c loopa-dpmi16 loopa-tpx loopa-m4d loopa-sess gate djtst m4c-inputs m4d-inputs check-deps clean help survey-tools
 all: build/kernel/GLOSK.BIN build/glos/COMMAND.COM build/ow/GLOSLDR.SYS     # (the loader, GLOS's only start: in
                                                 # every install)
-all: shlib                                      # (the shared toolkit, built and checked; no app uses it yet)
+all: shlib                                      # (the shared toolkit, built and checked; SHARED_APPS link its stub)
 
 help:
 	@sed -n '3,/^[^#]/p' Makefile | grep '^#' | sed 's/^# //'
@@ -1077,9 +1077,10 @@ loopa-sdlwin: all dos-tests dosgl-inputs check-deps
 # on plain DOS, the hang), games (no underrun) and gpu (the watchdog).
 loopa-m8: loopa-gpu loopa-audio loopa-glwin loopa-sdlwin loopa-games
 # The toolkit (M9 step A): GUITEST's scripts (tests/gui) on the desktop against the host's goldens (gui-goldens).
-loopa-gui: all dos-tests build/dj/GUITEST.EXE gui-goldens check-deps
+# GUI_SHARED=1: with GUITESTS.EXE, the shared toolkit's (shared-toolkit-plan.md S3), the same goldens.
+loopa-gui: all dos-tests build/dj/GUITEST.EXE build/dj/GUITESTS.EXE gui-goldens check-deps
 	$(Q)python3 tests/loopa/jobs.py gui -j $(JOBS)
-loopa-gui-1 loopa-gui-2: all dos-tests build/dj/GUITEST.EXE gui-goldens check-deps
+loopa-gui-1 loopa-gui-2: all dos-tests build/dj/GUITEST.EXE build/dj/GUITESTS.EXE gui-goldens check-deps
 	$(Q)GUI_PARTS=2 GUI_PART=$(subst loopa-gui-,,$@) python3 tests/loopa/jobs.py gui -j $(JOBS)
 # The native apps (M9 steps D-G): their scripts (tests/gui) on the desktop against the host's goldens.
 loopa-native: all dos-tests apps gui-goldens check-deps
@@ -1664,8 +1665,8 @@ build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) sdk/gui/guiint.h include/glos/gu
 # gui_init). The library's objects: libgui.a's sources and libglos's drawing and code pages compiled as for those, with
 # -fdata-sections (each exported variable a section of its own, which sdk/gui/shlib.ld puts at its place), and
 # sdk/gui/shlib.c. tools/mkshlib.py generates the tables and the link's fragments from sdk/gui/exports.list and
-# imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; no app links the
-# stub yet (S3). (The plan's "As built (S1)" says what was decided on the way.)
+# imports.list (--generate), links, checks the link and packs (--link). `make shlib`, in make all; SHARED_APPS and
+# GUITESTS link the stub (S3). (The plan's "As built (S1)" and "As built (S3)" say what was decided on the way.)
 SHLIB_DIR := build/sdk/shlib
 # (GUI_PRIVATE_SRCS: libglos's settings' schema and checks, linked into the library as its own private code, in neither
 # list: tools/mkshlib.py's PRIVATE_MEMBERS, the plan's As built (S3). GUI.SHL ships with the kernel: its schema is the
@@ -1748,6 +1749,17 @@ build/dj/GUITEST.EXE: tests/dos/guitest.c build/sdk/libgui.a build/sdk/libglos.a
 	  -Wl,-Map,build/dj/GUITEST.map -Wl,--cref
 	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/GUITEST.map
 	$(Q)python3 tools/glosmark.py $@
+# GUITESTS: the same program with the shared toolkit (docs/v1/shared-toolkit-plan.md S3): the stub, build/sdk/libguis.a,
+# in place of libgui.a, as SHARED_APPS are linked. The gui suite runs its scripts with it when GUI_SHARED=1, against
+# the same goldens.
+build/dj/GUITESTS.EXE: tests/dos/guitest.c build/sdk/libguis.a build/sdk/libglos.a build/sdk/gloswrap.opt tools/glosmark.py \
+                       tools/wrapcheck.py
+	@mkdir -p build/dj
+	$(Q)echo "  DJCC    $< (shared)"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Iinclude -o $@ $< build/sdk/libguis.a build/sdk/libglos.a @build/sdk/gloswrap.opt \
+	  -Wl,-Map,build/dj/GUITESTS.map -Wl,--cref
+	$(Q)python3 tools/wrapcheck.py sdk/libglos/wrap.list build/dj/GUITESTS.map
+	$(Q)python3 tools/glosmark.py $@
 # The native apps for DOS: build/apps/NAME.EXE.
 APP_EXES := $(foreach a,$(APPS),build/apps/$(shell echo $(a) | tr a-z A-Z).EXE)
 # An app with threads of its own (the toolkit's tasks: Files' copying, Images' filmstrip, Notepad's Find in Files, the Games
@@ -1772,11 +1784,25 @@ APP_AFTER_images := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/
 APP_DEPS_games := build/sdk/gloswrap.opt tools/wrapcheck.py
 APP_LINK_games := @build/sdk/gloswrap.opt -Wl,-Map,build/apps/GAMES.map -Wl,--cref
 APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/GAMES.map
+# The apps linked with the shared toolkit (docs/v1/shared-toolkit-plan.md 7, steps S3 on; grown one app at a time,
+# S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
+# with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
+# so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
+SHARED_APPS := calc
+define shared_app
+APP_GUI_$(1) := build/sdk/libguis.a
+APP_DEPS_$(1) += build/sdk/gloswrap.opt tools/wrapcheck.py
+ifeq ($$(findstring gloswrap.opt,$$(APP_LINK_$(1))),)
+APP_LINK_$(1) += @build/sdk/gloswrap.opt -Wl,-Map,build/apps/$(2).map -Wl,--cref
+APP_AFTER_$(1) := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/$(2).map
+endif
+endef
+$(foreach a,$(SHARED_APPS),$(eval $(call shared_app,$(a),$(shell echo $(a) | tr a-z A-Z))))
 define app_exe
-build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2))
+build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2))
 	@mkdir -p build/apps
-	$$(Q)echo "  DJCC    apps/$(2)"
-	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
+	$$(Q)echo "  DJCC    apps/$(2)$$(if $$(APP_GUI_$(2)), (shared))"
+	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) \
 	  $$(APP_LIBS_$(2)) build/sdk/libglos.a -lm $$(APP_LINK_$(2))
 	$$(Q)$$(or $$(APP_AFTER_$(2)),true)
 	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
