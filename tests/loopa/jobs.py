@@ -10081,7 +10081,13 @@ def joy_case(profile, vcard, card):
         if j is None or any(j["us"][i] is None or j["count"][i] is None for i in axes):
             return False
         step = max(j["us"][i] / j["count"][i] for i in axes)
-        return all(want[i] * (1 - frac) - 10 <= j["us"][i] <= want[i] * (1 + frac) + 1.5 * step + 20 for i in axes)
+        tick = 70 if profile.startswith("486") else 0     # (2026-12-15) GLOS's 1024 Hz tick, ~6000 cycles (glos pmc prof
+        # on the bf6: irq8, tick_hook, cmos-c and the slots), is a few us on a Pentium but ~55-90 on the 66 MHz 486: in
+        # the one of a sample's reads it lands in, phase-locked across JOYTEST's medianed samples, so a run's median is
+        # ~55-60 us late or not at all (main 0 of 9, the W1b/diet/2.31 stack 5 of 13 at the old bound, per-read cost
+        # and every profiled slot unchanged: the tick's phase, not a slower path). One tick's handling allowed there.
+        return all(want[i] * (1 - frac) - 10 <= j["us"][i] <= want[i] * (1 + frac) + 1.5 * step + 20 + tick
+                   for i in axes)
 
     def ordered(j, axes, ties=False):
         """The axes' reads in their lengths' order. ties: two axes may end at the same read (an app's reads on the
@@ -10116,6 +10122,8 @@ def joy_case(profile, vcard, card):
         j = run("C:\\TEST\\JOYTEST.EXE 3")
         checks["b-none"] = near(j, 0.05, (0, 1)) and j["count"][2:] == [None, None] \
             and j["bios"] is not None and j["bios"][1][2:] == [0, 0]
+        info.append("b-none us=%s count=%s bios=%s" % (j and ",".join(map(str, j["us"])),
+                                                     j and ",".join(map(str, j["count"])), j and j["bios"]))
         agent.ssh("glos joy b=128,64")
         j = run("C:\\TEST\\JOYTEST.EXE 5 pit 11932")
         st = agent.ssh("glos joy")[1]
