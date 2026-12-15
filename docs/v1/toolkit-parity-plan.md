@@ -1866,3 +1866,166 @@ the same (a run on the same day).
 - **Condition 5's "one test" isn't the whole of the cost** on a 32-bit -O1 build: where new code goes moves the hot
   code after it. Each step from here should time Files' drawing before it merges (build/cost's way, above), and keep
   styled paths' code out of core.c's drawing functions.
+
+## As built (G1-G3, 2026-12-15)
+
+Steps G1, G2 and G3 on branch grid-g1 (from gate3: main with V1-V3 and S2), a commit a step. sdk/gui/grid.c (1,458
+lines) has the columns, the cells, scrolling across, the frozen columns, the editing and the rows; vlist.c keeps the
+views, the rows on show, what is chosen, the upright bar and typing's search, and hands a grid's detail view to
+grid.c (86 lines changed: the plan's 300 assumed the detail view would be shared). include/glos/gui.h's "the grid";
+docs/gui.md's widgets; Controls' Grids page.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_column`: size, head, kind (GUI_CELL_TEXT, _NUMBER, _CHECK, _CHOICE, _DATE, _TIME), width, flags (GUI_COL_EDIT, _RIGHT, _SORT, _HIDDEN, _SECONDS), min, max, decimals, items (kept), tmpl | (app's) frozen, its size first; in an array stepped through by `cols[0].size` (a size less than the structure's refused) |
+| `struct gui_cell`: text, number (`long long`, in its column's decimals), on, item, date, time, icon, rgb, flags (GUI_CELL_LOCKED, _ERROR), why | (callback's) filled-by-callback: cleared before each call |
+| `struct gui_grid_model`: size, count, id, cell, set, add, del, find, ctx | (app's) frozen, its size first (less than the structure's: refused) |
+| `gui_grid(parent, cols, n, model)`: a virtual list over the grid's model (NULL: refused) | (new function) |
+| `gui_vlist_grid(w, cols, n, model)`: a virtual list's details made a grid (its gui_model keeps the ids, the icon views and typing's search): 0, or -1 | (new function) |
+| `gui_grid_flags(w, f)`: GUI_GRID_CELLS, _LINES, _ADD, _DELETE | (new function) |
+| `gui_grid_frozen(w, n)`, `gui_grid_cell(w, &row, &col)`, `gui_grid_go(w, row, col)` | (new function) each |
+| `gui_grid_edit(w, row, col)`, `gui_grid_cell_error(w, id, col, why)` | (new function) each |
+| `struct gui_ext`: `left` (a grid's editor told as the keyboard leaves it) | the toolkit's own (opaque) |
+
+`gui_vlist_changed`, `_get`, `_set`, `_multi`, `_shown`, `_chosen`, `_sort`, `_columns` and `_set_columns` serve a
+grid (the last two any number of columns). Events: GUI_ON_CHANGE after a cell is committed or a check turned
+(`gui_grid_cell` says which), GUI_ON_SORT as before (`gui_vlist_sort`: the model's column), GUI_ON_SELECT as a list's.
+
+**G1, columns and scrolling across (read-only):**
+- Any number of columns; only the rows on show and the columns on show are asked for (`cell`), a hidden one never.
+- **Across:** the columns in their places (the widget's order; the model's numbers stay). While they fit, the last
+  takes what is left, as in a list; wider than the room together, they scroll across under a bar at the list's foot
+  (the rows' room is that much less: vlist.c's `foot`), the first `gui_grid_frozen` columns shown staying where they
+  are, a line at their edge. A head's edge dragged sizes it; a head dragged sideways moves its column (a frozen one
+  among the frozen, a scrolling one among the scrolling); a press on a head with GUI_COL_SORT asks the app
+  (GUI_ON_SORT). A grid measures at most 400 pixels across, so it scrolls rather than widen its window.
+- **The current cell:** a column is always current (F2 edits it, `gui_grid_cell` says it). With GUI_GRID_CELLS it is
+  framed (two pixels of the chosen colour round the field's ground), Left and Right go from cell to cell scrolling it
+  into view, Home and End to the row's first and last (Home scrolls back to the start), Ctrl+Home and Ctrl+End to
+  the first and last row; without it the row is framed as in a list, Left and Right scroll a column across, typing is
+  the model's search and Enter and a double click GUI_ON_ACTIVATE (Files' details, G4).
+- **Cells:** a cell's own colour (`rgb`: 0 the theme's, GUI_STYLE_ROLE(r), GUI_CELL_RGB(c)), an icon before its text,
+  GUI_COL_RIGHT; GUI_GRID_LINES draws lines between them.
+
+**G2, typed cells and editing:**
+- **Shown by kind:** a text through its column's template (V2's `mask_show`, the region's separators), a number in
+  its decimals with the region's mark, a check box, a choice's item, a date as the region writes it, a time as the
+  time field shows it (GUI_COL_SECONDS).
+- **Begun** by F2 (the text kept, the caret at its end), and with GUI_GRID_CELLS by typing (the text replaced), Enter
+  or a double click; `gui_grid_edit` for the app's own. Not in a column without GUI_COL_EDIT, with a model without
+  set, or in a cell with GUI_CELL_LOCKED.
+- **The editor,** the toolkit's widget for the kind, a child of the list placed over the cell (its text where the
+  cell's is): a field with S2's border none (and the column's template, or the digits, the minus and the decimal mark
+  allowed), a choice whose list drops at once (an item chosen there commits; Up and Down step it), the date field
+  with its calendar, the time field. A check has none: Space, or a press on its box, sets it at once.
+- **Committed** by Enter (then down a row), Tab (then across, on to the next row's first cell; Shift+Tab back), a
+  field's Up and Down (then up or down), or the keyboard leaving the grid; Esc leaves the cell as it was. An unchanged
+  value asks nothing. Refused before the model is asked: not a number, more places than its decimals ("At most 2
+  places after the mark"), out of its range ("Between 0 and 9999"), a template partly filled (V3's reason); then by
+  the model's set with its reason. Refused, the editor stays with the reason as its mark (`gui_error`: framed, the
+  glyph, the tooltip, the status bar while it has the keyboard), gone at its next change.
+- **The edit is kept** by its row's id and the model's column, and placed again at each draw and layout: it follows
+  scrolling, the columns' widths and order and rows moving; while its cell doesn't show whole it is out of sight
+  (0 by 0) but keeps the keyboard; it is given up when its row goes (`gui_vlist_changed`).
+- **Marks on cells:** GUI_CELL_ERROR with `why` (the model's) and `gui_grid_cell_error` (the app's, by row id and
+  column; a check's refused value puts one) frame the cell in the error colour with the glyph, the text narrower by
+  GUI_MARK_W, the reason the tooltip (`gui_tip_at`).
+
+**G3, rows:**
+- **GUI_GRID_ADD** (a `gui_grid`'s own list, whose virtual list's model is grid.c's): a row more at the end, marked
+  "*", id `~0`, its cells never asked for. An edit begun there (or a check turned) asks `add` first, chooses the row
+  added, then edits it; Enter and Tab may go on into the new row again.
+- **GUI_GRID_DELETE:** Del asks `del` for the rows chosen (or the current one), the new row left out; done, the app's
+  marks on them dropped and the row now at the current place the current one, chosen alone.
+- **Ctrl+C:** the rows chosen (or the current one) in their order (by `find`, else a pass over the rows), a line each
+  ending CR LF, the shown columns' cells as they are shown (a check's Yes or No) with a tab between; a tab or a line's
+  end inside a cell a space. No line of heads.
+- **The counts:** grid_test.c counts the cells asked of 10,000 rows by 20 columns (a screen's rows, the columns on
+  show; after End along the row, the scrolled columns no longer); Controls' Cells Asked says the times table's model
+  was asked for "a few screens of cells, not the table" (under a tenth of its 130,000).
+
+**Controls' Grids page** (apps/controls/grids.c, `/* CONTROLS: grid */`; the 18th page, 2 widgets in its list:
+Controls has 18 pages and 99 widgets): Parts, nine columns of every kind (a code with the template `>LL-0000`, a
+name, a quantity of 0 to 9999, a price with two places, a check, a choice of colours, a date, a time, a note locked on
+a discontinued part), the model's set refusing a code another part has and an empty name, its own mark on a part in
+stock with none counted, the new row, Del asking first (`gui_message`), Ctrl+C; then the times table of 10,000 rows by
+13 columns (three frozen; the Row head sorts, downward at the second press); Cells Asked and Show the Clipboard.
+
+**Tests:**
+- **tests/gui/controls-grid.txt** (8, 16 and 32 bits; 21 shots a depth), the page's grid and code folded away (End
+  on the split's bar): every kind edited by keys (F2, typing, Enter, Tab, Space, a choice's list, a date's and a
+  time's Up); a quantity out of range, a price with three places, a template partly filled and a code the model
+  refuses, each marked, its reason on the status bar, put right or left by Esc; the locked note; a double click, a
+  press elsewhere (leaving commits), a press on a check's box; the times table read-only (Right, End, Home, the bar's
+  arrow, Ctrl+End, sorted twice, a frozen column widened, a scrolling one moved); the cells asked counted; a row
+  added through the new row; two rows copied (`expect`: their cells, a tab between); Del refused and done.
+- **tests/host/grid_test.c** (make host-test): refusals of sizes; a plain virtual list's class unchanged; the cells
+  asked; End, Home, Right past a hidden column, Right scrolling without the current cell; `gui_grid_go`; twenty
+  columns' order and widths kept, a bad order not used; a sorting head and one that doesn't sort; editing's keys as
+  GLOS's loop gives them (the editor's keys function first), refusals and Esc, numbers, a template, a check, what isn't
+  editable, the edit following its row (moved, out of sight, back) and given up when it goes, leaving the grid; the
+  model's and the app's marks read back in the error colour; the new row (its cells never asked), add then set, Del
+  refused and done, Ctrl+C's text.
+
+**Pictures** (against gate3's, built in a second worktree the same day; 2,520 there, 2,583 here): 2,301 byte for byte
+the same; Controls' 213 main-window shots in the 17 other scripts differ in the page list alone (its eighteenth
+entry, Grids, or its scroll bar's thumb: every difference inside the list strip, x 13 to 230); grip.txt's 6 by its
+files' times, as ever; 63 new (controls-grid.txt). disks.txt's are the same. The start lines' counts in
+controls-buttons, -styles and -masks.txt are 18 pages and 99 widgets.
+
+**The cost for unaffected lists:** a list with no grid pays one test in `vl_draw` (the grid's branch is out of line,
+`grid_draw`, GUI_APART, so a plain list's vl_draw is as it was but for the test) and one in `vl_event`; `shown` and
+`place` subtract the foot (0). grid.c is reached through `gui_grid_ops`, which its constructors set: a program that
+makes no grid links none of it (FILES.EXE and CONTROL.EXE are 1,354 bytes larger than gate3's: vlist.o's hooks; with
+the functions named directly every program with a list carried grid.o's 22 KB). GUI.SHL's code grew 23,472 bytes
+(435,776 to 459,248: grid.o 22,264), its bss 16, its data none; 8 slots more (527). CONTROLS.EXE 934,774 to 978,836.
+**Measured** as S1 and S2 were (the host, the dev container: Files at 16 bits on C:\BIG, 3,040 files in the details
+view, its window 540 by 330; the user and system CPU of the whole run; S2's scripts, 1,000 times a theme event and
+1,000 times End and Home; build/cost, not committed). The host's -O1 build doesn't align functions, and the figure
+proved to move by up to 4% with the code's layout alone: the same build of gate3 with 10 KB of code never called
+where grid.o links costs as much as gate3 (0.633 s, 0.632 s), the grid with grid.c linked last 4.9% more than in its
+place, and the as-built build at one try 4% more, at another 1% less, than gate3. So each was linked eight times with a
+pad of 0 to 56 bytes before the toolkit (every function after it moved), and each layout measured four times (the
+least kept):
+
+| 1,000 times, eight layouts | gate3: mean (least to most) | G1-G3: mean (least to most) |
+|---|---|---|
+| drawn whole (a theme event) | 0.5831 s (0.575 to 0.600) | 0.5826 s (0.566 to 0.612) |
+| End and Home (each a whole list drawn again) | 1.1652 s (1.148 to 1.204) | 1.1652 s (1.133 to 1.222) |
+
+Starting and listing alone: 0.058 s, each. Taken before the eight layouts, with G1 alone and one layout each: the
+grid's branch inline in `vl_draw` cost 1.9% (drawn whole) and 3.3% (End and Home); out of line, 0.0% and -0.3%
+(medians 0.632 and 0.632 s; 1.271 and 1.267 s).
+
+**What the plan got wrong or left open:**
+
+- **`rgb` "GFX_NONE: the theme's"** can't be the default of a structure the toolkit clears before the callback (0 is
+  black): 0 is the theme's, GUI_CELL_RGB(c) a colour of the cell's own (GUI_STYLE_ROLE(r) a role).
+- **`template`** is C++'s keyword (gui.h is included by C++ too): the column's field is `tmpl`, as V2's record's.
+- **Flags the plan didn't list:** GUI_COL_SECONDS (a time's seconds, which the time field is made with) and
+  GUI_GRID_LINES. A number is a `long long` in its column's decimals, so no floating point in the toolkit.
+- **"GUI_GRID_CELLS shows the current cell":** a column is current with or without it (F2 and `gui_grid_cell` need
+  one); without it the grid keeps a list's keys (Left and Right scroll across, typing searches, Enter and a double
+  click activate), which Files' details want.
+- **The editors' keys:** the plan didn't say how they reach the grid. A wrapper class (the property grid's way) broke
+  what knows a widget by its class (`gui_value` a choice's, `gui_set_text`'s caret, V3's template check); the editors
+  keep their classes, their keys come through `gui_keys`, a choice's pick through its `on`, and their leaving through
+  a `left` hook in `struct gui_ext` that V3's `gui_check_left` calls (one test more where it already tested the record).
+- **The date and time fields** draw their own frame (`gui_draw_field`, not S2's `gui_field_edge`): over a cell they
+  show it. A choice's list drops at once, an item chosen there commits; a check needs no editor.
+- **Tab** moves the current cell, it doesn't begin an edit there (nor does Enter's move down); at a row's end it goes
+  on to the next row's first cell. When the grid has no edit, Tab leaves it (the keyboard-first rule).
+- **"Given up with its text kept if the row goes":** given up; there is nowhere the text could be kept for the app.
+- **`add`** is asked as the edit begins in the new row (the plan: "typing in it asks add, then set"), so an edit
+  left by Esc leaves the empty row added: the app's. GUI_GRID_ADD is a `gui_grid`'s alone: a list made a grid by
+  `gui_vlist_grid` counts its rows by the app's gui_model.
+- **Ctrl+C's text:** the shown columns, cells as shown, CR LF, no heads (the plan said only "tab-separated").
+- **Frozen columns** count the columns shown (hidden ones aren't frozen), and frozen and scrolling columns move only
+  among their own.
+- **Left for G4:** a drag's drop place (`drop_at`) isn't drawn in a grid's detail view yet (Files' drags), and a
+  column can't be shown or hidden after the grid is made (View > Columns): a call (`gui_grid_show`) or GUI_COL_HIDDEN
+  through `gui_vlist_set_columns` is G4's to add. GUI_TRACE has no line for cells.
+- **No Loop A** was run (the task's rule): the cost above is the host's.

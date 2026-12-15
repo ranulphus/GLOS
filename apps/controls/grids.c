@@ -1,10 +1,11 @@
 /* Controls' Grids page (docs/v1/toolkit-parity-plan.md 2, steps G1-G3; WinForms' DataGridView in its virtual mode):
  * a grid of parts whose cells are edited in place, a column of each kind (a text with a template, a text, a number, a
  * number with two places, a check, a choice, a date, a time, a note), the model's set refusing what it won't take
- * (the editor stays, the reason its mark) and marking a cell it finds wrong; then a times table of ten thousand rows
- * that keeps none, thirteen columns across, the first three frozen while the other ten scroll under a bar across,
- * sorted by its first column (the app's doing). The page's code between its marks is what the page shows
- * (tools/mksnips.py). */
+ * (the editor stays, the reason its mark) and marking a cell it finds wrong; a new row at its end (the model's add),
+ * Del (its del, which asks first), Ctrl+C. Then a times table of ten thousand rows that keeps none, thirteen columns
+ * across, the first three frozen while the other ten scroll under a bar across, sorted by its first column (the
+ * app's doing); how many cells it was asked for; the clipboard said. The page's code between its marks is what the
+ * page shows (tools/mksnips.py). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,7 @@ static struct part parts[32] = {
     { 5, "GH0007", "Spring", "", 0, 75, 0, 0, 20261212, 170000 },
 };
 static int nparts = 5;
+static unsigned long next_part = 6;
 static const char *const colours[] = { GUI_N("Red"), GUI_N("Green"), GUI_N("Blue"), GUI_N("Black"), NULL };
 
 static int parts_count(void *ctx) { (void)ctx; return nparts; }
@@ -100,6 +102,37 @@ static int parts_find(void *ctx, unsigned long id)
     return -1;
 }
 
+static int parts_add(void *ctx, int at)         /* the new row edited: an empty part first */
+{
+    struct part *p = &parts[nparts];
+    (void)ctx, (void)at;
+    if (nparts == (int)(sizeof parts / sizeof *parts))
+        return -1;
+    memset(p, 0, sizeof *p);
+    p->id = next_part++;
+    p->added = controls_today > 0 ? controls_today : 20261214;
+    return nparts++;                            /* (its place: at the end) */
+}
+
+static int parts_del(void *ctx, const unsigned long *ids, int n)       /* Del: the user asked first */
+{
+    char q[64];
+    int i, k, kept = 0;
+    (void)ctx;
+    snprintf(q, sizeof q, n == 1 ? GUI_T("Delete %d part?") : GUI_T("Delete %d parts?"), n);
+    if (gui_message(controls_win, GUI_T("Delete Parts"), q, GUI_MB_YESNO) != GUI_YES)
+        return -1;
+    for (i = 0; i < nparts; i++) {
+        for (k = 0; k < n && ids[k] != parts[i].id; k++)
+            ;
+        if (k == n)
+            parts[kept++] = parts[i];
+    }
+    nparts = kept;
+    controls_say("Parts deleted %d", n);
+    return 0;
+}
+
 static void parts_on(struct gui_widget *w, int what)
 {
     char t[32];
@@ -129,15 +162,18 @@ static void parts_grid(struct gui_widget *live)
     memset(&m, 0, sizeof m);
     m.size = sizeof m;
     m.count = parts_count, m.id = parts_id, m.cell = parts_cell, m.set = parts_set, m.find = parts_find;
+    m.add = parts_add, m.del = parts_del;
     w = page_add(gui_grid(live, cols, 9, &m), GUI_N("Parts"));
-    gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_LINES);
+    gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_LINES | GUI_GRID_ADD | GUI_GRID_DELETE);
+    gui_vlist_multi(w, 1);                      /* (Shift and Ctrl choose more: Del and Ctrl+C take them all) */
     gui_grid_frozen(w, 1);                      /* (the code stays as the rest scroll across) */
-    gui_size(w, 0, 120);
+    gui_size(w, 0, 136);
     gui_on(w, parts_on, 0);
 }
 
 /* A times table of ten thousand rows: the grid keeps no cells, its model says what is in those on the screen. */
 static int table_down;                          /* sorted by Row, downward */
+static long table_asked;                        /* cells asked for since the last Cells Asked */
 
 static int table_count(void *ctx) { (void)ctx; return 10000; }
 
@@ -156,6 +192,7 @@ static void table_cell(void *ctx, int row, int col, struct gui_cell *out)
     static char text[13][24];                   /* (the model's to keep until it is next asked) */
     long long n = table_n(row);
     (void)ctx;
+    table_asked++;
     if (col == 1)
         snprintf(text[col], sizeof text[col], "%04Xh", (unsigned)n);
     else
@@ -179,6 +216,40 @@ static void table_on(struct gui_widget *w, int what)
     page_told(w, what, t);
 }
 
+static void asked_on(struct gui_widget *w, int what)   /* how many cells the grid asked for: a few screens' */
+{
+    if (what != GUI_ON_CLICK)
+        return;
+    if (table_asked < 10000 * 13 / 10)
+        controls_say("TimesTable asked for a few screens of cells, not the table");
+    else
+        controls_say("TimesTable asked for %ld cells!", table_asked);
+    controls_status(GUI_T("%ld cells asked for"), table_asked);
+    table_asked = 0;
+    (void)w;
+}
+
+static void clip_on(struct gui_widget *w, int what)    /* the clipboard said (Ctrl+C's rows: a tab between cells) */
+{
+    size_t n = 0, i;
+    char *t = what == GUI_ON_CLICK ? gui_clip_get(&n) : NULL, line[400];
+    int k = 0;
+    for (i = 0; t && i < n && k < (int)sizeof line - 4; i++)
+        if (t[i] == '\t')
+            k += snprintf(line + k, sizeof line - (size_t)k, " | ");
+        else if (t[i] == '\n')
+            k += snprintf(line + k, sizeof line - (size_t)k, " / ");
+        else if (t[i] != '\r')
+            line[k++] = t[i];
+    while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '/'))
+        k--;                                    /* (the last line's end) */
+    line[k] = 0;
+    if (t)
+        controls_say("clipboard %s", line);
+    free(t);
+    (void)w;
+}
+
 void page_grid(void)
 {
     static const char *const heads[13] = { GUI_N("Row"), GUI_N("Hex"), GUI_N("Square"), "\xC3\x97" " 3",
@@ -187,7 +258,7 @@ void page_grid(void)
     struct gui_column cols[13];
     struct gui_grid_model m;
     struct gui_widget *live = page_new("grid", GUI_N("Grids"), "app-calc", 1);
-    struct gui_widget *w;
+    struct gui_widget *w, *row;
     int i;
 
     parts_grid(live);
@@ -209,5 +280,8 @@ void page_grid(void)
     gui_vlist_multi(w, 1);
     gui_size(w, 0, 140);
     gui_on(w, table_on, 0);
+    row = gui_hbox(live, 6, 0);
+    gui_button(row, GUI_T("Cells As&ked"), asked_on, 0);
+    gui_button(row, GUI_T("Show the C&lipboard"), clip_on, 0);
 }
 /* CONTROLS: end */

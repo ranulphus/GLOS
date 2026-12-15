@@ -12,7 +12,10 @@
  * was; numbers parsed in their decimals, more places and out of range refused before set; a template partly filled
  * refused, whole given as its value; a check turned by Space; a column without GUI_COL_EDIT and a locked cell not
  * editable; the edit follows its row when the rows move and is given up when its row goes; leaving the grid commits;
- * the model's mark and the app's (gui_grid_cell_error) drawn in the error colour. */
+ * the model's mark and the app's (gui_grid_cell_error) drawn in the error colour.
+ * G3, rows: GUI_GRID_ADD's new row after the model's rows, its cells never asked for; typing in it asks add, then set
+ * on the row added; Del asks del for the rows chosen (refused: nothing changes; done: the current place's row the
+ * current one); Ctrl+C copies the rows chosen in their order, the shown columns' cells as shown, a tab between. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +61,8 @@ static void on_grid(struct gui_widget *w, int what) { (void)w; sorts += what == 
    a template, a text not editable. Its order reversed by `flip`; its row 7's text locked, row 9's number marked. */
 #define EROWS 50
 static struct erow { unsigned long id; char text[32], code[8]; long long num; int on, item; } er[EROWS];
-static int nrows = EROWS, flip, sets, set_row, set_col, changes, crow, ccol;
+static int nrows = EROWS, flip, sets, set_row, set_col, changes, crow, ccol, adds, dels, del_n, del_no, beyond;
+static unsigned long del_ids[8], next_id = EROWS + 1;
 static struct gui_cell last_in;
 static char last_text[32];
 static const char *const abc[] = { "A", "B", "C", NULL };
@@ -81,6 +85,7 @@ static void e_cell(void *ctx, int row, int col, struct gui_cell *out)
 {
     struct erow *r = &er[e_place(row)];
     (void)ctx;
+    beyond += row < 0 || row >= nrows;          /* (the new row's cells: never asked for) */
     switch (col) {
     case 0:
         out->text = r->text;
@@ -119,6 +124,35 @@ static int e_set(void *ctx, int row, int col, const struct gui_cell *in, char *w
     return 0;
 }
 
+static int e_add(void *ctx, int at)
+{
+    (void)ctx, (void)at;
+    adds++;
+    memset(&er[nrows], 0, sizeof er[0]);
+    er[nrows].id = next_id++;
+    snprintf(er[nrows].code, sizeof er[nrows].code, "%s", "");
+    return nrows++;
+}
+
+static int e_del(void *ctx, const unsigned long *ids, int n)
+{
+    int i, k, kept = 0;
+    (void)ctx;
+    dels++, del_n = n;
+    for (i = 0; i < n && i < 8; i++)
+        del_ids[i] = ids[i];
+    if (del_no)
+        return -1;
+    for (i = 0; i < nrows; i++) {
+        for (k = 0; k < n && ids[k] != er[i].id; k++)
+            ;
+        if (k == n)
+            er[kept++] = er[i];
+    }
+    nrows = kept;
+    return 0;
+}
+
 static void on_edit(struct gui_widget *w, int what)
 {
     if (what == GUI_ON_CHANGE) {
@@ -146,7 +180,10 @@ static void typing(struct gui_window *win, const char *t)
         press_key(win, 0x10, (unsigned char)*t, 0);
 }
 
-static unsigned pixel(struct gui_window *win, int x, int y) { return gfx_rgb(&win->back.fmt, gfx_get(&win->back, x, y)); }
+static unsigned pixel(struct gui_window *win, int x, int y)
+{
+    return gfx_rgb(&win->back.fmt, gfx_get(&win->back, x, y));
+}
 
 static void reset(void)
 {
@@ -414,7 +451,8 @@ int main(void)
         gui_vlist_changed(w);
         redraw_all(win);
         gui_vlist_shown(w, &first);
-        CHECK(win->focus == ed && ed->r.h > 0 && ed->r.y == w->r.y + 1 + GUI_ROW_H + 3 + (EROWS - 3 - first) * GUI_ROW_H,
+        CHECK(win->focus == ed && ed->r.h > 0
+              && ed->r.y == w->r.y + 1 + GUI_ROW_H + 3 + (EROWS - 3 - first) * GUI_ROW_H,
               "moved: over its cell again (%d; first %d)", ed->r.y, first);
         flip = 0;
         gui_vlist_changed(w);
@@ -451,6 +489,77 @@ int main(void)
         gui_grid_cell_error(w, 2, 0, NULL);
         redraw_all(win);
         CHECK(pixel(win, r0.x, r0.y + GUI_ROW_H) != GUI_ROLE(GLOS_ROLE_ERROR), "the app's mark taken away");
+        gui_close(win);
+    }
+
+    /* ==== G3: rows added, deleted, copied */
+    {
+        struct gui_column ec[6];
+        struct gui_grid_model em;
+        size_t n;
+        char *clip;
+        for (i = 0; i < EROWS; i++) {
+            memset(&er[i], 0, sizeof er[i]);
+            er[i].id = (unsigned long)i + 1;
+            snprintf(er[i].text, sizeof er[i].text, "t%d", i);
+            snprintf(er[i].code, sizeof er[i].code, "%06d", i);
+            er[i].num = i * 100;
+        }
+        nrows = 10, flip = 0, sets = 0, beyond = 0;
+        memset(ec, 0, sizeof ec);
+        for (i = 0; i < 6; i++)
+            ec[i].size = sizeof ec[i], ec[i].head = "E", ec[i].width = 60, ec[i].flags = GUI_COL_EDIT;
+        ec[1].kind = GUI_CELL_NUMBER, ec[1].decimals = 2;
+        ec[2].kind = GUI_CELL_CHECK;
+        ec[3].kind = GUI_CELL_CHOICE, ec[3].items = abc;
+        ec[4].tmpl = "000-000";
+        ec[5].flags = GUI_COL_HIDDEN;
+        memset(&em, 0, sizeof em);
+        em.size = sizeof em;
+        em.count = e_count, em.id = e_id, em.cell = e_cell, em.set = e_set, em.find = e_find;
+        em.add = e_add, em.del = e_del;
+        win = gui_window("rows", 420, 260, 0);
+        w = gui_grid(win->root, ec, 6, &em);
+        gui_grow(w, 1);
+        gui_grid_flags(w, GUI_GRID_CELLS | GUI_GRID_ADD | GUI_GRID_DELETE);
+        gui_vlist_multi(w, 1);
+        gui_show(win, 1);
+        redraw_all(win);
+        gui_focus(w);
+        CHECK(gui_vlist_shown(w, &first) == 11 && !beyond, "the new row: %d rows shown, %d asked beyond",
+              gui_vlist_shown(w, &first), beyond);
+
+        /* typed in the new row: added, then set */
+        gui_vlist_set(w, 10);
+        CHECK(gui_grid_cell(w, &row, &col) == 0 && row == 10, "the new row current: %d", row);
+        press_key(win, 0x2C, 'z', 0);
+        CHECK(adds == 1 && nrows == 11 && win->focus != w && !strcmp(gui_get_text(win->focus), "z"), "added: %d, %s",
+              adds, win->focus ? gui_get_text(win->focus) : "");
+        press_key(win, GUI_K_ENTER, 13, 0);
+        CHECK(sets == 1 && set_row == 10 && !strcmp(er[10].text, "z") && gui_vlist_get(w) == 11,
+              "set on the row added: %d %d %s, now %d", sets, set_row, er[10].text, gui_vlist_get(w));
+        redraw_all(win);
+        CHECK(!beyond, "the new row's cells asked for");
+
+        /* Del: refused, then done */
+        gui_vlist_set(w, 2);
+        press_key(win, GUI_K_DOWN, 0, GLOS_MOD_SHIFT);
+        del_no = 1;
+        press_key(win, GUI_K_DEL, 0, 0);
+        CHECK(dels == 1 && del_n == 2 && nrows == 11 && gui_vlist_get(w) == 3, "Del refused: %d %d", dels, nrows);
+        CHECK((del_ids[0] == 3 && del_ids[1] == 4) || (del_ids[0] == 4 && del_ids[1] == 3), "Del's ids %lu %lu",
+              del_ids[0], del_ids[1]);
+
+        /* Ctrl+C: rows 2 and 3 (ids 3, 4), the hidden column left out */
+        press_key(win, 0x2E, 3, GLOS_MOD_CTRL);
+        clip = gui_clip_get(&n);
+        CHECK(clip && !strcmp(clip, "t2\t2.00\tNo\tA\t000-002\r\nt3\t3.00\tNo\tA\t000-003\r\n"), "Ctrl+C: %s",
+              clip ? clip : "(nothing)");
+        free(clip);
+        del_no = 0;
+        press_key(win, GUI_K_DEL, 0, 0);
+        CHECK(dels == 2 && nrows == 9 && er[2].id == 5 && gui_vlist_get(w) == 3 && gui_vlist_chosen(w, NULL, 0) == 1,
+              "Del: %d rows, current %d, %d chosen", nrows, gui_vlist_get(w), gui_vlist_chosen(w, NULL, 0));
         gui_close(win);
     }
     if (fails) {

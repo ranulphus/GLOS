@@ -768,6 +768,11 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
    commit and go up and down. The value goes to the model's set; taken, GUI_ON_CHANGE (gui_grid_cell: the cell
    changed); refused, the editor stays, showing the reason as a check's mark (parity plan V3). A number that isn't one
    or is out of its column's range, and a template partly filled, are refused so before set is asked.
+   Rows (step G3): with GUI_GRID_ADD a gui_grid has a row more at its end, marked "*" (gui_grid_cell's row: the model's
+   count), whose cells nobody is asked for: an edit begun there asks the model's add first, then goes on in the row
+   added (Esc after it leaves that row, empty: the app's). With GUI_GRID_DELETE, Del asks the model's del for the rows
+   chosen (or the current one). Ctrl+C copies the rows chosen (or the current one) as text: a line each, in their
+   order, the cells of the columns shown as they are shown (a check's Yes or No), a tab between.
    A list with icon views too (Files') gets the grid in its details: gui_vlist_grid. */
 #define GUI_CELL_TEXT   0               /* a column's kind */
 #define GUI_CELL_NUMBER 1
@@ -780,8 +785,8 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
 #define GUI_COL_SORT    0x04            /* a press on its head asks the app to sort by it (GUI_ON_SORT) */
 #define GUI_COL_HIDDEN  0x08            /* not shown */
 #define GUI_COL_SECONDS 0x10            /* a time's seconds shown */
-/* (the app's: frozen; an array of them, stepped through by the first one's size) A column. What the toolkit keeps it
-   copies, but for items, which it keeps the app's. */
+/* (the app's: frozen; an array of them, stepped through by the first one's size, which is never less than this
+   structure's) A column. What the toolkit keeps it copies, but for items, which it keeps the app's. */
 struct gui_column {
     unsigned size;                      /* sizeof (struct gui_column) */
     const char *head;                   /* its head's text (GUI_T'd: a table's, GUI_N in the app) */
@@ -817,13 +822,15 @@ struct gui_cell {
 struct gui_grid_model {
     unsigned size;                      /* sizeof (struct gui_grid_model) */
     int (*count)(void *ctx);            /* the rows there are now */
-    unsigned long (*id)(void *ctx, int row);   /* a row's id, whatever place it has (not 0) */
+    unsigned long (*id)(void *ctx, int row);   /* a row's id, whatever place it has (not 0, nor ~0: the new row's) */
     void (*cell)(void *ctx, int row, int col, struct gui_cell *out);   /* a cell's content (col: the model's) */
     int (*set)(void *ctx, int row, int col, const struct gui_cell *in, char *why, int room);  /* a cell edited: in has
                                            its kind's field (a text's text, with a template its value); 0 taken, or
                                            -1 with the reason in why (a line, room bytes). NULL: nothing editable */
-    int (*add)(void *ctx, int at);      /* (step G3) */
-    int (*del)(void *ctx, const unsigned long *ids, int n);    /* (step G3) */
+    int (*add)(void *ctx, int at);      /* (GUI_GRID_ADD) a row added, empty, for an edit begun in the new row (at:
+                                           the count): its place, or -1 (refused). NULL: no new row */
+    int (*del)(void *ctx, const unsigned long *ids, int n);    /* (GUI_GRID_DELETE) Del on the rows with those ids:
+                                           0 gone (the app may ask the user first), or -1 kept */
     int (*find)(void *ctx, unsigned long id);  /* the place of the row with that id now, or -1 (NULL: the grid looks
                                            a screen either side of where it was) */
     void *ctx;
@@ -838,6 +845,8 @@ int gui_vlist_grid(struct gui_widget *w, const struct gui_column *cols, int n, c
                                            the first and last row (without it the current row is framed as in a list,
                                            and Left and Right scroll across) */
 #define GUI_GRID_LINES  0x02            /* lines between the cells */
+#define GUI_GRID_ADD    0x04            /* (a gui_grid's) a new row at the end: the model's add */
+#define GUI_GRID_DELETE 0x08            /* Del deletes the rows chosen: the model's del */
 void gui_grid_flags(struct gui_widget *w, unsigned flags);     /* (new function) GUI_GRID_ */
 void gui_grid_frozen(struct gui_widget *w, int n);     /* (new function) the first n columns shown kept at the left
                                            while the rest scroll across */

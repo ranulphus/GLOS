@@ -2,7 +2,7 @@
 
 **New in v1** (docs/v1/toolkit-parity-plan.md section 7; built as its step P1, 2026-12-14). Every widget of GLOS's
 toolkit on show, live: the SDK's living reference and a golden test of the whole toolkit. The app is `apps/controls`
-(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c, dialogs.c, styles.c and masks.c the pages). Its name is
+(controls.c the window, the pages' frame and Find; basic.c, lists.c, views.c, dialogs.c, styles.c, masks.c and grids.c the pages). Its name is
 one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Controls (toolkit reference)" and
 "Control Panel".
 
@@ -30,6 +30,7 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
   | Menus and bars | a window of its own with a menu bar (ticks, a group's dot, a submenu), a toolbar of commands and a status bar of sections; a pop-up menu; a field's own context menu |
   | Styles (parity plan S1-S3) | labels a size step from the theme's text size and in other faces, two buttons sharing a style by the theme's roles (Next Roles changes it: both follow), a button and a field in colours of their own (given way in Synthwave), a panel whose face, text and font its check box and button inherit; (S2) labels with a line, sunken and raised borders and padding, a boxed label whose frame gave way to none, fields with no border (a grid's editor), sunken and padded, a raised group and a padded one, a panel in the accent's line padded round three buttons (one with margins, one padded), and on a dark panel an opaque button beside a transparent one (Transparent ticks it on and off); (S3) one picture as five panels' background, tiled, centred, stretched, zoomed and covering, a transparent button over each (one shared style) |
   | Templates and checks (parity plan V2, V3) | fields given templates (`gui_field_template`: a date's with the region's separator, a MAC address's in upper case, a phone number's with an optional area code, a product key's), a field of digits alone, at most six (`gui_field_allow`, `gui_field_limit`), and the value of the last one changed (`gui_field_raw`); then checks (`gui_set_check`): a host's name, a port, an address and a DOS name by the toolkit's checks, a PC's name as SET checks [net] hostname (`gui_check_setting`), an even number in a spin box by the app's own; OK (the default button) and Save (`GUI_CHECKS`) held back while anything is wrong, Server Says No (the app's own mark, `gui_error`), Cancel (checks nothing), how many marks show (`gui_errors`) |
+  | Grids (parity plan G1-G3) | Parts, a grid edited in place (`gui_grid`, `GUI_GRID_CELLS`): a column of each kind (a code with a template, a name, a quantity, a price with two places, a check, a choice of colours, a date, a time, a note locked in one row), the model's set refusing a code another part has and an empty name, its own mark on a part in stock with none counted, a new row at the end (`GUI_GRID_ADD`), Del asking first (`GUI_GRID_DELETE`), Ctrl+C; a times table of ten thousand rows and thirteen columns that keeps none, three frozen (`gui_grid_frozen`) while ten scroll across, sorted by its Row head; Cells Asked says the cells asked for were a few screens', Show the Clipboard what Ctrl+C put there |
 
 - **Each page in three parts:** the widgets, live; under them a property grid of the one chosen in "Properties of"
   (its properties as resource files have them, `gui_props_fill`; a widget of a class no resource file describes has
@@ -50,14 +51,14 @@ one letter from the Control Panel's CONTROL.EXE: the Start menu calls them "Cont
     CONTROLS [PAGE] [-today YYYYMMDD]
 
 PAGE: the page to start at (buttons, text, numbers, lists, tabs, rich, code, terminal, canvas, meters, calendar,
-props, wizard, dialogs, menus, styles, masks). `-today`: the calendar's and the date field's today (the scripts', so that their
+props, wizard, dialogs, menus, styles, masks, grid). `-today`: the calendar's and the date field's today (the scripts', so that their
 pictures are the same every day). What the widgets tell it goes to standard output as `CONTROLS ...` lines.
 
 ## Pages to come
 
-Each later step of the parity plan adds its page with its widgets: the editable
-grid (G1-G3), binding (B1-B3), MDI (M2), styles' buttons (S4; their colours and fonts came with S1, their borders,
-padding, margins and transparency with S2, their pictures with S3), owner-drawn items (S5), the rich-text editor (R4).
+Each later step of the parity plan adds its page with its widgets: binding (B1-B3), MDI (M2), styles' buttons (S4;
+their colours and fonts came with S1, their borders, padding, margins and transparency with S2, their pictures with
+S3), owner-drawn items (S5), the rich-text editor (R4).
 
 ## CPU floor
 

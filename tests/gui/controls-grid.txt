@@ -15,6 +15,10 @@
 # back); the bar across's right arrow pressed twice; Ctrl+End to the last row; the Row head pressed twice (sorted by the
 # app, then downward: the current row kept by its id, the first now); Home; Square's edge dragged wider (a frozen
 # column); the head of x 3 dragged past x 5 (moved among the scrolling ones).
+# G3, rows: Cells Asked (Alt+K): the times table's model was asked for a few screens of cells, not the table's 130,000;
+# Parts' new row (Ctrl+End), a code typed in it (the model's add, then its set), Tab, a name, Enter; Bolt and Nut
+# chosen (Shift+Down), Ctrl+C, Show the Clipboard (Alt+L): their cells as shown, a tab between; Del, the app's
+# question refused (No), Del again, Yes: the two deleted, the row at the current place the current one.
 run CONTROLS.EXE grid -today 20261214
 wait "Controls"
 shot start "Controls"
@@ -72,33 +76,66 @@ shot cancelled "Controls"
 click "Controls" 300 156
 click "Controls" 300 156
 type s
-click "Controls" 290 219
+click "Controls" 290 235
 said CONTROLS Parts changed 4,1
 said CONTROLS TimesTable selected 0,1
 click "Controls" 471 140
 said CONTROLS Parts changed 3,4
 shot mouse "Controls"
-click "Controls" 290 219
+click "Controls" 290 235
 key right right right right
 shot right "Controls"
 key end
 shot end "Controls"
 key home
 shot home "Controls"
-click "Controls" 578 323
-click "Controls" 578 323
+click "Controls" 578 339
+click "Controls" 578 339
 shot bar "Controls"
 key ctrl+end
 said CONTROLS TimesTable selected 9999,0
-click "Controls" 228 199
+click "Controls" 228 215
 said CONTROLS TimesTable sorted 9999,0
-click "Controls" 228 199
+click "Controls" 228 215
 said CONTROLS TimesTable sorted 0,0
 shot sorted "Controls"
 key home
-drag "Controls" 401 199 431 199
-drag "Controls" 460 199 570 199
+drag "Controls" 401 215 431 215
+drag "Controls" 460 215 570 215
 shot columns "Controls"
+key alt+k
+said CONTROLS TimesTable asked for a few screens of cells, not the table
+key ctrl+f
+type Parts
+key enter
+key ctrl+end home
+said CONTROLS Parts selected 5,4
+shot new-row "Controls"
+type kl0001
+said CONTROLS Parts selected 5,0
+key tab
+said CONTROLS Parts changed 5,0
+type Clip
+key enter
+said CONTROLS Parts changed 5,1
+shot added "Controls"
+key ctrl+home shift+down
+key ctrl+c alt+l
+said CONTROLS clipboard AB-0012 | Boltx | 120 | 0.25 | Yes | Black | 2026-12-01 | 09:30 |  / AB-0013 | Nut2 | 1234 | 0.10 | Yes | Black | 2026-12-01 | 09:35 |
+key ctrl+f
+type Parts
+key enter
+key del
+wait "Delete Parts"
+shot ask "Delete Parts"
+key alt+n
+gone "Delete Parts"
+key del
+wait "Delete Parts"
+key enter
+gone "Delete Parts"
+said CONTROLS Parts deleted 2
+shot deleted "Controls"
 key alt+f4
 gone "Controls"
 expect CONTROLS Parts changed 0,1
@@ -111,6 +148,11 @@ expect CONTROLS Parts changed 2,6
 expect CONTROLS Parts changed 2,7
 expect CONTROLS Parts changed 4,1
 expect CONTROLS Parts changed 3,4
+expect CONTROLS Parts changed 5,0
+expect CONTROLS Parts changed 5,1
+expect CONTROLS Parts deleted 2
+expect CONTROLS clipboard AB-0012 | Boltx | 120 | 0.25 | Yes | Black | 2026-12-01 | 09:30 |  / AB-0013 | Nut2 | 1234 | 0.10 | Yes | Black | 2026-12-01 | 09:35 |
+expect CONTROLS TimesTable asked for a few screens of cells, not the table
 expect CONTROLS TimesTable selected 0,1
 expect CONTROLS TimesTable selected 9999,0
 expect CONTROLS TimesTable sorted 9999,0

@@ -314,14 +314,19 @@ struct gui_grid *gui_vl_grid(struct gui_widget *w);
 void gui_vl_foot(struct gui_widget *w, int foot);
 void gui_vl_go(struct gui_widget *w, int row, int extend);
 /* grid.c's, for vlist.c: the detail view drawn (the vertical bar aside), an event (1 or 0 taken or not; -1 the
-   list's), measured, laid out, freed with the list; gui_vlist_columns' and _set_columns' (set 1); rows changed */
-void gui_grid_draw(struct gui_widget *w, struct gfx_surface *s);
-int gui_grid_event(struct gui_widget *w, struct gui_ev *e);
-void gui_grid_measure(struct gui_widget *w, int *pw, int *ph);
-void gui_grid_layout(struct gui_widget *w);
-void gui_grid_free(struct gui_widget *w);
-void gui_grid_columns(struct gui_widget *w, int *order, int *widths, int set);
-void gui_grid_changed(struct gui_widget *w);
+   list's), measured, laid out, freed with the list; gui_vlist_columns' and _set_columns' (set 1); rows changed. Through
+   gui_grid_ops (vlist.c's), which grid.c's constructors set: so a program that makes no grid links none of grid.c
+   (libgui.a's lists, the file dialog's among them, name only the pointer). */
+struct gui_grid_ops {
+    void (*draw)(struct gui_widget *w, struct gfx_surface *s);
+    int (*event)(struct gui_widget *w, struct gui_ev *e);
+    void (*measure)(struct gui_widget *w, int *pw, int *ph);
+    void (*layout)(struct gui_widget *w);
+    void (*free)(struct gui_widget *w);
+    void (*columns)(struct gui_widget *w, int *order, int *widths, int set);
+    void (*changed)(struct gui_widget *w);
+};
+extern const struct gui_grid_ops *gui_grid_ops;
 /* vtree.c's, for list.c (gui_tree on the virtual tree) */
 void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w, unsigned long id), void (*drop)(void *ctx));
 void *gui_vtree_ctx(struct gui_widget *w);
