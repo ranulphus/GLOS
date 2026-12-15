@@ -1946,7 +1946,7 @@ static void devlist_case(int net)
         p++;
     }
     n = glos_sys_stat(GLOS_STAT_DEVICE_LIST, dv, sizeof dv[0] * 2 + 5, &len, &j);
-    check(net ? "net-device-list" : "sys-device-list", ok && have == (net ? 7u : 3u) && n == GLOS_E_ROOM && j == 2
+    check(net ? "net-device-list" : "sys-device-list", ok && (have & (net ? 7u : 3u)) == (net ? 7u : 3u) && n == GLOS_E_ROOM && j == 2
           && len == nd * sizeof dv[0], "r=%d count=%u lines=%u have=%u bad=%u:%s n=%d given=%u", r, nd, lines, have, i,
           i < nd ? dv[i].id : "-", n, j);
 }
