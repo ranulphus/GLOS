@@ -39,7 +39,7 @@
  * lgen), as a font's does.
  *
  * (S3) A background picture: the app's pixels (kept) and a layout, the widget's own as the edges are. core.c's
- * draw_styled draws it in the ground before the class (picture.c: gui_picture_ground, a scaled copy kept in the
+ * draw_styled draws it in the ground before the class (picture.c: gui_picture_draw, a scaled copy kept in the
  * widget's record), and GUI_CLEAR tells the class to leave its ground to it. A contrast theme gives it way. A change
  * draws again only: a picture sizes nothing. */
 #include <stdio.h>

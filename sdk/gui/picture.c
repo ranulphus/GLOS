@@ -6,11 +6,11 @@
  * The scaling and the layouts were FILES' wallpaper code (apps/files/wallmake.h, phase D's D4), which made the
  * desktop's picture and the Control Panel's small one of it; they are the toolkit's now, by the same arithmetic, so
  * those two pictures are what they were: gui_picture_fit makes a whole picture (the wallpaper), and a style's
- * background picture (gui_style_picture) is drawn by the same code into a widget's ground (gui_picture_ground,
- * core.c's draw_styled). A stretched, zoomed or covering picture is scaled once for the widget's ground and kept in
- * its record (`pic`) until the ground's size or the picture changes; a centred one is drawn from the app's pixels as
- * they are, and a tiled one too unless it is small (then repeated once into a block, kept). Reading a picture's file is the app's (the toolkit has no decoders: apps/shared/picfile.c,
- * stb_image). */
+ * background picture (gui_style_picture) is drawn by the same code into a widget's ground (gui_picture_draw, core.c's
+ * draw_styled). A stretched, zoomed or covering picture is scaled once for the widget's ground and kept in its record
+ * (`pic`) until the ground's size or the picture changes; a centred one is drawn from the app's pixels as they are,
+ * and a tiled one too unless it is small (then repeated once into a block, kept). Reading a picture's file is the
+ * app's (the toolkit has no decoders: apps/shared/picfile.c, stb_image). */
 #include <stdint.h>
 
 #include "guiint.h"
@@ -133,8 +133,10 @@ static void around(struct gfx_surface *s, const struct gfx_rect *f, const struct
     }
 }
 
-void gui_picture_ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *g,
-                        const struct gfx_rect *clip, const struct gui_pic *p, unsigned back)
+/* The picture p in w's ground g within the piece's clip, back where it doesn't reach (GFX_NONE: left, transparent);
+   a scaled copy (or a small tile's block) made for g's size and kept in w's record. */
+static void ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *g, const struct gfx_rect *clip,
+                   const struct gui_pic *p, unsigned back)
 {
     struct gui_ext *e = w->ext;
     struct gfx_rect c = *g, at;
@@ -198,4 +200,30 @@ void gui_picture_ground(struct gui_widget *w, struct gfx_surface *s, const struc
     }
     if (back != GFX_NONE)                       /* (where it doesn't reach: the widget's ground) */
         around(s, &c, &at, back);
+}
+
+/* (core.c's draw_styled, in w's scope, before its class draws) w's style's picture, if it has one in force, in its
+   ground: its whole less its border (w->r, with no edges); round a centred or zoomed one its ground's colour (a box's
+   background, else its face), or nothing when its style is transparent too. A copy of a picture no longer in force
+   (a contrast theme, none given) let go of. */
+void gui_picture_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *clip)
+{
+    struct gui_pic pic;
+    struct gfx_rect g = w->r;
+    unsigned back = GUI_FACE;
+    if (!gui_style_pic(w, &pic)) {
+        if (w->ext->pic)
+            gui_picture_forget(w);
+        return;
+    }
+    if (w->ext->edged) {
+        int bw = w->ext->bw;
+        g.x = w->ext->outer.x + bw, g.y = w->ext->outer.y + bw;
+        g.w = w->ext->outer.w - 2 * bw, g.h = w->ext->outer.h - 2 * bw;
+    }
+    if (pic.clear)
+        back = GFX_NONE;
+    else if (w->cls == &gui_box_class && ((struct gui_box *)w)->bg != GFX_NONE)
+        back = GUI_BG_RGB(((struct gui_box *)w)->bg);
+    ground(w, s, &g, clip, &pic, back);
 }

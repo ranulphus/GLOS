@@ -137,10 +137,10 @@ void gui_draw_box_edge(struct gfx_surface *s, const struct gfx_rect *r, int pres
                                                    edge alone, its ground left (a transparent button's) */
 int gui_event_to(struct gui_widget *w, struct gui_ev *e);      /* (core.c) e to w's class, in w's scope: 1 taken */
 /* (S3) A style's background picture (picture.c draws it; style.c keeps it). gui_style_pic: w's style's picture in
-   force (none under a contrast theme): 1 and what it is, or 0. gui_picture_ground (draw_styled's, in w's scope, before
-   its class draws): it in w's ground g (its whole less its border) within the piece's clip, back where it doesn't
-   reach (GFX_NONE: left, transparent); a scaled copy made for g's size and kept in w's record. gui_picture_forget:
-   that copy let go of. */
+   force (none under a contrast theme): 1 and what it is, or 0. gui_picture_draw (draw_styled's, in w's scope, before
+   its class draws; w styled): it in w's ground (its whole less its border) within the piece's clip, the ground's
+   colour round it; a scaled copy made for the ground's size and kept in w's record. gui_picture_forget: that copy
+   let go of. */
 struct gui_pic {
     const unsigned *px;
     int w, h, layout;                           /* GUI_PIC_ */
@@ -149,8 +149,7 @@ struct gui_pic {
     int clear;                                  /* the style is transparent too */
 };
 int gui_style_pic(const struct gui_widget *w, struct gui_pic *p);
-void gui_picture_ground(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *g,
-                        const struct gfx_rect *clip, const struct gui_pic *p, unsigned back);
+void gui_picture_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *clip);
 void gui_picture_forget(struct gui_widget *w);
 struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
     unsigned entered;                           /* styled widgets' scopes put in force */
