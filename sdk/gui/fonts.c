@@ -9,7 +9,12 @@
  *
  * With [display] font_smoothing on, SMOOTH.DAT (--smooth) gives the fonts in force their glyphs' coverage, which
  * the 2D library blends at 16 and 32 bits. A file that doesn't match the fonts the program has (another
- * build's) is left alone: text stays 1-bit. */
+ * build's) is left alone: text stays 1-bit.
+ *
+ * (Parity plan S1, docs/v1/toolkit-parity-plan.md 6) A style's scope (style.c) writes another face and size into
+ * cur[] while a styled widget is drawn, measured or sent an event, and puts them back after: gui_fonts_style,
+ * gui_fonts_save and gui_fonts_load. The smoothing list follows it: the coverage of each size a style asks for is
+ * read once (cov[]) and kept, and a scope gives the 2D library a list of its own (a pointer switched). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,8 +25,17 @@ static struct gfx_font cur[3];          /* ui, bold, mono: the fonts in force */
 static struct gfx_font other[3][3];     /* [size][which], from FONTS.DAT (sizes 0 and 2); name NULL: not read */
 static const char *const which[3] = { "ui", "bold", "mono" };
 static char folder[280];                /* the program's, to its last backslash */
-static struct gfx_aa aa[3];
-static void *aa_mem[3];
+static struct gfx_aa aa[3];             /* the smoothing of cur[] as the theme has it (the base size) */
+static const struct gfx_aa *aa_on;      /* the list the 2D library has now (aa's, a scope's, or NULL) */
+static int base_size = 1;               /* the size in force without a scope: gui_theme.text's, or 1 */
+static int smoothing;                   /* [display] font_smoothing on (when the theme last changed) */
+static struct {                         /* SMOOTH.DAT's coverage by [size][which], read once a size is wanted */
+    const struct gfx_aa_glyph *glyph;
+    const unsigned char *bits;
+    void *raw;
+    int tried;
+} cov[3][3];
+static struct gui_fontstate base_fs;    /* the fonts as the theme has them (a base scope's: style.c) */
 
 static unsigned le32(const unsigned char *p)
 {
@@ -101,34 +115,61 @@ static int load_size(int size)
     return other[size][0].name && other[size][1].name && other[size][2].name;
 }
 
-/* SMOOTH.DAT's coverage for the fonts in force, if [display] font_smoothing is on. */
-static void smooth(void)
+static const struct gfx_font *built_of(int which)
 {
-    char v[8];
+    static const struct gfx_font *const built[3] = { &gfx_font_ui, &gfx_font_bold, &gfx_font_mono };
+    return built[which];
+}
+
+/* Size `size`'s three fonts: 1 if they are there (the normal size always; the others from FONTS.DAT). */
+static int size_ready(int size)
+{
+    if (size == 1)
+        return 1;
+    return (other[size][0].name && other[size][1].name && other[size][2].name) || load_size(size);
+}
+
+static const struct gfx_font *font_at(int size, int which) { return size == 1 ? built_of(which) : &other[size][which]; }
+
+static void smooth_set(const struct gfx_aa *list)
+{
+    aa_on = list;
+    gfx_smooth(list);
+}
+
+/* SMOOTH.DAT's coverage for size `size`'s three fonts, read once (each matched by its name and glyphs' count; one the
+   file doesn't have, or has for another build, stays 1-bit). */
+static void cov_load(int size)
+{
     unsigned char h[40];
     FILE *f;
-    int k = 0, i;
-    gfx_smooth(NULL);
-    for (i = 0; i < 3; i++) {
-        free(aa_mem[i]);
-        free((void *)aa[i].glyph);
-        aa_mem[i] = NULL, aa[i].glyph = NULL;
-    }
-    if (glos_setting_get("display", "font_smoothing", v, sizeof v, 0) != 0 || strcmp(v, "on") || !(f = open_beside("SMOOTH.DAT")))
+    int i, k = 0;
+    for (i = 0; i < 3; i++)
+        k += cov[size][i].tried;
+    if (k == 3)
+        return;
+    for (i = 0; i < 3; i++)
+        cov[size][i].tried = 1;
+    if (!size_ready(size) || !(f = open_beside("SMOOTH.DAT")))
         return;
     if (fread(h, 1, 8, f) != 8 || memcmp(h, "GLOSAA1\n", 8)) {
         fclose(f);
         return;
     }
-    while (k < 3 && fread(h, 1, sizeof h, f) == sizeof h) {
+    while (fread(h, 1, sizeof h, f) == sizeof h) {
         unsigned n = le32(h + 32), nbits = le32(h + 36), j;
         unsigned long rest = (unsigned long)n * 8 + nbits;
+        const struct gfx_font *fn = NULL;
         unsigned char *raw;
         struct gfx_aa_glyph *g;
         h[31] = 0;
         if (n > 65536 || nbits > 0x400000)
             break;
-        for (i = 0; i < 3 && (strcmp(cur[i].name, (char *)h) || cur[i].missing + 1u != n); i++) ;
+        for (i = 0; i < 3; i++) {
+            fn = font_at(size, i);
+            if (!cov[size][i].glyph && !strcmp(fn->name, (char *)h) && fn->missing + 1u == n)
+                break;
+        }
         if (i == 3) {
             if (fseek(f, (long)rest, SEEK_CUR) != 0)
                 break;
@@ -142,49 +183,142 @@ static void smooth(void)
         }
         for (j = 0; j < n; j++) {
             g[j].at = le32(raw + j * 8), g[j].width = raw[j * 8 + 4], g[j].left = (signed char)raw[j * 8 + 5];
-            if (g[j].at + (g[j].width + 1u) / 2 * cur[i].height > nbits)
+            if (g[j].at + (g[j].width + 1u) / 2 * fn->height > nbits)
                 break;
         }
         if (j < n) {                            /* (not this font's after all) */
             free(raw), free(g);
             continue;
         }
-        aa[k].font = &cur[i], aa[k].glyph = g, aa[k].bits = raw + n * 8;
-        aa[k].next = k ? &aa[k - 1] : NULL;
-        aa_mem[k] = raw;
-        k++;
+        cov[size][i].glyph = g, cov[size][i].bits = raw + n * 8, cov[size][i].raw = raw;
     }
     fclose(f);
-    if (k)
-        gfx_smooth(&aa[k - 1]);
+}
+
+static void cov_free(int size)
+{
+    int i;
+    for (i = 0; i < 3; i++) {
+        free(cov[size][i].raw);
+        free((void *)cov[size][i].glyph);
+        cov[size][i].raw = NULL, cov[size][i].glyph = NULL, cov[size][i].bits = NULL, cov[size][i].tried = 0;
+    }
+}
+
+/* The smoothing list for cur[] holding size `size`'s fonts kind[0..2] (0 ui, 1 bold, 2 mono): in list (the caller's
+   room, kept while it is in force). The list's head, or NULL (smoothing off, or no coverage). */
+static const struct gfx_aa *cov_list(int size, const int kind[3], struct gfx_aa list[3])
+{
+    int i, k = 0;
+    if (!smoothing)
+        return NULL;
+    cov_load(size);
+    for (i = 0; i < 3; i++)
+        if (cov[size][kind[i]].glyph) {
+            list[k].font = &cur[i], list[k].glyph = cov[size][kind[i]].glyph, list[k].bits = cov[size][kind[i]].bits;
+            list[k].next = k ? &list[k - 1] : NULL;
+            k++;
+        }
+    return k ? &list[k - 1] : NULL;
+}
+
+/* SMOOTH.DAT's coverage for the fonts in force, if [display] font_smoothing is on. (Since S1 the coverage of every
+   size read is kept, for styles' scopes; a change of the base size drops the others' when no scope is in force.) */
+static void smooth(void)
+{
+    static const int kind[3] = { 0, 1, 2 };
+    char v[8];
+    int s;
+    smooth_set(NULL);
+    if (!gui_scope_depth())
+        for (s = 0; s < 3; s++)
+            if (s != base_size)
+                cov_free(s);
+    smoothing = glos_setting_get("display", "font_smoothing", v, sizeof v, 0) == 0 && !strcmp(v, "on");
+    smooth_set(cov_list(base_size, kind, aa));
+}
+
+static void snap(void)
+{
+    gui_fonts_save(&base_fs);
 }
 
 /* The fonts of the theme's text size (gui_theme.text: 0 small, 1 normal, 2 large) put in force. */
 void gui_fonts_apply(void)
 {
-    static const struct gfx_font *const built[3] = { &gfx_font_ui, &gfx_font_bold, &gfx_font_mono };
     int size = gui_theme.text == 0 || gui_theme.text == 2 ? gui_theme.text : 1, i;
-    if (size != 1 && !(other[size][0].name && other[size][1].name && other[size][2].name) && !load_size(size))
+    if (size != 1 && !size_ready(size))
         size = 1;                               /* (no FONTS.DAT beside the program: the normal size) */
-    if (cur[0].name && !strcmp(cur[0].name, size == 1 ? built[0]->name : other[size][0].name))
+    if (cur[0].name && !strcmp(cur[0].name, font_at(size, 0)->name)) {
+        snap();
         return;                                 /* (as they are) */
+    }
+    base_size = size;
     for (i = 0; i < 3; i++)
-        cur[i] = size == 1 ? *built[i] : other[size][i];
+        cur[i] = *font_at(size, i);
     gui_font = &cur[0], gui_bold = &cur[1], gui_mono = &cur[2];
     if (gui_theme.face == GLOS_FACE_MONO)       /* (2.27: a theme's UI in the mono face: terminal's) */
         gui_font = gui_bold = &cur[2];
     smooth();
+    snap();
+}
+
+/* (style.c's: a scope's fonts) The fonts in force, kept and put back; and the theme's own. */
+void gui_fonts_save(struct gui_fontstate *f)
+{
+    memcpy(f->cur, cur, sizeof cur);
+    f->ptr[0] = gui_font, f->ptr[1] = gui_bold, f->ptr[2] = gui_mono;
+    f->aa = aa_on;
+}
+
+void gui_fonts_load(const struct gui_fontstate *f)
+{
+    memcpy(cur, f->cur, sizeof cur);
+    gui_font = f->ptr[0], gui_bold = f->ptr[1], gui_mono = f->ptr[2];
+    if (aa_on != f->aa)
+        smooth_set(f->aa);
+}
+
+int gui_fonts_base(struct gui_fontstate *f)
+{
+    if (!base_fs.ptr[0])                        /* (none yet: gui_init not called) */
+        return 0;
+    *f = base_fs;
+    return 1;
+}
+
+/* A style's fonts put in force: the face (GUI_FONT_SANS, _BOLD, _MONO; GUI_FONT_THEME: as the theme has it) at the
+   theme's text size and `step` more (-1 to +2, kept within the three sizes there are; without FONTS.DAT the size in
+   force). cur[0] is the face, cur[1] its bold (mono's is mono), cur[2] mono, each of the size; with a face given,
+   gui_font, gui_bold and gui_mono point at them in that order (a theme's mono face given way). Their smoothing list
+   goes in `list` (the caller's, kept while they are in force). */
+void gui_fonts_style(int face, int step, struct gfx_aa list[3])
+{
+    int size = base_size + step, kind[3], i;
+    if (size < 0)
+        size = 0;
+    if (size > 2)
+        size = 2;
+    if (!size_ready(size))
+        size = base_size;
+    kind[0] = face == GUI_FONT_BOLD ? 1 : face == GUI_FONT_MONO ? 2 : 0;
+    kind[1] = face == GUI_FONT_MONO ? 2 : 1;
+    kind[2] = 2;
+    for (i = 0; i < 3; i++)
+        cur[i] = *font_at(size, kind[i]);
+    if (face != GUI_FONT_THEME)
+        gui_font = &cur[0], gui_bold = &cur[1], gui_mono = &cur[2];
+    smooth_set(cov_list(size, kind, list));
 }
 
 /* (toolkit 2, step C6) A font by face (GUI_FONT_SANS, _BOLD, _MONO) and size (0 small, 1 normal, 2 large), for an
    app's own text: NULL if that size isn't there (no FONTS.DAT beside the program). */
 const struct gfx_font *gui_font_get(int face, int size)
 {
-    static const struct gfx_font *const built[3] = { &gfx_font_ui, &gfx_font_bold, &gfx_font_mono };
     if (face < 0 || face > 2 || size < 0 || size > 2)
         return NULL;
     if (size == 1)
-        return built[face];
+        return built_of(face);
     if (!other[size][face].name && !load_size(size))
         return NULL;
     return other[size][face].name ? &other[size][face] : NULL;

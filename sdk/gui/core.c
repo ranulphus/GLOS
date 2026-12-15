@@ -110,6 +110,7 @@ int gui_init(int argc, char **argv)
         dblclick = (unsigned)atoi(v);
     theme_read();
     gui_fonts_start(argc > 0 ? argv[0] : NULL);
+    gui_style_rebase();                         /* (the base look kept: gui_theme_base, scopes' base entries) */
     return 0;
 }
 
@@ -178,6 +179,7 @@ struct gui_ext *gui_ext_of(struct gui_widget *w)
 
 static void ext_free(struct gui_widget *w)
 {
+    gui_style_drop(w);
     free(w->ext);
     w->ext = NULL;
 }
@@ -401,12 +403,32 @@ void gui_on(struct gui_widget *w, void (*on)(struct gui_widget *, int), int id)
     w->id = id;
 }
 
+/* (The app's `on` functions see the theme's own look, a style's scope set aside while they run: GLOS's review's
+   condition 2, docs/v1/toolkit-parity-plan.md 6.) */
 void gui_send(struct gui_widget *w, int what)
 {
+    struct gui_scope sc;
+    gui_scope_base(&sc);
     if (w->on)
         w->on(w, what);
     else if (what == GUI_ON_CLICK && w->cmd && w->win && w->win->on_command)
         w->win->on_command(w->win, w->cmd);    /* (a resource file's button: its command) */
+    gui_scope_leave(&sc);
+}
+
+/* e to w's class, in w's look (its style's scope, its styled parents' inherited parts): 1 if it took it. */
+int gui_event_to(struct gui_widget *w, struct gui_ev *e)
+{
+    struct gui_scope sc;
+    int r;
+    if (!w->cls->event)
+        return 0;
+    if (!gui_style_live)
+        return w->cls->event(w, e);
+    gui_scope_enter(w, &sc);
+    r = w->cls->event(w, e);
+    gui_scope_leave(&sc);
+    return r;
 }
 
 int gui_is_focus(struct gui_widget *w) { return w->win && w->win->focus == w && w->win->active; }
@@ -420,8 +442,16 @@ void gui_measure(struct gui_widget *w, int *pw, int *ph)
         *pw = *ph = 0;
         return;
     }
-    if (w->cls->measure)
-        w->cls->measure(w, &mw, &mh);
+    if (w->cls->measure) {
+        if (gui_style_live) {                   /* (a style's scope: its font measured with) */
+            struct gui_scope sc;
+            gui_scope_enter(w, &sc);
+            w->cls->measure(w, &mw, &mh);
+            gui_scope_leave(&sc);
+        } else {
+            w->cls->measure(w, &mw, &mh);
+        }
+    }
     *pw = w->pw > 0 ? w->pw : mw;
     *ph = w->ph > 0 ? w->ph : mh;
 }
@@ -429,8 +459,16 @@ void gui_measure(struct gui_widget *w, int *pw, int *ph)
 void gui_place(struct gui_widget *w, int x, int y, int cw, int ch)
 {
     w->r.x = x, w->r.y = y, w->r.w = cw, w->r.h = ch;
-    if (w->cls->layout)
-        w->cls->layout(w);
+    if (w->cls->layout) {
+        if (gui_style_live) {
+            struct gui_scope sc;
+            gui_scope_enter(w, &sc);
+            w->cls->layout(w);
+            gui_scope_leave(&sc);
+        } else {
+            w->cls->layout(w);
+        }
+    }
 }
 
 /* ---- boxes */
@@ -512,6 +550,8 @@ static void box_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gui_box *b = (struct gui_box *)w;
     if (b->bg != GFX_NONE)
         gui_fill(s, &w->r, GUI_BG_RGB(b->bg));
+    else if (w->ext && gui_style_sets(w, GLOS_ROLE_FACE))      /* (its style's face: its ground) */
+        gui_fill(s, &w->r, GUI_FACE);
 }
 
 const struct gui_class gui_box_class = { "box", 0, box_draw, NULL, box_measure, box_layout, NULL };
@@ -618,12 +658,27 @@ static void grip_draw(const struct gui_window *w, struct gfx_surface *s)
     }
 }
 
+/* Each widget in the piece, its parents first. A widget with a style is drawn in its scope, and its children in what
+   they inherit of it; one with none costs the one test (ext NULL, or no style in it: the parity plan's condition 5). */
 static void draw_tree(struct gui_widget *w, struct gfx_surface *s, struct gfx_rect clip)
 {
     struct gui_widget *c;
     struct gfx_rect r = w->r;
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip))
         return;
+    if (w->ext && w->ext->style) {
+        struct gui_scope sc;
+        gui_scope_enter(w, &sc);
+        if (w->cls->draw) {
+            gfx_clip(s, &r);
+            w->cls->draw(w, s);
+        }
+        gui_scope_children(w, &sc);
+        for (c = w->first; c; c = c->next)
+            draw_tree(c, s, r);
+        gui_scope_leave(&sc);
+        return;
+    }
     if (w->cls->draw) {
         gfx_clip(s, &r);
         w->cls->draw(w, s);
@@ -670,15 +725,21 @@ static void layout_window(struct gui_window *win)
 static void redraw(struct gui_window *win)
 {
     struct gfx_rect all = { 0, 0, win->w, win->h };
+    struct gui_scope sc;
     unsigned i;
     if (!win->id || !win->shown || win->closing)
         return;
     if (surfaces(win) != 0)
         return;
+    if (gui_style_epoch)                        /* (a style changed: its widgets damaged and laid out again) */
+        gui_style_sweep(win);
+    gui_scope_base(&sc);                        /* (a window drawn from a class's event, a pop-up's: from the theme) */
     if (win->relayout)
         layout_window(win);
-    if (!win->dirty.n)
+    if (!win->dirty.n) {
+        gui_scope_leave(&sc);
         return;
+    }
     if (win->dirty.rough) {                     /* (too many pieces: all of it, once) */
         gfx_region_set(&win->dirty, &all);
     }
@@ -686,6 +747,7 @@ static void redraw(struct gui_window *win)
     for (i = 0; i < win->dirty.n; i++)
         draw_tree(win->root, &win->back, win->dirty.r[i]);
     gui_painting = NULL;
+    gui_scope_leave(&sc);
     if (win->grip) {                            /* (last: over what the widgets drew) */
         struct gfx_rect g = { win->w - GUI_SB, win->h - GUI_SB, GUI_SB, GUI_SB }, r;
         for (i = 0; i < win->dirty.n; i++) {
@@ -1048,13 +1110,11 @@ void gui_focus(struct gui_widget *w)
     memset(&e, 0, sizeof e);
     if (old) {
         e.type = GUI_EV_BLUR;
-        if (old->cls->event)
-            old->cls->event(old, &e);
+        gui_event_to(old, &e);
         gui_damage(old);
     }
     e.type = GUI_EV_FOCUS;
-    if (w->cls->event)
-        w->cls->event(w, &e);
+    gui_event_to(w, &e);
     gui_damage(w);
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
 }
@@ -1178,8 +1238,7 @@ static void press_widget(struct gui_widget *w)
     e.type = GUI_EV_KEY;
     e.key = GUI_K_SPACE;
     e.ch = ' ';
-    if (w->cls->event)
-        w->cls->event(w, &e);
+    gui_event_to(w, &e);
 }
 
 static int deaf(struct gui_window *w)
@@ -1231,7 +1290,7 @@ static void key(struct gui_window *w, const struct os_event *ev)
         return;
     if (w->focus && usable(w->focus) && w->focus->keys && w->focus->keys(w->focus, &e))
         return;                                 /* (the app's own keys in it: gui_keys) */
-    if (w->focus && usable(w->focus) && w->focus->cls->event && w->focus->cls->event(w->focus, &e))
+    if (w->focus && usable(w->focus) && gui_event_to(w->focus, &e))
         return;
     /* A pop-up's one widget has had the key (a menu, a drop-down). A pop-up that is a whole panel (the Start
        menu: it has on_key) has a window's keys from here on: Tab, Alt and a letter, its buttons, on_key. */
@@ -1248,7 +1307,7 @@ static void key(struct gui_window *w, const struct os_event *ev)
         struct gui_widget *t;                   /* Ctrl+F4 in a page: its tabs' (GUI_TABS_CLOSE) */
         for (t = w->focus; t && t->cls != &gui_tabs_class; t = t->parent)
             ;
-        if (t && t != w->focus && t->cls->event(t, &e))
+        if (t && t != w->focus && gui_event_to(t, &e))
             return;
     }
     if (e.key == GUI_K_TAB && e.mods & GLOS_MOD_CTRL) {
@@ -1302,7 +1361,7 @@ static void key(struct gui_window *w, const struct os_event *ev)
 static void send_ev(struct gui_widget *w, struct gui_ev *e)
 {
     if (w && w->cls->event && usable(w))
-        w->cls->event(w, e);
+        gui_event_to(w, e);
 }
 
 static void mouse(struct gui_window *w, const struct os_event *ev)
@@ -1489,7 +1548,7 @@ static void dispatch(const struct os_event *ev)
             e.x = ev->x, e.y = ev->y, e.buttons = ev->buttons, e.time = ev->time, e.mods = ev->mods;
             e.wheel = (int)ev->key;
             for (t = gui_hit(w->root, ev->x, ev->y); t; t = t->parent)
-                if (usable(t) && t->cls->event && t->cls->event(t, &e))
+                if (usable(t) && gui_event_to(t, &e))
                     break;
         }
         break;
@@ -1639,8 +1698,7 @@ static void fire(void)
             memset(&e, 0, sizeof e);
             e.type = GUI_EV_TIMER;
             e.time = now;
-            if (w->cls->event)
-                w->cls->event(w, &e);
+            gui_event_to(w, &e);
         }
     for (i = 0; i < MAX_IDLE; i++)
         if (G.idle[i].fn && (int)(now - G.idle[i].due) >= 0) {
@@ -1698,7 +1756,10 @@ int gui_step(unsigned wait_ms)
         unsigned char room[GLOS_EV_MAX];
     } u;
     struct os_event ev;
+    struct gui_scope sc;
     int got, how;
+    gui_scope_base(&sc);                        /* (the theme's look while the loop turns: a class's dialog's, from
+                                                   its event, the app's idle functions; the scope again on return) */
     for (w = G.wins; w; w = w->next) {
         if (w->toolbar && w->on_update)         /* (a toolbar shows what can be used now: the app asked before it
                                                    is drawn; what changed damages it) */
@@ -1716,6 +1777,7 @@ int gui_step(unsigned wait_ms)
                                                                    drawn again in it; then the app's own turn */
             theme_read();
             gui_fonts_apply();
+            gui_style_rebase();
             for (w = G.wins; w; w = w->next) {
                 struct gfx_rect all = { 0, 0, w->w, w->h };
                 gui_relayout(w);
@@ -1739,6 +1801,7 @@ int gui_step(unsigned wait_ms)
     if (!G.quit && G.wins)
         fire();
     after_event();
+    gui_scope_leave(&sc);
     return got;
 }
 
@@ -1764,7 +1827,9 @@ int gui_exit_code(void) { return G.code; }
 int gui_modal(struct gui_window *w)
 {
     struct gui_window *prev = G.modal;
+    struct gui_scope sc;
     int r;
+    gui_scope_base(&sc);                        /* (the theme's look, whoever opened it: the scope again on return) */
     G.modal = w;
     w->result = 0;
     gui_show(w, 1);
@@ -1774,6 +1839,7 @@ int gui_modal(struct gui_window *w)
     G.modal = prev;
     w->closing = 0;
     gui_close(w);
+    gui_scope_leave(&sc);
     return r;
 }
 

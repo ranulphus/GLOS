@@ -107,3 +107,4 @@ glos_window             1.0
 glos_windows            1.0
 glos_call               1.0     reserved
 glos_drag               1.0
+puts                    1.0

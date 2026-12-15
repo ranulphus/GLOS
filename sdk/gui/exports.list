@@ -508,3 +508,11 @@ gui_split_gone                  function    1.0
 gui_reveal                      function    1.0
 gui_prop_clear                  function    1.0
 gui_image_view_mask             function    1.0
+gui_theme_base                  function    1.0
+gui_style_new                   function    1.0
+gui_style_ref                   function    1.0
+gui_style_unref                 function    1.0
+gui_style_colour                function    1.0
+gui_style_font                  function    1.0
+gui_set_style                   function    1.0
+gui_own_style                   function    1.0

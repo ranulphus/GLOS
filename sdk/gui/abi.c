@@ -72,3 +72,4 @@ ABI_OPAQUE(gui_undo);
 ABI_OPAQUE(gui_rdoc);
 ABI_OPAQUE(gui_ext);                    /* gui_widget's ext: the toolkit's own record (sdk/gui/guiint.h; the parity
                                            plan's shared ground) */
+ABI_OPAQUE(gui_style);                  /* a style (the parity plan's 6, step S1: gui_style_new) */

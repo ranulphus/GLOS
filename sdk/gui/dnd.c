@@ -140,8 +140,7 @@ static void leave_over(void)
         struct gui_ev e;
         memset(&e, 0, sizeof e);
         e.type = GUI_EV_DRAG_LEAVE;
-        if (D.over->cls->event)
-            D.over->cls->event(D.over, &e);
+        gui_event_to(D.over, &e);
         D.over = NULL;
     }
 }
@@ -186,8 +185,7 @@ static int dnd_event(const struct glos_ev *ev)
     if (ev->kind == GLOS_EV_DND_DROP) {
         if (t) {
             e.type = GUI_EV_DROP;
-            if (t->cls->event)
-                t->cls->event(t, &e);
+            gui_event_to(t, &e);
             D.over = NULL;
             ((struct dnd_spec *)t->dnd)->drop(t, (int)e.ch, d->data, d->effects);
         } else {
@@ -198,8 +196,7 @@ static int dnd_event(const struct glos_ev *ev)
     D.over = t;                                 /* ENTER, OVER */
     if (t) {
         e.type = GUI_EV_DRAG;
-        if (t->cls->event)
-            t->cls->event(t, &e);
+        gui_event_to(t, &e);
     }
     glos_dnd_answer(w->id, t ? choose(t->dnd, t, d->effects) : 0);
     return 1;

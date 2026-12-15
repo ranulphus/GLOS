@@ -39,12 +39,53 @@ struct gui_box {
    widgets do, in a record of the toolkit's own that gui_widget's ext points at (ext took the first of its spare
    words: the toolkit's rule, docs/v1/shared-toolkit-plan.md 5.4). gui_ext_of makes it when it is first wanted; it is
    freed with the widget, and a widget with none has ext NULL and costs nothing more. No app sees it (opaque), so it
-   grows as it likes: the style comes with the parity plan's step S1, the check and its error with V3, the binding
-   with B1, the owner-drawing hooks with S5. Step P1 made the record and its life, nothing in it yet. */
+   grows as it likes: the style came with the parity plan's step S1, the check and its error come with V3, the
+   binding with B1, the owner-drawing hooks with S5. */
 struct gui_ext {
-    int unused;                         /* (P1: a place for the parts to come; C wants a member) */
+    struct gui_style *style;            /* (S1) its style (gui_set_style: one of its counts), or NULL */
+    unsigned gen;                       /* the style's generation it was laid out and drawn with */
+    unsigned swept;                     /* (a window's root's) gui_style_epoch when the window was last swept */
 };
 struct gui_ext *gui_ext_of(struct gui_widget *w);       /* w's record, made if it has none (NULL: no memory) */
+
+/* ---- style.c: styles' scopes (docs/v1/toolkit-parity-plan.md 6, step S1). A scope puts a widget's look in force
+   (its styled parents' ambient parts, its own style) for what the toolkit does with it, and gui_scope_leave puts
+   back what was. Entered on the window's thread only. gui_style_live is 0 while no widget has a style and no
+   scope is in force: then a scope does nothing (the one test an unstyled tree pays). */
+struct gui_scope {
+    unsigned depth;                     /* (the stack's as it was) */
+    struct gui_widget *at;
+};
+extern unsigned gui_style_live, gui_style_epoch;
+void gui_scope_enter(struct gui_widget *w, struct gui_scope *f);       /* w's look: draw_tree, gui_measure, gui_place,
+                                                   gui_event_to */
+void gui_scope_children(struct gui_widget *w, struct gui_scope *f);    /* (draw_tree's, after w's own drawing) what
+                                                   its children inherit of it alone: the font and the face's colours */
+void gui_scope_base(struct gui_scope *f);       /* the theme's look (gui_send, gui_step, gui_modal, redraw) */
+void gui_scope_leave(struct gui_scope *f);
+int gui_scope_depth(void);                      /* scopes' entries in force (0: none) */
+void gui_style_rebase(void);                    /* (core.c) gui_theme read again: the base kept anew */
+void gui_style_sweep(struct gui_window *win);   /* (redraw's) widgets whose style changed: damaged, laid out again */
+void gui_style_drop(struct gui_widget *w);      /* (destroy's) its style let go of */
+int gui_style_sets(const struct gui_widget *w, int role);      /* its own style sets that role */
+int gui_event_to(struct gui_widget *w, struct gui_ev *e);      /* (core.c) e to w's class, in w's scope: 1 taken */
+struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
+    unsigned entered;                           /* styled widgets' scopes put in force */
+    unsigned pushed;                            /* entries pushed for styles (a widget's, its children's ambient) */
+    unsigned base;                              /* base entries pushed (the app's boundaries, entries afresh) */
+    unsigned overflow;                          /* scopes past the depth */
+};
+extern struct gui_style_stats gui_style_stats;
+/* fonts.c's, for a scope: the fonts in force (cur[]'s contents, gui_font, gui_bold and gui_mono, the smoothing list) */
+struct gui_fontstate {
+    struct gfx_font cur[3];
+    const struct gfx_font *ptr[3];
+    const struct gfx_aa *aa;
+};
+void gui_fonts_save(struct gui_fontstate *f);
+void gui_fonts_load(const struct gui_fontstate *f);
+int gui_fonts_base(struct gui_fontstate *f);    /* as the theme has them: 1 (0: none kept yet, no gui_init) */
+void gui_fonts_style(int face, int step, struct gfx_aa list[3]);       /* a style's face at the theme's size + step */
 
 /* ---- core.c */
 struct gui_widget *gui_hit(struct gui_widget *w, int x, int y);

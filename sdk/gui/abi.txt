@@ -362,3 +362,5 @@ struct gui_undo opaque
 struct gui_rdoc opaque
 
 struct gui_ext opaque
+
+struct gui_style opaque

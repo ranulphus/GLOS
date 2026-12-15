@@ -39,6 +39,12 @@ extern "C" {
    a colour of its own: the built-in themes' colours are all of the 8-bit palette's cube, so a window is the same
    picture at every depth. */
 extern struct glos_theme gui_theme;
+/* (parity plan S1, "styles" below) While the toolkit draws, measures, lays out or sends an event to a widget with a
+   style, gui_theme holds the style's look (a scope), and the theme's again after: a canvas's draw function sees the
+   look of its widget. The app's `on` functions, gui_step and gui_modal see the theme's own. So gui_theme is read on
+   the window's thread only: other threads (a task drawing a picture) read gui_theme_base(), the theme's look always
+   (a whole read while the theme may change under glos_libc_lock(), which the toolkit writes it under). */
+const struct glos_theme *gui_theme_base(void);  /* (new function) */
 #define GUI_ROLE(role) (gui_theme.colour[role])
 #define GUI_FACE        GUI_ROLE(GLOS_ROLE_FACE)        /* a window's background, buttons ... */
 #define GUI_TEXT        GUI_ROLE(GLOS_ROLE_FACE_TEXT)   /* ... and text on it */
@@ -301,6 +307,40 @@ void gui_tip_at(struct gui_widget *w, int key, const char *text);      /* for a 
 void gui_remove(struct gui_widget *w);  /* gone, with its children */
 void gui_clear(struct gui_widget *w);   /* its children gone */
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size);
+
+/* ---- styles (docs/v1/toolkit-parity-plan.md 6, step S1; docs/v1/toolkit-2.md, "Styles"): a partial theme for a
+   widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
+     - colours by role: another role's (GUI_STYLE_ROLE(r): it follows the theme as it changes), or a colour of its
+       own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
+       own colours give way to the theme's roles; the roles it names still apply;
+     - the font: a face (GUI_FONT_SANS, _BOLD, _MONO; GUI_FONT_THEME the theme's) and a size, a step from the
+       theme's text size (GUI_SIZE_STEP(-1) to (+2), kept within GLOS's three sizes).
+   The toolkit puts the style in force (a scope) while it draws, measures, lays out or sends an event to the widget:
+   every widget draws and measures with gui_theme and gui_font as ever, and so draws the styled look. The widgets
+   inside it inherit its font and its face's colours (GLOS_ROLE_FACE, FACE_TEXT and DIM), as WinForms' ambient
+   properties; a box whose style sets the face colour fills its ground with it. The app's `on` functions, gui_step
+   and gui_modal see the theme's own look (gui_theme as the theme has it); a canvas's draw function sees its widget's.
+   A change to a style (shared by any number of widgets) lays them out and draws them again at the next turn. */
+struct gui_style;
+#define GUI_STYLE_ROLE(r) (0xFD000000u | (unsigned)(r))        /* a colour: role r's as it is there and then (the
+                                           theme's, or a styled parent's) */
+#define GUI_SIZE_STEP(n)  (0x10000 + (n))       /* a font's size: the theme's text size and n more (-1 to +2) */
+#define GUI_FONT_THEME    (-1)                  /* a style's face: the theme's own */
+struct gui_style *gui_style_new(void);  /* (new function) a style overriding nothing, counted once: the caller's
+                                           (NULL: no memory) */
+struct gui_style *gui_style_ref(struct gui_style *s);  /* (new function) counted once more: s */
+void gui_style_unref(struct gui_style *s);     /* (new function) once less: freed at none (each widget given it
+                                           holds one) */
+int gui_style_colour(struct gui_style *s, int role, unsigned value);   /* (new function) role's colour: a colour, a
+                                           GUI_STYLE_ROLE, or GFX_NONE (the theme's again). -1: no such role or value */
+int gui_style_font(struct gui_style *s, int face, int size);   /* (new function) face (GUI_FONT_THEME: the theme's)
+                                           and size (GUI_SIZE_STEP(n)); GUI_FONT_THEME, GUI_SIZE_STEP(0): the theme's
+                                           font again. -1: a face or size it can't have (pixels: not yet) */
+void gui_set_style(struct gui_widget *w, struct gui_style *s); /* (new function) w drawn with s (counted while w
+                                           has it); NULL: none */
+struct gui_style *gui_own_style(struct gui_widget *w);         /* (new function) a style of w's alone, made at the
+                                           first call (a copy of the one it shares, if any): w's, not the caller's to
+                                           let go of (NULL: no memory) */
 
 /* ---- containers */
 struct gui_widget *gui_vbox(struct gui_widget *parent, int gap, int pad);
