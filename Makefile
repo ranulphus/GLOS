@@ -152,6 +152,9 @@ softopl-test-run:
 	  tests/host/softopl_test.c kernel/drv/softopl.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c \
 	  $(patsubst third_party/ymfm/%.cpp,build/host/ymfm/%.o,$(SOFTOPL_YMFM)) build/host/ymfm/softopl_oracle.o -lstdc++ \
 	  && build/host/softopl_test
+# (loadable drivers, K0: a driver built as the kernel builds one, for kmod_test to link and run)
+KMOD_SAMPLE_CFLAGS := -m32 -O1 -ffreestanding -fno-pic -fno-pie -fno-common -fno-asynchronous-unwind-tables \
+                      -fno-stack-protector -mgeneral-regs-only -Ikernel/include
 host-test-run: build/host/libpdfbr32.a
 	@mkdir -p build/host
 	@set -e; for t in $(HOST_TESTS); do n=$${t%%:*}; src=$${t#*:}; \
@@ -159,6 +162,10 @@ host-test-run: build/host/libpdfbr32.a
 	  build/host/$$n; done
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -I$(MGAHAL)/include -o build/host/timing_test \
 	  tests/host/timing_test.c kernel/gfx/timing.c $(MGAHAL)/src/mode/edid.c && build/host/timing_test
+	@$(HOST_CC) $(KMOD_SAMPLE_CFLAGS) -c -o build/host/kmod_sample.o tests/host/kmod_sample.c
+	@$(HOST_CC) $(KMOD_SAMPLE_CFLAGS) -DKMOD_SAMPLE_BAD_ABI -c -o build/host/kmod_sample_abi.o tests/host/kmod_sample.c
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/kmod_test \
+	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o build/host/kmod_sample_abi.o
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softfm_test \
@@ -1246,6 +1253,13 @@ build/dj/VBEGLOS.EXE: tests/dos/vbeglos.c
 	$(Q)echo "  DJCC    $<"
 	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
 dos-tests: build/dj/VBEGLOS.EXE
+# VBELIST (tests/dos/vbelist.c): the video BIOS's VESA modes as it describes them, read only (4F00h, 4F01h), with
+# a count by depth: which cards offer 24 bits a pixel (the owner, 2026-12-16).
+build/dj/VBELIST.EXE: tests/dos/vbelist.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  DJCC    $<"
+	$(Q)$(DJCC) -O1 -Wall -Werror -o $@ $<
+dos-tests: build/dj/VBELIST.EXE
 # DEVLIST (tests/dos/devlist.c): SYS's STAT GLOS_STAT_DEVICES to COM1 (API 2.12), for runs with no SSH.
 build/dj/DEVLIST.EXE: tests/dos/devlist.c build/sdk/libglos.a tools/glosmark.py
 	@mkdir -p build/dj

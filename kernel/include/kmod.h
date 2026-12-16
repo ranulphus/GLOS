@@ -1,0 +1,72 @@
+/* Loadable drivers (docs/v1/loadable-drivers-plan.md; the owner, 2026-12-16): the network cards', the sound cards'
+ * and graphics' drivers kept out of the kernel's image, carried in GLOSK.BIN as a pack after it, and at the start
+ * the ones this PC needs linked into the kernel's memory by name against the functions it exports to them.
+ *
+ * A driver is an ELF32 relocatable object (ld -r of its sources, built with the kernel's flags and -fno-common),
+ * with one global object, glos_kmod (struct kmod): what kind it is, its name, the driver ABI it was built for, and
+ * its entries. kmodlink.c links one (pure: host tested, tests/host/kmod_test.c); kpack's functions read the pack. */
+#ifndef K_KMOD_H
+#define K_KMOD_H
+
+#include "types.h"
+
+#define KMOD_MAGIC 0x444F4D4Bu                  /* "KMOD" */
+#define KMOD_ABI   1u                           /* raised when an exported function's meaning, or a structure a
+                                                   driver shares with the kernel, changes */
+
+enum { KMOD_NET = 1, KMOD_SOUND = 2, KMOD_GFX = 3 };
+
+struct kmod {                                   /* each driver's glos_kmod */
+    u32 magic, abi;                             /* KMOD_MAGIC, KMOD_ABI */
+    u8 kind, order;                             /* KMOD_*; its turn among its kind's (today's probe order) */
+    u16 flags;                                  /* 0 */
+    char name[12];                              /* its name, NUL-ended: "ne2k", "hda", "mga" */
+    int (*start)(void);                         /* NET: its probe (0: it claimed a card); SOUND: its init (0: its card
+                                                   found); GFX: its probe */
+    const void *ops;                            /* SOUND: its struct sound_card; GFX: its ops; NET: none */
+};
+
+/* ---- kmodlink.c: one driver object linked */
+
+typedef u32 (*kmod_resolve)(void *ctx, const char *name);    /* an exported function's or object's address, 0: none */
+typedef void *(*kmod_alloc)(void *ctx, u32 bytes);            /* zeroed memory (its own alignment: kmod_link aligns) */
+
+struct kmod_image {
+    void *raw;                                  /* what kmod_alloc gave (to free) */
+    u8 *base;                                   /* the driver's first byte, aligned as its sections want */
+    u32 size;                                   /* its bytes from base */
+    const struct kmod *head;                    /* its glos_kmod */
+};
+
+/* obj's len bytes linked: its allocated sections laid out in memory from alloc, its symbols resolved (its own, or
+   res's for the ones it uses but hasn't: the kernel's exports), its relocations applied (R_386_32, R_386_PC32, and
+   R_386_PLT32 as PC32), its glos_kmod found and checked. 0, or -1 with *why (a word, for the log) and *what (the
+   symbol, section or type it was about, or ""); memory alloc gave is then the caller's to free (out->raw). */
+int kmod_link(const u8 *obj, u32 len, kmod_resolve res, kmod_alloc alloc, void *ctx, struct kmod_image *out,
+              const char **why, const char **what);
+
+/* ---- the pack (tools/mkpack.py): its header, then its entries, then the drivers' objects */
+
+#define KPACK_MAGIC 0x4B41504Bu                 /* "KPAK" */
+
+struct kpack_head {
+    u32 magic, count;                           /* KPACK_MAGIC; its entries */
+    u32 bytes;                                  /* the whole pack's, this header included */
+    u32 adler;                                  /* Adler-32 of everything after this header */
+};
+
+struct kpack_entry {
+    char name[12];                              /* the driver's (its glos_kmod's), NUL-ended */
+    u8 kind, order;                             /* as its glos_kmod's */
+    u16 pad;
+    u32 off, len;                               /* its object: from the pack's first byte, its bytes */
+    u32 adler;                                  /* its object's Adler-32 */
+};
+
+u32 kpack_adler(const u8 *p, u32 n);
+/* The pack checked whole: its header, its sum, every entry within it and each object's own sum. 0, or -1 with *why. */
+int kpack_check(const u8 *pack, u32 len, const char **why);
+/* Entry i of a checked pack (i below its count). */
+const struct kpack_entry *kpack_entry(const u8 *pack, u32 i);
+
+#endif
