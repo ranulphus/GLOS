@@ -1,0 +1,15 @@
+# GLOS's report receiver as a user service of the build host's (no root): tools/server/deploy.sh installs it in
+# ~/.config/systemd/user/ (the user lingers: it runs with nobody logged in).
+[Unit]
+Description=GLOS report receiver (updates.nulph.dev/glos/report)
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /srv/bulk/glos-server/bin/glos_reportd.py --dir /srv/bulk/glos-server/reports --port 8470
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

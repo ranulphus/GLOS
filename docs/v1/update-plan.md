@@ -100,12 +100,25 @@ what has gone wrong or about a particular device that we are trying to add suppo
     and its date and vendor strings;
   - GLOS.CFG, with every secret left out (passwords, keys, tokens: the PASSWD file and the KEYS folder are never
     read for it).
-- **Larger**: up to 1 MB (a log of a long run), sent in pieces of 64 KB the server joins; its own daily limit.
+- **Larger**: up to 1 MB (a log of a long run), in one POST (the SDK's http_get sends a body held in memory: a
+  DJGPP program's flat memory has the room).
 - **Its number**: the server answers each report with a short id (`R-20261216-0042`), shown and kept in
   `glos report list`, so the owner can say "look at R-20261216-0042" and the report is read on the server, the PC
   needing no SSH.
 
 ## 6. The server's program
+
+**As built (2026-12-16):** the owner's domain **updates.nulph.dev** reaches the build host's nginx (the proxy of the
+owner's other nulph.dev sites), whose *.nulph.dev certificate (Let's Encrypt, ECDSA P-256, chained to ISRG Root X1/X2:
+BearSSL's to check) serves it. `tools/server/install-nginx.sh` installed the site (the owner's leave for sudo, for this
+site alone): `/glos/report` to the receiver (POST only, 1 MB, no access log), `/glos/` the releases' folder
+(`/srv/bulk/glos-server/updates/`, GET only), the rest 404. The receiver, `tools/server/glos_reportd.py` (Python's
+standard library alone), runs as a user service (`glos-reportd.service`, `tools/server/deploy.sh`) on 127.0.0.1:8470
+and keeps reports in `/srv/bulk/glos-server/reports/YYYY/MM/DD/R-YYYYMMDD-NNNN.txt` and `.meta`; `reports.py list` and
+`show ID` read them there. `tools/server/test_reportd.py` checks it (13 cases: the refusals, 1 MB, 50 a day an install).
+The first report over HTTPS from outside the program: R-20261216-0001 (curl, the build host).
+
+What follows was the plan before it:
 
 Static files served by the web server; one small program behind it for `POST /glos/report`: checks the size and the
 fields, stores the report, decodes its stack against that build's `symbols/glosk.elf` (addr2line, as the panics are

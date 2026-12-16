@@ -1,0 +1,48 @@
+# updates.nulph.dev: GLOS's updates (static) and its reports' receiver (tools/server/glos_reportd.py on 127.0.0.1:8470).
+# docs/v1/update-plan.md 2 and 6. Installed by tools/server/install-nginx.sh (the owner's leave, 2026-12-16: this site
+# alone; `nginx -t` before any reload). The certificate is this host's *.nulph.dev one, as the other nulph.dev sites'.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name updates.nulph.dev;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name updates.nulph.dev;
+    server_tokens off;
+    ssl_certificate     /etc/ssl/nulph.dev/fullchain.pem;
+    ssl_certificate_key /etc/ssl/nulph.dev/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:nulph_dev_ssl:10m;
+    access_log /var/log/nginx/updates-nulph-dev.access.log;
+    error_log  /var/log/nginx/updates-nulph-dev.error.log;
+    client_max_body_size 16k;
+
+    # A report: to the receiver, its body whole first (1 MB at most, the receiver's own limit). No access log:
+    # a report's sender's address isn't kept (the plan's 5).
+    location = /glos/report {
+        access_log off;
+        limit_except POST { deny all; }
+        client_max_body_size 1100k;
+        proxy_request_buffering on;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_connect_timeout 5s;
+        proxy_read_timeout 30s;
+        proxy_pass http://127.0.0.1:8470;
+    }
+
+    # The releases: files as they are, read alone.
+    location /glos/ {
+        limit_except GET { deny all; }
+        alias /srv/bulk/glos-server/updates/;
+        autoindex off;
+    }
+
+    location / {
+        return 404;
+    }
+}
