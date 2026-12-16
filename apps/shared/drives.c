@@ -145,6 +145,9 @@ static struct {
     const char *who;
 } bz;
 
+/* (Close Program: an app's, and not this one's: its own file, a copy under way, is the user's to stop here) */
+static int closable(int r) { return r >= 0 && r < bz.n && bz.o[r].app && bz.o[r].app != glos_app(); }
+
 static void busy_fill(void)
 {
     char sig[sizeof bz.sig];
@@ -178,7 +181,7 @@ static void busy_fill(void)
         gui_list_set(bz.list, 0);
     gui_set_text(bz.note, bz.n ? GUI_T("Close them, then try again.")
                                : GUI_T("Nothing holds a file open on it now: Try Again puts it away."));
-    gui_enable(bz.close, bz.n && bz.o[0].app);
+    gui_enable(bz.close, closable(gui_list_get(bz.list)));
     printf("%s drive held %c: %d\n", bz.who ? bz.who : "APP", (char)bz.letter, bz.n);
     fflush(stdout);
 }
@@ -194,7 +197,7 @@ static void busy_list_on(struct gui_widget *w, int what)
 {
     int r = gui_list_get(w);
     if (what == GUI_ON_SELECT)
-        gui_enable(bz.close, r >= 0 && r < bz.n && bz.o[r].app);
+        gui_enable(bz.close, closable(r));
 }
 
 static void busy_button(struct gui_widget *b, int what)
@@ -204,7 +207,7 @@ static void busy_button(struct gui_widget *b, int what)
                                                    it must, as when GLOS shuts down) */
         int r = gui_list_get(bz.list);
         char who[48];
-        if (r < 0 || r >= bz.n || !bz.o[r].app)
+        if (!closable(r))
             return;
         drv_holder(&bz.o[r], who, sizeof who);
         if (glos_sys_kill(GLOS_KILL_ASK, bz.o[r].app) == 0)
