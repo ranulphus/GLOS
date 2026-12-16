@@ -20547,6 +20547,7 @@ def serial_case(profile, card):
         ok = ok and t2.end() == 0
         t.send("\x1d")
         checks["end"] = t.expect("Connection to COM2 closed.") and t.expect("C:\\TEST>") \
+            and wait_log("GLOS-UART app closed", 10) \
             and bool(re.search(r"GLOS-UART app closed rx=(\d+) tx=(\d+) overruns=0 errors=0 dropped=0", agent.log()))
         t.send("serial COM4\r")
         ok = ok and t.expect("COM4: this PC has no such port", 120) and t.expect("C:\\TEST>")
@@ -20559,7 +20560,7 @@ def serial_case(profile, card):
         # Another frame.
         t.send("serial COM2 9600 7E2\r")
         checks["frame"] = t.expect("Connected to COM2 at 9600 7E2.", 120) \
-            and "GLOS-UART app com=2 base=2f8 irq=3 baud=9600 bits=7 parity=2 stop=2 flow=0" in agent.log()
+            and wait_log("GLOS-UART app com=2 base=2f8 irq=3 baud=9600 bits=7 parity=2 stop=2 flow=0", 10)
         t.send("\x1d")
         t.expect("C:\\TEST>")
         # The saved session: XON and XOFF, its log.
