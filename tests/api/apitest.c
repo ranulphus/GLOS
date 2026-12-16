@@ -21,6 +21,7 @@
  *                  (GLOS_MACHINE_GPUWIN), and GLOS_GPU_RELEASE: its cases,
  *                  then done, exit code the failures. */
 #include <fcntl.h>
+#include <time.h>
 #include <io.h>
 #include <pc.h>
 #include <unistd.h>
@@ -1951,6 +1952,41 @@ static void drives_case(void)
     w = glos_fs_watch("*:");
     check("fs-drive", r == GLOS_E_REFUSED && r2 == GLOS_E_ARGUMENT && glos_fs_drive(7, 'C', 0, 0) == GLOS_E_ARGUMENT
           && w != 0 && glos_close(w) == 0, "eject-c=%d mount-99=%d watch=%x", r, r2, (unsigned)w);
+}
+
+/* (2.35, U7) APITEST drivewatch [seconds]: the removable drives' watch ("*:") taken, then a line on COM1 for each
+   GLOS_EV_DRIVE until a WENT or the seconds (600) are up: tools/qemu/usbtest.py plugs, ejects and pulls a stick
+   meanwhile and reads them back (HX-DRIVE what= letter= slot= lost= letters=). */
+static int drivewatch_mode(unsigned seconds)
+{
+    static unsigned char ev[GLOS_EV_MAX];
+    char line[120];
+    glos_handle w;
+    uclock_t until;
+    int r = glos_init("API test", "apitest", "Tests"), n;
+    if (r != 0 || !(w = glos_fs_watch("*:"))) {
+        snprintf(line, sizeof line, "HX-DRIVEWATCH failed init=%d\r\n", r);
+        com1(line);
+        return 1;
+    }
+    snprintf(line, sizeof line, "HX-DRIVEWATCH ready watch=%x\r\n", (unsigned)w);
+    com1(line);
+    until = uclock() + (uclock_t)(seconds ? seconds : 600) * UCLOCKS_PER_SEC;
+    while (uclock() < until) {
+        const struct glos_ev_drive *d = (const struct glos_ev_drive *)ev;
+        if ((n = glos_event(ev, sizeof ev, 500, 1u << GLOS_AREA_FS)) <= 0)
+            continue;
+        if (d->ev.kind != GLOS_EV_DRIVE)
+            continue;
+        snprintf(line, sizeof line, "HX-DRIVE what=%u letter=%c slot=%u lost=%u letters=%08x watch=%d\r\n", d->what,
+                 d->letter ? (char)d->letter : '-', d->slot, d->lost, d->letters, d->ev.handle == w);
+        com1(line);
+        if (d->what == GLOS_DRV_WENT)
+            break;
+    }
+    glos_close(w);
+    com1("HX-DRIVEWATCH done\r\n");
+    return 0;
 }
 
 /* (2.33) SYS STAT's DEVICE_LIST against the list's text (STAT DEVICES): a record for each of its devices, in its
@@ -4599,6 +4635,8 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "machine"))
         return machine_mode(argc > 2 && !strcmp(argv[2], "hold"));
+    if (argc > 1 && !strcmp(argv[1], "drivewatch"))      /* (2.35, U7: usbtest.py's watcher) */
+        return drivewatch_mode(argc > 2 ? (unsigned)atoi(argv[2]) : 0);
     if (argc > 1 && !strcmp(argv[1], "mods")) {     /* (2.32, the shlib suite) MODULES' cases alone, before INIT:
                                                        INFO and MAP with GUI.SHL in GLOS's folder, as before() has
                                                        them */

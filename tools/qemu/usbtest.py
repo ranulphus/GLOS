@@ -177,6 +177,17 @@ def main():
             letter = mm.group(1) if mm else "D"
             rc, o = ssh("type %s:\\HELLO.TXT" % letter)
             checks["read"] = rc == 0 and "hello from a qemu stick" in o
+            # (U7, API 2.35) a watcher of the removable drives (APITEST drivewatch: WATCH "*:"), its own session,
+            # a line on COM1 for each GLOS_EV_DRIVE until the WENT at the end
+            watcher = None
+            apitest = os.path.join(ROOT, "build", "dj", "APITEST.EXE")
+            if os.path.exists(apitest) and sftp("put %s /C/APITEST.EXE\n" % apitest) == 0:
+                watcher = subprocess.Popen(["ssh", "-p", str(port), "-o", "ConnectTimeout=20"] + opts
+                                           + ["glos@127.0.0.1", "C:\\APITEST.EXE drivewatch 900"],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                checks["watcher"] = wait(r"HX-DRIVEWATCH ready", 90) is not None
+            else:
+                checks["watcher"] = False
             big = os.path.join(work, "big-%s.bin" % how)
             back = os.path.join(work, "back-%s.bin" % how)
             open(big, "wb").write(os.urandom(big_kb * 1024))
@@ -247,6 +258,54 @@ def main():
             checks["no-unclean"] = "GLOS-DISK xdisk unclean" not in log()   # (U7: and GLOS said nothing at its mount)
             rc, o = ssh("dir %s:\\" % letter)
             checks["kept"] = rc == 0 and "BIG" in o
+            # (U7, 2.35) pulled while written (a copy under way): PULLED with lost, and at the next mount its FAT's
+            # clean bit cleared (UNCLEAN); then EJECT and a pull: SAFE, WENT
+            dirty = os.path.join(work, "dirty-%s.bin" % how)
+            open(dirty, "wb").write(os.urandom(8 * 1024 * 1024))
+            sftp("put %s /C/DIRTY.BIN\n" % dirty)
+            gone0 = log().count("GLOS-DISK xdisk gone")
+            cp = subprocess.Popen(["ssh", "-p", str(port), "-o", "ConnectTimeout=20"] + opts
+                                  + ["glos@127.0.0.1", "copy C:\\DIRTY.BIN %s:\\DIRTY.BIN" % letter],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(3)
+            monitor("device_del stick2")
+            t0 = time.time()
+            while time.time() - t0 < 60 and log().count("GLOS-DISK xdisk gone") <= gone0:
+                time.sleep(1)
+            try:
+                cp.wait(timeout=180)
+            except subprocess.TimeoutExpired:
+                cp.kill()
+            n0 = log().count("GLOS-DISK xdisk attach")
+            monitor("drive_add 0 if=none,id=stk3,file=%s,format=raw,file.locking=off" % stick)
+            monitor("device_add usb-storage,bus=usbc.0,drive=stk3,id=stick3,removable=on")
+            t0 = time.time()
+            while time.time() - t0 < 120 and log().count("GLOS-DISK xdisk attach") <= n0:
+                time.sleep(1)
+            checks["unclean-said"] = "GLOS-DISK xdisk unclean" in log()
+            mm = re.findall(r"GLOS-MSC port=\S+ drives ([D-Z]):", log())
+            letter = mm[-1] if mm else letter
+            ssh("eject %s:" % letter)
+            gone0 = log().count("GLOS-DISK xdisk gone")
+            monitor("device_del stick3")
+            t0 = time.time()
+            while time.time() - t0 < 60 and log().count("GLOS-DISK xdisk gone") <= gone0:
+                time.sleep(1)
+            if watcher:
+                try:
+                    watcher.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    watcher.kill()
+            evs = [tuple(int(x) for x in (e[0], e[1], e[2])) + (e[3],)
+                   for e in re.findall(r"HX-DRIVE what=(\d+) letter=\S slot=(\d+) lost=(\d+) letters=[0-9a-f]+ watch=(\d)", log())]
+            kinds = [e[0] for e in evs]
+            checks["ev-came"] = 1 in kinds
+            checks["ev-safe"] = 3 in kinds
+            checks["ev-went"] = 2 in kinds
+            checks["ev-unclean"] = 4 in kinds
+            checks["ev-pulled-lost"] = any(e[0] == 5 and e[2] == 1 for e in evs)
+            checks["ev-own-watch"] = bool(evs) and all(e[3] == "1" for e in evs)
+            info.append("drive-events=%s" % ",".join("%d/%d" % (e[0], e[2]) for e in evs))
         checks["clean"] = "GLOS-PANIC" not in log()
     except (subprocess.TimeoutExpired, OSError) as e:
         checks["error"] = False
