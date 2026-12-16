@@ -3,6 +3,7 @@
  *   UPDATE CHECK    [/URL BASE] [/CHANNEL NAME] [/CERTS FILE] [/RESOLVE NAME:ADDRESS]
  *   UPDATE DOWNLOAD [the same]
  *   UPDATE STATUS
+ *   UPDATE SERVICE  [the same] [/EVERY HOURS] [/FIRST MINUTES]
  *
  * BASE (https://updates.nulph.dev/glos/; GLOSUPDATE names another) has a channel's LATEST.TXT and LATEST.SIG
  * ("GLOS-LATEST 1", then "version: V" and "folder: releases/V/") and each release's folder: MANIFEST.TXT and
@@ -22,6 +23,11 @@
  *   UPDATE downloaded version=V files=N bytes=M folder=C:\GLOS\UPDATE\V
  *   UPDATE staged version=V files=N        (STATUS; or "UPDATE nothing staged")
  *   UPDATE failed: WHY
+ *
+ * SERVICE (UP4: `[services] run = UPDATE.EXE SERVICE`, a background app of GLOS's) waits /FIRST minutes (5: the
+ * network up), then every /EVERY hours (24) checks; a release not staged yet is downloaded, and a notification says
+ * "GLOS <version> is ready: restart to install" (Restart now runs glos reboot, whose start installs it; Later
+ * leaves it for the next restart). Its lines ("UPDATE service ...") go to its output, the services' log.
  *
  * Exit status 0, 1 (failed), 2 (usage). */
 #include <ctype.h>
@@ -469,6 +475,83 @@ static int status(void)
     return 0;
 }
 
+/* The version PENDING.TXT names ("" none). */
+static void pending_version(char *out, unsigned room)
+{
+    char path[200], line[80];
+    FILE *f;
+    out[0] = 0;
+    snprintf(path, sizeof path, "%s\\UPDATE\\PENDING.TXT", home);
+    if (!(f = fopen(path, "r")))
+        return;
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, "version: ", 9)) {
+            snprintf(out, room, "%.*s", (int)strcspn(line + 9, "\r\n"), line + 9);
+            break;
+        }
+    fclose(f);
+}
+
+/* UP4: the check every so often, a release downloaded once, the user told it is ready. */
+static int service(unsigned first_min, unsigned every_h)
+{
+    unsigned char ev[GLOS_EV_MAX];
+    glos_handle note = 0;
+    char folder[120], why[300], pend[32];
+    unsigned long bytes;
+    int differ, n;
+    unsigned waited, until = first_min * 60u;
+    printf("UPDATE service first=%umin every=%uh channel=%s base=%s\n", first_min, every_h, channel, base);
+    fflush(stdout);
+    for (;;) {
+        for (waited = 0; waited < until; waited++) {    /* (a second at a time: a notification's button heard) */
+            int k = glos_event(ev, sizeof ev, 1000, 1u << GLOS_AREA_SHELL);
+            struct glos_ev_notify *ne = (struct glos_ev_notify *)ev;
+            if (k > 0 && ((struct glos_ev *)ev)->kind == GLOS_EV_NOTIFY && note && ((struct glos_ev *)ev)->handle == note) {
+                if (ne->what == GLOS_NOTIFY_ACTION1) {
+                    printf("UPDATE service restart asked: the next start installs %s\n", pend);
+                    fflush(stdout);
+                    glos_close(glos_job_shell("glos reboot", 0, 0));
+                }
+                glos_close(note);
+                note = 0;
+            }
+        }
+        until = every_h * 3600u;
+        why[0] = 0;
+        folder[0] = 0;
+        if (check(folder, sizeof folder, &bytes, &differ, why, sizeof why) != 0) {
+            printf("UPDATE service check failed: %s\n", why);
+            fflush(stdout);
+            continue;
+        }
+        if (!differ) {
+            printf("UPDATE service current version=%s\n", version);
+            fflush(stdout);
+            continue;
+        }
+        pending_version(pend, sizeof pend);
+        if (strcmp(pend, version)) {
+            if (download(folder, why, sizeof why, &bytes, &n) != 0) {
+                printf("UPDATE service download failed: %s\n", why);
+                fflush(stdout);
+                continue;
+            }
+            printf("UPDATE service downloaded version=%s files=%d bytes=%lu\n", version, n, bytes);
+            snprintf(pend, sizeof pend, "%s", version);
+        }
+        if (!note) {
+            char title[64], text[160];
+            snprintf(title, sizeof title, "GLOS %s is ready", version);
+            snprintf(text, sizeof text, "Restart to install it.%s%s", notes[0] ? " " : "", notes);
+            note = glos_notify(title, text, "Restart now", "Later", 0, 0);
+            printf("UPDATE service ready version=%s: %s\n", version, note ? "the user told" : "no notification");
+        }
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *cmd = 0, *env = getenv("GLOSUPDATE");
@@ -476,6 +559,7 @@ int main(int argc, char **argv)
     struct glos_version v;
     unsigned long bytes;
     int i, differ, n;
+    unsigned every = 24, first = 5;
     snprintf(base, sizeof base, "%s", env && env[0] ? env : URL_DEFAULT);
     certs = getenv("GLOSCERTS");
     for (i = 1; i < argc; i++) {
@@ -487,13 +571,19 @@ int main(int argc, char **argv)
             certs = argv[++i];
         else if (!strcasecmp(argv[i], "/RESOLVE") && i + 1 < argc)
             resolve = argv[++i];
+        else if (!strcasecmp(argv[i], "/EVERY") && i + 1 < argc)
+            every = (unsigned)strtoul(argv[++i], 0, 10);
+        else if (!strcasecmp(argv[i], "/FIRST") && i + 1 < argc)
+            first = (unsigned)strtoul(argv[++i], 0, 10);
         else if (!cmd && argv[i][0] != '/')
             cmd = argv[i];
         else
             cmd = 0, i = argc;
     }
-    if (!cmd || (strcasecmp(cmd, "CHECK") && strcasecmp(cmd, "DOWNLOAD") && strcasecmp(cmd, "STATUS"))) {
-        fprintf(stderr, "usage: UPDATE CHECK|DOWNLOAD|STATUS [/URL BASE] [/CHANNEL NAME] [/CERTS FILE] [/RESOLVE N:A]\n");
+    if (!cmd || (strcasecmp(cmd, "CHECK") && strcasecmp(cmd, "DOWNLOAD") && strcasecmp(cmd, "STATUS")
+                 && strcasecmp(cmd, "SERVICE"))) {
+        fprintf(stderr, "usage: UPDATE CHECK|DOWNLOAD|STATUS|SERVICE [/URL BASE] [/CHANNEL NAME] [/CERTS FILE] "
+                "[/RESOLVE N:A] [/EVERY HOURS] [/FIRST MINUTES]\n");
         return 2;
     }
     if (base[strlen(base) - 1] != '/' && strlen(base) + 1 < sizeof base)
@@ -516,6 +606,8 @@ int main(int argc, char **argv)
     }
     if (!strcasecmp(cmd, "STATUS"))
         return status();
+    if (!strcasecmp(cmd, "SERVICE"))
+        return service(first, every ? every : 24);
     if (check(folder, sizeof folder, &bytes, &differ, why, sizeof why) != 0) {
         printf("UPDATE failed: %s\n", why);
         return 1;

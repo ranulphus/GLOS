@@ -19651,6 +19651,24 @@ def update_case(profile, card):
             checks["tampered-gone"] = "UPDTEST.TXT" not in agent.ssh("dir /b C:\\TEST\\UPDATE\\9.8-tampered")[1].upper()
             rc, o = up("CHECK /CHANNEL own")
             checks["own-refused"] = rc == 1 and "no release may change" in o
+            # (UP4) the service: checked at once, 9.9-test pending already, so not downloaded again; the user told
+            svc = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\UPDATE.EXE SERVICE /FIRST 0 /URL %s "
+                                   "/CHANNEL testing" % url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            got, t0 = b"", time.time()
+            import select
+            while time.time() - t0 < 300 and b"UPDATE service ready" not in got:
+                r, _, _ = select.select([svc.stdout], [], [], 2)
+                if r:
+                    chunk = os.read(svc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    got += chunk
+            svc.kill()
+            g = got.decode("latin-1")
+            checks["service"] = ("UPDATE service ready version=9.9-test: the user told" in g
+                                 and "UPDATE service downloaded" not in g)
+            if not checks["service"]:
+                info += " service=%r" % g[-300:]
             if not (checks["other-key"] and checks["tampered"] and checks["own-refused"]):
                 info += " refusals=%r" % o[-200:]
             agent.ssh("glos exit")
@@ -19689,8 +19707,9 @@ def report_case(profile, card):
     live = ["--file", "build/glos/CERTS.DAT=/TEST/CERTS.DAT"] if os.environ.get("REPORT_LIVE") else []
     cfg = batfile("report-%s/GLOS.CFG" % tag, ["; jobs.py apps, REPORT: a name of the PC's own, scrubbed", "[net]",
                                               "hostname = rtestpc"])
+    crashf = batfile("report-%s/CRASH001.TXT" % tag, ["GLOS-CRASH kind=test prog=NOTHING.EXE", "a test crash's lines"])
     agent = Agent("report-" + tag, profile, card, ["--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE",
-                  "--file", cfg + "=/TEST/GLOS.CFG"] + live + [
+                  "--file", cfg + "=/TEST/GLOS.CFG", "--file", crashf + "=/TEST/CRASH/CRASH001.TXT"] + live + [
                   "--cmd", "SERSAY HX-START report", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
                   timeout=1800)
     checks, info = {"listen": agent.listening()}, ""
@@ -19737,9 +19756,19 @@ def report_case(profile, card):
                     re.search(r"(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){2}(:xx){3}\b", text) is not None
             rc2, o2, e2 = agent.ssh("type C:\\TEST\\REPORTS\\SENT.TXT")
             checks["sent-list"] = rc2 == 0 and bool(m) and m.group(1) in o2
+            rc6, o6, e6 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /URL %s /CRASH C:\\TEST\\CRASH\\CRASH001.TXT" % url,
+                                    timeout=900)
+            m6 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o6 + e6).replace("\r", ""))
+            got6 = kept().get(m6.group(1)) if m6 else None
+            checks["crash"] = (rc6 == 0 and bool(got6) and got6[0].get("kind") == "crash"
+                               and got6[0].get("note", "").startswith("CRASH001.TXT: GLOS-CRASH kind=test")
+                               and "=== crash report" in got6[1] and "a test crash's lines" in got6[1])
+            checks["crash-moved"] = "a test crash's lines" in agent.ssh("type C:\\TEST\\CRASH\\SENT\\CRASH001.TXT")[1] \
+                and agent.ssh("type C:\\TEST\\CRASH\\CRASH001.TXT")[0] != 0
+            before = len(kept())
             rc3, o3, e3 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /SAVE kept, not sent", timeout=900)
             m3 = re.search(r"REPORT saved bytes=\d+ file=(\S+)", (o3 + e3).replace("\r", ""))
-            checks["saved"] = rc3 == 0 and bool(m3) and len(kept()) == 1
+            checks["saved"] = rc3 == 0 and bool(m3) and len(kept()) == before
             if m3:
                 rc4, o4, e4 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /URL %s /SEND %s" % (url, m3.group(1)))
                 m4 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o4 + e4).replace("\r", ""))
