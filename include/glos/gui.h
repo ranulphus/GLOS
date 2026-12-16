@@ -634,7 +634,8 @@ void gui_field_allow(struct gui_widget *w, const char *chars); /* (new function)
    window's status bar while it has the keyboard (the bar's text put back after, unless the app wrote it since). A
    field with a template is also wrong while it is partly filled. A check is given the widget's value as text: a
    field's or a combo box's (with a template, what is shown, or "" while every place is empty), a spin box's or a
-   slider's number, a choice's item, a date field's yyyymmdd, a time field's hhmmss; another widget's text. */
+   slider's number, a choice's item, a date field's yyyymmdd, a time field's hhmmss, an editor's lines (V4); another
+   widget's text. */
 typedef int (*gui_check_fn)(struct gui_widget *w, const char *text, char *why, int room, void *ctx);
                                         /* 0 right; -1 wrong, the reason (a line) in why, room bytes */
 void gui_set_check(struct gui_widget *w, gui_check_fn fn, void *ctx);  /* (new function) w's check, its ctx given
@@ -652,7 +653,8 @@ int gui_errors(struct gui_window *win);         /* (new function) how many marks
 int gui_check_setting(struct gui_widget *w, const char *section, const char *key);     /* (new function) w's check:
                                            as SET checks [section] key (GLOS.CFG's schema as the toolkit has it,
                                            which is the running GLOS's). 0; -1 for no such setting, w's check left
-                                           as it was. A setting of lines is checked as one line */
+                                           as it was. A setting of lines (an editor's) is checked line by line,
+                                           CRs and empty lines left out as SET is given them */
 int gui_check_host(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a host's name:
                                            letters, digits and hyphens (GLOS.CFG's host class) */
 int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int room, void *ctx); /* a name or an
@@ -660,6 +662,9 @@ int gui_check_hostport(struct gui_widget *w, const char *text, char *why, int ro
 int gui_check_ipv4(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* an IPv4 address,
                                            a.b.c.d (ipaddr) */
 int gui_check_port(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* 1 to 65535 */
+int gui_check_server(struct gui_widget *w, const char *text, char *why, int room, void *ctx);   /* (V4) a server
+                                           to connect to: a computer's name (parts of letters, digits and hyphens
+                                           between dots: irc.libera.chat) or its IPv4 address; no port, no user */
 int gui_check_dosname(struct gui_widget *w, const char *text, char *why, int room, void *ctx);  /* a DOS name:
                                            NOTES.TXT */
 int gui_check_path(struct gui_widget *w, const char *text, char *why, int room, void *ctx);     /* a DOS path:

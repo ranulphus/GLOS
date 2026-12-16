@@ -573,3 +573,4 @@ gui_vlist_sort_show             function    1.0
 gui_grid_show                   function    1.0
 gui_set_attr                    function    1.0
 gui_tree_refresh                function    1.0
+gui_check_server                function    1.0

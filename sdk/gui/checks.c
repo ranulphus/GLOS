@@ -1,6 +1,7 @@
 /* The toolkit's checks (include/glos/gui.h; docs/v1/toolkit-parity-plan.md 3, step V3): gui_check_fn's an app gives
  * a widget by gui_set_check. A setting's (cfg_check, so that a field checks exactly as SET will), the settings'
- * classes' (cfg_check_class: a host's name, an address, a host and port), a port's, a DOS name's and a path's. Each
+ * classes' (cfg_check_class: a host's name, an address, a host and port), a server's (V4: a name with dots, or an
+ * address), a port's, a DOS name's and a path's. Each
  * takes ctx NULL (a value is wanted: an empty one is wrong) or GUI_CHECK_OPTIONAL (an empty one is right). A
  * setting's is given by name (gui_check_setting(w, section, key)): the toolkit finds it in its own schema (cfg_find;
  * in GUI.SHL its private copy, the running GLOS's), so struct cfg_key never crosses the toolkit's ABI (the shared
@@ -35,10 +36,29 @@ static int by_class(const char *cls, const char *text, char *why, int room, void
     return cfg_check_class(cls, text, why, room) == 0 ? 0 : said(why);
 }
 
+/* As SET checks it: a setting of lines (CFG_ENV: an editor's) line by line, as the Control Panel and a binding give
+   them to SET (no CRs, no empty lines: parity plan V4); any other as it is. */
 static int setting_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
 {
+    const struct cfg_key *k = ctx;
+    const char *p, *e;
     (void)w;
-    return cfg_check((const struct cfg_key *)ctx, text, why, room) == 0 ? 0 : said(why);
+    if (k->type != CFG_ENV)
+        return cfg_check(k, text, why, room) == 0 ? 0 : said(why);
+    for (p = text; *p; p = *e ? e + 1 : e) {
+        char one[512];
+        int n;
+        for (e = p; *e && *e != '\n'; e++)
+            ;
+        for (n = 0; p + n < e && n < (int)sizeof one - 1; n++)
+            one[n] = p[n];
+        while (n && one[n - 1] == '\r')
+            n--;
+        one[n] = 0;
+        if (n && cfg_check(k, one, why, room) != 0)
+            return said(why);
+    }
+    return 0;
 }
 
 int gui_check_setting(struct gui_widget *w, const char *section, const char *key)
@@ -66,6 +86,42 @@ int gui_check_ipv4(struct gui_widget *w, const char *text, char *why, int room, 
 {
     (void)w;
     return by_class("ipaddr", text, why, room, ctx);
+}
+
+/* (V4) A server: a computer's name on the network, its parts between dots each letters, digits and hyphens (not at
+   a part's ends), 63 characters a part and 253 in all (irc.libera.chat); or, all its parts numbers, an IPv4 address
+   (192.168.1.5). No port, no user: a connection's host field (the Terminal's sessions, Chat's server, Files'
+   computers). */
+int gui_check_server(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    const char *p = text, *part = text;
+    int digits = 1;
+    (void)w;
+    if (empty(text, why, room, ctx))
+        return ctx == GUI_CHECK_OPTIONAL ? 0 : -1;
+    for (;; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!c || c == '.') {
+            if (p == part || p - part > 63 || part[0] == '-' || p[-1] == '-')
+                break;
+            if (!c)
+                break;
+            part = p + 1;
+        } else if (c >= '0' && c <= '9') {
+            continue;
+        } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-') {
+            digits = 0;
+        } else {
+            break;
+        }
+    }
+    if (*p || p == part || p - part > 63 || part[0] == '-' || p[-1] == '-' || p - text > 253) {
+        snprintf(why, (size_t)room, "%s", GUI_T("A computer's name or address (irc.libera.chat, 192.168.1.5)"));
+        return -1;
+    }
+    if (digits)                                 /* (numbers alone: an address, a.b.c.d) */
+        return by_class("ipaddr", text, why, room, ctx);
+    return 0;
 }
 
 int gui_check_port(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
