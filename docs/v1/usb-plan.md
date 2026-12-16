@@ -137,6 +137,16 @@ the speed (KB/s each way). EHCI on by default once two PCs have shown it.
   (`vdos_disk_set_eject`: a stick's START STOP UNIT, U6). `xdisk_case` (loopa-ndos) covers it with glos testdisk's
   disk and HOLDOPEN holding a file open. The shell's words wait for DOS like its other commands; `glos unmount` does
   not. Still to come: write-through for removable volumes, the FAT clean bit, the desktop's part.
+- *Built 2026-12-16 (the kernel's rest, main ee090a75):* a removable drive's held-back writes (a written file's
+  entry and FATs, FSInfo, the clean bit) go out a second after its last write, at the end of a system-VM DOS call
+  and now at the VM's idle too (`vdos_idle_flush`: the stub's HLT, a program's INT 16h polls), a fixed drive's after
+  two seconds as before; a stick's volume is pinned meanwhile against a pull's sweep and UNMOUNT. A stick pulled
+  without EJECT a second after its last write is therefore whole and clean (usbtest.py's `put-away`: its image's
+  clean bit, read after `device_del`; main before this left it cleared). One mounted with the bit cleared says so
+  (`GLOS-DISK xdisk unclean letter=X: ... CHKDSK X: /F checks it`, MOUNT's list: "not put away cleanly"); CHKDSK /F
+  that leaves it whole (nothing crossed) marks it clean (`fat_mark_checked`), as ScanDisk does; plain CHKDSK reads a
+  copy and writes nothing. The flush's stamp no longer runs a tick ahead (it had flushed at nearly every call).
+  Still to come: the desktop's part, and a card reader's new card by UNIT ATTENTION.
 - **The desktop:** an Eject button in Files (the drive's own menu too), in the Disks app and on the Devices page;
   a notice when a drive comes and goes, and when it is safe to remove.
 - QEMU: eject then `device_del` (nothing lost), `device_del` mid-write (the drive "not ready", the next mount's
