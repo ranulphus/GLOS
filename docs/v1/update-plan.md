@@ -1,0 +1,98 @@
+# GLOS updates and error reports (plan)
+
+The owner, 2026-12-16: "We need an update service that can download GLOS updates from the internet (our server) and
+the ability to post error reports there too when we have crashes." The owner's choices, the same day:
+
+| Question | Choice |
+|---|---|
+| Where | **Our own server**: one domain, static update files and a small HTTPS receiver for reports (a Let's Encrypt certificate: in the Mozilla roots GLOS ships). Releases leave GitHub (PRD D58 keeps packages there). |
+| Error reports | **Asked each time**: what would be sent is shown, Send or Don't send; a setting makes it always or never |
+| Updates | **Downloaded and checked in the background, installed at the next restart** ("Update ready: restart to install") |
+| Order | **Updates first**, error reports after |
+
+## 1. What GLOS has already
+
+- **Signed packages** (M10, D58): PKG fetches over HTTPS (Mozilla's roots, CERTS.DAT), and takes an index only with an
+  Ed25519 signature by a key in `C:\GLOS\KEYS\PKG\` (`glos-pkg-ed25519 BASE64 COMMENT`); `tools/pkg/pkg.py` makes keys,
+  packages and signed indexes. The owner's offline key exists (2026-10-20) and GLOS ships its public half.
+- **A kernel changed safely** (the native rescue, kernel/core/starts.c): `glos kernel try` starts a kernel once,
+  `glos kernel keep` makes it GLOSK.BIN (the one before GLOSK.PRV); the loader counts starts, and after two that never
+  ran two minutes it starts GLOSK.PRV by itself.
+- **Programs' crash reports**: `GLOS-CRASH` lines and `C:\GLOS\CRASH\CRASHnnn.TXT` (supervisor.md 19).
+- **Not yet**: a kernel panic is said on the screen and COM1 alone; nothing of it is left for the next start.
+
+## 2. The server
+
+All of it static but the reports' receiver; HTTPS only.
+
+```
+/glos/stable/LATEST.TXT   LATEST.SIG     the channel's current release: "GLOS-LATEST 1", version, its folder
+/glos/testing/...                        (the benches' channel: a release goes there first)
+/glos/releases/1.3.0/MANIFEST.TXT  MANIFEST.SIG
+/glos/releases/1.3.0/files/...           every file of the release, as it goes on the PC (GLOSK.BIN, GLOS.EXE, ...)
+/glos/releases/1.3.0/symbols/glosk.elf   (not for PCs: the server's, to decode a report's stack)
+POST /glos/report                        an error report (section 5)
+```
+
+MANIFEST.TXT: `GLOS-RELEASE 1`, then `version`, `build` (git describe), `api` (GLOS_MAJOR.MINOR), `loader` (the
+oldest loader it starts under), `notes` (a line for the desktop), then a line a file: its path under GLOS's folder,
+size, SHA-256, and its kind (kernel, loader, program, data). The signature is PKG's form, over MANIFEST.TXT's bytes,
+by the owner's offline key: the server and any mirror are trusted for nothing. `tools/update/release.py` makes a
+release folder from a build and signs it (the key offline, as pkg.py's).
+
+## 3. On the PC
+
+- **Settings** (`[update]` in GLOS.CFG): `server` (our URL), `channel` (stable, or testing on the benches), `check`
+  (daily, or never).
+- **`glos update`** at the shell and over SSH: `check` (LATEST and the manifest, their signatures; what differs from
+  what is here), `download` (into `C:\GLOS\UPDATE\<version>\`, only the files whose SHA-256 differ from the PC's: a
+  release that changes the kernel and two apps downloads three files), `status`, `install` (at the next start),
+  `cancel`.
+- **The service** (U4): checks once a day when the network is up, downloads in the background, then says "GLOS 1.3.0
+  is ready: restart to install" (a notification and the tray: the Desktop session's part).
+- **Installing at the start**, before any program runs: each staged file checked again against the manifest, the
+  one it replaces renamed to `*.OLD` in `C:\GLOS\UPDATE\PREVIOUS\`, the new one renamed into place (renames, no copies:
+  a power cut leaves the old or the new file, never half of one). The kernel goes in as GLOSK.NEW for one start
+  (`glos kernel try`'s path) and is kept (`keep`) after its two-minute mark; if it never gets there twice, the loader
+  starts GLOSK.PRV as it does today, and the update service puts the rest back from PREVIOUS and says so.
+- **A loader older than the manifest's** `loader`: the update installs the loader too (GLOSLDR.SYS, written in place
+  as SETUP writes it), or refuses with a reason; never a kernel the PC's loader can't start.
+
+## 4. Stages (updates first)
+
+| Stage | What | Checks |
+|---|---|---|
+| UP1 | The manifest's format, `tools/update/release.py` (make, sign, verify), `glos update check` and `download` | host tests of the manifest parser (a bad signature, a file's hash, a missing field refused); Loop A: a test server on the host with the suite's test key (as loopa-pkg's), check and download of a release that changes 3 files |
+| UP2 | `install` at the next start, the kernel's one start and keep, PREVIOUS and putting back | Loop A: an update installed and kept; a release whose kernel panics at its start put back by itself (two starts, GLOSK.PRV, the files from PREVIOUS); a power cut mid-install (the emulator killed) then started again |
+| UP3 | Error reports (section 5) | Loop A: a CRASHME's report and a forced panic's queued, shown, sent to the test server, its content checked |
+| UP4 | The service, the daily check, "restart to install" (Desktop: the notification and the tray) | Loop A: the service's download in the background with a game running (its frame times unchanged) |
+
+Each stage behind a full gate (UP2 touches the start). The server's own part (the files, and the receiver for UP3) is
+built beside them: a small program (section 6) and a deploy script.
+
+## 5. Error reports
+
+- **A kernel panic kept**: `C:\GLOS\CRASH\PANIC.DAT` made at a start (64 KB, as GLOSK.RCV is made), its sectors
+  known; the panic handler writes its report there in place, by the disk driver's polled path, no file system call
+  and no cluster allocated. The next start finds it, turns it into a CRASHnnn.TXT and clears it.
+- **What a report holds**: the build id, the CPU and the cards (`glos devices`' kinds and ids), the crash report
+  itself (registers, stack, the program's name, the last 4 KB of the kernel's log); a random install id (made at the
+  first start, in GLOS.DAT), never the PC's name, its MAC, its users' files or paths outside GLOS's folder.
+- **Asked each time** (the owner's choice): after a crash the desktop shows the report as it will be sent, Send / Don't
+  send / Always / Never; over SSH `glos report list`, `show N`, `send N`, `drop N`. `[report] send = ask` (or
+  `always`, `never`).
+- **Sent** by HTTPS POST to `/glos/report` from an outbox (`C:\GLOS\CRASH\OUTBOX\`) when the network is up, tried
+  again later if not; at most 64 KB a report, 10 a day.
+
+## 6. The server's program
+
+Static files served by the web server; one small program behind it for `POST /glos/report`: checks the size and the
+fields, stores the report, decodes its stack against that build's `symbols/glosk.elf` (addr2line, as the panics are
+read by hand today), and groups reports by build and fault address. A page lists the groups (newest first), each
+with its reports and its decoded stack; reachable by us alone. To be decided with the owner: the host, the domain, and
+who can see the reports' page.
+
+## 7. Open questions for the owner
+
+- The server: its host and domain (and its operating system), when it is to be set up.
+- The first release on the update channel: which build, and the version numbering (1.0.0, or by date).
