@@ -2388,3 +2388,189 @@ count (130 to 139).
   inherited; as built it is, as the font is.
 - **"Buttons 300"** lines: btnlook.c 336, style.c about 120 more, basic.c 60, core.c 3; GUI.SHL 7 KB.
 - **No Loop A** was run (the task's rule): the cost above is the host's.
+
+## As built (G4, 2026-12-16)
+
+Step G4 on branch grid-g4 (from shlib-s3: main with S3's shared toolkit, G1-G3 and B1-B3), a commit for the toolkit
+and one for Files. sdk/gui/grid.c (the list-like editing, the icon views' names, the slow second press, columns
+shown and hidden, the drop's place), vlist.c (an icon view's name's place, the grid told of a view's change),
+files.c (attributes read and set), core.c (the double click's time for grid.c); apps/files/folder.c (its own rows
+and models, rename and New Folder in place, the columns, dates and attributes); docs/v1/apps/files.md, docs/gui.md.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; no structure grew, abi.txt as it
+was; `mkshlib.py --check` PASS: 552 functions, 107 imports, 49 structures):
+
+| Call or name | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_grid_show(w, col, on)`: a column shown or hidden after the grid is made (an edit in it committed first, the current column moved off it) | (new function) |
+| `GUI_GRID_SLOW` (0x10): a slow second press edits | a flag of `gui_grid_flags`' (macro) |
+| `GUI_CELL_EMPTY` (0x04): a cell showing nothing, not edited (a folder's size, an attribute where there is none) | a bit of `struct gui_cell`'s flags (callback's: cleared first; macro) |
+| `gui_vlist_is_chosen(w, id)`, `gui_vlist_sort_show(w, col, down)` | (new function) each: vlist.c's own since C10 (list.c's and grid.c's), exported for an app that keeps its rows itself |
+| `gui_set_attr(path, attr)`; `GUI_ATTR_READONLY`, `_HIDDEN`, `_SYSTEM`, `_ARCHIVE` | (new function); macros |
+| `struct gui_dirent`'s `attr` | there since M9, never filled: DOS's find's attributes now (the host's: below) |
+| imports.list: `_chmod` (1.0) | `gui_set_attr`'s; libglos wraps it (below) |
+| `struct gui_grid_ops`' `view` (grid.c's for vlist.c), `gui_vl_icons`, `_drop_at`, `_label`, `_row_at`, `gui_dblclick_ms` | the toolkit's own (guiint.h) |
+
+**The grid without GUI_GRID_CELLS edits as a list's names are edited** (a ListView's labels, Explorer's), which no
+grid did before (G2's editing was tested with the current cell alone):
+- F2 and `gui_grid_edit` begin with the text chosen whole (the focus's choosing it is left, no End sent): what is
+  typed takes its place. Enter commits and stays on the row. The field has S2's line round it (a cell's editor in a
+  grid with the current cell keeps no border), so that it shows over a chosen row; its text starts after the cell's
+  icon, which stays showing (any grid: no grid of G1-G3 has icons in an edited column).
+- **Tab** commits and goes on along the row to its next editable cell (Shift+Tab back): an editor there, or, for a
+  check, the cell framed as the current cell is in a grid with it (Space turns it, Tab and Shift+Tab go on, Esc or any
+  other key leaves it; Shift, Ctrl and Alt alone don't). Past the last, the row as it was. This is the keyboard's way to
+  Files' dates and attributes: the current column, without GUI_GRID_CELLS, can't be seen or moved by keys.
+- **A slow second press** (GUI_GRID_SLOW): a press on the row chosen alone, in a cell that can be edited (not a check:
+  its box is turned by a press), with no Shift or Ctrl, waits; let go, a timer of the double click's time
+  (`[input] double_click`, `gui_dblclick_ms`) begins; a second press first (the list's double click, GUI_ON_ACTIVATE),
+  a move of more than 4 pixels with the button down (a drag), a key or the keyboard gone elsewhere forget it; at its
+  end, the row still chosen alone and the list with the keyboard, the edit begins in the cell pressed.
+- **A date or time** is edited from its first part (Home sent to the field as the edit begins): the field is made once
+  and reused, and was left at the part last typed.
+
+**Icon views of a list made a grid** (`gui_vlist_grid`): column 0 is the name each icon shows, edited over it: F2,
+`gui_grid_edit(w, row, 0)` (another column refused there) and the slow second press on a name (on its text, not the
+picture). The editor is centred under a big icon or a thumbnail, 40 pixels wider than its cell (a name typed may be
+longer), beside a small icon, inside the list; it follows scrolling as a cell's editor does (`gui_vl_label`, placed at
+each icon view's draw). Enter and Tab commit and stay. A press elsewhere commits first (as in the details); a change of
+view commits (or, refused, gives the edit up), the keyboard back to the list. vl_event gives a grid's events to grid.c
+in every view now (grid.c's icon part takes only those); fit() leaves an icon view without columns or a bar across.
+
+**`gui_grid_show`**, **the drop's place** (a drag over a grid's details drawn as over a list's: a line of the mark's
+colour at the nearer row edge; vlist.c's `drop_at`, which grid_draw didn't draw), **`GUI_CELL_EMPTY`** (nothing
+drawn after the cell's current frame and mark; not editable; "" in Ctrl+C's text).
+
+**Attributes** (files.c):
+- **Read:** DOS's find (`from_find`, gui_stat's and the folder readers') gives them; `attr` was memset and never
+  filled, so Files' Properties said "Attributes: None" for every file on every PC. On the host a file has the
+  archive's attribute and a folder none (DOS sets it on a file written; mtools' mcopy, Loop A's, does), unless
+  `gui_set_attr` set others.
+- **Set:** `gui_set_attr` is DJGPP's `_chmod(path, 1, attr)` (INT 21h 4301h, 7143h with long names). `_chmod` passes
+  the path through the transfer buffer: tools/wrapcheck.py refused it unwrapped, so libglos wraps it (wrap.list,
+  gloswrap.c: `__wrap__chmod`, its lock round it, as `open`'s, the variadic attribute read as open's mode is), and
+  GUI.SHL imports it (`_chmod` 1.0: 1.0 isn't released). On the host the toolkit keeps a table for the run (by the
+  path as native() makes it; a rename takes its entry along, a delete drops it), by which a read-only file's time isn't
+  set and it isn't deleted (EACCES), as DOS refuses both.
+
+**Files** (apps/files/folder.c; docs/v1/apps/files.md, "The details and editing in place"):
+- **Its own rows:** `gui_list` gave way to the virtual list over the view's entries (`ents`), with `ord` (the rows in
+  the header's order: a stable merge sort by `by_column` of the column and direction GUI_ON_SORT says) and an id each
+  (`ids`), kept by name from one listing to the next (`kept`: the last listing's names and ids, matched in order, DOS's
+  names in either case, another computer's exactly). The current row and the chosen ones, and an edit under way, follow
+  their ids through a listing (the old list made new ids at each fill: a file renamed lost its row's choice, and Files
+  chose by the old name, which was gone). A big folder's later pieces join `ord` at its end and are sorted in.
+  Thumbnails come from the model's rows (`m_row`), not the list's (`gui_list_thumb`).
+- **The columns** (the grid, `gui_vlist_grid`, without GUI_GRID_CELLS: a list's keys, typing's search, Enter and a
+  double click open; GUI_GRID_SLOW): Name 112 (its icon; a hidden file's dimmed, and its icon in the icon views),
+  Size 52 (a number, right-aligned; empty for a folder), Type 60, Modified 78 (a date) and Time 45, R, H, S and A
+  (checks, 22 each, hidden at first). Name, Size, Type, Modified and Time sort; the Name head shows it from the start
+  (`gui_vlist_sort_show`). In the browser the first five fit its 355 pixels (Modified from x 395: the scripts' masks
+  of x 371 on still cover the dates). **View > Columns** (Size, Type, Modified: the date and time; Attributes: the
+  four) in every window at once; FOLDERS.CFG's `browser2` line keeps the view, the columns shown, their widths and
+  order (an older `browser` line: its view alone, the columns being new). A folder's own window has the same details.
+- **Rename in place** (`rename_ent`, the model's `set` for Name): this PC's, a ZIP's (`arc_zip_rename`), a disk
+  image's (`img_edit`), another computer's (`site_rename`, then the folder listed again). F2 is Files' Rename in every
+  view (`gui_keys` on the list: the grid's own F2 edits the column pressed last), as are the menus' Rename; the slow
+  second press; New Folder. The `gui_ask` dialogs for Rename and New Folder are gone. The reasons: a name empty; DOS's:
+  a letter the code page hasn't got, `" * / : < > ? \ |` or a control character, a device's name (CON, PRN, AUX, NUL,
+  CLOCK$, COM1-9, LPT1-9, before any dot: CON.TXT is CON), and without long names (`_use_lfn`; the host has none) a
+  space or `+ , ; = [ ]`, or more than 8.3; a name another entry there has (DOS's in either case; a change of case alone
+  is a rename); a ZIP's `\ / :`; another computer's `/`; then the call's failure. FILES says `naming NAME` when an edit
+  of a name begins (Files' own F2, Rename, New Folder: not the slow press's, which the grid begins).
+- **New Folder** makes NEWDIR (NEWDIR~1 ... where it is taken; on another computer newfolder, newfolder2 ...), says
+  `made`, then edits its name as soon as its row shows (`pend`: at once here, in a ZIP or image; when another
+  computer's listing comes; in a big folder's later piece). Esc keeps NEWDIR.
+- **Dates and attributes** (`stamp_ent`): this PC's files alone. A date or time set (`gui_set_time`), refused for a
+  read-only file ("It is read-only: DOS won't change its date") and outside 1980-2107; a folder's are locked (DOS
+  opens a file to set its time). An attribute's check turned sets them all (`gui_set_attr`). FILES says `dated PATH
+  yyyy-mm-dd hh:mm` and `attributes PATH RHSA`. In an archive and on another computer the dates are locked and the
+  attributes empty. After any change in place (GUI_ON_CHANGE) the folder is listed again, as the disk has it now; the
+  row stays.
+- **Properties:** Kind is the Type column's name (Text, Picture, Program ...; "TXT file" before); Attributes are
+  DOS's (None before, always).
+
+**Tests:**
+- **tests/host/grid_test.c** (make host-test), G4's part: a virtual list made a grid without GUI_GRID_CELLS: F2's text
+  chosen whole and replaced, Enter keeping the row; Tab to a number's editor, Shift+Tab back to the name, Tab on to a
+  check's cell framed (its pixel the field's colour inside the chosen row's), Shift alone not ending it, Space turning
+  it, Shift+Tab to the number again, Esc; an empty cell neither edited nor drawn; a column hidden (not asked for, the
+  current column moved off it, not edited) and shown; a drag's drop place drawn in the mark's colour and gone with the
+  drag; a slow second press editing once the double click's time has gone by, a double click and a first press not; an
+  icon view: column 1 refused, column 0's editor over the name's place, the view changed committing it.
+- **tests/gui/files-rename.txt** (new; 11 shots a depth): New Folder in place (WORK), two files copied in; F2 and
+  Enter; F2 and Esc; CON refused (the mark, the status bar's reason) and put right as typed on (CONFIG.TXT); `A?B`
+  refused, Esc; a clash; the slow second press (HELLO.BAT to RUN.BAT); F2 in the large icons (CONFIG.TXT to SETUP.TXT);
+  WORK deleted for good.
+- **tests/gui/files-attrs.txt** (new; 8 shots a depth): View > Columns (Size and Type hidden, the attributes shown, all
+  put back at the end); in a folder made for it, a copy of README.TXT: F2, Tab to its date (2001-06-15 typed) and time
+  (12:30), Tab on to R, H ticked, Shift+Tab, R ticked; a press on nothing (the name dimmed); the date refused
+  (read-only); Properties (Modified 2001-06-15 12:30, Attributes Read-only Hidden Archive); both cleared by their
+  boxes; the folder deleted for good.
+- **Changed:** files.txt (New Folder in place, NEWDIR then BACKUP; the rename in the icon view in place; its expect
+  lines), files-zip.txt (a ZIP's new folder NEWDIR then EXTRA; its two renames in place), files-img.txt (the image's
+  new folder NEWDIR then MORE; OLD.TXT's rename in place), tests/loopa/jobs.py's filesnet case (another computer's
+  newfolder named made in place, then renamed by F2: its said lines and the listings' counts).
+- **Loop A on FAT** (owed to the gate: this step ran no Loop A): files-rename.txt and files-attrs.txt in the native
+  suite (loopa-native: FILES is among NATIVE_APPS) rename, make, delete, date and set attributes on the FAT disk, read
+  back by their `said` and `expect` lines and Properties' picture; files.txt, files-zip.txt and files-img.txt there
+  too; sshc's filesnet for another computer's folder.
+
+**Pictures** (against shlib-s3's, made the same night in a second worktree on /srv/bulk; 2,712 there, 2,769 here):
+2,586 byte for byte the same; 57 new (files-rename.txt 33, files-attrs.txt 24); 126 different, 42 a depth, all Files':
+- **The details' typed columns** (34 a depth: files-address 4, files-arc 5, files-big 2, files-bin 2, files-browse 2,
+  files-clash 2, files-end 5, files-find 1, files-lzh 6, grip's grip-files, and files-img's img and after, files-zip's
+  made and after): Size right-aligned and empty for a folder (it said "Folder"), Type, Modified and Time apart (the
+  date and the time were one text), the Name column 112 pixels (130: a long name is cut sooner). Every difference is
+  from x 267 on and from the header's top (y 72) down: the icons, the names' starts and the rows are where they were;
+  the masks of x 371 on still cover the dates (Modified from x 395).
+- **A row renamed or made in place stays chosen** (files.txt's fm-changed: NOTES.TXT; files-img's changed: NEW.TXT;
+  files-zip's less, pasted and renamed: the file, EXTRA, NOTES), its status line "1 of N chosen": the rename dialog's
+  listing chose by the old name, which was gone, so nothing was chosen. files.txt's fm-details: the folder's own
+  window's details now have the grid's header and columns (one column with no header before).
+- **files-props' props-file:** Kind "Text" (the Type column's name; "TXT file" before). Its Attributes line, which
+  says DOS's now (Archive here), is under the picture's mask.
+- **grip.txt's grip-dialog** differs by its files' times alone, as ever.
+Every other script's pictures are the same: vlist.txt, views.txt, files-thumbs.txt (and files-view-kept, Loop A's
+alone), controls-grid.txt's and controls-binding.txt's grids among them.
+
+**The cost:** FILES.EXE 1,123,253 to 1,159,236 bytes as built (882,688 to 916,480 shipped, shipstrip.py): grid.o, which
+it didn't link before (gui_list), and folder.c's 526 lines more. GUI.SHL's code 524,944 to 529,296 bytes (+4,352),
+its bss 16 more, 553 slots (549) and 107 imports (106). A list with no
+grid pays what it paid in G1-G3 (one test in vl_draw, one in vl_event; vl_draw's icon views one more for `l->grid`);
+a grid's detail view pays a test of the drop place a draw. Not measured (no Loop A; Files' details now draw through
+grid.c, which S1's and G1-G3's measure of its details covered as a list's).
+
+**What the plan got wrong or left open:**
+- **"Type: the kind's name from ASSOC"**: ASSOC ([open], API 2.0's SHELL ASSOC) says which program opens a kind, not a
+  kind's name. Type is Files' own kinds (icons.c's: Folder, Text, Picture, Sound, Program, Batch file, Archive, else
+  "XYZ file"), and Properties' Kind says the same now.
+- **"Modified: date and time"** is two columns, Modified and Time: the grid has a date kind and a time kind and no kind
+  of both. View > Columns shows and hides them together.
+- **Rows kept by id** weren't in the plan: the plan's "rows change one at a time" needed ids that last through a
+  listing, which `gui_list` made anew at each fill. Files' ids follow names (a rename moves its id to the new name).
+  After a change in place Files lists the folder again (the disk's word on what it now has) rather than patch a row.
+- **F2:** the grid's F2 edits the current column, which without GUI_GRID_CELLS is the column pressed last and can't be
+  seen: Files' F2 is its Rename (`gui_keys`), the name whatever was pressed. **The keyboard's way to the dates and
+  attributes** wasn't in the plan: Tab on from the name's edit (above).
+- **"Rename in place"** in the icon views wasn't said; the dialog went for every view, so the grid edits column 0 over
+  an icon's name (vlist.c says where). **"A folder's own window (one column)"** has the browser's columns: the grid
+  always has its header, and one column under it gained nothing.
+- **The slow second press** is the grid's (GUI_GRID_SLOW, any app's grid), not Files'; it edits the cell pressed, so a
+  slow second press on Modified edits the date (Explorer edits only names; the plan made Modified editable).
+- **"Editing Modified sets the file's date"**: not a folder's (DOS opens a file to set its time: locked), nor a
+  read-only file's (refused, said).
+- **`gui_set_attr` "in the app's own DOS: INT 21h 4301h"** is DJGPP's `_chmod`, which passes the path through the
+  transfer buffer: libglos wraps it and GUI.SHL imports it. **"The host shim keeps attributes in a table":** the
+  toolkit's files.c keeps it, since the host's file calls are there, not the shim's. And attributes were never read
+  (`attr` unset): Properties said None for every file.
+- **New Folder's "New folder":** a DOS name can't be that without long names (the host has none, and the scripts must
+  match on both): NEWDIR, as the dialog offered; newfolder on another computer, as it offered there.
+- **"Cost: Files about 500 changed":** folder.c 809 lines in, 283 out (the models, the rename and stamp code, the
+  columns' menu and FOLDERS.CFG's line); grid.c 255 in; vlist.c 40.
+- **Left as it was:** a folder deleted in the list stays in the browser's tree until the tree is read again (it reads a
+  folder's folders once, as it opens: files-rename.txt's end picture shows WORK there still); Help's FILES.MD (its keys
+  are right; a sentence on renaming in place and on View > Columns waits for the Help pages after UAT); hidden files
+  are shown, as before, dimmed now.
+- **No Loop A** was run (the task's rule): files-rename.txt, files-attrs.txt, the three changed scripts and filesnet
+  are owed to the gate.
