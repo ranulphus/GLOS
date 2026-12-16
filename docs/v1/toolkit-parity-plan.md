@@ -2574,3 +2574,134 @@ grid.c, which S1's and G1-G3's measure of its details covered as a list's).
   are shown, as before, dimmed now.
 - **No Loop A** was run (the task's rule): files-rename.txt, files-attrs.txt, the three changed scripts and filesnet
   are owed to the gate.
+
+## As built (V4, 2026-12-16)
+
+Step V4 on branch checks-v4 (from gate6: main with S4, G4 and the tree's refresh), two commits for the toolkit (the
+checks; checks.c split, below) and one for each app: the Control Panel (apps/control/control.c), the Terminal's Sessions dialog (apps/term/term.c), Chat's
+settings (apps/chat/chat.c) and Files' Connect to a Computer (apps/files/folder.c); docs/gui.md,
+docs/v1/apps/control-panel.md.
+
+**The toolkit** (as small as the apps needed; exports.list 1.0 by `mkshlib.py --append-exports`, no structure grew,
+abi.txt as it was; `mkshlib.py --check` PASS: 557 functions):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_check_server(w, text, why, room, ctx)`: a computer to connect to, its name (parts of letters, digits and hyphens between dots, none beginning or ending with a hyphen, 63 a part, 253 in all: irc.libera.chat) or, all its parts numbers, an IPv4 address (four numbers from 0 to 255); no port, no user. NULL wanted, GUI_CHECK_OPTIONAL as the others | (new function) |
+| `gui_check_setting`: a setting of lines (CFG_ENV, an editor's) checked line by line, CRs and empty lines left out as SET is given them (the binding's rule, B2); "checked as one line" before, which refused any two lines | the same slot and meaning (as SET checks it), gui.h's line corrected |
+| check.c's value: an editor's lines (`gui_editor_get`, 1 KB as the binding's); it was `w->text`, which an editor doesn't keep: its check was given "" | the toolkit's own |
+| field.c: a field's text no longer kept scrolled when the whole of it fits again (a mark's glyph gone, or the text made shorter: a narrow field's "2222" showed as "222" after its mark of "99999" went) | the toolkit's own |
+| checks.c split: the checks of names and numbers (`gui_check_port`, `_dosname`, `_path`, `_server`; its IPv4 address its own four numbers) in checkname.c (new, 156 lines), checks.c keeping the settings' (`gui_check_setting`, `_host`, `_hostport`, `_ipv4`) | the toolkit's own: below |
+
+**The Control Panel:**
+- **Every setting's field checked as SET checks it:** each of the 51 fields and the profile's Environment (an editor)
+  by `gui_check_setting(w, section, key)` (a profile's by "program"): marked as the keyboard leaves it changed; OK (the
+  default button) and Apply (GUI_CHECKS now) refuse while any is wrong, on any page, and reveal the first (its page
+  chosen, scrolled to, the keyboard given it), its reason on the status bar. The seven numbers with no words
+  (repeat rate, double click, axis range, volume, ask again, environment size, tab width) take digits alone
+  (`gui_field_allow`); those with words (off, auto, none) take any text, their check says what is right.
+- **"Not Applied" is gone.** Apply's own check of every change stays for the values no field shows: another program's
+  profile than the one chosen, a kind of file ([open], set through Add and Change). Such a value refused has its
+  profile chosen and its field revealed and marked (`gui_error`: the reason cfg's, begun with a capital), or the kinds'
+  list marked (".DOC: Not a DOS path"); "CONTROL refused [...]" is still said for it. A value GLOS refuses as it is set
+  is marked the same way, "GLOS refused it: why" ("CONTROL not set [...]" said); before, both were message boxes.
+- **A value shown by code takes its mark away** (`ctl_load`: another program chosen, a mode gone back): the mark was
+  about the value shown before. The wrong one stays in the profile's values, and Apply finds it (above).
+- **No templates:** no setting of the schema has one fixed shape alone. Those with a shape take a word too (the
+  display card's auto or 01:00.0, the desktop colour's theme or 204060, the upper memory page's off, auto or D800),
+  the addresses are free-form (dhcp, a size, a mask, a list), and there is no MAC address or time of day among the
+  settings (the clock is set in a time field already).
+- **Nothing laid out again:** no row, label or letter changed (the control suite's Alt+letters, control.txt's masks).
+
+**The Terminal's Sessions dialog:** a check on each field (the Terminal's own `gui_check_fn`s, the text taken without
+the blanks at its ends, as the session is read): Name a word that `session_name_ok` takes (optional: Open needs
+none); Host by the kind, a serial session's COM1 to COM4 (`session_com`), any other's `gui_check_server` (wanted);
+Port, Keep alive, Lines kept, the Serial page's Speed (a serial session's alone) and the tunnel's port: digits alone
+and their ranges, empty none; User a word; Key file and Log file `gui_check_path` (optional); Command one line; the
+tunnel's Goes to a host and its port. Open (the default) and Save (GUI_CHECKS) check the whole dialog, Add (GUI_CHECKS)
+the Tunnels page. Save with no name marks Name itself (`gui_error`, "A session kept wants a name"; "TERM session
+wrong" said), as does Add without a port or an end; "four tunnels at most", "no room for one more session" and a file
+not written stay message boxes (no field is wrong). `sess_read` no longer checks: the toolkit has. A session shown
+(New, a saved one chosen) and a file browsed take the marks away.
+
+**Chat's settings:** Server by `gui_check_server` (wanted); Nick and Other nick by IRC's rule (Chat's own: a letter or
+one of [ ] \ ` _ ^ { | } first, then those, digits and hyphens, 30 at most; empty right, Chat's glos); Account a word;
+Channels #names (or &names) between commas or spaces, 50 at most each, no colon. OK is held back while one is wrong.
+
+**Files' Connect to a Computer:** its line (a combo box) checked: one of the saved sessions its list holds, or an
+address as for ssh, `[user@]computer[:port][/folder]` (sftp:// before it or not, `site_parse`'s), the port 1 to 65535
+(its own reason), the user a word, the computer by `gui_check_server`; empty is wrong. Enter in the line was its own
+action (`cn_line_on`, GUI_ON_ACTIVATE: V3's warning) and skipped the check: the line has no `on` now, so Enter is OK's,
+checked first.
+
+**The three dialogs gained a status bar** (`gui_status`), where V3 says a mark's reason while the field has the
+keyboard: without one the reason was the tooltip alone, which the keyboard never shows. The Sessions dialog and the
+Connect dialog are a status bar's height taller (`gui_font->height + 5`, gui_status's, so the forms keep their room);
+Chat's is laid out to fit.
+
+**Tests:**
+- **tests/gui/control-errors.txt** (new; 9 shots a depth): on the Network page an address with 300 in it left marked,
+  its reason on the status bar back in it; on the Date and Time page 4x8 typed as 48, a time server's :0 left marked;
+  Apply refused, the Network page revealed; put right as it is typed; Apply again reveals the server; put right; a
+  profile's memory typed 99x and DOOM.EXE chosen (the form DOOM's, unmarked); Apply reveals FWHEEL.EXE's memory,
+  marked, its profile chosen again ("CONTROL refused" said); put right, all four applied.
+- **control.txt:** cp-refused is the Programs page with the memory's mark and the status bar's reason (was the "Not
+  Applied" box). **control-reveal.txt:** the same flow with no message box; its "CONTROL refused" line is gone (the
+  toolkit refuses before Apply is told).
+- **term-sess.txt:** Add with no port (sess-notunnel), Save refused for the 99999 port (sess-refused; its message box
+  and Enter before), the serial session saved first without a name (sess-noname, "TERM session wrong" from it now).
+- **tests/gui/chat-settings.txt** (new; 3 shots a depth): CHAT -network Checks, a server with a space, a nick from a
+  digit and a channel without # each marked as left; OK by Enter refused, the server given the keyboard; the nick's
+  reason; all put right, kept.
+- **tests/gui/files-connect.txt** (new; 4 shots a depth, there was no script of the dialog): a computer's name with a
+  space refused at Enter, the reason on the status bar; typed over, unmarked; a port past 65535 refused with the port's
+  reason; a digit less, unmarked as it is typed; Cancel.
+- **tests/host/check_test.c:** `gui_check_server`'s right and wrong values; an editor's lines as [program] env (CRs,
+  an empty line), the second line wrong.
+
+**Pictures** (against gate6's, made the same day in this tree before the change): of 2,829, 2,793 are byte for byte the
+same.
+- 18 are term-sess.txt's six Sessions shots: the dialog is 19 rows taller at the normal text size, its status bar; the
+  rows above it are the same picture as before. 3 are chat-again.txt's settings: the same, its status bar.
+- 3 are control.txt's cp-refused (the Control Panel's Programs page, marked, for the message box) and 3
+  control-reveal.txt's revealed (the watchdog's mark and the status bar's reason).
+- 9 are the files' times, as ever: grip.txt's six and files.txt's fm-details (G4's Time column shows when the drives
+  were copied).
+- New: 57 (control-errors 27, term-sess 9, chat-settings 9, files-connect 12).
+
+**The cost** (DJGPP, against gate6's built in a second worktree the same day): GUI.SHL's code 537,936 to 538,912 bytes
+(+976: `gui_check_server`, the editor's value, the lines' check, the field's scroll), its data and bss the same; 557
+to 558 slots. The apps still link libgui.a: CONTROL.EXE 845,944 to 847,374 (+1,430), TERM.EXE 981,620 to 985,365
+(+3,745), CHAT.EXE 889,895 to 892,921 (+3,026), FILES.EXE 1,169,266 to 1,172,165 (+2,899). Before the split above,
+the Terminal, Chat and Files each linked checks.o, and with it libglos's cfg.o and tz.o (the schema, its labels and
+descriptions, the time zones: about 38 KB each; V3's warning): checkname.c needs neither. A widget with no record pays
+nothing more; a field's drawing measures its whole text once more while it is scrolled.
+
+**What the plan got wrong or left open:**
+
+- **"Host by `gui_check_host`"** (the Sessions dialog, Chat's Server): the toolkit's host check is cfg's host class, a
+  PC's own name, with no dots: it refuses 127.0.0.1 and irc.libera.chat, and `gui_check_hostport` takes a :port the
+  form has a field for. `gui_check_server` (new) is a connection's host.
+- **"Files' site form (site_parse, site.c:35-63) has the same fields":** Files has no form of fields. Connect to a
+  Computer has one line, an address as for ssh or a saved session's name, which `site_parse` takes apart: the line is
+  checked as a whole, its host and port each by their rule.
+- **"Templates where a class has one fixed shape (PCI addresses; MAC addresses where a setting has one)":** none has
+  one shape alone (above), and none is a MAC address: the Control Panel has no template.
+- **The dialogs' reasons:** V3's "on the window's status bar" assumed one. A dialog without one showed only the
+  tooltip, the mouse's; each form here gained a status bar, which changed their pictures.
+- **`gui_check_setting` on a setting of lines,** and any check on an editor: V3 checked an editor's `w->text` (empty)
+  and a setting of lines as one line. Both mended in the toolkit (above).
+- **"Apply refuses with marks; the first wrong field revealed on its page":** the fields shown, yes, by the toolkit
+  before Apply is told; but the Control Panel shows one profile at a time and the kinds of file in a list, so Apply's
+  own check stays for the values no field shows, and marks where it shows them.
+- **"User, Key file and Log file: no spaces":** the files by `gui_check_path` (a DOS path, as SSH.EXE takes one), the
+  user a word.
+- **"OK marks every wrong field":** the window's checks mark each; the app's own marks (Save's name, a tunnel's port)
+  come after them, from its handler.
+- **Left as they were:** the Control Panel's New Program and Add (a kind of file) ask through `gui_ask`, which has no
+  check: their message boxes stay (a `gui_ask` with a check would be a new function); Custom Resolutions' refusals are
+  of a timing, not a field's; the Secrets page's Allow a Program dialog is GLOS's refusal after it closes. Controls has
+  no field with `gui_check_server` (its masks page's pictures and counts would change for it).
+- **No Loop A** was run (the task's rule): the control suite's sweep (its values all pass SET's checks, so its
+  fields' too; its numbers are digits), control-errors.txt, chat-settings.txt, files-connect.txt and the changed
+  scripts natively are owed to the gate.
