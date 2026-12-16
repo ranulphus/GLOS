@@ -38,6 +38,7 @@
 #include "cdrom.h"
 #include "mscdex.h"
 #include "ndm.h"
+#include "pci.h"
 #include "ems.h"
 #include "../drv/pcicard.h"
 #include "../disk/letters.h"
@@ -2050,6 +2051,32 @@ static void drive_sizes(struct glos_sys_drive *d, const struct fsv_vol *v)
     d->label[sizeof d->label - 1] = 0;
 }
 
+/* (2.35) A fixed disk's device as DEVICE_LIST names it: the PCI IDE function (class 01h, 01h) whose BARs are its
+   channel's ports, or, at the legacy ports (1F0h, 170h), the first IDE function; "" none found. */
+static void ide_device(const struct nvol *nv, char *out, u32 room)
+{
+    unsigned base = nv->dev && nv->dev->ch ? nv->dev->ch->base : 0;
+    struct pci_dev *p, *legacy = 0;
+    char w[12];
+    int i, b;
+    out[0] = 0;
+    if (!base)
+        return;
+    for (i = 0; (p = pci_at(i)) != 0; i++) {
+        if (p->class != 0x01 || p->subclass != 0x01)
+            continue;
+        if (!legacy)
+            legacy = p;
+        for (b = 0; b < 4; b++)
+            if ((p->bar[b] & 1) && (p->bar[b] & ~3u) == base) {
+                ksnprintf(out, room, "%s", pci_where(p, w));
+                return;
+            }
+    }
+    if ((base == 0x1F0 || base == 0x170) && legacy)
+        ksnprintf(out, room, "%s", pci_where(legacy, w));
+}
+
 /* DRIVES: a record for each letter GLOS's DOS has (A: to Z:), then one for each removable disk known but unmounted.
    Nothing is read from a disk: a floppy's or a CD's details are given only while they are known already. */
 u32 vdos_drive_records(struct glos_sys_drive *o, u32 max)
@@ -2077,6 +2104,7 @@ u32 vdos_drive_records(struct glos_sys_drive *o, u32 max)
         } else if (flopl && (!v || nv == flop[l])) {
             d->kind = GLOS_DRIVE_FLOPPY, d->bus = GLOS_BUS_BIOS;
             d->flags = GLOS_DRVS_REMOVABLE | GLOS_DRVS_LONG;
+            ksnprintf(d->device, sizeof d->device, "fdc");    /* (DEVICE_LIST's floppy controller) */
             if (v && flop[l]->mounted) {
                 d->flags |= GLOS_DRVS_MOUNTED | (fsv_dirty(v) ? GLOS_DRVS_DIRTY : 0);
                 d->open_files = vol_handles(v);
@@ -2092,6 +2120,8 @@ u32 vdos_drive_records(struct glos_sys_drive *o, u32 max)
                 d->flags |= GLOS_DRVS_REMOVABLE | (x->eject ? GLOS_DRVS_EJECTABLE : 0);
                 d->slot = (unsigned)(x - xd) + 1;
                 ksnprintf(d->device, sizeof d->device, "%s", x->device);
+            } else if (nv->dev) {
+                ide_device(nv, d->device, sizeof d->device);
             }
             d->open_files = vol_handles(v);
             drive_sizes(d, v);

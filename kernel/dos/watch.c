@@ -97,11 +97,24 @@ int watch_add_drives(void *app, u32 *id)
     return GLOS_E_MEMORY;
 }
 
-/* (2.35, U7) A removable drive came, went or was put away (kernel/vm/vdos.c): every "*:" watch told at once. */
+/* (2.35, U7) The desktop's notices ("safe to remove", "not put away cleanly"): told of every drive event before the
+   watches (kernel/wm's desk_drive_event, which only queues). 0: no desktop. */
+void (*watch_drive_notice)(const struct glos_ev_drive *e);
+
+/* (2.35, U7) A removable drive came, went or was put away (kernel/vm/vdos.c): the desktop told, then every "*:"
+   watch at once. */
 void watch_drive_event(unsigned what, unsigned letter, unsigned slot, unsigned lost, unsigned letters)
 {
     struct { void *app; u32 id; } to[WATCHES];
-    u32 i, n = 0, f = irq_save();
+    u32 i, n = 0, f;
+    if (watch_drive_notice) {
+        struct glos_ev_drive d;
+        memset(&d, 0, sizeof d);
+        d.ev.size = sizeof d, d.ev.kind = GLOS_EV_DRIVE;
+        d.what = what, d.letter = letter, d.slot = slot, d.lost = lost, d.letters = letters;
+        watch_drive_notice(&d);
+    }
+    f = irq_save();
     for (i = 0; i < WATCHES; i++)
         if (w[i].app && w[i].dir[0] == '*') {
             to[n].app = w[i].app;

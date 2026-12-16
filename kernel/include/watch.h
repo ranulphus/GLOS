@@ -7,6 +7,8 @@ int watch_add(void *app, const char *dir, u32 *id);    /* 0, or a GLOS_E_ */
 int watch_add_file(void *app, const char *dir, const char *file, u32 *id);   /* ... or of one file in it ("": all) */
 int watch_add_drives(void *app, u32 *id);       /* (2.35, U7) WATCH's "*:": the removable drives coming and going */
 void watch_drive_event(unsigned what, unsigned letter, unsigned slot, unsigned lost, unsigned letters);
+struct glos_ev_drive;
+extern void (*watch_drive_notice)(const struct glos_ev_drive *e);  /* (2.35) the desktop's: set at its start */
 void watch_drive(char letter);                  /* a change somewhere on that drive (0: on any) */
 int watch_remove(void *app, u32 id);
 void watch_app_gone(void *app);
