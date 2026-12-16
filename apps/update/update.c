@@ -12,7 +12,8 @@
  * and any mirror are trusted for nothing. Channel: stable (/CHANNEL testing for the benches).
  * CHECK says which of the release's files differ from the PC's (by SHA-256); DOWNLOAD fetches those alone into
  * UPDATE\<version>\ in GLOS's folder, each checked against the manifest, with MANIFEST.TXT and .SIG kept beside them
- * and STAGED.TXT listing them, for the next start to install (UP2). A release never touches what is the PC's own:
+ * and STAGED.TXT listing them, and UPDATE\PENDING.TXT naming the version: the next start installs it (UP2,
+ * kernel/core/update.c), its signature and each file checked again there. A release never touches what is the PC's own:
  * GLOS.CFG, GLOS.DAT, STARTS, BOOTNEXT, INSTALL.ID, NETRESC.TXT, the secrets, KEYS but KEYS\PKG's *.PUB, CRASH, REPORTS
  * and UPDATE themselves: a manifest naming one is refused whole. At the end, a line:
  *
@@ -414,6 +415,14 @@ static int download(const char *folder, char *why, unsigned wroom, unsigned long
         if (files[i].differs)
             fprintf(list, "%s\t%lu\t%s\t%s\n", files[i].path, files[i].size, files[i].sha, files[i].kind);
     fclose(list);
+    /* ... and the one file the start looks at (kernel/core/update.c, UP2): this version, to install */
+    snprintf(dest, sizeof dest, "%s\\UPDATE\\PENDING.TXT", home);
+    if (!(list = fopen(dest, "w"))) {
+        snprintf(why, wroom, "%s can't be written", dest);
+        return -1;
+    }
+    fprintf(list, "GLOS-PENDING 1\nversion: %s\n", version);
+    fclose(list);
     return 0;
 }
 
@@ -422,7 +431,7 @@ static int status(void)
     char dir[200], path[300], line[200];
     DIR *d;
     struct dirent *e;
-    int any = 0;
+    int any = 0, i;
     snprintf(dir, sizeof dir, "%s\\UPDATE", home);
     if ((d = opendir(dir)) != 0) {
         while ((e = readdir(d)) != 0) {
@@ -443,6 +452,20 @@ static int status(void)
     }
     if (!any)
         printf("UPDATE nothing staged\n");
+    {                                           /* what the start did or will do (kernel/core/update.c) */
+        static const char *const notes[][2] = { { "PENDING.TXT", "installed at the next start" },
+                                                 { "KEEP.TXT", "its kernel on trial: kept once up two minutes" },
+                                                 { "FAILED.TXT", "the last one's kernel never came up: put back" },
+                                                 { "REFUSED.TXT", "the last one staged was refused at the start" } };
+        for (i = 0; i < 4; i++) {
+            FILE *f;
+            snprintf(path, sizeof path, "%s\\UPDATE\\%s", home, notes[i][0]);
+            if ((f = fopen(path, "r")) != 0) {
+                fclose(f);
+                printf("UPDATE note %s: %s\n", notes[i][0], notes[i][1]);
+            }
+        }
+    }
     return 0;
 }
 

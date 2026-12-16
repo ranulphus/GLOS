@@ -19437,6 +19437,127 @@ HTTPS_INTERNET = [("github", "https://raw.githubusercontent.com/curl/curl/curl-8
                   ("freedos", "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/mem.zip")]
 
 
+def upinstall_case(profile, card):
+    """UP2 (docs/v1/update-plan.md 3; kernel/core/update.c): what UPDATE staged installed at the next start.
+    1. A release of files (UPDTEST.TXT new, CHANGED.TXT changed): after a restart they are in place, the old
+       CHANGED.TXT in UPDATE\\PREVIOUS, PENDING.TXT gone (GLOS-UPDATE installed version=9.9-files files=2).
+    2. A release with a kernel of its own (the build's image, four zero bytes more, its sum and its pack's stamp made
+       again: tools/kernelsum.py, tools/mkpack.py) and a file: installed, the PC restarted into GLOSK.NEW (BOOTNEXT),
+       that kernel on trial, and up two minutes kept: GLOSK.BIN is it, the one before GLOSK.PRV.
+    3. A second such release (eight zero bytes more): its kernel restarted before its two minutes (as if it had died),
+       the next start, the usual kernel, puts the release back (its file gone again, FAILED.TXT, rolled back)."""
+    import http.server
+    import shutil
+    import struct
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "upinstall-" + tag
+    d = os.path.join(ROOT, "out", name + "-files")
+    shutil.rmtree(d, ignore_errors=True)
+    srv = os.path.join(d, "srv")
+    os.makedirs(srv)
+    run = lambda *a: subprocess.run([sys.executable] + list(a), check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "KEY"), "upinstall-test")
+    for n, text in (("UPDTEST.TXT", "a file new to the PC\r\n"), ("CHANGED1.TXT", "the PC's own copy, first\r\n"),
+                    ("CHANGED2.TXT", "the release's copy, second\r\n"), ("KFILE.TXT", "with the kernel\r\n"),
+                    ("BACKFILE.TXT", "with the kernel that died\r\n")):
+        open(os.path.join(d, n), "w", newline="").write(text)
+
+    def kernel_of(extra, out):                  # the build's kernel, a stamp of its own, its pack stamped again
+        raw = bytearray(open(os.path.join(ROOT, "build/kernel/GLOSK.IMG"), "rb").read()) + bytearray(extra)
+        struct.pack_into("<I", raw, 8, len(raw))
+        img = out + ".IMG"
+        open(img, "wb").write(raw)
+        run("tools/kernelsum.py", img)
+        shutil.copy(img, out)
+        run("tools/mkpack.py", "append", out, os.path.join(ROOT, "build/kernel/kpack.bin"), img)
+    kernel_of(4, os.path.join(d, "NEWK.BIN"))
+    kernel_of(8, os.path.join(d, "NEWK2.BIN"))
+    key = os.path.join(d, "KEY")
+    for v, files in (("9.9-files", [("UPDTEST.TXT", "UPDTEST.TXT"), ("CHANGED2.TXT", "CHANGED.TXT")]),
+                     ("9.9-kernel", [("NEWK.BIN", "GLOSK.BIN"), ("KFILE.TXT", "KFILE.TXT")]),
+                     ("9.9-died", [("NEWK2.BIN", "GLOSK.BIN"), ("BACKFILE.TXT", "BACKFILE.TXT")])):
+        run("tools/update/release.py", "make", srv, v, key, "--only",
+            *[os.path.join(d, a) + "=" + b for a, b in files])
+        run("tools/update/release.py", "latest", srv, v.split("-")[1], v, key)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=srv, **k)
+
+        def log_message(self, *a):
+            pass
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = "http://10.0.2.2:%d/" % httpd.server_address[1]
+    agent = Agent(name, profile, card, ["--file", "build/apps/UPDATE.EXE=/TEST/UPDATE.EXE",
+                  "--file", os.path.join(d, "CHANGED1.TXT") + "=/TEST/CHANGED.TXT",
+                  "--file", os.path.join(d, "KEY.PUB") + "=/TEST/KEYS/PKG/UPDTEST.PUB",
+                  "--cmd", "SERSAY HX-START upinstall", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=2400)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def up(args):
+        rc, o, e = agent.ssh("C:\\TEST\\UPDATE.EXE %s /URL %s" % (args, url), timeout=600)
+        return rc, (o + e).replace("\r", "")
+
+    def typed(path):
+        return agent.ssh("type C:\\TEST\\" + path)[1].replace("\r", "")
+
+    def wait_line(word, limit=600):
+        t0 = time.time()
+        while time.time() - t0 < limit and word not in agent.log():
+            time.sleep(2)
+        return word in agent.log()
+    try:
+        if checks["listen"]:
+            # 1. files
+            rc, o = up("DOWNLOAD /CHANNEL files")
+            checks["files-staged"] = rc == 0 and "UPDATE downloaded version=9.9-files files=2" in o
+            agent.ssh("glos reboot --force", timeout=30)
+            ok = agent.listening(limit=600, after="GLOS-UPDATE installed version=9.9-files files=2")
+            checks["files-installed"] = ok and "the release's copy, second" in typed("CHANGED.TXT") \
+                and "a file new to the PC" in typed("UPDTEST.TXT") \
+                and "the PC's own copy, first" in typed("UPDATE\\PREVIOUS\\CHANGED.TXT")
+            rc, o = up("STATUS")
+            checks["files-done"] = "PENDING.TXT" not in o
+            # 2. a kernel kept
+            rc, o = up("DOWNLOAD /CHANNEL kernel")
+            checks["kernel-staged"] = rc == 0 and "UPDATE downloaded version=9.9-kernel files=2" in o
+            agent.ssh("glos reboot --force", timeout=30)
+            checks["kernel-next"] = wait_line("GLOS-UPDATE installed version=9.9-kernel files=2 kernel=next")
+            checks["kernel-trial"] = agent.listening(limit=600, after="GLOS-UPDATE kernel on trial version=9.9-kernel")
+            checks["kernel-kept"] = wait_line("GLOS-UPDATE kept version=9.9-kernel", 400)
+            b = agent.ssh("glos boot")[1]
+            sizes = agent.ssh("dir C:\\TEST\\GLOSK.BIN")[1]
+            newk = os.path.getsize(os.path.join(d, "NEWK.BIN"))
+            checks["kernel-is-bin"] = b.startswith("boot kernel=other") and ("{:,}".format(newk) in sizes
+                                                                               or str(newk) in sizes)
+            checks["kernel-file"] = "with the kernel" in typed("KFILE.TXT")
+            if not checks["kernel-is-bin"]:
+                info += " boot=%r dir=%r newk=%d" % (b.strip(), sizes[-160:], newk)
+            # 3. a kernel that died before its two minutes: put back
+            rc, o = up("DOWNLOAD /CHANNEL died")
+            checks["died-staged"] = rc == 0 and "UPDATE downloaded version=9.9-died files=2" in o
+            agent.ssh("glos reboot --force", timeout=30)
+            checks["died-trial"] = agent.listening(limit=600, after="GLOS-UPDATE kernel on trial version=9.9-died")
+            agent.ssh("glos reboot --force", timeout=30)   # (before two minutes: as if it had died)
+            checks["rolled-back"] = agent.listening(limit=600, after="GLOS-UPDATE rolled back version=9.9-died")
+            checks["died-file-gone"] = "with the kernel that died" not in typed("BACKFILE.TXT")
+            checks["failed-note"] = "GLOS-FAILED 1" in typed("UPDATE\\FAILED.TXT")
+            checks["kept-kernel-still"] = "with the kernel" in typed("KFILE.TXT")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        httpd.shutdown()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, " failed: " + " ".join(bad) if bad else ""), \
+        not bad
+
+
 def update_case(profile, card):
     """UPDATE (docs/v1/update-plan.md 2-3, UP1): a release made by tools/update/release.py with a test key (the
     guest's KEYS\\PKG has its public half), served over plain HTTP from the host (10.0.2.2; TLS is the https suite's):
@@ -23316,9 +23437,12 @@ def main():
             return 0 if all(r[1] for r in matrix(report_case, reps, a.jobs)) else 1
         if os.environ.get("APPS_ONLY") == "update":     # (APPS_ONLY=update: UPDATE's cases alone)
             return 0 if all(r[1] for r in matrix(update_case, reps, a.jobs)) else 1
+        if os.environ.get("APPS_ONLY") == "upinstall":  # (APPS_ONLY=upinstall: UP2's install at the start)
+            return 0 if all(r[1] for r in matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)) else 1
         res = matrix(apps_case, cases, a.jobs)
         res += matrix(report_case, reps, a.jobs)        # ... and a report sent by hand (update-plan.md 5)
         res += matrix(update_case, reps, a.jobs)        # ... and an update checked and downloaded (UP1)
+        res += matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)  # ... and installed (UP2)
         res += matrix(apps_run, [(p, b) for p in a.profile or PROFILES for b in a.boot or ["default"]], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "m5exit":

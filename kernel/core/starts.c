@@ -15,6 +15,7 @@
 #include "sched.h"
 #include "starts.h"
 #include "timer.h"
+#include "update.h"
 #include "vm.h"
 
 #define UP_TICKS (120u * 1024u)                 /* two minutes */
@@ -75,6 +76,7 @@ static void runner(void *arg)
     /* (two minutes up: the count back to 0 for the usual kernel (GLOSK.PRV's, or BOOTNEXT's, leaves it be); and
        GLOSK.RCV made if it isn't there, now that the start has settled: 3 MB written while a PC starts was in
        everything's way, a cable's member typed at lost keys in Loop A, 2026-12-10) */
+    update_two_minutes();                       /* (a release's kernel up two minutes: kept, update.c) */
     if (!made && !(vm.bi->flags & BI_F_OTHERKERNEL) && count && put(0) == 0) {
         kprintf("GLOS-BOOT starts count=0: up two minutes\n");
         count = 0;
