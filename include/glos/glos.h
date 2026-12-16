@@ -322,6 +322,14 @@ int glos_embed(glos_handle w, unsigned window, int x, int y, int cw, int ch);
 /* Figures of one kind (GLOS_STAT_) into buf: structures, each with its size first, or text. *length the bytes
    there are, *count the structures given (either may be 0). GLOS_E_ROOM: cut. */
 int glos_sys_stat(unsigned kind, void *buf, unsigned room, unsigned *length, unsigned *count);
+/* (2.35) A structure kind's records (2.33's rule) into out[0..room-1], each `size` bytes (the caller's structure):
+   walked by each record's own size, never by the caller's; one longer than the caller's cut to it, one shorter
+   filled out with zeros (GLOS_REC_HAS: whether it had a field). How many, or minus a GLOS_E_ code
+   (GLOS_E_ARGUMENT: a kind this GLOS hasn't: DRIVES and OPEN_FILES before 2.35; -1: no GLOS). */
+int glos_sys_records(unsigned kind, void *out, unsigned size, int room);
+#define GLOS_REC_HAS(type, p, field) ((p)->size >= __builtin_offsetof(type, field) + sizeof (p)->field)
+int glos_sys_drives(struct glos_sys_drive *out, int room);     /* (2.35) STAT DRIVES' records, as glos_sys_records */
+int glos_sys_open_files(struct glos_sys_open *out, int room);  /* (2.35) STAT OPEN_FILES' records */
 /* (2.21) The CPU's rating (DOS-GL's CPURATE: 100 the owner's Ryzen 9), as GLOS measured it at its first start (or
    when the CPU or CPURATE.EXE changed): the figure, 0 while not measured (or an older GLOS); *when (if not NULL)
    seconds since 1970 (UTC). */

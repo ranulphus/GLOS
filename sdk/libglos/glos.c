@@ -1176,6 +1176,55 @@ int glos_sys_stat(unsigned kind, void *buf, unsigned room, unsigned *length, uns
     return r;
 }
 
+/* (2.35) A kind's records, each copied into the caller's structure as far as both have it: stepped by the record's
+   own size (GLOS's may be longer than the caller's, or shorter: an older GLOS's). The room asked for is the caller's
+   records' bytes and some more; cut (GLOS_E_ROOM, the length there was), asked once more with that room. */
+int glos_sys_records(unsigned kind, void *out, unsigned size, int room)
+{
+    unsigned have = (unsigned)room * size + 256, length = 0, count = 0, off = 0, s;
+    unsigned char *raw_buf;
+    int n = 0, r;
+    if (room <= 0 || size < 4)
+        return 0;
+    if (!(raw_buf = malloc(have)))
+        return -GLOS_E_MEMORY;
+    r = glos_sys_stat(kind, raw_buf, have, &length, &count);
+    if (r == GLOS_E_ROOM && length > have && (unsigned)count < (unsigned)room) {
+        unsigned char *more = realloc(raw_buf, length);
+        if (more) {
+            raw_buf = more, have = length;
+            r = glos_sys_stat(kind, raw_buf, have, &length, &count);
+        }
+    }
+    if (r != 0 && !(r == GLOS_E_ROOM && count)) {
+        free(raw_buf);
+        return r < 0 ? r : -r;
+    }
+    if (length < have)
+        have = length;
+    while (n < room && (unsigned)n < count && off + 4 <= have) {
+        memcpy(&s, raw_buf + off, 4);
+        if (s < 4 || off + s > have)
+            break;
+        memset((char *)out + (size_t)n * size, 0, size);
+        memcpy((char *)out + (size_t)n * size, raw_buf + off, s < size ? s : size);
+        off += s;
+        n++;
+    }
+    free(raw_buf);
+    return n;
+}
+
+int glos_sys_drives(struct glos_sys_drive *out, int room)
+{
+    return glos_sys_records(GLOS_STAT_DRIVES, out, sizeof *out, room);
+}
+
+int glos_sys_open_files(struct glos_sys_open *out, int room)
+{
+    return glos_sys_records(GLOS_STAT_OPEN_FILES, out, sizeof *out, room);
+}
+
 int glos_programs(struct glos_program *out, unsigned room, unsigned *count)
 {
     struct glos_sys_stat q = { sizeof q, 0, (unsigned)out, room, 0, 0 };

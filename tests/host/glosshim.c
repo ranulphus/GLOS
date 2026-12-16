@@ -65,13 +65,14 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE };
 struct hev {
     unsigned type, window, time;
     int x, y;
     unsigned buttons, key, ch, mods, down;
     char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
     char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
+    unsigned dwhat, dletter, dslot, dlost, dletters;    /* (HEV_DRIVE, 2.35) GLOS_EV_DRIVE's */
 };
 
 struct hwin {
@@ -1723,12 +1724,237 @@ static int shim_records(const void *rec, unsigned size, unsigned have, void *out
 }
 
 static int shim_log_kinds(void *out, unsigned room, unsigned *length, unsigned *count);  /* (2.41, below) */
+/* ---- (2.35, U7) The removable drives: STAT DRIVES and OPEN_FILES, FS DRIVE, a "*:" watch's GLOS_EV_DRIVE.
+   Made up, the same each run: A: the floppy drive (its disk never formatted: not mounted), C: GLOS's hard disk, E: a
+   USB stick (slot 1; it takes EJECT's START STOP UNIT: EJECTABLE), F: a card reader's card (slot 3; nothing of its
+   own for EJECT: Unmount) with a file Notepad (app 2, in machine 3) holds open until Notepad is ended or asked to
+   end, and a stick UNMOUNT gave up (slot 2, letter 0). EJECT and UNMOUNT give a drive's letter up (SAFE told), MOUNT
+   n gives the disk the first free letter (CAME told); a script's `drive` makes the rest happen (came, went, pulled,
+   unclean). A drive's folder on the host (GLOS_HOST_DRIVES/E; a script's `#fixture sticks` makes E, F and .slot2)
+   is renamed .slotN while its disk is unmounted and .goneN once it has gone, so that the toolkit's drives
+   (gui_drives) follow DRIVES. "SHIM drive ..." lines on stdout. */
+struct shim_drive {
+    unsigned letter, kind, bus, flags, slot, total_kb, free_kb;
+    char label[12], device[16];
+};
+#define SD_MAX 8
+#define SD_STICK (GLOS_DRVS_REMOVABLE | GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG)
+static struct shim_drive sd[SD_MAX] = {
+    { 'A', GLOS_DRIVE_FLOPPY, GLOS_BUS_BIOS, GLOS_DRVS_REMOVABLE | GLOS_DRVS_LONG, 0, 0xFFFFFFFFu, 0xFFFFFFFFu, "", "" },
+    { 'C', GLOS_DRIVE_HARD, GLOS_BUS_BIOS, GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG, 0, 65504, 41216, "GLOS", "" },
+    { 'E', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK | GLOS_DRVS_EJECTABLE, 1, 7830528, 6012416, "TRAVEL", "usb0:1.2" },
+    { 'F', GLOS_DRIVE_HARD, GLOS_BUS_USB, SD_STICK, 3, 1966080, 0xFFFFFFFFu, "CAMERA", "usb0:1.4" },
+    { 0, GLOS_DRIVE_HARD, GLOS_BUS_USB, GLOS_DRVS_REMOVABLE | GLOS_DRVS_EJECTABLE, 2, 3915776, 0xFFFFFFFFu, "", "usb0:1.5" },
+};
+static int nsd = 5;
+static glos_handle drive_watch;                 /* the app's "*:" watch (0: none, no GLOS_EV_DRIVE) */
+
+static struct shim_drive *sd_letter(unsigned l)
+{
+    int i;
+    for (i = 0; i < nsd; i++)
+        if (l && sd[i].letter == l)
+            return &sd[i];
+    return NULL;
+}
+
+static struct shim_drive *sd_slot(unsigned slot)
+{
+    int i;
+    for (i = 0; i < nsd; i++)
+        if (slot && sd[i].slot == slot)
+            return &sd[i];
+    return NULL;
+}
+
+static int sd_open(const struct shim_drive *d)  /* (files open on it: Notepad's, on the card) */
+{
+    return d->letter == 'F' && d->slot == 3 && !notepad_ended;
+}
+
+/* Its folder on the host, by what it is now: its letter's (mounted), .slotN (unmounted), .goneN (gone). */
+static void sd_folder(const struct shim_drive *d, int gone, char *out, size_t room)
+{
+    const char *root = getenv("GLOS_HOST_DRIVES");
+    if (d->letter && !gone)
+        snprintf(out, room, "%s/%c", root ? root : ".", (char)d->letter);
+    else
+        snprintf(out, room, "%s/.%s%u", root ? root : ".", gone ? "gone" : "slot", d->slot);
+}
+
+static void sd_event(unsigned what, unsigned letter, unsigned slot, unsigned lost)
+{
+    struct hev e;
+    if (!drive_watch)
+        return;
+    memset(&e, 0, sizeof e);
+    e.type = HEV_DRIVE;
+    e.window = drive_watch;
+    e.time = H.clock;
+    e.dwhat = what, e.dletter = letter, e.dslot = slot, e.dlost = lost;
+    e.dletters = letter >= 'A' && letter <= 'Z' ? 1u << (letter - 'A') : 0;
+    push(&e);
+}
+
+static void sd_take(struct shim_drive *d)       /* (its record gone) */
+{
+    int i = (int)(d - sd);
+    memmove(&sd[i], &sd[i + 1], (size_t)(nsd - i - 1) * sizeof sd[0]);
+    nsd--;
+}
+
+static unsigned sd_free_letter(void)
+{
+    unsigned l;
+    for (l = 'D'; l <= 'Z' && sd_letter(l); l++)
+        ;
+    return l <= 'Z' ? l : 0;
+}
+
+/* The records, as the kernel gives them: the drives by their letters, then the disks unmounted by their slots. */
+static unsigned sd_records(struct glos_sys_drive *o)
+{
+    unsigned n = 0, l, slot;
+    int i;
+    for (l = 'A'; l <= 'Z'; l++)
+        for (i = 0; i < nsd; i++)
+            if (sd[i].letter == l) {
+                memset(&o[n], 0, sizeof o[n]);
+                o[n].size = sizeof o[n];
+                o[n].letter = l, o[n].kind = sd[i].kind, o[n].bus = sd[i].bus, o[n].flags = sd[i].flags;
+                o[n].slot = sd[i].slot, o[n].open_files = (unsigned)sd_open(&sd[i]);
+                o[n].total_kb = sd[i].total_kb, o[n].free_kb = sd[i].free_kb;
+                memcpy(o[n].label, sd[i].label, sizeof o[n].label);
+                memcpy(o[n].device, sd[i].device, sizeof o[n].device);
+                n++;
+            }
+    for (slot = 1; slot < 16; slot++)
+        for (i = 0; i < nsd; i++)
+            if (!sd[i].letter && sd[i].slot == slot) {
+                memset(&o[n], 0, sizeof o[n]);
+                o[n].size = sizeof o[n];
+                o[n].kind = sd[i].kind, o[n].bus = sd[i].bus, o[n].flags = sd[i].flags, o[n].slot = slot;
+                o[n].total_kb = sd[i].total_kb, o[n].free_kb = sd[i].free_kb;
+                memcpy(o[n].device, sd[i].device, sizeof o[n].device);
+                n++;
+            }
+    return n;
+}
+
+int glos_fs_drive(unsigned op, unsigned letter, unsigned slot, unsigned *letters)
+{
+    struct shim_drive *d;
+    char from[512], to[512];
+    if (letters)
+        *letters = 0;
+    if (letter >= 'a' && letter <= 'z')
+        letter -= 32;
+    if (op == GLOS_DRIVE_EJECT || op == GLOS_DRIVE_UNMOUNT) {
+        if (!(d = sd_letter(letter)))
+            return last_error = GLOS_E_ARGUMENT;
+        if (!(d->flags & GLOS_DRVS_REMOVABLE) || (!d->slot && d->kind != GLOS_DRIVE_CD))
+            return last_error = GLOS_E_REFUSED;
+        if (sd_open(d)) {
+            printf("SHIM drive %s %c: busy\n", op == GLOS_DRIVE_EJECT ? "eject" : "unmount", (char)letter);
+            return last_error = GLOS_E_BUSY;
+        }
+        sd_folder(d, 0, from, sizeof from);
+        d->letter = 0;
+        d->flags &= ~(unsigned)(GLOS_DRVS_MOUNTED | GLOS_DRVS_UNCLEAN);
+        sd_folder(d, 0, to, sizeof to);
+        rename(from, to);
+        printf("SHIM drive %s %c: slot=%u\n", op == GLOS_DRIVE_EJECT ? "eject" : "unmount", (char)letter, d->slot);
+        sd_event(GLOS_DRV_SAFE, letter, d->slot, 0);
+        return 0;
+    }
+    if (op == GLOS_DRIVE_MOUNT) {
+        unsigned l = sd_free_letter();
+        if (!(d = sd_slot(slot)) || d->letter || !l)
+            return last_error = GLOS_E_ARGUMENT;
+        sd_folder(d, 0, from, sizeof from);
+        d->letter = l;
+        d->flags |= GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG;
+        sd_folder(d, 0, to, sizeof to);
+        rename(from, to);
+        if (letters)
+            *letters = 1u << (l - 'A');
+        printf("SHIM drive mount %u %c:\n", slot, (char)l);
+        sd_event(GLOS_DRV_CAME, l, slot, 0);
+        return 0;
+    }
+    return last_error = GLOS_E_ARGUMENT;
+}
+
+/* The script's `drive WHAT ...` (host-only): what the PC's drives do of themselves.
+     drive came L           a USB stick plugged in, mounted as L: (the next slot from 4; its folder made)
+     drive went N|L         the disk in slot N (or at L:) went after it was put away (WENT): its record gone
+     drive pulled L [lost]  L: pulled out without being put away (PULLED; lost: writes held back or files open)
+     drive unclean L        L:'s FAT said at its mount that it wasn't put away last time (UNCLEAN) */
+static void shim_drive_cmd(char *what, char *arg, char *more)
+{
+    struct shim_drive *d;
+    char from[512], to[512];
+    unsigned l = arg[0] >= 'a' && arg[0] <= 'z' ? (unsigned)arg[0] - 32 : (unsigned)arg[0];
+    if (!strcmp(what, "came")) {
+        unsigned slot = 4;
+        if (l < 'A' || l > 'Z' || sd_letter(l) || nsd == SD_MAX)
+            fail("drive came L: a free letter");
+        while (sd_slot(slot))
+            slot++;
+        d = &sd[nsd++];
+        memset(d, 0, sizeof *d);
+        d->letter = l, d->kind = GLOS_DRIVE_HARD, d->bus = GLOS_BUS_USB, d->flags = SD_STICK | GLOS_DRVS_EJECTABLE;
+        d->slot = slot, d->total_kb = 1003520, d->free_kb = 0xFFFFFFFFu;
+        snprintf(d->device, sizeof d->device, "usb0:1.%u", slot + 2);
+        sd_folder(d, 0, to, sizeof to);
+        mkdir(to, 0777);
+        sd_event(GLOS_DRV_CAME, l, slot, 0);
+    } else if (!strcmp(what, "went")) {
+        if (!(d = arg[0] >= '1' && arg[0] <= '9' ? sd_slot((unsigned)atoi(arg)) : sd_letter(l)))
+            fail("drive went N|L: no such disk");
+        l = d->letter;
+        sd_folder(d, 0, from, sizeof from);
+        sd_folder(d, 1, to, sizeof to);
+        rename(from, to);
+        sd_event(GLOS_DRV_WENT, l, d->slot, 0);
+        sd_take(d);
+    } else if (!strcmp(what, "pulled")) {
+        if (!(d = sd_letter(l)) || !d->slot)
+            fail("drive pulled L: no such removable drive");
+        sd_folder(d, 0, from, sizeof from);
+        sd_folder(d, 1, to, sizeof to);
+        rename(from, to);
+        sd_event(GLOS_DRV_PULLED, l, d->slot, !strcmp(more, "lost"));
+        sd_take(d);
+    } else if (!strcmp(what, "unclean")) {
+        if (!(d = sd_letter(l)))
+            fail("drive unclean L: no such drive");
+        d->flags |= GLOS_DRVS_UNCLEAN;
+        sd_event(GLOS_DRV_UNCLEAN, l, d->slot, 0);
+    } else {
+        fail("drive: came, went, pulled or unclean");
+    }
+}
 
 int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, unsigned *count)
 {
     unsigned s = H.clock / 1000;
     if (kind == GLOS_STAT_LOG_KINDS)            /* (2.41: the shim's log's own kinds) */
         return shim_log_kinds(out, room, length, count);
+    if (kind == GLOS_STAT_DRIVES) {             /* (2.35, U7: the made-up drives above) */
+        struct glos_sys_drive o[SD_MAX];
+        return shim_records(o, sizeof o[0], sd_records(o), out, room, length, count);
+    }
+    if (kind == GLOS_STAT_OPEN_FILES) {         /* (2.35, U7: Notepad's file on the card, while it is there) */
+        struct glos_sys_open o;
+        struct shim_drive *d = sd_letter('F');
+        memset(&o, 0, sizeof o);
+        o.size = sizeof o;
+        o.drive = 'F', o.app = 2, o.machine = 3, o.mode = GLOS_OPEN_READ | GLOS_OPEN_WRITE;
+        strcpy(o.holder, "NOTEPAD.EXE");
+        strcpy(o.path, "F:\\NOTES\\TRIP.TXT");
+        return shim_records(&o, sizeof o, d && sd_open(d) ? 1 : 0, out, room, length, count);
+    }
     if (kind == GLOS_STAT_USB) {                /* (made up: a hub with a keyboard and a pad on it, and a mouse) */
         static const char usb[] = "uhci 00:07.2 io=ff00 ports=2 frame=100\n"
             "port=1 addr=1 speed=full id=0409:0058 is=hub reports=0 errors=0\n"
@@ -1743,7 +1969,8 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             *count = 5;
         return sizeof usb - 1 > room ? GLOS_E_ROOM : 0;
     }
-    if (kind == GLOS_STAT_DEVICES) {            /* (made up: a PC like bench-g400, its USB devices as above) */
+    if (kind == GLOS_STAT_DEVICES) {            /* (made up: a PC like bench-g400, its USB devices as above; and
+                                                   three USB disks, the drives' (2.35: E:, F: and slot 2)) */
         static const char devs[] =
             "00:00.0 kind=bridge state=dos vendor=8086 device=7190 class=060000 rev=03 mem=f0000000-f3ffffff\n"
             "00:01.0 kind=bridge state=dos vendor=8086 device=7191 class=060400 rev=03\n"
@@ -1768,8 +1995,11 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "  0 reports, 0 errors\n"
             "usb0:1.1 kind=usbdev state=on driver=hid-keyboard parent=00:02.2 vendor=046d device=c31c class=030101 speed=low\n"
             "  12 reports, 0 errors\n"
+            "usb0:1.2 kind=usbdev state=on driver=storage parent=00:02.2 vendor=0781 device=5567 class=080650 speed=full\n"
             "usb0:1.3 kind=usbdev state=on driver=xbox360 parent=00:02.2 vendor=045e device=028e class=ff5d01 speed=full\n"
             "  340 reports, 0 errors\n"
+            "usb0:1.4 kind=usbdev state=on driver=storage parent=00:02.2 vendor=05e3 device=0723 class=080650 speed=full\n"
+            "usb0:1.5 kind=usbdev state=on driver=storage parent=00:02.2 vendor=090c device=1000 class=080650 speed=full\n"
             "usb0:2 kind=usbdev state=on driver=hid-mouse parent=00:02.2 vendor=046d device=c077 class=030102 speed=low\n"
             "  81 reports, 0 errors\n"
             "com1 kind=port state=dos name=COM1 io=03f8-03ff irq=4\n"
@@ -1901,7 +2131,10 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_NET, "ne2000", "", "", DOS, 15, 0x300, 0xFFFF, OFF),
             D(GLOS_DEV_USB, "usb0:1", "", "hub", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_USB, "usb0:1.1", "", "hid-keyboard", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:1.2", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* (2.35's drives: E:, */
             D(GLOS_DEV_USB, "usb0:1.3", "", "xbox360", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:1.4", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* F:, slot 2's) */
+            D(GLOS_DEV_USB, "usb0:1.5", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_USB, "usb0:2", "", "hid-mouse", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com1", "COM1", "", DOS, 4, 0x3F8, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com2", "COM2", "", DOS, 3, 0x2F8, 0xFFFF, OK),
@@ -1989,6 +2222,46 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
         return 0;
     }
     return GLOS_E_ARGUMENT;
+}
+
+/* (2.35) As libglos's (sdk/libglos/glos.c): a kind's records into the caller's structures, by each one's own size. */
+int glos_sys_records(unsigned kind, void *out, unsigned size, int room)
+{
+    unsigned have = (unsigned)room * size + 256, length = 0, count = 0, off = 0, s;
+    unsigned char *raw;
+    int n = 0, r;
+    if (room <= 0 || size < 4)
+        return 0;
+    if (!(raw = malloc(have)))
+        return -GLOS_E_MEMORY;
+    r = glos_sys_stat(kind, raw, have, &length, &count);
+    if (r != 0 && !(r == GLOS_E_ROOM && count)) {
+        free(raw);
+        return -r;
+    }
+    if (length < have)
+        have = length;
+    while (n < room && (unsigned)n < count && off + 4 <= have) {
+        memcpy(&s, raw + off, 4);
+        if (s < 4 || off + s > have)
+            break;
+        memset((char *)out + (size_t)n * size, 0, size);
+        memcpy((char *)out + (size_t)n * size, raw + off, s < size ? s : size);
+        off += s;
+        n++;
+    }
+    free(raw);
+    return n;
+}
+
+int glos_sys_drives(struct glos_sys_drive *out, int room)
+{
+    return glos_sys_records(GLOS_STAT_DRIVES, out, sizeof *out, room);
+}
+
+int glos_sys_open_files(struct glos_sys_open *out, int room)
+{
+    return glos_sys_records(GLOS_STAT_OPEN_FILES, out, sizeof *out, room);
 }
 
 unsigned glos_cpu_rating(unsigned *when)        /* (2.21: as libglos's, from SYSTEM's figures above) */
@@ -2160,14 +2433,23 @@ static void shim_log_line(const char *text)     /* (a script's `log TEXT`) */
 
 int glos_sys_kill(unsigned what, unsigned id)
 {
-    if (what == GLOS_KILL_APP && id == 2 && !notepad_ended) {
+    if ((what == GLOS_KILL_APP || what == GLOS_KILL_ASK) && id == 2 && !notepad_ended) {  /* (asked: it saves and
+                                                   leaves; its file on F: closed: U7's busy card) */
+        if (what == GLOS_KILL_ASK)
+            printf("SHIM notepad asked to end\n");
         notepad_ended = 1;
         return 0;
     }
     return GLOS_E_ARGUMENT;
 }
 static unsigned watches;
-glos_handle glos_fs_watch(const char *path) { (void)path; return 0x1000 + ++watches; }
+glos_handle glos_fs_watch(const char *path)
+{
+    glos_handle h = 0x1000 + ++watches;
+    if (path && !strcmp(path, "*:"))           /* (2.35, U7) the removable drives coming and going */
+        drive_watch = h;
+    return h;
+}
 
 /* The network: none on the host. */
 int glos_net_resolve(const char *n, unsigned w, unsigned *a) { (void)n, (void)w, (void)a; return GLOS_E_NET_DOWN; }
@@ -2808,6 +3090,14 @@ static int step(void)
             if (!word(&p, b, sizeof b) || atoi(b) < 0 || atoi(b) > 4)
                 fail("services: 0 to 4");
             shim_services = atoi(b);
+        } else if (!strcmp(cmd, "drive")) {     /* drive WHAT ARG [lost] (2.35, U7; host-only): shim_drive_cmd */
+            char more[16] = "";
+            if (!word(&p, b, sizeof b) || !word(&p, a, sizeof a))
+                fail("drive WHAT L");
+            word(&p, more, sizeof more);
+            shim_drive_cmd(b, a, more);
+            H.clock += 50;
+            return 1;
         } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
                                                    answering 0, 2.33) from here on; hung 0: every one answers */
             if (!word(&p, b, sizeof b))
@@ -2903,6 +3193,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
         struct glos_ev_dnd dnd;
         struct glos_ev_setting setting;
         struct glos_ev_open open;
+        struct glos_ev_drive drive;
     } u;
     unsigned n = sizeof u.ev;
     memset(&u, 0, sizeof u);
@@ -2952,6 +3243,11 @@ static int give(const struct hev *e, void *buf, unsigned room)
         u.ev.kind = GLOS_EV_OPEN, n = sizeof u.open;
         memcpy(u.open.verb, e->verb, sizeof u.open.verb);
         memcpy(u.open.path, e->path, sizeof u.open.path);
+        break;
+    case HEV_DRIVE:                     /* (2.35, U7: to the "*:" watch, its handle) */
+        u.ev.kind = GLOS_EV_DRIVE, n = sizeof u.drive;
+        u.drive.what = e->dwhat, u.drive.letter = e->dletter, u.drive.slot = e->dslot, u.drive.lost = e->dlost;
+        u.drive.letters = e->dletters;
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;
