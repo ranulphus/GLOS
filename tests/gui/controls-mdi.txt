@@ -149,7 +149,7 @@ said CONTROLS mdi closed
 gone "Documents"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=20 widgets=140
+expect CONTROLS start pages=20 widgets=144
 expect CONTROLS mdi place Widgets normal 1 20 250 196
 expect CONTROLS mdi place Letter normal 20 39 220 110
 expect CONTROLS mdi place Picture normal 39 58 160 100

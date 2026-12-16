@@ -1,11 +1,13 @@
-/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1-S4): styles, a partial theme for a widget.
+/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1-S4; 1, step R1): styles, a partial theme for a widget.
  * Fonts by a step from the theme's text size, colours by the theme's roles (they follow it) or of a widget's own (a
  * contrast theme gives them way), a panel whose face, text and font reach what is in it, and a style two buttons
  * share, changed by a press. Then (S2) borders in place of a class's own frame, padding inside them, margins outside
  * (a box's), and a transparent button on a panel; (S3) a background picture in each of its five layouts, a
  * transparent button over each; and (S4) buttons' looks (flat, pop-up, a toggle), pictures beside and above their
  * text and alone (one disabled), shapes (rounded, round: a press outside the circle isn't its), and a panel whose
- * bevel its buttons and spin box inherit. The page's code between its marks is what the page shows
+ * bevel its buttons and spin box inherit; (R1) scaled fonts, GLOS's TrueType faces at a size in pixels: labels in
+ * serif, mono italic and sans bold by their styles, one keeping a font of its own (gui_font_scaled), and a panel whose
+ * serif font its button and check box inherit. The page's code between its marks is what the page shows
  * (tools/mksnips.py). */
 #include <stdio.h>
 
@@ -47,6 +49,13 @@ static void styles_on(struct gui_widget *w, int what)
 static struct gui_widget *sized(struct gui_widget *w, int face, int step)     /* w in a style of its own */
 {
     gui_style_font(gui_own_style(w), face, GUI_SIZE_STEP(step));
+    return w;
+}
+
+static struct gui_widget *scaled(struct gui_widget *w, int face, int px)      /* (R1) w in a scaled font: a face,
+                                                   GUI_FAMILY_ and GUI_FS_ bits, at px pixels to the em */
+{
+    gui_style_font(gui_own_style(w), face, px);
     return w;
 }
 
@@ -115,6 +124,7 @@ void page_styles(void)
     struct gui_widget *live = page_new("styles", GUI_N("Styles"), "file-font", 1);
     struct gui_widget *row, *panel, *w;
     struct gui_style *s, *see;
+    const struct gfx_font *f;
     int i;
 
     row = gui_hbox(live, 10, 0);                /* fonts by a step from the theme's text size (they follow it) */
@@ -237,5 +247,20 @@ void page_styles(void)
     gui_style_bevel(gui_own_style(panel), GLOS_BEVEL_DEEP);
     gui_button(panel, GUI_T("&Deep"), styles_on, 26);
     gui_spin(panel, 0, 9, 4);
+
+    row = gui_hbox(live, 10, 0);                /* scaled fonts: the TrueType faces at any size in pixels (a style's) */
+    page_add(scaled(gui_label(row, GUI_T("Serif, 20 pixels")), GUI_FAMILY_SERIF, 20), GUI_N("Label in serif"));
+    scaled(gui_label(row, GUI_T("Mono italic, 13")), GUI_FAMILY_MONO | GUI_FS_ITALIC, 13);
+    page_add(scaled(gui_label(live, GUI_T("Sans bold, 32 pixels")), GUI_FAMILY_SANS | GUI_FS_BOLD, 32),
+             GUI_N("Label in sans bold"));
+    f = gui_font_scaled(GUI_FAMILY_SERIF, GUI_FS_ITALIC, 16);  /* a font of its own, kept by the label (NULL without
+                                                                  the faces: a bitmap one) */
+    w = gui_label(live, GUI_T("Its own font: serif italic, 16 pixels"));
+    gui_label_style(w, f ? f : gui_font_get(GUI_FONT_SANS, 1), GFX_NONE, -1);
+    page_add(w, GUI_N("Label with a font of its own"));
+    panel = page_add(gui_hbox(live, 6, 4), GUI_N("Panel in serif"));  /* a scaled font, inherited */
+    scaled(panel, GUI_FAMILY_SERIF, 16);
+    gui_button(panel, GUI_T("Serif Button"), styles_on, 27);
+    gui_on(gui_check(panel, GUI_T("Serif check box"), 0), styles_on, 28);
 }
 /* CONTROLS: end */

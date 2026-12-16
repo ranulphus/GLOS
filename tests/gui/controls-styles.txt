@@ -1,12 +1,12 @@
-# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1-S4): the Styles page. Labels a step from the
-# theme's text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a
-# panel whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
-# follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
-# and small (each label a step from it), and the four themes: the roles follow each, the own colours stay, and give
-# way in Synthwave (the owner's decision 4). Font smoothing on: at 16 and 32 bits the text of every size is smoothed
-# by its own size's coverage (the scope switches the list). Back at the normal size, and in Classic, the same picture
-# but for the page list (17 pages since V2: it scrolls, and keeps where the large size scrolled it), which those
-# shots black out.
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1-S4, and 1, step R1): the Styles page. Labels a
+# step from the theme's text size and in other faces, buttons by the theme's roles and in colours of their own, a
+# field in its own, a panel whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two
+# buttons share: both follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the
+# theme's text large and small (each label a step from it), and the four themes: the roles follow each, the own
+# colours stay, and give way in Synthwave (the owner's decision 4). Font smoothing on: at 16 and 32 bits the text of
+# every size is smoothed by its own size's coverage (the scope switches the list). Back at the normal size, and in
+# Classic, the same picture but for the page list (17 pages since V2: it scrolls, and keeps where the large size
+# scrolled it), which those shots black out.
 # S2's part, further down (the page scrolls): Find (Ctrl+F) the padded field, the page scrolled to it: labels with a
 # line, sunken and raised borders, padded; a boxed label whose frame gave way to no border; fields with no border (a
 # grid's editor), sunken, and the theme's frame with padding (the text further in, the frame at the edge). Alt+T: the
@@ -32,6 +32,11 @@
 # a click in its middle is its first, and it has the keyboard (`round-clicked`: its focus a dotted ring inside its
 # circle). Ninety-Eight (deep bevels) and Synthwave
 # (the pictures kept: they say what the buttons do); Classic, and Alt+L lets the toggle out.
+# R1's part, at the page's end (docs/v1/toolkit-parity-plan.md 1): Find "Panel in serif" (the page scrolled to its
+# foot): scaled fonts, GLOS's TrueType faces rasterised by the toolkit, smoothed at 16 and 32 bits and 1-bit at 8:
+# labels by their styles in serif at 20 pixels, mono italic at 13 and sans bold at 32, one keeping a font of its own
+# (gui_font_scaled: serif italic at 16), and a panel in serif at 16 whose button and check box inherit it (`scaled`).
+# Terminal, a mono theme, leaves them in their faces (the rest of the page in mono); Classic again, the same picture.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
 wait "Controls"
@@ -128,9 +133,19 @@ theme classic
 key alt+l
 said CONTROLS ToggleButton clicked off
 shot untoggled "Controls"
+key ctrl+f
+type Panel in serif
+key enter
+said CONTROLS found PanelInSerif on styles
+shot scaled "Controls"
+theme terminal
+shot scaled-terminal "Controls"
+theme classic
+shot scaled-again "Controls"
+same scaled scaled-again
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=20 widgets=140
+expect CONTROLS start pages=20 widgets=144
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0
@@ -146,4 +161,5 @@ expect CONTROLS found PanelWithADeepBevel on styles
 expect CONTROLS ToggleButton clicked on
 expect CONTROLS RoundButton clicked 1
 expect CONTROLS ToggleButton clicked off
+expect CONTROLS found PanelInSerif on styles
 expect CONTROLS end
