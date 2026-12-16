@@ -105,6 +105,7 @@ struct trapframe;
 static inline int ndm_low_ok(u32 lin) { return lin < NDM_LOW_END || lin - 0xB8000u < 0x8000u; }  /* (and B8000h) */
 struct rm_state *ndm_rm(void *thread_ctx);              /* its thread's real-mode state */
 struct dpmi_ctx *ndm_dpmi(void *thread_ctx);            /* its client's context, or 0 */
+int ndm_status_own(void *thread_ctx);                   /* full-screen: the VGA's status port passed (host.c) */
 void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c);
 u8 *ndm_low(void *thread_ctx);                          /* its memory from 0 (its window), for ndm_low_ok's */
 u16 ndm_psp(void *thread_ctx);                          /* its DOS's current program */

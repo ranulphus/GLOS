@@ -247,6 +247,13 @@ program looks for it.
 - A second TSS, with its own stack, handles #DF through a task gate and dumps `GLOS-PANIC`. It never returns.
 - **The trailing FFh byte is mandatory on silicon.** 86Box doesn't enforce it [86Box], so it is a static
   assertion plus a host test.
+- **The machines' and apps' map (2026-12-16).** Their I/O map base is 8329, just past the system VM's trailing
+  byte. There a 125-byte map covers ports 0-3DFh with its own trailing FFh, and the TSS's limit ends after it
+  (8453), so every port above it is past the limit and traps, as all ports did before. Every bit in it is set
+  (a trap) except 3DAh and 3BAh while a full-screen machine runs: `cpu_io_status` clears those two bits on its
+  thread's turns and sets them again at every other thread's turn and the moment the machine leaves full-screen.
+  So a game polling the VGA status for the retrace reads the card directly (DOS-GL: a trap a read missed the
+  486's 64 us retrace). VME is off, so the redirection bitmap 32 bytes below the base doesn't matter.
 
 ## 4. Linear map [fixed]
 

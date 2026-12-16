@@ -287,6 +287,7 @@ struct ndm {
     /* the screen machine (N6f): it has the PC's own card, full-screen (ndscreen.c), its A0000h-BFFFFh the card's
        memory and its VGA's ports the card's; the PS/2 mouse's packet as it comes */
     u8 full, aux[3], aux_n, kext, seq_idx, kseen, mouse_on;
+    u32 status_traps;                           /* its reads of 3DAh and 3BAh full-screen that still trapped */
     u8 kaltgr;                          /* (N6g.5) the right Alt held where the layout has AltGr (keymap_altgr) */
     /* switched away from (N6f.2): asked by Ctrl+Alt+Tab (sw_req), paused while away (its thread asleep on pq), the
        card's state kept for its return */
@@ -913,6 +914,7 @@ struct rm_state *ndm_rm(void *thread_ctx) { return thread_ctx ? &((struct ndm *)
 /* ---- for the DPMI host (ndm.h; N6d): a machine's client runs on its thread */
 
 struct dpmi_ctx *ndm_dpmi(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->dpmi : 0; }
+int ndm_status_own(void *thread_ctx) { return thread_ctx && ((struct ndm *)thread_ctx)->full; }
 void ndm_dpmi_set(void *thread_ctx, struct dpmi_ctx *c) { ((struct ndm *)thread_ctx)->dpmi = c; }
 u8 *ndm_low(void *thread_ctx) { return thread_ctx ? ((struct ndm *)thread_ctx)->mem : 0; }
 u16 ndm_psp(void *thread_ctx) { return (u16)dos_cur_psp(&((struct ndm *)thread_ctx)->dos); }
@@ -1316,8 +1318,8 @@ int ndm_kill_one(void)
 static void end(struct ndm *m, int code, const char *why)
 {
     m->ending = 1;
-    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u\n", m->name, code, why,
-            m->unanswered, m->lost, m->id, m->sb_irqs);
+    kprintf("GLOS-NDOS end prog=%s code=%d why=%s unanswered=%u lost=%u id=%u sb_irqs=%u status_traps=%u\n", m->name,
+            code, why, m->unanswered, m->lost, m->id, m->sb_irqs, m->status_traps);
     gdbp_thread_end(current, 0);                /* (N6g.5: glos gdb's program in this machine has gone; 0, as the
                                                    system VM's says it: session.c) */
     listed(m, 0);
@@ -3420,6 +3422,8 @@ static int full_take(struct ndm *m)
     f = irq_save();
     m->full = 1, m->aux_n = 0;
     screen_m = m;
+    if (current->ctx == m)
+        cpu_io_status(1);                       /* (its status port its own now: host.c's switches keep it so) */
     irq_restore(f);
     if (!vkbc_vmouse_on()) {                    /* (the PS/2 mouse's reports on, for its INT 33h, if GLOS's own
                                                    INT 33h hasn't them on already; off again at the end) */
@@ -3440,6 +3444,7 @@ static void full_give(struct ndm *m)
     if (screen_m == m)
         screen_m = 0;
     m->full = 0, m->full_alt = 0, m->vesa_mode = 0;
+    cpu_io_status(0);                           /* (the card the desktop's again: its status read trapped) */
     irq_restore(f);
     if (m->mouse_on) {
         vkbc_vmouse(0);
@@ -3473,6 +3478,7 @@ static void full_switch(struct ndm *m)
     if (screen_m == m)
         screen_m = 0;
     m->full = 0, m->away = 1, m->away_at = timer_ticks();
+    cpu_io_status(0);
     irq_restore(f);
     if (m->mouse_on) {
         vkbc_vmouse(0);
@@ -3512,6 +3518,8 @@ static void full_switch(struct ndm *m)
     f = irq_save();
     m->full = 1, m->away = 0, m->aux_n = 0;
     screen_m = m;
+    if (current->ctx == m)
+        cpu_io_status(1);
     irq_restore(f);
     if (!vkbc_vmouse_on()) {
         vkbc_vmouse(1);
@@ -5457,8 +5465,11 @@ static u8 in8(struct ndm *m, u32 port)
     u8 v;
     unsigned g;
 
-    if (m->full && port >= 0x3B0 && port < 0x3E0)
+    if (m->full && port >= 0x3B0 && port < 0x3E0) {
+        if (port == 0x3DA || port == 0x3BA)
+            m->status_traps++;                  /* (passed, not trapped, in its turns: cpu_io_status) */
         return inb(port);                       /* (full-screen: the card's own VGA, N6f) */
+    }
     {                                           /* (N6g.5: the PC's FM chip and MPU-401, borrowed) */
         u32 which;
         int real = chip_port(m, port, &which);

@@ -3812,6 +3812,70 @@ def termfull_case(profile, vcard, card):
     return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) if bad else ""), not bad
 
 
+def vgastat_case(profile, vcard, card):
+    """A full-screen machine's reads of the VGA's status port, 3DAh, not trapped (DOS-GL, 2026-12-16: each one a trap,
+    a 486's polls for the retrace missed its 64 us; kernel/arch/cpu.c's machines' map, cpu_io_status). VSYNC, whose
+    profile says machine = 1 and screen = full, started from the Terminal's shell as termfull's SCRDRAW is, polls 3DAh
+    for 3 seconds on the PC's card: it sees the card's retraces (VSYNC.TXT's HX-VSYNC line), and its machine's end
+    line counts no read of 3DAh or 3BAh that trapped full-screen (status_traps=0). Ends with 0."""
+    import threading
+    tag = "%s-%s" % (profile, vcard)
+    name = "vgastat-" + tag
+    cfg = batfile("vgastat-%s/GLOS.CFG" % tag, ["; jobs.py desk, the VGA's status passed to a full-screen machine",
+                                               "[program VSYNC.EXE]", "machine = 1", "screen = full"])
+    agent = Agent(name, profile, card, ["--card", vcard, "--file", "build/apps/TERM.EXE=/TEST/TERM.EXE",
+                                        "--file", "build/ow/dos/VSYNC.EXE=/TEST/VSYNC.EXE",
+                                        "--file", cfg + "=/TEST/GLOS.CFG",
+                                        "--cmd", "SERSAY HX-START vgastat", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    checks, lines, info, got = {"listen": agent.listening()}, [], "", ""
+
+    def reader(p):
+        for raw in iter(p.stdout.readline, b""):
+            lines.append(raw.decode("latin-1").rstrip("\r\n"))
+    term = None
+    try:
+        agent.ssh("glos display on")
+        t0 = time.time()
+        while time.time() - t0 < 60 and " 800x600x16 " not in agent.ssh("glos display")[1]:
+            time.sleep(0.5)
+        term = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\TERM.EXE -log"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        threading.Thread(target=reader, args=(term,), daemon=True).start()
+        time.sleep(6)
+        agent.ssh("glos type c:\\n")
+        agent.ssh("glos type cd \\\\test\\n")
+        time.sleep(2)
+        agent.ssh("glos type vsync 3\\n")
+        t0 = time.time()                        # (its machine's end line: on the 486 a run of 3 s can come and go
+        while time.time() - t0 < 400 and "GLOS-NDOS end prog=VSYNC.EXE " not in agent.log():   # between two
+            time.sleep(2)                       # glos ndos list's, so the log says it, not a poll)
+        got = agent.ssh("type C:\\TEST\\VSYNC.TXT")[1]
+        agent.ssh("glos type exit\\n")
+        checks["exit"] = agent.ssh("glos exit")[0] == 0
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        if term:
+            term.kill()
+    text = agent.wait()
+    v = re.search(r"HX-VSYNC reads=(\d+) retraces=(\d+) ticks=(\d+)", got)
+    e = re.search(r"GLOS-NDOS end prog=VSYNC\.EXE code=0 .* status_traps=(\d+)", text)
+    checks["was-full"] = bool(re.search(r"GLOS-NDOS full prog=VSYNC\.EXE id=\d+ alt-enter mode=03", text))
+    checks["vsync"] = bool(v)
+    checks["retraces"] = bool(v) and int(v.group(2)) >= 60     # (3 s of a 60-70 Hz mode: its retraces seen)
+    checks["ended"] = bool(e)
+    checks["not-trapped"] = bool(e) and int(e.group(1)) == 0
+    checks["no-panic"] = "GLOS-PANIC" not in text and "GLOS-NDOS fault" not in text
+    if v:
+        info += " reads=%s retraces=%s ticks=%s" % v.groups()
+    if e:
+        info += " status_traps=%s" % e.group(1)
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, " failed: " + " ".join(bad) if bad else ""), \
+        not bad
+
+
 def termrom_case(profile, vcard, card):
     """N6c's Terminal side (docs/v1/native-dos.md; the owner's choices of 2026-11-29): a DOS program that takes the
     tab's alternate screen and says its screen's size (CSI 8;rows;cols t, CSI 4;height;width t, as GLOS's machines
@@ -22806,7 +22870,7 @@ def main():
     if a.suite == "desk":
         cases = [c for c in DESK_CASES if not a.profile or c[0] in a.profile]
         res = [] if os.environ.get("DESK_ONLY") in ("hover", "hoverpair", "tour", "saver", "termrom", "termmach",
-                                                    "termgfx", "termalt", "termfull", "s3lfb", "termsnap", "bench") \
+                                                    "termgfx", "termalt", "termfull", "vgastat", "s3lfb", "termsnap", "bench") \
             else matrix(desk_case, cases, a.jobs)
         # (the G100 since RetroGPU d51210f, 2026-11-18: its window's first lock divided by nothing, and on the real
         # card the memory's size was misread)
@@ -22834,6 +22898,9 @@ def main():
             return 0 if all(r[1] for r in matrix(termalt_case, roms, a.jobs)) else 1
         if os.environ.get("DESK_ONLY") == "termfull":   # (DESK_ONLY=termfull: screen = full from its start, N6f.5)
             return 0 if all(r[1] for r in matrix(termfull_case, roms, a.jobs)) else 1
+        vgas = roms + [c for c in [("486dx2", "vbe", "ne2k")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("DESK_ONLY") == "vgastat":    # (DESK_ONLY=vgastat: a full-screen machine's 3DAh not trapped)
+            return 0 if all(r[1] for r in matrix(vgastat_case, vgas, a.jobs)) else 1
         s3 = [c for c in [("bf6", "vbe", "ne2kpci")] if not a.profile or c[0] in a.profile]
         if os.environ.get("DESK_ONLY") == "s3lfb":      # (DESK_ONLY=s3lfb: an S3 card's framebuffer by PCI)
             return 0 if all(r[1] for r in matrix(s3lfb_case, s3, a.jobs)) else 1
@@ -22851,6 +22918,7 @@ def main():
         res += matrix(termgfx_case, roms, a.jobs)       # ... and a machine's graphics in it, natively (N6e)
         res += matrix(termalt_case, roms, a.jobs)       # ... and Alt+Enter to the card and back (N6f.3)
         res += matrix(termfull_case, roms, a.jobs)      # ... and screen = full from a program's start (N6f.5)
+        res += matrix(vgastat_case, vgas, a.jobs)       # ... and its VGA status port not trapped (3DAh)
         res += matrix(s3lfb_case, s3, a.jobs)           # ... and an S3 card's framebuffer found by PCI
         res += matrix(termsnap_case, roms, a.jobs)      # ... and sized in whole characters (API 2.18)
         res += matrix(bench_case, benches, a.jobs)      # ... and GLOS Bench's smoke run on the G400 (G6)

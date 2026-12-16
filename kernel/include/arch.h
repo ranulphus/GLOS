@@ -35,6 +35,8 @@ void cpu_init(u32 cs16_base, u32 ds16_base, u32 ret_off);
 void cpu_features(u32 cpuid_edx);
 void set_irq_handler(int irq, void (*fn)(struct trapframe *));
 void cpu_io_trap(u32 port, int trap);
+void cpu_io_status(int pass);            /* 3DAh and 3BAh in the machines' map: passed (a full-screen machine's turn)
+                                           or trapped */
 void cpu_io_reach(int on);               /* the I/O map in reach (the system VM), or every port trapped (an app) */
 void cpu_set_esp0(u32 esp0);
 void cpu_set_code16_base(u32 base);

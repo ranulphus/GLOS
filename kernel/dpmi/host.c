@@ -324,7 +324,8 @@ static void user_switch(struct thread *next)
             dpmi_ctx_load(c);                   /* (its client's: PDE 0 its machine's, N6d) */
         else
             native_load(next->space);
-        cpu_io_reach(0);                        /* no port is a native machine's: every IN and OUT traps */
+        cpu_io_reach(0);                        /* no port is a native machine's: every IN and OUT traps ... */
+        cpu_io_status(ndm_status_own(next->ctx));       /* ... but the VGA's status, a full-screen machine's */
         fpu_switch(next);
         return;
     }
@@ -333,6 +334,7 @@ static void user_switch(struct thread *next)
         return;
     }
     dpmi_ctx_load(next->ctx);
+    cpu_io_status(0);                           /* (the machines' map is an app's too) */
     cpu_io_reach(next->user != TU_APP);         /* an app reaches no port: every IN and OUT traps */
     fpu_switch(next);
 }

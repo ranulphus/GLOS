@@ -38,8 +38,15 @@ static u8 tss_area[3 * 4096] __attribute__((aligned(4096)));
 #define TSS_REDIR (tss_area + 104)
 #define TSS_IOPB  (tss_area + 136)
 #define TSS_LIMIT (136 + 8192)
+/* The machines' and apps' map (iomap here: TSS_LIMIT + 1, as before it was): ports 0-3DFh, every one trapped but
+   3DAh and 3BAh while a full-screen machine runs (cpu_io_status), then its own trailing FFh; a port past it is past
+   the TSS's limit, trapped as every port was. (DOS-GL, 2026-12-16: a full-screen machine's polls of 3DAh for the
+   retrace, a trap each, missed the 64 us retrace on the 486.) */
+#define TSS_MACH (TSS_LIMIT + 1)
+#define TSS_MACH_LEN (0x3E0 / 8 + 1)
+#define TSS_END (TSS_MACH + TSS_MACH_LEN - 1)
 _Static_assert(104 + 32 == 136, "the redirection bitmap ends where the I/O map starts");
-_Static_assert(TSS_LIMIT + 1 <= sizeof tss_area, "the I/O map's trailing FFh byte is inside the TSS area");
+_Static_assert(TSS_END + 1 <= sizeof tss_area, "the machines' map and its trailing FFh byte are inside the TSS area");
 static struct tss dftss __attribute__((aligned(16)));
 static u8 df_stack[4096] __attribute__((aligned(16)));
 static u8 trap_stack[8192] __attribute__((aligned(16)));
@@ -84,7 +91,7 @@ void cpu_init(u32 cs16_base, u32 ds16_base, u32 ret_off)
 
     set_desc(SEL_KCODE, 0, 0xFFFFF, 0x9A, 0xC0);
     set_desc(SEL_KDATA, 0, 0xFFFFF, 0x92, 0xC0);
-    set_desc(SEL_TSS, (u32)tss_area, TSS_LIMIT, 0x89, 0x00);
+    set_desc(SEL_TSS, (u32)tss_area, TSS_END, 0x89, 0x00);
     set_desc(SEL_DFTSS, (u32)&dftss, sizeof dftss - 1, 0x89, 0x00);
     set_desc(SEL_CODE16, cs16_base, 0xFFFF, 0x9A, 0x00);
     set_desc(SEL_DATA16, ds16_base, 0xFFFF, 0x92, 0x00);
@@ -113,6 +120,7 @@ void cpu_init(u32 cs16_base, u32 ds16_base, u32 ret_off)
     memset(TSS_REDIR, 0xFF, 32);                        /* no software INT redirected (VME is off) */
     memset(TSS_IOPB, 0x00, 8192);                       /* every port passed through ... */
     TSS_IOPB[8192] = 0xFF;                              /* ... then the trailing byte */
+    memset(tss_area + TSS_MACH, 0xFF, TSS_MACH_LEN);    /* the machines' map: every port trapped */
     dftss.cr3 = read_cr3();
     dftss.eip = (u32)df_entry;
     dftss.esp = (u32)df_stack + sizeof df_stack;
@@ -187,7 +195,20 @@ void cpu_io_trap(u32 port, int trap)
 
 /* The I/O map within the TSS's limit (1), or past it: every port then traps
    for ring-3 code below IOPL, whatever the map says (a GLOS app's thread). */
-void cpu_io_reach(int on) { TSS->iomap = on ? 136 : TSS_LIMIT + 1; }
+void cpu_io_reach(int on) { TSS->iomap = on ? 136 : TSS_MACH; }
+
+void cpu_io_status(int pass)
+{
+    static u8 passed;
+    u8 *m = tss_area + TSS_MACH;
+    if ((u8)(pass != 0) == passed)
+        return;
+    passed = (u8)(pass != 0);
+    if (passed)
+        m[0x3DA >> 3] &= (u8)~(1u << (0x3DA & 7)), m[0x3BA >> 3] &= (u8)~(1u << (0x3BA & 7));
+    else
+        m[0x3DA >> 3] |= (u8)(1u << (0x3DA & 7)), m[0x3BA >> 3] |= (u8)(1u << (0x3BA & 7));
+}
 
 void cpu_set_esp0(u32 esp0) { TSS->esp0 = esp0; }
 
