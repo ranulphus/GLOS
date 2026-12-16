@@ -643,12 +643,15 @@ struct gui_widget *gui_space(struct gui_widget *parent, int w, int h)
 
 static struct gui_widget *hit(struct gui_widget *w, int x, int y, struct gfx_rect clip);
 
-/* (parity plan S2) A widget with edges: its border and padding are its; what is in it is inside them. */
+/* (parity plan S2) A widget with edges: its border and padding are its; what is in it is inside them. (S4) A shaped
+   one is hit inside its shape alone: a press outside it is what is beneath's (its style decides, not its class). */
 static GUI_APART struct gui_widget *hit_edged(struct gui_widget *w, int x, int y, struct gfx_rect clip)
 {
     struct gui_widget *c, *found;
     struct gfx_rect r = w->ext->outer;
     if (w->flags & GUI_HIDDEN || !gfx_rect_cut(&r, &clip) || x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h)
+        return NULL;
+    if (w->ext->shape && !gui_style_in(w, x, y))
         return NULL;
     r = w->r;
     if (gfx_rect_cut(&r, &clip))

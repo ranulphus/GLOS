@@ -72,11 +72,19 @@ void gui_label_style(struct gui_widget *w, const struct gfx_font *font, unsigned
 struct button {
     struct gui_widget w;
     int down, inside;
+    int hot;                            /* (parity plan S4) the pointer over it */
+    int checked;                        /* (S4) a toggle's state (gui_set_checked; turned over by a click while its
+                                           style's look is GUI_BTN_TOGGLE) */
 };
 
 static void button_measure(struct gui_widget *w, int *pw, int *ph)
 {
     int tw = gui_text_w(gui_font, gui_get_text(w)) + 20;
+    struct gui_btnlook l;
+    if (w->ext && w->ext->style && gui_style_btn(w, &l)) {     /* (S4: a look, shape or picture: btnlook.c's) */
+        gui_btnlook_measure(w, &l, pw, ph);
+        return;
+    }
     *pw = tw > GUI_BTN_W ? tw : GUI_BTN_W;
     *ph = GUI_BTN_H;
 }
@@ -87,6 +95,12 @@ static void button_draw(struct gui_widget *w, struct gfx_surface *s)
     struct gfx_rect r = w->r, f = w->r;        /* (its text's; its ground's and bevel's, over its padding: S2) */
     int pressed = b->down && b->inside, on = !(w->flags & GUI_DISABLED), clear = GUI_CLEAR(w);
     int tw = gui_text_w(gui_font, gui_get_text(w));
+    struct gui_btnlook l;
+    if (w->ext && w->ext->style && gui_style_btn(w, &l)) {     /* (S4: a look, shape or picture: btnlook.c's) */
+        gui_btnlook_draw(w, s, &l, (pressed ? GUI_BS_PRESSED : 0) | (b->hot ? GUI_BS_HOT : 0)
+                                       | (b->checked ? GUI_BS_CHECKED : 0));
+        return;
+    }
     gui_own_edge(w, s, &f);                     /* (a style's border is round its bevel: its look is its own) */
     if (!clear)                                 /* (transparent: its bevel on its parent's ground) */
         gfx_fill(s, f.x, f.y, f.w, f.h, GUI_FACE);
@@ -112,9 +126,36 @@ static int inside(struct gui_widget *w, int x, int y)
     return x >= w->r.x && y >= w->r.y && x < w->r.x + w->r.w && y < w->r.y + w->r.h;
 }
 
+/* (S2, S4) A button's own: its padding too, and only its shape (as the mouse hits it: core.c's hit_edged). */
+static int button_in(struct gui_widget *w, int x, int y)
+{
+    return w->ext && w->ext->edged ? gui_style_in(w, x, y) : inside(w, x, y);
+}
+
+/* (S4) The pointer came or went: drawn again if its look shows it (the pop-up look, a picture for it). */
+static void button_hot(struct gui_widget *w, int hot)
+{
+    struct gui_btnlook l;
+    ((struct button *)w)->hot = hot;
+    if (w->ext && w->ext->style && gui_style_btn(w, &l) && gui_btnlook_hot(&l))
+        gui_damage(w);
+}
+
+/* Clicked (the mouse, Space, Enter): (S4) a toggle turned over first, so that its `on` reads it with gui_checked. */
+static void button_click(struct gui_widget *w)
+{
+    struct gui_btnlook l;
+    if (w->ext && w->ext->style && gui_style_btn(w, &l) && l.look == GUI_BTN_TOGGLE) {
+        ((struct button *)w)->checked = !((struct button *)w)->checked;
+        gui_damage(w);
+    }
+    gui_send(w, GUI_ON_CLICK);
+}
+
 static int button_event(struct gui_widget *w, struct gui_ev *e)
 {
     struct button *b = (struct button *)w;
+    int in;
     switch (e->type) {
     case GUI_EV_PRESS:
         if (e->button != 1)
@@ -123,10 +164,17 @@ static int button_event(struct gui_widget *w, struct gui_ev *e)
         gui_damage(w);
         return 1;
     case GUI_EV_MOVE:
-        if (b->down && inside(w, e->x, e->y) != b->inside) {
+        in = button_in(w, e->x, e->y);
+        if (b->down && in != b->inside) {
             b->inside = !b->inside;
             gui_damage(w);
         }
+        if (in != b->hot)
+            button_hot(w, in);
+        return 1;
+    case GUI_EV_LEAVE:                          /* (S4: the pop-up look flat again) */
+        if (b->hot)
+            button_hot(w, 0);
         return 1;
     case GUI_EV_RELEASE:
         if (!b->down)
@@ -134,11 +182,11 @@ static int button_event(struct gui_widget *w, struct gui_ev *e)
         b->down = 0;
         gui_damage(w);
         if (b->inside)
-            gui_send(w, GUI_ON_CLICK);
+            button_click(w);
         return 1;
     case GUI_EV_KEY:
         if ((e->key == GUI_K_SPACE || e->key == GUI_K_ENTER || e->key == GUI_K_KPENTER) && !e->mods) {
-            gui_send(w, GUI_ON_CLICK);
+            button_click(w);
             return 1;
         }
         return 0;
@@ -275,11 +323,24 @@ struct gui_widget *gui_radio(struct gui_widget *parent, const char *text, struct
     return &c->w;
 }
 
-int gui_checked(struct gui_widget *w) { return w->cls == &check_class && ((struct check *)w)->on; }
+int gui_checked(struct gui_widget *w)
+{
+    if (w->cls == &gui_button_class)            /* (S4: a toggle's) */
+        return ((struct button *)w)->checked;
+    return w->cls == &check_class && ((struct check *)w)->on;
+}
 
 void gui_set_checked(struct gui_widget *w, int on)
 {
     struct check *c = (struct check *)w;
+    if (w->cls == &gui_button_class) {          /* (S4: a toggle held in, or out; nothing said) */
+        struct button *b = (struct button *)w;
+        if (b->checked != (on != 0)) {
+            b->checked = on != 0;
+            gui_damage(w);
+        }
+        return;
+    }
     if (w->cls != &check_class)
         return;
     if (c->radio && on)

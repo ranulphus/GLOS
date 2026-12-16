@@ -565,3 +565,6 @@ gui_bind_member                 function    1.0
 gui_bind_current                function    1.0
 gui_bind_go                     function    1.0
 gui_list_dim                    function    1.0
+gui_style_bevel                 function    1.0
+gui_style_button                function    1.0
+gui_style_button_pictures       function    1.0

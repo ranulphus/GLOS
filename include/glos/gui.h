@@ -316,7 +316,7 @@ void gui_remove(struct gui_widget *w);  /* gone, with its children */
 void gui_clear(struct gui_widget *w);   /* its children gone */
 struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cls, size_t size);
 
-/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1-S3; docs/v1/toolkit-2.md, "Styles"): a partial theme
+/* ---- styles (docs/v1/toolkit-parity-plan.md 6, steps S1-S4; docs/v1/toolkit-2.md, "Styles"): a partial theme
    for a widget. A style (opaque, counted) holds only what it overrides, and everything else follows the theme:
      - colours by role: another role's (GUI_STYLE_ROLE(r): it follows the theme as it changes), or a colour of its
        own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
@@ -402,6 +402,50 @@ int gui_style_picture(struct gui_style *s, const unsigned *px, int w, int h, int
    nothing of the theme's: a task may call it. */
 unsigned *gui_picture_fit(const unsigned *px, int pw, int ph, int layout, int w, int h, unsigned back);   /* (new
                                            function) */
+/* (parity plan S4) A style's bevel: the theme's own field (GLOS_BEVEL_FLAT, _RAISED, _SOFT, _DEEP: how buttons,
+   spin boxes, sliders' knobs and combo boxes' buttons are edged), inherited by the widgets inside as the font is (a
+   panel's buttons all flat); GUI_BEVEL_THEME the theme's again. 0, or -1 for a bevel it can't have. */
+#define GUI_BEVEL_THEME (-1)
+int gui_style_bevel(struct gui_style *s, int bevel);    /* (new function) */
+/* (parity plan S4) A button's look, shape and picture: its own (not inherited), as WinForms' FlatStyle, Region and
+   Image. The look:
+     - GUI_BTN_THEME the theme's bevel, as without a style;
+     - GUI_BTN_FLAT a line round its face, no bevel;
+     - GUI_BTN_POPUP flat until the pointer is over it (or it is held down), then the theme's;
+     - GUI_BTN_TOGGLE the theme's, held in while it is checked: a click, Space or Enter turns it over before it says
+       GUI_ON_CLICK (gui_checked says which way it is now); gui_set_checked sets it, saying nothing;
+     - GUI_BTN_PICTURE its picture (and its text, placed so) alone: no face, no edge.
+   The shape: GUI_SHAPE_RECT; GUI_SHAPE_ROUNDED its corners rounded; GUI_SHAPE_ROUND an ellipse in its rectangle (a
+   circle when it is square: a round button is measured larger, its text inside the ellipse); GUI_SHAPE_PICTURE its
+   picture's own pixels, drawn as GUI_BTN_PICTURE. The mouse hits the shape alone: a press outside it (a round
+   button's corner) is what is beneath's (its parent's), and a press held and moved out of it lets it go. A shape
+   other than the rectangle is its edge: a style's border isn't drawn round it (padding still is). Any widget given a
+   shape is hit-tested by it (a canvas drawing something round); a button draws it.
+   The picture's place (gui_style_button_pictures): GUI_PLACE_BESIDE before its text, GUI_PLACE_ABOVE over it,
+   GUI_PLACE_ALONE its text not shown (still its name, its letter's key and what a screen reader says).
+   A style with none of these (the theme's look, the rectangle, no picture) leaves a button as it is drawn without
+   one. 0, or -1 for a look, shape or place it can't have. */
+#define GUI_BTN_THEME     0
+#define GUI_BTN_FLAT      1
+#define GUI_BTN_POPUP     2
+#define GUI_BTN_TOGGLE    3
+#define GUI_BTN_PICTURE   4
+#define GUI_SHAPE_RECT    0
+#define GUI_SHAPE_ROUNDED 1
+#define GUI_SHAPE_ROUND   2
+#define GUI_SHAPE_PICTURE 3
+#define GUI_PLACE_BESIDE  0
+#define GUI_PLACE_ABOVE   1
+#define GUI_PLACE_ALONE   2
+int gui_style_button(struct gui_style *s, int look, int shape, int place);     /* (new function) */
+/* (parity plan S4) A button's pictures, each w by h pixels (00RRGGBBh, the app's: kept, not copied; a pixel whose top
+   bit is set, as GFX_NONE's, is clear: not drawn, and not hit by GUI_SHAPE_PICTURE): normal (NULL: none, the others
+   with it), hot (the pointer over it), pressed (held down, or a toggle checked) and off (disabled). Each of the last
+   three NULL is made from normal: hot as normal, pressed moved a pixel right and down (as its text is), off its shape
+   in the theme's dim colour (gui_draw_icon_dim's way). Pictures are kept under a contrast theme (they are what the
+   button says, not its ground). 0, or -1 for a size it can't have (1 to 16384). */
+int gui_style_button_pictures(struct gui_style *s, const unsigned *normal, const unsigned *hot, const unsigned *pressed,
+                              const unsigned *off, int w, int h);       /* (new function) */
 
 /* ---- containers */
 struct gui_widget *gui_vbox(struct gui_widget *parent, int gap, int pad);
@@ -480,7 +524,8 @@ void gui_label_box(struct gui_widget *w, int on);      /* drawn in a white box, 
 struct gui_widget *gui_button(struct gui_widget *parent, const char *text, void (*on)(struct gui_widget *, int), int id);
 struct gui_widget *gui_check(struct gui_widget *parent, const char *text, int on);
 struct gui_widget *gui_radio(struct gui_widget *parent, const char *text, struct gui_widget *first_of_group);
-int gui_checked(struct gui_widget *w);
+int gui_checked(struct gui_widget *w);         /* a check box's or radio button's; (parity plan S4) a button's, a
+                                           toggle's (GUI_BTN_TOGGLE) */
 void gui_set_checked(struct gui_widget *w, int on);
 struct gui_widget *gui_progress(struct gui_widget *parent, int max);
 void gui_progress_set(struct gui_widget *w, int value, int max);

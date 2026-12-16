@@ -67,6 +67,9 @@ struct gui_ext {
                                            (64 pixels or more a side), or NULL */
     unsigned pic_key;                   /* ... made from the picture gui_style_picture gave that key ... */
     int pic_w, pic_h;                   /* ... for a ground this size (a block: the block's) */
+    unsigned char shape;                /* (S4, while edged) its style's shape (GUI_SHAPE_): hit_edged asks it */
+    struct gfx_rect shown;              /* (S4, a button with GUI_SHAPE_PICTURE) where its class last drew its
+                                           picture: what the mouse hits */
     void (*left)(struct gui_widget *w); /* (G2, a grid's editor) told as the keyboard leaves it (gui_check_left) */
     struct gui_binder *bind;            /* (B1) the binder w is bound in (bind.c: its bindings there are w's), or NULL */
     struct gui_binder *binders;         /* (B1, a window's root's) its window's binders, freed with it */
@@ -174,6 +177,26 @@ struct gui_pic {
 int gui_style_pic(const struct gui_widget *w, struct gui_pic *p);
 void gui_picture_draw(struct gui_widget *w, struct gfx_surface *s, const struct gfx_rect *clip);
 void gui_picture_forget(struct gui_widget *w);
+/* (S4) A button's look from its style (style.c's gui_style_btn: 1 if its style has a look, a shape or a picture),
+   drawn and measured by btnlook.c for the button class (basic.c), whose state it is told. */
+struct gui_btnlook {
+    int look, shape, place;                     /* GUI_BTN_, GUI_SHAPE_, GUI_PLACE_ */
+    const unsigned *pic[4];                     /* normal (NULL: none), pointed at, pressed, off (NULL: made from
+                                                   normal) */
+    int pw, ph;
+};
+int gui_style_btn(const struct gui_widget *w, struct gui_btnlook *b);
+#define GUI_BS_PRESSED 1                        /* (gui_btnlook_draw's state) held down, the pointer on it */
+#define GUI_BS_HOT     2                        /* the pointer over it */
+#define GUI_BS_CHECKED 4                        /* (a toggle) checked */
+void gui_btnlook_measure(struct gui_widget *w, const struct gui_btnlook *b, int *pw, int *ph);
+void gui_btnlook_draw(struct gui_widget *w, struct gfx_surface *s, const struct gui_btnlook *b, int state);
+int gui_btnlook_hot(const struct gui_btnlook *b);      /* its look changes as the pointer comes and goes */
+/* (S4) Shapes: row y's span [*a, *b) of shape (GUI_SHAPE_ROUNDED, _ROUND; else the whole row) in a w by h rectangle
+   (empty: *a == *b); x, y in r's shape; (edged) x, y in w's whole and its shape (hit_edged's, the button's). */
+void gui_shape_span(int shape, int w, int h, int y, int *a, int *b);
+int gui_shape_has(int shape, const struct gfx_rect *r, int x, int y);
+int gui_style_in(const struct gui_widget *w, int x, int y);
 struct gui_style_stats {                        /* (the host tests': tests/host/style_test.c) */
     unsigned entered;                           /* styled widgets' scopes put in force */
     unsigned pushed;                            /* entries pushed for styles (a widget's, its children's ambient) */

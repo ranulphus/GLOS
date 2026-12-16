@@ -41,7 +41,13 @@
  * (S3) A background picture: the app's pixels (kept) and a layout, the widget's own as the edges are. core.c's
  * draw_styled draws it in the ground before the class (picture.c: gui_picture_draw, a scaled copy kept in the
  * widget's record), and GUI_CLEAR tells the class to leave its ground to it. A contrast theme gives it way. A change
- * draws again only: a picture sizes nothing. */
+ * draws again only: a picture sizes nothing.
+ *
+ * (S4) The bevel, a theme's field, is written by a scope as the colours are and inherited as the font is (a panel's
+ * buttons flat). A button's look, shape and pictures are the widget's own: the button class reads them here
+ * (gui_style_btn) and btnlook.c draws them. A shape is hit-testing too: gui_style_inset marks a shaped widget edged
+ * (its whole kept, its border given way to the shape), so core.c's hit_edged asks gui_style_in, and struct gui_class
+ * is untouched. */
 #include <stdio.h>
 
 #include "guiint.h"
@@ -61,6 +67,10 @@ struct gui_style {
     int pw, ph;                         /* (S3) its size */
     int layout;                         /* (S3) GUI_PIC_ */
     unsigned pkey;                      /* (S3) the key its gui_style_picture was given (copies made from it) */
+    signed char bevel;                  /* (S4) GLOS_BEVEL_, or GUI_BEVEL_THEME (-1): the theme's. Inherited */
+    unsigned char look, shape, place;   /* (S4) a button's: GUI_BTN_, GUI_SHAPE_, GUI_PLACE_ */
+    const unsigned *bpic[4];            /* (S4) its pictures (the app's, kept): normal, pointed at, pressed, off */
+    int bpw, bph;                       /* (S4) their size */
 };
 
 #define INHERITED ((1u << GLOS_ROLE_FACE) | (1u << GLOS_ROLE_FACE_TEXT) | (1u << GLOS_ROLE_DIM))
@@ -75,6 +85,7 @@ static struct {
     struct {
         const struct gui_widget *w;     /* whose (compared, never followed: it may be gone); NULL for a base entry */
         unsigned char kind, font;       /* E_; 1: the fonts saved, fsave[] */
+        signed char bevel;              /* (S4) the bevel it wrote over (GLOS_BEVEL_), or -1: none written */
         unsigned short at;              /* its saved colours: pool[at ...], one per bit of mask */
         unsigned mask;
     } e[DEPTH];
@@ -145,11 +156,11 @@ static int room(unsigned entries, unsigned colours, unsigned fonts)  /* (the bas
     return S.n + entries <= DEPTH - 1 && S.np + colours <= POOL - GLOS_ROLES && S.nf + fonts <= FONTS - 1;
 }
 
-static void push(const struct gui_widget *w, const struct gui_style *s, int kind, unsigned mask)
+static void push(const struct gui_widget *w, const struct gui_style *s, int kind, unsigned mask, int bevel)
 {
     unsigned v[GLOS_ROLES], r;
     int font = kind != E_BASE ? s->font : S.nf > 0;
-    if (!mask && !font)
+    if (!mask && !font && bevel < 0)
         return;
     first_thread();
     if (!base_set && !S.n) {                    /* (the first scope: gui_theme is the theme's until it is written) */
@@ -170,6 +181,9 @@ static void push(const struct gui_widget *w, const struct gui_style *s, int kind
     lock(1);
     S.e[S.n].w = w, S.e[S.n].kind = (unsigned char)kind, S.e[S.n].font = (unsigned char)font;
     S.e[S.n].at = (unsigned short)S.np, S.e[S.n].mask = mask;
+    S.e[S.n].bevel = (signed char)(bevel >= 0 ? gui_theme.bevel : -1);
+    if (bevel >= 0)
+        gui_theme.bevel = bevel;
     for (r = 0; r < GLOS_ROLES; r++)
         if (mask & 1u << r) {
             S.pool[S.np++] = gui_theme.colour[r];
@@ -199,6 +213,8 @@ static void pop(void)
     S.n--;
     if (S.e[S.n].font)
         gui_fonts_load(&S.fsave[--S.nf]);
+    if (S.e[S.n].bevel >= 0)
+        gui_theme.bevel = S.e[S.n].bevel;
     for (r = 0, k = S.e[S.n].at; r < GLOS_ROLES; r++)
         if (S.e[S.n].mask & 1u << r)
             gui_theme.colour[r] = S.pool[k++];
@@ -209,20 +225,24 @@ static void pop(void)
 
 static int base_on_top(void) { return !S.n || S.e[S.n - 1].kind == E_BASE; }
 
-/* The base look written over every field the entries below wrote (gui_theme.colour's, the fonts). */
+/* The base look written over every field the entries below wrote (gui_theme.colour's, the fonts, the bevel). */
 static void push_base(void)
 {
     unsigned m = 0, i;
+    int bevel = -1;
     if (base_on_top())
         return;
-    for (i = 0; i < S.n; i++)
+    for (i = 0; i < S.n; i++) {
         m |= S.e[i].mask;
+        if (S.e[i].bevel >= 0)
+            bevel = base.bevel;
+    }
     gui_style_stats.base++;
-    push(NULL, NULL, E_BASE, m);
+    push(NULL, NULL, E_BASE, m, bevel);
     if (S.n && S.e[S.n - 1].kind != E_BASE) {   /* (nothing to write: an empty entry all the same, so that the base
                                                    is known to be in force) */
         S.e[S.n].w = NULL, S.e[S.n].kind = E_BASE, S.e[S.n].font = 0, S.e[S.n].at = (unsigned short)S.np;
-        S.e[S.n].mask = 0;
+        S.e[S.n].mask = 0, S.e[S.n].bevel = -1;
         S.n++;
         live();
     }
@@ -256,7 +276,8 @@ void gui_scope_enter(struct gui_widget *w, struct gui_scope *f)
                                                    parents' ambient parts first, up to the scope in force if it is
                                                    one of them; else from the base */
         for (p = w->parent; p && p != S.at; p = p->parent)
-            if (p->ext && p->ext->style && mask_of(p->ext->style, E_AMBIENT) | p->ext->style->font) {
+            if (p->ext && p->ext->style
+                && (mask_of(p->ext->style, E_AMBIENT) | p->ext->style->font || p->ext->style->bevel >= 0)) {
                 if (nc == DEPTH) {
                     nc = DEPTH + 1;
                     break;
@@ -282,9 +303,10 @@ void gui_scope_enter(struct gui_widget *w, struct gui_scope *f)
     if (base_needed)
         push_base();
     while (nc--)
-        push(chain[nc], chain[nc]->ext->style, E_AMBIENT, mask_of(chain[nc]->ext->style, E_AMBIENT));
+        push(chain[nc], chain[nc]->ext->style, E_AMBIENT, mask_of(chain[nc]->ext->style, E_AMBIENT),
+             chain[nc]->ext->style->bevel);
     if (s)
-        push(w, s, E_FULL, mask_of(s, E_FULL));
+        push(w, s, E_FULL, mask_of(s, E_FULL), s->bevel);
     S.at = w;
 }
 
@@ -298,7 +320,7 @@ void gui_scope_children(struct gui_widget *w, struct gui_scope *f)
     if (!(m & ~INHERITED))                      /* (all of it inherited: as it is) */
         return;
     pop();
-    push(w, s, E_AMBIENT, mask_of(s, E_AMBIENT));
+    push(w, s, E_AMBIENT, mask_of(s, E_AMBIENT), s->bevel);
 }
 
 void gui_scope_base(struct gui_scope *f)
@@ -336,6 +358,11 @@ void gui_style_rebase(void)
             }
     if (S.nf)
         gui_fonts_base(&S.fsave[0]);            /* (none kept: left as it was) */
+    for (i = 0; i < S.n; i++)                   /* (S4: the lowest bevel saved) */
+        if (S.e[i].bevel >= 0) {
+            S.e[i].bevel = (signed char)base.bevel;
+            break;
+        }
     lock(0);
     if (S.n)                                    /* (laid out and drawn again in the new theme by gui_step; styles that
                                                    name roles follow it) */
@@ -350,6 +377,7 @@ struct gui_style *gui_style_new(void)
     if (s) {
         s->refs = 1;
         s->face = GUI_FONT_THEME;
+        s->bevel = GUI_BEVEL_THEME;
     }
     return s;
 }
@@ -446,28 +474,38 @@ int gui_style_transparent(struct gui_style *s, int on)
     return 0;
 }
 
+/* Its border's width: (S4) none for a shape other than the rectangle, whose edge is the shape's. */
+static int border_w(const struct gui_style *s)
+{
+    if (s->shape != GUI_SHAPE_RECT)
+        return 0;
+    return s->border == GUI_BORDER_LINE ? 1 : s->border >= GUI_BORDER_SUNKEN ? 2 : 0;
+}
+
 /* (core.c's gui_measure) w's border and padding added to its class's size. */
 void gui_style_grow(const struct gui_widget *w, int *pw, int *ph)
 {
     const struct gui_style *s = w->ext->style;
-    int bw = s->border == GUI_BORDER_LINE ? 1 : s->border >= GUI_BORDER_SUNKEN ? 2 : 0;
+    int bw = border_w(s);
     *pw += 2 * bw + s->pad[0] + s->pad[2];
     *ph += 2 * bw + s->pad[1] + s->pad[3];
 }
 
 /* (core.c's gui_place, w->r just placed) w->r made what is inside w's border and padding, its whole kept in ext
-   (`edged`); or nothing, w having neither. */
+   (`edged`); or nothing, w having neither. (S4) A shaped widget is edged too, its whole its own and hit by its shape
+   (hit_edged asks gui_style_in); its border gives way to the shape. */
 void gui_style_inset(struct gui_widget *w)
 {
     const struct gui_style *s = w->ext->style;
     struct gui_ext *e = w->ext;
-    int bw = s->border == GUI_BORDER_LINE ? 1 : s->border >= GUI_BORDER_SUNKEN ? 2 : 0;
+    int bw = border_w(s);
     int l = bw + s->pad[0], t = bw + s->pad[1], r = bw + s->pad[2], b = bw + s->pad[3];
-    e->edged = s->border != GUI_BORDER_THEME || l || t || r || b;
+    e->shape = s->shape;
+    e->edged = s->shape || s->border != GUI_BORDER_THEME || l || t || r || b;
     if (!e->edged)
         return;
     e->outer = w->r;
-    e->border = s->border, e->bw = (unsigned char)bw;
+    e->border = s->shape ? GUI_BORDER_THEME : s->border, e->bw = (unsigned char)bw;
     w->r.x += l, w->r.y += t;
     w->r.w = w->r.w - l - r > 0 ? w->r.w - l - r : 0;
     w->r.h = w->r.h - t - b > 0 ? w->r.h - t - b : 0;
@@ -543,6 +581,86 @@ void gui_style_border_draw(const struct gui_widget *w, struct gfx_surface *s)
     }
 }
 
+/* (S4) The bevel: the theme's field (GLOS_BEVEL_), written by a scope and inherited (the buttons, spin boxes and
+   sliders inside drawn with it); GUI_BEVEL_THEME the theme's again. */
+int gui_style_bevel(struct gui_style *s, int bevel)
+{
+    if (!s || bevel < GUI_BEVEL_THEME || bevel > GLOS_BEVEL_DEEP)
+        return -1;
+    s->bevel = (signed char)bevel;
+    changed(s, 0);                              /* (drawn again: a bevel sizes nothing) */
+    return 0;
+}
+
+/* (S4) A button's look, shape and its picture's place: the widget's own. Laid out again (a picture look, a round
+   shape and the place size it). */
+int gui_style_button(struct gui_style *s, int look, int shape, int place)
+{
+    if (!s || look < GUI_BTN_THEME || look > GUI_BTN_PICTURE || shape < GUI_SHAPE_RECT || shape > GUI_SHAPE_PICTURE
+        || place < GUI_PLACE_BESIDE || place > GUI_PLACE_ALONE)
+        return -1;
+    s->look = (unsigned char)look, s->shape = (unsigned char)shape, s->place = (unsigned char)place;
+    changed(s, 1);
+    return 0;
+}
+
+/* (S4) A button's pictures, the app's (kept): normal (NULL: none), pointed at, pressed, off (NULL: made from
+   normal). */
+int gui_style_button_pictures(struct gui_style *s, const unsigned *normal, const unsigned *hot, const unsigned *pressed,
+                              const unsigned *off, int w, int h)
+{
+    if (!s || (normal && (w < 1 || h < 1 || w > 16384 || h > 16384)))
+        return -1;
+    s->bpic[0] = normal;
+    s->bpic[1] = normal ? hot : NULL, s->bpic[2] = normal ? pressed : NULL, s->bpic[3] = normal ? off : NULL;
+    s->bpw = normal ? w : 0, s->bph = normal ? h : 0;
+    changed(s, 1);                              /* (a picture sizes a button) */
+    return 0;
+}
+
+/* (basic.c's button class, w styled) Its look from its style: 1 if it has one of S4's (a look, a shape, a picture),
+   b filled; 0, drawn and measured as without (its colours, font and edges still its style's). */
+int gui_style_btn(const struct gui_widget *w, struct gui_btnlook *b)
+{
+    const struct gui_style *s = w->ext->style;
+    int i;
+    if (!s || (!s->look && !s->shape && !s->bpic[0]))
+        return 0;
+    b->look = s->look, b->shape = s->shape, b->place = s->place;
+    for (i = 0; i < 4; i++)
+        b->pic[i] = s->bpic[i];
+    b->pw = s->bpw, b->ph = s->bph;
+    return 1;
+}
+
+/* (S4) Inside a shape: x, y in the rectangle r's shape (GUI_SHAPE_ROUNDED, _ROUND; the rest: r itself). */
+int gui_shape_has(int shape, const struct gfx_rect *r, int x, int y)
+{
+    int a, b;
+    if (x < r->x || y < r->y || x >= r->x + r->w || y >= r->y + r->h)
+        return 0;
+    if (shape != GUI_SHAPE_ROUNDED && shape != GUI_SHAPE_ROUND)
+        return 1;
+    gui_shape_span(shape, r->w, r->h, y - r->y, &a, &b);
+    return x - r->x >= a && x - r->x < b;
+}
+
+/* (core.c's hit_edged, basic.c's button; w edged) x, y in w's whole and, (S4) shaped, in its shape: its rounded
+   rectangle or ellipse, or (GUI_SHAPE_PICTURE) a pixel of its picture that isn't clear where its class last drew it
+   (ext's `shown`, the picture's size then: a widget no button drew, or with no picture, is its rectangle). */
+int gui_style_in(const struct gui_widget *w, int x, int y)
+{
+    const struct gui_ext *e = w->ext;
+    const struct gui_style *s = e->style;
+    if (!gui_shape_has(e->shape, &e->outer, x, y))
+        return 0;
+    if (e->shape != GUI_SHAPE_PICTURE || !s || !s->bpic[0] || e->shown.w != s->bpw || e->shown.h != s->bph)
+        return 1;
+    if (x < e->shown.x || y < e->shown.y || x >= e->shown.x + e->shown.w || y >= e->shown.y + e->shown.h)
+        return 0;
+    return !(s->bpic[0][(y - e->shown.y) * s->bpw + (x - e->shown.x)] & 0x80000000u);
+}
+
 void gui_set_style(struct gui_widget *w, struct gui_style *s)
 {
     struct gui_ext *e = s || w->ext ? gui_ext_of(w) : NULL;
@@ -555,7 +673,8 @@ void gui_set_style(struct gui_widget *w, struct gui_style *s)
     gui_picture_forget(w);                      /* (S3: a copy of its old style's picture) */
     e->style = s;
     e->gen = s ? s->gen : 0;
-    e->edged = 0;                               /* (its edges again at the layout: w->r its whole till then) */
+    e->edged = e->shape = 0;                    /* (its edges and shape again at the layout: w->r its whole till
+                                                   then) */
     live();
     if (w->win)
         gui_relayout(w->win);
@@ -589,7 +708,7 @@ void gui_style_drop(struct gui_widget *w)
     if (w->ext && w->ext->style) {
         gui_style_unref(w->ext->style);
         w->ext->style = NULL;
-        w->ext->edged = 0;
+        w->ext->edged = w->ext->shape = 0;
         S.styled--;
         live();
     }
