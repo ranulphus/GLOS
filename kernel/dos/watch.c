@@ -76,6 +76,48 @@ int watch_add_file(void *app, const char *dir, const char *file, u32 *id)
     return GLOS_E_MEMORY;
 }
 
+/* (2.35, U7) A watch of the removable drives coming and going (WATCH's "*:"): told by watch_drive_event, never by
+   the folders' marks. */
+int watch_add_drives(void *app, u32 *id)
+{
+    u32 i, f = irq_save();
+    for (i = 0; i < WATCHES; i++)
+        if (!w[i].app) {
+            w[i].app = app;
+            w[i].id = next_id++;
+            memset(w[i].dir, 0, sizeof w[i].dir);
+            w[i].dir[0] = '*', w[i].dir[1] = ':';
+            w[i].file[0] = 0;
+            w[i].due = 0;
+            *id = w[i].id;
+            irq_restore(f);
+            return 0;
+        }
+    irq_restore(f);
+    return GLOS_E_MEMORY;
+}
+
+/* (2.35, U7) A removable drive came, went or was put away (kernel/vm/vdos.c): every "*:" watch told at once. */
+void watch_drive_event(unsigned what, unsigned letter, unsigned slot, unsigned lost, unsigned letters)
+{
+    struct { void *app; u32 id; } to[WATCHES];
+    u32 i, n = 0, f = irq_save();
+    for (i = 0; i < WATCHES; i++)
+        if (w[i].app && w[i].dir[0] == '*') {
+            to[n].app = w[i].app;
+            to[n++].id = w[i].id;
+        }
+    irq_restore(f);
+    for (i = 0; i < n; i++) {
+        struct kevent e;
+        memset(&e, 0, sizeof e);
+        e.type = KEV_DRIVE;
+        e.key = to[i].id;
+        e.ch = what, e.x = (int)letter, e.y = (int)slot, e.down = lost, e.mods = letters;
+        app_event(to[i].app, &e);
+    }
+}
+
 int watch_remove(void *app, u32 id)
 {
     u32 i, f = irq_save();
@@ -106,7 +148,7 @@ void watch_drive(char letter)
     u32 i, f = irq_save();
     letter = up(letter);
     for (i = 0; i < WATCHES; i++)
-        if (w[i].app && (!letter || w[i].dir[0] == letter)) {
+        if (w[i].app && w[i].dir[0] != '*' && (!letter || w[i].dir[0] == letter)) {
             w[i].due = 1;
             any_due = 1;
         }
@@ -137,7 +179,7 @@ void watch_path(const char *path)
     }
     f = irq_save();
     for (i = 0; i < WATCHES; i++)
-        if (w[i].app && (all || (!strcmp(w[i].dir, p) && (!w[i].file[0] || !strcmp(w[i].file, name))))) {
+        if (w[i].app && w[i].dir[0] != '*' && (all || (!strcmp(w[i].dir, p) && (!w[i].file[0] || !strcmp(w[i].file, name))))) {
             w[i].due = 1;
             any_due = 1;
         }

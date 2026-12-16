@@ -15,6 +15,10 @@ int vdos_current_folder(char *out, u32 room);   /* (N6g.5) the system VM's drive
 int vdos_drives_up(void);               /* 1 once its drives are mounted (its first DOS call): kfile.c */
 void vdos_idle_flush(void);               /* (U7) the VM at its idle: volumes' writes left for later out when due
                                          (a removable drive's a second after its last write) */
+struct glos_sys_drive;
+struct glos_sys_open;
+u32 vdos_drive_records(struct glos_sys_drive *o, u32 max);  /* (U7, API 2.35) SYS STAT's DRIVES */
+u32 vdos_open_records(struct glos_sys_open *o, u32 max);    /* ... and OPEN_FILES */
 /* INT n (20h, 21h): ret the program's return address, at the INT's own (a call made again after a wait),
    via_arpl when it came through the vector (a far call). */
 void vdos_int(struct trapframe *tf, u8 n, u32 ret, u32 at, int via_arpl);

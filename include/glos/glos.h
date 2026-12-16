@@ -162,6 +162,8 @@ int glos_fs_list(glos_handle *listing, const char *path, void *buf, unsigned roo
    (attr GLOS_FA_NONE: no such file). */
 int glos_fs_info(const char *paths, unsigned count, void *buf, unsigned room, unsigned flags);
 int glos_fs_drives(unsigned drive, struct glos_fs_drive *out, unsigned room, unsigned *count);  /* drive 0: all */
+int glos_fs_drive(unsigned op, unsigned letter, unsigned slot, unsigned *letters);  /* (2.35) GLOS_DRIVE_EJECT, _UNMOUNT
+                                                   (letter), _MOUNT (slot: letters back) */
 glos_handle glos_fs_watch(const char *path);            /* GLOS_EV_FS when the folder or the file changes; 0 if
                                                            refused */
 int glos_fs_sectors(struct glos_fs_sectors *s);         /* (size set here) */

@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include "glos/bootinfo.h"
+#include "glos/api.h"
 #include "agent.h"
 #include "app.h"
 #include "arch.h"
@@ -33,6 +34,7 @@
 #include "../ndos/path.h"
 #include "cache.h"
 #include "vdos.h"
+#include "sched.h"
 #include "cdrom.h"
 #include "mscdex.h"
 #include "ndm.h"
@@ -51,6 +53,20 @@ static struct dos_m *vdm;
 static struct ata_dev *cdev;
 static unsigned long cbase;
 static int ready, mounted, unanswered;
+
+/* (U7, API 2.35) the register of open handles: below, "who holds each file open" */
+#define OPENS 96
+
+struct open_rec {
+    struct fsv_file *f;                         /* 0: free */
+    struct fsv_vol *v;
+    u32 app, machine, mode;
+    char holder[16];
+    char path[128];
+};
+static struct open_rec *opens;                  /* (vdos_init's: OPENS of them) */
+static void file_opened(struct fsv_file *f, const char *path);
+static void file_closed(struct fsv_file *f);
 static volatile int drives_up;                 /* C: and the rest mounted (mount_c done) */
 
 static void vd_window(void);
@@ -1059,6 +1075,11 @@ int vdos_init(struct bootinfo *bi)
     old09 = vec(0x09);
     set_vec(0x09, arpl[V09]);                   /* (the layout's, in front of the BIOS's handler: vkeyb.c) */
     set_vec(0x2F, arpl[V21] + 2 * NV);          /* (INT 2Fh's chain ends here: GLOS's int2f_hook answers before it) */
+    if ((opens = kmalloc(OPENS * sizeof *opens)) != 0) {   /* (U7, 2.35: who holds each file open) */
+        memset(opens, 0, OPENS * sizeof *opens);
+        fsv_closed = file_closed;
+        fsv_opened = file_opened;
+    }
     ready = 1;
     kprintf("GLOS-NATIVE step=dos psp=%04x top=%04x tables=%05x sda=%05x lol=%05x\n", psp, top,
             (u32)(vd.lay.sda - 0x70 - 0x26), (u32)vd.lay.sda, (u32)vd.lay.lol);
@@ -1519,10 +1540,13 @@ struct xdisk {
     int unmounted;                              /* (U7: its volumes given up by UNMOUNT or EJECT, the device still here:
                                                    MOUNT n mounts them again) */
     int pins;                                   /* (U7) flush_due writing a volume of it out: not dropped meanwhile */
+    char device[24];                            /* (U7, API 2.35) the device it is on ("usb1:2"), "" not known */
     unsigned unclean;                           /* (U7) its volumes (bit k) whose FAT said, when mounted, that it was not
                                                    put away cleanly (taken out while written): CHKDSK checks it */
     unsigned long sectors;
-    void (*eject)(void *ctx);                   /* (U7: the device told it may go: a stick's START STOP UNIT; 0 none) */
+    void (*eject)(void *ctx, int load);         /* (U7: the device told it may go, load 0: a stick's START STOP UNIT;
+                                                   load 1: its medium loaded again before MOUNT n; 0 none) */
+    int ejected;                                /* (U7) EJECT told the device: MOUNT n loads it first */
     unsigned char *ra;                          /* (U6) XD_RA sectors read ahead (0: none), from ra_lba, ra_n of them */
     unsigned long ra_lba, next_lba;             /* (next_lba: where the last read ended: a read there is sequential) */
     unsigned ra_n;
@@ -1721,6 +1745,7 @@ static struct fsv_vol *xd_here(int drive)
 }
 
 static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room);
+static u32 xd_letters(const struct xdisk *x, unsigned *first);
 
 static int xd_scan_read(void *ctx, unsigned long lba, unsigned char *sector)
 {
@@ -1803,9 +1828,31 @@ static int xd_mount(struct xdisk *x, int i, char *msg, unsigned room)
         got++;
     }
     kprintf("GLOS-DISK xdisk attach slot=%d sectors=%u volumes=%d letters=%d\n", i, (u32)x->sectors, n, got);
-    if (got)
+    if (got) {
+        unsigned first;
+        u32 mask = xd_letters(x, &first);
         ksnprintf(msg + at, room - (unsigned)at, "\n");
+        watch_drive_event(GLOS_DRV_CAME, first, (unsigned)i + 1, 0, mask);     /* (U7, 2.35) */
+        for (k = 0; k < x->nv; k++)
+            if (x->unclean >> k & 1)
+                watch_drive_event(GLOS_DRV_UNCLEAN, (unsigned)('A' + x->letter[k]), (unsigned)i + 1, 0, mask);
+    }
     return got;
+}
+
+/* (U7, 2.35) x's letters (bit 0 A:), its first, its slot (1 up): for GLOS_EV_DRIVE. */
+static u32 xd_letters(const struct xdisk *x, unsigned *first)
+{
+    u32 m = 0;
+    int k;
+    *first = 0;
+    for (k = 0; k < x->nv; k++)
+        if (x->v[k] && x->letter[k] >= 0) {
+            m |= 1u << x->letter[k];
+            if (!*first)
+                *first = (unsigned)('A' + x->letter[k]);
+        }
+    return m;
 }
 
 static struct xdisk *xd_of(void *ctx)
@@ -1856,9 +1903,19 @@ void vdos_disk_gone(void *ctx)
         return;
     kprintf("GLOS-DISK xdisk gone%s\n", x->unmounted ? " unmounted" : "");
     if (x->unmounted) {                         /* (U7: taken out after EJECT or UNMOUNT: nothing to lose) */
+        watch_drive_event(GLOS_DRV_WENT, 0, (unsigned)(x - xd) + 1, 0, 0);       /* (2.35) */
         x->used = 0;
         xd_free_ra(x);
         return;
+    }
+    {                                           /* (2.35) PULLED: lost if writes were held back or files open */
+        unsigned first;
+        u32 mask = xd_letters(x, &first), lost = 0;
+        int k;
+        for (k = 0; k < x->nv; k++)
+            if (x->v[k] && (fsv_dirty(&x->v[k]->v) || xd_open_files(x->v[k])))
+                lost = 1;
+        watch_drive_event(GLOS_DRV_PULLED, first, (unsigned)(x - xd) + 1, lost, mask);
     }
     x->gone = 1;
     xd_sweep(x);
@@ -1869,7 +1926,204 @@ void vdos_disk_gone(void *ctx)
    free their letters, refused while a program has a file open on one; the device stays known, unmounted, until it
    goes (MOUNT n mounts it again). EJECT then tells the device it may go (its driver's eject: a stick's START STOP
    UNIT), and a CD's EJECT opens its tray as glos cdrom eject does. MOUNT lists the devices. */
-void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx))
+/* ---- (U7, API 2.35) who holds each file open, and the drives as SYS STAT's records
+
+   fsv tells of each handle opened and closed (fsv_opened, fsv_closed): kept here with who opened it (a machine's
+   program and its app; the system VM's DOS; GLOS's own threads by name, SFTP's worker as "SFTP") and the path as it
+   was opened, for OPEN_FILES and EJECT's refusal. OPENS of them at most: past that a handle is not listed (DRIVES'
+   open_files counts from the volume's own handles all the same). Interrupts off while the table is changed. */
+
+static void open_who(struct open_rec *o)
+{
+    struct thread *t = current;
+    o->app = o->machine = 0;
+    if (t->user == TU_NDOS && t->ctx) {
+        struct app *a = ndm_app(t->ctx);
+        o->machine = ndm_id((const struct ndm *)t->ctx);
+        o->app = a ? app_id(a) : 0;
+        ksnprintf(o->holder, sizeof o->holder, "%s", ndm_prog(t->ctx));
+    } else if (t == vm.thread) {
+        ksnprintf(o->holder, sizeof o->holder, "DOS");
+    } else {
+        ksnprintf(o->holder, sizeof o->holder, "%s", strcmp(t->name, "dosnat") ? t->name : "SFTP");
+    }
+}
+
+static void file_opened(struct fsv_file *f, const char *path)
+{
+    struct open_rec one;
+    u32 fl;
+    int i, at = -1;
+    size_t n;
+
+    if (!opens)
+        return;
+    memset(&one, 0, sizeof one);
+    one.f = f, one.v = f->v;
+    one.mode = (f->access == FSV_READ ? GLOS_OPEN_READ : 0) | (f->access != FSV_READ ? GLOS_OPEN_WRITE : 0)
+               | (f->access == FSV_RW ? GLOS_OPEN_READ : 0);
+    open_who(&one);
+    n = strlen(path);
+    if (n < sizeof one.path)
+        memcpy(one.path, path, n + 1);
+    else {                                      /* (cut, "..." at its end) */
+        memcpy(one.path, path, sizeof one.path - 4);
+        memcpy(one.path + sizeof one.path - 4, "...", 4);
+    }
+    fl = irq_save();
+    for (i = 0; i < OPENS; i++) {
+        if (opens[i].f == f)                    /* (a handle used again without a close told: the old one gone) */
+            opens[i].f = 0;
+        if (!opens[i].f && at < 0)
+            at = i;
+    }
+    if (at >= 0)
+        opens[at] = one;
+    irq_restore(fl);
+}
+
+static void file_closed(struct fsv_file *f)
+{
+    u32 fl;
+    int i;
+
+    if (!opens)
+        return;
+    fl = irq_save();
+    for (i = 0; i < OPENS; i++)
+        if (opens[i].f == f)
+            opens[i].f = 0;
+    irq_restore(fl);
+}
+
+static int letter_of_vol(const struct fsv_vol *v)
+{
+    int l;
+    for (l = 0; l < DOS_DRIVES; l++)
+        if (vd.vol[l] == v)
+            return l;
+    return -1;
+}
+
+/* OPEN_FILES: a record for each handle the table has, its drive's letter put before its path. */
+u32 vdos_open_records(struct glos_sys_open *o, u32 max)
+{
+    u32 n = 0, fl;
+    int i;
+
+    if (!opens)
+        return 0;
+    for (i = 0; i < OPENS && n < max; i++) {
+        struct open_rec r;
+        int l;
+        fl = irq_save();
+        r = opens[i];
+        irq_restore(fl);
+        if (!r.f || (l = letter_of_vol(r.v)) < 0)
+            continue;
+        memset(&o[n], 0, sizeof o[n]);
+        o[n].size = sizeof o[n];
+        o[n].drive = (unsigned)('A' + l);
+        o[n].app = r.app, o[n].machine = r.machine, o[n].mode = r.mode;
+        memcpy(o[n].holder, r.holder, sizeof o[n].holder);
+        ksnprintf(o[n].path, sizeof o[n].path, "%c:%s%s", 'A' + l, r.path[0] == '\\' ? "" : "\\", r.path);
+        n++;
+    }
+    return n;
+}
+
+static unsigned vol_handles(const struct fsv_vol *v)
+{
+    unsigned k = 0;
+    int i;
+    for (i = 0; i < FSV_NODES; i++)
+        k += v->node[i].refs > 0 ? (unsigned)v->node[i].refs : 0;
+    return k;
+}
+
+static void drive_sizes(struct glos_sys_drive *d, const struct fsv_vol *v)
+{
+    const struct fat_vol *fv = &v->fat;
+    d->total_kb = (unsigned)(fv->clusters * fv->spc / 2);
+    d->free_kb = fv->free_count == 0xFFFFFFFFUL ? 0xFFFFFFFFu : (unsigned)(fv->free_count * fv->spc / 2);
+    memcpy(d->label, fv->label, sizeof d->label);
+    d->label[sizeof d->label - 1] = 0;
+}
+
+/* DRIVES: a record for each letter GLOS's DOS has (A: to Z:), then one for each removable disk known but unmounted.
+   Nothing is read from a disk: a floppy's or a CD's details are given only while they are known already. */
+u32 vdos_drive_records(struct glos_sys_drive *o, u32 max)
+{
+    u32 n = 0;
+    int l, i, k;
+
+    if (!ready)
+        return 0;
+    for (l = 0; l < DOS_DRIVES && n < max; l++) {
+        struct glos_sys_drive *d = &o[n];
+        struct fsv_vol *v = vd.vol[l];
+        struct nvol *nv = (struct nvol *)v;
+        int cd = (int)(vd.cdrives >> l & 1), flopl = l < 2 && flop[l];
+
+        if (!v && !cd && !flopl)
+            continue;
+        memset(d, 0, sizeof *d);
+        d->size = sizeof *d;
+        d->letter = (unsigned)('A' + l);
+        d->total_kb = d->free_kb = 0xFFFFFFFFu;
+        if (cd) {
+            d->kind = GLOS_DRIVE_CD, d->bus = GLOS_BUS_IDE;
+            d->flags = GLOS_DRVS_REMOVABLE | GLOS_DRVS_EJECTABLE;
+        } else if (flopl && (!v || nv == flop[l])) {
+            d->kind = GLOS_DRIVE_FLOPPY, d->bus = GLOS_BUS_BIOS;
+            d->flags = GLOS_DRVS_REMOVABLE | GLOS_DRVS_LONG;
+            if (v && flop[l]->mounted) {
+                d->flags |= GLOS_DRVS_MOUNTED | (fsv_dirty(v) ? GLOS_DRVS_DIRTY : 0);
+                d->open_files = vol_handles(v);
+                drive_sizes(d, v);
+            }
+        } else {
+            struct xdisk *x = nv->x;
+            d->kind = GLOS_DRIVE_HARD;
+            d->bus = x ? (x->device[0] == 'u' ? GLOS_BUS_USB : GLOS_BUS_MEMORY) : nv->dev ? GLOS_BUS_IDE : GLOS_BUS_BIOS;
+            d->flags = GLOS_DRVS_MOUNTED | GLOS_DRVS_LONG | (fsv_dirty(v) ? GLOS_DRVS_DIRTY : 0)
+                       | (v->fat.was_dirty ? GLOS_DRVS_UNCLEAN : 0);
+            if (x) {
+                d->flags |= GLOS_DRVS_REMOVABLE | (x->eject ? GLOS_DRVS_EJECTABLE : 0);
+                d->slot = (unsigned)(x - xd) + 1;
+                ksnprintf(d->device, sizeof d->device, "%s", x->device);
+            }
+            d->open_files = vol_handles(v);
+            drive_sizes(d, v);
+        }
+        n++;
+    }
+    for (i = 0; i < XD_MAX && n < max; i++) {
+        struct glos_sys_drive *d = &o[n];
+        if (!xd[i].used || !xd[i].unmounted)
+            continue;
+        memset(d, 0, sizeof *d);
+        d->size = sizeof *d;
+        d->kind = GLOS_DRIVE_HARD;
+        d->bus = xd[i].device[0] == 'u' ? GLOS_BUS_USB : GLOS_BUS_MEMORY;
+        d->flags = GLOS_DRVS_REMOVABLE | (xd[i].eject ? GLOS_DRVS_EJECTABLE : 0);
+        d->slot = (unsigned)i + 1;
+        d->total_kb = (unsigned)(xd[i].sectors / 2), d->free_kb = 0xFFFFFFFFu;
+        ksnprintf(d->device, sizeof d->device, "%s", xd[i].device);
+        n++;
+    }
+    (void)k;
+    return n;
+}
+
+void vdos_disk_set_device(void *ctx, const char *id)
+{
+    struct xdisk *x = xd_of(ctx);
+    if (x)
+        ksnprintf(x->device, sizeof x->device, "%s", id);
+}
+
+void vdos_disk_set_eject(void *ctx, void (*fn)(void *ctx, int load))
 {
     struct xdisk *x = xd_of(ctx);
     if (x)
@@ -1892,31 +2146,34 @@ int vdos_disk_unmount(int l, int eject, char *msg, unsigned room)
 {
     struct xdisk *x;
     int slot = 0, k, u, at = 0;
+    unsigned safe_first = 0;
+    u32 safe_mask = 0;
     msg[0] = 0;
     if (!ready || l < 0 || l > 25) {
         ksnprintf(msg, room, "%s: a native GLOS's removable drives\n", eject ? "EJECT" : "UNMOUNT");
-        return -1;
+        return VDOS_DISK_REFUSED;
     }
     for (u = 0; u < 4; u++)
         if (cd_letter[u] == l) {
             if (eject)
                 return vdos_cd_eject(l, msg, room);
             ksnprintf(msg, room, "%c: is a CD drive: EJECT %c: takes its disc out\n", 'A' + l, 'A' + l);
-            return -1;
+            return VDOS_DISK_REFUSED;
         }
     if (!(x = xd_of_letter(l, &slot))) {
         ksnprintf(msg, room, vd.vol[l] ? "%c: is not a removable drive\n" : "%c: no such drive\n", 'A' + l);
-        return -1;
+        return vd.vol[l] ? VDOS_DISK_REFUSED : VDOS_DISK_NONE;
     }
     if (x->gone) {
         ksnprintf(msg, room, "%c: its device has gone\n", 'A' + l);
-        return -1;
+        return VDOS_DISK_NONE;
     }
     for (k = 0; k < x->nv; k++)
         if (x->v[k] && xd_open_files(x->v[k])) {
             ksnprintf(msg, room, "%c: a program has a file open on %c: (close it first)\n", 'A' + l, 'A' + x->letter[k]);
-            return -1;
+            return VDOS_DISK_BUSY;
         }
+    safe_mask = xd_letters(x, &safe_first);    /* (U7, 2.35: SAFE's, before the letters are given up) */
     for (;;) {                                  /* (U7: flush_due writing it out: done first; then none starts) */
         u32 f = irq_save();
         if (!x->pins) {
@@ -1937,9 +2194,12 @@ int vdos_disk_unmount(int l, int eject, char *msg, unsigned room)
     x->nv = 0;
     x->unmounted = 1;
     x->ra_n = 0;                                /* (U6: a card reader's card may change while it is unmounted) */
-    if (eject && x->eject)
-        x->eject(x->ctx);
+    if (eject && x->eject) {
+        x->eject(x->ctx, 0);
+        x->ejected = 1;
+    }
     kprintf("GLOS-DISK xdisk unmount slot=%d eject=%d\n", slot, eject);
+    watch_drive_event(GLOS_DRV_SAFE, safe_first, (unsigned)slot + 1, 0, safe_mask);     /* (U7, 2.35) */
     ksnprintf(msg + at, room - (unsigned)at, eject ? "can be taken out now\n" : "unmounted: MOUNT %d mounts it again\n",
               slot + 1);
     return 0;
@@ -1984,6 +2244,11 @@ int vdos_disk_mount(const char *arg, char *msg, unsigned room)
         ksnprintf(msg, room, "MOUNT %d: mounted already\n", i + 1);
         return -1;
     }
+    if (xd[i].ejected && xd[i].eject) {         /* (U7: a stick that honoured EJECT's LoEj answers "not ready"
+                                                   until its medium is loaded again: START STOP UNIT, LoEj and Start) */
+        xd[i].eject(xd[i].ctx, 1);
+        xd[i].ejected = 0;
+    }
     xd[i].unmounted = 0;
     n = xd_mount(&xd[i], i, msg, room);
     if (!n) {
@@ -1991,6 +2256,28 @@ int vdos_disk_mount(const char *arg, char *msg, unsigned room)
         ksnprintf(msg, room, "MOUNT %d: no FAT volume on it\n", i + 1);
         return -1;
     }
+    return 0;
+}
+
+/* (U7, API 2.35: FS DRIVE's MOUNT) The removable disk in slot (1 up) UNMOUNT or EJECT gave up mounted again, as
+   MOUNT n does: 0 and its letters (bit 0 A:), or VDOS_DISK_NONE (no such slot, or not unmounted), or
+   VDOS_DISK_REFUSED (no FAT volume on it, or not a native GLOS's). */
+int vdos_disk_mount_slot(int slot, u32 *letters)
+{
+    char msg[80], arg[4];
+    int i = slot - 1, k;
+
+    *letters = 0;
+    if (!ready)
+        return VDOS_DISK_REFUSED;
+    if (i < 0 || i >= XD_MAX || !xd[i].used || !xd[i].unmounted || xd[i].gone)
+        return VDOS_DISK_NONE;
+    arg[0] = ' ', arg[1] = (char)('1' + i), arg[2] = 0;
+    if (vdos_disk_mount(arg, msg, sizeof msg) != 0)
+        return VDOS_DISK_REFUSED;
+    for (k = 0; k < xd[i].nv; k++)
+        if (xd[i].v[k] && xd[i].letter[k] >= 0)
+            *letters |= 1u << xd[i].letter[k];
     return 0;
 }
 

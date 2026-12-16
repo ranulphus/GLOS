@@ -20,6 +20,7 @@
  *   APITEST present  (2.28) DRAW_PRESENT_BEGIN and END on a Matrox desktop
  *                  (GLOS_MACHINE_GPUWIN), and GLOS_GPU_RELEASE: its cases,
  *                  then done, exit code the failures. */
+#include <fcntl.h>
 #include <io.h>
 #include <pc.h>
 #include <unistd.h>
@@ -217,7 +218,7 @@ static void before(void)
           && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_WIN, 7))
           && GLOS_HAS(&v, GLOS_SHELL_SCHEDULE) && GLOS_HAS(&v, GLOS_SHELL_SHOW) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SHELL, 11))
           && GLOS_HAS(&v, GLOS_FS_SECTORS) && GLOS_HAS(&v, GLOS_FS_FORMAT) && GLOS_HAS(&v, GLOS_FS_DEFRAG)
-          && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 7))
+          && GLOS_HAS(&v, GLOS_FS_DRIVE) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_FS, 8))
           && GLOS_HAS(&v, GLOS_JOB_STATUS) && GLOS_HAS(&v, GLOS_JOB_SIZE) && GLOS_HAS(&v, GLOS_JOB_FRAME) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_JOB, 7))
           && GLOS_HAS(&v, GLOS_SYS_PROGRAMS) && GLOS_HAS(&v, GLOS_SYS_TERMINAL) && !GLOS_HAS(&v, GLOS_FN(GLOS_AREA_SYS, 5))
           && GLOS_HAS(&v, GLOS_AUDIO_IN) && GLOS_HAS(&v, GLOS_AUDIO_MIDI_OUT) && GLOS_HAS(&v, GLOS_AUDIO_DEVICES)
@@ -1905,6 +1906,53 @@ static void services_case(void)
           r, ns0, set, app, ns, w < 8 ? sv[w].state : 0, w < 8 ? sv[w].seq : 0);
 }
 
+/* (2.35, U7) SYS STAT's DRIVES: records walked by their size; C: a mounted hard disk of GLOS's DOS's with its sizes
+   known; every record's letter (or 0 with a slot) and flags such as they can be; too little room: GLOS_E_ROOM with
+   the count. OPEN_FILES: a file this program holds open listed with its path and access, gone after its close. FS
+   DRIVE: C: is no removable drive (REFUSED), slot 99 none (ARGUMENT); the removable drives' watch ("*:") taken and
+   closed. */
+static void drives_case(void)
+{
+    static struct glos_sys_drive dr[40];
+    static struct glos_sys_open op[96];
+    unsigned len = 0, n = 0, k, c_ok = 0, bad = 0, seen = 0, n2 = 0, letters = 0, seen_after = 0;
+    int r, r2, f;
+    glos_handle w;
+    r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        const struct glos_sys_drive *d = &dr[k];
+        if (d->size != sizeof *d || (d->letter && (d->letter < 'A' || d->letter > 'Z')) || (!d->letter && !d->slot)
+            || d->kind < GLOS_DRIVE_FLOPPY || d->kind > GLOS_DRIVE_RAM || d->label[sizeof d->label - 1]
+            || d->device[sizeof d->device - 1] || ((d->flags & GLOS_DRVS_EJECTABLE) && !(d->flags & GLOS_DRVS_REMOVABLE)))
+            bad++;
+        if (d->letter == 'C')
+            c_ok = d->kind == GLOS_DRIVE_HARD && (d->flags & GLOS_DRVS_MOUNTED) && !(d->flags & GLOS_DRVS_REMOVABLE)
+                   && d->total_kb && d->total_kb != 0xFFFFFFFFu && (d->bus == GLOS_BUS_IDE || d->bus == GLOS_BUS_BIOS);
+    }
+    r2 = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr[0], &len, &n2);
+    check("sys-drive-list", r == 0 && n >= 1 && len == n * sizeof dr[0] && c_ok && !bad && r2 == GLOS_E_ROOM && n2 == 1,
+          "r=%d count=%u c=%u bad=%u small=%d/%u", r, n, c_ok, bad, r2, n2);
+    f = open("C:\\OUT\\HELD.TXT", O_WRONLY | O_CREAT | O_TRUNC | O_BINARY, 0666);
+    r = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n);
+    for (k = 0; r == 0 && k < n; k++)
+        if (op[k].size == sizeof op[k] && op[k].drive == 'C' && strstr(op[k].path, "HELD.TXT")
+            && (op[k].mode & GLOS_OPEN_WRITE) && op[k].holder[sizeof op[k].holder - 1] == 0)
+            seen++;
+    if (f >= 0)
+        close(f);
+    r2 = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n2);
+    for (k = 0; r2 == 0 && k < n2; k++)
+        if (strstr(op[k].path, "HELD.TXT"))
+            seen_after++;
+    check("sys-open-files", f >= 0 && r == 0 && seen == 1 && r2 == 0 && seen_after == 0,
+          "open=%d r=%d count=%u seen=%u after=%d/%u", f, r, n, seen, r2, seen_after);
+    r = glos_fs_drive(GLOS_DRIVE_EJECT, 'C', 0, &letters);
+    r2 = glos_fs_drive(GLOS_DRIVE_MOUNT, 0, 99, &letters);
+    w = glos_fs_watch("*:");
+    check("fs-drive", r == GLOS_E_REFUSED && r2 == GLOS_E_ARGUMENT && glos_fs_drive(7, 'C', 0, 0) == GLOS_E_ARGUMENT
+          && w != 0 && glos_close(w) == 0, "eject-c=%d mount-99=%d watch=%x", r, r2, (unsigned)w);
+}
+
 /* (2.33) SYS STAT's DEVICE_LIST against the list's text (STAT DEVICES): a record for each of its devices, in its
    order, by its id; each id once; a PCI function's place in pci, the others none; the keyboard's controller
    GLOS's, at 60h on IRQ 1; a PCI display; with net (the net mode's card), a network card that GLOS's driver
@@ -2044,6 +2092,7 @@ static void sys(void)
               && strstr(devs, "\nrtc kind=system state=on ") != 0 && pcis >= 3 && lines > 6 && n == GLOS_E_ROOM && i == len,
               "r=%d len=%u lines=%u pci=%u n=%d whole=%u", r, len, lines, pcis, n, i);
         devlist_case(0);
+        drives_case();                          /* (2.35, U7) */
     }
 
     /* The programs: this one among them. */

@@ -79,6 +79,24 @@ void api2_event_1x(struct app *a, const struct kevent *e)
         }
         return;
     }
+    if (a->v2 && e->type == KEV_DRIVE) {    /* (2.35, U7) a "*:" watch's: a removable drive came, went, was put away */
+        u32 i = 0, wh;
+        void *obj;
+        struct glos_ev_drive ev;
+        memset(&ev, 0, sizeof ev);
+        while (handle_next(&a->v2->h, &i, &wh, &obj) == 0)
+            if (GLOS_HANDLE_KIND(wh) == GLOS_HK_WATCH && (u32)obj == e->key)
+                ev.ev.handle = wh;
+        irq_restore(f);
+        if (ev.ev.handle) {
+            ev.ev.size = sizeof ev;
+            ev.ev.kind = GLOS_EV_DRIVE;
+            ev.what = e->ch, ev.letter = (unsigned)e->x, ev.slot = (unsigned)e->y, ev.lost = e->down;
+            ev.letters = e->mods;
+            a2_post(a, &ev.ev, 0);
+        }
+        return;
+    }
     irq_restore(f);
     if (a->v2 && e->type == KEV_TERM) {         /* its terminal has news (kernel/shell/shsess.c): TERMINAL's event */
         struct glos_ev ev;

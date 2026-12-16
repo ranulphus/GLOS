@@ -103,6 +103,11 @@ int fsv_truncate(struct fsv_file *f);
 int fsv_commit(struct fsv_file *f);
 unsigned long fsv_size(struct fsv_file *f);
 int fsv_close(struct fsv_file *f);
+/* (U7, API 2.35) Told of each handle opened (its path as given to fsv_open or fsv_create, on its volume) and of each
+   closed, for SYS STAT's OPEN_FILES (the kernel's register: vdos.c). 0: nobody is told (the host tests). A handle
+   a failed create closed again is told of its close alone. */
+extern void (*fsv_opened)(struct fsv_file *f, const char *path);
+extern void (*fsv_closed)(struct fsv_file *f);
 
 /* Folders and names, each under the lock; deleting, renaming and attributes of an open file: FSV_ESHARE. */
 int fsv_lookup(struct fsv_vol *v, const char *path, struct fat_ent *e);

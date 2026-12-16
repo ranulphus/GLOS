@@ -214,6 +214,18 @@ def main():
                 and "nvalid" not in o2 and "cross" not in o2.lower()
             if not checks["chkdsk"]:
                 info.append("chkdsk=%r/%r" % (o.strip()[-160:], o2.strip()[-160:]))
+            # (U7, 2.35) EJECT tells the stick (START STOP UNIT, LoEj): it answers NOT READY until MOUNT n loads it
+            # again; then the drive is back with its files
+            rc, o = ssh("eject %s:" % letter)
+            checks["ejected"] = rc == 0 and "can be taken out" in o \
+                and re.search(r"GLOS-MSC port=\S+ eject r=0", log()) is not None
+            rc, o = ssh("mount 1")
+            mm = re.search(r"([D-Z]):", o)
+            letter = mm.group(1) if mm else letter
+            checks["mounted-again"] = rc == 0 and re.search(r"GLOS-MSC port=\S+ load r=0", log()) is not None \
+                and "BIG" in ssh("dir %s:\\" % letter)[1]
+            if not (checks["ejected"] and checks["mounted-again"]):
+                info.append("eject/mount=%r %r" % (o.strip()[-120:], re.findall(r"GLOS-MSC port=\S+ (?:eject|load) r=-?\d+", log())))
             ssh("copy C:\\BIG.BIN %s:\\LAST.BIN" % letter, timeout=600)   # (U7: written last, then GLOS left idle:
             time.sleep(2)                       # its writes out a second after them, so pulled now, without EJECT, it
             monitor("device_del stick")         # is whole and says so at its next mount; main's kernel left its clean
