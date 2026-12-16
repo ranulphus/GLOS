@@ -9,7 +9,8 @@
  *     read on the desktop's thread with the manager's lock let go (deskdrv_poll), twice a second and at once after
  *     news. Weak stand-ins below (no drives: no icon) until vdos.c has them.
  *   - desk_drive_event (desk.h): each GLOS_EV_DRIVE vdos.c tells the "*:" watches, from any thread, interrupts on
- *     or off: queued here, said at the next turn.
+ *     or off: queued here, said at the next turn, and logged a line each: "GLOS-DESK drive WHAT E:" (WHAT came,
+ *     safe, went, pulled, pulled-lost, unclean; "-" for no letter), what usbtest.py looks for.
  *   - vdos_disk_unmount (vm.h): the eject itself, the shell's EJECT's own call, on a kernel thread of its own (the
  *     write-out and a stick's START STOP UNIT wait there, never the desktop). Its SAFE is said once, whether
  *     vdos.c's event or this file's own says it first. */
@@ -114,16 +115,20 @@ void deskdrv_turn(struct wm *m, int started)
     memcpy(both, before, nbefore * sizeof both[0]);
     memcpy(both + nbefore, known, nknown * sizeof both[0]);
     for (i = 0; i < n; i++) {
-        kprintf("GLOS-DESK drive what=%u letter=%c slot=%u lost=%u\n", e[i].what, e[i].letter ? (char)e[i].letter : '-',
-                e[i].slot, e[i].lost);
+        static const char *const what[] = { "?", "came", "went", "safe", "unclean", "pulled" };
+        char l[3] = { '-', 0, 0 };
         if (e[i].what == said_what && e[i].letter == said_letter && now - said_at < 2048)
             continue;                           /* (said already: vdos.c's SAFE and this file's own) */
         if (e[i].what == GLOS_DRV_CAME && !started)
             continue;                           /* (a stick there when the desktop started is no news) */
-        if (!drvw_notice(&e[i], both, nbefore + nknown, title, sizeof title, text, sizeof text))
-            continue;
         said_what = e[i].what, said_letter = e[i].letter, said_at = now;
-        deskshell_note(title, text);
+        if (e[i].letter >= 'A' && e[i].letter <= 'Z')
+            l[0] = (char)e[i].letter, l[1] = ':';
+        kprintf("GLOS-DESK drive %s%s %s\n", e[i].what <= GLOS_DRV_PULLED ? what[e[i].what] : "?",
+                e[i].what == GLOS_DRV_PULLED && e[i].lost ? "-lost" : "", l);     /* (one a piece of news the desktop
+                                                   took: QEMU's usbtest.py checks the desktop's end by them) */
+        if (drvw_notice(&e[i], both, nbefore + nknown, title, sizeof title, text, sizeof text))
+            deskshell_note(title, text);
     }
 }
 
