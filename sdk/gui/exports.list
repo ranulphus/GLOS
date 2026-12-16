@@ -572,3 +572,4 @@ gui_vlist_is_chosen             function    1.0
 gui_vlist_sort_show             function    1.0
 gui_grid_show                   function    1.0
 gui_set_attr                    function    1.0
+gui_tree_refresh                function    1.0

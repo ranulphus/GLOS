@@ -394,12 +394,12 @@ int gui_vtree_open(struct gui_widget *w, unsigned long id, int on)
 }
 
 /* The children of a node changed (0: the top's): asked for again, the nodes that were open under it open still
-   where they are still there, and the current node found by its id. */
+   where they are still there, and the current node found by its id. An open node that has none now is shut. */
 void gui_vtree_changed(struct gui_widget *w, unsigned long id)
 {
     struct vtree *t = VT(w);
     unsigned long *was = NULL;
-    int at = id ? place_of(t, id) : -1, end, nwas = 0, i, depth;
+    int at = id ? place_of(t, id) : -1, end, nwas = 0, i, depth, had = t->cur >= 0;
     if (id && (at < 0 || !t->v[at].open)) {
         if (at >= 0) {                          /* (closed: it may have children now, or none) */
             struct gui_tnode nd;
@@ -418,13 +418,16 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id)
             was[nwas++] = t->v[i].id;
     memmove(&t->v[at + 1], &t->v[end], (size_t)(t->n - end) * sizeof *t->v);
     t->n -= end - at - 1;
-    add_children(t, id, at + 1, depth);
+    if (!add_children(t, id, at + 1, depth) && id)
+        t->v[at].open = 0, t->v[at].may = 0;    /* (none now: shut, and no box, as open_at leaves one with none) */
     for (i = 0; i < nwas; i++) {                /* (in the order they were: a parent before its children) */
         int p = place_of(t, was[i]);
         if (p >= 0)
             open_at(t, p, 1);
     }
     free(was);
+    t->cur = had ? 0 : -1;                      /* (looked for when all are open again: a node opened on the way to it
+                                                   looked before it was on show, and lost it) */
     fix_cur(t);
     place(t);
     gui_damage(w);

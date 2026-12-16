@@ -1085,12 +1085,21 @@ void gui_tree_expand(struct gui_widget *w, struct gui_node *n, int open);      /
 void gui_tree_clear(struct gui_widget *w, struct gui_node *n);  /* n's children (NULL: everything) */
 struct gui_node *gui_tree_get(struct gui_widget *w);
 void gui_tree_set(struct gui_widget *w, struct gui_node *n);
-struct gui_node *gui_tree_opening(struct gui_widget *w);        /* in GUI_ON_CHANGE: the node opening */
+struct gui_node *gui_tree_opening(struct gui_widget *w);        /* in GUI_ON_CHANGE: the node opening (or asked
+                                           again: gui_tree_refresh; NULL: the top's) */
 void *gui_node_user(struct gui_node *n);
 const char *gui_node_text(struct gui_node *n);
 struct gui_node *gui_node_parent(struct gui_node *n);
 struct gui_node *gui_tree_child(struct gui_widget *w, struct gui_node *n, const char *text);     /* n's child by its
                                            text (n NULL: the top's), or NULL */
+void gui_tree_refresh(struct gui_widget *w, struct gui_node *n);       /* (new function) n's children (NULL: the
+                                           top's) asked for again as when it opens (its `on` told GUI_ON_CHANGE,
+                                           gui_tree_opening n), if they have been (it opened, or was given some; else
+                                           nothing: asked for when it opens). While it is told, the old ones are still
+                                           there to gui_tree_child (one's user may be taken over). A new one with an
+                                           old one's text is that node still (its icon and user the new one's): open
+                                           or shut as it was, with what was under it. The others go, with all under
+                                           them; the chosen node with them: the nearest above it left is chosen */
 
 /* ---- tiles (2026-12-11; sdk/gui/tiles.c; the Start menu's): an app's things as tiles in groups, each group under
    its name; a small tile is a cell (its big icon: its name the tooltip), a medium one two cells by two (its big icon

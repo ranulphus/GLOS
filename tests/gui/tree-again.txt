@@ -1,0 +1,37 @@
+# A tree asked again (gui_tree_refresh, 2026-12-16): GUITEST's tree of paths, its top made by asking for it. B opened,
+# then A and A\A2 under it, X chosen. Change: A\A2 (X with it) gone, A\A3 and D new. The top asked again: D at its
+# end; A and B open as they were, with what was under them (A's not asked again: A2 and X still there), X chosen
+# still. A asked again: A1 and A3 under it, A2 gone with X, and A chosen (the nearest node above X that is left).
+run GUITEST.EXE treeagain
+wait "GUITEST Tree asked again"
+said GUI tree again
+key down
+key right
+said GUI asked A
+key end
+key up
+key right
+said GUI asked B
+key home
+key down
+key down
+key right
+said GUI asked A\A2
+key down
+shot open "GUITEST Tree asked again"
+key alt+c
+said GUI changed
+key alt+t
+said GUI chosen X
+shot top "GUITEST Tree asked again"
+key alt+a
+said GUI chosen A
+shot again "GUITEST Tree asked again"
+key alt+f4
+gone "GUITEST Tree asked again"
+expect GUI asked the top
+expect GUI asked A
+expect GUI asked B
+expect GUI asked A\A2
+expect GUI chosen X
+expect GUI chosen A

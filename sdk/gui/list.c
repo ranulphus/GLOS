@@ -279,7 +279,8 @@ void gui_list_sort(struct gui_widget *w, int col, int (*cmp)(struct gui_widget *
 /* ================================================================ trees */
 /* (Toolkit 2, C10) A tree is the virtual tree (vtree.c) over nodes it keeps itself; a node's id is its address.
  * Before a node first opens its app is told (GUI_ON_CHANGE, gui_tree_opening), so that it adds the node's
- * children then (a folder's read as it opens); a node that has none after all loses its box. */
+ * children then (a folder's read as it opens); a node that has none after all loses its box. gui_tree_refresh
+ * (2026-12-16) asks for a node's children again, the nodes that are still there kept. */
 
 struct gui_node {
     struct gui_node *parent, *first, *last, *next, *prev;
@@ -287,6 +288,7 @@ struct gui_node {
     const unsigned char *icon;
     void *user;
     int may;
+    int asked;                          /* its children have been asked for (it opened): gui_tree_refresh asks again */
 };
 
 struct tstore {
@@ -345,6 +347,7 @@ static void t_opening(struct gui_widget *w, unsigned long id)  /* the app adds i
     s->opening = n;
     gui_send(w, GUI_ON_CHANGE);
     s->opening = NULL;
+    n->asked = 1;
     if (!n->first)
         n->may = 0;
 }
@@ -401,6 +404,7 @@ void gui_tree_clear(struct gui_widget *w, struct gui_node *n)
     if (n)
         gui_vtree_open(w, ID(n), 0);
     free_nodes(p);
+    p->asked = 0;                               /* (as if never opened: asked for when it next opens) */
     gui_vtree_changed(w, n ? ID(n) : 0);
     if (inside && n)
         gui_vtree_set(w, ID(n));
@@ -423,7 +427,11 @@ void gui_tree_set(struct gui_widget *w, struct gui_node *n)
     gui_vtree_set(w, ID(n));
 }
 
-struct gui_node *gui_tree_opening(struct gui_widget *w) { return tstore_of(w)->opening; }
+struct gui_node *gui_tree_opening(struct gui_widget *w)
+{
+    struct tstore *s = tstore_of(w);
+    return s->opening == &s->root ? NULL : s->opening;         /* (the top's asked for again: gui_tree_refresh) */
+}
 void *gui_node_user(struct gui_node *n) { return n ? n->user : NULL; }
 const char *gui_node_text(struct gui_node *n) { return n ? n->text : ""; }
 struct gui_node *gui_node_parent(struct gui_node *n) { return n && n->parent && n->parent->parent ? n->parent : NULL; }
@@ -435,4 +443,93 @@ struct gui_node *gui_tree_child(struct gui_widget *w, struct gui_node *n, const 
         if (!strcmp(c->text, text))
             return c;
     return NULL;
+}
+
+/* (2026-12-16) Its children asked for again, as when it opened. While its app is told, the old ones are still there,
+   first (gui_tree_child finds them: the app may take one's user over for the new one in its place). Then each new one
+   with an old one's text gives way to that one (the same node, with the new one's icon and user: open or not as it
+   was, with what was under it), and the old ones no new one has go, with all under them. The vtree keeps the nodes
+   that were open open, and the chosen one chosen, by their ids (gui_vtree_changed). */
+static int is_child(struct gui_node *p, struct gui_node *c)    /* (c is only compared: it may have gone) */
+{
+    struct gui_node *k;
+    for (k = p->first; k && k != c; k = k->next)
+        ;
+    return k != NULL;
+}
+
+static struct gui_node *by_text(struct gui_node *from, struct gui_node *to, const char *text)  /* from, up to to */
+{
+    for (; from != to && strcmp(from->text, text); from = from->next)
+        ;
+    return from != to ? from : NULL;
+}
+
+void gui_tree_refresh(struct gui_widget *w, struct gui_node *n)
+{
+    struct tstore *s = tstore_of(w);
+    struct gui_node *p = n ? n : &s->root, *line[64], *was_last = p->last, *old, *c, *o, *next, *keep, *hint;
+    int k = 0;
+    if (s->opening || (n && !n->asked && !n->first))
+        return;                                 /* (never opened: its children are asked for when it opens) */
+    for (c = NODE(gui_vtree_get(w)); c && c != p && k < 64; c = c->parent)
+        line[k++] = c;                          /* the chosen node and those above it, up to p */
+    if (c != p)
+        k = 0;                                  /* (not under p) */
+    s->opening = p;
+    gui_send(w, GUI_ON_CHANGE);
+    s->opening = NULL;
+    p->asked = 1;
+    old = was_last ? p->first : NULL;           /* the old ones and the new ones apart */
+    c = was_last ? was_last->next : p->first;
+    if (was_last)
+        was_last->next = NULL;
+    if (c)
+        c->prev = NULL;
+    else
+        p->last = NULL;
+    for (p->first = c, hint = old; c; c = next) {
+        next = c->next;
+        if (!(o = by_text(hint, NULL, c->text)) && !(o = by_text(old, hint, c->text)))
+            continue;                           /* (looked for after the last one found first: mostly the next) */
+        hint = o->next;
+        if (o->prev)                            /* the old one out of the old ones ... */
+            o->prev->next = o->next;
+        else
+            old = o->next;
+        if (o->next)
+            o->next->prev = o->prev;
+        o->prev = c->prev, o->next = c->next;   /* ... and into the new one's place */
+        if (o->prev)
+            o->prev->next = o;
+        else
+            p->first = o;
+        if (o->next)
+            o->next->prev = o;
+        else
+            p->last = o;
+        o->icon = c->icon, o->user = c->user, o->may = c->may;
+        if (c->first) {                         /* (the app gave the new one children: those, not the old ones) */
+            struct gui_node *g;
+            free_nodes(o);
+            o->first = c->first, o->last = c->last, o->asked = c->asked;
+            for (g = o->first; g; g = g->next)
+                g->parent = o;
+        }
+        free(c->text);
+        free(c);
+    }
+    while (old) {
+        o = old, old = o->next;
+        free_nodes(o);
+        free(o->text);
+        free(o);
+    }
+    if (n && !n->first)
+        n->may = 0;                             /* (none after all: no box) */
+    gui_vtree_changed(w, n ? ID(n) : 0);
+    for (keep = p; k > 0 && is_child(keep, line[k - 1]); k--)
+        keep = line[k - 1];                     /* the chosen node, if it is still there; else the nearest above it */
+    if (k > 0 && keep != &s->root)
+        gui_tree_set(w, keep);
 }
