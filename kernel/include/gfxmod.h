@@ -1,0 +1,38 @@
+/* A card family's 2D as a loadable driver (docs/v1/desktop-2d-plan.md; loadable-drivers-plan.md K5): a KMOD_GFX
+ * module's ops, and the adapter that draws the desktop through it (kernel/gfx/rgdesk.c). */
+#ifndef GFXMOD_H
+#define GFXMOD_H
+
+#include "glos/gfx.h"
+#include "rg/device.h"
+#include "types.h"
+
+/* The desktop's screen as GLOS has it set: what a family's attach is given (no BIOS, no mode set, no PCI writes:
+   the mode is GLOS's, the card already found). */
+struct gfx_attach {
+    u32 size;                                   /* sizeof (struct gfx_attach): grows at its end */
+    u32 phys;                                   /* the framebuffer's physical address */
+    void *fb;                                   /* ... mapped in the kernel */
+    u32 pitch, width, height, bpp;              /* bpp 8, 15, 16, 24 or 32 */
+    u32 vram_bytes;                             /* the card's memory, as GLOS measured it (0: the family's own) */
+};
+
+/* A KMOD_GFX module's ops (struct kmod's ops): its start, in kmod's thread at the start, says by PCI ids alone
+   whether its family's card is the PC's (0) and stays linked; attach then puts its 2D on the screen. */
+struct gfx_mod {
+    u32 size;                                   /* sizeof (struct gfx_mod) */
+    const rg_device *(*attach)(const struct gfx_attach *screen);   /* the family's device set up there, or 0 */
+    void (*detach)(void);                       /* the screen gone (a mode change, GLOS's exit): its engine idle */
+};
+
+/* The adapter (rgdesk.c): struct gfx_dev over an attached rg_device. */
+extern const struct gfx_dev rgdesk_dev;
+/* The device that draws the screen whose framebuffer is fb (fb_bytes long): pixels outside it are drawn by the CPU.
+   rgdesk_up's, and a host test's. dev 0: none. */
+void rgdesk_use(const rg_device *dev, void *fb, u32 fb_bytes);
+/* display.c, a desktop's mode set (when the Matrox's engine isn't the card's): the linked family's module attached to
+   this screen. 1: rgdesk_dev draws there; 0: the CPU alone. */
+int rgdesk_up(void *fb, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height);
+void rgdesk_down(void);                         /* the screen gone: detached */
+
+#endif

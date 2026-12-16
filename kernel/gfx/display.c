@@ -35,6 +35,7 @@
 
 #include "glos/bootinfo.h"
 #include "display.h"
+#include "gfxmod.h"
 #include "gpu.h"
 #include "dpmi.h"
 #include "arch.h"
@@ -1997,6 +1998,7 @@ static int mode_set(void)
        the EDID's override making the size a drawn quarter), which the doubled screen covers: every present wrote
        over them, and after a DOS session they came back as the desktop's colour (quarter draw-lcd, natively). */
     mga_display_down();
+    rgdesk_down();                          /* (K5: a family's 2D let go too) */
     /* From GLOS's own timing, the BIOS's mode set by way of its text mode: started from the own timing's registers
        and clock, the G400 BIOS's 4F02h clear of the card's memory crawled natively in 86Box (8.8 KB in 22 s:
        loopa-display's custom case after an EDID override; its mode sets from text mode, a session's end, were
@@ -2106,6 +2108,8 @@ static int mode_set(void)
         palette();
     if (mga_display_up(d.fb.pix, d.phys, pitch, f.bpp, d.h))
         d.fb.dev = &mga_dev;                    /* (the engine draws on it: M7 step D) */
+    else if (rgdesk_up(d.fb.pix, d.phys, pitch, f.bpp == 16 && f.gsize == 5 ? 15 : f.bpp, d.w, d.h))
+        d.fb.dev = &rgdesk_dev;                 /* (K5: another family's 2D, its loadable module's: rgdesk.c) */
     d.on = 1;
     mm_vga_hide(hidden());
     vkbc_desk(!d.held);
@@ -2941,6 +2945,7 @@ static void turn(int what)
     if (what == DISPLAY_OFF) {
         mixer_desktop(0);
         mga_display_down();
+        rgdesk_down();                      /* (K5: a family's 2D let go too) */
         if (d.on) {
             d.on = 0;
             text_mode();
@@ -3020,6 +3025,7 @@ static void session(int begin)
         mixer_desktop(0);                       /* (the session's: the Sound Blaster too) */
         leaving();
         mga_display_down();
+        rgdesk_down();                      /* (K5: a family's 2D let go too) */
         d.held = 1;
         mm_vga_hide(0);
         vkbc_desk(0);
@@ -3087,6 +3093,7 @@ void display_leave(void)
     mixer_desktop(0);
     leaving();
     mga_display_down();
+    rgdesk_down();                          /* (K5: a family's 2D let go too) */
     d.on = 0;
     if (was)
         text_mode();

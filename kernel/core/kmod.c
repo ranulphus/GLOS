@@ -135,6 +135,9 @@ static void runner(void *arg)
     (void)arg;
     read_pack(boot);
     pack_read = 1;
+    if (pack && kmod_probe(KMOD_GFX) == 0)     /* (K5: the PC's own card family's 2D, linked and kept; its start
+                                                   looks at PCI ids alone: gfxmod.h) */
+        kprintf("GLOS-KMOD gfx family linked\n");
     if (net_later) {
         if (nic_probe_own() == 0)
             net_card_late(net_selftest);
@@ -164,6 +167,16 @@ void kmod_sound_done(void)
 }
 
 const struct bootinfo *boot_info(void) { return vm.bi; }
+
+/* (K5) The first linked driver of a kind's ops (a KMOD_GFX module's struct gfx_mod), or 0. */
+const void *kmod_ops(u8 kind)
+{
+    u32 i;
+    for (i = 0; i < nlinked; i++)
+        if (linked[i].im.head->kind == kind)
+            return linked[i].im.head->ops;
+    return 0;
+}
 
 void kmod_init(const struct bootinfo *bi)
 {
