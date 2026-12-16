@@ -544,6 +544,9 @@ void gui_tabs_style(struct gui_widget *tabs, int style);       /* titles that do
 #define GUI_MDI_TILE_DOWN   2           /* one under another (TileHorizontal, Tile Horizontally); past three, in
                                            columns */
 #define GUI_MDI_ICONS       3           /* the minimised ones packed along the area's foot, left to right */
+#define GUI_MDI_DOC_TITLE   1           /* (gui_mdi_style; parity plan M3) the parent's title with a child maximised is
+                                           the child's first, as GLOS's apps title a document ("house.bmp - Paint");
+                                           without it, Windows' order ("Paint - [house.bmp]") */
 struct gui_widget *gui_mdi(struct gui_widget *parent); /* (new function) the area (grow it: gui_grow); NULL in a child,
                                            or in a window that has one */
 struct gui_window *gui_mdi_child(struct gui_widget *area, const char *title, int w, int h);     /* (new function) a
@@ -575,6 +578,8 @@ int gui_mdi_save(struct gui_widget *area, char *buf, int room);        /* (new f
 int gui_mdi_load(struct gui_widget *area, const char *text);   /* (new function) and back, child by child in the
                                            order they were made (one the line doesn't name stays as it is): 0, or -1
                                            (not such a line) */
+void gui_mdi_style(struct gui_widget *area, int style);        /* (new function; parity plan M3) GUI_MDI_ flags (0:
+                                           none, as made) */
 
 /* ---- simple widgets */
 struct gui_widget *gui_label(struct gui_widget *parent, const char *text);
@@ -1295,6 +1300,8 @@ void gui_undo_watch(struct gui_undo *u, void (*fn)(struct gui_undo *u, void *ctx
                                            every change to the history (a "changed" mark, the screen redrawn) */
 struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u);       /* the history list: a row
                                            a step, the undone ones marked; choosing a row undoes or redoes to it */
+void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u);   /* (new function; parity plan M3) the history
+                                           list shows another history (an MDI app's active document's); NULL: none */
 
 /* Drag and drop (toolkit 2; on API 2.0's DND and CLIP). A source: offer fills t (a writing clipboard
    transaction: gui_clip_put_text, _image, _files, gui_clip_put) with what is chosen in w and returns 0 (-1: no
@@ -1857,6 +1864,13 @@ void gui_sb_clamp(struct gui_sb *b);
 /* ---- GLOS's events that are not a window's keys, mouse, focus, size or close (a job's, a watched folder's, the
    shell's, a setting's): as GLOS gives them (struct glos_ev and what follows it, glos/api.h) */
 void gui_on_event(void (*fn)(const struct glos_ev *ev));
+/* (parity plan M6; API 2.31: 5.6) The app takes documents while it runs: GLOS_PROP_WIN_OPENS set on its first window
+   (now, or once GLOS has made that window), so that SHELL's OPEN of a file with this program alone (the kind's
+   program, or `with`; no arguments, no verb) hands the file to this copy, its window brought to the front, rather
+   than starting another. fn is told the file's full path and the verb asked ("open"). A file handed over while a
+   dialog of the app's is up (gui_modal) is told when that has gone. NULL: none taken any more (the property
+   cleared). On a GLOS before 2.31, or for JOB's RUN, nothing is ever handed over: a copy is started as before. */
+void gui_on_open(void (*fn)(const char *path, const char *verb));       /* (new function) */
 
 /* ---- drawing, for widgets of an app's own */
 void gui_draw_text(struct gfx_surface *s, int x, int y, const struct gfx_font *f, const char *text, unsigned rgb);

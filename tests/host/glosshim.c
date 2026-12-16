@@ -65,12 +65,13 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING };
+       HEV_LOG, HEV_SETTING, HEV_OPEN };
 struct hev {
     unsigned type, window, time;
     int x, y;
     unsigned buttons, key, ch, mods, down;
     char sec[32], skey[32];             /* (HEV_SETTING) the setting changed, lower case as GLOS gives it */
+    char path[200], verb[16];           /* (HEV_OPEN, 2.31) the file handed to the app, and the verb */
 };
 
 struct hwin {
@@ -85,6 +86,8 @@ struct hwin {
     int full, nx, ny, nw, nh;           /* (2026-11-23) full screen (GLOS_WS_FULL), and where it was before */
     unsigned char *old_pix;             /* (2026-11-23) the pixels before a resize GLOS made, kept until the program
                                            next asks for its pixels (it draws into them until it has the event) */
+    int opens;                          /* (2.31) GLOS_PROP_WIN_OPENS: the app takes documents here (the script's
+                                           `open`) */
 };
 
 static struct {
@@ -747,6 +750,17 @@ int glos_set_text(glos_handle id, unsigned prop, const char *text)
     return 0;
 }
 
+int glos_get_text(glos_handle id, unsigned prop, char *buf, unsigned room)     /* (a window's title: mdi_test's) */
+{
+    struct hwin *w = find(id);
+    if (!w || prop != GLOS_PROP_WIN_TITLE)
+        return GLOS_E_HANDLE;
+    if (!room)
+        return GLOS_E_ROOM;
+    snprintf(buf, room, "%s", w->title);
+    return strlen(w->title) < room ? 0 : GLOS_E_ROOM;
+}
+
 int glos_get(glos_handle id, unsigned prop, int *value)
 {
     struct hwin *w = find(id);
@@ -762,6 +776,8 @@ int glos_get(glos_handle id, unsigned prop, int *value)
         *value = w->h;
     else if (prop == GLOS_PROP_WIN_STATE)       /* (2026-12-14: the toolkit's size grip) */
         *value = !w->shown ? GLOS_WS_HIDDEN : w->full ? GLOS_WS_FULL : GLOS_WS_NORMAL;
+    else if (prop == GLOS_PROP_WIN_OPENS)       /* (2.31) */
+        *value = w->opens;
     else
         return GLOS_E_PROPERTY;
     return 0;
@@ -1064,9 +1080,19 @@ int glos_dnd(glos_handle w, glos_handle data, unsigned effects, const unsigned *
 
 int glos_dnd_answer(glos_handle w, unsigned effect) { return dnd_answer(&DD, 1, w, effect) ? GLOS_E_REFUSED : 0; }
 
-int glos_set(glos_handle h, unsigned prop, int value)  /* (the clipboard's commit; nothing else here) */
+int glos_set(glos_handle h, unsigned prop, int value)  /* (the clipboard's commit and (2.31) a window's OPENS; nothing
+                                                           else here) */
 {
     int i = (int)h - 0x7400;
+    if (prop == GLOS_PROP_WIN_OPENS) {          /* (one window of an app has it: the last set; the script's `open`) */
+        struct hwin *w = find(h);
+        if (!w)
+            return GLOS_E_HANDLE;
+        for (i = 0; value && i < MAXWIN; i++)
+            H.win[i].opens = 0;
+        w->opens = value != 0;
+        return 0;
+    }
     if (prop == GLOS_PROP_CLIP_COMMIT && i >= 0 && i < 4 && CT[i].used && CT[i].write) {
         CT[i].spoilt = !value;
         return 0;
@@ -2567,6 +2593,33 @@ static int step(void)
             push(&e);
             H.clock += 50;
             return 1;
+        } else if (!strcmp(cmd, "open")) {      /* open PATH [VERB] (2.31, parity plan M6; host-only): SHELL's OPEN of
+                                                   a file with the app's own program, handed to this running copy:
+                                                   GLOS_EV_OPEN at its window that takes documents (GLOS_PROP_WIN_OPENS),
+                                                   which is brought to the front, as the kernel's api2_win_handoff does.
+                                                   (Loop A's apps are handed files by GLOS itself: Files' Open, Images'
+                                                   Edit in Paint) */
+            struct hev e;
+            struct hwin *t = NULL;
+            int i;
+            if (!word(&p, a, sizeof a))
+                fail("open PATH [VERB]");
+            for (i = 0; i < MAXWIN; i++)
+                if (H.win[i].used && H.win[i].opens)
+                    t = &H.win[i];
+            if (!t)
+                fail("open: no window takes documents (GLOS_PROP_WIN_OPENS)");
+            if (strlen(a) >= sizeof e.path)
+                fail("open: a path of at most %u bytes", (unsigned)sizeof e.path - 1);
+            memset(&e, 0, sizeof e);
+            e.type = HEV_OPEN, e.window = t->id, e.time = H.clock;
+            snprintf(e.path, sizeof e.path, "%s", a);
+            snprintf(e.verb, sizeof e.verb, "%s", word(&p, b, sizeof b) ? b : "open");
+            push(&e);
+            if (t->shown)
+                set_focus(t->id);
+            H.clock += 50;
+            return 1;
         } else if (!strcmp(cmd, "pause")) {
             H.clock += (unsigned)atoi(word(&p, b, sizeof b) ? b : "0");
             return 1;
@@ -2755,6 +2808,7 @@ static int give(const struct hev *e, void *buf, unsigned room)
         struct glos_ev_post post;
         struct glos_ev_dnd dnd;
         struct glos_ev_setting setting;
+        struct glos_ev_open open;
     } u;
     unsigned n = sizeof u.ev;
     memset(&u, 0, sizeof u);
@@ -2799,6 +2853,11 @@ static int give(const struct hev *e, void *buf, unsigned room)
         u.ev.kind = GLOS_EV_SETTING, n = sizeof u.setting;
         memcpy(u.setting.section, e->sec, sizeof e->sec);
         memcpy(u.setting.key, e->skey, sizeof e->skey);
+        break;
+    case HEV_OPEN:                      /* (2.31) */
+        u.ev.kind = GLOS_EV_OPEN, n = sizeof u.open;
+        memcpy(u.open.verb, e->verb, sizeof u.open.verb);
+        memcpy(u.open.path, e->path, sizeof u.open.path);
         break;
     case HEV_POST:
         u.ev.kind = GLOS_EV_POST, n = sizeof u.post;

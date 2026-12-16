@@ -7,7 +7,8 @@
  * that fill the area); the keys: Ctrl+F6 and Ctrl+Tab to the next child, tabs taking Ctrl+Tab only while the keyboard
  * is in them (the window's first tabs no longer), Tab within a child, a child with nothing to take it leaving Tab to
  * its parent; Ctrl+F4 asking a child's on_close; Close All stopped by a child that stays; the places saved and loaded
- * back; a child closed, another active; the last gone (GUI_ON_CLOSE); gui_window_of(0) no child's. */
+ * back; a child closed, another active; the last gone (GUI_ON_CLOSE); gui_window_of(0) no child's. M3 and M6: the
+ * parent's title joined in GLOS's apps' order (gui_mdi_style), the window taking documents (gui_on_open). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,8 @@ static void area_on(struct gui_widget *w, int what)
     selects += what == GUI_ON_SELECT;
     closes += what == GUI_ON_CLOSE;
 }
+
+static void opened(const char *path, const char *verb) { (void)path, (void)verb; }
 
 static void stubborn(struct gui_window *w)      /* (an on_close that asks: stays while `stay`) */
 {
@@ -181,6 +184,30 @@ int main(int argc, char **argv)
     /* the title: the frame's; the parent's own (no maximised child) */
     gui_title(a, "Alpha 2");
     CHECK(!strcmp(a->gw.title, "Alpha 2"), "title %s", a->gw.title);
+
+    /* the parent's title joined to its maximised child's: Windows' order, and (M3's gui_mdi_style) GLOS's apps' own;
+       the parent's alone again as the child is restored. And (M6's gui_on_open) the parent, the app's first window,
+       takes documents (GLOS_PROP_WIN_OPENS) */
+    gui_mdi_state(a, GLOS_WS_MAX);
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "parent - [Alpha 2]"), "joined title %s", line);
+    gui_mdi_style(area, GUI_MDI_DOC_TITLE);
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "Alpha 2 - parent"), "joined title (GUI_MDI_DOC_TITLE) %s", line);
+    gui_title(a, "Alpha 3");
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "Alpha 3 - parent"), "joined title, the child renamed: %s", line);
+    gui_mdi_state(a, GLOS_WS_NORMAL);
+    glos_get_text(win->id, GLOS_PROP_WIN_TITLE, line, sizeof line);
+    CHECK(!strcmp(line, "parent"), "the parent's title, the child restored: %s", line);
+    gui_mdi_style(area, 0);
+    gui_title(a, "Alpha 2");
+    x = -1;
+    CHECK(glos_get(win->id, GLOS_PROP_WIN_OPENS, &x) == 0 && x == 0, "OPENS before gui_on_open: %d", x);
+    gui_on_open(opened);
+    CHECK(glos_get(win->id, GLOS_PROP_WIN_OPENS, &x) == 0 && x == 1, "OPENS after gui_on_open: %d", x);
+    gui_on_open(NULL);
+    CHECK(glos_get(win->id, GLOS_PROP_WIN_OPENS, &x) == 0 && x == 0, "OPENS after gui_on_open(NULL): %d", x);
 
     /* states: maximised with no menu bar, its title bar kept; minimised; restored */
     selects = 0;

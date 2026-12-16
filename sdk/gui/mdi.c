@@ -72,6 +72,7 @@ struct mdi_area {
     int bar_box;                        /* a maximised child's box held in the menu bar (WH_), 0 */
     char said[160];                     /* the parent's title as GLOS was last given it */
     int dying;                          /* its window or itself going: the children close telling nothing */
+    int style;                          /* GUI_MDI_ flags (gui_mdi_style; parity plan M3) */
 };
 
 static const struct gui_class area_class;
@@ -266,7 +267,9 @@ static void title_join(struct mdi_area *a)     /* the parent's title, joined to 
     char t[160];
     if (!p || !p->id)
         return;
-    if (a->maxed && a->active && a->active->win->shown)
+    if (a->maxed && a->active && a->active->win->shown && a->style & GUI_MDI_DOC_TITLE)
+        snprintf(t, sizeof t, "%s - %s", a->active->win->gw.title, p->gw.title);        /* (GLOS's apps' order) */
+    else if (a->maxed && a->active && a->active->win->shown)
         snprintf(t, sizeof t, "%s - [%s]", p->gw.title, a->active->win->gw.title);
     else
         snprintf(t, sizeof t, "%s", p->gw.title);
@@ -1301,6 +1304,15 @@ struct gui_widget *gui_mdi(struct gui_widget *parent)
     a->cursor = -1;
     win->mdi = &a->rec;
     return &a->w;
+}
+
+void gui_mdi_style(struct gui_widget *area, int style)
+{
+    struct mdi_area *a = area_of(area);
+    if (!a)
+        return;
+    a->style = style;
+    title_join(a);
 }
 
 struct gui_window *gui_mdi_child(struct gui_widget *area, const char *title, int w, int h)

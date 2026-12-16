@@ -106,7 +106,7 @@ compare, and costs a redraw twice a second for nothing.
 | colour button, palette (toolkit 2) | a button showing a colour that opens the colour dialog, with alpha if asked (`gui_colour_button`); Paint's swatches, the left button the primary colour and the right the secondary, a double click editing one (`gui_palette`) |
 | calendar, date and time fields (toolkit 2) | a month with today framed and days chosen (`gui_calendar`); a date field with a calendar that drops down (`gui_date_field`) and a time field (`gui_time_field`), written as the region says; dates as yyyymmdd numbers (`gui_date_add`, `gui_weekday`, `gui_date_text`) |
 | tabs, group, form, scrolling area, boxes, space, separator | containers and spacing; tabs may close (a box on each title, the middle button, Ctrl+F4: `GUI_ON_CLOSE`, the app removes the page with `gui_tab_remove`), move by dragging (`GUI_ON_MOVE`), add a page ("+", `GUI_ON_NEW`) and list every title (a button at the strip's end): `gui_tabs_flags` |
-| MDI (parity plan M2) | several documents in one window (`gui_mdi`: the area, a widget in the parent's layout; `gui_mdi_child`: a window of the toolkit's own, `GUI_W_CHILD`, with no GLOS window, its widgets, focus and back buffer as any window's, framed by the window manager's own frame code and drawn into its parent's pixels): moved and sized inside the area (its title bar kept in), the active one in front with the keyboard; Ctrl+F6 and Ctrl+Tab to the next child, Ctrl+F4 closing one (its `on_close`), Alt+minus its menu; arranged (`gui_mdi_arrange`: cascade, tiles side by side and one under another, the minimised ones' icons); maximised (no frame, the title joined to the parent's, its icon and boxes in the parent's menu bar) and minimised (its title bar along the area's foot) by `gui_mdi_state`; the Window menu kept by the toolkit (`gui_mdi_menu`); `gui_mdi_close_all` asking each; the places as one line (`gui_mdi_save`, `gui_mdi_load`). The area's `on`: `GUI_ON_SELECT` (another child active), `GUI_ON_CLOSE` (the last gone) |
+| MDI (parity plan M2) | several documents in one window (`gui_mdi`: the area, a widget in the parent's layout; `gui_mdi_child`: a window of the toolkit's own, `GUI_W_CHILD`, with no GLOS window, its widgets, focus and back buffer as any window's, framed by the window manager's own frame code and drawn into its parent's pixels): moved and sized inside the area (its title bar kept in), the active one in front with the keyboard; Ctrl+F6 and Ctrl+Tab to the next child, Ctrl+F4 closing one (its `on_close`), Alt+minus its menu; arranged (`gui_mdi_arrange`: cascade, tiles side by side and one under another, the minimised ones' icons); maximised (no frame, the title joined to the parent's, its icon and boxes in the parent's menu bar) and minimised (its title bar along the area's foot) by `gui_mdi_state`; the Window menu kept by the toolkit (`gui_mdi_menu`); `gui_mdi_close_all` asking each; the places as one line (`gui_mdi_save`, `gui_mdi_load`); the parent's joined title in GLOS's apps' order, "house.bmp - Paint", by `gui_mdi_style(area, GUI_MDI_DOC_TITLE)` (M3; Windows' "Paint - [house.bmp]" without it). The area's `on`: `GUI_ON_SELECT` (another child active), `GUI_ON_CLOSE` (the last gone) |
 | dock (toolkit 2) | a window's main area: the app's content in the middle (`gui_dock_centre`), panes at the left, right and bottom (several at a side as tabs) or floating in tool windows (`gui_pane`); a pane's close box hides it, its title's context menu docks it elsewhere, floats or hides it; `gui_pane_show` for the View menu; the layout as a line of text (`gui_dock_save`, `gui_dock_load`) |
 | splitter (toolkit 2) | two panes and a bar between them (`gui_split`): dragged, or moved by its keys between the panes in Tab's order; Home and End fold a pane; one pane keeps its size as the window changes (`at`, or minus the other's); `GUI_ON_CHANGE` for the app's settings |
 | menu bar, menus | menus are pop-up windows (below); items with letters, shortcuts, checks; separators |
@@ -172,7 +172,7 @@ menu that would cross the screen's right edge or the task bar moves left or open
 
 An app keeps its changes in a `gui_undo` history (each step: a name, undo and redo functions and their data;
 typing bursts merge by a key); `gui_undo_commands` names its Undo and Redo commands after the steps and
-`gui_undo_list` shows the history. The clipboard holds text, pictures, lists of files and private formats, several
+`gui_undo_list` shows the history (`gui_undo_list_set`: another's, an MDI app's active document's). The clipboard holds text, pictures, lists of files and private formats, several
 at once (`gui_clip_start` ... `gui_clip_done`); a copy whose put fails changes nothing. Widgets are drag sources
 (`gui_drag_source`) and drop targets (`gui_drop_target`); the virtual list and tree drag what is chosen in them
 and show where a drop would go.
@@ -338,7 +338,10 @@ the app fills a `struct gui_class` and makes one with `gui_new` (its own structu
 with its "&" letters, `gui_draw_field`, `gui_draw_box`, `gui_draw_focus`, `gui_draw_icon` and its dimmed and inked
 forms), always in the theme's roles (§1.9) so that it is right in every theme. A part that scrolls has a
 `struct gui_sb` (`gui_sb_draw`, `gui_sb_event`), as the toolkit's own lists and views do. GLOS's events that are
-not a window's (a job's, a watched folder's, a setting's, the theme's) come through `gui_on_event`.
+not a window's (a job's, a watched folder's, a setting's, the theme's) come through `gui_on_event`. An app that
+takes documents while it runs says so by `gui_on_open` (API 2.31): SHELL's OPEN of a file with its program alone
+(Files' Open of the kind, Images' Edit in Paint) then hands the file to the running copy rather than starting
+another, told after any dialog of the app's has gone.
 
 ## 2. How the toolkit and the apps are tested
 

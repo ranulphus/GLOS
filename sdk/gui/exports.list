@@ -587,3 +587,6 @@ gui_mdi_at                      function    1.0
 gui_mdi_close_all               function    1.0
 gui_mdi_save                    function    1.0
 gui_mdi_load                    function    1.0
+gui_mdi_style                   function    1.0
+gui_undo_list_set               function    1.0
+gui_on_open                     function    1.0

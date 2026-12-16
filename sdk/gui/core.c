@@ -1063,6 +1063,63 @@ void gui_fit(struct gui_window *w)
 
 static void put_steps(struct gui_window *w);
 
+/* (parity plan M6; API 2.31: 5.6) Files handed to the running app (gui_on_open): GLOS_PROP_WIN_OPENS on its first
+   window (the oldest made that is no dialog, pop-up, tool window or MDI child), set once GLOS has made that window;
+   GLOS_EV_OPEN told to the app's fn, or kept while a modal dialog is up (the app's code under gui_modal must find
+   the document it began with) and told once it has gone. */
+static void (*open_fn)(const char *path, const char *verb);
+static struct gui_window *opens_win;            /* the window the property is on (NULL: none yet) */
+static struct { char path[200], verb[16]; } opens_kept[8];
+static int opens_n;
+
+static void opens_put(void)
+{
+    struct gui_window *w, *first = NULL;
+    if (!open_fn || opens_win)
+        return;
+    for (w = G.wins; w; w = w->next)            /* (the list is the newest first) */
+        if (!(w->flags & (GUI_W_DIALOG | GUI_W_POPUP | GUI_W_TOOL | GUI_W_CHILD)) && !w->closing)
+            first = w;
+    if (first && first->id && glos_set(first->id, GLOS_PROP_WIN_OPENS, 1) == 0)
+        opens_win = first;                      /* (a GLOS before 2.31 refuses it: nothing is handed over) */
+}
+
+void gui_on_open(void (*fn)(const char *path, const char *verb))
+{
+    if (!fn && opens_win && opens_win->id)
+        glos_set(opens_win->id, GLOS_PROP_WIN_OPENS, 0);
+    if (!fn)
+        opens_win = NULL, opens_n = 0;
+    open_fn = fn;
+    opens_put();
+}
+
+static void opens_tell(void)                    /* the files kept, told now that no modal dialog is up */
+{
+    while (opens_n && !G.modal && open_fn) {
+        char path[200], verb[16];
+        memcpy(path, opens_kept[0].path, sizeof path);
+        memcpy(verb, opens_kept[0].verb, sizeof verb);
+        memmove(opens_kept, opens_kept + 1, (size_t)--opens_n * sizeof opens_kept[0]);
+        open_fn(path, verb);
+    }
+}
+
+static void opens_got(const struct glos_ev_open *e)
+{
+    unsigned i;
+    if (e->ev.size < sizeof *e || opens_n == (int)(sizeof opens_kept / sizeof opens_kept[0]))
+        return;                                 /* (eight waiting for a dialog to go: the ninth is lost) */
+    for (i = 0; i < sizeof e->path - 1 && e->path[i]; i++)
+        opens_kept[opens_n].path[i] = e->path[i];
+    opens_kept[opens_n].path[i] = 0;
+    for (i = 0; i < sizeof e->verb - 1 && e->verb[i]; i++)
+        opens_kept[opens_n].verb[i] = e->verb[i];
+    opens_kept[opens_n].verb[i] = 0;
+    opens_n++;
+    opens_tell();
+}
+
 void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
 {
     unsigned f = 0, kind = GLOS_WK_NORMAL;
@@ -1104,6 +1161,8 @@ void gui_win_realize(struct gui_window *w, int x, int y, int anywhere)
         gui_mdi_ops->title(w);
     if (gui_dnd_hook)                           /* (its widgets' drop targets: the window's DND target) */
         gui_dnd_register(w);
+    if (open_fn && !opens_win)                  /* (M6: the app's first window takes documents) */
+        opens_put();
 }
 
 /* Where a dialog goes: the middle of its owner, on the screen. */
@@ -1330,6 +1389,8 @@ void gui_close(struct gui_window *w)
         gui_close(o);
     }
     w->closing = 1;
+    if (w == opens_win)                         /* (GLOS takes the property away with the window) */
+        opens_win = NULL;
     if (w->id)
         glos_close(w->id);
     destroy(w->root);
@@ -2105,6 +2166,8 @@ int gui_step(unsigned wait_ms)
     int got, how;
     gui_scope_base(&sc);                        /* (the theme's look while the loop turns: a class's dialog's, from
                                                    its event, the app's idle functions; the scope again on return) */
+    if (opens_n && !G.modal)                    /* (files handed over while a dialog was up: M6) */
+        opens_tell();
     for (w = G.wins; w; w = w->next) {
         if (w->toolbar && w->on_update)         /* (a toolbar shows what can be used now: the app asked before it
                                                    is drawn; what changed damages it) */
@@ -2130,6 +2193,8 @@ int gui_step(unsigned wait_ms)
             }
             if (app_events)
                 app_events(&u.ev);
+        } else if (how == 0 && u.ev.kind == GLOS_EV_OPEN && open_fn) {
+            opens_got((const struct glos_ev_open *)&u.ev);      /* (a file handed to the app: M6) */
         } else if (how == 0 && u.ev.kind == GLOS_EV_SETTING && gui_bind_ops) {
             gui_bind_ops->setting(&u.ev);       /* (B2: settings bound in a binder follow; then the app's own turn) */
             if (app_events)
