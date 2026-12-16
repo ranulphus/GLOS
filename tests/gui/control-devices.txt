@@ -1,4 +1,4 @@
-#host-only (the host's devices are made up, the same each run: a PC like bench-g400, with a hub, a keyboard, a pad and a mouse on USB)
+#host-only (the host's devices are made up, the same each run: a PC like bench-g400, with a hub, a keyboard, a pad, a mouse and (U7) three USB disks on USB)
 # The Control Panel's Devices page (apps/control/devices.c; phase F): every device as a tree by kind, the PCI
 # ones by name (PCIIDS.DAT), USB's under their controller by name too (USBIDS.DAT: the pad chosen at the end);
 # the chosen one's lines under the tree; Turn off asks
@@ -35,9 +35,9 @@ shot cp-devices-settings "Control Panel"
 key esc
 gone "Control Panel"
 expect CONTROL devices names=8 of 8
-expect CONTROL devices usb-names=4 of 4
-expect CONTROL devices=25
-expect CONTROL usb devices=4
+expect CONTROL devices usb-names=7 of 7
+expect CONTROL devices=28
+expect CONTROL usb devices=7
 expect CONTROL devices kept 00:03.0
 expect CONTROL devices off=crystal
 expect CONTROL devices settings joystick

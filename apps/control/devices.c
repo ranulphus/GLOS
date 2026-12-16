@@ -14,7 +14,11 @@
  * polled; the devices themselves are read every two seconds).
  *
  * "CONTROL usb devices=N" on stdout when the USB devices plugged in change (the suite's), as the USB page said
- * it before the tree moved here. */
+ * it before the tree moved here.
+ *
+ * (U7, API 2.35) Each drive GLOS's DOS has (SYS STAT's DRIVES) hangs under the device it is on (its `device`, the
+ * list's id: a USB stick's under its USB device): its letter, its kind and size; chosen, its lines, and Eject (or
+ * Unmount) for a removable one (apps/shared/drives.c, a busy drive's dialog). "CONTROL drives=N" when they change. */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +26,7 @@
 
 #include "control.h"
 #include "../shared/devname.h"
+#include "../shared/drives.h"
 #include "../shared/pciids.h"
 
 #define DEVS 64
@@ -41,6 +46,9 @@ struct dev {
 
 static struct dev dv[DEVS];
 static int ndv;
+static struct drv_list d_drives;        /* (U7) the drives, each under its device (node user: KEY_DRIVE + its place) */
+#define KEY_DRIVE 1000
+static struct gui_widget *d_eject;
 static struct gui_window *d_win;
 static struct gui_widget *d_tree, *d_info, *d_button, *d_field, *d_set;
 static char d_sig[2048], d_shown[INFO * 120];
@@ -315,6 +323,47 @@ static struct dev *chosen(void)
     return k > 0 && k <= ndv ? &dv[k - 1] : NULL;
 }
 
+static const struct glos_sys_drive *chosen_drive(void)        /* (U7) a drive's node chosen: its record */
+{
+    struct gui_node *n = d_tree ? gui_tree_get(d_tree) : NULL;
+    long k = n ? (long)gui_node_user(n) - KEY_DRIVE : -1;
+    return k >= 0 && k < d_drives.n ? &d_drives.d[k] : NULL;
+}
+
+/* (U7) A drive's line in the tree: "E: USB stick, 7.4 GB"; one unmounted: "USB stick (not mounted), 3.7 GB". */
+static void drive_label(const struct glos_sys_drive *r, char *out, size_t room)
+{
+    char size[24], name[48];
+    drv_kb(r->total_kb, size, sizeof size);
+    if (r->letter)
+        snprintf(name, sizeof name, "%c: %s", (char)r->letter, drv_kind(r));
+    else
+        drv_name(r, name, sizeof name);
+    snprintf(out, room, "%s%s%s", name, size[0] ? ", " : "", size);
+}
+
+/* (U7) The drives on dv[i]: nodes under its node. */
+static void drive_nodes(int i)
+{
+    int k;
+    for (k = 0; k < d_drives.n; k++)
+        if (d_drives.d[k].device[0] && !strcmp(d_drives.d[k].device, dv[i].id)) {
+            char t[80];
+            drive_label(&d_drives.d[k], t, sizeof t);
+            gui_tree_add(d_tree, dv[i].node, t, gui_icon(d_drives.d[k].kind == GLOS_DRIVE_CD ? "drive-cd" : "drive", 0),
+                         (void *)(long)(KEY_DRIVE + k), 0);
+        }
+}
+
+static int has_drives(int i)            /* (U7) dv[i] has drives: open in the tree, as a controller is */
+{
+    int k;
+    for (k = 0; k < d_drives.n; k++)
+        if (d_drives.d[k].device[0] && !strcmp(d_drives.d[k].device, dv[i].id))
+            return 1;
+    return 0;
+}
+
 /* (2026-11-23) The Control Panel's page with a device's own settings: the display's (its engine, its mode), the
    sound's (the card, the mixer, the virtual Sound Blaster, MIDI out), the network's, the input's (a USB keyboard
    or mouse too), the joystick's (a pad, the game port), USB's; NULL for one with none. */
@@ -350,6 +399,7 @@ static void settings_pressed(struct gui_widget *b, int what)
 static void info(void)
 {
     struct dev *d = chosen();
+    const struct glos_sys_drive *r = chosen_drive();
     if (d_set)
         gui_enable(d_set, settings_of(d) != NULL);
     char t[INFO][120], a[120], b[120];
@@ -357,7 +407,23 @@ static void info(void)
     int i, k = 0;
     for (i = 0; i < INFO; i++)
         t[i][0] = 0;
-    if (d) {
+    if (d_eject) {                              /* (U7) Eject for a removable drive's node, in its words */
+        int on = drv_can_put_away(r);
+        gui_set_text(d_eject, on && !drv_ejectable(r) ? GUI_T("&Unmount") : GUI_T("E&ject"));
+        gui_enable(d_eject, on);
+    }
+    if (r) {                                    /* (U7) a drive: what it is, and on what */
+        drv_name(r, t[k++], sizeof t[0]);
+        drv_about(r, a, sizeof a);
+        if (a[0])
+            snprintf(t[k++], sizeof t[0], "%s", a);
+        snprintf(t[k++], sizeof t[0], GUI_T("On the device %s"), r->device);
+        snprintf(t[k++], sizeof t[0], "%s%s%s",
+                 r->flags & GLOS_DRVS_REMOVABLE ? GUI_T("Its disk can be taken out") : GUI_T("Fixed"),
+                 r->flags & GLOS_DRVS_EJECTABLE ? GUI_T("; Eject tells the device too") : "",
+                 r->flags & GLOS_DRVS_DIRTY ? GUI_T("; writes still going out") : "");
+        button(0, 0);
+    } else if (d) {
         struct dev shown = *d;
         shown.listed = in_field(d->id);         /* (as the field says now: Turn off pressed, not yet applied) */
         n = d->pci ? name_of(d) : NULL;
@@ -420,7 +486,7 @@ static void build_tree(void)
     char keep[16];
     struct dev *was = chosen();
     int i, k, j;
-    snprintf(keep, sizeof keep, "%s", was ? was->id : "");
+    snprintf(keep, sizeof keep, "%s", was ? was->id : "");      /* (a drive chosen: its device's chosen after) */
     gui_tree_clear(d_tree, NULL);
     for (i = 0; i < ndv; i++)
         dv[i].node = NULL;
@@ -435,25 +501,33 @@ static void build_tree(void)
             if (strcmp(dv[i].kind, groups[k].kind))
                 continue;
             dv[i].node = gui_tree_add(d_tree, g, dv[i].label, NULL, (void *)(long)(i + 1), 0);
+            drive_nodes(i);                     /* (U7: its drives under it) */
             if (!strcmp(dv[i].kind, "usb"))     /* (a controller's USB devices hang under it) */
                 for (j = 0; j < ndv; j++)
-                    if (dv[j].usb && !strcmp(dv[j].parent, dv[i].id))
+                    if (dv[j].usb && !strcmp(dv[j].parent, dv[i].id)) {
                         dv[j].node = gui_tree_add(d_tree, dv[i].node, dv[j].label, NULL, (void *)(long)(j + 1), 0);
+                        drive_nodes(j);
+                    }
         }
         gui_tree_expand(d_tree, g, 1);
     }
     for (i = 0; i < ndv; i++) {
         if (!strcmp(dv[i].kind, "usb") && dv[i].node)
             gui_tree_expand(d_tree, dv[i].node, 1);
+    }
+    for (i = 0; i < ndv; i++) {                 /* (U7: a device with drives open too, once those above it are) */
+        if (dv[i].node && has_drives(i))
+            gui_tree_expand(d_tree, dv[i].node, 1);
         if (keep[0] && !strcmp(dv[i].id, keep) && dv[i].node)
             gui_tree_set(d_tree, dv[i].node);
     }
 }
 
+static unsigned last;                   /* (when the list was last read) */
+
 void devices_poll(void)
 {
     static char text[12288];
-    static unsigned last;
     char sig[sizeof d_sig];
     unsigned now = glos_ticks(), length = 0, count = 0;
     size_t n = 0;
@@ -473,6 +547,15 @@ void devices_poll(void)
             label_of(&dv[i]);
             n += (size_t)snprintf(sig + n, sizeof sig - n, "%s:%s:%s:%d;", dv[i].id, dv[i].kind, dv[i].label, dv[i].pci);
             usb += dv[i].usb;
+        }
+        if (drv_read(&d_drives) && d_drives.known) {    /* (U7: the drives as well; their lines change the tree) */
+            printf("CONTROL drives=%d\n", d_drives.n);
+            fflush(stdout);
+        }
+        for (i = 0; i < d_drives.n && n + 48 < sizeof sig; i++) {
+            char t[80];
+            drive_label(&d_drives.d[i], t, sizeof t);
+            n += (size_t)snprintf(sig + n, sizeof sig - n, "%s:%s;", d_drives.d[i].device, t);
         }
         if (strcmp(sig, d_sig)) {               /* what is there changed: the tree again */
             strcpy(d_sig, sig);
@@ -551,6 +634,27 @@ static void toggle(struct gui_widget *b, int what)
     info();
 }
 
+static void devices_poll_now(void)
+{
+    last = 0;
+    devices_poll();
+}
+
+/* (U7) Eject (or Unmount) of the drive chosen: its node goes when it has (the next poll, at once). */
+static void eject_pressed(struct gui_widget *b, int what)
+{
+    const struct glos_sys_drive *r = chosen_drive();
+    struct glos_sys_drive one;
+    (void)b, (void)what;
+    if (!drv_can_put_away(r))
+        return;
+    one = *r;
+    if (drv_put_away(d_win, (int)one.letter, drv_ejectable(&one), "CONTROL") == 0) {
+        d_sig[0] = 1, d_sig[1] = 0;             /* (the tree again at the next poll, which is now) */
+        devices_poll_now();
+    }
+}
+
 /* The Devices page: its setting's field (made by control.c), then the tree, the chosen one, and the button. */
 void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_widget *field, const char *argv0)
 {
@@ -565,6 +669,8 @@ void devices_add(struct gui_window *win, struct gui_widget *page, struct gui_wid
     gui_size(d_info, 0, 6 * 16 + 4);
     row = gui_hbox(page, 6, 0);
     gui_space(row, 0, 0);
+    d_eject = gui_button(row, GUI_T("E&ject"), eject_pressed, 3);       /* (U7: a removable drive's) */
+    gui_enable(d_eject, 0);
     d_set = gui_button(row, GUI_T("Its &settings"), settings_pressed, 2);
     gui_enable(d_set, 0);
     d_button = gui_button(row, GUI_T("Turn &off"), toggle, 1);

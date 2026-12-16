@@ -1,0 +1,18 @@
+#host-only (the host's made-up devices and drives: Loop A's are its PC's own, and monitor.txt masks them)
+# Monitor's Devices page and the drives (U7, API 2.35's DRIVES; apps/monitor/mondev.c): each drive under the device it is
+# on (the USB storage devices': E:, a stick; F:, a card reader's card; a stick unmounted, no letter); E: chosen, what
+# it is in words; the unmounted stick chosen.
+run MONITOR.EXE
+wait "Monitor"
+key ctrl+shift+tab
+pause 1000
+key tab
+key down down down down down down down down down down down down down down down down down down down down down down
+key down down
+shot drive-e "Monitor" 0 342 560 18
+key down down down down
+shot drive-unmounted "Monitor" 0 342 560 18
+key alt+f4
+gone "Monitor"
+expect MONITOR devices 31 pci=9 ports=0
+expect MONITOR end

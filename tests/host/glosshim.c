@@ -1995,13 +1995,13 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             "  0 reports, 0 errors\n"
             "usb0:1.1 kind=usbdev state=on driver=hid-keyboard parent=00:02.2 vendor=046d device=c31c class=030101 speed=low\n"
             "  12 reports, 0 errors\n"
-            "usb0:1.2 kind=usbdev state=on driver=storage parent=00:02.2 vendor=0781 device=5567 class=080650 speed=full\n"
             "usb0:1.3 kind=usbdev state=on driver=xbox360 parent=00:02.2 vendor=045e device=028e class=ff5d01 speed=full\n"
             "  340 reports, 0 errors\n"
-            "usb0:1.4 kind=usbdev state=on driver=storage parent=00:02.2 vendor=05e3 device=0723 class=080650 speed=full\n"
-            "usb0:1.5 kind=usbdev state=on driver=storage parent=00:02.2 vendor=090c device=1000 class=080650 speed=full\n"
             "usb0:2 kind=usbdev state=on driver=hid-mouse parent=00:02.2 vendor=046d device=c077 class=030102 speed=low\n"
             "  81 reports, 0 errors\n"
+            "usb0:1.2 kind=usbdev state=on driver=storage parent=00:02.2 vendor=0781 device=5567 class=080650 speed=full\n"
+            "usb0:1.4 kind=usbdev state=on driver=storage parent=00:02.2 vendor=05e3 device=0723 class=080650 speed=full\n"
+            "usb0:1.5 kind=usbdev state=on driver=storage parent=00:02.2 vendor=090c device=1000 class=080650 speed=full\n"
             "com1 kind=port state=dos name=COM1 io=03f8-03ff irq=4\n"
             "com2 kind=port state=dos name=COM2 io=02f8-02ff irq=3\n"
             "lpt1 kind=port state=dos name=LPT1 io=0378-037a\n"
@@ -2131,11 +2131,11 @@ int glos_sys_stat(unsigned kind, void *out, unsigned room, unsigned *length, uns
             D(GLOS_DEV_NET, "ne2000", "", "", DOS, 15, 0x300, 0xFFFF, OFF),
             D(GLOS_DEV_USB, "usb0:1", "", "hub", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_USB, "usb0:1.1", "", "hid-keyboard", GLOS, 0xFF, 0, 0xFFFF, OK),
-            D(GLOS_DEV_USB, "usb0:1.2", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* (2.35's drives: E:, */
             D(GLOS_DEV_USB, "usb0:1.3", "", "xbox360", GLOS, 0xFF, 0, 0xFFFF, OK),
-            D(GLOS_DEV_USB, "usb0:1.4", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* F:, slot 2's) */
-            D(GLOS_DEV_USB, "usb0:1.5", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),
             D(GLOS_DEV_USB, "usb0:2", "", "hid-mouse", GLOS, 0xFF, 0, 0xFFFF, OK),
+            D(GLOS_DEV_USB, "usb0:1.2", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* (2.35's drives: E:, */
+            D(GLOS_DEV_USB, "usb0:1.4", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* F:, slot 2's: after the */
+            D(GLOS_DEV_USB, "usb0:1.5", "", "storage", GLOS, 0xFF, 0, 0xFFFF, OK),     /* others, as they came) */
             D(GLOS_DEV_SERIAL, "com1", "COM1", "", DOS, 4, 0x3F8, 0xFFFF, OK),
             D(GLOS_DEV_SERIAL, "com2", "COM2", "", DOS, 3, 0x2F8, 0xFFFF, OK),
             D(GLOS_DEV_GAMEPORT, "game", "Game port", "", DOS, 0xFF, 0x201, 0xFFFF, OK),

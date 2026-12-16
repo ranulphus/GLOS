@@ -10,6 +10,9 @@
  * Read again every two seconds while the page shows; the tree is made again only when something in it changed,
  * the one chosen kept (a device by its id).
  *
+ * (U7, API 2.35) Each drive GLOS's DOS has (STAT DRIVES) hangs under the device it is on (DRIVES' `device` is the
+ * list's id): its letter, kind and size; chosen, what it is (apps/shared/drives.c's words).
+ *
  * "MONITOR devices ..." and "MONITOR has kind ..." lines on stdout (the suite's). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +20,7 @@
 
 #include "monitor.h"
 #include "../shared/devname.h"
+#include "../shared/drives.h"
 #include "../shared/pciids.h"
 
 #define DEV_MAX 128
@@ -24,18 +28,20 @@
 #define NAMES 48
 #define KEY_DEV 1                       /* (a node's key: this + n for device n, ... */
 #define KEY_PORT 0x10000                /* ... this + n for LPTn that DEVICE_LIST hasn't, ... */
-#define KEY_KIND 0x20000                /* ... this + k for kind k's node) */
+#define KEY_KIND 0x20000                /* ... this + k for kind k's node, ... */
+#define KEY_DRIVE 0x30000               /* ... this + k for drive k (U7)) */
 
 static struct glos_sys_device dev[DEV_MAX];
 static struct glos_sys_pci pci[PCI_MAX];
 static struct glos_sys_printer lpt[3];
 static int ndev, npci, nlpt;
+static struct drv_list drives;          /* (U7) the drives, each under its device */
 static char label[DEV_MAX][96];         /* each device's name as shown */
 static int lpt_of[DEV_MAX];             /* a parallel port's printer (its place in lpt), or -1 */
 static struct pci_name names[NAMES];    /* PCIIDS.DAT's names, looked up for the PCI functions seen */
 static int nnames;
 static struct gui_widget *tree, *info[3];
-static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40];
+static char sig[DEV_MAX * 64 + PCI_MAX * 24 + 3 * 40 + DRV_MAX * 64];
 static unsigned polled;
 static unsigned said;                   /* the kinds it has said it saw (stdout, for the suite): a bit each */
 
@@ -257,13 +263,44 @@ static struct gui_node *kind_node(int k, size_t chosen, struct gui_node **keep)
     return g;
 }
 
+/* (U7) A drive's line: "E: USB stick, 7.4 GB"; one unmounted: "USB stick (not mounted), 3.7 GB". */
+static void drive_label(const struct glos_sys_drive *r, char *out, size_t room)
+{
+    char size[24], name[48];
+    drv_kb(r->total_kb, size, sizeof size);
+    if (r->letter)
+        snprintf(name, sizeof name, "%c: %s", (char)r->letter, drv_kind(r));
+    else
+        drv_name(r, name, sizeof name);
+    snprintf(out, room, "%s%s%s", name, size[0] ? ", " : "", size);
+}
+
+/* (U7) Device i's drives, under its node n; the one chosen (by its key) kept. 1 if it has any. */
+static int drive_nodes(int i, struct gui_node *n, size_t chosen, struct gui_node **keep)
+{
+    int k, any = 0;
+    for (k = 0; k < drives.n; k++)
+        if (drives.d[k].device[0] && !strcmp(drives.d[k].device, dev[i].id)) {
+            char t[80];
+            struct gui_node *c;
+            drive_label(&drives.d[k], t, sizeof t);
+            c = gui_tree_add(tree, n, t, gui_icon(drives.d[k].kind == GLOS_DRIVE_CD ? "drive-cd" : "drive", 0),
+                             (void *)(size_t)(KEY_DRIVE + k), 0);
+            if (chosen == KEY_DRIVE + (size_t)k)
+                *keep = c;
+            any = 1;
+        }
+    return any;
+}
+
 static void build(size_t chosen, const char *chosen_id)
 {
-    struct gui_node *g, *n, *keep = NULL;
+    struct gui_node *g, *n, *keep = NULL, *open[16];
     char t[200], w[48], r[32];
-    int k, i, j, used[3] = { 0, 0, 0 };
+    int k, i, j, used[3] = { 0, 0, 0 }, nopen;
     gui_tree_clear(tree, NULL);
     for (k = 0; k < NKINDS; k++) {
+        nopen = 0;
         for (g = NULL, i = 0; i < ndev; i++) {
             const struct glos_sys_device *d = &dev[i];
             if (kind_of(d->kind) != k)
@@ -287,6 +324,8 @@ static void build(size_t chosen, const char *chosen_id)
             n = gui_tree_add(tree, g, t, icon_of(k, mark_of(d->state)), (void *)(size_t)(KEY_DEV + i), 0);
             if (chosen_id[0] && !strcmp(d->id, chosen_id))
                 keep = n;
+            if (drive_nodes(i, n, chosen, &keep) && nopen < 16)       /* (U7: its drives under it, open) */
+                open[nopen++] = n;
         }
         if (k == K_PARALLEL)                    /* (the ports PRINTERS has and DEVICE_LIST hasn't) */
             for (j = 0; j < nlpt; j++) {
@@ -301,6 +340,8 @@ static void build(size_t chosen, const char *chosen_id)
             }
         if (g)
             gui_tree_expand(tree, g, 1);
+        for (j = 0; j < nopen; j++)             /* (once its kind is open: a node is opened only in sight) */
+            gui_tree_expand(tree, open[j], 1);
     }
     if (keep)
         gui_tree_set(tree, keep);
@@ -380,6 +421,16 @@ static void show_info(void)
             ;
         if (i < nlpt)
             port_info(&lpt[i], t);
+    } else if (key >= KEY_DRIVE && key < KEY_DRIVE + (size_t)drives.n) {  /* (U7) a drive: what, on what */
+        const struct glos_sys_drive *r = &drives.d[key - KEY_DRIVE];
+        char a[120], name[48];
+        drv_name(r, name, sizeof name);
+        drv_about(r, a, sizeof a);
+        snprintf(t[0], sizeof t[0], GUI_T("%s, on %s"), name, r->device);
+        snprintf(t[1], sizeof t[1], "%s", a);
+        snprintf(t[2], sizeof t[2], "%s%s%s", r->flags & GLOS_DRVS_REMOVABLE ? GUI_T("Its disk can be taken out")
+                 : GUI_T("Fixed"), r->flags & GLOS_DRVS_EJECTABLE ? GUI_T("; Eject tells the device too") : "",
+                 r->flags & GLOS_DRVS_DIRTY ? GUI_T("; writes still going out") : "");
     } else if (key >= KEY_KIND && key < KEY_KIND + NKINDS) {      /* a kind: how many, who keeps them, the problems */
         int k = (int)(key - KEY_KIND), of = 0, by[4] = { 0, 0, 0, 0 }, bad = 0, j;
         for (i = 0; i < ndev; i++)
@@ -456,6 +507,12 @@ void devices_poll(int now)
         lpt[i].holder[sizeof lpt[i].holder - 1] = 0;
         n += (size_t)snprintf(s + n, sizeof s - n, "%u:%u:%u:%u:%.11s;", lpt[i].port, lpt[i].io, lpt[i].state,
                               lpt[i].printing, lpt[i].holder);
+    }
+    drv_read(&drives);                          /* (U7: the drives as well; their lines change the tree) */
+    for (i = 0; i < drives.n && n + 64 < sizeof s; i++) {
+        char t[80];
+        drive_label(&drives.d[i], t, sizeof t);
+        n += (size_t)snprintf(s + n, sizeof s - n, "%.15s:%s;", drives.d[i].device, t);
     }
     if (strcmp(s, sig)) {                       /* (what is there changed: the tree again) */
         strcpy(sig, s);
