@@ -1086,6 +1086,62 @@ static void settings_done(struct gui_widget *b, int what)
     gui_end_modal(b->win, b->id == 1 ? GUI_OK : GUI_CANCEL_R);
 }
 
+/* (parity plan V4) The settings' checks: run as the keyboard leaves a field it changed, and for every field at OK (the
+   default button), which is held back while one is wrong: each wrong field marked, its reason on the dialog's status
+   bar while it has the keyboard (and its tooltip), the first given the keyboard. Nothing reaches the network
+   unchecked. The server's is the toolkit's (gui_check_server: a computer's name or its address). */
+
+/* A nick by IRC's rule (RFC 2812's, at a modern network's length, 30): a letter or one of [ ] \ ` _ ^ { | } first,
+   then those, digits and hyphens; empty is right (Chat's own then: glos, and no other). */
+static int nick_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    const char *p;
+    (void)w, (void)ctx;
+    for (p = text; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c && strchr("[]\\`_^{|}", c))
+              || (p > text && ((c >= '0' && c <= '9') || c == '-'))))
+            break;
+    }
+    if (*p || p - text > 30) {
+        snprintf(why, (size_t)room, "%s", GUI_T("A nick: letters, digits, - and [ ] \\ ` _ ^ { | }, not a digit or - "
+                                                "first"));
+        return -1;
+    }
+    return 0;
+}
+
+/* The channels joined as Chat connects: #names (or &names) between commas or spaces, each without a colon or a
+   control character, 50 at most; empty is right (none). */
+static int channels_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    const char *p = text, *e;
+    (void)w, (void)ctx;
+    for (; *p; p = e) {
+        while (*p == ',' || *p == ' ')
+            p++;
+        for (e = p; *e && *e != ',' && *e != ' '; e++)
+            if ((unsigned char)*e < 0x20 || *e == ':' || *e == 0x7F)
+                break;
+        if (e > p && ((*p != '#' && *p != '&') || e - p < 2 || e - p > 50 || (*e && *e != ',' && *e != ' ')))
+            break;
+    }
+    if (*p) {
+        snprintf(why, (size_t)room, "%s", GUI_T("Channels are #names between commas or spaces: #glos, #help"));
+        return -1;
+    }
+    return 0;
+}
+
+static int account_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
+{
+    (void)w, (void)ctx;
+    if (!strpbrk(text, " \t"))
+        return 0;
+    snprintf(why, (size_t)room, "%s", GUI_T("An account's name is a word without spaces"));
+    return -1;
+}
+
 static void settings(void)
 {
     struct gui_window *d = gui_window(GUI_T("Chat Settings"), 400, 0, GUI_W_DIALOG);
@@ -1124,6 +1180,12 @@ static void settings(void)
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), settings_done, 1)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), settings_done, 2)->flags |= GUI_CANCEL;
+    gui_status(d);                              /* (V4: where a wrong field's reason is said) */
+    gui_set_check(s_server, gui_check_server, NULL);
+    gui_set_check(s_nick, nick_check, NULL);
+    gui_set_check(s_alt, nick_check, NULL);
+    gui_set_check(s_account, account_check, NULL);
+    gui_set_check(s_join, channels_check, NULL);
     gui_focus(s_server);
     s_ok = 0, s_pw[0] = 0;
     if (gui_modal(d) != GUI_OK || !s_ok) {
