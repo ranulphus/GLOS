@@ -1161,7 +1161,7 @@ loopa-https: all build/apps/FETCH.EXE build/apps/WEB.EXE build/dj/IRCTEST.EXE bu
 loopa-qemu-usb: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci ehci; do python3 tools/qemu/usbtest.py $$c 0 || r=1; done; exit $$r
 # U9 (docs/v1/usb-plan.md): a USB RS232 adapter in QEMU (tools/qemu/sertest.py): QEMU's usb-serial (an FTDI FT232)
 # on UHCI and on OHCI, bytes both ways at 9600 and 115,200, pulled out and put back. The build host's, as above.
@@ -1174,7 +1174,7 @@ loopa-qemu-usb: all
 loopa-qemu-sse: all build/dj/SSETEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/ssetest.py $$c 0 || r=1; done; exit $$r
 # DRAW's CACHE for a machine's own DOS memory (tools/qemu/cachetest.py, N6g.6c 2026-12-12): APITEST machine's m-cache
 # in QEMU with KVM, on a Pentium III (the PAT's write-combining), a Pentium II without its PAT (the fixed ranges,
@@ -1182,17 +1182,17 @@ loopa-qemu-sse: all build/dj/SSETEST.EXE
 loopa-qemu-cache: all build/dj/APITEST.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in pentium3 pentium2 486; do python3 tools/qemu/cachetest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-net: all
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/nettest.py $$c 0 || r=1; done; exit $$r
 loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 	@mkdir -p build/qemu
 	@[ -f build/qemu/qkey ] || ssh-keygen -q -t ed25519 -N "" -C qemu-test -f build/qemu/qkey
-	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu
+	$(Q)$(DEV) $(MAKE) -s usb-stick FLOPPY_AUTHKEYS=build/qemu/qkey.pub USB_HOST=qemu GLOSBENCH_DIR=
 	$(Q)r=0; for c in uhci ohci; do python3 tools/qemu/sertest.py $$c 0 || r=1; done; exit $$r
 
 loopa-vnc: all apps check-deps
@@ -1645,6 +1645,7 @@ build/usb/keys/HOSTKEY:
 usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
+	$(call glosbench_whole,usb-stick)
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/usb/keys/AUTHKEYS
 	$(Q)$(DEV) python3 tools/ndos/stick.py build/usb/glos-usb.img --keys build/usb/keys --name $(USB_HOST) --mb $(USB_MB)
 # GLOS's boot CD (tools/ndos/cdimage.py; docs/v1/native-dos.md, N4's C8): build/cd/glos.iso, the setup floppy as
@@ -1657,6 +1658,7 @@ build/cd/keys/HOSTKEY:
 cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
+	$(call glosbench_whole,cd-image)
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/cd/keys/AUTHKEYS
 	$(Q)$(DEV) python3 tools/ndos/cdimage.py build/cd/glos.iso --keys build/cd/keys --name $(CD_HOST)
 # ... in Loop A (tests/loopa/jobs.py floppy): a 486 with no network card, a parallel cable and a blank disk starts
@@ -1881,6 +1883,17 @@ glosbench:
 	  done; [ -z "$$none" ] || echo "glosbench: not in $(GLOSBENCH_DIR)/build/data, so not copied:$$none"; \
 	else echo "glosbench: no GLBENCH.EXE in $(GLOSBENCH_DIR)/build/dos (GLOSBench's build): GLOS Bench's program and packs not copied"; fi
 apps: glosbench
+# The stick and the CD (make usb-stick, cd-image) carry GLOS Bench whole: without it they fail, not go without (GLOS,
+# 2026-12-16: a stick that quietly lacked GLBENCH.EXE and its scenes, GLOSBench's build not visible inside tools/dev,
+# where only the tree is mounted). GLOSBENCH_DIR's GLBENCH.EXE must be visible here and it and all four packs copied
+# to build/glos. GLOSBENCH_DIR= (empty) leaves GLOS Bench off on purpose: the QEMU suites' sticks.
+define glosbench_whole
+	@if [ -n "$(GLOSBENCH_DIR)" ]; then \
+	  for f in "$(GLOSBENCH_DIR)/build/dos/GLBENCH.EXE" build/glos/GLBENCH.EXE $(GLOSBENCH_PACKS:%=build/glos/BENCH/%.PAK); do \
+	    [ -f "$$f" ] || { echo "$(1): GLOS Bench's $$f isn't there: GLOSBENCH_DIR ($(GLOSBENCH_DIR)) not built, or not visible here (inside tools/dev only the tree is mounted: export GLOSBENCH_DIR=<GLOSBench checkout> for tools/dev to mount it; or build it without GLOS Bench on purpose: make $(1) GLOSBENCH_DIR=)"; exit 1; }; \
+	  done; \
+	fi
+endef
 # The hovercraft game (phase F): its truth (apps/shared/hv*.c) and a picture drawn with RetroGPU's DOS-GL, as the
 # savers draw (no copy of it). Not a toolkit program: its window is DOS-GL's.
 HVCRAFT_SRCS := apps/hover/hvcraft.c apps/hover/hvsound.c apps/hover/hvlink.c apps/hover/lobby.c apps/shared/hvarena.c apps/shared/hvgame.c \
