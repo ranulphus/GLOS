@@ -1,0 +1,42 @@
+#host-only (the shim's `open`: GLOS_EV_OPEN as GLOS gives it to a running copy; natively files-handoff.txt and images-edit.txt have GLOS hand the files over)
+# Files handed to a running Paint (apps/paint; toolkit-parity-plan.md 5.6, M6: gui_on_open, API 2.31): Paint takes
+# documents (GLOS_PROP_WIN_OPENS on its window). B.JPG handed over is a second picture, maximised as the first is. C.BMP
+# handed over while a dialog of Paint's is up (Image > Resize) waits for it: the window still B.JPG's behind it; the
+# dialog cancelled, C.BMP is a third picture. A New picture, not drawn on, is replaced by D.GIF handed over next: the
+# Window menu lists four pictures, none untitled. Alt+F4: none has changes.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+open C:\GUI\IMG\B.JPG
+said PAINT handed C:\GUI\IMG\B.JPG open
+said PAINT picture B.JPG 2
+wait "B.JPG - Paint"
+shot handed "B.JPG - Paint"
+key alt+i s
+wait "Resize"
+open C:\GUI\IMG\C.BMP
+pause 500
+shot waiting "B.JPG - Paint"
+key esc
+gone "Resize"
+said PAINT handed C:\GUI\IMG\C.BMP open
+said PAINT picture C.BMP 3
+wait "C.BMP - Paint"
+shot after "C.BMP - Paint"
+key ctrl+n
+wait "New Picture"
+key enter
+said PAINT picture Untitled 4
+open C:\GUI\IMG\D.GIF
+said PAINT handed C:\GUI\IMG\D.GIF open
+wait "D.GIF - Paint"
+key alt+w
+shot window-menu ""
+key esc
+key alt+f4
+said PAINT end
+expect PAINT open C:\GUI\IMG\B.JPG 160x120 JPG
+expect PAINT open C:\GUI\IMG\C.BMP 160x120 BMP
+expect PAINT closed D.GIF
+expect PAINT closed C.BMP
+expect PAINT closed B.JPG
+expect PAINT closed A.PNG

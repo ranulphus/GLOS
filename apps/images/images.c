@@ -720,12 +720,15 @@ static void command(struct gui_window *w, int id)
     case C_DETAILS: details(); break;
     case C_SLIDES: slideshow(!sliding); break;
     case C_FULL: fullscreen(!full); break;
-    case C_EDIT:                                /* the picture's file opened in Paint (the editor: paint.md) */
+    case C_EDIT:                                /* the picture's file opened in Paint (the editor: paint.md): SHELL's
+                                                   OPEN with PAINT.EXE beside IMAGES.EXE, the program alone, so that a
+                                                   Paint already running is handed it as a picture of its own (API
+                                                   2.31; parity plan M6), else one is started with it */
         if (pic.path[0]) {
-            char cmd[600];
-            snprintf(cmd, sizeof cmd, "%s\\PAINT.EXE %s", home, pic.path);
-            glos_job_run(cmd, home, 0, GLOS_RUN_HIDDEN, GLOS_RUNF_DETACH, 0);
-            if (glos_error() != 0)
+            char with[300];
+            snprintf(with, sizeof with, "%s\\PAINT.EXE", home);
+            if (glos_open(pic.path, strlen(with) < 80 ? with : "PAINT.EXE", NULL) < 0)     /* (OPEN's `with` is
+                                                   79 bytes at most: else GLOS's folder's) */
                 gui_message(win, GUI_T("Images"), GUI_T("Paint couldn't be started."), GUI_MB_OK);
             printf("IMAGES edit %s\n", pic.path);
             fflush(stdout);

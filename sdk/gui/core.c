@@ -1067,9 +1067,11 @@ static void put_steps(struct gui_window *w);
    window (the oldest made that is no dialog, pop-up, tool window or MDI child), set once GLOS has made that window;
    GLOS_EV_OPEN told to the app's fn, or kept while a modal dialog is up (the app's code under gui_modal must find
    the document it began with) and told once it has gone. */
+#define OPENS_KEPT 8
 static void (*open_fn)(const char *path, const char *verb);
 static struct gui_window *opens_win;            /* the window the property is on (NULL: none yet) */
-static struct { char path[200], verb[16]; } opens_kept[8];
+static struct opens_rec { char path[200], verb[16]; } *opens_kept;     /* (OPENS_KEPT of them, made by gui_on_open:
+                                                   a program that takes no documents pays nothing) */
 static int opens_n;
 
 static void opens_put(void)
@@ -1090,6 +1092,8 @@ void gui_on_open(void (*fn)(const char *path, const char *verb))
         glos_set(opens_win->id, GLOS_PROP_WIN_OPENS, 0);
     if (!fn)
         opens_win = NULL, opens_n = 0;
+    if (fn && !opens_kept && !(opens_kept = calloc(OPENS_KEPT, sizeof *opens_kept)))
+        return;                                 /* (no memory: nothing taken) */
     open_fn = fn;
     opens_put();
 }
@@ -1108,7 +1112,7 @@ static void opens_tell(void)                    /* the files kept, told now that
 static void opens_got(const struct glos_ev_open *e)
 {
     unsigned i;
-    if (e->ev.size < sizeof *e || opens_n == (int)(sizeof opens_kept / sizeof opens_kept[0]))
+    if (e->ev.size < sizeof *e || opens_n == OPENS_KEPT)
         return;                                 /* (eight waiting for a dialog to go: the ninth is lost) */
     for (i = 0; i < sizeof e->path - 1 && e->path[i]; i++)
         opens_kept[opens_n].path[i] = e->path[i];

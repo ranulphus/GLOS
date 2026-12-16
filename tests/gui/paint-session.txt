@@ -1,0 +1,35 @@
+#loopa-run-only (PAINT.CFG is kept beside the program: the host's programs have no folder to keep it in)
+# Paint's session (apps/paint; toolkit-parity-plan.md 5, M3, as Notepad's): View's Keep Session on with A.PNG and B.JPG
+# open, tiled side by side; Paint closed. Paint started with no file opens both again and puts them back in their
+# places (gui_mdi_load): side by side, so the window's title is Paint's own. Keep Session off; Paint closed and
+# started with no file again: one untitled picture, as Paint has always started.
+run PAINT.EXE C:\GUI\IMG\A.PNG
+wait "A.PNG - Paint"
+key ctrl+o
+wait "Open"
+type C:\\GUI\\IMG\\B.JPG\n
+wait "B.JPG - Paint"
+key alt+w v
+wait "Paint"
+key alt+v k
+said PAINT session kept
+key alt+f4
+gone "Paint"
+pause 1500
+run PAINT.EXE
+wait "Paint"
+said PAINT session 2 of 2 placed
+key alt+v k
+said PAINT session not kept
+key alt+f4
+gone "Paint"
+pause 1500
+run PAINT.EXE
+wait "Untitled - Paint"
+key alt+f4
+gone "Untitled - Paint"
+expect PAINT session kept
+expect PAINT open C:\GUI\IMG\B.JPG 160x120 JPG
+expect PAINT session 2 of 2 placed
+expect PAINT session not kept
+expect PAINT end
