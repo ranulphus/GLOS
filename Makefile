@@ -1057,7 +1057,7 @@ loopa-gdbprog: all build/dj/GDBME.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py gdb -j $(JOBS)
 # glos key, type and mouse (M5 A4) against the same input from Loop A's --keys.
 # GLOS apps (M6 step A): APPTESTs at once, beside a spinning one, a session and a crash.
-loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE check-deps
+loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py apps -j $(JOBS)
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
@@ -1577,12 +1577,24 @@ $(eval $(call ssh_exe,SFTP,1))
 $(eval $(call ssh_exe,SSHKEY,2))
 # PKG (apps/pkg; M10 step E): packages from signed sources. Its zips through stb_image's inflater, signatures with
 # TinySSH's Ed25519 (in libsshc), downloads with sdk/http.
-build/apps/PKG.EXE: $(wildcard apps/pkg/*.c apps/pkg/*.h) $(NET_LIBS) build/sdk/libsshc.a build/sdk/libgui.a tools/glosmark.py
+build/apps/PKG.EXE: $(wildcard apps/pkg/*.c apps/pkg/*.h) apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
+    build/sdk/libsshc.a build/sdk/libgui.a tools/glosmark.py
 	@mkdir -p build/apps
 	$(Q)echo "  DJCC    apps/pkg"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ithird_party/stb \
-	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -o $@ $(wildcard apps/pkg/*.c) \
+	  -Ikernel/ssh -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $@ $(wildcard apps/pkg/*.c) \
+	  apps/shared/sigcheck.c \
 	  build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a build/sdk/libgui.a \
+	  build/sdk/libglos.a -lm
+	$(Q)python3 tools/glosmark.py $@
+# UPDATE (docs/v1/update-plan.md 2-3, UP1): GLOS's releases from updates.nulph.dev, checked with PKG's keys.
+build/apps/UPDATE.EXE: apps/update/update.c apps/shared/sigcheck.c apps/shared/sigcheck.h $(NET_LIBS) \
+    build/sdk/libsshc.a tools/glosmark.py
+	@mkdir -p build/apps
+	$(Q)echo "  DJCC    apps/update"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -Ikernel/ssh \
+	  -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Iapps/shared -o $@ apps/update/update.c \
+	  apps/shared/sigcheck.c build/sdk/libhttp.a build/sdk/libtls.a build/sdk/libbearssl.a build/sdk/libsshc.a \
 	  build/sdk/libglos.a -lm
 	$(Q)python3 tools/glosmark.py $@
 # C:\GLOS\CERTS.DAT: the trust anchors, from curl's cacert.pem (pinned in tools/setup/versions.mk).
@@ -1642,7 +1654,7 @@ USB_MB ?= 128
 build/usb/keys/HOSTKEY:
 	@mkdir -p build/usb/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(USB_HOST)" -f $@
-usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
+usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(call glosbench_whole,usb-stick)
@@ -1655,7 +1667,7 @@ CD_HOST ?= glos
 build/cd/keys/HOSTKEY:
 	@mkdir -p build/cd/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(CD_HOST)" -f $@
-cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
+cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(call glosbench_whole,cd-image)

@@ -19437,6 +19437,113 @@ HTTPS_INTERNET = [("github", "https://raw.githubusercontent.com/curl/curl/curl-8
                   ("freedos", "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/mem.zip")]
 
 
+def update_case(profile, card):
+    """UPDATE (docs/v1/update-plan.md 2-3, UP1): a release made by tools/update/release.py with a test key (the
+    guest's KEYS\\PKG has its public half), served over plain HTTP from the host (10.0.2.2; TLS is the https suite's):
+    three files, UPDTEST.TXT new, CHANGED.TXT changed and REPORT.EXE the same as the guest's. CHECK names the two that
+    differ alone; DOWNLOAD stages them in UPDATE\\<version>, checked, with the manifest, its signature and STAGED.TXT;
+    STATUS says so. Refused: a channel whose LATEST another key signed, a file the server changed after the release
+    was signed (nothing of it staged), and a manifest that names the PC's own (KEYS\\HOSTKEY), signed or not."""
+    import http.server
+    import shutil
+    import threading
+    tag = "%s-%s" % (profile, card)
+    name = "update-" + tag
+    d = os.path.join(ROOT, "out", name + "-files")
+    shutil.rmtree(d, ignore_errors=True)
+    srv_dir = os.path.join(d, "srv")
+    os.makedirs(srv_dir)
+    run = lambda *a: subprocess.run([sys.executable] + list(a), check=True, stdout=subprocess.DEVNULL, cwd=ROOT)
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "KEY"), "update-test")
+    run("tools/pkg/pkg.py", "keygen", os.path.join(d, "OTHER"), "a-stranger")
+    for n, text in (("UPDTEST.TXT", "a file new to the PC\r\n"), ("CHANGED1.TXT", "the PC's own copy, first\r\n"),
+                    ("CHANGED2.TXT", "the release's copy, second\r\n")):
+        open(os.path.join(d, n), "w", newline="").write(text)
+    rel = ["--only", os.path.join(d, "UPDTEST.TXT") + "=UPDTEST.TXT", os.path.join(d, "CHANGED2.TXT") + "=CHANGED.TXT",
+           os.path.join(ROOT, "build/apps/REPORT.EXE") + "=REPORT.EXE"]
+    run("tools/update/release.py", "make", srv_dir, "9.9-test", os.path.join(d, "KEY"), "--notes", "Loop A's", *rel)
+    run("tools/update/release.py", "latest", srv_dir, "testing", "9.9-test", os.path.join(d, "KEY"))
+    run("tools/update/release.py", "latest", srv_dir, "stranger", "9.9-test", os.path.join(d, "OTHER"))
+    run("tools/update/release.py", "make", srv_dir, "9.8-tampered", os.path.join(d, "KEY"),
+        "--only", os.path.join(d, "UPDTEST.TXT") + "=UPDTEST.TXT")
+    run("tools/update/release.py", "latest", srv_dir, "tampered", "9.8-tampered", os.path.join(d, "KEY"))
+    open(os.path.join(srv_dir, "releases", "9.8-tampered", "files", "UPDTEST.TXT"), "a").write("changed on the server")
+    # (a manifest that names the PC's host key, signed all the same: release.py refuses to make one, so by hand)
+    sys.path.insert(0, os.path.join(ROOT, "tools", "update"))
+    import release
+    own_dir = os.path.join(srv_dir, "releases", "9.7-own")
+    os.makedirs(own_dir)
+    text = ("GLOS-RELEASE 1\nversion: 9.7-own\nbuild: x\napi: 2.34\nloader: 1\nnotes: n\n\n"
+            "KEYS/HOSTKEY\t5\t%s\tdata\n" % ("0" * 64)).encode()
+    open(os.path.join(own_dir, "MANIFEST.TXT"), "wb").write(text)
+    open(os.path.join(own_dir, "MANIFEST.SIG"), "w").write(release.sign(text, os.path.join(d, "KEY")))
+    os.makedirs(os.path.join(srv_dir, "own"))
+    lt = b"GLOS-LATEST 1\nversion: 9.7-own\nfolder: releases/9.7-own/\n"
+    open(os.path.join(srv_dir, "own", "LATEST.TXT"), "wb").write(lt)
+    open(os.path.join(srv_dir, "own", "LATEST.SIG"), "w").write(release.sign(lt, os.path.join(d, "KEY")))
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=srv_dir, **k)
+
+        def log_message(self, *a):
+            pass
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = "http://10.0.2.2:%d/" % httpd.server_address[1]
+    agent = Agent(name, profile, card, ["--file", "build/apps/UPDATE.EXE=/TEST/UPDATE.EXE",
+                  "--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE",
+                  "--file", os.path.join(d, "CHANGED1.TXT") + "=/TEST/CHANGED.TXT",
+                  "--file", os.path.join(d, "KEY.PUB") + "=/TEST/KEYS/PKG/UPDTEST.PUB",
+                  "--cmd", "SERSAY HX-START update", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=1500)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def up(args):
+        rc, o, e = agent.ssh("C:\\TEST\\UPDATE.EXE %s /URL %s" % (args, url), timeout=600)
+        return rc, (o + e).replace("\r", "")
+    try:
+        if checks["listen"]:
+            rc, o = up("CHECK /CHANNEL testing")
+            checks["check"] = (rc == 0 and "UPDATE file UPDTEST.TXT " in o and "UPDATE file CHANGED.TXT " in o
+                               and "REPORT.EXE" not in o and "UPDATE available version=9.9-test" in o
+                               and " files=2 " in o)
+            if not checks["check"]:
+                info += " check=%r" % o[-300:]
+            rc, o = up("DOWNLOAD /CHANNEL testing")
+            checks["download"] = rc == 0 and "UPDATE downloaded version=9.9-test files=2 " in o
+            if not checks["download"]:
+                info += " download=%r" % o[-300:]
+            o2 = agent.ssh("type C:\\TEST\\UPDATE\\9.9-test\\CHANGED.TXT")[1]
+            o3 = agent.ssh("type C:\\TEST\\UPDATE\\9.9-test\\STAGED.TXT")[1]
+            o4 = agent.ssh("dir /b C:\\TEST\\UPDATE\\9.9-test")[1].upper()
+            checks["staged"] = ("the release's copy, second" in o2 and "UPDTEST.TXT\t" in o3 and "CHANGED.TXT\t" in o3
+                                and "REPORT.EXE" not in o3 and "MANIFEST.SIG" in o4 and "MANIFEST.TXT" in o4)
+            o5 = agent.ssh("type C:\\TEST\\CHANGED.TXT")[1]
+            checks["not-installed"] = "the PC's own copy, first" in o5     # (UP1 stages; the start installs: UP2)
+            rc, o = up("STATUS")
+            checks["status"] = rc == 0 and "UPDATE staged version=9.9-test files=2" in o
+            rc, o = up("CHECK /CHANNEL stranger")
+            checks["other-key"] = rc == 1 and "isn't signed by a key" in o
+            rc, o = up("DOWNLOAD /CHANNEL tampered")
+            checks["tampered"] = rc == 1 and "isn't the manifest's" in o
+            checks["tampered-gone"] = "UPDTEST.TXT" not in agent.ssh("dir /b C:\\TEST\\UPDATE\\9.8-tampered")[1].upper()
+            rc, o = up("CHECK /CHANNEL own")
+            checks["own-refused"] = rc == 1 and "no release may change" in o
+            if not (checks["other-key"] and checks["tampered"] and checks["own-refused"]):
+                info += " refusals=%r" % o[-200:]
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        httpd.shutdown()
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % (name, "PASS" if not bad else "FAIL", info, " failed: " + " ".join(bad) if bad else ""), \
+        not bad
+
+
 def report_case(profile, card):
     """REPORT (docs/v1/update-plan.md 5: a report sent by hand): the update server's receiver
     (tools/server/glos_reportd.py) on the host, reached by the guest as 10.0.2.2 over plain HTTP (TLS is the https
@@ -23207,8 +23314,11 @@ def main():
         reps = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         if os.environ.get("APPS_ONLY") == "report":     # (APPS_ONLY=report: REPORT's cases alone)
             return 0 if all(r[1] for r in matrix(report_case, reps, a.jobs)) else 1
+        if os.environ.get("APPS_ONLY") == "update":     # (APPS_ONLY=update: UPDATE's cases alone)
+            return 0 if all(r[1] for r in matrix(update_case, reps, a.jobs)) else 1
         res = matrix(apps_case, cases, a.jobs)
         res += matrix(report_case, reps, a.jobs)        # ... and a report sent by hand (update-plan.md 5)
+        res += matrix(update_case, reps, a.jobs)        # ... and an update checked and downloaded (UP1)
         res += matrix(apps_run, [(p, b) for p in a.profile or PROFILES for b in a.boot or ["default"]], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "m5exit":

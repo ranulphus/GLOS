@@ -58,6 +58,17 @@ release folder from a build and signs it (the key offline, as pkg.py's).
 - **A loader older than the manifest's** `loader`: the update installs the loader too (GLOSLDR.SYS, written in place
   as SETUP writes it), or refuses with a reason; never a kernel the PC's loader can't start.
 
+## 3a. UP1 as built (2026-12-16)
+
+`UPDATE CHECK | DOWNLOAD | STATUS` (apps/update, a program in GLOS's folder like REPORT; `/URL`, `/CHANNEL`, `/CERTS`,
+`/RESOLVE`; GLOSUPDATE names another server): LATEST and MANIFEST each checked against KEYS\PKG (apps/shared/
+sigcheck.c, PKG's own check taken out of apps/pkg for both); the files whose SHA-256 differ from the PC's listed, and
+downloaded into UPDATE\<version>\ with MANIFEST.TXT, MANIFEST.SIG and STAGED.TXT. A manifest naming the PC's own (the
+list in update.c's own(), release.py's the same) is refused whole; a file that isn't the manifest's is removed and the
+download fails. `tools/update/release.py make | latest | verify` builds a release from the install's own file list
+(tools/floppy/install.py's glos_files, the PC's own left out) and signs it with PKG's key form. Loop A apps' update
+case (APPS_ONLY=update). Installing at the start is UP2.
+
 ## 4. Stages (updates first)
 
 | Stage | What | Checks |
