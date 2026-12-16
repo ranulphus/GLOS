@@ -383,11 +383,44 @@ static void cn_button(struct gui_widget *b, int what)
     cn_done(b->id == 1);
 }
 
-static void cn_line_on(struct gui_widget *w, int what)
+/* (parity plan V4) The line's check, run as the keyboard leaves it changed and at OK (the default button, Enter in the
+   line too), which is held back while it is wrong: the line marked, its reason on the dialog's status bar. Right: one
+   of the saved sessions its list holds, or an address as for ssh, [user@]computer[:port][/folder] (sftp:// before it
+   or not), the computer a name or an address (gui_check_server), the port 1 to 65535, the user a word. */
+static int cn_check(struct gui_widget *w, const char *text, char *why, int room, void *ctx)
 {
-    (void)w;
-    if (what == GUI_ON_ACTIVATE)                /* (Enter in the line) */
-        cn_done(1);
+    char t[200], url[220], user[40], host[80], path[200];
+    const char *colon, *slash, *at, *end;
+    unsigned port;
+    int i;
+    (void)ctx;
+    while (*text == ' ')
+        text++;
+    snprintf(t, sizeof t, "%s", text);
+    while (t[0] && t[strlen(t) - 1] == ' ')
+        t[strlen(t) - 1] = 0;
+    if (!t[0]) {
+        snprintf(why, (size_t)room, "%s", GUI_T("Can't be empty"));
+        return -1;
+    }
+    for (i = 0; i < gui_combo_count(w); i++)    /* (a saved session's name: its computer) */
+        if (!strcmp(t, gui_combo_item(w, i)))
+            return 0;
+    snprintf(url, sizeof url, "%s%s", site_is(t) ? "" : "sftp://", t);
+    end = (slash = strchr(url + 7, '/')) != NULL ? slash : url + strlen(url);
+    at = memchr(url + 7, '@', (size_t)(end - (url + 7)));
+    colon = memchr(at ? at + 1 : url + 7, ':', (size_t)(end - (at ? at + 1 : url + 7)));
+    if (colon) {                                /* (its own reason; site_parse takes its digits as far as they go) */
+        char p[12];
+        snprintf(p, sizeof p, "%.*s", (int)(end - colon - 1), colon + 1);
+        if (gui_check_port(w, p, why, room, NULL) != 0)
+            return -1;
+    }
+    if (site_parse(url, user, sizeof user, host, sizeof host, &port, path, sizeof path) != 0 || strpbrk(user, " \t:")) {
+        snprintf(why, (size_t)room, "%s", GUI_T("An address as for ssh: user@computer:port/folder"));
+        return -1;
+    }
+    return gui_check_server(w, host, why, room, NULL);
 }
 
 static int connect_ask(struct gui_window *owner, char *out, int room)
@@ -395,7 +428,8 @@ static int connect_ask(struct gui_window *owner, char *out, int room)
     const char *names[32];
     struct gui_widget *box, *row;
     int n = site_sessions(names, 32, 0), i, r;
-    cn_win = gui_window(GUI_T("Connect to a Computer"), 430, 140, GUI_W_DIALOG);
+    cn_win = gui_window(GUI_T("Connect to a Computer"), 430, 140 + gui_font->height + 5, GUI_W_DIALOG);  /* (V4: a
+                                                   status bar's line more, gui_status's height, for the line's reason) */
     cn_win->owner = owner;
     box = gui_vbox(cn_win->root, 6, 10);
     gui_grow(box, 1);
@@ -404,12 +438,13 @@ static int connect_ask(struct gui_window *owner, char *out, int room)
     cn_line = gui_combo(box, 44);
     for (i = 0; i < n; i++)
         gui_combo_add(cn_line, names[i]);
-    gui_on(cn_line, cn_line_on, 0);
+    gui_set_check(cn_line, cn_check, NULL);     /* (V4; its Enter is the default button's now, so checked first) */
     gui_space(box, 0, 0);
     row = gui_hbox(box, 6, 0);
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), cn_button, 1)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), cn_button, 2)->flags |= GUI_CANCEL;
+    gui_status(cn_win);
     cn_text[0] = 0;
     gui_focus(cn_line);
     r = gui_modal(cn_win);                      /* (which closes it) */

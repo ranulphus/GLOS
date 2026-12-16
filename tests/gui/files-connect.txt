@@ -1,0 +1,24 @@
+# Files' Connect to a Computer (Go's; apps/files/folder.c, phase F) checked (docs/v1/toolkit-parity-plan.md 3, step
+# V4): its line takes an address as for ssh or a saved session's name; a computer's name with a space is refused at
+# OK (Enter in the line is OK's now, so checked first), the line marked and its reason on the dialog's new status
+# bar; typed over it is unmarked at once (the first letter is a name), and OK refuses a port past 65535 with its own
+# reason; one digit less, right, unmarks it as it is typed; Cancel (nothing connected).
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+key alt+g c
+wait "Connect to a Computer"
+shot connect "Connect to a Computer"
+type me@my pc:22
+key enter
+shot connect-refused "Connect to a Computer"
+key ctrl+a
+type me@pc.example:99999
+key enter
+shot connect-port "Connect to a Computer"
+key backspace
+shot connect-right "Connect to a Computer"
+key esc
+gone "Connect to a Computer"
+key alt+f4
+gone "C:\FM - Files"
+expect FILES end 
