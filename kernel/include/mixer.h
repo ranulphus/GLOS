@@ -44,7 +44,20 @@ struct sound_card {                             /* what the mixer plays through 
        has pending is answered and its next interrupt is a new edge. NULL: never done (an ISA card's line is its
        own). */
     void (*kick)(void);
+    /* (K4) What the kernel asked each driver by its name before its drivers were loadable ones: now the card's,
+       each NULL where it has none. leave: glos exit and before a reset (its channels stopped, a bus master's before
+       DOS has its memory back); fm, mpu: MIDI's FM chip and MPU-401 ports (and an older chip's at the legacy
+       addresses); sb: a Sound Blaster Pro of its own (a Crystal chip GLOS set up); blaster: BLASTER for programs. */
+    void (*leave)(void);
+    u16 (*fm)(void), (*fm_legacy)(void), (*mpu)(void), (*mpu_legacy)(void);
+    u16 (*sb)(void);
+    const char *(*blaster)(void);
 };
+/* (K4) The claimed card's hooks (0 or nothing where there is none). */
+void mixer_card_leave(void);
+u16 mixer_card_fm(void), mixer_card_fm_legacy(void), mixer_card_mpu(void), mixer_card_mpu_legacy(void);
+u16 mixer_card_sb(void);
+const char *mixer_card_blaster(void);
 void mixer_tick(void);                          /* every kernel tick (vdev.c): the card's watchdog */
 struct pci_dev;
 int mixer_pci_line(struct pci_dev *pd, const char *name, const char *tag);     /* its line taken (devices.md D1): 0 */
@@ -71,6 +84,7 @@ int mixer_wants(struct app *a, u32 *id);                        /* a stream of a
 const char *mixer_card(void);                                   /* the card the mixer plays through, or NULL */
 int mixer_chan(int chan, int set, u8 *left, u8 *right, u8 *mute);
 int mixer_input(int set, int *input);
+void mixer_card_set(const struct sound_card *c);   /* (K4) a loadable driver's card claimed: the mixer's */
 extern const struct sound_card sb16_card, crystal_card, cmi8738_card, es1371_card, ich97_card, via686_card, ess_card,
     opti_card;
 extern const struct sound_card via8233_card;    /* (via686.c's, for the VT8233 family) */

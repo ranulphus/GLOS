@@ -858,14 +858,14 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
          kernel/drv/serial.c kernel/lib/kprintf.c kernel/mm/pmm.c kernel/mm/heap.c kernel/mm/vmm.c kernel/mm/kslots.c kernel/mm/umapage.c \
          kernel/dbg/gdbstub.c kernel/dbg/gdbprog.c kernel/vm/v86.c kernel/vm/session.c kernel/vm/v86dec.c kernel/vm/vpic.c kernel/vm/vcom.c kernel/vm/vdev.c kernel/vm/vcon.c \
-         kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c kernel/drv/ehci.c kernel/drv/cmi8738.c kernel/drv/es1371.c kernel/drv/ess.c kernel/drv/opti.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ich97.c kernel/drv/via686.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
+         kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c kernel/drv/ehci.c kernel/drv/ess.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
          kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c kernel/ssh/sftp.c \
          kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/fatfmt.c kernel/disk/fdboot.S \
-         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/drv/hda.c \
+         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c \
          kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c \
          kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
          kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c \
-         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
+         kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
@@ -998,8 +998,23 @@ build/kmod/$(1).o: build/kmod/obj/drv/$(1).c.o build/kmod/obj/drv/$(1)_kmod.o
 	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
 endef
 $(foreach k,$(NET_KMODS),$(eval $(call NET_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))))))
-KMOD_OBJS := $(foreach k,$(NET_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
-KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
+# The sound cards (K4), in mixer.c's chain's turn: NAME:ORDER:OBJECTS (its kernel/drv/OBJECT.c's, '+' between them),
+# the descriptor kernel/drv/snd_kmod.c built for each with -DSND_<NAME>. The ESS AudioDrive (turn 2's place in the
+# chain) and the Sound Blaster 16 stay built in: BLASTER's ISA cards, and the PnP look last of all.
+SND_KMODS := crystal:1:crystal+opti cmi8738:3:cmi8738 es1371:4:es1371 ich97:5:ich97 via686:6:via686 hda:7:hda
+define SND_KMOD
+build/kmod/obj/drv/snd_$(1)_kmod.o: kernel/drv/snd_kmod.c kernel/include/kmod.h kernel/include/mixer.h
+	@mkdir -p $$(dir $$@)
+	$$(Q)echo "  KMODCC  $$@"
+	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DSND_$(4) -DKMOD_NAME='"$(1)"' -DKMOD_ORDER=$(2) -c -o $$@ $$<
+build/kmod/$(1).o: $(foreach o,$(subst +, ,$(3)),build/kmod/obj/drv/$(o).c.o) build/kmod/obj/drv/snd_$(1)_kmod.o
+	$$(Q)echo "  KMODLD  $$@"
+	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
+endef
+$(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))),$(word 3,$(subst :, ,$(k))),$(shell echo $(word 1,$(subst :, ,$(k))) | tr a-z A-Z))))
+KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
+KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
+             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
 build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
 	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list

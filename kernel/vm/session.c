@@ -166,7 +166,7 @@ static int remode_to(u8 mode)
    reset at BLASTER's A, or at the SB Pro of a Crystal chip GLOS set up. */
 static void sb_stop(void)
 {
-    u16 port = vm.bi->sb_port ? (u16)vm.bi->sb_port : crystal_sb();
+    u16 port = vm.bi->sb_port ? (u16)vm.bi->sb_port : mixer_card_sb();
     outb(0x0A, 0x05);
     outb(0x0A, 0x07);
     outb(0xD4, 0x05);

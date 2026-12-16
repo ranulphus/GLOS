@@ -40,6 +40,11 @@ extern const u32 kmod_nexports;
 struct bootinfo;
 void kmod_init(const struct bootinfo *bi);      /* the pack from the kernel's own file (after the boot volume is up) */
 int kmod_probe(u8 kind);                        /* a kind's drivers in order until one claims: 0, or -1 none */
+int kmod_probe_range(u8 kind, u32 lo, u32 hi);  /* ... those whose order is lo to hi */
+int kmod_wait_read(u32 ms);                     /* (K4) the pack read: 0, or -1 after ms */
+void kmod_sound_done(void);                     /* (K4) the mixer's turn over: the pack let go once the network's is */
+struct bootinfo;
+const struct bootinfo *boot_info(void);         /* (K4) the start's bootinfo, a driver's (its layout the loader's) */
 void kmod_done(void);                           /* the start's choices made: the pack let go (unless still wanted) */
 void kmod_net_later(int selftest);              /* main.c: the loadable network cards' turn, in kmod's thread */
 int kmod_net_pending(void);                     /* ... still to come: a card may yet be claimed */

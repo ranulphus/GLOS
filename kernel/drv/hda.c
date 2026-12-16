@@ -500,7 +500,8 @@ static int hda_chan(int chan, int set, u8 *left, u8 *right, u8 *mute)
 }
 
 const struct sound_card hda_card = { "hda", hda_start, hda_stop, hda_running, hda_irqs, hda_errors, hda_chan, 0, 0,
-                                     0, hda_kick };
+                                     0, hda_kick,
+                                        hda_leave, 0, 0, 0, 0, 0, 0 };
 
 /* glos exit, and before a reset (a reset by the keyboard controller is the CPU's alone: a bus master left running
    goes on reading and writing memory the next system is loading into, bench H 2026-12-01): the stream stopped,

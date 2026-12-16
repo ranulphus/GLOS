@@ -38,3 +38,25 @@ mm_dev_map
 pci_at
 vm_irq_mine
 boot_flags
+
+# sound cards (K4): their lines, PCI, ISA Plug and Play, the AC'97 codec's helpers (kernel/drv/ac97.c, shared by three),
+# the mixer's claim and the start's bootinfo and settings
+ksnprintf
+strncmp
+vm_claim_irq
+vm_unclaim_irq
+pci_claim
+pci_where
+dev_pci_off
+pnpbus_find
+pnpbus_on
+midi_mpu_drain
+mixer_pci_line
+mixer_card_set
+ac97_chan
+ac97_input
+ac97_rate
+ac97_rates
+ac97_start
+kcfg_get
+boot_info

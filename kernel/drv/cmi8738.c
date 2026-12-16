@@ -364,4 +364,5 @@ void cmi8738_leave(void)
 }
 
 const struct sound_card cmi8738_card = { "cmi8738", cmi_start, cmi_stop, cmi_running, cmi_irqs, cmi_errors, cmi_chan,
-                                         cmi_input, cmi_rec_start, cmi_rec_stop, cmi_kick };
+                                         cmi_input, cmi_rec_start, cmi_rec_stop, cmi_kick,
+                                        cmi8738_leave, cmi8738_fm, cmi8738_fm_legacy, cmi8738_mpu, cmi8738_mpu_legacy, 0, 0 };
