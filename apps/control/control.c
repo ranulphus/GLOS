@@ -10,8 +10,9 @@
  * by a word of its name or description (Ctrl+F; Enter or F3: the next one).
  * Beside the Desktop page's settings, the desktop's look (look.c). Under the pages,
  * what the setting with the keyboard does and when a change to it takes
- * effect. Apply checks every change against the schema first, then sets them
- * (SETTINGS' SET, which writes the file); a new screen mode is tried for
+ * effect. Each field is checked as SET will check it (the toolkit's checks: a wrong one marked as it is left), and OK
+ * and Apply refuse while one is wrong, the first revealed; Apply then sets every change (SETTINGS' SET, which writes
+ * the file), a value GLOS refuses marked where it is shown; a new screen mode is tried for
  * fifteen seconds, and goes back unless it is kept. OK applies and closes;
  * Cancel closes.
  *
@@ -243,9 +244,11 @@ static void ctl_load(struct ctl *c)
         break;
     case W_ENV:
         gui_editor_set(c->w, t, strlen(t));
+        gui_error(c->w, NULL);                  /* (a mark was about the value shown before: V4) */
         break;
     default:
         gui_set_text(c->w, t);
+        gui_error(c->w, NULL);
     }
 }
 
@@ -370,6 +373,7 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
         gui_editor_wrap(c->w, 1);
         gui_size(c->w, 260, 56);
         gui_grow(c->w, 1);
+        gui_check_setting(c->w, k->section, k->key);    /* (each line as SET checks it: parity plan V4) */
     } else {
         int padmap = !strcmp(k->section, "joystick") && !strcmp(k->key, "map");
         c->kind = W_FIELD;
@@ -379,6 +383,13 @@ static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int
         if (padmap)
             padmap_add(row, c->w);              /* (the words found by moving and pressing: padmap.c; the field
                                                    narrower for its button) */
+        /* (parity plan V4) checked as SET checks it, as the keyboard leaves it changed and at OK and Apply: a wrong
+           one marked, the first revealed, nothing set. A number with no words (off, auto) takes digits alone. No
+           setting has one fixed shape for a template: those with a shape take a word as well (the card's auto, the
+           colour's theme, the page's off), and the addresses are free-form (dhcp, a size, a list). */
+        gui_check_setting(c->w, k->section, k->key);
+        if (k->type == CFG_NUMBER && !k->choices)
+            gui_field_allow(c->w, "0123456789");
     }
     return c;
 }
@@ -726,9 +737,14 @@ static void say_value(const char *what, const struct val *v)
     fflush(stdout);
 }
 
-static void show_val(const struct val *v)
+/* A value refused (its reason why, cfg's or GLOS's): where it is shown (a program's profile chosen; its page chosen,
+   scrolled to it, the keyboard given it: gui_reveal, the toolkit's since the parity plan's P1), marked with the
+   reason (gui_error: the status bar says it while it has the keyboard; parity plan V4, a message box before). */
+static void refuse(const struct val *v, const char *why)
 {
+    char t[240];
     int i, p;
+    struct gui_widget *w = NULL;
     for (i = 0; i < nctl && !(ctls[i].k == v->k); i++)
         ;
     if (!strcmp(v->k->section, "program")) {
@@ -739,11 +755,17 @@ static void show_val(const struct val *v)
             prog_choose(p);
         }
     }
-    if (i < nctl)                               /* (its page chosen, scrolled to it, the keyboard given it: the toolkit's
-                                                   since the parity plan's P1; it was by hand here) */
-        gui_reveal(ctls[i].w);
+    if (i < nctl)
+        w = ctls[i].w;
     else if (!strcmp(v->k->section, "open"))
-        gui_reveal(types_list);
+        w = types_list;
+    if (!w)
+        return;
+    gui_reveal(w);
+    snprintf(t, sizeof t, "%s%s%s", w == types_list ? v->key : "", w == types_list ? ": " : "", why);
+    if (t[0] >= 'a' && t[0] <= 'z')             /* (cfg's reason begun with a capital, as the toolkit's marks are) */
+        t[0] = (char)(t[0] - 0x20);
+    gui_error(w, t);
 }
 
 /* (M5) The modes read again after Custom Resolutions changed the monitor's list: each Screen list made again, its
@@ -804,19 +826,11 @@ static int apply(void)
                 one[k++] = *p++;
             one[k] = 0;
             if (cfg_check(v->k, one, why, sizeof why) != 0) {
-                char label[64];
-                size_t a, b;
-                for (a = b = 0; v->k->label[a] && b < sizeof label - 1; a++)
-                    if (v->k->label[a] != '&')
-                        label[b++] = v->k->label[a];
-                label[b] = 0;
+                /* (the fields shown were checked by the toolkit before Apply was told: this is a value no field
+                   shows now, another program's profile's or a kind of file's) */
                 printf("CONTROL refused [%s] %s: %s\n", v->sec, v->key, why);
                 fflush(stdout);
-                snprintf(msg, sizeof msg, "%s%s%s: %s", strcmp(v->sec, "open") ? label : v->key,
-                         strncmp(v->sec, "program ", 8) ? "" : " of ", strncmp(v->sec, "program ", 8) ? "" : v->sec + 8,
-                         why);
-                show_val(v);
-                gui_message(win, GUI_T("Not Applied"), msg, GUI_MB_OK);
+                refuse(v, why);
                 return 0;
             }
             if (!*p++ || v->k->type != CFG_ENV)
@@ -834,10 +848,13 @@ static int apply(void)
             r = glos_setting_set(v->sec, v->key, v->now, &when, why, sizeof why) != 0 ? -1
                 : v->now ? (int)when : v->k->when;      /* (v->now NULL: taken out of the file) */
             if (r < 0) {
-                snprintf(msg, sizeof msg, GUI_T("[%s] %s couldn't be set: %s"), v->sec, v->key,
-                         why[0] ? why : GUI_T("GLOS refused it"));
-                show_val(v);
-                gui_message(win, GUI_T("Not Applied"), msg, GUI_MB_OK);
+                printf("CONTROL not set [%s] %s: %s\n", v->sec, v->key, why);
+                fflush(stdout);
+                if (why[0])
+                    snprintf(msg, sizeof msg, GUI_T("GLOS refused it: %s"), why);
+                else
+                    snprintf(msg, sizeof msg, "%s", GUI_T("GLOS refused it"));
+                refuse(v, msg);
                 return 0;
             }
             say_value(v->now ? "set" : "unset", v);
@@ -1059,7 +1076,7 @@ int main(int argc, char **argv)
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), on_button, GUI_OK)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), on_button, GUI_CANCEL_R)->flags |= GUI_CANCEL;
-    gui_button(row, GUI_T("A&pply"), on_button, 3);
+    gui_button(row, GUI_T("A&pply"), on_button, 3)->flags |= GUI_CHECKS;     /* (OK, the default, checks anyway) */
     status = gui_status(win);
 
     read_file();

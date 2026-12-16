@@ -1,0 +1,53 @@
+# The Control Panel's fields checked as SET will check them (docs/v1/toolkit-parity-plan.md 3, step V4: the
+# toolkit's gui_check_setting on each, its marks; a "Not Applied" message box before): on the Network page a wrong
+# address typed and left is marked, its reason on the status bar when the keyboard is back in it; on the Date and Time
+# page a number takes digits alone (4x8 typed: 48) and a wrong time server is left marked too; Apply is refused, the
+# first wrong field revealed (the Network page chosen again, the address given the keyboard); put right, it is
+# unmarked as it is typed; Apply again reveals the server on its page; put right. Then a program's profile: its memory
+# typed wrong and another program chosen (the form shows the other's, unmarked); Apply checks the values no field
+# shows too, and reveals the first program's memory, marked, its profile chosen again. Put right, everything is
+# applied at once. The network's and the clock's lines are the machine's: masked, as control.txt's.
+run CONTROL.EXE net
+wait "Control Panel"
+key alt+d home shift+end
+type 192.168.1.300/24
+key tab
+shot left "Control Panel" 146 262 440 82
+key shift+tab
+shot reason "Control Panel" 146 262 440 82
+key ctrl+tab ctrl+tab
+key alt+a home shift+end
+type 4x8
+key alt+s home shift+end
+type time.example.org:0
+key tab
+shot time "Control Panel" 146 168 440 46
+key alt+p
+shot refused "Control Panel" 146 262 440 82
+key home shift+end
+type 192.168.1.50/24
+shot corrected "Control Panel" 146 262 440 82
+key alt+p
+shot refused-server "Control Panel" 146 168 440 46
+key home shift+end
+type time.example.org:123
+key ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab ctrl+tab
+key alt+m home shift+end
+type 99x
+key alt+g down
+shot other-program "Control Panel"
+key alt+p
+shot refused-profile "Control Panel"
+key home shift+end
+type 8192
+key alt+p
+shot applied "Control Panel"
+key esc
+gone "Control Panel"
+expect CONTROL start
+expect CONTROL refused [program FWHEEL.EXE] memory: a number from 0-4194304 (or auto|none)
+expect CONTROL set [net] address = 192.168.1.50/24
+expect CONTROL set [time] interval = 48
+expect CONTROL set [time] server = time.example.org:123
+expect CONTROL set [program FWHEEL.EXE] memory = 8192
+expect CONTROL end

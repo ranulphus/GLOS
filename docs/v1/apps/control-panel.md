@@ -3,7 +3,8 @@
 **Today:**
 - **Pages from GLOS.CFG's schema (D53):** each section a page, each setting a widget by its kind.
 - **Profiles and file kinds:** the programs' profiles; the kinds of file (`[open]`).
-- **Applying:** Apply checks against the schema first; a new screen mode is tried for fifteen seconds.
+- **Applying:** each field is checked as SET will check it (the toolkit's checks and marks: parity plan V4), OK and
+  Apply refuse while one is wrong and reveal the first; a new screen mode is tried for fifteen seconds.
 
 **In v1:**
 - **Category pages, as Windows' Control Panel has applets:** each made for its subject, with what goes with it
