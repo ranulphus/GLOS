@@ -9,9 +9,11 @@
 
 #include "glos/bootinfo.h"
 #include "kcfg.h"
+#include "arch.h"
 #include "kmod.h"
 #include "kfile.h"
 #include "kprintf.h"
+#include "nic.h"
 #include "sched.h"
 #include "starts.h"
 #include "timer.h"
@@ -46,6 +48,41 @@ static int put(u32 n)                           /* the one sector: 0, or -1 */
     return kfile_write(path, s, sizeof s) == 0 ? 0 : -1;
 }
 
+/* (loadable drivers, K3's bench proofs: docs/v1/loadable-drivers-plan.md) NETRESC.TXT in GLOS's folder, a number of
+   seconds (30-119): if by then no network card is claimed, this start restarts the PC before its two-minute mark.
+   Two such starts and the loader starts GLOSK.PRV (the start count: loader/main.c's read_starts), whose card works:
+   a bench whose card a new kernel can't drive comes back on its own, reachable over the network. The usual kernel's
+   alone (GLOSK.PRV's start never restarts: no loop). A bench aid, the file put there for a proof and taken away
+   after; nothing else reads it. */
+static void rescue_check(const char *home)
+{
+    char path[96], b[16];
+    u32 secs = 0, at;
+    int n, i;
+    if (vm.bi->flags & BI_F_OTHERKERNEL)
+        return;
+    ksnprintf(path, sizeof path, "%s\\NETRESC.TXT", home);
+    if ((n = kfile_read(path, b, sizeof b - 1)) <= 0)
+        return;
+    for (i = 0; i < n && b[i] >= '0' && b[i] <= '9'; i++)
+        secs = secs * 10 + (u32)(b[i] - '0');
+    if (secs < 30 || secs >= 120) {
+        kprintf("GLOS-NET rescue off: NETRESC.TXT wants 30 to 119 seconds, not %u\n", secs);
+        return;
+    }
+    kprintf("GLOS-NET rescue armed: a restart at %us if no network card is claimed by then\n", secs);
+    at = secs * 1024u;
+    while ((s32)(timer_ticks() - at) < 0)
+        thread_sleep_until(at);
+    if (nic0)
+        return;
+    kprintf("GLOS-NET rescue: no network card claimed in %us: restarting (two such starts: GLOSK.PRV)\n", secs);
+    thread_sleep_until(timer_ticks() + 3u * 1024u);     /* (the volumes' writes out first: U7's second) */
+    kprintf_flush(1);
+    vm_quiet_for_reset();
+    cpu_reboot();
+}
+
 static void runner(void *arg)
 {
     char s[513], home[80];
@@ -70,6 +107,7 @@ static void runner(void *arg)
         kprintf("GLOS-BOOT starts count=%u kernel=%s\n", count,
                 (vm.bi->flags & BI_F_OTHERKERNEL) ? "other" : "usual");
     }
+    rescue_check(home);
     while ((s32)(timer_ticks() - UP_TICKS) < 0)
         thread_sleep_until(UP_TICKS);
     /* (two minutes up: the count back to 0 for the usual kernel (GLOSK.PRV's, or BOOTNEXT's, leaves it be); and

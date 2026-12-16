@@ -2766,6 +2766,54 @@ def xmodem_send(sk, data, limit=120):
     return False
 
 
+def netrescue_case(profile, card):
+    """K3's bench proofs' safety net (kernel/core/starts.c's rescue_check; docs/v1/loadable-drivers-plan.md): a new
+    kernel that drives no network card on the PC must bring the PC back by itself. GLOSK.BIN here is the image without
+    its pack and of a build of its own (GLOSK.IMG with four zero bytes more, its sum made again: a stamp no pack has,
+    where the same build's would find GLOSK.PRV's pack, as a usual kernel may), so no driver and no card at all;
+    GLOSK.PRV the whole kernel; NETRESC.TXT 40 seconds.
+    Each of the first two starts arms the rescue and, no card claimed by 40 s, restarts the PC; the loader, two starts
+    never up, starts GLOSK.PRV, which has its card, arms nothing (the usual kernel's alone) and answers SSH."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "netrescue-" + tag
+    import struct
+    raw = bytearray(open(os.path.join(ROOT, "build/kernel/GLOSK.IMG"), "rb").read()) + bytearray(4)
+    struct.pack_into("<I", raw, 8, len(raw))    # (the header's file size; its sum next, by kernelsum.py)
+    img = os.path.join(ROOT, "out", name + "-GLOSK.BIN")
+    os.makedirs(os.path.dirname(img), exist_ok=True)
+    open(img, "wb").write(raw)
+    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "kernelsum.py"), img], check=True)
+    whole = os.path.join(ROOT, "build/kernel/GLOSK.BIN")
+    resc = batfile(name + "/NETRESC.TXT", ["40"])
+    starts = os.path.join(ROOT, "out", name + "-STARTS")    # (a PC's own STARTS, at 0: a first start that made it
+    open(starts, "wb").write(b"GLOS-STARTS count=0" + b" " * (510 - 19) + b"\r\n")    # would go uncounted)
+    agent = Agent(name, profile, card, ["--file", img + "=/TEST/GLOSK.BIN", "--file", whole + "=/TEST/GLOSK.PRV",
+                                        "--file", resc + "=/TEST/NETRESC.TXT", "--file", starts + "=/TEST/STARTS",
+                                        "--cmd", "SERSAY HX-START netrescue", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=1500)
+    b = ""
+    try:
+        if agent.listening(limit=900):
+            _, b, _ = agent.ssh("glos boot")
+            agent.ssh("DEL C:\\TEST\\NETRESC.TXT")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "armed-twice": text.count("GLOS-NET rescue armed: a restart at 40s") == 2,
+        "restarted-twice": text.count("GLOS-NET rescue: no network card claimed in 40s: restarting") == 2,
+        "fallback": "GLOS-BOOT fallback kernel=GLOSK.PRV" in text,
+        "prv-up": b.startswith("boot kernel=other"),
+        "prv-unarmed": text.count("GLOS-NET rescue armed") == 2,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad else "FAIL", " failed: " + " ".join(bad) + " %r" % b.strip()
+                             if bad else ""), not bad
+
+
 def kernelrx_case(profile, card):
     """A kernel received over the serial line by the loader (the native rescue's last way in: loader/xmrecv.c, F8's R).
     GLOSK.RCV is there (the image's, as a start's two minutes make it: kernel/core/starts.c); GLOS.CFG's cable link set
@@ -22903,7 +22951,8 @@ def main():
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
-                            + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
+                            + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
             return 0 if all(r[1] for r in matrix(cpurate_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "temp":        # (SSH_ONLY=temp: glos temp, CPU power management's first step)
@@ -22946,6 +22995,7 @@ def main():
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(netrescue_case, [("bf6", "ne2kpci")], a.jobs)     # (K3's safety net: NETRESC.TXT)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(sshkeys_busy_case, [("486dx2", "ne2k")], a.jobs)    # (a key in use while DOS is held)
             res += matrix(devices_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
