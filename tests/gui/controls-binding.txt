@@ -156,7 +156,7 @@ said CONTROLS ContactsGrid sorted 3
 shot sorted-down "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=19 widgets=139
+expect CONTROLS start pages=20 widgets=140
 expect CONTROLS AgeSpin changed 37
 expect CONTROLS ApplyButton clicked refused
 expect CONTROLS record name="Grace Hopper" age=41 member=0 joined=20261201 fee=123450 quota=2097152 at=74500 colour=993366

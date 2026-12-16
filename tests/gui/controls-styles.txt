@@ -130,7 +130,7 @@ said CONTROLS ToggleButton clicked off
 shot untoggled "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=19 widgets=139
+expect CONTROLS start pages=20 widgets=140
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0
