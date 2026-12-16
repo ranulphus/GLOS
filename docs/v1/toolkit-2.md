@@ -983,11 +983,11 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
   their frame, as before.
 - `struct gui_window` grew at its end (`grip`, `grip_ptr`). There is no new function, and apps have nothing to do.
 
-## Styles (2026-12-14: the parity plan's item 6, steps S1-S3; GLOS's review's conditions)
+## Styles (2026-12-14: the parity plan's item 6, steps S1-S4; GLOS's review's conditions)
 
 A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
-border, padding, margins and transparency, S3 its background picture; buttons' looks and shapes, and owner-drawn items
-come with S4 and S5.
+border, padding, margins and transparency, S3 its background picture, S4 its bevel and a button's look, shape and
+pictures; owner-drawn items come with S5.
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
   - colours by role: `GUI_STYLE_ROLE(r)` (the theme's colour of another role, followed as the theme changes) or a
@@ -1024,6 +1024,31 @@ come with S4 and S5.
     pixels. At 8 bits gfx dithers it. A picture sizes nothing: a change draws again only.
     `gui_picture_fit(px, pw, ph, layout, w, h, back)` makes a whole picture so (sdk/gui/picture.c): Files' wallpaper
     and the Control Panel's picture of it, whose code (apps/files/wallmake.h) it was.
+  - (S4) the **bevel** (`gui_style_bevel(s, bevel)`): the theme's own field (`GLOS_BEVEL_FLAT`, `_RAISED`,
+    `_SOFT`, `_DEEP`: how buttons, spin boxes, sliders' knobs, combo boxes' and calendars' buttons are edged), written
+    by the scope as a colour is and inherited as the font is (a panel's buttons all flat); `GUI_BEVEL_THEME` the
+    theme's again.
+  - (S4) a **button's look, shape and picture** (`gui_style_button(s, look, shape, place)`,
+    `gui_style_button_pictures(s, normal, hot, pressed, off, w, h)`), the button's own (nothing inherits them; the
+    button class reads them from its own style, and sdk/gui/btnlook.c draws them):
+    - looks: `GUI_BTN_THEME` (the theme's bevel), `_FLAT` (a line round its face), `_POPUP` (flat until the pointer
+      is over it or it is held down, then the theme's: the button class tracks the pointer by `GUI_EV_MOVE` and
+      `GUI_EV_LEAVE`), `_TOGGLE` (held in while checked: a click, Space or Enter turns it over before its
+      `GUI_ON_CLICK`, `gui_checked` says which way, `gui_set_checked` sets it), `_PICTURE` (its picture and text alone,
+      no face or edge);
+    - shapes: `GUI_SHAPE_RECT`, `_ROUNDED` (its corners a quarter circle, a quarter of its shorter side, at most 8
+      pixels), `_ROUND` (the ellipse in its rectangle; a round button is measured larger, its content inside the
+      ellipse), `_PICTURE` (its picture's pixels, drawn as the picture look). The shape is drawn in the theme's bevel
+      (rings of light and shade along it) and is what the mouse hits: `gui_style_inset` keeps a shaped widget's whole
+      (it is "edged"), and core.c's `hit` asks the style (`gui_style_in`), so a press in a round button's corner is
+      its parent's and `struct gui_class` is as it was. Any widget given a shape is hit by it; a button draws it. A
+      shape other than the rectangle is the widget's edge: a style's border gives way to it;
+    - pictures: 00RRGGBBh, the app's (kept), a pixel with its top bit set clear (not drawn; not hit by
+      `GUI_SHAPE_PICTURE`), beside the text (`GUI_PLACE_BESIDE`), above it (`_ABOVE`) or in its place (`_ALONE`: the
+      text still the button's letter and name). Pointed at, pressed and off each the app's or made from the normal
+      one: the same, moved a pixel right and down as the text is, its shape in the dim colour. A contrast theme keeps
+      them (they say what the button does).
+    A style with none of these leaves a button drawn and measured as without it.
 - **Edges laid out:** a widget with a border other than the theme's, or padding, is measured with them
   (`gui_measure`), and `gui_place` makes its `w->r` what is inside them (its class draws, lays out its children and
   is told of the mouse there, as ever), keeping its whole (the extension record's `outer`): the mouse hits the whole
@@ -1034,7 +1059,8 @@ come with S4 and S5.
   show their parent's there. A widget's size set by the app (`gui_size`) is its whole.
 - **Calls:** `gui_style_new` (counted once: the caller's), `gui_style_ref`, `gui_style_unref` (freed at none: each
   widget given it holds a count), `gui_style_colour`, `gui_style_font`, `gui_style_border`, `gui_style_padding`,
-  `gui_style_margin`, `gui_style_transparent` (S2), `gui_style_picture` (S3), `gui_set_style(w, s)` (NULL: none),
+  `gui_style_margin`, `gui_style_transparent` (S2), `gui_style_picture` (S3), `gui_style_bevel`,
+  `gui_style_button`, `gui_style_button_pictures` (S4), `gui_set_style(w, s)` (NULL: none),
   `gui_own_style(w)` (a style of w's alone, made at the first call: a copy of one it shares), `gui_theme_base()`;
   `gui_picture_fit` (S3).
 - **A scope puts it in force.** While the toolkit draws a styled widget (core.c's `draw_tree`), measures it
@@ -1051,9 +1077,10 @@ come with S4 and S5.
   With a face given, the UI's slot holds the face, the bold's the face's bold (mono's is mono) and mono's mono;
   `GUI_FONT_THEME` gives the theme's face at the style's size. The smoothing list has an entry for each slot's
   address (the 2D library matches a font by its address) with the coverage of the font it holds.
-- **Inherited:** the widgets inside a styled one have its font and its face's colours (`GLOS_ROLE_FACE`,
-  `FACE_TEXT`, `DIM`), as WinForms' ambient properties; its other roles (a field's ground, the accent) are its own. A
-  box whose style sets the face colour fills its ground with it.
+- **Inherited:** the widgets inside a styled one have its font, its face's colours (`GLOS_ROLE_FACE`,
+  `FACE_TEXT`, `DIM`) and (S4) its bevel, as WinForms' ambient properties; its other roles (a field's ground, the
+  accent), its edges, picture and a button's look are its own. A box whose style sets the face colour fills its ground
+  with it.
 - **Where the theme's own look holds (exactly):** the app's `on` functions (`gui_send`), `gui_step` (the app's idle
   functions, a dialog's loop) and `gui_modal`: each sets the scope aside (a base entry: the theme's values written
   over every field a scope wrote) and the scope is in force again when it returns, so a class opening a dialog from
@@ -1065,8 +1092,8 @@ come with S4 and S5.
   (`gui_libc_hook`, in a program with tasks), and the host's build stops a program whose other thread enters one.
   The apps' task functions (every `gui_task_start`, their callees four calls deep) read neither `gui_theme` nor a
   font nor a metric.
-- **The stack:** a scope saves only the fields it writes (and the fonts' slots when it writes a font), 16 entries,
-  256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
+- **The stack:** a scope saves only the fields it writes (and the fonts' slots when it writes a font; (S4) the bevel
+  in its entry when it writes one), 16 entries, 256 colours and 8 fonts, restored in reverse; the last entry, 32 colours and a font are kept for a base entry. A
   scope past them gets the theme's look, and the toolkit says so once on the app's output.
 - **A change to a style** (shared or not) bumps its generation; a window is swept before it is next laid out and
   drawn, each widget drawn with an older generation damaged (and the window laid out again if the font, the border,
@@ -1077,5 +1104,6 @@ come with S4 and S5.
 - **The cost:** a tree with no style pays one test a widget in `draw_tree` (`ext` NULL, or no style in it); with no
   styled widget and no scope, `gui_measure`, `gui_place` and an event's dispatch test one variable; (S2) hit-testing,
   `gui_damage`, a box's and a form's layout (each child's margins) and the classes that fill their ground test `ext`
-  once; (S3) nothing more (the picture is the styled branch's). Measured on the host (the parity plan's As built (S1),
-  (S2) and (S3)).
+  once; (S3) nothing more (the picture is the styled branch's); (S4) a button's measure and draw test `ext` once
+  more, and a shaped widget is hit through S2's edged path (no new test in `hit`). Measured on the host (the parity
+  plan's As built (S1), (S2), (S3) and (S4)).

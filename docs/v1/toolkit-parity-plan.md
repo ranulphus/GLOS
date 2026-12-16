@@ -2244,3 +2244,147 @@ byte for byte the same, disks.txt's among them.
   more (463,392 to 488,672), its data 16 and its bss 400 (the watched sections' names); 18 slots more (548). The
   Control Panel's 300 lines less and the Terminal's 150 are B4's.
 - **No Loop A** was run (the task's rule): the cost above is the host's.
+
+## As built (S4 styles, 2026-12-16)
+
+Step S4 on branch styles-s4 (from shlib-s3: main c61b3c3c with the shared toolkit's S3 and the Task Manager's second
+batch; G4 built beside it on another branch). A style's bevel, and a button's look, shape and pictures. sdk/gui/btnlook.c
+(new, 336 lines: the looks, the shapes' rows and rings, the pictures and text placed, the measure), style.c (the bevel
+in the scopes; the button's parts kept and read; hit-testing by shape), basic.c (the button class: the pointer
+tracked, toggles, its look asked for), core.c (`hit_edged` asks the shape), guiint.h; docs/v1/toolkit-2.md, "Styles";
+docs/v1/apps/controls.md.
+
+**The API** (gui.h's "styles"; exports.list 1.0 by `mkshlib.py --append-exports`, 552 slots; `mkshlib.py --check`
+PASS, abi.txt unchanged):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_style_bevel(s, bevel)`: `GLOS_BEVEL_FLAT`, `_RAISED`, `_SOFT`, `_DEEP`, or `GUI_BEVEL_THEME` (-1, a macro) the theme's again; -1 refused | (new function) |
+| `gui_style_button(s, look, shape, place)`: `GUI_BTN_THEME`, `_FLAT`, `_POPUP`, `_TOGGLE`, `_PICTURE`; `GUI_SHAPE_RECT`, `_ROUNDED`, `_ROUND`, `_PICTURE`; `GUI_PLACE_BESIDE`, `_ABOVE`, `_ALONE` (macros); -1 refused | (new function) |
+| `gui_style_button_pictures(s, normal, hot, pressed, off, w, h)`: the app's 00RRGGBBh pixels (kept), a pixel with its top bit set clear; `normal` NULL none; the other three NULL made from it; -1 for a size outside 1 to 16384 | (new function) |
+| `gui_checked(w)`, `gui_set_checked(w, on)` on a button: a toggle's state | (no new function: a button, where they did nothing before; check boxes and radio buttons as they were) |
+| `struct gui_style` | (opaque) grew inside style.c: the bevel, the look, shape and place, four pictures and their size |
+| `struct gui_ext` (guiint.h): `shape`, `shown` | the toolkit's own (opaque to apps) |
+| the button's own record (basic.c's `struct button`, which `gui_button` allocates): `hot`, `checked` | the toolkit's own |
+
+**As built:**
+
+- **The bevel** (`gui_style_bevel`) is a theme's field, so a scope writes it, as a colour: a stack entry keeps the
+  bevel it wrote over (or none), a base entry writes the theme's over any an entry below wrote, `gui_style_rebase`
+  gives the lowest saved one the new theme's. It is **inherited** as the font is (an entry's ambient part keeps it):
+  a panel's buttons, spin boxes, sliders' knobs, combo boxes' and calendars' buttons draw in it. A change draws again
+  only. The stack's entries grew a byte (GUI.SHL's bss 64 bytes).
+- **The looks, shape and pictures are the button's own,** not inherited and not written by a scope: the button class
+  reads them from its own style (`gui_style_btn`) as it measures, draws and is clicked, and btnlook.c draws them. A
+  style with none of S4's parts (the theme's look, the rectangle, no picture) leaves the button to the class's own
+  code, as before (S1-S3's styled buttons draw the same pixels).
+- **Looks:** `GUI_BTN_THEME` the class's own drawing (`gui_draw_box` in the theme's bevel); `_FLAT` the same drawing
+  under `GLOS_BEVEL_FLAT` (a line round the face; pressed, the dim face, as the flat bevel); `_POPUP` flat until the
+  pointer is over it or it is held down, then the theme's; `_TOGGLE` the theme's pressed look (the dim face, the text
+  and picture a pixel right and down) while checked or held; `_PICTURE` no face or edge, the picture and text alone
+  (the parent's ground beneath, drawn first in each damaged piece as for transparency).
+- **The pointer:** the button class's `GUI_EV_MOVE` (over its shape) and `GUI_EV_LEAVE` (core.c's, as the pointer
+  goes to another widget) keep `hot`; the button is drawn again only when its look shows it (`_POPUP`, a picture for
+  the pointer), so an unstyled button pointed at damages nothing (style_test checks it).
+- **Toggles:** a click, Space or Enter on a `_TOGGLE` button turns it over, then says `GUI_ON_CLICK` (its `on` reads
+  `gui_checked`); `gui_set_checked` sets it, saying nothing. Any button keeps the state; only the toggle look shows it
+  and turns it over.
+- **Pictures:** each row's runs of pixels that aren't clear, `gfx_image` a run (dithered at 8 bits as ever); beside the
+  text (4 pixels between), above it (2) or alone, the whole centred. Pointed at: its own or the normal; pressed (or a
+  toggle checked): its own, or the normal a pixel right and down; off: its own, or the normal's shape in `GUI_DIM`.
+  A contrast theme keeps them.
+- **Measured:** text alone as the class measures it; with a picture the content and 20 across (8 with no text), and 8
+  down at least `GUI_BTN_H`, at least `GUI_BTN_W` with text; the picture look the content and 4 (the focus's dots
+  round it); `GUI_SHAPE_ROUND` the content's rectangle and 6, times 1.41, and 4 (its corners inside the ellipse; a
+  square picture alone makes a circle).
+- **Shapes** are rows' spans (`gui_shape_span`): `_ROUNDED` a quarter circle in each corner, its radius a quarter of
+  the shorter side and at most 8; `_ROUND` the ellipse in the rectangle (the pixels whose middles are inside it:
+  32-bit sides in 64-bit integer sums, a binary search a row, no floating point). Drawn as draw.c's box draws each
+  bevel: the face, then rings, a ring being the pixels with a neighbour outside (those with the one below or to the
+  right outside in the dark colour: a bevel's lower and right sides), the shape worn by a ring's width before the next
+  so rings meet with no gap; the default's line outside them, the focus's dots three in.
+- **Hit-testing by shape:** `gui_style_inset` marks a shaped widget edged (S2's: its whole kept), and its border gives
+  way to the shape (no width, not drawn). `hit` already sends an edged widget to `hit_edged` (out of line), which now
+  asks `gui_style_in` after its rectangle's test: a press outside the shape is what is beneath's (the parent's; the
+  keyboard to the nearest widget that takes it, as on any empty ground). `struct gui_class` is untouched; the plain
+  path's test (`ext`, then `edged`) is S2's. The button's own test for a press held and moved uses the same, and so the
+  padding of an S2 padded button now counts as the button's there too (it was `w->r` alone). `GUI_SHAPE_PICTURE`: hit
+  where the button last drew its normal picture (`shown`) on a pixel that isn't clear; drawn as the picture look.
+- **Any widget** given a shape is hit by it (a canvas drawing something round); only a button draws it.
+
+**Controls' Styles page** grows S4's part (apps/controls/styles.c, inside the page's marks; the pictures' code after
+the page's first lines): buttons flat, pop-up and toggle (Togg&le), and one with rounded corners; two pictures made in
+code (a play arrow 16 by 16, a sun 20 by 20, clear round them) beside a button's text (&Start), above it (Sunny), alone
+with the picture look (Sun), and a disabled one (Off: the arrow's shape dimmed); a round button (&Round, the arrow
+alone, in a row of its own: below, a box stretches); a panel with the deep bevel, its button and spin box inheriting
+it. Nine more widgets in Controls' list (139: controls-buttons', -styles', -masks' and -binding's start lines).
+
+**Tests:**
+
+- **style_test** (make host-test) gains: a bad look, shape, place, picture size or bevel refused; a style with a
+  button look alone enters no scope (one entered, the bevel's panel); a round button 30 by 30 hit in its middle and at
+  its left edge's middle, its corners its parent's, drawn so (its corner the parent's ground, its top the line, inside
+  its face), a press moved to its corner and let go not a click, one inside a click; a toggle held in when set (its
+  face dim), Space turning it over before its `on`, a plain button set and clicked keeping it; the pop-up look flat,
+  the theme's light edge when the pointer is over it, flat when it leaves, a plain button pointed at damaging nothing;
+  a button in a deep-bevelled panel drawn deep, one outside soft; a picture alone 8 by 8 (4 and the dots' room), its
+  clear pixel the parent's, moved a pixel when pressed, the pressed picture unmoved, its shape dimmed when disabled;
+  `GUI_SHAPE_PICTURE` hit on its pixels and not on its clear one; a picture beside text measured; the theme's bevel as
+  it was after. (Checked that it can fail: with `hit_edged`'s shape test, the toggle's turn or the pop-up's damage
+  taken out, the round, picture-shape, toggle and pop-up cases fail.)
+- **controls-styles.txt** (8, 16 and 32 bits): after S3's shots, Find "Panel with a deep bevel" (`buttons`: the page
+  at its foot); Alt+L (`toggled`, held in; `toggled-page`); the pointer over Pop-up (`popup-hot`) and off it
+  (`popup-left`, the same as `toggled`); a click in the round button's corner (`corner`; `corner-page` the same as
+  `toggled-page` with what the keyboard's move changes blacked out: the status bar still the toggle's), a click in
+  its middle (`RoundButton clicked 1`, `round-clicked`); Ninety-Eight and Synthwave; Classic and Alt+L (`untoggled`).
+  34 pictures a depth (S3's 23). (Checked that it can fail: with `hit_edged`'s shape test taken out the corner's click
+  counts and `same toggled-page corner-page` fails.)
+
+**The cost** (condition 5, and As built (S3)'s rule): an unstyled tree pays no new test on a drawing path; the
+button's measure and draw test `ext` once more (a test a button), a move over a button stores `hot`; `hit` is S2's.
+btnlook.c holds the styled code, out of core.c's and basic.c's drawing functions. **Measured** as S3 was (the host,
+the dev container, pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540 by
+330; the user and system CPU of the whole run, the least of seven, the two builds taken in turn; build/cost's scripts,
+not committed: 1,000 `theme classic` events, and 1,000 End and Home):
+
+| 1,000 times | shlib-s3 | S4 |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.600 s | 0.589 s |
+| scrolled to the end and back (End, then Home) | 1.202 s | 1.176 s |
+
+Starting and listing alone: 0.059 s, each. S4 is 1.8% and 2.2% faster with no S4 code run in Files' window (it has
+no styled widget): the code's layout again (the machine was loaded, 25 on 20 CPUs, through both builds' runs). GUI.SHL's
+code grew 7,312 bytes (524,944 to 532,256), its bss 64 (the stack's entries), its data none; 3 slots more (552). Loop
+A's measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**Pictures** (against shlib-s3's, built in a second worktree on /srv/bulk; 2,712 there, 2,745 here): 2,637 byte for
+byte the same; grip.txt's 6 differ by their Files list's times, as ever; controls-styles.txt's 69 older shots (23 a
+depth) differ only in the page's scroll bar (x 591 to 606: its thumb, the page being longer); its 33 new ones are S4's
+(`buttons`, `toggled`, `toggled-page`, `popup-hot`, `popup-left`, `corner`, `corner-page`, `round-clicked`,
+`buttons-ninety-eight`, `buttons-synthwave`, `untoggled`). No other Controls picture changed: only the start lines'
+count (130 to 139).
+
+**What the plan got wrong or left open:**
+
+- **"`_PICTURE` (the picture's alpha)":** the toolkit's pictures have no alpha (00RRGGBBh; gfx blends nothing but
+  smoothed text), so a picture's clear pixels are those with their top bit set (GFX_NONE's): not drawn, not hit. Soft
+  edges would need gfx to blend (with R1's scaled fonts, perhaps).
+- **A shape and a border:** not said. As built the shape is the widget's edge and a style's border gives way to it
+  (S2's rule for a class's own frame, the other way round).
+- **A shape on another widget:** "hit-testing follows the shape" holds for any widget (WinForms' Region), but only a
+  button draws it: gfx clips to rectangles, so a shaped panel draws as a rectangle.
+- **"`_ROUND` (an ellipse)":** an ellipse in the rectangle the layout gives it, and boxes stretch what is in them
+  across: a round button in a row of taller widgets is an ellipse as tall as the row. Controls gives it a row of its
+  own; a shape kept at its measured size (a circle centred in a larger place) is for S8 to settle if the Player's
+  transport wants it.
+- **"Flat until the pointer is over it":** GLOS tells a window nothing when the pointer leaves it, so no
+  `GUI_EV_LEAVE` comes then, and a pop-up button left by moving straight out of the window stays raised until the
+  pointer is back over the window (as the toolbar's pointed-at button does today). A "pointer left" event is the API's
+  (the GLOS session's): open.
+- **"`_TOGGLE` (held in while checked)":** it says `GUI_ON_CLICK`, a button's event, not `GUI_ON_CHANGE`, so V3's
+  checks and B1's bindings (`gui_bind_flag` is a check box's) don't see it as a value: for S7 (the Calculator's
+  toggles) or a binding step.
+- **`gui_style_bevel`:** the plan listed the bevel among "the theme's own fields" without saying whether it is
+  inherited; as built it is, as the font is.
+- **"Buttons 300"** lines: btnlook.c 336, style.c about 120 more, basic.c 60, core.c 3; GUI.SHL 7 KB.
+- **No Loop A** was run (the task's rule): the cost above is the host's.
