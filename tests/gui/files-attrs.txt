@@ -1,0 +1,93 @@
+# Dates and attributes changed in place (apps/files; parity plan G4, docs/v1/toolkit-parity-plan.md 2): View > Columns
+# shows the attributes (Size and Type hidden for the room; all as they were at the end, for the scripts after this one:
+# Loop A keeps FOLDERS.CFG). In a folder made for it (MARKS: deleted for good at the end, C:\FM as it was), a copy of
+# README.TXT, by keys: F2, then Tab on to its date (2001-06-15 typed) and its time (12:30), Tab on to the attributes'
+# checks (each one's cell framed in turn), Space ticks Hidden and, Shift+Tab back, Read-only (a press on nothing: its
+# name dimmed, as a hidden file's); its date is refused then (the editor marked, the reason on the status bar);
+# Properties agrees; both cleared by a press on each one's box. (Until its date is set, its dates' columns are blanked: they are the copy's.)
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+key ctrl+shift+n
+said FILES naming NEWDIR
+type MARKS\n
+said FILES renamed C:\FM\MARKS
+type re
+key ctrl+c
+type m
+key enter
+wait "C:\FM\MARKS - Files"
+key ctrl+v
+said FILES pasted 1 copied
+gone "Copying"
+key alt+v c s
+said FILES columns size
+key alt+v c t
+said FILES columns type
+key alt+v c a
+said FILES columns attributes
+shot shown "C:\FM\MARKS - Files" 283 0 123 330
+key home
+key f2
+said FILES naming README.TXT
+key tab
+shot date "C:\FM\MARKS - Files" 283 0 123 330
+type 20010615
+key tab
+type 1230
+key tab
+said FILES dated C:\FM\MARKS\README.TXT 2001-06-15 12:30
+shot framed "C:\FM\MARKS - Files"
+key tab
+key space
+said FILES attributes C:\FM\MARKS\README.TXT -H-A
+key shift+tab
+key space
+said FILES attributes C:\FM\MARKS\README.TXT RH-A
+key esc
+click "C:\FM\MARKS - Files" 300 200
+shot hidden "C:\FM\MARKS - Files"
+key home
+key f2
+said FILES naming README.TXT
+key tab
+type 2002
+key tab
+shot refused "C:\FM\MARKS - Files"
+key esc
+key alt+enter
+wait "Properties"
+shot props "Properties"
+key enter
+gone "Properties"
+click "C:\FM\MARKS - Files" 416 99
+said FILES attributes C:\FM\MARKS\README.TXT -H-A
+click "C:\FM\MARKS - Files" 438 99
+said FILES attributes C:\FM\MARKS\README.TXT ---A
+shot cleared "C:\FM\MARKS - Files"
+key alt+v c a
+said FILES columns attributes
+key alt+v c t
+said FILES columns type
+key alt+v c s
+said FILES columns size
+key backspace
+wait "C:\FM - Files"
+type m
+key shift+del
+wait "Delete"
+key alt+y
+gone "Delete"
+said FILES deleted C:\FM\MARKS
+gone "Deleting"
+shot end "C:\FM - Files" 371 0 169 330
+key alt+f4
+gone "C:\FM - Files"
+expect FILES made C:\FM\NEWDIR
+expect FILES renamed C:\FM\MARKS
+expect FILES dated C:\FM\MARKS\README.TXT 2001-06-15 12:30
+expect FILES attributes C:\FM\MARKS\README.TXT -H-A
+expect FILES attributes C:\FM\MARKS\README.TXT RH-A
+expect FILES attributes C:\FM\MARKS\README.TXT ---A
+expect FILES properties C:\FM\MARKS\README.TXT
+expect FILES deleted C:\FM\MARKS
+expect FILES end 

@@ -20325,10 +20325,10 @@ def filesnet_case(profile, vcard, card, bits):
     a container: the browser started on an address of it; a host met for the first time asked about and kept;
     the login by the key; its folder listed, a folder there gone into and left again; a file copied to this PC
     (its bytes), a larger one (SHA-256), a long name as DOS can have it; a file of this PC pasted there (SHA-256
-    in the container); a folder made, renamed and deleted there. Then with no key: the password asked for, a
-    wrong one refused and asked again, the right one in; and a saved session (SESSIONS.CFG beside the known
-    hosts, as the Terminal keeps it) asked for by its name in Go's Connect to a Computer: its computer and port,
-    logged in to with the session's own key, no password asked."""
+    in the container); a folder made (its name edited in place), renamed in place and deleted there. Then with no
+    key: the password asked for, a wrong one refused and asked again, the right one in; and a saved session
+    (SESSIONS.CFG beside the known hosts, as the Terminal keeps it) asked for by its name in Go's Connect to a
+    Computer: its computer and port, logged in to with the session's own key, no password asked."""
     import hashlib
     import threading
     tag = "%s-%s" % (profile, vcard)
@@ -20441,24 +20441,21 @@ def filesnet_case(profile, vcard, card, bits):
         checks["sent"] = said(fl, "FILES pasted 1 copied", 300, count=2)
         checks["sent-sum"] = srv.run("sha256sum docs/README.TXT").split()[:1] == [hashlib.sha256(up).hexdigest()]
         checks["sent-listed"] = said(fl, "FILES site listed 3 " + base + "/docs")
-        # a folder made, renamed, deleted there
+        # a folder made there (newfolder, its name edited in place once the listing shows it: parity plan G4),
+        # renamed in place (F2), deleted
         keys("ctrl+shift+n")
+        checks["made"] = said(fl, "FILES site made newfolder") and said(fl, "FILES naming newfolder")
         time.sleep(1.5)
         typed("made\\n")
-        checks["made"] = said(fl, "FILES site made newfoldermade") or said(fl, "FILES site made made", 5)
-        made = "newfoldermade" if "FILES site made newfoldermade" in bytes(fl.said).decode("latin-1") else "made"
-        checks["made-there"] = made in srv.run("ls docs")
-        keys("home")                            # folders first: deep, then the new one (by name): find it
-        if made < "deep":
-            pass
-        else:
-            keys("down")
+        checks["made-there"] = said(fl, "FILES site renamed made") and "made" in srv.run("ls docs")
+        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=2)     # (the listing after the rename)
+        keys("home", "down")                    # folders first, by name: deep, then made
         keys("f2")
+        checks["naming"] = said(fl, "FILES naming made")
         time.sleep(1.5)
-        keys("ctrl+a")
         typed("renamed\\n")
         checks["renamed"] = said(fl, "FILES site renamed renamed") and "renamed" in srv.run("ls docs")
-        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=2)
+        said(fl, "FILES site listed 4 " + base + "/docs", 60, count=3)
         keys("home", "down", "del")             # deep, renamed: the second
         time.sleep(1.5)
         keys("alt+y")

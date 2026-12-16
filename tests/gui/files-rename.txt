@@ -1,0 +1,88 @@
+# Renaming in place (apps/files; parity plan G4, docs/v1/toolkit-parity-plan.md 2): a name edited where it is shown,
+# as Explorer's are, in the browser's details (the grid) and its icon view. New Folder makes NEWDIR and edits its name
+# at once (typed: WORK). Two files copied into it are renamed there: F2 (the name chosen whole: what is typed takes its
+# place) and Enter (the row stays chosen); F2 and Esc (the name as it was); a device's name refused (CON: the editor
+# marked, the reason on the status bar) and put right as it is typed on (CONFIG.TXT); a character no DOS name has
+# refused and given up by Esc; a name the other file has refused (a clash); a slow second press on the chosen row's
+# name (the edit begins once a double click's time has gone by); F2 in the large icons (the editor over the icon's
+# name). Then WORK deleted for good: C:\FM as it was, for the scripts after this one (Loop A runs them on one disk).
+# The dates' columns are blanked: they are the copies'.
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+key ctrl+shift+n
+said FILES naming NEWDIR
+shot new "C:\FM - Files" 371 0 169 330
+type WORK\n
+said FILES renamed C:\FM\WORK
+type da
+key shift+down
+key ctrl+c
+type w
+key enter
+wait "C:\FM\WORK - Files"
+key ctrl+v
+said FILES pasted 2 copied
+gone "Copying"
+key home
+key f2
+said FILES naming DATA.DAT
+shot f2 "C:\FM\WORK - Files" 371 0 169 330
+type NOTES.TXT\n
+said FILES renamed C:\FM\WORK\NOTES.TXT
+shot renamed "C:\FM\WORK - Files" 371 0 169 330
+key f2
+type LATER
+key esc
+shot esc "C:\FM\WORK - Files" 371 0 169 330
+key f2
+type CON\n
+shot con "C:\FM\WORK - Files" 371 0 169 330
+type FIG.TXT\n
+said FILES renamed C:\FM\WORK\CONFIG.TXT
+key f2
+type A?B\n
+shot char "C:\FM\WORK - Files" 371 0 169 330
+key esc
+key f2
+type HELLO.BAT\n
+shot clash "C:\FM\WORK - Files" 371 0 169 330
+key esc
+click "C:\FM\WORK - Files" 230 115
+pause 1000
+click "C:\FM\WORK - Files" 230 115
+pause 1000
+shot slow "C:\FM\WORK - Files" 371 0 169 330
+type RUN.BAT\n
+said FILES renamed C:\FM\WORK\RUN.BAT
+key alt+v l
+said FILES view large
+key home
+key f2
+said FILES naming CONFIG.TXT
+shot icons "C:\FM\WORK - Files"
+type SETUP.TXT\n
+said FILES renamed C:\FM\WORK\SETUP.TXT
+shot icons-renamed "C:\FM\WORK - Files"
+key alt+v d
+said FILES view details
+key backspace
+wait "C:\FM - Files"
+type w
+key shift+del
+wait "Delete"
+key alt+y
+gone "Delete"
+said FILES deleted C:\FM\WORK
+gone "Deleting"
+shot end "C:\FM - Files" 371 0 169 330
+key alt+f4
+gone "C:\FM - Files"
+expect FILES made C:\FM\NEWDIR
+expect FILES renamed C:\FM\WORK
+expect FILES pasted 2 copied
+expect FILES renamed C:\FM\WORK\NOTES.TXT
+expect FILES renamed C:\FM\WORK\CONFIG.TXT
+expect FILES renamed C:\FM\WORK\RUN.BAT
+expect FILES renamed C:\FM\WORK\SETUP.TXT
+expect FILES deleted C:\FM\WORK
+expect FILES end 
