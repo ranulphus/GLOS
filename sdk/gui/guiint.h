@@ -108,6 +108,18 @@ struct gui_bind_ops {
     void (*setting)(const struct glos_ev *ev);          /* (gui_step) GLOS_EV_SETTING: bound settings follow */
 };
 extern const struct gui_bind_ops *gui_bind_ops;
+/* (B4) What would link more than a value's binding needs is in files of its own, which bind.c reaches through these:
+   bindset.c's gui_bind_setting (sdk/config's schema and checks: cfg.o and tz.o) sets gui_bind_cfg_check and calls
+   gui_bind_setting_k with the schema's entry; bindgrid.c's gui_bind_grid (grid.c) calls gui_bind_grid_with with the
+   grid's making. A program that binds values alone (the Terminal's Sessions, Chat's settings) links neither. */
+struct cfg_key;
+extern int (*gui_bind_cfg_check)(const struct cfg_key *k, const char *value, char *why, int room);
+int gui_bind_setting_k(struct gui_binder *b, struct gui_widget *w, const struct cfg_key *k, const char *section,
+                       const char *key);
+struct gui_widget *gui_bind_grid_with(struct gui_binder *b, struct gui_widget *parent, const struct gui_table *t,
+                                      struct gui_widget *(*make)(struct gui_widget *parent, const struct gui_column *cols,
+                                                                 int n, const struct gui_grid_model *model),
+                                      void (*flags)(struct gui_widget *w, unsigned flags));
 /* (V2) The region's separators for a template: its decimal mark, thousands mark (a space for none), the time's and
    the date's, and a NUL (mask.c's seps). */
 void gui_template_seps(char seps[5]);

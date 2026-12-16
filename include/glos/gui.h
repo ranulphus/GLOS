@@ -261,6 +261,10 @@ struct gui_window {
     struct gui_mdi *mdi;                /* (parity plan M2; the toolkit's, at the end: 5.4's rule) an MDI child's
                                            record (GUI_W_CHILD), or an MDI parent's, its area's; NULL: neither. Not
                                            the app's to read or set */
+    void (*on_focus)(struct gui_window *w, struct gui_widget *to);     /* (parity plan B4; at the end: 5.4's rule)
+                                           the keyboard moved to `to` in w (Tab, a press, a letter, gui_focus,
+                                           gui_reveal): what says what the focused widget does follows it without
+                                           polling (the Control Panel's line under its pages); NULL: not told */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
@@ -1067,12 +1071,19 @@ int gui_bind_format(struct gui_binder *b, struct gui_widget *w, int fmt, int dec
 void gui_bind_changed(struct gui_binder *b, const void *value); /* (new function) the app changed that value in
                                            code (the pointer it was bound with): every widget bound to it shows it
                                            again, a change of the user's not yet written given up */
-int gui_bind_apply(struct gui_binder *b);       /* (new function) every changed value checked, then written: 0; -1
-                                           with nothing written, each wrong widget marked and the first revealed
-                                           (gui_reveal); or -1 when a value's set refused it (its widget marked) */
+int gui_bind_apply(struct gui_binder *b);       /* (new function) every changed value checked, then written, in the
+                                           order the values were first bound (B4: one bound last is written last, the
+                                           Control Panel's screen mode): 0; -1 with nothing written, each wrong widget
+                                           marked and the first revealed (gui_reveal); or -1 when a value's set
+                                           refused it (its widget marked, the others written) */
 void gui_bind_revert(struct gui_binder *b);     /* (new function) what the user changed given up: each widget shows
                                            its value again, its mark gone */
 int gui_bind_dirty(struct gui_binder *b);       /* (new function) 1: something the user changed isn't written yet */
+void gui_bind_touch(struct gui_binder *b);      /* (new function; B4) the user changed something the app keeps for
+                                           b's window in no bound widget (a list edited through dialogs, a record
+                                           removed): b dirty, its Apply button (gui_bind_enable) enabled, until a
+                                           gui_bind_apply that writes everything, or gui_bind_revert. The app writes
+                                           its own after gui_bind_apply, and touches again what it couldn't */
 void gui_bind_refresh(struct gui_binder *b);    /* (new function) every value read again: the widgets the user hasn't
                                            changed show it */
 void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new function) w (an Apply button)
@@ -1083,7 +1094,8 @@ void gui_bind_enable(struct gui_binder *b, struct gui_widget *w);       /* (new 
    other words kept while the box isn't changed). Read by glos_setting_get, checked by cfg_check (as SET checks it: its
    reason the mark), written by glos_setting_set (a refusal of GLOS's, its why, the mark too). Its tooltip, if it has
    none, says what the setting does and when a change takes effect. The binder watches the setting's section
-   (glos_setting_watch: GLOS_EV_SETTING, which the app's gui_on_event still gets): a change made elsewhere (glos config
+   (glos_setting_watch: GLOS_EV_SETTING, which the app's gui_on_event still gets; past GLOS_WATCH_MAX sections, B4,
+   every section, as GLOS allows): a change made elsewhere (glos config
    set, another app) shows at once in a widget the user hasn't changed; one the user has changed keeps the user's, and
    the window's status bar says the setting changed meanwhile. 0, or -1 (no such setting, a widget that can't show
    it). */

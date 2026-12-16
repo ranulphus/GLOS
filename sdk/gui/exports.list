@@ -628,3 +628,4 @@ gui_rtext_state                 function    1.0
 gui_rtext_watch                 function    1.0
 gui_rtext_load                  function    1.0
 gui_rtext_save                  function    1.0
+gui_bind_touch                  function    1.0

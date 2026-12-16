@@ -1451,6 +1451,12 @@ void gui_focus(struct gui_widget *w)
     gui_scroll_reveal(w);                       /* (inside a scrolling area: into view) */
     if (gui_tracing)
         trace_focus(w);
+    if (win->on_focus) {                        /* (B4: the app told, in the theme's look as its `on` is) */
+        struct gui_scope sc;
+        gui_scope_base(&sc);
+        win->on_focus(win, w);
+        gui_scope_leave(&sc);
+    }
 }
 
 void gui_focus_next(struct gui_window *win, int back)
