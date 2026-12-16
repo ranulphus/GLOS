@@ -2705,3 +2705,219 @@ nothing more; a field's drawing measures its whole text once more while it is sc
 - **No Loop A** was run (the task's rule): the control suite's sweep (its values all pass SET's checks, so its
   fields' too; its numbers are digits), control-errors.txt, chat-settings.txt, files-connect.txt and the changed
   scripts natively are owed to the gate.
+
+## As built (M2, 2026-12-16)
+
+Step M2 on branch mdi-m2 (from gate6: main with S4, G4 and the tree's refresh), a commit for the toolkit and one for
+Controls. sdk/gui/mdi.c (new, 1,581 lines: the area, its children, their frames, the pointer, the keys, the states,
+the Window menu, saving), core.c (a child's way at each place it talks to GLOS for a window, below), menu.c (the menu
+bar's room for a maximised child's icon and boxes), guiint.h (`struct gui_mdi_ops`, core.c's entry points for mdi.c);
+kernel/wm/frame.c and theme.c linked into the toolkit unchanged; include/glos/gui.h's "MDI"; docs/gui.md's widgets;
+Controls' MDI page.
+
+**The API** (each function new, exports.list 1.0 by `mkshlib.py --append-exports`; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS: 569 functions, 107 imports, 50 structures):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `GUI_W_CHILD` (64): an MDI child's window flag | (a macro; gui_window's flags) |
+| `gui_window`'s `mdi` (`struct gui_mdi *`), at its end: an MDI child's record, or an MDI parent's area's | (toolkit's) grow-at-end: 1156 to 1160 bytes |
+| `struct gui_mdi` | (opaque) abi.txt's `struct gui_mdi opaque` |
+| `gui_mdi(parent)`: the area (NULL in a child, or in a window that has one) | (new function) |
+| `gui_mdi_child(area, title, w, h)` | (new function) |
+| `gui_mdi_active(area)`, `gui_mdi_activate(child)` | (new function) each |
+| `gui_mdi_arrange(area, how)`: `GUI_MDI_CASCADE`, `_TILE_ACROSS`, `_TILE_DOWN`, `_ICONS` (macros) | (new function) |
+| `gui_mdi_state(child, state)`, `gui_mdi_get_state(child)`: `GLOS_WS_NORMAL`, `_MIN`, `_MAX` | (new function) each |
+| `gui_mdi_menu(area, menu)` | (new function) |
+| `gui_mdi_count(area)`, `gui_mdi_at(area, i)` | (new function) each |
+| `gui_mdi_close_all(area)` | (new function) |
+| `gui_mdi_save(area, buf, room)`, `gui_mdi_load(area, text)` | (new function) each |
+| `struct gui_mdi_ops` (guiint.h), `gui_win_paint`, `gui_win_key`, `gui_win_mouse`, `gui_win_wheel`, `gui_win_leave`, `gui_win_handle`, `gui_win_cursor`, `gui_menu_open_now` | the toolkit's own |
+
+**How the toolkit reaches it:** only through `gui_mdi_ops`, which `gui_mdi` sets, and only for a window whose `mdi` is
+set: core.c and menu.c name the pointer alone, so a program with no area links none of mdi.c, frame.c or theme.c
+(FILES.EXE, CONTROL.EXE, NOTEPAD.EXE and PAINT.EXE are 1,910 bytes larger than gate6's: core.c's and menu.c's paths).
+
+**core.c's paths that talk to GLOS for a window, and a child's way through its area** (each in tests/host/mdi_test.c,
+and in controls-mdi.txt with a child holding a widget of each kind):
+
+| Path | A GLOS window | An MDI child (id 0) |
+|---|---|---|
+| present (`redraw`) | drawn into its back buffer, copied into its pixels, `glos_present` | `redraw` is a GLOS window's alone. Its parent's drawing (`paint`, split out of `redraw`) asks `children` first: each shown child's damage drawn into its back buffer by `gui_win_paint` (made at its client size in the parent's format, all of it damaged then), the area damaged where it shows; the area's drawing copies the buffer in under the frames |
+| made (`gui_win_realize`) | `glos_window`, `glos_pixels` | none: refused; shown in its area |
+| shown and hidden (`gui_show`, `gui_close_later`) | `glos_show` | `child_show`: fitted if it has no size, placed (below and right of the one made before it, once the area has a size), made the active one, its first focus told it has the keyboard, the area given the parent's; hidden: another made active |
+| title (`gui_title`) | `glos_set_text` | its frame drawn again, the Window menu made again, the parent's joined title if it is maximised; a parent's own title joined to its maximised child's (`GLOS_PROP_WIN_TITLE` only when it changes; again at `gui_win_realize`) |
+| icon (`gui_window_icon`, icons.c) | `glos_set_data` | its frame's icon (the same ARGB pixels), drawn again |
+| origin (`gui_origin`; dialogs placed, pop-ups, tooltips, GUI_TRACE) | `GLOS_PROP_WIN_X`, `_Y` | the parent's origin, the area's place, its client area's in that; -1 while minimised or hidden |
+| size (`gui_resize`, `gui_fit`) | `glos_resize`, `glos_pixels` | its size kept as its normal one, shown at once if normal (its buffer made again at the next drawing); `on_resize` when the user, an arrangement or a state changes it |
+| close (`gui_close`) | `glos_close` | out of its area first (another active, `GUI_ON_SELECT`; the last: `GUI_ON_CLOSE`), `closing` set before so that the area's events may close the parent; a parent closing: its children close first (their `owner`), the area told nothing |
+| pointer: presses, moves, the wheel (`mouse`, the wheel's loop) | GLOS's events | the parent's events to the area, which hit-tests the children from the front and gives a client's to `gui_win_mouse` (core.c's `mouse` on the child, its own coordinates, capture, focus, double clicks and context menus) and `gui_win_wheel`; `gui_win_leave` as the pointer leaves it |
+| pointer's shape (the grip's; view.c's `gui_cview_cursor`) | `GLOS_PROP_WIN_CURSOR` | `gui_win_cursor`: the parent's window's; the area's own over a frame's edges (the window manager's shapes) |
+| drag (`glos_drag`: the size grip) | GLOS moves and sizes | no grip in a child (`grip_state`); its frame moved and sized by the area, live |
+| focus (`glos_focus`: menu.c's, find.c's, tour.c's return to the owner) | the owner's window | `gui_win_handle`: the parent's |
+| the keyboard (`key`) | GLOS's key events | `key_in` (`key` split): a child's keys from its area (`gui_win_key`), its own widgets', Tab, Enter, Esc, letters and `on_key`; the parent's menu bar keys and F1 left to the parent; GLOS's focus event (`active`) followed by the children's `active` |
+| `gui_window_of(0)` | | NULL: no GLOS window's (an unshown window matched before) |
+| events for a closed pop-up of a child's (`popup_owner`, Alt+F4 with its menu open) | its owner | the child's parent |
+| `gui_reveal` | | the child restored, made active, its area given the parent's keyboard |
+
+**The area** (`mdi`, GUI_C_FOCUS: Tab reaches it, a press in a child gives it the parent's keyboard):
+- **Drawn:** its ground (GUI_SHADE; a style's picture or transparency leaves it, as any widget's ground), then each
+  child from the back: its frame (`frame_draw`) and its back buffer copied in, clipped to the area and the piece.
+- **Frames:** `frame_sizes`, `frame_client`, `frame_part`, `frame_box`, `frame_draw` and `frame_icon` (the maximised
+  child's icon in the menu bar); the look as GLOS said: `wm_look_default`, then `frame_look` with `theme_look` of
+  `theme_find(name)` (the base theme's name, `gui_theme_base`: a style's scope changes no frame), its box's side
+  `glos_theme.box` (2.31) when GLOS says one (the shim says it now, as kernel/app/api2set.c does). A theme this toolkit
+  doesn't know: its look from GLOS_THEME's fields, as theme_look maps a theme's. frame.c needed nothing more than
+  GLOS_THEME gives, and wasn't changed (nor theme.c): libgui.a compiles both with `-Ikernel/include` as `wm_frame.o`
+  and `wm_theme.o`, GUI.SHL as `wm/frame.o` and `wm/theme.o`, and the shim includes frame.c beside theme.c.
+- **Effects' corners and shadows** aren't drawn: `frame_draw` doesn't draw them (the window manager's composer does).
+- **A child's frame flags:** none (its border sizes it, the three boxes), `WF_FIXED` for a `GUI_W_FIXED` child;
+  minimised `WF_MAX | WF_NOMIN` (restore and close boxes); maximised under no menu bar `WF_MAX` (its frame at
+  -border, -border: the title bar alone shows). Its frame is "the focus's" while it is the active child and the parent
+  has the keyboard, as Windows draws an MDI child's.
+- **Hit-testing:** from the front, `frame_part` with WM_GRAB pixels round a frame that sizes; a title bar or a border
+  is the area's, a client area the child's. **Moving and sizing:** live (the window manager drags an outline: the plan
+  said live), the client area at least 80 by 40 (the window manager's least), the top edge not above the area; the
+  boxes act as they are let go of on the box pressed (as the window manager's); a double click on a title maximises (a
+  minimised or maximised one: restored); the right button on a title opens the child's menu.
+- **A title bar stays reachable:** where a frame shows, and where it is moved to, its title bar's height is inside
+  the area and 48 pixels of it across; the place kept is the child's own, so a shrunk area grown again shows it where
+  it was.
+- **A child's place:** its frame's corner and its client area's size, so a theme's frame sizes grow and shrink the
+  frame round a client area of the same size at the same corner (the window manager keeps the client area's corner:
+  in an area a grown border would push frames out of it, and a theme there and back would move every child).
+- **The keyboard:** the area's key goes to the active child first (`gui_win_key`, in a base scope: the child's own
+  look, not the area's style), then: Ctrl+F6 and Ctrl+Tab the next shown child in the order made (with Shift the
+  one before; a minimised one stays so, unless they are maximised); Ctrl+F4 asks the active child's `on_close` (none:
+  it closes); Alt+minus opens its menu (Restore, Minimise, Maximise, Close, Next) under its icon or title bar; Enter
+  restores a minimised active one. Keys don't go to a minimised child.
+- **States:** maximised fills the area with no frame under a menu bar; the parent's title "Base - [Child]"; the menu
+  bar's titles start `LEAD` (22) pixels further right for the child's icon (its own, else the parent's, else "file"),
+  which opens its menu; its boxes at the bar's right end drawn by `frame_draw` clipped to them, with the look's title
+  height and box side cut to the bar's room (17 and 10 in Classic), acting on release. Another child made active is
+  maximised too, a minimised one as well. Minimised: its title bar 160 pixels wide in a slot along the area's foot,
+  left to right then rows up; moved by its title, it keeps its place until Arrange Icons. Minimising the active child
+  makes the front-most other one active.
+- **Arranging:** the shown children not minimised, in the order made: Cascade 3/4 of the area each, a title bar and
+  a border apart (wrapping to the corner), the active one last and in front; Tile Vertically (`_TILE_ACROSS`) side by
+  side, Tile Horizontally (`_TILE_DOWN`) one under another, past three in a grid (rows across, columns down), the
+  minimised ones' rows left clear; a maximised child restored first.
+- **The Window menu:** the app's menu filled and kept (`gui_menu_to` the area: no shortcuts, so the menu bar's keys
+  don't bypass it): Cascade, Tile Horizontally, Tile Vertically, Arrange Icons, then `&1 Title` to `&9` (the active
+  one ticked; a title's own "&" doubled), "More Windows..." past nine (a "Select Window" dialog over the parent: a
+  list, OK, Cancel). Made again as children come, go, are renamed and made active, unless it shows
+  (`gui_menu_open_now`: then at the next drawing). Choosing a child restores it if minimised.
+- **Events:** the area's `GUI_ON_SELECT` whenever the active child changes (to none too, as the last goes), then
+  `GUI_ON_CLOSE` when the last has gone. None while the area or its window goes.
+- **`gui_mdi_close_all`:** the front one first, each `on_close` (none: closed); -1 at the first still there (not
+  closing), the rest not asked.
+- **Saving:** `mdi1 ACTIVE MAXED`, then a child at a time in the order made, `;X Y W H S Z` (its frame's corner,
+  its client area's size, n or m, its place from the back) and a minimised one's slot (or -1 X Y); `gui_mdi_load`
+  sets them child by child (one it doesn't name, or nonsense, left), the order, the active one, maximised.
+- **Memory:** the parent's surface, and each child's back buffer at its client size (a maximised one's the area's); a
+  minimised one keeps its buffer, drawn again only when it shows; a child closed frees it.
+
+**Toolkit gaps M2 found, fixed in the toolkit:**
+1. **A choice dropped its list at Ctrl+F4** (any F4): F4 alone now, as a combo box's and a date field's (menu.c); the
+   MDI page's Ctrl+F4 with the keyboard on a child's choice opened its list instead of closing the child.
+2. **`gui_window_of(0)`** matched a window not yet shown (no GLOS window): NULL now.
+3. **Tabs took Ctrl+Tab with the keyboard elsewhere** (the window's first tabs): in an MDI child or parent they take
+   it only while the keyboard is in them (`tabs_key`'s fallback kept for other windows: their pictures unchanged).
+
+**Controls' MDI page** (apps/controls/mdi.c, `/* CONTROLS: mdi */`, the 20th page; PAGES 24): a button opens
+Documents, a window of its own: File (New Child Ctrl+N, Close, Close All, Places Ctrl+P, Save Places, Load Places,
+Exit), the Window menu (`gui_mdi_menu`), the area, a status bar naming the active child; its children Widgets (a
+field, a combo box, a choice, a check box, a spin box, a date field, a slider, tabs of two pages, a default button
+that says the name), Letter (an editor whose `on_close` asks to save its changes, over the child), Picture (a canvas
+that says where it was pressed). Places says each child's client area in the area (`gui_origin` of the child less the
+parent's and the area's) and its state. Controls has 20 pages and 140 widgets (controls-buttons', -styles', -masks'
+and -binding's start lines).
+
+**Tests:**
+- **tests/host/mdi_test.c** (make host-test, at 8, 16 and 32 bits; kernel/wm/wm.c linked beside the shim's frame.c
+  and theme.c): two children, one active with an icon, drawn into their parent, and two windows framed by the window
+  manager itself at the same sizes, every pixel of each frame the same in Classic, Terminal, Synthwave and
+  Ninety-Eight (checked that it can fail: a child's frame never the focus's differs by 2,500 pixels a theme); the
+  child's client area where its pixels are; `gui_origin`; a second area refused, one in a child refused; the states
+  (maximised with no menu bar keeping its title bar, the next maximised too, Alpha back to its size, minimised with no
+  origin, restored), a bad state; tiles filling the area both ways, the cascade; saved, arranged, loaded and saved
+  again the same; nonsense refused, a short room; Ctrl+F6, Ctrl+Shift+Tab, Ctrl+Tab outside a child's tabs (the next
+  child) and inside them (its next page); Tab within a child; a focus moved in an inactive child (gui_focus,
+  gui_enable's) leaving it inactive, `gui_reveal` restoring and activating a minimised one; Tab and F1 in a child with
+  nothing to take them not taken (the parent's); Ctrl+F4 asking `on_close`; Close All stopped by a child that stays,
+  the front one first; the last gone: `GUI_ON_CLOSE`, `GUI_ON_SELECT`; `gui_window_of(0)` NULL.
+- **tests/gui/controls-mdi.txt** (8, 16 and 32 bits; 26 shots a depth): the page; Documents made (three children
+  cascaded as made); Cascade, Tile Horizontally, Tile Vertically, each child's place said; Ctrl+F6, Ctrl+Tab,
+  Ctrl+Shift+F6; Tab into Widgets' tabs, Ctrl+Tab and Ctrl+Shift+Tab its pages, Shift+Tab out and Ctrl+Tab the next
+  child; Enter the child's default button; Alt+N its letter, typed; its choice's list (a pop-up of a child's) and an
+  item chosen; a press in Picture's canvas (its own 26, 20); Letter's title dragged, Widgets' right edge and foot
+  dragged; Picture's minimise box; Letter minimised from its menu; Picture's icon dragged up; Arrange Icons; Picture
+  restored from the Window menu and maximised from its menu (the joined title, the icon and boxes in the menu bar);
+  Ctrl+F6 twice (maximised still, the minimised Letter too); the icon's menu; the bar's restore box; Ctrl+F4; nine new
+  children, the Window menu's nine and More Windows...; the letter typed in, Save Places, Tile Vertically, Load
+  Places (`same`); Terminal, Synthwave, Ninety-Eight and Classic again (`same`); Close All with Letter's question
+  Cancelled (-1, nothing closed); Alt+F4 answered No: every child gone, the front first, the window closed. The
+  places' `expect` lines are the rectangles the toolkit gave.
+
+**Pictures** (against gate6's, built in a second worktree on /srv/bulk the same morning; 2,829 there, 2,907 here):
+2,442 byte for byte the same; 375 of Controls' main-window shots in the 19 other Controls scripts differ only inside
+the page list's strip (x 13 to 230: its twentieth entry, MDI, or its scroll bar's thumb); 3 more (controls-styles.txt's
+`small`, 8, 16 and 32 bits) in the list alone too (x 12 to 162: at the small text size it scrolls a row to show the
+chosen page); grip.txt's 6 differ by their files' times, as ever, and files.txt's `fm-details` 3 likewise (the Time
+column G4 gave the details: 05:22 in gate6's run, 06:04 in this one); 78 are new (controls-mdi.txt, 26 a depth).
+Every Controls shot of another window (dialogs, the Menus page's window, pop-ups) and every other script's picture is
+the same.
+
+**The cost for unaffected code:** a window with no area pays a pointer's test in `paint` (its children), `gui_title`,
+`gui_close`, GLOS's focus event and `gui_win_realize`, a flag's in `gui_show`, `gui_origin`, `gui_resize`, `gui_fit`,
+`gui_reveal` and `dispatch`, and the menu bar one in `title_x` and its drawing and events; nothing new in
+`draw_tree`, `hit`, the boxes' layout or any class's drawing (the area's code is mdi.c's, apart). FILES.EXE,
+CONTROL.EXE, NOTEPAD.EXE and PAINT.EXE are 1,910 bytes larger than gate6's (none links mdi.o, wm_frame.o or
+wm_theme.o: `gui_mdi_ops`); CONTROLS.EXE 1,055,110 to 1,103,383. **Measured** as before (the host, the dev container
+pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details view, its window 540 by 330; the user and
+system CPU of the whole run, seven runs, the two builds taken in turn; build/cost's scripts, not committed: 1,000
+`theme classic` events, 1,000 End and Home):
+
+| 1,000 times | gate6: least (median) | M2: least (median) |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.666 s (0.676 s) | 0.669 s (0.674 s) |
+| End and Home (each a whole list drawn again) | 1.290 s (1.299 s) | 1.296 s (1.299 s) |
+
+Starting and listing alone: 0.048 s, each. The 0.5% of the least is within the layouts' own spread (4 to 6%, As built
+(G1-G3)); the medians are the same or less, and nothing M2 added runs in Files' window but the tests above. Loop A's
+measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
+
+**What the plan got wrong or left open:**
+
+- **"Moving and sizing: live, as the window manager does it":** the window manager drags an outline and moves or sizes
+  the window as the button is let go; the toolkit's children are moved and sized live, as the plan wanted (their
+  pixels are copied from their buffers; a size lays the child out again at each move).
+- **"A child keeps at least its title bar inside":** its title bar's height inside the area and 48 pixels of it
+  across, where it shows; the child's own place kept (a frame may be larger than the area).
+- **Where a child is:** its frame's corner, not its client area's (the window manager's), so that a theme's larger
+  border keeps frames in the area and a theme there and back is the same picture.
+- **frame.h's "pressed or not":** `struct frame` has no pressed box, and the window manager draws none: nor do the
+  children.
+- **"Its boxes at the menu bar's right end":** frame.c's boxes, in a look whose title height is the bar's room: the
+  same drawing, smaller than a window's in Ninety-Eight (the bar 20 pixels, its title bar 20).
+- **A minimised child's boxes** are restore and close (frame.c draws the restore box on the maximise box's place:
+  `WF_MAX | WF_NOMIN`); Windows shows three.
+- **"Maximised: no frame":** with a menu bar. With none, its title bar stays (its border out of sight), so that its
+  boxes and title are somewhere.
+- **Keys not in the plan:** Alt+minus, a child's menu (Windows'; the keyboard's way to Restore, Minimise, Maximise
+  without the pointer); Enter restoring a minimised active child. Tab stays within the active child (Windows MDI's),
+  out to the parent only from a child with nothing to take the keyboard. Ctrl+F6's order is the order made (Windows
+  steps the z-order).
+- **`gui_focus` doesn't make a child active:** a child's focus is its own window's (`gui_enable` moving it in an
+  inactive child mustn't bring that child forward); `gui_mdi_activate` and `gui_reveal` do.
+- **`GUI_ON_SELECT` with no child active:** told as the last one goes, before `GUI_ON_CLOSE`.
+- **Left out for children** (each a GLOS window's thing): GLOS's DND targets (dnd.c registers a GLOS window's: a
+  child's widgets take no drops; M3's Paint may want them), the preview surface (WIN EMBED needs a GLOS window),
+  window steps (`gui_window_steps`, kept, not applied), `on_key_up` (the parent's), the size grip (its frame's corner
+  sizes it), `gui_modal` of a child, a slow PC's key for a child's opening menu (`gui_menu_popup_of` finds menus by
+  their GLOS owner).
+- **The plan's 1,800 lines (22 KB):** mdi.c 1,581 lines; GUI.SHL's code 28,096 bytes more (537,936 to 566,032:
+  mdi.o 20,332, frame.o 4,656, theme.o 416 and its 824 of themes' data, core.c 1,432), its data 16 more; 570 slots
+  (557).
+- **No Loop A** was run (the task's rule): the native suite's controls-mdi.txt, and the plan's Loop A parts (a title
+  dragged by `glos mouse`, the hand-off) are owed to the gate and to M6.
