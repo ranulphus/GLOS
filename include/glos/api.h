@@ -56,7 +56,8 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 33           /* (2.33: SYS STAT's structure kinds for the Task Manager: SERVICE_LIST, NETIFS (bytes
+#define GLOS_MINOR 34           /* (2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it.
+                                   2.33: SYS STAT's structure kinds for the Task Manager: SERVICE_LIST, NETIFS (bytes
                                    counted each way), DEVICE_LIST (glos devices' lines as records); MEMORY's dos_kb,
                                    apps_kb and the cache's hits and misses; PROGRAMS' answering, threads, machine;
                                    records GLOS's own size, a caller stepping by `size`;
@@ -921,6 +922,11 @@ struct glos_input_mode {
                                                            plugged in or taken out (to every app that asked,
                                                            GLOS_PADS_EVENTS), or changed (to the one with the
                                                            focus) */
+#define GLOS_EV_LEAVE  GLOS_EV(GLOS_AREA_INPUT, 6)      /* (2.34; the header alone) the pointer's events, which the
+                                   window had last (its client area's, or its capture's), went elsewhere: another
+                                   window, its own frame, the desktop or the task bar, the focus gone, another
+                                   window's capture, or its own let go with the pointer outside. Once a stay; not when
+                                   the window closes or hides (a pop-up-look button's hover ended) */
 #define GLOS_MOD_SHIFT   1
 #define GLOS_MOD_CTRL    2
 #define GLOS_MOD_ALT     4

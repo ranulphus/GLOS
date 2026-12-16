@@ -11239,6 +11239,7 @@ def api_win_case(profile, vcard, card):
         # window's, and moves no focus) and let go; a pad plugged in, changed, taken out (glos joy pad=).
         point(40 + B + 80, 40 + B + T + B + 50)         # (elsewhere: not a third press of the click above)
         agent.ssh("glos key mouse:0:0:1,mouse:0:0:0,mouse:0:0:1,mouse:0:0:0")
+        point(400, 300)                         # (2.34) out to the bare desktop: LEAVE
         agent.ssh("glos key 0x13")              # r: raw
         agent.ssh("glos key 0x1E")
         agent.ssh("glos key 0x13")              # r: not raw
@@ -11279,7 +11280,7 @@ def api_win_case(profile, vcard, card):
                 "EV mouse 50,30 buttons=1 button=1 down=1 clicks=1", "EV mouse 50,30 buttons=0 button=1 down=0",
                 "EV mouse 80,50 buttons=1 button=1 down=1 clicks=1", "EV mouse 80,50 buttons=0 button=1 down=0",
                 "EV mouse 80,50 buttons=1 button=1 down=1 clicks=2", "EV mouse 80,50 buttons=0 button=1 down=0",
-                "EV text 114", "EV raw 1 r=0", "EV key 01E ch=97 down=1 mods=0", "EV key 01E ch=0 down=0 mods=0",
+                "EV leave", "EV text 114", "EV raw 1 r=0", "EV key 01E ch=97 down=1 mods=0", "EV key 01E ch=0 down=0 mods=0",
                 "EV key 013 ch=114 down=1 mods=0", "EV raw 0 r=0", "EV text 99", "EV capture 1 r=0",
                 "EV mouse %d,%d buttons=1 button=1 down=1 clicks=1" % (500 - 41, 300 - 60),
                 "EV mouse %d,%d buttons=0 button=1 down=0" % (500 - 41, 300 - 60), "EV capture 0 r=0",

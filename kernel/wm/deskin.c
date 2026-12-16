@@ -630,11 +630,35 @@ static void key_byte(struct wm *m, u8 b)
 
 /* ---- the mouse */
 
+/* (2.34, the Desktop session's styles S4: a pop-up-look button left raised when the pointer went out of its window)
+   The window that had the pointer's last event (its client area's, or its capture's): told GLOS_EV_LEAVE when they
+   next go elsewhere, at the next move or button that goes to another window, to its own frame, the desktop or the
+   task bar (mouse_for: nobody's), once the focus has gone or another window has captured the mouse, or after its
+   own capture has gone with the pointer outside. Not when it closes or hides: it has gone (wm_find finds none). */
+static u32 in_id;
+
+static void leave_to(struct wm *m, const struct wm_window *now)
+{
+    struct wm_window *w;
+    struct kevent e;
+    if (!in_id || (now && now->id == in_id))
+        return;
+    if ((w = wm_find(m, in_id)) != 0 && w->owner) {
+        memset(&e, 0, sizeof e);
+        e.type = KEV_LEAVE;
+        e.window = w->id;
+        app_event(w->owner, &e);
+    }
+    in_id = 0;
+}
+
 /* A mouse event for the app with window w: the pointer in its client area. */
 static void send_mouse(struct wm *m, struct wm_window *w, s32 dx, s32 dy, u32 button, int down)
 {
     struct kevent e;
     struct gfx_rect c;
+    leave_to(m, w);
+    in_id = w->id;
     wm_client(m, w, &c);
     memset(&e, 0, sizeof e);
     e.type = KEV_MOUSE;
@@ -925,8 +949,12 @@ static void mouse_to(struct wm *m, s32 x, s32 y, u32 now)
     }
     if (drag)                                   /* (the arrows have the outline: the mouse only points) */
         return;
-    if ((m->px != x0 || m->py != y0) && (w = mouse_for(m)) != 0)
-        send_mouse(m, w, dx, dy, 0, 0);
+    if (m->px != x0 || m->py != y0) {
+        if ((w = mouse_for(m)) != 0)
+            send_mouse(m, w, dx, dy, 0, 0);
+        else
+            leave_to(m, 0);                     /* (out of the client area that had it: 2.34's LEAVE) */
+    }
     for (bit = 1; bit < 8; bit <<= 1)
         if ((was ^ now) & bit)
             button(m, bit, (now & bit) != 0);

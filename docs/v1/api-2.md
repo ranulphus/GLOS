@@ -589,6 +589,12 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   never typed or shown, so SSH.EXE's word to the terminal can be signed. GLOS's review set its shape. Tests:
   APITEST's shell-env (a variable and one in PATH's place), shell-env-refused (no '=', an empty name, a control
   character, 512 bytes) and shell-env-empty (a lone NUL).
+- **2.34 (2026-12-16): INPUT's GLOS_EV_LEAVE** (the Desktop session's styles S4: a pop-up-look button left raised
+  when the pointer went out of its window). The header alone, to the window that had the pointer's last event (its
+  client area's, or its capture's) when they next go elsewhere: another window, its own frame, the desktop or the
+  task bar, the focus gone, another window's capture, or its own let go with the pointer outside. Once a stay, and
+  not when the window closes or hides. kernel/wm/deskin.c's leave_to; APITEST win's `EV leave`, the api suite's win
+  case moving the pointer out to the desktop.
 - **2.33 (2026-12-15): SYS STAT's structure kinds for the Task Manager** (stage one; Desktop's app). Records one
   after another, each GLOS's own size and beginning with it: a caller steps by `size` and reads the fields it
   knows; as many whole records as fit, GLOS_E_ROOM with `length` all of them when they don't (as PCI's).

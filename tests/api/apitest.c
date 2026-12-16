@@ -1817,6 +1817,8 @@ static int interactive(void)
                 printf("EV mouse %d,%d buttons=%u button=%u down=1 clicks=%u\n", m->x, m->y, m->buttons, m->button, m->clicks);
             else if (m->button)
                 printf("EV mouse %d,%d buttons=%u button=%u down=0\n", m->x, m->y, m->buttons, m->button);
+        } else if (e->kind == GLOS_EV_LEAVE) {
+            printf("EV leave\n");
         } else if (e->kind == GLOS_EV_TEXT) {
             printf("EV text %u\n", ((struct glos_ev_text *)ev)->ch);
         } else if (e->kind == GLOS_EV_PAD) {

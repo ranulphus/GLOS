@@ -145,6 +145,9 @@ void api2_event_1x(struct app *a, const struct kevent *e)
     case KEV_CLOSE:
         u.ev.size = sizeof u.ev, u.ev.kind = GLOS_EV_CLOSE;
         break;
+    case KEV_LEAVE:                             /* (2.34) the pointer's events went elsewhere */
+        u.ev.size = sizeof u.ev, u.ev.kind = GLOS_EV_LEAVE;
+        break;
     case DESK_EV_STATE:
         u.ev.size = sizeof u.state, u.ev.kind = GLOS_EV_STATE;
         u.state.state = state_of((int)e->key);

@@ -23,6 +23,7 @@
 #define KEV_TERM     9          /* a GLOS_INIT_TERMINAL app's terminal: more was typed, or its size changed */
 #define KEV_JOB      8          /* a job of the app's moved on: key its number, x its state, y its exit code */
 #define KEV_FILES    9          /* a watched folder changed: key the watch's id */
+#define KEV_LEAVE    12         /* (2.34) the pointer's events went elsewhere from the window that had them */
 #define KEV_WHEEL    11         /* the wheel turned over a window: key the notches (signed) */
 /* (kernel/include/desk.h goes on from here: DESK_EV_STATE and the rest, the desktop's news) */
 
