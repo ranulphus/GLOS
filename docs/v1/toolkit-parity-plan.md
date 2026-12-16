@@ -2921,3 +2921,158 @@ measure (`glos desk bench`'s way) wasn't taken: this step ran no Loop A.
   (557).
 - **No Loop A** was run (the task's rule): the native suite's controls-mdi.txt, and the plan's Loop A parts (a title
   dragged by `glos mouse`, the hand-off) are owed to the gate and to M6.
+
+## As built (M3, M6, 2026-12-16)
+
+Steps M3 and M6 on branch paint-m3 (from gate7: main with S4, G4, the tree's refresh, V4 and M2), in commits: the
+toolkit's three new functions and the host shim's `open`; two toolkit gaps Paint found; Paint as MDI; the hand-off
+(Paint's, Images', Files'); this section. GLOS's 2.31 (GLOS_PROP_WIN_OPENS, GLOS_EV_OPEN, OPEN's `window`) was there
+already (the GLOS session's, dc5b7d1e): M6 needed nothing more of the kernel.
+
+**The toolkit** (exports.list 1.0 by `mkshlib.py --append-exports`; no structure grew, abi.txt as it was;
+`mkshlib.py --check` PASS: 573 functions, 574 slots):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_mdi_style(area, style)`, `GUI_MDI_DOC_TITLE` (1): the parent's title with a child maximised joined in GLOS's apps' order, "house.bmp - Paint" (M2's Windows' "Paint - [house.bmp]" stays the default: controls-mdi.txt waits for it) | (new function); a macro |
+| `gui_undo_list_set(list, u)`: the history list shows another history (the active document's), or none (NULL). A history a list shows is freed only once the list shows another (gui.h says so: the list may have gone first, and has no word of its going) | (new function) |
+| `gui_on_open(fn)`: GLOS_PROP_WIN_OPENS on the app's first window (the oldest that is no dialog, pop-up, tool window or MDI child: set at once, or when GLOS makes it), GLOS_EV_OPEN told to fn (the path, the verb); one that comes while a modal dialog is up (`gui_modal`, `gui_modal_on`) is kept, eight at most, and told before the loop next waits with none up; NULL clears the property. Its keeping is allocated by the first call: a program that takes no documents pays core.c's code alone | (new function) |
+| mdi.c: a child shown before its area had a size (Paint's first picture, maximised and shown before Paint's window) was placed at the area's first layout but not fitted: its back buffer stayed its normal size and the area drew its face there until something arranged the children. `area_layout` fits a child it has just placed | the toolkit's own (a gap) |
+| undo.c, vlist.c: a virtual list keeps a copy of its model, so changing the model gui_undo_list made it from changed nothing; `gui_vlist_set_ctx` (guiint.h) sets the copy's ctx and tells the rows again | the toolkit's own (a gap) |
+
+**Paint (M3)** (apps/paint/paint.c: 557 lines in, 260 out, most of them the statics' names):
+- **A picture** (`struct pic`, its child window's `user`): what were the file's statics for the one document, the
+  document, its undo, its file, "changed", its selection, its view (so its zoom and scroll). Paint's own: the tools,
+  the colours and palette, the tip and tolerance, what was copied, the History panel's being shown, Keep Session. `P`
+  is the active picture, NULL with none open (the commands that act on one then do nothing; Save and the zoom
+  buttons are greyed, Undo and the History panel show an empty history).
+- **The area** where the picture's view was, the layers beside it; `GUI_MDI_DOC_TITLE`. The picture Paint starts with
+  is maximised: one picture is Paint's window as before, with the Window menu and the picture's icon and boxes in its
+  menu bar (M2's maximised look).
+- **The area's `GUI_ON_SELECT`** (`point_at`): Undo and Redo (`gui_undo_commands`), the History panel
+  (`gui_undo_list_set`), the layers' list, Save and the zoom buttons and the status bar follow the active picture; a
+  stroke under way on the one left (Ctrl+F6 with the button held, a hand-off) is ended where it is, and so is one on
+  the untitled picture a document is about to replace (which then isn't replaced: it has changed). A press in a
+  picture's view is the tools' only on the active one (the area makes it so first); where the pointer is, over any.
+- **New, Open, Paste as New Picture** (Edit, Ctrl+Alt+V) and a file handed over each make a picture, maximised if it
+  is the only one, else as the others are; unless the active one is untitled and unchanged (the one Paint starts
+  with, or a New one not drawn on), which is replaced, as Word replaces its untouched Document1: so `PAINT FILE`
+  opens FILE in its place as before, and Open no longer asks to save first (nothing goes).
+- **Closing:** File > Close (Ctrl+F4), a picture's close box, its menu's Close, the Window menu: the picture made the
+  active one, its "Save the changes to NAME?", then gone; Exit and Alt+F4 ask each changed picture, the front one
+  first (`gui_mdi_close_all`), and stay at a Cancel.
+- **The Window menu** (`gui_mdi_menu`) between Tools and Help; Ctrl+F6, Ctrl+Tab, Alt+minus are the toolkit's.
+- **Keep Session** (View, as Notepad's): PAINT.CFG beside the program: "session 1", each picture's file in the order
+  made and, when every picture has a file, "places" and `gui_mdi_save`'s line; Paint started with no file opens them
+  again, and puts them back (`gui_mdi_load`) when every one opened. Written when it is turned on or off, and at
+  Exit before the questions.
+- **What it says:** "PAINT picture NAME N" (the active one, of how many), "PAINT closed NAME", "PAINT paste new WxH",
+  "PAINT handed PATH VERB", "PAINT session kept", "not kept", "N of M [placed]".
+- **No drops:** Paint takes no files dropped on it (it took none before M3), so the children's missing drop targets
+  (M2's list) cost it nothing. A file dropped on the area would be the area's own (a widget of the parent's), which
+  dnd.c handles today with no change to mdi.c.
+
+**The hand-off (M6), as built:**
+- **Paint** calls `gui_on_open` once its window is shown: GLOS marks it as taking documents. A file handed over is
+  `open_file`'s: a new picture (or the untitled one replaced), "PAINT handed PATH open" first.
+- **What GLOS hands over** (api2shell.c's `open_call`, the GLOS session's 2.31): SHELL's OPEN of a file with a program
+  alone (its kind's, or `with`; no arguments, no verb) when a running app of that program (its folder and name, any
+  case) has a window with OPENS: GLOS_EV_OPEN there, the window brought to the front (from minimised too), OPEN's
+  `job` 0 and `window` its id, "GLOS-SHELL handoff prog=... window=... path=..." in GLOS's log. JOB's RUN is never
+  handed over.
+- **Images' Edit in Paint** is SHELL's OPEN of the picture with `with` PAINT.EXE beside IMAGES.EXE (its full path;
+  past OPEN's 79 bytes, "PAINT.EXE", GLOS's folder's), not JOB's RUN: a running Paint gets it, else one is started
+  with it as before. It is also among the recent documents now (OPEN's way).
+- **Files' Open** of a file whose kind has a program ([open] in GLOS.CFG) is SHELL's OPEN of it by its kind
+  (`glos_open(path, NULL, NULL)`), not JOB's RUN of `PROGRAM FILE` in the file's folder: so a picture of a kind
+  whose program is PAINT.EXE goes to the running Paint. "FILES open PATH" (was "FILES run COMMAND"). The program is
+  GLOS's folder's when [open] names no folder (Files' own folder before: the same in every install), started with no
+  working folder of the file's, and the file joins the recent documents. Kinds with no [open] (pictures by default:
+  Images) are run as before.
+
+**Tests:**
+- **tests/host/mdi_test.c** (make host-test, 8, 16 and 32 bits): the joined title in both orders, again as the child
+  is renamed, the parent's alone once it is restored; OPENS 0, 1 after `gui_on_open`, 0 after `gui_on_open(NULL)`; a
+  child maximised and shown before its window (with a menu bar) is the area's size after the first step; a history
+  list pointed at another history, at none, and back.
+- **The host shim:** GLOS_PROP_WIN_OPENS kept per window (the last set has it), `glos_get` reads it; `glos_get_text`
+  of a window's title (mdi_test's); the script command **`open PATH [VERB]`**: GLOS_EV_OPEN at the window that takes
+  documents, which is brought to the front (fails with none). Host-only: natively GLOS hands files over itself.
+- **tests/gui/paint-mdi.txt** (11 shots a depth): A.PNG at the start (in the untitled one's place), B.JPG opened: two,
+  maximised; Ctrl+F6 to A, a part selected and copied; Ctrl+Tab to B and pasted (a layer); Window > Tile Vertically
+  (the window's own title); the History panel B's ("Paste"), then A's (none) and the layers' list with it; Paste as
+  New Picture (a third, placed below and right of the last); Cascade; the Window menu's list; B chosen from it and
+  closed by Ctrl+F4 with its question (No); A maximised from its menu (Alt+minus); Alt+F4: A closes, the untitled one
+  is asked about (No).
+- **tests/gui/paint-open.txt** (#host-only, 4 shots a depth): B.JPG handed over (the shim's `open`): a second
+  picture; C.BMP handed over while Image > Resize is up: the window still B.JPG's behind it (a shot of it), the
+  dialog cancelled, C.BMP a third picture; New, then D.GIF handed over in its place (the Window menu: four, none
+  untitled); Alt+F4.
+- **tests/gui/images-edit.txt** (#loopa-run-only, changed): Edit starts Paint with A.PNG (no Paint runs); Paint
+  minimised (Alt+Space, Minimise: the window manager's menu); PgDn to B.JPG and Edit again: `logged GLOS-SHELL
+  handoff prog=`, "B.JPG - Paint" and no "A.PNG - Paint" left (no second Paint); Paint closed, then Images.
+- **tests/gui/files-handoff.txt** (#loopa-run-only, new; Loop A's check of plan 5's "Files' Open of a second
+  picture goes to the running Paint"): `config open .BMP PAINT.EXE` and `.GIF` (unset at its end); the browser on
+  C:\GUI\IMG, C.BMP typed and opened: Paint started with it; Paint minimised; D.GIF opened: `logged GLOS-SHELL
+  handoff prog=`, "D.GIF - Paint" and no "C.BMP - Paint"; Paint closed, then Files. A GUI script, played by the native
+  suite as every other (jobs.py's native_case): nothing was needed in jobs.py.
+- **tests/gui/paint-session.txt** (#loopa-run-only, new): Keep Session on with A.PNG and B.JPG tiled; Paint closed and
+  started with no file: both again, placed ("PAINT session 2 of 2 placed", the window's own title); Keep Session off;
+  started again: one untitled picture.
+- **paint*.txt:** not one line changed; all pass on the host.
+
+**Pictures** (against gate7's, built in a second worktree on /srv/bulk the same morning; 2,964 there, 3,009 here):
+2,721 byte for byte the same; 45 new (paint-mdi.txt 33, paint-open.txt 12); 243 differ:
+- **Paint's window, 234 of the 258 Paint shots** (the 24 dialogs' are the same): 186 only in the menu bar's row (4,1
+  to 554,16: the Window menu's title, the maximised picture's icon at the left and its boxes at the right, the titles
+  22 pixels further right); 44 more at 8 bits inside a dithered picture as well, and 4 (paint-tools' gradient and
+  wand, 16 and 32 bits) in a selection's dashes: patterns fixed to a surface's own coordinates (gfx_image's 4x4
+  dither, the marching dashes) start at the child's corner, the area's, 46 rows down Paint's window, not at the
+  window's; the same pixels otherwise.
+- **files.txt's fm-details (3) and grip.txt's 6:** their files' times, as ever (M2's section says so).
+
+**The cost:** PAINT.EXE 928,599 to 984,589 bytes (its code 701,464 to 749,080: mdi.o 20,476, wm_frame.o 4,800 and
+wm_theme.o 1,232 of the toolkit it links now, and paint.c's own, about 4.4 KB). The other programs grow by core.c's
+`gui_on_open` and its tests in `gui_step` and `gui_win_realize`, and undo.c's and vlist.c's few lines (NOTEPAD.EXE
+764,212 to 765,484 bytes, its code 1,024 more; CONTROL.EXE and IMAGES.EXE 1,253 more, FILES.EXE 741; CALC.EXE, on
+GUI.SHL, 101). GUI.SHL's code 567,024 to 568,112, its bss 16 less (574 slots, 571 before). A window with no area
+pays nothing more than M2's tests; the area's `area_layout` fits each shown child once more per layout (a size it
+has already: nothing done).
+
+**What the plan got wrong or left open:**
+
+- **"paint.txt ... unchanged with one document (the child maximised at the start, so the window is the same
+  picture)":** the scripts are unchanged (not a line), their pictures aren't: the plan's own Window menu is in the bar,
+  M2's maximised child puts its icon and boxes there (the plan's 5: "its icon goes at the left end of the parent's menu
+  bar"), and patterns fixed to a surface's coordinates are drawn in the child's (above). And M2's joined title,
+  Windows' "Paint - [A.PNG]", would have changed every script's waits and every Loop A check of Paint's window:
+  `gui_mdi_style`'s GLOS order keeps "A.PNG - Paint". Four scripts (paint, paint-ora, paint-pcx, paint-reduce) make
+  a New picture and Open the one they saved, so they have two to four pictures now (the New one replaced by the
+  Open); their `same` checks hold because every picture is maximised, the bar the same.
+- **New and Open "each make a child":** but the untitled picture Paint starts with would be left behind empty by every
+  `PAINT FILE`; an untitled unchanged picture is replaced, as Word replaces its untouched Document1 (not in the plan).
+- **5.6's shape:** GLOS built `path[200]` (232 bytes of GLOS_EV_MAX's 256), not 260; SHELL's OPEN only (with the program
+  alone: no arguments, no verb), not JOB's RUN "with exactly one file argument" (never handed over); and Images'
+  Edit can't use "the verb edit": a verb is a program's registered label, and an OPEN with a verb is never handed
+  over. So Images' Edit is OPEN with `with` PAINT.EXE and no verb, and Files' Open, which ran the kind's program by
+  JOB's RUN, had to become SHELL's OPEN to reach a running Paint at all.
+- **"Files' Open of a second picture goes to the running Paint":** only for a kind whose program is Paint. Pictures
+  open in Images by default ([open] .PNG = IMAGES.EXE, or GLOS's own app for pictures); the Loop A check sets [open]
+  .BMP and .GIF to PAINT.EXE for its run.
+- **What a hand-off does while the app is busy** wasn't said: `gui_on_open` keeps one that comes under a modal dialog
+  until the dialog has gone (the code under it must find the document it began with), and Paint ends a stroke under
+  way before another picture is made active.
+- **"The code to move is mostly adopt":** the one document was used by nearly every function (199 places); each became
+  a field of the active picture, `P`, and adopt makes a picture.
+- **"Paint about 400 changed":** 557 in and 260 out, most of the 260 the statics' names.
+- **"The app points ... its undo commands (gui_undo_commands) and panes at it":** `gui_undo_commands` could already be
+  pointed (and taken away: NULL); the History panel couldn't (`gui_undo_list_set`, new), and a virtual list's copy of
+  its model had to be reachable (`gui_vlist_set_ctx`, the toolkit's own).
+- **Children's drop targets (M2's left-out list):** not needed: Paint takes no drops, and a drop on the area would be
+  the area's own.
+- **Help:** PAINT.MD doesn't say yet that Paint holds several pictures (the owner's rule: no manual before UAT).
+- **No Loop A** was run (the task's rule). Owed to the gate: the native suite's paint*.txt (paint-mdi.txt and
+  paint-session.txt among them; paint-open.txt is host-only), images-edit.txt and files-handoff.txt (GLOS's hand-off
+  itself: `logged GLOS-SHELL handoff`, no second Paint), controls-mdi.txt (M2's), and files*.txt and start*.txt for
+  Files' Open by OPEN (files-arc-open.txt's TOP.TXT goes by [open] .TXT, now through OPEN, and so joins the recent
+  documents the Start menu lists: no native script was seen to show them, but that is where a difference would come).
