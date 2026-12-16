@@ -42,6 +42,12 @@ static const char *const art_remote[16] = {
     "................", "................", "................", "................",
 };
 
+static const char *const art_eject[16] = {     /* (U7: "Safely remove", a removable drive mounted) */
+    "................", "................", ".......XX.......", "......XXXX......", ".....XXXXXX.....", "....XXXXXXXX....",
+    "...XXXXXXXXXX...", "..XXXXXXXXXXXX..", "..XXXXXXXXXXXX..", "................", "..XXXXXXXXXXXX..", "..XXXXXXXXXXXX..",
+    "................", "................", "................", "................",
+};
+
 /* A picture's 256 pixels, its shape in `ink` (00RRGGBBh), the rest clear. */
 static inline void trayart_picture(u32 *out, const char *const *art, u32 ink)
 {

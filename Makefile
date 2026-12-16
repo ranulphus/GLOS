@@ -114,7 +114,7 @@ HOST_TESTS := pmm_test:kernel/mm/pmm.c heap_test:kernel/mm/heap.c v86dec_test:ke
               clip_test:kernel/app/clipstore.c dnd_test:kernel/wm/dnd.c notes_test:kernel/wm/notes.c \
               assoc_test:sdk/config/assoc.c sched_test:sdk/config/sched.c kdata_test:kernel/core/kdata.c \
               mixgain_test:kernel/drv/mixgain.c fm_test:kernel/drv/fm.c midiq_test:kernel/drv/midiq.c \
-              regex_test:sdk/gui/regex.c piece_test:sdk/gui/piece.c popmenu_test:kernel/wm/popmenu.c \
+              regex_test:sdk/gui/regex.c piece_test:sdk/gui/piece.c popmenu_test:kernel/wm/popmenu.c drvwords_test:kernel/wm/drvwords.c \
               vdma_test:kernel/vm/vdma.c radeon_test:kernel/gfx/radeon.c \
               iso_test:kernel/fs/iso.c msc_test:kernel/drv/msc.c \
               ohci_test:kernel/drv/ohcitd.c ehci_test:kernel/drv/ehcitd.c ems_test:kernel/vm/ems.c vds_test:kernel/vm/vds.c usbser_test:kernel/drv/usbser.c line_test:kernel/drv/lineassign.c \
@@ -935,7 +935,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/mixer.c \
          kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c \
          kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c \
-         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c \
+         kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/deskdrv.c kernel/wm/drvwords.c \
          kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c \
          kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
 KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \

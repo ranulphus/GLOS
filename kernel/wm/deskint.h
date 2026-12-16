@@ -61,6 +61,14 @@ void desktray_wheel(struct wm *m, u32 id, int notches);
 void desktray_keep(void);               /* (after the turn, the manager unlocked) what is to be kept in GLOS.CFG */
 const char *desk_note_text(void);       /* a remote session's note (desk_note), or "" */
 
+/* deskdrv.c: the removable drives (U7, API 2.35): the "Safely remove" icon's drives and menu, their notices. */
+int deskdrv_tip(char *tip, u32 room);   /* the icon's tooltip: 1 if it is to be there (a USB stick mounted) */
+void deskdrv_turn(struct wm *m, int started);   /* each turn: the drives' news as notices (started: the first look
+                                                   is over, a drive come is news) */
+void deskdrv_press(struct wm *m, int what, const struct gfx_rect *r, s32 edge, int below);  /* its icon pressed (1
+                                                   a press, 2 twice, 3 right): its menu at the bar's edge */
+void deskdrv_poll(void);                /* (after the turn, the manager unlocked) the drives read, when due */
+
 /* deskpop.c: the desktop's own pop-up menus (phase D). */
 enum { DP_NONE, DP_WINDOW, DP_GROUP, DP_CUSTOM };       /* a window's menu (restore, minimise, maximise, close); a
                                                            group's windows; one made by deskpop_begin and _show */

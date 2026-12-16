@@ -140,6 +140,12 @@ void desk_colour_set(u32 rgb);          /* [desktop] colour: 0x00RRGGBB, or THEM
 void desk_bar_group(int how);           /* [desktop] group: the task bar's buttons by program (WG_) */
 void desk_quiet(int on);
 void desk_notify_own(const char *title, const char *text);     /* one of GLOS's own notifications, from any thread */
+struct glos_ev_drive;
+void desk_drive_event(const struct glos_ev_drive *e);  /* (U7, API 2.35; kernel/wm/deskdrv.c) a removable drive came,
+                                                   went, was put away, was mounted unclean or was pulled out: what
+                                                   vdos.c tells the "*:" watches (GLOS_EV_DRIVE), told to the desktop
+                                                   too, for its notices and its "Safely remove" icon. Any thread,
+                                                   interrupts on or off */
 void desk_bar_place(int top, int hide); /* [desktop] bar, bar_hide: the task bar at the top, hidden until wanted */                /* [desktop] quiet: notifications held back, counted on the bar */
 void deskin_snap(int on);               /* a window dragged to the screen's edge snaps there ([desktop] snap) */
 struct app;
