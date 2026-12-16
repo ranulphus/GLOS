@@ -67,6 +67,10 @@ release folder from a build and signs it (the key offline, as pkg.py's).
 | UP3 | Error reports and reports sent by hand (section 5) | Loop A: a CRASHME's report and a forced panic's queued, shown, sent to the test server, its content checked; `glos report make` with a note: its id answered, the server's copy holding the log, the device profile and GLOS.CFG without its secrets |
 | UP4 | The service, the daily check, "restart to install" (Desktop: the notification and the tray) | Loop A: the service's download in the background with a game running (its frame times unchanged) |
 
+**Order (the owner, 2026-12-16):** the reports sent by hand first, before UP1: built the same day as `REPORT`
+(apps/report; section 5's "Reports sent by hand"; Loop A apps' report case, and one sent to the real server from
+Loop A over TLS). Then UP1-UP4, then the crash reports' saving and asking (UP3's rest).
+
 Each stage behind a full gate (UP2 touches the start). The server's own part (the files, and the receiver for UP3) is
 built beside them: a small program (section 6) and a deploy script.
 
@@ -88,8 +92,8 @@ built beside them: a small program (section 6) and a deploy script.
 when nothing has crashed technically ... you might not always have access to the device via SSH but we need to learn
 what has gone wrong or about a particular device that we are trying to add support for"):
 
-- **Made on purpose**, from the desktop ("Send a report...": Help's menu and the Control Panel) or `glos report make
-  [NOTE]` at the PC's own prompt: a line or a paragraph of the user's ("the sound stops after a minute", "new laptop,
+- **Made on purpose**, from the desktop ("Send a report...": Help's menu and the Control Panel; the Desktop
+  session's part, to come) or `REPORT [NOTE]` at the PC's own prompt (as built: a program in GLOS's folder): a line or a paragraph of the user's ("the sound stops after a minute", "new laptop,
   its Wi-Fi card"), then what GLOS gathers, shown before it goes (the user sent it: no other question asked).
 - **What it gathers**, each part a section the user can untick:
   - the logs: this start's kernel log whole (`glos log`'s), the last start's if it was kept, the loader's, the
