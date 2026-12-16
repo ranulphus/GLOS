@@ -21474,7 +21474,7 @@ def sshc_case(profile, vcard, card, bits):
             for _ in range(8):                  # what isn't one; the list's place
                 time.sleep(1.5)
                 f = [l.split() for l in src[start:] if l.startswith("GUI focus ")]
-                if f and f[-1][2] == "vlist" and len(f[-1]) == 7:
+                if f and f[-1][2] in ("vlist", "grid") and len(f[-1]) == 7:    # (Files' details: a grid since G4)
                     return tuple(int(a) for a in f[-1][3:])
                 if not f or f[-1][2] == "terminal":     # (nothing moved, or the terminal has it: Tab is the shell's)
                     break
