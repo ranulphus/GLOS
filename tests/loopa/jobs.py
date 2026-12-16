@@ -2733,7 +2733,7 @@ def badnext_case(profile, card):
        its sum (GLOS-REFUSE reason=bad-kernel), GLOSK.BIN instead (GLOS-BOOT kernel=GLOSK.NEW refused (bad-kernel):
        GLOSK.BIN instead), up as the usual kernel (glos boot: kernel=GLOSK.BIN);
     2. BOOTNEXT written over SSH, "glos normal GLOSK.BAD", GLOSK.BAD no kernel at all: refused (no-kernel), the usual
-       kernel again; and never GLOS-EXIT (a start the loader gave up on)."""
+       kernel again; and never GLOS-EXIT code=2 (a start the loader gave up on), glos exit's code=0 at the end."""
     import time
     tag = "%s-%s" % (profile, card)
     name = "badnext-" + tag
@@ -2776,7 +2776,8 @@ def badnext_case(profile, card):
         "missing": "GLOS-REFUSE reason=no-kernel" in text
                    and "GLOS-BOOT kernel=GLOSK.BAD refused (no-kernel): GLOSK.BIN instead" in text
                    and b2.strip().startswith("boot kernel=GLOSK.BIN"),
-        "no-exit": "GLOS-EXIT code=" not in text,
+        "no-exit": "GLOS-EXIT code=2" not in text and "GLOS-EXIT code=0" in text,     # (a refused start's 2,
+                                                                                      # never; glos exit's 0 at the end)
         "clean": "GLOS-PANIC" not in text,
     }
     for f in (newk, junk):
