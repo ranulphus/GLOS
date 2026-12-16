@@ -56,7 +56,10 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 34           /* (2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it;
+#define GLOS_MINOR 35           /* (2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
+                                   (each drive's bus, device, state and open files; every open file and its holder),
+                                   FS DRIVE (EJECT, UNMOUNT, MOUNT; GLOS_E_BUSY), GLOS_EV_DRIVE by FS WATCH "*:".
+                                   2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it;
                                    SHELL's OPEN starts a new copy in the file's folder.
                                    2.33: SYS STAT's structure kinds for the Task Manager: SERVICE_LIST, NETIFS (bytes
                                    counted each way), DEVICE_LIST (glos devices' lines as records); MEMORY's dos_kb,
