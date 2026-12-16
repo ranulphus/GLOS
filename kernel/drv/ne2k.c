@@ -362,10 +362,19 @@ static int isa_irq_once(u16 *was, u16 *now)
     outb(0xA1, (u8)(saved >> 8));
     *was = (u16)(before[0] | before[1] << 8);
     *now = (u16)(after[0] | after[1] << 8);
-    for (i = 0; i < 16; i++)
-        if (i != 2 && !(before[i >> 3] & (1u << (i & 7))) && (after[i >> 3] & (1u << (i & 7))))
-            return i;
-    return -1;
+    {                                           /* the one line that rose, never the kernel's own: the timer (0),
+                                                   the cascade (2), the RTC (8, the kernel's clock at 1024 Hz) and
+                                                   the FPU (13) rise in the window as they like. Two lines rising:
+                                                   ambiguous, tried again. (Loadable drivers, 2026-12-16: the probe
+                                                   runs in kmod's thread with the RTC ticking, and IRQ 8 rose in
+                                                   the window first: the 486's NE2000 taken as on IRQ 8, refused by
+                                                   vm_claim_irq, polled) */
+        u16 rose = (u16)(*now & ~*was) & (u16)~((1u << 0) | (1u << 2) | (1u << 8) | (1u << 13));
+        if (!rose || (rose & (rose - 1)))
+            return -1;
+        for (i = 0; !(rose & (1u << i)); i++) ;
+        return i;
+    }
 }
 
 static int isa_irq(void)
