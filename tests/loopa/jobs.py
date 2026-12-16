@@ -2726,6 +2726,68 @@ def bootrescue_case(profile, card):
                              + " boot=%r" % [b1.strip(), b2.strip(), b3.strip(), b4.strip()]), not bad
 
 
+def badnext_case(profile, card):
+    """A refused kernel other than the usual one (loader/main.c's native_main, 2026-12-16: an update's trial kernel
+    damaged on its way, UP2): the usual kernel instead, said, not a PC stopped at the refusal.
+    1. BOOTNEXT "glos normal GLOSK.NEW", GLOSK.NEW a copy of the kernel with bytes changed in its image: refused for
+       its sum (GLOS-REFUSE reason=bad-kernel), GLOSK.BIN instead (GLOS-BOOT kernel=GLOSK.NEW refused (bad-kernel):
+       GLOSK.BIN instead), up as the usual kernel (glos boot: kernel=GLOSK.BIN);
+    2. BOOTNEXT written over SSH, "glos normal GLOSK.BAD", GLOSK.BAD no kernel at all: refused (no-kernel), the usual
+       kernel again; and never GLOS-EXIT (a start the loader gave up on)."""
+    import time
+    tag = "%s-%s" % (profile, card)
+    name = "badnext-" + tag
+    k = open(os.path.join(ROOT, "build/kernel/GLOSK.BIN"), "rb").read()
+    bad = bytearray(k)
+    for i in range(4096, 4112):                 # (inside the image, past its header: the sum, or the stream, wrong)
+        bad[i] ^= 0x5A
+    newk = os.path.join(ROOT, "out", name + "-GLOSK.NEW")
+    junk = os.path.join(ROOT, "out", name + "-GLOSK.BAD")
+    os.makedirs(os.path.dirname(newk), exist_ok=True)
+    open(newk, "wb").write(bytes(bad))
+    open(junk, "wb").write(b"not a kernel\r\n" * 300)
+    nxt = batfile(name + "/BOOTNEXT", ["glos normal GLOSK.NEW"])
+    agent = Agent(name, profile, card, ["--file", newk + "=/TEST/GLOSK.NEW", "--file", junk + "=/TEST/GLOSK.BAD",
+                                        "--file", nxt + "=/TEST/BOOTNEXT",
+                                        "--cmd", "SERSAY HX-START badnext", "--cmd", "C:\\TEST\\GLOS.EXE",
+                                        "--cmd", "SERSAY HX-DONE 0"], timeout=900)
+    b1 = b2 = ""
+
+    def up(count, limit=400):
+        t0 = time.time()
+        while time.time() - t0 < limit and agent.log().count("GLOS-SSH listen") < count:
+            time.sleep(1)
+        return agent.log().count("GLOS-SSH listen") >= count
+    try:
+        if agent.listening() and up(1):
+            _, b1, _ = agent.ssh("glos boot")
+            agent.ssh("ECHO glos normal GLOSK.BAD > C:\\TEST\\BOOTNEXT")
+            agent.ssh("glos reboot")
+            if up(2):
+                _, b2, _ = agent.ssh("glos boot")
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        pass
+    text = agent.wait()
+    checks = {
+        "damaged": "GLOS-REFUSE reason=bad-kernel" in text
+                   and "GLOS-BOOT kernel=GLOSK.NEW refused (bad-kernel): GLOSK.BIN instead" in text
+                   and b1.strip().startswith("boot kernel=GLOSK.BIN"),
+        "missing": "GLOS-REFUSE reason=no-kernel" in text
+                   and "GLOS-BOOT kernel=GLOSK.BAD refused (no-kernel): GLOSK.BIN instead" in text
+                   and b2.strip().startswith("boot kernel=GLOSK.BIN"),
+        "no-exit": "GLOS-EXIT code=" not in text,
+        "clean": "GLOS-PANIC" not in text,
+    }
+    for f in (newk, junk):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    bad_ = [c for c, v in checks.items() if not v]
+    return "  %-22s %s%s" % (name, "PASS" if not bad_ else "FAIL", "" if not bad_ else " failed: " + " ".join(bad_)
+                             + " boot=%r" % [b1.strip(), b2.strip()]), not bad_
+
 def xmodem_send(sk, data, limit=120):
     """XMODEM-1K with CRC-16 to a receiver at the far end of socket sk (the loader's, loader/xmrecv.c): its 'C' waited
     for (limit s), each block sent until ACKed (10 tries), EOT. True when the EOT is ACKed."""
@@ -23159,6 +23221,7 @@ def main():
             return 0 if all(r[1] for r in res) else 1
         if os.environ.get("SSH_ONLY") == "bootrescue":  # (SSH_ONLY=bootrescue: the native rescue's loader half)
             return 0 if all(r[1] for r in matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+                            + matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
                             + matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)) else 1
         if os.environ.get("SSH_ONLY") == "cpurate":     # (SSH_ONLY=cpurate: the CPU's rating, 2026-12-10)
@@ -23201,6 +23264,7 @@ def main():
             res += matrix(softrestart_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
             res += matrix(softno_case, [("bf6", "ne2kpci")], a.jobs)      # (refused: not GLOS's own boot code)
             res += matrix(bootrescue_case, [("bf6", "ne2kpci")], a.jobs)
+            res += matrix(badnext_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelkeep_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(kernelrx_case, [("bf6", "ne2kpci")], a.jobs)
             res += matrix(sshkeys_case, [("bf6", "ne2kpci"), ("486dx2", "ne2k")], a.jobs)
