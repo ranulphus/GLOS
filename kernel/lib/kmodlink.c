@@ -224,6 +224,25 @@ int kmod_link(const u8 *obj, u32 len, kmod_resolve res, kmod_alloc alloc, void *
 
 /* ---- the pack */
 
+int kpack_trailer(const struct kpack_trailer *t, u32 file_len, u32 stamp, const char **why)
+{
+    if (file_len < sizeof *t || t->magic != KPACK_TRAILER) {
+        *why = "no-pack";
+        return -1;
+    }
+    if (t->flags || t->off > file_len - sizeof *t || t->len != file_len - sizeof *t - t->off
+        || t->len < sizeof(struct kpack_head)) {
+        *why = "bad-trailer";
+        return -1;
+    }
+    if (t->stamp != stamp) {
+        *why = "other-build";
+        return -1;
+    }
+    *why = "";
+    return 0;
+}
+
 u32 kpack_adler(const u8 *p, u32 n)
 {
     u32 a = 1, b = 0, i;

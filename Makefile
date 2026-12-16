@@ -164,8 +164,13 @@ host-test-run: build/host/libpdfbr32.a
 	  tests/host/timing_test.c kernel/gfx/timing.c $(MGAHAL)/src/mode/edid.c && build/host/timing_test
 	@$(HOST_CC) $(KMOD_SAMPLE_CFLAGS) -c -o build/host/kmod_sample.o tests/host/kmod_sample.c
 	@$(HOST_CC) $(KMOD_SAMPLE_CFLAGS) -DKMOD_SAMPLE_BAD_ABI -c -o build/host/kmod_sample_abi.o tests/host/kmod_sample.c
+	@python3 -c 'import struct; open("build/host/kmod_kernel.bin","wb").write(b"\0"*16 + b"ASUM" + struct.pack("<I", 0x12345678) + b"\xAA"*101)'
+	@python3 tools/mkpack.py pack build/host/kmod_pack.bin sample:net:1:build/host/kmod_sample.o >/dev/null
+	@cp build/host/kmod_kernel.bin build/host/kmod_kernel_pack.bin
+	@python3 tools/mkpack.py append build/host/kmod_kernel_pack.bin build/host/kmod_pack.bin build/host/kmod_kernel.bin >/dev/null
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/kmod_test \
-	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o build/host/kmod_sample_abi.o
+	  tests/host/kmod_test.c kernel/lib/kmodlink.c && build/host/kmod_test build/host/kmod_sample.o \
+	  build/host/kmod_sample_abi.o build/host/kmod_kernel_pack.bin
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/vsb_test \
 	  tests/host/vsb_test.c kernel/vm/vsb.c kernel/vm/vdma.c && build/host/vsb_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -Ikernel/include -Iinclude -o build/host/softfm_test \

@@ -23,9 +23,10 @@ about 25 pages (network cards ~33 KB for eleven, sound cards ~42 KB for ten, the
   network card's driver to a missing file (the benches are reached by their network alone), a kernel swap on a
   bench stays one file, and a driver can never be another build's.
 - **Read by the kernel from its own file (ROSS's review, 2026-12-16).** GLOSK.BIN is the image as now (plain, or the
-  GLOZ/GLOX stream unchanged), then the pack (raw in GLOSK.BIN, deflated on its own in GLOSK.PAK), then a 24-byte
-  trailer at the file's very end: "GPAK", the pack's offset, its length, its Adler-32, a flags word (deflated or
-  not), and the image's own KERNEL_SUM as its build's stamp. The loader stops at the image's file_size, so an old
+  GLOZ/GLOX stream unchanged), then the pack, then a 24-byte trailer at the file's very end: "GPAK", the pack's
+  offset, its length, its Adler-32, flags (0), and the image's own KERNEL_SUM as its build's stamp. The pack is never
+  deflated (the kernel has no inflater): the installed GLOSK.BIN carries all of it, the setup floppy's and the
+  stick's GLOSK.PAK the network cards' alone (~35 KB; the 1.2 MB disk has ~120 KB left). The loader stops at the image's file_size, so an old
   loader never sees it: no loader, bootinfo or memory set-up change, nothing to roll out to the benches first. Once
   the boot volume is up (the network and GLOS.CFG wait for it already) the kernel reads the trailer and the pack from
   its own file (GLOSK.BIN, or with BI_F_OTHERKERNEL the other names it may have started as, GLOSK.PRV and BOOTNEXT's),
@@ -58,8 +59,8 @@ about 25 pages (network cards ~33 KB for eleven, sound cards ~42 KB for ten, the
    generated table, tools/mkpack.py (the pack: a header, each driver's name, kind, matches, offset, length and
    Adler-32), the pack after the image in GLOSK.BIN and in the packed GLOSK.PAK (the kernel file's header gains the
    pack's offset and length). Host tests: the pack's reader, and the relocations against a test object.
-2. **K1, the file:** tools/mkpack.py appends the pack and the trailer to GLOSK.BIN, and to GLOSK.PAK after its stream
-   (deflated); a kind filter, so that the setup floppy's and the stick's GLOSK.PAK carry the network cards' alone (an
+2. **K1, the file:** tools/mkpack.py builds the pack (`pack`) and appends it and the trailer to GLOSK.BIN, or to
+   GLOSK.PAK after its stream (`append`, the plain image giving the stamp); a kind filter, so that the setup floppy's and the stick's GLOSK.PAK carry the network cards' alone (an
    install needs nothing else; the 1.2 MB disk has about 120 KB left, ROSS's count) and the installed GLOSK.BIN
    all of them. Host test: a trailer found and checked, a damaged or another build's refused.
 3. **K2, the kernel's linker (kernel/core/kmod.c):** the trailer and the pack read from the kernel's own file once

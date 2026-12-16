@@ -1,7 +1,8 @@
 /* kmodlink.c against real objects (docs/v1/loadable-drivers-plan.md K0): kmod_sample.c built as a driver is linked into
  * executable memory, run, and its every relocation's work seen in what it returns; then the refusals (another ABI, a
- * function the kernel doesn't export, a damaged or foreign object), and the pack's checks. Usage: kmod_test SAMPLE.o
- * SAMPLE_BAD_ABI.o */
+ * function the kernel doesn't export, a damaged or foreign object), and the pack's checks; with KERNEL (a file
+ * tools/mkpack.py appended a pack of the sample to, its image's stamp 12345678h), the trailer found and the driver
+ * linked from the pack in it, and another build's stamp refused. Usage: kmod_test SAMPLE.o SAMPLE_BAD_ABI.o [KERNEL] */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,7 +67,7 @@ int main(int argc, char **argv)
     u32 len, blen;
     int r;
 
-    if (argc != 3)
+    if (argc != 3 && argc != 4)
         return 2;
     obj = slurp(argv[1], &len);
     bad = slurp(argv[2], &blen);
@@ -132,6 +133,28 @@ int main(int argc, char **argv)
         memcpy(p, &h, sizeof h);
         CHECK(kpack_check(p, total, &why) == -1 && !strcmp(why, "bad-entry"));
         free(p);
+    }
+
+    if (argc == 4) {                            /* the kernel's own file, with its pack (tools/mkpack.py) */
+        u32 klen;
+        u8 *k = slurp(argv[3], &klen);
+        struct kpack_trailer t;
+        const u8 *pack;
+        memcpy(&t, k + klen - sizeof t, sizeof t);
+        CHECK(kpack_trailer(&t, klen, 0x12345678u, &why) == 0);
+        CHECK(kpack_trailer(&t, klen, 0x12345679u, &why) == -1 && !strcmp(why, "other-build"));
+        CHECK(kpack_trailer(&t, klen - 4, 0x12345678u, &why) == -1 && !strcmp(why, "bad-trailer"));
+        pack = k + t.off;
+        CHECK(kpack_adler(pack, t.len) == t.adler);
+        CHECK(kpack_check(pack, t.len, &why) == 0);
+        if (kpack_check(pack, t.len, &why) == 0) {
+            const struct kpack_entry *e = kpack_entry(pack, 0);
+            CHECK(!strcmp(e->name, "sample") && e->kind == KMOD_NET && e->order == 1 && (e->off & 3) == 0);
+            r = kmod_link(pack + e->off, e->len, resolve, alloc, 0, &im, &why, &what);
+            CHECK(r == 0 && im.head->start() == 49);
+        }
+        memset(&t, 0, sizeof t);
+        CHECK(kpack_trailer(&t, klen, 0x12345678u, &why) == -1 && !strcmp(why, "no-pack"));
     }
 
     printf("kmod_test: %d failures\n", fails);

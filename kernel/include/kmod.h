@@ -63,6 +63,20 @@ struct kpack_entry {
     u32 adler;                                  /* its object's Adler-32 */
 };
 
+/* The pack's place in the kernel's own file (tools/mkpack.py append): the file's last 24 bytes. stamp: the image's
+   own sum (its header's KERNEL_SUM word), so that a kernel takes only its own build's pack. */
+#define KPACK_TRAILER 0x4B415047u               /* "GPAK" */
+
+struct kpack_trailer {
+    u32 magic, off, len;                        /* KPACK_TRAILER; the pack's first byte in the file, its bytes */
+    u32 adler, flags;                           /* the pack's Adler-32; 0 */
+    u32 stamp;                                  /* the image's KERNEL_SUM word */
+};
+
+/* The trailer t (the last 24 bytes of a file of file_len bytes) checked: its pack ends where the trailer begins, and
+   its stamp is `stamp`. 0, or -1 with *why ("no-pack": none; "other-build": another kernel's; "bad-trailer"). */
+int kpack_trailer(const struct kpack_trailer *t, u32 file_len, u32 stamp, const char **why);
+
 u32 kpack_adler(const u8 *p, u32 n);
 /* The pack checked whole: its header, its sum, every entry within it and each object's own sum. 0, or -1 with *why. */
 int kpack_check(const u8 *pack, u32 len, const char **why);
