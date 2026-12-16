@@ -3076,3 +3076,201 @@ has already: nothing done).
   itself: `logged GLOS-SHELL handoff`, no second Paint), controls-mdi.txt (M2's), and files*.txt and start*.txt for
   Files' Open by OPEN (files-arc-open.txt's TOP.TXT goes by [open] .TXT, now through OPEN, and so joins the recent
   documents the Start menu lists: no native script was seen to show them, but that is where a difference would come).
+
+## As built (R1, 2026-12-16)
+
+Step R1 on branch fonts-r1 (from gate8: main with V4, M2, M3, M6 and the shared toolkit's S4). The toolkit's scaled
+fonts, and its TrueType reader. sdk/gui/scaled.c (new, 629 lines: the fonts, the cache, the rasteriser), faces.c (56:
+PDFFONTS.DAT's faces), stylefont.c (29: `gui_style_font`, apart from style.c), ttf.c (moved from apps/shared, 351 to
+449 lines), fonts.c (scaled fonts in the slots, the smoothing lists' end), style.c, kernel/gfx/font.c (`gfx_text`
+asks `need`), include/glos/gfx.h, include/glos/ttf.h (moved from apps/shared); apps/pdf/pdf.c (its faces from the
+toolkit); docs/v1/toolkit-2.md, "Scaled fonts".
+
+**The API** (exports.list 1.0 by `mkshlib.py --append-exports`, 584 slots, was 574; abi.txt by `--write-abi`;
+`mkshlib.py --check` PASS; no new import):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_font_scaled(family, style, px)`: a face (`GUI_FAMILY_SANS`, `_SERIF`, `_MONO`; `GUI_FS_BOLD`, `GUI_FS_ITALIC` or 0) at 4 to 180 pixels to the em (`GUI_FONT_PX_MIN`, `_MAX`); NULL for what it can't have, without PDFFONTS.DAT or memory | (new function) |
+| `gui_font_budget(bytes)`: the glyph cache, 64 KB to 16 MB (256 KB unless said), before the first scaled font; after, no more than it was made with; 0 asks; -1 refused | (new function) |
+| `gui_font_face(family, style, &len)`: a face's TrueType bytes, read once and kept | (new function) |
+| `gui_style_font(s, face, size)`: a size in pixels and a scaled face now (-1 before for pixels) | (no new function: what it refused it takes) |
+| `struct gfx_font`: `need` at its end (32 to 36 bytes) | grow-at-end (abi.c's rule for it since S0) |
+| include/glos/ttf.h, an export header now (`mkshlib.py`'s HEADERS): `ttf_open`, `ttf_by_unicode`, `ttf_by_symbol`, `ttf_by_mac`, `ttf_next_code` (new), `ttf_advance`, `ttf_outline` | (new function), each |
+| `struct ttf` (grew `ascent`, `descent`, `gap`: hhea's), `struct ttf_sink` | frozen (the app's: it allocates them, the reader fills and reads them); in abi.c with the app's structures |
+| `struct gui_style` | (opaque) grew `fpx` |
+
+`GUI_FAMILY_` and `GUI_FS_` are macros chosen to be or'ed into a style's face (0x10, 0x20, 0x30; 0x100, 0x200: apart
+from `GUI_FONT_SANS`, `_BOLD`, `_MONO` and `GUI_FONT_THEME`).
+
+**How `gfx_font` kept its rule.** A scaled font has one thing to say that a `gfx_font` couldn't: a glyph's bitmap
+isn't made yet. `gfx_text` reads the glyph tables itself, and fonts.c's slots and the styles' saved states hold copies
+of fonts, so a glyph made late needs a call before the drawing, not a different table. One field at the end,
+`need(f, text, n)`, which `gfx_text` calls first when it isn't NULL; nothing else in the structure changed meaning (a
+glyph not made yet has its advance and width 0, which `gfx_text` already draws as nothing; `bits` is the cache's
+block, which never moves). Within 5.4: no app allocates a `gfx_font` (apps/ has none; the toolkit's are `gfx_font_ui`,
+`_bold`, `_mono`, whose rooms in GUI.SHL are 64 bytes each, FONTS.DAT's (static, zero), `gui_font_rom`'s (memset) and
+the slots); the kernel's four are mkfont.py's initialisers, which now end with the 0 (`-Wextra`'s missing
+initializer). An app built before reads the old fields only, and is handed only the toolkit's fonts. `gfx_text_width`
+needs no call (the advances are all there).
+
+**As built:**
+
+- **The faces:** faces.c reads PDFFONTS.DAT as the PDF Viewer did (its `a_face`, now `gui_font_face`), each face once,
+  under the C library's lock (the viewer's page drawn ahead in a task asks too). A file of its own: the PDF Viewer
+  links it without the scaled fonts.
+- **A font:** its characters from the face's Unicode map (`ttf_next_code` from 20h up to FFFFh: 246 in each face) in
+  runs, the first `gfx_font`'s own range, the rest its ranges, and the face's box (glyph 0) for the rest; advances
+  hmtx's rounded to whole pixels; ascent and height hhea's ascender and descender at the size rounded up (no glyph
+  of the faces reaches above the ascender; | ¦ ƒ ∏ ∑ ∫ in Sans bold and italic, ∫ in Serif and Serif bold's g go up
+  to 0.05 em below the descender and are cut there, as a line's height would cut them); its name "Serif Italic 13".
+  The same pointer for the same face and size for the program's life. GLOS's names, Sans, Serif and Mono: the faces
+  are changed Liberation fonts, and the OFL keeps its reserved names from changed fonts as presented to users.
+- **A glyph** is made by the font's `need` the first time a text using it is drawn: its outline (`ttf_outline`)
+  scaled to pixels, curves cut into lines by their length, and filled by pdfdraw.c's sums (its `edge` and `fill`,
+  the same arithmetic in the same order, bands of 64 rows). Coverage in fifteenths (0 to 15, `gfx_aa`'s), the 1-bit
+  bitmap the pixels at least half covered. Rows outside the font's height are cut; a bitmap's place and width are
+  bytes (kept within them; never reached by these faces up to 180 pixels). No hinting: the PDF Viewer's coverage,
+  which rtext_test checks pixel by pixel.
+- **The cache:** one block, made with the first scaled font at the budget then and never moved (every scaled font's
+  `bits` is it, and copies of fonts keep the pointer). A glyph is a record there (the `need` call that last used it,
+  its size, whose it is) and its bitmaps, 1 bit and, smoothed, 4. `need` first marks the glyphs of its text that are
+  there as used now, then makes those that aren't; when one doesn't fit, the records used least recently (never the
+  text's) are dropped until it and a quarter of the budget fit, and the rest packed down, their glyphs' places
+  moved. A glyph dropped is made again when next drawn; a text that needs more than the whole cache has the glyphs
+  that fit (the rest drawn as nothing, made again at its next drawing). Changing the smoothing, or a smaller budget,
+  drops every glyph.
+- **Smoothing:** every smoothing list fonts.c makes ends with `gui_aa_scaled` (its font NULL: never matched), after
+  which each scaled font's coverage is linked by the font's own address, so a scaled font a label or an app holds is
+  smoothed whatever list is in force. A scope's list has an entry for each slot holding a scaled font, by the slot's
+  address. With smoothing off the lists are NULL as before. A list with no font of the theme's matched costs
+  `gfx_text` one compare more (the end's).
+- **Styles:** `gui_style_font(s, face, px)` takes 4 to 180 pixels and the scaled faces; a scope then puts the face in
+  the UI's slot, its bold in the bold's, and Mono of the same style in mono's (bitmap styles put mono's mono:
+  scaled faces have a bold mono). `GUI_FONT_SANS`, `_BOLD` and `_MONO` in pixels are Sans, Sans bold and Mono;
+  `GUI_FONT_THEME` in pixels the theme's face (Mono under Terminal); a scaled face by a step the step's size in
+  pixels (9, 11 or 14: the bitmap sizes' ems). Without PDFFONTS.DAT, the nearest bitmap face (serif is sans, italic
+  is upright) at the nearest bitmap size.
+- **Linked only when used:** fonts.c calls scaled.c through `gui_scaled_ops`, which scaled.c sets when a program first
+  makes a scaled font or asks the budget, and stylefont.c's `gui_style_font` links it (so `gui_style_font` left
+  style.c, which every program has). A static program that uses none grows by 0.3 to 1.2 KB, not by the scaled
+  fonts' 14 KB (the first build linked them into every one through fonts.c: 16-17 KB each).
+- **ttf.c** moved into the toolkit (apps/shared/ttf.c and ttf.h to sdk/gui/ttf.c and include/glos/ttf.h): a simple
+  glyph's points are malloc'd for it (they were 40 KB of static arrays, which every program linking it would carry,
+  and two threads couldn't read outlines at once: the viewer's page drawn ahead and the window's glyphs); hhea's
+  metrics in `struct ttf`; `ttf_next_code`. The PDF Viewer uses it from libgui.a (listed again after its own sources:
+  pdffont.c needs it), pdfdraw_test, ttf_test and psfont_test from sdk/gui.
+- **Threads:** a scaled font is the window's thread's, as `gui_font` is (a task draws with `gui_font_get`'s);
+  `gui_font_face` is any thread's.
+
+**Memory:** the cache, 256 KB, made with a program's first scaled font (none in a program that makes none); a
+font's tables, 18 bytes a character, its ranges and its record (some 4.7 KB); a style in pixels makes three fonts (its face, the
+bold, mono) and reads up to three faces (30-45 KB each, kept); the rasteriser's own room, kept between glyphs: the
+outline's points (16 bytes each), a band of sums (the glyph's width and 2, times 64 rows of floats: 6 KB at 20
+pixels, 64 KB at 180) and the coverage grid (a byte a pixel: under 1 KB at 20 pixels, 52 KB at 180).
+
+**Rasterising** (measured: rtext_test, the dev container on the host, a Xeon E5-2690 v2 at 3 GHz, one thread, gcc -O1
+32-bit with x87 code as the DOS build has; Serif, the 95 printable ASCII characters made from an empty cache, smoothed,
+the mean of 0.2 s of such runs, 150 to 390 of them):
+
+| pixels | 11 | 13 | 20 | 32 |
+|---|---|---|---|---|
+| a glyph, the host | 5.8 us | 6.1 us | 8.7 us | 14.0 us |
+| a glyph, a 486DX2-66 (estimated) | 2-3 ms | 2-3 ms | 3-4.5 ms | 4-7 ms |
+
+The estimate is the host's times 300 to 500: x87 code at 66 MHz (FADD 8-20 clocks, FMUL 16, FST 7 on a 486) against
+some 1.5 instructions a clock at 3.3 GHz. Not measured: no Loop A or bench run in this step, and 86Box's speed is no
+measure. A dialog's first text in a new face and size (50 to 70 glyphs) would take 0.1 to 0.3 s once, then come from
+the cache. The plan's R3 measures on the 486 bench first; if a glyph is too slow there, a fixed-point filler is the
+remedy, at the price of the PDF Viewer's coverage exactly.
+
+**Sizes:** GUI.SHL's code 568,112 to 583,648 bytes (+15,536: scaled.o 8.1 KB, ttf.o 5.7 KB, faces.o 0.6 KB,
+fonts.c 0.75 KB more, stylefont.o, font.c's test), its data +16, its bss 39,984 to 41,504 (+1,520: the faces' table,
+the rasteriser's state); the file 570,752 to 586,304. PDF.EXE 958,808 to 961,708 bytes: its code +2,560 (faces.c, `ttf_next_code`,
+the points malloc'd; its own `a_face` gone), its bss 104,448 to 64,000 (ttf.c's static points gone). The static
+programs that use no scaled font: +0.3 to 1.2 KB (CALC.EXE and NOTEPAD.EXE, shared, +323 bytes); CONTROLS.EXE
+1,105,980 to 1,125,403 (its page and the scaled fonts linked).
+
+**Tests:**
+
+- **tests/host/rtext_test.c** (make host-test; PDFFONTS.DAT, FONTS.DAT and SMOOTH.DAT beside it, then again without
+  PDFFONTS.DAT), 240 checks and 4: the twelve faces are the files apps/pdf/fonts packs; fonts refused, the same
+  pointer twice; ascent and height the face's hhea rounded up, an advance hmtx's rounded; **the PDF Viewer's own
+  drawing:** a PDF page made in the test with seven letters (A, g, é, &, @, W, %) in a standard font each on a whole
+  pixel (Helvetica at 9, 13 and bold at 32, Times bold italic at 20 and roman at 11, Courier oblique at 13 and plain
+  at 24) drawn by pdfdraw.c, and the same letters drawn by `gfx_text` in the scaled fonts at the same places: every
+  pixel's coverage the viewer's to within a fifteenth smoothed, in 1 bit on the same side of half (but within 2/256
+  of it), no ink of the viewer's outside the font's rows, and each advance the viewer's step (from `pdf_text`)
+  rounded; the budget's bounds; a full cache dropping the least used (and those made again the same); glyphs moved
+  by packing drawn the same, smoothed and in 1 bit (the cache's free room scribbled on first); a text keeps the
+  glyphs it has while its new ones are made (the text before's dropped); a text larger than the cache drawn in
+  part, nothing broken; the smoothing off and on making every glyph again, the same; a scaled style's three slots,
+  the slot's copy drawing as the font, Sans bold at 32 and Serif a step up (14); `gui_style_font`'s faces and sizes;
+  without PDFFONTS.DAT no face, no font, a style falling back to the bitmap sans (large) and mono (small). It prints
+  the time a glyph takes. (Checked that it can fail: the 1-bit threshold at 9, the coverage rounded from 0.2 not 0.5,
+  the advances rounded down, nothing dropped, a moved glyph's place or coverage's place not told, the text's glyphs not marked
+  used first: each fails.)
+- **style_test:** pixels are no longer refused; a size outside 4 to 180, a face 3 and a style bit outside the two
+  are (its check changed with it).
+- **ttf_test, pdfdraw_test, psfont_test** from the reader's new place, unchanged.
+- **controls-styles.txt** (8, 16 and 32 bits): after S4's shots, Find "Panel in serif" (`scaled`: the page at its
+  foot: Serif at 20, Mono italic at 13 and Sans bold at 32 by styles, a label with its own font, Serif italic at 16
+  by `gui_font_scaled`, and a panel in Serif at 16 whose button and check box inherit it); Terminal (`scaled-terminal`:
+  they keep their faces, the rest of the page in mono); Classic (`scaled-again`, `same scaled scaled-again`). 37
+  pictures a depth (S4's 34).
+
+**Controls' Styles page** grows R1's part (apps/controls/styles.c, inside the page's marks, a `scaled` helper with
+the page's others): the labels and panel above. Four more widgets in Controls' list (144: the start lines of
+controls-buttons, -styles, -masks, -binding and -mdi), which took the Styles page past Controls' 32 widgets a page
+(WIDGETS, apps/controls/controls.c, now 40).
+
+**The cost** (condition 5, and As built (S3)'s rule): a program with no scaled font pays a test in `gfx_text` (`need`
+NULL) and, with smoothing on, a compare more for a font no list entry matches before the lists' end. **Measured** as
+S3 and S4 were (the host, the dev container pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files in the details
+view; the user and system CPU of the whole run, the least of seven, the two builds taken in turn; build/cost's
+scripts, not committed: 1,000 `theme classic` events, and 1,000 End and Home):
+
+| 1,000 times | gate8 | R1 |
+|---|---|---|
+| drawn whole (a theme event: laid out and drawn again) | 0.680 s | 0.662 s |
+| scrolled to the end and back (End, then Home) | 1.316 s | 1.285 s |
+
+Starting and listing alone: 0.047 s and 0.046 s. R1 is 2.6% and 2.4% faster with nothing of its own run in Files'
+window: the code's layout again (As built (S3)).
+
+**Pictures** (against gate8's, built in a second worktree on /srv/bulk; 3,009 there, 3,018 here): 2,898 byte for byte
+the same, all of pdf*.txt's among them (the PDF Viewer draws with the reader from its new place); grip.txt's 6 and
+files.txt's `fm-details` 3 differ by their files' times (the test drive's copy, made at each run: 10:31 in
+gate8's run, an hour later in this one); controls-styles.txt's
+102 older shots (34 a depth) differ only in the page's scroll bar (x 591 to 606: its thumb, the page being longer);
+its 9 new ones are R1's (`scaled`, `scaled-terminal`, `scaled-again`). No other Controls picture changed: only the
+start lines' count (140 to 144).
+
+
+**What the plan got wrong or left open:**
+
+- **"A glyph is rasterised on first use into a `struct gfx_font` ... So `gfx_text`, smoothing and every measuring call
+  treat it as any font":** `gfx_text` reads a font's tables and can't make a glyph unasked: `gfx_font` grew `need`
+  (within its rule, above). Measuring needed nothing.
+- **"Kept per face and size, the least used dropped past a budget":** glyphs are dropped, not fonts: a font's pointer
+  must stay good (a label keeps it, and the slots copy it), so its tables live as long as the program.
+- **`gui_font_budget`:** the cache is one block that can't move (the fonts' copies point into it): a budget is the
+  cache's size only before the first scaled font, and after that only less.
+- **"8 KB more in the toolkit (ttf.c's 4 KB leave the PDF Viewer)":** 15.5 KB in GUI.SHL (scaled.c 8.1 KB, ttf.c 5.7
+  KB with `ttf_next_code` and its points malloc'd). The PDF Viewer is a static program and links ttf.c from libgui.a
+  as before (its 4 KB leave it only once it is shared); it lost ttf.c's 40 KB of static points instead.
+- **"NULL when PDFFONTS.DAT isn't there":** also outside 4 to 180 pixels: a glyph's advance and the font's height
+  are bytes (the faces' widest glyph is 1.39 ems; 1.13 ems a line in Mono), and the family and style codes.
+- **The faces' names:** "Liberation Sans, Serif and Mono" in the plan are the faces' origin; the faces are changed
+  fonts and can't carry the reserved name Liberation to users (apps/pdf/fonts/OFL.txt), so the toolkit's names and
+  Controls' labels say Sans, Serif and Mono.
+- **Styles' faces:** the plan named serif and italic for styles' faces without saying how they are given:
+  `GUI_FAMILY_` and `GUI_FS_` or'ed into `gui_style_font`'s face. A step for a scaled face is the bitmap size's
+  pixels; the Calculator's "two steps larger" (S1's note) is a size in pixels now, for S7.
+- **1-bit text:** unhinted outlines at small sizes lose thin strokes in 1 bit (Serif's hairlines at 11 to 16 pixels
+  at 8 bits, or with smoothing off); smoothed at 16 and 32 bits they are the PDF Viewer's.
+- **"Text with characters a face lacks is drawn in the UI's face at the nearest size"** (the plan's risks): not built;
+  they are the face's box, for Write's steps to settle (the faces have no Greek or Cyrillic).
+- **The read-only view's italic** stays as it was (the plan's own choice).
+- **No Loop A** was run (the task's rule): owed to the gate, controls-styles.txt in the native suite (CONTROLS is in
+  NATIVE_APPS) and pdf*.txt.

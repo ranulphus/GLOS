@@ -987,14 +987,20 @@ A window the user can size shows it at rest: the toolkit draws a size grip in th
 
 A style is a partial theme for a widget (docs/v1/toolkit-parity-plan.md 6). S1 has its colours and its font, S2 its
 border, padding, margins and transparency, S3 its background picture, S4 its bevel and a button's look, shape and
-pictures; owner-drawn items come with S5.
+pictures; owner-drawn items come with S5. The plan's R1 (item 1) gives its font sizes in pixels and the TrueType faces
+("Scaled fonts" below).
 
 - **A style** (`struct gui_style`, opaque; sdk/gui/style.c) holds only what it overrides:
   - colours by role: `GUI_STYLE_ROLE(r)` (the theme's colour of another role, followed as the theme changes) or a
     colour of its own (00RRGGBBh; the palette's nearest at 8 bits); `GFX_NONE` gives the role back to the theme;
   - the font: a face (`GUI_FONT_SANS`, `_BOLD`, `_MONO`; `GUI_FONT_THEME` the theme's) and a size, a step from the
     theme's text size (`GUI_SIZE_STEP(-1)` to `(+2)`), kept within the three sizes there are (so +2 from the normal
-    size is the large one; scaled fonts, the plan's R1, give it pixels).
+    size is the large one). (The plan's R1) Or a size in pixels to the em (`GUI_FONT_PX_MIN` to `_MAX`, 4 to 180),
+    and a scaled font's face (`GUI_FAMILY_SANS`, `_SERIF` or `_MONO`, `GUI_FS_BOLD` and `GUI_FS_ITALIC` or'ed in):
+    the scope puts scaled fonts (below) in the three slots, the face in the UI's (`gui_font`), its bold in the bold
+    one, mono of the same style in mono's. `GUI_FONT_SANS`, `_BOLD` and `_MONO` in pixels are Sans, Sans bold and
+    Mono; a scaled face by a step is the step's size in pixels (9, 11 or 14). Without PDFFONTS.DAT, the nearest bitmap
+    face and size.
   - (S2) its edges and ground, the widget's own (nothing inherits them, and no scope writes them: they are read
     from its own style by the toolkit's layout and drawing), in pixels:
     - a **border** (`gui_style_border`) at the widget's edge, in place of its class's own frame:
@@ -1107,3 +1113,32 @@ pictures; owner-drawn items come with S5.
   once; (S3) nothing more (the picture is the styled branch's); (S4) a button's measure and draw test `ext` once
   more, and a shaped widget is hit through S2's edged path (no new test in `hit`). Measured on the host (the parity
   plan's As built (S1), (S2), (S3) and (S4)).
+
+## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
+
+The twelve TrueType faces GLOS installs for the PDF Viewer (PDFFONTS.DAT beside the program: Sans, Serif and Mono,
+each regular, bold, italic and bold italic, cut from the Liberation fonts; changed fonts, so they carry none of the
+OFL's reserved names, and the toolkit calls them by GLOS's) at any size, rasterised by the toolkit
+(docs/v1/toolkit-parity-plan.md 1 and its As built (R1); sdk/gui/scaled.c, sdk/gui/ttf.c).
+
+- **`gui_font_scaled(family, style, px)`:** `GUI_FAMILY_SANS`, `_SERIF` or `_MONO`; `GUI_FS_BOLD`, `GUI_FS_ITALIC` or
+  0; 4 to 180 pixels to the em (`GUI_FONT_PX_MIN`, `_MAX`). A `struct gfx_font` like the bitmap ones: `gfx_text`,
+  `gfx_text_width`, `gui_label_style`, `gui_editor_font` take it; the same pointer for the same face and size for the
+  program's life. NULL for what it can't have, without PDFFONTS.DAT or without memory: the caller falls back to
+  `gui_font_get`. Its height is the face's ascender and descender rounded up, its advances whole pixels, its
+  characters the face's some 250 (ASCII, Latin-1, Windows' extras, a few signs; any other is the face's box).
+- **Drawn as they are first wanted:** `struct gfx_font` grew `need` at its end (gfx.h; 5.4's rule for it), which
+  `gfx_text` calls with the text before drawing it: each glyph the text uses and hasn't got is rasterised then, by the
+  PDF Viewer's filler (unhinted: the viewer's coverage, which `tests/host/rtext_test.c` compares pixel by pixel). In 1
+  bit the pixels at least half covered; with `[display] font_smoothing` on, their coverage too, blended at 16 and 32
+  bits as SMOOTH.DAT's is (every smoothing list ends with the scaled fonts' coverage, by each font's address).
+- **The cache:** the glyphs in one block, 256 KB unless `gui_font_budget(bytes)` (64 KB to 16 MB) said otherwise
+  before the first scaled font; the least recently used dropped when a glyph doesn't fit (never those of the text
+  being drawn), the rest packed down. A font's own tables (some 4.7 KB) and a face's bytes (30-45 KB, read once:
+  `gui_font_face`) are kept for the program's life.
+- **Styles:** `gui_style_font(s, face, px)` (above, "Styles").
+- **`gui_font_face(family, style, &len)`:** a face's TrueType bytes, which include/glos/ttf.h reads (the toolkit's
+  TrueType reader since R1, exported: `ttf_open`, `ttf_by_unicode`, `ttf_next_code`, `ttf_advance`, `ttf_outline`
+  ...). The PDF Viewer's stand-ins are these. Any thread (read under the C library's lock).
+- **The window's thread's,** as `gui_font` is: a task draws with `gui_font_get`'s fonts.
+- **The bitmap faces stay the UI's own fonts.** Scaled ones are for styles and documents (Write, R4-R6).
