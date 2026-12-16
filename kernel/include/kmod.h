@@ -42,6 +42,7 @@ void kmod_init(const struct bootinfo *bi);      /* the pack from the kernel's ow
 int kmod_probe(u8 kind);                        /* a kind's drivers in order until one claims: 0, or -1 none */
 void kmod_done(void);                           /* the start's choices made: the pack let go (unless still wanted) */
 void kmod_net_later(int selftest);              /* main.c: the loadable network cards' turn, in kmod's thread */
+int kmod_net_pending(void);                     /* ... still to come: a card may yet be claimed */
 void kmod_net_settled(void);                    /* the network's fallback over: the pack let go */
 u32 kmod_stat(char *buf, u32 max);              /* glos kmod */
 

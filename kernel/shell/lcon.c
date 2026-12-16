@@ -30,6 +30,7 @@
 #include "io.h"
 #include "kcfg.h"
 #include "keymap.h"
+#include "kmod.h"
 #include "kprintf.h"
 #include "lcon.h"
 #include "mm.h"
@@ -544,7 +545,9 @@ static void lcon_thread(void *arg)
         thread_exit();
     }
     l.page = kcfg_region()->codepage ? kcfg_region()->codepage : 437;
-    for (t0 = timer_ticks(); nic0 && (s32)(timer_ticks() - t0) < 4 * 1024;) {   /* (a card's address, if DHCP is quick) */
+    for (t0 = timer_ticks(); (nic0 || kmod_net_pending()) && (s32)(timer_ticks() - t0) < 4 * 1024;) {  /* (a card's
+                                                   address, if DHCP is quick; a loadable driver's card still to come
+                                                   is waited for too: kmod.c) */
         char ip[16];
         const char *name;
         if (net_address(ip, &name))

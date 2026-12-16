@@ -94,7 +94,7 @@ static int try_file(const char *path, u32 stamp)
 }
 
 static const struct bootinfo *boot;
-static volatile u8 net_later, net_selftest;
+static volatile u8 net_later, net_selftest, net_tried;
 
 static void read_pack(const struct bootinfo *bi);
 
@@ -108,9 +108,10 @@ static void runner(void *arg)
     read_pack(boot);
     if (net_later) {
         if (nic_probe_own() == 0)
-            net_start(net_selftest);
+            net_card_late(net_selftest);
         else
             kprintf("GLOS-NET no-card (no driver claimed one, loadable ones included)\n");
+        net_tried = 1;
     }
     kmod_done();
 }
@@ -120,6 +121,10 @@ void kmod_init(const struct bootinfo *bi)
     boot = bi;
     thread_create("kmod", PRIO_NORMAL, runner, 0);
 }
+
+/* The loadable network cards' turn still to come (kmod's thread hasn't probed them yet): the start-up's waits for
+   a card's address (lcon.c's start-up lines) wait for it too. */
+int kmod_net_pending(void) { return net_later && !net_tried; }
 
 /* main.c: no built-in network card claimed one: the loadable ones' turn comes in kmod's thread. */
 void kmod_net_later(int selftest)
@@ -163,6 +168,10 @@ int kmod_probe(u8 kind)
 {
     const struct kpack_head *h = (const struct kpack_head *)pack;
     u32 order, i;
+    for (i = 0; i < nlinked; i++)               /* (linked already: its card claimed before, the network turned off
+                                                   and on since; the pack may have gone) */
+        if (linked[i].im.head->kind == kind && linked[i].im.head->start() == 0)
+            return 0;
     if (!pack)
         return -1;
     for (order = 0; order < 256; order++)

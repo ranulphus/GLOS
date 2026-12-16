@@ -55,6 +55,7 @@ int rhine_probe(void);
 int pcnet_probe(void);                  /* (phase H) AMD PCnet-PCI, kernel/drv/pcnet.c */
 int tulip_probe(void);                  /* (phase H) DEC's 21140 and 21143, kernel/drv/tulip.c */
 void net_start(int selftest);           /* the net thread, once a card is claimed */
+int net_card_late(int selftest);        /* (loadable drivers) nic0 claimed after the start: started, or joined */
 /* (U10) A card that comes after start-up (a USB network adapter), from any thread: the network's if it has none
    (the net thread started for it if there is none yet): 0, or -1 (it has one). One that goes: let go by the net
    thread (its interface down), then released (release(n), on that thread). irq 0: a card with no IRQ of its own. */

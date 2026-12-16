@@ -309,6 +309,8 @@ int net_address(char ip[16], const char **name)
 void net_irq(struct trapframe *tf)
 {
     (void)tf;
+    if (!nic0)
+        return;                                 /* (no card the kernel's: none of its interrupts to serve) */
     if (nic0->irq_off) {                        /* (the card quiet, the line open for another's on it) */
         if (!nic0->irq_off(nic0)) {             /* (D4: not its card that asked, another device's on a shared line:
                                                    its interrupts on again, the thread not woken. A device holding
@@ -1125,6 +1127,19 @@ static void card_gone(void *arg)
     }
     if (gone_release)
         gone_release(n);
+}
+
+/* (loadable drivers, K2) nic0 claimed after the start, in kmod's thread: the network started for it, or, running
+   already for a cable link, its interface brought up and joined to the cable's as a USB adapter's is (card_arrive). */
+int net_card_late(int selftest)
+{
+    if (!nic0)
+        return -1;
+    if (!started) {
+        net_start(selftest);
+        return 0;
+    }
+    return net_run(card_arrive, nic0, 0);
 }
 
 int net_card_arrive(struct nic *n)

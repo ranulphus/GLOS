@@ -152,8 +152,9 @@ void kmain(struct bootinfo *loader_bi)
         if (nic_probe() == 0 || bi->cable_role || (bi->flags & BI_F_USBCARD))  /* (a cable link needs no card:
                                                    docs/cable.md; a USB adapter's comes later, U10) */
             net_start(bi->flags & BI_F_SELFTEST);
-        else if (!(bi->flags & BI_F_NOCARD))
-            kmod_net_later(bi->flags & BI_F_SELFTEST);  /* (the loadable ones, once kmod's thread has the pack) */
+        if (!nic0 && !(bi->flags & (BI_F_NOCARD | BI_F_USBCARD)))
+            kmod_net_later(bi->flags & BI_F_SELFTEST);  /* (the loadable ones, once kmod's thread has the pack: a
+                                                   card of theirs starts the network, or joins the cable's) */
         if (rescue)
             scon_start(rescue);
         if (bi->flags & BI_F_SELFTEST)

@@ -13605,7 +13605,9 @@ def ems_case(profile, card):
                 re.search(r"GLOS-EMS on frame=\w+ pages=64 kb=1024", agent.log()) is not None
             checks["set-off"] = agent.ssh("glos config set memory ems off")[0] == 0
             agent.ssh("glos reboot --force", timeout=30)
-            if agent.listening(limit=400, after="pages=64 kb=1024"):
+            # (the third start's own line: the second's "pages=64 kb=1024" was followed by that start's own network
+            # lines, which answered at once, EMSTEST then run before the restart, 2026-12-16)
+            if agent.listening(limit=400, after="GLOS-EMS off reason=setting"):
                 rc, o, e = agent.ssh("C:\\TEST\\EMSTEST.EXE")
                 checks["off"] = rc != 0 and "EMSTEST name FAIL" in (o + e) and "GLOS-EMS off reason=setting" in agent.log()
             else:

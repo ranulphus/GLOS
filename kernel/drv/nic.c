@@ -58,6 +58,10 @@ int nic_pci(struct pci_dev *d, const char *name)
 
 void nic_claimed(struct nic *n, struct pci_dev *d)
 {
+    nic0 = n;                                   /* (before its handler: a card with an interrupt pending from before,
+                                                   a warm restart's, has it at once, and net_irq wants nic0. A probe
+                                                   in kmod's thread runs with interrupts flowing: the setup floppy's
+                                                   second start panicked in net_irq on a NULL nic0, 2026-12-16) */
     vm_claim_irq(n->irq, net_irq);
     if (d)
         pci_claim(d);
@@ -69,7 +73,6 @@ void nic_claimed(struct nic *n, struct pci_dev *d)
         ksnprintf(res, sizeof res, "io=%04x-%04x irq=%u", n->base, n->base + 0x1F, n->irq);
         dev_note(n->name, n->name, DEVS_ON, "", res);
     }
-    nic0 = n;
     kprintf("GLOS-NET card=%s base=%x irq=%u mac=%02x:%02x:%02x:%02x:%02x:%02x\n", n->name, n->base, n->irq, n->mac[0],
             n->mac[1], n->mac[2], n->mac[3], n->mac[4], n->mac[5]);
 }
