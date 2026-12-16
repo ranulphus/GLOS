@@ -1746,7 +1746,7 @@ loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/app
 # (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
 GUI_CFG_SRCS := sdk/config/mask.c
 build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
-                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h
+                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h sdk/gui/rtint.h sdk/gui/piece.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
 	$(Q)rm -f $@ build/sdk/gui/*.o
@@ -1788,6 +1788,7 @@ $(SHLIB_DIR)/gfx/%.o: kernel/gfx/fonts/%.c include/glos/gfx.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -ffreestanding -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<
 $(SHLIB_DIR)/gui/mdi.o: $(GUI_WM_DEPS)
+$(SHLIB_DIR)/gui/rtext.o $(SHLIB_DIR)/gui/rtfile.o $(SHLIB_DIR)/gui/code.o $(SHLIB_DIR)/gui/piece.o: sdk/gui/rtint.h sdk/gui/piece.h
 $(SHLIB_DIR)/wm/%.o: kernel/wm/%.c $(GUI_WM_DEPS) include/glos/gfx.h include/glos/api.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -Ikernel/include -c -o $@ $<

@@ -450,6 +450,44 @@ struct ttf_sink frozen 20
     ctx                     12     4
     cubic                   16     4
 
+struct gui_rformat frozen 32
+    size                     0     4
+    set                      4     4
+    family                   8     4
+    px                      12     4
+    flags                   16     4
+    rgb                     20     4
+    back                    24     4
+    link                    28     4
+
+struct gui_rpara frozen 184
+    size                     0     4
+    set                      4     4
+    kind                     8     4
+    list                    12     4
+    depth                   16     4
+    start                   20     4
+    align                   24     4
+    left                    28     4
+    right                   32     4
+    first                   36     4
+    before                  40     4
+    after                   44     4
+    line                    48     4
+    ntabs                   52     4
+    tabs                    56   128
+
+struct gui_rpic frozen 36
+    size                     0     4
+    type                     4     4
+    data                     8     4
+    len                     12     4
+    w                       16     4
+    h                       20     4
+    show_w                  24     4
+    show_h                  28     4
+    px                      32     4
+
 struct gui_node opaque
 
 struct gui_dir opaque
@@ -471,5 +509,7 @@ struct gui_ext opaque
 struct gui_style opaque
 
 struct gui_binder opaque
+
+struct gui_rtext opaque
 
 struct gui_mdi opaque

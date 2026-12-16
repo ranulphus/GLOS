@@ -1658,6 +1658,144 @@ struct gui_rdoc *gui_markdown(const char *text, int len,
 struct gui_widget *gui_chatview(struct gui_widget *parent, int limit);
 void gui_chat_line(struct gui_widget *w, const char *who, unsigned rgb, const char *text);
 void gui_chat_markdown(struct gui_widget *w, const char *md);
+/* ---- (The parity plan's item 1, step R2; docs/v1/toolkit-2.md, "Rich text documents"; docs/v1/grt.md) An editable
+   rich-text document, Write's and the rich-text editor's (R3 lays it out, R4 edits it; this is the document alone):
+     - UTF-8 text in paragraphs: each ends with '\n', the last with the document's end. Offsets are bytes, from 0, on
+       characters' boundaries (one inside a character, or a text that isn't UTF-8 or holds a NUL, is refused);
+     - character formats in runs: each byte has one, and so has the document's end (what is typed into an empty
+       last paragraph). A paragraph's '\n' has one too: what is typed into the paragraph while it is empty;
+     - paragraph formats, one a paragraph;
+     - pictures: each U+FFFC with a picture of its own (its file's bytes, its size, its pixels if given);
+     - every change a step of the document's undo (gui_rtext_undo: the toolkit's history), typing a word one step.
+   Text typed at an offset takes the format of the character before it, or at a paragraph's start the one after it
+   (an empty paragraph's: its '\n''s), a picture's left out. Deleting across paragraphs joins them in the first one's
+   format, or in the last one's when the first went whole. The window's thread's, as the widgets are. */
+struct gui_rtext;                       /* (opaque) */
+/* (The app's: frozen, its size first) A character format. Given: only what `set` names is applied (the other fields
+   are not read); read: every field, `set` naming them all. A smaller size is refused (-1). */
+struct gui_rformat {
+    unsigned size;                      /* sizeof (struct gui_rformat) */
+    unsigned set;                       /* GUI_RF_: the fields given */
+    int family;                         /* GUI_FAMILY_SANS, _SERIF or _MONO (gui_font_scaled's) */
+    int px;                             /* the size: pixels to the em, GUI_FONT_PX_MIN to _MAX */
+    unsigned flags;                     /* GUI_RF_BOLD ... _LOWERED: the ones `set` names, on or off */
+    unsigned rgb;                       /* the text's colour: GUI_STYLE_ROLE(r) (the theme's, as it changes) or
+                                           00RRGGBBh */
+    unsigned back;                      /* its highlight: GFX_NONE (none), GUI_STYLE_ROLE(r) or 00RRGGBBh */
+    const char *link;                   /* (reserved for step R7: where a link goes) NULL */
+};
+#define GUI_RF_FAMILY    0x01           /* (set and mixed bits: the fields) */
+#define GUI_RF_SIZE      0x02
+#define GUI_RF_RGB       0x04
+#define GUI_RF_BACK      0x08
+#define GUI_RF_LINK      0x10           /* (R7; refused until then) */
+#define GUI_RF_BOLD      GUI_FS_BOLD    /* (set, mixed and flags bits: each flag; bold and italic are gui_font_scaled's
+                                           style bits) */
+#define GUI_RF_ITALIC    GUI_FS_ITALIC
+#define GUI_RF_UNDERLINE 0x400
+#define GUI_RF_STRIKE    0x800
+#define GUI_RF_RAISED    0x1000         /* above the line, smaller (superscript) ... */
+#define GUI_RF_LOWERED   0x2000         /* ... and below it (subscript): one turned on turns the other off */
+/* (The app's: frozen, its size first) A paragraph format, as gui_rformat: `set` (GUI_RP_) names what is given. */
+#define GUI_RTABS 32
+struct gui_rpara {
+    unsigned size;                      /* sizeof (struct gui_rpara) */
+    unsigned set;                       /* GUI_RP_: the fields given */
+    int kind;                           /* GUI_RB_PARA, _HEAD1, _HEAD2, _HEAD3, _QUOTE or _CODE (gui_rdoc's) */
+    int list;                           /* GUI_RL_ */
+    int depth;                          /* a list's (or a quote's) level, 0 to 8 */
+    int start;                          /* a numbered list's first number, 1 to 32767; 0: on from the list before */
+    int align;                          /* GUI_RA_ */
+    int left, right;                    /* indents, pixels from the edges, 0 to GUI_RLEN_MAX ... */
+    int first;                          /* ... and the first line's from the left one, -GUI_RLEN_MAX to GUI_RLEN_MAX
+                                           (held to -left: never left of the edge) */
+    int before, after;                  /* space above and below it, pixels, 0 to GUI_RLEN_MAX */
+    int line;                           /* line spacing, per cent of a single line's (100, 150, 200), 50 to 500 */
+    int ntabs;                          /* its tab stops, 0 to GUI_RTABS ... */
+    int tabs[GUI_RTABS];                /* ... pixels from the left edge, rising, 1 to GUI_RLEN_MAX */
+};
+#define GUI_RP_KIND   0x001
+#define GUI_RP_LIST   0x002
+#define GUI_RP_DEPTH  0x004
+#define GUI_RP_START  0x008
+#define GUI_RP_ALIGN  0x010
+#define GUI_RP_LEFT   0x020
+#define GUI_RP_RIGHT  0x040
+#define GUI_RP_FIRST  0x080
+#define GUI_RP_BEFORE 0x100
+#define GUI_RP_AFTER  0x200
+#define GUI_RP_LINE   0x400
+#define GUI_RP_TABS   0x800             /* (ntabs and tabs) */
+enum { GUI_RL_NONE, GUI_RL_BULLET, GUI_RL_DECIMAL, GUI_RL_ALPHA, GUI_RL_UALPHA, GUI_RL_ROMAN, GUI_RL_UROMAN };
+                                        /* (a list's marks: none, a bullet, 1. a. A. i. I.) */
+enum { GUI_RA_LEFT, GUI_RA_CENTRE, GUI_RA_RIGHT, GUI_RA_JUSTIFY };
+#define GUI_RLEN_MAX 4000
+/* (The app's: frozen, its size first) A picture: given, copied; read, the document's own (good until it next
+   changes). */
+struct gui_rpic {
+    unsigned size;                      /* sizeof (struct gui_rpic) */
+    const char *type;                   /* what its bytes are: "png", "jpeg" ... (1 to 15 small letters and digits) */
+    const void *data;                   /* its file's bytes, as GRT keeps them (the document never decodes them) */
+    unsigned long len;
+    int w, h;                           /* its pixels, 1 to 16384 each */
+    int show_w, show_h;                 /* its size in the document, pixels (given 0: w and h), 1 to 16384 */
+    const unsigned *px;                 /* its pixels (w * h, 00RRGGBBh), or NULL: not decoded */
+};
+struct gui_rtext *gui_rtext_new(void);  /* (new function) empty: one paragraph, typed in Sans at 13 pixels in a
+                                           field's text colour (GUI_STYLE_ROLE(GLOS_ROLE_FIELD_TEXT)). NULL: no memory */
+void gui_rtext_free(struct gui_rtext *d);      /* (new function) with its undo (a history list shows another first) */
+long gui_rtext_length(struct gui_rtext *d);    /* (new function) bytes */
+long gui_rtext_read(struct gui_rtext *d, long at, char *out, long n);  /* (new function) the bytes copied */
+char *gui_rtext_text(struct gui_rtext *d, long from, long to);         /* (new function) malloc'd, NUL ended */
+long gui_rtext_paras(struct gui_rtext *d);     /* (new function) paragraphs: its '\n's and 1 */
+long gui_rtext_para_start(struct gui_rtext *d, long para);     /* (new function) where it starts (from 0; past the
+                                           last: the length) */
+long gui_rtext_para_of(struct gui_rtext *d, long at);  /* (new function) the paragraph `at` is in */
+/* Changes: 0, or -1 (refused: a range or a value it can't have, no memory; the document as it was). */
+int gui_rtext_insert(struct gui_rtext *d, long at, const char *text, long n, const struct gui_rformat *f);
+                                        /* (new function) n -1: to its NUL. In the format typed there, f (NULL: none)
+                                           applied over it (R4's format for what is typed next) */
+int gui_rtext_delete(struct gui_rtext *d, long from, long to); /* (new function) */
+int gui_rtext_picture(struct gui_rtext *d, long at, const struct gui_rpic *p); /* (new function) U+FFFC at `at`,
+                                           with p (copied), in the format typed there */
+int gui_rtext_get_picture(struct gui_rtext *d, long at, struct gui_rpic *out); /* (new function) the picture of
+                                           the U+FFFC at `at`: 1; 0 none there */
+int gui_rtext_picture_size(struct gui_rtext *d, long at, int show_w, int show_h);      /* (new function) shown so */
+int gui_rtext_format(struct gui_rtext *d, long from, long to, const struct gui_rformat *f);   /* (new function)
+                                           f's fields over [from, to), and the document's end's when `to` is it (so
+                                           an empty document's is what is typed into it) */
+int gui_rtext_get_format(struct gui_rtext *d, long from, long to, struct gui_rformat *out, unsigned *mixed);
+                                        /* (new function) a toolbar's: from == to, what is typed there; else the first
+                                           character's, `mixed` (or NULL) the GUI_RF_ bits of what differs in the
+                                           range (its '\n's not counted, but in a range of nothing else). 0, -1 */
+int gui_rtext_para(struct gui_rtext *d, long from, long to, const struct gui_rpara *p);       /* (new function)
+                                           p's fields over the paragraphs [from, to) touches (from == to: the one
+                                           `from` is in; `to` at a paragraph's start: not that one) */
+int gui_rtext_get_para(struct gui_rtext *d, long from, long to, struct gui_rpara *out, unsigned *mixed);
+                                        /* (new function) the first of them, and GUI_RP_ of what differs */
+long gui_rtext_run(struct gui_rtext *d, long at, long *end, struct gui_rformat *out);         /* (new function)
+                                           R3's layout: the run of one format `at` is in: its start, *end past its
+                                           last byte (out: its format; NULL: not wanted). At the length: the end's,
+                                           start and end the length. -1 past it */
+struct gui_rtext *gui_rtext_copy(struct gui_rtext *d, long from, long to);    /* (new function) a document of
+                                           [from, to): its formats, its paragraphs' and pictures (the clipboard's) */
+int gui_rtext_paste(struct gui_rtext *d, long at, struct gui_rtext *src);     /* (new function) src's text with
+                                           its formats at `at`: its paragraphs keep theirs (its first one only at a
+                                           paragraph's start; its last joins the one it lands in) */
+/* Undo: the document's history (the toolkit's: gui_undo, gui_undo_commands, gui_undo_list), 1 MB of steps. Typing
+   (one character inserted, '\n' too) is one step while it is a burst (gui_undo's second between keys) and goes on
+   where it stopped, until a word begins after a space; Backspace and Delete alike. Between gui_rtext_begin and
+   _end every change is one step, `name` (nested: the outer one's). */
+struct gui_undo *gui_rtext_undo(struct gui_rtext *d);  /* (new function) */
+void gui_rtext_begin(struct gui_rtext *d, const char *name);   /* (new function) */
+void gui_rtext_end(struct gui_rtext *d);       /* (new function) */
+unsigned gui_rtext_changes(struct gui_rtext *d);       /* (new function) counted up at every change (undone and
+                                           redone too, and a load) */
+unsigned gui_rtext_state(struct gui_rtext *d); /* (new function) the text and formats as a number: undo and redo
+                                           bring a state's back (saved == now: not modified) */
+void gui_rtext_watch(struct gui_rtext *d, void (*fn)(void *ctx, long para, long gone, long made), void *ctx);
+                                        /* (new function) after each change: paragraphs [para, para + gone) were
+                                           made [para, para + made) (R3's layout, again for those) */
 /* (toolkit 2) A code editor: the text in a piece table (big files), a margin (numbers, marks with notes the pointer
    shows, fold boxes for what is indented under a line), colours from a lexer, brackets matched, columns chosen
    (Alt), zoom (Ctrl with the wheel, + and -), completion (Ctrl+Space asks the app; gui_code_complete shows its words)
