@@ -1776,7 +1776,7 @@ SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(patsubst sdk/config/%.c,$(SHLIB_DIR)/cp/%.o,$(CP_SRCS) $(GUI_CFG_SRCS) $(GUI_PRIVATE_SRCS)) $(SHLIB_DIR)/shlib.o \
               $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c)) \
               $(patsubst kernel/wm/%.c,$(SHLIB_DIR)/wm/%.o,$(GUI_WM_SRCS))
-shlib: build/sdk/GUI.SHL build/sdk/libguis.a
+shlib: build/sdk/GUI.SHL build/sdk/libguis.a build/sdk/gloswrap.opt    # (the opt: shlib_test links GUITEST with it)
 $(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h \
                       include/glos/ttf.h
 	@mkdir -p $(dir $@)
