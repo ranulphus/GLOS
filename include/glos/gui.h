@@ -781,6 +781,11 @@ int gui_vlist_follow_end(struct gui_widget *w);        /* (2026-12-15) rows came
                                            filled: if End (or Ctrl+End) made the last row the current one and no
                                            key, press or wheel's turn has come to the list since, the last row is
                                            the current one again, chosen alone (GUI_ON_SELECT if it moved): 1 if so */
+int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id);       /* (new function; parity plan G4) the row
+                                           with that id is chosen */
+void gui_vlist_sort_show(struct gui_widget *w, int col, int down);     /* (new function; G4) the header shows the
+                                           rows sorted by the model's column col (-1: by none), downward or not: an app
+                                           that sorts its rows itself says so from the start (Files: by name) */
 
 /* ---- the virtual tree (toolkit 2; docs/v1/toolkit-2.md 2): a tree that keeps no texts. The app's model says a
    node's children's ids when the node is opened, and a node's text, icon and badge when it is drawn. */
@@ -828,7 +833,14 @@ void gui_vtree_changed(struct gui_widget *w, unsigned long id);        /* a node
    added (Esc after it leaves that row, empty: the app's). With GUI_GRID_DELETE, Del asks the model's del for the rows
    chosen (or the current one). Ctrl+C copies the rows chosen (or the current one) as text: a line each, in their
    order, the cells of the columns shown as they are shown (a check's Yes or No), a tab between.
-   A list with icon views too (Files') gets the grid in its details: gui_vlist_grid. */
+   A list with icon views too (Files') gets the grid in its details: gui_vlist_grid.
+   (Step G4) A grid without GUI_GRID_CELLS edits as a list's names are edited (Explorer's, a ListView's labels): F2,
+   gui_grid_edit and (with GUI_GRID_SLOW) a slow second press on the row chosen alone begin it with the text chosen
+   whole, so that what is typed replaces it; Enter commits it and stays on the row; Tab commits it and goes on to the
+   row's next editable cell (Shift+Tab back): an editor there, or a check's cell framed while Space turns it, until
+   Tab goes past the last or Esc. In the icon views of a list made a grid by gui_vlist_grid, column 0 is the name under
+   or beside each icon, edited there. gui_grid_show shows and hides a column after the grid is made; a drag over the
+   detail view shows where its drop would go, as a list's. */
 #define GUI_CELL_TEXT   0               /* a column's kind */
 #define GUI_CELL_NUMBER 1
 #define GUI_CELL_CHECK  2
@@ -857,6 +869,8 @@ struct gui_column {
 };
 #define GUI_CELL_LOCKED 0x01            /* (a cell's flags) not to be edited, in an editable column */
 #define GUI_CELL_ERROR  0x02            /* it shows the mark of a value that is wrong, why its reason */
+#define GUI_CELL_EMPTY  0x04            /* (G4) nothing shown, whatever its kind (a folder's size, a check where there
+                                           is no value), and not to be edited */
 /* (filled by the app's callback: the toolkit clears it first, so new fields come at its end) A cell's content. */
 struct gui_cell {
     const char *text;                   /* a text's (the model's to keep until it is next asked); with a template,
@@ -902,7 +916,12 @@ int gui_vlist_grid(struct gui_widget *w, const struct gui_column *cols, int n, c
 #define GUI_GRID_LINES  0x02            /* lines between the cells */
 #define GUI_GRID_ADD    0x04            /* (a gui_grid's) a new row at the end: the model's add */
 #define GUI_GRID_DELETE 0x08            /* Del deletes the rows chosen: the model's del */
+#define GUI_GRID_SLOW   0x10            /* (G4) a slow second press on the row chosen alone (not a double click: begun
+                                           after the double click's time) edits the cell pressed, Explorer's rename */
 void gui_grid_flags(struct gui_widget *w, unsigned flags);     /* (new function) GUI_GRID_ */
+void gui_grid_show(struct gui_widget *w, int col, int on);     /* (new function; G4) the model's column col shown or
+                                           hidden (GUI_COL_HIDDEN) now: an edit in it committed first, the current
+                                           column moved off it */
 void gui_grid_frozen(struct gui_widget *w, int n);     /* (new function) the first n columns shown kept at the left
                                            while the rest scroll across */
 int gui_grid_cell(struct gui_widget *w, int *row, int *col);   /* (new function) the current cell: its row's place
@@ -1633,8 +1652,13 @@ struct gui_dirent {
     char text[128];                     /* name as text to show (gui_dos_text) */
     unsigned long size;
     unsigned short date, time;          /* DOS's: ((year - 1980) << 9 | month << 5 | day), (h << 11 | m << 5 | s / 2) */
-    unsigned char dir, attr;
+    unsigned char dir, attr;            /* attr: GUI_ATTR_ (G4: DOS's, as its find says them; on the host, the
+                                           archive's for a file until gui_set_attr says otherwise) */
 };
+#define GUI_ATTR_READONLY 0x01          /* a file's (or a folder's) attributes, DOS's bits */
+#define GUI_ATTR_HIDDEN   0x02
+#define GUI_ATTR_SYSTEM   0x04
+#define GUI_ATTR_ARCHIVE  0x20
 int gui_dir_read(const char *dir, struct gui_dirent **out);    /* its entries (malloc'd; no "." or ".."), sorted:
                                            folders first, then by name; -1 if it can't be read */
 struct gui_dir;                         /* a folder read a piece at a time (a big one's first screenful at once) */
@@ -1654,6 +1678,11 @@ int gui_unlink(const char *path);
 int gui_rename(const char *from, const char *to);
 int gui_stat(const char *path, struct gui_dirent *e);
 int gui_set_time(const char *path, unsigned short date, unsigned short time);
+int gui_set_attr(const char *path, unsigned attr);      /* (new function; parity plan G4) its attributes (GUI_ATTR_,
+                                           the rest ignored): DOS's INT 21h 4301h (7143h with long names) in the
+                                           app's own DOS; on the host a table the toolkit keeps for the run, by
+                                           which a read-only file's time isn't set nor is it deleted, as on DOS.
+                                           0, or -1 */
 void gui_path_join(char *out, int room, const char *dir, const char *name);
 void gui_path_up(char *path);           /* "C:\A\B" -> "C:\A"; "C:\A" -> "C:\" */
 const char *gui_path_name(const char *path);    /* the last part */

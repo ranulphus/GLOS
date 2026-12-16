@@ -38,6 +38,8 @@ enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE };
 
 static unsigned dblclick = GUI_DBLCLICK;       /* [input] double_click (M9) */
 
+unsigned gui_dblclick_ms(void) { return dblclick; }
+
 /* The theme in force (gui.h). Slate until GLOS says. */
 struct glos_theme gui_theme = {
     sizeof(struct glos_theme), "slate", 0, GLOS_ROLES,

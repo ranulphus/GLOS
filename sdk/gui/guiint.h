@@ -224,6 +224,7 @@ void gui_place(struct gui_widget *w, int x, int y, int cw, int ch);    /* w->r, 
 void gui_set_mnemonic(struct gui_widget *w, const char *text);
 struct gui_window *gui_window_of(unsigned id);
 unsigned gui_now(void);
+unsigned gui_dblclick_ms(void);                /* (G4) a double click's time ([input] double_click) */
 void gui_win_realize(struct gui_window *w, int x, int y, int anywhere);
 int gui_shortcut_parse(const char *s, unsigned *key, unsigned *mods);
 int gui_visible_in(struct gui_widget *w);               /* it and its parents not hidden */
@@ -346,7 +347,6 @@ void gui_res_choice_chars(struct gui_widget *w, int chars);
 
 /* vlist.c's, for list.c (gui_list on the virtual list) */
 void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, int col, int down), void (*drop)(void *ctx));
-int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id);
 void *gui_vlist_ctx(struct gui_widget *w);     /* its model's ctx */
 /* (parity plan G1) The grid: a virtual list whose detail view is grid.c's (vlist.c tests its record, NULL in every
    other list). vlist.c's, for grid.c: the record made the list's (and its class the grid's: 0, or -1 if w isn't a
@@ -357,6 +357,12 @@ int gui_vl_make_grid(struct gui_widget *w, struct gui_grid *g);
 struct gui_grid *gui_vl_grid(struct gui_widget *w);
 void gui_vl_foot(struct gui_widget *w, int foot);
 void gui_vl_go(struct gui_widget *w, int row, int extend);
+/* (G4) one of its icon views is shown; where a drag's drop would go (-1: none); a row's name in an icon view (its
+   place, if the row is on the screen: 1, else 0); the row at a point of an icon view (-1: none) */
+int gui_vl_icons(struct gui_widget *w);
+int gui_vl_drop_at(struct gui_widget *w);
+int gui_vl_label(struct gui_widget *w, int row, struct gfx_rect *r);
+int gui_vl_row_at(struct gui_widget *w, int x, int y);
 /* grid.c's, for vlist.c: the detail view drawn (the vertical bar aside), an event (1 or 0 taken or not; -1 the
    list's), measured, laid out, freed with the list; gui_vlist_columns' and _set_columns' (set 1); rows changed. Through
    gui_grid_ops (vlist.c's), which grid.c's constructors set: so a program that makes no grid links none of grid.c
@@ -369,12 +375,12 @@ struct gui_grid_ops {
     void (*free)(struct gui_widget *w);
     void (*columns)(struct gui_widget *w, int *order, int *widths, int set);
     void (*changed)(struct gui_widget *w);
+    void (*view)(struct gui_widget *w);  /* (G4) the list's view is changing: an edit committed (or given up) */
 };
 extern const struct gui_grid_ops *gui_grid_ops;
 /* vtree.c's, for list.c (gui_tree on the virtual tree) */
 void gui_vtree_hooks(struct gui_widget *w, void (*opening)(struct gui_widget *w, unsigned long id), void (*drop)(void *ctx));
 void *gui_vtree_ctx(struct gui_widget *w);
-void gui_vlist_sort_show(struct gui_widget *w, int col, int down);
 
 /* prtstate.c's, for print.c: the PC's parallel ports (at most room), and a port's state in words ("ready") */
 int gui_printers_read(struct glos_sys_printer *lp, int room);
