@@ -1,0 +1,24 @@
+#host-only (the host's made-up removable drives: tests/host/glosshim.c; the sticks' folders made by #fixture sticks)
+#fixture sticks
+# The desktop's drive icons and removable drives (U7, docs/v1/usb-plan.md): C:, E: (a USB stick) and F: (a card
+# reader's card) on the desktop; E:'s icon's menu (the right button): Open, Eject; Eject: E:'s icon goes, the others
+# stay where they were. A stick plugged in (G:) has an icon in the first free place; pulled out, it goes again.
+run FILES.EXE
+wait "Desktop"
+shot drives "Desktop"
+click "Desktop" 46 90 right
+key j
+said FILES drive ejected E:
+said FILES desktop drives
+shot ejected "Desktop"
+drive came G
+said FILES drive came G:
+shot came "Desktop"
+drive pulled G
+said FILES drive pulled G:
+shot pulled "Desktop"
+key alt+f4
+gone "Desktop"
+expect FILES drive ejected E:
+expect SHIM drive eject E: slot=1
+expect FILES end 

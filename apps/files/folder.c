@@ -22,6 +22,7 @@
 #include "../shared/arc.h"
 #include "../shared/fatimg.h"
 #include "../shared/thumbs.h"
+#include "../shared/drives.h"
 
 #define HIST 16
 
@@ -66,6 +67,8 @@ struct view {
     int nkept, kept_at;
     char pend[200];                     /* a folder just made, its name edited in place when it shows (New Folder) */
     struct gui_menu *col_menu;          /* View > Columns */
+    struct gui_menu *tree_menu;         /* (U7) the browser's tree's context menu: Eject, New Folder, Refresh */
+    int eject_was;                      /* (U7) Eject as last set: its drive's letter and kind of words; -1 none */
 };
 
 struct kept {
@@ -92,6 +95,10 @@ enum { COL_NAME, COL_SIZE, COL_TYPE, COL_DATE, COL_TIME, COL_R, COL_H, COL_S, CO
 #define SHOW_FIRST (SHOW_SIZE | SHOW_TYPE | SHOW_DATE)  /* (the attributes hidden until View > Columns shows them) */
 
 static struct view *views;
+static struct drv_list drives;          /* (U7) the drives as DRIVES last said (none: a GLOS before 2.35) */
+static void eject_state(struct view *v);
+static void eject_drive(struct view *v);
+static void views_reap(void);
 static struct {                         /* the files cut or copied */
     char paths[64][260];
     int n, cut;
@@ -108,7 +115,7 @@ static struct {                         /* the browser's view and the details' c
 
 enum { C_OPEN = 1, C_NEWDIR, C_RENAME, C_DELETE, C_CLOSE, C_CUT, C_COPY, C_PASTE, C_ALL, C_BIG, C_DETAILS, C_REFRESH,
        C_UP, C_BROWSER, C_BACK, C_FORWARD, C_ADDRESS, C_PROPS, C_FIND, C_EXTRACT, C_ZIP, C_DELETE_NOW, C_RECYCLE,
-       C_SMALL, C_THUMBS, C_OPENWITH, C_EXTRACT_TO, C_CONNECT, C_COL_SIZE, C_COL_TYPE, C_COL_DATE, C_COL_ATTR };
+       C_SMALL, C_THUMBS, C_OPENWITH, C_EXTRACT_TO, C_CONNECT, C_COL_SIZE, C_COL_TYPE, C_COL_DATE, C_COL_ATTR, C_EJECT };
 
 static void say(const char *what, const char *a)
 {
@@ -1373,6 +1380,8 @@ static void go(struct view *v, const char *dir)
         gui_vlist_set(v->list, 0);
         status_text(v);                         /* (the first chosen: as a refresh would say it) */
     }
+    drv_read(&drives);                          /* (U7) Eject for the drive shown, if it can be put away */
+    eject_state(v);
 }
 
 static int jobs_running(void);
@@ -3064,11 +3073,12 @@ static int site_command(struct view *v, int id, int r)
 
 static void command(struct gui_window *w, int id)
 {
-    struct view *v = view_of(w);
+    struct view *v;
     char name[128], from[260], to[260], t[300];
     static char paths[64][260];
     int r, n, i;
-    if (!v)
+    views_reap();                               /* (U7: a window of a drive gone, freed here: no dialog is up) */
+    if (!(v = view_of(w)) || v->eject_was == -2)
         return;
     r = cur_row(v);
     if (v->site && !site_command(v, id, r))
@@ -3231,6 +3241,9 @@ static void command(struct gui_window *w, int id)
     case C_CLOSE:
         closing(w);
         return;                                 /* (the window has gone: nothing of it touched again) */
+    case C_EJECT:                               /* (U7) the drive shown put away */
+        eject_drive(v);
+        return;                                 /* (its window may have gone with the drive) */
     case C_CUT:
     case C_COPY:
         clip.n = chosen_paths(v, clip.paths, 64);
@@ -3481,6 +3494,10 @@ static void closing(struct gui_window *w)
             gui_context(v->list, NULL);
             gui_menu_free(v->context);
         }
+        if (v->tree_menu) {
+            gui_context(v->tree, NULL);
+            gui_menu_free(v->tree_menu);
+        }
         free(v->ents);
         free(v->ids);
         free(v->ord);
@@ -3506,6 +3523,8 @@ static struct gui_menu *menus(struct gui_window *w, int browser)
     gui_menu_item(m, GUI_T("E&xtract To..."), C_EXTRACT_TO, NULL);
     gui_menu_item(m, GUI_T("Add to &ZIP"), C_ZIP, NULL);
     gui_menu_item(m, GUI_T("P&roperties"), C_PROPS, GUI_T("Alt+Enter"));
+    gui_menu_sep(m);
+    gui_menu_command(m, C_EJECT);               /* (U7: Eject, or Unmount, of the drive shown; greyed for another) */
     gui_menu_sep(m);
     gui_menu_item(m, GUI_T("&Close"), C_CLOSE, GUI_T("Ctrl+W"));
     m = gui_menu(bar, GUI_T("&Edit"));
@@ -4306,9 +4325,10 @@ static const struct gui_column columns[NCOLS] = {
 
 static struct view *new_view(const char *dir, int browser)
 {
-    struct view *v = calloc(1, sizeof *v);
+    struct view *v;
     int i, x = -1, y = -1, w = 420, h = 280;
-    if (!v)
+    views_reap();                               /* (U7: a window of a drive gone, freed here) */
+    if (!(v = calloc(1, sizeof *v)))
         abort();
     v->browser = browser;
     v->view = browser ? bview.view : GUI_VIEW_ICONS;
@@ -4320,6 +4340,8 @@ static struct view *new_view(const char *dir, int browser)
         gui_window_icon(v->win, browser ? "app-files" : "folder");
     v->win->on_command = command;
     v->win->on_close = closing;
+    v->eject_was = -1;                          /* (U7: Eject's command, set for the drive shown by go) */
+    gui_command(v->win, C_EJECT, GUI_T("E&ject"), NULL, gui_glyph("eject"), NULL);
     v->view_menu = menus(v->win, browser);
     v->col_menu = menus_cols;
     if (browser) {                              /* its toolbar and its address bar (phase E) */
@@ -4340,12 +4362,16 @@ static struct view *new_view(const char *dir, int browser)
             { C_DETAILS, GUI_N("&Details"), "list", GUI_N("Details") },
             { 0, NULL, NULL, NULL },
             { C_FIND, GUI_N("&Find..."), "find", GUI_N("Find files (Ctrl+F)") },
+            { 0, NULL, NULL, NULL },
+            { -C_EJECT, NULL, NULL, NULL },     /* (U7: its own command, made above: go sets its words) */
         };
         struct gui_widget *bar = gui_toolbar(v->win), *row;
         size_t k;
         for (k = 0; k < sizeof tools / sizeof tools[0]; k++)
             if (!tools[k].id) {
                 gui_toolbar_sep(bar);
+            } else if (tools[k].id < 0) {
+                gui_toolbar_command(bar, -tools[k].id);
             } else {
                 gui_command(v->win, tools[k].id, GUI_T(tools[k].text), NULL, gui_glyph(tools[k].glyph), GUI_T(tools[k].tip));
                 gui_toolbar_command(bar, tools[k].id);
@@ -4363,6 +4389,13 @@ static struct view *new_view(const char *dir, int browser)
             v->tree = gui_tree(row);
             gui_size(v->tree, 170, 0);
             gui_grow(v->tree, 0);
+            v->tree_menu = gui_menu_new();      /* (U7) a drive's or a folder's menu in the tree: the folder pressed is
+                                                   shown first, so these are its own */
+            gui_menu_command(v->tree_menu, C_EJECT);
+            gui_menu_sep(v->tree_menu);
+            gui_menu_item(v->tree_menu, GUI_T("&New Folder"), C_NEWDIR, NULL);
+            gui_menu_item(v->tree_menu, GUI_T("&Refresh"), C_REFRESH, GUI_T("F5"));
+            gui_context(v->tree, v->tree_menu);
         }
         {                                       /* (G4) the virtual list over Files' rows, its details the grid's */
             struct gui_model m;
@@ -4422,8 +4455,8 @@ void folder_open(const char *dir)
     struct view *v;
     char d[260];
     snprintf(d, sizeof d, "%s", dir);
-    for (v = views; v; v = v->next)             /* (spatial: one window a folder) */
-        if (!v->browser && !strcmp(v->dir, d)) {
+    for (v = views; v; v = v->next)             /* (spatial: one window a folder; not one of a drive gone: U7) */
+        if (!v->browser && v->eject_was != -2 && !strcmp(v->dir, d)) {
             gui_show(v->win, 1);
             glos_focus(v->win->id);
             return;
@@ -4437,11 +4470,34 @@ void folder_open(const char *dir)
 
 /* ---- the browser's tree */
 
+/* (U7) The tree's drives, as the toolkit has them (gui_drives): at the browser's start, and asked for again when a
+   drive comes or goes (gui_tree_refresh of the top: a drive still there is the node it was, open as it was). */
+static void tree_drives(struct view *v)
+{
+    char letters[27], root[4];
+    int i;
+    gui_drives(letters);
+    for (i = 0; letters[i]; i++) {
+        struct gui_node *was;
+        char *p;
+        snprintf(root, sizeof root, "%c:", letters[i]);
+        was = gui_tree_child(v->tree, NULL, root);
+        if (!(p = was ? gui_node_user(was) : malloc(4)))
+            break;
+        snprintf(p, 4, "%c:\\", letters[i]);
+        gui_tree_add(v->tree, NULL, root, icon(IC_DRIVE, 0), p, 1);
+    }
+}
+
 static void tree_on(struct gui_widget *w, int what)
 {
     struct view *v = view_of(w->win);
     struct gui_node *n = what == GUI_ON_CHANGE ? gui_tree_opening(w) : gui_tree_get(w);
     char *path;
+    if (v && !n && what == GUI_ON_CHANGE) {    /* (U7) the top's again: the drives */
+        tree_drives(v);
+        return;
+    }
     if (!v || !n)
         return;
     path = gui_node_user(n);
@@ -4472,22 +4528,199 @@ static void tree_on(struct gui_widget *w, int what)
 void browser_open(const char *dir)
 {
     struct view *v = new_view(dir, 1);
-    char letters[27], root[4];
-    int i;
     gui_on(v->tree, tree_on, 0);
-    gui_drives(letters);
-    for (i = 0; letters[i]; i++) {
-        char *p = malloc(4);
-        snprintf(root, sizeof root, "%c:", letters[i]);
-        snprintf(p, 4, "%c:\\", letters[i]);
-        gui_tree_add(v->tree, NULL, root, icon(IC_DRIVE, 0), p, 1);
-    }
+    tree_drives(v);
     go(v, dir);                                 /* (the tree goes down the folders to dir: tree_follow) */
     v->win->focus = v->list;
     gui_show(v->win, 1);
     say("browser", dir);
     if (v->view != GUI_VIEW_DETAIL)             /* (the view the last browser was left in) */
         say("view kept", v->view == GUI_VIEW_ICONS ? "large" : v->view == GUI_VIEW_SMALL ? "small" : "thumbnails");
+}
+
+/* ---- (U7, API 2.35) removable drives: Eject (Unmount where the drive's device has no eject of its own) for the drive
+   of the folder shown, in the File menu, the browser's toolbar and its tree's menu, and on the desktop's drive icons
+   (files.c); a busy drive's dialog says who holds which file (apps/shared/drives.c). Files follows the drives as
+   they come and go (a "*:" watch's GLOS_EV_DRIVE): the trees' drives and the desktop's icons again, a browser on a
+   drive that went taken to the boot drive's top, and a folder's window there closed. On a GLOS without DRIVES none
+   of it is offered (Eject stays greyed). "FILES drive ..." lines on stdout. */
+
+static unsigned drives_gone_bits;               /* (letters that went, their windows still to close) */
+
+/* The drive of the folder shown (not another computer's), as DRIVES has it; NULL: none. */
+static const struct glos_sys_drive *view_drive(const struct view *v)
+{
+    if (v->site || !v->dir[0] || v->dir[1] != ':')
+        return NULL;
+    return drv_at(&drives, v->dir[0]);
+}
+
+static void eject_state(struct view *v)
+{
+    const struct glos_sys_drive *d = view_drive(v);
+    int on = drv_can_put_away(d), was = on ? (int)d->letter << 1 | drv_ejectable(d) : 0;
+    char tip[96], name[48];
+    if (was == v->eject_was)
+        return;
+    v->eject_was = was;
+    tip[0] = 0;
+    if (on) {
+        drv_name(d, name, sizeof name);
+        snprintf(tip, sizeof tip, drv_ejectable(d) ? GUI_T("Eject %s: then it can be taken out")
+                                                   : GUI_T("Unmount %s: then it can be taken out"), name);
+    }
+    gui_command(v->win, C_EJECT, on && !drv_ejectable(d) ? GUI_T("&Unmount") : GUI_T("E&ject"), NULL,
+                gui_glyph("eject"), on ? tip : GUI_T("Eject a removable drive (its folder shown)"));
+    gui_command_enable(v->win, C_EJECT, on);
+}
+
+/* A drive's letter and those of the other volumes on its disk (one disk is put away whole): A: bit 0. */
+static unsigned drive_mates(const struct glos_sys_drive *d)
+{
+    unsigned bits = 1u << (d->letter - 'A');
+    int i;
+    for (i = 0; d->slot && i < drives.n; i++)
+        if (drives.d[i].slot == d->slot && drives.d[i].letter >= 'A' && drives.d[i].letter <= 'Z')
+            bits |= 1u << (drives.d[i].letter - 'A');
+    return bits;
+}
+
+static int view_on(const struct view *v, unsigned bits)
+{
+    int l = v->site || v->dir[1] != ':' ? -1 : toupper((unsigned char)v->dir[0]) - 'A';
+    return l >= 0 && l < 26 && (bits >> l & 1);
+}
+
+/* A folder's window on a drive that went: hidden now, closed at the next command (a dialog it owns may be up, its
+   caller still using the view: it is freed only where no dialog can be). */
+static void views_reap(void)
+{
+    struct view *v;
+    for (;;) {                                  /* (closing one changes the list: from its start again) */
+        for (v = views; v && v->eject_was != -2; v = v->next)
+            ;
+        if (!v)
+            return;
+        closing(v->win);
+    }
+}
+
+/* The windows of drives gone (bits: A: bit 0): a browser there to the boot drive's top, a folder's hidden and closed
+   (views_reap); then every tree's drives and each window's Eject again, and the desktop's icons (files.c). */
+static void drives_gone(unsigned bits)
+{
+    struct view *v;
+    for (v = views; v; v = v->next) {
+        if (v->eject_was == -2 || !view_on(v, bits))
+            continue;
+        list_stop(v);
+        thumbs_drop(v);
+        if (v->arc)
+            arc_leave(v);
+        if (v->browser) {
+            say("drive-gone", v->dir);
+            go(v, glos_boot_root());
+        } else {
+            say("drive-closed", v->dir);
+            if (v->watch)
+                glos_close(v->watch);
+            v->watch = 0;
+            v->eject_was = -2;
+            gui_show(v->win, 0);
+        }
+    }
+    for (v = views; v; v = v->next)
+        if (v->eject_was != -2) {
+            if (v->tree)
+                gui_tree_refresh(v->tree, NULL);
+            eject_state(v);
+        }
+    files_drives_changed();
+}
+
+static void drives_follow(void *arg)
+{
+    unsigned bits = drives_gone_bits;
+    (void)arg;
+    if (drv_dialog_up())                        /* (the busy drive's dialog is up: after it) */
+        return;
+    gui_idle(drives_follow, NULL, 0);
+    drives_gone_bits = 0;
+    drives_gone(bits);
+}
+
+void folder_drives_start(void)
+{
+    drv_read(&drives);
+    if (drives.known)
+        glos_fs_watch("*:");                    /* (GLOS_EV_DRIVE from now: folder_drive_event) */
+}
+
+void folder_drive_event(const struct glos_ev_drive *e)
+{
+    static const char *const words[] = { "?", "came", "went", "safe", "unclean", "pulled" };
+    unsigned bits = e->letters ? e->letters : e->letter >= 'A' && e->letter <= 'Z' ? 1u << (e->letter - 'A') : 0;
+    char t[40];
+    snprintf(t, sizeof t, "%s %c:%s", e->what < 6 ? words[e->what] : "?", e->letter ? (char)e->letter : '-',
+             e->what == GLOS_DRV_PULLED && e->lost ? " lost" : "");
+    say("drive", t);
+    drv_read(&drives);
+    if (e->what == GLOS_DRV_WENT || e->what == GLOS_DRV_SAFE || e->what == GLOS_DRV_PULLED)
+        drives_gone_bits |= bits;
+    else if (e->what != GLOS_DRV_CAME)
+        return;                                 /* (UNCLEAN: the desktop's notice says it) */
+    gui_idle(drives_follow, NULL, 50);          /* (as soon as no busy dialog is up) */
+    drives_follow(NULL);
+}
+
+/* Eject (or Unmount) of a drive, asked in owner's window: 0 done. What Files itself holds there is let go of first
+   (an archive open as a folder, a folder being read, thumbnails being made): else the drive would be busy with Files;
+   kept, each window there is listed again as it was. */
+int folder_eject(struct gui_window *owner, int letter)
+{
+    const struct glos_sys_drive *d;
+    struct view *o;
+    unsigned bits;
+    drv_read(&drives);
+    if (!(d = drv_at(&drives, letter)) || !drv_can_put_away(d))
+        return -1;
+    letter = (int)d->letter, bits = drive_mates(d);
+    for (o = views; o; o = o->next)
+        if (o->eject_was != -2 && view_on(o, bits)) {
+            list_stop(o);
+            thumbs_drop(o);
+            if (o->arc)
+                arc_leave(o);                   /* (o->dir still says where in it: go() opens it again) */
+        }
+    if (drv_put_away(owner, letter, drv_ejectable(d), "FILES") == 0) {
+        drv_read(&drives);
+        drives_gone(bits);                      /* (GLOS's SAFE says it again: nothing more then) */
+        return 0;
+    }
+    for (o = views; o; o = o->next)
+        if (o->eject_was != -2 && view_on(o, bits))
+            go(o, o->dir);
+    return -1;
+}
+
+/* ... the folder shown's, from its window (the File menu, the toolbar, the tree's menu): said in its status bar. */
+static void eject_drive(struct view *v)
+{
+    struct gui_window *win = v->win;
+    const struct glos_sys_drive *d;
+    struct view *o;
+    char name[48], t[120];
+    int eject;
+    drv_read(&drives);
+    if (!(d = view_drive(v)) || !drv_can_put_away(d))
+        return;
+    eject = drv_ejectable(d);
+    drv_name(d, name, sizeof name);
+    if (folder_eject(win, (int)d->letter) == 0 && (o = view_of(win)) != NULL && o->eject_was != -2) {
+        snprintf(t, sizeof t, eject ? GUI_T("%s was ejected: it can be taken out now.")
+                                    : GUI_T("%s was unmounted: it can be taken out now."), name);
+        gui_set_text(o->status, t);
+    }
 }
 
 /* ---- where folders' windows were */

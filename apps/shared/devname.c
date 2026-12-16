@@ -17,6 +17,7 @@ const char *devname_usb(const char *is)
          : !strcmp(is, "hid-keyboard") || !strcmp(is, "keyboard") ? GUI_T("USB keyboard")
          : !strcmp(is, "hid-mouse") || !strcmp(is, "mouse") ? GUI_T("USB mouse")
          : !strcmp(is, "xbox360") || !strcmp(is, "xbox-gip") || !strcmp(is, "hid") ? GUI_T("USB gamepad")
+         : !strcmp(is, "storage") ? GUI_T("USB storage device")     /* (a stick, a card reader: U1's msc.c) */
          : GUI_T("USB device");
 }
 
@@ -30,7 +31,8 @@ const char *devname_driver(const char *drv)
         { "vbe", GUI_N("VESA BIOS") }, { "8042", GUI_N("keyboard and mouse") }, { "uart", GUI_N("serial line") },
         { "plip", GUI_N("parallel cable") }, { "glos", GUI_N("own") }, { "hid-keyboard", GUI_N("USB keyboard") },
         { "hid-mouse", GUI_N("USB mouse") }, { "hid", GUI_N("USB gamepad") }, { "xbox360", GUI_N("Xbox 360 pad") },
-        { "xbox-gip", GUI_N("Xbox One pad") }, { "hub", GUI_N("USB hub") }, { 0, 0 } };
+        { "xbox-gip", GUI_N("Xbox One pad") }, { "hub", GUI_N("USB hub") }, { "storage", GUI_N("USB storage") },
+        { 0, 0 } };
     int i;
     for (i = 0; t[i].d; i++)
         if (!strcmp(t[i].d, drv))

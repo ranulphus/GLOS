@@ -21,11 +21,15 @@
 #include "files.h"
 #include "site.h"
 #include "../shared/arc.h"
+#include "../shared/drives.h"
 
 char files_home[260];
 
 static struct gui_window *desk;
 static struct gui_widget *area;
+static struct gui_menu *drive_menu;     /* (U7) a drive's icon's menu: Open, and Eject (or Unmount) if it is removable */
+static int drive_item = -1;             /* (the icon it was opened for) */
+enum { D_OPEN = 1, D_EJECT };
 
 struct item {
     char name[40];                      /* shown under it */
@@ -337,6 +341,75 @@ static void desktop_items(void)
     positions_load();
 }
 
+static void open_item(int i);
+
+/* (U7) The drives came or went: the desktop's icons again, each where it was (a drive new to it: in the first place
+   free of any other). */
+void files_drives_changed(void)
+{
+    static struct item was[ITEMS];
+    int nwas = nitems, i, k, cell;
+    if (!desk)
+        return;
+    memcpy(was, items, sizeof was);
+    desktop_items();
+    for (i = 0; i < nitems; i++) {
+        for (k = 0; k < nwas && strcmp(was[k].name, items[i].name); k++)
+            ;
+        if (k < nwas) {
+            items[i].x = was[k].x, items[i].y = was[k].y;
+            continue;
+        }
+        for (cell = 0; cell < 256; cell++) {    /* (new: the first cell no icon of the old ones has) */
+            int per = (desk->h - 8) / CELL_H, x, y;
+            if (per < 1)
+                per = 1;
+            x = 8 + (cell / per) * CELL_W, y = 8 + (cell % per) * CELL_H;
+            for (k = 0; k < nitems && (k == i || abs(items[k].x - x) >= CELL_W || abs(items[k].y - y) >= CELL_H); k++)
+                ;
+            if (k == nitems) {
+                items[i].x = x, items[i].y = y;
+                break;
+            }
+        }
+    }
+    chosen = -1;
+    drive_item = -1;
+    gui_damage(area);
+    say("desktop", "drives");
+}
+
+static void drive_popup(int i, int x, int y)
+{
+    struct drv_list l;
+    const struct glos_sys_drive *d;
+    memset(&l, 0, sizeof l);
+    drv_read(&l);
+    d = drv_at(&l, items[i].what[0]);
+    if (!drive_menu)
+        drive_menu = gui_menu_new();
+    gui_menu_clear(drive_menu);
+    gui_menu_item(drive_menu, GUI_T("&Open"), D_OPEN, NULL);
+    if (drv_can_put_away(d)) {
+        gui_menu_sep(drive_menu);
+        gui_menu_item(drive_menu, drv_ejectable(d) ? GUI_T("E&ject") : GUI_T("&Unmount"), D_EJECT, NULL);
+    }
+    drive_item = i;
+    gui_popup_menu(desk, drive_menu, x, y);
+}
+
+static void desk_command(struct gui_window *w, int id)
+{
+    int i = drive_item;
+    (void)w;
+    if (i < 0 || i >= nitems || items[i].kind != IC_DRIVE)
+        return;
+    if (id == D_OPEN)
+        open_item(i);
+    else if (id == D_EJECT)
+        folder_eject(desk, items[i].what[0]);  /* (its icon goes with it, if it is put away: files_drives_changed) */
+}
+
 static void open_item(int i)
 {
     if (i < 0 || i >= nitems)
@@ -399,6 +472,10 @@ static int area_event(struct gui_widget *w, struct gui_ev *e)
     case GUI_EV_PRESS:
         i = item_at(e->x - w->r.x, e->y - w->r.y);
         choose_item(i);
+        if (i >= 0 && e->button == 2 && items[i].kind == IC_DRIVE) {     /* (U7) a drive's menu */
+            drive_popup(i, e->x - w->r.x, e->y - w->r.y);
+            return 1;
+        }
         if (i >= 0 && e->clicks == 2) {
             open_item(i);
             return 1;
@@ -492,6 +569,9 @@ static void app_event(const struct glos_ev *ev)
     case GLOS_EV_FS:
         folder_changed(ev->handle);
         break;
+    case GLOS_EV_DRIVE:                         /* (U7, 2.35: the "*:" watch's) a drive came or went */
+        folder_drive_event((const struct glos_ev_drive *)ev);
+        break;
     case GLOS_EV_SETTING: {                     /* [desktop] wallpaper or its style changed: made again */
         const struct glos_ev_setting *st = (const struct glos_ev_setting *)ev;
         if (desk && !strcmp(st->section, "desktop") && !strncmp(st->key, "wallpaper", 9)) {
@@ -538,6 +618,7 @@ int main(int argc, char **argv)
         snprintf(files_home, sizeof files_home, "%s", glos_home());
     gui_on_event(app_event);
     folders_load();
+    folder_drives_start();                      /* (U7: the drives, and their comings and goings) */
     folder_slow = argc > 3 && !strcmp(argv[3], "-slowcopy");   /* (FILES -browse DIR -slowcopy: the suites') */
     if (argc > 4 && !strcmp(argv[3], "-sshdir"))               /* (FILES -browse ADDRESS -sshdir FOLDER: the key and
                                                                    the known hosts for another computer's folders) */
@@ -553,6 +634,7 @@ int main(int argc, char **argv)
         desk = gui_window_at(GUI_T("Desktop"), 0, 0, 1, 1, GUI_W_DESKTOP | GUI_W_BARE);
         desk->on_resize = desk_resized;
         desk->on_close = desk_closed;
+        desk->on_command = desk_command;        /* (U7: a drive's icon's menu) */
         area = gui_canvas(desk->root, 0, 0, area_draw, area_event);
         gui_grow(area, 1);
         gui_screen_size(&desk->w, &desk->h);

@@ -39,6 +39,10 @@ void folder_open(const char *dir);      /* its window (spatial: one a folder), o
 void browser_open(const char *dir);
 void folder_changed(unsigned watch);
 void folder_list_first(int n);          /* how many of a folder's entries are read before it is shown (the tests') */
+void folder_drives_start(void);         /* (U7, API 2.35) the drives read, and their comings and goings watched ... */
+void folder_drive_event(const struct glos_ev_drive *e);        /* ... GLOS_EV_DRIVE: Files follows them */
+int folder_eject(struct gui_window *owner, int letter);        /* Eject (or Unmount) of a removable drive: 0 done */
+void files_drives_changed(void);        /* (files.c) the drives came or went: the desktop's icons again */
 void folders_save(void);
 void folders_load(void);
 extern int folder_slow;                 /* -slowcopy, the suites': a paste waits ten seconds before each file */

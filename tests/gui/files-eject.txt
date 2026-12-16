@@ -1,0 +1,63 @@
+#host-only (the host's made-up removable drives: API 2.35's DRIVES, OPEN_FILES and FS DRIVE in tests/host/glosshim.c; the sticks' folders made by #fixture sticks)
+#fixture sticks
+# Files and removable drives (U7, docs/v1/usb-plan.md): the browser on the USB stick E: (its tree's drives A:, C:, E:,
+# F:; Eject on the toolbar, in Eject's words: the stick takes EJECT's START STOP UNIT); E:'s menu in the tree (the
+# right button), Eject: the browser goes to the boot drive's top (A:) and E: leaves the tree. F:, a card reader's card
+# (Unmount's words: no eject of its own), the File menu's Unmount: busy, Notepad holds F:\NOTES\TRIP.TXT open, and the
+# dialog says so; Close Program asks Notepad to end, the list empties, Try Again unmounts it. A stick plugged in (G:)
+# joins the tree; gone to, the toolbar's Eject. Another (H:), gone to and pulled out while written (PULLED, lost): the
+# browser leaves it for A: and the tree loses it.
+run FILES.EXE -browse E:\
+wait "E:\ - Files"
+shot stick "E:\ - Files"
+click "E:\ - Files" 40 112 right
+key j
+said FILES drive ejected E:
+wait "A:\ - Files"
+shot ejected "A:\ - Files"
+key ctrl+l
+type F:\\\n
+wait "F:\ - Files"
+shot card "F:\ - Files"
+key alt+f
+key u
+wait "The Drive Is in Use"
+said FILES drive held F: 1
+shot busy "The Drive Is in Use"
+key alt+c
+said FILES drive asked NOTEPAD.EXE to close
+said FILES drive held F: 0
+shot free "The Drive Is in Use"
+key alt+t
+gone "The Drive Is in Use"
+said FILES drive unmounted F:
+wait "A:\ - Files"
+shot unmounted "A:\ - Files"
+drive came G
+said FILES drive came G:
+shot came "A:\ - Files"
+key ctrl+l
+type G:\\\n
+wait "G:\ - Files"
+click "G:\ - Files" 337 31
+said FILES drive ejected G:
+wait "A:\ - Files"
+drive came H
+said FILES drive came H:
+key ctrl+l
+type H:\\\n
+wait "H:\ - Files"
+drive pulled H lost
+said FILES drive pulled H: lost
+wait "A:\ - Files"
+shot pulled "A:\ - Files"
+key alt+f4
+gone "A:\ - Files"
+expect FILES drive ejected E:
+expect FILES drive busy F:
+expect FILES drive unmounted F:
+expect FILES drive ejected G:
+expect SHIM drive eject E: slot=1
+expect SHIM drive unmount F: slot=3
+expect SHIM drive eject G: slot=4
+expect FILES end 
