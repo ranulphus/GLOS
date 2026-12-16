@@ -7,6 +7,7 @@
 # typed wrong and another program chosen (the form shows the other's, unmarked); Apply checks the values no field
 # shows too, and reveals the first program's memory, marked, its profile chosen again. Put right, everything is
 # applied at once. The network's and the clock's lines are the machine's: masked, as control.txt's.
+#host-only (it applies a fixed network address: on GLOS that cuts Loop A's own link to the machine)
 run CONTROL.EXE net
 wait "Control Panel"
 key alt+d home shift+end

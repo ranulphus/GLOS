@@ -28,7 +28,7 @@ key alt+a
 wait "Add"
 key home shift+end
 type .xyz\n
-wait "Add"
+wait "Add" new
 type EDIT?.EXE\n
 gone "Add"
 shot added "Control Panel"

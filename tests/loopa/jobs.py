@@ -18392,10 +18392,18 @@ class GuiDriver:
                 # once, takes no notice of N)
                 count = int(args[1]) if len(args) > 1 and args[1].isdigit() else 0
                 floor = getattr(self, "run_floor", 0) if getattr(self, "fresh_wait", False) else 0
-                self.fresh_wait = False
-                shown = lambda d: sum(1 for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar"
-                                      and w["id"] > floor)
-                if not self.until(lambda d: shown(d) == count if count else shown(d) >= 1, 120):
+                if len(args) > 1 and args[1] == "new":  # wait "TITLE" new: one newer than the last wait's (an app's
+                    floor = max(floor, getattr(self, "wait_id", 0))     # second prompt of the same title, the first
+                self.fresh_wait = False                                 # perhaps not yet gone)
+                seen = []
+                def shown(d):
+                    ids = [w["id"] for w in d["win"] if w["shown"] and w["title"] == args[0] and w["kind"] != "bar"
+                           and w["id"] > floor]
+                    seen[:] = ids
+                    return len(ids)
+                if self.until(lambda d: shown(d) == count if count else shown(d) >= 1, 120):
+                    self.wait_id = max(seen) if seen else 0
+                else:
                     self.bad.append("wait-%d" % n)
                     if floor and self.window(args[0]):
                         self.notes.append("wait-%d: only a window %r from before the run" % (n, args[0]))
