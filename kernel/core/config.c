@@ -595,6 +595,12 @@ static void wc_config(void)
                                        || card->device == 0x5157      /* (... and the Radeon 7500 LE, the same day) */
                                        || card->device == 0x5B63      /* (... and the Radeon X550, RV370, bench F:
                                                    65 -> 1,286 MB/s, nothing wrong, 2026-11-25) */
+                                       || (card->device >= 0x4150 && card->device <= 0x4156)  /* (... and the
+                                                   RV350s, RetroGPU's radeon.h: the 9600/9550s and FireGL T2s, and the
+                                                   Mobility 9600s below; checked on t42pro's Mobility 9600, 1002:4E50,
+                                                   by DOS-GL, 2026-12-16: DWC read back exact both ways, dword stores
+                                                   52 -> 176 MB/s, a 640x480 frame 11.6 -> 3.4 ms) */
+                                       || (card->device >= 0x4E50 && card->device <= 0x4E56 && card->device != 0x4E55)
                                        || card->device == 0x5961))    /* (... and the Radeon 9200, RV280, bench B,
                                                    DOS-GL 2026-12-06: its transform engine's draws, written into the
                                                    card's memory, 50 -> 12 us of CPU each; Fifth Wheel FW1 on the engine
