@@ -7,6 +7,12 @@
 #include "rg/device.h"
 #include "types.h"
 
+/* A family whose engine can't leave a mono picture's clear bits alone (the ViRGE's transparent expansion, broken by
+   X.org's account): its rg_device.flags say so, and the CPU draws those (DOS-GL's HAL, 2026-12-16). */
+#ifndef RG_DEV_NO_MONO_TRANSPARENT
+#define RG_DEV_NO_MONO_TRANSPARENT 2u
+#endif
+
 /* The desktop's screen as GLOS has it set: what a family's attach is given (no BIOS, no mode set, no PCI writes:
    the mode is GLOS's, the card already found). */
 struct gfx_attach {

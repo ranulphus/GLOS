@@ -45,7 +45,8 @@ int kmod_wait_read(u32 ms);                     /* (K4) the pack read: 0, or -1 
 void kmod_sound_done(void);                     /* (K4) the mixer's turn over: the pack let go once the network's is */
 struct bootinfo;
 const struct bootinfo *boot_info(void);
-const void *kmod_ops(u8 kind);                  /* (K5) the first linked driver of a kind's ops, or 0 */         /* (K4) the start's bootinfo, a driver's (its layout the loader's) */
+const void *kmod_ops(u8 kind);
+int kmod_gfx_over(void);                        /* (K5) 1 once the graphics modules have had their turn */                  /* (K5) the first linked driver of a kind's ops, or 0 */         /* (K4) the start's bootinfo, a driver's (its layout the loader's) */
 void kmod_done(void);                           /* the start's choices made: the pack let go (unless still wanted) */
 void kmod_net_later(int selftest);              /* main.c: the loadable network cards' turn, in kmod's thread */
 int kmod_net_pending(void);                     /* ... still to come: a card may yet be claimed */

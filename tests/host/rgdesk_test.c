@@ -84,10 +84,15 @@ static void d_image(int x, int y, int w, int h, const void *px, int stride)
     calls[3]++;
     sw_image(&s, x, y, w, h, px, stride);
 }
+static unsigned long transparent_while_refused;
+static rg_device fake;
+
 static void d_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
 {
     sw_surf s = clipped();
     calls[4]++;
+    if ((flags & RG_MONO_TRANSPARENT) && (fake.flags & RG_DEV_NO_MONO_TRANSPARENT))
+        transparent_while_refused++;
     sw_mono(&s, x, y, w, h, bits, stride, fg, bg, flags & RG_MONO_TRANSPARENT);
 }
 static int d_sync(void)
@@ -96,8 +101,6 @@ static int d_sync(void)
     synced = 1;
     return 0;
 }
-
-static rg_device fake;
 
 /* One in `one_in` of the device's hooks taken away for an operation (a family without it): the adapter must say no
    and gfx.c's software draw it. */
@@ -228,8 +231,11 @@ int main(void)
     fake.target = d_target, fake.clip = d_clip, fake.sync = d_sync;
     for (fi = 0; fi < 4; fi++) {
         memcpy(before, calls, sizeof before);
+        fake.flags = 0;
         fail |= run(fi, 0);
         fail |= run(fi, 7);
+        fake.flags = RG_DEV_NO_MONO_TRANSPARENT;   /* (a ViRGE's: the CPU draws transparent ones) */
+        fail |= run(fi, 0);
         if (calls[0] == before[0] || calls[1] == before[1] || calls[2] == before[2] || calls[3] == before[3] ||
             calls[4] == before[4]) {
             printf("rgdesk_test: FAIL at %s bits: a hook never used (fill %lu copy %lu from %lu image %lu mono %lu)\n",
@@ -237,6 +243,10 @@ int main(void)
                    calls[4] - before[4]);
             fail = 1;
         }
+    }
+    if (transparent_while_refused) {
+        printf("rgdesk_test: FAIL %lu transparent monos sent to a device that refuses them\n", transparent_while_refused);
+        fail = 1;
     }
     if (!synced) {
         printf("rgdesk_test: FAIL the engine's work not synced at the end\n");

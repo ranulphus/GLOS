@@ -122,7 +122,7 @@ static int try_file(const char *path, u32 stamp)
 
 static const struct bootinfo *boot;
 static volatile u8 net_later, net_selftest, net_tried;
-static volatile u8 pack_read, net_done, sound_done;    /* (K4: the pack let go once both kinds have had their turn) */
+static volatile u8 pack_read, net_done, sound_done, gfx_done;    /* (K4: the pack let go once both kinds have had their turn) */
 
 static void read_pack(const struct bootinfo *bi);
 
@@ -138,6 +138,7 @@ static void runner(void *arg)
     if (pack && kmod_probe(KMOD_GFX) == 0)     /* (K5: the PC's own card family's 2D, linked and kept; its start
                                                    looks at PCI ids alone: gfxmod.h) */
         kprintf("GLOS-KMOD gfx family linked\n");
+    gfx_done = 1;
     if (net_later) {
         if (nic_probe_own() == 0)
             net_card_late(net_selftest);
@@ -167,6 +168,8 @@ void kmod_sound_done(void)
 }
 
 const struct bootinfo *boot_info(void) { return vm.bi; }
+
+int kmod_gfx_over(void) { return gfx_done; }
 
 /* (K5) The first linked driver of a kind's ops (a KMOD_GFX module's struct gfx_mod), or 0. */
 const void *kmod_ops(u8 kind)

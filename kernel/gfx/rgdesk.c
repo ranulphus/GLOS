@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "gfxmod.h"
+
 #ifndef RGDESK_HOST_TEST
 #include "kmod.h"
 #include "kprintf.h"
@@ -91,7 +92,7 @@ static int r_mono(struct gfx_surface *s, const struct gfx_rect *r, int x, int y,
                   unsigned stride, unsigned fg, unsigned bg)
 {
     rg_surface t;
-    if (surf(s, &t) != 0 || !dev->mono)
+    if (surf(s, &t) != 0 || !dev->mono || (bg == GFX_NONE && (dev->flags & RG_DEV_NO_MONO_TRANSPARENT)))
         return 0;
     aim(&t, r);                                 /* (the picture whole at (x, y), clipped to r: what gfx.c wants) */
     dev->mono(x, y, w, h, bits, (int)stride, fg, bg == GFX_NONE ? 0 : bg, bg == GFX_NONE ? RG_MONO_TRANSPARENT : 0);
@@ -115,13 +116,19 @@ int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
     struct gfx_attach a;
     const rg_device *d;
     rgdesk_down();
-    if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach)
+    if (!(mod = kmod_ops(KMOD_GFX)) || mod->size < sizeof *mod || !mod->attach) {
+        if (!kmod_gfx_over())                   /* (a mode set before the pack's graphics turn: said, not waited
+                                                   for, a mode set's context may be a trap's; the next one attaches) */
+            kprintf("GLOS-DISPLAY 2d not yet: the drivers' pack not read, the CPU draws until the next mode set\n");
+        mod = 0;
         return 0;
+    }
     memset(&a, 0, sizeof a);
     a.size = sizeof a;
     a.phys = phys, a.fb = f, a.pitch = pitch, a.width = width, a.height = height, a.bpp = bpp;
     if (!(d = mod->attach(&a))) {
         kprintf("GLOS-DISPLAY 2d attach refused: the CPU draws\n");
+        mod = 0;                                /* (nothing attached: nothing to detach) */
         return 0;
     }
     rgdesk_use(d, f, pitch * height);
