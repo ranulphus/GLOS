@@ -188,6 +188,9 @@ int fat_rmdir(struct fat_vol *v, const char *path);
 int fat_rename(struct fat_vol *v, const char *from, const char *to);
 int fat_setattr(struct fat_vol *v, const char *path, unsigned char attr);
 int fat_settime(struct fat_vol *v, const char *path, unsigned short date, unsigned short time);
+/* ... the same, an entry by its slot (dir, index: an open file's, struct fat_file's) */
+int fat_entry_settime(struct fat_vol *v, unsigned long dir, unsigned long index, unsigned short date,
+                      unsigned short time);
 /* The short name Windows 9x would give `name` in folder `dir` (its first cluster; 0 the root): 11 bytes, the
    code page's. 0 and *lfn whether the name needs long-name entries; an error. */
 int fat_short_name(struct fat_vol *v, unsigned long dir, const char *name, unsigned char out[11], int *lfn);
