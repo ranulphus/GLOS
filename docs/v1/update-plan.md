@@ -67,7 +67,7 @@ downloaded into UPDATE\<version>\ with MANIFEST.TXT, MANIFEST.SIG and STAGED.TXT
 list in update.c's own(), release.py's the same) is refused whole; a file that isn't the manifest's is removed and the
 download fails. `tools/update/release.py make | latest | verify` builds a release from the install's own file list
 (tools/floppy/install.py's glos_files, the PC's own left out) and signs it with PKG's key form. Loop A apps' update
-case (APPS_ONLY=update). Installing at the start is UP2.
+case (PKG_ONLY=update, in the pkg suite: its signing wants the host's Python). Installing at the start is UP2.
 
 ## 4. Stages (updates first)
 

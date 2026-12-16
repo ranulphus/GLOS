@@ -1057,7 +1057,7 @@ loopa-gdbprog: all build/dj/GDBME.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py gdb -j $(JOBS)
 # glos key, type and mouse (M5 A4) against the same input from Loop A's --keys.
 # GLOS apps (M6 step A): APPTESTs at once, beside a spinning one, a session and a crash.
-loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE build/apps/UPDATE.EXE check-deps
+loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py apps -j $(JOBS)
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
@@ -1198,8 +1198,8 @@ loopa-qemu-serial: all apps build/ow/dos/SERECHO.EXE
 loopa-vnc: all apps check-deps
 	$(Q)python3 tests/loopa/jobs.py vnc -j $(JOBS)
 # M10 step E: packages from a signed source on the host (tools/pkg), and FreeDOS's.
-loopa-pkg: all build/apps/PKG.EXE build/host/mkcerts build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB dos-tests \
-           check-deps
+loopa-pkg: all build/apps/PKG.EXE build/apps/UPDATE.EXE build/host/mkcerts build/glos/CERTS.DAT \
+           build/glos/KEYS/PKG/GLOS.PUB dos-tests check-deps
 	$(Q)python3 tests/loopa/jobs.py pkg -j $(JOBS)
 # M10 step D: the terminal's ssh, sftp and ssh-keygen against OpenSSH in a container (tests/sshd).
 loopa-sshc: all build/apps/TERM.EXE build/apps/FILES.EXE build/apps/DISKS.EXE check-deps     # (and SSH_EXES: below)

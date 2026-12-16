@@ -23300,7 +23300,18 @@ def main():
         return 0 if all(r[1] for r in matrix(vnc_case, cases, a.jobs)) else 1
     if a.suite == "pkg":
         cases = [c for c in PKG_CASES if not a.profile or c[0] in a.profile]
-        return 0 if all(r[1] for r in matrix(pkg_case, cases, a.jobs)) else 1
+        # (an update's release is signed as a package is, by tools/pkg/pkg.py with the cryptography module: the host's
+        # Python, not the dev container's, so this suite runs here even in a remote gate: merge-gate.sh HERE_SUITES)
+        reps = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        only = os.environ.get("PKG_ONLY", "")   # (PKG_ONLY=pkg, update or upinstall: that part alone)
+        res = []
+        if only in ("", "pkg"):
+            res += matrix(pkg_case, cases, a.jobs)
+        if only in ("", "update"):              # an update checked, downloaded, and the service (UP1, UP4)
+            res += matrix(update_case, reps, a.jobs)
+        if only in ("", "upinstall"):           # ... and installed at the start, a kernel kept or rolled back (UP2)
+            res += matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)
+        return 0 if all(r[1] for r in res) else 1
     if a.suite == "sshc":
         cases = [c for c in SSHC_CASES if not a.profile or c[0] in a.profile]
         progs = [c for c in (("bf6", "ne2kpci"), ("486dx2", "ne2k")) if not a.profile or c[0] in a.profile]
@@ -23464,14 +23475,8 @@ def main():
         reps = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
         if os.environ.get("APPS_ONLY") == "report":     # (APPS_ONLY=report: REPORT's cases alone)
             return 0 if all(r[1] for r in matrix(report_case, reps, a.jobs)) else 1
-        if os.environ.get("APPS_ONLY") == "update":     # (APPS_ONLY=update: UPDATE's cases alone)
-            return 0 if all(r[1] for r in matrix(update_case, reps, a.jobs)) else 1
-        if os.environ.get("APPS_ONLY") == "upinstall":  # (APPS_ONLY=upinstall: UP2's install at the start)
-            return 0 if all(r[1] for r in matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)) else 1
         res = matrix(apps_case, cases, a.jobs)
         res += matrix(report_case, reps, a.jobs)        # ... and a report sent by hand (update-plan.md 5)
-        res += matrix(update_case, reps, a.jobs)        # ... and an update checked and downloaded (UP1)
-        res += matrix(upinstall_case, [c for c in reps if c[0] == "bf6"], a.jobs)  # ... and installed (UP2)
         res += matrix(apps_run, [(p, b) for p in a.profile or PROFILES for b in a.boot or ["default"]], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "m5exit":
