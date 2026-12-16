@@ -3274,3 +3274,159 @@ start lines' count (140 to 144).
 - **The read-only view's italic** stays as it was (the plan's own choice).
 - **No Loop A** was run (the task's rule): owed to the gate, controls-styles.txt in the native suite (CONTROLS is in
   NATIVE_APPS) and pdf*.txt.
+
+## As built (R2, 2026-12-16)
+
+Step R2 on branch rtext-r2 (from fonts-r1: main with gate8's work and R1). The rich-text document, its undo and its
+file; no widget, no layout (R3, R4). sdk/gui/rtext.c (new, 1,424 lines: the document, its changes and their undo),
+rtfile.c (new, 1,077: GRT and text), rtint.h (new, 120: the document's insides, for the two and for R3's layout);
+include/glos/gui.h's "rich-text document" part; Makefile (the headers as the toolkit's dependencies); docs/v1/grt.md
+(new: the file format); docs/v1/toolkit-2.md, "Rich text documents".
+
+**The API** (exports.list 1.0 by `mkshlib.py --append-exports`, 612 slots, was 584; abi.txt by `--write-abi`, 56
+structures, was 52; `mkshlib.py --check` PASS; no new import):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_rtext` | (opaque) abi.txt's `struct gui_rtext opaque` |
+| `struct gui_rformat { size; set; family; px; flags; rgb; back; link; }`: `set` (`GUI_RF_`) names what is given; read, all; `link` reserved for R7 (`GUI_RF_LINK` refused until then) | (app's) frozen, its size first (less: refused) |
+| `struct gui_rpara { size; set; kind; list; depth; start; align; left, right, first; before, after; line; ntabs; tabs[GUI_RTABS]; }` (`GUI_RP_`, `GUI_RL_`, `GUI_RA_`, `GUI_RTABS` 32, `GUI_RLEN_MAX` 4000) | (app's) frozen, its size first |
+| `struct gui_rpic { size; type; data; len; w, h; show_w, show_h; px; }`: given, copied; read, the document's own (good until it next changes) | (app's) frozen, its size first |
+| `gui_rtext_new`, `_free`, `_length`, `_read`, `_text`, `_paras`, `_para_start`, `_para_of` | (new function) each |
+| `gui_rtext_insert(d, at, text, n, f)`, `_delete(d, from, to)`, `_picture(d, at, p)`, `_get_picture`, `_picture_size(d, at, w, h)` | (new function) each |
+| `gui_rtext_format(d, from, to, f)`, `_get_format(d, from, to, out, &mixed)`, `_para`, `_get_para`, `_run(d, at, &end, out)` | (new function) each |
+| `gui_rtext_copy(d, from, to)`, `_paste(d, at, src)` | (new function) each |
+| `gui_rtext_undo(d)` (its `gui_undo`), `_begin(d, name)`, `_end`, `_changes`, `_state`, `_watch(d, fn, ctx)` | (new function) each |
+| `gui_rtext_load(d, bytes, n, format, err, room)`, `_save(d, format, &n)`; `GUI_RT_GRT`, `GUI_RT_TEXT` (`GUI_RT_RTF` named for R5) | (new function) each |
+
+28 functions. Every change returns 0 or -1; a refusal (a range or value it can't have, no memory) leaves the
+document as it was: the change's record and every room it needs are made before anything moves. (Only when the
+history itself can't grow is a change kept without its step: gui_undo's own rule, and code.c's.)
+
+**The document** (rtint.h):
+- **The text** is a piece table (piece.h, unchanged); a paragraph is one of its lines. Offsets are bytes on
+  characters' boundaries; an offset inside a character, text that isn't UTF-8 (overlong forms and surrogates too) or
+  holds a NUL is refused.
+- **Formats are interned** in the document, counted: a run, a paragraph and an undo record hold a pointer, so two
+  formats are the same when the pointers are, and a run of the same format as its neighbour is joined at once.
+- **Runs** cover the text and one byte more: **the document's end**, a paragraph mark of its own (what is typed into
+  an empty last paragraph; an empty document's typing format). Every '\n' has a format too: Word's paragraph mark,
+  what is typed into the paragraph while it is empty. Runs are sorted by where they start (a binary search finds
+  one; an edit moves those after it).
+- **Typing's format:** the character before's, at a paragraph's start the one after's (an empty paragraph's: its
+  '\n''s), without a picture. `gui_rtext_insert`'s `f`, given, goes over it (R4's "what is typed next").
+- **Paragraphs** keep a format pointer each. Text with '\n's put in makes paragraphs in the format of the one it
+  lands in. A delete across paragraphs joins them in the first one's format, or the last one's when the first went
+  whole (deleting an empty paragraph before a heading leaves the heading). A paste keeps the pasted paragraphs'
+  formats but for the first (only at a paragraph's start) and the last (which joins the paragraph it lands in).
+- **Pictures** are counted records (type, bytes, size, size shown, pixels if given; the bytes and pixels counted blobs
+  that a picture shown at another size shares) named by a U+FFFC's format. A picture lives while a format names it:
+  in the text, in the undo, in another document it was pasted into.
+- **`gui_rtext_watch`** says after each change, undone and redone ones too, which paragraphs were remade (`para`,
+  `gone`, `made`): R3's incremental layout lays those out again.
+
+**The undo** (the toolkit's `gui_undo` fitted; nothing of the document's own):
+- **A change is an operation** of three kinds, each done and undone by the same primitives: a splice (bytes put in or
+  taken out: the bytes, their runs, the formats of the paragraphs they touch while they are there and the one
+  paragraph's format while they aren't), runs (a range's old and new runs: formats, the end's included, and a
+  picture's size) and paragraphs (old and new formats). A step of the history is a list of operations.
+- **Typing a word is one step:** a character typed is pushed with a merge key; gui_undo folds it into the step before
+  when that step's key is the same within its second, and the document's merge folds it when it goes on where the
+  last splice stopped, unless a word begins after a space (so "hello world" is "hello " and "world"). '\n' is a space
+  there. Backspace and Delete fold their characters alike, without the word rule (code.c's way). A pause longer than
+  gui_undo's second begins a new step even inside a word.
+- **`gui_rtext_begin(d, name)` and `_end`** gather the changes between into one step (nested: the outer one's name). A
+  group whose last change is a character typed takes typing's key, so typing over a choice (the delete and the
+  character) and the typing after it are one step.
+- **`gui_rtext_state`:** each change is given a new number; undo gives back the step's state before, redo its state
+  after. Modified is `state != saved` (R4's `_modified` and `_saved`). `gui_rtext_changes` counts every change.
+- A load clears the history (a new start, as `gui_undo_clear` says).
+
+**GRT** (docs/v1/grt.md): `GRT 1`, a comment, `base` (the format the marks are told against: the one the file had
+while text still has it, else the one most bytes have, so the base, and the lines, don't change with an edit), the lines
+a later version wrote, a line a paragraph (`p`, its format's attributes as `key=value` where not the default, `|`, its
+text with `{...}` marks where the format changes, `{}` the base again, `{{` and `{#n}` escapes; the format at the line's
+end is the paragraph's end's), then the pictures (`picture N type= size= shown= bytes=` and base64 lines, numbered as
+the text first names them, one block for a picture named twice). Colours by the role's name or `#rrggbb`. What a later
+version adds is kept (an attribute with its format, paragraph or picture; a line with its continuation lines) and
+written back; a value out of this version's ranges, another major version, a picture named and not given, a picture's
+format on anything but U+FFFC or on a paragraph's end: the file is refused whole with the line and the reason, the
+document as it was. Saved, loaded and saved again: the same bytes.
+
+**Tests** (tests/host/rtext_test.c, in `make host-test`; `rtext_test doc` runs the document's part alone):
+- **Fixed cases:** an empty document; inserts and deletes across runs and paragraphs; formats split, joined, a format
+  already there (no change, no step); typing's format by a bold '\n'; raised and lowered; `get_format`'s mixed bits
+  ('\n's not counted); paragraphs touched by a range; the join's two rules and their undo; the first line held to the
+  left edge; 25 refusals (a character cut, not UTF-8, a NUL, surrogates, overlong, ranges, each field out of range, a
+  size too small, a link); a word typed one step, a burst broken by a pause, Backspace and Delete folded, a nested
+  group typed into, an empty group; Delete and Backspace over empty paragraphs of five formats, undone and redone;
+  pictures (read, shown smaller, deleted and back, typed after); copy and paste (at a paragraph's start, inside one,
+  into the same document: one picture named twice in GRT); GRT exactly (an empty document byte for byte, every format
+  and paragraph attribute, Unicode to four bytes, each escape); a later version's GRT (a byte order mark, CR LF, a
+  base with a highlight and a flag, attributes and a line and its continuation kept, a quoted value with `|` and `}`, a
+  jpeg picture renumbered, written back and loaded again the same); 26 wrong files, each refused with its line and
+  reason, the document unchanged; text in and out.
+- **The fuzz:** 12 seeds of 400 operations (typing at the last place or anywhere, a few characters, with a format;
+  deletes, Backspace and Delete; formats; paragraph formats; pictures; pictures shown at other sizes; a copy of a
+  range pasted; groups of two or three; pauses; undo bursts with some redone), each checked against a reference model
+  that shares nothing with rtext.c (a byte array with a format a byte, a paragraph array, the rules written again
+  from the header): the text, every byte's format and the end's, every picture, every paragraph's start and format,
+  the runs sorted and joined. Each undo and redo must land on a state of the model's history (by `gui_rtext_state`)
+  and be that state; all undone is the empty document, all redone the last; a GRT round trip every 37 operations and
+  at the end (the model's again, and the same bytes saved again); at the end, with the history cleared, every
+  format's count is the runs' and paragraphs' that hold it.
+- **8,503 checks** (rtext_test's 8,743 with R1's; the document's part 0.07 s on the host), clean under AddressSanitizer
+  (32 bits, the test's own build) and, built 64-bit, under LeakSanitizer (which 32-bit libasan doesn't run: a leak
+  planted in a picture's bytes was caught there, 594 allocations).
+- **What the tests found:** the fixed cases found that a Backspace burst folded across a '\n' kept its last
+  character's paragraph (undo then wrote paragraphs past the array's end: AddressSanitizer's negative memmove); fixed
+  (the joined splice takes the first's paragraph). The fuzz found nothing in the code as it then was. Checked that the
+  tests bite, each change below put in and the tests run: runs not joined, a join always in the first's format, no
+  word rule, a paste's first paragraph always the target's, the Delete fold keeping its first format, GRT's base
+  always the default, a trailing space not escaped, typing always the character before's, a copy's end the last
+  byte's format: each fails. The fuzz alone caught the paste's and typing's (the fixed cases then grew a check of
+  typing's); the Delete fold's was caught by neither until the fixed case over empty paragraphs was added.
+
+**Sizes** (against fonts-r1's build in /srv/bulk/wt-glos-r1): GUI.SHL's code 583,648 to 622,096 bytes (+38,448:
+rtext.o 18.4 KB, rtfile.o 19.4 KB, of which some 3.4 KB are their messages and names; built -O2 as every file of the
+toolkit is, -Os would make them 13.7 and 13.4 KB), its data 2,592 to 2,624, its bss 41,504 unchanged; the file 586,304
+to 624,784 (+38,480). No app uses the document yet, so no static program links rtext.o or rtfile.o.
+
+**Pictures** (`make gui-goldens`, against fonts-r1's run in /srv/bulk/wt-glos-r1; 3,018 each): 3,009 byte for byte the
+same; files.txt's `fm-details` 3 and grip.txt's 6 differ by their files' times (as R1's did). R2 has no widget: no
+picture changed.
+
+**What the plan got wrong or left open:**
+
+- **"Family, size in points (6-72)":** pixels to the em, 4 to 180, as R1 made styles' sizes; so are indents and
+  spacing (pixels at 100%), not points.
+- **The paragraph's `kind`:** the plan's had gui_rdoc's BULLET and NUMBER among the kinds. A list is `list`
+  (`GUI_RL_`: bullet, 1. a. A. i. I.) beside the kind, so a heading can be numbered, with `start` (a number to begin
+  at: RTF's `\pnstart` in R5); the kind is PARA, HEAD1-3, QUOTE or CODE.
+- **"Line spacing (1, 1.5, 2)":** per cent, 50 to 500.
+- **Tab stops:** the plan's `gui_rpara` had none; 32 (RichEdit's most), left stops only.
+- **"A picture ... with its pixels and its shown size in a side table" and GRT's "pictures as base64 PNG":** the
+  toolkit has no decoder or encoder (picture.c's header: stb_image is the apps', picfile.c). A picture is its file's
+  bytes and their type (what GRT and RTF's `\pngblip`/`\jpegblip` carry), its size and its size shown, and its pixels
+  only if the app gives them; GRT keeps any type. Who decodes a loaded picture for drawing (an app's hook, or a PNG
+  reader in the toolkit over loader/inflate.c) and who encodes a pasted bitmap (`gui_richedit_picture(w, px, pw, ph)`
+  in the plan needs one) is R7's question.
+- **The undo's record:** the plan's "(offset, the bytes taken with their runs, the bytes put)" also needs the
+  paragraphs' formats (a join loses one, and Enter's split must come back the same), and format, paragraph and picture
+  size changes are records of their own. gui_undo fitted as it is: its key and merge for typing, its second for a
+  burst; the word rule is the merge's.
+- **Added to the plan's calls:** `gui_rtext_copy` and `_paste` (the clipboard's path, R4, and what the undo needed
+  anyway: a range with its formats), `_begin` and `_end` (R4's typing over a choice, paste over one, Enter on an empty
+  list item), `_state` (Modified gone when undone back to the save), `_watch` (R3: which paragraphs to lay out again,
+  undo's too), `_run`, `_para_start`, `_para_of`, `_read` and `_text` (R3's layout and the tests'), `_get_picture`
+  and `_picture_size`. `GUI_RT_TEXT` is here (UTF-8; the DOS code page is R6's); RTF stays R5's.
+- **What an empty paragraph types in:** the plan didn't say; each '\n' and the document's end have a format (above).
+- **Enter at a paragraph's end** puts a '\n' in typing's format, and the paragraph after it keeps the old '\n''s:
+  typing on there takes that one's (Word copies the format to the new mark). R4's editor keeps the format typed before
+  Enter for what is typed next.
+- **Cost:** the plan's "1,800 lines, 22 KB" for the document, its undo and GRT: 2,621 lines, 37.8 KB (above).
+- **Not measured on a 486** (no bench or Loop A in this step): finding an offset's paragraph (`pt_line_of`) reads the
+  piece it is in from that piece's start, and a loaded document is one piece, so an edit near the end of a 300 KB
+  document reads up to 300 KB to find its paragraph (milliseconds on a 486DX2). R3 measures typing on the 486 bench
+  first; cutting a loaded text into pieces of a few KB (piece.c) or keeping the paragraphs' offsets bounds it.
+- **No Loop A** was run (the task's rule): R2 has no widget and no app uses it yet.

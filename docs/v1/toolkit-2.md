@@ -1142,3 +1142,47 @@ OFL's reserved names, and the toolkit calls them by GLOS's) at any size, rasteri
   ...). The PDF Viewer's stand-ins are these. Any thread (read under the C library's lock).
 - **The window's thread's,** as `gui_font` is: a task draws with `gui_font_get`'s fonts.
 - **The bitmap faces stay the UI's own fonts.** Scaled ones are for styles and documents (Write, R4-R6).
+
+## Rich text documents (2026-12-16: the parity plan's item 1, step R2)
+
+An editable rich-text document, `struct gui_rtext` (opaque; include/glos/gui.h's "rich-text document" part;
+sdk/gui/rtext.c, rtfile.c, rtint.h): Write's and the rich-text editor's (R4). The document alone: no widget, no layout
+(R3 lays it out). The parity plan's As built (R2) says what was decided on the way.
+
+- **The text:** UTF-8 in a piece table (piece.h, the code editor's); a paragraph ends with '\n', the last with the
+  document's end. Offsets are bytes on characters' boundaries: an offset inside a character, a text that isn't UTF-8
+  or holds a NUL, is refused (-1), and the document is as it was.
+- **Character formats** (`struct gui_rformat`, the app's, its size first): family (`GUI_FAMILY_`), size in pixels
+  (4 to 180), bold, italic, underline, strike, raised, lowered (`GUI_RF_`), colour and highlight (a theme role,
+  `GUI_STYLE_ROLE`, or 00RRGGBBh; highlight `GFX_NONE` for none), a link (R7, reserved). Given, only the fields `set`
+  names are applied; read, every field. Each byte has one, kept as runs; so has each paragraph's '\n' (what is typed
+  into the paragraph while it is empty) and the document's end (what is typed into an empty last paragraph).
+- **What is typed** at an offset takes the format of the character before it, at a paragraph's start the one after it
+  (a picture's left out); `gui_rtext_insert`'s format, if given, goes over that (R4's "what is typed next").
+- **Paragraph formats** (`struct gui_rpara`, the app's, its size first): kind (`GUI_RB_PARA`, `_HEAD1`-`3`, `_QUOTE`,
+  `_CODE`), list marks (`GUI_RL_`: bullet, 1. a. A. i. I.), depth, a numbered list's start, alignment (`GUI_RA_`),
+  indents (left, right, first line; pixels), space before and after, line spacing (per cent), up to 32 tab stops.
+  `gui_rtext_para` applies one to the paragraphs a range touches. Deleting across paragraphs joins them in the first
+  one's format, or in the last one's when the first went whole; text with '\n's put in makes paragraphs in the format
+  of the one it lands in; a pasted document's paragraphs keep theirs (its first only at a paragraph's start; its last
+  joins the paragraph it lands in).
+- **Pictures:** each a U+FFFC whose format names a picture (`struct gui_rpic`: its file's bytes and their type, its
+  pixels' size, its size shown, its pixels if the app decoded them). The document neither decodes nor encodes them.
+  `gui_rtext_picture` puts one in, `_get_picture` reads it, `_picture_size` shows it at another size.
+- **A toolbar's state:** `gui_rtext_get_format(d, from, to, &f, &mixed)` (what is typed at `from`, or the range's
+  first character's format and the `GUI_RF_` bits that differ in it, its '\n's not counted), `gui_rtext_get_para`.
+- **R3's layout:** `gui_rtext_run` (the run an offset is in, its format), `gui_rtext_para_start`, `_para_of`,
+  `_read`; `gui_rtext_watch` says after each change which paragraphs were remade (`para`, `gone`, `made`).
+- **Copy and paste:** `gui_rtext_copy(d, from, to)` is a document of a range (formats, paragraphs, pictures shared);
+  `gui_rtext_paste(d, at, src)` puts one in. The clipboard's GLOS rich text is a copy saved as GRT (R4).
+- **Undo:** every change is a step of the document's history, the toolkit's (`gui_rtext_undo`: `gui_undo`, `gui_redo`,
+  `gui_undo_commands`, `gui_undo_list`). A character typed is folded into the step before while it goes on from where
+  that stopped within gui_undo's second, until a word begins after a space (typing a word is one step); Backspace and
+  Delete alike. `gui_rtext_begin(d, name)` and `_end` make the changes between one step (typing over a choice: the
+  delete and the character, and the typing after it goes into it). `gui_rtext_changes` counts every change;
+  `gui_rtext_state` is a number for the document's content that undo and redo bring back (saved == now: not modified).
+- **Files:** `gui_rtext_save(d, GUI_RT_GRT, &n)` and `gui_rtext_load(d, bytes, n, GUI_RT_GRT, err, room)`: GLOS rich
+  text (docs/v1/grt.md), exactly back; `GUI_RT_TEXT`, UTF-8 text (in: CR LF and CR as '\n', what isn't UTF-8 as
+  U+FFFD); RTF is R5's. A load replaces the document and clears its undo; a wrong file is refused whole, saying why
+  and on which line, and leaves the document as it was.
+- **The window's thread's,** as the widgets are.
