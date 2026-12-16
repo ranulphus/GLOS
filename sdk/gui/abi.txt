@@ -419,6 +419,36 @@ struct gui_table frozen 44
     del                     36     4
     ctx                     40     4
 
+struct ttf frozen 84
+    d                        0     4
+    n                        4     4
+    glyf                     8     4
+    glyf_len                12     4
+    loca                    16     4
+    loca_len                20     4
+    hmtx                    24     4
+    hmtx_len                28     4
+    map_unicode             32     4
+    map_symbol              36     4
+    map_mac                 40     4
+    len_unicode             44     4
+    len_symbol              48     4
+    len_mac                 52     4
+    glyphs                  56     4
+    long_loca               60     4
+    advances                64     4
+    em                      68     4
+    ascent                  72     4
+    descent                 76     4
+    gap                     80     4
+
+struct ttf_sink frozen 20
+    move                     0     4
+    line                     4     4
+    curve                    8     4
+    ctx                     12     4
+    cubic                   16     4
+
 struct gui_node opaque
 
 struct gui_dir opaque

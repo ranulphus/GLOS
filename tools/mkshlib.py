@@ -4,7 +4,7 @@ and the library itself, GUI.SHL, and its stub's tables (2.1, 3.2, 4.3, 5.2 and 7
 
   mkshlib.py --check            the tree against sdk/gui/exports.list, imports.list and abi.txt: a line for each
                                 problem, exit 1 if there is one
-  mkshlib.py --append-exports   gui.h's, gfx.h's and cp.h's new public functions and variables appended to
+  mkshlib.py --append-exports   gui.h's, gfx.h's, cp.h's and ttf.h's new public functions and variables appended to
                                 exports.list (functions first, each header's in its order), never reordered
   mkshlib.py --append-imports   the toolkit's new imports appended to imports.list (from its built objects:
                                 build/sdk/libgui.a and libglos.a's gfx and cp members; `make apps` first)
@@ -41,9 +41,9 @@ Options:
   --shl FILE         (--link) the library (default ROOT/build/sdk/GUI.SHL; FILE's .COF and .map beside it)
 
 What --check holds the tree to:
-  exports  every function gui.h, gfx.h and cp.h declare (gcc -aux-info) and every variable they declare extern is
-           in exports.list with its kind (function, variable rw, variable ro), but NOT_EXPORTED's; nothing listed
-           is gone from them; the minors only grow down the list; the base's entries start it, unchanged (those
+  exports  every function gui.h, gfx.h, cp.h and ttf.h declare (gcc -aux-info) and every variable they declare
+           extern is in exports.list with its kind (function, variable rw, variable ro), but NOT_EXPORTED's; nothing
+           listed is gone from them; the minors only grow down the list; the base's entries start it, unchanged (those
            of a minor not yet released may have been taken out, the rest in order); and, with fresh objects, each
            export is defined by the toolkit's objects, and none is the library's private code (PRIVATE_MEMBERS)
   imports  each is a function: the C library's (code in libc.a, not data such as errno or __dj_ctype_flags) or
@@ -81,7 +81,8 @@ import subprocess
 import sys
 import zlib
 
-HEADERS = ("gui.h", "gfx.h", "cp.h")        # the exports' headers, in exports.list's order
+HEADERS = ("gui.h", "gfx.h", "cp.h", "ttf.h")       # the exports' headers, in exports.list's order (ttf.h: the
+                                                    # TrueType reader, the toolkit's since the parity plan's R1)
 # Declared in those headers, not the library's (plan 5.2):
 NOT_EXPORTED = {
     "cp_active": "libglos's (glos.c reads the environment and DOS): the app's own, an import (plan 4.2)",
@@ -117,7 +118,7 @@ PRIVATE_MEMBERS = re.compile(r"(cfg|tz)\.o$")
 # What those objects are made from (as the Makefile's rules for them have it): one newer than its archive, the
 # objects are stale and not compared.
 GUI_SOURCES = ("sdk/gui/*.c", "sdk/gui/guiint.h", "include/glos/gui.h", "include/glos/gfx.h", "include/glos/glos.h",
-               "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h",
+               "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h", "include/glos/ttf.h",
                # (the window manager's frames and themes, linked in for MDI children: the parity plan's M2)
                "kernel/wm/frame.c", "kernel/wm/theme.c", "kernel/include/frame.h", "kernel/include/wm.h",
                "kernel/include/theme.h")
@@ -1353,7 +1354,7 @@ HEADER_EXPORTS = """\
 # came in. APPEND ONLY: an export's place is its slot (functions: 8 bytes each in the jump table, after the code's
 # first 4 KB; slot 0 is the library's own start, this list's functions from slot 1, in this order) or its variable's
 # place (rw ones from the start of the data, ro ones from the start of the code, each in this order, with the room
-# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h and cp.h (gcc -aux-info) by
+# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h, cp.h and ttf.h (gcc -aux-info) by
 # tools/mkshlib.py --append-exports, which appends what is new; tools/mkshlib.py --check holds the tree to it.
 # NAME                          KIND        MINOR
 """

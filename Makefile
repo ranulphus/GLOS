@@ -336,12 +336,12 @@ host-test-run: build/host/libpdfbr32.a
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdf_test tests/host/pdf_test.c apps/shared/pdf.c apps/shared/pdfnav.c \
 	  apps/shared/pdfcrypt.c loader/inflate.c build/host/libpdfbr32.a -lm \
 	  && build/host/pdf_test `python3 tests/host/pdf_cases.py build/host/pdfcases`
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/pdfdraw_test tests/host/pdfdraw_test.c apps/shared/pdfdraw.c \
-	  apps/shared/pdffont.c apps/shared/psfont.c apps/shared/ttf.c apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/pdfdraw_test tests/host/pdfdraw_test.c apps/shared/pdfdraw.c \
+	  apps/shared/pdffont.c apps/shared/psfont.c sdk/gui/ttf.c apps/shared/pdf.c apps/shared/pdfcrypt.c loader/inflate.c \
 	  build/host/libpdfbr32.a -lm && build/host/pdfdraw_test build/host/pdfcases apps/pdf/fonts
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/ttf_test tests/host/ttf_test.c apps/shared/ttf.c \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/ttf_test tests/host/ttf_test.c sdk/gui/ttf.c \
 	  && build/host/ttf_test apps/pdf/fonts
-	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/psfont_test tests/host/psfont_test.c apps/shared/psfont.c -lm \
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/psfont_test tests/host/psfont_test.c apps/shared/psfont.c -lm \
 	  && build/host/psfont_test `python3 tests/host/psfont_cases.py build/host/pscases`
 	@mkdir -p build/host/packed && $(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -o build/host/packed_test \
 	  tests/host/packed_test.c $(SOURCE_SRCS) -lm && build/host/packed_test tests/host/sndfix build/host/packed
@@ -532,11 +532,12 @@ APP_AFTER_disks := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/D
 GAMES_SRCS := apps/shared/gamedb.c apps/shared/gamelib.c apps/shared/picfile.c apps/shared/thumbs.c
 APP_HOST_LIBS_games := $(GAMES_SRCS)
 APP_LIBS_games := $(GAMES_SRCS)
-# PDF files read and drawn (the PDF Viewer, phase F); its stand-in fonts as one file beside the program.
+# PDF files read and drawn (the PDF Viewer, phase F); its stand-in fonts as one file beside the program. (Its TrueType
+# reader is the toolkit's since the parity plan's R1: sdk/gui/ttf.c, in libgui.a and GUI.SHL.)
 PDF_SRCS := apps/shared/pdf.c apps/shared/pdfnav.c apps/shared/pdfcrypt.c apps/shared/pdfdraw.c apps/shared/pdffont.c \
-            apps/shared/psfont.c apps/shared/ttf.c apps/shared/picfile.c loader/inflate.c
+            apps/shared/psfont.c apps/shared/picfile.c loader/inflate.c
 APP_HOST_LIBS_pdf := $(PDF_SRCS) build/host/libpdfbr32.a
-APP_LIBS_pdf := $(PDF_SRCS) build/sdk/libbearssl.a
+APP_LIBS_pdf := $(PDF_SRCS) build/sdk/libbearssl.a build/sdk/libgui.a     # (libgui.a again: ttf.o for pdffont.c)
 # A locked PDF's hashes and AES (apps/shared/pdfcrypt.c) are BearSSL's: the DOS program links build/sdk/libbearssl.a;
 # the host's program and tests are 32-bit, and take the few files of it they use, built so.
 PDF_BR := hash/md5 hash/sha2small hash/sha2big symcipher/aes_big_cbcdec symcipher/aes_big_cbcenc symcipher/aes_big_dec \
@@ -1732,7 +1733,7 @@ loopa-floppy: all native-loader $(GLOS_SHIPPED) build/kernel/GLOSK.PAK build/app
 # (sdk/config's templates, mask.c: the toolkit's fields', parity plan V2; the host's builds have it in CFG_SRCS)
 GUI_CFG_SRCS := sdk/config/mask.c
 build/sdk/libgui.a: $(GUI_SRCS) $(GUI_CFG_SRCS) $(GUI_WM_DEPS) sdk/gui/guiint.h include/glos/gui.h include/glos/api.h \
-                    include/glos/glos.h include/glos/gfx.h include/glos/config.h
+                    include/glos/glos.h include/glos/gfx.h include/glos/config.h include/glos/ttf.h
 	@mkdir -p build/sdk/gui
 	$(Q)echo "  DJCC    sdk/gui"
 	$(Q)rm -f $@ build/sdk/gui/*.o
@@ -1763,7 +1764,8 @@ SHLIB_OBJS := $(patsubst sdk/gui/%.c,$(SHLIB_DIR)/gui/%.o,$(GUI_SRCS)) \
               $(patsubst sdk/gui/fb/%.c,$(SHLIB_DIR)/fb/%.o,$(wildcard sdk/gui/fb/*.c)) \
               $(patsubst kernel/wm/%.c,$(SHLIB_DIR)/wm/%.o,$(GUI_WM_SRCS))
 shlib: build/sdk/GUI.SHL build/sdk/libguis.a
-$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h
+$(SHLIB_DIR)/gui/%.o: sdk/gui/%.c sdk/gui/guiint.h include/glos/gui.h include/glos/api.h include/glos/glos.h include/glos/gfx.h \
+                      include/glos/ttf.h
 	@mkdir -p $(dir $@)
 	$(Q)$(DJCC) -O2 -Wall -Werror -fdata-sections -Iinclude -c -o $@ $<
 $(SHLIB_DIR)/gfx/%.o: kernel/gfx/%.c include/glos/gfx.h

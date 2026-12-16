@@ -2,7 +2,7 @@
 # came in. APPEND ONLY: an export's place is its slot (functions: 8 bytes each in the jump table, after the code's
 # first 4 KB; slot 0 is the library's own start, this list's functions from slot 1, in this order) or its variable's
 # place (rw ones from the start of the data, ro ones from the start of the code, each in this order, with the room
-# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h and cp.h (gcc -aux-info) by
+# tools/mkshlib.py's VAR_ROOM keeps for it). Made from include/glos/gui.h, gfx.h, cp.h and ttf.h (gcc -aux-info) by
 # tools/mkshlib.py --append-exports, which appends what is new; tools/mkshlib.py --check holds the tree to it.
 # NAME                          KIND        MINOR
 gui_init                        function    1.0
@@ -590,3 +590,10 @@ gui_mdi_load                    function    1.0
 gui_mdi_style                   function    1.0
 gui_undo_list_set               function    1.0
 gui_on_open                     function    1.0
+ttf_open                        function    1.0
+ttf_by_unicode                  function    1.0
+ttf_by_symbol                   function    1.0
+ttf_by_mac                      function    1.0
+ttf_next_code                   function    1.0
+ttf_advance                     function    1.0
+ttf_outline                     function    1.0

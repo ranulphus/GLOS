@@ -1,4 +1,4 @@
-/* Host test for the TrueType reader (apps/shared/ttf.c) on the PDF Viewer's stand-in fonts (apps/pdf/fonts, made
+/* Host test for the TrueType reader (sdk/gui/ttf.c, the toolkit's since the parity plan's R1) on the PDF Viewer's stand-in fonts (apps/pdf/fonts, made
  * by tools/mkpdffonts.py): each opens; letters are found by their characters, have the advances the fonts they
  * were cut from have, and outlines of the right make (an A is two contours, an accented letter is put together
  * from two glyphs, every outline's pieces within the font's box and each contour closed); and the fonts with
@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../apps/shared/ttf.h"
+#include <glos/ttf.h>
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { printf("FAIL %s:%d %s: ", __FILE__, __LINE__, #c); printf(__VA_ARGS__); \

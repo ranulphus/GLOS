@@ -11,9 +11,11 @@
  *   frozen              the app's, read by the toolkit: size and layout fixed at 1.0; more is a new structure
  *                       (its size first) and a new function
  *   opaque              declared, never defined in the headers: stays so (a pointer here)
- * A new structure in gui.h is added here with its rule, then `tools/mkshlib.py --write-abi`. */
+ * A new structure in gui.h (or the other export headers: gfx.h, ttf.h) is added here with its rule, then
+ * `tools/mkshlib.py --write-abi`. */
 #include <stddef.h>
 #include "glos/gui.h"
+#include "glos/ttf.h"
 
 #define ABI(kind, s) struct s abi__##kind##__##s
 #define ABI_OPAQUE(s) struct s *abi__opaque__##s
@@ -66,6 +68,8 @@ ABI(frozen, gui_grid_model);            /* (G1) a grid's model, its size first *
 ABI(frozen, gui_value);                 /* (parity plan B1) a bound value of the app's own, its size first */
 ABI(frozen, gui_member);                /* (B3) a table's members, in an array stepped through by its member_size */
 ABI(frozen, gui_table);                 /* (B3) an array of the app's elements, its size first */
+ABI(frozen, ttf);                       /* (parity plan R1) the TrueType reader's (include/glos/ttf.h): the app's, */
+ABI(frozen, ttf_sink);                  /* ... which the reader fills and reads */
 
 /* Opaque (5.4's fourth row), and the ones the table doesn't name. */
 ABI_OPAQUE(gui_node);

@@ -6,7 +6,7 @@
 #ifndef PSFONT_H
 #define PSFONT_H
 
-#include "ttf.h"
+#include <glos/ttf.h>                   /* (the toolkit's since the parity plan's R1: sdk/gui/ttf.c) */
 
 struct psfont;
 
