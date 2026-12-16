@@ -852,7 +852,7 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/cpurate.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c kernel/drv/bge.c \
+         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c \
          kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
          kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
@@ -861,7 +861,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/vm/vkbc.c kernel/vm/vmouse.c kernel/vm/vkeyb.c kernel/vm/mscdex.c kernel/vm/ems.c kernel/vm/vds.c kernel/vm/emsvm.c kernel/vm/int15.c kernel/vm/vjoy.c kernel/vm/vdma.c kernel/vm/vsb.c kernel/vm/vsbdev.c kernel/drv/uhci.c kernel/drv/usbser.c kernel/drv/usbline.c kernel/drv/usbnet.c kernel/drv/line.c kernel/drv/lineassign.c kernel/drv/ehci.c kernel/drv/cmi8738.c kernel/drv/es1371.c kernel/drv/ess.c kernel/drv/opti.c kernel/drv/isapnp.c kernel/drv/pnpbus.c kernel/drv/ich97.c kernel/drv/via686.c kernel/drv/ac97.c kernel/drv/uhcitd.c kernel/drv/msc.c kernel/drv/ohci.c kernel/drv/ohcitd.c kernel/drv/ehcitd.c kernel/drv/hidparse.c kernel/drv/xpad.c kernel/drv/usbkbd.c kernel/vm/xms.c kernel/dos/agent.c kernel/dos/watch.c \
          kernel/dos/shot.c kernel/lib/png.c kernel/dos/dos.c kernel/dos/dosnat.c kernel/ssh/sftp.c \
          kernel/disk/bdisk.c kernel/disk/letters.c kernel/disk/mbr.c kernel/disk/mbrboot.S kernel/disk/fatfmt.c kernel/disk/fdboot.S \
-         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/drv/rhine.c kernel/drv/pcnet.c kernel/drv/tulip.c kernel/drv/rtl8169.c kernel/drv/hda.c \
+         kernel/disk/diskcmd.c kernel/drv/uart.c kernel/net/slip.c kernel/net/member.c kernel/drv/plip.c kernel/drv/lpt.c kernel/drv/hda.c \
          kernel/shell/shsess.c kernel/shell/cmdcom.c kernel/shell/lcon.c kernel/shell/scon.c kernel/ndos/started.c \
          kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
          kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c \
@@ -985,15 +985,25 @@ build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
 	$(Q)$(HOST_CC) $(KCFLAGS) -fno-common -MMD -MP -c -o $@ $<
 # Each driver: build/kmod/NAME.o from its objects, and its pack entry NAME:KIND:ORDER (its turn among its kind's:
 # today's probe order).
-build/kmod/ne2k.o: build/kmod/obj/drv/ne2k.c.o build/kmod/obj/drv/ne2k_kmod.c.o
-	$(Q)echo "  KMODLD  $@"
-	$(Q)ld -m elf_i386 -r -S -o $@ $^
-KMOD_OBJS := build/kmod/ne2k.o
-KMOD_ARGS := ne2k:net:9:build/kmod/ne2k.o
-build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py
-	$(Q)python3 tools/mkpack.py pack $@ $(KMOD_ARGS) >/dev/null
-build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py
-	$(Q)python3 tools/mkpack.py pack $@ --kinds net $(KMOD_ARGS) >/dev/null
+# The network cards (K3), in the turn nic.c's chain gave them when they were in the image: NAME:ORDER, each NAME's
+# kernel/drv/NAME.c with its probe NAME_probe, and its descriptor kernel/drv/net_kmod.c built for it.
+NET_KMODS := e1000:1 igb:2 rtl8169:3 rtl8139:4 e100:5 rhine:6 pcnet:7 tulip:8 bge:9 ne2k:10
+define NET_KMOD
+build/kmod/obj/drv/$(1)_kmod.o: kernel/drv/net_kmod.c kernel/include/kmod.h kernel/include/nic.h
+	@mkdir -p $$(dir $$@)
+	$$(Q)echo "  KMODCC  $$@"
+	$$(Q)$$(HOST_CC) $$(KCFLAGS) -fno-common -DKMOD_NAME='"$(1)"' -DKMOD_PROBE=$(1)_probe -DKMOD_ORDER=$(2) -c -o $$@ $$<
+build/kmod/$(1).o: build/kmod/obj/drv/$(1).c.o build/kmod/obj/drv/$(1)_kmod.o
+	$$(Q)echo "  KMODLD  $$@"
+	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
+endef
+$(foreach k,$(NET_KMODS),$(eval $(call NET_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))))))
+KMOD_OBJS := $(foreach k,$(NET_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
+KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
+build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
+	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
+build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
+	$(Q)python3 tools/mkpack.py pack $@ --kinds net --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 -include $(wildcard build/kmod/obj/drv/*.d)
 
 # Touched only when the build id (git describe) changes, so the loader is

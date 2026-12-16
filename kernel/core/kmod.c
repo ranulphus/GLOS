@@ -152,6 +152,8 @@ void kmod_init(const struct bootinfo *bi)
    a card's address (lcon.c's start-up lines) wait for it too. */
 int kmod_net_pending(void) { return net_later && !net_tried; }
 
+u32 boot_flags(void) { return vm.bi->flags; }
+
 /* main.c: no built-in network card claimed one: the loadable ones' turn comes in kmod's thread. */
 void kmod_net_later(int selftest)
 {

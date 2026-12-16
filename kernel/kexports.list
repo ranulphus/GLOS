@@ -29,5 +29,12 @@ vdev_hide
 
 # network cards (K3)
 nic_pci
+nic_pci_on
 nic_claimed
 net_rx
+# the cards' own memory, BARs, interrupt line and the start's flags (K3)
+dma_alloc
+mm_dev_map
+pci_at
+vm_irq_mine
+boot_flags

@@ -23,6 +23,7 @@
 #include "nic.h"
 #include "pci.h"
 #include "vm.h"
+#include "kmod.h"
 
 #define IDR0     0x00
 #define MAR0     0x08
@@ -227,7 +228,7 @@ static struct pci_dev *find(void)
     static const u16 ids[][2] = { { 0x10EC, 0x8169 }, { 0x10EC, 0x8167 }, { 0x1186, 0x4300 } };
     struct pci_dev *d;
     u32 i;
-    if (vm.bi->flags & BI_F_RTLCPLUS) {
+    if (boot_flags() & BI_F_RTLCPLUS) {
         cplus = 1;
         return pci_find(0x10EC, 0x8139, 0);
     }
