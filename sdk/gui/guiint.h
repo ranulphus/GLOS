@@ -301,6 +301,40 @@ int gui_scroll_show(struct gui_widget *area, struct gui_widget *w);    /* (basic
 void gui_adopt(struct gui_widget *w, struct gui_widget *parent);       /* moved, with what is in it, to the end of
                                                    parent's children (another window's too) */
 
+/* ---- mdi.c (parity plan M2): MDI areas and their children. Reached through gui_mdi_ops, which gui_mdi sets, so that a
+   program with no MDI links none of mdi.c, frame.c or theme.c (core.c and menu.c name only the pointer). For a window
+   whose `mdi` is set, core.c asks it what it would otherwise ask GLOS for that window (a child has none: id 0). */
+struct gui_mdi_ops {
+    void (*children)(struct gui_window *parent);        /* (paint, the parent laid out) its children's damage drawn
+                                                           into their buffers, and where they show damaged in it */
+    void (*shown)(struct gui_window *child, int on);    /* (gui_show, gui_close_later) placed and made active; gone */
+    void (*title)(struct gui_window *w);                /* (gui_title, gui_window_icon, gui_win_realize) a child's frame
+                                                           drawn again; a parent's title (joined to its maximised
+                                                           child's) given to GLOS */
+    int (*origin)(struct gui_window *child, int *x, int *y);   /* (gui_origin) its client area on the screen */
+    void (*resize)(struct gui_window *child, int cw, int ch);  /* (gui_resize) */
+    void (*closed)(struct gui_window *w);               /* (gui_close, first) a child out of its area; a parent's
+                                                           children closed with it, the area told nothing */
+    void (*active)(struct gui_window *parent);          /* (GLOS's focus event) the parent has the keyboard, or not */
+    void (*reveal)(struct gui_window *child);           /* (gui_reveal) a widget in it revealed: it restored if
+                                                           minimised, active, its area with its parent's keyboard */
+    int (*bar_lead)(struct gui_window *parent);         /* (menu.c) a maximised child's icon's room at the bar's left */
+    void (*bar_draw)(struct gui_widget *bar, struct gfx_surface *s);   /* (menu.c) its icon and boxes */
+    int (*bar_event)(struct gui_widget *bar, struct gui_ev *e);        /* (menu.c) a press or release on them: 1 */
+};
+extern const struct gui_mdi_ops *gui_mdi_ops;
+/* core.c's, for mdi.c: a child's damage drawn into its back buffer (its client size, in fmt): 1 and where in b, or 0;
+   a child's keys (gui_win_key: 1 taken; the parent's own, F1 and its menu bar's, left), its pointer (PRESS, RELEASE,
+   MOVE in its coordinates: as GLOS would give its window), its wheel (1 taken), the pointer gone from it. */
+int gui_win_paint(struct gui_window *win, const struct gfx_fmt *fmt, struct gfx_rect *b);
+int gui_win_key(struct gui_window *win, struct gui_ev *e);
+void gui_win_mouse(struct gui_window *win, const struct gui_ev *e);
+int gui_win_wheel(struct gui_window *win, const struct gui_ev *e);
+void gui_win_leave(struct gui_window *win);
+unsigned gui_win_handle(const struct gui_window *w);    /* the GLOS window it shows in: its own, a child's parent's */
+void gui_win_cursor(struct gui_window *w, int shape);   /* the pointer's shape over it (GLOS_CURSOR_) */
+int gui_menu_open_now(const struct gui_menu *m);        /* (menu.c) m is showing (a level of the open menu) */
+
 /* ---- menu.c */
 void gui_menu_to(struct gui_menu *m, struct gui_widget *w, void (*fn)(struct gui_widget *w, int id));
                                                 /* the menu's choice to w's fn, not the window's on_command */

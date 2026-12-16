@@ -58,6 +58,8 @@ int app_main(int argc, char **argv);
 #define HW_POPUP    8
 #define HW_DESKTOP  16
 #include "../../kernel/wm/theme.c"      /* the built-in themes, as the kernel has them (themes[], theme_find) */
+#include "../../kernel/wm/frame.c"      /* (parity plan M2) a window's frame, as the window manager draws it: the
+                                           toolkit's MDI children's (sdk/gui/mdi.c), libgui.a's and GUI.SHL's own copy */
 #include "wmmenu.h"                     /* the task bar's Menu button, measured as the kernel does */
 static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else GLOS_HOST_THEME's, or Classic */
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
@@ -1359,6 +1361,7 @@ int glos_theme(struct glos_theme *t)
     t->effects = 0;                             /* (the host draws no windows' corners or shadows) */
     for (i = 0; i < 8; i++)
         t->colour2[i] = i < THEME_ROLES2 ? th->colour2[i] : 0;
+    t->box = th->box;                           /* (2.31, as kernel/app/api2set.c gives it) */
     return 0;
 }
 

@@ -227,6 +227,6 @@ void gui_find_close(struct gui_find *f)
     f->what_box = f->with_box = f->case_box = f->words_box = f->regex_box = f->said = NULL;
     w->user = NULL;
     gui_close_later(w);
-    if (w->owner && w->owner->id)
-        glos_focus(w->owner->id);
+    if (w->owner && gui_win_handle(w->owner))  /* (an MDI child's: its parent's window) */
+        glos_focus(gui_win_handle(w->owner));
 }

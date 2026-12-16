@@ -574,3 +574,16 @@ gui_grid_show                   function    1.0
 gui_set_attr                    function    1.0
 gui_tree_refresh                function    1.0
 gui_check_server                function    1.0
+gui_mdi                         function    1.0
+gui_mdi_child                   function    1.0
+gui_mdi_active                  function    1.0
+gui_mdi_activate                function    1.0
+gui_mdi_arrange                 function    1.0
+gui_mdi_state                   function    1.0
+gui_mdi_get_state               function    1.0
+gui_mdi_menu                    function    1.0
+gui_mdi_count                   function    1.0
+gui_mdi_at                      function    1.0
+gui_mdi_close_all               function    1.0
+gui_mdi_save                    function    1.0
+gui_mdi_load                    function    1.0

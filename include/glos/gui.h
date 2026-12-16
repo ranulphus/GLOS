@@ -201,9 +201,14 @@ struct gui_widget {
 #define GUI_W_BARE    16                /* GLOS_WIN_BARE */
 #define GUI_W_TOOL    32                /* a tool window (GLOS_WK_TOOL): framed, in front of its owner (set
                                            w->owner before it is shown), no button of its own: a floating pane */
+#define GUI_W_CHILD   64                /* (parity plan M2) an MDI child (gui_mdi_child's, never given to
+                                           gui_window): the toolkit's own window inside an MDI area, framed and drawn
+                                           into its parent's pixels; it has no GLOS window (id 0) */
 
 struct gui_menubar;
 struct gui_cmd;
+struct gui_mdi;                         /* (opaque, docs/v1/shared-toolkit-plan.md 5.4: gui_window's mdi, the
+                                           toolkit's own record of an MDI child or of an MDI parent's area) */
 
 struct gui_window {
     struct gui_window *next;
@@ -253,6 +258,9 @@ struct gui_window {
     int grip;                           /* (2026-12-14) its size grip is drawn: resizable, and as the user left it
                                            (not maximised, snapped to a half or full screen) */
     int grip_ptr;                       /* (the pointer's shape is the grip's) */
+    struct gui_mdi *mdi;                /* (parity plan M2; the toolkit's, at the end: 5.4's rule) an MDI child's
+                                           record (GUI_W_CHILD), or an MDI parent's, its area's; NULL: neither. Not
+                                           the app's to read or set */
 };
 
 int gui_init(int argc, char **argv);    /* the app (glos_init): 0, or -1 without GLOS */
@@ -514,6 +522,59 @@ void gui_tabs_style(struct gui_widget *tabs, int style);       /* titles that do
                                            (GUI_TABS_ROWS, the default), one row with arrows that scroll it
                                            (GUI_TABS_SCROLL), or a list down the left (GUI_TABS_LIST); each laid out
                                            for the width the tabs have, so a wider window takes fewer rows */
+
+/* ---- MDI (docs/v1/toolkit-parity-plan.md 5, step M2; WinForms' IsMdiContainer, MdiChildren and LayoutMdi): several
+   documents in one window. The area (gui_mdi) is a widget in the parent's layout; its children are windows of the
+   toolkit's own (GUI_W_CHILD, no GLOS window), each with its widgets, focus and back buffer as any window, framed by
+   the window manager's own frame code (kernel/wm/frame.c: the same pixels as a window's in every theme, without the
+   effects' corners and shadows) and drawn into the parent's pixels, clipped to the area. The toolkit moves and sizes
+   them inside the area (live; a title bar stays inside), keeps their order and which is active, and gives the active
+   one the keyboard while the area has it. A key the child's widgets don't take is the parent's (its menu bar and
+   commands, Alt and a letter, F1). Keys: Ctrl+F6 and Ctrl+Tab the next child, with Shift the one before (tabs inside
+   a child take Ctrl+Tab only while the keyboard is in them); Ctrl+F4 closes the active child (after a page of tabs
+   has had it); Alt+minus opens the active child's menu; Alt+F4 is the parent's. Maximised: the active child fills the
+   area with no frame, its title joined to the parent's ("Paint - [house.bmp]"), its icon at the left end of the
+   parent's menu bar (its menu: Restore, Minimise, Maximise, Close, Next) and its boxes at the right end; switching
+   children keeps them maximised (with no menu bar its title bar stays). Minimised: its title bar alone, along the
+   area's foot. The area's `on`: GUI_ON_SELECT when another child is active, GUI_ON_CLOSE when the last has gone. A
+   child's on_close: its close box, Ctrl+F4, its menu's Close (NULL: it closes). One area a window; none in a child. */
+#define GUI_MDI_CASCADE     0           /* each a title bar below and right of the one before, the active one last */
+#define GUI_MDI_TILE_ACROSS 1           /* side by side (WinForms' TileVertical, the Window menu's Tile Vertically);
+                                           past three, in rows */
+#define GUI_MDI_TILE_DOWN   2           /* one under another (TileHorizontal, Tile Horizontally); past three, in
+                                           columns */
+#define GUI_MDI_ICONS       3           /* the minimised ones packed along the area's foot, left to right */
+struct gui_widget *gui_mdi(struct gui_widget *parent); /* (new function) the area (grow it: gui_grow); NULL in a child,
+                                           or in a window that has one */
+struct gui_window *gui_mdi_child(struct gui_widget *area, const char *title, int w, int h);     /* (new function) a
+                                           child with a client area w by h (0: what its widgets want), hidden until
+                                           gui_show, then placed below and right of the one made before it and made
+                                           the active one (maximised while the others are); NULL: not an area */
+struct gui_window *gui_mdi_active(struct gui_widget *area);    /* (new function) the active child, or NULL */
+void gui_mdi_activate(struct gui_window *child);       /* (new function) it in front, active, the keyboard its (a
+                                           minimised one stays so; GUI_ON_SELECT if it changed) */
+void gui_mdi_arrange(struct gui_widget *area, int how);        /* (new function) GUI_MDI_: the shown children (not
+                                           the minimised, but for GUI_MDI_ICONS), in the order they were made; a
+                                           maximised one restored first */
+int gui_mdi_state(struct gui_window *child, int state);        /* (new function) GLOS_WS_NORMAL, _MIN or _MAX: 0, or
+                                           -1 (not a child, another state) */
+int gui_mdi_get_state(struct gui_window *child);       /* (new function) GLOS_WS_NORMAL, _MIN or _MAX (-1: not a
+                                           child) */
+void gui_mdi_menu(struct gui_widget *area, struct gui_menu *menu);     /* (new function) menu (the app's Window
+                                           menu, empty) filled and kept by the toolkit: Cascade, Tile Horizontally,
+                                           Tile Vertically, Arrange Icons, then the children by title, 1 to 9 (the
+                                           active one ticked), More Windows... past nine (a list to choose from) */
+int gui_mdi_count(struct gui_widget *area);    /* (new function) its children, in the order they were made ... */
+struct gui_window *gui_mdi_at(struct gui_widget *area, int i); /* (new function) ... and one of them (NULL: none) */
+int gui_mdi_close_all(struct gui_widget *area);        /* (new function) each child asked in turn (its on_close: its
+                                           "save changes?"; with none it closes), the front one first: 0 when all have
+                                           gone, -1 at the first that stayed (the rest not asked) */
+int gui_mdi_save(struct gui_widget *area, char *buf, int room);        /* (new function) the children's places,
+                                           sizes, states and order, which is active, as one line for the app's
+                                           settings: its length, or -1 if room is short */
+int gui_mdi_load(struct gui_widget *area, const char *text);   /* (new function) and back, child by child in the
+                                           order they were made (one the line doesn't name stays as it is): 0, or -1
+                                           (not such a line) */
 
 /* ---- simple widgets */
 struct gui_widget *gui_label(struct gui_widget *parent, const char *text);

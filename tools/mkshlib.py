@@ -117,7 +117,10 @@ PRIVATE_MEMBERS = re.compile(r"(cfg|tz)\.o$")
 # What those objects are made from (as the Makefile's rules for them have it): one newer than its archive, the
 # objects are stale and not compared.
 GUI_SOURCES = ("sdk/gui/*.c", "sdk/gui/guiint.h", "include/glos/gui.h", "include/glos/gfx.h", "include/glos/glos.h",
-               "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h")
+               "include/glos/api.h", "sdk/config/mask.c", "include/glos/config.h",
+               # (the window manager's frames and themes, linked in for MDI children: the parity plan's M2)
+               "kernel/wm/frame.c", "kernel/wm/theme.c", "kernel/include/frame.h", "kernel/include/wm.h",
+               "kernel/include/theme.h")
 GLOS_SOURCES = ("kernel/gfx/gfx.c", "kernel/gfx/pal.c", "kernel/gfx/font.c", "kernel/gfx/region.c",
                 "kernel/gfx/fonts/*.c", "sdk/config/cp.c", "sdk/config/cp_tables.c", "include/glos/gfx.h",
                 "include/glos/cp.h", "sdk/config/cfg.c", "sdk/config/tz.c", "include/glos/config.h",

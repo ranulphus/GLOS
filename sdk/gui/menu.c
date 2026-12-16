@@ -276,9 +276,15 @@ void gui_menu_check(struct gui_menu *m, int id, int on)
 
 static int bar_h(void) { return gui_font->height + 6; }
 
+/* (parity plan M2) An MDI parent's maximised child's icon: room at the bar's left end (mdi.c's), its boxes at its right. */
+static int lead(struct gui_menubar *b)
+{
+    return b->w.win && b->w.win->mdi && !(b->w.win->flags & GUI_W_CHILD) ? gui_mdi_ops->bar_lead(b->w.win) : 0;
+}
+
 static int title_x(struct gui_menubar *b, int i)
 {
-    int x = b->w.r.x + 4, k;
+    int x = b->w.r.x + 4 + lead(b), k;
     for (k = 0; k < i; k++)
         x += gui_text_w(gui_font, b->menus[k]->title) + 14;
     return x;
@@ -305,6 +311,8 @@ static void bar_draw(struct gui_widget *w, struct gfx_surface *s)
             gfx_fill(s, x, w->r.y, tw + 14, w->r.h - 1, GUI_CHOSEN);
         gui_draw_text(s, x + 7, w->r.y + 3, gui_font, b->menus[i]->title, on ? GUI_CHOSEN_TEXT : GUI_TEXT);
     }
+    if (w->win && w->win->mdi && !(w->win->flags & GUI_W_CHILD))
+        gui_mdi_ops->bar_draw(w, s);            /* (a maximised MDI child's icon and boxes) */
 }
 
 static void open_menu(struct gui_window *owner, struct gui_menu *m, int sx, int sy, struct gui_menubar *bar,
@@ -324,6 +332,8 @@ static int bar_event(struct gui_widget *w, struct gui_ev *e)
 {
     struct gui_menubar *b = (struct gui_menubar *)w;
     int i;
+    if (w->win && w->win->mdi && !(w->win->flags & GUI_W_CHILD) && gui_mdi_ops->bar_event(w, e))
+        return 1;                               /* (a maximised MDI child's icon or boxes) */
     if (e->type != GUI_EV_PRESS || e->button != 1)
         return 0;
     for (i = 0; i < b->n; i++) {
@@ -546,8 +556,19 @@ static void close_menu(void)
     M.bar = NULL;
     M.choice = NULL;
     gui_close_later(p);
-    if (M.owner && M.owner->id)
-        glos_focus(M.owner->id);
+    if (M.owner && gui_win_handle(M.owner))     /* (an MDI child's menu: its parent's window) */
+        glos_focus(gui_win_handle(M.owner));
+}
+
+int gui_menu_open_now(const struct gui_menu *m)
+{
+    int i;
+    if (M.popup && M.menu == m)
+        return 1;
+    for (i = 0; i < nunder; i++)
+        if (U[i].menu == m)
+            return 1;
+    return 0;
 }
 
 int gui_choice_value(struct gui_widget *w, int set, int value);
@@ -906,8 +927,10 @@ static int choice_event(struct gui_widget *w, struct gui_ev *e)
     }
     if (e->type != GUI_EV_KEY)
         return 0;
-    if ((e->key == GUI_K_DOWN && e->mods & GLOS_MOD_ALT) || (e->key == GUI_K_SPACE && !e->mods) || e->key == 0x3E) {
-        choice_drop(c);                         /* Alt+Down, Space, F4 */
+    if ((e->key == GUI_K_DOWN && e->mods & GLOS_MOD_ALT) || (e->key == GUI_K_SPACE && !e->mods)
+        || (e->key == 0x3E && !e->mods)) {
+        choice_drop(c);                         /* Alt+Down, Space, F4 (alone: Ctrl+F4 is a page's or an MDI
+                                                   child's close, as a combo box's F4 is plain) */
         return 1;
     }
     if (e->mods & (GLOS_MOD_CTRL | GLOS_MOD_ALT))

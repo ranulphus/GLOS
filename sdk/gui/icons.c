@@ -94,6 +94,8 @@ void gui_window_icon(struct gui_window *w, const char *name)
     int big;
     if (name != w->icon)
         snprintf(w->icon, sizeof w->icon, "%s", name ? name : "");
+    if (w->mdi && w->flags & GUI_W_CHILD)      /* (parity plan M2: an MDI child's frame, drawn by its area) */
+        gui_mdi_ops->title(w);
     if (!w->id)
         return;
     name = w->icon[0] ? w->icon : NULL;
