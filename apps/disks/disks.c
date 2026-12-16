@@ -25,6 +25,12 @@
  *
  * Not yet (docs/v1/phase-f.md): images in parts for disks over 2 GB, backups as ZIPs. (Images are opened as folders in Files too: apps/shared/arc.c's IMG kind.)
  *
+ * (U7, API 2.35; docs/v1/usb-plan.md) Below the BIOS's disks, the removable drives GLOS's DOS has of its own (SYS
+ * STAT's DRIVES: USB sticks, mounted or not, and CD drives), with Mount, Unmount and Eject (apps/shared/drives.c: a
+ * busy drive's dialog of who holds which file). A disk UNMOUNT gave up is listed with no letter, and Mount brings it
+ * back. The list follows the drives as they come and go (a "*:" watch's GLOS_EV_DRIVE). None of it on a GLOS before
+ * 2.35, whose DRIVES isn't there.
+ *
  * The suite's lines (tests/gui/disks.txt, disks-floppy.txt): "DISKS ..." on the output. */
 #include <stdarg.h>
 #include <stdio.h>
@@ -42,12 +48,13 @@
 #include "../../kernel/disk/disk.h"
 #include "../shared/backup.h"
 #include "../shared/diskjob.h"
+#include "../shared/drives.h"
 #include "../shared/fatimg.h"
 #include "bknet.h"
 #include "defrag.h"
 
 enum { C_TOIMAGE = 1, C_FROMIMAGE, C_CHECK, C_FORMAT, C_INSIDE, C_REFRESH, C_OPEN, C_NEW, C_EXIT, C_BACKUP, C_RESTORE,
-       C_SCHEDULED, C_DEFRAG };
+       C_SCHEDULED, C_DEFRAG, C_MOUNT, C_UNMOUNT, C_EJECT };
 enum { J_READ = 1, J_WRITE, J_CHECK, J_FORMAT, J_NEW, J_EXTRACT, J_BACKUP, J_SETS, J_RESTORE };
 enum { L_NOT = 0, L_VOLUME, L_NONE, L_OTHER, L_UNREAD = -1 };  /* what a look at a disk found */
 
@@ -71,6 +78,8 @@ static struct gui_window *win;
 static struct gui_widget *dlist, *plist, *about, *status;
 static struct disk disks[8];
 static int ndisks;
+static struct drv_list drives;          /* (U7) DRIVES as last read; its rows after the disks' are those of ... */
+static int drow[DRV_MAX], ndrow;        /* ... these: the removable ones GLOS's DOS has (USB sticks, CD drives) */
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...)
@@ -298,6 +307,23 @@ static struct disk *current(void)
     return row >= 0 && row < ndisks ? &disks[row] : NULL;
 }
 
+/* (U7) The removable drive chosen (a row after the disks'), or NULL. */
+static const struct glos_sys_drive *cur_drive(void)
+{
+    int row = gui_list_get(dlist) - ndisks;
+    return row >= 0 && row < ndrow ? &drives.d[drow[row]] : NULL;
+}
+
+/* (U7) The drives read again, and those with rows here picked: a disk that comes and goes (slot), or a CD drive. */
+static void find_drives(void)
+{
+    int i;
+    drv_read(&drives);
+    for (ndrow = i = 0; i < drives.n && ndrow < DRV_MAX; i++)
+        if (drives.d[i].slot || drives.d[i].kind == GLOS_DRIVE_CD)
+            drow[ndrow++] = i;
+}
+
 static void disk_about(const struct disk *d, char *out, size_t room)
 {
     char size[24];
@@ -327,9 +353,17 @@ static void disk_about(const struct disk *d, char *out, size_t room)
 static void show_disk(void)             /* the chosen disk's line, and its partitions */
 {
     struct disk *d = current();
-    char name[40], text[160], line[220];
+    const struct glos_sys_drive *r = cur_drive();
+    char name[48], text[160], line[220];
     int i;
     gui_list_clear(plist);
+    if (r) {                                    /* (U7) a removable drive's line: no partitions shown */
+        drv_name(r, name, sizeof name);
+        drv_about(r, text, sizeof text);
+        snprintf(line, sizeof line, "%s%s%s", r->letter ? name : drv_kind(r), text[0] ? ": " : "", text);
+        gui_set_text(about, line);
+        return;
+    }
     if (!d) {
         gui_set_text(about, "");
         return;
@@ -365,9 +399,40 @@ static void fill(int keep)              /* the disks' list, anew; row `keep` cho
         cells[0] = name, cells[1] = size, cells[2] = text;
         gui_list_add(dlist, cells, gui_icon(is_floppy(&disks[i]) ? "drive-floppy" : "drive", 0), NULL);
     }
-    if (ndisks)
-        gui_list_set(dlist, keep >= 0 && keep < ndisks ? keep : 0);
+    for (i = 0; i < ndrow; i++) {               /* (U7) the removable drives GLOS's DOS has */
+        const struct glos_sys_drive *r = &drives.d[drow[i]];
+        char name[48], size[24], text[160];
+        const char *cells[3];
+        if (r->letter)
+            snprintf(name, sizeof name, "%s %c:", drv_kind(r), (char)r->letter);
+        else                                    /* (not mounted: What is on it says so, and its number) */
+            snprintf(name, sizeof name, "%s", drv_kind(r));
+        drv_kb(r->total_kb, size, sizeof size);
+        drv_about(r, text, sizeof text);
+        cells[0] = name, cells[1] = size, cells[2] = text;
+        gui_list_add(dlist, cells, gui_icon(r->kind == GLOS_DRIVE_CD ? "drive-cd" : "drive", 0), NULL);
+    }
+    if (ndisks + ndrow)
+        gui_list_set(dlist, keep >= 0 && keep < ndisks + ndrow ? keep : 0);
     show_disk();
+}
+
+/* (U7) The drives again (one came or went, or was put away here), the same row chosen: a drive by its slot (or
+   letter), a disk by its place. */
+static void drives_again(void)
+{
+    const struct glos_sys_drive *r = cur_drive();
+    unsigned slot = r ? r->slot : 0, letter = r ? r->letter : 0;
+    int row = gui_list_get(dlist), i;
+    find_drives();
+    if (r) {
+        for (i = 0; i < ndrow && !(slot ? drives.d[drow[i]].slot == slot : drives.d[drow[i]].letter == letter); i++)
+            ;
+        row = i < ndrow ? ndisks + i : 0;
+    }
+    fill(row);
+    if (drives.known)
+        say("drives %d", ndrow);
 }
 
 static void looked_say(const struct disk *d)
@@ -1981,6 +2046,7 @@ static void command(struct gui_window *w, int id)
             inside(d, row);
         break;
     case C_REFRESH:
+        find_drives();
         find_disks();
         if (row >= 0 && row < ndisks && is_floppy(&disks[row]))
             look(&disks[row]);
@@ -1995,6 +2061,34 @@ static void command(struct gui_window *w, int id)
     case C_RESTORE: restore_ask(); break;
     case C_SCHEDULED: scheduled(); break;
     case C_DEFRAG: defrag_open(win); break;
+    case C_MOUNT:                               /* (U7) a disk UNMOUNT gave up, mounted again */
+    case C_UNMOUNT:                             /* ... a removable drive put away, its device told too (Eject) or not */
+    case C_EJECT: {
+        const struct glos_sys_drive *r = cur_drive();
+        char name[48], t[160];
+        unsigned letters = 0;
+        int l;
+        if (!r)
+            break;
+        drv_name(r, name, sizeof name);
+        if (id == C_MOUNT && !r->letter && r->slot) {
+            if (drv_mount(win, r->slot, &letters, "DISKS") == 0) {
+                for (l = 0; l < 26 && !(letters >> l & 1); l++)
+                    ;
+                snprintf(t, sizeof t, GUI_T("%s is mounted again: %c:"), drv_kind(r), l < 26 ? 'A' + l : '?');
+                drives_again();
+                gui_set_text(status, t);
+            }
+        } else if (id != C_MOUNT && drv_can_put_away(r)) {
+            if (drv_put_away(win, (int)r->letter, id == C_EJECT && drv_ejectable(r), "DISKS") == 0) {
+                snprintf(t, sizeof t, id == C_EJECT && drv_ejectable(r) ? GUI_T("%s was ejected: it can be taken out now.")
+                         : GUI_T("%s was unmounted: it can be taken out now."), name);
+                drives_again();
+                gui_set_text(status, t);
+            }
+        }
+        break;
+    }
     case C_EXIT:
         im_close();
         gui_close(win);
@@ -2015,6 +2109,14 @@ static void update(struct gui_window *w)
     gui_command_enable(w, C_BACKUP, !running);
     gui_command_enable(w, C_RESTORE, !running);
     gui_command_enable(w, C_SCHEDULED, !running);
+    {                                           /* (U7) a removable drive's: Mount an unmounted one; Unmount a
+                                                   mounted one; Eject one whose device takes it (a stick that takes
+                                                   START STOP UNIT, a CD drive's tray) */
+        const struct glos_sys_drive *r = cur_drive();
+        gui_command_enable(w, C_MOUNT, r && !r->letter && r->slot && !running);
+        gui_command_enable(w, C_UNMOUNT, drv_can_put_away(r) && r->slot && !running);
+        gui_command_enable(w, C_EJECT, drv_can_put_away(r) && drv_ejectable(r) && !running);
+    }
 }
 
 static void dlist_on(struct gui_widget *w, int what)
@@ -2064,12 +2166,18 @@ static void build(void)
                 GUI_T("Copy a folder to another computer"));
     gui_command(win, C_RESTORE, GUI_T("&Restore a Backup..."), "Ctrl+R", NULL, GUI_T("Copy a backup back to this PC"));
     gui_command(win, C_SCHEDULED, GUI_T("&Scheduled Backups..."), NULL, NULL, GUI_T("The backups GLOS makes at their times"));
+    gui_command(win, C_MOUNT, GUI_T("&Mount"), NULL, NULL, GUI_T("Mount the removable disk again (it has no letter now)"));
+    gui_command(win, C_UNMOUNT, GUI_T("&Unmount"), NULL, NULL, GUI_T("Unmount the removable drive: then it can be taken out"));
+    gui_command(win, C_EJECT, GUI_T("E&ject"), NULL, gui_glyph("eject"),
+                GUI_T("Eject the removable drive (its device told too): then it can be taken out"));
     bar = gui_menubar(win);
     m = gui_menu(bar, GUI_T("&Disk"));
     gui_menu_command(m, C_TOIMAGE), gui_menu_command(m, C_FROMIMAGE);
     gui_menu_sep(m);
     gui_menu_command(m, C_CHECK), gui_menu_command(m, C_FORMAT), gui_menu_command(m, C_INSIDE);
     gui_menu_command(m, C_DEFRAG);
+    gui_menu_sep(m);
+    gui_menu_command(m, C_MOUNT), gui_menu_command(m, C_UNMOUNT), gui_menu_command(m, C_EJECT);
     gui_menu_sep(m);
     gui_menu_command(m, C_REFRESH);
     gui_menu_sep(m);
@@ -2086,6 +2194,8 @@ static void build(void)
     gui_toolbar_command(tb, C_OPEN), gui_toolbar_command(tb, C_NEW);
     gui_toolbar_sep(tb);
     gui_toolbar_command(tb, C_REFRESH);
+    gui_toolbar_sep(tb);
+    gui_toolbar_command(tb, C_MOUNT), gui_toolbar_command(tb, C_UNMOUNT), gui_toolbar_command(tb, C_EJECT);
     dlist = gui_list(win->root, 3, heads, widths);
     gui_grow(dlist, 1);
     gui_on(dlist, dlist_on, 0);
@@ -2140,6 +2250,18 @@ static int headless(int argc, char **argv)
     return j.rc == BK_OK ? 0 : 1;
 }
 
+/* (U7) A "*:" watch's GLOS_EV_DRIVE: a drive came, went or was put away (here or anywhere): the list again. */
+static void app_event(const struct glos_ev *ev)
+{
+    const struct glos_ev_drive *e = (const struct glos_ev_drive *)ev;
+    static const char *const words[] = { "?", "came", "went", "safe", "unclean", "pulled" };
+    if (ev->kind != GLOS_EV_DRIVE)
+        return;
+    say("drive %s %c:", e->what < 6 ? words[e->what] : "?", e->letter ? (char)e->letter : '-');
+    if (!running)
+        drives_again();
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1 && (!strcmp(argv[1], "-backup") || !strcmp(argv[1], "-restore")))
@@ -2149,11 +2271,18 @@ int main(int argc, char **argv)
         return 1;
     }
     build();
+    find_drives();
+    if (drives.known) {                         /* (U7) the drives followed as they come and go */
+        gui_on_event(app_event);
+        glos_fs_watch("*:");
+    }
     find_disks();
     fill(0);
     gui_show(win, 1);
     gui_focus(dlist);
     say("disks %d", ndisks);
+    if (drives.known)
+        say("drives %d", ndrow);
     gui_run();
     if (conn)
         remote_close(conn);

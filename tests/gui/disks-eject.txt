@@ -1,0 +1,47 @@
+#host-only (the host's made-up removable drives: API 2.35's DRIVES, OPEN_FILES and FS DRIVE in tests/host/glosshim.c; the sticks' folders made by #fixture sticks)
+#fixture sticks
+# Disk Tools and removable drives (U7, docs/v1/usb-plan.md): below the BIOS's floppy drive and hard disk, the USB stick
+# E:, the card reader's card F: and a stick UNMOUNT gave up (no letter: Mount). E: chosen (Unmount and Eject usable,
+# Mount not), ejected from the Disk menu: listed with no letter now, and mounted again (Mount: D:, the first letter
+# free). F: (Unmount only: no eject of its own) busy, Notepad's file open there: the dialog, Cancel: kept. The
+# unmounted stick mounted (E:). F: pulled out while written (the drive's PULLED): it leaves the list.
+run DISKS.EXE
+wait "Disk Tools"
+said DISKS disks 2
+said DISKS drives 3
+key down
+key down
+shot stick "Disk Tools"
+key alt+d
+key j
+said DISKS drive ejected E:
+said DISKS drives 3
+shot ejected "Disk Tools"
+key alt+d
+key m
+said DISKS drive mounted 1 as D:
+shot mounted "Disk Tools"
+key down
+key alt+d
+key u
+wait "The Drive Is in Use"
+said DISKS drive held F: 1
+key esc
+gone "The Drive Is in Use"
+said DISKS drive kept F:
+key down
+key alt+d
+key m
+said DISKS drive mounted 2 as E:
+shot both "Disk Tools"
+drive pulled F lost
+said DISKS drive pulled F:
+shot pulled "Disk Tools"
+key alt+f4
+gone "Disk Tools"
+expect DISKS drive ejected E:
+expect DISKS drive busy F:
+expect SHIM drive eject E: slot=1
+expect SHIM drive mount 1 D:
+expect SHIM drive mount 2 E:
+expect DISKS end

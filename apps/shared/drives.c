@@ -88,7 +88,8 @@ void drv_about(const struct glos_sys_drive *d, char *out, size_t room)
     if (d->label[0])
         m += (size_t)snprintf(out + m, room - m, "%s", d->label);
     if (!d->letter && (d->flags & GLOS_DRVS_REMOVABLE) && m < room)
-        m += (size_t)snprintf(out + m, room - m, "%s%s", m ? "; " : "", GUI_T("not mounted: Mount brings it back"));
+        m += (size_t)snprintf(out + m, room - m, GUI_T("%sdisk %u, not mounted: Mount brings it back"), m ? "; " : "",
+                              d->slot);
     else if (d->kind == GLOS_DRIVE_CD && !(d->flags & GLOS_DRVS_MOUNTED) && m < room)
         m += (size_t)snprintf(out + m, room - m, "%s%s", m ? "; " : "", GUI_T("no disc"));
     else if (free_t[0] && total[0] && m < room)
