@@ -20493,6 +20493,14 @@ def serial_case(profile, card):
             got += d
         return got
 
+    def wait_log(word, limit):                  # (a line the kernel writes on its COM1 log: there in limit seconds)
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            if word in agent.log():
+                return True
+            time.sleep(0.5)
+        return word in agent.log()
+
     def raw(cmd):
         p = subprocess.run(agent.opts + ["glos@127.0.0.1", cmd], capture_output=True, timeout=300)
         return p.returncode, p.stdout
@@ -20503,8 +20511,10 @@ def serial_case(profile, card):
         checks["login"] = t.expect("C:\\TEST>")
         # The port by its name: both ways, a key at a time.
         t.send("serial COM2 115200\r")
+        # (the kernel's line may reach its COM1 log a moment after SERIAL.EXE's own reached SSH: polled for, on the
+        # 486dx2's NE2000 it came after, ROSS 2026-12-16)
         checks["open"] = t.expect("Connected to COM2 at 115200 8N1. Ctrl+] ends the session.", 120) \
-            and "GLOS-UART app com=2 base=2f8 irq=3 baud=115200 bits=8 parity=0 stop=1 flow=0" in agent.log()
+            and wait_log("GLOS-UART app com=2 base=2f8 irq=3 baud=115200 bits=8 parity=0 stop=1 flow=0", 10)
         line.sendall(b"router> ")
         ok = t.expect("router> ", 60)
         t.send("sh")
