@@ -152,6 +152,7 @@ struct dpmi_ctx {
     struct app *app;                    /* a GLOS app's context (kernel/app/app.c), or 0: a session's */
     u8 no_app;                          /* glos run --app was refused for it: not asked again */
     u8 oom_warned;                      /* GLOS-WARN dpmi-no-memory said once for it (mem.c lin_fault) */
+    u8 fill_said;                       /* GLOS-DPMI filled said once for it (mem.c reserve) */
     struct shlib *shlib;                /* the shared library it maps (shlib.c), or the copy its MAP is loading */
     u32 shlib_lin;                      /* where: its window's linear address (CS base + GLOS_MOD_AT); 0 until mapped */
 };

@@ -1649,6 +1649,33 @@ def lazy_oom(profile, boot):
                                "" if not bad else " failed: " + " ".join(bad)), not bad
 
 
+def lazy_fill(profile, boot):
+    """LAZYCHK FILL and GROW (2026-12-16, GLOS's REPORT: realloc's 64 MB on a PC with less, then a page fault at
+    57 MB): memory taken 1 MB at a time by malloc, then by a realloc that doubles, every byte written, until the C
+    library says NULL. Both end in NULL with memory still there, not in a page fault: no GLOS-WARN dpmi-no-memory,
+    the batch goes on, nothing panics. (The machine's 64 MB is less than the 64 MB cap with GLOS in it: the case
+    where only physical memory can say no.)"""
+    tag = "%s-%s" % (profile, boot)
+    out = {}
+    for mode in ("FILL", "GROW"):               # (a run each: natively GLOS starts once, its /RUN the one program)
+        out[mode] = run("lazy%s-%s" % (mode.lower(), tag), [
+            "--machine", profile, "--boot-cfg", boot, "--file", "build/dj/LAZYCHK.EXE=/TEST/LAZYCHK.EXE",
+            "--timeout", "300", "--cmd", "SERSAY HX-START lazy" + mode.lower()] + GLOS_FILES + [
+            "--cmd", "C:\\TEST\\GLOS.EXE /RUN C:\\TEST\\LAZYCHK.EXE " + mode, "--cmd", "SERSAY HX-DONE 0"])
+    st = "PASS" if out["FILL"][0] == "PASS" and out["GROW"][0] == "PASS" else "%s/%s" % (out["FILL"][0], out["GROW"][0])
+    gl = out["FILL"][1] + out["GROW"][1]
+    fill = re.search(r"HX-LAZY fill mb=(\d+) null=1", gl)
+    grow = re.search(r"HX-LAZY grow mb=(\d+) null=1", gl)
+    checks = {"status": st == "PASS", "fill": bool(fill) and int(fill.group(1)) >= 8,
+              "grow": bool(grow) and int(grow.group(1)) >= 8, "no-fault": "GLOS-WARN dpmi-no-memory" not in gl,
+              "said": all("GLOS-DPMI filled psp=" in out[m][1] for m in out),
+              "clean": "GLOS-PANIC" not in gl and "GLOS-CRASH" not in gl and all("HX-DONE 0" in out[m][1] for m in out)}
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("lazyfill-" + tag, "PASS" if not bad else "FAIL",
+                               " fill=%s grow=%s MB" % (fill.group(1) if fill else "-", grow.group(1) if grow else "-"),
+                               "" if not bad else " failed: " + " ".join(bad)), not bad
+
+
 def lazy(profile, boot):
     """LAZYCHK (M4e): DPMI memory backed when first touched. Under GLOS 0501h hands over all of 0500h's largest
     block and then 8 MB more, pages read as zero when first touched and keep what is written (GLQuake's UNIX_SBRK
@@ -23255,7 +23282,7 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "dpmi":
         res = matrix(dpmi, combos, a.jobs) + matrix(dpmiconf, combos, a.jobs) + matrix(lazy, combos, a.jobs)
-        res += matrix(lazy_oom, combos, a.jobs)
+        res += matrix(lazy_oom, combos, a.jobs) + matrix(lazy_fill, combos, a.jobs)
         res += matrix(cachewc, combos, a.jobs) + matrix(rmdeep, combos, a.jobs)
         res += matrix(dpmi_hello, [(b,) for b in a.boot or BOOTS], a.jobs)
         res += matrix(dos4g_case, [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")]

@@ -107,18 +107,35 @@ static int commit(u32 lin, u32 from, u32 to)
    cap (its profile's memory, which counts these too), or past three times
    the physical memory the context could have: a program that allocates
    until 0501h fails and then touches it all would otherwise find out only
-   at a page fault (CWSDPMI's virtual size in Loop A is 190 MB of 64). */
+   at a page fault (CWSDPMI's virtual size in Loop A is 190 MB of 64).
+   Nor more than is free now to a client that has itself already filled as
+   much as is still free (2026-12-16, GLOS's REPORT: a realloc that doubled
+   its block got 64 MB on a PC with less, and its program the page fault at
+   57 MB where malloc should have said NULL). Such a client writes what it
+   is given (malloc until NULL, a growing buffer), so it is told no while
+   the memory is still there; one that reserves far more than it touches
+   (GLQuake's 50 MB UNIX_SBRK heap in one 0503h, then DOS-GL's own blocks
+   beside it) has filled little of it and still gets what isn't backed. */
 static int reserve(u32 lin, u32 from, u32 to)
 {
-    u32 i;
-    if (dctx->frame_cap && dctx->frames + dctx->lazy + (to - from) > dctx->frame_cap)
+    u32 i, n = to - from, avail = mm_avail_frames(), free = avail > RESERVE ? avail - RESERVE : 0;
+    if (dctx->frame_cap && dctx->frames + dctx->lazy + n > dctx->frame_cap)
         return -1;
-    if (dctx->frames + dctx->lazy + (to - from) > 3 * (dctx->frames + mm_avail_frames()))
+    if (dctx->frames + dctx->lazy + n > 3 * (dctx->frames + avail))
         return -1;
+    if (n > free && dctx->frames >= free) {
+        if (!dctx->fill_said) {
+            dctx->fill_said = 1;
+            kprintf("GLOS-DPMI filled psp=%04x asked_kb=%u free_kb=%u held_kb=%u unbacked_kb=%u\n", dctx->psp,
+                    n * 4, free * 4, dctx->frames * 4, dctx->lazy * 4);
+        }
+        return -1;
+    }
     for (i = from; i < to; i++) {
         if (mm_lazy(lin + (i << 12)) != 0) {
-            while (i-- > from)
-                mm_unmap(lin + (i << 12));
+            u32 j = i;                          /* (the pages marked so far: unmarked, uncounted) */
+            while (j-- > from)
+                mm_unmap(lin + (j << 12));
             dctx->lazy -= i - from;
             return -1;
         }
