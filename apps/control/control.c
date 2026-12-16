@@ -10,11 +10,19 @@
  * by a word of its name or description (Ctrl+F; Enter or F3: the next one).
  * Beside the Desktop page's settings, the desktop's look (look.c). Under the pages,
  * what the setting with the keyboard does and when a change to it takes
- * effect. Each field is checked as SET will check it (the toolkit's checks: a wrong one marked as it is left), and OK
- * and Apply refuse while one is wrong, the first revealed; Apply then sets every change (SETTINGS' SET, which writes
- * the file), a value GLOS refuses marked where it is shown; a new screen mode is tried for
- * fifteen seconds, and goes back unless it is kept. OK applies and closes;
- * Cancel closes.
+ * effect (told as the keyboard moves: the window's on_focus).
+ *
+ * Each widget is bound to its setting (docs/v1/toolkit-parity-plan.md 4, step B4: the toolkit's gui_bind_setting):
+ * it shows GLOS.CFG's value, a change made elsewhere (glos config set, another app) shows at once where the user
+ * hasn't changed it, and what the user changes is the binder's until Apply. Each field is checked as SET will check
+ * it (a wrong one marked as it is left), and OK and Apply refuse while one is wrong, the first revealed; Apply then
+ * sets every change (gui_bind_apply: SETTINGS' SET, which writes the file), a value GLOS refuses marked where it is
+ * shown; Apply is greyed while nothing is changed (gui_bind_enable). A new screen mode is tried for fifteen seconds,
+ * and goes back unless it is kept (its value the Control Panel's own, bound last: written last). OK applies and
+ * closes; Cancel gives up what was changed (gui_bind_revert) and closes. What the other pages show of a setting
+ * (the desktop's picture, the services' list, the time zone's place, the saver running small, a device's state)
+ * follows its widget as it changes: nothing is polled but the machine's own state (the network, the pads, the
+ * clock, the card, the devices).
  *
  *   CONTROL [SECTION]   at that section's page (time, sound, network ...: the
  *                       task bar's clock and icons open theirs so)
@@ -30,39 +38,30 @@
 
 #include "control.h"
 
-#define MAXVAL 256
-#define MAXCTL 128                      /* (the schema's settings: 93 with [display] refresh, 2026-11-25) */
+#define MAXCTL 128                      /* the pages' settings (the schema's: 93 with [display] refresh, 2026-11-25) */
 #define MAXPROG 64
+#define MAXPKEY 24                      /* a program's profile: the schema's [program] keys (18, 2026-12-16) */
+#define MAXKIND 64                      /* [open]'s kinds of file */
 #define TRY_SECONDS 15
 #define DISPLAY_LIST 128                /* (the kernel's DISPLAY_MODES) */
 #define MAXCHOICE 160                   /* (a list's values: the screen's modes are the most, 128 since display
                                            modes M3) */
 
-/* A setting's value: as the file has it, and as the user has made it (NULL: the default; not in the file). */
-struct val {
-    char sec[48], key[32];
-    const struct cfg_key *k;
-    char *was, *now;
-};
-static struct val vals[MAXVAL];
-static int nvals;
-
-/* A setting's widget. */
+/* A setting's widget on a page. Its value is the binder's (gui_bind_setting): nothing is kept here but what the
+   other pages need of it (a choice's words). */
 enum { W_FIELD, W_CHECK, W_CHOICE, W_MODE, W_ENV };
 struct ctl {
     const struct cfg_key *k;
-    struct gui_widget *w, *label;
+    struct gui_widget *w;
     int kind, page;
-    const char *choice[MAXCHOICE];
-    int nchoice;
-    const char *held[MAXCHOICE];                /* choices this card or monitor can't take: listed only while set */
-    int nheld;
+    const char **choice;                /* (a choice's) its words, NULL-ended: the saver's, the wallpaper's style */
 };
 static struct ctl ctls[MAXCTL];
 static int nctl;
 
 static struct gui_window *win;
-static struct gui_widget *tabs, *help, *when_label, *status, *find;
+static struct gui_widget *tabs, *help, *when_label, *status, *find, *apply_button;
+static struct gui_binder *bnd;          /* every setting's widget, the profiles' among them */
 
 void control_show_section(const char *section)  /* (the Devices page's Settings: the section's page shown) */
 {
@@ -76,10 +75,7 @@ void control_show_section(const char *section)  /* (the Devices page's Settings:
 static int find_at = -1;                        /* the setting last found (ctls' index) */
 static int field_chars = 30;                    /* a text setting's field: as wide as this at most */
 static struct gui_widget *prog_list, *types_list, *prog_remove;
-static int prog_page, types_page;
-static char progs[MAXPROG][16];
-static int nprogs, prog_at = -1;
-static int changes_made;
+static int prog_page;
 
 static const char *const modes[] = { "none", "640x480x8", "640x480x16", "640x480x32", "800x600x8", "800x600x16",
                                      "800x600x32", "1024x768x8", "1024x768x16", "1024x768x32", "1280x1024x8",
@@ -90,6 +86,9 @@ static char mode_extra[24];                     /* the file's mode, if it isn't 
 static char card_modes[MAXCHOICE - 2][16];
 static char card_labels[MAXCHOICE - 2][48];    /* (M5: what the list shows: the shape, refresh, where from) */
 static int ncard;
+/* The Screen list's items: each one's mode and what the list shows of it (the card's modes by their labels). */
+static const char *mode_vals[MAXCHOICE], *mode_labels[MAXCHOICE];
+static int nmodes;
 
 static const char *shape(int w, int h)          /* a mode's shape, if a usual one */
 {
@@ -136,6 +135,24 @@ static void modes_read(void)
         }
 }
 
+/* The Screen list's items made again: none, and what the card has (by their labels), or the usual modes. */
+static void modes_items(struct gui_widget *w)
+{
+    int i;
+    nmodes = 0;
+    if (ncard) {
+        mode_vals[0] = mode_labels[0] = modes[0];
+        for (nmodes = 1; nmodes <= ncard; nmodes++)
+            mode_vals[nmodes] = card_modes[nmodes - 1], mode_labels[nmodes] = card_labels[nmodes - 1];
+    } else {
+        for (; nmodes < (int)(sizeof modes / sizeof *modes); nmodes++)
+            mode_vals[nmodes] = mode_labels[nmodes] = modes[nmodes];
+    }
+    gui_choice_clear(w);
+    for (i = 0; i < nmodes; i++)
+        gui_choice_add(w, mode_labels[i]);
+}
+
 static const char *const titles[] = { GUI_N("Display"), GUI_N("Input"), GUI_N("Joystick"), GUI_N("USB"),
     GUI_N("Sound"), GUI_N("Network"), GUI_N("Devices"), GUI_N("Date and Time"), GUI_N("Region"), GUI_N("Disk Cache"), GUI_N("Memory"),
     GUI_N("Remote Desktop"), GUI_N("Desktop"), GUI_N("Saver"), GUI_N("Services"), GUI_N("Shell"), GUI_N("File Types"),
@@ -159,155 +176,26 @@ static int same(const char *a, const char *b)
     return !*a && !*b;
 }
 
-/* ---- the values */
-
-static struct val *val_of(const char *sec, const char *key)
+/* A setting's value as GLOS.CFG has it (its default when it isn't set there): 1 if it is set. */
+static int setting_now(const char *sec, const struct cfg_key *k, char *out, size_t room)
 {
-    char buf[1024];
-    struct val *v;
-    int i, set = 0;
-    for (i = 0; i < nvals; i++)
-        if (same(vals[i].sec, sec) && same(vals[i].key, key))
-            return &vals[i];
-    if (nvals == MAXVAL || !cfg_find(sec, key))
-        return NULL;
-    v = &vals[nvals++];
-    snprintf(v->sec, sizeof v->sec, "%s", sec);
-    snprintf(v->key, sizeof v->key, "%s", key);
-    v->k = cfg_find(sec, key);
-    if (glos_setting_get(sec, key, buf, sizeof buf, &set) == 0 && set) {
-        v->was = dup(buf);
-        v->now = dup(buf);
+    int set = 0;
+    if (glos_setting_get(sec, k->key, out, (unsigned)room, &set) != 0 || !set) {
+        snprintf(out, room, "%s", k->def ? k->def : "");
+        return 0;
     }
-    return v;
+    return 1;
 }
 
-static const char *val_text(const struct val *v) { return v->now ? v->now : v->k->def; }
-
-static void val_put(struct val *v, const char *text)
+static void capital(char *t)            /* (cfg's reasons begin in lower case: a mark shows a sentence) */
 {
-    if (!strcmp(val_text(v), text))
-        return;
-    free(v->now);
-    v->now = strcmp(text, v->k->def) ? dup(text) : NULL;
+    if (t[0] >= 'a' && t[0] <= 'z')
+        t[0] = (char)(t[0] - 0x20);
 }
 
-static int val_changed(const struct val *v)
-{
-    return (v->was == NULL) != (v->now == NULL) || (v->was && strcmp(v->was, v->now));
-}
+static void mirrors_sync(void);
 
 /* ---- the widgets */
-
-static const char *ctl_sec(const struct ctl *c, char *buf, size_t room)
-{
-    if (strcmp(c->k->section, "program"))
-        return c->k->section;
-    if (prog_at < 0)
-        return NULL;
-    snprintf(buf, room, "program %s", progs[prog_at]);
-    return buf;
-}
-
-static void ctl_load(struct ctl *c)
-{
-    char sec[48];
-    const char *s = ctl_sec(c, sec, sizeof sec), *t;
-    struct val *v = s ? val_of(s, c->k->key) : NULL;
-    int i;
-    gui_enable(c->w, v != NULL);
-    t = v ? val_text(v) : c->k->def;
-    switch (c->kind) {
-    case W_CHECK:                               /* (a 0|1 key's other words are GLOS's own ones: on, direct's
-                                                   learned and library) */
-        gui_set_checked(c->w, !strcmp(t, "on") || !strcmp(t, "1") || (c->nchoice > 2 && strcmp(t, "0")));
-        break;
-    case W_CHOICE:
-    case W_MODE:
-        for (i = 0; i < c->nchoice && !same(c->choice[i], t); i++)
-            ;
-        if (i == c->nchoice && c->kind == W_MODE && c->nchoice < MAXCHOICE) {
-            snprintf(mode_extra, sizeof mode_extra, "%s", t);
-            gui_choice_add(c->w, mode_extra);
-            c->choice[c->nchoice++] = mode_extra;
-        } else if (i == c->nchoice && c->kind == W_CHOICE && c->nchoice < MAXCHOICE) {
-            /* (a choice the card can't take, set in GLOS.CFG: listed, so that Apply keeps it as it is) */
-            int h;
-            for (h = 0; h < c->nheld && !same(c->held[h], t); h++)
-                ;
-            if (h < c->nheld) {
-                gui_choice_add(c->w, c->held[h]);
-                c->choice[c->nchoice++] = c->held[h];
-            }
-        }
-        gui_set_value(c->w, i < c->nchoice ? i : 0);
-        break;
-    case W_ENV:
-        gui_editor_set(c->w, t, strlen(t));
-        gui_error(c->w, NULL);                  /* (a mark was about the value shown before: V4) */
-        break;
-    default:
-        gui_set_text(c->w, t);
-        gui_error(c->w, NULL);
-    }
-}
-
-static void ctl_save(struct ctl *c)
-{
-    char sec[48], text[1024];
-    const char *s = ctl_sec(c, sec, sizeof sec);
-    struct val *v = s ? val_of(s, c->k->key) : NULL;
-    if (!v)
-        return;
-    switch (c->kind) {
-    case W_CHECK: {
-        int on = gui_checked(c->w);
-        const char *t = val_text(v);
-        if (c->nchoice > 2 && on == (strcmp(t, "0") != 0))
-            snprintf(text, sizeof text, "%s", t);   /* (left as it was: GLOS's own learned or library stays GLOS's;
-                                                   Apply alone doesn't make it the user's 1) */
-        else
-            snprintf(text, sizeof text, "%s", !strcmp(c->choice[0], "on") || !strcmp(c->choice[1], "on")
-                                              ? (on ? "on" : "off") : (on ? "1" : "0"));
-        break;
-    }
-    case W_CHOICE:
-    case W_MODE:
-        snprintf(text, sizeof text, "%s", c->choice[gui_value(c->w)]);
-        break;
-    case W_ENV: {                               /* lines, without CRs or empty ones */
-        size_t n = gui_editor_get(c->w, text, sizeof text - 1), i, j;
-        if (n > sizeof text - 1)
-            n = sizeof text - 1;
-        text[n] = 0;
-        for (i = j = 0; i < n; i++)
-            if (text[i] != '\r' && !(text[i] == '\n' && (j == 0 || text[j - 1] == '\n')))
-                text[j++] = text[i];
-        while (j && text[j - 1] == '\n')
-            j--;
-        text[j] = 0;
-        break;
-    }
-    default:
-        snprintf(text, sizeof text, "%s", gui_get_text(c->w));
-    }
-    val_put(v, text);
-}
-
-static void save_all(void)
-{
-    int i;
-    for (i = 0; i < nctl; i++)
-        ctl_save(&ctls[i]);
-}
-
-static void load_page(int page)
-{
-    int i;
-    for (i = 0; i < nctl; i++)
-        if (ctls[i].page == page)
-            ctl_load(&ctls[i]);
-}
 
 /* 1 if word is one of list's "a|b|c" (any case). */
 static int in_list(const char *list, const char *word)
@@ -320,83 +208,241 @@ static int in_list(const char *list, const char *word)
     return 0;
 }
 
-static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int page)
+/* A setting's widget in form, by its kind (*kind): a check box for on and off (and 0|1), a list to choose from (the
+   choices the card or the monitor can't take left out; *words its words, NULL-ended), the screen's modes, lines for
+   an environment, a field. Not bound yet. */
+static struct gui_widget *setting_widget(struct gui_widget *form, const struct cfg_key *k, int *kind,
+                                         const char ***words)
 {
-    struct ctl *c = &ctls[nctl < MAXCTL - 1 ? nctl++ : nctl];   /* (past the last: the last's widget again) */
-    struct gui_widget *row;
-    static char choices[MAXCTL][96];
-    memset(c, 0, sizeof *c);
-    c->k = k;
-    c->page = page;
+    struct gui_widget *row, *w;
+    const char *list[MAXCHOICE];
+    int n = 0, i;
+    if (words)
+        *words = NULL;
     if (k->type == CFG_CHOICE) {                /* "a|b|c" into its parts */
-        char *p = choices[nctl - 1], *e, allow[96];
+        char allow[96];
         int caps = status_caps(k->section, k->key, allow, sizeof allow);
-        snprintf(p, sizeof choices[0], "%s", k->choices);
-        for (; p && c->nchoice < MAXCHOICE; p = e ? e + 1 : NULL) {
-            if ((e = strchr(p, '|')) != NULL)
-                *e = 0;
-            if (caps && !in_list(allow, p)) {   /* (the card or the monitor can't: the owner, 2026-12-02) */
-                if (c->nheld < MAXCHOICE)
-                    c->held[c->nheld++] = p;
+        const char *p = k->choices, *e;
+        for (; *p && n < MAXCHOICE - 1; p = *e ? e + 1 : e) {
+            char one[48];
+            e = p + strcspn(p, "|");
+            snprintf(one, sizeof one, "%.*s", (int)(e - p), p);
+            if (caps && !in_list(allow, one))  /* (the card or the monitor can't: the owner, 2026-12-02; listed by the
+                                                   binder only while GLOS.CFG has it) */
                 continue;
-            }
-            c->choice[c->nchoice++] = p;
+            list[n++] = dup(one);
         }
+        list[n] = NULL;
     }
-    if (k->type == CFG_CHOICE && ((c->nchoice == 2 && !strcmp(c->choice[0], "on") && !strcmp(c->choice[1], "off"))
-                                  || (c->nchoice >= 2 && !strcmp(c->choice[0], "0") && !strcmp(c->choice[1], "1")))) {
+    if (k->type == CFG_CHOICE && ((n == 2 && !strcmp(list[0], "on") && !strcmp(list[1], "off"))
+                                  || (n >= 2 && !strcmp(list[0], "0") && !strcmp(list[1], "1")))) {
         /* (0|1 and more: a check all the same, its other words GLOS's own ones for 1: direct's learned and library,
-           soft FM, 2026-12-11) */
-        c->kind = W_CHECK;
-        row = gui_row(form, "", &c->label);
-        c->w = gui_check(row, k->label, 0);
+           soft FM, 2026-12-11; the binder keeps them while the box isn't changed) */
+        *kind = W_CHECK;
+        row = gui_row(form, "", NULL);
+        w = gui_check(row, k->label, 0);
     } else if (k->type == CFG_CHOICE || k->type == CFG_MODE) {
-        int i;
-        c->kind = k->type == CFG_MODE ? W_MODE : W_CHOICE;
-        row = gui_row(form, k->label, &c->label);
-        c->w = gui_choice(row, k->type == CFG_MODE ? 30 : 10);
-        if (c->kind == W_MODE && ncard) {       /* none, and what the card has */
-            c->choice[0] = modes[0];
-            for (c->nchoice = 1; c->nchoice <= ncard; c->nchoice++)
-                c->choice[c->nchoice] = card_modes[c->nchoice - 1];
-        } else if (c->kind == W_MODE) {
-            for (c->nchoice = 0; c->nchoice < (int)(sizeof modes / sizeof *modes); c->nchoice++)
-                c->choice[c->nchoice] = modes[c->nchoice];
-        }
-        for (i = 0; i < c->nchoice; i++)        /* (the card's modes by their labels: M5) */
-            gui_choice_add(c->w, c->kind == W_MODE && ncard && i ? card_labels[i - 1] : c->choice[i]);
+        *kind = k->type == CFG_MODE ? W_MODE : W_CHOICE;
+        row = gui_row(form, k->label, NULL);
+        w = gui_choice(row, k->type == CFG_MODE ? 30 : 10);
+        if (*kind == W_MODE)
+            modes_items(w);                     /* (the card's modes by their labels: M5) */
+        for (i = 0; i < n; i++)
+            gui_choice_add(w, list[i]);
     } else if (k->type == CFG_ENV) {
-        c->kind = W_ENV;
-        row = gui_row(form, k->label, &c->label);
-        c->w = gui_editor(row);
-        gui_editor_font(c->w, gui_mono);
-        gui_editor_wrap(c->w, 1);
-        gui_size(c->w, 260, 56);
-        gui_grow(c->w, 1);
-        gui_check_setting(c->w, k->section, k->key);    /* (each line as SET checks it: parity plan V4) */
+        *kind = W_ENV;
+        row = gui_row(form, k->label, NULL);
+        w = gui_editor(row);
+        gui_editor_font(w, gui_mono);
+        gui_editor_wrap(w, 1);
+        gui_size(w, 260, 56);
+        gui_grow(w, 1);
+        gui_check_setting(w, k->section, k->key);       /* (each line as SET checks it: parity plan V4) */
     } else {
         int padmap = !strcmp(k->section, "joystick") && !strcmp(k->key, "map");
-        c->kind = W_FIELD;
-        row = gui_row(form, k->label, &c->label);
-        c->w = gui_field(row, k->type == CFG_NUMBER ? 8 : padmap ? 22 : k->max >= field_chars ? field_chars
+        *kind = W_FIELD;
+        row = gui_row(form, k->label, NULL);
+        w = gui_field(row, k->type == CFG_NUMBER ? 8 : padmap ? 22 : k->max >= field_chars ? field_chars
                                                                          : (int)k->max + 1);
         if (padmap)
-            padmap_add(row, c->w);              /* (the words found by moving and pressing: padmap.c; the field
+            padmap_add(row, w);                 /* (the words found by moving and pressing: padmap.c; the field
                                                    narrower for its button) */
         /* (parity plan V4) checked as SET checks it, as the keyboard leaves it changed and at OK and Apply: a wrong
            one marked, the first revealed, nothing set. A number with no words (off, auto) takes digits alone. No
            setting has one fixed shape for a template: those with a shape take a word as well (the card's auto, the
            colour's theme, the page's off), and the addresses are free-form (dhcp, a size, a list). */
-        gui_check_setting(c->w, k->section, k->key);
+        gui_check_setting(w, k->section, k->key);
         if (k->type == CFG_NUMBER && !k->choices)
-            gui_field_allow(c->w, "0123456789");
+            gui_field_allow(w, "0123456789");
     }
+    if (n && words && *kind == W_CHOICE && (*words = malloc((size_t)(n + 1) * sizeof **words)) != NULL)
+        memcpy(*words, list, (size_t)(n + 1) * sizeof **words);         /* (kept: the saver's, the style's names) */
+    else
+        for (i = 0; i < n; i++)                 /* (the choice has its own copies) */
+            free((char *)list[i]);
+    return w;
+}
+
+/* A setting's widget changed by the user (the binder has its value): what the other pages show of it follows. */
+static void ctl_on(struct gui_widget *w, int what)
+{
+    (void)w;
+    if (what == GUI_ON_CHANGE || what == GUI_ON_SELECT)
+        mirrors_sync();
+}
+
+static struct ctl *ctl_add(struct gui_widget *form, const struct cfg_key *k, int page)
+{
+    struct ctl *c = &ctls[nctl < MAXCTL - 1 ? nctl++ : nctl];   /* (past the last: the last's widget again) */
+    memset(c, 0, sizeof *c);
+    c->k = k;
+    c->page = page;
+    c->w = setting_widget(form, k, &c->kind, &c->choice);
     return c;
 }
 
-/* ---- what the setting with the keyboard does */
+/* ---- the settings tried for fifteen seconds as they are applied: the screen's mode, and its refresh rate (G2: a rate
+   the monitor can't show leaves it dark). Values of the Control Panel's own (gui_bind_value), bound after every other
+   setting so that the binder writes them last; their set writes the setting and keeps what it was, to go back to.
+   Their value as the binder has it is what the list shows: a mode's label. */
 
-static void help_poll(void *arg)
+struct tried {
+    struct gui_value v;
+    struct ctl *c;
+    char was[64];                       /* the value before Apply wrote it ... */
+    int was_set, written;               /* ... set in the file or not; written by this Apply */
+    unsigned when;
+};
+static struct tried tries[2];
+static int ntries;
+
+static int tried(const struct cfg_key *k)
+{
+    return k->type == CFG_MODE || (!strcmp(k->section, "display") && !strcmp(k->key, "refresh"));
+}
+
+static const char *mode_label(const char *v)    /* a mode as the Screen list shows it */
+{
+    int i;
+    for (i = 0; i < nmodes && !same(mode_vals[i], v); i++)
+        ;
+    return i < nmodes ? mode_labels[i] : v;
+}
+
+static const char *mode_value(const char *label)        /* ... and back */
+{
+    int i;
+    for (i = 0; i < nmodes && strcmp(mode_labels[i], label); i++)
+        ;
+    return i < nmodes ? mode_vals[i] : label;
+}
+
+static const char *tried_value(const struct tried *t, const char *shown)
+{
+    return t->c->kind == W_MODE ? mode_value(shown) : shown;
+}
+
+/* The file's value listed (a mode the card doesn't list, a rate the monitor can't take: so that Apply keeps it). */
+static void tried_items(struct tried *t)
+{
+    static char held[2][48];
+    char v[64];
+    const char **p;
+    int i, k = (int)(t - tries);
+    setting_now(t->c->k->section, t->c->k, v, sizeof v);
+    if (t->c->kind == W_MODE) {
+        for (i = 0; i < nmodes && !same(mode_vals[i], v); i++)
+            ;
+        if (i == nmodes && nmodes < MAXCHOICE) {
+            snprintf(mode_extra, sizeof mode_extra, "%s", v);
+            mode_vals[nmodes] = mode_labels[nmodes] = mode_extra;
+            nmodes++;
+            gui_choice_add(t->c->w, mode_extra);
+        }
+        return;
+    }
+    for (p = t->c->choice; p && *p && !same(*p, v); p++)
+        ;
+    if ((!p || !*p) && v[0] && strcmp(held[k], v)) {
+        snprintf(held[k], sizeof held[k], "%s", v);
+        gui_choice_add(t->c->w, held[k]);
+    }
+}
+
+static void tried_get(void *ctx, char *out, int room)
+{
+    struct tried *t = ctx;
+    char v[64];
+    setting_now(t->c->k->section, t->c->k, v, sizeof v);
+    snprintf(out, (size_t)room, "%s", t->c->kind == W_MODE ? mode_label(v) : v);
+}
+
+static int tried_check(void *ctx, const char *shown, char *why, int room)
+{
+    struct tried *t = ctx;
+    if (cfg_check(t->c->k, tried_value(t, shown), why, room) == 0)
+        return 0;
+    capital(why);
+    return -1;
+}
+
+static int tried_set(void *ctx, const char *shown, char *why, int room)
+{
+    struct tried *t = ctx;
+    const char *v = tried_value(t, shown);
+    char was[64];
+    int set = setting_now(t->c->k->section, t->c->k, was, sizeof was);
+    unsigned when = 0;
+    why[0] = 0;
+    if (glos_setting_set(t->c->k->section, t->c->k->key, v, &when, why, (unsigned)room) != 0) {
+        printf("CONTROL not set [%s] %s: %s\n", t->c->k->section, t->c->k->key, why);
+        fflush(stdout);
+        if (!why[0])
+            snprintf(why, (size_t)room, "%s", GUI_T("GLOS didn't take it"));
+        capital(why);
+        return -1;
+    }
+    if (!t->written) {
+        snprintf(t->was, sizeof t->was, "%s", was);
+        t->was_set = set;
+    }
+    t->written = 1;
+    t->when = when;
+    return 0;
+}
+
+static void tried_bind(struct ctl *c)
+{
+    struct tried *t;
+    if (ntries == 2)
+        return;
+    t = &tries[ntries++];
+    memset(t, 0, sizeof *t);
+    t->c = c;
+    t->v.size = sizeof t->v;
+    t->v.get = tried_get;
+    t->v.set = tried_set;
+    t->v.check = tried_check;
+    t->v.ctx = t;
+    tried_items(t);
+    if (gui_bind_value(bnd, c->w, &t->v) != 0)
+        fprintf(stderr, "CONTROL unbound [%s] %s\n", c->k->section, c->k->key);
+}
+
+/* (GLOS_EV_SETTING: the screen's mode or rate changed elsewhere) listed, and shown where the user hasn't changed it */
+static void tried_again(void)
+{
+    int i;
+    for (i = 0; i < ntries; i++)
+        tried_items(&tries[i]);
+    gui_bind_refresh(bnd);
+}
+
+/* ---- what the setting with the keyboard does (the window's on_focus: told as the keyboard moves) */
+
+static const struct cfg_key *prof_key(struct gui_widget *w);
+
+static void help_show(struct gui_window *w, struct gui_widget *to)
 {
     static const struct cfg_key *shown = (const struct cfg_key *)1;
     static const char *const when[] = { GUI_N("Takes effect at once."), GUI_N("Takes effect when GLOS next starts."),
@@ -405,20 +451,195 @@ static void help_poll(void *arg)
                                         GUI_N("Takes effect when an app next starts.") };
     const struct cfg_key *k = NULL;
     int i;
-    (void)arg;
-    look_poll();                                /* (the desktop's look follows its page: look.c) */
-    status_poll();                              /* (and the network's state is read: status.c) */
-    devices_poll();                             /* (and the devices: devices.c) */
-    for (i = 0; i < nctl; i++)
-        if (win->focus == ctls[i].w)
+    (void)w;
+    for (i = 0; i < nctl && !k; i++)
+        if (to == ctls[i].w)
             k = ctls[i].k;
-    if (win->focus == types_list)
+    if (!k)
+        k = prof_key(to);
+    if (to == types_list)
         k = cfg_find("open", ".TXT");
     if (k == shown)
         return;
     shown = k;
     gui_set_text(help, k ? k->desc : "");
     gui_set_text(when_label, k ? GUI_T(when[k->when < 5 ? k->when : 0]) : "");
+}
+
+/* ---- the programs' profiles: a form each (made when it is first shown), its widgets bound to [program NAME.EXT]; one
+   shown at a time, the others hidden with what the user changed in them, written by the same Apply. With none, a
+   form of the defaults, greyed. */
+
+static const struct cfg_key *pkeys[MAXPKEY];    /* the schema's [program] keys */
+static int npkeys;
+struct prof {
+    char name[16];
+    struct gui_widget *form;
+    struct gui_widget *w[MAXPKEY];      /* a widget for each of pkeys */
+    int changed;                        /* the user changed something in it (checked at Apply, shown or not) */
+};
+static struct prof progs[MAXPROG];
+static int nprogs, prog_at = -1;
+static char gone[MAXPROG][16];          /* profiles removed: their keys taken out of the file by Apply */
+static int ngone;
+static struct gui_widget *prog_box, *prog_none;   /* the forms' box (in the scrolling area); the defaults' form */
+
+static const struct cfg_key *prof_key(struct gui_widget *w)
+{
+    int j;
+    for (j = 0; prog_at >= 0 && j < npkeys; j++)
+        if (progs[prog_at].w[j] == w)
+            return pkeys[j];
+    return NULL;
+}
+
+/* The widget that shows a setting of the Programs page now: the profile shown's, or the defaults' form's. */
+static struct gui_widget *shown_widget(const struct ctl *c)
+{
+    int j;
+    if (c->page != prog_page || prog_at < 0 || !progs[prog_at].form)
+        return c->w;
+    for (j = 0; j < npkeys && pkeys[j] != c->k; j++)
+        ;
+    return j < npkeys ? progs[prog_at].w[j] : c->w;
+}
+
+static void prof_on(struct gui_widget *w, int what)
+{
+    (void)w;
+    if ((what == GUI_ON_CHANGE || what == GUI_ON_SELECT) && prog_at >= 0)
+        progs[prog_at].changed = 1;
+}
+
+static void prof_make(struct prof *p)
+{
+    char sec[48];
+    int j, kind;
+    snprintf(sec, sizeof sec, "program %s", p->name);
+    p->form = gui_form(prog_box);
+    gui_grow(p->form, 1);
+    gui_visible(p->form, 0);
+    field_chars = 30;
+    for (j = 0; j < npkeys; j++) {
+        p->w[j] = setting_widget(p->form, pkeys[j], &kind, NULL);
+        if (gui_bind_setting(bnd, p->w[j], sec, pkeys[j]->key) != 0)
+            fprintf(stderr, "CONTROL unbound [%s] %s\n", sec, pkeys[j]->key);
+        gui_on(p->w[j], prof_on, 0);
+    }
+}
+
+/* The defaults' form (no program chosen): each widget its default, greyed. */
+static void prog_none_show(void)
+{
+    int i;
+    for (i = 0; i < nctl; i++) {
+        struct ctl *c = &ctls[i];
+        const char *d = c->k->def ? c->k->def : "";
+        const char **p;
+        if (c->page != prog_page)
+            continue;
+        gui_enable(c->w, 0);
+        if (c->kind == W_CHECK)
+            gui_set_checked(c->w, !strcmp(d, "on") || !strcmp(d, "1"));
+        else if (c->kind == W_CHOICE) {
+            for (p = c->choice; p && *p && !same(*p, d); p++)
+                ;
+            gui_set_value(c->w, p && *p ? (int)(p - c->choice) : 0);
+        } else if (c->kind == W_ENV)
+            gui_editor_set(c->w, d, strlen(d));
+        else
+            gui_set_text(c->w, d);
+    }
+}
+
+static void prog_fill(void)
+{
+    int i;
+    gui_list_clear(prog_list);
+    for (i = 0; i < nprogs; i++) {
+        const char *cells[1];
+        cells[0] = progs[i].name;
+        gui_list_add(prog_list, cells, NULL, NULL);
+    }
+}
+
+static void prog_choose(int i)
+{
+    struct gui_widget *show;
+    int k;
+    prog_at = i >= 0 && i < nprogs ? i : -1;
+    if (prog_at >= 0 && !progs[prog_at].form)
+        prof_make(&progs[prog_at]);
+    show = prog_at >= 0 ? progs[prog_at].form : prog_none;
+    gui_visible(prog_none, show == prog_none);
+    for (k = 0; k < nprogs; k++)
+        if (progs[k].form)
+            gui_visible(progs[k].form, show == progs[k].form);
+    gui_enable(prog_remove, prog_at >= 0);
+}
+
+static void prog_select(struct gui_widget *w, int what)
+{
+    if (what == GUI_ON_SELECT)
+        prog_choose(gui_list_get(w));
+}
+
+static void prog_new(struct gui_widget *w, int what)
+{
+    char name[32] = "", sec[48];
+    int i;
+    (void)w, (void)what;
+    if (!gui_ask(win, GUI_T("New Program"), GUI_T("The program's file name (NAME.EXE):"), name, sizeof name))
+        return;
+    for (i = 0; name[i]; i++)
+        if (name[i] >= 'a' && name[i] <= 'z')
+            name[i] -= 32;
+    snprintf(sec, sizeof sec, "program %s", name);
+    if (!name[0] || strlen(name) > 12 || !cfg_section_ok(sec)) {
+        gui_message(win, GUI_T("New Program"), GUI_T("That isn't a DOS program's file name."), GUI_MB_OK);
+        return;
+    }
+    for (i = 0; i < nprogs && !same(progs[i].name, name); i++)
+        ;
+    if (i == nprogs && nprogs < MAXPROG) {
+        memset(&progs[nprogs], 0, sizeof progs[0]);
+        snprintf(progs[nprogs++].name, sizeof progs[0].name, "%s", name);
+        for (i = 0; i < ngone && !same(gone[i], name); i++)
+            ;
+        if (i < ngone)                          /* (removed and made again before Apply: not removed after all; its
+                                                   form shows what the file has) */
+            memmove(gone[i], gone[i + 1], (size_t)(--ngone - i) * sizeof gone[0]);
+        i = nprogs - 1;
+    }
+    prog_fill();
+    gui_list_set(prog_list, i);
+    prog_choose(i);
+}
+
+static void prog_del(struct gui_widget *w, int what)
+{
+    char q[96];
+    int i;
+    (void)w, (void)what;
+    if (prog_at < 0)
+        return;
+    snprintf(q, sizeof q, GUI_T("Remove %s's profile? It runs with GLOS's defaults then."), progs[prog_at].name);
+    if (gui_message(win, GUI_T("Remove"), q, GUI_MB_YESNO) != GUI_YES)
+        return;
+    for (i = 0; i < ngone && !same(gone[i], progs[prog_at].name); i++)
+        ;
+    if (i == ngone && ngone < MAXPROG)
+        snprintf(gone[ngone++], sizeof gone[0], "%s", progs[prog_at].name);
+    if (progs[prog_at].form)
+        gui_remove(progs[prog_at].form);        /* (its widgets' bindings with it: what the user changed there too) */
+    memmove(&progs[prog_at], &progs[prog_at + 1], (size_t)(nprogs - prog_at - 1) * sizeof progs[0]);
+    nprogs--;
+    prog_at = -1;
+    prog_fill();
+    prog_choose(nprogs ? 0 : -1);
+    if (nprogs)
+        gui_list_set(prog_list, 0);
+    gui_bind_touch(bnd);                        /* (Apply takes it out of the file) */
 }
 
 /* ---- a setting found by a word of its name or description */
@@ -458,7 +679,7 @@ static void find_step(void)
             continue;
         find_at = k;
         gui_tabs_set(tabs, ctls[k].page);
-        gui_focus(ctls[k].w);
+        gui_focus(shown_widget(&ctls[k]));
         for (a = b = 0; key->label[a] && b < sizeof label - 1; a++)
             if (key->label[a] != '&')
                 label[b++] = key->label[a];
@@ -496,109 +717,106 @@ static int on_key(struct gui_window *w, struct gui_ev *e)
     return 0;
 }
 
-/* ---- the programs' profiles */
+/* ---- the kinds of file ([open]): a list, changed through Add..., Change... and Remove, kept here (no widget shows
+   one kind's value) and written by Apply after the binder's; the binder told (gui_bind_touch) so that Apply is
+   usable. */
 
-static void prog_fill(void)
+struct kind {
+    char ext[8];
+    char *was, *now;                    /* as the file has it, and as the user has made it (NULL: none) */
+};
+static struct kind kinds[MAXKIND];
+static int nkinds;
+
+static int kind_changed(const struct kind *v)
 {
-    int i;
-    gui_list_clear(prog_list);
-    for (i = 0; i < nprogs; i++) {
-        const char *cells[1];
-        cells[0] = progs[i];
-        gui_list_add(prog_list, cells, NULL, NULL);
+    return (v->was == NULL) != (v->now == NULL) || (v->was && strcmp(v->was, v->now));
+}
+
+static struct kind *kind_of(const char *ext)    /* that kind, listed or made (its value the file's) */
+{
+    char buf[256];
+    int i, set = 0;
+    for (i = 0; i < nkinds; i++)
+        if (same(kinds[i].ext, ext))
+            return &kinds[i];
+    if (nkinds == MAXKIND || !cfg_find("open", ext))
+        return NULL;
+    memset(&kinds[nkinds], 0, sizeof kinds[0]);
+    snprintf(kinds[nkinds].ext, sizeof kinds[0].ext, "%s", ext);
+    if (glos_setting_get("open", ext, buf, sizeof buf, &set) == 0 && set) {
+        kinds[nkinds].was = dup(buf);
+        kinds[nkinds].now = dup(buf);
     }
+    return &kinds[nkinds++];
 }
-
-static void prog_choose(int i)
-{
-    int k;
-    for (k = 0; k < nctl; k++)                  /* the one shown kept, then the new one shown */
-        if (ctls[k].page == prog_page)
-            ctl_save(&ctls[k]);
-    prog_at = i < nprogs ? i : -1;
-    load_page(prog_page);
-    gui_enable(prog_remove, prog_at >= 0);
-}
-
-static void prog_select(struct gui_widget *w, int what)
-{
-    if (what == GUI_ON_SELECT)
-        prog_choose(gui_list_get(w));
-}
-
-static void prog_new(struct gui_widget *w, int what)
-{
-    char name[32] = "", sec[48];
-    int i;
-    (void)w, (void)what;
-    if (!gui_ask(win, GUI_T("New Program"), GUI_T("The program's file name (NAME.EXE):"), name, sizeof name))
-        return;
-    for (i = 0; name[i]; i++)
-        if (name[i] >= 'a' && name[i] <= 'z')
-            name[i] -= 32;
-    snprintf(sec, sizeof sec, "program %s", name);
-    if (!name[0] || strlen(name) > 12 || !cfg_section_ok(sec)) {
-        gui_message(win, GUI_T("New Program"), GUI_T("That isn't a DOS program's file name."), GUI_MB_OK);
-        return;
-    }
-    for (i = 0; i < nprogs && !same(progs[i], name); i++)
-        ;
-    if (i == nprogs && nprogs < MAXPROG)
-        snprintf(progs[nprogs++], sizeof progs[0], "%s", name);
-    prog_fill();
-    gui_list_set(prog_list, i);
-    prog_choose(i);
-}
-
-static void prog_del(struct gui_widget *w, int what)
-{
-    char q[96], sec[48];
-    int i;
-    (void)w, (void)what;
-    if (prog_at < 0)
-        return;
-    snprintf(q, sizeof q, GUI_T("Remove %s's profile? It runs with GLOS's defaults then."), progs[prog_at]);
-    if (gui_message(win, GUI_T("Remove"), q, GUI_MB_YESNO) != GUI_YES)
-        return;
-    snprintf(sec, sizeof sec, "program %s", progs[prog_at]);
-    for (i = 0; i < cfg_schema_n; i++)          /* every key it has: the default */
-        if (!strcmp(cfg_schema[i].section, "program")) {
-            struct val *v = val_of(sec, cfg_schema[i].key);
-            if (v) {
-                free(v->now);
-                v->now = NULL;
-            }
-        }
-    for (i = prog_at; i + 1 < nprogs; i++)
-        memcpy(progs[i], progs[i + 1], sizeof progs[0]);
-    nprogs--;
-    prog_at = -1;
-    prog_fill();
-    prog_choose(nprogs ? 0 : -1);
-    if (nprogs)
-        gui_list_set(prog_list, 0);
-}
-
-/* ---- the kinds of file */
 
 static void types_fill(void)
 {
     int i, keep = gui_list_get(types_list);
+    gui_error(types_list, NULL);                /* (a mark was about the kinds shown before: V4's rule) */
     gui_list_clear(types_list);
-    for (i = 0; i < nvals; i++)
-        if (!strcmp(vals[i].sec, "open") && vals[i].now) {
+    for (i = 0; i < nkinds; i++)
+        if (kinds[i].now) {
             const char *cells[2];
-            cells[0] = vals[i].key, cells[1] = vals[i].now;
-            gui_list_add(types_list, cells, NULL, &vals[i]);
+            cells[0] = kinds[i].ext, cells[1] = kinds[i].now;
+            gui_list_add(types_list, cells, NULL, &kinds[i]);
         }
     if (gui_list_count(types_list))
         gui_list_set(types_list, keep >= 0 && keep < gui_list_count(types_list) ? keep : 0);
 }
 
+/* [open] as the file has it now (read at the start, and again when it changes elsewhere): each kind the user hasn't
+   changed as the file says. */
+static void kinds_read(void)
+{
+    char buf[2048], *p, *e, *eq, v[256];
+    int n, i, set;
+    buf[0] = 0;
+    n = glos_setting_keys("open", buf, sizeof buf);
+    if (n != 0 && n != GLOS_E_ROOM)
+        buf[0] = 0;
+    for (i = 0; i < nkinds; i++) {              /* (one gone from the file, unchanged here: gone) */
+        set = 0;
+        if (!kind_changed(&kinds[i]) && kinds[i].was
+            && (glos_setting_get("open", kinds[i].ext, v, sizeof v, &set) != 0 || !set)) {
+            free(kinds[i].was), free(kinds[i].now);
+            kinds[i].was = kinds[i].now = NULL;
+        }
+    }
+    for (p = buf; *p; p = e) {
+        struct kind *k;
+        e = strchr(p, '\n');
+        if (e)
+            *e++ = 0;
+        else
+            e = p + strlen(p);
+        if ((eq = strstr(p, " = ")) == NULL)
+            continue;
+        *eq = 0;
+        for (i = 0; i < nkinds && !same(kinds[i].ext, p); i++)
+            ;
+        if (i == nkinds) {
+            kind_of(p);
+            continue;
+        }
+        k = &kinds[i];
+        set = 0;
+        if (glos_setting_get("open", k->ext, v, sizeof v, &set) != 0 || !set)
+            continue;
+        if (!kind_changed(k)) {
+            free(k->now);
+            k->now = dup(v);
+        }
+        free(k->was);
+        k->was = dup(v);
+    }
+}
+
 static void types_add(struct gui_widget *w, int what)
 {
     char ext[16] = ".", prog[80] = "", q[96];
-    struct val *v;
+    struct kind *v;
     int i;
     (void)what;
     if (w->id == 2) {                           /* Change: the one chosen */
@@ -606,12 +824,14 @@ static void types_add(struct gui_widget *w, int what)
         if (r < 0)
             return;
         v = gui_list_user(types_list, r);
-        snprintf(prog, sizeof prog, "%s", val_text(v));
-        snprintf(q, sizeof q, GUI_T("The program that opens %s files:"), v->key);
+        snprintf(prog, sizeof prog, "%s", v->now ? v->now : "");
+        snprintf(q, sizeof q, GUI_T("The program that opens %s files:"), v->ext);
         if (!gui_ask(win, GUI_T("Change"), q, prog, sizeof prog))
             return;
-        val_put(v, prog);
+        free(v->now);
+        v->now = dup(prog);
         types_fill();
+        gui_bind_touch(bnd);
         return;
     }
     if (!gui_ask(win, GUI_T("Add"), GUI_T("The kind of file (.EXT):"), ext, sizeof ext))
@@ -619,22 +839,24 @@ static void types_add(struct gui_widget *w, int what)
     for (i = 0; ext[i]; i++)
         if (ext[i] >= 'a' && ext[i] <= 'z')
             ext[i] -= 32;
-    if (ext[0] != '.' || !ext[1] || strlen(ext) > 4 || !(v = val_of("open", ext))) {
+    if (ext[0] != '.' || !ext[1] || strlen(ext) > 4 || !(v = kind_of(ext))) {
         gui_message(win, GUI_T("Add"), GUI_T("A kind of file is a dot and up to three letters: .TXT"), GUI_MB_OK);
         return;
     }
     snprintf(q, sizeof q, GUI_T("The program that opens %s files:"), ext);
-    snprintf(prog, sizeof prog, "%s", val_text(v));
+    snprintf(prog, sizeof prog, "%s", v->now ? v->now : "");
     if (!gui_ask(win, GUI_T("Add"), q, prog, sizeof prog))
         return;
-    val_put(v, prog);
+    free(v->now);
+    v->now = dup(prog);
     types_fill();
+    gui_bind_touch(bnd);
 }
 
 static void types_del(struct gui_widget *w, int what)
 {
     int r = gui_list_get(types_list);
-    struct val *v;
+    struct kind *v;
     (void)w, (void)what;
     if (r < 0)
         return;
@@ -642,6 +864,7 @@ static void types_del(struct gui_widget *w, int what)
     free(v->now);
     v->now = NULL;
     types_fill();
+    gui_bind_touch(bnd);
 }
 
 /* ---- Apply */
@@ -698,12 +921,6 @@ static void try_command(struct gui_window *w, int id)  /* Keep (1) or Back (2) *
     gui_end_modal(w, id == 1 ? GUI_OK : GUI_CANCEL_R);
 }
 
-/* The new screen mode, tried: 1 kept; 0 the old one again. */
-static int try_mode(void)
-{
-    return control_try(win);
-}
-
 int control_try(struct gui_window *owner)
 {
     char err[96];
@@ -722,174 +939,263 @@ int control_try(struct gui_window *owner)
     return r == GUI_OK;
 }
 
-static void say_value(const char *what, const struct val *v)
+static void say_value(const char *what, const char *sec, const char *key, const char *value)
 {
     char t[1024];
     size_t i;
-    snprintf(t, sizeof t, "%s", v->now ? v->now : "");
+    snprintf(t, sizeof t, "%s", value ? value : "");
     for (i = 0; t[i]; i++)
         if (t[i] == '\n')
             t[i] = '|';
-    if (v->now)
-        printf("CONTROL %s [%s] %s = %s\n", what, v->sec, v->key, t);
+    if (value)
+        printf("CONTROL %s [%s] %s = %s\n", what, sec, key, t);
     else
-        printf("CONTROL %s [%s] %s\n", what, v->sec, v->key);
+        printf("CONTROL %s [%s] %s\n", what, sec, key);
     fflush(stdout);
 }
 
-/* A value refused (its reason why, cfg's or GLOS's): where it is shown (a program's profile chosen; its page chosen,
-   scrolled to it, the keyboard given it: gui_reveal, the toolkit's since the parity plan's P1), marked with the
-   reason (gui_error: the status bar says it while it has the keyboard; parity plan V4, a message box before). */
-static void refuse(const struct val *v, const char *why)
+/* A value refused (its reason why, cfg's or GLOS's) where no field shows it now (another program's profile, a kind
+   of file): shown (the profile chosen; its page chosen, scrolled to it, the keyboard given it: gui_reveal, the
+   toolkit's since the parity plan's P1), marked with the reason (gui_error: the status bar says it while it has the
+   keyboard; parity plan V4, a message box before). */
+static void refuse(struct gui_widget *w, const char *ext, const char *why)
 {
     char t[240];
-    int i, p;
-    struct gui_widget *w = NULL;
-    for (i = 0; i < nctl && !(ctls[i].k == v->k); i++)
-        ;
-    if (!strcmp(v->k->section, "program")) {
-        for (p = 0; p < nprogs && !same(v->sec + 8, progs[p]); p++)
-            ;
-        if (p < nprogs) {
-            gui_list_set(prog_list, p);
-            prog_choose(p);
-        }
-    }
-    if (i < nctl)
-        w = ctls[i].w;
-    else if (!strcmp(v->k->section, "open"))
-        w = types_list;
-    if (!w)
-        return;
     gui_reveal(w);
-    snprintf(t, sizeof t, "%s%s%s", w == types_list ? v->key : "", w == types_list ? ": " : "", why);
-    if (t[0] >= 'a' && t[0] <= 'z')             /* (cfg's reason begun with a capital, as the toolkit's marks are) */
-        t[0] = (char)(t[0] - 0x20);
+    snprintf(t, sizeof t, "%s%s%s", ext ? ext : "", ext ? ": " : "", why);
+    capital(t);
     gui_error(w, t);
 }
 
-/* (M5) The modes read again after Custom Resolutions changed the monitor's list: each Screen list made again, its
-   choice kept where it still is (else the value as the file has it). */
+/* (M5) The modes read again after Custom Resolutions changed the monitor's list: the Screen list made again, its
+   choice kept where it still is (the binder told, as by the user: pending or not as it differs from the file's),
+   else the value as the file has it. */
 void control_modes_changed(void)
 {
-    static char cur[MAXCTL][16];
     int i, j;
-    for (i = 0; i < nctl; i++)
-        if (ctls[i].kind == W_MODE)
-            snprintf(cur[i], sizeof cur[i], "%s", ctls[i].choice[gui_value(ctls[i].w)]);
-    modes_read();
-    for (i = 0; i < nctl; i++) {
-        struct ctl *c = &ctls[i];
-        if (c->kind != W_MODE || !ncard)
+    for (i = 0; i < ntries; i++) {
+        struct tried *t = &tries[i];
+        char cur[24];
+        int at = gui_value(t->c->w);
+        if (t->c->kind != W_MODE)
             continue;
-        gui_choice_clear(c->w);
-        c->choice[0] = modes[0];
-        for (c->nchoice = 1; c->nchoice <= ncard; c->nchoice++)
-            c->choice[c->nchoice] = card_modes[c->nchoice - 1];
-        for (j = 0; j < c->nchoice; j++)
-            gui_choice_add(c->w, j ? card_labels[j - 1] : c->choice[0]);
-        for (j = 0; j < c->nchoice && strcmp(c->choice[j], cur[i]); j++)
+        snprintf(cur, sizeof cur, "%s", at >= 0 && at < nmodes ? mode_vals[at] : "");
+        modes_read();
+        if (!ncard)
+            continue;
+        modes_items(t->c->w);
+        tried_items(t);
+        for (j = 0; j < nmodes && strcmp(mode_vals[j], cur); j++)
             ;
-        if (j < c->nchoice)
-            gui_set_value(c->w, j);
-        else
-            ctl_load(c);
+        if (j < nmodes) {
+            gui_set_value(t->c->w, j);
+            gui_send(t->c->w, GUI_ON_SELECT);
+        } else {
+            gui_bind_changed(bnd, &t->v);
+        }
     }
+    if (!ntries)
+        modes_read();
     status_display_changed();
     printf("CONTROL modes read\nCONTROL modes count=%d\n", ncard);
     fflush(stdout);
 }
 
-/* A setting whose change is tried for fifteen seconds and goes back unless kept: the screen's mode, and its
-   refresh rate (G2: a rate the monitor can't show leaves it dark). */
-static int tried(const struct cfg_key *k)
+/* What Apply may write: each bound setting's section, key and value before (for its "CONTROL set" line). */
+struct snap {
+    char sec[48];
+    const struct cfg_key *k;
+    char *was;                          /* NULL: not in the file */
+};
+
+static int snap_add(struct snap *s, int n, const char *sec, const struct cfg_key *k)
 {
-    return k->type == CFG_MODE || (!strcmp(k->section, "display") && !strcmp(k->key, "refresh"));
+    char v[1024];
+    snprintf(s[n].sec, sizeof s[n].sec, "%s", sec);
+    s[n].k = k;
+    s[n].was = setting_now(sec, k, v, sizeof v) ? dup(v) : NULL;
+    return n + 1;
 }
 
-/* Every change checked, then set: 1 if they all were. */
+/* The snapshot against the file now: a line for each value written. How many; *later if one takes effect later. */
+static int snap_said(struct snap *s, int n, int *later)
+{
+    char v[1024];
+    int i, said = 0, set;
+    for (i = 0; i < n; i++) {
+        set = setting_now(s[i].sec, s[i].k, v, sizeof v);
+        if (set == (s[i].was != NULL) && (!set || !strcmp(v, s[i].was)))
+            continue;
+        say_value(set ? "set" : "unset", s[i].sec, s[i].k->key, set ? v : NULL);
+        if (s[i].k->when > CFG_NOW)
+            *later = 1;
+        said++;
+    }
+    for (i = 0; i < n; i++)
+        free(s[i].was);
+    free(s);
+    return said;
+}
+
+/* A profile not shown that the user changed: each of its values checked as SET will check it (the toolkit checks the
+   fields shown before Apply is told). 0, or -1 with the first wrong one shown and marked. */
+static int profiles_check(void)
+{
+    char why[200], text[1024], sec[48];
+    int i, j;
+    for (i = 0; i < nprogs; i++) {
+        if (i == prog_at || !progs[i].form || !progs[i].changed)
+            continue;
+        for (j = 0; j < npkeys; j++) {
+            const struct cfg_key *k = pkeys[j];
+            struct gui_widget *w = progs[i].w[j];
+            const char *p;
+            if (k->type == CFG_CHOICE)
+                continue;                       /* (a check box's or a list's: one of its words) */
+            if (k->type == CFG_ENV) {
+                size_t n = gui_editor_get(w, text, sizeof text - 1);
+                text[n < sizeof text - 1 ? n : sizeof text - 1] = 0;
+            } else {
+                snprintf(text, sizeof text, "%s", gui_get_text(w));
+            }
+            for (p = text;;) {                  /* (a setting of lines: each) */
+                char one[1024];
+                size_t m = k->type == CFG_ENV ? strcspn(p, "\r\n") : strlen(p);
+                snprintf(one, sizeof one, "%.*s", (int)m, p);
+                if ((m || k->type != CFG_ENV) && cfg_check(k, one, why, sizeof why) != 0) {
+                    snprintf(sec, sizeof sec, "program %s", progs[i].name);
+                    printf("CONTROL refused [%s] %s: %s\n", sec, k->key, why);
+                    fflush(stdout);
+                    gui_list_set(prog_list, i);
+                    prog_choose(i);
+                    refuse(w, NULL, why);
+                    return -1;
+                }
+                p += m;
+                if (!*p)
+                    break;
+                p++;
+            }
+        }
+    }
+    return 0;
+}
+
+/* Every change checked, then set (the binder's, then the kinds of file and the profiles removed): 1 if they all
+   were. */
 static int apply(void)
 {
-    char why[200], one[200], msg[300];
-    int i, j, pass, later = 0, n = 0, ntried = 0;
-    struct val *mode[2] = { NULL, NULL };
-    char *old_mode[2] = { NULL, NULL };         /* (the values before, NULL the default: for going back) */
-    save_all();
-    for (i = 0; i < nvals; i++) {              /* checked first: nothing is set if one is wrong */
-        struct val *v = &vals[i];
-        const char *p;
-        if (!val_changed(v) || !v->now)
+    char why[200], msg[300];
+    struct snap *s;
+    const struct cfg_key *open = cfg_find("open", ".TXT");
+    int i, j, n = 0, later = 0, ns = 0;
+    struct tried *t1 = NULL;
+    for (i = 0; i < nkinds; i++) {              /* the kinds of file: no field shows them (refused: the list marked) */
+        if (!kind_changed(&kinds[i]) || !kinds[i].now)
             continue;
-        for (p = v->now;;) {
-            size_t k = 0;
-            while (*p && (v->k->type != CFG_ENV || *p != '\n') && k < sizeof one - 1)
-                one[k++] = *p++;
-            one[k] = 0;
-            if (cfg_check(v->k, one, why, sizeof why) != 0) {
-                /* (the fields shown were checked by the toolkit before Apply was told: this is a value no field
-                   shows now, another program's profile's or a kind of file's) */
-                printf("CONTROL refused [%s] %s: %s\n", v->sec, v->key, why);
-                fflush(stdout);
-                refuse(v, why);
-                return 0;
-            }
-            if (!*p++ || v->k->type != CFG_ENV)
-                break;
+        if (cfg_check(open, kinds[i].now, why, sizeof why) != 0) {
+            printf("CONTROL refused [open] %s: %s\n", kinds[i].ext, why);
+            fflush(stdout);
+            refuse(types_list, kinds[i].ext, why);
+            return 0;
         }
     }
-    for (pass = 0; pass < 2; pass++)            /* the screen's mode last, to be tried */
-        for (i = 0; i < nvals; i++) {
-            struct val *v = &vals[i];
-            unsigned when = 0;
-            int r;
-            if (!val_changed(v) || tried(v->k) != (pass == 1))
-                continue;
-            why[0] = 0;
-            r = glos_setting_set(v->sec, v->key, v->now, &when, why, sizeof why) != 0 ? -1
-                : v->now ? (int)when : v->k->when;      /* (v->now NULL: taken out of the file) */
-            if (r < 0) {
-                printf("CONTROL not set [%s] %s: %s\n", v->sec, v->key, why);
-                fflush(stdout);
-                if (why[0])
-                    snprintf(msg, sizeof msg, GUI_T("GLOS refused it: %s"), why);
-                else
-                    snprintf(msg, sizeof msg, "%s", GUI_T("GLOS refused it"));
-                refuse(v, msg);
-                return 0;
-            }
-            say_value(v->now ? "set" : "unset", v);
-            if (tried(v->k) && r == CFG_NOW && ntried < 2) {
-                mode[ntried] = v;
-                old_mode[ntried++] = dup(v->was);
-            } else if (r > CFG_NOW)
-                later = 1;
-            free(v->was);
-            v->was = dup(v->now);
+    if (profiles_check() != 0)
+        return 0;
+    if (!(s = malloc((size_t)(nctl + nprogs * npkeys + 1) * sizeof *s)))
+        return 0;
+    for (i = 0; i < nctl; i++)
+        if (ctls[i].page != prog_page && !tried(ctls[i].k))
+            ns = snap_add(s, ns, ctls[i].k->section, ctls[i].k);
+    for (i = 0; i < nprogs; i++)
+        for (j = 0; progs[i].form && j < npkeys; j++) {
+            char sec[48];
+            snprintf(sec, sizeof sec, "program %s", progs[i].name);
+            ns = snap_add(s, ns, sec, pkeys[j]);
+        }
+    for (i = 0; i < ntries; i++)
+        tries[i].written = 0;
+    if (gui_bind_apply(bnd) != 0) {             /* (a wrong value revealed and marked; or GLOS refused one, marked:
+                                                   what was written meanwhile said) */
+        snap_said(s, ns, &later);
+        mirrors_sync();
+        return 0;
+    }
+    n += snap_said(s, ns, &later);
+    for (i = 0; i < ntries; i++)                /* (the binder wrote them last: said, and tried below) */
+        if (tries[i].written) {
+            char v[64];
+            setting_now(tries[i].c->k->section, tries[i].c->k, v, sizeof v);
+            say_value("set", tries[i].c->k->section, tries[i].c->k->key, v);
             n++;
+            if (tries[i].when > CFG_NOW)
+                later = 1;
+            else if (!t1)
+                t1 = &tries[i];
         }
-    if (ntried && strcmp(val_text(mode[0]), "none")) {
-        if (try_mode()) {
-            for (j = 0; j < ntried; j++)
-                printf("CONTROL %s kept %s\n", mode[j]->k->type == CFG_MODE ? "mode" : mode[j]->key, val_text(mode[j]));
-        } else {                                /* as it was before, again */
-            for (j = ntried - 1; j >= 0; j--) {
-                struct val *m = mode[j];
-                glos_setting_set(m->sec, m->key, old_mode[j], 0, why, sizeof why);  /* (NULL: out of the file) */
-                free(m->now);
-                free(m->was);
-                m->now = dup(old_mode[j]);
-                m->was = dup(old_mode[j]);
-                for (i = 0; i < nctl; i++)
-                    if (ctls[i].k == m->k)
-                        ctl_load(&ctls[i]);
-                printf("CONTROL %s back %s\n", m->k->type == CFG_MODE ? "mode" : m->key, val_text(m));
+    for (i = 0; i < nkinds; i++) {              /* the kinds of file */
+        unsigned when = 0;
+        if (!kind_changed(&kinds[i]))
+            continue;
+        why[0] = 0;
+        if (glos_setting_set("open", kinds[i].ext, kinds[i].now, &when, why, sizeof why) != 0) {
+            printf("CONTROL not set [open] %s: %s\n", kinds[i].ext, why);
+            fflush(stdout);
+            if (why[0])
+                snprintf(msg, sizeof msg, GUI_T("GLOS refused it: %s"), why);
+            else
+                snprintf(msg, sizeof msg, "%s", GUI_T("GLOS refused it"));
+            refuse(types_list, kinds[i].ext, msg);
+            gui_bind_touch(bnd);
+            return 0;
+        }
+        say_value(kinds[i].now ? "set" : "unset", "open", kinds[i].ext, kinds[i].now);
+        free(kinds[i].was);
+        kinds[i].was = dup(kinds[i].now);
+        n++;
+    }
+    for (i = 0; i < ngone; i++) {               /* the profiles removed: every key they have taken out of the file */
+        char sec[48], v[1024];
+        snprintf(sec, sizeof sec, "program %s", gone[i]);
+        for (j = 0; j < npkeys; j++) {
+            if (!setting_now(sec, pkeys[j], v, sizeof v))
+                continue;
+            if (glos_setting_set(sec, pkeys[j]->key, NULL, NULL, why, sizeof why) == 0) {
+                say_value("unset", sec, pkeys[j]->key, NULL);
+                n++;
+                if (pkeys[j]->when > CFG_NOW)
+                    later = 1;
             }
         }
-        fflush(stdout);
     }
-    for (j = 0; j < 2; j++)
-        free(old_mode[j]);
-    changes_made += n;
+    ngone = 0;
+    for (i = 0; i < nprogs; i++)
+        progs[i].changed = 0;
+    if (t1) {                                   /* the screen, tried */
+        char v[64];
+        setting_now(t1->c->k->section, t1->c->k, v, sizeof v);
+        if (strcmp(v, "none")) {
+            if (control_try(win)) {
+                for (j = 0; j < ntries; j++)
+                    if (tries[j].written && tries[j].when <= CFG_NOW) {
+                        setting_now(tries[j].c->k->section, tries[j].c->k, v, sizeof v);
+                        printf("CONTROL %s kept %s\n", tries[j].c->kind == W_MODE ? "mode" : tries[j].c->k->key, v);
+                    }
+            } else {                            /* as it was before, again */
+                for (j = ntries - 1; j >= 0; j--) {
+                    struct tried *t = &tries[j];
+                    if (!t->written || t->when > CFG_NOW)
+                        continue;
+                    glos_setting_set(t->c->k->section, t->c->k->key, t->was_set ? t->was : NULL, 0, why, sizeof why);
+                    gui_bind_changed(bnd, &t->v);
+                    setting_now(t->c->k->section, t->c->k, v, sizeof v);
+                    printf("CONTROL %s back %s\n", t->c->kind == W_MODE ? "mode" : t->c->k->key, v);
+                }
+            }
+            fflush(stdout);
+        }
+    }
+    mirrors_sync();
     gui_set_text(status, !n       ? GUI_T("Nothing was changed.")
                          : later ? GUI_T("Applied. Some changes take effect later (see each one).")
                                  : GUI_T("Applied."));
@@ -903,10 +1209,51 @@ static void on_button(struct gui_widget *w, int what)
         if (apply())
             gui_quit(0);
     } else if (w->id == GUI_CANCEL_R) {
+        gui_bind_revert(bnd);                   /* (nothing set) */
         gui_quit(0);
     } else {
         apply();
     }
+}
+
+/* ---- what the other pages show of a setting, following its widget: told as the user changes one (ctl_on), as the
+   binder shows one changed elsewhere (GLOS_EV_SETTING), and after Apply. Each compares with what it showed last. */
+
+static void mirrors_sync(void)
+{
+    look_sync(0);                               /* (the desktop's picture: look.c) */
+    status_settings_sync();                     /* (the services' list, the time zone's place, the saver: status.c) */
+    devices_sync();                             /* (the chosen device's state: devices.c) */
+}
+
+static void tabs_on(struct gui_widget *w, int what)    /* (another page: the saver runs small on its own alone) */
+{
+    (void)w;
+    if (what == GUI_ON_SELECT)
+        status_settings_sync();
+}
+
+static void events(const struct glos_ev *ev)   /* (after the binder's: it has shown the setting where it may) */
+{
+    const struct glos_ev_setting *st = (const struct glos_ev_setting *)ev;
+    if (ev->kind != GLOS_EV_SETTING)
+        return;
+    if (same(st->section, "display") && (same(st->key, "mode") || same(st->key, "refresh")))
+        tried_again();
+    if (same(st->section, "open")) {
+        kinds_read();
+        types_fill();
+    }
+    mirrors_sync();
+}
+
+/* The machine's own state, read again (the network once a second, the card and the devices every two, the pads ten
+   times): none of it a setting. */
+static void machine_poll(void *arg)
+{
+    (void)arg;
+    status_poll();
+    devices_poll();
 }
 
 /* ---- the window */
@@ -926,28 +1273,13 @@ static void read_file(void)
         else
             e = p + strlen(p);
         if (!strncmp(p, "program ", 8) && nprogs < MAXPROG) {
-            for (i = 0; i < nprogs && !same(progs[i], p + 8); i++)
+            for (i = 0; i < nprogs && !same(progs[i].name, p + 8); i++)
                 ;
             if (i == nprogs)
-                snprintf(progs[nprogs++], sizeof progs[0], "%s", p + 8);
+                snprintf(progs[nprogs++].name, sizeof progs[0].name, "%s", p + 8);
         }
     }
-    buf[0] = 0;
-    n = glos_setting_keys("open", buf, sizeof buf);
-    if (n != 0 && n != GLOS_E_ROOM)
-        buf[0] = 0;
-    for (p = buf; *p; p = e) {
-        char *eq;
-        e = strchr(p, '\n');
-        if (e)
-            *e++ = 0;
-        else
-            e = p + strlen(p);
-        if ((eq = strstr(p, " = ")) != NULL) {
-            *eq = 0;
-            val_of("open", p);
-        }
-    }
+    kinds_read();
 }
 
 int main(int argc, char **argv)
@@ -965,6 +1297,7 @@ int main(int argc, char **argv)
     win = gui_window(GUI_T("Control Panel"), 600, 440, 0); /* (as large as 640x480 allows) */
     gui_window_icon(win, "app-control");
     win->on_key = on_key;
+    bnd = gui_binder(win, 0);                   /* (written by Apply, OK) */
     box = gui_vbox(win->root, 6, 8);
     gui_grow(box, 1);
     row = gui_hbox(box, 6, 0);
@@ -974,12 +1307,14 @@ int main(int argc, char **argv)
     tabs = gui_tabs(box);
     gui_tabs_style(tabs, GUI_TABS_LIST);        /* (the pages' names down the left: phase D) */
     gui_grow(tabs, 1);
+    for (i = 0; i < cfg_schema_n; i++)
+        if (!strcmp(cfg_schema[i].section, "program") && npkeys < MAXPKEY)
+            pkeys[npkeys++] = &cfg_schema[i];
     for (s = 0; cfg_sections[s]; s++) {
         const char *sec = cfg_sections[s];
         page = gui_tab(tabs, GUI_T(titles[s]));
         gui_tabs_icon(tabs, s, gui_icon(page_icons[s], 0));
         if (!strcmp(sec, "open")) {
-            types_page = s;
             gui_label(page, GUI_T("Kinds of file, and the program the file manager opens each with:"));
             types_list = gui_list(page, 2, heads, widths);
             gui_grow(types_list, 1);
@@ -1003,7 +1338,9 @@ int main(int argc, char **argv)
             b = gui_hbox(left, 6, 0);
             gui_button(b, GUI_T("&New..."), prog_new, 0);
             prog_remove = gui_button(b, GUI_T("&Remove"), prog_del, 0);
-            form = gui_form(gui_scroll(row));   /* (more rows than a 640x480 page: it scrolls, M10) */
+            prog_box = gui_scroll(row);         /* (more rows than a 640x480 page: it scrolls, M10; a form a profile in
+                                                   it, one shown) */
+            form = prog_none = gui_form(prog_box);
             gui_grow(form, 1);
         } else if (!strcmp(sec, "desktop")) {   /* its settings, and the desktop's look beside them (look.c); (more
                                                    rows than a 640x480 page: they scroll, the focus kept in view) */
@@ -1076,26 +1413,45 @@ int main(int argc, char **argv)
     gui_space(row, 0, 0);
     gui_button(row, GUI_T("OK"), on_button, GUI_OK)->flags |= GUI_DEFAULT;
     gui_button(row, GUI_T("Cancel"), on_button, GUI_CANCEL_R)->flags |= GUI_CANCEL;
-    gui_button(row, GUI_T("A&pply"), on_button, 3)->flags |= GUI_CHECKS;     /* (OK, the default, checks anyway) */
+    apply_button = gui_button(row, GUI_T("A&pply"), on_button, 3);
+    apply_button->flags |= GUI_CHECKS;          /* (OK, the default, checks anyway) */
     status = gui_status(win);
 
+    /* Each page's widget bound to its setting (shown as the file has it: gui_bind_setting), the tried ones last (the
+       binder writes in the order bound); Apply usable only while something is changed. */
+    for (i = 0; i < nctl; i++)
+        if (ctls[i].page != prog_page && !tried(ctls[i].k)) {
+            if (gui_bind_setting(bnd, ctls[i].w, ctls[i].k->section, ctls[i].k->key) != 0)
+                fprintf(stderr, "CONTROL unbound [%s] %s\n", ctls[i].k->section, ctls[i].k->key);
+            gui_on(ctls[i].w, ctl_on, 0);
+        }
+    for (i = 0; i < nctl; i++)
+        if (ctls[i].page != prog_page && tried(ctls[i].k)) {
+            tried_bind(&ctls[i]);
+            gui_on(ctls[i].w, ctl_on, 0);
+        }
+    gui_bind_enable(bnd, apply_button);
     read_file();
-    for (s = 0; cfg_sections[s]; s++)
-        if (s != prog_page)
-            load_page(s);
     look_loaded();                              /* (a program in both start fields: start's alone) */
+    prog_none_show();
     prog_fill();
     if (nprogs)
         gui_list_set(prog_list, 0);
     prog_choose(nprogs ? 0 : -1);
     types_fill();
+    gui_on(tabs, tabs_on, 0);
     for (s = 0; argc > 1 && cfg_sections[s]; s++)  /* CONTROL SECTION: at that page (the task bar's clock: time) */
         if (!strcasecmp(argv[1], cfg_sections[s]))
             gui_tabs_set(tabs, s);
     if (argc > 1 && !strcasecmp(argv[1], "secrets"))    /* (s: the sections' number, the page after them) */
         gui_tabs_set(tabs, s);
+    win->on_focus = help_show;
+    gui_on_event(events);
+    glos_setting_watch("open", 1);             /* (the kinds of file: no widget's, so not the binder's to watch) */
+    look_sync(1);
+    mirrors_sync();
     gui_show(win, 1);
-    gui_idle(help_poll, NULL, 100);
+    gui_idle(machine_poll, NULL, 100);
     printf("CONTROL start\n");
     fflush(stdout);
     gui_run();

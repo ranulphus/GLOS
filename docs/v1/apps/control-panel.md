@@ -5,6 +5,10 @@
 - **Profiles and file kinds:** the programs' profiles; the kinds of file (`[open]`).
 - **Applying:** each field is checked as SET will check it (the toolkit's checks and marks: parity plan V4), OK and
   Apply refuse while one is wrong and reveal the first; a new screen mode is tried for fifteen seconds.
+- **Bound (parity plan B4):** each widget is bound to its setting (the toolkit's binder): a setting changed elsewhere
+  (`glos config set`, another app) shows at once where the user hasn't changed it, and what the other pages show of
+  a setting (the wallpaper's picture, the services' list, the time zone's place, the saver, a device's state) follows
+  its widget without polling. Apply is greyed while nothing is changed; Cancel gives up what was changed.
 
 **In v1:**
 - **Category pages, as Windows' Control Panel has applets:** each made for its subject, with what goes with it

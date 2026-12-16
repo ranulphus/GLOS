@@ -15,7 +15,7 @@
  *
  * The Saver page: the saver its list has chosen, running small in the page: its own program, started with /P and
  * the picture's size, its window taken into the page (the toolkit's gui_preview). Only while the page is the one
- * shown; the blank saver has nothing to show. Where the program can't draw (DOS-GL has no window on this card or
+ * shown (followed as the list and the page change: parity plan B4); the blank saver has nothing to show. Where the program can't draw (DOS-GL has no window on this card or
  * at this depth) it ends at once, and the picture says "Ended".
  *
  * The Date and Time page: a list of places whose choice writes the Time zone setting (the setting stays the POSIX
@@ -26,6 +26,11 @@
  * The Services page: the programs of its one setting ([services] run: command lines with ; between them) as a
  * list, one a row; Add... chooses a program with the file dialog and puts it at the line's end, Remove takes the
  * chosen row out of the line. The line stays the setting: the list is what it says, read again when it changes.
+ *
+ * (Parity plan B4) The time zone's place, the services' list and the saver follow their setting's widget as it
+ * changes (status_settings_sync: the Control Panel tells them as the user changes it and as it changes elsewhere);
+ * what they write in it is the binder's, as if typed (gui_send). Nothing of a setting is polled: status_poll reads
+ * the machine's own state alone.
  *
  * The Display page: which card it is, its memory, whether its engine draws the desktop, and the screen's mode now
  * (SYS's STAT, every two seconds).
@@ -222,7 +227,7 @@ static const char *const *sv_names;
 static char sv_home[80], sv_seen[16];
 static int sv_page;
 
-static void saver_poll(void)
+static void saver_sync(void)
 {
     const char *name;
     char cmd[160], up[16];
@@ -230,7 +235,10 @@ static void saver_poll(void)
     if (!sv_view)
         return;
     v = gui_value(sv_choice);
-    name = gui_tabs_get(sv_tabs) == sv_page && v >= 0 && sv_names[v] ? sv_names[v] : "";    /* (none on another page) */
+    for (i = 0; i < v && sv_names && sv_names[i]; i++)         /* (the words NULL-ended: past them, none) */
+        ;
+    name = gui_tabs_get(sv_tabs) == sv_page && v >= 0 && i == v && sv_names && sv_names[v] ? sv_names[v] : "";
+                                                /* (none on another page) */
     if (!strcmp(name, sv_seen))
         return;
     snprintf(sv_seen, sizeof sv_seen, "%s", name);
@@ -313,13 +321,14 @@ static void zone_chosen(struct gui_widget *w, int what)
 {
     int v = gui_value(w);
     if (what == GUI_ON_SELECT && v > 0 && v < NZONES) {
-        gui_set_text(zone_field, zones[v].tz);
         snprintf(zone_seen, sizeof zone_seen, "%s", zones[v].tz);
+        gui_set_text(zone_field, zones[v].tz);
+        gui_send(zone_field, GUI_ON_CHANGE);    /* (the binder's, Apply's to write, as typed) */
     }
 }
 
 /* The list shows the place whose string the field has (the first row for any other). */
-static void zone_poll(void)
+static void zone_sync(void)
 {
     const char *t;
     int i;
@@ -457,7 +466,7 @@ static int sl_entry(const char *line, int k, char *out, size_t room)
     }
 }
 
-static void sl_poll(void)
+static void sl_sync(void)
 {
     const char *line;
     char one[160];
@@ -501,7 +510,8 @@ static void sl_ask(struct gui_widget *b, int what)
         snprintf(line + n, sizeof line - n, "%s%s", n ? "; " : "", path);
     }
     gui_set_text(sl_field, line);
-    sl_poll();
+    gui_send(sl_field, GUI_ON_CHANGE);          /* (the binder's, as typed: the list follows) */
+    sl_sync();
 }
 
 /* The Services page's list and buttons, under its setting's field. */
@@ -898,6 +908,13 @@ void status_add_secrets(struct gui_widget *page)
     secrets_poll();
 }
 
+void status_settings_sync(void)
+{
+    zone_sync();
+    sl_sync();
+    saver_sync();
+}
+
 void status_poll(void)
 {
     static struct glos_net_if nif[4];
@@ -907,12 +924,9 @@ void status_poll(void)
     const struct glos_net_if *n = &nif[0];
     pads_poll();
     sound_poll();
-    saver_poll();
     clock_poll();
-    sl_poll();
     display_poll();
     monitor_poll();
-    zone_poll();
     secrets_poll();
     if (!net[0] || (last && now - last < 1000))
         return;
