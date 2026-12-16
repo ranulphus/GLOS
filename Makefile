@@ -1038,8 +1038,10 @@ loopa-sched: all dos-tests check-deps
 loopa-api: all build/dj/APITEST.EXE build/dj/JOBTOOL.EXE build/dj/GDBME.EXE doslfn check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py api -j $(JOBS)
 # The shared toolkit's step S2 (docs/v1/shared-toolkit-plan.md): GUI.SHL in GLOS's folder, SHLTEST (linked with the
-# stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many.
-loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE check-deps
+# stub) and APITEST's MODULES cases over SSH, in the system VM and in a machine: one copy mapped by many. S4's
+# shlib-two: CALC and NOTEPAD at once on a desktop, shared and then static (build/apps/static, below), their frames
+# counted (SHLIB_ONLY=two or s2 with jobs.py shlib run directly: those cases alone).
+loopa-shlib: all build/dj/SHLTEST.EXE build/dj/APITEST.EXE build/apps/CALC.EXE build/apps/NOTEPAD.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py shlib -j $(JOBS)
 # An app's own threads (phase B step 4): THRTEST through the agent.
 loopa-ndos: all dos-tests build/dj/DPMICONF.EXE build/dj/THRTEST.EXE build/dj/VESALFB.EXE build/dj/VDSTEST.EXE \
@@ -1876,8 +1878,19 @@ APP_AFTER_games := python3 tools/wrapcheck.py sdk/libglos/wrap.list build/apps/G
 # S8): build/sdk/libguis.a, the stub, in place of libgui.a (the toolkit is GLOS's GUI.SHL, mapped at the app's start),
 # with libglos's lock round the C library (@build/sdk/gloswrap.opt: the stub's import table names the app's malloc,
 # so it is the lock's) and the link's map checked (wrapcheck.py); libglos.a after them, as for every app.
-SHARED_APPS := calc
+SHARED_APPS := calc notepad
+# (S4) Each app's way of linking in a stamp, build/apps/NAME.link ("shared" or "static"), rewritten only when it changes:
+# an app moved into SHARED_APPS (or out) is linked again, though its EXE is newer than libguis.a.
+$(shell mkdir -p build/apps; $(foreach a,$(APPS),h=$(if $(filter $(a),$(SHARED_APPS)),shared,static); \
+  echo $$h | cmp -s - build/apps/$(a).link || echo $$h > build/apps/$(a).link;))
+# (S4) The SHARED_APPS linked static as well, on the side: build/apps/static/NAME.EXE, as the app was linked before it
+# joined (libgui.a, its own link options: the lock only where the app has it of its own; a map of its own beside it).
+# Never installed: the shlib suite's shlib-two compares them with the shared ones (the plan's 8.2, "today").
+# `make shared-statics`.
+SHARED_STATICS := $(foreach a,$(SHARED_APPS),build/apps/static/$(shell echo $(a) | tr a-z A-Z).EXE)
 define shared_app
+APP_LINK_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_LINK_$(1)))
+APP_AFTER_STATIC_$(1) := $$(subst build/apps/$(2).map,build/apps/static/$(2).map,$$(APP_AFTER_$(1)))
 APP_GUI_$(1) := build/sdk/libguis.a
 APP_DEPS_$(1) += build/sdk/gloswrap.opt tools/wrapcheck.py
 ifeq ($$(findstring gloswrap.opt,$$(APP_LINK_$(1))),)
@@ -1887,7 +1900,8 @@ endif
 endef
 $(foreach a,$(SHARED_APPS),$(eval $(call shared_app,$(a),$(shell echo $(a) | tr a-z A-Z))))
 define app_exe
-build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2))
+build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) $$(APP_DEPS_$(2)) \
+                     build/apps/$(2).link
 	@mkdir -p build/apps
 	$$(Q)echo "  DJCC    apps/$(2)$$(if $$(APP_GUI_$(2)), (shared))"
 	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) $$(or $$(APP_GUI_$(2)),build/sdk/libgui.a) \
@@ -1896,6 +1910,20 @@ build/apps/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) $$(or $$(APP_GUI_$
 	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
 endef
 $(foreach a,$(APPS),$(eval $(call app_exe,$(shell echo $(a) | tr a-z A-Z),$(a))))
+define static_app
+build/apps/static/$(1).EXE: $$(wildcard apps/$(2)/*.c apps/$(2)/*.h) build/sdk/libgui.a build/sdk/libglos.a tools/glosmark.py $$(APP_LIBS_$(2)) \
+                            $$(APP_DEPS_$(2))
+	@mkdir -p build/apps/static
+	$$(Q)echo "  DJCC    apps/$(2) (static, on the side)"
+	$$(Q)$$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/stb $$(APP_CFLAGS_$(2)) -o $$@ $$(wildcard apps/$(2)/*.c) build/sdk/libgui.a \
+	  $$(APP_LIBS_$(2)) build/sdk/libglos.a -lm $$(APP_LINK_STATIC_$(2))
+	$$(Q)$$(or $$(APP_AFTER_STATIC_$(2)),true)
+	$$(Q)python3 tools/glosmark.py $$(APP_MARK_$(2)) $$@
+endef
+$(foreach a,$(SHARED_APPS),$(eval $(call static_app,$(shell echo $(a) | tr a-z A-Z),$(a))))
+.PHONY: shared-statics
+shared-statics: $(SHARED_STATICS)
+loopa-shlib: $(SHARED_STATICS)                  # (shlib-two: CALC and NOTEPAD both ways)
 # The savers (phase D, D6; apps/savers): GLOS apps that draw with RetroGPU's DOS-GL as it is built there (no copy
 # of it), each NAME.SCR in GLOS's folder (kernel/wm/saver.c). (DJGPP's linker makes a DOS program of a name that
 # ends .EXE only: built as one, then named.)
