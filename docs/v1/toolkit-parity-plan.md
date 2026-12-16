@@ -3430,3 +3430,139 @@ picture changed.
   document reads up to 300 KB to find its paragraph (milliseconds on a 486DX2). R3 measures typing on the 486 bench
   first; cutting a loaded text into pieces of a few KB (piece.c) or keeping the paragraphs' offsets bounds it.
 - **No Loop A** was run (the task's rule): R2 has no widget and no app uses it yet.
+
+## As built (B4, 2026-12-16)
+
+Step B4 on branch bind-b4 (from gate8: main with S4, G4, V4, M2, M3, M6 and the shared toolkit's S4), a commit each for
+the toolkit, the Control Panel, the Terminal's Sessions dialog with Chat's settings, and this section.
+
+**The toolkit** (what the Control Panel needed; exports.list 1.0 by `mkshlib.py --append-exports`, abi.txt by
+`--write-abi`; `mkshlib.py --check` PASS: 574 functions, 575 slots):
+
+| Call or change | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `gui_window.on_focus(win, to)`: told each time the keyboard moves (gui_focus: Tab, a press, a letter, `gui_focus`, `gui_reveal`), in the theme's look as `on` is. The Control Panel's line under its pages (what the setting with the keyboard does, when a change takes effect) followed it by polling the focus every 100 ms | (toolkit's) a field at its end: 1,160 to 1,164 bytes |
+| `gui_bind_touch(b)`: the user changed something the app keeps for b's window in no bound widget (the kinds of file, a profile removed): b dirty and its Apply button usable until a `gui_bind_apply` that writes everything, or `gui_bind_revert`. Without it the binder greyed Apply again at its next change | (new function) |
+| `gui_bind_apply` writes the values in the order they were first bound (the sources were kept newest first): the Control Panel binds the screen's mode and rate last, to be written after every other setting and then tried | the same slot, gui.h's line says the order |
+| Past GLOS_WATCH_MAX sections (eight a program) the binder watches every section (`glos_setting_watch("")`, GLOS's "all"); a ninth wasn't followed (B2), and the Control Panel binds twenty-two and the profiles' | the toolkit's own |
+| An empty setting of lines (an environment with none) is right: the binder's check gave cfg_check "" as a line, and refused every profile's empty Environment at Apply ("NAME=VALUE") | the toolkit's own (B2's) |
+| An Apply button that `gui_bind_enable` greys while it has the keyboard (pressed: written, nothing changed now) gives the keyboard to the window's default button that shows (OK), as Windows' property sheets do; it went round to the window's first field (the Control Panel's Find) | the toolkit's own |
+| bind.c split: `gui_bind_setting` into bindset.c (cfg_find, cfg_check: sdk/config's cfg.o and tz.o) and `gui_bind_grid` into bindgrid.c (grid.c), bind.c reaching them through `gui_bind_cfg_check` and `gui_bind_setting_k`, `gui_bind_grid_with` (guiint.h). With bind.c whole the Terminal and Chat, binding their own values alone, linked the schema, the time zones and the grid: 92 KB each (V4 had split checks.c to keep cfg.o out of them) | the toolkit's own |
+
+**The Control Panel** (apps/control):
+- **Bound:** each page's widget by `gui_bind_setting` (the choices the card and the monitor take as before: a choice
+  with items keeps them, and the binder lists a word GLOS.CFG has that they left out, which was the Control Panel's
+  "held" choice); `struct val`, `ctl_load`, `ctl_save`, `save_all` and `load_page` are gone, and Apply's own check
+  with them but for what no field shows (below). OK and Apply write through `gui_bind_apply`; Apply is greyed while
+  nothing is changed (`gui_bind_enable`); Cancel gives up what was changed (`gui_bind_revert`) and closes, as it did.
+  A setting changed elsewhere (`glos config set`, another app) shows at once where the user hasn't changed it; where
+  the user has, the status bar says so.
+- **The screen's mode and rate** are values of the Control Panel's own (`gui_bind_value`; their value the item the
+  list shows, a mode's label), bound after every other setting so that the binder writes them last; their set writes
+  the setting and keeps what it was; the fifteen seconds' question comes after `gui_bind_apply`, once for both, and
+  Back writes them back and shows them (`gui_bind_changed`). A change of either made elsewhere: `gui_bind_refresh`.
+  Custom Resolutions' new list keeps the mode chosen by telling the binder as the user would (`gui_send`).
+- **The profiles:** a form each, made when the profile is first shown, its widgets bound to `[program NAME.EXT]`; one
+  shown at a time, the others hidden with what the user changed in them, all written by the same Apply. (Binding the
+  one form again to another program's section, as the plan had it, gave up what was typed in the first: a widget
+  bound anew leaves its source, and a source no widget shows goes.) With no program, a form of the defaults, greyed.
+  A profile not shown that the user changed is checked at Apply (the toolkit checks only what shows: V4's rule kept),
+  its form shown and the field marked. Remove takes the form away and the profile out of the file at Apply
+  (`gui_bind_touch`); New of a removed name gives it back.
+- **The kinds of file** ([open]) stay the Control Panel's list (no widget shows one kind's value), written after the
+  binder's, Add, Change and Remove telling it (`gui_bind_touch`); they follow [open] changed elsewhere too.
+- **"CONTROL set" lines** (the suites': Loop A's sweep expects one for each setting): the binder writes silently, so
+  Apply notes each bound setting's value first and says each one that changed.
+- **Nothing of a setting is polled:** `help_poll` (every 100 ms: the focus, the desktop's picture, the services' list,
+  the time zone's place, the saver, the chosen device's lines) is gone. The line under the pages follows the keyboard
+  (`on_focus`); the picture, the list, the place, the saver and the device's lines follow their setting's widget as
+  it changes (its `on`, after the binder has the value), as the binder shows it changed elsewhere (GLOS_EV_SETTING,
+  after the binder's), after Apply, and the saver as the page changes (the tabs' GUI_ON_SELECT); the picture is made
+  again once typing stops for 200 ms (a one-shot timer, "two looks" of the poll before). What they write into the
+  setting's widget (a place chosen, a service added or removed, a picture chosen, a colour picked, Startup's OK,
+  "Map by pressing"'s OK, Turn off) goes through the binder as the user's change (`gui_send(w, GUI_ON_CHANGE)`).
+  A timer stays for the machine's own state, none of it a setting: the pads (ten times a second), the network (once
+  a second), the card and the devices (every two), the clock, the secrets store, a test sound's end.
+
+**The Terminal's Sessions dialog:** its fields bound to `cur`, a session (texts and numbers through two kinds of
+`gui_value`: a text read without the blanks at its ends, a number of none shown empty; the kind, colours, text size,
+flow and SFTP tick by `gui_bind_int`; the characters and a serial line's frame as the lists' places). `sess_show` puts
+a session in `cur` and shows every field again (`gui_bind_revert`: the marks gone, V4's rule); `sess_read` is
+`gui_bind_apply` and the session made of `cur`. Browse's file tells the binder as typed (`gui_send`).
+
+**Chat's settings:** bound to `cfg` (`gui_bind_text`, `gui_bind_int`; the port an int now), OK is `gui_bind_apply`;
+the password stays unbound (GLOS's secrets, never `cfg`).
+
+**Tests:**
+- **tests/host/bind_test.c** (B4): values written in the order bound; `gui_bind_touch` dirty, Apply usable, reverted;
+  Apply greyed with the keyboard giving it to OK; `on_focus` told; an empty environment right; every section watched
+  past the eighth.
+- **tests/gui/control-apply.txt** (new; 9 shots a depth): Apply greyed at the start, usable after a change, greyed when
+  it is typed back; the script's `set` of the time zone shown at once and its place following (Apply still greyed);
+  the time server changed by the user and by `set`, the user's kept and the status bar saying so; a kind of file added
+  with a program SET refuses (EDIT?.EXE): Apply usable, Apply refuses it ("CONTROL refused [open] .XYZ: not a DOS
+  path"), the list marked and revealed; [open] .TXT changed by `set`, the list following; put right and applied (both
+  changes said), Apply greyed and the keyboard on OK; a change and Cancel.
+- **Loop A's sweep, rehearsed on the host** (not committed): tests/loopa/jobs.py's `control_script` played by the host's
+  CONTROL on an empty GLOS.CFG, and again by gate8's: the same 122 "CONTROL set" lines (every setting, the kind of
+  file, the new profile's every key; .DOC's line now after the profile's, the order no expect needs), and "CONTROL
+  mode kept" and "back" (the host's shim ends that run before "CONTROL end" with either).
+
+**Pictures** (against gate8's, made the same day in this tree before the change; 3,009 there, 3,036 here): 2,916 byte for
+byte the same.
+- 81 differ only in the Apply button's word, greyed (x 540 to 571, y 397 to 408): every Control Panel shot taken while
+  nothing is changed, the plan's "Apply enabled only while something changed": control.txt's cp-display to
+  cp-programs (18 a depth; cp-refused, cp-new, cp-secrets and cp-edit have a change and are the same),
+  control-devices' tree, net, usb and settings (4), control-find's found, next and none (3), control-grants' two.
+- 3 are control-errors.txt's applied: Apply greyed once it has written, and the keyboard on OK (it was on Apply).
+- 9 are the files' times, as ever: grip.txt's six and files.txt's fm-details.
+- New: 27 (control-apply).
+- What the pages show is the same: the Programs page's form is now one of several in its scrolling area, the others
+  hidden, and lays out as before.
+
+**The cost** (DJGPP, against gate8's built the same day): CONTROL.EXE 850,537 to 882,696 bytes (+32,159: bind.o and
+bindset.o, the schema it linked already), TERM.EXE 988,528 to 1,016,387 (+27,859) and CHAT.EXE 896,084 to 922,948
+(+26,864): bind.o alone, as the apps still link libgui.a (with bind.c whole, before the split above, TERM.EXE and
+CHAT.EXE had grown 92 KB each, the schema, the time zones and the grid with it; CONTROL.EXE 59 KB, the grid). CONTROLS.EXE
+1,105,980 to 1,107,134; FILES.EXE the same size. GUI.SHL's code 568,112 to 568,704 bytes (+592), its bss 16 more, 574 to
+575 slots. An unbound widget pays nothing more; a focus move one test (`on_focus`).
+
+**What the plan got wrong or left open:**
+
+- **"About 300 lines less" (the Control Panel), "about 150 less" (the Terminal):** control.c is 1,104 to 1,460 lines, the
+  Terminal 1,798 to 1,837, Chat 1,473 to 1,466. The binder holds what widgets show; what no widget shows stays the
+  app's: the kinds of file, the profiles not shown (a form each), the ones removed, the screen's trial, and the suites'
+  "CONTROL set" lines (the binder writes silently). The Terminal's fields need their shapes (a text trimmed, a number
+  of none empty, a frame of three lists) as values of its own.
+- **"The polls that mirror a setting become second widgets bound to the same setting":** they follow their setting's
+  widget without polling, but not as bindings: the desktop's picture is a canvas, the services' list a list, the saver
+  a preview (none a value widget of the binder's shapes), and the place a choice whose items aren't the setting's
+  words. A second binding with its own format and parse (WinForms' Binding.Format and Parse) would be a new function
+  and a widget shape the binder doesn't have; the events (the widget's `on`, GLOS_EV_SETTING after the binder, Apply)
+  reach every change of the setting's widget, and what the mirrors write goes through the binder.
+- **"Nothing polls":** nothing of a setting does; the machine's state does (no event for a pad, the network's
+  figures, the card, the clock).
+- **"The startup list"** was no poll: the Startup dialog reads the two fields as it opens and writes them at OK
+  (through the binder now).
+- **"The line saying when a change takes effect"** under the Control Panel's pages followed the keyboard by polling:
+  the window's `on_focus` (new).
+- **"Cancel `gui_bind_revert`":** and it closes, as before (control.txt and the sweep end on it).
+- **Each profile's widget "bound by `gui_bind_setting`":** one form bound again to another section gives up what the
+  user changed in the first (above): a form a profile.
+- **"Apply enabled only while something changed":** the kinds of file and the profiles removed are no bound widget's:
+  `gui_bind_touch` (new).
+- **"The screen mode's trial stays the Control Panel's own, as its value's set":** its set writes, and the trial waits
+  until every other setting is written: the order of writing had to be the binding's (a guarantee now).
+- **"The Terminal's Sessions dialog: the list bound to the sessions, and the form's fields to the chosen one's
+  members (master-detail)":** the form is a session being edited, not the chosen one: Open opens what the fields say,
+  saved or not, and Save keeps it under the name typed, a new session or another's. B3's master-detail would write
+  the fields into the chosen session when another is chosen. The form is bound to a record of its own, `cur`, which
+  a session chosen fills.
+- **The settings the binder follows** were eight sections (GLOS_WATCH_MAX): every section past them (above).
+- **The binder in programs that bind values alone** linked the schema and the grid: bind.c split (above).
+- **Values typed back to a setting's default** are written as they are (`memory = auto`); the Control Panel took such
+  a value out of the file before. `glos config get` and the file agree either way; Remove still takes a profile out.
+- **No Loop A** was run (the task's rule). Owed to the gate: the control case's sweep (every setting by Alt and its
+  letter, a kind of file, a new profile, the mode kept and let go back: its "CONTROL set" lines now come from the
+  values written), control-apply.txt and the changed control*.txt natively, and the GLOS_EV_SETTING path with a
+  `glos config set` over SSH while a page is open; term-sess.txt, chat-settings.txt and chat-again.txt natively.
