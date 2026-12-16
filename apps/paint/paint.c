@@ -1390,6 +1390,8 @@ static int pristine(const struct pic *p)       /* untitled and unchanged: the on
    after New), else a new picture's. 0: no memory for another. */
 static int adopt(struct pd_doc *d, const char *p)
 {
+    drag_stop();                                /* (a stroke under way, a file handed over: the stroke first, so
+                                                   the picture it was on is changed, and kept) */
     if (!pristine(P))
         return pic_new(d, p) != NULL;
     pd_free(P->doc);
