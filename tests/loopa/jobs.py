@@ -19437,6 +19437,111 @@ HTTPS_INTERNET = [("github", "https://raw.githubusercontent.com/curl/curl/curl-8
                   ("freedos", "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/repositories/1.4/base/mem.zip")]
 
 
+def report_case(profile, card):
+    """REPORT (docs/v1/update-plan.md 5: a report sent by hand): the update server's receiver
+    (tools/server/glos_reportd.py) on the host, reached by the guest as 10.0.2.2 over plain HTTP (TLS is the https
+    suite's). REPORT with a note: kept in GLOS's REPORTS folder, sent, the server's id said and added to SENT.TXT; the
+    server's copy holds the header (kind hand, a hex install id, the build, the API, the note) and every section
+    (glos cpu, pci with a function's configuration space, devices, usb, audio, net, display, config, cpuid, crash
+    reports, log), and nothing of the KEYS folder (no "PRIVATE KEY", no PASSWD hash). /SAVE keeps one and sends
+    nothing; /SEND sends it after, a second id with the same install id."""
+    import json
+    import shutil
+    import socket
+    import tempfile
+    tag = "%s-%s" % (profile, card)
+    d = tempfile.mkdtemp(prefix="report-%s-" % tag)
+    sk = socket.socket()
+    sk.bind(("127.0.0.1", 0))
+    port = sk.getsockname()[1]
+    sk.close()
+    srv = subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "server", "glos_reportd.py"), "--dir", d,
+                            "--port", str(port)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    url = "http://10.0.2.2:%d/glos/report" % port
+    live = ["--file", "build/glos/CERTS.DAT=/TEST/CERTS.DAT"] if os.environ.get("REPORT_LIVE") else []
+    cfg = batfile("report-%s/GLOS.CFG" % tag, ["; jobs.py apps, REPORT: a name of the PC's own, scrubbed", "[net]",
+                                              "hostname = rtestpc"])
+    agent = Agent("report-" + tag, profile, card, ["--file", "build/apps/REPORT.EXE=/TEST/REPORT.EXE",
+                  "--file", cfg + "=/TEST/GLOS.CFG"] + live + [
+                  "--cmd", "SERSAY HX-START report", "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"],
+                  timeout=1800)
+    checks, info = {"listen": agent.listening()}, ""
+
+    def kept():                                 # the server's reports: {id: (meta, text)}
+        out = {}
+        for top, _, files in os.walk(d):
+            for f in files:
+                if f.endswith(".meta"):
+                    m = json.load(open(os.path.join(top, f)))
+                    out[m["id"]] = (m, open(os.path.join(top, f[:-5] + ".txt"), encoding="latin-1").read())
+        return out
+    try:
+        if checks["listen"]:
+            rc, o, e = agent.ssh("C:\\TEST\\REPORT.EXE /URL %s Loop A hand report, two words" % url,
+                                 timeout=900)
+            o = (o + e).replace("\r", "")
+            open(os.path.join(ROOT, "out", "report-%s.out" % tag), "w").write(o)     # (REPORT's words, whole)
+            m = re.search(r"REPORT sent id=(R-\d{8}-\d{4}) bytes=(\d+) file=(\S+)", o)
+            checks["sent"] = rc == 0 and bool(m)
+            if not m:
+                info += " out=%r" % (o[:900] + (" ... " + o[-300:] if len(o) > 1200 else o[900:]))
+            got = kept()
+            rep = got.get(m.group(1)) if m else None
+            checks["on-server"] = bool(rep)
+            if rep:
+                meta, text = rep
+                info += " id=%s bytes=%s" % (meta["id"], meta["bytes"])
+                checks["header"] = (meta.get("kind") == "hand" and re.fullmatch(r"[0-9a-f]{32}", meta.get("install", ""))
+                                    is not None and meta.get("note") == "Loop A hand report, two words"
+                                    and re.fullmatch(r"\d+\.\d+", meta.get("api", "")) is not None)
+                want = ["=== glos cpu", "=== glos pci\n", "=== glos devices", "=== glos usb", "=== glos audio",
+                        "=== glos net", "=== glos display", "=== glos config", "=== cpuid", "=== crash reports",
+                        "=== log"]
+                missing = [w.strip() for w in want if w not in text]
+                checks["sections"] = not missing
+                if missing:
+                    info += " missing=%s" % ",".join(missing)
+                checks["pci-space"] = re.search(r"=== glos pci [0-9a-f]{2}:[0-9a-f]{2}\.\d\n", text) is not None
+                checks["no-secrets"] = "PRIVATE KEY" not in text and "pbkdf2" not in text
+                # (scrubbed: the PC's own name, a MAC's last three bytes; the maker's half and "glos" kept)
+                checks["no-name"] = "rtestpc" not in text.lower() and "(*****)" in text
+                checks["no-mac"] = re.search(r"(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\b", text) is None and \
+                    re.search(r"(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){2}(:xx){3}\b", text) is not None
+            rc2, o2, e2 = agent.ssh("type C:\\TEST\\REPORTS\\SENT.TXT")
+            checks["sent-list"] = rc2 == 0 and bool(m) and m.group(1) in o2
+            rc3, o3, e3 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /SAVE kept, not sent", timeout=900)
+            m3 = re.search(r"REPORT saved bytes=\d+ file=(\S+)", (o3 + e3).replace("\r", ""))
+            checks["saved"] = rc3 == 0 and bool(m3) and len(kept()) == 1
+            if m3:
+                rc4, o4, e4 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET /URL %s /SEND %s" % (url, m3.group(1)))
+                m4 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o4 + e4).replace("\r", ""))
+                got = kept()
+                checks["resent"] = rc4 == 0 and bool(m4) and m4.group(1) in got and bool(m) and \
+                    got[m4.group(1)][0].get("install") == got.get(m.group(1), ({}, ""))[0].get("install")
+            if os.environ.get("REPORT_LIVE"):  # (by hand only, never in a gate: one report to the real server,
+                # https://updates.nulph.dev, over TLS with GLOS's own CERTS.DAT: the clock from SNTP first)
+                t0 = time.time()
+                while time.time() - t0 < 120 and "set by=" not in agent.ssh("glos time")[1]:
+                    time.sleep(3)
+                rc5, o5, e5 = agent.ssh("C:\\TEST\\REPORT.EXE /QUIET Loop A live check "
+                                        "(%s)" % tag, timeout=600)
+                m5 = re.search(r"REPORT sent id=(R-\d{8}-\d{4})", (o5 + e5).replace("\r", ""))
+                checks["live"] = rc5 == 0 and bool(m5)
+                info += " live=%s" % (m5.group(1) if m5 else repr((o5 + e5)[-200:]))
+            agent.ssh("glos exit")
+    except subprocess.TimeoutExpired:
+        checks["timeout"] = False
+    finally:
+        srv.terminate()
+        srv.wait(timeout=5)
+        shutil.rmtree(d, ignore_errors=True)
+    text = agent.wait()
+    checks["clean"] = "GLOS-PANIC" not in text
+    bad = [k for k, v in checks.items() if not v]
+    return "  %-22s %s%s%s" % ("report-" + tag, "PASS" if not bad else "FAIL", info,
+                               " failed: " + " ".join(bad) if bad else ""), not bad
+
+
 def https_case(profile, card):
     """HTTPS (M10 step C; sdk/tls, sdk/http, FETCH): with the clock not set, refused; set by hand, FETCH from HTTPS
     servers on the host with a test CA (added to Mozilla's roots in the guest's CERTS.DAT): a file with its length,
@@ -23099,7 +23204,11 @@ def main():
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "apps":
         cases = [c for c in APPS_CASES if not a.profile or c[0] in a.profile]
+        reps = [c for c in [("bf6", "ne2kpci"), ("486dx2", "ne2k")] if not a.profile or c[0] in a.profile]
+        if os.environ.get("APPS_ONLY") == "report":     # (APPS_ONLY=report: REPORT's cases alone)
+            return 0 if all(r[1] for r in matrix(report_case, reps, a.jobs)) else 1
         res = matrix(apps_case, cases, a.jobs)
+        res += matrix(report_case, reps, a.jobs)        # ... and a report sent by hand (update-plan.md 5)
         res += matrix(apps_run, [(p, b) for p in a.profile or PROFILES for b in a.boot or ["default"]], a.jobs)
         return 0 if all(r[1] for r in res) else 1
     if a.suite == "m5exit":

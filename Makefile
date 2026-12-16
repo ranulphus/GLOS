@@ -1057,7 +1057,7 @@ loopa-gdbprog: all build/dj/GDBME.EXE check-deps
 	$(Q)python3 tests/loopa/jobs.py gdb -j $(JOBS)
 # glos key, type and mouse (M5 A4) against the same input from Loop A's --keys.
 # GLOS apps (M6 step A): APPTESTs at once, beside a spinning one, a session and a crash.
-loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE check-deps
+loopa-apps: all dos-tests djtst build/dj/APPTEST.EXE build/apps/REPORT.EXE check-deps
 	$(Q)$(DEV) python3 tests/loopa/jobs.py apps -j $(JOBS)
 # The desktop's screen and the 2D library (M6 step C): the test card on the S3 and the G200 against the host's.
 loopa-display: all dos-tests build/dj/APPTEST.EXE host-test check-deps
@@ -1522,6 +1522,12 @@ build/apps/FETCH.EXE: apps/fetch/fetch.c $(NET_LIBS) tools/glosmark.py
 	$(Q)echo "  DJCC    apps/fetch"
 	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -o $@ $< $(NET_LIBS)
 	$(Q)python3 tools/glosmark.py $@
+# REPORT (docs/v1/update-plan.md 5: reports sent by hand to updates.nulph.dev): FETCH's libraries.
+build/apps/REPORT.EXE: apps/report/report.c $(NET_LIBS) tools/glosmark.py
+	@mkdir -p build/apps
+	$(Q)echo "  DJCC    apps/report"
+	$(Q)$(DJCC) -O2 -Wall -Werror -Wno-format-truncation -Iinclude -Ithird_party/bearssl/inc -o $@ $< $(NET_LIBS)
+	$(Q)python3 tools/glosmark.py $@
 # EDIT.EXE (apps/edit; docs/v1/edit.md, C2): GLOS's text editor, a program run at a terminal (API 2.1's
 # GLOS_INIT_TERMINAL), its core (ed.c) the host test's too (tests/host/editapp_test.c).
 build/apps/EDIT.EXE: apps/edit/edit.c apps/edit/ed.c apps/edit/ed.h build/sdk/libglos.a tools/glosmark.py
@@ -1636,7 +1642,7 @@ USB_MB ?= 128
 build/usb/keys/HOSTKEY:
 	@mkdir -p build/usb/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(USB_HOST)" -f $@
-usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
+usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/usb/keys/AUTHKEYS
@@ -1648,7 +1654,7 @@ CD_HOST ?= glos
 build/cd/keys/HOSTKEY:
 	@mkdir -p build/cd/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(CD_HOST)" -f $@
-cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
+cd-image: all apps native-loader build/glos/CPURATE.EXE build/kernel/GLOSK.PAK build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/cd/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "cd-image: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/cd/keys/AUTHKEYS

@@ -35,7 +35,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import shipstrip                                # noqa: E402  (the programs as they leave the build: stripped)
-APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "BENCH",
+APPS = ["FILES", "TERM", "NOTEPAD", "CALC", "IMAGES", "PAINT", "MONITOR", "CONTROL", "MIXER", "RECORDER", "PLAYER", "STUDIO", "PDF", "GAMES", "CHAT", "WEB", "DISKS", "HELP", "SKI", "HVCRAFT", "PKG", "FETCH", "REPORT", "BENCH",
         "CONTROLS"]                     # (Controls, the toolkit's reference: in every GLOS, parity plan P1)
 SAVERS = ["STARS", "PIPES", "TEXT", "OBJECTS", "MAZE"]                      # (apps/savers: NAME.SCR, GLOS's folder)
 
@@ -186,7 +186,7 @@ def glos_files(args):
     files += [(seed, "KEYS/SEED.BIN")]
     missing = [src for src, _ in files if not os.path.exists(os.path.join(ROOT, src))]
     if missing:
-        die("not built: %s (make all apps native-loader build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE)"
+        die("not built: %s (make all apps native-loader build/apps/FETCH.EXE build/apps/REPORT.EXE build/apps/PKG.EXE build/glos/CPURATE.EXE)"
             % ", ".join(missing))
     files += [] if getattr(args, "no_bench", False) else bench_files()
     return [(shipstrip.shipped(src), dst) for src, dst in files]
