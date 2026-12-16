@@ -56,15 +56,12 @@ static void drop_step(struct step *s)
 
 static void told(struct gui_undo *u);
 
-static void list_none(struct gui_widget *l);
-
-void gui_undo_free(struct gui_undo *u)
+void gui_undo_free(struct gui_undo *u)        /* (a history list showing it is pointed elsewhere first:
+                                                   gui_undo_list_set; the list may have gone before it) */
 {
     int i;
     if (!u)
         return;
-    if (u->list && u->list->user == u)          /* (a history list showing it: shows none) */
-        list_none(u->list);
     for (i = 0; i < u->n; i++)
         drop_step(&u->s[i]);
     free(u->s);
@@ -205,11 +202,9 @@ void gui_undo_commands(struct gui_undo *u, struct gui_window *w, int undo_id, in
     told(u);
 }
 
-/* ---- the history list: "(the start)" and a row a step, the undone greyed; a row chosen: the history to it. One a
-   program (its model is the toolkit's one); gui_undo_list_set points it at another history (an MDI app's active
-   document's), or at none (no rows). */
+/* ---- the history list: "(the start)" and a row a step, the undone greyed; a row chosen: the history to it.
+   gui_undo_list_set points it at another history (an MDI app's active document's), or at none (no rows). */
 static char row_text[64];                      /* (a step's name, 40 bytes, and " (undone)") */
-static struct gui_model h_model;
 
 static int h_count(void *ctx) { return ctx ? ((struct gui_undo *)ctx)->n + 1 : 0; }
 
@@ -240,9 +235,11 @@ static void h_on(struct gui_widget *w, int what)
 
 struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u)
 {
+    struct gui_model model;
     struct gui_widget *l;
-    h_model.count = h_count, h_model.row = h_row, h_model.find = h_find, h_model.match = NULL, h_model.ctx = u;
-    l = gui_vlist(parent, 1, NULL, NULL, &h_model);
+    memset(&model, 0, sizeof model);
+    model.count = h_count, model.row = h_row, model.find = h_find, model.match = NULL, model.ctx = u;
+    l = gui_vlist(parent, 1, NULL, NULL, &model);      /* (the list keeps a copy of the model) */
     l->user = u;
     gui_on(l, h_on, 0);
     u->list = l;
@@ -253,8 +250,7 @@ struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u)
 static void list_none(struct gui_widget *l)
 {
     l->user = NULL;
-    h_model.ctx = NULL;
-    gui_vlist_changed(l);
+    gui_vlist_set_ctx(l, NULL);
 }
 
 void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u)
@@ -272,8 +268,7 @@ void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u)
     if (u->list && u->list != list)             /* (one list a history: another that showed it, none) */
         list_none(u->list);
     list->user = u;
-    h_model.ctx = u;
+    gui_vlist_set_ctx(list, u);
     u->list = list;
-    gui_vlist_changed(list);
     gui_vlist_set(list, u->done);
 }

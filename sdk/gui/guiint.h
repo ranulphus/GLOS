@@ -382,6 +382,7 @@ void gui_res_choice_chars(struct gui_widget *w, int chars);
 /* vlist.c's, for list.c (gui_list on the virtual list) */
 void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, int col, int down), void (*drop)(void *ctx));
 void *gui_vlist_ctx(struct gui_widget *w);     /* its model's ctx */
+void gui_vlist_set_ctx(struct gui_widget *w, void *ctx);       /* (undo.c's, M3) another ctx, the rows told again */
 /* (parity plan G1) The grid: a virtual list whose detail view is grid.c's (vlist.c tests its record, NULL in every
    other list). vlist.c's, for grid.c: the record made the list's (and its class the grid's: 0, or -1 if w isn't a
    plain virtual list), found, the rows' room less a bar across at its foot, the current row moved as a key moves it

@@ -1006,10 +1006,9 @@ static void area_layout(struct gui_widget *w)   /* its size (it may be new): the
         struct gui_mdi *k = a->kids[i];
         if (!k->win->shown)
             continue;
-        if (!k->placed) {
+        if (!k->placed)                         /* (shown before the area had a size: placed now, and fitted, as a
+                                                   child maximised before its window was shown fills the area: M3) */
             place(a, k, &l);
-            continue;
-        }
         fit(a, k, &l);
     }
     damage_all(a);

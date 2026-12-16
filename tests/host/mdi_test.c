@@ -8,7 +8,8 @@
  * is in them (the window's first tabs no longer), Tab within a child, a child with nothing to take it leaving Tab to
  * its parent; Ctrl+F4 asking a child's on_close; Close All stopped by a child that stays; the places saved and loaded
  * back; a child closed, another active; the last gone (GUI_ON_CLOSE); gui_window_of(0) no child's. M3 and M6: the
- * parent's title joined in GLOS's apps' order (gui_mdi_style), the window taking documents (gui_on_open). */
+ * parent's title joined in GLOS's apps' order (gui_mdi_style), the window taking documents (gui_on_open), a child
+ * maximised before its window was shown filling the area, a history list pointed at another history. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -303,6 +304,34 @@ int main(int argc, char **argv)
           "Close All: %d left, %d GUI_ON_CLOSE", gui_mdi_count(area), closes);
     CHECK(selects >= 1, "no GUI_ON_SELECT as the active one went");
     gui_step(0);
+
+    /* (M3) a child maximised and shown before its window was (Paint's first picture) fills the area once the area has
+       a size; a history list pointed at another history, and at none */
+    {
+        struct gui_window *w2 = gui_window_at("second", 40, 40, 300, 200, 0), *only;
+        struct gui_widget *a2, *hl;
+        struct gui_undo *u1 = gui_undo_new(0), *u2 = gui_undo_new(0);
+        gui_menu(gui_menubar(w2), "&File");
+        a2 = gui_mdi(w2->root);
+        gui_grow(a2, 1);
+        only = gui_mdi_child(a2, "Only", 100, 50);
+        gui_mdi_state(only, GLOS_WS_MAX);
+        gui_show(only, 1);
+        hl = gui_undo_list(w2->root, u1);
+        gui_show(w2, 1);
+        gui_step(0);
+        CHECK(only->w == a2->r.w && only->h == a2->r.h && a2->r.w > 100, "maximised before its window was shown: %dx%d in "
+              "%dx%d", only->w, only->h, a2->r.w, a2->r.h);
+        gui_undo_list_set(hl, u2);
+        CHECK(hl->user == u2 && gui_vlist_ctx(hl) == u2, "the history list not pointed at the other history");
+        gui_undo_list_set(hl, NULL);
+        CHECK(hl->user == NULL && gui_vlist_ctx(hl) == NULL, "the history list pointed at none");
+        gui_undo_free(u2);
+        gui_undo_list_set(hl, u1);
+        CHECK(hl->user == u1 && gui_vlist_ctx(hl) == u1, "the history list back to the first history");
+        gui_close(w2);
+        gui_undo_free(u1);
+    }
     gui_close(win);
     if (fails)
         printf("mdi_test: %d failed at %d bits\n", fails, bpp);

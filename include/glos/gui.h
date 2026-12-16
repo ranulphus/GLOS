@@ -1301,7 +1301,8 @@ void gui_undo_watch(struct gui_undo *u, void (*fn)(struct gui_undo *u, void *ctx
 struct gui_widget *gui_undo_list(struct gui_widget *parent, struct gui_undo *u);       /* the history list: a row
                                            a step, the undone ones marked; choosing a row undoes or redoes to it */
 void gui_undo_list_set(struct gui_widget *list, struct gui_undo *u);   /* (new function; parity plan M3) the history
-                                           list shows another history (an MDI app's active document's); NULL: none */
+                                           list shows another history (an MDI app's active document's); NULL: none.
+                                           A history a list shows is freed only once the list shows another */
 
 /* Drag and drop (toolkit 2; on API 2.0's DND and CLIP). A source: offer fills t (a writing clipboard
    transaction: gui_clip_put_text, _image, _files, gui_clip_put) with what is chosen in w and returns 0 (-1: no

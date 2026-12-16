@@ -708,6 +708,12 @@ void gui_vlist_hooks(struct gui_widget *w, void (*sort)(struct gui_widget *w, in
 
 void *gui_vlist_ctx(struct gui_widget *w) { return VL(w)->m.ctx; }
 
+void gui_vlist_set_ctx(struct gui_widget *w, void *ctx)        /* (undo.c's: the history list shown another history) */
+{
+    VL(w)->m.ctx = ctx;
+    gui_vlist_changed(w);
+}
+
 int gui_vlist_is_chosen(struct gui_widget *w, unsigned long id)
 {
     struct vlist *l = VL(w);
