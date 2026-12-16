@@ -2097,16 +2097,20 @@ static void sys(void)
    mode's (shell_mode, under the agent). */
 #define OPENED hp("%s\\OPENED.TXT")
 
+static char opened_cwd[200];                    /* (2.34) the folder it was started in: its second line */
+
 static int opened_is(const char *want, unsigned ms)    /* the program OPEN started has said what it was given */
 {
     unsigned t0 = glos_ticks();
     char got[200];
     for (;;) {
         FILE *f = fopen(OPENED, "r");
-        got[0] = 0;
+        got[0] = opened_cwd[0] = 0;
         if (f) {
             if (!fgets(got, sizeof got, f))
                 got[0] = 0;
+            else if (!fgets(opened_cwd, sizeof opened_cwd, f))
+                opened_cwd[0] = 0;
             fclose(f);
             if (strchr(got, '\n')) {                    /* (written whole) */
                 *strchr(got, '\n') = 0;
@@ -2307,16 +2311,11 @@ static int store_mode(void)
     }
     job = glos_open(hp("%s\\OPENME.ZZT"), 0, 0);
     check("open-kind", job > 0 && opened_is(hp("%s\\OPENME.ZZT"), 60000), "job=%d err=%d", job, glos_error());
-    {                                           /* (2.34) started in the document's folder: APITEST's own */
+    {                                           /* (2.34) started in the document's folder: APITEST's own (the
+                                                   second line opened_is kept: the file is gone after it) */
         char got[2][200], want[200];
-        FILE *o = fopen(OPENED, "r");
         unsigned k;
-        got[0][0] = got[1][0] = 0;
-        if (o) {
-            if (fgets(got[0], sizeof got[0], o))
-                fgets(got[1], sizeof got[1], o);
-            fclose(o);
-        }
+        snprintf(got[1], sizeof got[1], "%s", opened_cwd);
         snprintf(want, sizeof want, "%s", hp("%s"));
         for (k = 0; got[1][k]; k++)             /* (DJGPP's getcwd: c:/test; GLOS's home: C:\TEST) */
             got[1][k] = got[1][k] == '/' ? '\\' : (char)toupper((unsigned char)got[1][k]);

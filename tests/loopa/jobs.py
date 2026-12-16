@@ -2774,13 +2774,14 @@ def kernelrx_case(profile, card):
     sent by XMODEM-1K (CRC), read back and its sum checked by the loader, 1: GLOSK.RCV starts this once (glos boot:
     kernel=other), GLOSK.BIN still the usual one."""
     import socket
+    import struct
     import time
     tag = "%s-%s" % (profile, card)
     name = "kernelrx-" + tag
     kernel = open(os.path.join(ROOT, "build/kernel/GLOSK.BIN"), "rb").read()
     agent = Agent(name, profile, card, ["--com2", "--cmd", "SERSAY HX-START kernelrx", "--cmd", "C:\\TEST\\GLOS.EXE",
                                         "--cmd", "SERSAY HX-DONE 0"], timeout=1800)
-    got, sent, b1, listing = b"", False, "", ""
+    got, sent, b1, listing, kmods = b"", False, "", "", ""
 
     def read_for(sk, secs, want):
         data, t0 = b"", time.time()
@@ -2824,6 +2825,7 @@ def kernelrx_case(profile, card):
                 except subprocess.TimeoutExpired:
                     pass
             _, listing, _ = agent.ssh("DIR /B C:\\TEST\\GLOSK.*")
+            _, kmods, _ = agent.ssh("glos kmod")
             agent.ssh("glos config unset net cable")
             agent.ssh("glos exit")
     except (subprocess.TimeoutExpired, OSError):
@@ -2836,7 +2838,9 @@ def kernelrx_case(profile, card):
         "console-com2": "console=COM2" in text and "press a key on COM2" in con,
         "options-on-com2": "R  Receive a kernel by XMODEM on COM2" in con,
         "sent": sent,
-        "received": ("GLOS-BOOT receive kernel=GLOSK.RCV bytes=%d" % len(kernel)) in con,
+        # (the loader's count: the image's own, its header's file_size; GLOSK.BIN has the drivers' pack after it)
+        "received": ("GLOS-BOOT receive kernel=GLOSK.RCV bytes=%d" % struct.unpack_from("<I", kernel, 8)[0]) in con,
+        "pack-rcv": "file=C:\\TEST\\GLOSK.RCV" in kmods,    # (its pack from the file it started as)
         "chosen": "GLOS-BOOT options chosen=normal" in con and "options timeout" not in con,
         "once": b1.startswith("boot kernel=other "),
         "files": "GLOSK.BIN" in names and "GLOSK.RCV" in names,
@@ -12418,7 +12422,8 @@ def api_sched_case(profile, card):
         t0 = time.time()
         while time.time() - t0 < limit:
             rc, out, _ = agent.ssh("type C:\\TEST\\OPENED.TXT")
-            if rc == 0 and out.strip() == want:
+            if rc == 0 and (out.strip().splitlines() or [""])[0].strip() == want:  # (its first line: the second
+                                                # is the folder it started in, API 2.34's open-folder)
                 agent.ssh("del C:\\TEST\\OPENED.TXT")
                 return True
             time.sleep(2)

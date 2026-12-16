@@ -62,10 +62,29 @@ static void refuse(const char *name, const char *why, const char *what)
 }
 
 /* One candidate file: its trailer, then its pack, checked. 0, or -1 with pack_why. */
+/* A file's length to the end of a pack that follows its image (its header's file_size, then the pack at the next
+   4-byte boundary, then its trailer), or 0 where none does. A kernel received by the loader is in GLOSK.RCV's 3 MB,
+   the rest of it what was there before: its pack is found so, not at the file's end (starts.c's keep cuts it there). */
+u32 kpack_after_image(const char *path, u32 limit)
+{
+    u32 hdr[4], at;
+    struct kpack_head ph;
+    struct kpack_trailer t;
+    if (kfile_read_at(path, 0, hdr, sizeof hdr, 0) != (int)sizeof hdr || hdr[2] < 24 || hdr[2] > limit)
+        return 0;
+    at = (hdr[2] + 3) & ~3u;
+    if (at + sizeof ph + sizeof t > limit || kfile_read_at(path, at, &ph, sizeof ph, 0) != (int)sizeof ph
+        || ph.magic != KPACK_MAGIC || ph.bytes < sizeof ph || ph.bytes > limit - at - sizeof t
+        || kfile_read_at(path, at + ph.bytes, &t, sizeof t, 0) != (int)sizeof t || t.magic != KPACK_TRAILER
+        || t.off != at || t.len != ph.bytes)
+        return 0;
+    return at + ph.bytes + sizeof t;
+}
+
 static int try_file(const char *path, u32 stamp)
 {
     struct kpack_trailer t;
-    u32 size = 0;
+    u32 size = 0, end;
     int n = kfile_read_at(path, 0, &t, 0, &size);
     if (n < 0 || size < sizeof t) {
         pack_why = n == KFILE_NONE ? "no-file" : "unreadable";
@@ -74,6 +93,13 @@ static int try_file(const char *path, u32 stamp)
     if (kfile_read_at(path, size - sizeof t, &t, sizeof t, 0) != (int)sizeof t) {
         pack_why = "unreadable";
         return -1;
+    }
+    if (t.magic != KPACK_TRAILER && (end = kpack_after_image(path, size)) != 0) {
+        if (kfile_read_at(path, end - sizeof t, &t, sizeof t, 0) != (int)sizeof t) {
+            pack_why = "unreadable";            /* (a received kernel's: its pack after its image) */
+            return -1;
+        }
+        size = end;
     }
     if (kpack_trailer(&t, size, stamp, &pack_why) != 0)
         return -1;
@@ -135,15 +161,18 @@ void kmod_net_later(int selftest)
 
 static void read_pack(const struct bootinfo *bi)
 {
-    static const char *const names[2][2] = { { "GLOSK.BIN", "GLOSK.PRV" }, { "GLOSK.PRV", "GLOSK.BIN" } };
+    /* (the files a kernel starts as: the usual one, or another (BI_F_OTHERKERNEL): the one before, one tried
+       (`glos kernel try`'s GLOSK.NEW) or received by the loader (GLOSK.RCV). The stamp picks this build's) */
+    static const char *const names[2][4] = { { "GLOSK.BIN", "GLOSK.PRV", 0, 0 },
+                                             { "GLOSK.RCV", "GLOSK.NEW", "GLOSK.PRV", "GLOSK.BIN" } };
     u32 stamp = _start[4] == 0x4D555341u ? _start[5] : 0, i, k, dir = 0;
     char path[96];
     for (i = 0; bi->cfg_path[i] && i < sizeof bi->cfg_path; i++)     /* GLOS's folder: GLOS.CFG's */
         if (bi->cfg_path[i] == '\\' || bi->cfg_path[i] == '/' || bi->cfg_path[i] == ':')
             dir = i + 1;
-    for (k = 0; k < 2 && !pack; k++) {
+    for (k = 0; k < 4 && !pack; k++) {
         const char *name = names[(bi->flags & BI_F_OTHERKERNEL) ? 1 : 0][k];
-        if (dir + strlen(name) + 1 > sizeof path)
+        if (!name || dir + strlen(name) + 1 > sizeof path)
             break;
         memcpy(path, bi->cfg_path, dir);
         strcpy(path + dir, name);

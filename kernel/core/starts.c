@@ -208,18 +208,10 @@ int kernel_keep(const char *name, char *why, u32 room)
     }
     if (!strcmp(strrchr(k, '\\') + 1, "GLOSK.RCV")) {    /* (the received one: GLOSK.RCV's 3 MB cut to the
                                                    image's own length, its header's file_size) */
-        u32 hdr[4], len = 0;
+        u32 hdr[4], len;
         if (kfile_read(bin, hdr, sizeof hdr) == (int)sizeof hdr && hdr[2] >= 24 && hdr[2] <= RCV_SIZE) {
-            u32 at = (hdr[2] + 3) & ~3u;        /* (loadable drivers: the pack after the image, then its trailer) */
-            struct kpack_head ph;
-            struct kpack_trailer t;
-            len = hdr[2];
-            if (kfile_read_at(bin, at, &ph, sizeof ph, 0) == (int)sizeof ph && ph.magic == KPACK_MAGIC
-                && ph.bytes <= RCV_SIZE - at - sizeof t
-                && kfile_read_at(bin, at + ph.bytes, &t, sizeof t, 0) == (int)sizeof t && t.magic == KPACK_TRAILER
-                && t.off == at && t.len == ph.bytes)
-                len = at + ph.bytes + sizeof t;
-            kfile_size_set(bin, len, 0);
+            len = kpack_after_image(bin, RCV_SIZE);     /* (loadable drivers: the pack after the image, its trailer) */
+            kfile_size_set(bin, len ? len : hdr[2], 0);
         }
     }
     if (path[0])
