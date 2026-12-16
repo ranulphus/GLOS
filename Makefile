@@ -895,14 +895,14 @@ build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/ker
 # kernel (docs/milestones-m7.md step C). Its objects are built here; RetroGPU's tree is only read.
 MGAHAL := $(RETROGPU)/hal
 HAL_SRCS := $(addprefix $(MGAHAL)/src/,pci.c chip.c fifo.c engine.c blit.c cursor.c vram.c clocks.c crtc.c mode/edid.c \
-            mode/timing.c virge/mode.c tnt2/mode.c radeon/mode.c r128/mode.c rg/settle.c) \
+            mode/timing.c s3/mode.c nvidia/mode.c radeon/mode.c rage/mode.c rg/settle.c) \
             $(MGAHAL)/port/glos.c
 HAL_OBJS := $(patsubst $(MGAHAL)/%.c,build/mgahal/%.o,$(HAL_SRCS))
 build/mgahal/%.o: $(MGAHAL)/%.c $(wildcard $(MGAHAL)/include/mga/*.h $(MGAHAL)/include/mode/*.h \
-                                 $(MGAHAL)/include/virge/*.h $(MGAHAL)/include/tnt2/mode.h \
-                                 $(MGAHAL)/include/radeon/mode.h $(MGAHAL)/include/r128/mode.h kernel/include/*.h \
-                                 $(MGAHAL)/include/rg/*.h $(MGAHAL)/include/savage/*.h $(MGAHAL)/include/tnt2/*.h \
-                                 $(MGAHAL)/include/radeon/*.h $(MGAHAL)/include/r128/*.h)
+                                 $(MGAHAL)/include/s3/*.h $(MGAHAL)/include/nvidia/mode.h \
+                                 $(MGAHAL)/include/radeon/mode.h $(MGAHAL)/include/rage/mode.h kernel/include/*.h \
+                                 $(MGAHAL)/include/rg/*.h $(MGAHAL)/include/savage/*.h $(MGAHAL)/include/nvidia/*.h \
+                                 $(MGAHAL)/include/radeon/*.h $(MGAHAL)/include/rage/*.h)
 	@mkdir -p $(dir $@)
 	$(Q)echo "  HAL     $<"
 	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -MMD -MP -c -o $@ $<

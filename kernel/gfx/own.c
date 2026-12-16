@@ -8,10 +8,10 @@
 #include "mm.h"
 #include "vm.h"
 #include "mga/sys.h"
-#include "r128/mode.h"
+#include "rage/mode.h"
 #include "radeon/mode.h"
-#include "tnt2/mode.h"
-#include "virge/mode.h"
+#include "nvidia/mode.h"
+#include "s3/mode.h"
 
 enum { F_UNKNOWN, F_NONE, F_MATROX, F_VIRGE, F_NV, F_RADEON, F_R128 };
 
@@ -198,10 +198,10 @@ const char *own_family(void)
 {
     switch (family()) {
     case F_MATROX: return "matrox";
-    case F_VIRGE: return "virge";
-    case F_NV: return "nv";
+    case F_VIRGE: return "s3";
+    case F_NV: return "nvidia";
     case F_RADEON: return "radeon";
-    case F_R128: return "r128";
+    case F_R128: return "rage";
     }
     return 0;
 }

@@ -8177,7 +8177,7 @@ def virge_case(profile, vcard, card, mode):
         while time.time() - t0 < 600 and not re.search(r"GLOS-DISPLAY own %s .* zoom=\d+\r?\n" % mode, agent.log()):
             time.sleep(0.5)
         log = agent.log()
-        checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=virge", log) is not None
+        checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=s3", log) is not None
         checks["set"] = ("GLOS-DISPLAY own %s total=1440x790 pclk=68250" % mode) in log \
             and (" ref=14318 " in log) and ("zoom=%d" % (1280 // w)) in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])

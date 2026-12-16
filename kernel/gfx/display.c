@@ -1477,7 +1477,7 @@ static void sis_snapshot(void)
     outb(0x3CE, 0x06);
     gr06 = inb(0x3CF);
     if (gr06 & 1) {                             /* (a graphics mode: a warm start from one; its values aren't the BIOS's) */
-        kprintf("GLOS-DISPLAY sis6326 no snapshot: not in text mode (gr06=%02x)\n", gr06);
+        kprintf("GLOS-DISPLAY sis no snapshot: not in text mode (gr06=%02x)\n", gr06);
         return;
     }
     lock = sr_get(0x05);
@@ -1488,7 +1488,7 @@ static void sis_snapshot(void)
     sis.sr07 = sr_get(0x07);
     sr_set(0x05, lock);
     sis.taken = 1;
-    kprintf("GLOS-DISPLAY sis6326 snapshot sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x "
+    kprintf("GLOS-DISPLAY sis snapshot sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x "
             "sr05=%02x\n", sis.sr[0], sis.sr[1], sis.sr[2], sis.sr[3], sis.sr[4], sis.sr0b, sis.sr07, lock);
 }
 
@@ -1523,7 +1523,7 @@ static void sis_settle(void)
     sr_set(0x05, lock);
     card_dirty |= diff;
     if (diff)                                   /* (said only when it put something back: most sessions leave none) */
-        kprintf("GLOS-DISPLAY sis6326 settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x put "
+        kprintf("GLOS-DISPLAY sis settled: sr20=%02x sr21=%02x sr27=%02x sr2c=%02x sr39=%02x sr0b=%02x sr07=%02x put "
                 "back\n", got[0], got[1], got[2], got[3], got[4], b, g);
 }
 
@@ -1590,12 +1590,12 @@ static void pm2_snapshot(void)
     pm2.bus = (u8)pd->bus, pm2.dev = (u8)pd->dev, pm2.fn = (u8)pd->fn;
     pm2.vendor = pd->vendor, pm2.device = pd->device;
     if (gr_get(0x06) & 1) {                     /* (a graphics mode: a warm start from one; not the BIOS's values) */
-        kprintf("GLOS-DISPLAY permedia2 no snapshot: not in text mode\n");
+        kprintf("GLOS-DISPLAY 3dlabs no snapshot: not in text mode\n");
         return;
     }
     pm2.cc = pm2_rd(0x0070);
     if (!(pm2.cc & 0x02)) {                     /* (the SVGA off already: a start after a kill; nothing to keep) */
-        kprintf("GLOS-DISPLAY permedia2 no snapshot: its VGA off (chipconfig=%08x)\n", pm2.cc);
+        kprintf("GLOS-DISPLAY 3dlabs no snapshot: its VGA off (chipconfig=%08x)\n", pm2.cc);
         return;
     }
     pm2.vclk = pm2_rd(0x0040), pm2.ap1 = pm2_rd(0x0050), pm2.ap2 = pm2_rd(0x0058);
@@ -1603,7 +1603,7 @@ static void pm2_snapshot(void)
     pm2.d1e = pm2_dac_rd(0x1E), pm2.d18 = pm2_dac_rd(0x18), pm2.d19 = pm2_dac_rd(0x19), pm2.d06 = pm2_dac_rd(0x06);
     pm2.sr05 = sr_get(0x05), pm2.gr09 = gr_get(0x09);
     pm2.taken = 1;
-    kprintf("GLOS-DISPLAY permedia2 snapshot chipconfig=%08x vclk=%08x vc=%08x ap=%08x,%08x bypass=%08x dac=%02x,%02x,%02x,%02x "
+    kprintf("GLOS-DISPLAY 3dlabs snapshot chipconfig=%08x vclk=%08x vc=%08x ap=%08x,%08x bypass=%08x dac=%02x,%02x,%02x,%02x "
             "sr05=%02x gr09=%02x memconfig=%08x\n", pm2.cc, pm2.vclk, pm2.vc, pm2.ap1, pm2.ap2, pm2.bypass, pm2.d1e, pm2.d18,
             pm2.d19, pm2.d06, pm2.sr05, pm2.gr09, pm2.memcfg);
 }
@@ -1645,7 +1645,7 @@ static int pm2_held(void)
         m[k] = pm2_rd(0x10C0), b[k] = pm2_rd(0x1080);
     if (m[0] == pm2.memcfg && m[1] == pm2.memcfg && m[2] == pm2.memcfg && b[0] == 0x20 && b[1] == 0x20 && b[2] == 0x20)
         return 1;
-    kprintf("GLOS-WARN permedia2 memconfig reads %08x %08x %08x bootaddress %x %x %x (wanted %08x, 20)\n", m[0], m[1],
+    kprintf("GLOS-WARN 3dlabs memconfig reads %08x %08x %08x bootaddress %x %x %x (wanted %08x, 20)\n", m[0], m[1],
             m[2], b[0], b[1], b[2], pm2.memcfg);
     return 0;
 }
@@ -1708,17 +1708,17 @@ static int pm2_mclk_back(u32 memcfg)
     pm2_video_on(vc);
     if (!pm2_held()) {
         again = 1;
-        kprintf("GLOS-WARN permedia2 mclk put-back not held: soft reset and again\n");
+        kprintf("GLOS-WARN 3dlabs mclk put-back not held: soft reset and again\n");
         vc = pm2_video_off();
         if (pm2_soft_reset() == 0)
             locked = pm2_put_back();
         pm2_video_on(vc);
         if (!pm2_held()) {
-            kprintf("GLOS-WARN permedia2 memory controller not answering after the soft reset (a power cycle)\n");
+            kprintf("GLOS-WARN 3dlabs memory controller not answering after the soft reset (a power cycle)\n");
             return -1;
         }
     }
-    kprintf("GLOS-DISPLAY permedia2 mclk put back: memconfig=%08x -> %08x lock=%d%s\n", memcfg, pm2.memcfg, locked,
+    kprintf("GLOS-DISPLAY 3dlabs mclk put back: memconfig=%08x -> %08x lock=%d%s\n", memcfg, pm2.memcfg, locked,
             again ? " (after a soft reset)" : "");
     return 0;
 }
@@ -1744,7 +1744,7 @@ static int pm2_engine(void)
     u32 dma = pm2_rd(0x0030), fifo = pm2_rd(0x0018), disc = pm2_rd(0x0068);
     u8 cmd = (u8)pci_read32(pm2.bus, pm2.dev, pm2.fn, 0x04);
     int how = rg_engine_settle(pm2.vendor, pm2.device, pm2_r0, pm2_bus_master);
-    kprintf("GLOS-DISPLAY permedia2 settle=%s dmacount=%08x infifo=%u fifodiscon=%08x cmd=%02x\n",
+    kprintf("GLOS-DISPLAY 3dlabs settle=%s dmacount=%08x infifo=%u fifodiscon=%08x cmd=%02x\n",
             how == RG_SETTLE_IDLE ? "idle" : how == RG_SETTLE_DRAINED ? "drained" : how == RG_SETTLE_RESET ? "reset"
             : how == RG_SETTLE_DEAD ? "dead" : "unknown", dma, fifo, disc, cmd);
     return how;
@@ -1763,7 +1763,7 @@ static int pm2_settle(void)
     if (!pm2.taken) {                           /* (no snapshot: the engine alone) */
         how = pm2_engine();
         if (how == RG_SETTLE_RESET || how == RG_SETTLE_DEAD)
-            kprintf("GLOS-WARN permedia2 engine %s (no snapshot: the display left as it is)\n",
+            kprintf("GLOS-WARN 3dlabs engine %s (no snapshot: the display left as it is)\n",
                     how == RG_SETTLE_DEAD ? "dead" : "reset");
         return how == RG_SETTLE_DEAD ? -1 : 0;
     }
@@ -1776,7 +1776,7 @@ static int pm2_settle(void)
            differing MemConfig the same on three more reads. Else nothing is written: a power cycle is the cure. */
         u32 r1 = pm2_rd(0x10C0), r2 = pm2_rd(0x10C0), r3 = pm2_rd(0x10C0);
         if (((cc ^ pm2.cc) & ~0x22u) || cc == 0xFFFFFFFFu || r1 != memcfg || r2 != memcfg || r3 != memcfg) {
-            kprintf("GLOS-WARN permedia2 not answering: chipconfig=%08x (found %08x) memconfig reads %08x %08x %08x "
+            kprintf("GLOS-WARN 3dlabs not answering: chipconfig=%08x (found %08x) memconfig reads %08x %08x %08x "
                     "%08x (nothing written; a power cycle)\n", cc, pm2.cc, memcfg, r1, r2, r3);
             return 0;
         }
@@ -1784,12 +1784,12 @@ static int pm2_settle(void)
     /* The engine next, after that read-only look (a chip answering nonsense gets no writes, the engine's included) */
     how = pm2_engine();
     if (how == RG_SETTLE_DEAD) {
-        kprintf("GLOS-WARN permedia2 engine dead: nothing more written, bus mastering off (a power cycle)\n");
+        kprintf("GLOS-WARN 3dlabs engine dead: nothing more written, bus mastering off (a power cycle)\n");
         return -1;
     }
     if (how == RG_SETTLE_RESET) {               /* (its reset left MemConfig and BootAddress at the chip's values: the
                                                    BIOS's, and the memory clock they go with, put back below) */
-        kprintf("GLOS-WARN permedia2 engine reset (memconfig now %08x)\n", pm2_rd(0x10C0));
+        kprintf("GLOS-WARN 3dlabs engine reset (memconfig now %08x)\n", pm2_rd(0x10C0));
         memcfg = pm2_rd(0x10C0);
         cc = pm2_rd(0x0070), vc = pm2_rd(0x3058), vclk = pm2_rd(0x0040);
     }
@@ -1813,7 +1813,7 @@ static int pm2_settle(void)
                                                    to the next program, as before. */
     pm2.unblank = 1;
     card_dirty = 1;
-    kprintf("GLOS-DISPLAY permedia2 settled: found chipconfig=%08x vc=%08x vclk=%08x; snapshot put back (blank until "
+    kprintf("GLOS-DISPLAY 3dlabs settled: found chipconfig=%08x vc=%08x vclk=%08x; snapshot put back (blank until "
             "the mode set)\n", cc, vc, vclk);   /* (what the program left: DOS-GL read it ambiguously, 2026-12-14) */
     return 0;
 }
