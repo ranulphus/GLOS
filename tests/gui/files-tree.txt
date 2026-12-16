@@ -1,0 +1,58 @@
+# The browser's tree after what is done in Files (gui_tree_refresh, 2026-12-16): in a folder the script makes (TREE,
+# with ONE in it, opened in the tree), a folder made (NEWDIR, its name being edited), named (TWO), renamed (F2: SIX)
+# and deleted, each in the tree at once, beside ONE, the tree's folders open as they were. Then TREE deleted from
+# C:\FM: gone from the tree too, and C:\FM as it was, for the scripts after this one (Loop A runs them on one disk).
+run FILES.EXE -browse C:\FM
+wait "C:\FM - Files"
+key ctrl+shift+n
+said FILES naming NEWDIR
+type TREE\n
+said FILES renamed C:\FM\TREE
+key enter
+wait "C:\FM\TREE - Files"
+key ctrl+shift+n
+said FILES naming NEWDIR
+type ONE\n
+said FILES renamed C:\FM\TREE\ONE
+key shift+tab
+key right
+key tab
+shot open "C:\FM\TREE - Files" 371 0 169 330
+key ctrl+shift+n
+said FILES naming NEWDIR
+shot made "C:\FM\TREE - Files" 371 0 169 330
+type TWO\n
+said FILES renamed C:\FM\TREE\TWO
+shot named "C:\FM\TREE - Files" 371 0 169 330
+key f2
+type SIX\n
+said FILES renamed C:\FM\TREE\SIX
+shot renamed "C:\FM\TREE - Files" 371 0 169 330
+key shift+del
+wait "Delete"
+key alt+y
+gone "Delete"
+said FILES deleted C:\FM\TREE\SIX
+gone "Deleting"
+shot deleted "C:\FM\TREE - Files" 371 0 169 330
+key backspace
+wait "C:\FM - Files"
+type t
+key shift+del
+wait "Delete"
+key alt+y
+gone "Delete"
+said FILES deleted C:\FM\TREE
+gone "Deleting"
+shot end "C:\FM - Files" 371 0 169 330
+key alt+f4
+gone "C:\FM - Files"
+expect FILES made C:\FM\NEWDIR
+expect FILES renamed C:\FM\TREE
+expect FILES renamed C:\FM\TREE\ONE
+expect FILES made C:\FM\TREE\NEWDIR
+expect FILES renamed C:\FM\TREE\TWO
+expect FILES renamed C:\FM\TREE\SIX
+expect FILES deleted C:\FM\TREE\SIX
+expect FILES deleted C:\FM\TREE
+expect FILES end 

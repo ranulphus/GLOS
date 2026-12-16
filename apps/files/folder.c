@@ -32,6 +32,7 @@ struct view {
     struct gui_widget *address;         /* the browser's address bar (phase E): the folder's path, to type into */
     struct gui_menu *context;           /* the list's context menu (phase E) */
     int following;                      /* the tree is being taken to the folder shown (tree_follow) */
+    int tree_again;                     /* a node of it is asked for its folders again (tree_refresh) */
     struct gui_menu *view_menu;
     char dir[260];
     char hist[HIST][260];               /* the browser's way here: Back and Forward go along it */
@@ -1117,32 +1118,64 @@ static void way(struct view *v)
     }
 }
 
-/* The browser's tree follows the folder shown (phase E), however it was gone to (the address bar, Back, Up, a
-   folder opened in the list, Find's Go To): down from its drive, each folder on the way opened. */
-static void tree_follow(struct view *v)
+/* A folder's node in the browser's tree: down from its drive's, each folder on the way opened first (open), or not.
+   One on the way not there: the last one found (open), or NULL (not: a folder above it was never opened). */
+static struct gui_node *tree_walk(struct view *v, const char *dir, int open)
 {
     char root[4], part[64], shown[128];
     const char *rest, *e;
     struct gui_node *n, *c;
     size_t k;
-    if (!v->tree || !v->dir[0] || v->site)      /* (another computer's folders are not in the tree) */
-        return;
-    snprintf(root, sizeof root, "%c:", toupper((unsigned char)v->dir[0]));
+    snprintf(root, sizeof root, "%c:", toupper((unsigned char)dir[0]));
     if (!(n = gui_tree_child(v->tree, NULL, root)))
-        return;
-    v->following = 1;                           /* (what the tree tells on the way is no going) */
-    for (rest = strlen(v->dir) > 3 ? v->dir + 3 : ""; *rest; rest += k + (e ? 1 : 0)) {
+        return NULL;
+    for (rest = strlen(dir) > 3 ? dir + 3 : ""; *rest; rest += k + (e ? 1 : 0)) {
         e = strchr(rest, '\\');
         k = e ? (size_t)(e - rest) : strlen(rest);
         snprintf(part, sizeof part, "%.*s", (int)k, rest);
-        gui_tree_expand(v->tree, n, 1);
+        if (open)
+            gui_tree_expand(v->tree, n, 1);
         if (!(c = gui_tree_child(v->tree, n, gui_dos_text(part, shown, sizeof shown))))
-            break;
+            return open ? n : NULL;
         n = c;
     }
-    if (gui_tree_get(v->tree) != n)
+    return n;
+}
+
+/* The browser's tree follows the folder shown (phase E), however it was gone to (the address bar, Back, Up, a
+   folder opened in the list, Find's Go To): down from its drive, each folder on the way opened. */
+static void tree_follow(struct view *v)
+{
+    struct gui_node *n;
+    if (!v->tree || !v->dir[0] || v->site)      /* (another computer's folders are not in the tree) */
+        return;
+    v->following = 1;                           /* (what the tree tells on the way is no going) */
+    if ((n = tree_walk(v, v->dir, 1)) != NULL && gui_tree_get(v->tree) != n)
         gui_tree_set(v->tree, n);
     v->following = 0;
+}
+
+/* (2026-12-16) The tree after a change made here (a folder made, renamed, deleted, pasted or put back; Refresh),
+   once the folder shown has been listed: its node's folders asked for again (gui_tree_refresh: those still there
+   stay as they were, open or shut), opening and choosing nothing. The folder shown gone itself (renamed or deleted
+   from another window): the nearest one above it that is still there, so that its node goes, with all under it.
+   (An archive shown: the folder it is in.) Nothing if the folder's node isn't in the tree, or was never opened. */
+static void tree_refresh(struct view *v)
+{
+    char dir[260];
+    struct gui_node *n;
+    if (!v->tree || !v->dir[0] || v->site)
+        return;
+    snprintf(dir, sizeof dir, "%s", v->arc ? v->arc_file : v->dir);
+    if (v->arc)
+        gui_path_up(dir);
+    while (strlen(dir) > 3 && !gui_is_dir(dir))
+        gui_path_up(dir);
+    if ((n = tree_walk(v, dir, 0)) != NULL) {
+        v->tree_again = 1;
+        gui_tree_refresh(v->tree, n);
+        v->tree_again = 0;
+    }
 }
 
 /* ---- a folder on another computer (phase F; site.c): asked for, and shown when the answer has come */
@@ -2250,10 +2283,12 @@ static void job_done(struct gui_window *owner, void *arg, int cancelled)
     }
     for (v = views; v; v = v->next) {           /* (where it wrote and what it took from, shown as they are now) */
         v->stale = 0;
-        if (v->site && j->site)
+        if (v->site && j->site) {
             site_go(v, v->dir);
-        else
+        } else {
             fill(v);
+            tree_refresh(v);                    /* (the folders made, moved or deleted in the tree too) */
+        }
     }
     gui_close(j->win);
     free(j->buf);
@@ -2939,6 +2974,7 @@ static void new_folder(struct view *v)
         snprintf(v->pend, sizeof v->pend, "%s", name);
     }
     fill(v);                                    /* (its name edited now: pend_check) */
+    tree_refresh(v);
 }
 
 /* A command in a view of another computer's folder: 1 if the rest of command() is to do it as for any folder
@@ -3084,8 +3120,10 @@ static void command(struct gui_window *w, int id)
     }
     case C_RECYCLE:
         recycle_window(w);
-        for (v = views; v; v = v->next)         /* (what was put back is shown where it is again) */
+        for (v = views; v; v = v->next) {       /* (what was put back is shown where it is again) */
             fill(v);
+            tree_refresh(v);
+        }
         return;
     case C_DELETE:                              /* to the Recycle folder, where the drive has one (recycle.c) ... */
     case C_DELETE_NOW: {                        /* ... or for good: Shift+Del, an archive's things, a floppy's */
@@ -3196,6 +3234,7 @@ static void command(struct gui_window *w, int id)
         break;
     case C_REFRESH:
         fill(v);
+        tree_refresh(v);
         break;
     case C_UP:
         if (strlen(v->dir) > 3) {
@@ -3320,10 +3359,12 @@ static void list_on(struct gui_widget *w, int what)
     }
     if (what == GUI_ON_CHANGE) {                /* (G4) a name, a date or an attribute changed in place: listed again
                                                    (the row kept by its id), what the disk has now shown */
-        if (v->site)
+        if (v->site) {
             site_go(v, v->dir);
-        else
+        } else {
             fill(v);
+            tree_refresh(v);                    /* (a folder renamed: in the tree too) */
+        }
         return;
     }
     if (what != GUI_ON_ACTIVATE || (r = cur_row(v)) < 0)
@@ -4369,15 +4410,22 @@ static void tree_on(struct gui_widget *w, int what)
     if (!v || !n)
         return;
     path = gui_node_user(n);
-    if (what == GUI_ON_CHANGE) {                /* a folder opening: its folders, now */
+    if (what == GUI_ON_CHANGE) {                /* a folder opening: its folders, now (or again: tree_refresh) */
         struct gui_dirent *e;
         int k, i;
         if ((k = gui_dir_read(path, &e)) < 0)
             return;
         for (i = 0; i < k; i++)
             if (e[i].dir && !recycle_is(path, e[i].name)) {
-                char *p = malloc(260);
-                gui_path_join(p, 260, path, e[i].name);
+                struct gui_node *was = v->tree_again ? gui_tree_child(w, n, e[i].text) : NULL;
+                char to[260], *p = was ? gui_node_user(was) : NULL;
+                gui_path_join(to, sizeof to, path, e[i].name);
+                if (!p || strcmp(p, to)) {      /* (asked again: the old node's path taken over, so that a refresh
+                                                   leaves no paths behind; only gone folders' are) */
+                    if (!(p = malloc(260)))
+                        break;
+                    snprintf(p, 260, "%s", to);
+                }
                 gui_tree_add(w, n, e[i].text, icon(IC_FOLDER, 0), p, 1);
             }
         free(e);
