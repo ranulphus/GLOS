@@ -332,14 +332,35 @@ static int show(struct trapframe *tf)
 
 /* ---- OPEN and HELP */
 
-static int start(const char *command, u32 *job)        /* 0, or GLOS_E_ */
+static int start_in(const char *command, const char *dir, u32 *job)    /* 0, or GLOS_E_ (dir: its folder, or "") */
 {
     static struct krun run;                 /* (no wait between filling it and its post) */
     memset(&run, 0, sizeof run);
     run.size = sizeof run;
     run.flags = KRUN_DETACH;
     strncpy(run.command, command, sizeof run.command - 1);
+    if (dir && strlen(dir) < sizeof run.dir)
+        strcpy(run.dir, dir);
     return agent_post_app(0, &run, job);
+}
+
+static int start(const char *command, u32 *job) { return start_in(command, "", job); }
+
+/* (2.34) The folder a file is in, as a program started for it begins in ("C:\" for one in a root), or "" (too long
+   for a job's folder: the system's then). */
+static void folder_of(const char *path, char *out, u32 room)
+{
+    u32 i, end = 0;
+    out[0] = 0;
+    for (i = 0; path[i]; i++)
+        if (path[i] == '\\' || path[i] == '/')
+            end = i;
+    if (end == 2 && path[1] == ':')
+        end = 3;                                /* (its root: the backslash kept) */
+    if (!end || end >= room)
+        return;
+    memcpy(out, path, end);
+    out[end] = 0;
 }
 
 int api2_shell_start(const char *prog, const char *args)
@@ -433,8 +454,14 @@ static int open_call(struct app *a, struct trapframe *tf)
     }
     if (q.window)
         q.job = 0;
-    else if ((e = start(cmd, &q.job)) != 0)
-        return a2_fail(tf, (u32)e);
+    else {
+        char in[80];                            /* (2.34) a new copy in the document's folder, as ShellExecute's
+                                                   default (its Open dialog beside the file: the Desktop session's
+                                                   M6); a handed-over open (above) is where it is already */
+        folder_of(file ? path : "", in, sizeof in);
+        if ((e = start_in(cmd, in, &q.job)) != 0)
+            return a2_fail(tf, (u32)e);
+    }
     if (file) {                                 /* a document: among the recent ones, with the program that has it */
         const char *b = prog;
         for (i = 0; prog[i] && prog[i] != ' '; i++)
@@ -447,8 +474,12 @@ static int open_call(struct app *a, struct trapframe *tf)
     }
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 run:
-    if ((e = start(cmd, &q.job)) != 0)
-        return a2_fail(tf, (u32)e);
+    {
+        char in[80];                            /* (2.34) a program opened itself: in its own folder */
+        folder_of(path, in, sizeof in);
+        if ((e = start_in(cmd, in, &q.job)) != 0)
+            return a2_fail(tf, (u32)e);
+    }
     return a2_wr(tf, &q, sizeof q, size) != 0 ? a2_fail(tf, GLOS_E_ARGUMENT) : a2_ok(tf, 0);
 }
 

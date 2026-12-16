@@ -2307,6 +2307,24 @@ static int store_mode(void)
     }
     job = glos_open(hp("%s\\OPENME.ZZT"), 0, 0);
     check("open-kind", job > 0 && opened_is(hp("%s\\OPENME.ZZT"), 60000), "job=%d err=%d", job, glos_error());
+    {                                           /* (2.34) started in the document's folder: APITEST's own */
+        char got[2][200], want[200];
+        FILE *o = fopen(OPENED, "r");
+        unsigned k;
+        got[0][0] = got[1][0] = 0;
+        if (o) {
+            if (fgets(got[0], sizeof got[0], o))
+                fgets(got[1], sizeof got[1], o);
+            fclose(o);
+        }
+        snprintf(want, sizeof want, "%s", hp("%s"));
+        for (k = 0; got[1][k]; k++)             /* (DJGPP's getcwd: c:/test; GLOS's home: C:\TEST) */
+            got[1][k] = got[1][k] == '/' ? '\\' : (char)toupper((unsigned char)got[1][k]);
+        got[1][strcspn(got[1], "\r\n")] = 0;
+        for (k = 0; want[k]; k++)
+            want[k] = (char)toupper((unsigned char)want[k]);
+        check("open-folder", !strcmp(got[1], want), "cwd=%s want=%s", got[1], want);
+    }
     job = glos_open(hps("%sopenme.zzt"), "APITEST.EXE", "say it");
     check("open-verb", job > 0 && opened_is(hp("said %s\\openme.zzt"), 60000), "job=%d err=%d", job, glos_error());
     job = glos_open(hp("%s\\OPENME.ZZT"), hp("%s\\APITEST.EXE with"), 0);
@@ -4230,6 +4248,10 @@ static int opened_mode(int argc, char **argv)
     for (i = 1; i < argc; i++)
         fprintf(f, i > 1 ? " %s" : "%s", argv[i]);
     fputc('\n', f);
+    {                                           /* (2.34) the folder it was started in, its second line */
+        char here[200];
+        fprintf(f, "%s\n", getcwd(here, sizeof here) ? here : "?");
+    }
     fclose(f);
     return 0;
 }
