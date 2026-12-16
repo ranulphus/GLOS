@@ -1,0 +1,240 @@
+/* Loadable drivers, the kernel's side (docs/v1/loadable-drivers-plan.md K2; kmod.h): the pack read once from the
+ * kernel's own file at the start, a kind's drivers linked and started in their order when that kind's turn comes
+ * (the network cards' from nic.c's probe), the ones that claim a card kept and the others let go, and the pack's
+ * memory freed once nothing more may want it.
+ *
+ * The file: GLOS's folder (GLOS.CFG's) and GLOSK.BIN, or with BI_F_OTHERKERNEL (this start's kernel was another:
+ * GLOSK.PRV, BOOTNEXT's) GLOSK.PRV first; whichever has a trailer whose stamp is this image's own sum (its header's
+ * KERNEL_SUM word, entry.S): a kernel never takes another build's drivers (the benches' scripts copy a new GLOSK.BIN
+ * over the running kernel's: ROSS, 2026-12-16). Read once, at the start: later the file may be another's. */
+#include <string.h>
+
+#include "glos/bootinfo.h"
+#include "kfile.h"
+#include "kmod.h"
+#include "kprintf.h"
+#include "mm.h"
+#include "nic.h"
+#include "sched.h"
+#include "vm.h"
+
+#define MAX_LINKED 24
+
+extern const u32 _start[];                      /* (entry.S: the image's header; [4] "ASUM", [5] its sum) */
+
+static u8 *pack;                                /* the pack as read, or 0 */
+static u32 pack_len;
+static char pack_from[80];
+static const char *pack_why = "not-read";
+
+static struct {
+    struct kmod_image im;
+    u32 claims;                                 /* 1: its start claimed a card */
+} linked[MAX_LINKED];
+static u32 nlinked;
+
+static char refused[4][64];                     /* the last refusals, for glos kmod */
+static u32 nrefused;
+
+static u32 resolve(void *ctx, const char *name)
+{
+    u32 i;
+    (void)ctx;
+    for (i = 0; i < kmod_nexports; i++)
+        if (!strcmp(kmod_exports[i].name, name))
+            return kmod_exports[i].addr;
+    return 0;
+}
+
+static void *alloc(void *ctx, u32 n)
+{
+    void *p = kmalloc(n);
+    (void)ctx;
+    if (p)
+        memset(p, 0, n);
+    return p;
+}
+
+static void refuse(const char *name, const char *why, const char *what)
+{
+    kprintf("GLOS-KMOD refuse name=%s why=%s%s%s\n", name, why, *what ? " what=" : "", what);
+    ksnprintf(refused[nrefused++ % 4], sizeof refused[0], "%s %s %s", name, why, what);
+}
+
+/* One candidate file: its trailer, then its pack, checked. 0, or -1 with pack_why. */
+static int try_file(const char *path, u32 stamp)
+{
+    struct kpack_trailer t;
+    u32 size = 0;
+    int n = kfile_read_at(path, 0, &t, 0, &size);
+    if (n < 0 || size < sizeof t) {
+        pack_why = n == KFILE_NONE ? "no-file" : "unreadable";
+        return -1;
+    }
+    if (kfile_read_at(path, size - sizeof t, &t, sizeof t, 0) != (int)sizeof t) {
+        pack_why = "unreadable";
+        return -1;
+    }
+    if (kpack_trailer(&t, size, stamp, &pack_why) != 0)
+        return -1;
+    if (!(pack = kmalloc(t.len))) {
+        pack_why = "no-memory";
+        return -1;
+    }
+    if (kfile_read_at(path, t.off, pack, t.len, 0) != (int)t.len || kpack_adler(pack, t.len) != t.adler
+        || kpack_check(pack, t.len, &pack_why) != 0) {
+        if (!*pack_why || !strcmp(pack_why, ""))
+            pack_why = "bad-pack";
+        kfree(pack);
+        pack = 0;
+        return -1;
+    }
+    pack_len = t.len;
+    return 0;
+}
+
+static const struct bootinfo *boot;
+static volatile u8 net_later, net_selftest;
+
+static void read_pack(const struct bootinfo *bi);
+
+/* The pack is read by a thread of its own: file I/O wants the scheduler running (the boot thread blocked in it on
+   the bf6 profiles, 2026-12-16; starts.c's start count is read the same way). Then the loadable network cards'
+   turn, if the start's built-in ones found none (kmod_net_later): its claim starts the network as main.c's would
+   have. Then the pack let go (kmod_done). */
+static void runner(void *arg)
+{
+    (void)arg;
+    read_pack(boot);
+    if (net_later) {
+        if (nic_probe_own() == 0)
+            net_start(net_selftest);
+        else
+            kprintf("GLOS-NET no-card (no driver claimed one, loadable ones included)\n");
+    }
+    kmod_done();
+}
+
+void kmod_init(const struct bootinfo *bi)
+{
+    boot = bi;
+    thread_create("kmod", PRIO_NORMAL, runner, 0);
+}
+
+/* main.c: no built-in network card claimed one: the loadable ones' turn comes in kmod's thread. */
+void kmod_net_later(int selftest)
+{
+    net_selftest = (u8)(selftest != 0);
+    net_later = 1;
+}
+
+static void read_pack(const struct bootinfo *bi)
+{
+    static const char *const names[2][2] = { { "GLOSK.BIN", "GLOSK.PRV" }, { "GLOSK.PRV", "GLOSK.BIN" } };
+    u32 stamp = _start[4] == 0x4D555341u ? _start[5] : 0, i, k, dir = 0;
+    char path[96];
+    for (i = 0; bi->cfg_path[i] && i < sizeof bi->cfg_path; i++)     /* GLOS's folder: GLOS.CFG's */
+        if (bi->cfg_path[i] == '\\' || bi->cfg_path[i] == '/' || bi->cfg_path[i] == ':')
+            dir = i + 1;
+    for (k = 0; k < 2 && !pack; k++) {
+        const char *name = names[(bi->flags & BI_F_OTHERKERNEL) ? 1 : 0][k];
+        if (dir + strlen(name) + 1 > sizeof path)
+            break;
+        memcpy(path, bi->cfg_path, dir);
+        strcpy(path + dir, name);
+        if (try_file(path, stamp) == 0) {
+            ksnprintf(pack_from, sizeof pack_from, "%s", path);
+            break;
+        }
+        if (!strcmp(pack_why, "other-build") || !strcmp(pack_why, "no-pack") || !strcmp(pack_why, "no-file"))
+            continue;                           /* (another file may be ours) */
+    }
+    if (pack)
+        kprintf("GLOS-KMOD pack file=%s drivers=%u bytes=%u stamp=%08x\n", pack_from,
+                ((const struct kpack_head *)pack)->count, pack_len, stamp);
+    else
+        kprintf("GLOS-KMOD none why=%s stamp=%08x (no loadable drivers: their cards are left alone)\n", pack_why,
+                stamp);
+}
+
+/* The drivers of a kind, in their order, linked and started until one claims (its start 0): that one kept, the ones
+   before it let go. 0 when one claimed, -1 when none did (or there is no pack). */
+int kmod_probe(u8 kind)
+{
+    const struct kpack_head *h = (const struct kpack_head *)pack;
+    u32 order, i;
+    if (!pack)
+        return -1;
+    for (order = 0; order < 256; order++)
+        for (i = 0; i < h->count; i++) {
+            const struct kpack_entry *e = kpack_entry(pack, i);
+            struct kmod_image im;
+            const char *why, *what;
+            if (e->kind != kind || e->order != order)
+                continue;
+            if (nlinked == MAX_LINKED) {
+                refuse(e->name, "too-many", "");
+                return -1;
+            }
+            if (kmod_link(pack + e->off, e->len, resolve, alloc, 0, &im, &why, &what) != 0) {
+                refuse(e->name, why, what);
+                if (im.raw)
+                    kfree(im.raw);
+                continue;
+            }
+            if (im.head->kind != kind || strcmp(im.head->name, e->name)) {
+                refuse(e->name, "header-differs", im.head->name);
+                kfree(im.raw);
+                continue;
+            }
+            if (im.head->start() == 0) {
+                linked[nlinked].im = im;
+                linked[nlinked++].claims = 1;
+                kprintf("GLOS-KMOD linked name=%s kind=%u bytes=%u at=%08x\n", e->name, kind, im.size,
+                        (u32)im.base);
+                return 0;
+            }
+            kfree(im.raw);                      /* (its card isn't here: nothing of it is kept) */
+        }
+    return -1;
+}
+
+/* The start's choices made: the pack's memory freed, unless no network card is the kernel's yet and [net] card =
+   usb (net.c's fallback probes the PC's own a minute or two later): then kept until kmod_net_settled. */
+void kmod_done(void)
+{
+    if (!pack)
+        return;
+    if (!nic0 && (vm.bi->flags & BI_F_USBCARD)) {
+        kprintf("GLOS-KMOD pack kept bytes=%u (the USB card's fallback may want a network driver)\n", pack_len);
+        return;
+    }
+    kfree(pack);
+    pack = 0;
+    kprintf("GLOS-KMOD pack freed bytes=%u\n", pack_len);
+}
+
+void kmod_net_settled(void)                     /* (net.c: the USB card has its address, or the fallback ran) */
+{
+    if (!pack)
+        return;
+    kfree(pack);
+    pack = 0;
+    kprintf("GLOS-KMOD pack freed bytes=%u (the network settled)\n", pack_len);
+}
+
+/* glos kmod: the pack, what was linked, the last refusals. */
+u32 kmod_stat(char *b, u32 max)
+{
+    u32 n = (u32)ksnprintf(b, max, "kmod pack=%s file=%s bytes=%u%s\n", pack || pack_from[0] ? "read" : "none",
+                           pack_from[0] ? pack_from : "-", pack_len, pack ? " (kept)" : ""), i;
+    if (!pack_from[0] && n < max)
+        n += (u32)ksnprintf(b + n, max - n, "kmod why=%s\n", pack_why);
+    for (i = 0; i < nlinked && n < max; i++)
+        n += (u32)ksnprintf(b + n, max - n, "kmod linked name=%s kind=%u bytes=%u at=%08x\n",
+                            linked[i].im.head->name, linked[i].im.head->kind, linked[i].im.size,
+                            (u32)linked[i].im.base);
+    for (i = 0; i < nrefused && i < 4 && n < max; i++)
+        n += (u32)ksnprintf(b + n, max - n, "kmod refused %s\n", refused[i]);
+    return n < max ? n : max;
+}

@@ -1,0 +1,33 @@
+# The kernel's functions and objects a loadable driver may use (docs/v1/loadable-drivers-plan.md; kernel/core/kmod.c
+# links a driver against these by name). One a line; tools/mkexports.py makes build/kernel/kexports.c from it. A
+# driver that names one not here is refused (GLOS-KMOD refuse why=unresolved what=NAME): add it here, and raise
+# KMOD_ABI (kmod.h) when one's meaning or a structure a driver shares with the kernel changes.
+
+# the C library's
+memcpy
+memset
+memcmp
+memmove
+strlen
+strcmp
+
+# the log, memory and time
+kprintf
+kmalloc
+kfree
+timer_ticks
+
+# PCI
+pci_find
+pci_read32
+pci_write32
+
+# devices (D4)
+dev_note
+dev_turned_off
+vdev_hide
+
+# network cards (K3)
+nic_pci
+nic_claimed
+net_rx

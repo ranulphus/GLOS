@@ -49,6 +49,7 @@
 #include "pnpbus.h"
 #include "usb.h"
 #include "usbline.h"
+#include "kmod.h"
 #include "kprintf.h"
 #include "mixer.h"
 #include "mm.h"
@@ -4403,6 +4404,13 @@ static int k_exec(struct ssh_chan *ch, const char *cmd)
                 kfree(b);
             ssh_chan_exit(ch, b ? 0 : 1);
         }
+    } else if (!strcmp(cmd, "glos kmod")) {
+        /* glos kmod (2026-12-16): the loadable drivers' pack, the drivers linked, the last refusals (kmod.c) */
+        char *b = kmalloc(2048);
+        if (b)
+            ssh_chan_write(ch, 0, (const uint8_t *)b, kmod_stat(b, 2048));
+        kfree(b);
+        ssh_chan_exit(ch, b ? 0 : 1);
     } else if (!strcmp(cmd, "glos shlib linger") || !strncmp(cmd, "glos shlib linger ", 18)) {
         /* glos shlib linger [N] (2026-12-15): a shared library's copy kept N seconds after its last user (30; 0 freed
            at once; at most 3600), for this start of GLOS (dpmi/shlib.c) */

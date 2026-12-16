@@ -131,6 +131,31 @@ int kfile_read(const char *path, void *out, u32 room)
     return q.r[0].ax;
 }
 
+/* (loadable drivers, K2) A piece of a file on a native volume (the kernel's own: its pack's trailer, then the pack),
+   and its size. The DOS server's drives aren't asked: the kernel's file is on the boot volume, which is GLOS's own. */
+int kfile_read_at(const char *path, u32 off, void *out, u32 room, u32 *size)
+{
+    struct fsv_vol *v;
+    struct fsv_file f;
+    const char *rest;
+    long got;
+    int e;
+
+    if (!(v = volume(path, &rest)))
+        return -1;
+    PATIENT(e = fsv_open(v, rest, FSV_READ, FSV_COMPAT, &f));
+    if (e != 0) {
+        last_error = e;
+        return e == FAT_ENOENT ? KFILE_NONE : -1;
+    }
+    if (size)
+        *size = (u32)fsv_size(&f);
+    PATIENT(got = fsv_seek(&f, off) == 0 ? fsv_read(&f, out, room) : -1; fsv_close(&f));
+    if (got < 0)
+        last_error = (int)got;
+    return got < 0 ? -1 : (int)got;
+}
+
 int kfile_write(const char *path, const void *data, u32 n)
 {
     struct fsv_vol *v;

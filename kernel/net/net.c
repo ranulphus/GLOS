@@ -37,6 +37,7 @@
 #include "kcfg.h"
 #include "member.h"
 #include "lcon.h"
+#include "kmod.h"
 #include "kprintf.h"
 #include "slip.h"
 #include "line.h"
@@ -1078,10 +1079,14 @@ static void usb_card_watch(void *arg)
     const char *why = 0;
 
     (void)arg;
-    if (nic0 && nic0->irq)
+    if (nic0 && nic0->irq) {
+        kmod_net_settled();                     /* (loadable drivers: their pack wanted no more) */
         return;                                 /* (the PC's own card already: the watch is over) */
-    if (nic0 && (bound_at || fixed))
+    }
+    if (nic0 && (bound_at || fixed)) {
+        kmod_net_settled();
         return;                                 /* (the adapter has its address) */
+    }
     if (!nic0 && timer_ticks() - usb_watch_t0 >= 60u * 1024u)
         why = "no-usb-card";
     else if (nic0 && timer_ticks() - usb_card_at >= 120u * 1024u)
@@ -1100,6 +1105,7 @@ static void usb_card_watch(void *arg)
     }
     if (nic_probe_own() == 0 && nic0)
         card_up(nic0);
+    kmod_net_settled();                         /* (the fallback's probe made: the pack wanted no more) */
 }
 
 static void card_gone(void *arg)

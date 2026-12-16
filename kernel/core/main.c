@@ -16,6 +16,7 @@
 #include "kcfg.h"
 #include "services.h"
 #include "lcon.h"
+#include "kmod.h"
 #include "kprintf.h"
 #include "midi.h"
 #include "mixer.h"
@@ -129,6 +130,8 @@ void kmain(struct bootinfo *loader_bi)
         mixer_init(bi);                         /* (it plays once the desktop is up: display.c) */
         midi_init(bi);                          /* the FM chip and an MPU-401, for API 2.0's MIDI ports */
         desk_init();
+        kmod_init(bi);                          /* the loadable drivers' pack, from the kernel's own file, by a
+                                                   thread of its own once the threads run (kmod.c) */
         kcfg_init(bi);                          /* GLOS.CFG, read and kept by the kernel (M9) */
         services_init(bi);                      /* the background apps ([services] run; kernel/core/services.c) */
         schedule_init(bi);                      /* the commands GLOS runs at times (GLOS.DAT; kernel/core/schedule.c) */
@@ -149,6 +152,8 @@ void kmain(struct bootinfo *loader_bi)
         if (nic_probe() == 0 || bi->cable_role || (bi->flags & BI_F_USBCARD))  /* (a cable link needs no card:
                                                    docs/cable.md; a USB adapter's comes later, U10) */
             net_start(bi->flags & BI_F_SELFTEST);
+        else if (!(bi->flags & BI_F_NOCARD))
+            kmod_net_later(bi->flags & BI_F_SELFTEST);  /* (the loadable ones, once kmod's thread has the pack) */
         if (rescue)
             scon_start(rescue);
         if (bi->flags & BI_F_SELFTEST)

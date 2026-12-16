@@ -26,6 +26,25 @@ struct kmod {                                   /* each driver's glos_kmod */
     const void *ops;                            /* SOUND: its struct sound_card; GFX: its ops; NET: none */
 };
 
+/* ---- the kernel's exports (kernel/kexports.list, made into build/kernel/kexports.c by tools/mkexports.py) */
+
+struct kmod_export {
+    const char *name;
+    u32 addr;
+};
+extern const struct kmod_export kmod_exports[];
+extern const u32 kmod_nexports;
+
+/* ---- kernel/core/kmod.c: the pack read once at the start, a kind's drivers linked and started */
+
+struct bootinfo;
+void kmod_init(const struct bootinfo *bi);      /* the pack from the kernel's own file (after the boot volume is up) */
+int kmod_probe(u8 kind);                        /* a kind's drivers in order until one claims: 0, or -1 none */
+void kmod_done(void);                           /* the start's choices made: the pack let go (unless still wanted) */
+void kmod_net_later(int selftest);              /* main.c: the loadable network cards' turn, in kmod's thread */
+void kmod_net_settled(void);                    /* the network's fallback over: the pack let go */
+u32 kmod_stat(char *buf, u32 max);              /* glos kmod */
+
 /* ---- kmodlink.c: one driver object linked */
 
 typedef u32 (*kmod_resolve)(void *ctx, const char *name);    /* an exported function's or object's address, 0: none */

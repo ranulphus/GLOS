@@ -851,7 +851,7 @@ KCFLAGS := -m32 -march=i486 -ffreestanding -fno-pic -fno-pie -fno-stack-protecto
            -Ithird_party/lwip/src/include -Ithird_party/tinyssh -Ithird_party/tinyssh/cryptoint -Ithird_party/mlkem -Ikernel/ssh \
            -I$(RETROGPU)/hal/include
 KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c kernel/arch/pmc.c kernel/core/main.c kernel/core/timer.c kernel/core/starts.c kernel/core/cpurate.c \
-         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/drv/ne2k.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c kernel/drv/bge.c \
+         kernel/core/sched.c kernel/core/kmutex.c kernel/drv/pci.c kernel/drv/dev.c kernel/drv/devlist.c kernel/drv/cstore.c kernel/drv/cache.c kernel/drv/ata.c kernel/drv/ide.c kernel/drv/cdrom.c kernel/drv/cdda.c kernel/drv/cue.c kernel/drv/pcialloc.c kernel/drv/pcicard.c kernel/drv/hwmon.c kernel/drv/hwmchip.c kernel/vm/ndm.c kernel/vm/vpit.c kernel/vm/vtext.c kernel/vm/vvga.c kernel/vm/ndscreen.c kernel/vm/vgasave.c kernel/vm/ndcmd.c kernel/vm/vdos.c kernel/ndos/exe.c kernel/ndos/dtime.c kernel/fs/fat.c kernel/fs/fatchk.c kernel/fs/fatdefrag.c kernel/fs/defragrun.c kernel/fs/fsv.c kernel/fs/iso.c kernel/ndos/psp.c kernel/ndos/dos21.c kernel/ndos/files.c kernel/ndos/share.c kernel/ndos/mcb.c kernel/ndos/path.c kernel/ndos/find.c kernel/ndos/names.c kernel/ndos/fucase.c kernel/drv/nic.c kernel/core/kmod.c kernel/lib/kmodlink.c kernel/drv/rtl8139.c kernel/drv/e100.c kernel/drv/e1000.c kernel/drv/igb.c kernel/drv/bge.c \
          kernel/net/net.c kernel/net/ipconf.c kernel/net/ping.c kernel/net/pingfmt.c kernel/net/nettab.c kernel/net/tabfmt.c kernel/net/dnsq.c kernel/net/dnsfmt.c kernel/net/route.c kernel/net/routefmt.c kernel/net/sock.c kernel/lib/libc.c \
          kernel/core/random.c kernel/core/kat.c kernel/ssh/ssh.c kernel/ssh/sshbuf.c kernel/ssh/sshkeys.c \
          kernel/ssh/sshd.c kernel/ssh/sshpw.c kernel/ssh/sshauth.c \
@@ -865,7 +865,7 @@ KSRCS := kernel/entry.S kernel/arch/stubs.S kernel/arch/cpu.c kernel/arch/mtrr.c
          kernel/dpmi/host.c kernel/dpmi/ldt.c kernel/dpmi/mem.c kernel/dpmi/rmcall.c kernel/dpmi/int31.c \
          kernel/dpmi/deliver.c kernel/dpmi/level.c kernel/dpmi/dosx.c kernel/dpmi/shlib.c kernel/dbg/crash.c \
          kernel/app/app.c kernel/app/api.c kernel/app/api2.c kernel/app/api2win.c kernel/app/api2in.c kernel/app/api2thr.c kernel/app/api2set.c kernel/app/api2clip.c kernel/app/api2fs.c kernel/app/api2shell.c kernel/app/api2start.c kernel/app/api2job.c kernel/app/api2sys.c kernel/app/api2audio.c kernel/app/api2net.c kernel/app/api2sess.c kernel/app/api2cap.c kernel/app/api2dbg.c kernel/app/api2sec.c kernel/app/fslist.c kernel/app/clipstore.c kernel/app/tsync.c kernel/app/handle.c kernel/app/dev.c kernel/app/clip.c kernel/app/stat.c kernel/core/config.c kernel/core/kdata.c kernel/core/kfile.c kernel/core/secrets.c kernel/core/secstore.c kernel/core/schedule.c kernel/core/services.c kernel/core/clock.c $(GFX_SRCS) kernel/gfx/display.c kernel/gfx/own.c kernel/gfx/radeon.c kernel/gfx/timing.c kernel/gfx/mga.c kernel/gfx/gpu.c kernel/drv/sb16.c kernel/drv/crystal.c kernel/drv/mixer.c kernel/drv/mixgain.c kernel/drv/midi.c kernel/drv/midiq.c kernel/drv/fm.c kernel/drv/fmbank.c kernel/drv/fmtab.c kernel/drv/softopl.c kernel/drv/softfm.c $(WM_SRCS) kernel/wm/theme.c kernel/wm/idle.c kernel/wm/dnd.c kernel/wm/notes.c kernel/wm/popmenu.c kernel/wm/deskpop.c kernel/wm/desktray.c kernel/wm/saver.c kernel/wm/deskshell.c kernel/wm/deskpass.c kernel/wm/desk.c kernel/wm/deskin.c kernel/wm/deskapp.c kernel/wm/vnc.c kernel/wm/pstate.c kernel/wm/present.c
-KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
+KOBJS := $(patsubst kernel/%,build/kernel/%.o,$(KSRCS)) build/kernel/kexports.o build/kernel/sdk_cfg.o build/kernel/sdk_tz.o build/kernel/sdk_region.o build/kernel/sdk_cp.o build/kernel/sdk_cp_tables.o build/kernel/sdk_assoc.o build/kernel/sdk_sched.o \
          build/kernel/sdk_shell_shell.o build/kernel/sdk_shell_edit.o build/kernel/gui_vt.o build/kernel/sdk_vgapix.o
 # The toolkit's xterm screen (sdk/gui/vt.c, the terminal widget's; toolkit 2, C8) for the prompt on the PC's own text screen (kernel/shell/lcon.c,
 # S2d), at a text screen's sizes: 132 by 60 cells at most (two screens of them: about 127 KB, taken when the prompt
@@ -957,12 +957,43 @@ build/kernel/glosk.elf: $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HA
 	$(Q)echo "  KLD     $@"
 	$(Q)$(HOST_CC) $(KCFLAGS) -nostdlib -no-pie -Wl,-T,kernel/kernel.ld -Wl,--build-id=none \
 	  -Wl,--no-warn-rwx-segments -o $@ $(KOBJS) $(LWIP_OBJS) $(TINYSSH_OBJS) $(MLKEM_OBJS) $(HAL_OBJS)
-build/kernel/GLOSK.BIN: build/kernel/glosk.elf tools/kernelsum.py
+# The image alone, its sum written (tools/kernelsum.py) ...
+build/kernel/GLOSK.IMG: build/kernel/glosk.elf tools/kernelsum.py
 	$(Q)objcopy -O binary $< $@ && python3 tools/kernelsum.py $@
+# ... and GLOSK.BIN: the image, then the loadable drivers' pack and its trailer (tools/mkpack.py; the loader stops
+# at the image's end; the kernel reads the pack from its own file: docs/v1/loadable-drivers-plan.md).
+build/kernel/GLOSK.BIN: build/kernel/GLOSK.IMG build/kernel/kpack.bin tools/mkpack.py
+	$(Q)cp $< $@ && python3 tools/mkpack.py append $@ build/kernel/kpack.bin $< >/dev/null
 kernel: build/kernel/GLOSK.BIN
-# ... and packed (tools/packkernel.py): half the size, for a small disk. The loader takes either as GLOSK.BIN.
-build/kernel/GLOSK.PAK: build/kernel/GLOSK.BIN tools/packkernel.py
-	$(Q)python3 tools/packkernel.py $< $@
+# ... and packed (tools/packkernel.py): half the size, for a small disk, with the network cards' drivers alone in
+# its pack (an install needs nothing else). The loader takes either as GLOSK.BIN.
+build/kernel/GLOSK.PAK: build/kernel/GLOSK.IMG build/kernel/kpack-net.bin tools/packkernel.py tools/mkpack.py
+	$(Q)python3 tools/packkernel.py $< $@ && python3 tools/mkpack.py append $@ build/kernel/kpack-net.bin $< >/dev/null
+
+# ---- loadable drivers (docs/v1/loadable-drivers-plan.md): each an ELF relocatable object (ld -r of its sources,
+# built with the kernel's flags and -fno-common), linked at the start against kernel/kexports.list's names.
+build/kernel/kexports.c: kernel/kexports.list tools/mkexports.py
+	@mkdir -p $(dir $@)
+	$(Q)python3 tools/mkexports.py $< $@
+build/kernel/kexports.o: build/kernel/kexports.c kernel/include/kmod.h
+	$(Q)echo "  KCC     $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -c -o $@ $<
+build/kmod/obj/%.o: kernel/% $(wildcard kernel/include/*.h include/glos/*.h)
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -fno-common -MMD -MP -c -o $@ $<
+# Each driver: build/kmod/NAME.o from its objects, and its pack entry NAME:KIND:ORDER (its turn among its kind's:
+# today's probe order).
+build/kmod/ne2k.o: build/kmod/obj/drv/ne2k.c.o build/kmod/obj/drv/ne2k_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+KMOD_OBJS := build/kmod/ne2k.o
+KMOD_ARGS := ne2k:net:9:build/kmod/ne2k.o
+build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py
+	$(Q)python3 tools/mkpack.py pack $@ $(KMOD_ARGS) >/dev/null
+build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py
+	$(Q)python3 tools/mkpack.py pack $@ --kinds net $(KMOD_ARGS) >/dev/null
+-include $(wildcard build/kmod/obj/drv/*.d)
 
 # Touched only when the build id (git describe) changes, so the loader is
 # rebuilt with the new id and otherwise left alone.

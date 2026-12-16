@@ -7,6 +7,9 @@
 #define KFILE_NONE (-2)                         /* no such file */
 
 int kfile_read(const char *path, void *out, u32 room);         /* its length (room at most), KFILE_NONE or -1 */
+int kfile_read_at(const char *path, u32 off, void *out, u32 room, u32 *size);  /* (native volumes) room bytes at
+                                                   most from off, and the file's size: the bytes read, KFILE_NONE
+                                                   or -1 (loadable drivers' pack, kernel/core/kmod.c) */
 int kfile_write(const char *path, const void *data, u32 n);    /* made or emptied, then written: 0 or -1 */
 int kfile_size_set(const char *path, u32 size, u32 spare); /* (native) made/lengthened with zeros/cut to SIZE,
                                                    spare bytes left free: 0 or -1 */

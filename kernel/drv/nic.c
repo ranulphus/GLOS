@@ -10,6 +10,7 @@
 #include "devlist.h"
 #include "io.h"
 #include "kprintf.h"
+#include "kmod.h"
 #include "nic.h"
 #include "pci.h"
 #include "vm.h"
@@ -121,5 +122,6 @@ int nic_probe_own(void)
     return e1000_probe() == 0 || igb_probe() == 0 || rtl8169_probe() == 0 || rtl8139_probe() == 0
            || e100_probe() == 0 || rhine_probe() == 0
            || pcnet_probe() == 0 || tulip_probe() == 0
-           || bge_probe() == 0 || ne2k_probe() == 0 ? 0 : -1;
+           || bge_probe() == 0 || kmod_probe(KMOD_NET) == 0 ? 0 : -1;   /* (the loadable ones last: the NE2000,
+                                                   docs/v1/loadable-drivers-plan.md K3) */
 }
