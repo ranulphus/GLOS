@@ -190,9 +190,10 @@ def main():
             out.write("%s{ 0x%X, %d, %d }," % ("\n    " if i % 4 == 0 else " ", lo, hi - lo + 1, at))
             at += hi - lo + 1
         out.write("\n};\n\n")
-    out.write('const struct gfx_font gfx_font_%s = {\n    "%s %s %d", %d, %d, 0x%X, %d, glyphs, bits, %d%s\n};\n'
+    out.write('const struct gfx_font gfx_font_%s = {\n    "%s %s %d", %d, %d, 0x%X, %d, glyphs, bits, %d%s, 0\n};\n'
               % (a.name, family, style, a.pixels, height, ascent, a.first, a.last - a.first + 1, len(table) - 1,
-                 ", more, %d" % len(more) if more else ", 0, 0"))   # (2026-12-14: none, said: no missing initializer
+                 ", more, %d" % len(more) if more else ", 0, 0"))   # (2026-12-14: none, said: no missing initializer;
+    # the last 0 is `need`, parity plan R1: every glyph is here)
 
 
 if __name__ == "__main__":

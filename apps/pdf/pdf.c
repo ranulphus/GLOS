@@ -1,7 +1,7 @@
 /* PDF: the PDF Viewer (GLOS v1, phase F; docs/v1/apps/pdf-viewer.md): its first part. A PDF's pages drawn one
- * at a time by GLOS's own reader and renderer (apps/shared/pdf.c, pdfdraw.c, pdffont.c, ttf.c, psfont.c): text in
- * the fonts the file carries (TrueType, Type 1, CFF) or in stand-ins (PDFFONTS.DAT, beside the program), paths,
- * pictures.
+ * at a time by GLOS's own reader and renderer (apps/shared/pdf.c, pdfdraw.c, pdffont.c, psfont.c; the toolkit's
+ * TrueType reader, sdk/gui/ttf.c): text in the fonts the file carries (TrueType, Type 1, CFF) or in stand-ins
+ * (PDFFONTS.DAT, beside the program: the toolkit reads it), paths, pictures.
  *
  *   the page      in a view that scrolls (the bars, the wheel, the arrows; the left button moves it)
  *   pages         Ctrl+PgDn and Ctrl+PgUp, Ctrl+Home and Ctrl+End, Go to Page... (Ctrl+G)
@@ -168,36 +168,15 @@ static unsigned *a_jpeg(const unsigned char *bytes, unsigned long n, int *w, int
     return pic_decode(bytes, n, "x.jpg", w, h, kind, sizeof kind, 0xFFFFFF);
 }
 
-/* The stand-in fonts: PDFFONTS.DAT beside the program ("GPDF", how many, then where each lies and how long it
-   is: family * 4 + bold * 2 + italic), each read when it is first wanted and kept. */
+/* The stand-in fonts: PDFFONTS.DAT's, read by the toolkit (gui_font_face: each face when it is first wanted, and
+   kept; the toolkit's scaled fonts are the same faces, parity plan R1). Called from the page drawn ahead too: the
+   toolkit reads them under the C library's lock. */
 static const unsigned char *a_face(int family, int bold, int italic, unsigned long *len)
 {
-    static unsigned char *kept[12];
-    static unsigned long size[12];
-    unsigned char head[8 + 12 * 8], *b;
-    unsigned i = (unsigned)(family * 4 + bold * 2 + italic);
-    unsigned long at, n;
-    FILE *f;
-    if (i >= 12)
+    if (family < 0 || family > 2)
         return NULL;
-    if (!kept[i]) {
-        if (!(f = gui_open_beside("PDFFONTS.DAT")))
-            return NULL;
-        if (fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head, "GPDF", 4)) {
-            const unsigned char *e = head + 8 + 8 * i;
-            at = e[0] | (unsigned long)e[1] << 8 | (unsigned long)e[2] << 16 | (unsigned long)e[3] << 24;
-            n = e[4] | (unsigned long)e[5] << 8 | (unsigned long)e[6] << 16 | (unsigned long)e[7] << 24;
-            if (n && n < (1ul << 20) && fseek(f, (long)at, SEEK_SET) == 0 && (b = malloc(n)) != NULL) {
-                if (fread(b, 1, n, f) == n)
-                    kept[i] = b, size[i] = n;
-                else
-                    free(b);
-            }
-        }
-        fclose(f);
-    }
-    *len = size[i];
-    return kept[i];
+    return gui_font_face(GUI_FAMILY_SANS + family * (GUI_FAMILY_SERIF - GUI_FAMILY_SANS),
+                         (bold ? GUI_FS_BOLD : 0) | (italic ? GUI_FS_ITALIC : 0), len);
 }
 
 /* ---- what is found, tinted in the page's picture (what was there is kept, and put back) */

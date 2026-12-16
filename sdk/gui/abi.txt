@@ -186,7 +186,7 @@ struct glos_theme grow-at-end 248
     colour2                212    32
     box                    244     4
 
-struct gfx_font grow-at-end 32
+struct gfx_font grow-at-end 36
     name                     0     4
     height                   4     1
     ascent                   5     1
@@ -197,6 +197,7 @@ struct gfx_font grow-at-end 32
     missing                 20     2
     more                    24     4
     nmore                   28     2
+    need                    32     4
 
 struct gui_vrow filled-by-callback 60
     cell                     0    32

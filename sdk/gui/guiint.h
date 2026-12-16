@@ -215,7 +215,33 @@ struct gui_fontstate {
 void gui_fonts_save(struct gui_fontstate *f);
 void gui_fonts_load(const struct gui_fontstate *f);
 int gui_fonts_base(struct gui_fontstate *f);    /* as the theme has them: 1 (0: none kept yet, no gui_init) */
-void gui_fonts_style(int face, int step, struct gfx_aa list[3]);       /* a style's face at the theme's size + step */
+void gui_fonts_style(int face, int step, int px, struct gfx_aa list[3]);       /* a style's face at the theme's size
+                                                   and step more, or (R1) at px pixels to the em (0: by the step) */
+/* (scaled.c, parity plan R1) The scaled fonts' cache, for fonts.c and the host tests (tests/host/rtext_test.c). */
+struct gui_scaled_stats {
+    unsigned fonts;                             /* fonts made */
+    unsigned made;                              /* glyphs rasterised */
+    unsigned dropped;                           /* glyphs dropped to make room */
+    unsigned packed;                            /* times the cache was packed */
+    unsigned refused;                           /* glyphs not made (no room for the text being drawn) */
+    unsigned flushed;                           /* times every glyph was dropped (smoothing changed, a smaller budget) */
+};
+extern struct gui_scaled_stats gui_scaled_stats;
+void gui_scaled_smoothing(int on);              /* glyphs made with their coverage (on) or without: all made again */
+const struct gfx_aa *gui_scaled_aa(const struct gfx_font *f);  /* a scaled font's (or a copy's) coverage, or NULL */
+unsigned gui_scaled_filled(void);               /* the cache's bytes in use */
+void gui_scaled_link(void);                     /* gui_scaled_ops set: the scaled fonts put to fonts.c's use */
+struct gui_scaled_ops {                         /* scaled.c's, which fonts.c calls through (a program that makes no
+                                                   scaled font doesn't link scaled.c) */
+    const struct gfx_font *(*font)(int family, unsigned style, int px);   /* gui_font_scaled */
+    const struct gfx_aa *(*aa)(const struct gfx_font *f);                 /* gui_scaled_aa */
+    void (*smoothing)(int on);                                            /* gui_scaled_smoothing */
+};
+extern const struct gui_scaled_ops *gui_scaled_ops;     /* (fonts.c) NULL until gui_scaled_link */
+extern struct gfx_aa gui_aa_scaled;             /* (fonts.c) every smoothing list's end; the scaled fonts' coverage after
+                                                   it */
+int gui_fonts_smoothing(void);                  /* (fonts.c) [display] font_smoothing as last read */
+int gui_style_font_set(struct gui_style *s, int face, int step, int px);   /* (style.c) stylefont.c's, checked */
 
 /* ---- core.c */
 struct gui_widget *gui_hit(struct gui_widget *w, int x, int y);

@@ -263,7 +263,9 @@ int main(void)
     gui_style_colour(sp, GLOS_ROLE_MARK, 0xABCDEF);
     CHECK(gui_style_font(sp, GUI_FONT_BOLD, GUI_SIZE_STEP(1)) == 0, "font refused");
     CHECK(gui_style_colour(sp, GLOS_ROLES, 0) == -1 && gui_style_colour(sp, 0, 0x01000000u) == -1
-          && gui_style_font(sp, GUI_FONT_MONO, 12) == -1, "a bad role, colour or size taken");
+          && gui_style_font(sp, GUI_FONT_MONO, GUI_FONT_PX_MIN - 1) == -1         /* (R1: pixels 4 to 180) */
+          && gui_style_font(sp, GUI_FONT_MONO, GUI_FONT_PX_MAX + 1) == -1 && gui_style_font(sp, 3, GUI_SIZE_STEP(0)) == -1
+          && gui_style_font(sp, GUI_FAMILY_SERIF | 0x400, 20) == -1, "a bad role, colour, face or size taken");
     gui_set_style(p, sp);
     gui_style_unref(sp);                        /* (p's now) */
     c1 = gui_canvas(p, 40, 20, probe, probe_event);

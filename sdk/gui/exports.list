@@ -597,3 +597,6 @@ ttf_by_mac                      function    1.0
 ttf_next_code                   function    1.0
 ttf_advance                     function    1.0
 ttf_outline                     function    1.0
+gui_font_scaled                 function    1.0
+gui_font_budget                 function    1.0
+gui_font_face                   function    1.0

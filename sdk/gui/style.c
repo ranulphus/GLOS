@@ -3,7 +3,8 @@
  * background picture.
  *
  * A style holds only what it overrides: colours by role (another role, followed as the theme changes, or a colour
- * of its own) and the font (a face, and a step from the theme's text size). While the toolkit draws, measures, lays
+ * of its own) and the font (a face, and a step from the theme's text size; or, R1, a scaled font's face and size in
+ * pixels, scaled.c's, put in fonts.c's slots as the bitmap ones are). While the toolkit draws, measures, lays
  * out or sends an event to a styled widget (core.c's draw_tree, gui_measure, gui_place, gui_event_to), a scope
  * writes the style's overrides into gui_theme and the fonts in force (the contents of fonts.c's slots, which
  * gui_font, gui_bold and gui_mono point at) and puts them back after, so every class's code and every app's canvas
@@ -60,6 +61,7 @@ struct gui_style {
     unsigned colour[GLOS_ROLES];        /* by role: a colour (00RRGGBBh), or GUI_STYLE_ROLE(r) */
     int font;                           /* 1: face and step below are its */
     int face, step;
+    int fpx;                            /* (R1) its size in pixels, a scaled font's (0: by the step) */
     unsigned char border;               /* (S2) GUI_BORDER_ */
     unsigned char clear;                /* (S2) 1: transparent (its ground left) */
     unsigned char pad[4], margin[4];    /* (S2) left, top, right, bottom */
@@ -197,7 +199,7 @@ static void push(const struct gui_widget *w, const struct gui_style *s, int kind
                 b = S.fsave[0];
             gui_fonts_load(&b);
         } else {
-            gui_fonts_style(s->face, s->step, S.list[S.nf]);
+            gui_fonts_style(s->face, s->step, s->fpx, S.list[S.nf]);
         }
         S.nf++;
     }
@@ -419,13 +421,12 @@ int gui_style_colour(struct gui_style *s, int role, unsigned value)
     return 0;
 }
 
-int gui_style_font(struct gui_style *s, int face, int size)
+/* stylefont.c's gui_style_font, its face and size checked (R1: in a file of its own, so that a program not giving a
+   style a scaled font doesn't link the scaled fonts). */
+int gui_style_font_set(struct gui_style *s, int face, int step, int px)
 {
-    int step = size - GUI_SIZE_STEP(0);
-    if (!s || face < GUI_FONT_THEME || face > GUI_FONT_MONO || step < -1 || step > 2)
-        return -1;                              /* (pixels: with scaled fonts, the plan's R1) */
-    s->face = face, s->step = step;
-    s->font = face != GUI_FONT_THEME || step != 0;
+    s->face = face, s->step = step, s->fpx = px;
+    s->font = face != GUI_FONT_THEME || step != 0 || px;
     changed(s, 1);
     return 0;
 }

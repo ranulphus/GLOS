@@ -330,7 +330,12 @@ struct gui_widget *gui_new(struct gui_widget *parent, const struct gui_class *cl
        own (00RRGGBBh; at 8 bits the palette's nearest). Under a contrast theme (GLOS_THEME_CONTRAST: Synthwave) its
        own colours give way to the theme's roles; the roles it names still apply;
      - the font: a face (GUI_FONT_SANS, _BOLD, _MONO; GUI_FONT_THEME the theme's) and a size, a step from the
-       theme's text size (GUI_SIZE_STEP(-1) to (+2), kept within GLOS's three sizes).
+       theme's text size (GUI_SIZE_STEP(-1) to (+2), kept within GLOS's three sizes). (R1) Or a size in pixels to the
+       em (GUI_FONT_PX_MIN to _MAX), and a scaled font's face (GUI_FAMILY_SANS, _SERIF or _MONO, with GUI_FS_BOLD and
+       GUI_FS_ITALIC or'ed in): the TrueType faces gui_font_scaled gives, the face in the UI's slot (gui_font), its
+       bold in the bold one and mono of the same style in mono's. A scaled face by a step is the step's size in
+       pixels (9, 11 or 14); GUI_FONT_SANS, _BOLD and _MONO in pixels are Sans, Sans bold and Mono. Without
+       PDFFONTS.DAT the nearest bitmap face and size.
    The toolkit puts the style in force (a scope) while it draws, measures, lays out or sends an event to the widget:
    every widget draws and measures with gui_theme and gui_font as ever, and so draws the styled look. The widgets
    inside it inherit its font and its face's colours (GLOS_ROLE_FACE, FACE_TEXT and DIM), as WinForms' ambient
@@ -349,9 +354,10 @@ void gui_style_unref(struct gui_style *s);     /* (new function) once less: free
                                            holds one) */
 int gui_style_colour(struct gui_style *s, int role, unsigned value);   /* (new function) role's colour: a colour, a
                                            GUI_STYLE_ROLE, or GFX_NONE (the theme's again). -1: no such role or value */
-int gui_style_font(struct gui_style *s, int face, int size);   /* (new function) face (GUI_FONT_THEME: the theme's)
-                                           and size (GUI_SIZE_STEP(n)); GUI_FONT_THEME, GUI_SIZE_STEP(0): the theme's
-                                           font again. -1: a face or size it can't have (pixels: not yet) */
+int gui_style_font(struct gui_style *s, int face, int size);   /* (new function) face (GUI_FONT_THEME: the theme's;
+                                           GUI_FAMILY_ | GUI_FS_) and size (GUI_SIZE_STEP(n), or pixels);
+                                           GUI_FONT_THEME, GUI_SIZE_STEP(0): the theme's font again. -1: a face or
+                                           size it can't have */
 void gui_set_style(struct gui_widget *w, struct gui_style *s); /* (new function) w drawn with s (counted while w
                                            has it); NULL: none */
 struct gui_style *gui_own_style(struct gui_widget *w);         /* (new function) a style of w's alone, made at the
@@ -1373,6 +1379,36 @@ int gui_file_dialog_ex(struct gui_window *owner, const char *title, int save, ch
 enum { GUI_FONT_SANS, GUI_FONT_BOLD, GUI_FONT_MONO };
 struct gui_fontspec { int face, size; };
 const struct gfx_font *gui_font_get(int face, int size);
+/* (Parity plan R1, docs/v1/toolkit-parity-plan.md 1) Scaled fonts: the twelve TrueType faces GLOS installs
+   (PDFFONTS.DAT beside the program, the PDF Viewer's stand-ins: Sans, Serif and Mono, each regular, bold, italic and
+   bold italic; made from the Liberation fonts, SIL OFL 1.1) at px pixels to the em, GUI_FONT_PX_MIN to _MAX:
+     - a struct gfx_font like any other (gfx_text, gfx_text_width, gui_label_style, gui_editor_font ...), the same
+       pointer for the same face and size for the program's life;
+     - its glyphs rasterised by the toolkit as they are first drawn (unhinted: the PDF Viewer's coverage, the pixels
+       at least half covered in 1 bit), with [display] font_smoothing on smoothed at 16 and 32 bits, and kept in a
+       cache of gui_font_budget's bytes (the least recently used dropped, made again when drawn);
+     - its height the face's ascender and descender, rounded up; its advances whole pixels;
+     - some 250 characters (ASCII, Latin-1, Windows' extras, a few signs): any other is drawn as the face's box.
+   NULL for a family, style or size it can't have, without PDFFONTS.DAT, or without memory: the caller falls back to
+   gui_font_get. The window's thread's, as gui_font. The bitmap faces stay the UI's own fonts; scaled ones are for
+   styles (gui_style_font with a size in pixels) and documents. */
+#define GUI_FAMILY_SANS   0x10
+#define GUI_FAMILY_SERIF  0x20
+#define GUI_FAMILY_MONO   0x30
+#define GUI_FS_BOLD       0x100
+#define GUI_FS_ITALIC     0x200
+#define GUI_FONT_PX_MIN   4
+#define GUI_FONT_PX_MAX   180                   /* (an advance is a byte: the faces' widest glyph is 1.39 ems) */
+const struct gfx_font *gui_font_scaled(int family, unsigned style, int px);    /* (new function) style: GUI_FS_
+                                           bits, or 0 */
+/* The scaled fonts' glyph cache, in bytes, 64 KB to 16 MB (256 KB unless said): given before the first scaled font is
+   made, its size; after, no more than that (one block, made with the first font: fonts point into it), and less
+   drops every glyph. 0 asks. The budget in force, or -1: refused. */
+int gui_font_budget(int bytes);         /* (new function) */
+/* A face's TrueType bytes (family and style as gui_font_scaled's: include/glos/ttf.h reads them), read from
+   PDFFONTS.DAT when first asked for and kept for the program's life, *len their count (len may be NULL); NULL when
+   it isn't there. Any thread (under the C library's lock): the PDF Viewer's stand-ins are these. */
+const unsigned char *gui_font_face(int family, unsigned style, unsigned long *len);    /* (new function) */
 int gui_font_dialog(struct gui_window *owner, const char *title, struct gui_fontspec *f);     /* the faces, the
                                            sizes there are, and a line shown in the one chosen. f in and out. 1:
                                            chosen */
