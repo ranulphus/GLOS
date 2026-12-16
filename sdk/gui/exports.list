@@ -626,3 +626,5 @@ gui_rtext_end                   function    1.0
 gui_rtext_changes               function    1.0
 gui_rtext_state                 function    1.0
 gui_rtext_watch                 function    1.0
+gui_rtext_load                  function    1.0
+gui_rtext_save                  function    1.0

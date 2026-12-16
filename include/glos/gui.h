@@ -1796,6 +1796,16 @@ unsigned gui_rtext_state(struct gui_rtext *d); /* (new function) the text and fo
 void gui_rtext_watch(struct gui_rtext *d, void (*fn)(void *ctx, long para, long gone, long made), void *ctx);
                                         /* (new function) after each change: paragraphs [para, para + gone) were
                                            made [para, para + made) (R3's layout, again for those) */
+/* Files: GUI_RT_GRT, GLOS rich text (docs/v1/grt.md: everything the document holds, back the same); GUI_RT_TEXT,
+   UTF-8 text (in: CR LF and CR are '\n', what isn't UTF-8 or is NUL U+FFFD; out: '\n'). Load: the document
+   replaced, its undo cleared; 0, or -1 with err (room bytes; NULL: not wanted) saying why (the document as it was).
+   Save: malloc'd, *n its bytes (NULL: no memory) */
+#define GUI_RT_GRT  1
+#define GUI_RT_TEXT 2
+#define GUI_RT_RTF  3                   /* (step R5) */
+int gui_rtext_load(struct gui_rtext *d, const char *bytes, long n, int format, char *err, int room);  /* (new
+                                           function) */
+char *gui_rtext_save(struct gui_rtext *d, int format, long *n);        /* (new function) */
 /* (toolkit 2) A code editor: the text in a piece table (big files), a margin (numbers, marks with notes the pointer
    shows, fold boxes for what is indented under a line), colours from a lexer, brackets matched, columns chosen
    (Alt), zoom (Ctrl with the wheel, + and -), completion (Ctrl+Space asks the app; gui_code_complete shows its words)
