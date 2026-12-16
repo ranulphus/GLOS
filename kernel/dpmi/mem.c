@@ -116,21 +116,27 @@ static int commit(u32 lin, u32 from, u32 to)
    the memory is still there; one that reserves far more than it touches
    (GLQuake's 50 MB UNIX_SBRK heap in one 0503h, then DOS-GL's own blocks
    beside it) has filled little of it and still gets what isn't backed. */
+/* A refusal of reserve's, said once a client for each kind (a refused 0501h or 0503h ends, as often as not, in the
+   program's own error exit with nothing of GLOS's to say why: GLQuake's code 255 on the 64 MB Loop A PC, 12-16). */
+static int refused(u32 kind, const char *what, u32 n, u32 free)
+{
+    if (!(dctx->refused_said & kind)) {
+        dctx->refused_said |= (u8)kind;
+        kprintf("GLOS-DPMI %s psp=%04x asked_kb=%u free_kb=%u held_kb=%u unbacked_kb=%u cap_kb=%u\n", what, dctx->psp,
+                n * 4, free * 4, dctx->frames * 4, dctx->lazy * 4, dctx->frame_cap * 4);
+    }
+    return -1;
+}
+
 static int reserve(u32 lin, u32 from, u32 to)
 {
     u32 i, n = to - from, avail = mm_avail_frames(), free = avail > RESERVE ? avail - RESERVE : 0;
     if (dctx->frame_cap && dctx->frames + dctx->lazy + n > dctx->frame_cap)
-        return -1;
+        return refused(1, "capped", n, free);
     if (dctx->frames + dctx->lazy + n > 3 * (dctx->frames + avail))
-        return -1;
-    if (n > free && dctx->frames >= free) {
-        if (!dctx->fill_said) {
-            dctx->fill_said = 1;
-            kprintf("GLOS-DPMI filled psp=%04x asked_kb=%u free_kb=%u held_kb=%u unbacked_kb=%u\n", dctx->psp,
-                    n * 4, free * 4, dctx->frames * 4, dctx->lazy * 4);
-        }
-        return -1;
-    }
+        return refused(2, "overcommit", n, free);
+    if (n > free && dctx->frames >= free)
+        return refused(4, "filled", n, free);
     for (i = from; i < to; i++) {
         if (mm_lazy(lin + (i << 12)) != 0) {
             u32 j = i;                          /* (the pages marked so far: unmarked, uncounted) */
