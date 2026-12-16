@@ -1604,7 +1604,7 @@ USB_MB ?= 128
 build/usb/keys/HOSTKEY:
 	@mkdir -p build/usb/keys
 	$(Q)ssh-keygen -q -t ed25519 -N "" -C "$(USB_HOST)" -f $@
-usb-stick: all apps native-loader build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
+usb-stick: all apps native-loader build/ow/SETUP.EXE build/glos/CPURATE.EXE build/apps/FETCH.EXE build/apps/PKG.EXE build/glos/CERTS.DAT build/glos/KEYS/PKG/GLOS.PUB build/usb/keys/HOSTKEY check-deps
 	@[ -n "$(FLOPPY_AUTHKEYS)" ] && grep -q '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" \
 	  || { echo "usb-stick: FLOPPY_AUTHKEYS=FILE, an ed25519 public key (ssh-keygen -t ed25519): none found"; exit 1; }
 	$(Q)grep '^ssh-ed25519 ' "$(FLOPPY_AUTHKEYS)" > build/usb/keys/AUTHKEYS

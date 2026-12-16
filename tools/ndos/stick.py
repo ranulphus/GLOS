@@ -12,9 +12,11 @@ GLOS reads such a disk by the BIOS's calls (it has no USB storage driver yet) an
 to the BIOS while it does, so its own USB keyboards, mice and pads are off; a USB keyboard works as far as the
 BIOS makes it a PS/2 one. The PC's BIOS must be able to start from a USB disk.
 
-To put GLOS on the PC's hard disk from the stick, at the PC or over SSH: DISK (the disks: the stick is the one
-GLOS runs from), then DISK n INSTALL /Y (with /ERASE for a disk that has partitions: everything on it is lost),
-the stick out, REBOOT.
+To put GLOS on the PC's hard disk from the stick: SETUP at its prompt (SETUP.EXE in its root, as on the setup
+floppy and the CD: docs/v1/setup.md, S5; its AUTOEXEC.BAT says so), or at the PC or over SSH DISK (the disks: the
+stick is the one GLOS runs from), then DISK n INSTALL /SET:net.hostname=NAME /Y (with /ERASE for a disk that has
+partitions: everything on it is lost), the stick out, REBOOT. One stick serves every PC (the owner, 2026-12-16): no
+install copies its host key (each PC makes its own at its first start) and the PC's name is given at install.
 
   tools/ndos/stick.py build/usb/glos-usb.img --keys build/floppy/keys --name glos-usb [--mb 128] [--quiet]
   sudo dd if=build/usb/glos-usb.img of=/dev/sdX bs=1M conv=fsync      (EVERYTHING ON THE STICK IS LOST)
@@ -50,6 +52,12 @@ def main():
         open(cfg, "w", newline="").write("\r\n".join(lines) + "\r\n")
         args = ["%s=\\GLOS\\%s" % (os.path.join(ROOT, src), dst.replace("/", "\\")) for src, dst in files]
         args.append(cfg + "=\\GLOS\\GLOS.CFG")
+        bat = os.path.join(tmp, "AUTOEXEC.BAT")      # (the root's, as the setup floppy's: what to type)
+        open(bat, "w", newline="").write("\r\n".join([
+            "@ECHO OFF", "ECHO.", "ECHO This PC runs GLOS from a USB stick. Type SETUP to put GLOS on one of its",
+            "ECHO hard disks (beside DOS, in free space, or the whole disk), then take the stick out and",
+            "ECHO restart the PC.", "ECHO."]) + "\r\n")
+        args += [os.path.join(ROOT, "build/ow/SETUP.EXE") + "=\\SETUP.EXE", bat + "=\\AUTOEXEC.BAT"]
         env = dict(os.environ, GLOS_DISK_MB=str(a.mb), GLOS_HEADS="255", GLOS_LABEL="GLOS", GLOS_CMDLINE=a.flags)
         os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
         r = subprocess.run(["sh", os.path.join(ROOT, "tools/ndos/native-image.sh"), a.out] + args, env=env)
