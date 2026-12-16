@@ -149,6 +149,54 @@ the speed (KB/s each way). EHCI on by default once two PCs have shown it.
   Still to come: the desktop's part, and a card reader's new card by UNIT ATTENTION.
 - **The desktop:** an Eject button in Files (the drive's own menu too), in the Disks app and on the Devices page;
   a notice when a drive comes and goes, and when it is safe to remove.
+- *Built 2026-12-16 (the desktop, GLOS; branch u7-desk, against ROSS's API 2.35, u7-api 907d0e41, its header and
+  `glos_fs_drive` copied to build against: FS DRIVE, GLOS_EV_DRIVE by a `"*:"` watch, SYS STAT's DRIVES and
+  OPEN_FILES, GLOS_E_BUSY; GLOS_MINOR left to ROSS's landing):*
+  - **libglos:** `glos_fs_drive` (ROSS's), and `glos_sys_records` (with `glos_sys_drives`, `glos_sys_open_files`):
+    a structure kind's records copied into the caller's structures by each record's own `size` (a longer one cut,
+    a shorter one zero-filled, `GLOS_REC_HAS`); minus a GLOS_E_ code for a kind the GLOS hasn't.
+  - **The apps' common part** (`apps/shared/drives.c`): DRIVES read, and nothing of this offered where it isn't
+    answered (a GLOS before 2.35); a drive's words ("USB stick (E:)", "CD drive", "disk 2, not mounted"). Put away
+    is offered for a mounted removable drive that is a disk that comes and goes (`slot`) or a CD drive (not a
+    floppy, not a fixed disk); EJECTABLE says Eject (FS DRIVE's EJECT) or Unmount (UNMOUNT). GLOS_E_BUSY opens a
+    dialog of OPEN_FILES' list for the drive's disk (its other volumes' too): program (an app's, or a DOS
+    program's "WP.EXE (machine 3)", or GLOS's own), file, how it is open; read again every half second. Close
+    Program asks the chosen app to end (`GLOS_KILL_ASK`: it saves and leaves; never the asking app itself), Try
+    Again puts the drive away once nothing holds it, Cancel keeps it. No FORCE, as agreed.
+  - **Files:** Eject (Unmount, as the drive's words say; greyed for any other drive) for the folder shown's drive in
+    the File menu, on the browser's toolbar and in the browser's tree's new menu (the right button on a drive's
+    node), and in the desktop's drive icons' new menu (Open, Eject). What Files itself holds there is let go of
+    first (an archive open as a folder, a listing being read, thumbnails being made). It follows GLOS_EV_DRIVE: the
+    trees' drives asked for again (`gui_tree_refresh` of the top), the desktop's icons again (each where it was, a
+    new drive in the first free place), a browser on a drive that went taken to the boot drive's top, a folder's
+    window there hidden at once and closed where no dialog can be up (Files' next command).
+  - **Disk Tools:** below the BIOS's disks, the removable drives GLOS's DOS has (USB sticks, mounted or not, and CD
+    drives), with what is on them; Mount (a disk with no letter), Unmount and Eject in the Disk menu and on the
+    toolbar; the list follows GLOS_EV_DRIVE.
+  - **Devices:** the Control Panel's Devices page and the Task Manager's Devices tree hang each drive under the
+    device DRIVES' `device` names (DEVICE_LIST's id); chosen, its lines; the Control Panel's page has Eject too.
+  - **The task bar** (`kernel/wm/deskdrv.c`, its words `kernel/wm/drvwords.c`, host-tested): a "Safely remove"
+    icon while a disk that comes and goes is mounted; its menu lists each ("Eject USB stick (E:)", "Unmount USB
+    stick (F:)") and Disk Tools (twice: Disk Tools). Its eject is the shell's EJECT's own call
+    (`vdos_disk_unmount`), on a kernel thread of its own; refused, a notice says who holds what (OPEN_FILES) or
+    GLOS's own words. Notices: CAME ("USB stick (E:) is ready."), SAFE ("USB stick (E:) can be removed.", once
+    whoever says it), UNCLEAN ("E: wasn't put away last time: CHKDSK /F checks it."), PULLED with `lost` ("E: was
+    removed while it was being written: some changes were lost."). Each piece of news it takes is a line in GLOS's
+    log, `GLOS-DESK drive WHAT E:` (WHAT came, safe, went, pulled, pulled-lost, unclean; `-` for no letter), for
+    usbtest.py to check the desktop's end by; its own eject, `GLOS-DESK eject E: done` (or `refused`).
+  - **What the desktop needs of the kernel's side (ROSS's):** `vdos_drive_records` and `vdos_open_records` (vdos.h,
+    907d0e41's; read on the desktop's thread, its manager let go, twice a second and at once after news: weak
+    stand-ins in deskdrv.c answer "no drives" until they land, and go then), and a call of `desk_drive_event(e)`
+    (desk.h) wherever the `"*:"` watches are told GLOS_EV_DRIVE (watch.c's): CAME (a disk attached and mounted, and
+    MOUNT n), SAFE (EJECT, UNMOUNT), WENT, UNCLEAN, PULLED. Without that call the icon and its menu work, the desk's
+    own eject's SAFE is said, but nothing else is. Wanted: DRIVES' `device` for fixed and floppy drives too (only USB
+    disks hang under their device now).
+  - **Host tests:** the shim's made-up drives (A: floppy, C:, E: a stick that takes EJECT, F: a card reader's card
+    Notepad holds a file open on, a stick unmounted in slot 2; their folders by `#fixture sticks`), FS DRIVE, and a
+    script's `drive came|went|pulled|unclean`. files-eject.txt, files-desk-eject.txt, disks-eject.txt,
+    control-drives.txt, monitor-drives.txt (host-only); control-devices.txt and monitor-devices.txt count the three
+    USB storage devices; drvwords_test. Still to come: the desktop's part on a native GLOS with ROSS's 2.35 (Loop A,
+    QEMU's `usbtest.py`, a bench's stick).
 - QEMU: eject then `device_del` (nothing lost), `device_del` mid-write (the drive "not ready", the next mount's
   check offered).
 
