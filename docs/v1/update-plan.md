@@ -64,7 +64,7 @@ release folder from a build and signs it (the key offline, as pkg.py's).
 |---|---|---|
 | UP1 | The manifest's format, `tools/update/release.py` (make, sign, verify), `glos update check` and `download` | host tests of the manifest parser (a bad signature, a file's hash, a missing field refused); Loop A: a test server on the host with the suite's test key (as loopa-pkg's), check and download of a release that changes 3 files |
 | UP2 | `install` at the next start, the kernel's one start and keep, PREVIOUS and putting back | Loop A: an update installed and kept; a release whose kernel panics at its start put back by itself (two starts, GLOSK.PRV, the files from PREVIOUS); a power cut mid-install (the emulator killed) then started again |
-| UP3 | Error reports (section 5) | Loop A: a CRASHME's report and a forced panic's queued, shown, sent to the test server, its content checked |
+| UP3 | Error reports and reports sent by hand (section 5) | Loop A: a CRASHME's report and a forced panic's queued, shown, sent to the test server, its content checked; `glos report make` with a note: its id answered, the server's copy holding the log, the device profile and GLOS.CFG without its secrets |
 | UP4 | The service, the daily check, "restart to install" (Desktop: the notification and the tray) | Loop A: the service's download in the background with a game running (its frame times unchanged) |
 
 Each stage behind a full gate (UP2 touches the start). The server's own part (the files, and the receiver for UP3) is
@@ -84,12 +84,35 @@ built beside them: a small program (section 6) and a deploy script.
 - **Sent** by HTTPS POST to `/glos/report` from an outbox (`C:\GLOS\CRASH\OUTBOX\`) when the network is up, tried
   again later if not; at most 64 KB a report, 10 a day.
 
+**Reports sent by hand** (the owner, 2026-12-16: "the ability for me to post log files to the server as reports, even
+when nothing has crashed technically ... you might not always have access to the device via SSH but we need to learn
+what has gone wrong or about a particular device that we are trying to add support for"):
+
+- **Made on purpose**, from the desktop ("Send a report...": Help's menu and the Control Panel) or `glos report make
+  [NOTE]` at the PC's own prompt: a line or a paragraph of the user's ("the sound stops after a minute", "new laptop,
+  its Wi-Fi card"), then what GLOS gathers, shown before it goes (the user sent it: no other question asked).
+- **What it gathers**, each part a section the user can untick:
+  - the logs: this start's kernel log whole (`glos log`'s), the last start's if it was kept, the loader's, the
+    CRASHnnn.TXT files not sent yet;
+  - the device profile, for hardware we are adding: every PCI function's ids, class and full configuration space,
+    its BARs and IRQ; the USB devices' descriptors; the card's VBE information and mode list (as VBELIST says it);
+    `glos devices`, `glos audio`, `glos net` and the stat kinds' records; the CPU's CPUID leaves; the BIOS's E820 map
+    and its date and vendor strings;
+  - GLOS.CFG, with every secret left out (passwords, keys, tokens: the PASSWD file and the KEYS folder are never
+    read for it).
+- **Larger**: up to 1 MB (a log of a long run), sent in pieces of 64 KB the server joins; its own daily limit.
+- **Its number**: the server answers each report with a short id (`R-20261216-0042`), shown and kept in
+  `glos report list`, so the owner can say "look at R-20261216-0042" and the report is read on the server, the PC
+  needing no SSH.
+
 ## 6. The server's program
 
 Static files served by the web server; one small program behind it for `POST /glos/report`: checks the size and the
 fields, stores the report, decodes its stack against that build's `symbols/glosk.elf` (addr2line, as the panics are
 read by hand today), and groups reports by build and fault address. A page lists the groups (newest first), each
-with its reports and its decoded stack; reachable by us alone. To be decided with the owner: the host, the domain, and
+with its reports and its decoded stack, and the reports sent by hand by their ids; reachable by us alone. The same
+reports by id for our tools (an authenticated `GET /glos/report/<id>`, or a script over SSH to the server), so a
+session asked to "look at R-20261216-0042" can read it. To be decided with the owner: the host, the domain, and
 who can see the reports' page.
 
 ## 7. Open questions for the owner
