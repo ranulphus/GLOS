@@ -1,4 +1,4 @@
-# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1-S3): the Styles page. Labels a step from the
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, steps S1-S4): the Styles page. Labels a step from the
 # theme's text size and in other faces, buttons by the theme's roles and in colours of their own, a field in its own, a
 # panel whose face, text and font reach what is in it. Next Roles (Alt+N) changes the style two buttons share: both
 # follow; the panel's check box, ticked by its letter, tells the app in the theme's look. Then the theme's text large
@@ -21,6 +21,17 @@
 # over each (one shared style: its bevel on the picture). Alt+Z presses Zoom. Synthwave gives the pictures way (the
 # buttons' bevels on the page's ground); Classic again, the same picture but for the status bar (the copies made again
 # after the contrast theme let them go).
+# S4's part, at the page's end: Find "Panel with a deep bevel" (the page scrolled to its foot): buttons flat, pop-up
+# (flat), a toggle and one with rounded corners; pictures beside a button's text, above it, alone (no face or edge),
+# and a disabled one (its picture's shape dimmed); a round button, its play arrow alone; a panel whose deep bevel its
+# button and spin box inherit (the keyboard on its button). Alt+L: the toggle held in (`toggled`). The pointer over
+# Pop-up: the theme's look (`popup-hot`); moved off it, flat again (`popup-left`, the same as `toggled`). A click in
+# the round button's top left corner, inside its rectangle but outside its circle, is the row's: nothing said, the
+# keyboard taken from the toggle (`corner`), the rest as `toggled` but for where the keyboard was (blacked out: `same
+# toggled-page corner-page`), the status bar the toggle's (a click counted would say "Round button: clicked 1" there);
+# a click in its middle is its first, and it has the keyboard (`round-clicked`: its focus a dotted ring inside its
+# circle). Ninety-Eight (deep bevels) and Synthwave
+# (the pictures kept: they say what the buttons do); Classic, and Alt+L lets the toggle out.
 config display font_smoothing on
 run CONTROLS.EXE styles -today 20261214
 wait "Controls"
@@ -88,9 +99,38 @@ theme classic
 shot pictures-again "Controls"
 shot pictures-again-page "Controls" 0 410 620 20
 same pictures-page pictures-again-page
+key ctrl+f
+type Panel with a deep bevel
+key enter
+said CONTROLS found PanelWithADeepBevel on styles
+shot buttons "Controls"
+key alt+l
+said CONTROLS ToggleButton clicked on
+shot toggled "Controls"
+shot toggled-page "Controls" 0 60 440 300
+move "Controls" 320 105
+shot popup-hot "Controls"
+move "Controls" 560 150
+shot popup-left "Controls"
+same toggled popup-left
+click "Controls" 209 176
+shot corner "Controls"
+shot corner-page "Controls" 0 60 440 300
+same toggled-page corner-page
+click "Controls" 225 192
+said CONTROLS RoundButton clicked 1
+shot round-clicked "Controls"
+theme ninety-eight
+shot buttons-ninety-eight "Controls"
+theme synthwave
+shot buttons-synthwave "Controls"
+theme classic
+key alt+l
+said CONTROLS ToggleButton clicked off
+shot untoggled "Controls"
 key alt+f4
 gone "Controls"
-expect CONTROLS start pages=19 widgets=130
+expect CONTROLS start pages=19 widgets=139
 expect CONTROLS ButtonByRoles clicked roles 1
 expect CONTROLS Inside it changed off
 expect CONTROLS ButtonByRoles clicked roles 0
@@ -102,4 +142,8 @@ expect CONTROLS TransparentButton clicked
 expect CONTROLS ButtonPadded clicked
 expect CONTROLS found PictureZoomed on styles
 expect CONTROLS Zoom clicked
+expect CONTROLS found PanelWithADeepBevel on styles
+expect CONTROLS ToggleButton clicked on
+expect CONTROLS RoundButton clicked 1
+expect CONTROLS ToggleButton clicked off
 expect CONTROLS end

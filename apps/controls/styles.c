@@ -1,9 +1,12 @@
-/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1-S3): styles, a partial theme for a widget.
+/* Controls' Styles page (docs/v1/toolkit-parity-plan.md 6, steps S1-S4): styles, a partial theme for a widget.
  * Fonts by a step from the theme's text size, colours by the theme's roles (they follow it) or of a widget's own (a
  * contrast theme gives them way), a panel whose face, text and font reach what is in it, and a style two buttons
  * share, changed by a press. Then (S2) borders in place of a class's own frame, padding inside them, margins outside
- * (a box's), and a transparent button on a panel; and (S3) a background picture in each of its five layouts, a
- * transparent button over each. The page's code between its marks is what the page shows (tools/mksnips.py). */
+ * (a box's), and a transparent button on a panel; (S3) a background picture in each of its five layouts, a
+ * transparent button over each; and (S4) buttons' looks (flat, pop-up, a toggle), pictures beside and above their
+ * text and alone (one disabled), shapes (rounded, round: a press outside the circle isn't its), and a panel whose
+ * bevel its buttons and spin box inherit. The page's code between its marks is what the page shows
+ * (tools/mksnips.py). */
 #include <stdio.h>
 
 #include "controls.h"
@@ -28,6 +31,16 @@ static void styles_on(struct gui_widget *w, int what)
     }
     if (what == GUI_ON_CHANGE && w->id == 11)   /* the button's ground left, or filled again: drawn again at once */
         gui_style_transparent(glass, gui_checked(w));
+    if (what == GUI_ON_CLICK && w->id == 20) {  /* (S4) a toggle: turned over before its click */
+        page_told(w, what, gui_checked(w) ? "on" : "off");
+        return;
+    }
+    if (what == GUI_ON_CLICK && w->id == 21) {  /* the round button: its clicks counted (a press outside it isn't) */
+        static int rounds;
+        snprintf(n, sizeof n, "%d", ++rounds);
+        page_told(w, what, n);
+        return;
+    }
     page_told(w, what, what == GUI_ON_CHANGE ? (gui_checked(w) ? "on" : "off") : NULL);
 }
 
@@ -62,6 +75,34 @@ static void scene_make(void)
                 c = (x + y) % 8 < 3 ? 0x558833 : 0x77AA44;
             scene[y * 48 + x] = c;
         }
+}
+
+/* (S4) Two pictures of the page's own for buttons (00RRGGBBh; GFX_NONE, its top bit set, clear): a play arrow, 16
+   by 16, and a sun, 20 by 20. */
+static unsigned play[16 * 16], sun[20 * 20];
+
+static void icons_make(void)
+{
+    int x, y;
+    for (y = 0; y < 16; y++)
+        for (x = 0; x < 16; x++) {
+            int d = 2 * y - 15;
+            play[y * 16 + x] = x >= 4 && x <= 13 && (d < 0 ? -d : d) * 9 <= (13 - x) * 11 ? 0x2E8B57 : GFX_NONE;
+        }
+    for (y = 0; y < 20; y++)
+        for (x = 0; x < 20; x++) {
+            int r = (2 * x - 19) * (2 * x - 19) + (2 * y - 19) * (2 * y - 19);
+            sun[y * 20 + x] = r <= 144 ? 0xFFCC00 : r <= 324 ? 0xE07000 : GFX_NONE;
+        }
+}
+
+static struct gui_widget *looked(struct gui_widget *w, int look, int shape, int place, const unsigned *px, int side)
+{                                               /* w in a style of its own: a look, a shape, a picture */
+    struct gui_style *s = gui_own_style(w);
+    gui_style_button(s, look, shape, place);
+    if (px)
+        gui_style_button_pictures(s, px, NULL, NULL, NULL, side, side);
+    return w;
 }
 
 void page_styles(void)
@@ -167,5 +208,34 @@ void page_styles(void)
         gui_set_style(gui_button(panel, GUI_T(titles[i]), styles_on, 12 + i), see);
     }
     gui_style_unref(see);                       /* (the buttons' now) */
+
+    icons_make();                               /* buttons' looks: flat, pop-up (the theme's under the pointer), */
+    row = gui_hbox(live, 6, 0);                 /* a toggle held in while checked, rounded corners */
+    page_add(looked(gui_button(row, GUI_T("Flat"), styles_on, 17), GUI_BTN_FLAT, GUI_SHAPE_RECT, 0, NULL, 0),
+             GUI_N("Button flat"));
+    page_add(looked(gui_button(row, GUI_T("Pop-&up"), styles_on, 18), GUI_BTN_POPUP, GUI_SHAPE_RECT, 0, NULL, 0),
+             GUI_N("Button pop-up"));
+    page_add(looked(gui_button(row, GUI_T("Togg&le"), styles_on, 20), GUI_BTN_TOGGLE, GUI_SHAPE_RECT, 0, NULL, 0),
+             GUI_N("Toggle button"));
+    page_add(looked(gui_button(row, GUI_T("Rounded"), styles_on, 19), GUI_BTN_THEME, GUI_SHAPE_ROUNDED, 0, NULL, 0),
+             GUI_N("Rounded button"));
+    row = gui_hbox(live, 6, 0);                 /* pictures: beside the text, above it, alone; off (made from it) */
+    page_add(looked(gui_button(row, GUI_T("&Start"), styles_on, 22), GUI_BTN_THEME, GUI_SHAPE_RECT, GUI_PLACE_BESIDE,
+                    play, 16), GUI_N("Button with a picture"));
+    page_add(looked(gui_button(row, GUI_T("Sunny"), styles_on, 23), GUI_BTN_THEME, GUI_SHAPE_RECT, GUI_PLACE_ABOVE,
+                    sun, 20), GUI_N("Picture above its text"));
+    page_add(looked(gui_button(row, GUI_T("Sun"), styles_on, 24), GUI_BTN_PICTURE, GUI_SHAPE_RECT, GUI_PLACE_ALONE,
+                    sun, 20), GUI_N("Picture button"));
+    w = looked(gui_button(row, GUI_T("Off"), styles_on, 25), GUI_BTN_THEME, GUI_SHAPE_RECT, GUI_PLACE_BESIDE, play, 16);
+    gui_enable(w, 0);
+    row = gui_hbox(live, 6, 0);                 /* round, in a row of its own (a box stretches what is in it across:
+                                                   here it keeps the height it asks, a circle) */
+    w = looked(gui_button(row, GUI_T("&Round"), styles_on, 21), GUI_BTN_THEME, GUI_SHAPE_ROUND, GUI_PLACE_ALONE, play,
+               16);                             /* (a press in its corners is the row's, not its) */
+    page_add(w, GUI_N("Round button"));
+    panel = page_add(gui_hbox(live, 6, 4), GUI_N("Panel with a deep bevel"));  /* a bevel, inherited */
+    gui_style_bevel(gui_own_style(panel), GLOS_BEVEL_DEEP);
+    gui_button(panel, GUI_T("&Deep"), styles_on, 26);
+    gui_spin(panel, 0, 9, 4);
 }
 /* CONTROLS: end */
