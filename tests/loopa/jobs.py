@@ -16051,8 +16051,14 @@ def ndos_dgl_case(profile, vcard, card):
     open(sysbat, "wb").write(b"@ECHO OFF\r\nC:\\TEST\\T01.EXE --noexit\r\nECHO HX-SYS-BACK\r\n")    # profile)
     glwbat = os.path.join(ROOT, "out", name + "-GLWRUN.BAT")     # (2026-12-10: unpinned, a DOS-GL program by its bare
     open(glwbat, "wb").write(b"@ECHO OFF\r\nT04.EXE --noexit\r\nECHO HX-GLW-BACK\r\n")    # name beside it)
+    cdbat = os.path.join(ROOT, "out", name + "-CDRUN.BAT")       # (2026-12-16, DOS-GL on t42pro: CD, then the program
+    open(cdbat, "wb").write(b"@ECHO OFF\r\nCD \\CDGL\r\nCDT04.EXE --noexit\r\nECHO HX-CD-BACK\r\n")   # by its bare
+    # name, in a folder neither beside the batch nor on PATH: found where the CD went, its mark read)
+    if "T04" in tests:
+        files += ["--file", "%s=/CDGL/CDT04.EXE" % os.path.join(src, "T04.EXE")]
     agent = Agent(name, profile, card, ["--card", vcard] + files + ["--file", bat + "=/TEST/RUN.BAT",
                   "--file", sysbat + "=/TEST/SYSVM.BAT", "--file", glwbat + "=/TEST/GLWRUN.BAT",
+                  "--file", cdbat + "=/TEST/CDRUN.BAT",
                   "--cmd", "C:\\TEST\\GLOS.EXE", "--cmd", "SERSAY HX-DONE 0"], timeout=2400)
     checks, info = {"tests": len(tests) == len(NDGL_TESTS), "listen": agent.listening()}, ""
     try:
@@ -16082,6 +16088,9 @@ def ndos_dgl_case(profile, vcard, card):
             # (the owner's of 2026-12-09: a DOS-GL program's line is the system VM's, desktop or not)
             rc, _, _ = agent.ssh("C:\\TEST\\T04.EXE --noexit", timeout=600)
             checks["glw-line-sysvm"] = rc == 0
+            # (2026-12-16: the batch's own CD followed, its DOS-GL program found there: the system VM's whole)
+            rc, out, _ = agent.ssh("C:\\TEST\\CDRUN.BAT", timeout=600)
+            checks["cd-bat"] = rc == 0 and "HX-CD-BACK" in out
             checks["exit"] = agent.ssh("glos exit")[0] == 0
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -16092,6 +16101,8 @@ def ndos_dgl_case(profile, vcard, card):
     checks["machine-bat"] = re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=RUN\.BAT", log) is not None
     checks["glw-bat-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\GLWRUN\.BAT"', log) is not None \
         and not re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=GLWRUN\.BAT", log)
+    checks["cd-bat-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\CDRUN\.BAT"', log) is not None \
+        and not re.search(r"GLOS-NDOS start prog=COMMAND\.COM [^\n]*profile=CDRUN\.BAT", log)
     checks["pinned-sysvm"] = re.search(r'GLOS-AGENT run seq=\d+ cmd="C:\\TEST\\SYSVM\.BAT"', log) is not None   # (the
     # system VM's job: its COMMAND.COM runs T01 as its child, no machine)
     checks["clean"] = not re.search(r"GLOS-NDOS fault|DGL-FAULT|GLOS-PANIC", log)
