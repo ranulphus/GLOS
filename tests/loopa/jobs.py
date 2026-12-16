@@ -1431,12 +1431,10 @@ def net(profile, card):
                   or (profile == "486dx2" and "GLOS-CRYPTO kat=FAIL" not in serial),
     }
     kat = re.search(r"GLOS-CRYPTO kat=\S+ .*", serial)  # (its times said, not judged: 86Box's speed is no measure)
-    if card == "ne2k":                          # the Crynwr driver owns the ISA card: GLOS refuses it
-        st2, s2 = run("netpd-" + tag, ["--machine", profile, "--net", card, "--net-dos"] + GLOS_FILES + [
-            "--cmd", "SERSAY HX-START netpd", "--cmd", "NE2000 0x60 10 0x300",
-            "--cmd", "C:\\TEST\\GLOS.EXE /SELFTEST /RUN WAITSEC 1", "--cmd", "SERSAY HX-DONE 0"])
-        checks["pktdrv"] = st2 == "PASS" and "GLOS-NET refuse reason=packet-driver int=60" in s2 \
-            and "GLOS-EXIT code=0" in s2 and "GLOS-NET card=" not in s2
+    # (netpd, retired 2026-12-17: Crynwr's NE2000.COM on a DOS below GLOS, then GLOS-NET refuse reason=packet-driver.
+    # It was hosted-only and went with hosted mode on 12-13: natively no DOS runs before GLOS probes its card.
+    # kernel/drv/nic.c's packet_driver() stays as a guard, for a late probe (loadable drivers K3: kmod's thread)
+    # that could come after a packet driver loaded by GLOS's own AUTOEXEC; that order is racy, so not a case.)
     bad = [k for k, v in checks.items() if not v]
     return "  %-22s %s%s%s" % ("net-" + tag, "PASS" if not bad else "FAIL", " (%s)" % kat.group(0) if kat else "",
                                "" if not bad else " failed: " + " ".join(bad)), not bad
