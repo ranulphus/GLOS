@@ -1,10 +1,12 @@
 /* MONITOR's Threads page (docs/v1/apps/task-manager.md, stage two): GLOS's own threads, SYS STAT's THREAD_LIST (API
- * 2.38), in a grid: each one's name and id; its kind, with whose it is (the kernel's, the system VM's, an app's or a
- * native machine's, by PROGRAMS' names); its scheduling class and state; its share of the processor and its switches
- * a second since the look before (from its `ms` and `switches`); the deepest it has gone in its stack, of its size;
- * and what it waits on. (Its id isn't a column: nine didn't fit 640 by 480; the grid keeps the row chosen by it.) Sorted by a column's head (again: the other way), the row chosen kept by the thread's id as
- * the grid is filled again. Read each second while the page shows, and only then (a 486's time matters); on a GLOS
- * without THREAD_LIST, a line says so.
+ * 2.38), in a grid: each one's name; its kind, with whose it is (the kernel's, the system VM's, an app's or a native
+ * machine's, by PROGRAMS' names); its scheduling class and state; its share of the processor and its switches a
+ * second since the look before (from its `ms` and `switches`); the deepest it has gone in its stack, of its size; and
+ * what it waits on (a waiting or sleeping thread's wait queue's word, or the kernel function waiting: GLOS's `wait`,
+ * statk2 01eb60a1). Its id isn't a column (nine didn't fit 640 by 480): the grid keeps the row chosen by it. Sorted by
+ * a column's head (again: the other way), the row chosen kept by the thread's id as the grid is filled again. Read
+ * each second while the page shows, and only then (a 486's time matters); on a GLOS without THREAD_LIST, a line says
+ * so.
  *
  * "MONITOR threads ..." lines on stdout (the suite's). */
 #include <stdio.h>
@@ -119,7 +121,7 @@ static void m_cell(void *ctx, int row, int col, struct gui_cell *out)
         if (stack_near(t))
             out->rgb = GUI_STYLE_ROLE(GLOS_ROLE_ERROR);
         break;
-    default:                                    /* (what it waits on: GLOS's word, "" while it gives none) */
+    default:                                    /* (what it waits on: GLOS's word, "" when it gives none) */
         if (t->state == GLOS_THRS_WAITING || t->state == GLOS_THRS_SLEEPING)
             snprintf(b, sizeof text[0], "%s", t->wait);
     }
@@ -248,9 +250,9 @@ void threads_poll(void)
 void threads_page(struct gui_widget *page)
 {
     static const struct { const char *head; int width; unsigned flags; } c[COLS] = {
-        { GUI_N("Thread"), 62, 0 }, { GUI_N("Kind"), 154, 0 }, { GUI_N("Class"), 52, 0 },
-        { GUI_N("State"), 58, 0 }, { GUI_N("CPU"), 46, GUI_COL_RIGHT }, { GUI_N("Switches/s"), 74, GUI_COL_RIGHT },
-        { GUI_N("Stack"), 74, GUI_COL_RIGHT }, { GUI_N("Waits on"), 56, 0 } };    /* (576 pixels: the page's width
+        { GUI_N("Thread"), 58, 0 }, { GUI_N("Kind"), 154, 0 }, { GUI_N("Class"), 50, 0 },
+        { GUI_N("State"), 56, 0 }, { GUI_N("CPU"), 46, GUI_COL_RIGHT }, { GUI_N("Switches/s"), 70, GUI_COL_RIGHT },
+        { GUI_N("Stack"), 74, GUI_COL_RIGHT }, { GUI_N("Waits on"), 68, 0 } };    /* (576 pixels: the page's width
                                            at 620, its scroll bar's off; each its longest words and a sort's mark) */
     struct gui_column cols[COLS];
     struct gui_grid_model m;

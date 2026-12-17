@@ -2403,25 +2403,26 @@ static unsigned shim_busy(void)
 
 /* THREAD_LIST (2.38): thirteen threads, as bf6's GLOS had them (ROSS's sys-stat-k2: threads=13): the idle thread,
    the kernel's, the system VM's, the two apps' first threads (app1 Monitor, running: the one asking; app2 Notepad)
-   and Notepad's native machine's (machine 1). Each one's share of what SYSTEM says was busy (idle: the rest) and its
-   switches a second, the same each run; the console's stack near its top. Notepad's two go when it is ended. */
+   and Notepad's native machine's (machine 1), each waiting or sleeping one with its wait's word (statk2 01eb60a1)
+   as bf6's had them. Each one's share of what SYSTEM says was busy (idle: the rest) and its switches a second, the
+   same each run; the console's stack near its top. Notepad's two go when it is ended. */
 static int shim_threads(void *out, unsigned room, unsigned *length, unsigned *count)
 {
     static const struct { unsigned id; const char *name; unsigned kind, klass, state, share, switches, kb, used,
-                          app; } t[] = {
-        { 0, "idle", GLOS_THR_KERNEL, GLOS_THRC_IDLE, GLOS_THRS_READY, 0, 900, 4, 1, 0 },
-        { 1, "desk", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 15, 120, 16, 9, 0 },
-        { 2, "console", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 5, 16, 14, 0 },
-        { 3, "net", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_WAITING, 10, 300, 8, 3, 0 },
-        { 4, "usb", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_SLEEPING, 5, 20, 8, 2, 0 },
-        { 5, "vm", GLOS_THR_VM, GLOS_THRC_NORMAL, GLOS_THRS_READY, 30, 450, 16, 6, 0 },
-        { 6, "kmod", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 2, 8, 2, 0 },
-        { 7, "services", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_SLEEPING, 0, 1, 8, 1, 0 },
-        { 8, "config", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_WAITING, 0, 0, 8, 1, 0 },
-        { 9, "softfm", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_SLEEPING, 5, 86, 8, 3, 0 },
-        { 11, "app1", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_RUNNING, 20, 60, 16, 5, 1 },
-        { 12, "app2", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 5, 3, 16, 4, 2 },
-        { 13, "ndos", GLOS_THR_MACHINE, GLOS_THRC_NORMAL, GLOS_THRS_READY, 10, 200, 16, 7, 1 } };
+                          app; const char *wait; } t[] = {
+        { 0, "idle", GLOS_THR_KERNEL, GLOS_THRC_IDLE, GLOS_THRS_WAITING, 0, 900, 4, 1, 0, "idle" },
+        { 1, "desk", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 15, 120, 16, 9, 0, "desktop" },
+        { 2, "console", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 5, 16, 14, 0, "keys" },
+        { 3, "net", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_WAITING, 10, 300, 8, 3, 0, "network" },
+        { 4, "usb", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_SLEEPING, 5, 20, 8, 2, 0, "usb" },
+        { 5, "vm", GLOS_THR_VM, GLOS_THRC_NORMAL, GLOS_THRS_READY, 30, 450, 16, 6, 0, "" },
+        { 6, "kmod", GLOS_THR_KERNEL, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 0, 2, 8, 2, 0, "kmod_wait" },
+        { 7, "services", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_SLEEPING, 0, 1, 8, 1, 0, "timer" },
+        { 8, "config", GLOS_THR_KERNEL, GLOS_THRC_BULK, GLOS_THRS_WAITING, 0, 0, 8, 1, 0, "settings" },
+        { 9, "softfm", GLOS_THR_KERNEL, GLOS_THRC_URGENT, GLOS_THRS_SLEEPING, 5, 86, 8, 3, 0, "timer" },
+        { 11, "app1", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_RUNNING, 20, 60, 16, 5, 1, "" },
+        { 12, "app2", GLOS_THR_APP, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 5, 3, 16, 4, 2, "window" },
+        { 13, "ndos", GLOS_THR_MACHINE, GLOS_THRC_NORMAL, GLOS_THRS_WAITING, 10, 200, 16, 7, 1, "app" } };
     struct glos_sys_thread r[sizeof t / sizeof t[0]];
     unsigned busy = shim_busy(), i, n = 0;
     for (i = 0; i < sizeof t / sizeof t[0]; i++) {
@@ -2436,6 +2437,8 @@ static int shim_threads(void *out, unsigned room, unsigned *length, unsigned *co
         e->ms = 1000 * t[i].id + (t[i].id ? busy / 100 * t[i].share : H.clock - busy);
         e->switches = 5000 * t[i].id + H.clock / 100 * t[i].switches / 10;
         e->stack_kb = t[i].kb, e->stack_used_kb = t[i].used, e->app = t[i].app;
+        snprintf(e->wait, sizeof e->wait, "%s", t[i].wait);   /* (statk2 01eb60a1: a waiting or sleeping thread's
+                                                   queue's word, else the function waiting; "" running or ready) */
         n++;
     }
     return shim_records(r, sizeof r[0], n, out, room, length, count);

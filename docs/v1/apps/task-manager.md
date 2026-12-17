@@ -238,8 +238,9 @@ a second of its last look shows that look again.
   number), Class (Urgent, Normal, Bulk, Idle), State (Running, Ready, Sleeping, Waiting), CPU (its share of the
   processor since the look before: its `ms` difference over the time between the looks), Switches/s, Stack (the
   deepest it has gone, of its size: "3 of 16 KB"; three quarters or more in the theme's error colour, the shell
-  threads' 16 KB overflow's warning) and Waits on (GLOS's word for a waiting or sleeping thread: blank while
-  THREAD_LIST's `wait` is "", as now). Any head sorts by it (again: the other way; rows the same by it keep GLOS's
+  threads' 16 KB overflow's warning) and Waits on (GLOS's word for a waiting or sleeping thread, statk2 01eb60a1: its
+  wait queue's, "keys", "network", "timer", "settings", else the kernel function waiting, cut to 11 characters; blank
+  for a running or ready thread). Any head sorts by it (again: the other way; rows the same by it keep GLOS's
   order); the row chosen stays chosen by the thread's id as the grid is read each second (the grid's ids: the
   thread's plus 1, the idle thread's being 0). The id isn't a column: nine columns didn't fit 576 pixels with their
   longest words and a sort's mark. Under the grid: "13 threads: 4 running or ready, 3 sleeping, 6 waiting."; on a
@@ -308,7 +309,6 @@ a second of its last look shows that look again.
 - STREAM_LIST: the sample's bits and the stream's queued frames, and period_frames' meaning, were asked for and
   came in statk2's 31a6bb25; what kind of stream it is (an app's AUDIO, a Sound Blaster machine's DMA) beyond
   `machine` is still not said.
-- THREAD_LIST: `wait` is "" (the column waits for GLOS's wait queues' names).
 - GPU: the time held in all came in 31a6bb25 (Busy); each app's own share isn't said.
 - USB_LIST: nothing the pages wanted; a hub's port power and over-current, and a controller's interrupt and ports
   (DEVICE_LIST's), would go in its details.
@@ -319,7 +319,8 @@ its own, and the mouse on a root port, each with its own words; an NEC card's OH
 USBIDS.DAT doesn't know, a webcam with no driver and a PL2303 serial adapter at COM3; PCI, DEVICE_LIST and DEVICES
 have the card and its devices too; a stick's drive is DRIVES' as it is then), THREAD_LIST (thirteen threads, as bf6's
 GLOS has: the idle thread, the kernel's, the system VM's, the two apps' and Notepad's native machine's, their ms from
-SYSTEM's busy figures, the console's stack near its end; Notepad's two go when it is ended; SYSTEM's threads says 13),
+SYSTEM's busy figures, the console's stack near its end, each waiting or sleeping one with bf6's word for its wait
+(Notepad's "window", its machine's "app"); Notepad's two go when it is ended; SYSTEM's threads says 13),
 STREAM_LIST (Monitor's 44100 Hz stereo, 2048 frames queued, and Notepad's in its machine 1, 22050 Hz mono, 64 queued,
 underrunning; both 16-bit; the mixer's period 256 frames) and GPU (held by Notepad, one waiting, GLOS's HAL the last,
 the watchdog's limit 2 s and one turn over it; held 37% to 45% of each second while anybody holds it); DRIVES'
