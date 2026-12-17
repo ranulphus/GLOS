@@ -373,6 +373,8 @@ host-test-run: build/host/libpdfbr32.a
 	  && tests/host/disk_test.sh build/host/disk_test build/host/disk
 	@$(MAKE) -s fat-test-run
 	@$(MAKE) -s softopl-test-run
+	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Ikernel/include -o build/host/endask_test tests/host/endask_test.c \
+	  kernel/app/endask.c && build/host/endask_test
 	@$(HOST_CC) -m32 -O2 -g -Wall -Wextra -Werror -o build/host/digest_test tests/host/digest_test.c sdk/shell/digest.c \
 	  && build/host/digest_test
 	@$(HOST_CC) -m32 -O1 -g -Wall -Wextra -Werror -Iinclude -o build/host/shell_test tests/host/shell_test.c sdk/shell/shell.c sdk/shell/digest.c \
