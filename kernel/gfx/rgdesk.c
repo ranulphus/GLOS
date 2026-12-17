@@ -167,6 +167,17 @@ int rgdesk_up(void *f, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height)
     return 1;
 }
 
+/* glos display's accel line for a loadable family's engine (mga.c's, with no Matrox card): its length; 0, no
+   graphics module linked */
+u32 rgdesk_stat(char *buf, u32 max)
+{
+    if (dev && mod)
+        return (u32)ksnprintf(buf, max, "accel on %s (a loadable module's, rgdesk)\n", dev->name ? dev->name : "?");
+    if (kmod_ops(KMOD_GFX))
+        return (u32)ksnprintf(buf, max, "accel idle (a loadable module's: no desktop on its card)\n");
+    return 0;
+}
+
 void rgdesk_down(void)
 {
     if (dev && dev->sync)

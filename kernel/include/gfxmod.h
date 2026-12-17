@@ -45,5 +45,6 @@ void rgdesk_use(const rg_device *dev, void *fb, u32 phys, u32 fb_bytes, const st
    this screen. 1: rgdesk_dev draws there; 0: the CPU alone. */
 int rgdesk_up(void *fb, u32 phys, u32 pitch, u32 bpp, u32 width, u32 height);
 void rgdesk_down(void);                         /* the screen gone: detached */
+u32 rgdesk_stat(char *buf, u32 max);            /* glos display's accel line for it; 0: no graphics module linked */
 
 #endif
