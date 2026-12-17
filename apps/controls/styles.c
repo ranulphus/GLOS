@@ -7,9 +7,14 @@
  * text and alone (one disabled), shapes (rounded, round: a press outside the circle isn't its), and a panel whose
  * bevel its buttons and spin box inherit; (R1) scaled fonts, GLOS's TrueType faces at a size in pixels: labels in
  * serif, mono italic and sans bold by their styles, one keeping a font of its own (gui_font_scaled), and a panel whose
- * serif font its button and check box inherit. The page's code between its marks is what the page shows
- * (tools/mksnips.py). */
+ * serif font its button and check box inherit; (S6) styles in resource files: a dialog made from a resource's text, a
+ * style section two of its buttons share and each widget's own style lines, its pictures by the names this page gives
+ * them; its widgets join "Properties of" while it is open, where the grid edits their styles as it does the page's
+ * (a wrong colour or size refused with why); Save as Resource writes it as text, reads that back and writes it again:
+ * the same text. The page's code between its marks is what the page shows (tools/mksnips.py). */
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "controls.h"
 
@@ -114,6 +119,152 @@ static struct gui_widget *looked(struct gui_widget *w, int look, int shape, int 
     return w;
 }
 
+/* (S6) A dialog from a resource: its styles as a resource file writes them, a section two buttons share and each
+   widget's own lines; its pictures by the names page_styles gives them (gui_res_picture). */
+static const char dialog_res[] =
+    "object StyledDialog: Dialog\n"
+    "  Title = \"Styled Dialog\"\n"
+    "  style Key\n"
+    "    Font = \"Bold\"\n"
+    "    Colour.Face = \"Mark\"\n"
+    "    Colour.FaceText = \"MarkText\"\n"
+    "  end\n"
+    "  object Body: VBox\n"
+    "    object Heading: Label\n"
+    "      Text = \"A dialog from a resource\"\n"
+    "      Font = \"Scaled Serif Italic 18px\"\n"
+    "    end\n"
+    "    object Sky: VBox\n"
+    "      Height = 44\n"
+    "      Padding = \"6\"\n"
+    "      Picture = \"scene\"\n"
+    "      PictureLayout = Cover\n"
+    "      object Note: Label\n"
+    "        Text = \"Its picture covers it\"\n"
+    "        Colour.FaceText = \"#FFFFFF\"\n"
+    "      end\n"
+    "    end\n"
+    "    object Paper: Field\n"
+    "      Chars = 18\n"
+    "      Text = \"On yellow paper\"\n"
+    "      Border = Sunken\n"
+    "      Colour.Field = \"#FFFFCC\"\n"
+    "      Colour.FieldText = \"#003366\"\n"
+    "    end\n"
+    "    object Keys: HBox\n"
+    "      object Play: Button\n"
+    "        Text = \"&Play\"\n"
+    "        Style = \"Key\"\n"
+    "      end\n"
+    "      object Stop: Button\n"
+    "        Text = \"&Stop\"\n"
+    "        Style = \"Key\"\n"
+    "      end\n"
+    "      object Again: Button\n"
+    "        Text = \"&Again\"\n"
+    "        ButtonLook = Toggle\n"
+    "        Shape = Rounded\n"
+    "        ButtonPictures = \"play\"\n"
+    "      end\n"
+    "    end\n"
+    "    object Buttons: HBox\n"
+    "      Margin = \"0 6 0 0\"\n"
+    "      object Fill: Space\n"
+    "        Grow = 1\n"
+    "      end\n"
+    "      object Ok: Button\n"
+    "        Text = \"OK\"\n"
+    "        Default = true\n"
+    "        Command = 1\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "end\n";
+static struct gui_window *dialog;               /* open, or NULL */
+static int dialog_at;                           /* the page's widgets before the dialog's joined them */
+static struct gui_widget *res_text;             /* the resource's text, as last written */
+
+static void dialog_gone(struct gui_window *w)   /* closed: its widgets off the page's list first */
+{
+    page_drop("styles", dialog_at);
+    dialog = NULL;
+    gui_close_later(w);
+    controls_say("dialog closed");
+}
+
+static void dialog_command(struct gui_window *w, int id)       /* (OK: its Command, 1) */
+{
+    (void)id;
+    dialog_gone(w);
+}
+
+static void dialog_open(void)
+{
+    static const char *const parts[][2] = {     /* its widgets by their names, and as "Properties of" lists them */
+        { "Heading", GUI_N("Dialog's heading") }, { "Sky", GUI_N("Dialog's picture panel") },
+        { "Note", GUI_N("Dialog's note") }, { "Paper", GUI_N("Dialog's field") }, { "Play", GUI_N("Dialog's Play") },
+        { "Stop", GUI_N("Dialog's Stop") }, { "Again", GUI_N("Dialog's toggle") }
+    };
+    char err[120];
+    int i;
+    if (dialog)
+        return;
+    if (!(dialog = gui_load_text(dialog_res, err, sizeof err))) {     /* (refused: its line and why) */
+        controls_status(GUI_T("The resource wasn't read: %s"), err);
+        controls_say("dialog not read: %s", err);
+        return;
+    }
+    dialog->owner = controls_win;
+    dialog->on_command = dialog_command;
+    dialog->on_close = dialog_gone;
+    dialog_at = page_count("styles");
+    for (i = 0; i < (int)(sizeof parts / sizeof parts[0]); i++)
+        if (gui_named(dialog, parts[i][0]))
+            page_add_to("styles", gui_named(dialog, parts[i][0]), parts[i][1]);
+    page_show("styles", dialog_at);             /* (its heading's properties in the grid) */
+    gui_show(dialog, 1);
+    controls_say("dialog open");
+}
+
+static void dialog_save(void)                   /* written, read back, written again: the same? */
+{
+    static char text[4096], again[4096];
+    struct gui_window *w = dialog, *back;
+    char err[120], *c;
+    int n, lines = 0, i, same;
+    if (!w && !(w = gui_load_text(dialog_res, err, sizeof err))) {    /* (closed: as the page's text makes it) */
+        controls_status(GUI_T("The resource wasn't read: %s"), err);
+        return;
+    }
+    n = gui_save(w, text, sizeof text);
+    if (w != dialog)
+        gui_close(w);
+    back = gui_load_text(text, err, sizeof err);
+    same = back && gui_save(back, again, sizeof again) == n && !memcmp(text, again, (size_t)n);
+    if (back)
+        gui_close(back);
+    for (i = 0; i < n; i++)
+        lines += text[i] == '\n';
+    if ((c = malloc((size_t)n + 1)) != NULL) { /* (the code view's from now on) */
+        memcpy(c, text, (size_t)n + 1);
+        gui_code_set(res_text, c, (size_t)n);
+    }
+    controls_status(same ? GUI_T("Saved as a resource: %d lines. Read back and saved again: the same.")
+                         : GUI_T("Saved as a resource: %d lines. Read back and saved again, it differs."), lines);
+    controls_say("saved %d lines, again %s%s", lines, same ? "the same" : "different",
+                 strcmp(text, dialog_res) ? "" : ", as the page's text");
+}
+
+static void resource_on(struct gui_widget *w, int what)
+{
+    if (what != GUI_ON_CLICK)
+        return;
+    if (w->id == 1)
+        dialog_open();
+    else
+        dialog_save();
+}
+
 void page_styles(void)
 {
     static const int layouts[] = { GUI_PIC_TILE, GUI_PIC_CENTRE, GUI_PIC_STRETCH, GUI_PIC_ZOOM, GUI_PIC_COVER };
@@ -138,6 +289,7 @@ void page_styles(void)
 
     row = gui_hbox(live, 6, 0);
     accent = gui_style_new();                   /* colours by role: the theme's accent, whatever the theme */
+    gui_style_name(accent, "Accent");           /* ((S6) its name in a resource, and the grid's Style) */
     gui_style_colour(accent, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
     gui_style_colour(accent, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_MARK_TEXT));
     gui_set_style(page_add(gui_button(row, GUI_T("&Next Roles"), styles_on, 1), GUI_N("Button by roles")), accent);
@@ -207,7 +359,9 @@ void page_styles(void)
     gui_on(gui_check(live, GUI_T("&Transparent"), 1), styles_on, 11);
 
     scene_make();                               /* background pictures: one picture, a panel in each layout, */
+    gui_res_picture("scene", scene, 48, 32);    /* ((S6) its name in a resource) */
     see = gui_style_new();                      /* and a transparent button over each (one style, shared) */
+    gui_style_name(see, "OverPicture");
     gui_style_transparent(see, 1);
     for (i = 0; i < 5; i++) {
         if (i % 3 == 0)
@@ -220,6 +374,8 @@ void page_styles(void)
     gui_style_unref(see);                       /* (the buttons' now) */
 
     icons_make();                               /* buttons' looks: flat, pop-up (the theme's under the pointer), */
+    gui_res_picture("play", play, 16, 16);      /* ((S6) their names in a resource) */
+    gui_res_picture("sun", sun, 20, 20);
     row = gui_hbox(live, 6, 0);                 /* a toggle held in while checked, rounded corners */
     page_add(looked(gui_button(row, GUI_T("Flat"), styles_on, 17), GUI_BTN_FLAT, GUI_SHAPE_RECT, 0, NULL, 0),
              GUI_N("Button flat"));
@@ -262,5 +418,21 @@ void page_styles(void)
     scaled(panel, GUI_FAMILY_SERIF, 16);
     gui_button(panel, GUI_T("Serif Button"), styles_on, 27);
     gui_on(gui_check(panel, GUI_T("Serif check box"), 0), styles_on, 28);
+
+    row = gui_hbox(live, 6, 0);                 /* (S6) styles in a resource: a dialog made from text, and written */
+    page_add(gui_button(row, GUI_T("Dialog from a R&esource"), resource_on, 1), GUI_N("Dialog from a resource"));
+    page_add(gui_button(row, GUI_T("Sa&ve as Resource"), resource_on, 2), GUI_N("Save as resource"));
+    res_text = page_add(gui_code(live), GUI_N("Resource text"));
+    gui_size(res_text, 0, 150);
+    gui_code_style(res_text, GUI_CODE_READONLY);
+    gui_code_zoom(res_text, 0);
+    {
+        size_t n = sizeof dialog_res - 1;       /* (the page's text until it is saved) */
+        char *c = malloc(n + 1);
+        if (c) {
+            memcpy(c, dialog_res, n + 1);
+            gui_code_set(res_text, c, n);
+        }
+    }
 }
 /* CONTROLS: end */

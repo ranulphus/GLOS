@@ -15,6 +15,13 @@ struct gui_widget *page_new(const char *key, const char *title, const char *icon
 /* w one of the page's widgets on show: named after its title (gui_set_name: the grid's Name), in the page's
    "Properties of" list and found by the window's Find. w itself is returned. */
 struct gui_widget *page_add(struct gui_widget *w, const char *title);
+/* (parity plan S6) The same for the page `key` once the pages are made (a widget of another window: its name kept if
+   it has one); its widgets counted; widget k's properties shown; the widgets after the first n taken off its list (the
+   first's properties shown if the one shown went). */
+struct gui_widget *page_add_to(const char *key, struct gui_widget *w, const char *title);
+int page_count(const char *key);
+void page_show(const char *key, int k);
+void page_drop(const char *key, int n);
 /* A widget told the app something (its `on`'s what): said on the status bar, and as a line for the scripts,
    "CONTROLS Name what[ detail]". */
 void page_told(struct gui_widget *w, int what, const char *detail);

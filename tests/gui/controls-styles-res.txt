@@ -1,0 +1,90 @@
+# Controls (apps/controls; docs/v1/toolkit-parity-plan.md 6, step S6): styles in the property grid and in resource
+# files, by keys first. Find "Button with its own colours" (its properties in the grid); Pr&operties of, then Tab: the
+# grid, whose Style group lists its style's properties and whose Colours group (closed) its 32 colours. Its font typed
+# as text, a scaled face in pixels (the button grows with it, live); its border stepped by Space through the choice's
+# words (None, Line, Sunken); a padding of three numbers typed and refused: its field kept over the value, framed in
+# the error colour with the glyph, the reason on the status bar (`refused-padding`), the button as it was; put right
+# (four numbers). The Colours opened at the grid's end: a colour of five digits refused (`refused-colour`), Esc; then
+# #336699, taken. Its Style named Accent, the section Next Roles and Sharing have: it takes their look (`shared`).
+# Then a dialog from a resource's text (Dialog from a Resource, Alt+E): a section two buttons share (Key), a label in
+# a scaled face, a panel with a picture by its name covering it and a white note on it, a field sunken on yellow, a
+# toggle with rounded corners and a picture, a margin over OK (`dialog`). Its widgets join "Properties of" (its heading
+# shown); a click on Controls' status bar gives Controls the keyboard; the heading's font set in the grid redraws the
+# dialog (`dialog-edited`). Save as Resource (Alt+V) writes it, reads that back and writes it again: the same text;
+# the page's Resource text shows what was written (`saved`). The dialog closed by Enter (its widgets off the list);
+# Save again writes the page's own text exactly.
+config display font_smoothing on
+run CONTROLS.EXE styles -today 20261214
+wait "Controls"
+key ctrl+f
+type Button with its own colours
+key enter
+said CONTROLS found ButtonWithItsOwnColours on styles
+key alt+o tab
+key home down down down down down down down down down down down down down down down down
+type Scaled Serif 16px
+key enter
+said CONTROLS set ButtonWithItsOwnColours Font=Scaled Serif 16px
+shot font "Controls"
+key down space
+said CONTROLS set ButtonWithItsOwnColours Border=None
+key space space
+said CONTROLS set ButtonWithItsOwnColours Border=Sunken
+key down
+type 8 2 8
+key enter
+said CONTROLS refused ButtonWithItsOwnColours Padding: Padding is one number or four (left, top, right, bottom), each 0 to 255
+shot refused-padding "Controls"
+key ctrl+a
+type 6 2 6 2
+key enter
+said CONTROLS set ButtonWithItsOwnColours Padding=6 2 6 2
+key end right down
+type #33669
+key enter
+said CONTROLS refused ButtonWithItsOwnColours Colour.Face: Not a colour: #RRGGBB (six hexadecimal digits) or a role's name (Face, FaceText, Field, Mark, Chosen ...)
+shot refused-colour "Controls"
+key esc
+type #336699
+key enter
+said CONTROLS set ButtonWithItsOwnColours Colour.Face=#336699
+shot colour "Controls"
+key home down down down down down down down down down down down down down down down
+type Accent
+key enter
+said CONTROLS set ButtonWithItsOwnColours Style=Accent
+shot shared "Controls"
+key alt+e
+said CONTROLS dialog open
+wait "Styled Dialog"
+shot dialog "Styled Dialog"
+click "Controls" 300 420
+key alt+o tab
+key home down down down down down down down down down down down down down down
+type Scaled Sans Bold 22px
+key enter
+said CONTROLS set Heading Font=Scaled Sans Bold 22px
+shot dialog-edited "Styled Dialog"
+key alt+v
+said CONTROLS saved 58 lines, again the same
+key ctrl+f
+type Resource text
+key enter
+said CONTROLS found ResourceText on styles
+shot saved "Controls"
+click "Styled Dialog" 8 8
+key enter
+said CONTROLS dialog closed
+gone "Styled Dialog"
+click "Controls" 300 420
+key alt+v
+said CONTROLS saved 58 lines, again the same, as the page's text
+key alt+f4
+gone "Controls"
+expect CONTROLS set ButtonWithItsOwnColours Border=Line
+expect CONTROLS set ButtonWithItsOwnColours Padding=6 2 6 2
+expect CONTROLS set Heading Font=Scaled Sans Bold 22px
+expect CONTROLS saved 58 lines, again the same
+expect CONTROLS dialog closed
+expect CONTROLS saved 58 lines, again the same, as the page's text
+expect CONTROLS end

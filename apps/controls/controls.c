@@ -32,7 +32,8 @@ struct controls_snip {
 #define BOTTOM_H 146                    /* the grid's and the code's height, kept as the window grows */
 #define GRID_W   196
 #define PAGES    24
-#define WIDGETS  40                     /* (a page's widgets in its list: the Styles page has 33) */
+#define WIDGETS  48                     /* (a page's widgets in its list: the Styles page has 36, and the dialog
+                                           its resource makes 7 while it is open) */
 
 struct page {
     const char *key, *title;
@@ -123,8 +124,9 @@ static void grid_on(struct gui_widget *w, int what)    /* a property changed in 
     char v[128];
     if (what != GUI_ON_CHANGE || !pr)
         return;
-    if (gui_props_apply(w, x) != 0) {
-        controls_status(GUI_T("%s's %s wasn't changed."), gui_name(x), pr->name);
+    if (gui_props_apply(w, x) != 0) {           /* (refused: the grid gives the value back, marked, the reason on the
+                                                   status bar while it has the keyboard) */
+        controls_say("refused %s %s: %s", gui_name(x), pr->name, gui_wprop_error());
         return;
     }
     if (gui_wprop_get(x, pr->name, v, sizeof v) < 0)
@@ -215,12 +217,20 @@ struct gui_widget *page_new(const char *key, const char *title, const char *icon
     return live;
 }
 
-struct gui_widget *page_add(struct gui_widget *w, const char *title)
+static struct page *page_keyed(const char *key)
 {
-    struct page *p = &pages[npages - 1];
+    int i;
+    for (i = 0; i < npages; i++)
+        if (!strcmp(pages[i].key, key))
+            return &pages[i];
+    return NULL;
+}
+
+static struct gui_widget *add_to(struct page *p, struct gui_widget *w, const char *title, int keep_name)
+{
     char name[32];
     int i, k = 0, up = 1;
-    if (p->n == WIDGETS)
+    if (!p || p->n == WIDGETS)
         return w;
     for (i = 0; title[i] && k < (int)sizeof name - 1; i++) {   /* "Default button": DefaultButton */
         unsigned char c = (unsigned char)title[i];
@@ -232,11 +242,48 @@ struct gui_widget *page_add(struct gui_widget *w, const char *title)
         }
     }
     name[k] = 0;
-    gui_set_name(w, name);
+    if (!keep_name || !gui_name(w)[0])          /* (S6: a resource's widget keeps its own) */
+        gui_set_name(w, name);
     snprintf(p->wtitle[p->n], sizeof p->wtitle[0], "%s", title);
     p->w[p->n++] = w;
     gui_choice_add(p->chooser, GUI_T(title));
     return w;
+}
+
+struct gui_widget *page_add(struct gui_widget *w, const char *title)
+{
+    return add_to(&pages[npages - 1], w, title, 0);
+}
+
+struct gui_widget *page_add_to(const char *key, struct gui_widget *w, const char *title)
+{
+    return add_to(page_keyed(key), w, title, 1);
+}
+
+int page_count(const char *key)
+{
+    struct page *p = page_keyed(key);
+    return p ? p->n : 0;
+}
+
+void page_show(const char *key, int k)
+{
+    struct page *p = page_keyed(key);
+    if (p)
+        choose(p, k);
+}
+
+void page_drop(const char *key, int n)
+{
+    struct page *p = page_keyed(key);
+    int k;
+    if (!p || n < 0 || n >= p->n)
+        return;
+    p->n = n;
+    gui_choice_clear(p->chooser);
+    for (k = 0; k < p->n; k++)
+        gui_choice_add(p->chooser, GUI_T(p->wtitle[k]));
+    choose(p, p->chosen < n ? p->chosen : 0);
 }
 
 static void strip_letter(char *out, const char *in, size_t room)      /* "&Italic": "Italic" */
