@@ -1186,3 +1186,49 @@ sdk/gui/rtext.c, rtfile.c, rtint.h): Write's and the rich-text editor's (R4). Th
   U+FFFD); RTF is R5's. A load replaces the document and clears its undo; a wrong file is refused whole, saying why
   and on which line, and leaves the document as it was.
 - **The window's thread's,** as the widgets are.
+
+## Before GLOS ends (2026-12-17: API 2.39, proposed; the toolkit's side)
+
+GLOS asks every app before it ends (a restart, shutting down, `glos exit`, an update's restart) whether it may, so
+that a restart no longer loses unsaved work: GLOS_EV_QUERY_END (`ask`, `why`), answered with CORE END within 5 s:
+YES, NO, or ASKING and then YES or NO within 5 minutes; GLOS_EV_END_CANCELLED when someone said NO
+(docs/v1/end-session.md, GLOS's). The toolkit's side (sdk/gui/endask.c; include/glos/gui.h after `gui_on_open`) is
+built against a copy of the header's proposed definitions; the kernel's side follows after 2.37 and 2.38.
+
+- **The mark:** `gui_window_modified(w, on)` while a window's document has changes not saved (`w->modified`, the
+  app's to read). It is GLOS's too: GLOS_PROP_WIN_MODIFIED on the GLOS window (an MDI parent's while it or any child
+  of it is marked; told again when a marked child closes, and when GLOS's window is made after the mark), so that an
+  app silent at 5 s with one is taken as ASKING rather than YES, and the task bar may mark its button. Set where the
+  app marks changes today (a title's "*").
+- **The toolkit's answer** (no hook): YES at once with no window marked; else ASKING at once, then once the event is
+  done (the end of `gui_step`'s turn, so its questions turn the loop as any modal dialog does) each marked window,
+  the oldest first, is brought to the front (restored if minimised; an MDI child made the active one) and asked
+  about: "Save changes to NAME before GLOS restarts?" ("shuts down", "leaves for DOS", "restarts to install an
+  update"; "ends" for a reason a later GLOS adds), titled with the app's name (its window's title after the last
+  " - "). Save (the default; only with `gui_window_on_save(w, fn)`, fn 0 when saved) saves it; Don't Save goes on;
+  Cancel, the question's close box, or a save that fails or whose Save As is cancelled answers NO; all asked answers
+  YES. NAME is the title up to its last " - " (an MDI child's whole title), less a "*" at either end.
+- **The app's own answer:** `gui_on_query_end(fn)`: `fn(why)` inside the event returns YES, NO, or ASKING; for
+  ASKING the app asks after the event (`gui_post_command`), with `gui_end_ask(owner, name)` for each document (the
+  same question, owner brought to the front first: GUI_YES Save, the app's to do; GUI_NO; GUI_CANCEL_R; 0 when the
+  asking is over), then `gui_end_reply(answer)`. `fn(0)`: the asking was called off.
+- **Called off:** GLOS_EV_END_CANCELLED for the asking closes the question that is up (`gui_end_ask` gives 0, and the
+  toolkit answers nothing more); an app's own Save As started by Save stays, as an ordinary save. GLOS_EV_END while a
+  question is up ends the app as before (End anyway).
+- **An older GLOS** sends neither event and refuses the property: the app ends as it always has.
+
+What the apps do:
+
+| App | Marked modified | Answers |
+|---|---|---|
+| Notepad | its window, while any tab has changes (as the tabs' "*") | its own (`gui_on_query_end`): each changed tab shown and asked about in turn, as Exit asks; Save As for an Untitled one |
+| Paint | each picture's MDI child, as it is changed (`pic_dirty`) | the toolkit's, File's Save as each picture's save (the picture made the active one) |
+| Sound Recorder | its window, while the take has changes (as its title's "*") | the toolkit's, File's Save as the save |
+| MIDI Studio | its window, while the song has changes | its own: its title doesn't name the song, so `gui_end_ask` with the song's name |
+| Editor (EDIT.EXE, at a terminal: no toolkit) | nothing to mark | from its own loop: YES at once with nothing changed; else ASKING and its question in its screen, "Save changes to NAME before GLOS restarts?" (Yes saves, Save As for a new file; No; Cancel, Esc), its answer sent when given; the asking called off takes the question away |
+
+Controls' MDI letter (a demonstration), the PDF Viewer, Images (its Edit is Paint's) and the rest have no documents to
+lose. Checks: tests/gui/notepad-queryend.txt and paint-queryend.txt (host-only: the shim's `queryend WHY` and
+`endcancel`, its "SHIM END ask=N answer=A" and "SHIM modified N" lines; `nowindow "TITLE"`), and the Editor's
+tests/editapp/queryend.txt (its host test's `queryend`, `endcancel`, `answer`). Loop A's checks come with the kernel's
+side (end-session.md's: the desk suite's Notepad and Restart).
