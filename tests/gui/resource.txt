@@ -3,6 +3,13 @@
 # buttons, a slider, OK and Cancel with their commands): the same picture. The text written back from the loaded
 # dialog is the text it was loaded from; a text with no such class says so, by line. The loaded field's properties
 # as the form designer has them, one set. Esc and Enter press the dialogs' Cancel and OK: their commands.
+# (Parity plan S6) Styles in a resource: a styled dialog made in code (a section two buttons share, a box's padding and
+# face, a label's font a step up and its colour by role, a field's line and padding and its own colour, a panel's
+# raised border and flat bevel, a button's margin, pop-up look and picture by its name, a transparent check box) and
+# the same from text: the same picture; the coded one written is the text, and the text read back and written again
+# is itself; wrong values refused, each by its line and why (a colour, a size in pixels, a section not there, a
+# picture with no such name, a section inside a widget). Every widget lists its style's properties after the common
+# ones (NameField's line, cut at its room).
 run GUITEST.EXE resource
 wait "GUITEST Resources"
 key alt+c
@@ -16,14 +23,35 @@ shot loaded "GUITEST Loaded"
 same coded loaded
 key enter
 gone "GUITEST Loaded"
+key alt+s
+wait "GUITEST Styled Coded"
+shot styled-coded "GUITEST Styled Coded"
+key esc
+gone "GUITEST Styled Coded"
+key alt+y
+wait "GUITEST Styled Loaded"
+shot styled-loaded "GUITEST Styled Loaded"
+same styled-coded styled-loaded
+key enter
+gone "GUITEST Styled Loaded"
 key alt+f4
 gone "GUITEST Resources"
 expect GUI round trip: the same
 expect GUI a bad file: line 2: no such class
+expect GUI styled round trip: the same
+expect GUI styled bad 1: line 3: Colour.Face: Not a colour: #RRGGBB (six hexadecimal digits) or a role's name (Face, FaceText, Field, Mark, Chosen ...)
+expect GUI styled bad 2: line 3: Font: 999px: pixels are 4px to 180px
+expect GUI styled bad 3: line 3: no style section of that name comes before it
+expect GUI styled bad 4: line 3: ButtonPictures: No picture is named tock: the program names its pictures (gui_res_picture)
+expect GUI styled bad 5: line 3: a style section is the window's, before its objects: not in one
 expect GUI resource
 expect GUI GUITEST Coded command 2
 expect GUI loaded; the field named NameField says Ada
-expect GUI NameField is a Field: Chars=16 Text=Ada Mask=false Name=NameField Width=0 Height=0 Grow=0 Enabled=true Visible=true Tip= Id=0 Command=0
+expect GUI NameField is a Field: Chars=16 Text=Ada Mask=false Name=NameField Width=0 Height=0 Grow=0 Enabled=true Visible=true Tip= Id=0 Command=0 Style= Font= Border=Theme Padding=0 Margin=0 Transparent=false Picture= PictureLayout=Tile Bevel=Theme ButtonLook=Theme Shape=Rect ButtonPlace=Beside ButtonPictures= Colour.Face= Colour.FaceText= Colour.Field= Colour.FieldText=
 expect GUI its Text set: Grace; classes: 19
 expect GUI GUITEST Loaded command 1
+expect GUI styled: the coded dialog written: the same
+expect GUI GUITEST Styled Coded command 2
+expect GUI styled loaded; Accent is the window's
+expect GUI GUITEST Styled Loaded command 1
 expect GUI end

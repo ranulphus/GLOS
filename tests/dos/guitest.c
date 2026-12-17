@@ -71,7 +71,9 @@
  *   GUITEST wrap        "GUITEST Wrap" (toolkit 2, C10): the code editor plain and wrapped
  *                       (Notepad's): a long line in rows, the caret moved through them
  *   GUITEST resource    "GUITEST Resources" (toolkit 2, step C9): a dialog made in code and
- *                       the same from a resource file's text; the text written back the same
+ *                       the same from a resource file's text; the text written back the same;
+ *                       (parity plan S6) the same with styles: sections, a widget's own
+ *                       lines, a picture by its name; wrong values refused by line
  *   GUITEST code        "GUITEST Code" (toolkit 2, step C8): the code editor on C (colours,
  *                       marks, a fold, a column typed into, completion, undo, zoom)
  *   GUITEST chat        "GUITEST Chat" (toolkit 2, step C8): a chat view, lines coloured by
@@ -2319,6 +2321,196 @@ static void rs_loaded(struct gui_widget *b, int what)  /* the same from the reso
     gui_show(d, 1);
 }
 
+/* (parity plan S6) Styles in a resource: a section two buttons share, each widget's own lines (a box's padding and
+   face, a label's font and colour by role, a field's border, padding and colour, a panel's raised border and flat
+   bevel, a button's margin, look and picture, a transparent check box), a picture by its name. */
+static const char st_text[] =
+    "object Styled: Dialog\n"
+    "  Title = \"GUITEST Styled Loaded\"\n"
+    "  style Accent\n"
+    "    Font = \"Bold\"\n"
+    "    Colour.Face = \"Mark\"\n"
+    "    Colour.FaceText = \"MarkText\"\n"
+    "  end\n"
+    "  object Body: VBox\n"
+    "    Padding = \"4\"\n"
+    "    Colour.Face = \"#E0E8F0\"\n"
+    "    object Heading: Label\n"
+    "      Text = \"Styles from a resource\"\n"
+    "      Font = \"Theme +1\"\n"
+    "      Colour.FaceText = \"Mark\"\n"
+    "    end\n"
+    "    object Name: Field\n"
+    "      Chars = 16\n"
+    "      Text = \"Ada\"\n"
+    "      Border = Line\n"
+    "      Padding = \"2 1 2 1\"\n"
+    "      Colour.Field = \"#FFFFCC\"\n"
+    "    end\n"
+    "    object Panel: HBox\n"
+    "      Border = Raised\n"
+    "      Padding = \"6 4 6 4\"\n"
+    "      Bevel = Flat\n"
+    "      object One: Button\n"
+    "        Text = \"&One\"\n"
+    "        Style = \"Accent\"\n"
+    "      end\n"
+    "      object Two: Button\n"
+    "        Text = \"&Two\"\n"
+    "        Style = \"Accent\"\n"
+    "      end\n"
+    "      object Three: Button\n"
+    "        Text = \"T&hree\"\n"
+    "        Margin = \"8 0 0 0\"\n"
+    "        ButtonLook = Popup\n"
+    "        ButtonPictures = \"tick\"\n"
+    "      end\n"
+    "    end\n"
+    "    object Glass: Check\n"
+    "      Text = \"&Glass\"\n"
+    "      Transparent = true\n"
+    "    end\n"
+    "    object Buttons: HBox\n"
+    "      object Fill: Space\n"
+    "        Grow = 1\n"
+    "      end\n"
+    "      object Ok: Button\n"
+    "        Text = \"OK\"\n"
+    "        Default = true\n"
+    "        Command = 1\n"
+    "      end\n"
+    "      object Cancel: Button\n"
+    "        Text = \"Cancel\"\n"
+    "        Cancel = true\n"
+    "        Command = 2\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "end\n";
+static unsigned st_tick[12 * 12];
+
+static void st_tick_make(void)                  /* a green tick, 12 by 12, clear round it (GFX_NONE) */
+{
+    int x, y;
+    for (y = 0; y < 12; y++)
+        for (x = 0; x < 12; x++) {
+            int on = (x < 5 && y - 5 >= x - 1 && y - 5 <= x) || (x >= 4 && y + x >= 14 && y + x <= 15);
+            st_tick[y * 12 + x] = on ? 0x228B22 : GFX_NONE;
+        }
+    gui_res_picture("tick", st_tick, 12, 12);
+}
+
+static void st_coded(struct gui_widget *b, int what)   /* the styled dialog made in code */
+{
+    struct gui_window *d;
+    struct gui_widget *body, *w, *panel, *hb, *k;
+    struct gui_style *accent, *s;
+    static char text[4096];
+    (void)b, (void)what;
+    d = gui_window("GUITEST Styled Coded", 0, 0, GUI_W_DIALOG);
+    d->on_command = rs_command;
+    gui_set_name(d->root, "Styled");
+    accent = gui_style_new();                   /* (shared: a section of its name) */
+    gui_style_name(accent, "Accent");
+    gui_style_font(accent, GUI_FONT_BOLD, GUI_SIZE_STEP(0));
+    gui_style_colour(accent, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+    gui_style_colour(accent, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_MARK_TEXT));
+    body = gui_vbox(d->root, -1, -1);
+    gui_set_name(body, "Body");
+    s = gui_own_style(body);
+    gui_style_padding(s, 4, 4, 4, 4);
+    gui_style_colour(s, GLOS_ROLE_FACE, 0xE0E8F0);
+    w = gui_label(body, "Styles from a resource");
+    gui_set_name(w, "Heading");
+    gui_style_font(gui_own_style(w), GUI_FONT_THEME, GUI_SIZE_STEP(1));
+    gui_style_colour(gui_own_style(w), GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+    w = gui_field(body, 16);
+    gui_set_name(w, "Name");
+    gui_set_text(w, "Ada");
+    s = gui_own_style(w);
+    gui_style_border(s, GUI_BORDER_LINE);
+    gui_style_padding(s, 2, 1, 2, 1);
+    gui_style_colour(s, GLOS_ROLE_FIELD, 0xFFFFCC);
+    panel = gui_hbox(body, -1, -1);
+    gui_set_name(panel, "Panel");
+    s = gui_own_style(panel);
+    gui_style_border(s, GUI_BORDER_RAISED);
+    gui_style_padding(s, 6, 4, 6, 4);
+    gui_style_bevel(s, GLOS_BEVEL_FLAT);
+    gui_set_name(w = gui_button(panel, "&One", NULL, 0), "One");
+    gui_set_style(w, accent);
+    gui_set_name(w = gui_button(panel, "&Two", NULL, 0), "Two");
+    gui_set_style(w, accent);
+    gui_style_unref(accent);                    /* (the buttons') */
+    gui_set_name(w = gui_button(panel, "T&hree", NULL, 0), "Three");
+    s = gui_own_style(w);
+    gui_style_margin(s, 8, 0, 0, 0);
+    gui_style_button(s, GUI_BTN_POPUP, GUI_SHAPE_RECT, GUI_PLACE_BESIDE);
+    gui_style_button_pictures(s, st_tick, NULL, NULL, NULL, 12, 12);
+    gui_set_name(w = gui_check(body, "&Glass", 0), "Glass");
+    gui_style_transparent(gui_own_style(w), 1);
+    hb = gui_hbox(body, -1, -1);
+    gui_set_name(hb, "Buttons");
+    gui_set_name(gui_space(hb, 0, 0), "Fill");
+    gui_set_name(k = gui_button(hb, "OK", NULL, 0), "Ok");
+    k->flags |= GUI_DEFAULT, k->cmd = 1;
+    gui_set_name(k = gui_button(hb, "Cancel", NULL, 0), "Cancel");
+    k->flags |= GUI_CANCEL, k->cmd = 2;
+    gui_title(d, "GUITEST Styled Loaded");      /* (written as the loaded one is titled) */
+    gui_save(d, text, sizeof text);
+    gui_title(d, "GUITEST Styled Coded");
+    say("styled: the coded dialog written: %s", strcmp(text, st_text) ? "differs" : "the same", 0);
+    if (strcmp(text, st_text) && getenv("GUITEST_SHOW"))
+        printf("%s", text);
+    gui_show(d, 1);
+}
+
+static void st_loaded(struct gui_widget *b, int what)  /* the same from the resource's text */
+{
+    char err[160];
+    struct gui_window *d = gui_load_text(st_text, err, sizeof err);
+    (void)b, (void)what;
+    if (!d) {
+        say("styled load failed: %s", err, 0);
+        return;
+    }
+    d->on_command = rs_command;
+    say("styled loaded; Accent is %s", gui_style_named(d, "Accent") ? "the window's" : "missing", 0);
+    gui_show(d, 1);
+}
+
+static void st_checks(void)    /* the styled text read back and written again; wrong values refused by line */
+{
+    static const char *const bad[] = {
+        "object X: Dialog\n  object B: Button\n    Colour.Face = \"#E0E8F\"\n  end\nend\n",
+        "object X: Dialog\n  object L: Label\n    Font = \"Bold 999px\"\n  end\nend\n",
+        "object X: Dialog\n  object B: Button\n    Style = \"Nope\"\n  end\nend\n",
+        "object X: Dialog\n  object B: Button\n    ButtonPictures = \"tock\"\n  end\nend\n",
+        "object X: Dialog\n  object B: VBox\n    style S\n    end\n  end\nend\n",
+    };
+    static char back[4096];
+    char err[200];
+    struct gui_window *d = gui_load_text(st_text, err, sizeof err);
+    int i;
+    if (d) {
+        gui_save(d, back, sizeof back);
+        printf("GUI styled round trip: %s\n", strcmp(back, st_text) ? "differs" : "the same");
+        if (strcmp(back, st_text) && getenv("GUITEST_SHOW"))
+            printf("%s", back);
+        gui_close(d);
+    } else {
+        printf("GUI styled round trip: load failed: %s\n", err);
+    }
+    for (i = 0; i < (int)(sizeof bad / sizeof bad[0]); i++) {
+        if ((d = gui_load_text(bad[i], err, sizeof err)) != NULL) {
+            printf("GUI styled bad %d: loaded\n", i + 1);
+            gui_close(d);
+        } else {
+            printf("GUI styled bad %d: %s\n", i + 1, err);
+        }
+    }
+}
+
 static void resource_page(void)
 {
     struct gui_widget *row;
@@ -2343,10 +2535,14 @@ static void resource_page(void)
         if (!gui_load_text(bad, err, sizeof err))
             printf("GUI a bad file: %s\n", err);
     }
-    win = gui_window_at("GUITEST Resources", 360, 0, 260, 90, 0);
+    st_tick_make();                             /* (S6) styles */
+    st_checks();
+    win = gui_window_at("GUITEST Resources", 240, 0, 380, 90, 0);
     row = gui_hbox(win->root, -1, -1);
     gui_button(row, "&Coded", rs_coded, 0);
     gui_button(row, "&Loaded", rs_loaded, 0);
+    gui_button(row, "Coded &Styles", st_coded, 0);
+    gui_button(row, "Loaded St&yles", st_loaded, 0);
     status = gui_status(win);
     gui_show(win, 1);
     say("resource", "", 0);
