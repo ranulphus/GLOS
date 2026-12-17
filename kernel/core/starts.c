@@ -12,6 +12,7 @@
 #include "kmod.h"
 #include "kfile.h"
 #include "kprintf.h"
+#include "panicsave.h"
 #include "sched.h"
 #include "starts.h"
 #include "timer.h"
@@ -55,6 +56,7 @@ static void runner(void *arg)
     while (!kcfg_settled())                     /* (GLOS's own files: after GLOS.CFG's first read) */
         thread_sleep_until(timer_ticks() + 256);
     vm_glos_home(home, sizeof home);
+    panic_save_arm(home);                       /* (UP3: the last start's panic kept; PANIC.DAT ready for this one's) */
     ksnprintf(path, sizeof path, "%s\\STARTS", home);
     n = kfile_read(path, s, 512);
     if (n != 512 || strncmp(s, "GLOS-STARTS ", 12)) {
