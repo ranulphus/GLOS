@@ -342,7 +342,8 @@ static void look_turn(void)
 {
     if (look == L_WAIT && timer_ticks() - first_turn >= LOOK_AFTER)
         look_step(CWL_START);
-    if (look == L_DIR && dir_done) {
+    if (look == L_DIR && dir_done && job == J_NONE) {  /* (REPORT /? next: after a send under way, one job at a
+                                                   time) */
         __asm__ volatile("" ::: "memory");      /* (found[] as the thread left it) */
         look_step(CWL_FOLDER);
     }
