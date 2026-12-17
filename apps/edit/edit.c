@@ -69,6 +69,7 @@ int main(int argc, char **argv)
 {
     static struct ed ed;
     unsigned char ev[GLOS_EV_MAX], b[512];
+    int wait_ms = 50;
     unsigned cols = 80, rows = 25, c2, r2;
     const char *path = 0;
     int i, k, quiet = 0, nano = 0, tabs = 0, set = 0;
@@ -112,9 +113,18 @@ int main(int argc, char **argv)
     if (!nano && glos_setting_get("edit", "shortcuts", v, sizeof v, &set) == 0)
         nano = !strcmp(v, "on");
     ed_settings(&ed, tabs, nano);
+    {                                           /* (2.35: GLOS_EV_TERMINAL comes as keys are typed and as the size
+                                                   changes: waited for, a second at most; before, never sent: the
+                                                   terminal looked at every 50 ms) */
+        struct glos_version gv;
+        memset(&gv, 0, sizeof gv);
+        gv.size = sizeof gv;
+        if (glos_version(&gv) == 0 && (gv.major > 2 || (gv.major == 2 && gv.minor >= 35)))
+            wait_ms = 1000;
+    }
     while (!ed.done && !gone) {
         ed_draw(&ed);
-        glos_event(ev, sizeof ev, 50, 0);       /* (any area's: the clipboard's are taken and left) */
+        glos_event(ev, sizeof ev, wait_ms, 0);  /* (any area's: the clipboard's are taken and left) */
         if (glos_terminal_size(&c2, &r2) == 0 && c2 && r2 && (c2 != cols || r2 != rows)) {
             cols = c2, rows = r2;
             ed_resize(&ed, (int)cols, (int)rows);
