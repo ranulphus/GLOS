@@ -1080,9 +1080,25 @@ build/kmod/$(1).o: $(foreach o,$(subst +, ,$(3)),build/kmod/obj/drv/$(o).c.o) bu
 	$$(Q)ld -m elf_i386 -r -S -o $$@ $$^
 endef
 $(foreach k,$(SND_KMODS),$(eval $(call SND_KMOD,$(word 1,$(subst :, ,$(k))),$(word 2,$(subst :, ,$(k))),$(word 3,$(subst :, ,$(k))),$(shell echo $(word 1,$(subst :, ,$(k))) | tr a-z A-Z))))
-KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
+# The card families' 2D (K5, docs/v1/desktop-2d-plan.md): NAME:ORDER, each RetroGPU's attach and its family's 2D
+# (KMOD_<NAME>_SRCS, DOS-GL's list of its files, built here with the kernel's flags into build/kmod/obj/rgpu: never by
+# RetroGPU's own `make kmod-s3`, which writes into its tree) and GLOS's glue, kernel/gfx/NAME_kmod.c (its struct
+# gfx_mod: start by PCI ids, attach, detach, the engine's limits). Linked when the PC's card is the family's.
+GFX_KMODS := s3:1
+KMOD_S3_SRCS := hal/src/rg/s3_attach.c hal/src/s3/chip.c hal/src/s3/cursor.c hal/src/s3/engine2d.c
+build/kmod/obj/rgpu/%.c.o: $(RETROGPU)/%.c
+	@mkdir -p $(dir $@)
+	$(Q)echo "  KMODCC  $<"
+	$(Q)$(HOST_CC) $(KCFLAGS) -DMGA_GLOS=1 -fno-common -MMD -MP -c -o $@ $<
+build/kmod/obj/gfx/s3_kmod.c.o: KCFLAGS += -DMGA_GLOS=1
+build/kmod/s3.o: $(KMOD_S3_SRCS:%=build/kmod/obj/rgpu/%.o) build/kmod/obj/gfx/s3_kmod.c.o
+	$(Q)echo "  KMODLD  $@"
+	$(Q)ld -m elf_i386 -r -S -o $@ $^
+-include $(KMOD_S3_SRCS:%.c=build/kmod/obj/rgpu/%.c.d)
+KMOD_OBJS := $(foreach k,$(NET_KMODS) $(SND_KMODS) $(GFX_KMODS),build/kmod/$(word 1,$(subst :, ,$(k))).o)
 KMOD_ARGS := $(foreach k,$(NET_KMODS),$(word 1,$(subst :, ,$(k))):net:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
-             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
+             $(foreach k,$(SND_KMODS),$(word 1,$(subst :, ,$(k))):sound:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o) \
+             $(foreach k,$(GFX_KMODS),$(word 1,$(subst :, ,$(k))):gfx:$(word 2,$(subst :, ,$(k))):build/kmod/$(word 1,$(subst :, ,$(k))).o)
 build/kernel/kpack.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list
 	$(Q)python3 tools/mkpack.py pack $@ --exports kernel/kexports.list $(KMOD_ARGS) >/dev/null
 build/kernel/kpack-net.bin: $(KMOD_OBJS) tools/mkpack.py kernel/kexports.list

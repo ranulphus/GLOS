@@ -8497,6 +8497,10 @@ def virge_case(profile, vcard, card, mode):
             time.sleep(0.5)
         log = agent.log()
         checks["family"] = re.search(r"GLOS-DISPLAY own-modes=[1-9]\d* max-pclk=\d+ family=s3", log) is not None
+        # (K5) the s3 module from the drivers' pack, attached to the desktop's screen: the engine draws it
+        m2d = re.search(r"GLOS-DISPLAY 2d engine=(\S+)", log)
+        info += " 2d=%s" % (m2d.group(1) if m2d else "none")
+        checks["2d"] = "GLOS-KMOD linked name=s3 kind=3" in log and m2d is not None and "attach refused" not in log
         checks["set"] = ("GLOS-DISPLAY own %s total=1440x790 pclk=68250" % mode) in log \
             and (" ref=14318 " in log) and ("zoom=%d" % (1280 // w)) in log
         m = re.search(r"hz=(\d+)\.(\d+)", agent.ssh("glos display hz")[1])

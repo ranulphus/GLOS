@@ -2176,7 +2176,12 @@ struct gfx_surface *display_fb(void) { return d.on && !d.held && d.paint != gfx_
    DRAW_GPU describe, as GPU and GLWIN are the desktop's even under a session): NULL without a desktop. */
 struct gfx_surface *display_desktop_fb(void) { return d.on && d.paint != gfx_testcard ? &d.fb : 0; }
 
-void display_sync(void) { mga_display_sync(); }
+void display_sync(void)
+{
+    mga_display_sync();
+    if (d.fb.dev == &rgdesk_dev)                /* (K5: a loadable family's engine, before the CPU reads or writes) */
+        rgdesk_dev.sync(&d.fb);
+}
 
 void display_cursor_image(const u8 *and_mask, const u8 *xor_mask) { mga_cursor_image(and_mask, xor_mask); }
 

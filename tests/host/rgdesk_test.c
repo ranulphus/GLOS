@@ -7,7 +7,9 @@
  * memory (the adapter's), and the same pair in plain memory (the CPU's); random fills, copies within the screen
  * (overlapping), between the card's surfaces, from memory, and 1-bit pictures (clear or transparent), under random
  * clips, at 8, 15, 16 and 32 bits; then every pixel compared. The fake declines some calls (as a family without one
- * of the hooks would), for gfx.c's software to do after a sync. */
+ * of the hooks would), for gfx.c's software to do after a sync. Once more with a ViRGE's limits (gfx_mod's: surfaces
+ * 8-byte aligned, pitches a multiple of 8, coordinates below LIM_COORD), drawing into windows at any pixel (their
+ * starts moved back to the alignment by rgdesk): the fake counts anything it is handed past them. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +23,16 @@ static rg_surface tgt;
 static int cx0, cy0, cx1, cy1, synced = 1;
 static unsigned long calls[6], declines;
 static unsigned rnd = 12345;
+#define LIM_COORD 150                           /* (inside the screen's 203: the right of it the CPU's) */
+static const struct gfx_mod vlim = { sizeof vlim, 0, 0, 8, 8, 4088, LIM_COORD };
+static int limited;                             /* vlim given to rgdesk_use */
+static unsigned long past_limits;               /* the fake handed a surface or a coordinate past them */
+
+static void lim_xy(int x, int y, int w, int h)
+{
+    if (limited && (x < 0 || y < 0 || x + w > LIM_COORD || y + h > LIM_COORD))
+        past_limits++;
+}
 
 static unsigned rn(unsigned n)
 {
@@ -56,31 +68,43 @@ static sw_surf clipped(void)
 
 static void d_target(const rg_surface *s)
 {
+    if (limited && (s->off % 8 || s->pitch_bytes % 8 || s->pitch_bytes > 4088))
+        past_limits++;
     tgt = *s;
     cx0 = 0, cy0 = 0, cx1 = s->width, cy1 = s->height;
 }
-static void d_clip(int a, int b, int c, int d) { cx0 = a, cy0 = b, cx1 = c, cy1 = d; }
+static void d_clip(int a, int b, int c, int d)
+{
+    lim_xy(a, b, c - a, d - b);
+    cx0 = a, cy0 = b, cx1 = c, cy1 = d;
+}
 static void d_fill(int x, int y, int w, int h, uint32_t px)
 {
     sw_surf s = clipped();
+    lim_xy(x, y, w, h);
     calls[0]++;
     sw_fill(&s, x, y, w, h, px);
 }
 static void d_copy(int sx, int sy, int dx, int dy, int w, int h)
 {
     sw_surf s = clipped(), src = sw_of(&tgt);
+    lim_xy(sx, sy, w, h), lim_xy(dx, dy, w, h);
     calls[1]++;
     sw_copy(&s, dx, dy, &src, sx, sy, w, h);
 }
 static void d_copy_from(const rg_surface *from, int sx, int sy, int dx, int dy, int w, int h)
 {
     sw_surf s = clipped(), src = sw_of(from);
+    if (limited && (from->off % 8 || from->pitch_bytes % 8))
+        past_limits++;
+    lim_xy(sx, sy, w, h), lim_xy(dx, dy, w, h);
     calls[2]++;
     sw_copy(&s, dx, dy, &src, sx, sy, w, h);
 }
 static void d_image(int x, int y, int w, int h, const void *px, int stride)
 {
     sw_surf s = clipped();
+    lim_xy(x, y, w, h);
     calls[3]++;
     sw_image(&s, x, y, w, h, px, stride);
 }
@@ -90,6 +114,7 @@ static rg_device fake;
 static void d_mono(int x, int y, int w, int h, const uint8_t *bits, int stride, uint32_t fg, uint32_t bg, int flags)
 {
     sw_surf s = clipped();
+    lim_xy(x, y, w, h);
     calls[4]++;
     if ((flags & RG_MONO_TRANSPARENT) && (fake.flags & RG_DEV_NO_MONO_TRANSPARENT))
         transparent_while_refused++;
@@ -141,16 +166,19 @@ static int compare(const char *what, const char *fmt, const struct gfx_surface *
     return 0;
 }
 
-static int run(int fi, unsigned decline)
+static int run(int fi, unsigned decline, int lim)
 {
     const struct gfx_fmt *f = fmts[fi];
     int bytes = f->bpp / 8, W = 203, H = 97, OW = 61, OH = 45, i;
     unsigned pitch = (unsigned)((W + 8) * bytes), opitch = (unsigned)((OW + 2) * bytes);   /* (padded by whole pixels:
                                                    a 24-bit pitch a multiple of three, as a card's is) */
-    struct gfx_surface cs, co, es, eo, mem;
+    struct gfx_surface cs, co, es, eo, mem, cw, ew;
     uint8_t *cpix, *opix, *mpix;
     unsigned char bits[16 * 40];
 
+    if (lim)                                    /* (whole pixels and the engine's 8: a multiple of 24 bytes) */
+        pitch = (pitch + 23) / 24 * 24, opitch = (opitch + 23) / 24 * 24;
+    limited = lim;
     vram_bytes = pitch * (unsigned)H + 64 + opitch * (unsigned)OH;
     vram = calloc(1, vram_bytes);
     cpix = calloc(1, pitch * (unsigned)H), opix = calloc(1, opitch * (unsigned)OH);
@@ -169,11 +197,18 @@ static int run(int fi, unsigned decline)
     gfx_init(&eo, vram + pitch * (unsigned)H + 64, OW, OH, opitch, f);
     gfx_init(&mem, mpix, 80, 50, (unsigned)(80 * bytes), f);
     es.dev = eo.dev = &rgdesk_dev;
-    rgdesk_use(&fake, vram, vram_bytes);
+    rgdesk_use(&fake, vram, 0x10000000u, vram_bytes, lim ? &vlim : 0);
 
     for (i = 0; i < 4000; i++) {
         int x, y, w, h, sx = 0, sy = 0, op = (int)rn(7), off = rn(5) == 0;
         struct gfx_surface *c = off ? &co : &cs, *e = off ? &eo : &es;
+        if (lim && !off && rn(2)) {             /* (a window at any pixel of the screen: its start not aligned) */
+            int ox = (int)rn(13), oy = (int)rn(9);
+            gfx_init(&cw, cpix + (unsigned)oy * pitch + (unsigned)(ox * bytes), W - ox, H - oy, pitch, f);
+            gfx_init(&ew, vram + (unsigned)oy * pitch + (unsigned)(ox * bytes), W - ox, H - oy, pitch, f);
+            ew.dev = &rgdesk_dev;
+            c = &cw, e = &ew;
+        }
         unsigned rgb = rn(0x1000000);
         maybe_decline(decline);
         if (rn(3) == 0) {                       /* (a clip, the same on both) */
@@ -195,9 +230,9 @@ static int run(int fi, unsigned decline)
         case 3:                                 /* between the card's two surfaces */
             sx = (int)rn(70) - 5, sy = (int)rn(50) - 5;
             if (off)
-                gfx_blit(&co, x, y, &cs, sx, sy, w, h), gfx_blit(&eo, x, y, &es, sx, sy, w, h);
+                gfx_blit(&co, x, y, c == &cw ? &cw : &cs, sx, sy, w, h), gfx_blit(&eo, x, y, e == &ew ? &ew : &es, sx, sy, w, h);
             else
-                gfx_blit(&cs, x, y, &co, sx, sy, w, h), gfx_blit(&es, x, y, &eo, sx, sy, w, h);
+                gfx_blit(c, x, y, &co, sx, sy, w, h), gfx_blit(e, x, y, &eo, sx, sy, w, h);
             break;
         case 4:                                 /* from memory */
             sx = (int)rn(90) - 5, sy = (int)rn(60) - 5;
@@ -219,7 +254,8 @@ static int run(int fi, unsigned decline)
     rgdesk_dev.sync(&es);
     if (compare("screen", names[fi], &cs, &es) || compare("beside it", names[fi], &co, &eo))
         return 1;
-    rgdesk_use(0, 0, 0);
+    rgdesk_use(0, 0, 0, 0, 0);
+    limited = 0;
     free(vram), free(cpix), free(opix), free(mpix);
     return 0;
 }
@@ -233,10 +269,11 @@ int main(void)
     for (fi = 0; fi < 5; fi++) {
         memcpy(before, calls, sizeof before);
         fake.flags = 0;
-        fail |= run(fi, 0);
-        fail |= run(fi, 7);
-        fake.flags = RG_DEV_NO_MONO_TRANSPARENT;   /* (a ViRGE's: the CPU draws transparent ones) */
-        fail |= run(fi, 0);
+        fail |= run(fi, 0, 0);
+        fail |= run(fi, 7, 0);
+        fail |= run(fi, 0, 1);                  /* (a ViRGE's limits: windows at any pixel) */
+        fake.flags = RG_DEV_NO_MONO_TRANSPARENT;   /* (a family whose transparent ones the CPU draws) */
+        fail |= run(fi, 0, 0);
         if (calls[0] == before[0] || calls[1] == before[1] || calls[2] == before[2] || calls[3] == before[3] ||
             calls[4] == before[4]) {
             printf("rgdesk_test: FAIL at %s bits: a hook never used (fill %lu copy %lu from %lu image %lu mono %lu)\n",
@@ -244,6 +281,10 @@ int main(void)
                    calls[4] - before[4]);
             fail = 1;
         }
+    }
+    if (past_limits) {
+        printf("rgdesk_test: FAIL %lu surfaces or coordinates past the module's limits sent to the device\n", past_limits);
+        fail = 1;
     }
     if (transparent_while_refused) {
         printf("rgdesk_test: FAIL %lu transparent monos sent to a device that refuses them\n", transparent_while_refused);
