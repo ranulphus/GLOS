@@ -54,7 +54,8 @@ release folder from a build and signs it (the key offline, as pkg.py's).
   release that changes the kernel and two apps downloads three files), `status`, `install` (at the next start),
   `cancel`.
 - **The service** (U4): checks once a day when the network is up, downloads in the background, then says "GLOS 1.3.0
-  is ready: restart to install" (a notification and the tray: the Desktop session's part).
+  is ready: restart to install" (a notification and the tray: the Desktop session's part; as built, "As built: the
+  desktop's side, updates").
 - **Installing at the start**, before any program runs: each staged file checked again against the manifest, the
   one it replaces renamed to `*.OLD` in `C:\GLOS\UPDATE\PREVIOUS\`, the new one renamed into place (renames, no copies:
   a power cut leaves the old or the new file, never half of one). The kernel goes in as GLOSK.NEW for one start
@@ -224,6 +225,87 @@ note, and **send** it, so it is never run blind and keeps today's behaviour.
 - **Owed**: a Loop A case (REPORTS's scripts on GLOS with REPORT's `/URL` at the suite's own receiver, as the apps
   suite's report case does; the desktop's ask and always with CRASHME, its start's look after a panic and with an
   empty CRASH folder (no REPORT run): the plan's UP3 check), with which REPORTS joins SHARED_APPS.
+
+## As built: the desktop's side, updates (2026-12-17)
+
+Branch `upd-tray` (the Desktop session's). "GLOS 1.3.0 is ready: restart to install" on the PC's own screen: UPDATE
+(apps/update, GLOS's: its SERVICE checks daily and downloads) stages a release and names it in UPDATE\PENDING.TXT,
+the next start installs it (kernel/core/update.c); the desktop says so, and restarts the PC when asked.
+
+- **How the desktop learns of it** (kernel/wm/deskupd.c; its words kernel/wm/updwords.c, tested on the host by
+  tests/host/updwords_test.c): it looks at GLOS's UPDATE folder by a thread of its own, the desktop never waiting on
+  a disk: three seconds after its first turn, at once on the update service's notification, else once a minute. A
+  look reads PENDING.TXT (`GLOS-PENDING 1`, a version of letters, digits and `. - _ +`, no `..`), the staged
+  release's MANIFEST.TXT's `notes:` when PENDING.TXT names another version (its first kilobyte), INSTALLED.TXT,
+  KEEP.TXT and FAILED.TXT until no kernel is on its trial, and TOLD.TXT once; a PC that has never had an update
+  reads one missing file a minute. GLOS's folder on a drive of the file system's own alone (a BIOS disk's would go
+  through DOS, a game's machine waiting for it): elsewhere it is never looked at (`GLOS-DESK update look off
+  why=folder-not-native`), and the service's notification is shown as the service made it.
+- **The update service's notification**: api2shell.c's NOTIFY asks desk_update_heard (desk.h) first; from
+  UPDATE.EXE in GLOS's folder and titled "GLOS V is ready" (apps/update's SERVICE's words), it is the desktop's
+  signal to look now (`GLOS-DESK update heard V`) and is never shown: the desktop's own notice, whose Restart asks
+  first, is in its place. The app has its handle as usual, and no event ever comes for it (the service's own
+  "Restart now", which runs glos reboot unasked, is never pressed). Any other notification is shown as it is.
+- **Each notice once**: UPDATE\TOLD.TXT (`GLOS-TOLD 1`, then `ready:`, `installed:`, `failed:`, the versions said;
+  UPDATE is the PC's own: no release touches it), written by the look before the desktop says it.
+- **The tray's icon**, there while an update is staged: the glyph set's "download" (Font Awesome's, sdk/gui/glyphs.c)
+  as one of GLOS's one-bit tray pictures (trayart.h), its tooltip "GLOS V is ready: restart to install". A press
+  (or the right button): its menu, **Restart to install GLOS V**, **What's new...** (when the release has notes: they
+  are shown as a notice, "What's new in GLOS V", for 20 seconds: one line, the manifest's), **Later**. Twice: the
+  Control Panel's Updates page.
+- **The notice** (`GLOS-DESK update ready V`): "GLOS V is ready", "Restart to install it now, or later from its icon
+  on the task bar.", a **Restart** button; 15 seconds. **A notice's one button** (deskshell.c's
+  deskshell_note_act, for any of GLOS's own notices: its words, and the work its press does on the desktop's thread
+  with the manager locked; four such may wait at once, a fifth has no button); its close box and its time running
+  out do nothing. Apps' notifications had two buttons already (the API's).
+- **Restart** (the menu's or the notice's; `GLOS-DESK update restart V`): programs open (an app's own window with a
+  button on the task bar, shown or minimised; a program once, whatever its windows), a pop-up at the icon asks first:
+  "Restart to install GLOS V?", "These programs will be closed:", three of their titles and "and N more", **Restart
+  now**, **Cancel** (`GLOS-DESK update restart asked programs=N`). None open, at once. Then `glos reboot`, a line of
+  GLOS's shell (shsess_exec), the line the Start menu's Restart the PC runs: sshd.c refuses it while a DOS job runs
+  or waits (a notice: "A DOS program is running or waiting to run: end it, then restart."; `GLOS-DESK update restart
+  refused code=N`), else the apps are asked to end (GLOS_EV_END; five seconds, fifteen at most) and the PC restarts,
+  its start installing the update. GLOS has no check of unsaved work anywhere (the Start menu's Restart asks
+  nothing; a toolkit app ends at GLOS_EV_END without asking, sdk/gui/core.c): the pop-up naming the programs is the
+  check there is.
+- **After a restart**: installed and kept, "GLOS updated", "GLOS was updated to V." (`GLOS-DESK update installed
+  V`); while its kernel is on its trial (KEEP.TXT) nothing yet: a minute's look says it once the kernel is kept.
+  Put back, "Update put back", "The update to V didn't start, so GLOS went back to W (WHY)." (`GLOS-DESK update
+  failed V back=W`), WHY FAILED.TXT's `why:` (left out when the words don't fit a notice's 128 bytes), W its `back:`
+  (roll_back writes none yet: GLOS's to add) or this kernel's build (git describe); never said once an install has
+  followed it (INSTALLED.TXT there: FAILED.TXT is left by a later install).
+- **The Control Panel's Updates page**: a line under the update settings, from UPDATE's own files read by the
+  Control Panel (gui_fopen) every three seconds while the page is shown: "GLOS V is ready: restart to install it."
+  with **Restart...**; else "The update to V didn't start: GLOS went back to W." and "Why: WHY." on a line of its
+  own (W as the desktop's); "The last update installed GLOS V."; "No update is waiting to be installed." (`CONTROL update ready V|failed V|installed V|none`).
+  Not UPDATE STATUS: it names no version for PENDING.TXT, lists the installed releases' folders as staged (their
+  STAGED.TXT stays), and is a DOS program to run each time. Restart... asks (Yes, No: "The programs that are open are
+  closed first"), then runs glos reboot as a GLOS_RUN_SHELL job, as the Start menu does (FILES's files_shell); a
+  refusal is said in GLOS's words (`CONTROL update restart V`, `... refused: WORDS`). "Last checked" isn't there:
+  nothing on the disk says when the service last checked (owed: GLOS's).
+- **The host's shim** (tests/host/glosshim.c): a script's `update staged V | none | failed V [W] | installed V`
+  (before its run too) writes GLOS's UPDATE folder in the drives as UPDATE and the start leave it; `glos reboot`, a
+  line of the shell, is made up ("SHIM GLOS reboot", its end 0.3 s on), refused after `reboot busy` with sshd.c's
+  words (`reboot ok` again).
+- **Tests**: tests/host/updwords_test.c (host-test: the files read, TOLD.TXT made and read again, what is news step
+  by step from staged to kept to put back, a failure after an install never said, the words within their room, the
+  service's notification and no other, glos reboot's refusal, when to look); GUI scripts, host-only:
+  control-update-ready.txt (staged: the line, Restart... asked, No, Yes and glos reboot; refused, the message) and
+  control-update-states.txt (put back, installed, none, staged, read again while shown). Pictures changed (against
+  the branch's base, every Control Panel script at 8, 16 and 32 bits: 168 the same): the Updates page's ten, its
+  Updates group's new line ("No update is waiting to be installed." where the drives have no UPDATE folder):
+  control-updates' nine and control-report's one (no other app's code changed). The desktop's (kernel-drawn) icon, notice and
+  pop-up have no host pictures: Loop A's (owed).
+- **The kernel's image**: 737 -> 739 of its 768 pages (`__kernel_end` c03e1000 -> c03e3000): +8,928 bytes of code
+  and words (deskupd.c 3.7 KB, updwords.c 4.3 KB, the rest deskshell.c's button and desktray.c's icon), +1 KB of
+  statics (a look's results, the version and notes kept, four notices' buttons); TOLD.TXT's and a manifest's text
+  in a kilobyte of the heap, only while a look runs.
+- **Owed**: a Loop A case (a release staged by hand in UPDATE on a native PC: the icon, the notice, Restart with
+  Notepad open, the start after it with its install and its notice; and the service's notification taken); from GLOS:
+  `back: W` in FAILED.TXT (roll_back knows its own build), a record of the last check for "Last checked", the
+  service's own Restart now (unused now: it can go, or stay), not staging again a release whose kernel was put back
+  (it is said once; the service would download it again the next day), and a word if SERVICE's notification's title
+  changes (desk_update_heard knows it by "GLOS V is ready").
 
 ## 6. The server's program
 
