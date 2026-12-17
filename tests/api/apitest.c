@@ -2006,6 +2006,9 @@ static void drives_case(void)
     static struct glos_sys_drive dr[40];
     static struct glos_sys_open op[96];
     unsigned len = 0, n = 0, k, c_ok = 0, bad = 0, seen = 0, n2 = 0, letters = 0, seen_after = 0;
+    unsigned c_writes = 0, c_wkb = 0, c_reads = 0, c_errors = 0, wrote = 0;
+    static char block[8192];
+    struct glos_sys_memory m;
     int r, r2, f;
     glos_handle w;
     r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
@@ -2015,6 +2018,8 @@ static void drives_case(void)
             || d->kind < GLOS_DRIVE_FLOPPY || d->kind > GLOS_DRIVE_RAM || d->label[sizeof d->label - 1]
             || d->device[sizeof d->device - 1] || ((d->flags & GLOS_DRVS_EJECTABLE) && !(d->flags & GLOS_DRVS_REMOVABLE)))
             bad++;
+        if (d->letter == 'C')
+            c_writes = d->writes, c_wkb = d->write_kb, c_reads = d->reads, c_errors = d->errors;
         if (d->letter == 'C')
             c_ok = d->kind == GLOS_DRIVE_HARD && (d->flags & GLOS_DRVS_MOUNTED) && !(d->flags & GLOS_DRVS_REMOVABLE)
                    && d->total_kb && d->total_kb != 0xFFFFFFFFu && (d->bus == GLOS_BUS_IDE || d->bus == GLOS_BUS_BIOS);
@@ -2028,14 +2033,29 @@ static void drives_case(void)
         if (op[k].size == sizeof op[k] && op[k].drive == 'C' && strstr(op[k].path, "HELD.TXT")
             && (op[k].mode & GLOS_OPEN_WRITE) && op[k].holder[sizeof op[k].holder - 1] == 0)
             seen++;
-    if (f >= 0)
+    memset(block, 'd', sizeof block);
+    if (f >= 0) {
+        wrote = (unsigned)write(f, block, sizeof block);
         close(f);
+    }
     r2 = glos_sys_stat(GLOS_STAT_OPEN_FILES, op, sizeof op, &len, &n2);
     for (k = 0; r2 == 0 && k < n2; k++)
         if (strstr(op[k].path, "HELD.TXT"))
             seen_after++;
     check("sys-open-files", f >= 0 && r == 0 && seen == 1 && r2 == 0 && seen_after == 0,
           "open=%d r=%d count=%u seen=%u after=%d/%u", f, r, n, seen, r2, seen_after);
+    /* (2.38) C:'s counters: the 8 KB written (its data sectors go out by the close at the latest) */
+    r = glos_sys_stat(GLOS_STAT_DRIVES, dr, sizeof dr, &len, &n);
+    for (k = 0, seen = 0; r == 0 && k < n; k++)
+        if (dr[k].letter == 'C')
+            seen = 1, n2 = k;
+    memset(&m, 0, sizeof m);
+    r2 = glos_sys_stat(GLOS_STAT_MEMORY, &m, sizeof m, &len, &k);
+    check("sys-drive-counts", r == 0 && seen && wrote == sizeof block && dr[n2].writes - c_writes >= 1
+          && dr[n2].write_kb - c_wkb >= 8 && dr[n2].reads >= c_reads && dr[n2].reads && dr[n2].errors == c_errors
+          && r2 == 0 && m.size == sizeof m, "writes=%u+%u kb=%u+%u reads=%u errors=%u cache_writes=%u wrote=%u r=%d/%d",
+          c_writes, seen ? dr[n2].writes - c_writes : 0, c_wkb, seen ? dr[n2].write_kb - c_wkb : 0,
+          seen ? dr[n2].reads : 0, seen ? dr[n2].errors : 0, m.cache_writes, wrote, r, r2);
     r = glos_fs_drive(GLOS_DRIVE_EJECT, 'C', 0, &letters);
     r2 = glos_fs_drive(GLOS_DRIVE_MOUNT, 0, 99, &letters);
     w = glos_fs_watch("*:");

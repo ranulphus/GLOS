@@ -207,6 +207,8 @@ struct nvol {
     struct bi_disk geo;
     struct kmutex mx;                           /* its fsv calls, one thread's at a time (N6a: the system VM's,
                                                    the native machines', DISK's) */
+    u32 reads, writes, errors;                  /* (2.38, DRIVES) its sectors asked of its device (c_read, c_write) */
+    u64 rd_sec, wr_sec;
 };
 
 static void nv_lock(void *ctx) { kmutex_lock(&((struct nvol *)ctx)->mx); }
@@ -395,7 +397,19 @@ static int rw_off_vm(struct nvol *n, int write, unsigned long lba, unsigned char
     return o.r;
 }
 
-static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
+/* (2.38) DRIVES' counters: a volume's calls to its device and their sectors, every caller's (DOS's, GLOS's own). */
+static int counted(struct nvol *n, int write, unsigned count, int r)
+{
+    if (write)
+        n->writes++, n->wr_sec += count;
+    else
+        n->reads++, n->rd_sec += count;
+    if (r)
+        n->errors++;
+    return r;
+}
+
+static int c_read1(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
 {
     struct nvol *n = ctx;
 
@@ -409,7 +423,12 @@ static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned cou
     return rw_here(n, 0, lba, buf, count);
 }
 
-static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
+static int c_read(void *ctx, unsigned long lba, unsigned char *buf, unsigned count)
+{
+    return counted(ctx, 0, count, c_read1(ctx, lba, buf, count));
+}
+
+static int c_write1(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
 {
     struct nvol *n = ctx;
 
@@ -425,6 +444,11 @@ static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsig
         return 1;
     }
     return rw_here(n, 1, lba, (unsigned char *)buf, count);
+}
+
+static int c_write(void *ctx, unsigned long lba, const unsigned char *buf, unsigned count)
+{
+    return counted(ctx, 1, count, c_write1(ctx, lba, buf, count));
 }
 
 static unsigned long c_now(void *ctx)
@@ -2090,6 +2114,9 @@ static unsigned vol_handles(const struct fsv_vol *v)
 static void drive_sizes(struct glos_sys_drive *d, const struct fsv_vol *v)
 {
     const struct fat_vol *fv = &v->fat;
+    const struct nvol *nv = (const struct nvol *)v;
+    d->reads = nv->reads, d->writes = nv->writes, d->errors = nv->errors;
+    d->read_kb = (unsigned)(nv->rd_sec >> 1), d->write_kb = (unsigned)(nv->wr_sec >> 1);
     d->total_kb = (unsigned)(fv->clusters * fv->spc / 2);
     d->free_kb = fv->free_count == 0xFFFFFFFFUL ? 0xFFFFFFFFu : (unsigned)(fv->free_count * fv->spc / 2);
     memcpy(d->label, fv->label, sizeof d->label);

@@ -667,7 +667,13 @@ Each area below lists its calls, its handles' properties, and its events. "(new)
   mixer's period in the mixer's frames, its sample size, and its frames written but not played yet. `GLOS_STAT_GPU` (12): one `struct glos_sys_gpu`: the card lock's holder (an app, the
   kernel's HAL, nobody) and for how long, who had it last, apps waiting, turns, the watchdog's faults, limit overruns
   and hangs, its limit, how many apps asked for the card, and every holder's time all told (the card's busy share).
-  Tests: APITEST's sys-stat-k2.
+  DRIVES' `struct glos_sys_drive` grows at its end (the Task Manager's disk part: DOS's reads and writes by drive):
+  `reads` and `writes` (the calls asked of its device, everybody's: DOS programs', apps', GLOS's own), `read_kb` and
+  `write_kb` (their sectors), `errors` (the calls that failed), since GLOS started (a USB disk's: since it was mounted);
+  asked, not necessarily the device's own work (the disk cache, a stick's read-ahead); 0 for a CD drive and an
+  unmounted disk. MEMORY's `struct glos_sys_memory` grows by `cache_writes`, the disk cache's writes (it writes
+  through: each goes to the disk at once). Tests: APITEST's sys-stat-k2 and sys-drive-counts (C:'s writes and
+  write_kb grown by an 8 KB file's, no new errors).
 
 ### 0Ch SETTINGS
 

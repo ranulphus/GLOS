@@ -2717,6 +2717,8 @@ struct glos_sys_memory {
     unsigned dos_kb;            /* DOS programs': the native machines' and the system VM's sessions' (DPMI, XMS, EMS) */
     unsigned apps_kb;           /* GLOS apps' (their own memory, their windows' pixels) */
     unsigned cache_hits, cache_misses;  /* the disk cache's reads found and not found, since GLOS started */
+    unsigned cache_writes;      /* 2.38: the disk cache's writes since GLOS started (each goes to the disk at once,
+                                   and what it holds of those sectors is the written data from then on) */
 };
 
 struct glos_sys_pci {
@@ -2830,6 +2832,12 @@ struct glos_sys_drive {
     unsigned total_kb, free_kb; /* FFFFFFFFh: not known without reading the disk */
     char label[12];             /* its volume's label, "" none or not known */
     char device[16];            /* the device it is on, as DEVICE_LIST names it ("usb1:2", "00:1f.1"); "" not known */
+    /* 2.38: what has been asked of its device, everybody's (DOS programs', apps', GLOS's own), since GLOS started (a
+       USB disk's: since it was mounted). Asked, not necessarily the device's own work: the disk cache may hold
+       a fixed disk's sectors, a stick's read-ahead its next ones. A CD drive's, and an unmounted disk's, are 0. */
+    unsigned reads, writes;     /* calls */
+    unsigned read_kb, write_kb; /* their sectors, in KB */
+    unsigned errors;            /* the calls that failed */
 };
 #define GLOS_BUS_BIOS   0       /* the BIOS's disk calls (a floppy, a disk GLOS has no driver for) */
 #define GLOS_BUS_IDE    1       /* GLOS's IDE/ATA driver (ATAPI CD drives too) */

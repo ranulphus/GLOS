@@ -110,6 +110,7 @@ static struct {
     struct hent *hist;                          /* count mode */
     u8 *vbuf;                                   /* verify mode: the cache's answer, to compare */
     u32 hits, misses, hit_sectors, miss_sectors, write_sectors, fills, drops, reclaims, mismatches, calls;
+    u32 writes;                                 /* (2.38, MEMORY's cache_writes) the write calls write_sectors counts */
     u32 ide_calls;                              /* (of calls) GLOS's IDE driver's */
     u32 hist_sectors, hist_distinct, hist_lost;
 } c;
@@ -386,7 +387,7 @@ int cache_kwrite(u32 dl, struct ata_dev *dev, u32 lba, u32 n, const u8 *buf)
         return r;
     if (d) {
         keep_p(d->idx, lba, n, buf, gen);
-        c.write_sectors += n;
+        c.write_sectors += n, c.writes++;
     }
     return 0;
 }
@@ -1026,7 +1027,7 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
             e = ide_io(q.d, q.lba, q.n, q.buf, &done, 1);
             if (!e) {
                 keep(q.d->idx, q.lba, q.n, q.buf, gen);
-                c.write_sectors += q.n;
+                c.write_sectors += q.n, c.writes++;
             }
             result(&q, cr, e & 0xFF, done);
             return 1;
@@ -1038,7 +1039,7 @@ int cache_int13(struct trapframe *from, struct rmregs *cr, int kind)
             if (q.ah == 0x03)
                 learn_w(q.d, cr->eax & 0xFF, q.n);
             keep(q.d->idx, q.lba, q.n, q.buf, gen);
-            c.write_sectors += q.n;
+            c.write_sectors += q.n, c.writes++;
         }
         return 1;
     }
@@ -1302,6 +1303,8 @@ void cache_resident(u32 buf)
 u32 cache_kb(void) { return c.frames * 4; }
 
 void cache_counts(u32 *hits, u32 *misses) { *hits = c.hits, *misses = c.misses; }       /* (2.33: reads) */
+
+u32 cache_writes(void) { return c.writes; }                     /* (2.38: MEMORY's cache_writes) */
 
 u32 cache_stat(char *b, u32 max)
 {

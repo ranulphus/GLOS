@@ -129,6 +129,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
             ems_vm_figures(&ems_total, &ems_free);
             m->dos_kb = vm_kb + xms_kb + (ems_total - ems_free) * 16 + ndm_held_kb();
             cache_counts(&m->cache_hits, &m->cache_misses);
+            m->cache_writes = cache_writes();
         }
         r = give(tf, &q, size, b, sizeof *m, sizeof *m);
         break;
