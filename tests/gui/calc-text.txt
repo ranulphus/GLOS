@@ -1,0 +1,24 @@
+# The Calculator at each text size (the parity plan's S7): the display in Mono two steps larger than the theme's text
+# (18 pixels at the normal size, 22 at the large, 14 at the small), as tall as that font, the window fitted to it as
+# the size changes under the app (GLOS_EV_THEME); "Cannot divide by zero" a step smaller to fit, at each size; and at
+# the normal size again the first picture.
+run CALC.EXE -n
+wait "Calculator"
+shot normal "Calculator"
+text large
+shot large "Calculator"
+type 1/0=
+shot large-error "Calculator"
+key esc
+text small
+shot small "Calculator"
+type 1/0=
+shot small-error "Calculator"
+key esc
+text normal
+shot normal-again "Calculator"
+same normal normal-again
+key alt+f4
+gone "Calculator"
+expect CALC = error
+expect CALC end

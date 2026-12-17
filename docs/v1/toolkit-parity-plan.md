@@ -4223,3 +4223,170 @@ resstyle.o is 12.9 KB, reswrite.o 4.9, resgrid.o 1.3, stylenew.o 64 bytes.
 - **The grid's narrow name column** in Controls cuts the longer names (ButtonPictures, Colour.FaceText): the line
   between the columns is dragged wider, as before.
 - **No Loop A** was run (the task's rule): controls-styles-res.txt and resource.txt natively are owed to the gate.
+
+## As built (S7, 2026-12-17)
+
+Step S7 on branch about-s7 (from gate10: main with S4, G4, V4, M2, M3, M6, R1, R2, B4 and 2.39's proposed end-session
+side; S5 and S6 not yet built), a commit each for the toolkit, the Calculator, the other apps, and this section. With it
+a standard Help menu, not in the plan (asked for with this step: WinForms has none, and GLOS's apps each made one by
+hand, About alone).
+
+**The API** (include/glos/gui.h; exports.list 1.0 by `mkshlib.py --append-exports`, 620 slots, was 618; imports.list
+by `--append-imports`, 110, was 108; abi.txt by `--write-abi`; `mkshlib.py --check` PASS):
+
+| Call or structure | Rule (shared-toolkit-plan.md 5.4) |
+|---|---|
+| `struct gui_about2`: size, name, version, description, copyright, licence, credits, icon, banner, banner_h (40 bytes) | (app's) frozen, its size first (less: refused) |
+| `gui_about2(owner, a)`: modal; 0 once closed, -1 refused (a short size, no name) | (new function) |
+| `gui_help_menu(bar, about)`: the menu bar's &Help (Help Topics F1; the app's own items; a line; Send a Report...; About NAME), the menu returned; `about` kept, not copied | (new function) |
+| `GUI_ID_HELP_TOPICS`, `_REPORT`, `_ABOUT` (0x7F01-0x7F03): the three items' ids | macros |
+| imports.list: `glos_home` (Send a Report's REPORTS.EXE, GLOS's folder), `glos_version` (About's build) (1.0) | (about.c's, helpmenu.c's) |
+| `struct gui_menu`'s `tail`, `struct gui_menubar`'s `about` | (opaque) menu.c's own |
+
+**About's second form** (sdk/gui/about.c, 99 lines; `gui_about` unchanged):
+- **What it shows:** the icon (NULL: its owner window's own, `gui_window_icon`'s name), the name in bold, the version
+  (NULL: "Part of GLOS, build X", `glos_version`'s git name for GLOS's build: GLOS's own apps come with GLOS and have
+  none of their own), the description (a line or two), the copyright, the licence, "It uses:" and the app's credits,
+  then the toolkit's own (dialog.c's three, shared now as `gui_toolkit_credits`) and, once the program has made a
+  scaled font (`gui_scaled_ops`), the Liberation fonts' changed copies (R1's Sans, Serif and Mono: THIRD_PARTY.md's
+  `apps/pdf/fonts`), OK the default and the cancel button.
+- **Measured, not in pixels:** its lines wrap at twice an alphabet's width in the UI's font (some fifty characters;
+  dialog.c's `wrapped`, now `gui_wrapped`), within the screen less 64: at the large text size the box is wider by the
+  font, not taller by more lines. `gui_about`'s 300 and 360 pixels stay (its pictures).
+- **The banner:** a style the app gives (`banner`: a picture by `gui_style_picture`, colours, a font) on a strip across
+  the box's top holding the icon, name and version, `banner_h` its height at least; the strip holds a count of it (S1's
+  `gui_set_style`) while the box shows. Controls' Dialogs page shows one.
+
+**The standard Help menu** (sdk/gui/helpmenu.c, 65 lines; menu.c, core.c):
+- **Its items:** &Help Topics (F1: `gui_help(NULL)`, the guide at the program's own page, as F1 did already where the
+  app and its widgets left the key), the app's own items, a line, Send a &Report... (`glos_home()`'s REPORTS.EXE /SEND,
+  as the Control Panel's Updates page starts it; "GLOS couldn't start it." if GLOS couldn't), &About NAME
+  (`gui_about2(window, about)`; `about` NULL: "&About", the box named by the window's title).
+- **The app's own items** go after Help Topics and before the line: a menu keeps its last items last (`tail`, three
+  for the Help menu), `add` puts an item before them; `gui_menu_clear` drops the tail with the items.
+- **The toolkit acts on its items itself:** `gui_do_command(w, id)` (core.c, guiint.h) replaces the four places that
+  called `w->on_command` (a posted command, so a menu's choice and a toolbar's button; a command's shortcut; a menu
+  item's shortcut; a resource button's command). For the three ids it calls `gui_help_hook` (helpmenu.c's, set when a
+  program first makes the menu, so a program with none links none of it) unless the window has a command of that id
+  (`gui_command`), which makes the item the app's: Help's Help Topics is its own command (its page on using Help, in
+  place, where `gui_help` would start a second Help to hand it the page: API 2.13).
+- **Letters and keys:** H, R and A are the menu's (Help's own items C, S, T, X); F1 is Help Topics in every app. The
+  key goes to the widget with the keyboard first, as every shortcut without Ctrl or Alt: the Terminal's tab sends F1
+  to its program, as before.
+
+**The apps** (a commit for the Calculator, one for the rest):
+
+| App | Help menu before | Now |
+|---|---|---|
+| Calculator | About (`gui_message`, a line) | the standard menu; About with a description, no credits of its own (the scaled fonts' added: its display) |
+| Notepad, Paint, Images, the Terminal | About (`gui_message`, a line) | the standard menu; About with a description and its credits: Images stb_image, Paint stb_image and stb_image_write, the Terminal TinySSH's cryptography and ML-KEM-768 (its Files pane's SFTP; THIRD_PARTY.md) |
+| Help | its main menu, named Help: Contents, Search, Using Help (F1), Tour, Exit | the standard menu, its Help Topics Help's own command (F1, the page Using Help showed), then Contents, Search, Tour, a line, Exit; then the menu's line, Send a Report, About Help |
+| Controls | About Controls (F1, `gui_about`) | the standard menu (F1 Help Topics: the guide's first page, Controls having no page before UAT); the Dialogs page's About `gui_about2`'s with a banner; the Menus page's window the standard menu (About by its title) with an item of its own, Tips |
+
+Their copyright and licence are apps/shared/glosabout.h's (GUITEST's words). The apps with no Help menu (Files, the
+Control Panel, Chat, Disk Tools, Games, the PDF Viewer, the Player, the Sound Recorder, Fall Line, MIDI Studio, the
+Web Reader) have none still: F1 opens their page as before, and the menu is one call when the owner wants it.
+GUITEST keeps its own Help menu and `gui_about` (the first form's pictures).
+
+**The Calculator** (apps/calc/calc.c, 1,065 to 1,179 lines):
+- **The keys in three shared styles,** by role so that they follow the theme: the digits (0-9, A-F, the point) on the
+  field's colours (FACE from FIELD, FACE_TEXT from FIELD_TEXT), the operators (+ - * / =) on the accent's (MARK,
+  MARK_TEXT), the rest as the theme has them. Synthwave keeps the roles.
+- **Toggles for what is set** (`GUI_BTN_TOGGLE`, a fourth shared style): Inv; the angles' unit as three keys, Deg, Rad
+  and Grad, the one in force held in (it was one key going round the three, its text the unit; ( and ) moved to the
+  bottom row's two free places); Signed (its text was Signed or Unsign.); in the programmer's mode the four bases and
+  the four word sizes, the one in force held in (the four bases' lines keep each base's value and lose their ">"). The
+  state is the app's: `refresh` sets each key's (`gui_set_checked`), so a click's turning over (S4) is put right by it.
+- **The display:** a boxed label with a sunken border (a style), right-aligned, in Mono (`gui_font_scaled`) two steps
+  larger than the theme's text: 14, 18 or 22 pixels at the small, normal and large sizes (the bitmap sizes' 9, 11 and
+  14 and a quarter more a step), as tall as that font (its height and 8: 29 pixels at the normal size, 26 before); a
+  text that doesn't fit is a step smaller, or two (`display_fit`: "Cannot divide by zero" in the standard window, base
+  2's 39 characters in the programmer's). GLOS_EV_THEME (`gui_on_event`) sizes it again and fits the window
+  (calc-text.txt: at the large text size 22 pixels, the window 8 taller; at the small 14). Without PDFFONTS.DAT the
+  UI's bold at 26, as before. The keys are 3 pixels lower than before at the normal size.
+- **Help:** the standard menu (`C_ABOUT` gone).
+
+**Tests:**
+- **tests/host/helpmenu_test.c** (make host-test; FONTS.DAT and ICONS.DAT beside it): F1 runs "C:\GLOS\HELP.EXE
+  HELPT" (the shim keeps the last job's command: `shim_job_last`); Alt+H, Down, Enter from Help Topics chooses the
+  app's own item (the tail kept last); Send a Report runs "C:\GLOS\REPORTS.EXE /SEND"; About shows its title, "Part of
+  GLOS, build host", the description, copyright, licence, "It uses:", the app's credit and the toolkit's three, the
+  Liberation fonts' only after `gui_font_budget` (the scaled fonts put to use), and none of it tells the app; at the
+  large text size the box is more than an eighth wider; a window's own command of GUI_ID_HELP_TOPICS is told (F1 and
+  posted), no guide started; a short size and no name refused; a cleared menu's items at its end again. (Checked that
+  it can fail: with `add` ignoring the tail, with `gui_do_command` not asking for the app's command, with the scaled
+  fonts' credit never added, and with a fixed 330-pixel wrap, each case fails.)
+- **GUI scripts** (8, 16 and 32 bits): calc.txt (the presses 3 pixels lower; the Help menu; About), calc-sci.txt (Inv
+  held in, `sci-inv`; Rad pressed and held, `sci-rad`; Deg again), calc-prog.txt (the bit's press 3 pixels lower),
+  calc-text.txt (new: the large and the small text size under the app, the display 22 and 14 pixels and the window
+  fitted, "Cannot divide by zero" at each, the normal size the first picture again);
+  notepad, paint, images and term.txt each About box, paint.txt and help.txt their Help menu; controls-dialogs.txt
+  the banner's About; controls-menus.txt the window's Help menu, its Tips chosen by T (`CONTROLS menus command 112`).
+  Each About shot masks the build line (54 28 285 14; the Terminal's box 286): the host's is "host", Loop A's GLOS's
+  git name.
+
+**Pictures** (against the base's, 2ca6588c, built from `git archive` on /srv/bulk; 3,240 there, 3,294 here): 3,165
+byte for byte the same.
+- 66 are calc*.txt's, by design: calc 21, calc-hist 12, calc-prog 15, calc-sci 18 (every shot: the keys' colours, the
+  toggles, the display; the window 3 pixels taller).
+- 3 are controls-menus.txt's `start`: the page's code shows `M_TIPS` where it showed `M_ABOUT`.
+- 6 are grip.txt's (its Files list's times, as ever).
+- New: 54 (18 a depth): calc's `help-menu` and `about`, calc-sci's `sci-inv` and `sci-rad`, calc-text's six, the
+  About boxes of notepad, paint, images, term and controls-dialogs, the Help menus of paint, help and controls-menus.
+- GUITEST's About (gallery, smalldlg, text-small and -large, theme-*: `gui_about`'s) and every other app's are the same.
+
+**The cost:** an app's command makes one call more (`gui_do_command`: a test of the hook, NULL in a program with no
+Help menu); nothing on a drawing or layout path. GUI.SHL's code 626,688 to 628,832 bytes (+2,144: about.o, helpmenu.o,
+the dispatch and the tail), its data +16, its bss the same; the file 629,376 to 631,536. DJGPP's apps as built:
+CALC.EXE 415,936 to 417,409 and NOTEPAD.EXE 393,775 to 393,856 (shared: their own code); PAINT.EXE +2,781, IMAGES.EXE
++2,770, TERM.EXE +3,293, HELP.EXE +3,253, CONTROLS.EXE +4,284 (about.o and helpmenu.o linked); every other static
+toolkit app +158 (FILES.EXE 1,192,453 to 1,192,611: core.c's and menu.c's part); the console programs the same. The
+Calculator's display takes the scaled fonts' memory (R1's: the 256 KB glyph cache, Mono's face, three fonts' tables)
+the first time it is drawn.
+
+**Measured** as B1-B3 measured (the host, the dev container pinned to one CPU, Files at 16 bits on C:\BIG, 3,040 files
+in the details view; 1,000 `theme classic` events, 1,000 End and Home; scripts not committed): as built, the least of
+seven in turn, S7 is 2.0% (0.663 s to 0.676 s) and 1.4% (1.294 s to 1.312 s) slower with nothing of its own run there;
+each tree linked eight times with a pad of 0 to 56 bytes before the toolkit, each layout four times in turn (the least
+kept):
+
+| 1,000 times, eight layouts | base: mean (least to most) | S7: mean (least to most) |
+|---|---|---|
+| drawn whole (a theme event) | 0.6630 s (0.601 to 0.679) | 0.6665 s (0.617 to 0.678) |
+| End and Home | 1.3010 s (1.283 to 1.322) | 1.3083 s (1.289 to 1.326) |
+
+0.5% and 0.6%, within the layouts' own spread (13% and 3%): the code's layout again (about.c is the first of the
+toolkit's sources in the host's link, so every function after it moved). Loop A's measure (`glos desk bench`'s way)
+wasn't taken: this step ran no Loop A.
+
+**What the plan got wrong or left open:**
+
+- **"Deg, Inv and Signed as toggle buttons held in":** Deg is one of three (degrees, radians, grads), which a toggle
+  can't show: three keys, one held in, as the bases are.
+- **"The four bases as a row of toggles in place of labels marked with '>'":** the bases were keys already (Hex, Dec,
+  Oct, Bin); they are toggles now and the four lines keep the word in each base, without the mark. The word sizes'
+  keys (64, 32, 16, 8) the same, which the plan didn't name.
+- **"The display in the mono face two steps larger":** with R1 a size in pixels, and the app's: `GUI_SIZE_STEP` keeps
+  within GLOS's three bitmap sizes even for a scaled face (R1), so +2 at the normal size is the large one, and in the
+  large-text setting no larger than the text. The app takes 14, 18 or 22 pixels from `gui_theme.text`.
+- **A display's text that doesn't fit** wasn't considered: at 18 pixels "Cannot divide by zero" is wider than the
+  standard window's display, and base 2's 32 bits than the programmer's. The display is a step or two smaller then.
+  It is a label with a font of its own (`gui_label_style` with `gui_font_scaled`), not a style's font: the app has to
+  measure its text in the font, and no call gives a style's font or measures a widget. A label that fits its text
+  (smaller, down to a size) would be the toolkit's way, for a later step.
+- **"Operators on MARK":** + - * / and =; x^y, Mod and the programmer's And, Or, Xor, shifts and rotations stay the
+  theme's, as functions (eight more accent keys in the programmer's mode would drown the four).
+- **S4's toggles say GUI_ON_CLICK, not a value** (As built (S4), "for S7"): nothing was needed for the Calculator,
+  whose state is its own and sets each toggle; toggles as values for V3's checks and B1's bindings stay open.
+- **`struct gui_about2`'s "banner picture and its style":** a style alone (S3's picture is a style's) and its height;
+  besides, a description, a version NULL for GLOS's build, an icon NULL for the window's own.
+- **"With the credits it adds":** and the scaled fonts', once a program has made one (the Calculator is the first app
+  to): they are third-party fonts GLOS ships.
+- **"The about shots change by design":** no script opened an app's About (GUITEST's is `gui_about`'s, unchanged):
+  they are new.
+- **Controls:** the plan gives S7 no page; its Dialogs page's About and its Menus page's window show the new calls.
+- **The P4 and 486 benches** (the Calculator drawn with styles against without) weren't run, nor Loop A (the task's
+  rules). Owed to the gate: calc*.txt (CALC is in SHARED_APPS: the shared toolkit's suite), notepad.txt, paint.txt,
+  images.txt, term.txt, help.txt, controls-dialogs.txt and controls-menus.txt natively (the build line masked); F1 and
+  Send a Report for real (REPORTS.EXE started; the host takes a detached start as made); the scaled Mono's first
+  glyphs on the 486 (R1's estimate, 2-3 ms a glyph: a display's first number some 15).
