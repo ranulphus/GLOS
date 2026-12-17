@@ -21,6 +21,9 @@
 #include "kprintf.h"
 #include "mm.h"
 #include "sched.h"
+#include "glos/api.h"
+#include "ndm.h"
+#include "app.h"
 #include "pmc.h"
 #include "timer.h"
 
@@ -212,6 +215,7 @@ void schedule(void)
     if (*(u32 *)prev->stack != CANARY)
         panic("stack-overflow", NULL);
     n_switches++;
+    next->switches++;
     if (prof_on) {
         u64 now = prof_tsc();
         prev->prof_cyc += now - prof_last_sw;
@@ -295,6 +299,9 @@ static void thread_start(void)
     thread_exit();
 }
 
+#define STACK_PAINT 0xA5                        /* (2.38) a new stack's bytes, until the thread first goes that deep */
+static u32 last_tid;                            /* (2.38) the last thread's number */
+
 static struct thread *thread_new_sized(const char *name, int prio, void (*fn)(void *), void *arg, int user, u32 size)
 {
     struct thread *t = kmalloc(sizeof *t);
@@ -311,6 +318,9 @@ static struct thread *thread_new_sized(const char *name, int prio, void (*fn)(vo
     if (user)
         fpu_area_init(t->fpu);                  /* (never garbage for FXRSTOR: a reserved MXCSR bit is a #GP) */
     *(u32 *)t->stack = CANARY;
+    memset(t->stack + 4, STACK_PAINT, size - 4 - 32);  /* (2.38: the deepest it goes, THREAD_LIST's high-water; the
+                                                   top's 32 bytes take its first frame) */
+    t->painted = 1;
     t->stack_top = (u32)t->stack + size;
     t->esp0 = t->stack_top;
     t->prio = (u8)prio;
@@ -320,6 +330,7 @@ static struct thread *thread_new_sized(const char *name, int prio, void (*fn)(vo
     t->user = (u8)user;
     t->state = T_BLOCKED;
     t->vrun = min_vrun;
+    t->id = ++last_tid;
     sp = (u32 *)t->stack_top;
     *--sp = 0;                                  /* thread_start never returns */
     *--sp = (u32)thread_start;                  /* switch_to's RET */
@@ -626,6 +637,54 @@ u32 sched_ps(char *buf, u32 max)
 }
 
 /* glos stat: "NAME":ticks for each thread, commas between. */
+/* (2.38) Whose a thread is: an app thread's app id (its DPMI context's app), a machine's thread its machine's id. */
+static u32 thread_owner_id(const struct thread *t)
+{
+    if (t->user == TU_APP && t->ctx && ((const struct dpmi_ctx *)t->ctx)->app)
+        return app_id(((const struct dpmi_ctx *)t->ctx)->app);
+    if (t->user == TU_NDOS && t->ctx)
+        return ndm_id((const struct ndm *)t->ctx);
+    return 0;
+}
+
+/* (2.38, SYS STAT's THREAD_LIST) Every live thread as a record (at most max): how many there are. Walked with
+   interrupts off (as sched_stat, threads come and go): a painted stack's high-water is the first word from its
+   bottom that isn't the paint, so each costs only its unused part. */
+u32 sched_thread_records(struct glos_sys_thread *r, u32 max)
+{
+    static const u8 cls[] = { GLOS_THRC_URGENT, GLOS_THRC_NORMAL, GLOS_THRC_BULK, GLOS_THRC_IDLE };
+    struct thread *t;
+    u32 n = 0, f = irq_save();
+    for (t = all_threads; t; t = t->all) {
+        struct glos_sys_thread *e = &r[n];
+        if (t->state == T_DEAD)
+            continue;
+        if (n++ >= max)
+            continue;
+        memset(e, 0, sizeof *e);
+        e->size = sizeof *e;
+        e->id = t->id;
+        ksnprintf(e->name, sizeof e->name, "%s", t->name ? t->name : "?");
+        e->kind = t->user == TU_VM ? GLOS_THR_VM : t->user == TU_APP ? GLOS_THR_APP
+                  : t->user == TU_NDOS ? GLOS_THR_MACHINE : GLOS_THR_KERNEL;
+        e->klass = t == &idle_thread ? GLOS_THRC_IDLE : t->prio < sizeof cls ? cls[t->prio] : GLOS_THRC_NORMAL;
+        e->state = t == current ? GLOS_THRS_RUNNING : t->state == T_READY ? GLOS_THRS_READY
+                   : t->waiting_on || !t->wake_at ? GLOS_THRS_WAITING : GLOS_THRS_SLEEPING;
+        e->ms = (u32)(((u64)t->ticks * 1000u) >> 10);
+        e->switches = t->switches;
+        e->stack_kb = (t->stack_top - (u32)t->stack) / 1024u;
+        if (t->painted) {
+            const u32 *w = (const u32 *)(t->stack + 4), *end = (const u32 *)(t->stack_top - 32);
+            while (w < end && *w == 0xA5A5A5A5u)
+                w++;
+            e->stack_used_kb = (t->stack_top - (u32)w + 1023u) / 1024u;
+        }
+        e->app = thread_owner_id(t);
+    }
+    irq_restore(f);
+    return n;
+}
+
 u32 sched_stat(char *buf, u32 max)
 {
     struct thread *t;

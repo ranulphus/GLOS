@@ -55,8 +55,12 @@ struct thread {
     u32 prof_runs;                      /* glos pmc prof (branch prof-diag): times switched to, and TSC cycles run */
     u64 prof_cyc;
     u8 stack_warned;                    /* (2026-12-09) its stack ran low once: said (cpu.c's trap path) */
+    u8 painted;                         /* (2.38) its stack painted when made (STACK_PAINT): THREAD_LIST's high-water */
+    u32 id, switches;                   /* (2.38) its own number (the idle thread's 0); times switched to */
 };
 void sched_prof_reset(void);
+struct glos_sys_thread;
+u32 sched_thread_records(struct glos_sys_thread *r, u32 max);   /* (2.38) THREAD_LIST's: how many in all */
 u32 sched_prof_dump(char *buf, u32 max);
 
 enum { TU_NONE, TU_VM, TU_APP, TU_NDOS };     /* TU_NDOS: a native machine's V86 code (kernel/vm/ndm.c) */

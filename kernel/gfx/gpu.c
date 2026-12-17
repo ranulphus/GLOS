@@ -41,6 +41,7 @@
 #include "kapi.h"
 #include "../app/appint.h"
 #include "gpu.h"
+#include "glos/api.h"
 #include "io.h"
 #include "kprintf.h"
 #include "mgadisp.h"
@@ -62,6 +63,8 @@ static struct {
     u32 waiting;
     u32 limit;                                  /* the watchdog's, in ticks; 0: none */
     u32 turns, faults, watchdogs, hangs;
+    u32 since;                                  /* (2.38) the tick the holder's turn began */
+    u32 held;                                   /* (2.38) every turn's ticks once it ended, all told (wrapping) */
     struct app *open[16];                       /* the apps that asked for the card (GLOS_FN_GPU) */
 } g;
 
@@ -100,6 +103,7 @@ static void revoke(struct app *a)
     unmap_regs(a);
     a->gpu.share->held = 0;
     a->gpu.share->want = 0;
+    g.held += timer_ticks() - g.since;
     g.app = 0;
     thread_wake(&g.q);
 }
@@ -183,6 +187,7 @@ static void take(int force)
         wait_turn(force, 0);
     while (g.kt || g.app);
     g.kt = current;
+    g.since = timer_ticks();
     g.depth = 1;
     irq_restore(f);
     if (g.prev != KERNEL || g.reset) {
@@ -198,6 +203,7 @@ void gpu_give(void)
 {
     u32 f = irq_save();
     if (g.kt == current && --g.depth == 0) {
+        g.held += timer_ticks() - g.since;
         g.kt = 0;
         thread_wake(&g.q);
     }
@@ -279,6 +285,7 @@ int gpu_app_lock(struct app *a)
         return -1;
     }
     g.app = a;
+    g.since = timer_ticks();
     a->gpu.granting = 1;                        /* (in a GLOS call, but not to be ended until it has begun) */
     irq_restore(f);
     if (g.prev != a || g.reset) {
@@ -293,6 +300,24 @@ int gpu_app_lock(struct app *a)
     a->gpu.granting = 0;
     irq_restore(f);
     return 0;
+}
+
+/* (2.38, SYS STAT's GPU) The lock as a record. */
+void gpu_record(struct glos_sys_gpu *r)
+{
+    u32 f = irq_save(), i;
+    memset(r, 0, sizeof *r);
+    r->size = sizeof *r;
+    r->holder = g.kt ? 0xFFFFFFFFu : g.app ? app_id(g.app) : 0;
+    r->held_ms = (g.kt || g.app) ? (u32)(((u64)(timer_ticks() - g.since) * 1000u) >> 10) : 0;
+    r->last = g.prev == KERNEL ? 0xFFFFFFFFu : g.prev ? app_id((const struct app *)g.prev) : 0;
+    r->waiting = g.waiting;
+    r->turns = g.turns, r->faults = g.faults, r->watchdogs = g.watchdogs, r->hangs = g.hangs;
+    r->limit_ms = (u32)(((u64)g.limit * 1000u) >> 10);
+    for (i = 0; i < ARRAY_SIZE(g.open); i++)
+        r->apps += g.open[i] != 0;
+    r->held_total_ms = (u32)(((u64)(g.held + ((g.kt || g.app) ? timer_ticks() - g.since : 0)) * 1000u) >> 10);
+    irq_restore(f);
 }
 
 int gpu_app_holds(const struct app *a) { return g.app == a && !a->gpu.safe && !a->gpu.share->quiet; }
@@ -319,6 +344,7 @@ void gpu_settle(void)
         return;
     }
     g.kt = current;                             /* (a kernel thread's turn, which the engine is nobody's for) */
+    g.since = timer_ticks();
     g.depth = 1;
     irq_restore(f);
     handover(1);
@@ -462,6 +488,7 @@ void gpu_app_gone(struct app *a)
 {
     u32 f = irq_save(), i;
     if (g.app == a) {
+        g.held += timer_ticks() - g.since;
         g.app = 0;
         thread_wake(&g.q);
     }

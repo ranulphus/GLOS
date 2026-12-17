@@ -1542,6 +1542,8 @@ int app_alive(u32 id)
     return r;
 }
 
+u32 app_machine_id(const struct app *a) { return a && a->machine ? ndm_id((const struct ndm *)a->machine) : 0; }
+
 u32 app_began_as(u32 id)                        /* the agent's job an app began as (its number), or 0 */
 {
     u32 f = irq_save();

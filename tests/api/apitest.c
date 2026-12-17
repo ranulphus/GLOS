@@ -1969,6 +1969,38 @@ static void usblist_case(void)
           "r=%d count=%u controllers=%u devices=%u bad=%u small=%d/%u", r, n, ctl, devs, bad, r2, n2);
 }
 
+/* (2.38) SYS STAT's THREAD_LIST, STREAM_LIST and GPU: well formed; the idle thread there (id 0, the idle class), one
+   thread running (the caller's own, as its call runs), every id once, no stack deeper than itself; a stream's peak at
+   most 255; GPU one record, its holder nobody, the kernel or an app. */
+static void statk2_case(void)
+{
+    static struct glos_sys_thread t[128];
+    static struct glos_sys_stream s[16];
+    struct glos_sys_gpu g;
+    unsigned len = 0, n = 0, k, j, bad = 0, idle = 0, running = 0, sn = 0, gn = 0;
+    int r, rs, rg;
+    r = glos_sys_stat(GLOS_STAT_THREAD_LIST, t, sizeof t, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        if (t[k].size != sizeof t[k] || t[k].name[sizeof t[k].name - 1] || t[k].wait[sizeof t[k].wait - 1]
+            || t[k].kind > GLOS_THR_MACHINE || t[k].klass > GLOS_THRC_IDLE || t[k].state > GLOS_THRS_WAITING
+            || !t[k].stack_kb || t[k].stack_used_kb > t[k].stack_kb)
+            bad++;
+        idle += t[k].id == 0 && t[k].klass == GLOS_THRC_IDLE;
+        running += t[k].state == GLOS_THRS_RUNNING;
+        for (j = 0; j < k; j++)
+            bad += t[j].id == t[k].id;
+    }
+    rs = glos_sys_stat(GLOS_STAT_STREAM_LIST, s, sizeof s, &len, &sn);
+    for (k = 0; rs == 0 && k < sn; k++)
+        if (s[k].size != sizeof s[k] || s[k].peak > 255 || !s[k].period_frames)
+            bad++;
+    memset(&g, 0, sizeof g);
+    rg = glos_sys_stat(GLOS_STAT_GPU, &g, sizeof g, &len, &gn);
+    check("sys-stat-k2", r == 0 && n >= 4 && idle == 1 && running == 1 && rs == 0 && rg == 0 && gn == 1
+          && g.size == sizeof g && !bad, "threads=%u idle=%u running=%u streams=%u gpu=%u/%x turns=%u bad=%u r=%d/%d/%d",
+          n, idle, running, sn, gn, g.holder, g.turns, bad, r, rs, rg);
+}
+
 static void drives_case(void)
 {
     static struct glos_sys_drive dr[40];
@@ -2187,6 +2219,7 @@ static void sys(void)
         devlist_case(0);
         drives_case();                          /* (2.35, U7) */
         usblist_case();
+        statk2_case();                          /* (2.38) */
     }
 
     /* The programs: this one among them. */

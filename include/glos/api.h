@@ -56,7 +56,8 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 37           /* (2.37: USB_LIST's records grow a device's maker and name, its own strings.
+#define GLOS_MINOR 38           /* (2.38: SYS STAT's THREAD_LIST, STREAM_LIST and GPU (stat kinds stage two).
+                                   2.37: USB_LIST's records grow a device's maker and name, its own strings.
                                    2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
                                    kinds stage two's first).
                                    2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
@@ -2658,6 +2659,9 @@ struct glos_sys_stat {
                                    unmounted (the Task Manager's planned DISKS: its counters grow these at the end) */
 #define GLOS_STAT_OPEN_FILES 8  /* (2.35) a struct glos_sys_open for each file open on any drive, and who holds it */
 #define GLOS_STAT_USB_LIST 9    /* (2.36) a struct glos_sys_usb for each USB controller GLOS drives, then each device */
+#define GLOS_STAT_THREAD_LIST 10        /* (2.38) a struct glos_sys_thread for each of GLOS's own threads */
+#define GLOS_STAT_STREAM_LIST 11        /* (2.38) a struct glos_sys_stream for each sound stream open */
+#define GLOS_STAT_GPU     12    /* (2.38) one struct glos_sys_gpu: the card's lock (DOS-GL's and the HAL's turns) */
 /* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
@@ -2887,6 +2891,65 @@ struct glos_sys_usb {
 #define GLOS_USBHC_UHCI 1
 #define GLOS_USBHC_OHCI 2
 #define GLOS_USBHC_EHCI 3
+/* (2.38, stat kinds stage two) GLOS's own threads: the Task Manager's Threads page. */
+struct glos_sys_thread {
+    unsigned size;
+    unsigned id;                /* its own number, the same as long as it lives (0: the idle thread) */
+    char name[16];              /* "net", "ssh", "vm", "desk", "usb", "kmod" ...: names repeat (an app's threads) */
+    unsigned kind;              /* GLOS_THR_ */
+    unsigned klass;             /* GLOS_THRC_: its scheduling class */
+    unsigned state;             /* GLOS_THRS_ */
+    unsigned ms;                /* the CPU it has run, in ms (wrapping) */
+    unsigned switches;          /* times it was switched to (wrapping): a busy thread with little time each turn */
+    unsigned stack_kb;          /* its kernel stack */
+    unsigned stack_used_kb;     /* the deepest it has gone in it (its stack is painted when made), 0 unknown */
+    unsigned app;               /* kind APP: its app's id; kind MACHINE: its machine's id; else 0 */
+    char wait[12];              /* a waiting thread's reason in a word ("disk", "event" ...), "" unknown */
+};
+#define GLOS_THR_KERNEL  0
+#define GLOS_THR_VM      1      /* the system VM's DOS */
+#define GLOS_THR_APP     2      /* an app's own thread */
+#define GLOS_THR_MACHINE 3      /* a native machine's */
+#define GLOS_THRC_URGENT 0
+#define GLOS_THRC_NORMAL 1
+#define GLOS_THRC_BULK   2
+#define GLOS_THRC_IDLE   3
+#define GLOS_THRS_RUNNING  0
+#define GLOS_THRS_READY    1    /* waiting for the processor */
+#define GLOS_THRS_SLEEPING 2    /* until a time */
+#define GLOS_THRS_WAITING  3    /* for something to happen */
+
+/* (2.38) The sound streams open: the Task Manager's Sound page. */
+struct glos_sys_stream {
+    unsigned size;
+    unsigned id;                /* AUDIO's stream id */
+    unsigned app;               /* whose: the app's id */
+    unsigned machine;           /* ... and the machine it is in (a Sound Blaster machine's stream), 0 none */
+    unsigned rate, channels;
+    unsigned periods;           /* mixer periods since it began (wrapping) */
+    unsigned underruns;         /* ... in which it ran short (wrapping) */
+    unsigned volume;            /* 0 to 256 (GLOS_PROP_STREAM_VOLUME: 256 as it is) */
+    unsigned peak;              /* 0 to 255: its loudest sample in the period played last (a level meter's) */
+    unsigned period_frames;     /* the mixer's period, in the mixer's frames (SYSTEM's mixer_rate a second) */
+    unsigned bits;              /* its samples' size (16) */
+    unsigned queued_frames;     /* frames it has written that are not played yet (with rate: its own latency) */
+};
+
+/* (2.38) The card's lock: who has the GPU, who waits, what its watchdog did (the Performance page). */
+struct glos_sys_gpu {
+    unsigned size;
+    unsigned holder;            /* the app holding it now (its id), 0 nobody, FFFFFFFFh the kernel's HAL */
+    unsigned held_ms;           /* ... for how long */
+    unsigned last;              /* who had it last, as holder (the one a fault or a hang is put down to) */
+    unsigned waiting;           /* apps waiting for it now */
+    unsigned turns;             /* turns given since GLOS started (wrapping) */
+    unsigned faults, watchdogs, hangs;  /* an app's fault on the card, a turn over its limit, a hang reset */
+    unsigned limit_ms;          /* the watchdog's limit ([display] gpu_watchdog), 0 none */
+    unsigned apps;              /* apps that have asked for the card (GLOS_FN_GPU) */
+    unsigned held_total_ms;     /* every holder's time since GLOS started, the turn now included (wrapping): the
+                                   card's busy share between two looks */
+};
+
 #define GLOS_USBSPEED_LOW  1
 #define GLOS_USBSPEED_FULL 2
 #define GLOS_USBSPEED_HIGH 3

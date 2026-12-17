@@ -36,6 +36,7 @@
 #define TEXT_ROOM 4096u
 #define DEV_ROOM 12288u                 /* (the devices' list: a PC's thirty and their details) */
 #define OPEN_ROOM 16384u                /* (2.35: OPEN_FILES, up to 96 handles of 164 bytes) */
+#define THREAD_ROOM (128u * sizeof(struct glos_sys_thread))   /* (2.38: THREAD_LIST, 128 threads) */
 #define USB_ROOM (24u * sizeof(struct glos_sys_usb))  /* (2.36: USB_LIST, uhci.c's 8 controllers and 16 devices at
                                                    most: every record fits, so the count is always the whole) */
 
@@ -70,6 +71,7 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
     if (a2_rd(tf, &q, sizeof q, &size) != 0)
         return a2_fail(tf, GLOS_E_ARGUMENT);
     if (!(b = kmalloc(q.kind == GLOS_STAT_OPEN_FILES ? OPEN_ROOM : q.kind == GLOS_STAT_USB_LIST ? USB_ROOM
+                      : q.kind == GLOS_STAT_THREAD_LIST ? THREAD_ROOM
                       : q.kind == GLOS_STAT_DEVICES || q.kind == GLOS_STAT_DEVICE_LIST ? DEV_ROOM : TEXT_ROOM)))
         return a2_fail(tf, GLOS_E_MEMORY);
     switch (q.kind) {
@@ -212,6 +214,21 @@ int api2_sys_stat(struct trapframe *tf)         /* (for any program: api2.c) */
         if (n > USB_ROOM / sizeof(struct glos_sys_usb))
             n = USB_ROOM / sizeof(struct glos_sys_usb);      /* (never: MAX_HC + MAX_DEV) */
         r = give(tf, &q, size, b, n * sizeof(struct glos_sys_usb), sizeof(struct glos_sys_usb));
+        break;
+    case GLOS_STAT_THREAD_LIST:                 /* (2.38: sched.c's threads, as records) */
+        n = sched_thread_records((struct glos_sys_thread *)b, THREAD_ROOM / sizeof(struct glos_sys_thread));
+        if (n > THREAD_ROOM / sizeof(struct glos_sys_thread))
+            n = THREAD_ROOM / sizeof(struct glos_sys_thread);   /* (the rest unsaid: GLOS_E_ROOM can't say more
+                                                   than fits; 128 threads) */
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_thread), sizeof(struct glos_sys_thread));
+        break;
+    case GLOS_STAT_STREAM_LIST:                 /* (2.38: mixer.c's streams) */
+        n = mixer_stream_records((struct glos_sys_stream *)b, TEXT_ROOM / sizeof(struct glos_sys_stream));
+        r = give(tf, &q, size, b, n * sizeof(struct glos_sys_stream), sizeof(struct glos_sys_stream));
+        break;
+    case GLOS_STAT_GPU:                         /* (2.38: gpu.c's lock) */
+        gpu_record((struct glos_sys_gpu *)b);
+        r = give(tf, &q, size, b, sizeof(struct glos_sys_gpu), sizeof(struct glos_sys_gpu));
         break;
     case GLOS_STAT_NET:
         n = net_stat(b, TEXT_ROOM, 0);
