@@ -1,6 +1,7 @@
 # The Calculator's programmer mode (apps/calc; phase E, docs/v1/apps/calculator.md): a sum in a 32-bit word; base
 # 16 and an AND; a shift, shown in base 2; a byte that overflows, and a negative one; a bit turned over by a click;
-# back to the standard mode.
+# back to the standard mode. (The parity plan's S7: the base, the word's size and Signed held in; the display a step
+# smaller for base 2's 39 characters; the bit's press 3 pixels lower than before S7, the display taller.)
 run CALC.EXE -p
 wait "Calculator"
 shot prog-start "Calculator"
@@ -22,7 +23,7 @@ type =
 shot prog-byte "Calculator"
 key f2
 key esc
-click "Calculator" 299 153
+click "Calculator" 299 156
 shot prog-bit "Calculator"
 key alt+v s
 wait "Calculator"

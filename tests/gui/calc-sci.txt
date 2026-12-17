@@ -1,6 +1,7 @@
 # The Calculator's scientific mode (apps/calc; phase E, docs/v1/apps/calculator.md): the order of operations and
 # brackets; a function of the number in the display; a power, a factorial; Inv and the angles' unit; a bracket
-# closed and a function of it; View's other mode and back.
+# closed and a function of it; View's other mode and back. (The parity plan's S7: Inv held in while it is on; the
+# angles' unit three keys, Rad pressed and held in, Deg again.)
 run CALC.EXE -s
 wait "Calculator"
 shot sci-start "Calculator"
@@ -13,9 +14,14 @@ type 2^10=
 type 5!
 shot sci-fact "Calculator"
 key esc
-type 1is
+type 1i
+shot sci-inv "Calculator"
+type s
 shot sci-asin "Calculator"
 key esc
+click "Calculator" 78 94
+shot sci-rad "Calculator"
+click "Calculator" 30 94
 type 2*(1+2)s=
 key esc
 type 7m4=

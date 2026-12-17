@@ -1,4 +1,7 @@
-# The calculator (apps/calc; M9 step D): sums by keys and by presses, the memory, an error, the clipboard.
+# The calculator (apps/calc; M9 step D): sums by keys and by presses, the memory, an error, the clipboard. (The parity
+# plan's S7: the keys in their styles, the display in Mono two steps larger, "Cannot divide by zero" a step smaller
+# to fit, the presses 3 pixels lower than before S7 with the display taller; the toolkit's Help menu, and its About
+# box, GLOS's build line masked: the host's "host", Loop A's its git name.)
 run CALC.EXE -n
 wait "Calculator"
 shot start "Calculator"
@@ -11,11 +14,11 @@ key esc
 type 1/0=
 shot divzero "Calculator"
 key esc
-click "Calculator" 30 131
-click "Calculator" 78 161
-click "Calculator" 174 191
-click "Calculator" 30 161
-click "Calculator" 174 221
+click "Calculator" 30 134
+click "Calculator" 78 164
+click "Calculator" 174 194
+click "Calculator" 30 164
+click "Calculator" 174 224
 shot pressed "Calculator"
 key ctrl+m
 key esc
@@ -27,6 +30,13 @@ key ctrl+c
 clip 1234.5
 key ctrl+v
 shot pasted "Calculator"
+key alt+h
+shot help-menu ""
+key a
+wait "About Calculator"
+shot about "About Calculator" 54 28 285 14
+key enter
+gone "About Calculator"
 key alt+f4
 gone "Calculator"
 expect CALC = 57

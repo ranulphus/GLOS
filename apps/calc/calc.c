@@ -32,6 +32,12 @@
  * on one takes its result again. The mode, the history's place, the angles' unit and the programmer's word are
  * kept in CALC.CFG beside the program (CALC -s, -p and -n start in a mode whatever is kept).
  *
+ * Its look (docs/v1/toolkit-parity-plan.md 6, step S7: styles): the digits' keys on the field's colours, the
+ * operators' (+ - * / =) on the accent's, the rest as the theme has them, each a style the keys share; what is set
+ * (Inv, the angles' unit, Signed, the base, the word's size) held in, a toggle's look; the display in the Mono face
+ * two steps larger than the theme's text, right-aligned, sunken, and a step or two smaller when a number or a word
+ * is too long for it at that size. Help is the toolkit's menu (Help Topics, Send a Report, About Calculator).
+ *
  * "CALC ..." lines on stdout give each result (the suite's). */
 #include <math.h>
 #include <stdio.h>
@@ -40,6 +46,7 @@
 
 #include <glos/gui.h>
 
+#include "../shared/glosabout.h"
 #include "calcmath.h"
 
 #define DIGITS 15
@@ -53,10 +60,11 @@ static int got;                         /* an operand came without typing (a fun
                                            clipboard, the history) since the last operation */
 
 enum { K_C = 100, K_CE, K_BACK, K_SIGN, K_DOT, K_EQ, K_SQRT, K_PCT, K_INV, K_MC, K_MR, K_MS, K_MP,
-       K_LP, K_RP, K_POW, K_MOD, K_PI, K_E, K_EXP, K_INVERSE, K_ANGLE,
-       K_BASE, K_SIZE = K_BASE + 4, K_SIGNED = K_SIZE + 4, K_NOT, K_WOP,       /* (K_WOP + a CALC_ operation) */
+       K_LP, K_RP, K_POW, K_MOD, K_PI, K_E, K_EXP, K_INVERSE, K_ANGLE,            /* (K_ANGLE + a CALC_ unit) */
+       K_BASE = K_ANGLE + 3, K_SIZE = K_BASE + 4, K_SIGNED = K_SIZE + 4, K_NOT,
+       K_WOP,                                                                   /* (K_WOP + a CALC_ operation) */
        K_FN = K_WOP + 16 };                                                     /* (K_FN + n: fns[n]) */
-enum { C_COPY = 1, C_PASTE, C_ABOUT, C_STANDARD, C_SCIENTIFIC, C_PROGRAMMER, C_HISTORY };
+enum { C_COPY = 1, C_PASTE, C_STANDARD = 4, C_SCIENTIFIC, C_PROGRAMMER, C_HISTORY };
 enum { M_STANDARD, M_SCIENTIFIC, M_PROGRAMMER };
 
 /* ---- the scientific mode's state: the expression so far (it ends with an operator, an open bracket, or, when
@@ -65,7 +73,7 @@ enum { M_STANDARD, M_SCIENTIFIC, M_PROGRAMMER };
 static int mode;
 static char sx[256];
 static int have, depth, pending, angle, inverse;
-static struct gui_widget *expr_label, *angle_key, *inverse_key;
+static struct gui_widget *expr_label, *angle_key[3], *inverse_key;
 static const char *const fns[] = { "sin", "cos", "tan", "sinh", "cosh", "tanh", "ln", "log", "exp", "sqr", "fact",
                                    "cbrt", "abs" };
 
@@ -172,7 +180,7 @@ static void cfg_load(void)
 static unsigned long long pval, pacc;
 static char pentry[72];
 static int pop, pfresh;
-static struct gui_widget *base_label[4], *bits_view, *signed_key;
+static struct gui_widget *base_label[4], *bits_view, *signed_key, *base_key[4], *size_key[4];
 static const int bases[4] = { 16, 10, 8, 2 }, sizes[4] = { 64, 32, 16, 8 };
 
 static unsigned long long pcur(void)
@@ -182,6 +190,8 @@ static unsigned long long pcur(void)
         calc_word_parse(pentry, pbase, pbits, &v);
     return calc_word(v, pbits);
 }
+
+static void display_fit(void);
 
 static void prog_refresh(void)
 {
@@ -195,13 +205,15 @@ static void prog_refresh(void)
     else
         calc_word_show(pval, pbits, pbase, psigned, t, sizeof t);
     gui_set_text(display, t);
-    for (i = 0; i < 4; i++) {
+    display_fit();
+    for (i = 0; i < 4; i++) {                   /* (the word in each base; which is the display's, its key says) */
         calc_word_show(pcur(), pbits, bases[i], psigned, t, sizeof t);
-        snprintf(line, sizeof line, "%s %s  %s", bases[i] == pbase ? ">" : " ", names[i], t);
+        snprintf(line, sizeof line, "%s  %s", names[i], t);
         gui_set_text(base_label[i], line);
+        gui_set_checked(base_key[i], bases[i] == pbase);
+        gui_set_checked(size_key[i], sizes[i] == pbits);
     }
-    snprintf(t, sizeof t, "%s", psigned ? GUI_T("Signed") : GUI_T("Unsign."));
-    gui_set_text(signed_key, t);
+    gui_set_checked(signed_key, psigned);
     gui_damage(bits_view);
 }
 
@@ -219,13 +231,17 @@ static void refresh(void)
     else
         show_number(value, t, sizeof t);
     gui_set_text(display, t);
+    display_fit();
     gui_set_text(mem_label, has_mem ? GUI_T("M") : "");
     if (expr_label)
         gui_set_text(expr_label, sx);
-    if (angle_key)
-        gui_set_text(angle_key, angle == CALC_DEG ? GUI_T("Deg") : angle == CALC_RAD ? GUI_T("Rad") : GUI_T("Grad"));
+    if (angle_key[0]) {                         /* (held in: the unit in force, Inv while it is on) */
+        int i;
+        for (i = 0; i < 3; i++)
+            gui_set_checked(angle_key[i], angle == CALC_DEG + i);
+    }
     if (inverse_key)
-        gui_set_text(inverse_key, inverse ? GUI_T("INV") : GUI_T("Inv"));
+        gui_set_checked(inverse_key, inverse);
 }
 
 static double current(void) { return entry[0] ? atof(entry) : value; }
@@ -467,8 +483,8 @@ static int sci_press(int k)
         inverse = !inverse;
         return 1;
     }
-    if (k == K_ANGLE) {
-        angle = (angle + 1) % 3;
+    if (k >= K_ANGLE && k < K_ANGLE + 3) {     /* Deg, Rad, Grad: one held in */
+        angle = CALC_DEG + (k - K_ANGLE);
         cfg_save();
         return 1;
     }
@@ -863,8 +879,6 @@ static void command(struct gui_window *w, int id)
             free(c);
             refresh();
         }
-    } else if (id == C_ABOUT) {
-        gui_message(win, GUI_T("About Calculator"), GUI_T("Calculator: GLOS's pocket calculator."), GUI_MB_OK);
     } else if ((id >= C_STANDARD && id <= C_PROGRAMMER && id - C_STANDARD != mode) || id == C_HISTORY) {
         struct gui_window *old = win;           /* another mode: its window made, this one gone after */
         if (id == C_HISTORY)
@@ -892,14 +906,16 @@ static const struct { const char *t; int k; } keys[6][5] = {
     { { "0", '0' }, { "", 0 }, { ".", K_DOT }, { "=", K_EQ }, { "", 0 } },
 };
 
-/* The scientific mode's keys, left of the others: six rows of four, as those have six. */
+/* The scientific mode's keys, left of the others: six rows of four, as those have six. The angles' unit is three
+   keys, the one in force held in (S7: it was one key that went round them, its text the unit). */
 static const struct { const char *t; int k; } sci_keys[6][4] = {
-    { { "Deg", K_ANGLE }, { "Inv", K_INVERSE }, { "(", K_LP }, { ")", K_RP } },
+    { { "Deg", K_ANGLE + CALC_DEG }, { "Rad", K_ANGLE + CALC_RAD }, { "Grad", K_ANGLE + CALC_GRAD },
+      { "Inv", K_INVERSE } },
     { { "sin", K_FN + 0 }, { "cos", K_FN + 1 }, { "tan", K_FN + 2 }, { "pi", K_PI } },
     { { "sinh", K_FN + 3 }, { "cosh", K_FN + 4 }, { "tanh", K_FN + 5 }, { "e", K_E } },
     { { "ln", K_FN + 6 }, { "log", K_FN + 7 }, { "exp", K_FN + 8 }, { "Exp", K_EXP } },
     { { "x^2", K_FN + 9 }, { "x^y", K_POW }, { "n!", K_FN + 10 }, { "Mod", K_MOD } },
-    { { "cbrt", K_FN + 11 }, { "abs", K_FN + 12 }, { "", 0 }, { "", 0 } },
+    { { "cbrt", K_FN + 11 }, { "abs", K_FN + 12 }, { "(", K_LP }, { ")", K_RP } },
 };
 
 /* The programmer mode's keys: its own left of the digits', five rows of four each. */
@@ -917,13 +933,106 @@ static const struct { const char *t; int k; } prog_keys[5][8] = {
 };
 static const struct { const char *t; int k; } prog_more[3] = { { "D", 'D' }, { "E", 'E' }, { "F", 'F' } };
 
-/* The mode's window (the standard one's is as it always was: the tests press its keys by their places). */
+/* ---- the look (docs/v1/toolkit-parity-plan.md 6, step S7): the keys in three styles they share (the digits on the
+   field's colours, the operators on the accent's, the rest as the theme has them, by role: they follow the theme),
+   toggles for what is set, the display sunken with its text in Mono, as large as it fits */
+static struct gui_style *st_digit, *st_op, *st_toggle, *st_display;
+
+static void styles_make(void)
+{
+    if (st_digit)
+        return;
+    st_digit = gui_style_new();
+    gui_style_colour(st_digit, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_FIELD));
+    gui_style_colour(st_digit, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_FIELD_TEXT));
+    st_op = gui_style_new();
+    gui_style_colour(st_op, GLOS_ROLE_FACE, GUI_STYLE_ROLE(GLOS_ROLE_MARK));
+    gui_style_colour(st_op, GLOS_ROLE_FACE_TEXT, GUI_STYLE_ROLE(GLOS_ROLE_MARK_TEXT));
+    st_toggle = gui_style_new();
+    gui_style_button(st_toggle, GUI_BTN_TOGGLE, GUI_SHAPE_RECT, GUI_PLACE_BESIDE);
+    st_display = gui_style_new();
+    gui_style_border(st_display, GUI_BORDER_SUNKEN);
+}
+
+static int is_digit_key(int k) { return (k >= '0' && k <= '9') || (k >= 'A' && k <= 'F') || k == K_DOT; }
+static int is_op_key(int k) { return k == '+' || k == '-' || k == '*' || k == '/' || k == K_EQ; }
+static int is_toggle_key(int k)
+{
+    return k == K_INVERSE || (k >= K_ANGLE && k < K_ANGLE + 3) || (k >= K_BASE && k < K_BASE + 4)
+           || (k >= K_SIZE && k < K_SIZE + 4) || k == K_SIGNED;
+}
+
+static struct gui_widget *key_button(struct gui_widget *row, const char *t, int k)    /* a key, 44 by 26, styled */
+{
+    struct gui_widget *b = gui_button(row, t, clicked, k);
+    b->flags |= GUI_NOTAB;                      /* (the keyboard's are the keys themselves) */
+    gui_size(b, 44, 26);
+    if (is_digit_key(k))
+        gui_set_style(b, st_digit);
+    else if (is_op_key(k))
+        gui_set_style(b, st_op);
+    else if (is_toggle_key(k))
+        gui_set_style(b, st_toggle);
+    return b;
+}
+
+/* The display's text sizes: two steps above the theme's text size, one, the theme's own (pixels to the em: the
+   bitmap sizes' 9, 11 and 14, and a quarter more a step beyond them). The largest the text fits in is shown (a long
+   number or word, an error's words, as a pocket calculator's get smaller); the display is as tall as the largest. */
+static const int display_px[5] = { 9, 11, 14, 18, 22 };
+static const struct gfx_font *display_fonts[3]; /* [0] two steps up ... [2] the theme's; NULL: no scaled fonts */
+static const struct gfx_font *display_font;     /* the one the display has now */
+
+static void display_font_set(const struct gfx_font *f)
+{
+    if (f != display_font)                      /* (a label's font set lays its window out again: only a change) */
+        gui_label_style(display, display_font = f, GFX_NONE, 1);
+}
+
+static void display_sizes(void)
+{
+    int t = gui_theme.text < 0 ? 0 : gui_theme.text > 2 ? 2 : gui_theme.text, i;
+    for (i = 0; i < 3; i++)
+        display_fonts[i] = gui_font_scaled(GUI_FAMILY_MONO, 0, display_px[t + 2 - i]);
+    display_font = NULL;
+    if (!display_fonts[0]) {                    /* (no PDFFONTS.DAT: the UI's bold, as before S7) */
+        display_font_set(gui_bold);
+        gui_size(display, 0, 26);
+        return;
+    }
+    display_font_set(display_fonts[0]);
+    gui_size(display, 0, display_fonts[0]->height + 8);        /* (the sunken border's 4, and 2 above and below) */
+}
+
+static void display_fit(void)
+{
+    const char *t = gui_get_text(display);
+    int room = display->r.w - 12, i;            /* (a boxed label's text is 6 pixels in from either side) */
+    if (!display_fonts[0] || room <= 0)
+        return;
+    for (i = 0; i < 2 && gfx_text_width(display_fonts[i], t, -1) > room; i++)
+        ;
+    display_font_set(display_fonts[i]);
+}
+
+static void events(const struct glos_ev *ev)    /* the theme changed: the display's sizes from its text size */
+{
+    if (ev->kind != GLOS_EV_THEME || !win)
+        return;
+    display_sizes();
+    gui_fit(win);
+    refresh();
+}
+
+/* The mode's window (the standard one's keys are where they always were, under a display as tall as its text). */
 static void build(void)
 {
+    static struct gui_about2 about;
     struct gui_widget *box, *row, *b, *pads, *pad, *host = NULL;
     struct gui_menubar *bar;
     struct gui_menu *m;
     int r, c;
+    styles_make();
     win = gui_window(GUI_T("Calculator"), 0, 0, GUI_W_FIXED);
     gui_window_icon(win, "app-calc");
     win->on_command = command;
@@ -939,8 +1048,13 @@ static void build(void)
     gui_menu_item(m, GUI_T("&History"), C_HISTORY, NULL);
     gui_menu_check(m, C_STANDARD + mode, 1);
     gui_menu_check(m, C_HISTORY, show_history);
-    m = gui_menu(bar, GUI_T("&Help"));
-    gui_menu_item(m, GUI_T("&About Calculator"), C_ABOUT, NULL);
+    about.size = sizeof about;                  /* (Help: the toolkit's menu and About box) */
+    about.name = GUI_T("Calculator");
+    about.description = GUI_T("A pocket calculator: the standard one, a scientific one with brackets and functions, "
+                              "and a programmer's in bases 16, 10, 8 and 2; a history of the sums done.");
+    about.copyright = GUI_T(GLOS_ABOUT_COPYRIGHT);
+    about.licence = GUI_T(GLOS_ABOUT_LICENCE);
+    gui_help_menu(bar, &about);
     hist_list = NULL;
     if (show_history && mode != M_PROGRAMMER) { /* the history beside the keys (the window is as wide again) */
         host = gui_hbox(win->root, 0, 0);
@@ -948,7 +1062,8 @@ static void build(void)
     } else {
         box = gui_vbox(win->root, 4, 8);
     }
-    expr_label = angle_key = inverse_key = NULL;
+    expr_label = inverse_key = NULL;
+    angle_key[0] = angle_key[1] = angle_key[2] = NULL;
     if (mode == M_SCIENTIFIC) {
         expr_label = gui_label(box, "");
         gui_size(expr_label, 0, 16);
@@ -957,10 +1072,10 @@ static void build(void)
     mem_label = gui_label(row, "");
     gui_size(mem_label, 16, 0);
     display = gui_label(row, "0");
-    gui_label_style(display, gui_bold, GFX_NONE, 1);
     gui_label_box(display, 1);
+    gui_set_style(display, st_display);
     gui_grow(display, 1);
-    gui_size(display, 0, 26);
+    display_sizes();
     if (mode == M_PROGRAMMER) {                 /* the four bases, the bits, and its own keys alone */
         for (r = 0; r < 4; r++) {
             base_label[r] = gui_label(box, "");
@@ -978,11 +1093,13 @@ static void build(void)
                     gui_space(row, 44, 26);
                     continue;
                 }
-                b = gui_button(row, t, clicked, k);
-                b->flags |= GUI_NOTAB;
-                gui_size(b, 44, 26);
+                b = key_button(row, t, k);
                 if (k == K_SIGNED)
                     signed_key = b;
+                else if (k >= K_BASE && k < K_BASE + 4)
+                    base_key[k - K_BASE] = b;
+                else if (k >= K_SIZE && k < K_SIZE + 4)
+                    size_key[k - K_SIZE] = b;
             }
         }
         gui_fit(win);
@@ -998,11 +1115,9 @@ static void build(void)
                     gui_space(row, 44, 26);
                     continue;
                 }
-                b = gui_button(row, sci_keys[r][c].t, clicked, sci_keys[r][c].k);
-                b->flags |= GUI_NOTAB;
-                gui_size(b, 44, 26);
-                if (sci_keys[r][c].k == K_ANGLE)
-                    angle_key = b;
+                b = key_button(row, sci_keys[r][c].t, sci_keys[r][c].k);
+                if (sci_keys[r][c].k >= K_ANGLE && sci_keys[r][c].k < K_ANGLE + 3)
+                    angle_key[sci_keys[r][c].k - K_ANGLE] = b;
                 if (sci_keys[r][c].k == K_INVERSE)
                     inverse_key = b;
             }
@@ -1016,9 +1131,7 @@ static void build(void)
                 gui_space(row, 44, 26);
                 continue;
             }
-            b = gui_button(row, keys[r][c].t, clicked, keys[r][c].k);
-            b->flags |= GUI_NOTAB;              /* (the keyboard's are the keys themselves) */
-            gui_size(b, 44, 26);
+            key_button(row, keys[r][c].t, keys[r][c].k);
         }
     }
     if (host) {
@@ -1050,6 +1163,7 @@ int main(int argc, char **argv)
             home[0] = 0;
     }
     cfg_load();
+    gui_on_event(events);
     if (argc > 1 && !strcmp(argv[1], "-s"))     /* CALC -s: scientific whatever is kept; -p: programmer; -n: standard */
         mode = M_SCIENTIFIC;
     if (argc > 1 && !strcmp(argv[1], "-p"))
