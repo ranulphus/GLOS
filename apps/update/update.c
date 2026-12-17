@@ -25,9 +25,11 @@
  *   UPDATE failed: WHY
  *
  * SERVICE (UP4: `[services] run = UPDATE.EXE SERVICE`, a background app of GLOS's) waits /FIRST minutes (5: the
- * network up), then every /EVERY hours (24) checks; a release not staged yet is downloaded, and a notification says
- * "GLOS <version> is ready: restart to install" (Restart now runs glos reboot, whose start installs it; Later
- * leaves it for the next restart). Its lines ("UPDATE service ...") go to its output, the services' log.
+ * network up), then every /EVERY hours (24) checks; a release not staged yet is downloaded (PENDING.TXT: the desk's
+ * own notice and its Restart tell the user, Desktop's upd-tray; this service posts none since 2026-12-17), one
+ * whose kernel was put back here (FAILED.TXT's version) not again until a newer one is the latest. Every check,
+ * its own and CHECK's or DOWNLOAD's, leaves UPDATE\CHECKED.TXT (the date and what it found: the Updates page's
+ * "Last checked"). Its lines ("UPDATE service ...") go to its output, the services' log.
  *
  * Exit status 0, 1 (failed), 2 (usage). */
 #include <ctype.h>
@@ -37,6 +39,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "bearssl.h"
 #include <glos/glos.h>
@@ -475,13 +478,14 @@ static int status(void)
     return 0;
 }
 
-/* The version PENDING.TXT names ("" none). */
-static void pending_version(char *out, unsigned room)
+/* The version UPDATE\NAME.TXT names ("" none): PENDING.TXT's, or FAILED.TXT's (a release whose kernel was put
+   back). */
+static void named_version(const char *name, char *out, unsigned room)
 {
     char path[200], line[80];
     FILE *f;
     out[0] = 0;
-    snprintf(path, sizeof path, "%s\\UPDATE\\PENDING.TXT", home);
+    snprintf(path, sizeof path, "%s\\UPDATE\\%s.TXT", home, name);
     if (!(f = fopen(path, "r")))
         return;
     while (fgets(line, sizeof line, f))
@@ -492,74 +496,71 @@ static void pending_version(char *out, unsigned room)
     fclose(f);
 }
 
-/* UP4: the check every so often, a release downloaded once, the user told it is ready. */
-/* Restart now (2.40, "May we end?"): glos reboot --update asks the apps first, so its job is kept to its end (closing
-   a shell job ends its session, which would drop the asking: nothing would restart). Refused (an app said NO, or a
-   job runs): what GLOS said, logged; the notice comes again at the next check. Up to 6 minutes: an app's user has
-   5 to answer. */
-static void restart_for_update(void)
+static void pending_version(char *out, unsigned room) { named_version("PENDING", out, room); }
+
+/* UPDATE\CHECKED.TXT, after every check (the Control Panel's Updates page, "Last checked"): "checked: DATE RESULT",
+   the date ISO 8601's, the result "up-to-date", "available VERSION" (CHECK's: not downloaded), "staged VERSION",
+   "held VERSION" (its kernel was put back: not staged again until a newer one) or "failed WHY". */
+static void checked(const char *result, const char *arg)
 {
-    struct glos_job_status st;
-    char why[300];
-    unsigned t;
-    int n = 0;
-    glos_handle j = glos_job_shell("glos reboot --update", 0, 0);
-    if (!j)
-        return;
-    memset(&st, 0, sizeof st);
-    for (t = 0; t < 360 && glos_job_status(j, &st) == 0 && st.state != GLOS_JS_DONE; t++)
-        glos_sleep(1000);
-    if (st.state == GLOS_JS_DONE && st.code) {
-        n = glos_job_read(j, GLOS_JOB_ERR, why, sizeof why - 1);
-        if (n <= 0)
-            n = glos_job_read(j, GLOS_JOB_OUT, why, sizeof why - 1);
-        why[n > 0 ? n : 0] = 0;
-        printf("UPDATE service restart refused (%u): %s\n", st.code, why);
-        fflush(stdout);
+    char path[200], when[24], line[200];
+    time_t t = time(0);
+    FILE *f;
+    unsigned i;
+    strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", localtime(&t));
+    snprintf(line, sizeof line, "%s%s%s", result, arg ? " " : "", arg ? arg : "");
+    for (i = 0; line[i]; i++)                   /* (one line: a why's own line ends made spaces) */
+        if (line[i] == '\r' || line[i] == '\n')
+            line[i] = ' ';
+    snprintf(path, sizeof path, "%s\\UPDATE", home);
+    mkdir(path, 0777);
+    snprintf(path, sizeof path, "%s\\UPDATE\\CHECKED.TXT", home);
+    if ((f = fopen(path, "w")) != 0) {
+        fprintf(f, "GLOS-CHECKED 1\nchecked: %s %s\n", when, line);
+        fclose(f);
     }
-    glos_close(j);
 }
 
+/* UP4: the check every so often, a release downloaded once, the user told it is ready. */
 static int service(unsigned first_min, unsigned every_h)
 {
     unsigned char ev[GLOS_EV_MAX];
-    glos_handle note = 0;
-    char folder[120], why[300], pend[32];
+    char folder[120], why[300], pend[32], failed[32];
     unsigned long bytes;
     int differ, n;
     unsigned waited, until = first_min * 60u;
     printf("UPDATE service first=%umin every=%uh channel=%s base=%s\n", first_min, every_h, channel, base);
     fflush(stdout);
     for (;;) {
-        for (waited = 0; waited < until; waited++) {    /* (a second at a time: a notification's button heard) */
-            int k = glos_event(ev, sizeof ev, 1000, 1u << GLOS_AREA_SHELL);
-            struct glos_ev_notify *ne = (struct glos_ev_notify *)ev;
-            if (k > 0 && ((struct glos_ev *)ev)->kind == GLOS_EV_NOTIFY && note && ((struct glos_ev *)ev)->handle == note) {
-                if (ne->what == GLOS_NOTIFY_ACTION1) {
-                    printf("UPDATE service restart asked: the next start installs %s\n", pend);
-                    fflush(stdout);
-                    restart_for_update();
-                }
-                glos_close(note);
-                note = 0;
-            }
-        }
+        for (waited = 0; waited < until; waited++)      /* (a second at a time) */
+            glos_event(ev, sizeof ev, 1000, 1u << GLOS_AREA_SHELL);
         until = every_h * 3600u;
         why[0] = 0;
         folder[0] = 0;
         if (check(folder, sizeof folder, &bytes, &differ, why, sizeof why) != 0) {
+            checked("failed", why);         /* (the record before the line: one who reads the line finds it) */
             printf("UPDATE service check failed: %s\n", why);
             fflush(stdout);
             continue;
         }
         if (!differ) {
+            checked("up-to-date", 0);
             printf("UPDATE service current version=%s\n", version);
+            fflush(stdout);
+            continue;
+        }
+        named_version("FAILED", failed, sizeof failed);
+        if (failed[0] && !strcmp(failed, version)) {    /* (its kernel never came up here: not again, until a newer
+                                                           release is the latest) */
+            checked("held", version);
+            printf("UPDATE service held version=%s: its kernel was put back (FAILED.TXT)\n", version);
             fflush(stdout);
             continue;
         }
         pending_version(pend, sizeof pend);
         if (strcmp(pend, version)) {
             if (download(folder, why, sizeof why, &bytes, &n) != 0) {
+                checked("failed", why);
                 printf("UPDATE service download failed: %s\n", why);
                 fflush(stdout);
                 continue;
@@ -567,13 +568,10 @@ static int service(unsigned first_min, unsigned every_h)
             printf("UPDATE service downloaded version=%s files=%d bytes=%lu\n", version, n, bytes);
             snprintf(pend, sizeof pend, "%s", version);
         }
-        if (!note) {
-            char title[64], text[160];
-            snprintf(title, sizeof title, "GLOS %s is ready", version);
-            snprintf(text, sizeof text, "Restart to install it.%s%s", notes[0] ? " " : "", notes);
-            note = glos_notify(title, text, "Restart now", "Later", 0, 0);
-            printf("UPDATE service ready version=%s: %s\n", version, note ? "the user told" : "no notification");
-        }
+        /* (the desk tells the user: it reads PENDING.TXT, its own notice and Restart, Desktop's upd-tray; this
+           service posts none, 2026-12-17) */
+        checked("staged", version);
+        printf("UPDATE service ready version=%s: staged (PENDING.TXT)\n", version);
         fflush(stdout);
     }
     return 0;
@@ -636,6 +634,7 @@ int main(int argc, char **argv)
     if (!strcasecmp(cmd, "SERVICE"))
         return service(first, every ? every : 24);
     if (check(folder, sizeof folder, &bytes, &differ, why, sizeof why) != 0) {
+        checked("failed", why);
         printf("UPDATE failed: %s\n", why);
         return 1;
     }
@@ -643,6 +642,7 @@ int main(int argc, char **argv)
     v.size = sizeof v;
     glos_version(&v);
     if (!differ) {
+        checked("up-to-date", 0);
         printf("UPDATE current version=%s build=%s\n", version, build);
         return 0;
     }
@@ -652,14 +652,17 @@ int main(int argc, char **argv)
                 printf("UPDATE file %s bytes=%lu kind=%s\n", files[i].path, files[i].size, files[i].kind);
         if (notes[0])
             printf("UPDATE notes %s\n", notes);
+        checked("available", version);
         printf("UPDATE available version=%s build=%s files=%d bytes=%lu (from build=%s)\n", version, build, differ,
                bytes, v.build[0] ? v.build : "unknown");
         return 0;
     }
     if (download(folder, why, sizeof why, &bytes, &n) != 0) {
+        checked("failed", why);
         printf("UPDATE failed: %s\n", why);
         return 1;
     }
+    checked("staged", version);
     printf("UPDATE downloaded version=%s files=%d bytes=%lu folder=%s\\UPDATE\\%s\n", version, n, bytes, home, version);
     return 0;
 }

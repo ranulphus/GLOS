@@ -21,6 +21,7 @@
 #include "arch.h"
 #include "crypto_sign_ed25519.h"
 #include "../fs/fsv.h"
+#include "kapi.h"
 #include "kfile.h"
 #include "mm.h"
 #include "kprintf.h"
@@ -484,6 +485,8 @@ static void run_journal(void)
         restart_now();
     }
     kprintf("GLOS-UPDATE installed version=%s files=%u\n", version, moved);
+    at(path, sizeof path, "UPDATE\\FAILED.TXT");
+    kfile_unlink(path);                         /* (a good install: an earlier release's failure said no more) */
 }
 
 /* A release's kernel that never got two minutes up: its other files put back from PREVIOUS. */
@@ -509,8 +512,9 @@ static void roll_back(const char *version)
     at(path, sizeof path, "UPDATE\\KEEP.TXT");
     kfile_unlink(path);
     at(path, sizeof path, "UPDATE\\FAILED.TXT");
-    ksnprintf(note, sizeof note, "GLOS-FAILED 1\r\nversion: %s\r\nwhy: its kernel never got two minutes up\r\n",
-              version);
+    ksnprintf(note, sizeof note, "GLOS-FAILED 1\r\nversion: %s\r\nwhy: its kernel never got two minutes up\r\n"
+              "back: %s\r\n", version, api2_build());     /* (back: the build this start runs, gone back to: the
+                                                   desk's notice names it, 2026-12-17) */
     kfile_write(path, note, (u32)strlen(note));
     kprintf("GLOS-UPDATE rolled back version=%s files=%u why=its kernel never got two minutes up\n", version, back);
 }
@@ -579,5 +583,7 @@ void update_two_minutes(void)
     }
     at(path, sizeof path, "UPDATE\\KEEP.TXT");
     kfile_unlink(path);
+    at(path, sizeof path, "UPDATE\\FAILED.TXT");
+    kfile_unlink(path);                         /* (a good install: an earlier release's failure said no more) */
     kprintf("GLOS-UPDATE kept version=%s: its kernel is GLOSK.BIN now, the one before GLOSK.PRV\n", trial_version);
 }

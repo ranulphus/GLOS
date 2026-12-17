@@ -20061,8 +20061,29 @@ def upinstall_case(profile, card):
             checks["rolled-back"] = restart("GLOS-UPDATE rolled back version=9.9-died")   # (before two minutes: as
             # if it had died)
             checks["died-file-gone"] = "with the kernel that died" not in typed("BACKFILE.TXT")
-            checks["failed-note"] = "GLOS-FAILED 1" in typed("UPDATE\\FAILED.TXT")
+            failed = typed("UPDATE\\FAILED.TXT")
+            checks["failed-note"] = "GLOS-FAILED 1" in failed
+            checks["failed-back"] = re.search(r"^back: \S+", failed, re.M) is not None   # (the build gone back to)
             checks["kept-kernel-still"] = "with the kernel" in typed("KFILE.TXT")
+            # (2026-12-17) the service holds a release whose kernel was put back: not downloaded again
+            svc = subprocess.Popen(agent.opts + ["glos@127.0.0.1", "C:\\TEST\\UPDATE.EXE SERVICE /FIRST 0 /URL %s "
+                                   "/CHANNEL died" % url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            got, t0 = b"", time.time()
+            import select
+            while time.time() - t0 < 240 and b"UPDATE service held" not in got and b"downloaded" not in got:
+                r, _, _ = select.select([svc.stdout], [], [], 2)
+                if r:
+                    chunk = os.read(svc.stdout.fileno(), 4096)
+                    if not chunk:
+                        break
+                    got += chunk
+            svc.kill()
+            g = got.decode("latin-1")
+            checks["held"] = "UPDATE service held version=9.9-died" in g and "downloaded" not in g
+            checks["checked-held"] = re.search(r"^checked: \S+ held 9\.9-died$", typed("UPDATE\\CHECKED.TXT"),
+                                               re.M) is not None
+            if not checks["held"]:
+                info += " held=%r" % g[-200:]
             agent.ssh("glos exit")
     except subprocess.TimeoutExpired:
         checks["timeout"] = False
@@ -20182,8 +20203,12 @@ def update_case(profile, card):
                     got += chunk
             svc.kill()
             g = got.decode("latin-1")
-            checks["service"] = ("UPDATE service ready version=9.9-test: the user told" in g
-                                 and "UPDATE service downloaded" not in g)
+            checks["service"] = ("UPDATE service ready version=9.9-test: staged (PENDING.TXT)" in g
+                                 and "UPDATE service downloaded" not in g)     # (no notification of its own: the
+            # desk's, 2026-12-17) and the check's record for the Updates page
+            ck = agent.ssh("type C:\\TEST\\UPDATE\\CHECKED.TXT")[1].replace("\r", "")
+            checks["checked"] = re.search(r"^checked: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d staged 9\.9-test$", ck,
+                                          re.M) is not None
             if not checks["service"]:
                 info += " service=%r" % g[-300:]
             if not (checks["other-key"] and checks["tampered"] and checks["own-refused"]):
