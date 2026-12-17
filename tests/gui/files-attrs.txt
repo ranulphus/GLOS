@@ -1,3 +1,4 @@
+#host-only (until GLOS's native DOS sets a file's date: INT 21h 5701h, asked of GLOS 12-16; on GLOS the date step says "Its date couldn't be changed")
 # Dates and attributes changed in place (apps/files; parity plan G4, docs/v1/toolkit-parity-plan.md 2): View > Columns
 # shows the attributes (Size and Type hidden for the room; all as they were at the end, for the scripts after this one:
 # Loop A keeps FOLDERS.CFG). In a folder made for it (MARKS: deleted for good at the end, C:\FM as it was), a copy of
@@ -5,7 +6,6 @@
 # checks (each one's cell framed in turn), Space ticks Hidden and, Shift+Tab back, Read-only (a press on nothing: its
 # name dimmed, as a hidden file's); its date is refused then (the editor marked, the reason on the status bar);
 # Properties agrees; both cleared by a press on each one's box. (Until its date is set, its dates' columns are blanked: they are the copy's.)
-#host-only (until GLOS's native DOS sets a file's date: INT 21h 5701h, asked of GLOS 12-16; on GLOS the date step says "Its date couldn't be changed")
 run FILES.EXE -browse C:\FM
 wait "C:\FM - Files"
 key ctrl+shift+n
