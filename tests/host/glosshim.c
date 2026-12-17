@@ -65,7 +65,7 @@ static const struct theme *shim_theme;  /* set by a script's `theme NAME`; else 
 static const struct theme *theme_now(void);  /* (the theme in force: glos_theme's, below) */
 
 enum { HEV_KEY = 1, HEV_MOUSE, HEV_FOCUS, HEV_RESIZE, HEV_CLOSE, HEV_LAUNCH, HEV_SYSKEY, HEV_THEME, HEV_POST, HEV_DND,
-       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE };
+       HEV_LOG, HEV_SETTING, HEV_OPEN, HEV_DRIVE, HEV_LEAVE };
 struct hev {
     unsigned type, window, time;
     int x, y;
@@ -103,6 +103,8 @@ static struct {
     const char *out;
     int bpp, line, done, settled;
     int px, py;                         /* the pointer */
+    unsigned ptr;                       /* the window its last event went to (API 2.34's GLOS_EV_LEAVE when its
+                                           events go elsewhere) */
     unsigned buttons;
 } H;
 
@@ -2671,9 +2673,25 @@ static struct hwin *at_point(int x, int y)
     return best;
 }
 
+/* The window that had the pointer's events told they went elsewhere (API 2.34): not when it has closed or hidden. */
+static void ptr_leave(void)
+{
+    struct hwin *o = H.ptr ? find(H.ptr) : NULL;
+    struct hev e;
+    H.ptr = 0;
+    if (!o || !o->shown)
+        return;
+    memset(&e, 0, sizeof e);
+    e.type = HEV_LEAVE, e.window = o->id, e.time = H.clock;
+    push(&e);
+}
+
 static void mouse_event(struct hwin *w, unsigned key, int down)
 {
     struct hev e;
+    if (H.ptr != w->id)
+        ptr_leave();
+    H.ptr = w->id;
     memset(&e, 0, sizeof e);
     e.type = HEV_MOUSE;
     e.window = w->id;
@@ -2696,6 +2714,8 @@ static void point(int x, int y)
     else if (H.buttons && H.focus && find(H.focus))   /* (a button held: the moves are its window's, wherever the
                                                    pointer goes, as GLOS's window manager has it; a drag needs them) */
         mouse_event(find(H.focus), 0, 0);
+    else if (H.ptr && (!w || w->id != H.ptr))   /* (gone from the window that had them: another's, or none) */
+        ptr_leave();
 }
 
 static void press(unsigned button)
@@ -3218,6 +3238,9 @@ static int give(const struct hev *e, void *buf, unsigned room)
         break;
     case HEV_CLOSE:
         u.ev.kind = GLOS_EV_CLOSE;
+        break;
+    case HEV_LEAVE:                     /* (the header alone) */
+        u.ev.kind = GLOS_EV_LEAVE;
         break;
     case HEV_THEME:
         u.ev.kind = GLOS_EV_THEME;

@@ -3,7 +3,7 @@
 # dot of a group of three; the update hook greys Paste until Copy has been used; a toolbar button pressed by the
 # mouse, a toggle held in, shortcuts; the toolbar with texts; and the window made narrow, where the toolbar's end
 # goes into its menu; and a button's tooltip, once the pointer has rested on it: the command's, with its shortcut,
-# gone at a key; a list's context menu by the right button (the press choosing the row first) and by Shift+F10,
+# gone at a key, and the button unlit when the pointer goes on to the window's title (API 2.34's GLOS_EV_LEAVE); a list's context menu by the right button (the press choosing the row first) and by Shift+F10,
 # with commands and an item of its own; a submenu (opened by its letter and by Right, closed by Left); and the status bar's sections (a text with an icon, a small progress bar).
 run GUITEST.EXE commands
 wait "GUITEST Commands"
@@ -63,6 +63,9 @@ pause 700
 shot tip-copy ""
 key ctrl+s
 shot tip-gone "GUITEST Commands"
+move "GUITEST Commands" 118 -12
+pause 300
+shot left-window "GUITEST Commands"
 key alt+f4
 gone "GUITEST Commands"
 expect GUI commands

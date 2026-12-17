@@ -34,7 +34,7 @@ struct os_event {
     int x, y;
     unsigned buttons, key, ch, mods, down;      /* (key: a key's code, a mouse's button, a wheel's notches) */
 };
-enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE };
+enum { OS_KEY = 1, OS_MOUSE, OS_WHEEL, OS_FOCUS, OS_RESIZE, OS_CLOSE, OS_LEAVE };
 
 static unsigned dblclick = GUI_DBLCLICK;       /* [input] double_click (M9) */
 
@@ -1903,6 +1903,11 @@ static int os_from(const struct glos_ev *e, struct os_event *o)
     case GLOS_EV_CLOSE:
         o->type = OS_CLOSE;
         return 1;
+    case GLOS_EV_LEAVE:                         /* (2.34: the pointer's events gone elsewhere; an older GLOS sends
+                                                   none, and what the pointer was over stays lit until it moves in
+                                                   the window again) */
+        o->type = OS_LEAVE;
+        return 1;
     case GLOS_EV_TEXT:
         return 2;
     }
@@ -1971,6 +1976,12 @@ static void dispatch(const struct os_event *ev)
         break;
     case OS_RESIZE:
         resized(w);
+        break;
+    case OS_LEAVE:                              /* (deaf or not: what was lit under the pointer goes out; an MDI
+                                                   area passes it to the child that had the pointer) */
+        gui_win_leave(w);
+        if (w->grip_ptr)                        /* (its size grip's slant was GLOS's to show over it) */
+            glos_set(w->id, GLOS_PROP_WIN_CURSOR, GLOS_CURSOR_ARROW), w->grip_ptr = 0;
         break;
     case OS_CLOSE:
         /* Alt+F4 with a menu open: GLOS asks the window that has the keyboard, which is the menu's pop-up. The
