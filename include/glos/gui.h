@@ -1993,7 +1993,9 @@ struct gui_widget *gui_named(struct gui_window *w, const char *name);  /* the wi
    Shape, ButtonPlace, ButtonPictures (one to four names) and Colour.Face to Colour.Good (a role's name, "Mark", or
    "#RRGGBB"). A style several widgets share is a section of the window's (style Accent ... end, before the widgets
    that have it: Style = "Accent"), kept by the window as long as it is (gui_style_named); a widget's own style is its
-   own lines. A wrong value is refused with its line and why ("line 7: Colour.Face: Not a colour ..."). */
+   own lines. A wrong value is refused with its line and why ("line 7: Colour.Face: Not a colour ..."). A scaled face
+   (R1's) read from a resource is drawn once the program has put the scaled fonts to use (gui_font_budget(0), or a
+   scaled font or style of its own); until then in the nearest bitmap face (the text kept, and written back as read). */
 struct gui_window *gui_load_text(const char *text, char *err, int errroom);
 struct gui_window *gui_load(const char *path, char *err, int errroom);
 int gui_save(struct gui_window *w, char *out, int room);       /* its text (each widget's properties that aren't

@@ -1213,10 +1213,13 @@ it, props.c's grid refuses what is wrong).
   field, marked as a check's mark is (the frame and glyph in the error colour, why as its tooltip and on the status
   bar while it has the keyboard), to be put right (the mark goes as it is typed in) or left by Esc; leaving the grid
   keeps the field there, marked. A refused yes-or-no or choice marks the grid itself, until its next change.
-- **What a static program links:** resstyle.c comes with res.c (every program with a resource: `gui_ask`'s and
-  Find's dialogs are). It sets a style's font with style.c's own call, not `gui_style_font`, so that the scaled fonts
-  (some 15 KB) are linked only by a program that uses them: a resource's scaled face in a static program that links
-  none is drawn in the nearest bitmap face, as without PDFFONTS.DAT (GUI.SHL has them always).
+- **What a program links:** resstyle.c comes with res.c (every program with a resource: `gui_ask`'s and Find's
+  dialogs are). It sets a style's font with style.c's own call, not `gui_style_font`, so that the scaled fonts (some
+  15 KB) are linked only by a program that uses them (R1's rule). So a resource's scaled face (Scaled Serif, or a size
+  in pixels) is drawn in it once the program has put the scaled fonts to use, at any time before it is drawn:
+  `gui_font_budget(0)`, or any scaled font or style it makes; until then, in the nearest bitmap face, as without
+  PDFFONTS.DAT. The style keeps the face as read, and writes it back so, either way. (In GUI.SHL the code is there,
+  but put to use the same way.)
 
 ## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
 
