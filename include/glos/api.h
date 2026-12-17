@@ -56,7 +56,9 @@
 /* (2026-11-23) GLOS's own version, as `glos ver` says it: "preview" until v1 is released (docs/v1-route.md, G) */
 #define GLOS_RELEASE "1.0 preview"
 #define GLOS_MAJOR 2
-#define GLOS_MINOR 35           /* (2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
+#define GLOS_MINOR 36           /* (2.36: SYS STAT's USB_LIST, the USB controllers and their devices as records (stat
+                                   kinds stage two's first).
+                                   2.35: the removable drives, U7's desktop half: SYS STAT's DRIVES and OPEN_FILES
                                    (each drive's bus, device, state and open files; every open file and its holder),
                                    FS DRIVE (EJECT, UNMOUNT, MOUNT; GLOS_E_BUSY), GLOS_EV_DRIVE by FS WATCH "*:".
                                    2.34: INPUT's GLOS_EV_LEAVE, the pointer gone from the window that had it;
@@ -2654,6 +2656,7 @@ struct glos_sys_stat {
 #define GLOS_STAT_DRIVES  7     /* (2.35) a struct glos_sys_drive for each drive, and each removable disk known but
                                    unmounted (the Task Manager's planned DISKS: its counters grow these at the end) */
 #define GLOS_STAT_OPEN_FILES 8  /* (2.35) a struct glos_sys_open for each file open on any drive, and who holds it */
+#define GLOS_STAT_USB_LIST 9    /* (2.36) a struct glos_sys_usb for each USB controller GLOS drives, then each device */
 /* (2.33) The structure kinds' rules: records one after another, each GLOS's own size and beginning with it
    (`size`): a caller steps from one to the next by that size, and reads only the fields it knows (a record only grows
    at its end); as many whole records as fit (GLOS_E_ROOM, `length` the bytes there were, when they don't); strings
@@ -2850,6 +2853,39 @@ struct glos_sys_open {
 };
 #define GLOS_OPEN_READ  1
 #define GLOS_OPEN_WRITE 2
+
+/* (2.36, stat kinds stage two) USB_LIST: the controllers GLOS drives, then their devices (hubs, and what is behind
+   them), each saying where it is (parent, port) so the tree can be drawn: the Task Manager's and the Control Panel's.
+   ids are DEVICE_LIST's words for them. */
+struct glos_sys_usb {
+    unsigned size;
+    unsigned kind;              /* GLOS_USBR_ */
+    char id[16];                /* a controller's PCI "00:1d.0", a device's "usb1:2" */
+    char parent[16];            /* a device's hub's id, or its controller's on a root port; a controller's "" */
+    unsigned hc;                /* GLOS_USBHC_ (a device: its controller's) */
+    unsigned port;              /* the port it is on (the root's or its hub's, from 1); a controller's 0 */
+    unsigned ports;             /* a controller's or a hub's ports, else 0 */
+    unsigned speed;             /* GLOS_USBSPEED_ (a controller: the fastest it drives) */
+    unsigned vendor, product, release;  /* a device's descriptor's (release BCD); a controller's PCI vendor and
+                                           device, release 0 */
+    unsigned dclass, dsub, dproto;      /* the device's class (0: each interface says) */
+    unsigned iclass, isub, iproto;      /* its first interface's */
+    char is[16];                /* GLOS's word, glos usb's driver=: hub, hid-keyboard, hid-mouse, hid, hid-pad,
+                                   xbox360(-pad), xbox-gip(-pad), storage, serial-pl2303 (-ch340, -cp210x, -ftdi,
+                                   -acm), net-ecm, net-ax88179, other (no driver); a controller's: uhci, ohci, ehci */
+    unsigned state;             /* GLOS_DEVS_: OK, or NO_DRIVER where is says "other" */
+    unsigned reports, errors;   /* its interrupt pipe's (wrapping); 0 none */
+    char drive[4];              /* a storage device's first drive "E:", else "" */
+    unsigned com;               /* a serial adapter's COM number, 0 none */
+};
+#define GLOS_USBR_CONTROLLER 1
+#define GLOS_USBR_DEVICE     2
+#define GLOS_USBHC_UHCI 1
+#define GLOS_USBHC_OHCI 2
+#define GLOS_USBHC_EHCI 3
+#define GLOS_USBSPEED_LOW  1
+#define GLOS_USBSPEED_FULL 2
+#define GLOS_USBSPEED_HIGH 3
 
 struct glos_program {
     unsigned size;

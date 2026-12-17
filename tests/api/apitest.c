@@ -1912,6 +1912,42 @@ static void services_case(void)
    the count. OPEN_FILES: a file this program holds open listed with its path and access, gone after its close. FS
    DRIVE: C: is no removable drive (REFUSED), slot 99 none (ARGUMENT); the removable drives' watch ("*:") taken and
    closed. */
+/* (2.36) SYS STAT's USB_LIST: every record well formed (size, kind, NULs ended), the controllers first, each device's
+   parent one of the list's ids, a controller's id a PCI address and its hc and speed in range; a room for one
+   record says GLOS_E_ROOM with the whole count. (Loop A's PCs have a UHCI and nothing plugged in, mostly: the case
+   holds for any tree.) */
+static void usblist_case(void)
+{
+    static struct glos_sys_usb u[24];
+    unsigned len = 0, n = 0, k, j, bad = 0, ctl = 0, devs = 0, n2 = 0;
+    int r, r2;
+    r = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u, &len, &n);
+    for (k = 0; r == 0 && k < n; k++) {
+        const struct glos_sys_usb *e = &u[k];
+        int found = 0;
+        if (e->size != sizeof *e || e->id[sizeof e->id - 1] || e->parent[sizeof e->parent - 1]
+            || e->is[sizeof e->is - 1] || e->drive[sizeof e->drive - 1] || e->hc < GLOS_USBHC_UHCI
+            || e->hc > GLOS_USBHC_EHCI || e->speed < GLOS_USBSPEED_LOW || e->speed > GLOS_USBSPEED_HIGH)
+            bad++;
+        if (e->kind == GLOS_USBR_CONTROLLER) {
+            ctl++;
+            if (devs || e->parent[0] || strlen(e->id) != 7 || e->id[2] != ':' || e->id[5] != '.' || !e->vendor)
+                bad++;
+        } else if (e->kind == GLOS_USBR_DEVICE) {
+            devs++;
+            for (j = 0; j < n; j++)
+                found |= j != k && !strcmp(u[j].id, e->parent);
+            if (!found || !e->port)
+                bad++;
+        } else {
+            bad++;
+        }
+    }
+    r2 = glos_sys_stat(GLOS_STAT_USB_LIST, u, sizeof u[0], &len, &n2);
+    check("sys-usb-list", r == 0 && len == n * sizeof u[0] && !bad && (n == 0 || (r2 == GLOS_E_ROOM) == (n > 1)),
+          "r=%d count=%u controllers=%u devices=%u bad=%u small=%d/%u", r, n, ctl, devs, bad, r2, n2);
+}
+
 static void drives_case(void)
 {
     static struct glos_sys_drive dr[40];
@@ -2100,7 +2136,7 @@ static void sys(void)
         r = glos_sys_stat(i, text, sizeof text - 1, &len, &count);
         ok = ok && (r == 0 || r == GLOS_E_ROOM) && count == 0 && len < 8192;
     }
-    ok = ok && len > 10 && glos_sys_stat(9, text, sizeof text, &len, &count) == GLOS_E_ARGUMENT
+    ok = ok && len > 10 && glos_sys_stat(100, text, sizeof text, &len, &count) == GLOS_E_ARGUMENT
          && glos_sys_stat(GLOS_STAT_SYSTEM, (void *)0xFFFFFF00u, 4096, &len, &count) == GLOS_E_ARGUMENT;
     check("sys-text", ok, "r=%d threads=%u bytes", r, len);
     {
@@ -2129,6 +2165,7 @@ static void sys(void)
               "r=%d len=%u lines=%u pci=%u n=%d whole=%u", r, len, lines, pcis, n, i);
         devlist_case(0);
         drives_case();                          /* (2.35, U7) */
+        usblist_case();
     }
 
     /* The programs: this one among them. */

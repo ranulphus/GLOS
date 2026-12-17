@@ -45,6 +45,7 @@
 #include "sched.h"
 #include "timer.h"
 #include "usb.h"
+#include "glos/api.h"
 #include "usbhc.h"
 #include "usbkbd.h"
 #include "line.h"
@@ -2292,6 +2293,71 @@ u32 usb_dev_lines(char *b, u32 room)
                                : ksnprintf(b + n, room - n, "  serial line USB%u, no COM number\n", dev[i].line));
             }
         }
+    return n;
+}
+
+/* (2.36, SYS STAT's USB_LIST) The controllers GLOS drives, then every device plugged in, as records (at most max):
+   how many there are in all. The same words as usb_dev_lines' (DEVICE_LIST's ids, glos usb's driver=). */
+static unsigned hc_kind(const struct hc *h)
+{
+    const char *n = h->ops && h->ops->name ? h->ops->name : "";
+    return !strcmp(n, "ehci") ? GLOS_USBHC_EHCI : !strcmp(n, "ohci") ? GLOS_USBHC_OHCI : GLOS_USBHC_UHCI;
+}
+
+_Static_assert(MAX_HC + MAX_DEV <= 24, "USB_LIST's room in api2sys.c (USB_ROOM) holds 24 records");
+
+u32 usb_records(struct glos_sys_usb *r, u32 max)
+{
+    u32 n = 0;
+    int i;
+    char p[8];
+
+    for (i = 0; i < nhc; i++, n++) {
+        struct glos_sys_usb *u = &r[n];
+        if (n >= max)
+            continue;
+        memset(u, 0, sizeof *u);
+        u->size = sizeof *u;
+        u->kind = GLOS_USBR_CONTROLLER;
+        ksnprintf(u->id, sizeof u->id, "%s", pci_where(hc[i].pci, p));
+        u->hc = hc_kind(&hc[i]);
+        u->ports = hc[i].ports;
+        u->speed = hc[i].ops->high ? GLOS_USBSPEED_HIGH : GLOS_USBSPEED_FULL;
+        u->vendor = hc[i].pci->vendor, u->product = hc[i].pci->device;
+        ksnprintf(u->is, sizeof u->is, "%s", hc[i].ops->name);
+        u->state = GLOS_DEVS_OK;
+    }
+    for (i = 0; i < MAX_DEV; i++) {
+        const struct usb_dev *d = &dev[i];
+        struct glos_sys_usb *u = &r[n];
+        const char *is = d->is ? d->is : "other";
+        if (!d->used)
+            continue;
+        if (n++ >= max)
+            continue;
+        memset(u, 0, sizeof *u);
+        u->size = sizeof *u;
+        u->kind = GLOS_USBR_DEVICE;
+        usb_dev_id(d, u->id, sizeof u->id);
+        if (d->parent && d->parent <= MAX_DEV)
+            usb_dev_id(&dev[d->parent - 1], u->parent, sizeof u->parent);
+        else
+            ksnprintf(u->parent, sizeof u->parent, "%s", pci_where(hc[d->hc_i].pci, p));
+        u->hc = hc_kind(&hc[d->hc_i]);
+        u->port = d->parent ? d->hport : d->port;
+        u->ports = !strcmp(is, "hub") ? d->nports : 0;
+        u->speed = d->low ? GLOS_USBSPEED_LOW : hc[d->hc_i].ops->high ? GLOS_USBSPEED_HIGH : GLOS_USBSPEED_FULL;
+        u->vendor = d->vendor, u->product = d->product, u->release = d->release;
+        u->dclass = d->dclass, u->dsub = d->dsub, u->dproto = d->dproto;
+        u->iclass = d->iclass, u->isub = d->isub, u->iproto = d->iproto;
+        ksnprintf(u->is, sizeof u->is, "%s", is);
+        u->state = !strcmp(is, "other") ? GLOS_DEVS_NO_DRIVER : GLOS_DEVS_OK;
+        u->reports = d->reports, u->errors = d->errors;
+        if (d->store && stores[d->store - 1].letters && stores[d->store - 1].where[0])
+            ksnprintf(u->drive, sizeof u->drive, "%.2s", stores[d->store - 1].where);
+        if (d->line)
+            u->com = line_com_of(d->line);
+    }
     return n;
 }
 
