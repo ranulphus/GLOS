@@ -1,0 +1,30 @@
+#host-only (REPORT is the shim's, made up: GLOS's own sends to GLOS's server)
+# REPORTS (docs/v1/update-plan.md 5, reports sent by hand: the Control Panel's Updates page and the Start menu start
+# it): REPORT /? asked first (this REPORT takes /NOLOG /NODEVICES /NOSETTINGS: the ticks are the user's). A note of
+# two lines with the shell's own signs in it (made harmless, one line in quotation marks), the log and the settings
+# unticked: Send, working, then its number to copy (Copy: the clipboard). Save Without Sending: REPORT /SAVE, the kept
+# file named. Close.
+run REPORTS.EXE
+wait "Send a Report"
+shot start "Send a Report"
+type The sound stops after a minute, 50% of the time\n|in "Doom" <loud>
+key alt+l alt+t
+shot ticks "Send a Report"
+key alt+s
+shot working "Send a Report"
+pause 2000
+shot sent "Send a Report"
+key alt+o
+key alt+v
+pause 2000
+shot saved "Send a Report"
+key alt+c
+gone "Send a Report"
+expect REPORTS start send
+expect SHIM REPORT /?
+expect REPORTS parts chosen
+expect SHIM REPORT /NOLOG /NOSETTINGS "The sound stops after a minute, 50 pc of the time /in 'Doom' (loud)"
+expect REPORTS sent R-20261217-0001
+expect SHIM REPORT /NOLOG /NOSETTINGS /SAVE "The sound stops after a minute, 50 pc of the time /in 'Doom' (loud)"
+expect REPORTS saved C:\GLOS\REPORTS\L0002.TXT
+expect REPORTS end

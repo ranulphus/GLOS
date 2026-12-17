@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -623,9 +624,13 @@ glos_handle glos_window(const char *title, int x, int y, int cw, int ch, unsigne
 /* What a handle is here: a window (its id), or one of the others (a watch: from 1000h). */
 static int clip_close(glos_handle t);
 
+static int fake_report_close(glos_handle h);
+
 int glos_close(glos_handle id)
 {
     struct hwin *w = find(id);
+    if (fake_report_close(id))                  /* (REPORT made up: glos_job_run) */
+        return 0;
     if (id >= 0x7400 && id < 0x7404)
         return clip_close(id);
     if (id >= 0x1000)
@@ -1468,13 +1473,110 @@ int glos_setting_keys(const char *section, char *buf, unsigned room)
     return 0;
 }
 
+/* (2026-12-17, REPORTS: docs/v1/update-plan.md 5) GLOS's REPORT, run as a line of the shell (GLOS_RUN_SHELL, its
+   first word ...REPORT.EXE or REPORT), is made up here: never the real one, which talks to GLOS's server. A script's
+   `report ok|fail|old`: a send answered with an id (R-20261217-0001, then 0002 ...), refused as when the server
+   can't be reached (the report kept, waiting), or REPORT as main's is (its usage names no /LIST nor /NO... options;
+   a failure kept, not waiting). Its progress lines are there at once, its last line (and its end) a second and a
+   half on (REPORT /? 0.3 s): a shot after the press shows the window working. "SHIM REPORT ARGS" on stdout for
+   each, the script's to expect. */
+static int shim_report;                         /* 0 ok, 1 fail, 2 old */
+static unsigned shim_report_ids;
+#define FAKE_REPORTS 4
+#define FAKE_REPORT_H 0x7780u
+static struct { int used; unsigned done_at, code, ready, n, at; char out[1536]; } fake_report[FAKE_REPORTS];
+
+static int fake_report_of(glos_handle h)
+{
+    unsigned k = h - FAKE_REPORT_H;
+    return h >= FAKE_REPORT_H && k < FAKE_REPORTS && fake_report[k].used ? (int)k : -1;
+}
+
+static int fake_report_close(glos_handle h)
+{
+    int k = fake_report_of(h);
+    if (k < 0)
+        return 0;
+    fake_report[k].used = 0;
+    return 1;
+}
+
+static glos_handle fake_report_run(const char *args)
+{
+    static const char usage_new[] = "usage: REPORT [/SAVE] [/NOLOG] [/NODEVICES] [/NOSETTINGS] [/URL URL] [/CERTS FILE] "
+                                    "[NOTE ...] | /SEND FILE | /CRASH FILE | /LIST | /SHOW N | /DROP N | /FLUSH\n";
+    static const char usage_old[] = "usage: REPORT [/SAVE] [/URL URL] [/CERTS FILE] [NOTE ...] | REPORT /SEND FILE\n";
+    unsigned k, n = 0, id;
+    int crash = strstr(args, "/CRASH ") != NULL, save = strstr(args, "/SAVE") != NULL;
+    char *o;
+    for (k = 0; k < FAKE_REPORTS && fake_report[k].used; k++)
+        ;
+    if (k == FAKE_REPORTS) {
+        last_error = GLOS_E_MEMORY;
+        return 0;
+    }
+    memset(&fake_report[k], 0, sizeof fake_report[k]);
+    fake_report[k].used = 1;
+    o = fake_report[k].out;
+#define SAY(...) (n += (unsigned)snprintf(o + n, sizeof fake_report[k].out - n, __VA_ARGS__))
+    printf("SHIM REPORT %s\n", args);
+    if (!strcmp(args, "/?") || !strncmp(args, "/? ", 3)) {
+        SAY("%s", shim_report == 2 ? usage_old : usage_new);
+        fake_report[k].ready = n;
+        fake_report[k].code = 2;
+        fake_report[k].done_at = H.clock + 300;
+    } else {
+        id = ++shim_report_ids;
+        if (crash) {
+            SAY("REPORT: crash report (162 bytes so far, room 0)\n");
+            SAY("REPORT: glos cpu (2318 bytes so far, room 65536)\n");
+            SAY("REPORT: glos devices (2655 bytes so far, room 65536)\n");
+        } else {
+            if (!strstr(args, "/NODEVICES"))
+                SAY("REPORT: glos cpu (171 bytes so far, room 0)\nREPORT: glos pci (2902 bytes so far, room 65536)\n");
+            if (!strstr(args, "/NOSETTINGS"))
+                SAY("REPORT: glos config (31544 bytes so far, room 65536)\n");
+        }
+        if (!strstr(args, "/NOLOG"))
+            SAY("REPORT: log (%u bytes so far, room 65536)\n", crash ? 3120u : 33012u);
+        if (!save)
+            SAY("REPORT: sending %u bytes to https://updates.nulph.dev/glos/report\n", crash ? 7342u : 48211u);
+        fake_report[k].ready = n;
+        if (save)
+            SAY("REPORT saved bytes=48211 file=C:\\GLOS\\REPORTS\\L%04u.TXT\n", id);
+        else if (shim_report == 0)
+            SAY("REPORT sent id=R-20261217-%04u bytes=%u file=C:\\GLOS\\REPORTS\\L%04u.TXT\n", id, crash ? 7342u : 48211u,
+                id);
+        else
+            SAY("REPORT failed: connect to updates.nulph.dev: no answer (%s C:\\GLOS\\REPORTS\\L%04u.TXT %s)\n",
+                shim_report == 2 ? "kept: REPORT /SEND" : "kept, waiting: sent when the network answers; REPORT /SEND",
+                id, shim_report == 2 ? "sends it" : "sends it now");
+        fake_report[k].code = save || shim_report == 0 ? 0 : 1;
+        fake_report[k].done_at = H.clock + 1500;
+    }
+#undef SAY
+    fake_report[k].n = n;
+    last_error = 0;
+    return FAKE_REPORT_H + k;
+}
+
 /* Programs, jobs, watches, the shell (M9 step C): nothing runs on the host (the tests run built-in work only). A
    program started detached (the shell's: nobody waits for it) is taken as started, so that the shell goes on as
-   it would (FILES says what it ran: the Start menu's script reads that). */
+   it would (FILES says what it ran: the Start menu's script reads that). REPORT is made up (above). */
 glos_handle glos_job_run(const char *command, const char *dir, const char *env, unsigned how, unsigned flags,
                          const char *profile)
 {
-    (void)command, (void)dir, (void)env, (void)how, (void)profile;
+    const char *end, *base;
+    size_t n;
+    (void)dir, (void)env, (void)profile;
+    for (end = command; *end && *end != ' '; end++)
+        ;
+    for (base = end; base > command && base[-1] != '\\' && base[-1] != ':'; base--)
+        ;
+    n = (size_t)(end - base);
+    if (how == GLOS_RUN_SHELL && !(flags & GLOS_RUNF_DETACH)
+        && ((n == 6 && !strncasecmp(base, "REPORT", 6)) || (n == 10 && !strncasecmp(base, "REPORT.EXE", 10))))
+        return fake_report_run(*end ? end + 1 : end);
     last_error = flags & GLOS_RUNF_DETACH ? 0 : GLOS_E_REFUSED;
     return 0;
 }
@@ -1496,7 +1598,20 @@ glos_handle glos_job_start(struct glos_job_run *run)
     run->handle = 0x7600u + (jobs & 0xFF);
     return run->handle;
 }
-__attribute__((weak)) int glos_job_read(glos_handle job, unsigned stream, void *buf, unsigned room) { (void)job, (void)stream, (void)buf, (void)room; return -1; }
+__attribute__((weak)) int glos_job_read(glos_handle job, unsigned stream, void *buf, unsigned room)
+{
+    int k = fake_report_of(job);
+    unsigned upto, n;
+    if (k < 0)
+        return -1;
+    if (stream != GLOS_JOB_OUT)                 /* (a shell's line: one stream, the terminal's) */
+        return 0;
+    upto = (int)(H.clock - fake_report[k].done_at) >= 0 ? fake_report[k].n : fake_report[k].ready;
+    n = upto - fake_report[k].at < room ? upto - fake_report[k].at : room;
+    memcpy(buf, fake_report[k].out + fake_report[k].at, n);
+    fake_report[k].at += n;
+    return (int)n;
+}
 int glos_job_keys(glos_handle job, const unsigned short *k, unsigned n) { (void)job, (void)k, (void)n; return -1; }
 /* (2.15, N6e) No native machines on the host: no picture. */
 int glos_job_frame(glos_handle job, unsigned id, unsigned since, void *pixels, unsigned room, struct vga_state *st,
@@ -1506,7 +1621,20 @@ int glos_job_frame(glos_handle job, unsigned id, unsigned since, void *pixels, u
     return GLOS_E_REFUSED;
 }
 __attribute__((weak)) int glos_job_signal(glos_handle job, unsigned what) { (void)job, (void)what; return GLOS_E_HANDLE; }
-__attribute__((weak)) int glos_job_status(glos_handle job, struct glos_job_status *out) { (void)job, (void)out; return GLOS_E_HANDLE; }
+__attribute__((weak)) int glos_job_status(glos_handle job, struct glos_job_status *out)
+{
+    int k = fake_report_of(job), done;
+    if (k < 0)
+        return GLOS_E_HANDLE;
+    done = (int)(H.clock - fake_report[k].done_at) >= 0;
+    memset(out, 0, sizeof *out);
+    out->size = sizeof *out;
+    out->handle = job;
+    out->state = done ? GLOS_JS_DONE : GLOS_JS_RUNNING;
+    out->code = done ? fake_report[k].code : 0;
+    out->out = (done ? fake_report[k].n : fake_report[k].ready) - fake_report[k].at;
+    return 0;
+}
 int glos_shell(int on) { (void)on; return 0; }
 /* (A file opened with its program: nothing runs on the host; taken as started, as a detached job is.) */
 __attribute__((weak)) int glos_open(const char *path, const char *with, const char *verb)
@@ -3118,6 +3246,11 @@ static int step(void)
             shim_drive_cmd(b, a, more);
             H.clock += 50;
             return 1;
+        } else if (!strcmp(cmd, "report")) {    /* report ok|fail|old (host-only): how the made-up REPORT answers
+                                                   from here on (glos_job_run's) */
+            if (!word(&p, b, sizeof b) || (strcmp(b, "ok") && strcmp(b, "fail") && strcmp(b, "old")))
+                fail("report: ok, fail or old");
+            shim_report = !strcmp(b, "ok") ? 0 : !strcmp(b, "fail") ? 1 : 2;
         } else if (!strcmp(cmd, "hung")) {      /* hung ID: the made-up app with that id not answering (PROGRAMS'
                                                    answering 0, 2.33) from here on; hung 0: every one answers */
             if (!word(&p, b, sizeof b))
@@ -3672,6 +3805,14 @@ int main(int argc, char **argv)
                 || atoi(b) > 1536)
                 fail("screen W H");
             H.sw = atoi(a), H.sh = atoi(b);
+            continue;
+        }
+        if (!strcmp(buf, "report")) {           /* report ok|fail|old before the run too (REPORTS asks REPORT /? at
+                                                   its start): as the script's command */
+            char how[16];
+            if (!word(&p, how, sizeof how) || (strcmp(how, "ok") && strcmp(how, "fail") && strcmp(how, "old")))
+                fail("report: ok, fail or old");
+            shim_report = !strcmp(how, "ok") ? 0 : !strcmp(how, "fail") ? 1 : 2;
             continue;
         }
         if (strcmp(buf, "run"))
