@@ -94,14 +94,14 @@ compare, and costs a redraw twice a second for nothing.
 | choice | a button that drops its list of items down |
 | spin box, slider | a number in a range; a slider may be upright, have marks and show its value in the app's format (`gui_slider_style`, toolkit 2) |
 | level meter, graph (toolkit 2) | one or two channels' levels with their peaks held (`gui_meter`); a few series' recent samples as lines (`gui_graph`) |
-| resource files (toolkit 2) | a window or dialog as text (`object Name: Class` blocks), loaded (`gui_load`), written back (`gui_save`), its widgets found by name (`gui_named`); each class's properties described for the property grid and the form designer (`gui_wclass_of`, `gui_wprop_get`, `gui_props_fill`); `GUI_T` round the strings a user sees |
+| resource files (toolkit 2) | a window or dialog as text (`object Name: Class` blocks), loaded (`gui_load`), written back (`gui_save`), its widgets found by name (`gui_named`); each class's properties described for the property grid and the form designer (`gui_wclass_of`, `gui_wprop_get`, `gui_props_fill`); (parity plan S6) every widget's style, a style several share as a section of the window's, pictures by the program's names (`gui_res_picture`, `gui_style_named`); `GUI_T` round the strings a user sees |
 | code editor (toolkit 2) | big files in a piece table, a margin of numbers, marks and folds, colours from a lexer, brackets matched, columns chosen, zoom, completion and signatures, undo (`gui_code`) |
 | rich-text view, chat view (toolkit 2) | a document of headings, paragraphs, lists, quotes, code, tables, pictures, links and blocks that open, wrapped and scrolled, its text chosen and copied, built by the app or from Markdown (`gui_richview`, `gui_markdown`); a chat's lines coloured by who wrote them, kept to a limit and followed at the end (`gui_chatview`); its blocks a pixel apart for a log's or a chat's lines (`gui_richview_tight`, phase F) |
 | preview surface (toolkit 2) | another program's window shown inside a widget, started, followed and ended by it (`gui_preview`; WIN's EMBED) |
 | tour (toolkit 2) | steps that point at a part of the shell or a widget, each a bubble beside it with its place framed (`gui_tour`) |
 | terminal (toolkit 2) | an xterm screen with lines kept above it, fed by the app, its keys and answers sent back, text chosen and copied, a double-clicked line's text to the app (`gui_terminal`; the Terminal's, moved into the toolkit) |
 | wizard (toolkit 2) | pages with Back, Next and Finish, Next held back until a page is filled in, pages skipped, the steps listed down the left (`gui_wizard`) |
-| property grid (toolkit 2) | names and values under groups, each edited as its kind wants (text, number, yes-or-no, choice, colour, font), with the current one's help (`gui_propgrid`) |
+| property grid (toolkit 2) | names and values under groups, each edited as its kind wants (text, number, yes-or-no, choice, colour, font), with the current one's help (`gui_propgrid`); a value the app refuses given back marked with why (`gui_prop_refuse`, parity plan S6) |
 | canvas view, image view (toolkit 2) | a document in units that the app draws, zoomed and scrolled both ways, with rulers and a pointer for each tool (`gui_canvas_view`); a picture fitted or zoomed and panned (`gui_image_view`), a selection marked on it, a rectangle or any shape (`gui_image_view_mark`, `gui_image_view_mask`) |
 | colour button, palette (toolkit 2) | a button showing a colour that opens the colour dialog, with alpha if asked (`gui_colour_button`); Paint's swatches, the left button the primary colour and the right the secondary, a double click editing one (`gui_palette`) |
 | calendar, date and time fields (toolkit 2) | a month with today framed and days chosen (`gui_calendar`); a date field with a calendar that drops down (`gui_date_field`) and a time field (`gui_time_field`), written as the region says; dates as yyyymmdd numbers (`gui_date_add`, `gui_weekday`, `gui_date_text`) |
@@ -319,6 +319,14 @@ buttons, check boxes and radio buttons, fields, combo boxes, spin boxes, sliders
 separators) are described property by property (`gui_wclass_of`, `gui_wprop_get`/`_set`), which the property grid
 uses too (`gui_props_fill`, `gui_props_apply`); every widget also has Name, Width, Height, Grow, Enabled, Visible,
 Tip, Id and Command. A button with a Command and no function of its own tells its window's `on_command`.
+
+Every widget's style is in the text too (the parity plan's S6; docs/v1/toolkit-2.md, "Styles in resource files"):
+Font ("Bold +1", "Scaled Serif Italic 16px"), Border, Padding and Margin ("8" or "8 3 8 3"), Transparent, Picture
+and PictureLayout, Bevel, ButtonLook, Shape, ButtonPlace, ButtonPictures, and Colour.Face to Colour.Good (a role's
+name or #RRGGBB). A style several widgets share is a section of the window's (`style Accent` ... `end`, which the
+widgets name: `Style = "Accent"`), kept by the window (`gui_style_named`); pictures are named by the program
+(`gui_res_picture`). A wrong value is refused with its line and why. The property grid shows a widget's style under
+Style and Colours and refuses a wrong value as it is typed (`gui_prop_refuse`: given back in its field, marked).
 
 The toolkit's dialogs whose layout is fixed are made from resource text kept beside the code that uses it: Find
 and Find and replace, the line to type (`gui_ask`); so is the Control Panel's Screen question. A message's lines

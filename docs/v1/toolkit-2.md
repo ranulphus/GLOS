@@ -1146,6 +1146,78 @@ MeasureItem (docs/v1/toolkit-parity-plan.md 6, "As built (S5)"; include/glos/gui
   sdk/gui/owner.c's, reached through a pointer that `gui_owner_draw` and `gui_menu_owner_draw` set, so a program that
   draws no item of its own links none of them (as a program with no grid links none of grid.c).
 
+## Styles in resource files (2026-12-17: the parity plan's item 6, step S6)
+
+A widget's style is in its resource file, and the property grid edits it (sdk/gui/resstyle.c; res.c reads and writes
+it, props.c's grid refuses what is wrong).
+
+- **The properties** every widget has, after the common ones, in this order (each a text; the default first, which
+  `gui_save` leaves out):
+
+  | Property | Text | The style's call |
+  |---|---|---|
+  | Style | "" or a style section's name (below) | `gui_set_style` with the window's style of that name |
+  | Font | "" (the theme's), or a face and a size: Theme, Sans, Bold, Mono (the bitmap faces), or Scaled Sans, Serif or Mono with Bold and Italic after it (the TrueType faces); then +1, -1, +2 (a step) or 16px (none: the step 0). "Bold +1", "Theme -1", "Scaled Serif Italic 16px" | `gui_style_font` |
+  | Border | Theme, None, Line, Sunken, Raised | `gui_style_border` |
+  | Padding, Margin | "0", "8" (the four sides), "8 3 8 3" (left, top, right, bottom), 0 to 255 | `gui_style_padding`, `_margin` |
+  | Transparent | false, true | `gui_style_transparent` |
+  | Picture | "" or a picture's name (`gui_res_picture`) | `gui_style_picture` |
+  | PictureLayout | Tile, Centre, Stretch, Zoom, Cover (kept with no picture, for the next) | (its layout) |
+  | Bevel | Theme, Flat, Raised, Soft, Deep | `gui_style_bevel` |
+  | ButtonLook, Shape, ButtonPlace | Theme, Flat, Popup, Toggle, Picture; Rect, Rounded, Round, Picture; Beside, Above, Alone | `gui_style_button` |
+  | ButtonPictures | "" or one to four names: normal, pointed at, pressed, off ("-": made from the normal), one size | `gui_style_button_pictures` |
+  | Colour.Face ... Colour.Good | "" (the theme's), a role's name (Mark, ChosenText: the theme's, as it changes) or #RRGGBB; one property a role, GLOS_ROLE_'s names | `gui_style_colour` |
+
+  Values are words as written here (a choice's, true and false bare; the others quoted, as text is). A wrong one is
+  refused with why: `gui_wprop_set` returns -1 and `gui_wprop_error()` says why ("Not a colour: #RRGGBB (six
+  hexadecimal digits) or a role's name ..."); a resource stops at it, "line 7: Colour.Face: Not a colour ...".
+- **A widget's own style** is its own lines. Set on a widget whose style others share (a section's, or one the app
+  gave several), a property changes the widget's own copy (`gui_own_style`'s): one widget's property never changes
+  another's. A value the widget has already changes nothing (a default on a widget with no style makes none).
+- **A style several widgets share, or one that is named** (`gui_style_name`), is a section of the window's, written
+  after the window's own properties and before its widgets, which name it:
+
+  ```
+  object Keys: Dialog
+    Title = "Keys"
+    style Digit
+      Font = "Mono +1"
+      Colour.Face = "Field"
+    end
+    object Seven: Button
+      Text = "7"
+      Style = "Digit"
+    end
+  end
+  ```
+
+  A section's name is a letter, then letters, digits and _; it comes before the widgets that name it, and only in the
+  window's own object. The window keeps its sections (counted) as long as it lives, whether a widget has them or not:
+  `gui_style_named(win, name)` finds one (or a named style a widget has) for the app to change at run time, every
+  widget with it following. A shared style with no name is written as Style1, Style2 ...; two styles of one name as
+  Name and Name2. The window's own style (its root's: what is in it inherits its font and face) is the outer object's
+  lines.
+  - Style on a widget: a name the window has, that style shared; "" the widget's own copy, unnamed (the look kept);
+    another name, the widget's own copy named so (a section when written).
+- **Pictures** are the program's, by name: `gui_res_picture(name, px, w, h)` before the resource is read (a name of
+  letters, digits, _ . and -). A style's picture the program gave with no name can't be written: `gui_save` writes a
+  comment for it ("# Picture: the program's pixels, given no name ...") in its place. The toolkit reads no picture
+  file (it has no decoder: the plan's S3 left it to S6, which keeps it the app's).
+- **Exactly:** a text `gui_save` wrote, read and written again, is the same bytes; so is any resource written as the
+  table says. Old resources read as before (they have no style lines), and are written as before.
+- **The property grid** (`gui_props_fill`): after the class's own and the common ones, a Style group (Style to
+  ButtonPictures) and a Colours group of the 32 roles, shown closed. Choices (Border, PictureLayout, Bevel, ButtonLook,
+  Shape, ButtonPlace) are stepped by Space; the rest are typed. `gui_props_apply` sets the widget's property and shows
+  the value as the widget has it ("#ff8000" becomes #FF8000), or refuses it: `gui_prop_refuse(grid, why)` (an app with
+  its own grid calls it in its GUI_ON_CHANGE) puts the property back as it was and gives the value typed back in its
+  field, marked as a check's mark is (the frame and glyph in the error colour, why as its tooltip and on the status
+  bar while it has the keyboard), to be put right (the mark goes as it is typed in) or left by Esc; leaving the grid
+  keeps the field there, marked. A refused yes-or-no or choice marks the grid itself, until its next change.
+- **What a static program links:** resstyle.c comes with res.c (every program with a resource: `gui_ask`'s and
+  Find's dialogs are). It sets a style's font with style.c's own call, not `gui_style_font`, so that the scaled fonts
+  (some 15 KB) are linked only by a program that uses them: a resource's scaled face in a static program that links
+  none is drawn in the nearest bitmap face, as without PDFFONTS.DAT (GUI.SHL has them always).
+
 ## Scaled fonts (2026-12-16: the parity plan's item 1, step R1)
 
 The twelve TrueType faces GLOS installs for the PDF Viewer (PDFFONTS.DAT beside the program: Sans, Serif and Mono,
