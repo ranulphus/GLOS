@@ -14,6 +14,9 @@ enum {
     ED_K_DEL, ED_K_ESC, ED_K_F1, ED_K_F12 = ED_K_F1 + 11,
     ED_K_MOUSE                          /* (E5) a mouse report came: struct ed's mb, mx, my, mup */
 };
+/* (API 2.39) GLOS's asking before it ends, as ed_query_end and the asking's answer have it (edit.c's to send) */
+enum { ED_END_NONE, ED_END_YES, ED_END_NO, ED_END_ASKING };
+
 #define ED_SHIFT 0x1000
 #define ED_CTRL  0x2000
 #define ED_ALT   0x4000
@@ -80,6 +83,10 @@ struct ed {
     char obuf[2048];
     int on;
     struct ed_cell want_scr[ED_COLS * ED_ROWS], shown[ED_COLS * ED_ROWS];
+    /* (API 2.39) GLOS's asking before it ends: what GLOS is about to do, for the question ("restarts"); the answer
+       once the user has given it (ED_END_YES, ED_END_NO; edit.c sends it and sets it back to ED_END_NONE) */
+    char end_what[48];
+    int end_answer;
 };
 
 /* path: 0 or "" for a new, unnamed file. 0, or -1 (its message in e->msg: the file couldn't be read). */
@@ -92,6 +99,11 @@ void ed_resize(struct ed *e, int cols, int rows);
 void ed_settings(struct ed *e, int tab, int bar);        /* (E4) [edit]'s, after ed_start: a tab's width (0: 8), the bar */
 void ed_draw(struct ed *e);             /* what changed, to the terminal */
 void ed_end(struct ed *e);              /* the terminal as it was before (its main screen) */
+/* (API 2.39) GLOS asks before it ends; what: what it is about to do, for the question ("restarts", "shuts down").
+   ED_END_YES at once with nothing changed; else ED_END_ASKING: "Save changes to NAME before GLOS restarts?" is up
+   (Yes saves, as Exit's question does; No; Cancel), and e->end_answer says the user's answer when there is one. */
+int ed_query_end(struct ed *e, const char *what);
+void ed_end_cancelled(struct ed *e);    /* the asking called off (another app said no): its question gone */
 void ed_free(struct ed *e);
 
 #endif

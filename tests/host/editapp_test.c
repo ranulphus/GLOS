@@ -13,7 +13,11 @@
  *   screen                the screen as the terminal shows it, and where its cursor is
  *   colours ROW           a row's cells as foreground/background letters (0-9, A-F)
  *   cat NAME              a file's bytes (escaped)
- *   state                 whether the editor has ended; its file's name; changed */
+ *   state                 whether the editor has ended; its file's name; changed
+ *   queryend WHAT         (API 2.39) GLOS asks whether it may end, WHAT what it is about to do ("restarts"): the
+ *                         editor's answer, yes at once or asking (its question up), as EDIT.EXE gives it to GLOS
+ *   endcancel             ... the asking called off (another app said no)
+ *   answer                the user's answer to the question, when there is one (and taken, as EDIT.EXE takes it) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,6 +261,15 @@ int main(int argc, char **argv)
         } else if (!strcmp(a, "state")) {
             printf("state: %s, file \"%s\", %s\n", ed.done ? "ended" : "running", ed.path,
                    ed.changed ? "changed" : "as saved");
+        } else if (!strcmp(a, "queryend")) {
+            n = ed_query_end(&ed, arg);
+            printf("> queryend %s: %s\n", arg, n == ED_END_YES ? "yes" : n == ED_END_ASKING ? "asking" : "?");
+        } else if (!strcmp(a, "endcancel")) {
+            ed_end_cancelled(&ed);
+            printf("> endcancel\n");
+        } else if (!strcmp(a, "answer")) {
+            printf("answer: %s\n", ed.end_answer == ED_END_YES ? "yes" : ed.end_answer == ED_END_NO ? "no" : "none");
+            ed.end_answer = ED_END_NONE;
         } else if (!strcmp(a, "end")) {
             ed_end(&ed);
             printf("> end: the main screen back: %s\n", vt.on_alt ? "no" : "yes");

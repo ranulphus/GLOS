@@ -1,0 +1,50 @@
+# GLOS's asking before it ends (API 2.39, docs/v1/end-session.md), as EDIT.EXE answers it from its loop: nothing
+# changed, yes at once; a change, its question ("Save changes to NOTES.TXT before GLOS restarts?", over the text):
+# Cancel says no and the text stays; called off (another app said no), the question goes and nothing is answered;
+# No says yes, nothing written; a long one in two lines; Yes saves, then says yes. A new file's Yes is Save As: Esc
+# there says no; a name given saves it and says yes.
+size 60 12
+file NOTES.TXT one\r\n
+start NOTES.TXT
+queryend restarts
+answer
+keys Z
+queryend restarts
+screen
+keys c
+answer
+state
+queryend shuts down
+screen
+endcancel
+screen
+answer
+queryend leaves for DOS
+screen
+keys n
+answer
+state
+cat NOTES.TXT
+queryend restarts to install an update
+screen
+keys y
+answer
+state
+cat NOTES.TXT
+queryend restarts
+answer
+start
+keys new text
+queryend restarts
+keys y
+screen
+keys \e
+idle
+answer
+state
+queryend restarts
+keys y
+keys NEW.TXT\r
+answer
+state
+cat NEW.TXT

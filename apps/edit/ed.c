@@ -686,7 +686,7 @@ static void word_here(const struct ed *e, char *out, int room)
 
 enum { CMD_NONE, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXIT, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_CLEAR,
        CMD_FIND, CMD_REPEAT, CMD_CHANGE, CMD_SHORTCUTS, CMD_KEYS, CMD_ABOUT };
-enum { ACT_NONE, ACT_EXIT, ACT_NEW, ACT_OPEN };
+enum { ACT_NONE, ACT_EXIT, ACT_NEW, ACT_OPEN, ACT_END };     /* (ACT_END, API 2.39: GLOS may end, once saved) */
 enum { DLG_NONE, DLG_OPEN, DLG_SAVEAS, DLG_ASK, DLG_MSG, DLG_REPLACE, DLG_FIND, DLG_CHANGE, DLG_VERIFY, DLG_HELP };
 
 struct mitem {
@@ -919,7 +919,7 @@ static void new_file(struct ed *e)
     e->cy = e->cx = e->want = e->top = e->left = 0;
 }
 
-/* After a question or a dialog: what was asked for (exit, a new file, another one opened). */
+/* After a question or a dialog: what was asked for (exit, a new file, another one opened; GLOS may end). */
 static void after(struct ed *e, int act)
 {
     e->act = ACT_NONE;
@@ -929,6 +929,16 @@ static void after(struct ed *e, int act)
         new_file(e);
     else if (act == ACT_OPEN)
         dlg_open(e);
+    else if (act == ACT_END)                    /* (2.39: saved, or not wanted: GLOS may end) */
+        e->end_answer = ED_END_YES;
+}
+
+/* What was asked for given up (Cancel, Esc, a save that failed): GLOS's asking (2.39) told no. */
+static void act_drop(struct ed *e)
+{
+    if (e->act == ACT_END)
+        e->end_answer = ED_END_NO;
+    e->act = ACT_NONE;
 }
 
 /* A changed file, before exit, New or Open: save it? (EDIT.COM's question) */
@@ -948,10 +958,13 @@ static void save_key(struct ed *e, int act)
         dlg_saveas(e, act);
         return;
     }
-    if (save(e, e->path) == 0)
+    if (save(e, e->path) == 0) {
         after(e, act);
-    else
+    } else {
+        if (act == ACT_END)
+            act_drop(e);
         dlg_msg(e, "Error", e->msg, 0);
+    }
 }
 
 /* A file opened from the Open dialog: the old text kept if it can't be read. */
@@ -1176,10 +1189,13 @@ static void saveas_enter(struct ed *e)
         return;
     }
     e->dlg = DLG_NONE;
-    if (save(e, p) == 0)
+    if (save(e, p) == 0) {
         after(e, e->act);
-    else
+    } else {
+        if (e->act == ACT_END)
+            act_drop(e);
         dlg_msg(e, "Error", e->msg, 0);
+    }
 }
 
 static const char *const help_text[] = {
@@ -1260,7 +1276,8 @@ static void dlg_key(struct ed *e, int k)
         name_free(e);
         if (was == DLG_REPLACE)
             e->dlg = DLG_SAVEAS, e->focus = 0;
-        e->act = was == DLG_REPLACE ? e->act : ACT_NONE;
+        if (was != DLG_REPLACE)
+            act_drop(e);
         return;
     }
     if (k == 9 || k == (9 | ED_SHIFT)) {        /* Tab, Shift+Tab: the next or last thing */
@@ -1362,15 +1379,19 @@ static void dlg_key(struct ed *e, int k)
             e->dlg = DLG_NONE;
             after(e, e->act);
         } else if (e->dlg == DLG_ASK && kk == 'C') {
-            e->dlg = DLG_NONE, e->act = ACT_NONE;
+            e->dlg = DLG_NONE;
+            act_drop(e);
         } else if (e->dlg == DLG_REPLACE && kk == 'Y') {
             char p[600];
             saveas_path(e, p, sizeof p);
             e->dlg = DLG_NONE;
-            if (save(e, p) == 0)
+            if (save(e, p) == 0) {
                 after(e, e->act);
-            else
+            } else {
+                if (e->act == ACT_END)
+                    act_drop(e);
                 dlg_msg(e, "Error", e->msg, 0);
+            }
         } else if (e->dlg == DLG_REPLACE && kk == 'N') {
             e->dlg = DLG_SAVEAS, e->focus = 0;
         }
@@ -1379,7 +1400,8 @@ static void dlg_key(struct ed *e, int k)
     if (e->focus >= fb) {                       /* a button: OK or Cancel */
         if (k == 13 || k == ' ') {
             if (button == 1) {
-                e->dlg = DLG_NONE, e->act = ACT_NONE;
+                e->dlg = DLG_NONE;
+                act_drop(e);
                 name_free(e);
             } else if (e->dlg == DLG_OPEN) {
                 open_enter(e, e->field, 0);
@@ -2073,6 +2095,17 @@ static void draw_dialog(struct ed *e)
     if (e->dlg == DLG_ASK || e->dlg == DLG_REPLACE || e->dlg == DLG_MSG) {
         const char *l1 = e->dlg == DLG_ASK ? "Loaded file is not saved. Save it now?" : e->box[0];
         const char *l2 = e->dlg == DLG_MSG ? e->box[1] : "";
+        char q2[80];
+        if (e->dlg == DLG_ASK && e->act == ACT_END) {   /* (2.39: GLOS's asking) one line, or two if it is long */
+            snprintf(d, sizeof d, "Save changes to %s before GLOS %s?", e->path[0] ? base_name(e->path) : "Untitled",
+                     e->end_what);
+            if ((int)strlen(d) > w - 4) {
+                snprintf(d, sizeof d, "Save changes to %s", e->path[0] ? base_name(e->path) : "Untitled");
+                snprintf(q2, sizeof q2, "before GLOS %s?", e->end_what);
+                l2 = q2;
+            }
+            l1 = d;
+        }
         if (e->dlg == DLG_REPLACE) {
             snprintf(d, sizeof d, "%s already exists. Replace it?", base_name(e->field));
             l1 = d;
@@ -2332,6 +2365,30 @@ int ed_start(struct ed *e, int cols, int rows, int page, const char *path,
     emits(e, "\x1b[?1049h");                    /* (the terminal's other screen: the shell's lines stay) */
     emits(e, "\x1b[?1000h\x1b[?1002h\x1b[?1006h");   /* (E5) the mouse's reports, where the terminal has one */
     return r;
+}
+
+/* (API 2.39) GLOS asks whether it may end: yes at once with nothing changed; else its question, as Exit's is asked
+   (Yes saves: Save As for a new file), over any menu or dialog that was up. */
+int ed_query_end(struct ed *e, const char *what)
+{
+    snprintf(e->end_what, sizeof e->end_what, "%s", what && what[0] ? what : "ends");
+    e->end_answer = ED_END_NONE;
+    if (!e->changed)
+        return ED_END_YES;
+    e->menu = -1, e->drop = 0;
+    name_free(e);
+    e->dlg = DLG_ASK, e->focus = 0, e->act = ACT_END;
+    return ED_END_ASKING;
+}
+
+void ed_end_cancelled(struct ed *e)
+{
+    if (e->act == ACT_END) {                    /* (its question gone; a Save As of it stays, a save as any other) */
+        if (e->dlg == DLG_ASK)
+            e->dlg = DLG_NONE;
+        e->act = ACT_NONE;
+    }
+    e->end_answer = ED_END_NONE;
 }
 
 void ed_end(struct ed *e)

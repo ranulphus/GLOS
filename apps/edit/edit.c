@@ -65,10 +65,30 @@ static char *clip_get(void *ctx, int *n)
     return t;
 }
 
+/* (API 2.39) What GLOS is about to do, as the question says it: "Save changes to NOTES.TXT before GLOS restarts?" */
+static const char *end_what(unsigned why)
+{
+    switch (why) {
+    case GLOS_END_RESTART: return "restarts";
+    case GLOS_END_POWEROFF: return "shuts down";
+    case GLOS_END_EXIT: return "leaves for DOS";
+    case GLOS_END_UPDATE: return "restarts to install an update";
+    }
+    return "ends";
+}
+
 int main(int argc, char **argv)
 {
     static struct ed ed;
-    unsigned char ev[GLOS_EV_MAX], b[512];
+    static union {
+        struct glos_ev h;
+        struct glos_ev_query_end q;
+        struct glos_ev_end_cancelled c;
+        unsigned char room[GLOS_EV_MAX];
+    } ev;
+    unsigned char b[512];
+    unsigned end_ask = 0;
+    int end_on = 0;                             /* (2.39) GLOS's asking is on, the user being asked: end_ask's */
     int wait_ms = 50;
     unsigned cols = 80, rows = 25, c2, r2;
     const char *path = 0;
@@ -124,7 +144,17 @@ int main(int argc, char **argv)
     }
     while (!ed.done && !gone) {
         ed_draw(&ed);
-        glos_event(ev, sizeof ev, wait_ms, 0);  /* (any area's: the clipboard's are taken and left) */
+        if (glos_event(&ev, sizeof ev, wait_ms, 0) > 0) {     /* (any area's: the clipboard's are taken and left) */
+            if (ev.h.kind == GLOS_EV_QUERY_END && ev.h.size >= sizeof ev.q) {
+                end_ask = ev.q.ask;         /* (2.39: GLOS asks whether it may end: yes, or the user asked) */
+                end_on = ed_query_end(&ed, end_what(ev.q.why)) == ED_END_ASKING;
+                glos_end_reply(end_ask, end_on ? GLOS_END_ASKING : GLOS_END_YES);
+            } else if (ev.h.kind == GLOS_EV_END_CANCELLED && end_on
+                       && (ev.h.size < sizeof ev.c || ev.c.ask == end_ask)) {
+                end_on = 0;                 /* (another app said no: the question gone) */
+                ed_end_cancelled(&ed);
+            }
+        }
         if (glos_terminal_size(&c2, &r2) == 0 && c2 && r2 && (c2 != cols || r2 != rows)) {
             cols = c2, rows = r2;
             ed_resize(&ed, (int)cols, (int)rows);
@@ -139,6 +169,11 @@ int main(int argc, char **argv)
             gone = 1;
         if (quiet)
             ed_idle(&ed);
+        if (end_on && ed.end_answer != ED_END_NONE) {  /* (the user has answered GLOS's question) */
+            glos_end_reply(end_ask, ed.end_answer == ED_END_YES ? GLOS_END_YES : GLOS_END_NO);
+            ed.end_answer = ED_END_NONE;
+            end_on = 0;
+        }
     }
     if (!gone)
         ed_end(&ed);

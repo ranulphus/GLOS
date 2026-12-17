@@ -1,0 +1,120 @@
+> start NOTES.TXT: 0
+> queryend restarts: yes
+answer: none
+> keys Z
+> queryend restarts: asking
+--- screen 60x12, cursor at row 8 column 18
+|  File  Edit  Search  Options  Help
+|┌────────────────────── NOTES.TXT * ───────────────────────┐
+|│Zo┌────────────────────── Editor ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │  Save changes to NOTES.TXT before GLOS restarts?   │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │           < Yes >   < No >   < Cancel >            │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys c
+answer: no
+state: running, file "NOTES.TXT", changed
+> queryend shuts down: asking
+--- screen 60x12, cursor at row 8 column 18
+|  File  Edit  Search  Options  Help
+|┌────────────────────── NOTES.TXT * ───────────────────────┐
+|│Zo┌────────────────────── Editor ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │ Save changes to NOTES.TXT before GLOS shuts down?  │  │
+|│  │                                                    │  │
+|│  │                                                    │  │
+|│  │           < Yes >   < No >   < Cancel >            │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> endcancel
+--- screen 60x12, cursor at row 3 column 3
+|  File  Edit  Search  Options  Help
+|┌────────────────────── NOTES.TXT * ───────────────────────┐
+|│Zone                                                      │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| F1=Help  F10=Menu  ^O=Save  ^X=Exit    Line:1     Col:2
+---
+answer: none
+> queryend leaves for DOS: asking
+--- screen 60x12, cursor at row 8 column 18
+|  File  Edit  Search  Options  Help
+|┌────────────────────── NOTES.TXT * ───────────────────────┐
+|│Zo┌────────────────────── Editor ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │             Save changes to NOTES.TXT              │  │
+|│  │            before GLOS leaves for DOS?             │  │
+|│  │                                                    │  │
+|│  │           < Yes >   < No >   < Cancel >            │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys n
+answer: yes
+state: running, file "NOTES.TXT", changed
+cat NOTES.TXT: one\r\n
+> queryend restarts to install an update: asking
+--- screen 60x12, cursor at row 8 column 18
+|  File  Edit  Search  Options  Help
+|┌────────────────────── NOTES.TXT * ───────────────────────┐
+|│Zo┌────────────────────── Editor ──────────────────────┐  │
+|│  │                                                    │  │
+|│  │             Save changes to NOTES.TXT              │  │
+|│  │     before GLOS restarts to install an update?     │  │
+|│  │                                                    │  │
+|│  │           < Yes >   < No >   < Cancel >            │  │
+|│  └────────────────────────────────────────────────────┘  │
+|│                                                          │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys y
+answer: yes
+state: running, file "NOTES.TXT", as saved
+cat NOTES.TXT: Zone\r\n
+> queryend restarts: yes
+answer: none
+> start : 0
+> keys new text
+> queryend restarts: asking
+> keys y
+--- screen 60x12, cursor at row 4 column 16
+|  File  Edit  Search  Options  Help
+|┌─┌────────────────────── Save As ───────────────────────┐─┐
+|│n│                                                      │ │
+|│ │ File Name:                                           │ │
+|│ │ C:\TEST                                              │ │
+|│ │                                                      │ │
+|│ │ A name or a path: Enter saves, Esc cancels           │ │
+|│ │                                                      │ │
+|│ │                 < OK >   < Cancel >                  │ │
+|│ └──────────────────────────────────────────────────────┘ │
+|└──────────────────────────────────────────────────────────┘
+| Tab: the next  Enter: that one  Esc: Cancel
+---
+> keys \e
+answer: no
+state: running, file "", changed
+> queryend restarts: asking
+> keys y
+> keys NEW.TXT\r
+answer: yes
+state: running, file "NEW.TXT", as saved
+cat NEW.TXT: new text
