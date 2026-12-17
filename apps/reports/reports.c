@@ -1,26 +1,34 @@
 /* REPORTS: the desktop's side of GLOS's error reports (docs/v1/update-plan.md 5, the owner's choices of 2026-12-16:
  * crash reports asked about each time, reports sent by hand; "As built: the desktop's side").
  *
- *   REPORTS /CRASH FILE [FILE ...]    "A program crashed": the crash report shown as it is sent (its program named
- *                                     from its first line), Send or Don't Send, and "Do the same next time, without
- *                                     asking" ([report] send = always or never). FILE: a path, or a name in GLOS's
- *                                     CRASH folder (CRASH003.TXT). Several (the desktop's start offers up to three):
- *                                     one after another. The desktop starts it (kernel/wm/deskcrash.c) when [report]
- *                                     send = ask, the default.
+ *   REPORTS /CRASH FILE [FILE ...]    "A program crashed": the crash report shown as it will be sent (its program
+ *                                     named from its first line), Send or Don't Send, and "Do the same next time,
+ *                                     without asking" ([report] send = always or never). FILE: a path, or a name in
+ *                                     GLOS's CRASH folder (CRASH003.TXT). Several (the desktop's start offers up to
+ *                                     three): one after another. The desktop starts it (kernel/wm/deskcrash.c) when
+ *                                     [report] send = ask, the default.
  *   REPORTS [/SEND]                   "Send a Report": the user's note, what goes with it (three ticks: the log, the
- *                                     PC's devices, the settings), Send, or Save Without Sending; the report's id
- *                                     shown to copy. The Control Panel's Updates page and the Start menu start it.
+ *                                     PC's devices, the settings), Preview..., Send, or Save Without Sending; the
+ *                                     report's id shown to copy. The Control Panel's Updates page and the Start menu
+ *                                     start it.
  *
  * GLOS's REPORT (apps/report) does the work, run as a line of GLOS's shell (as the Control Panel runs CLOCK), its
- * words read as it goes, the window never waiting: REPORT /CRASH FILE for Send (on success REPORT moves the file
- * to CRASH\SENT; Don't Send leaves it, REPORT's rules decide what becomes of it); REPORT [/NOLOG] [/NODEVICES]
- * [/NOSETTINGS] [/SAVE] "NOTE" for a hand report. REPORT /? first, for the ticks: a REPORT that names /NOLOG takes
- * them; main's, which has none (it would take /NOLOG for the note's first word), shows the three ticked and greyed
- * and says that all three go.
+ * words read as it goes, the window never waiting. REPORT /? first: what this REPORT takes, by its usage. Each of
+ * its newer words is used only when the usage names it, so that main's REPORT keeps today's behaviour (it would
+ * take an option it doesn't know for a hand report's note, and send it):
+ *   /PREVIEW     REPORT /QUIET /CRASH FILE /PREVIEW (or a hand report's /PREVIEW): exactly what Send would send,
+ *                nothing kept or sent; the crash dialog shows it (else the crash file alone), Send a Report's
+ *                Preview... in a window of its own;
+ *   /DECLINE     REPORT /DECLINE FILE: Don't Send's (the crash file to CRASH\KEPT, never offered again; else it is
+ *                left where it is, REPORT's rules deciding what becomes of it);
+ *   /NOLOG /NODEVICES /NOSETTINGS   the ticks (else shown ticked and greyed: all three go).
+ * Send: REPORT /CRASH FILE (on success REPORT moves the file to CRASH\SENT); REPORT [/NO...] [/SAVE] "NOTE" for a
+ * hand report.
  *
- * Lines on stdout: "REPORTS start crash N" or "start send", "REPORTS run ARGS", "REPORTS sent ID", "REPORTS saved
- * FILE", "REPORTS failed WHY", "REPORTS dont-send NAME", "REPORTS setting send = always|never", "REPORTS parts
- * chosen|all" (what REPORT /? said), "REPORTS end". */
+ * Lines on stdout: "REPORTS start crash N" or "start send", "REPORTS run ARGS", "REPORTS can WORDS" (what REPORT /?
+ * named of preview, decline, parts), "REPORTS preview BYTES", "REPORTS sent ID", "REPORTS saved FILE", "REPORTS failed
+ * WHY", "REPORTS declined NAME" or "dont-send NAME" (no /DECLINE), "REPORTS setting send = always|never", "REPORTS
+ * parts chosen|all", "REPORTS end". */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,17 +39,23 @@
 
 #define MAX_CRASH 8
 #define NOTE_MAX 380                    /* REPORT's note: 400 bytes, the header's one line */
-#define SHOW_MAX (32 * 1024)            /* a crash report's text shown (REPORT sends its first 32 KB) */
+#define SHOW_MAX (32 * 1024)            /* a crash file's text shown (REPORT sends its first 32 KB) */
+#define PREVIEW_MAX (1100 * 1024)       /* a preview's words kept (a hand report is 1 MB at most) */
 
 static char home[128];
 static struct gui_window *win;
 static int crash_mode;
+static int can_preview, can_decline, can_parts; /* (REPORT /?'s usage named /PREVIEW, /DECLINE, /NOLOG ...) */
 
 /* ---- REPORT, a line of GLOS's shell: one at a time, read as it goes */
 
+enum { JK_PROBE = 1, JK_PREVIEW, JK_SEND, JK_DECLINE };
 static glos_handle job;
-static char job_out[4096];
+static int job_kind;
+static char job_out[4096];                      /* its last words (REPORT's line is its last) */
 static unsigned job_n;
+static char *job_all;                           /* a preview's: all of them (malloc'd; the done function's then) */
+static size_t job_all_n, job_all_room;
 static void (*job_done)(int code, const char *text);
 static void (*job_said)(const char *what);      /* REPORT's own progress ("glos cpu", "sending 4182 bytes") */
 static char said_line[160];
@@ -69,6 +83,24 @@ static void job_line(void)                      /* a line of REPORT's: its progr
     job_said(what);
 }
 
+static void keep_all(const char *b, int r)
+{
+    if (!job_all || job_all_n + (size_t)r + 1 > PREVIEW_MAX)
+        return;
+    if (job_all_n + (size_t)r + 1 > job_all_room) {
+        size_t room = job_all_room * 2;
+        char *p;
+        while (room < job_all_n + (size_t)r + 1)
+            room *= 2;
+        if (!(p = realloc(job_all, room)))
+            return;
+        job_all = p, job_all_room = room;
+    }
+    memcpy(job_all + job_all_n, b, (size_t)r);
+    job_all_n += (size_t)r;
+    job_all[job_all_n] = 0;
+}
+
 static void job_tick(void *arg)
 {
     struct glos_job_status st;
@@ -77,9 +109,10 @@ static void job_tick(void *arg)
     void (*done)(int, const char *);
     (void)arg;
     for (s = 0; s < 2; s++)
-        while ((r = glos_job_read(job, s ? GLOS_JOB_ERR : GLOS_JOB_OUT, b, sizeof b)) > 0)
+        while ((r = glos_job_read(job, s ? GLOS_JOB_ERR : GLOS_JOB_OUT, b, sizeof b)) > 0) {
+            keep_all(b, r);
             for (k = 0; k < r; k++) {
-                if (job_n == sizeof job_out - 1) {     /* (the last words kept: REPORT's line is its last) */
+                if (job_n == sizeof job_out - 1) {
                     memmove(job_out, job_out + sizeof job_out / 2, job_n - sizeof job_out / 2);
                     job_n -= sizeof job_out / 2;
                 }
@@ -89,6 +122,7 @@ static void job_tick(void *arg)
                 else if (said_n < sizeof said_line - 1)
                     said_line[said_n++] = b[k];
             }
+        }
     job_out[job_n] = 0;
     memset(&st, 0, sizeof st);
     st.size = sizeof st;
@@ -97,14 +131,18 @@ static void job_tick(void *arg)
     gui_idle(job_tick, NULL, 0);
     glos_close(job);
     job = 0;
+    job_kind = 0;
     done = job_done;
     job_done = NULL;
     if (done)
-        done(st.state == GLOS_JS_DONE ? (int)st.code : 126, job_out);
+        done(st.state == GLOS_JS_DONE ? (int)st.code : 126, job_all ? job_all : job_out);
+    free(job_all);
+    job_all = NULL;
 }
 
-/* REPORT with args: 0, or -1 (GLOS refused the line: done isn't called) */
-static int report(const char *args, void (*done)(int code, const char *text), void (*said)(const char *what))
+/* REPORT with args, a job of kind JK_ (a preview's words kept whole): 0, or -1 (GLOS refused the line: done isn't
+   called) */
+static int report(int kind, const char *args, void (*done)(int code, const char *text), void (*said)(const char *what))
 {
     char line[1024];
     if (job)
@@ -112,14 +150,33 @@ static int report(const char *args, void (*done)(int code, const char *text), vo
     snprintf(line, sizeof line, "%s\\REPORT.EXE %s", home, args);
     job_n = said_n = 0;
     job_out[0] = 0;
-    if (!(job = glos_job_run(line, home, NULL, GLOS_RUN_SHELL, 0, NULL)))
+    job_all_n = 0;
+    job_all_room = 65536;
+    if (kind == JK_PREVIEW && (job_all = malloc(job_all_room)) != NULL)
+        job_all[0] = 0;
+    if (!(job = glos_job_run(line, home, NULL, GLOS_RUN_SHELL, 0, NULL))) {
+        free(job_all);
+        job_all = NULL;
         return -1;
+    }
+    job_kind = kind;
     job_done = done;
     job_said = said;
     gui_idle(job_tick, NULL, 150);
     printf("REPORTS run %s\n", args);
     fflush(stdout);
     return 0;
+}
+
+/* REPORT /?'s usage: what this REPORT takes (main's names none of these) */
+static void usage_read(const char *text)
+{
+    can_preview = strstr(text, "/PREVIEW") != NULL;
+    can_decline = strstr(text, "/DECLINE") != NULL;
+    can_parts = strstr(text, "/NOLOG") && strstr(text, "/NOSETTINGS") && strstr(text, "/NODEVICES");
+    printf("REPORTS can%s%s%s%s\n", can_preview ? " preview" : "", can_decline ? " decline" : "",
+           can_parts ? " parts" : "", can_preview || can_decline || can_parts ? "" : " none");
+    fflush(stdout);
 }
 
 /* text's last line that begins with head, copied whole (its end gone) into out: 1, or 0 none */
@@ -192,7 +249,15 @@ static int outcome(const char *text, int code, char *id, size_t idroom, char *fi
     return 0;
 }
 
-/* what the window says: two lines, and stdout's one */
+/* A preview's words, if they are a report (GLOS-REPORT 1 first; REPORT's shell line may put a line end or two
+   before it): where it begins, else NULL */
+static const char *preview_text(const char *text)
+{
+    const char *p = strstr(text, "GLOS-REPORT 1");
+    return p && (size_t)(p - text) < 16 ? p : NULL;
+}
+
+/* what the window says: two lines */
 static void say2(struct gui_widget *a, struct gui_widget *b, const char *one, const char *two)
 {
     gui_set_text(a, one);
@@ -209,10 +274,6 @@ static void keep_text(struct gui_widget *w, int ev)
         gui_set_text(w, want);
 }
 
-static struct gui_widget *id_box(struct gui_widget *parent, struct gui_widget **row_out);
-static void probed(int code, const char *text);
-static void (*const probed_fn)(int, const char *) = probed;     /* (REPORT /?'s: no question to close over it) */
-static void send_close(struct gui_window *w);
 static char shown_id[32];
 
 static void copy_id(struct gui_widget *b, int ev)
@@ -252,12 +313,31 @@ static void set_mode(const char *mode)          /* [report] send, as the Control
     fflush(stdout);
 }
 
+/* text, its size n, into a read-only view (a copy, malloc'd: the view's from now on) */
+static void view_set(struct gui_widget *view, const char *text, size_t n)
+{
+    char *copy = malloc(n + 1);
+    if (!copy)
+        return;
+    memcpy(copy, text, n);
+    copy[n] = 0;
+    gui_code_set(view, copy, n);
+}
+
+/* Closed while a send (or a decline) is under way: asked first (REPORT is stopped with the window); a look at what
+   REPORT takes, or a preview, just goes */
+static int may_close(struct gui_window *w, const char *title)
+{
+    return !job || job_kind == JK_PROBE || job_kind == JK_PREVIEW
+        || gui_message(w, title, GUI_T("A report is being sent. Close anyway, and stop it?"), GUI_MB_YESNO) == GUI_YES;
+}
+
 /* ---- /CRASH: the dialog */
 
 static char crash_path[MAX_CRASH][160];
 static int ncrash, at;
-static struct gui_widget *c_head, *c_prog, *c_what, *c_which, *c_text, *c_same, *c_says, *c_more, *c_id, *c_idrow;
-static struct gui_widget *c_send, *c_dont, *c_next;
+static struct gui_widget *c_head, *c_prog, *c_what, *c_which, *c_intro[2], *c_text, *c_same, *c_says, *c_more, *c_id;
+static struct gui_widget *c_idrow, *c_send, *c_dont, *c_next;
 static int c_busy;
 
 static const char *name_of(const char *path)
@@ -277,6 +357,61 @@ static const char *vector_words(unsigned v)
     case 0x0E: return GUI_T("a page fault");
     }
     return NULL;
+}
+
+static void crash_buttons(int on)               /* Send, Don't Send and the check: usable, or greyed (working) */
+{
+    gui_enable(c_send, on);
+    gui_enable(c_dont, on);
+    gui_enable(c_same, on);
+}
+
+static void crash_intro(int preview)            /* what the text shown is */
+{
+    if (preview) {
+        gui_set_text(c_intro[0], GUI_T("This is the report exactly as it will be sent: the crash, the PC's processor and"));
+        gui_set_text(c_intro[1], GUI_T("devices, the end of GLOS's log; never your files, the PC's name or its addresses."));
+    } else {
+        gui_set_text(c_intro[0], GUI_T("This is the report as it will be sent. With it go the PC's processor and devices and the"));
+        gui_set_text(c_intro[1], GUI_T("end of GLOS's log: never your files, the PC's name or its addresses."));
+    }
+}
+
+static void crash_said(const char *what) { gui_set_text(c_says, what); }
+
+static void crash_previewed(int code, const char *text)
+{
+    const char *p = preview_text(text);
+    (void)code;
+    c_busy = 0;
+    if (p) {                                    /* (else the crash file stays: REPORT couldn't gather it now) */
+        view_set(c_text, p, strlen(p));
+        crash_intro(1);
+        printf("REPORTS preview %u\n", (unsigned)strlen(p));
+        say2(c_says, c_more, "", "");
+    } else {
+        say2(c_says, c_more, GUI_T("REPORT gave no preview: shown is the crash report alone."), "");
+    }
+    fflush(stdout);
+    crash_buttons(1);
+    gui_focus(c_send);
+}
+
+static void crash_preview(void)                 /* REPORT's preview of this report, if it makes one */
+{
+    char args[220];
+    if (!can_preview) {
+        crash_buttons(1);
+        gui_focus(c_send);
+        return;
+    }
+    snprintf(args, sizeof args, "/QUIET /CRASH %s /PREVIEW", crash_path[at]);
+    if (report(JK_PREVIEW, args, crash_previewed, NULL) != 0) {
+        crash_buttons(1);
+        return;
+    }
+    c_busy = 1;
+    say2(c_says, c_more, GUI_T("Working: gathering the report as it will be sent..."), "");
 }
 
 static void crash_show(void)
@@ -338,17 +473,15 @@ static void crash_show(void)
         snprintf(line, sizeof line, GUI_T("Report: %s"), name_of(path));
     gui_set_text(c_which, line);
     if (text)
-        gui_code_set(c_text, text, n);         /* (the editor's from now on) */
+        gui_code_set(c_text, text, n);         /* (the view's from now on) */
+    crash_intro(0);
     say2(c_says, c_more, "", "");
     show_id(c_id, c_idrow, "");
-    gui_enable(c_send, 1);
-    gui_enable(c_dont, 1);
-    gui_enable(c_same, 1);
+    crash_buttons(0);                           /* (until REPORT /? and the preview have answered) */
     gui_set_checked(c_same, 0);                 /* (each report's own choice) */
     gui_visible(c_send, 1);
     gui_visible(c_dont, 1);
     gui_visible(c_next, 0);
-    gui_focus(c_send);
 }
 
 static void crash_next(void)                    /* the next report, or the end */
@@ -358,9 +491,17 @@ static void crash_next(void)                    /* the next report, or the end *
         return;
     }
     crash_show();
+    crash_preview();
 }
 
-static void crash_said(const char *what) { gui_set_text(c_says, what); }
+static void crash_probed(int code, const char *text)
+{
+    (void)code;
+    c_busy = 0;
+    usage_read(text);
+    say2(c_says, c_more, "", "");
+    crash_preview();
+}
 
 static void crash_sent(int code, const char *text)
 {
@@ -381,6 +522,19 @@ static void crash_sent(int code, const char *text)
     gui_focus(c_next);
 }
 
+static void crash_declined(int code, const char *text)
+{
+    char line[300];
+    (void)code;
+    c_busy = 0;
+    if (last_line(text, "REPORT declined ", line, sizeof line))
+        printf("REPORTS declined %s\n", name_of(crash_path[at]));
+    else                                        /* (not moved: the file left where it was, as without /DECLINE) */
+        printf("REPORTS failed %s\n", last_line(text, "REPORT failed: ", line, sizeof line) ? line + 15 : "no answer");
+    fflush(stdout);
+    crash_next();
+}
+
 static void crash_button(struct gui_widget *b, int ev)
 {
     char args[220];
@@ -388,35 +542,36 @@ static void crash_button(struct gui_widget *b, int ev)
     (void)ev;
     if (c_busy)
         return;
-    if (what == 3) {                            /* Next, or Close */
+    if (what == 3) {
         crash_next();
         return;
     }
     if (gui_checked(c_same))                    /* the same next time, without asking */
         set_mode(what == 1 ? "always" : "never");
-    if (what == 2) {                            /* Don't Send: the file left as it is */
-        printf("REPORTS dont-send %s\n", name_of(crash_path[at]));
-        fflush(stdout);
-        crash_next();
+    if (what == 2) {                            /* Don't Send: declined (CRASH\KEPT, never offered again), or left */
+        if (!can_decline) {
+            printf("REPORTS dont-send %s\n", name_of(crash_path[at]));
+            fflush(stdout);
+            crash_next();
+            return;
+        }
+        snprintf(args, sizeof args, "/DECLINE %s", crash_path[at]);
+        if (report(JK_DECLINE, args, crash_declined, NULL) != 0) {
+            crash_next();
+            return;
+        }
+        c_busy = 1;
+        crash_buttons(0);
         return;
     }
     snprintf(args, sizeof args, "/CRASH %s", crash_path[at]);
-    if (report(args, crash_sent, crash_said) != 0) {
+    if (report(JK_SEND, args, crash_sent, crash_said) != 0) {
         gui_set_text(c_says, GUI_T("GLOS couldn't run REPORT now: try again."));
         return;
     }
     c_busy = 1;
     say2(c_says, c_more, GUI_T("Working: sending the report..."), "");
-    gui_enable(c_send, 0);
-    gui_enable(c_dont, 0);
-    gui_enable(c_same, 0);
-}
-
-/* Closed while a send is under way: asked first (REPORT is stopped with the window; its report kept, unsent) */
-static int may_close(struct gui_window *w, const char *title)
-{
-    return !job || job_done == probed_fn
-        || gui_message(w, title, GUI_T("A report is being sent. Close anyway, and stop it?"), GUI_MB_YESNO) == GUI_YES;
+    crash_buttons(0);
 }
 
 static void crash_close(struct gui_window *w)
@@ -438,8 +593,8 @@ static void crash_window(void)
     c_prog = gui_label(box, "");
     c_what = gui_label(box, "");
     c_which = gui_label(box, "");
-    gui_label(box, GUI_T("This is the report as it will be sent. With it go the PC's processor and devices and the"));
-    gui_label(box, GUI_T("end of GLOS's log: never your files, the PC's name or its addresses."));
+    c_intro[0] = gui_label(box, "");
+    c_intro[1] = gui_label(box, "");
     c_text = gui_code(box);
     gui_code_style(c_text, GUI_CODE_PLAIN | GUI_CODE_READONLY | GUI_CODE_WRAP);
     gui_grow(c_text, 1);
@@ -455,36 +610,43 @@ static void crash_window(void)
     c_dont->flags |= GUI_CANCEL;
     c_next = gui_button(row, GUI_T("&Close"), crash_button, 3);
     crash_show();
+    if (report(JK_PROBE, "/?", crash_probed, NULL) != 0)
+        crash_probed(126, "");
+    else
+        say2(c_says, c_more, GUI_T("Working: asking REPORT what it can do..."), "");
 }
 
 /* ---- Send a Report */
 
 static struct gui_widget *s_note, *s_tick[3], *s_ticks_say, *s_says, *s_more, *s_id, *s_idrow, *s_send, *s_save;
-static int s_opts = -1;                         /* REPORT takes /NOLOG ...: 1; 0 not (main's, or it didn't say); -1 not
-                                                   known yet */
+static struct gui_widget *s_preview;
+static int s_known;                             /* REPORT /? has answered */
 static const char *const tick_opt[3] = { "/NOLOG", "/NODEVICES", "/NOSETTINGS" };
 
 static void send_enable(int on)
 {
     int i;
-    gui_enable(s_send, on && s_opts >= 0);
-    gui_enable(s_save, on && s_opts >= 0);
+    gui_enable(s_send, on && s_known);
+    gui_enable(s_save, on && s_known);
+    gui_enable(s_preview, on && s_known);
     for (i = 0; i < 3; i++)
-        gui_enable(s_tick[i], on && s_opts == 1);
+        gui_enable(s_tick[i], on && can_parts);
 }
 
-static void probed(int code, const char *text)
+static void send_probed(int code, const char *text)
 {
     (void)code;
-    s_opts = strstr(text, "/NOLOG") && strstr(text, "/NOSETTINGS") && strstr(text, "/NODEVICES") ? 1 : 0;
+    usage_read(text);
+    s_known = 1;
     say2(s_says, s_more, "", "");
-    if (!s_opts) {                              /* (no usage at all: REPORT didn't run; Send says why, if so) */
+    if (!can_parts) {                           /* (no usage at all: REPORT didn't run; Send says why, if so) */
         gui_set_text(s_ticks_say, strstr(text, "usage: REPORT")
                      ? GUI_T("This GLOS's REPORT sends all three: it can't leave one out.")
                      : GUI_T("REPORT didn't say what it can leave out: all three go."));
         gui_visible(s_ticks_say, 1);
     }
-    printf("REPORTS parts %s\n", s_opts ? "chosen" : "all");
+    gui_visible(s_preview, can_preview);
+    printf("REPORTS parts %s\n", can_parts ? "chosen" : "all");
     fflush(stdout);
     send_enable(1);
 }
@@ -503,6 +665,55 @@ static void send_done(int code, const char *text)
         printf("REPORTS failed %s%s%s\n", says, more[0] ? " " : "", more);
     fflush(stdout);
     send_enable(1);
+}
+
+/* Preview...'s window: the report as Send would send it, read-only */
+static struct gui_window *pv_win;
+
+static void pv_close(struct gui_widget *b, int ev)
+{
+    (void)b, (void)ev;
+    if (pv_win)
+        gui_close(pv_win);
+    pv_win = NULL;
+}
+
+static void pv_closed(struct gui_window *w)
+{
+    gui_close(w);
+    pv_win = NULL;
+}
+
+static void send_previewed(int code, const char *text)
+{
+    struct gui_widget *box, *row, *view;
+    const char *p = preview_text(text);
+    (void)code;
+    send_enable(1);
+    if (!p) {
+        say2(s_says, s_more, GUI_T("REPORT gave no preview."), "");
+        return;
+    }
+    say2(s_says, s_more, "", "");
+    if (pv_win)
+        gui_close(pv_win);
+    pv_win = gui_window(GUI_T("Report Preview"), 560, 400, 0);
+    pv_win->owner = win;
+    pv_win->on_close = pv_closed;
+    box = gui_vbox(pv_win->root, 4, 10);
+    gui_grow(box, 1);
+    gui_label(box, GUI_T("This is the report exactly as Send would send it now (the log goes on growing):"));
+    view = gui_code(box);
+    gui_code_style(view, GUI_CODE_PLAIN | GUI_CODE_READONLY);
+    gui_grow(view, 1);
+    view_set(view, p, strlen(p));
+    row = gui_hbox(box, 6, 0);
+    gui_space(row, 0, 0);
+    gui_button(row, GUI_T("&Close"), pv_close, 0)->flags |= GUI_DEFAULT | GUI_CANCEL;
+    gui_show(pv_win, 1);
+    gui_focus(view);
+    printf("REPORTS preview %u\n", (unsigned)strlen(p));
+    fflush(stdout);
 }
 
 /* The note as REPORT's last argument: one line in quotation marks, the shell's own signs (< > | & % ^) and
@@ -550,11 +761,17 @@ static void note_arg(const char *in, char *out, size_t room)
         out[1] = '-';
 }
 
+static void send_close(struct gui_window *w)
+{
+    if (may_close(w, GUI_T("Send a Report")))
+        gui_close(w);
+}
+
 static void send_button(struct gui_widget *b, int ev)
 {
     char args[600], note[NOTE_MAX + 8], arg[NOTE_MAX + 64];
     size_t at_ = 0, len;
-    int i, what = b->id;                        /* (1 Send, 2 Save Without Sending, 3 Close) */
+    int i, what = b->id, r;                     /* (1 Send, 2 Save Without Sending, 3 Close, 4 Preview...) */
     (void)ev;
     if (what == 3) {
         send_close(win);
@@ -564,7 +781,9 @@ static void send_button(struct gui_widget *b, int ev)
     note[len < sizeof note - 1 ? len : sizeof note - 1] = 0;
     note_arg(note, arg, sizeof arg);
     args[0] = 0;
-    for (i = 0; s_opts == 1 && i < 3; i++)
+    if (what == 4)
+        at_ += (size_t)snprintf(args + at_, sizeof args - at_, "/QUIET /PREVIEW ");
+    for (i = 0; can_parts && i < 3; i++)
         if (!gui_checked(s_tick[i]))
             at_ += (size_t)snprintf(args + at_, sizeof args - at_, "%s ", tick_opt[i]);
     if (what == 2)
@@ -572,20 +791,17 @@ static void send_button(struct gui_widget *b, int ev)
     snprintf(args + at_, sizeof args - at_, "%s", arg);
     if (at_ && !arg[0])
         args[at_ - 1] = 0;
-    if (report(args, send_done, send_said) != 0) {
+    r = what == 4 ? report(JK_PREVIEW, args, send_previewed, send_said) : report(JK_SEND, args, send_done, send_said);
+    if (r != 0) {
         gui_set_text(s_says, GUI_T("GLOS couldn't run REPORT now: try again."));
         return;
     }
-    say2(s_says, s_more, what == 2 ? GUI_T("Working: gathering the report...")
-                                   : GUI_T("Working: gathering and sending the report..."), "");
-    show_id(s_id, s_idrow, "");
+    say2(s_says, s_more, what == 4 ? GUI_T("Working: gathering the report to show it...")
+                         : what == 2 ? GUI_T("Working: gathering the report...")
+                         : GUI_T("Working: gathering and sending the report..."), "");
+    if (what != 4)
+        show_id(s_id, s_idrow, "");
     send_enable(0);
-}
-
-static void send_close(struct gui_window *w)
-{
-    if (may_close(w, GUI_T("Send a Report")))
-        gui_close(w);
 }
 
 static void send_window(void)
@@ -608,7 +824,7 @@ static void send_window(void)
     for (i = 0; i < 3; i++)
         s_tick[i] = gui_check(g, GUI_T(ticks[i]), 1);
     s_ticks_say = gui_label(g, "");
-    gui_visible(s_ticks_say, 0);                /* (main's REPORT: said, probed) */
+    gui_visible(s_ticks_say, 0);                /* (main's REPORT: said, once REPORT /? has answered) */
     gui_label(g, GUI_T("Always: your note, GLOS's version and a random number for this PC; never its name"));
     gui_label(g, GUI_T("or its addresses."));
     s_says = gui_label(box, "");
@@ -616,14 +832,16 @@ static void send_window(void)
     gui_visible(s_more, 0);
     s_id = id_box(box, &s_idrow);
     row = gui_hbox(box, 6, 0);
+    s_preview = gui_button(row, GUI_T("&Preview..."), send_button, 4);
+    gui_visible(s_preview, 0);                  /* (a REPORT that names /PREVIEW) */
     gui_space(row, 0, 0);
     s_save = gui_button(row, GUI_T("Sa&ve Without Sending"), send_button, 2);
     s_send = gui_button(row, GUI_T("&Send"), send_button, 1);
     gui_button(row, GUI_T("&Close"), send_button, 3)->flags |= GUI_CANCEL;
     send_enable(0);
     gui_set_text(s_says, GUI_T("Working: asking REPORT what it can leave out..."));
-    if (report("/?", probed, NULL) != 0)
-        probed(126, "");
+    if (report(JK_PROBE, "/?", send_probed, NULL) != 0)
+        send_probed(126, "");
     gui_focus(s_note);
 }
 

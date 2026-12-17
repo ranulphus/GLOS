@@ -1478,13 +1478,14 @@ int glos_setting_keys(const char *section, char *buf, unsigned room)
    `report ok|fail|old`: a send answered with an id (R-20261217-0001, then 0002 ...), refused as when the server
    can't be reached (the report kept, waiting), or REPORT as main's is (its usage names no /LIST nor /NO... options;
    a failure kept, not waiting). Its progress lines are there at once, its last line (and its end) a second and a
-   half on (REPORT /? 0.3 s): a shot after the press shows the window working. "SHIM REPORT ARGS" on stdout for
-   each, the script's to expect. */
+   half on (REPORT /? and /DECLINE 0.3 s, /PREVIEW 0.8 s): a shot after the press shows the window working. The
+   branch's /DECLINE FILE moves the crash file to CRASH\KEPT in the drives, /PREVIEW prints a report (a crash's
+   with its file's lines); main's has neither. "SHIM REPORT ARGS" on stdout for each, the script's to expect. */
 static int shim_report;                         /* 0 ok, 1 fail, 2 old */
 static unsigned shim_report_ids;
 #define FAKE_REPORTS 4
 #define FAKE_REPORT_H 0x7780u
-static struct { int used; unsigned done_at, code, ready, n, at; char out[1536]; } fake_report[FAKE_REPORTS];
+static struct { int used; unsigned done_at, code, ready, n, at; char out[4096]; } fake_report[FAKE_REPORTS];
 
 static int fake_report_of(glos_handle h)
 {
@@ -1501,13 +1502,26 @@ static int fake_report_close(glos_handle h)
     return 1;
 }
 
+/* A DOS path's place in the host's drives (GLOS_HOST_DRIVES: C:\GLOS\X is DRIVES/C/GLOS/X) */
+static void fake_host_path(const char *path, char *out, size_t room)
+{
+    const char *root = getenv("GLOS_HOST_DRIVES");
+    char *q;
+    snprintf(out, room, "%s/%c%s", root ? root : ".", path[0], path[0] && path[1] == ':' ? path + 2 : path);
+    for (q = out + strlen(root ? root : "."); *q; q++)
+        if (*q == '\\')
+            *q = '/';
+}
+
 static glos_handle fake_report_run(const char *args)
 {
-    static const char usage_new[] = "usage: REPORT [/SAVE] [/NOLOG] [/NODEVICES] [/NOSETTINGS] [/URL URL] [/CERTS FILE] "
-                                    "[NOTE ...] | /SEND FILE | /CRASH FILE | /LIST | /SHOW N | /DROP N | /FLUSH\n";
+    static const char usage_new[] = "usage: REPORT [/SAVE] [/PREVIEW] [/NOLOG] [/NODEVICES] [/NOSETTINGS] [/URL URL] "
+                                    "[/CERTS FILE] [NOTE ...] | /SEND FILE | /CRASH FILE [/PREVIEW] | /DECLINE FILE | "
+                                    "/LIST | /SHOW N | /DROP N | /FLUSH\n";
     static const char usage_old[] = "usage: REPORT [/SAVE] [/URL URL] [/CERTS FILE] [NOTE ...] | REPORT /SEND FILE\n";
     unsigned k, n = 0, id;
     int crash = strstr(args, "/CRASH ") != NULL, save = strstr(args, "/SAVE") != NULL;
+    int preview = strstr(args, "/PREVIEW") != NULL;
     char *o;
     for (k = 0; k < FAKE_REPORTS && fake_report[k].used; k++)
         ;
@@ -1525,6 +1539,54 @@ static glos_handle fake_report_run(const char *args)
         fake_report[k].ready = n;
         fake_report[k].code = 2;
         fake_report[k].done_at = H.clock + 300;
+    } else if (!strncmp(args, "/DECLINE ", 9) && shim_report != 2) {   /* the crash file to CRASH\KEPT (moved) */
+        char from[512], to[512], kept[200];
+        const char *path = args + 9, *b = strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path;
+        snprintf(kept, sizeof kept, "C:\\GLOS\\CRASH\\KEPT\\%s", b);
+        fake_host_path(path, from, sizeof from);
+        fake_host_path("C:\\GLOS\\CRASH\\KEPT", to, sizeof to);
+        mkdir(to, 0777);
+        fake_host_path(kept, to, sizeof to);
+        if (rename(from, to) == 0)
+            SAY("REPORT declined file=%s kept=%s\n", path, kept);
+        else
+            SAY("REPORT failed: %s can't be moved to C:\\GLOS\\CRASH\\KEPT\n", path);
+        fake_report[k].code = 0;
+        fake_report[k].done_at = H.clock + 300;
+    } else if (preview && shim_report != 2) {   /* what Send would send, printed: the header, its parts (made up but
+                                                   for a crash's file, read from the drives) */
+        SAY("GLOS-REPORT 1\nkind: %s\ninstall: 5e0c3f6d0b2a4a1f9c1e2d3b4a5f6e7d\nbuild: host\napi: %u.%u\n",
+            crash ? "crash" : "hand", GLOS_MAJOR, GLOS_MINOR);
+        if (crash) {
+            char path[200], host[512], line[200];
+            const char *c = strstr(args, "/CRASH ") + 7;
+            FILE *f;
+            size_t m = strcspn(c, " ");
+            snprintf(path, sizeof path, "%.*s", (int)m, c);
+            SAY("note: %s: ...\nmade: 2026-12-17 12:00 UTC\n\n=== crash report\n--- %s\n",
+                strrchr(path, '\\') ? strrchr(path, '\\') + 1 : path, path);
+            fake_host_path(path, host, sizeof host);
+            if ((f = fopen(host, "r")) != NULL) {
+                while (fgets(line, sizeof line, f) && n + 300 < sizeof fake_report[k].out) {
+                    line[strcspn(line, "\r\n")] = 0;
+                    SAY("%s\n", line);
+                }
+                fclose(f);
+            }
+            SAY("\n=== glos cpu\ncpu GenuineIntel family=6 model=8 stepping=3 mhz=700 fpu mmx sse\n");
+            SAY("\n=== glos devices\npci 01:00.0 102b:0525 display matrox-g400 glos\npci 00:0b.0 10ec:8139 net rtl8139 glos\n");
+            SAY("\n=== log\nGLOS-DESK theme=classic\nGLOS-CRASH file=%s\n", path);
+        } else {
+            const char *q = strchr(args, '"');
+            SAY("note: %.*s\nmade: 2026-12-17 12:00 UTC\n", q ? (int)strcspn(q + 1, "\"") : 6, q ? q + 1 : "(none)");
+            SAY(strstr(args, "/NODEVICES") ? "\n=== device profile\n(left out: /NODEVICES)\n"
+                : "\n=== glos cpu\ncpu GenuineIntel family=6 model=8 stepping=3\n\n=== glos pci\n00:00.0 8086:7190\n");
+            SAY(strstr(args, "/NOSETTINGS") ? "\n=== glos config\n(left out: /NOSETTINGS)\n"
+                : "\n=== glos config\n[desktop] theme = classic\n");
+            SAY(strstr(args, "/NOLOG") ? "\n=== log\n(left out: /NOLOG)\n" : "\n=== log\nGLOS-DESK theme=classic\n");
+        }
+        fake_report[k].code = 0;
+        fake_report[k].done_at = H.clock + 800;
     } else {
         id = ++shim_report_ids;
         if (crash) {

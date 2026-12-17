@@ -1,0 +1,15 @@
+#host-only (REPORT is the shim's, made up: GLOS's own sends to GLOS's server; the crash report is mkcrash.py's)
+#fixture crash
+# REPORTS /CRASH with main's REPORT (`report old`: its usage names no /PREVIEW nor /DECLINE): the crash file is what
+# is shown, no preview asked for; Don't Send leaves the file where it is (no REPORT run for it).
+report old
+run REPORTS.EXE /CRASH CRASH000.TXT
+wait "Crash Report"
+pause 1000
+shot file "Crash Report"
+key alt+n
+gone "Crash Report"
+expect SHIM REPORT /?
+expect REPORTS can none
+expect REPORTS dont-send CRASH000.TXT
+expect REPORTS end

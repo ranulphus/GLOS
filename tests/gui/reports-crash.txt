@@ -2,12 +2,16 @@
 #fixture crash
 # REPORTS /CRASH (docs/v1/update-plan.md 5, the owner's choice of 2026-12-16: asked each time; the desktop starts it
 # for crash reports, kernel/wm/deskcrash.c): three reports one after another, as the desktop's start offers those not
-# sent yet (a name in GLOS's CRASH folder, or a path). The first, a program's page fault: its program and what it was
-# named from its first line, its text as it is sent; "Do the same next time" ticked and Send ([report] send = always):
-# working, then its number to copy. Next: a panic's (GLOS itself), sent while the server doesn't answer: kept,
-# waiting. Next: an invalid instruction, ticked and Don't Send ([report] send = never), its file left; the end.
+# sent yet (a name in GLOS's CRASH folder, or a path). REPORT /? first: this REPORT (the branch's) takes /PREVIEW and
+# /DECLINE. Each report's crash file at once, then REPORT's preview in its place (working meanwhile, the buttons
+# greyed). The first, a program's page fault: its program and what it was named from its first line; "Do the same
+# next time" ticked and Send ([report] send = always): working, then its number to copy. Next: a panic's (GLOS
+# itself), sent while the server doesn't answer: kept, waiting. Next: an invalid instruction, ticked and Don't Send
+# ([report] send = never): REPORT /DECLINE moves it to CRASH\KEPT; the end.
 run REPORTS.EXE /CRASH CRASH000.TXT C:\GLOS\CRASH\CRASH001.TXT CRASH002.TXT
 wait "Crash Report"
+shot gathering "Crash Report"
+pause 1500
 shot program "Crash Report"
 key alt+d
 key alt+s
@@ -15,23 +19,31 @@ shot working "Crash Report"
 pause 2000
 shot sent "Crash Report"
 key alt+n
+pause 1500
 shot panic "Crash Report"
 report fail
 key alt+s
 pause 2000
 shot kept "Crash Report"
 key alt+n
+pause 1500
 shot opcode "Crash Report"
 key alt+d
 key alt+n
+pause 1000
 gone "Crash Report"
 expect REPORTS start crash 3
+expect SHIM REPORT /?
+expect REPORTS can preview decline parts
+expect SHIM REPORT /QUIET /CRASH C:\GLOS\CRASH\CRASH000.TXT /PREVIEW
 expect REPORTS setting send = always
-expect REPORTS run /CRASH C:\GLOS\CRASH\CRASH000.TXT
 expect SHIM REPORT /CRASH C:\GLOS\CRASH\CRASH000.TXT
 expect REPORTS sent R-20261217-0001
+expect SHIM REPORT /QUIET /CRASH C:\GLOS\CRASH\CRASH001.TXT /PREVIEW
 expect SHIM REPORT /CRASH C:\GLOS\CRASH\CRASH001.TXT
 expect REPORTS failed Not sent: connect to updates.nulph.dev: no answer. It is kept, and will be sent when the network answers.
+expect SHIM REPORT /QUIET /CRASH C:\GLOS\CRASH\CRASH002.TXT /PREVIEW
 expect REPORTS setting send = never
-expect REPORTS dont-send CRASH002.TXT
+expect SHIM REPORT /DECLINE C:\GLOS\CRASH\CRASH002.TXT
+expect REPORTS declined CRASH002.TXT
 expect REPORTS end

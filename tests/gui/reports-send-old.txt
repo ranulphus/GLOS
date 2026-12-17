@@ -1,6 +1,7 @@
 #host-only (REPORT is the shim's, made up: GLOS's own sends to GLOS's server)
 # REPORTS with main's REPORT (`report old`: its usage names no /NOLOG, /NODEVICES nor /NOSETTINGS, and it would take
-# them for the note's first words): the three ticks shown ticked and greyed, and said to go all three. A note, Send:
+# them for the note's first words; no /PREVIEW: no Preview...): the three ticks shown ticked and greyed, and said to go
+# all three. A note, Send:
 # the server doesn't answer, the report kept in GLOS's REPORTS folder (main's REPORT has no outbox). Esc closes it.
 report old
 run REPORTS.EXE /SEND
@@ -12,6 +13,7 @@ pause 2000
 shot kept "Send a Report"
 key esc
 gone "Send a Report"
+expect REPORTS can none
 expect REPORTS parts all
 expect SHIM REPORT "New laptop: its Wi-Fi card isn't found"
 expect REPORTS failed Not sent: connect to updates.nulph.dev: no answer. It is kept in GLOS's REPORTS folder.
